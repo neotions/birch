@@ -1,0 +1,32 @@
+:root { color-scheme: dark; font: 100%/1.5 "Segoe UI", system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; color: #f3f5e9; background: #1c3b36; }
+main { position: fixed; inset: 0; overflow: hidden; background: linear-gradient(#1f85b3, #abe0d6); }
+canvas { width: 100%; height: 100%; display: block; }
+[hidden] { display: none !important; }
+.hud, #focus, #recording, #menu { position: absolute; background: rgb(12 27 25 / 68%); }
+.hud { top: 1rem; left: 1rem; padding: .25rem .75rem; font-variant-numeric: tabular-nums; }
+.hud span, #focus span { display: block; font-size: .875rem; }
+#menu { left: clamp(.75rem, 3vw, 3rem); bottom: clamp(.75rem, 4vh, 3rem); border: 1px solid #aec6ad55;
+  padding: 1.25rem 1.5rem; width: min(25rem, calc(100% - 1.5rem)); max-height: calc(100% - 3.75rem); overflow: auto; }
+h1 { font-size: 3rem; font-weight: 600; line-height: 1; letter-spacing: -.04em; margin: 0 0 .8rem; }
+nav { display: flex; gap: 1rem; }
+a { color: #d6e5d0; text-underline-offset: .25rem; }
+nav a[aria-current] { color: #fff; font-weight: 700; text-decoration-thickness: .15em; }
+nav a:not([aria-current]) { text-decoration: none; }
+p { margin: .75rem 0; }
+.controls { font-size: .875rem; line-height: 1.8; color: #e2ecdf; }
+kbd { font: inherit; font-weight: 600; color: #f0f3e9; }
+button { background: #e4efd0; color: #18372d; padding: .55rem 1.25rem; font: inherit;
+  font-weight: 650; border: 0; cursor: pointer; }
+button:disabled { opacity: .7; cursor: wait; }
+#trace { color: #e2ecd9; border: 1px solid #a6b9a5; background: transparent; }
+#status { font-size: .875rem; margin-bottom: 0; }
+#status:empty { display: none; }
+#reticle, #focus { left: 50%; top: 50%; pointer-events: none; }
+#reticle { position: absolute; }
+#reticle::before, #reticle::after { content: ''; background: white; position: absolute; transform: translate(-50%, -50%); }
+#reticle::before { width: 11px; height: 1px; }
+#reticle::after { width: 1px; height: 11px; }
+#focus { margin: .5rem 1rem; padding: .25rem .6rem; width: max-content; }
+#recording { right: 1rem; top: 1rem; padding: .25rem .65rem; }

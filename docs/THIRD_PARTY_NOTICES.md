@@ -12,7 +12,7 @@ The executable includes these statically linked or header-only components:
 | SDL3 | 3.2.28 | zlib | `third_party/licenses/SDL3.txt` |
 | Jolt Physics | 5.3.0 | MIT | `third_party/licenses/Jolt.txt` |
 | Lua | 5.4.8 | MIT | `third_party/licenses/Lua.txt` |
-| sol2 | 3.3.1 | MIT | `third_party/licenses/sol2.txt` |
+| sol2 | 3.5.0 | MIT | `third_party/licenses/sol2.txt` |
 | yaml-cpp | 0.8.0 | MIT | `third_party/licenses/yaml-cpp.txt` |
 
 Keep each upstream copyright/license text unchanged when redistributing the binary.

@@ -1,0 +1,254 @@
+#include "../app/world_route.hpp"
+#include "../app/world_trace.hpp"
+#include "birch/world_play.hpp"
+
+#include <chrono>
+#include <iostream>
+#include <set>
+#include <thread>
+
+namespace {
+using namespace birch;
+using namespace std::chrono_literals;
+
+void check(bool condition, std::string_view message) {
+    if (!condition)
+        throw std::runtime_error(std::string(message));
+}
+
+void wait_for_spawn(WorldPlay &play) {
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+        play.pump();
+        std::this_thread::sleep_for(1ms);
+    }
+    check(play.ready(), "World spawned on collision-ready terrain");
+}
+
+void column_contract() {
+    WorldDefinition definition;
+    const auto west = build_column(definition, {15, 16});
+    const auto mini = build_column(definition, kMiniColumn);
+    const auto repeated = build_column(definition, kMiniColumn);
+    const auto westAgain = build_column(definition, {15, 16});
+    check(mini.sections.size() == repeated.sections.size() &&
+              west.sections.size() == westAgain.sections.size() &&
+              mini.storage_bytes() == repeated.storage_bytes(),
+          "absolute sampling is stable across column generation order");
+    for (std::size_t i = 0; i < mini.sections.size(); ++i) {
+        const auto &a = mini.sections[i], &b = repeated.sections[i];
+        check(a.section == b.section && a.indices == b.indices &&
+                  a.collisionIndices == b.collisionIndices &&
+                  a.vertices.size() == b.vertices.size(),
+              "matching Mini and full World meshes");
+        for (std::size_t j = 0; j < a.vertices.size(); ++j)
+            check(a.vertices[j].position == b.vertices[j].position &&
+                      a.vertices[j].material == b.vertices[j].material &&
+                      a.vertices[j].color == b.vertices[j].color,
+                  "matching positions and tints");
+    }
+    for (const auto *column : {&west, &mini}) {
+        for (const auto &mesh : column->sections)
+            for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
+                const auto &a = mesh.vertices[mesh.indices[i]];
+                const auto center = (a.position + mesh.vertices[mesh.indices[i + 1]].position +
+                                     mesh.vertices[mesh.indices[i + 2]].position) /
+                                        3 +
+                                    mesh.origin;
+                if (std::abs(center.x - 512 * kWorldVoxelSize) > .0001F || a.normal.x == 0)
+                    continue;
+                const auto y = static_cast<std::int64_t>(std::floor(center.y / kWorldVoxelSize));
+                const auto z = static_cast<std::int64_t>(std::floor(center.z / kWorldVoxelSize));
+                const auto &materials = definition.materials();
+                check(materials[definition.material({511, y, z})].visible !=
+                          materials[definition.material({512, y, z})].visible,
+                      "halo suppresses faces between two visible seam voxels");
+            }
+    }
+
+    int depth = 0;
+    std::set<ColumnCoord> waterColumns;
+    for (std::int64_t z = 0; z < 1024; ++z)
+        for (std::int64_t x = 0; x < 1024; ++x) {
+            const int cellDepth = definition.pond_depth(x, z);
+            if (!cellDepth)
+                continue;
+            waterColumns.insert(columnOf({x, 0, z}));
+            depth = std::max(depth, cellDepth);
+            const auto &materials = definition.materials();
+            const int bottom = kPondSurface - cellDepth;
+            const auto water = definition.material({x, bottom, z});
+            check(materials[water].visible && !materials[water].solid &&
+                      definition.material({x, kPondSurface - 1, z}) == water &&
+                      materials[definition.material({x, bottom - 1, z})].solid &&
+                      !materials[definition.material({x, kPondSurface, z})].visible,
+                  "pond has a common waterline and a solid floor");
+        }
+    check(depth == 20 && waterColumns.size() > 1, "pond is 20 voxels deep across columns");
+
+    const auto landmarks = definition.landmarks();
+    const auto plaza = landmarks.front().waypoints.front();
+    int nearbyHigh = 0, summit = 0;
+    for (std::int64_t z = 0; z < 1024; z += 8)
+        for (std::int64_t x = 0; x < 1024; x += 8) {
+            const int y = definition.ground_height(x, z);
+            summit = std::max(summit, y);
+            const auto dx = x - plaza.x, dz = z - plaza.z;
+            if (dx * dx + dz * dz <= 96 * 96)
+                nearbyHigh = std::max(nearbyHigh, y);
+        }
+    check(nearbyHigh >= plaza.y + 25 && summit >= 100 && summit < 128,
+          "nearby shoulders and distant summits use the vertical world extent");
+    check(landmarks[0].waypoints.back().y >= plaza.y + 35 &&
+              landmarks[1].waypoints.back().y <= plaza.y - 8 &&
+              landmarks[2].waypoints.back().y >= plaza.y + 50 &&
+              landmarks[3].waypoints.back().y == kPondSurface,
+          "the roads reach an elevated forest, low fen, high ridge, and level pond landing");
+    for (const auto &landmark : landmarks) {
+        int previous = definition.ground_height(plaza.x, plaza.z);
+        for (std::size_t i = 1; i < landmark.waypoints.size(); ++i) {
+            const auto a = landmark.waypoints[i - 1], b = landmark.waypoints[i];
+            const auto steps = std::max(std::abs(b.x - a.x), std::abs(b.z - a.z));
+            check(steps > 0, "route segment covers horizontal terrain");
+            for (std::int64_t step = 1; step <= steps; ++step) {
+                const auto x = a.x + (b.x - a.x) * step / steps;
+                const auto z = a.z + (b.z - a.z) * step / steps;
+                const int y = definition.ground_height(x, z);
+                check(std::abs(y - previous) <= 1 && definition.pond_depth(x, z) == 0,
+                      "a graded route makes only single-voxel steps on dry land");
+                previous = y;
+            }
+            check(previous == b.y, "landmark waypoint agrees with its authored grade");
+        }
+    }
+}
+
+void mini_replay() {
+    WorldPlay mini(true);
+    wait_for_spawn(mini);
+    check(mini.terrain().stats().resident_columns == 1 && mini.plot_visible(),
+          "Mini presents the complete spawn column only");
+    const auto &sign = mini.definition().signs().front();
+    const auto middle = (sign.object.bounds.min + sign.object.bounds.max) * .5F;
+    const auto eye = mini.position() + kWorldEyeOffset;
+    const auto label = mini.hover(eye, middle - eye);
+    check(label && label->name == sign.object.name && label->detail == sign.destination,
+          "targeted sign blade names its destination");
+    const auto bounds = scene_bounds(true);
+    const auto edge = static_cast<float>(bounds.max.x) * kWorldVoxelSize;
+    for (int i = 0; i < 360; ++i) {
+        mini.pump();
+        mini.tick({{1, 0, 0}, false});
+    }
+    check(mini.position().x < edge - .30F && mini.grounded(),
+          "Mini motor stays on the loaded side of the edge");
+    mini.teleport(mini.definition().spawn());
+    wait_for_spawn(mini);
+    app::WorldRoute garden(app::garden_route(mini.definition(), true, true));
+    for (int i = 0; !garden.finished() && i < 1800; ++i) {
+        mini.pump();
+        garden.step(mini);
+    }
+    check(garden.finished() && garden.watered(), "Mini shares the garden interaction");
+
+    const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path =
+        std::filesystem::current_path() / ("world-trace-test-" + std::to_string(id) + ".csv");
+    app::WorldTrace trace;
+    trace.start(path);
+    const WorldAim recent{"Birchwood, west", "See \"lodge\"", {}, {}};
+    trace.frame(true, true, 5, 16, 78, garden.aim(), mini, mini.terrain().stats(), recent);
+    trace.stop();
+    std::ifstream output(path);
+    std::string header, row;
+    std::getline(output, header);
+    std::getline(output, row);
+    output.close();
+    std::filesystem::remove(path);
+    check(header.ends_with("hover_name,hover_detail") && row.starts_with("mark,1,") &&
+              row.ends_with("\"Birchwood, west\",\"See \"\"lodge\"\"\""),
+          "trace marker captures the current hover with valid CSV quoting");
+}
+
+void garden_replay() {
+    WorldPlay play;
+    wait_for_spawn(play);
+    const std::vector<EntityHandle> handles(play.npc_handles().begin(), play.npc_handles().end());
+    app::WorldRoute route(app::garden_route(play.definition(), false, true));
+    GardenPlot control(kWorldCrop, 6, 0);
+    bool evicted = false, returned = false;
+    std::size_t previousStop = 0;
+    GrowthTick lastProgress = play.time();
+    while (!route.finished() && play.time() < 120U * 60U) {
+        play.pump();
+        if (play.plot_visible())
+            returned = returned || evicted;
+        else
+            evicted = true;
+        const auto before = play.time();
+        const bool wasWatered = route.watered();
+        route.step(play);
+        if (!wasWatered && route.watered())
+            control.setWatered(0, true, before);
+        control.advanceTo(play.time());
+        check(play.position().y > 8.5F, "real streamed ground supports the crossing");
+        if (route.stop() != previousStop) {
+            previousStop = route.stop();
+            lastProgress = play.time();
+        }
+        if (play.time() - lastProgress > 3600) {
+            std::cerr << "Stopped at " << route.stop() << " target=" << route.target().x << ','
+                      << route.target().z << " from=" << play.position().x << ','
+                      << play.position().z << '\n';
+            break;
+        }
+        if (play.time() % 4 == 0)
+            std::this_thread::sleep_for(1ms);
+    }
+    check(route.finished() && route.watered() && evicted && returned,
+          "motor replay waters, walks beyond retention, and returns");
+    while (play.time() % 12 != 0) {
+        play.pump();
+        play.tick({});
+    }
+    control.advanceTo(play.time());
+    for (std::size_t half = 0; half < 2; ++half)
+        for (std::size_t plant = 0; plant < 6; ++plant)
+            check(play.garden().growthUnits(half, plant) == control.growthUnits(half, plant) &&
+                      play.garden().stage(half, plant) == control.stage(half, plant),
+                  "every plant matches the continuous fixed-point control");
+    check(play.garden().stage(0, 0) > play.garden().stage(1, 0), "watered plants grow faster");
+    check(std::equal(handles.begin(), handles.end(), play.npc_handles().begin(),
+                     play.npc_handles().end()),
+          "tile residency cannot replace NPC identities");
+    const auto stats = play.terrain().stats();
+    check(stats.peak_resident_bytes <= 128U * 1024U * 1024U &&
+              stats.peak_pending_bytes <= 32U * 1024U * 1024U && stats.peak_pending_jobs <= 4,
+          "streamed replay stays under CPU storage and pending caps");
+
+    play.teleport(play.definition().landmarks().front().position);
+    wait_for_spawn(play);
+    const auto figures = play.figures();
+    const auto npc = std::find_if(figures.begin(), figures.end(), [](const auto &figure) {
+        return figure.name == "Forester Iona";
+    });
+    check(npc != figures.end(), "Iona is present after a distant streamed teleport");
+    const auto eye = play.position() + kWorldEyeOffset;
+    const auto center = (npc->bounds.min + npc->bounds.max) * .5F;
+    const auto hovered = play.hover(eye, center - eye);
+    check(hovered && hovered->name == npc->name && hovered->entity == handles.front(),
+          "crosshair identifies a loaded NPC by its persistent entity handle");
+}
+} // namespace
+
+int main() {
+    try {
+        column_contract();
+        mini_replay();
+        garden_replay();
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

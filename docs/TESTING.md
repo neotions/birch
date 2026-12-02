@@ -15,7 +15,7 @@ python3 scripts/check.py --preset sanitize
 python3 scripts/check.py --gpu
 ```
 
-The current CTest suite contains eight separately reported CPU tests:
+The default CTest run includes the following CPU suites:
 
 | Test | What it exercises |
 | --- | --- |
@@ -23,6 +23,10 @@ The current CTest suite contains eight separately reported CPU tests:
 | `world` | Signed chunk coordinates, uniform/dense storage, section boundaries, winding, guarded atomic edits, budget rejection, query statuses, material solidity, entity generations and capped trigger/proximity helpers |
 | `content` | Valid package loading, malformed YAML, ranges, references, escaping paths, Lua callback contract, timer/gate/pickup/restart rules, restricted libraries and resource budgets |
 | `physics` | Falling/resting, acceleration/braking, jump/buffer/coyote, steps/slopes, walls/ceilings, safe teleport, camera sweep, section seams and voxel collision replacement |
+| `streaming` | Column demand order, retention, stale tickets and fixed-point growth |
+| `crossroads` | Headless out-and-back walk using prebuilt colliders |
+| `world_play` | Live World columns, Mini boundaries, pond depth, hover and plot eviction with exact growth parity |
+| `column_runtime` | Worker delay, stale and failed staged uploads, Jolt teardown and guarded motion |
 | `course` | A deterministic authored movement-input route through the real course/session and its six ordered gates, with deliberate jump inputs |
 | `cli` | Actual executable exit status and parseable JSON for valid/error paths, quoted identifiers, missing packages and script failures |
 | `validate_fabric` | Headless construction of the bundled session, including YAML, Lua startup, world budgets and physics spawn setup |
@@ -123,9 +127,10 @@ release acceptance requirement; successful local relocation does not complete it
 
 ## Not yet measured or accepted
 
-There is no target-hardware performance budget result, cross-platform binary
-matrix, broad hardware compatibility result, clean-second-machine certificate,
-controller acceptance, persistent-save reliability or public-mod security claim.
-There are no networking or streaming tests because those systems do not exist yet.
+The Windows World frame-pacing result is recorded in [CROSS_PLATFORM.md](CROSS_PLATFORM.md).
+Acceptance remains open for the cross-platform binary matrix, broad hardware
+compatibility, clean-second-machine execution, controllers, persistent saves
+and public mods.
+Networking remains outside this playtest.
 A CI workflow file alone is not a remote CI pass. Keep these distinctions in
 release notes and user-facing summaries.

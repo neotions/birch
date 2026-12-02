@@ -27,6 +27,7 @@ struct MotorConfig {
     float air_acceleration = 12.0F, gravity = 24.0F, jump_height = 1.3F;
     float coyote_time = 0.10F, jump_buffer = 0.12F;
     float step_height = 0.35F, max_slope_deg = 45.0F;
+    float step_forward_min = 0.02F; // Jolt stair probe distance at short fixed steps.
 };
 struct CameraConfig {
     float fov_deg = 78.0F, follow_distance = 5.5F, follow_height = 2.0F;

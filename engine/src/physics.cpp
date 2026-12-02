@@ -104,7 +104,9 @@ void validate_config(const MotorConfig &c) {
     if (!std::isfinite(c.coyote_time) || c.coyote_time < 0.0F || c.coyote_time > 1.0F ||
         !std::isfinite(c.jump_buffer) || c.jump_buffer < 0.0F || c.jump_buffer > 1.0F ||
         !std::isfinite(c.step_height) || c.step_height < 0.0F || c.step_height > 0.5F ||
-        !std::isfinite(c.max_slope_deg) || c.max_slope_deg <= 0.0F || c.max_slope_deg >= 89.0F)
+        !std::isfinite(c.step_forward_min) || c.step_forward_min <= 0.0F ||
+        c.step_forward_min > 0.5F || !std::isfinite(c.max_slope_deg) || c.max_slope_deg <= 0.0F ||
+        c.max_slope_deg >= 89.0F)
         throw std::invalid_argument("motor grace time, step height or slope limit is invalid");
 }
 } // namespace
@@ -113,6 +115,7 @@ struct PhysicsWorld::Impl {
     struct SectionBody {
         JPH::BodyID body;
         std::uint64_t revision;
+        std::size_t bytes;
     };
     BroadPhaseLayers broad_phase_layers;
     BroadPhaseFilter broad_phase_filter;
@@ -120,6 +123,7 @@ struct PhysicsWorld::Impl {
     JPH::PhysicsSystem system;
     JPH::TempAllocatorImpl allocator{16 * 1024 * 1024};
     std::unordered_map<SectionCoord, SectionBody, CellHash> sections;
+    std::size_t section_bytes{};
 
     Impl() {
         system.Init(8192, 0, 8192, 8192, broad_phase_layers, broad_phase_filter, layer_filter);
@@ -162,7 +166,14 @@ PhysicsWorld::~PhysicsWorld() = default;
 bool PhysicsWorld::set_section_mesh(const SectionMesh &mesh) {
     return set_section_mesh(mesh.section, mesh);
 }
+bool PhysicsWorld::set_section_mesh(const SectionMesh &mesh, std::size_t shape_byte_limit) {
+    return set_section_mesh(mesh.section, mesh, shape_byte_limit);
+}
 bool PhysicsWorld::set_section_mesh(SectionCoord section, const SectionMesh &mesh) {
+    return set_section_mesh(section, mesh, std::numeric_limits<std::size_t>::max());
+}
+bool PhysicsWorld::set_section_mesh(SectionCoord section, const SectionMesh &mesh,
+                                    std::size_t shape_byte_limit) {
     const auto previous = impl_->sections.find(section);
     if (previous != impl_->sections.end() && previous->second.revision >= mesh.revision)
         return false;
@@ -192,6 +203,9 @@ bool PhysicsWorld::set_section_mesh(SectionCoord section, const SectionMesh &mes
     if (shape.HasError())
         throw std::runtime_error("Jolt collision mesh build failed: " +
                                  std::string(shape.GetError().c_str()));
+    const auto shape_bytes = shape.Get()->GetStats().mSizeBytes;
+    if (shape_bytes > shape_byte_limit)
+        throw std::length_error("World collider exceeds resident byte budget");
     JPH::BodyCreationSettings body_settings(shape.Get(), jolt_position(mesh.origin),
                                             JPH::Quat::sIdentity(), JPH::EMotionType::Static,
                                             terrain_layer);
@@ -208,7 +222,7 @@ bool PhysicsWorld::set_section_mesh(SectionCoord section, const SectionMesh &mes
     bool inserted = false;
     try {
         const auto result =
-            impl_->sections.try_emplace(section, Impl::SectionBody{id, mesh.revision});
+            impl_->sections.try_emplace(section, Impl::SectionBody{id, mesh.revision, shape_bytes});
         slot = result.first;
         inserted = result.second;
     } catch (...) {
@@ -219,9 +233,11 @@ bool PhysicsWorld::set_section_mesh(SectionCoord section, const SectionMesh &mes
     if (!inserted) {
         bodies.RemoveBody(slot->second.body);
         bodies.DestroyBody(slot->second.body);
+        impl_->section_bytes -= slot->second.bytes;
     }
     bodies.AddBody(id, JPH::EActivation::DontActivate);
-    slot->second = Impl::SectionBody{id, mesh.revision};
+    slot->second = Impl::SectionBody{id, mesh.revision, shape_bytes};
+    impl_->section_bytes += shape_bytes;
     return true;
 }
 void PhysicsWorld::remove_section(SectionCoord section) {
@@ -231,10 +247,14 @@ void PhysicsWorld::remove_section(SectionCoord section) {
     auto &bodies = impl_->system.GetBodyInterface();
     bodies.RemoveBody(it->second.body);
     bodies.DestroyBody(it->second.body);
+    impl_->section_bytes -= it->second.bytes;
     impl_->sections.erase(it);
 }
 std::size_t PhysicsWorld::section_count() const {
     return impl_->sections.size();
+}
+std::size_t PhysicsWorld::section_bytes() const noexcept {
+    return impl_->section_bytes;
 }
 
 std::optional<PhysicsRayHit> PhysicsWorld::raycast(Vec3 start, Vec3 delta) const {
@@ -368,7 +388,7 @@ void CharacterMotor::add_impulse(Vec3 delta_velocity) {
         impl_->coyote_remaining = 0.0F;
     }
 }
-void CharacterMotor::fixed_step(const MotorInput &input, float dt) {
+void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovementGuard guard) {
     if (!std::isfinite(dt) || dt <= 0.0F || dt > 1.0F / 30.0F)
         throw std::invalid_argument("motor tick duration must be finite and in (0, 1/30] seconds");
     if (!finite3(input.direction))
@@ -396,6 +416,23 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt) {
         const float distance = difference.Length();
         horizontal += distance <= speed_delta ? difference : difference * (speed_delta / distance);
     }
+    const Vec3 start = guard.allows ? position() : Vec3{};
+    const float paddedRadius = c.radius + m.character->GetCharacterPadding();
+    const Vec3 attempted = birch_vec(horizontal) * dt;
+    if (guard.allows && !guard.allows(guard.context, start, start + attempted, paddedRadius)) {
+        // Guard momentum as well as input. Preserve a safe component so the
+        // player can walk along an unloaded edge or follow the pond shoreline.
+        const Vec3 alongX{attempted.x, 0, 0};
+        const Vec3 alongZ{0, 0, attempted.z};
+        if (attempted.x != 0 && attempted.z != 0 &&
+            guard.allows(guard.context, start, start + alongX, paddedRadius))
+            horizontal.SetZ(0);
+        else if (attempted.x != 0 && attempted.z != 0 &&
+                 guard.allows(guard.context, start, start + alongZ, paddedRadius))
+            horizontal.SetX(0);
+        else
+            horizontal = JPH::Vec3::sZero();
+    }
     float vertical = supported ? 0.0F : v.GetY();
     const bool jumping = m.buffer_remaining > 0.0F && (supported || m.coyote_remaining > 0.0F);
     if (jumping) {
@@ -407,6 +444,7 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt) {
     m.character->SetLinearVelocity(horizontal + JPH::Vec3(0, vertical, 0));
     JPH::CharacterVirtual::ExtendedUpdateSettings settings;
     settings.mWalkStairsStepUp = JPH::Vec3(0, c.step_height, 0);
+    settings.mWalkStairsMinStepForward = c.step_forward_min;
     settings.mStickToFloorStepDown = JPH::Vec3(0, -c.step_height, 0);
     if (jumping || vertical > 0.0F)
         settings.mStickToFloorStepDown = JPH::Vec3::sZero();
@@ -414,10 +452,25 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt) {
                                 m.world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
                                 m.world.system.GetDefaultLayerFilter(character_layer), {}, {},
                                 m.world.allocator);
+    bool rejected = false;
+    if (guard.allows) {
+        const Vec3 resolved = position();
+        rejected = !guard.allows(guard.context, start, resolved, paddedRadius);
+        if (rejected) {
+            // Contact recovery and wall sliding may move laterally beyond the
+            // requested delta. Roll back only that part and retain vertical motion.
+            m.character->SetPosition(jolt_position({start.x, resolved.y, start.z}));
+            m.refresh();
+        }
+    }
     // Jolt resolves displacement and steep-slope steering but leaves vertical
     // velocity ownership to the game. Cancel upward speed at ceilings. Preserve
     // horizontal intent against contacts: stair traversal needs that intent.
     v = m.character->GetLinearVelocity();
+    if (rejected) {
+        v.SetX(0);
+        v.SetZ(0);
+    }
     for (const auto &contact : m.character->GetActiveContacts()) {
         if (!contact.mHadCollision || contact.mWasDiscarded)
             continue;

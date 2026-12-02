@@ -4,7 +4,17 @@
 
 Build the production chunk streamer in **native Birch**, with fixed-size chunks, deterministic generation and a small, bounded worker queue. The Babylon demo is a lightweight playtest for scale, movement, biome transitions and sign interactions. Carry over useful fixtures and lessons rather than building a second engine. First prove streaming in a small native scene, then turn on the full **1,024 × 1,024 × 128** voxel world without changing voxel or player scale.
 
-Native Birch is C++20 with SDL3/Vulkan, Jolt and Lua. Windows PC is the primary target; macOS is secondary and Linux is useful for testing. The plan adds a separate native World test scene without replacing the Fabric course. The existing browser Mini remains the house. Keep the existing terrain generator as the reference. A future Birch noise experiment plugs into generation, so performance comparisons can hold the chunking, camera and walk route constant.
+Native Birch uses C++20, SDL3, Jolt and Lua. Windows PC is the primary target, macOS is secondary and Linux is useful for testing. World has its own launcher alongside the Fabric course. The Babylon reference has a house demo. Both the native and WebAssembly editions of Birch Mini use the full World's crossroads column. Keep the existing terrain generator as the reference for noise experiments so comparisons can hold the chunking, camera and walk route constant.
+
+## Crossroads and elevation
+
+The full World should show its relief from the crossroads. Keep the house, garden, signpost, and birch on the shared Mini plaza at elevation 32. A shoulder rises beyond the plaza within the ordinary streaming radius, with the route entrance still visible from the signpost.
+
+- **Birchwood** rises onto a wooded terrace. The forester's lodge sits on a level landing at elevation 70.
+- **Alderfen** descends between enclosing slopes. Reedwater Station anchors the low ground at elevation 22. The pond spur from the main road reaches a shore at elevation 32, above the 20-voxel basin.
+- **Ember Ridge** makes the biggest climb. Cairnwatch sits on an open shoulder at elevation 86, with higher rock above it and a view down the route just walked.
+
+Keep road heights in the authored waypoints. Grade a passable strip across the road width and limit steps to one voxel on the traveled surface. Give bends and structures level landings so the player can stop and look around. Keep the sharper slopes outside these strips. Verify the first view from the plaza, ascent to Cairnwatch, descent into Alderfen, and approach along the pond shore in the native tour.
 
 ## Programming philosophy for world simulation
 

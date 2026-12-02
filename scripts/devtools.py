@@ -103,8 +103,12 @@ def build_manifest(build: Path, config: str) -> dict:
     return data
 
 
-def executable(build: Path, config: str) -> Path:
-    binary = Path(build_manifest(build, config)["executable"])
+def executable(build: Path, config: str, *, world: bool = False) -> Path:
+    manifest = build_manifest(build, config)
+    key = "worldExecutable" if world else "executable"
+    if key not in manifest:
+        raise RuntimeError("World build metadata missing. Reconfigure/build the selected preset first.")
+    binary = Path(manifest[key])
     if not binary.is_file():
         raise RuntimeError(f"Binary missing: {binary}. Build the selected configuration first.")
     return binary

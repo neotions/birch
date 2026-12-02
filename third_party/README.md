@@ -9,13 +9,11 @@ All first-party runtime dependencies are linked statically:
 | SDL3 | 3.2.28 | `SDL3::SDL3` | zlib |
 | Jolt Physics | 5.3.0 | `Jolt::Jolt` | MIT |
 | Lua | 5.4.8 | `Lua::Lua` | MIT |
-| sol2 | 3.3.1 | `sol2::sol2` | MIT |
+| sol2 | 3.5.0 | `sol2::sol2` | MIT |
 | yaml-cpp | 0.8.0 | `yaml-cpp::yaml-cpp` | MIT |
 
-Lua is compiled as C, excluding `lua.c` and `luac.c`; sol2 uses its pinned
-header-only interface without allowing it to fetch another Lua version. sol2's
-v3.3.1 upstream CMake file says 4.0.0 internally; the release archive, tag and hash,
-not that incidental CMake project version, are the pin.
+Lua is compiled as C, excluding `lua.c` and `luac.c`. Birch uses the pinned sol2
+headers directly so sol2 cannot fetch a different Lua version.
 
 Jolt uses single-precision positions and the portable SSE2 baseline on x86.
 AVX-family extensions, debug renderer, profiler, and LTO are disabled. These are

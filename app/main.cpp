@@ -24,7 +24,8 @@ using birch::app::Session;
 namespace {
 std::string jsonQuote(const std::string &value) {
     std::string out = "\"";
-    for (unsigned char c : value) {
+    for (char ch : value) {
+        const auto c = static_cast<unsigned char>(ch);
         if (c == '"')
             out += "\\\"";
         else if (c == '\\')

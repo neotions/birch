@@ -1,6 +1,12 @@
 # Birch 0.0.1
 
-**A small native engine foundation, with Fabric: The Tideline as its first game.**
+**Birch World is the current native playtest.** Explore four biomes in the streamed
+world, or open Mini to visit the crossroads, Cove house, birch, and garden in
+one column. The [World playtest guide](docs/NATIVE_WORLD_PLAYTEST.md) covers launching
+both modes and recording play traces.
+
+World and Mini also have a WebAssembly target that compiles the same C++ world,
+simulation, streaming, and Jolt physics sources. See the [browser build guide](docs/WEB_WORLD.md).
 
 Fabric is an original, finite voxel movement course: turquoise reefs, coral arches,
 six ordered gates, seven collectible pearls, and a golden route with two deliberate
@@ -10,8 +16,8 @@ content; Lua owns the timer, checkpoints, score and run rules.
 This is a working early vertical slice, not a finished general-purpose engine.
 The development workflow targets **Windows x64 first**, then **macOS (Apple
 silicon/Intel)**, with Linux regression support. Windows/Linux use SDL3 GPU Vulkan;
-macOS uses native Metal. Windows/macOS native validation is still pending;
-[see the exact verification status](docs/CROSS_PLATFORM.md). Controls use keyboard
+macOS uses native Metal. The Windows World playtest has run under LLVM-MinGW.
+[See the exact verification status](docs/CROSS_PLATFORM.md). Controls use keyboard
 and mouse. Engine version `0.0.1`, content schema `1` and game API `1` are separate
 contracts.
 
@@ -123,7 +129,9 @@ custom games can use the runtime's `--game` option.
 
 ## Deliberate limits
 
-No streaming, saves, multiplayer, ecology, NPC or projectile implementation yet.
+The Fabric course uses authored terrain. Birch World streams terrain and has a
+small set of named NPCs and a two-zone garden. Saves, multiplayer, general ecology,
+and projectiles are outside this slice.
 No graphical editor, controller support or input remapping. No D3D shader path or completed native Windows/macOS validation yet. Voxel edits are finite synchronous
 transactions, not asynchronous jobs; the game has no interactive terrain-edit
 binding. The narrow Lua bridge is not the full future engine API and is not a

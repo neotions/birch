@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#1c3b36">
+  <title>Birch · World</title>
+  <link rel="stylesheet" href="./game.css">
+</head>
+<body>
+  <main>
+    <canvas id="world" aria-label="Birch first-person game world"></canvas>
+    <div class="hud"><strong id="fps">Birch</strong><span id="diagnostics" hidden></span></div>
+    <div id="reticle" hidden aria-hidden="true"></div>
+    <div id="focus" hidden><strong id="name"></strong><span id="detail"></span></div>
+    <div id="recording" hidden>Recording · F7 to mark</div>
+    <section id="menu" aria-labelledby="title">
+      <h1 id="title">Birch</h1>
+      <nav aria-label="Choose world"><a href="./" id="full">World</a><a href="?mini" id="mini">Mini</a></nav>
+      <p id="description">Start at the crossroads and follow the signposted roads.</p>
+      <p class="controls"><kbd>WASD</kbd> move · Mouse look · <kbd>Space</kbd> jump<br>
+        <kbd>E</kbd> water · <kbd>R</kbd> respawn · <kbd>Esc</kbd> pause<br>
+        <kbd>F6</kbd> record trace · <kbd>F7</kbd> mark · <kbd>[ ]</kbd> field of view</p>
+      <button id="start" disabled>Loading Birch…</button>
+      <button id="trace" hidden>Record trace</button>
+      <a id="standalone" href="./" target="_blank" rel="noopener" hidden>Open in a new tab</a>
+      <p id="status" role="status"></p>
+    </section>
+  </main>
+  <script type="module" src="./play.js"></script>
+</body>
+</html>

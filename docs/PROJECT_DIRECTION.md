@@ -4,15 +4,15 @@
 
 Birch is the native engine. Fabric: The Tideline is its existing timed movement-course demo, not the engine itself. Native C++20 remains the choice: SDL3 GPU (Vulkan on Windows/Linux, Metal on macOS), Jolt physics, YAML data, Lua game rules. Windows x64 comes first. Keep hot loops and resource ownership in the engine rather than Lua. Use RAII, explicit ownership and tests for stale results rather than rewriting in Rust.
 
-Three Roads is the separate Babylon browser playtest. It is useful for trying movement, scale, color and interaction before spending time on native implementation. Mini is the existing house only. Leave the web demo as a prototype, with plain controls, no product branding, a visible FPS readout and optional diagnostics. Preserve believable eye and tree height, walk and jump, and adjustable FOV. If browser reuse becomes valuable, try a single C++ chunk builder/mesher compiled to WebAssembly and compare its output with native fixtures. Babylon can render the result; porting the full graphics/physics stack is a separate decision.
+Three Roads is the separate Babylon browser reference for movement, scale, color and interaction. Native Mini opens the same 32 × 32 × 128 spawn column as the full World, with the Cove house, birch, signpost, and garden. Keep the controls plain, with a visible FPS readout and optional diagnostics. Preserve believable eye and tree height, walk and jump, and adjustable FOV. The [WebAssembly build](WEB_WORLD.md) compiles the current World and Mini simulation, including Jolt and the column workers, with a WebGL 2 presentation.
 
 ## Native World target
 
-1,024 × 1,024 horizontal voxels and 128 vertical voxels. Preserve voxel scale. Start at a signposted crossroads; inspecting a blade should reveal where that road goes. Paths connect 2–3 blended biomes (the browser prototype uses three), each with a landmark structure and two entities. Use three NPC roles across the world, with simple bounded behavior such as patrol, wait and notice; no need for a heavy AI system. Preserve a clear voxel look with subtly blended color and restrained shadows. Do not make dense forests or flashy UI a substitute for legible paths. Traversal should be satisfying on its own: walk, look, turn, jump and explore smoothly, even without a quest.
+1,024 × 1,024 horizontal voxels and 128 vertical voxels, at one-third meter per voxel. Start at a signposted crossroads. Inspect a blade to read the road’s destination. The roads connect Birchwood, Alderfen, and Ember Ridge, each with a landmark and two named NPCs. A spur from Alderfen reaches the multi-column pond biome, which is 20 voxels deep at its deepest point. The NPC roles are patrol, wait, and notice. Looking at a plant or NPC shows its name. Preserve a clear voxel look, subtly blended color, legible paths, and smooth traversal.
 
 ## What is in this branch
 
-The native foundation has a bounded column-demand policy, stale request rejection, fixed-point coefficient-driven garden growth and a headless Jolt fixture that walks out of the crossroads, evicts its collider and returns. It checks exact growth parity against an always-loaded control. The fixture uses prebuilt terrain and drains demand synchronously in the test; it is not a shipping executor or rendered Windows demo. Fabric remains unchanged. Linux Release ran all 10 CTest suites successfully. Windows build/play and GPU frame pacing on this change need separate verification.
+The `world_playtest` launcher uses a deterministic CPU column builder and bounded workers. The engine thread adopts GPU geometry and Jolt colliders incrementally. The garden advances on the simulation clock independently of terrain residency. A headless test uses the live builder, streamer, motor, and garden to exercise eviction and catch-up. See [the native playtest](NATIVE_WORLD_PLAYTEST.md) for launch and verification commands.
 
 ## Read in this order
 
@@ -23,4 +23,4 @@ The native foundation has a bounded column-demand policy, stale request rejectio
 
 ## Next change
 
-Make a small rendered native World scene without changing Fabric's default entry point. Keep the portable chunk builder and the worker/executor separate from per-column SDL/Jolt resource adoption. The existing `Renderer::set_world` repacks all terrain and waits for the GPU, so do not call it for streamed arrivals. First validate budgeted per-column commits, then repeat the same crossroads/garden route on Windows. Use known-input replays to compare collision, return-to-plot state, high-percentile frame times and visible hitches. Keep the wider 1,024 × 1,024 × 128 run as the next acceptance gate, not a claim about the current fixture.
+Keep using the Windows replays to isolate frame-time spikes by stage. Tune the measured bottleneck before adding LOD or more workers. Validate the primary MSVC preset when its compiler and Windows SDK are available.
