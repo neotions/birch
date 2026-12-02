@@ -73,8 +73,8 @@ constexpr std::array kEmberRoute{
 constexpr std::array kCliffRoute{
     kSpawn,
     CellCoord{544, kPlazaGround, 534},
-    CellCoord{576, 40, 534},
-    CellCoord{606, 42, 562},
+    CellCoord{616, 50, 534},
+    CellCoord{630, 49, 562},
     CellCoord{660, 48, 589},
     CellCoord{722, 55, 574},
     CellCoord{777, 63, 537},

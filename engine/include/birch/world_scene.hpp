@@ -58,6 +58,7 @@ class WorldDefinition {
 };
 
 struct BuiltColumn {
+    BuiltColumn() {} // Default-initialize each explicit Chunk constructor.
     ColumnCoord column;
     std::array<Chunk, 16> chunks;
     std::vector<SectionMesh> sections;
