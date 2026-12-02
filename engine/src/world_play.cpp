@@ -199,7 +199,8 @@ void WorldPlay::refresh_figures() {
         const auto appearance = animals[static_cast<size_t>(npc.animal)];
         if (npc.animal != Animal::human) {
             const auto cell = cell_at(point);
-            point.y = static_cast<float>(definition_.ground_height(cell.x, cell.z)) * kWorldVoxelSize;
+            point.y =
+                static_cast<float>(definition_.ground_height(cell.x, cell.z)) * kWorldVoxelSize;
             coat = appearance.coat;
         }
         if (!entities_.setPosition(npcs_[i], point))
