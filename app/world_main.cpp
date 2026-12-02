@@ -22,7 +22,7 @@ using app::WorldRoute;
 using Clock = std::chrono::steady_clock;
 
 struct Options {
-    bool mini{}, replay{}, tour{};
+    bool mini{}, replay{}, sprintReplay{}, tour{};
     int frames{};
     std::filesystem::path capture, trace;
 };
@@ -35,7 +35,10 @@ Options parse(int argc, char *argv[]) {
             options.mini = true;
         else if (option == "--replay")
             options.replay = true;
-        else if (option == "--tour")
+        else if (option == "--sprint-replay") {
+            options.replay = true;
+            options.sprintReplay = true;
+        } else if (option == "--tour")
             options.tour = true;
         else if (option == "--capture" && i + 1 < argc)
             options.capture = path_from_utf8(argv[++i]);
@@ -340,7 +343,8 @@ int play_world(const Options &options) {
             if (options.replay && pass == Pass::idle && idleTiming &&
                 play.time() - tickStart >= 240) {
                 endPass("idle", stats);
-                route.emplace(app::garden_route(play.definition(), options.mini, true));
+                route.emplace(app::garden_route(play.definition(), options.mini, true),
+                              options.sprintReplay);
                 pass = Pass::cold;
                 lastStop = 0;
                 lastStopTick = play.time();
@@ -355,7 +359,8 @@ int play_world(const Options &options) {
                     if (!options.mini && (!evicted || !returned))
                         throw std::runtime_error(
                             "World replay did not evict and revisit the garden");
-                    route.emplace(app::garden_route(play.definition(), options.mini, false));
+                    route.emplace(app::garden_route(play.definition(), options.mini, false),
+                                  options.sprintReplay);
                     pass = Pass::warm;
                     lastStop = 0;
                     lastStopTick = play.time();
@@ -462,8 +467,9 @@ int play_world(const Options &options) {
 int main(int argc, char *argv[]) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout << "world_playtest [--mini] [--replay | --tour] [--frames N] "
-                         "[--capture FILE] [--trace FILE]\n";
+            std::cout
+                << "world_playtest [--mini] [--replay | --sprint-replay | --tour] [--frames N] "
+                   "[--capture FILE] [--trace FILE]\n";
             return 0;
         }
         return play_world(parse(argc, argv));

@@ -55,3 +55,6 @@ entry point and uses the authored world path.
 Hold either Shift key to sprint. Escape pauses and dims the scene. While paused,
 1 toggles FPS, 2 cycles window resolution, 3 cycles the frame-rate cap, and
 4 cycles visible distance. Escape resumes. V-sync configuration is deferred.
+
+Use `scripts/run.py --world --sprint-replay` for repeated, timed garden routes
+with sprint held. Compare with the walking replay on the same hardware.

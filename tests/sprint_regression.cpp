@@ -37,3 +37,43 @@ TEST(WorldSettings, BoundedIndependentChoices) {
     EXPECT_EQ(settings.sizes[settings.resolution].width, 1280);
     EXPECT_TRUE(settings.showFps);
 }
+
+#include "../app/world_route.hpp"
+#include <thread>
+TEST(Sprint, StreamedGardenRoundTrip) {
+    WorldPlay play;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+        play.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(play.ready());
+    app::WorldRoute route(app::garden_route(play.definition(), false, true), true);
+    GardenPlot control(kWorldCrop, 6, 0);
+    bool evicted = false, returned = false;
+    while (!route.finished() && std::chrono::steady_clock::now() < deadline &&
+           play.time() < 12000) {
+        play.pump();
+        if (!play.plot_visible())
+            evicted = true;
+        else if (evicted)
+            returned = true;
+        auto before = play.time();
+        bool wet = route.watered();
+        route.step(play);
+        if (!wet && route.watered())
+            control.setWatered(0, true, before);
+        control.advanceTo(play.time());
+        if (play.time() % 4 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(route.finished());
+    EXPECT_TRUE(returned);
+    EXPECT_TRUE(route.watered());
+    while (play.time() % 12 != 0)
+        play.tick({});
+    control.advanceTo(play.time());
+    for (size_t half = 0; half < 2; ++half)
+        for (size_t i = 0; i < 6; ++i)
+            EXPECT_EQ(play.garden().growthUnits(half, i), control.growthUnits(half, i));
+}
