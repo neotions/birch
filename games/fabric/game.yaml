@@ -1,0 +1,17 @@
+schema_version: 1
+api_version: 1
+id: birch:fabric
+title: fabric / The Tideline
+entry_script: scripts/game.lua
+world:
+  voxel_size_m: 1.0
+  map: maps/reef_run.yaml
+simulation:
+  fixed_hz: 120
+player:
+  motor: definitions/player_motor.yaml
+  camera:
+    fov_deg: 78
+    follow_distance_m: 5.5
+    follow_height_m: 2.0
+    mouse_sensitivity: 0.0024

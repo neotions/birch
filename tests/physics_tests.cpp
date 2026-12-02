@@ -1,0 +1,330 @@
+#include "birch/content.hpp"
+#include "birch/physics.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace birch;
+constexpr float tick = 1.0F / 120.0F;
+void require(bool pass, const std::string &message) {
+    if (!pass)
+        throw std::runtime_error(message);
+}
+void near(float actual, float expected, float tolerance, const std::string &message) {
+    require(std::abs(actual - expected) <= tolerance, message +
+                                                          ": actual=" + std::to_string(actual) +
+                                                          " expected=" + std::to_string(expected));
+}
+void quad(SectionMesh &mesh, Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal) {
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (Vec3 p : {a, b, c, d})
+        mesh.vertices.push_back({p, normal, {}, 1});
+    for (auto index : {0U, 1U, 2U, 0U, 2U, 3U})
+        mesh.indices.push_back(base + index);
+    for (Vec3 p : {a, b, c, d})
+        mesh.collisionVertices.push_back(p);
+    for (auto index : {0U, 1U, 2U, 0U, 2U, 3U})
+        mesh.collisionIndices.push_back(base + index);
+}
+SectionMesh box(Vec3 low, Vec3 high, SectionCoord section = {}) {
+    SectionMesh mesh;
+    mesh.section = section;
+    mesh.revision = 1;
+    const float x = low.x, y = low.y, z = low.z;
+    const float X = high.x, Y = high.y, Z = high.z;
+    quad(mesh, {x, Y, z}, {x, Y, Z}, {X, Y, Z}, {X, Y, z}, {0, 1, 0});
+    quad(mesh, {x, y, z}, {X, y, z}, {X, y, Z}, {x, y, Z}, {0, -1, 0});
+    quad(mesh, {x, y, z}, {x, y, Z}, {x, Y, Z}, {x, Y, z}, {-1, 0, 0});
+    quad(mesh, {X, y, z}, {X, Y, z}, {X, Y, Z}, {X, y, Z}, {1, 0, 0});
+    quad(mesh, {x, y, z}, {x, Y, z}, {X, Y, z}, {X, y, z}, {0, 0, -1});
+    quad(mesh, {x, y, Z}, {X, y, Z}, {X, Y, Z}, {x, Y, Z}, {0, 0, 1});
+    return mesh;
+}
+SectionMesh ramp(float run, float rise, SectionCoord section) {
+    SectionMesh mesh;
+    mesh.section = section;
+    mesh.revision = 1;
+    quad(mesh, {0, 0, -3}, {0, 0, 3}, {run, rise, 3}, {run, rise, -3}, normalized({-rise, run, 0}));
+    quad(mesh, {0, -1, -3}, {run, -1, -3}, {run, -1, 3}, {0, -1, 3}, {0, -1, 0});
+    quad(mesh, {0, -1, -3}, {0, -1, 3}, {0, 0, 3}, {0, 0, -3}, {-1, 0, 0});
+    quad(mesh, {run, -1, -3}, {run, rise, -3}, {run, rise, 3}, {run, -1, 3}, {1, 0, 0});
+    quad(mesh, {0, -1, -3}, {0, 0, -3}, {run, rise, -3}, {run, -1, -3}, {0, 0, -1});
+    quad(mesh, {0, -1, 3}, {run, -1, 3}, {run, rise, 3}, {0, 0, 3}, {0, 0, 1});
+    return mesh;
+}
+void floor(PhysicsWorld &world) {
+    world.set_section_mesh(box({-64, -1, -16}, {64, 0, 16}));
+}
+void advance(CharacterMotor &motor, int count, MotorInput input = {}) {
+    for (int i = 0; i < count; ++i)
+        motor.fixed_step(input);
+}
+void floor_acceleration_braking() {
+    PhysicsWorld world;
+    floor(world);
+    CharacterMotor motor(world, {}, {0, 4, 0});
+    advance(motor, 240);
+    near(motor.position().y, 0, 0.04F, "capsule settles on floor");
+    require(motor.grounded(), "capsule is grounded after falling");
+    advance(motor, 120, {{1, 0, 0}, false});
+    require(motor.position().x > 6.0F, "ground acceleration reaches useful speed");
+    near(motor.velocity().x, 7.0F, 0.05F, "ground maximum speed");
+    advance(motor, 120);
+    near(motor.velocity().x, 0, 0.01F, "braking stops motion");
+    require(motor.teleport({0, 0, 0}), "restart destination accepts floor contact");
+    require(motor.velocity() == Vec3{}, "restart clears velocity");
+}
+void jump_and_buffer() {
+    PhysicsWorld world;
+    floor(world);
+    CharacterMotor motor(world, {}, {0, 0, 0});
+    motor.fixed_step({{}, true});
+    require(motor.velocity().y > 7.0F && !motor.grounded(), "jump launches immediately");
+    float apex = motor.position().y;
+    for (int i = 0; i < 150; ++i) {
+        motor.fixed_step({{}, i == 15}); // A second air press must not double-jump.
+        apex = std::max(apex, motor.position().y);
+    }
+    near(apex, 1.3F, 0.08F,
+         "jump height derives from configured gravity; air presses cannot double-jump");
+    require(motor.grounded(), "jump lands");
+    require(motor.teleport({0, 0.10F, 0}), "buffer test start");
+    motor.fixed_step({{}, true});
+    bool launched = false;
+    for (int i = 0; i < 30; ++i) {
+        motor.fixed_step({});
+        if (motor.velocity().y > 5.0F)
+            launched = true;
+    }
+    require(launched, "jump press before landing is buffered");
+}
+void seams_wall_and_stairs() {
+    PhysicsWorld world;
+    world.set_section_mesh(box({-24, -1, -8}, {0, 0, 8}, {-1, 0, 0}));
+    world.set_section_mesh(box({0, -1, -8}, {24, 0, 8}, {0, 0, 0}));
+    CharacterMotor motor(world, {}, {-4, 0, 0});
+    advance(motor, 180, {{1, 0, 0}, false});
+    require(motor.position().x > 5.0F, "character traverses section seam");
+    near(motor.position().y, 0, 0.04F, "seam does not lift or drop character");
+
+    world.set_section_mesh(box({9, 0, -3}, {10, 3, 3}, {1, 0, 0}));
+    advance(motor, 180, {{1, 0, 0}, false});
+    require(motor.position().x <= 8.67F, "wall blocks capsule radius");
+    const auto before = motor.position();
+    require(!motor.teleport({9.5F, 0, 0}), "teleport inside a wall rejected");
+    require(motor.position() == before, "blocked teleport preserves position");
+
+    world.remove_section({1, 0, 0});
+    world.set_section_mesh(box({3, 0, -3}, {8, 0.25F, 3}, {1, 0, 0}));
+    require(motor.teleport({0, 0, 0}), "reset for step");
+    advance(motor, 96, {{1, 0, 0}, false});
+    require(motor.position().x > 4.0F,
+            "small step is climbable x=" + std::to_string(motor.position().x) +
+                " y=" + std::to_string(motor.position().y));
+    near(motor.position().y, 0.25F, 0.05F, "small step has correct height");
+    world.remove_section({1, 0, 0});
+    world.set_section_mesh(box({3, 0, -3}, {8, 1, 3}, {1, 0, 0}));
+    require(motor.teleport({0, 0, 0}), "reset for meter block");
+    advance(motor, 180, {{1, 0, 0}, false});
+    require(motor.position().x <= 2.67F && motor.position().y < 0.10F,
+            "one-meter block is not silently auto-stepped");
+    motor.fixed_step({{1, 0, 0}, true});
+    advance(motor, 55, {{1, 0, 0}, false});
+    require(motor.position().x > 3.2F && motor.position().y > 0.95F,
+            "one-meter block can be deliberately jumped onto x=" +
+                std::to_string(motor.position().x) + " y=" + std::to_string(motor.position().y) +
+                " vy=" + std::to_string(motor.velocity().y));
+}
+void slope_limits() {
+    PhysicsWorld world;
+    floor(world);
+    world.set_section_mesh(ramp(6, 2, {1, 0, 0}));
+    CharacterMotor motor(world, {}, {-2, 0, 0});
+    advance(motor, 120, {{1, 0, 0}, false});
+    require(motor.position().x > 3 && motor.position().y > 1,
+            "walkable slope permits upward movement");
+    world.remove_section({1, 0, 0});
+    world.set_section_mesh(ramp(3, 6, {1, 0, 0}));
+    require(motor.teleport({-2, 0, 0}), "reset for steep slope");
+    advance(motor, 180, {{1, 0, 0}, false});
+    require(motor.position().x < 0.5F && motor.position().y < 0.5F,
+            "slope above configured angle blocks climbing");
+}
+void ceiling_and_camera() {
+    PhysicsWorld world;
+    floor(world);
+    world.set_section_mesh(box({-2, 2.4F, -2}, {2, 3.4F, 2}, {0, 1, 0}));
+    CharacterMotor motor(world, {}, {0, 0, 0});
+    motor.fixed_step({{}, true});
+    float apex = 0;
+    for (int i = 0; i < 120; ++i) {
+        motor.fixed_step({});
+        apex = std::max(apex, motor.position().y);
+    }
+    require(apex < 0.63F && motor.grounded(),
+            "ceiling collision cancels upward velocity and lands");
+    world.set_section_mesh(box({3, 0, -4}, {4, 6, 4}, {1, 0, 0}));
+    const Vec3 safe = world.camera_sweep({0, 1.5F, 0}, {6, 1.5F, 0}, 0.25F);
+    require(safe.x > 2.5F && safe.x < 2.76F,
+            "camera sphere stops before wall with radius clearance");
+    const Vec3 unobstructed = world.camera_sweep({0, 1.5F, 0}, {-6, 1.5F, 0});
+    near(unobstructed.x, -6, 0.001F, "camera gets full distance when unobstructed");
+    const auto hit = world.raycast({0, 1.5F, 0}, {6, 0, 0});
+    require(hit.has_value(), "native ray hits wall");
+    near(hit->position.x, 3, 0.001F, "native ray reports surface");
+    near(hit->normal.x, -1, 0.001F, "native ray reports outward normal");
+}
+void coyote_and_revision() {
+    PhysicsWorld world;
+    auto ledge = box({-8, -1, -8}, {0, 0, 8});
+    world.set_section_mesh(ledge);
+    CharacterMotor motor(world, {}, {-2, 0, 0});
+    bool left_floor = false;
+    for (int i = 0; i < 120; ++i) {
+        motor.fixed_step({{1, 0, 0}, false});
+        if (!motor.grounded()) {
+            left_floor = true;
+            break;
+        }
+    }
+    require(left_floor, "coyote test leaves ledge");
+    advance(motor, 2, {{1, 0, 0}, false});
+    motor.fixed_step({{1, 0, 0}, true});
+    require(motor.velocity().y > 7, "coyote jump succeeds shortly after leaving ground");
+    require(motor.teleport({-2, 0, 0}), "reset for expired coyote window");
+    for (int i = 0; i < 120; ++i) {
+        motor.fixed_step({{1, 0, 0}, false});
+        if (!motor.grounded())
+            break;
+    }
+    advance(motor, 20, {{1, 0, 0}, false});
+    motor.fixed_step({{1, 0, 0}, true});
+    require(motor.velocity().y < 0, "coyote jump expires instead of granting midair jumps");
+    auto replacement = box({-8, -1, -8}, {0, 1, 8});
+    replacement.revision = 2;
+    require(world.set_section_mesh(replacement), "new collider revision is accepted");
+    require(!world.set_section_mesh(ledge), "stale collider revision is rejected");
+    auto hit = world.raycast({-2, 4, 0}, {0, -8, 0});
+    require(hit.has_value(), "replacement ray hits");
+    near(hit->position.y, 1, 0.001F, "ray sees same committed replacement terrain");
+    const auto before = motor.position();
+    require(!motor.teleport({-2, -0.8F, 0}), "enclosed or overlapping terrain spawn rejected");
+    require(motor.position() == before, "invalid teleport is atomic");
+}
+Vec3 render_rate_run(double render_dt) {
+    PhysicsWorld world;
+    floor(world);
+    CharacterMotor motor(world, {}, {0, 0, 0});
+    double accumulator = 0;
+    int ticks = 0;
+    while (ticks < 480) {
+        accumulator += render_dt;
+        while (accumulator + 1.0e-12 >= 1.0 / 120.0 && ticks < 480) {
+            MotorInput input{{ticks < 300 ? 1.0F : 0.0F, 0, 0}, ticks == 60 || ticks == 200};
+            motor.fixed_step(input, tick);
+            accumulator -= 1.0 / 120.0;
+            ++ticks;
+        }
+    }
+    return motor.position();
+}
+void voxel_collision_materials_and_edits() {
+    auto materials = MaterialRegistry::defaults();
+    const auto decoration = materials.add({"test:decoration", {}, false, true});
+    const auto invisible = materials.add({"test:invisible_wall", {}, true, false});
+    World voxels(materials);
+    std::vector<VoxelEdit> edits;
+    for (int x = -20; x <= 40; ++x)
+        for (int z = -3; z <= 3; ++z)
+            edits.push_back({{x, -1, z}, 1, {}});
+    require(voxels.edit(edits).ok, "voxel test floor commit");
+    PhysicsWorld physics;
+    for (const auto &[key, mesh] : voxels.meshes()) {
+        (void)key;
+        physics.set_section_mesh(mesh);
+    }
+    CharacterMotor motor(physics, {}, {-4, 0, 0});
+    advance(motor, 660, {{1, 0, 0}, false});
+    require(motor.position().x > 32 && motor.grounded(),
+            "actual voxel meshes cross zero/16/32 section and chunk seams");
+    near(motor.position().y, 0, 0.04F, "actual voxel section seams remain level");
+    edits.clear();
+    for (int y = 0; y < 4; ++y)
+        for (int z = -2; z <= 2; ++z) {
+            edits.push_back({{2, y, z}, decoration, {}});
+            edits.push_back({{3, y, z}, invisible, {}});
+        }
+    auto result = voxels.edit(edits);
+    require(result.ok, "mixed solidity edit commit");
+    for (const auto key : result.rebuiltSections) {
+        if (const auto *mesh = voxels.mesh(key))
+            physics.set_section_mesh(*mesh);
+        else
+            physics.remove_section(key);
+    }
+    require(motor.teleport({0, 0, 0}), "mixed materials reset");
+    advance(motor, 120, {{1, 0, 0}, false});
+    require(motor.position().x > 2.5F && motor.position().x < 2.67F,
+            "visible decoration is traversable and invisible solid wall still blocks");
+    for (auto &edit : edits)
+        edit.material = 0;
+    result = voxels.edit(edits);
+    require(result.ok, "wall removal commits");
+    for (const auto key : result.rebuiltSections) {
+        if (const auto *mesh = voxels.mesh(key))
+            physics.set_section_mesh(*mesh);
+        else
+            physics.remove_section(key);
+    }
+    advance(motor, 120, {{1, 0, 0}, false});
+    require(motor.position().x > 8, "removed collision section no longer blocks motion");
+}
+void repeatability_and_invalid_values() {
+    const Vec3 slow = render_rate_run(1.0 / 30.0);
+    const Vec3 normal = render_rate_run(1.0 / 60.0);
+    const Vec3 fast = render_rate_run(1.0 / 144.0);
+    require(length(slow - normal) < 1.0e-5F && length(slow - fast) < 1.0e-5F,
+            "identical fixed-tick inputs agree at 30/60/144Hz render cadence");
+    PhysicsWorld world;
+    floor(world);
+    CharacterMotor motor(world, {}, {0, 0, 0});
+    bool rejected = false;
+    try {
+        motor.fixed_step({{std::numeric_limits<float>::quiet_NaN(), 0, 0}, false});
+    } catch (const std::invalid_argument &) {
+        rejected = true;
+    }
+    require(rejected, "non-finite input is rejected");
+    rejected = false;
+    try {
+        motor.fixed_step({}, 0.5F);
+    } catch (const std::invalid_argument &) {
+        rejected = true;
+    }
+    require(rejected, "unbounded timestep is rejected");
+}
+} // namespace
+
+int main() {
+    try {
+        floor_acceleration_braking();
+        jump_and_buffer();
+        seams_wall_and_stairs();
+        slope_limits();
+        ceiling_and_camera();
+        coyote_and_revision();
+        voxel_collision_materials_and_edits();
+        repeatability_and_invalid_values();
+        std::cout << "physics tests passed: floor, acceleration, braking, jump, buffer, coyote, "
+                     "seam, wall, step, slopes, ceiling, teleport, camera, revision, voxel "
+                     "solidity/edit integration, render cadence\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << "physics test failed: " << e.what() << '\n';
+        return 1;
+    }
+}

@@ -1,0 +1,19 @@
+# Local build/tool/dependency caches, not authored source.
+/build/
+/.deps/
+/.tools/
+/third_party/archives/
+/artifacts/
+*.log
+__pycache__/
+*.py[cod]
+compile_commands.json
+
+# Editor/host state.
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Shipped .spv files are intentionally tracked alongside shader source.

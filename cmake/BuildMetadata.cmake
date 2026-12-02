@@ -1,0 +1,58 @@
+# Stable target locations and machine-readable metadata for Python entry points.
+# The config suffix handles Visual Studio, Xcode and Ninja Multi-Config without
+# teaching scripts generator-specific executable names or directories.
+set(_birch_runtime_dir "${CMAKE_BINARY_DIR}")
+if(CMAKE_CONFIGURATION_TYPES)
+  string(APPEND _birch_runtime_dir "/$<CONFIG>")
+endif()
+foreach(_target fabric render_tests)
+  if(TARGET ${_target})
+    set_target_properties(${_target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_birch_runtime_dir}")
+  endif()
+endforeach()
+
+# This marker only exists in the development output. No symlink privilege is
+# needed on Windows, and editing YAML/Lua immediately affects the next reload.
+# Never install it: installed/relocated packages must use their own assets.
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:fabric>/birch-development-root.txt"
+  CONTENT "${CMAKE_SOURCE_DIR}\n")
+
+function(_birch_json_string output value)
+  string(REPLACE "\\" "\\\\" value "${value}")
+  string(REPLACE "\"" "\\\"" value "${value}")
+  string(REPLACE "\n" "\\n" value "${value}")
+  string(REPLACE "\r" "\\r" value "${value}")
+  string(REPLACE "\t" "\\t" value "${value}")
+  set(${output} "\"${value}\"" PARENT_SCOPE)
+endfunction()
+set(_birch_manifest "{}")
+string(JSON _birch_manifest SET "${_birch_manifest}" schemaVersion 1)
+set(_birch_processor "${CMAKE_SYSTEM_PROCESSOR}")
+if(CMAKE_GENERATOR_PLATFORM)
+  set(_birch_processor "${CMAKE_GENERATOR_PLATFORM}")
+elseif(APPLE AND CMAKE_OSX_ARCHITECTURES)
+  set(_birch_processor "${CMAKE_OSX_ARCHITECTURES}")
+endif()
+set(_birch_render_tests "")
+if(TARGET render_tests)
+  set(_birch_render_tests "${_birch_runtime_dir}/render_tests${CMAKE_EXECUTABLE_SUFFIX}")
+endif()
+macro(_birch_manifest_field key value)
+  _birch_json_string(_json "${value}")
+  string(JSON _birch_manifest SET "${_birch_manifest}" "${key}" "${_json}")
+endmacro()
+_birch_manifest_field(configuration "$<CONFIG>")
+_birch_manifest_field(executable "${_birch_runtime_dir}/fabric${CMAKE_EXECUTABLE_SUFFIX}")
+_birch_manifest_field(renderTests "${_birch_render_tests}")
+_birch_manifest_field(sourceDir "${CMAKE_SOURCE_DIR}")
+_birch_manifest_field(binaryDir "${CMAKE_BINARY_DIR}")
+_birch_manifest_field(platform "${CMAKE_SYSTEM_NAME}")
+_birch_manifest_field(processor "${_birch_processor}")
+_birch_manifest_field(compiler "${CMAKE_CXX_COMPILER}")
+_birch_manifest_field(compilerId "${CMAKE_CXX_COMPILER_ID}")
+_birch_manifest_field(compilerVersion "${CMAKE_CXX_COMPILER_VERSION}")
+_birch_manifest_field(generator "${CMAKE_GENERATOR}")
+_birch_manifest_field(osxDeploymentTarget "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+_birch_manifest_field(msvcRuntime "${CMAKE_MSVC_RUNTIME_LIBRARY}")
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/birch-build-$<CONFIG>.json"
+  CONTENT "${_birch_manifest}\n")

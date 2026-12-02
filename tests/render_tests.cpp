@@ -1,0 +1,124 @@
+#include "birch/path.hpp"
+#include "birch/render.hpp"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace birch;
+using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+
+void require(bool pass, const std::string &message) {
+    if (!pass)
+        throw std::runtime_error(message);
+}
+Surface capture(Renderer &renderer, const std::filesystem::path &path) {
+    renderer.capture(path);
+    Surface result(SDL_LoadBMP(path_to_utf8(path).c_str()), SDL_DestroySurface);
+    require(bool(result), "read render capture: " + std::string(SDL_GetError()));
+    return result;
+}
+std::array<int, 4> pixel(SDL_Surface *surface, int x, int y) {
+    Uint8 r = 0, g = 0, b = 0, a = 0;
+    require(SDL_ReadSurfacePixel(surface, x, y, &r, &g, &b, &a), "read capture pixel");
+    return {r, g, b, a};
+}
+void expect(SDL_Surface *surface, int x, int y, std::array<int, 4> expected,
+            const std::string &label, int tolerance = 2) {
+    const auto actual = pixel(surface, x, y);
+    for (std::size_t c = 0; c < actual.size(); ++c)
+        require(std::abs(actual[c] - expected[c]) <= tolerance,
+                label + ": channel " + std::to_string(c) + " = " + std::to_string(actual[c]) +
+                    ", expected " + std::to_string(expected[c]));
+}
+void quad(DrawList &list, Vec3 origin, float depth, float radius, Color color, bool reversed) {
+    const std::array<Vec3, 4> corners = {{{-radius, -radius, depth},
+                                          {radius, -radius, depth},
+                                          {radius, radius, depth},
+                                          {-radius, radius, depth}}};
+    constexpr std::array<int, 6> front = {0, 1, 2, 0, 2, 3}, back = {0, 2, 1, 0, 3, 2};
+    for (int index : reversed ? back : front)
+        list.vertices.push_back(
+            {origin + corners[static_cast<std::size_t>(index)], {0, 0, -1}, color});
+}
+void ui_contract(Renderer &renderer, const std::filesystem::path &output) {
+    const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
+    renderer.draw(camera, {}, {}); // Acquire the native window's actual drawable size.
+    const int w = renderer.width(), h = renderer.height();
+    require(w >= 32 && h >= 32, "render target is large enough for pixel tests");
+    const float halfW = static_cast<float>(w) / 2, halfH = static_cast<float>(h) / 2;
+    DrawList ui;
+    ui.rect(0, 0, halfW, halfH, {1, 0, 0, 1});
+    ui.rect(halfW, 0, halfW, halfH, {0, 1, 0, 1});
+    ui.rect(0, halfH, halfW, halfH, {0, 0, 1, 1});
+    ui.rect(halfW, halfH, halfW, halfH, {1, 1, 0, 1});
+    ui.rect(2, 2, 12, 12, {1, 1, 1, 0.5F});
+    renderer.draw(camera, {}, ui);
+    auto image = capture(renderer, output / "renderer-ui.bmp");
+    expect(image.get(), w / 4, h / 4, {255, 0, 0, 255}, "top-left red / +Y screen convention");
+    expect(image.get(), 3 * w / 4, h / 4, {0, 255, 0, 255}, "top-right green / vertex attributes");
+    expect(image.get(), w / 4, 3 * h / 4, {0, 0, 255, 255}, "bottom-left blue / uniform matrix");
+    expect(image.get(), 3 * w / 4, 3 * h / 4, {255, 255, 0, 255}, "bottom-right / UI unlit flag");
+    expect(image.get(), 8, 8, {255, 128, 128, 255}, "source-alpha blend");
+}
+void world_contract(Renderer &renderer, const std::filesystem::path &output, bool reversed) {
+    // Translation exercises the entire column-major matrix and eye uniform.
+    // A distant, fractional world origin makes an incorrect eye-buffer offset
+    // visible as fog, without sampling a deliberately darkened voxel edge.
+    const Vec3 eye{50.25F, 30.25F, -70.25F};
+    const CameraView camera{eye, eye + Vec3{0, 0, 1}, 90};
+    DrawList scene, ui;
+    quad(scene, eye, 2, 0.8F, {1, 0, 0, 1}, reversed);
+    quad(scene, eye, 4, 1.6F, {0, 0, 1, 1}, reversed);     // Drawn later but behind red.
+    quad(scene, eye, 0.03F, 0.8F, {0, 1, 0, 1}, reversed); // Before the near plane.
+    quad(scene, eye, -2, 0.8F, {0, 1, 0, 1}, reversed);    // Behind the camera.
+    ui.rect(0, 0, 16, 16, {1, 1, 1, 1});
+    renderer.draw(camera, scene, ui);
+    auto image = capture(
+        renderer, output / (reversed ? "renderer-world-back.bmp" : "renderer-world-front.bmp"));
+    const auto center = pixel(image.get(), renderer.width() / 2, renderer.height() / 2);
+    require(center[0] >= 185 && center[0] <= 191 && center[1] < 3 && center[2] < 3,
+            "lit red foreground survives depth test, near clipping and either winding; got " +
+                std::to_string(center[0]) + "," + std::to_string(center[1]) + "," +
+                std::to_string(center[2]));
+    expect(image.get(), 8, 8, {255, 255, 255, 255}, "HUD draws unlit after world uniforms");
+    const auto skyTop = pixel(image.get(), renderer.width() - 8, 8);
+    const auto skyBottom = pixel(image.get(), renderer.width() - 8, renderer.height() - 8);
+    require(skyTop[0] < skyBottom[0] && skyTop[1] < skyBottom[1],
+            "sky gradient retains top-to-bottom orientation");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc != 3) {
+        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY\n";
+        return 2;
+    }
+    try {
+        const auto output = path_from_utf8(argv[2]);
+        std::filesystem::create_directories(output);
+        Renderer renderer("Birch renderer regression", path_from_utf8(argv[1]), 256, 192);
+#if defined(SDL_PLATFORM_MACOS)
+        require(std::string(renderer.driver()) == "metal", "native macOS driver is Metal");
+#else
+        require(std::string(renderer.driver()) == "vulkan", "Windows/Linux driver is Vulkan");
+#endif
+        ui_contract(renderer, output);
+        world_contract(renderer, output, false);
+        world_contract(renderer, output, true);
+        std::cout << "PASS: renderer " << renderer.driver()
+                  << " shader attributes, uniform layout, orientation, lighting, depth, winding, "
+                     "HUD and alpha blending\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "FAIL: renderer " << error.what() << '\n';
+        return 1;
+    }
+}

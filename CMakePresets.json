@@ -1,0 +1,57 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {"major": 3, "minor": 25, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release (Ninja, native compiler)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "BUILD_TESTING": "ON", "BIRCH_SANITIZE": "OFF"}
+    },
+    {
+      "name": "debug",
+      "inherits": "release",
+      "displayName": "Debug (Ninja, native compiler)",
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}
+    },
+    {
+      "name": "sanitize",
+      "inherits": "debug",
+      "displayName": "ASan + UBSan (Linux/macOS GCC/Clang)",
+      "binaryDir": "${sourceDir}/build/sanitize",
+      "condition": {"type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows"},
+      "cacheVariables": {"BIRCH_SANITIZE": "ON"}
+    },
+    {
+      "name": "windows-release",
+      "displayName": "Windows x64 Release (Visual Studio 2022)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/windows-release",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
+      "cacheVariables": {"BUILD_TESTING": "ON", "BIRCH_SANITIZE": "OFF", "CMAKE_CONFIGURATION_TYPES": "Debug;Release"}
+    },
+    {
+      "name": "windows-debug",
+      "inherits": "windows-release",
+      "displayName": "Windows x64 Debug (Visual Studio 2022)",
+      "binaryDir": "${sourceDir}/build/windows-debug"
+    }
+  ],
+  "buildPresets": [
+    {"name": "release", "configurePreset": "release", "configuration": "Release", "jobs": 4},
+    {"name": "debug", "configurePreset": "debug", "configuration": "Debug", "jobs": 4},
+    {"name": "sanitize", "configurePreset": "sanitize", "configuration": "Debug", "jobs": 4},
+    {"name": "windows-release", "configurePreset": "windows-release", "configuration": "Release", "jobs": 4},
+    {"name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Debug", "jobs": 4}
+  ],
+  "testPresets": [
+    {"name": "release", "configurePreset": "release", "configuration": "Release", "output": {"outputOnFailure": true}},
+    {"name": "debug", "configurePreset": "debug", "configuration": "Debug", "output": {"outputOnFailure": true}},
+    {"name": "sanitize", "configurePreset": "sanitize", "configuration": "Debug", "output": {"outputOnFailure": true}},
+    {"name": "windows-release", "configurePreset": "windows-release", "configuration": "Release", "output": {"outputOnFailure": true}},
+    {"name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Debug", "output": {"outputOnFailure": true}}
+  ]
+}

@@ -1,0 +1,76 @@
+# Cross-platform tooling status
+
+Updated 2026-10-02. Windows x64 is the primary development/runtime target; macOS
+Apple silicon/Intel is secondary. This change removes known platform blockers but
+**does not yet establish that native Windows/macOS builds or gameplay pass**.
+Those runs remain required, and the CI definition has not been remotely executed.
+
+## Implemented
+
+- Pinned, SHA256-verified CMake/Ninja/clang-format wheels for Windows x64, macOS
+  arm64/x64 and Linux x64; Python bootstrap needs no privileged symlinks
+- Python build/check/run/package helpers without a Bash dependency with platform-aware executable
+  discovery, native tool paths and explicit nonzero failure propagation
+- Visual Studio 2022 x64 Release/Debug presets and matching build/CTest configs;
+  one static MSVC CRT policy across all statically linked dependencies
+- CMake-generated configuration/executable metadata for multi-config generators
+- Live development asset lookup without source symlinks or stale copied game files;
+  installed packages omit the development-root marker
+- UTF-8 command-line/content/filesystem handling and locale-independent decimal
+  validation compatible with Apple standard libraries
+- Explicit Windows/Linux Vulkan SPIR-V and macOS native Metal MSL paths;
+  uniform/vertex-layout assertions and a shared pixel-based renderer regression
+- Windows ZIP/CMD/PowerShell, macOS tar.gz/.command and Linux tar.gz/.sh packages;
+  extracted-archive checksum and unrelated-directory execution checks
+- Windows Release/Debug, macOS arm64/Intel Release and Linux Release/sanitizer CI;
+  checkout directories contain spaces, and workflow has no publication step
+
+## Actually executed on this Linux host
+
+Host: Debian 13 x86_64, GCC 14.2, Python 3.12.14, CMake 3.31.6, pinned Ninja and
+clang-format 20.1.8. Graphics: Vulkan via optional local Mesa Lavapipe.
+
+| Check | Result |
+| --- | --- |
+| Native bootstrap and verified offline replay | Passed |
+| Tooling unit tests (platform selection, .exe lookup, argument vectors, manifest/config, launchers, archives, checksums) | 18 passed |
+| Release aggregate, formatting and Python syntax | Passed |
+| Release CTest | 8/8 passed |
+| ASan + UBSan CTest | 8/8 passed with leak detection disabled |
+| Ninja Multi-Config metadata fixture, Release and Debug, Unicode/space paths | Passed |
+| Native content decimal/locale and Unicode path/diagnostic regressions | Passed |
+| Pixel-level Vulkan renderer regression | Passed |
+| First-person, follow and orbit GPU captures | Passed; visually inspected |
+| Both shipped SPIR-V modules | Validation passed |
+| Fresh standalone dependency and GPU clear/readback smoke build | Passed |
+| Native package and extracted launcher/checksums in path with spaces | Passed |
+| Run wrapper from unrelated working directory and CLI failure propagation | Passed |
+| Missing packaged shader in Unicode path | Correct failure; no source fallback |
+
+LeakSanitizer itself fails during teardown because this host is ptrace-restricted.
+The sanitizer run used `ASAN_OPTIONS=detect_leaks=0`; it is not leak coverage.
+Third-party libraries are not fully instrumented, and the physics bridge excludes
+the RTTI/vptr check to match Jolt. See [TESTING.md](TESTING.md).
+
+Platform-mocked Python tests and Linux multi-config fixtures only verify those
+contracts. They are not native Windows/macOS execution.
+
+## Native acceptance still required
+
+| Target | Build/CPU/package | Native GPU and window/input |
+| --- | --- | --- |
+| Windows x64 / MSVC 2022 Release + Debug | CI configured, not run | Vulkan driver/display needed; not run |
+| macOS Apple silicon / AppleClang Release | CI configured, not run | Metal device/display needed; not run |
+| macOS Intel / AppleClang Release | CI configured, not run | Metal device/display needed; not run |
+| Linux x64 / GCC | Passed on this Debian host; Ubuntu CI not run | Lavapipe passed; physical GPU/second host not run |
+
+No Windows SDK/MSVC or macOS/Xcode runner is available in the current execution
+host. Once the source repository is available to native CI, run this exact source
+through the committed workflow and repair any resulting native failures. A workflow
+file by itself is not a passing matrix. Hosted graphics availability is not assumed;
+run `scripts/check.py --gpu` on a native graphics-capable machine for each OS.
+
+Windows deliberately uses Vulkan; D3D-only hardware is outside the current path.
+Windows ARM64 bootstrap, macOS notarization/signing, installer production, human
+movement-feel certification, broad GPU compatibility and clean second-machine
+package acceptance remain outside this completed local validation.
