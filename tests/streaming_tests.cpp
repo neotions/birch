@@ -1,0 +1,106 @@
+#include "birch/chunk_streamer.hpp"
+#include "birch/garden.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+
+namespace {
+using namespace birch;
+constexpr WorldBounds bounds{{0, 0, 0}, {1024, 128, 1024}};
+constexpr CellCoord crossroads{512, 24, 512};
+constexpr auto gardenColumn = columnOf(crossroads);
+
+void check(bool pass, const char *message) {
+    if (!pass) {
+        std::cerr << message << '\n';
+        std::exit(1);
+    }
+}
+
+std::size_t fill(ChunkStreamer &stream) {
+    std::size_t loaded = 0;
+    while (const auto request = stream.takeRequest()) {
+        check(stream.markResident(*request), "complete live request");
+        ++loaded;
+    }
+    return loaded;
+}
+
+void demandCounts() {
+    ChunkStreamer axis(bounds);
+    check(axis.moveObserver(crossroads).empty() && axis.pendingCount() == 81, "initial square");
+    check(fill(axis) == 81, "initial resident columns");
+    check(axis.moveObserver({544, 24, 512}).empty() && fill(axis) == 9, "cardinal adds nine");
+
+    ChunkStreamer diagonal(bounds);
+    (void)diagonal.moveObserver(crossroads);
+    check(fill(diagonal) == 81, "initial diagonal square");
+    check(diagonal.moveObserver({544, 24, 544}).empty() && fill(diagonal) == 17,
+          "diagonal adds seventeen");
+    check(diagonal.moveObserver(crossroads).empty() && fill(diagonal) == 0,
+          "retention ring prevents churn");
+
+    ChunkStreamer boundary(bounds);
+    (void)boundary.moveObserver({0, 0, 0});
+    check(fill(boundary) == 25, "prefetch clips to half-open world bounds");
+    constexpr WorldBounds signedBounds{{-64, 0, -64}, {64, 128, 64}};
+    ChunkStreamer signedWorld(signedBounds, {0, 0, 0});
+    (void)signedWorld.moveObserver({-1, 0, -33});
+    const auto signedRequest = signedWorld.takeRequest();
+    check(signedRequest && signedRequest->column == ColumnCoord{-1, -2}, "signed column math");
+}
+
+void lateResults() {
+    ChunkStreamer stream(bounds);
+    (void)stream.moveObserver(crossroads);
+    const auto original = stream.takeRequest();
+    const auto next = stream.takeRequest();
+    check(original && original->column == gardenColumn, "nearest request starts first");
+    check(next && next->column == ColumnCoord{15, 16}, "distance tie uses coordinate");
+    check(stream.markResident(*next), "finish second request before first");
+    (void)stream.moveObserver({864, 24, 864});
+    check(!stream.accepts(*original), "late request rejected after moving far away");
+    (void)stream.moveObserver(crossroads);
+    const auto replacement = stream.takeRequest();
+    check(replacement && replacement->column == original->column &&
+              replacement->ticket != original->ticket && !stream.markResident(*original),
+          "old completion cannot replace newly dispatched request");
+    stream.abandon(*replacement);
+    const auto retried = stream.takeRequest();
+    check(retried && retried->column == original->column &&
+              retried->ticket != replacement->ticket && stream.markResident(*retried),
+          "retry gets a new ticket");
+}
+
+void gardenRoundTrip() {
+    ChunkStreamer stream(bounds);
+    GardenPlot reference({1, 3, 12, 10}, 6, 0), streamed({1, 3, 12, 10}, 6, 0);
+    (void)stream.moveObserver(crossroads);
+    check(fill(stream) == 81 && stream.resident(gardenColumn), "garden loaded at crossroads");
+    reference.setWatered(0, true, 6);
+    streamed.setWatered(0, true, 6);
+    const auto retired = stream.moveObserver({736, 24, 736});
+    check(std::find(retired.begin(), retired.end(), gardenColumn) != retired.end() &&
+              !stream.resident(gardenColumn),
+          "garden actually evicted");
+    for (GrowthTick t = 7; t <= 30; ++t)
+        reference.advanceTo(t);
+    (void)stream.moveObserver(crossroads);
+    (void)fill(stream);
+    check(stream.resident(gardenColumn), "return to crossroads restores residency");
+    streamed.advanceTo(30);
+    for (std::size_t half = 0; half < 2; ++half)
+        for (std::size_t plant = 0; plant < 6; ++plant)
+            check(streamed.stage(half, plant) == reference.stage(half, plant), "catch-up parity");
+    check(streamed.stage(0, 0) == 6 && streamed.stage(1, 0) == 2, "watered half grows faster");
+    streamed.advanceTo(std::numeric_limits<GrowthTick>::max());
+    check(streamed.stage(0, 5) == 10 && streamed.stage(1, 5) == 10, "large jump saturates safely");
+}
+} // namespace
+
+int main() {
+    demandCounts();
+    lateResults();
+    gardenRoundTrip();
+}
