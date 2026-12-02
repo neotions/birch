@@ -1,0 +1,429 @@
+#include "birch/path.hpp"
+#include "birch/render.hpp"
+#include "birch/world_play.hpp"
+#include "world_figures.hpp"
+#include "world_route.hpp"
+#include "world_trace.hpp"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <charconv>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <utility>
+
+namespace {
+using namespace birch;
+using app::WorldRoute;
+using Clock = std::chrono::steady_clock;
+
+struct Options {
+    bool mini{}, replay{}, tour{};
+    int frames{};
+    std::filesystem::path capture, trace;
+};
+
+Options parse(int argc, char *argv[]) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view option = argv[i];
+        if (option == "--mini")
+            options.mini = true;
+        else if (option == "--replay")
+            options.replay = true;
+        else if (option == "--tour")
+            options.tour = true;
+        else if (option == "--capture" && i + 1 < argc)
+            options.capture = path_from_utf8(argv[++i]);
+        else if (option == "--trace" && i + 1 < argc)
+            options.trace = path_from_utf8(argv[++i]);
+        else if (option == "--frames" && i + 1 < argc) {
+            const std::string_view count = argv[++i];
+            const auto [next, error] =
+                std::from_chars(count.data(), count.data() + count.size(), options.frames);
+            if (error != std::errc{} || next != count.data() + count.size() || options.frames < 1)
+                throw std::invalid_argument("--frames expects a positive integer");
+        } else
+            throw std::invalid_argument("unknown World option " + std::string(option));
+    }
+    if (options.tour && (options.mini || options.replay))
+        throw std::invalid_argument("--tour opens the full World by itself");
+    return options;
+}
+
+std::filesystem::path shader_path() {
+    const auto *base = SDL_GetBasePath();
+    const auto directory = base ? path_from_utf8(base) : std::filesystem::current_path();
+    std::ifstream marker(directory / "birch-development-root.txt", std::ios::binary);
+    if (marker) {
+        std::string line;
+        std::getline(marker, line);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        const auto source = path_from_utf8(line);
+        if (!source.is_absolute())
+            throw std::runtime_error("Invalid World development asset root");
+        return source / "engine/shaders";
+    }
+    return directory / "engine/shaders";
+}
+
+class TerrainVisuals final : public ColumnVisuals {
+  public:
+    explicit TerrainVisuals(Renderer &renderer) : renderer_(renderer) {}
+    void begin_terrain_column(ColumnCoord column, std::size_t vertices) override {
+        renderer_.begin_terrain_column(column, vertices);
+    }
+    void upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
+                                Vec3 center, float halfSize) override {
+        renderer_.upload_terrain_section(column, vertices, center, halfSize);
+    }
+    void publish_terrain_column(ColumnCoord column) override {
+        renderer_.publish_terrain_column(column);
+    }
+    void remove_terrain_column(ColumnCoord column) noexcept override {
+        renderer_.remove_terrain_column(column);
+    }
+
+  private:
+    Renderer &renderer_;
+};
+
+constexpr Color cardBackground{12.0F / 255, 27.0F / 255, 25.0F / 255, .68F};
+
+void panel(DrawList &ui, float x, float y, std::string text, float scale = 2.0F) {
+    ui.rect(x - 5, y - 4, 6 * scale * static_cast<float>(text.size()) + 10, 7 * scale + 8,
+            cardBackground);
+    ui.text(x, y, text, scale, {.95F, .98F, .91F, 1});
+}
+
+class FrameHistory {
+  public:
+    void add(float ms) {
+        graph_[next_] = ms;
+        next_ = (next_ + 1) % graph_.size();
+    }
+    void draw(DrawList &ui) const {
+        ui.rect(10, 82, 244, 56, cardBackground);
+        ui.rect(12, 119.3F, 240, 1, {.59F, .61F, .54F, 1});
+        for (std::size_t i = 0; i < graph_.size(); ++i) {
+            const auto ms = graph_[(next_ + i) % graph_.size()];
+            const auto h = std::min(ms, 52.0F);
+            ui.rect(12.0F + static_cast<float>(i) * 2, 136 - h, 1, h,
+                    ms <= 16.7F ? Color{.41F, .86F, .56F, 1} : Color{.90F, .61F, .31F, 1});
+        }
+    }
+
+  private:
+    std::array<float, 120> graph_{};
+    std::size_t next_{};
+};
+
+void print_frames(std::string_view label, std::vector<float> &samples,
+                  const ColumnRuntimeStats &stats, const ColumnRuntimeStats &before,
+                  double commitMs, const WorldPlay &play) {
+    if (samples.empty())
+        return;
+    std::sort(samples.begin(), samples.end());
+    const auto percentile = [&](float p) {
+        const auto index =
+            static_cast<std::size_t>(std::ceil(p * static_cast<float>(samples.size())));
+        return samples[index - 1];
+    };
+    std::cout << label << " frames=" << samples.size() << " p95_ms=" << percentile(.95F)
+              << " p99_ms=" << percentile(.99F) << " worst_ms=" << samples.back()
+              << " max_commit_ms=" << commitMs
+              << " stalls=" << stats.collision_stalls - before.collision_stalls
+              << " sample_ms=" << stats.sample_ms - before.sample_ms
+              << " mesh_ms=" << stats.mesh_ms - before.mesh_ms
+              << " pack_ms=" << stats.packing_ms - before.packing_ms
+              << " peak_pending_jobs=" << stats.peak_pending_jobs
+              << " peak_pending_bytes=" << stats.peak_pending_bytes
+              << " peak_cpu_bytes=" << stats.peak_resident_bytes
+              << " peak_gpu_bytes=" << stats.peak_gpu_bytes << " position=" << play.position().x
+              << ',' << play.position().y << ',' << play.position().z << std::endl;
+    samples.clear();
+}
+
+int play_world(const Options &options) {
+    const auto shaders = shader_path();
+    Renderer renderer(options.mini ? "Birch - Mini" : "Birch - World", shaders, 1280, 800);
+    TerrainVisuals visuals(renderer);
+    WorldPlay play(options.mini, &visuals);
+    const bool scripted = options.replay || options.tour;
+    std::optional<WorldRoute> route;
+    enum class Pass { idle, cold, warm, tour, done };
+    Pass pass = options.tour ? Pass::tour : Pass::idle;
+    if (options.tour)
+        route.emplace(app::landmark_route(play.definition()));
+    std::vector<float> samples;
+    if (scripted)
+        samples.reserve(24000);
+    bool running = true, paused = false, diagnostics = false, jump = false, use = false;
+    if (!scripted && !options.frames)
+        SDL_SetWindowRelativeMouseMode(renderer.window(), true);
+    float yaw = .45F, pitch = .10F, fov = 78, fps = 60;
+    double accumulator = 0;
+    FrameHistory history;
+    app::WorldTrace trace;
+    std::string traceStatus;
+    if (!options.trace.empty()) {
+        trace.start(options.trace);
+        std::cout << "Recording " << path_to_utf8(trace.path()) << std::endl;
+    }
+    auto previous = Clock::now();
+    auto tickStart = play.time();
+    bool idleTiming = false;
+    auto lastStopTick = tickStart;
+    std::size_t lastStop = 0;
+    int frames = 0;
+    bool evicted = false, returned = false;
+    bool hadPlot = false;
+    ColumnRuntimeStats passStart;
+    double maxCommitMs = 0;
+    const auto endPass = [&](std::string_view label, const ColumnRuntimeStats &stats) {
+        print_frames(label, samples, stats, passStart, maxCommitMs, play);
+        passStart = stats;
+        maxCommitMs = 0;
+    };
+    while (running) {
+        bool traceMarker = false;
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT)
+                running = false;
+            if (scripted)
+                continue;
+            if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && !options.frames) {
+                paused = true;
+                jump = use = false;
+                SDL_SetWindowRelativeMouseMode(renderer.window(), false);
+            }
+            if (event.type == SDL_EVENT_MOUSE_MOTION && !paused) {
+                yaw += event.motion.xrel * .0024F;
+                pitch = std::clamp(pitch + event.motion.yrel * .0024F, -1.45F, 1.45F);
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+                switch (event.key.scancode) {
+                case SDL_SCANCODE_ESCAPE:
+                    paused = !paused;
+                    jump = use = false;
+                    SDL_SetWindowRelativeMouseMode(renderer.window(), !paused);
+                    break;
+                case SDL_SCANCODE_SPACE:
+                    jump = !paused;
+                    break;
+                case SDL_SCANCODE_E:
+                    use = !paused;
+                    break;
+                case SDL_SCANCODE_F3:
+                    diagnostics = !diagnostics;
+                    break;
+                case SDL_SCANCODE_F6:
+                    try {
+                        if (trace.active()) {
+                            trace.stop();
+                            traceStatus = "Saved " + path_to_utf8(trace.path().filename());
+                            std::cout << "Saved " << path_to_utf8(trace.path()) << std::endl;
+                        } else {
+                            const auto id = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                std::chrono::system_clock::now().time_since_epoch())
+                                                .count();
+                            const auto directory =
+                                shaders.parent_path().parent_path() / "artifacts/world-traces";
+                            trace.start(directory / ("world-" + std::to_string(id) + ".csv"));
+                            traceStatus.clear();
+                            std::cout << "Recording " << path_to_utf8(trace.path()) << std::endl;
+                        }
+                    } catch (const std::exception &error) {
+                        traceStatus = error.what();
+                    }
+                    break;
+                case SDL_SCANCODE_F7:
+                    traceMarker = trace.active();
+                    break;
+                case SDL_SCANCODE_LEFTBRACKET:
+                    fov = std::max(55.0F, fov - 3);
+                    break;
+                case SDL_SCANCODE_RIGHTBRACKET:
+                    fov = std::min(100.0F, fov + 3);
+                    break;
+                case SDL_SCANCODE_R:
+                    play.teleport(play.definition().spawn());
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
+        if (!running)
+            break;
+        const auto now = Clock::now();
+        const double elapsed = std::chrono::duration<double>(now - previous).count();
+        previous = now;
+        const auto ms = static_cast<float>(elapsed * 1000);
+        history.add(ms);
+        fps = fps * .94F + .06F * 1000 / std::max(ms, 1.0F);
+        play.pump();
+        if (scripted && play.ready() && play.time() > 0)
+            samples.push_back(ms);
+        auto aim = Vec3{std::sin(yaw) * std::cos(pitch), -std::sin(pitch),
+                        std::cos(yaw) * std::cos(pitch)};
+        if (scripted && route)
+            aim = route->aim();
+        const auto focus = [&] {
+            if (scripted)
+                return Vec3{};
+            const auto *keys = SDL_GetKeyboardState(nullptr);
+            const float x =
+                static_cast<float>(keys[SDL_SCANCODE_D]) - static_cast<float>(keys[SDL_SCANCODE_A]);
+            const float z =
+                static_cast<float>(keys[SDL_SCANCODE_W]) - static_cast<float>(keys[SDL_SCANCODE_S]);
+            return Vec3{x * std::cos(yaw) + z * std::sin(yaw), 0,
+                        z * std::cos(yaw) - x * std::sin(yaw)};
+        }();
+        if (play.ready() && !paused) {
+            accumulator += std::min(elapsed, .1) * (options.tour ? 3.0 : 1.0);
+            while (accumulator >= kWorldFixedStep) {
+                if (scripted && route && !route->finished()) {
+                    route->step(play);
+                    aim = route->aim();
+                } else
+                    play.tick({focus, std::exchange(jump, false)},
+                              std::exchange(use, false) ? std::optional<Vec3>{aim} : std::nullopt);
+                accumulator -= kWorldFixedStep;
+            }
+        } else
+            accumulator = 0;
+        const auto stats = play.terrain().stats();
+        if (scripted && play.ready()) {
+            if (pass == Pass::idle && !idleTiming && stats.pending_jobs == 0) {
+                idleTiming = true;
+                tickStart = play.time();
+                passStart = stats;
+                maxCommitMs = 0;
+                samples.clear();
+            }
+            maxCommitMs = std::max(maxCommitMs, stats.last_commit_ms);
+            if (play.plot_visible()) {
+                returned = returned || evicted;
+                hadPlot = true;
+            } else if (hadPlot)
+                evicted = true;
+            if (options.replay && pass == Pass::idle && idleTiming &&
+                play.time() - tickStart >= 240) {
+                endPass("idle", stats);
+                route.emplace(app::garden_route(play.definition(), options.mini, true));
+                pass = Pass::cold;
+                lastStop = 0;
+                lastStopTick = play.time();
+            } else if (route && route->finished()) {
+                const char *label = pass == Pass::cold   ? "cold"
+                                    : pass == Pass::warm ? "warm"
+                                                         : "tour";
+                endPass(label, stats);
+                for (const auto landmark : route->visited())
+                    std::cout << "Visited " << landmark << '\n';
+                if (pass == Pass::cold) {
+                    if (!options.mini && (!evicted || !returned))
+                        throw std::runtime_error(
+                            "World replay did not evict and revisit the garden");
+                    route.emplace(app::garden_route(play.definition(), options.mini, false));
+                    pass = Pass::warm;
+                    lastStop = 0;
+                    lastStopTick = play.time();
+                } else {
+                    pass = Pass::done;
+                    running = false;
+                }
+            }
+            if (route && !route->finished()) {
+                if (lastStop != route->stop()) {
+                    lastStop = route->stop();
+                    lastStopTick = play.time();
+                } else if (play.time() - lastStopTick > 120U * 30U) {
+                    std::cerr << "World replay stalled at waypoint " << route->stop() << '/'
+                              << route->size() << " target=" << route->target().x << ','
+                              << route->target().z << " from=" << play.position().x << ','
+                              << play.position().z << '\n';
+                    throw std::runtime_error("World replay stalled");
+                }
+            }
+        }
+
+        const auto width = static_cast<float>(renderer.width());
+        const auto height = static_cast<float>(renderer.height());
+        DrawList scene, ui;
+        app::draw_figures(scene, play.figures());
+        const auto eye = play.position() + kWorldEyeOffset;
+        const auto hover = !paused ? play.hover(eye, aim) : std::nullopt;
+        char line[128]{};
+        std::snprintf(line, sizeof(line), "%.0f FPS", static_cast<double>(fps));
+        panel(ui, 14, 14, line);
+        if (!play.ready())
+            panel(ui, 14, 42, "Preparing terrain");
+        else if (paused)
+            panel(ui, 14, 42, "Paused   Esc to resume");
+        else {
+            constexpr Color crosshair{.97F, .98F, .94F, 1};
+            ui.rect(width * .5F - 5, height * .5F, 11, 1, crosshair);
+            ui.rect(width * .5F, height * .5F - 5, 1, 11, crosshair);
+            if (hover) {
+                panel(ui, width * .5F + 16, height * .5F + 8, std::string(hover->name));
+                if (!hover->detail.empty())
+                    panel(ui, width * .5F + 16, height * .5F + 33, hover->detail, 1.5F);
+            }
+        }
+        if (diagnostics) {
+            std::snprintf(line, sizeof(line), "%.1f MS  %.0f FOV  %zu GPU KB",
+                          static_cast<double>(ms), static_cast<double>(fov),
+                          renderer.streamed_terrain_bytes() / 1024);
+            panel(ui, 14, 52, line, 1.4F);
+            history.draw(ui);
+        }
+        try {
+            trace.frame(traceMarker, options.mini, frames, ms, fov, aim, play, stats, hover);
+        } catch (const std::exception &error) {
+            if (!options.trace.empty())
+                throw;
+            traceStatus = error.what();
+            std::cerr << traceStatus << '\n';
+        }
+        if (trace.active())
+            panel(ui, 14, height - 30, "REC  F7 marker " + std::to_string(trace.markers()), 1.5F);
+        else if (!traceStatus.empty())
+            panel(ui, 14, height - 30, traceStatus, 1.5F);
+        renderer.draw({eye, eye + aim, fov}, scene, ui);
+        ++frames;
+        if (options.frames && frames >= options.frames && play.ready())
+            running = false;
+    }
+    if (!options.capture.empty())
+        renderer.capture(options.capture);
+    if (trace.active()) {
+        trace.stop();
+        std::cout << "Saved " << path_to_utf8(trace.path()) << '\n';
+    }
+    std::cout << "World " << (options.mini ? "Mini" : "full") << " driver=" << renderer.driver()
+              << " frames=" << frames << " triangles=" << renderer.triangles()
+              << " garden_evicted=" << evicted << " garden_returned=" << returned << '\n';
+    return scripted && pass != Pass::done ? 1 : 0;
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+    try {
+        if (argc == 2 && std::string_view(argv[1]) == "--help") {
+            std::cout << "world_playtest [--mini] [--replay | --tour] [--frames N] "
+                         "[--capture FILE] [--trace FILE]\n";
+            return 0;
+        }
+        return play_world(parse(argc, argv));
+    } catch (const std::exception &error) {
+        std::cerr << "World: " << error.what() << '\n';
+        return 1;
+    }
+}

@@ -1,36 +1,53 @@
 # Native World playtest
 
-The first native fixture starts at a crossroads and walks out and back along one
-road. It validates streamed collision residency and coefficient-driven garden
-growth without starting a renderer or changing the Fabric course.
+Windows x64 is the primary play target. Build `world_playtest` with the
+`windows-release` preset and use the same launcher for both World modes.
 
-## Code boundaries
+```powershell
+py -3 scripts/run.py --world
+py -3 scripts/run.py --world --mini
+```
 
-- `birch/chunk_streamer.hpp`: selects nearby 32-voxel horizontal columns, assigns
-  tickets, and tells the runtime which admitted columns to retire. It owns no
-  worker, mesh, physics or SDL resource. A ticket is valid only with the
-  streamer instance that issued it; cancel or drain that instance's jobs before
-  replacing it.
-- `birch/garden.hpp`: one species, a shared fixed-point growth coefficient row
-  and two watering zones. Watering settles previous conditions first. Advancing
-  by one large interval produces the same result as advancing by small ones,
-  provided the same events arrive in order.
-- `tests/crossroads_tests.cpp`: short native Jolt walk over prebuilt Birch
-  geometry, with colliders removed and installed at column boundaries. This
-  fixture does not demonstrate asynchronous generation or rendering.
+Mini shows the full World's spawn column at the same scale. It includes the
+Cove house, crossroads sign, birch, and farm plot. The full world has the three
+original road destinations and a spur to Birch Pond. Use `--build-dir` when
+launching an explicitly configured CMake build tree.
 
-After configuring and building the native preset, run the two suites with
-`ctest --preset <preset> -R "streaming|crossroads" --output-on-failure`. For an
-existing custom build, use `ctest --test-dir <build-directory> -C Release -R
-"streaming|crossroads" --output-on-failure`.
+| Control | Action |
+| --- | --- |
+| W, A, S, D and mouse | Walk and look |
+| Space | Jump |
+| Crosshair | Read the name of a plant, NPC, or landmark. Sign blades show destinations. |
+| E | Water the half of the plot containing the targeted plant |
+| R | Return to the crossroads once its collision is ready |
+| [ and ] | Adjust field of view |
+| F3 | Show frame-time diagnostics |
+| F6 | Start or stop a CSV play trace |
+| F7 | Add a reference marker to the active trace |
+| Escape | Pause and release the mouse, or resume |
 
-## Next integration
+F6 saves to `artifacts/world-traces`. The HUD and console show the filename.
+Open the CSV to find F7 markers and see the player position, camera, hovered
+entity, garden state, and streaming measurements at those moments. To select a
+filename at launch, pass `--trace PATH` to World. An existing file is preserved.
 
-Keep the 1,024 × 1,024 × 128 world bounds, but prove a small rendered World scene
-first. Keep materials and meshing in the builder, bound the number of dispatched
-jobs and result bytes, and prepare the adjoining column before the player can
-enter it. Do not call Fabric's `Renderer::set_world` every time a column arrives:
-it uploads the entire terrain and waits for the GPU to idle. Add incremental GPU
-mesh ownership and bounded commits before profiling a graphics walk. Measure
-streaming time separately from renderer frame time on Windows. Keep the browser
-prototype and Fabric course unchanged.
+## Verification
+
+After building, run the World regressions with
+`ctest --preset windows-release -R "world_play|column_runtime|streaming|crossroads"`.
+For a custom build use `ctest --test-dir PATH -C Release -R "world_play|column_runtime|streaming|crossroads"`.
+The earlier `crossroads` fixture uses prebuilt geometry. `world_play` exercises the
+live builder, worker, controller, hover, and garden. `column_runtime` covers late
+and failed uploads, deferred publication, collider ownership, and movement gates.
+
+Use `--replay` for idle, first-route, and repeat-route measurements. The route
+waters one half of the garden and follows a road far enough to evict the plot
+before returning. Use `--tour` for the four landmarks. The tour runs the fixed
+simulation at accelerated speed to check reachability. Use normal-speed replays
+for the frame-pacing comparison. `--capture PATH` saves the last frame.
+
+Columns are sampled and meshed on CPU workers with a one-cell absolute-coordinate
+border. The engine thread stages GPU uploads and installs Jolt colliders between
+ticks. Only collision-ready terrain can support player movement. The simulation
+owns plant and NPC state independently of terrain. Fabric has a separate launcher
+entry point and uses the authored world path.

@@ -1,0 +1,243 @@
+#include "birch/world_play.hpp"
+#include "birch/content.hpp"
+
+namespace birch {
+namespace {
+constexpr float reach = 6.0F;
+constexpr float contactTolerance = .004F;
+
+CellCoord cell_at(Vec3 position) {
+    return {static_cast<std::int64_t>(std::floor(position.x / kWorldVoxelSize)),
+            static_cast<std::int64_t>(std::floor(position.y / kWorldVoxelSize)),
+            static_cast<std::int64_t>(std::floor(position.z / kWorldVoxelSize))};
+}
+
+Aabb at_feet(Vec3 feet, float radius, float height) {
+    return {feet - Vec3{radius, 0, radius}, feet + Vec3{radius, height, radius}};
+}
+
+bool contains_hit(const Aabb &box, Vec3 point) {
+    constexpr Vec3 offset{contactTolerance, contactTolerance, contactTolerance};
+    return Aabb{box.min - offset, box.max + offset}.contains(point);
+}
+
+std::optional<float> intersect(Aabb box, Vec3 start, Vec3 direction, float far) {
+    float near = 0;
+    const float origins[] = {start.x, start.y, start.z};
+    const float directions[] = {direction.x, direction.y, direction.z};
+    const float minima[] = {box.min.x, box.min.y, box.min.z};
+    const float maxima[] = {box.max.x, box.max.y, box.max.z};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (std::abs(directions[axis]) < 1.0e-6F) {
+            if (origins[axis] < minima[axis] || origins[axis] > maxima[axis])
+                return std::nullopt;
+            continue;
+        }
+        const float a = (minima[axis] - origins[axis]) / directions[axis];
+        const float b = (maxima[axis] - origins[axis]) / directions[axis];
+        near = std::max(near, std::min(a, b));
+        far = std::min(far, std::max(a, b));
+        if (near > far)
+            return std::nullopt;
+    }
+    return near;
+}
+} // namespace
+
+WorldPlay::WorldPlay(bool mini, ColumnVisuals *visuals, ColumnRuntimeConfig config)
+    : terrain_(definition_, scene_bounds(mini), physics_, visuals, config),
+      pendingSpawn_(definition_.spawn()) {
+    figures_.reserve(18);
+    for (const auto &npc : definition_.npcs())
+        npcs_.push_back(entities_.spawn({npc.position, 0}));
+    terrain_.update_observer(cell_at(*pendingSpawn_));
+}
+
+void WorldPlay::pump() {
+    terrain_.pump();
+    if (pendingSpawn_ && terrain_.ready_around(cell_at(*pendingSpawn_))) {
+        MotorConfig config;
+        // Allow clearance above a 1/3 m stair, while two-voxel ledges still need a jump.
+        config.step_height = .42F;
+        // At 120 Hz the normal movement delta can be too short to probe a stair tread.
+        config.step_forward_min = .17F;
+        if (!terrain_.allows_motion(*pendingSpawn_, *pendingSpawn_, config.radius + .02F))
+            throw std::runtime_error("World destination has no dry, collision-ready footprint");
+        if (!motor_)
+            motor_ = std::make_unique<CharacterMotor>(physics_, config, *pendingSpawn_);
+        else if (!motor_->teleport(*pendingSpawn_))
+            throw std::runtime_error("World destination is blocked");
+        pendingSpawn_.reset();
+    }
+    if (plotVisible_ != plot_visible())
+        refresh_garden();
+    refresh_figures();
+}
+
+bool WorldPlay::ready() const noexcept {
+    return motor_ && !pendingSpawn_;
+}
+
+Vec3 WorldPlay::position() const {
+    return pendingSpawn_ ? *pendingSpawn_ : motor_->position();
+}
+
+bool WorldPlay::grounded() const {
+    return ready() && motor_->grounded();
+}
+
+void WorldPlay::teleport(Vec3 feet) {
+    terrain_.update_observer(cell_at(feet));
+    pendingSpawn_ = feet;
+}
+
+void WorldPlay::tick(MotorInput input, std::optional<Vec3> use) {
+    if (!ready())
+        return;
+    if (use) {
+        const auto target = hover(position() + kWorldEyeOffset, *use);
+        if (target && target->gardenHalf && !watered_[*target->gardenHalf]) {
+            const auto half = *target->gardenHalf;
+            garden_.setWatered(half, true, tick_);
+            watered_[half] = true;
+            refresh_garden();
+        }
+    }
+    motor_->fixed_step(input, kWorldFixedStep, terrain_.movement_guard());
+    terrain_.update_observer(cell_at(motor_->position()));
+    ++tick_;
+    if (plotVisible_ && tick_ % 12 == 0)
+        refresh_garden();
+}
+
+GrowthTick WorldPlay::time() const noexcept {
+    return tick_;
+}
+
+ColumnCoord WorldPlay::plot_column() const {
+    return columnOf(cell_at(definition_.plant_positions()[0][0]));
+}
+
+bool WorldPlay::plot_visible() const {
+    return terrain_.resident(plot_column());
+}
+
+const GardenPlot &WorldPlay::garden() const noexcept {
+    return garden_;
+}
+
+const WorldDefinition &WorldPlay::definition() const noexcept {
+    return definition_;
+}
+
+const ColumnRuntime &WorldPlay::terrain() const noexcept {
+    return terrain_;
+}
+
+std::span<const EntityHandle> WorldPlay::npc_handles() const noexcept {
+    return npcs_;
+}
+
+std::span<const WorldFigure> WorldPlay::figures() const noexcept {
+    return figures_;
+}
+
+void WorldPlay::refresh_garden() {
+    plotVisible_ = plot_visible();
+    if (plotVisible_)
+        garden_.advanceTo(tick_);
+}
+
+void WorldPlay::refresh_figures() {
+    figures_.clear();
+    for (std::size_t i = 0; i < npcs_.size(); ++i) {
+        const auto &npc = definition_.npcs()[i];
+        Vec3 point = npc.position;
+        Vec3 facing{0, 0, 1};
+        Color coat{.64F, .46F, .31F, 1};
+        if (npc.role == SceneRole::patrol) {
+            // Evaluate against the global clock so unload/reload cannot reset the patrol.
+            const auto phase = static_cast<float>((tick_ + 65U * i) % 480U) / 240.0F;
+            point.x += .9F * (1.0F - std::abs(phase - 1.0F)) - .45F;
+            const auto cell = cell_at(point);
+            point.y =
+                static_cast<float>(definition_.ground_height(cell.x, cell.z)) * kWorldVoxelSize;
+            facing = {phase < 1 ? 1.0F : -1.0F, 0, 0};
+            coat = {.31F, .48F, .60F, 1};
+        } else if (npc.role == SceneRole::notice) {
+            auto toward = position() - point;
+            toward.y = 0;
+            if (lengthSquared(toward) < 36 && lengthSquared(toward) > .01F)
+                facing = std::abs(toward.x) > std::abs(toward.z)
+                             ? Vec3{toward.x > 0 ? 1.0F : -1.0F, 0, 0}
+                             : Vec3{0, 0, toward.z > 0 ? 1.0F : -1.0F};
+            coat = {.51F, .33F, .49F, 1};
+        }
+        if (!entities_.setPosition(npcs_[i], point))
+            throw std::logic_error("World NPC lost its simulation handle");
+        if (terrain_.resident(columnOf(cell_at(point))))
+            figures_.push_back(
+                {at_feet(point, .24F, 1.63F), coat, npc.name, 0, std::nullopt, npcs_[i], facing});
+    }
+    if (plotVisible_)
+        for (std::size_t half = 0; half < 2; ++half)
+            for (std::size_t plant = 0; plant < definition_.plant_positions()[half].size();
+                 ++plant) {
+                const auto stage = garden_.stage(half, plant);
+                const auto height = .12F + .048F * static_cast<float>(stage);
+                const auto width = .07F + .005F * static_cast<float>(stage);
+                const auto color =
+                    watered_[half] ? Color{.32F, .76F, .24F, 1} : Color{.48F, .64F, .25F, 1};
+                figures_.push_back(
+                    {at_feet(definition_.plant_positions()[half][plant], width, height),
+                     color,
+                     "Garden plant",
+                     stage,
+                     half,
+                     std::nullopt,
+                     {}});
+            }
+}
+
+std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
+    if (!ready() || !finite(eye))
+        return std::nullopt;
+    const Vec3 aim = normalized(direction);
+    if (lengthSquared(aim) < .5F)
+        return std::nullopt;
+    auto ray = terrain_.visible_ray(eye, aim, reach);
+    if (ray.status == QueryStatus::invalid)
+        return std::nullopt;
+    const auto obstruction = ray.hit ? ray.hit->distance : reach;
+    std::optional<WorldAim> result;
+    float nearest = obstruction;
+    for (const auto &figure : figures_) {
+        const auto distance = intersect(figure.bounds, eye, aim, nearest);
+        if (!distance)
+            continue;
+        // A second short ray distinguishes a clear near target from a clear
+        // ray that ended early at an unloaded column.
+        if (ray.status == QueryStatus::missingWorld &&
+            terrain_.visible_ray(eye, aim, *distance).status != QueryStatus::complete)
+            continue;
+        if (result && *distance >= nearest)
+            continue;
+        nearest = *distance;
+        std::string detail;
+        if (figure.gardenHalf)
+            detail = "Stage " + std::to_string(figure.stage) +
+                     (watered_[*figure.gardenHalf] ? "  Watered" : "  E to water");
+        result = WorldAim{figure.name, std::move(detail), figure.gardenHalf, figure.entity};
+    }
+    if (result || !ray.hit)
+        return result;
+    for (const auto &sign : definition_.signs())
+        if (contains_hit(sign.object.bounds, ray.hit->point))
+            return WorldAim{sign.object.name, std::string(sign.destination), {}, {}};
+    for (const auto &object : definition_.objects())
+        if (contains_hit(object.bounds, ray.hit->point))
+            return WorldAim{object.name, {}, {}, {}};
+    return std::nullopt;
+}
+
+} // namespace birch

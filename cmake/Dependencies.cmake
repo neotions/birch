@@ -35,6 +35,27 @@ function(birch_declare_dependency name source_subdir)
     SYSTEM)
 endfunction()
 
+# Conservative x86 baseline avoids binaries requiring the builder's AVX2 CPU.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+foreach(feature SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
+  set(USE_${feature} OFF CACHE BOOL "" FORCE)
+endforeach()
+birch_declare_dependency(jolt "Build")
+FetchContent_MakeAvailable(jolt)
+
+if(EMSCRIPTEN)
+  # The World browser adapter owns WebGL and only needs Jolt from this file.
+  return()
+endif()
+
 # SDL uses native Metal on macOS and Vulkan on Windows/Linux. Optional Linux backends are
 # detected normally; absent development packages are not fabricated as features.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -52,22 +73,6 @@ else()
 endif()
 birch_declare_dependency(sdl ".")
 FetchContent_MakeAvailable(sdl)
-
-# Conservative x86 baseline avoids binaries requiring the builder's AVX2 CPU.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
-set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
-set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
-set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
-set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
-set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
-set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
-foreach(feature SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
-  set(USE_${feature} OFF CACHE BOOL "" FORCE)
-endforeach()
-birch_declare_dependency(jolt "Build")
-FetchContent_MakeAvailable(jolt)
 
 # Upstream Lua is intentionally built from its C sources, excluding interpreter
 # and compiler entry points. Keep it private to the bridge at the project level.

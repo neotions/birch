@@ -1,4 +1,5 @@
 #pragma once
+#include "birch/draw_vertex.hpp"
 #include "birch/world.hpp"
 #include <filesystem>
 #include <memory>
@@ -7,13 +8,10 @@
 #include <vector>
 struct SDL_Window;
 namespace birch {
+struct ColumnCoord;
 struct CameraView {
     Vec3 eye, target;
     float fov_deg = 78;
-};
-struct DrawVertex {
-    Vec3 position, normal;
-    Color color;
 };
 struct DrawList {
     std::vector<DrawVertex> vertices;
@@ -31,6 +29,15 @@ class Renderer {
     Renderer &operator=(const Renderer &) = delete;
     SDL_Window *window() const noexcept;
     void set_world(const World &world);
+    // Owner-thread terrain adoption. Work stays invisible until all sections
+    // upload and the column is published. Removal also cancels staged work.
+    void begin_terrain_column(ColumnCoord column, std::size_t vertexCount);
+    void upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
+                                Vec3 center, float halfSize);
+    void publish_terrain_column(ColumnCoord column);
+    void remove_terrain_column(ColumnCoord column) noexcept;
+    // Staged and published vertex buffer payload. SDL manages in-flight copies.
+    std::size_t streamed_terrain_bytes() const noexcept;
     void draw(const CameraView &, const DrawList &scene, const DrawList &ui);
     void capture(const std::filesystem::path &file);
     int width() const noexcept;

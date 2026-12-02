@@ -2,9 +2,90 @@
 
 Windows x64 is the primary development target; macOS (Apple silicon and Intel) is
 secondary. Linux remains useful for regression testing. Use the same Python tools
-and native CMake targets on all three. Native Windows/macOS execution still needs
-to be verified by the configured CI and real graphics-capable machines; see
-[CROSS_PLATFORM.md](CROSS_PLATFORM.md) for the current evidence boundary.
+and native CMake targets on all three. See [CROSS_PLATFORM.md](CROSS_PLATFORM.md)
+for the Windows LLVM-MinGW playtest and the remaining MSVC and macOS acceptance.
+
+## Birch World and Mini
+
+World and Mini use the same C++20 scene and simulation on Windows and in the
+browser. World spans 1,024 × 1,024 horizontal voxels and 128 vertical voxels at
+one-third metre per voxel. Mini loads just the 32 × 32 × 128 crossroads column
+at (16, 16), including the Cove house, birch, signpost and twelve garden plants.
+Fabric has its own executable and YAML/Lua content. Three Roads is the earlier
+Babylon reference. [Project direction](PROJECT_DIRECTION.md)
+
+| Where to make a change | Implementation |
+| --- | --- |
+| Terrain, routes and landmarks | `engine/src/world_scene.cpp` authors the plaza at Y32, Birchwood at Y70, Alderfen at Y22, Cairnwatch at Y86 and peaks reaching Y113. A spur reaches the shore of Birch Pond, which covers 14 columns and reaches 20 voxels deep. |
+| Column residency and movement | `chunk_streamer.cpp` selects columns at radii 2/4/5 for play, prefetch and retention. `column_runtime.cpp` runs two CPU workers, with four pending columns budgeted at 32 MiB total. The engine thread stages mesh uploads and installs Jolt colliders between ticks. Movement waits for collision-ready ground and stops at the pond shore. |
+| Crops and watering | `kWorldCrop` in `engine/include/birch/world_play.hpp` defines one shared row. Dry and watered plants earn 1 and 3 units per simulation tick respectively, with 1,200 units per stage and a maximum stage of 8. `GardenPlot` settles elapsed growth before changing moisture for the selected six-plant half. This also lets an evicted plot catch up to the same tick as a continuously loaded plot. |
+| Actors and targeting | `engine/src/world_play.cpp` owns the 120 Hz simulation, NPC handles, patrol/wait/notice behaviour and hover queries. Aim at a plant, NPC, structure or sign blade for its label. Press E on a plant to water its half of the plot. |
+| Cards and HUD | `web/game.css` styles the browser menu, FPS, hover and recording cards. They use system sans-serif text over a 68% opaque dark background. The native panels and frame graph use the same background opacity in `app/world_main.cpp` with the renderer's bitmap lettering. |
+
+### Launch and record on Windows
+
+After building the default Windows preset, run these from the source root.
+
+```powershell
+py -3 scripts/run.py --world
+py -3 scripts/run.py --world --mini
+py -3 scripts/run.py --world --replay --trace artifacts/world-traces/garden-replay.csv
+py -3 scripts/run.py --world --tour
+```
+
+WASD and the mouse move and look. Space jumps, R returns to spawn, brackets
+adjust field of view, F3 shows diagnostics and Escape pauses. F6 starts or stops
+a CSV under `artifacts/world-traces/`. F7 writes a numbered marker. Use its row
+to find the simulation tick, position, aim, hover target, plant stages, frame
+time and streaming state. Choose a fresh filename for each explicit `--trace`.
+The `--replay` command drives an authored garden walk. The accelerated `--tour`
+visits the four landmarks. [Native playtest and controls](NATIVE_WORLD_PLAYTEST.md)
+
+The recorded Windows build used the x64 UCRT LLVM-MinGW 20250709 toolchain
+(Clang 20.1.8). To reproduce that build after bootstrap, add the toolchain's
+`bin` directory to PATH in PowerShell and use a separate Ninja build directory.
+
+```powershell
+$python = py -3 -c "import sys; print(sys.executable)"
+py -3 scripts/native_env.py -- cmake --preset release -B build/windows-world-release `
+  -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ `
+  -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres -DCMAKE_EXE_LINKER_FLAGS=-static "-DPython3_EXECUTABLE=$python"
+py -3 scripts/native_env.py -- cmake --build build/windows-world-release --parallel 4
+py -3 scripts/run.py --build-dir build/windows-world-release --world
+```
+
+### Build and publish the browser demo
+
+With Emscripten 4.0.23 active, configure with
+`emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release`, then run
+`cmake --build build/web --target birch_world_web`. This builds `birch.wasm`
+and `birch.js` and copies the browser assets. The web adapter uses WebGL 2 for
+presentation and the native C++ terrain workers, Jolt motor, garden and hover
+logic. Its trace controls use the same CSV format. Stopping a recording downloads
+it, and the pause menu provides a download button.
+
+The private Sites deployment serves World at `/` and Mini at `/?mini`. Its
+Worker serves the Wasm MIME type and isolation headers required for the two
+terrain threads. The browser guide covers local serving and rebuilding the
+deployment bundle with its license notices. [Browser build guide](WEB_WORLD.md) · [Birch Demo](https://birch-demo.neotions.chatgpt.site/)
+
+### Verification and open review items
+
+The December 2 Windows LLVM-MinGW run passed all 12 CTest suites and the Vulkan
+pixel checks on an RTX 4060 Laptop GPU. The headless garden test compares exact
+growth units and stages for all twelve plants after eviction. The Vulkan tour
+reached all four landmarks. Frame pacing missed the 16.7 ms goal. Measured p95
+was 117.7 ms idle, 137.6 ms on the first garden walk and 99.3 ms on the repeat.
+The WebAssembly module passed static validation, the packaged assets were checked
+against the build, and the private Site was deployed. Manual trace hotkeys and
+downloads, browser frame pacing, and the primary MSVC build still need
+verification. [Windows measurements](CROSS_PLATFORM.md) · [Test coverage](TESTING.md)
+
+The code review identified six open issues that affect how to interpret playtests.
+
+- **Replay timing and coverage** — the native loop drops elapsed time above 100 ms per frame, reducing simulated travel per wall-clock second during slow frames. The repeat walk also inherits the first walk's eviction and return flags.
+- **Streaming recovery** — a worker exception can leave a column ticket outstanding. A GPU publication exception can leave an empty resident record that later appears collision-ready.
+- **Hover and figure updates** — figure bounds and plant visuals refresh before the frame's simulation ticks. Landmark hover uses bounding boxes, so grass under the birch canopy can receive the tree label.
 
 ## 1. Install the host compiler and Python
 
@@ -26,8 +107,8 @@ From the source root in PowerShell:
 ```powershell
 py -3 scripts/bootstrap.py
 py -3 scripts/check.py
+py -3 scripts/run.py --world
 py -3 scripts/run.py -- --validate --json
-py -3 scripts/run.py
 py -3 scripts/package.py
 ```
 
@@ -48,7 +129,7 @@ Vulkan SDK is required. Use the same commands with `python3`:
 ```sh
 python3 scripts/bootstrap.py
 python3 scripts/check.py
-python3 scripts/run.py
+python3 scripts/run.py --world
 python3 scripts/package.py
 ```
 
@@ -77,7 +158,7 @@ selects its Lavapipe driver; otherwise the native GPU selection is retained.
 ## 2. Bootstrap and offline replay
 
 `third_party/dependencies.lock.json` pins official source archives for SDL3 3.2.28,
-Jolt 5.3.0, Lua 5.4.8, sol2 3.3.1 and yaml-cpp 0.8.0. It also pins filenames, URLs
+Jolt 5.3.0, Lua 5.4.8, sol2 3.5.0 and yaml-cpp 0.8.0. It also pins filenames, URLs
 and SHA256 hashes for CMake 3.31.6, Ninja distribution 1.11.1.3 and clang-format
 20.1.8 on Windows x64, macOS x64/arm64 and Linux x64. Bootstrap verifies bytes
 before installation into `.tools/python`; no global tools are changed. The native
@@ -134,7 +215,7 @@ Windows without symlinks. Installed packages omit that development marker and
 require assets alongside their own executable. Moving a build tree requires
 reconfiguration; moving a packaged runtime does not.
 
-## 4. Edit and run a game
+## 4. Edit and run the Fabric demo
 
 ```sh
 python3 scripts/run.py -- --game games/fabric --validate --json
@@ -166,7 +247,7 @@ in CI when its toolchain is installed, with an explicit warning otherwise.
 
 ## 6. Package locally
 
-`package.py` creates a platform-named folder and ZIP on Windows or tar.gz on
+`package.py` packages Fabric in a platform-named folder and ZIP on Windows or tar.gz on
 macOS/Linux. It tests the build, installed launcher, extracted archive, checksums
 and relocated asset lookup. It never uploads or publishes. Use `--replace` only
 to replace its previously marked output. See [PACKAGING.md](PACKAGING.md).

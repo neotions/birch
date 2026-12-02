@@ -1,0 +1,72 @@
+#pragma once
+
+#include "birch/chunk_streamer.hpp"
+
+namespace birch {
+
+inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
+inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {1024, 128, 1024}};
+inline constexpr ColumnCoord kMiniColumn{16, 16};
+inline constexpr int kPondSurface = 32;
+
+constexpr WorldBounds scene_bounds(bool mini) noexcept {
+    return mini ? WorldBounds{{512, 0, 512}, {544, 128, 544}} : kWorldSceneBounds;
+}
+
+struct SceneObject {
+    std::string_view name;
+    Aabb bounds;
+};
+struct SceneSign {
+    SceneObject object;
+    std::string_view destination;
+};
+enum class SceneRole { patrol, wait, notice };
+struct SceneNpc {
+    std::string_view name;
+    Vec3 position;
+    SceneRole role;
+};
+struct SceneLandmark {
+    std::string_view biome, name;
+    Vec3 position;
+    std::span<const CellCoord> waypoints;
+};
+
+// Owns only immutable authoring data. Generation is a pure function of absolute
+// coordinates, including when Mini displays a clipped window of the same scene.
+class WorldDefinition {
+  public:
+    WorldDefinition();
+    [[nodiscard]] int ground_height(std::int64_t x, std::int64_t z) const;
+    [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept;
+    [[nodiscard]] MaterialId material(CellCoord cell) const;
+    [[nodiscard]] const MaterialRegistry &materials() const noexcept {
+        return materials_;
+    }
+    [[nodiscard]] Vec3 spawn() const noexcept;
+    [[nodiscard]] const std::array<std::array<Vec3, 6>, 2> &plant_positions() const noexcept;
+    [[nodiscard]] std::span<const SceneObject> objects() const noexcept;
+    [[nodiscard]] std::span<const SceneSign> signs() const noexcept;
+    [[nodiscard]] std::span<const SceneNpc> npcs() const noexcept;
+    [[nodiscard]] std::span<const SceneLandmark> landmarks() const noexcept;
+
+  private:
+    MaterialRegistry materials_;
+};
+
+struct BuiltColumn {
+    ColumnCoord column;
+    std::array<Chunk, 4> chunks{Chunk{}, Chunk{}, Chunk{}, Chunk{}};
+    std::vector<SectionMesh> sections;
+    double sample_ms{}, mesh_ms{};
+    [[nodiscard]] std::size_t storage_bytes() const noexcept;
+    [[nodiscard]] MaterialId material_at(CellCoord cell) const noexcept;
+};
+
+// Build storage and exposed faces with one cell of absolute-coordinate halo.
+// The caller reserves one result slot of byteLimit bytes before dispatch.
+[[nodiscard]] BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column,
+                                       std::size_t byteLimit = 8 * 1024 * 1024);
+
+} // namespace birch

@@ -42,10 +42,13 @@ void GardenPlot::setWatered(std::size_t half, bool watered, GrowthTick now) {
 }
 
 std::uint32_t GardenPlot::stage(std::size_t half, std::size_t plant) const {
+    return static_cast<std::uint32_t>(growthUnits(half, plant) / coefficients_.unitsPerStage);
+}
+
+std::uint64_t GardenPlot::growthUnits(std::size_t half, std::size_t plant) const {
     if (half >= 2 || plant >= plantsPerHalf_)
         throw std::out_of_range("invalid garden plant");
-    return static_cast<std::uint32_t>(growth_[half * plantsPerHalf_ + plant] /
-                                      coefficients_.unitsPerStage);
+    return growth_[half * plantsPerHalf_ + plant];
 }
 
 } // namespace birch

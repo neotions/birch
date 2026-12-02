@@ -1,9 +1,36 @@
 # Cross-platform tooling status
 
-Updated 2026-10-02. Windows x64 is the primary development/runtime target; macOS
-Apple silicon/Intel is secondary. This change removes known platform blockers but
-**does not yet establish that native Windows/macOS builds or gameplay pass**.
-Those runs remain required, and the CI definition has not been remotely executed.
+Windows x64 is the primary development/runtime target. macOS Apple silicon and
+Intel are secondary.
+
+## Windows World playtest, 2026-12-02
+
+The Windows x64 Release build passed with Clang 20.1.8 (LLVM-MinGW) and Ninja.
+All 12 CTest suites passed, including the streamed garden replay and stale-upload
+checks. Native Vulkan pixel tests passed on an NVIDIA RTX 4060 Laptop GPU with
+driver 616.56. The accelerated World tour reached all four landmarks at their
+authored elevations. The Visual Studio 2022 preset could not configure on this
+machine because the required compiler installation was unavailable.
+
+The Vulkan garden replay completed both walks and confirmed eviction and return
+on the first. The repeat inherits the first walk's flags, so its summary cannot
+independently confirm a second eviction. The native loop also caps the elapsed
+time applied to simulation at 100 ms per frame. The figures below measure actual
+frame intervals. Slow frames gave the workers extra time per metre of travel.
+The run missed the 60 FPS goal even while idle, when the maximum streamer commit
+was 0.6 ms.
+
+| Run | p95 frame | p99 frame | Worst frame | Max commit |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 117.7 ms | 164.0 ms | 164.0 ms | 0.6 ms |
+| First route | 137.6 ms | 170.7 ms | 173.5 ms | 4.7 ms |
+| Repeat route | 99.3 ms | 143.0 ms | 175.1 ms | 4.2 ms |
+
+The normal-speed routes had zero collision-readiness stalls. Peak accounted
+memory was 23.4 MiB resident CPU, 39.2 MiB GPU payload, and 32 MiB reserved for
+four pending jobs.
+
+The sections below record the earlier cross-platform tooling and test matrix.
 
 ## Implemented
 

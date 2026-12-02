@@ -18,7 +18,8 @@ namespace birch {
 namespace {
 std::string quote_json(const std::string &value) {
     std::string out = "\"";
-    for (const unsigned char c : value) {
+    for (char ch : value) {
+        const auto c = static_cast<unsigned char>(ch);
         switch (c) {
         case '\\':
             out += "\\\\";

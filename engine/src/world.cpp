@@ -1,4 +1,6 @@
 #include "birch/world.hpp"
+#include "section_mesh.hpp"
+#include "voxel_ray.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,14 +12,6 @@
 namespace birch {
 namespace {
 constexpr std::int64_t kCoordinateLimit = 1048576;
-constexpr std::array<CellCoord, 6> kDirections{
-    {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-// Viewed from outside: counter-clockwise corner order, independent face normals.
-constexpr Vec3 kCorners[6][4] = {
-    {{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}}, {{0, 0, 1}, {0, 1, 1}, {0, 1, 0}, {0, 0, 0}},
-    {{0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0}}, {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}},
-    {{1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1}}, {{0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {1, 0, 0}}};
-constexpr Vec3 kNormals[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 bool validColor(Color c) {
     return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a) &&
            c.r >= 0 && c.r <= 1 && c.g >= 0 && c.g <= 1 && c.b >= 0 && c.b <= 1 && c.a >= 0 &&
@@ -192,7 +186,7 @@ EditResult World::edit(std::span<const VoxelEdit> edits) {
                             static_cast<int>(local.z), material);
             affected.insert(sectionOf(cell));
             // Exposed faces have a one-cell, six-neighbor dependency footprint.
-            for (const auto d : kDirections) {
+            for (const auto d : detail::kFaceDirections) {
                 const CellCoord n{cell.x + d.x, cell.y + d.y, cell.z + d.z};
                 if (bounds_.contains(n))
                     affected.insert(sectionOf(n));
@@ -238,71 +232,25 @@ EditResult World::edit(std::span<const VoxelEdit> edits) {
             }
         }
         for (const auto section : rebuilt) {
-            const CellCoord base{section.x * kSectionSize, section.y * kSectionSize,
-                                 section.z * kSectionSize};
             SectionMesh mesh;
-            mesh.section = section;
-            mesh.origin = {static_cast<float>(base.x) * voxelSize_,
-                           static_cast<float>(base.y) * voxelSize_,
-                           static_cast<float>(base.z) * voxelSize_};
-            mesh.revision = revision_ + 1;
-            for (int z = 0; z < kSectionSize; ++z)
-                for (int y = 0; y < kSectionSize; ++y)
-                    for (int x = 0; x < kSectionSize; ++x) {
-                        const CellCoord cell{base.x + x, base.y + y, base.z + z};
-                        const auto id = candidateMaterial(cell);
-                        const auto &material = materials_[id];
-                        if (!material.visible && !material.solid)
-                            continue;
-                        for (std::size_t face = 0; face < 6; ++face) {
-                            const auto d = kDirections[face];
-                            const auto &neighbor = materials_[candidateMaterial(
-                                {cell.x + d.x, cell.y + d.y, cell.z + d.z})];
-                            // Visual occlusion and collision solidity have separate dependency
-                            // rules.
-                            const bool drawFace = material.visible && !neighbor.visible;
-                            const bool collideFace = material.solid && !neighbor.solid;
-                            if (!drawFace && !collideFace)
-                                continue;
-                            if (drawFace && (verticesBuilt + 4 > limits_.maxTransactionVertices ||
-                                             verticesTotal + 4 > limits_.maxResidentVertices))
-                                return fail(EditError::meshBudget,
-                                            "edit exceeds bounded visual mesh vertex budget");
-                            if (collideFace &&
-                                (collisionBuilt + 4 > limits_.maxTransactionCollisionVertices ||
-                                 collisionTotal + 4 > limits_.maxResidentCollisionVertices))
-                                return fail(EditError::meshBudget,
-                                            "edit exceeds bounded collision mesh vertex budget");
-                            const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
-                            const auto collisionFirst =
-                                static_cast<std::uint32_t>(mesh.collisionVertices.size());
-                            for (const auto corner : kCorners[face]) {
-                                const Vec3 local = Vec3{static_cast<float>(x) + corner.x,
-                                                        static_cast<float>(y) + corner.y,
-                                                        static_cast<float>(z) + corner.z} *
-                                                   voxelSize_;
-                                if (drawFace)
-                                    mesh.vertices.push_back(
-                                        {local, kNormals[face], material.color, id});
-                                if (collideFace)
-                                    mesh.collisionVertices.push_back(local);
-                            }
-                            for (const std::uint32_t offset : {0U, 1U, 2U, 0U, 2U, 3U}) {
-                                if (drawFace)
-                                    mesh.indices.push_back(first + offset);
-                                if (collideFace)
-                                    mesh.collisionIndices.push_back(collisionFirst + offset);
-                            }
-                            if (drawFace) {
-                                verticesBuilt += 4;
-                                verticesTotal += 4;
-                            }
-                            if (collideFace) {
-                                collisionBuilt += 4;
-                                collisionTotal += 4;
-                            }
-                        }
-                    }
+            const detail::MeshBudget meshBudget{
+                std::min(limits_.maxTransactionVertices - verticesBuilt,
+                         limits_.maxResidentVertices - verticesTotal),
+                std::min(limits_.maxTransactionCollisionVertices - collisionBuilt,
+                         limits_.maxResidentCollisionVertices - collisionTotal)};
+            const auto failure = detail::mesh_section(
+                mesh, section, revision_ + 1, voxelSize_, materials_, candidateMaterial,
+                [&](CellCoord, MaterialId id) { return materials_[id].color; }, meshBudget);
+            if (failure == detail::MeshFailure::visualBudget)
+                return fail(EditError::meshBudget,
+                            "edit exceeds bounded visual mesh vertex budget");
+            if (failure == detail::MeshFailure::collisionBudget)
+                return fail(EditError::meshBudget,
+                            "edit exceeds bounded collision mesh vertex budget");
+            verticesBuilt += mesh.vertices.size();
+            verticesTotal += mesh.vertices.size();
+            collisionBuilt += mesh.collisionVertices.size();
+            collisionTotal += mesh.collisionVertices.size();
             if (!mesh.vertices.empty() || !mesh.collisionVertices.empty())
                 nextMeshes.emplace(section, std::move(mesh));
         }
@@ -329,68 +277,13 @@ EditResult World::edit(std::span<const VoxelEdit> edits) {
 }
 
 RayQuery World::rayQuery(Vec3 origin, Vec3 direction, float maxDistance) const noexcept {
-    if (!finite(origin) || !finite(direction) || !std::isfinite(maxDistance) || maxDistance < 0 ||
-        maxDistance > 8192.0F)
-        return {QueryStatus::invalid, {}};
     const auto initial = cellAt(origin);
-    const Vec3 dir = normalized(direction);
-    if (!initial || lengthSquared(dir) < 0.5F)
+    if (!initial)
         return {QueryStatus::invalid, {}};
-    // Work is bounded independently of voxel size or a near-zero component.
-    if (static_cast<double>(maxDistance) / voxelSize_ > 32768.0)
-        return {QueryStatus::invalid, {}};
-    CellCoord cell = *initial;
-    const double o[3] = {origin.x, origin.y, origin.z};
-    const double d[3] = {dir.x, dir.y, dir.z};
-    std::int64_t coordinates[3] = {cell.x, cell.y, cell.z};
-    int step[3]{};
-    double next[3]{}, delta[3]{};
-    for (int a = 0; a < 3; ++a) {
-        if (d[a] == 0) {
-            next[a] = delta[a] = std::numeric_limits<double>::infinity();
-            continue;
-        }
-        step[a] = d[a] > 0 ? 1 : -1;
-        const double boundary =
-            static_cast<double>(coordinates[a] + (step[a] > 0 ? 1 : 0)) * voxelSize_;
-        next[a] = std::max(0.0, (boundary - o[a]) / d[a]);
-        delta[a] = static_cast<double>(voxelSize_) / std::abs(d[a]);
-    }
-    double distance = 0;
-    Vec3 normal{};
-    // DDA uses half-open cells; simultaneous face crossings advance all tied axes.
-    for (std::size_t iteration = 0; iteration < 100000; ++iteration) {
-        const auto sample = read(cell);
-        if (sample.status != CellStatus::resident)
-            return {QueryStatus::missingWorld, {}};
-        if (materials_[sample.material].solid) {
-            const float t = static_cast<float>(distance);
-            return {QueryStatus::complete,
-                    RayHit{cell, origin + dir * t, normal, t, sample.material}};
-        }
-        const double t = std::min({next[0], next[1], next[2]});
-        if (t > maxDistance)
-            return {};
-        normal = {};
-        bool first = true;
-        for (int a = 0; a < 3; ++a)
-            if (next[a] <= t + 1.0e-10) {
-                coordinates[a] += step[a];
-                next[a] += delta[a];
-                if (first) {
-                    if (a == 0)
-                        normal.x = static_cast<float>(-step[a]);
-                    if (a == 1)
-                        normal.y = static_cast<float>(-step[a]);
-                    if (a == 2)
-                        normal.z = static_cast<float>(-step[a]);
-                    first = false;
-                }
-            }
-        cell = {coordinates[0], coordinates[1], coordinates[2]};
-        distance = t;
-    }
-    return {QueryStatus::invalid, {}};
+    return detail::ray_cells(
+        origin, direction, maxDistance, voxelSize_, *initial,
+        [this](CellCoord p) { return read(p); },
+        [this](MaterialId id) { return materials_[id].solid; });
 }
 
 } // namespace birch

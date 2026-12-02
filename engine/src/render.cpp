@@ -1,4 +1,5 @@
 #include "birch/render.hpp"
+#include "birch/chunk_streamer.hpp"
 #include "birch/path.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <unordered_map>
 namespace birch {
@@ -47,9 +49,9 @@ constexpr ShaderBackend nativeBackend{
 #endif
 Matrix multiply(const Matrix &a, const Matrix &b) {
     Matrix c{};
-    for (int col = 0; col < 4; ++col)
-        for (int row = 0; row < 4; ++row)
-            for (int k = 0; k < 4; ++k)
+    for (std::size_t col = 0; col < 4; ++col)
+        for (std::size_t row = 0; row < 4; ++row)
+            for (std::size_t k = 0; k < 4; ++k)
                 c[col * 4 + row] += a[k * 4 + row] * b[col * 4 + k];
     return c;
 }
@@ -86,6 +88,33 @@ Matrix viewProjection(const CameraView &c, float aspect) {
 Matrix ortho(float w, float h) {
     return {2 / w, 0, 0, 0, 0, -2 / h, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
 }
+using Frustum = std::array<std::array<float, 4>, 6>;
+
+Frustum frustumPlanes(const Matrix &worldVP) {
+    Frustum result{};
+    for (std::size_t plane = 0; plane < result.size(); ++plane) {
+        const std::size_t row = plane / 2;
+        const float sign = plane % 2 == 0 ? 1.0F : -1.0F;
+        // SDL GPU depth is 0..w; its near plane is row Z rather than W+Z.
+        auto &p = result[plane];
+        for (std::size_t col = 0; col < p.size(); ++col)
+            p[col] = (plane == 4 ? 0.0F : worldVP[col * 4 + 3]) + sign * worldVP[col * 4 + row];
+    }
+    return result;
+}
+
+bool intersects(const Frustum &frustum, Vec3 center, float halfSize) {
+    for (const auto &plane : frustum) {
+        const float distance =
+            plane[0] * center.x + plane[1] * center.y + plane[2] * center.z + plane[3];
+        const float radius =
+            halfSize * (std::abs(plane[0]) + std::abs(plane[1]) + std::abs(plane[2]));
+        if (distance < -radius)
+            return false;
+    }
+    return true;
+}
+
 [[noreturn]] void fail(const char *context) {
     throw std::runtime_error(std::string("BIRCH_GPU: ") + context + ": " + SDL_GetError());
 }
@@ -120,27 +149,12 @@ std::array<unsigned char, 7> glyph(char c) {
         {'-', {0, 0, 0, 31, 0, 0, 0}},       {'/', {1, 2, 2, 4, 8, 8, 16}},
         {'|', {4, 4, 4, 4, 4, 4, 4}},        {'+', {0, 4, 4, 31, 4, 4, 0}},
         {'!', {4, 4, 4, 4, 4, 0, 4}},        {'?', {14, 17, 1, 2, 4, 0, 4}},
-        {'(', {2, 4, 8, 8, 8, 4, 2}},        {')', {8, 4, 2, 2, 2, 4, 8}}};
+        {'\'', {4, 4, 8, 0, 0, 0, 0}},       {'(', {2, 4, 8, 8, 8, 4, 2}},
+        {')', {8, 4, 2, 2, 2, 4, 8}}};
     auto it = g.find(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
     return it == g.end() ? std::array<unsigned char, 7>{} : it->second;
 }
 } // namespace
-void DrawList::box(Vec3 p, Vec3 s, Color c) {
-    const Vec3 v[] = {p,
-                      p + Vec3{s.x, 0, 0},
-                      p + Vec3{s.x, s.y, 0},
-                      p + Vec3{0, s.y, 0},
-                      p + Vec3{0, 0, s.z},
-                      p + Vec3{s.x, 0, s.z},
-                      p + s,
-                      p + Vec3{0, s.y, s.z}};
-    constexpr int faces[6][4] = {{0, 3, 2, 1}, {5, 6, 7, 4}, {4, 7, 3, 0},
-                                 {1, 2, 6, 5}, {3, 7, 6, 2}, {4, 0, 1, 5}};
-    const Vec3 norms[] = {{0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
-    for (int f = 0; f < 6; ++f)
-        for (int i : {0, 1, 2, 0, 2, 3})
-            vertices.push_back({v[faces[f][i]], norms[f], c});
-}
 void DrawList::ring(Vec3 center, float radius, float thick, Color c, bool vertical) {
     for (int i = 0; i < 36; ++i) {
         float a = float(i) * pi / 18;
@@ -163,7 +177,7 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
             continue;
         }
         auto g = glyph(ch);
-        for (int row = 0; row < 7; ++row)
+        for (std::size_t row = 0; row < g.size(); ++row)
             for (int col = 0; col < 5; ++col)
                 if (g[row] & (1 << (4 - col)))
                     rect(x + float(col) * scale, y + float(row) * scale, scale, scale, c);
@@ -184,10 +198,26 @@ struct Renderer::Impl {
         Vec3 center;
         float halfSize;
     };
+    struct BufferRelease {
+        SDL_GPUDevice *device;
+        void operator()(SDL_GPUBuffer *buffer) const noexcept {
+            SDL_ReleaseGPUBuffer(device, buffer);
+        }
+    };
+    struct TerrainColumn {
+        explicit TerrainColumn(SDL_GPUDevice *device) : buffer(nullptr, BufferRelease{device}) {}
+        std::unique_ptr<SDL_GPUBuffer, BufferRelease> buffer;
+        Uint32 vertexCount = 0, uploaded = 0;
+        bool published = false;
+        std::vector<Range> ranges;
+    };
     std::vector<Range> ranges;
+    std::map<ColumnCoord, TerrainColumn> columns;
+    std::size_t streamedBytes = 0, publishedVertices = 0;
     ~Impl() {
         if (gpu) {
             SDL_WaitForGPUIdle(gpu);
+            columns.clear();
             if (terrain)
                 SDL_ReleaseGPUBuffer(gpu, terrain);
             if (dynamic)
@@ -291,18 +321,58 @@ struct Renderer::Impl {
     void ensure(Uint32 size) {
         if (size <= capacity)
             return;
-        SDL_WaitForGPUIdle(gpu);
+        const auto newCapacity = std::max<Uint32>(size, 1024 * 1024);
+        SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_VERTEX, newCapacity, 0};
+        auto *newDynamic = SDL_CreateGPUBuffer(gpu, &b);
+        if (!newDynamic)
+            fail("dynamic buffer allocation");
+        SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, newCapacity, 0};
+        auto *newTransfer = SDL_CreateGPUTransferBuffer(gpu, &t);
+        if (!newTransfer) {
+            SDL_ReleaseGPUBuffer(gpu, newDynamic);
+            fail("dynamic transfer allocation");
+        }
+        // SDL defers reclamation until any previous frames stop using a buffer.
         if (dynamic)
             SDL_ReleaseGPUBuffer(gpu, dynamic);
         if (transfer)
             SDL_ReleaseGPUTransferBuffer(gpu, transfer);
-        capacity = std::max<Uint32>(size, 1024 * 1024);
-        SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_VERTEX, capacity, 0};
-        dynamic = SDL_CreateGPUBuffer(gpu, &b);
-        SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, capacity, 0};
-        transfer = SDL_CreateGPUTransferBuffer(gpu, &t);
-        if (!dynamic || !transfer)
-            fail("dynamic buffer allocation");
+        capacity = newCapacity;
+        dynamic = newDynamic;
+        transfer = newTransfer;
+    }
+    void upload_terrain(SDL_GPUBuffer *buffer, Uint32 offset,
+                        std::span<const DrawVertex> vertices) {
+        const auto size = static_cast<Uint32>(vertices.size_bytes());
+        const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
+        const auto release = [this](SDL_GPUTransferBuffer *transferBuffer) {
+            SDL_ReleaseGPUTransferBuffer(gpu, transferBuffer);
+        };
+        const std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> staging(
+            SDL_CreateGPUTransferBuffer(gpu, &info), release);
+        if (!staging)
+            fail("terrain transfer allocation");
+        auto *mapped = SDL_MapGPUTransferBuffer(gpu, staging.get(), false);
+        if (!mapped)
+            fail("terrain transfer map");
+        std::memcpy(mapped, vertices.data(), size);
+        SDL_UnmapGPUTransferBuffer(gpu, staging.get());
+        auto *command = SDL_AcquireGPUCommandBuffer(gpu);
+        if (!command)
+            fail("terrain command buffer");
+        auto *pass = SDL_BeginGPUCopyPass(command);
+        if (!pass) {
+            SDL_CancelGPUCommandBuffer(command);
+            fail("terrain copy pass");
+        }
+        const SDL_GPUTransferBufferLocation from{staging.get(), 0};
+        const SDL_GPUBufferRegion to{buffer, offset, size};
+        SDL_UploadToGPUBuffer(pass, &from, &to, false);
+        SDL_EndGPUCopyPass(pass);
+        // Copy commands precede later draws on the GPU timeline. Releasing
+        // the transfer buffer only schedules its reclamation once safe.
+        if (!SDL_SubmitGPUCommandBuffer(command))
+            fail("terrain upload");
     }
 };
 Renderer::Renderer(const std::string &title, const std::filesystem::path &shaders, int width,
@@ -357,7 +427,7 @@ int Renderer::height() const noexcept {
     return impl_->h;
 }
 std::size_t Renderer::triangles() const noexcept {
-    return impl_->terrainCount / 3;
+    return (impl_->terrainCount + impl_->publishedVertices) / 3;
 }
 const char *Renderer::driver() const noexcept {
     return SDL_GetGPUDeviceDriver(impl_->gpu);
@@ -384,52 +454,89 @@ void Renderer::set_world(const World &world) {
     const Uint32 size = Uint32(vertices.size() * sizeof(DrawVertex));
     SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_VERTEX, size, 0};
     SDL_GPUBuffer *candidate = nullptr;
-    SDL_GPUTransferBuffer *transfer = nullptr;
-    SDL_GPUCommandBuffer *command = nullptr;
     try {
         candidate = SDL_CreateGPUBuffer(i.gpu, &b);
-        SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
-        transfer = SDL_CreateGPUTransferBuffer(i.gpu, &t);
-        if (!candidate || !transfer)
+        if (!candidate)
             fail("terrain buffer allocation");
-        void *data = SDL_MapGPUTransferBuffer(i.gpu, transfer, false);
-        if (!data)
-            fail("terrain buffer map");
-        std::memcpy(data, vertices.data(), size);
-        SDL_UnmapGPUTransferBuffer(i.gpu, transfer);
-        command = SDL_AcquireGPUCommandBuffer(i.gpu);
-        if (!command)
-            fail("terrain command buffer");
-        auto *pass = SDL_BeginGPUCopyPass(command);
-        if (!pass)
-            fail("terrain copy pass");
-        SDL_GPUTransferBufferLocation from{transfer, 0};
-        SDL_GPUBufferRegion to{candidate, 0, size};
-        SDL_UploadToGPUBuffer(pass, &from, &to, false);
-        SDL_EndGPUCopyPass(pass);
-        const bool submitted = SDL_SubmitGPUCommandBuffer(command);
-        command = nullptr;
-        if (!submitted)
-            fail("terrain upload");
+        i.upload_terrain(candidate, 0, vertices);
         // Synchronous version adoption is intentional for the first bounded course.
         // The previous terrain and ranges remain intact if preparation fails.
         if (!SDL_WaitForGPUIdle(i.gpu))
             fail("terrain upload completion");
     } catch (...) {
-        if (command)
-            SDL_CancelGPUCommandBuffer(command);
         if (candidate)
             SDL_ReleaseGPUBuffer(i.gpu, candidate);
-        if (transfer)
-            SDL_ReleaseGPUTransferBuffer(i.gpu, transfer);
         throw;
     }
     if (i.terrain)
         SDL_ReleaseGPUBuffer(i.gpu, i.terrain);
-    SDL_ReleaseGPUTransferBuffer(i.gpu, transfer);
     i.terrain = candidate;
     i.ranges.swap(ranges);
     i.terrainCount = Uint32(vertices.size());
+}
+void Renderer::begin_terrain_column(ColumnCoord column, std::size_t vertexCount) {
+    if (vertexCount % 3 != 0 ||
+        vertexCount > std::numeric_limits<Uint32>::max() / sizeof(DrawVertex))
+        throw std::invalid_argument("invalid streamed terrain vertex count");
+    auto &i = *impl_;
+    const auto [entry, inserted] = i.columns.try_emplace(column, i.gpu);
+    if (!inserted)
+        throw std::logic_error("streamed terrain column already exists");
+    if (vertexCount == 0)
+        return;
+
+    auto &staged = entry->second;
+    const auto size = static_cast<Uint32>(vertexCount * sizeof(DrawVertex));
+    SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX, size, 0};
+    staged.buffer.reset(SDL_CreateGPUBuffer(i.gpu, &info));
+    if (!staged.buffer) {
+        i.columns.erase(entry);
+        fail("streamed terrain buffer allocation");
+    }
+    staged.vertexCount = static_cast<Uint32>(vertexCount);
+    i.streamedBytes += size;
+}
+void Renderer::upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
+                                      Vec3 center, float halfSize) {
+    auto &i = *impl_;
+    auto &staged = i.columns.at(column);
+    if (staged.published || vertices.empty() || vertices.size() % 3 != 0 ||
+        vertices.size() > staged.vertexCount - staged.uploaded || !finite(center) ||
+        !std::isfinite(halfSize) || halfSize <= 0.0F)
+        throw std::invalid_argument("invalid streamed terrain section");
+    const auto count = static_cast<Uint32>(vertices.size());
+    staged.ranges.push_back({staged.uploaded, count, center, halfSize});
+    try {
+        i.upload_terrain(staged.buffer.get(),
+                         static_cast<Uint32>(staged.uploaded * sizeof(DrawVertex)), vertices);
+    } catch (...) {
+        staged.ranges.pop_back();
+        throw;
+    }
+    staged.uploaded += count;
+}
+void Renderer::publish_terrain_column(ColumnCoord column) {
+    auto &i = *impl_;
+    auto &staged = i.columns.at(column);
+    if (staged.published || staged.uploaded != staged.vertexCount)
+        throw std::logic_error("streamed terrain column has invalid publication state");
+    staged.published = true;
+    i.publishedVertices += staged.vertexCount;
+}
+void Renderer::remove_terrain_column(ColumnCoord column) noexcept {
+    auto &i = *impl_;
+    const auto entry = i.columns.find(column);
+    if (entry == i.columns.end())
+        return;
+    i.streamedBytes -= entry->second.vertexCount * sizeof(DrawVertex);
+    if (entry->second.published)
+        i.publishedVertices -= entry->second.vertexCount;
+    // Erasure removes the draw ranges and releases the buffer. SDL keeps the
+    // allocation alive until any already-submitted frames finish using it.
+    i.columns.erase(entry);
+}
+std::size_t Renderer::streamed_terrain_bytes() const noexcept {
+    return impl_->streamedBytes;
 }
 void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawList &ui) {
     auto &i = *impl_;
@@ -505,32 +612,25 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     uniform.params[0] = 0;
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     SDL_BindGPUGraphicsPipeline(pass, i.worldPipeline);
-    if (i.terrain) {
-        SDL_GPUBufferBinding bind{i.terrain, 0};
-        SDL_BindGPUVertexBuffers(pass, 0, &bind, 1);
-        for (const auto &r : i.ranges) {
-            bool visible = true;
-            for (int plane = 0; plane < 6; ++plane) {
-                const int row = plane / 2;
-                const float sign = plane % 2 == 0 ? 1.0F : -1.0F;
-                // SDL GPU depth is 0..w; its near plane is row Z rather than W+Z.
-                std::array<float, 4> p{};
-                for (int col = 0; col < 4; ++col)
-                    p[col] =
-                        (plane == 4 ? 0.0F : worldVP[col * 4 + 3]) + sign * worldVP[col * 4 + row];
-                const float distance =
-                    p[0] * r.center.x + p[1] * r.center.y + p[2] * r.center.z + p[3];
-                const float radius =
-                    r.halfSize * (std::abs(p[0]) + std::abs(p[1]) + std::abs(p[2]));
-                if (distance < -radius) {
-                    visible = false;
-                    break;
+    const auto frustum = frustumPlanes(worldVP);
+    const auto drawTerrain = [&](SDL_GPUBuffer *buffer, const std::vector<Impl::Range> &ranges) {
+        bool bound = false;
+        for (const auto &r : ranges) {
+            if (intersects(frustum, r.center, r.halfSize)) {
+                if (!bound) {
+                    const SDL_GPUBufferBinding binding{buffer, 0};
+                    SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+                    bound = true;
                 }
-            }
-            if (visible)
                 SDL_DrawGPUPrimitives(pass, r.count, 1, r.first, 0);
+            }
         }
-    }
+    };
+    if (i.terrain)
+        drawTerrain(i.terrain, i.ranges);
+    for (const auto &entry : i.columns)
+        if (entry.second.published && entry.second.buffer)
+            drawTerrain(entry.second.buffer.get(), entry.second.ranges);
     SDL_GPUBufferBinding dyn{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
     if (!scene.vertices.empty())

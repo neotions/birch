@@ -19,6 +19,7 @@ class GardenPlot {
     void advanceTo(GrowthTick now);
     void setWatered(std::size_t half, bool watered, GrowthTick now);
     [[nodiscard]] std::uint32_t stage(std::size_t half, std::size_t plant) const;
+    [[nodiscard]] std::uint64_t growthUnits(std::size_t half, std::size_t plant) const;
 
   private:
     GrowthCoefficients coefficients_;
