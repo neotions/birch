@@ -109,6 +109,10 @@ Use value types for coordinates and job tokens, RAII for resource ownership, and
 2. Choose the look-ahead horizon from observed request-to-collision-ready time and sprint speed, then clamp it. Start by reordering existing demand, with no new resident columns or memory cap. Only experiment with a small number of additional speculative columns if the reorder alone is demonstrably too late.
 3. Later, test road or waypoint hints separately. A known quest destination can raise confidence in one branch of a fork, but is not an instruction to load the whole route. Blend the hint with physical motion; let it lose quickly when the player takes another road. Do not tie prediction to simulation correctness or game progression.
 
+### Open design question: game-facing cache hints
+
+A game built on Birch might submit advisory cache or prefetch hints at meaningful gameplay moments. A quest can suggest the next area, a scripted traversal can suggest a corridor, or a transition can suggest a destination. The engine owns scheduling, residency, eviction, and budgets; game code signals likely demand rather than commanding a load or pinning contents. Under pressure a hint may be ignored, and removing one must not change gameplay correctness. A target region, optional direction, confidence, and expiry are examples to explore, not an API contract. Do not choose vector versus region versus route, expose a global cache-control API, or implement it yet. Try the small terrain experiment first; generalize only if another real engine subsystem needs the same contract.
+
 ### Correctness and budget
 
 - Keep policy in the scheduler. Feed it a small snapshot of movement and optional route hints; do not leak quest logic into the world generator, renderer, or Jolt. Worker jobs still use the same deterministic build steps and return owned results. The resulting terrain must match regardless of what was predicted.
