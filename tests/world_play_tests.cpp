@@ -123,6 +123,34 @@ void column_contract() {
     }
 }
 
+void column_envelope() {
+    WorldDefinition definition;
+    // Sample every height on a grid through the outer cliffs, pond and
+    // authored feature boxes. material() remains the per-voxel reference.
+    constexpr std::array columns{ColumnCoord{0, 0},   kMiniColumn,         ColumnCoord{15, 21},
+                                 ColumnCoord{7, 12},  ColumnCoord{10, 24}, ColumnCoord{23, 12},
+                                 ColumnCoord{25, 10}, ColumnCoord{31, 31}};
+    for (const auto coord : columns) {
+        const auto column = build_column(definition, coord);
+        for (int z = 0; z < kChunkSize; z += 3)
+            for (int x = 0; x < kChunkSize; x += 3)
+                for (int y = 0; y < kWorldSceneBounds.max.y; ++y) {
+                    const CellCoord cell{coord.x * kChunkSize + x, y, coord.z * kChunkSize + z};
+                    check(column.material_at(cell) == definition.material(cell),
+                          "vertical bound preserves direct material sampling");
+                }
+    }
+
+    const auto edge = build_column(definition, {0, 0});
+    bool buriedCliff = false;
+    for (const auto &mesh : edge.sections)
+        if (mesh.section.x == 0 && mesh.section.y == 0)
+            for (const auto &vertex : mesh.vertices)
+                if (vertex.position.x == 0 && vertex.normal.x == -1)
+                    buriedCliff = true;
+    check(buriedCliff, "world-edge air still exposes the lowest cliff slab");
+}
+
 void mini_replay() {
     WorldPlay mini(true);
     wait_for_spawn(mini);
@@ -244,6 +272,7 @@ void garden_replay() {
 int main() {
     try {
         column_contract();
+        column_envelope();
         mini_replay();
         garden_replay();
         return 0;

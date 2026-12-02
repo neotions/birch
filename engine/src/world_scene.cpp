@@ -90,6 +90,9 @@ constexpr Vec3 feet_at(CellCoord cell) noexcept {
 struct VoxelBox {
     CellCoord min, max;
     MaterialId id;
+    constexpr bool contains_xz(std::int64_t x, std::int64_t z) const noexcept {
+        return x >= min.x && x < max.x && z >= min.z && z < max.z;
+    }
     constexpr bool contains(CellCoord cell) const noexcept {
         return WorldBounds{min, max}.contains(cell);
     }
@@ -433,6 +436,31 @@ TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terr
     return {base, height, base + height - (crown ? 4 : 2), base + height + (crown ? 3 : 0), trunk};
 }
 
+constexpr bool is_sign_post(std::int64_t x, std::int64_t z) noexcept {
+    return (x == kCrossroadsPost.x && z == kCrossroadsPost.z) ||
+           (x == kPondPost.x && z == kPondPost.z);
+}
+
+constexpr int kPostTop = kPlazaGround + 8;
+constexpr std::array kSceneryBoxes{kHouse, kBirch, kLodge, kStation, kCairn};
+
+// Conservative exclusive top: the shared per-voxel rules still decide which
+// cells inside the envelope are actually occupied (windows, roof gaps, etc.).
+int column_top(std::int64_t x, std::int64_t z, const GroundProfile &terrain,
+               const TreeColumn &tree) noexcept {
+    int top = terrain.depth > 0 ? kPondSurface : terrain.height;
+    top = std::max(top, std::max(tree.leavesEnd, tree.ground + tree.trunkHeight));
+    if (is_sign_post(x, z))
+        top = std::max(top, kPostTop);
+    for (const auto &box : kSignBlades)
+        if (box.contains_xz(x, z))
+            top = std::max(top, static_cast<int>(box.max.y));
+    for (const auto &box : kSceneryBoxes)
+        if (box.contains_xz(x, z))
+            top = std::max(top, static_cast<int>(box.max.y));
+    return top;
+}
+
 MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColumn &tree) {
     if (p.y < terrain.height - 3)
         return stone;
@@ -445,9 +473,7 @@ MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColu
     for (const auto &sign : kSignBlades)
         if (sign.contains(p))
             return sign.id;
-    if (((p.x == kCrossroadsPost.x && p.z == kCrossroadsPost.z) ||
-         (p.x == kPondPost.x && p.z == kPondPost.z)) &&
-        p.y < kPlazaGround + 8)
+    if (is_sign_post(p.x, p.z) && p.y < kPostTop)
         return signPost;
     if (kHouse.contains(p))
         return cove_house(p);
@@ -584,18 +610,25 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
     const CellCoord base{column.x * kChunkSize, 0, column.z * kChunkSize};
     std::array<Color, kHaloArea> tints{};
     std::vector<MaterialId> samples(kHaloArea * (kHeight + 2), air);
+    int highest = 0;
+    int stoneTop = kHeight;
     for (int z = 0; z < kHaloSide; ++z)
         for (int x = 0; x < kHaloSide; ++x) {
             const auto worldX = base.x + x - 1, worldZ = base.z + z - 1;
-            if (!kWorldSceneBounds.contains({worldX, 0, worldZ}))
+            if (!kWorldSceneBounds.contains({worldX, 0, worldZ})) {
+                stoneTop = 0; // World-edge air must still expose the cliff face.
                 continue;
+            }
             const auto terrain = profile_at(worldX, worldZ);
             const auto tree = nearby_tree(worldX, worldZ, terrain);
             tints[profile_index(x, z)] = terrain.tint;
             // The lower face of the world is never exposed to play. The
             // mesher's halo continues bedrock there to omit buried faces.
             samples[sample_index(x, -1, z)] = stone;
-            for (int y = 0; y < kHeight; ++y)
+            const int top = std::min(kHeight, column_top(worldX, worldZ, terrain, tree));
+            highest = std::max(highest, top);
+            stoneTop = std::min(stoneTop, terrain.height - 3);
+            for (int y = 0; y < top; ++y)
                 samples[sample_index(x, y, z)] = scene_voxel({worldX, y, worldZ}, terrain, tree);
         }
     for (std::size_t cy = 0; cy < result.chunks.size(); ++cy) {
@@ -622,7 +655,11 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
         return world.materials()[id].color;
     };
     std::size_t bytes = result.storage_bytes();
-    for (int sy = 0; sy < kHeight / kSectionSize; ++sy)
+    for (int sy = 0; sy < kHeight / kSectionSize; ++sy) {
+        // Empty slabs own no faces. Buried slabs only qualify if the entire
+        // horizontal halo and the first row above them are still solid stone.
+        if (sy * kSectionSize >= highest || (sy + 1) * kSectionSize < stoneTop)
+            continue;
         for (int sz = 0; sz < kChunkSize / kSectionSize; ++sz)
             for (int sx = 0; sx < kChunkSize / kSectionSize; ++sx) {
                 SectionMesh mesh;
@@ -639,6 +676,7 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
                 if (!mesh.vertices.empty() || !mesh.collisionVertices.empty())
                     result.sections.push_back(std::move(mesh));
             }
+    }
     using Milliseconds = std::chrono::duration<double, std::milli>;
     result.sample_ms = Milliseconds(meshing - started).count();
     result.mesh_ms = Milliseconds(std::chrono::steady_clock::now() - meshing).count();
