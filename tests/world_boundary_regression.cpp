@@ -110,6 +110,8 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
 
 TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {
     WorldPlay play;
+    const auto spawn = play.definition().spawn() / kWorldVoxelSize;
+    EXPECT_LT(std::hypot(spawn.x - 1024.F, spawn.z - 1024.F), kColumnWidth);
     for (const auto index : {0u, 1u, 3u}) {
         const auto &landmark = play.definition().landmarks()[index];
         play.teleport(play.definition().spawn());

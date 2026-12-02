@@ -57,7 +57,7 @@ constexpr std::array kAlderfenRoute{
     kSpawn,
     CellCoord{1038, kPlazaGround, 1056},
     CellCoord{962, 32, 1117},
-    CellCoord{911, 29, 1167},
+    CellCoord{889, 29, 1167},
     CellCoord{897, 25, 1260},
     CellCoord{912, kFenGround, 1350},
 };
@@ -325,6 +325,11 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     }
     height = std::lerp(height, trail.height, 1.0F - smooth((trail.distance - 5.0F) / 24.0F));
     height = std::lerp(height, pad.height, 1.0F - smooth(pad.distance / 13.0F));
+    // The last dry cells at the rim meet the water even where a distant
+    // road shoulder overlaps the bank. The influence fades over a few cells.
+    if (pondRadius < 1.16F)
+        height =
+            std::lerp(static_cast<float>(kPondSurface), height, smooth((pondRadius - 1.F) / .16F));
     const int firstAir = depth == 0 ? static_cast<int>(std::round(height)) : kPondSurface - depth;
 
     const Vec3 base = (Vec3{0.33F, 0.53F, 0.29F} * wood + Vec3{0.42F, 0.52F, 0.32F} * fen +
