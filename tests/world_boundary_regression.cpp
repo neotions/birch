@@ -1,6 +1,9 @@
+#include "../app/world_route.hpp"
 #include "birch/garden.hpp"
 #include "birch/world_scene.hpp"
 #include <gtest/gtest.h>
+#include <set>
+#include <thread>
 using namespace birch;
 
 TEST(WorldBoundary, FourMiniColumnsAndLastFullColumn) {
@@ -36,4 +39,43 @@ TEST(GardenReturn, EvictionPreservesEveryFixedPointGrowthValue) {
         for (size_t plant = 0; plant < 6; ++plant)
             EXPECT_EQ(away.growthUnits(half, plant), live.growthUnits(half, plant));
     EXPECT_GT(away.stage(0, 0), away.stage(1, 0));
+}
+
+TEST(StarterRidge, WalksUpEmberRoadAndDownTheSouthernApproach) {
+    WorldPlay play;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+        play.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(play.ready());
+    std::set<std::string_view> crops;
+    for (const auto &figure : play.figures())
+        if (figure.gardenHalf)
+            crops.insert(figure.name);
+    EXPECT_EQ(crops.size(), 6u);
+    std::set<Animal> animals;
+    for (const auto &npc : play.definition().npcs())
+        if (npc.animal != Animal::human)
+            animals.insert(npc.animal);
+    EXPECT_EQ(animals.size(), 5u);
+    auto landmarks = play.definition().landmarks();
+    std::vector<app::WorldRouteStop> stops;
+    for (auto cell : landmarks[2].waypoints)
+        stops.push_back({app::road_feet(cell), {}});
+    auto back = landmarks.back().waypoints;
+    for (auto i = back.rbegin(); i != back.rend(); ++i)
+        stops.push_back({app::road_feet(*i), {}});
+    app::WorldRoute route(stops);
+    float peak = play.position().y;
+    for (size_t i = 0; i < 20000 && !route.finished(); ++i) {
+        play.pump();
+        route.step(play);
+        peak = std::max(peak, play.position().y);
+        if (i % 4 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(route.finished());
+    EXPECT_NEAR(peak - play.definition().spawn().y, 18.F, .5F);
+    EXPECT_LT(length(play.position() - play.definition().spawn()), .4F);
 }
