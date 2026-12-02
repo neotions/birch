@@ -51,3 +51,7 @@ border. The engine thread stages GPU uploads and installs Jolt colliders between
 ticks. Only collision-ready terrain can support player movement. The simulation
 owns plant and NPC state independently of terrain. Fabric has a separate launcher
 entry point and uses the authored world path.
+
+Hold either Shift key to sprint. Escape pauses and dims the scene. While paused,
+1 toggles FPS, 2 cycles window resolution, 3 cycles the frame-rate cap, and
+4 cycles visible distance. Escape resumes. V-sync configuration is deferred.

@@ -76,7 +76,7 @@ Matrix viewProjection(const CameraView &c, float aspect) {
                       -dot(u, c.eye),
                       -dot(f, c.eye),
                       1};
-    const float s = 1 / std::tan(c.fov_deg * pi / 360), near = .07F, far = 450;
+    const float s = 1 / std::tan(c.fov_deg * pi / 360), near = .07F, far = c.far_distance;
     Matrix p{};
     p[0] = s / aspect;
     p[5] = s;

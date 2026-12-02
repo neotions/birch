@@ -21,3 +21,9 @@ Open `http://127.0.0.1:8080/` for World or `http://127.0.0.1:8080/?mini` for the
 Serve the page and its assets from the same HTTPS origin. The document and worker scripts carry `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` for the two native terrain threads. Open the demo in its own tab when an embedding page cannot provide isolation. Serve `birch.wasm` as `application/wasm`.
 
 The Sites deployment uses a Worker to set those headers. In the Site checkout, use `node package_web_site.mjs game dist` after copying the browser release files from `build/web` into `game/` and the repository's `scripts/package_web_site.mjs` into the checkout. The Worker includes the compiled module, its browser assets, and license notices.
+
+Hold either Shift key to sprint. The Escape overlay controls FPS visibility,
+canvas pixel width (height follows the viewport aspect ratio), frame-rate cap
+and camera far distance in meters. The browser schedules animation frames and
+may cap the effective rate. Collision readiness and the simulation clock use
+their existing rules. V-sync configuration is deferred.

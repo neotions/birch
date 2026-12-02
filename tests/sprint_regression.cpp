@@ -23,3 +23,17 @@ TEST(Sprint, FasterGroundTravelStillStopsAtUnreadyBoundary) {
     EXPECT_GT(travel(true, false), travel(false, false) + 1);
     EXPECT_LT(travel(true, true), 8);
 }
+
+#include "../app/world_settings.hpp"
+TEST(WorldSettings, BoundedIndependentChoices) {
+    birch::app::WorldSettings settings;
+    settings.nextDistance();
+    EXPECT_EQ(settings.distances[settings.distance], 24);
+    for (int i = 0; i < 4; ++i)
+        settings.nextTarget();
+    EXPECT_EQ(settings.targets[settings.target], 0);
+    for (int i = 0; i < 3; ++i)
+        settings.nextResolution();
+    EXPECT_EQ(settings.sizes[settings.resolution].width, 1280);
+    EXPECT_TRUE(settings.showFps);
+}

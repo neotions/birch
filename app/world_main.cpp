@@ -3,9 +3,11 @@
 #include "birch/world_play.hpp"
 #include "world_figures.hpp"
 #include "world_route.hpp"
+#include "world_settings.hpp"
 #include "world_trace.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <thread>
 
 #include <charconv>
 #include <chrono>
@@ -161,6 +163,7 @@ int play_world(const Options &options) {
     std::vector<float> samples;
     if (scripted)
         samples.reserve(24000);
+    app::WorldSettings settings;
     bool running = true, paused = false, diagnostics = false, jump = false, use = false;
     if (!scripted && !options.frames)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
@@ -211,6 +214,26 @@ int play_world(const Options &options) {
                     paused = !paused;
                     jump = use = false;
                     SDL_SetWindowRelativeMouseMode(renderer.window(), !paused);
+                    break;
+                case SDL_SCANCODE_1:
+                    if (paused)
+                        settings.showFps = !settings.showFps;
+                    break;
+                case SDL_SCANCODE_2:
+                    if (paused) {
+                        settings.nextResolution();
+                        const auto size = settings.sizes[settings.resolution];
+                        if (!SDL_SetWindowSize(renderer.window(), size.width, size.height))
+                            throw std::runtime_error(SDL_GetError());
+                    }
+                    break;
+                case SDL_SCANCODE_3:
+                    if (paused)
+                        settings.nextTarget();
+                    break;
+                case SDL_SCANCODE_4:
+                    if (paused)
+                        settings.nextDistance();
                     break;
                 case SDL_SCANCODE_SPACE:
                     jump = !paused;
@@ -363,12 +386,28 @@ int play_world(const Options &options) {
         const auto hover = !paused ? play.hover(eye, aim) : std::nullopt;
         char line[128]{};
         std::snprintf(line, sizeof(line), "%.0f FPS", static_cast<double>(fps));
-        panel(ui, 14, 14, line);
+        if (settings.showFps)
+            panel(ui, 14, 14, line);
         if (!play.ready())
             panel(ui, 14, 42, "Preparing terrain");
-        else if (paused)
-            panel(ui, 14, 42, "Paused   Esc to resume");
-        else {
+        else if (paused) {
+            ui.rect(0, 0, width, height, {.03F, .06F, .07F, .52F});
+            const float x = width * .5F - 150, y = height * .5F - 85;
+            const auto size = settings.sizes[settings.resolution];
+            const int fpsTarget = settings.targets[settings.target];
+            panel(ui, x, y, "Paused   Esc to resume");
+            panel(ui, x, y + 38,
+                  std::string("1   Show FPS   ") + (settings.showFps ? "On" : "Off"));
+            panel(ui, x, y + 66,
+                  "2   Resolution   " + std::to_string(size.width) + " x " +
+                      std::to_string(size.height));
+            panel(ui, x, y + 94,
+                  "3   Target FPS   " +
+                      (fpsTarget ? std::to_string(fpsTarget) : std::string("Unlimited")));
+            panel(ui, x, y + 122,
+                  "4   Render distance   " + std::to_string(settings.distances[settings.distance]) +
+                      " m");
+        } else {
             constexpr Color crosshair{.97F, .98F, .94F, 1};
             ui.rect(width * .5F - 5, height * .5F, 11, 1, crosshair);
             ui.rect(width * .5F, height * .5F - 5, 1, 11, crosshair);
@@ -397,7 +436,11 @@ int play_world(const Options &options) {
             panel(ui, 14, height - 30, "REC  F7 marker " + std::to_string(trace.markers()), 1.5F);
         else if (!traceStatus.empty())
             panel(ui, 14, height - 30, traceStatus, 1.5F);
-        renderer.draw({eye, eye + aim, fov}, scene, ui);
+        renderer.draw(
+            {eye, eye + aim, fov, static_cast<float>(settings.distances[settings.distance])}, scene,
+            ui);
+        if (const int target = settings.targets[settings.target])
+            std::this_thread::sleep_until(previous + std::chrono::duration<double>(1.0 / target));
         ++frames;
         if (options.frames && frames >= options.frames && play.ready())
             running = false;

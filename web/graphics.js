@@ -25,9 +25,9 @@ function shader(gl, type, text) {
 }
 
 // Native pitch is positive when looking down; both presentations face +Z at yaw zero.
-function cameraMatrix(x, y, z, yaw, pitch, fov, aspect) {
+function cameraMatrix(x, y, z, yaw, pitch, fov, aspect, far) {
     const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
-    const f = 1 / Math.tan(fov * Math.PI / 360), near = .07, far = 450;
+    const f = 1 / Math.tan(fov * Math.PI / 360), near = .07;
     const a = (far + near) / (far - near), b = -2 * far * near / (far - near);
     const r = [cy * f / aspect, 0, -sy * f / aspect];
     const u = [sy * sp * f, cp * f, cy * sp * f];
@@ -55,7 +55,7 @@ function intersects(p, {min, max}) {
         c*(c < 0 ? min[2] : max[2]) + d >= 0);
 }
 
-export async function createDisplay(canvas) {
+export async function createDisplay(canvas, settings) {
     const gl = canvas.getContext('webgl2', {alpha: true, antialias: false});
     if (!gl) throw new Error('WebGL 2 is unavailable in this browser.');
     const response = await fetch('./scene.frag');
@@ -112,14 +112,14 @@ export async function createDisplay(canvas) {
             columns.delete(k);
         },
         draw(figures, x, y, z, yaw, pitch, fov) {
-            const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+            const width = settings.width || Math.max(1, canvas.clientWidth), height = Math.max(1, Math.round(width * canvas.clientHeight / Math.max(1, canvas.clientWidth)));
             if (canvas.width !== width || canvas.height !== height) {
                 canvas.width = width;
                 canvas.height = height;
                 gl.viewport(0, 0, width, height);
             }
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-            const matrix = cameraMatrix(x, y, z, yaw, pitch, fov, width / height);
+            const matrix = cameraMatrix(x, y, z, yaw, pitch, fov, width / height, settings.distance);
             const frustum = planes(matrix);
             gl.uniformMatrix4fv(vp, false, matrix);
             gl.uniform3f(eye, x, y, z);
