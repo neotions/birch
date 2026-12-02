@@ -11,6 +11,19 @@ inline void draw_figures(DrawList &scene, std::span<const WorldFigure> figures) 
         if (figure.gardenHalf) {
             scene.box({center.x - .028F, figure.bounds.min.y, center.z - .028F},
                       {.056F, size.y * .8F, .056F}, {.26F, .48F, .20F, 1});
+            // Leaf pairs appear at growth thresholds on both render adapters.
+            const auto leafPairs = std::min(3U, figure.stage / 2);
+            for (unsigned pair = 0; pair < leafPairs; ++pair) {
+                const float y =
+                    figure.bounds.min.y + size.y * (.25F + .16F * static_cast<float>(pair));
+                const float length = size.x * .48F;
+                if (pair % 2 == 0)
+                    scene.box({center.x - length, y, center.z - .024F}, {2 * length, .035F, .048F},
+                              figure.color);
+                else
+                    scene.box({center.x - .024F, y, center.z - length}, {.048F, .035F, 2 * length},
+                              figure.color);
+            }
             scene.box({figure.bounds.min.x, figure.bounds.max.y - .09F, figure.bounds.min.z},
                       {size.x, .09F, size.z}, figure.color);
             continue;
