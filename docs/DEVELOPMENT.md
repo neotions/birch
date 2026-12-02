@@ -119,6 +119,11 @@ CMake-generated manifest and do not guess an `.exe` path.
 
 ### macOS 11+ (Apple silicon or Intel)
 
+The terrain workers use `std::thread` and a condition variable. The Apple
+standard library on the macOS 15 CI runners lacks `std::jthread` and
+`std::stop_token`. Both worker waits observe the pool's stop flag under the
+queue mutex, and shutdown wakes and joins the threads before releasing their inputs.
+
 Install Python 3.12+ with pip and Apple's Xcode Command Line Tools
 (`xcode-select --install`). Build for the host architecture. The default deployment target is macOS 11.0;
 an explicit CMake/toolchain/environment override changes that minimum and is
