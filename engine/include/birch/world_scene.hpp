@@ -6,11 +6,11 @@ namespace birch {
 
 inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
 inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {2048, 128, 2048}};
-inline constexpr ColumnCoord kMiniColumn{8, 8};
+inline constexpr ColumnCoord kMiniColumn{16, 16};
 inline constexpr int kPondSurface = 32;
 
 constexpr WorldBounds scene_bounds(bool mini) noexcept {
-    return mini ? WorldBounds{{512, 0, 512}, {640, 128, 640}} : kWorldSceneBounds;
+    return mini ? WorldBounds{{1024, 0, 1024}, {1152, 128, 1152}} : kWorldSceneBounds;
 }
 
 struct SceneObject {

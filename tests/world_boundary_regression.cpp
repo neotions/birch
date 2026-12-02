@@ -94,18 +94,18 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
             }
         return static_cast<float>(rise) / 512;
     };
-    for (auto [x, z] : {std::pair{110, 310}, std::pair{260, 215}}) {
+    for (auto [x, z] : {std::pair{622, 822}, std::pair{772, 727}}) {
         EXPECT_GT(relief(x, z), 1.F);
         EXPECT_LT(relief(x, z), 3.F);
     }
-    for (auto [x, z] : {std::pair{190, 890}, std::pair{350, 930}})
+    for (auto [x, z] : {std::pair{702, 1402}, std::pair{862, 1442}})
         EXPECT_LT(relief(x, z), .8F);
-    for (auto [x, z] : {std::pair{880, 420}, std::pair{950, 310}})
+    for (auto [x, z] : {std::pair{1392, 932}, std::pair{1462, 822}})
         EXPECT_GT(relief(x, z), 3.F);
-    EXPECT_EQ(world.pond_depth(490, 695), 20);
-    EXPECT_EQ(world.ground_height(437, 695), kPondSurface);
-    EXPECT_EQ(world.ground_height(543, 695), kPondSurface);
-    EXPECT_GT(world.ground_height(552, 695), world.ground_height(428, 695));
+    EXPECT_EQ(world.pond_depth(978, 1183), 20);
+    EXPECT_EQ(world.ground_height(925, 1183), kPondSurface);
+    EXPECT_EQ(world.ground_height(1031, 1183), kPondSurface);
+    EXPECT_GT(world.ground_height(1040, 1183), world.ground_height(916, 1183));
 }
 
 TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {

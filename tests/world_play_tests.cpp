@@ -27,10 +27,10 @@ void wait_for_spawn(WorldPlay &play) {
 
 void column_contract() {
     WorldDefinition definition;
-    const auto west = build_column(definition, {7, 8});
+    const auto west = build_column(definition, {15, 16});
     const auto mini = build_column(definition, kMiniColumn);
     const auto repeated = build_column(definition, kMiniColumn);
-    const auto westAgain = build_column(definition, {7, 8});
+    const auto westAgain = build_column(definition, {15, 16});
     check(mini.sections.size() == repeated.sections.size() &&
               west.sections.size() == westAgain.sections.size() &&
               mini.storage_bytes() == repeated.storage_bytes(),
@@ -55,21 +55,21 @@ void column_contract() {
                                      mesh.vertices[mesh.indices[i + 2]].position) /
                                         3 +
                                     mesh.origin;
-                if (std::abs(center.x - 512 * kWorldVoxelSize) > .0001F || a.normal.x == 0)
+                if (std::abs(center.x - 1024 * kWorldVoxelSize) > .0001F || a.normal.x == 0)
                     continue;
                 const auto y = static_cast<std::int64_t>(std::floor(center.y / kWorldVoxelSize));
                 const auto z = static_cast<std::int64_t>(std::floor(center.z / kWorldVoxelSize));
                 const auto &materials = definition.materials();
-                check(materials[definition.material({511, y, z})].visible !=
-                          materials[definition.material({512, y, z})].visible,
+                check(materials[definition.material({1023, y, z})].visible !=
+                          materials[definition.material({1024, y, z})].visible,
                       "halo suppresses faces between two visible seam voxels");
             }
     }
 
     int depth = 0;
     std::set<ColumnCoord> waterColumns;
-    for (std::int64_t z = 0; z < 1024; ++z)
-        for (std::int64_t x = 0; x < 1024; ++x) {
+    for (std::int64_t z = 0; z < kWorldSceneBounds.max.z; ++z)
+        for (std::int64_t x = 0; x < kWorldSceneBounds.max.x; ++x) {
             const int cellDepth = definition.pond_depth(x, z);
             if (!cellDepth)
                 continue;
@@ -89,8 +89,8 @@ void column_contract() {
     const auto landmarks = definition.landmarks();
     const auto plaza = landmarks.front().waypoints.front();
     int nearbyHigh = 0, summit = 0;
-    for (std::int64_t z = 0; z < 1024; z += 8)
-        for (std::int64_t x = 0; x < 1024; x += 8) {
+    for (std::int64_t z = 0; z < kWorldSceneBounds.max.z; z += 8)
+        for (std::int64_t x = 0; x < kWorldSceneBounds.max.x; x += 8) {
             const int y = definition.ground_height(x, z);
             summit = std::max(summit, y);
             const auto dx = x - plaza.x, dz = z - plaza.z;
@@ -201,7 +201,7 @@ void mini_replay() {
 void uphill_walking_pace() {
     WorldPlay play;
     // The straight Ember Ridge road rises one voxel every four cells here.
-    const auto start = app::road_feet({567, play.definition().ground_height(567, 534), 534});
+    const auto start = app::road_feet({1079, play.definition().ground_height(1079, 1046), 1046});
     play.teleport(start);
     wait_for_spawn(play);
 

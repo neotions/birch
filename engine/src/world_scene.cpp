@@ -37,57 +37,57 @@ constexpr int kPlazaGround = 32;
 constexpr int kLodgeGround = 70;
 constexpr int kFenGround = 22;
 constexpr int kRidgeGround = 86;
-constexpr CellCoord kSpawn{528, kPlazaGround, 534};
-constexpr CellCoord kTree{539, kPlazaGround, 539};
-constexpr CellCoord kCrossroadsPost{533, kPlazaGround, 540};
-constexpr CellCoord kPondPost{491, kPlazaGround, 645};
-constexpr CellCoord kPondCenter{490, 0, 695};
+constexpr CellCoord kSpawn{1040, kPlazaGround, 1046};
+constexpr CellCoord kTree{1051, kPlazaGround, 1051};
+constexpr CellCoord kCrossroadsPost{1045, kPlazaGround, 1052};
+constexpr CellCoord kPondPost{979, kPlazaGround, 1133};
+constexpr CellCoord kPondCenter{978, 0, 1183};
 constexpr std::size_t kVerticalChunks = 128 / kChunkSize;
 constexpr std::int64_t kSeed = 31;
 
 constexpr std::array kBirchwoodRoute{
     kSpawn,
-    CellCoord{512, kPlazaGround, 533},
-    CellCoord{432, 44, 526},
-    CellCoord{344, 57, 478},
-    CellCoord{280, 66, 438},
-    CellCoord{248, kLodgeGround, 414},
+    CellCoord{1024, kPlazaGround, 1045},
+    CellCoord{936, 45, 1022},
+    CellCoord{848, 54, 1002},
+    CellCoord{772, 64, 922},
+    CellCoord{712, kLodgeGround, 878},
 };
 constexpr std::array kAlderfenRoute{
     kSpawn,
-    CellCoord{526, kPlazaGround, 544},
-    CellCoord{472, kPlazaGround, 614},
-    CellCoord{416, 28, 686},
-    CellCoord{368, 23, 742},
-    CellCoord{336, kFenGround, 774},
+    CellCoord{1038, kPlazaGround, 1056},
+    CellCoord{962, 32, 1117},
+    CellCoord{911, 29, 1167},
+    CellCoord{897, 25, 1260},
+    CellCoord{912, kFenGround, 1350},
 };
 constexpr std::array kEmberRoute{
     kSpawn,
-    CellCoord{544, kPlazaGround, 534},
-    CellCoord{616, 50, 534},
-    CellCoord{664, 63, 494},
-    CellCoord{712, 75, 454},
-    CellCoord{752, kRidgeGround, 414},
+    CellCoord{1056, kPlazaGround, 1046},
+    CellCoord{1128, 50, 1046},
+    CellCoord{1190, 61, 1040},
+    CellCoord{1241, 72, 990},
+    CellCoord{1296, kRidgeGround, 958},
 };
 // The southern approach gives the ridge a continuous downhill return to the plaza.
 constexpr std::array kCliffRoute{
     kSpawn,
-    CellCoord{544, kPlazaGround, 534},
-    CellCoord{616, 50, 534},
-    CellCoord{630, 49, 562},
-    CellCoord{660, 48, 589},
-    CellCoord{722, 55, 574},
-    CellCoord{777, 63, 537},
-    CellCoord{802, 72, 480},
-    CellCoord{790, 80, 438},
+    CellCoord{1056, kPlazaGround, 1046},
+    CellCoord{1128, 50, 1046},
+    CellCoord{1142, 49, 1074},
+    CellCoord{1177, 45, 1118},
+    CellCoord{1248, 51, 1122},
+    CellCoord{1315, 62, 1082},
+    CellCoord{1349, 72, 1017},
+    CellCoord{1333, 78, 984},
     kEmberRoute.back(),
 };
 constexpr std::array kPondRoute{
     kAlderfenRoute[0],
     kAlderfenRoute[1],
     kAlderfenRoute[2],
-    CellCoord{481, kPlazaGround, 638},
-    CellCoord{488, kPlazaGround, 650},
+    CellCoord{969, kPlazaGround, 1126},
+    CellCoord{976, kPlazaGround, 1138},
 };
 
 constexpr Vec3 cell_corner(CellCoord cell) noexcept {
@@ -114,11 +114,11 @@ struct VoxelBox {
     }
 };
 
-constexpr VoxelBox kHouse{{518, 32, 514}, {537, 51, 531}, siding};
-constexpr VoxelBox kBirch{{535, 32, 535}, {544, 49, 544}, birchBark};
-constexpr VoxelBox kLodge{{236, kLodgeGround, 397}, {253, kLodgeGround + 13, 410}, siding};
-constexpr VoxelBox kStation{{319, kFenGround, 771}, {332, kFenGround + 13, 788}, trim};
-constexpr VoxelBox kCairn{{756, kRidgeGround, 400}, {770, kRidgeGround + 16, 416}, stone};
+constexpr VoxelBox kHouse{{1030, 32, 1026}, {1049, 51, 1043}, siding};
+constexpr VoxelBox kBirch{{1047, 32, 1047}, {1056, 49, 1056}, birchBark};
+constexpr VoxelBox kLodge{{700, kLodgeGround, 861}, {717, kLodgeGround + 13, 874}, siding};
+constexpr VoxelBox kStation{{895, kFenGround, 1347}, {908, kFenGround + 13, 1364}, trim};
+constexpr VoxelBox kCairn{{1300, kRidgeGround, 944}, {1314, kRidgeGround + 16, 960}, stone};
 
 constexpr std::array kLandmarks{
     SceneLandmark{"Birchwood", "Forester's Lodge", feet_at(kBirchwoodRoute.back()),
@@ -138,24 +138,24 @@ constexpr std::array kObjects{
 };
 
 constexpr std::array kNpcStarts{
-    SceneNpc{"Forester Iona", feet_at({247, kLodgeGround, 413}), SceneRole::patrol},
-    SceneNpc{"Rowan", feet_at({249, kLodgeGround, 415}), SceneRole::wait},
-    SceneNpc{"Fen tender Mara", feet_at({336, kFenGround, 775}), SceneRole::notice},
-    SceneNpc{"Nell", feet_at({337, kFenGround, 773}), SceneRole::patrol},
-    SceneNpc{"Watchkeeper Ari", feet_at({751, kRidgeGround, 413}), SceneRole::wait},
-    SceneNpc{"Bram", feet_at({753, kRidgeGround, 415}), SceneRole::notice},
-    SceneNpc{"Hare", feet_at({547, 32, 539}), SceneRole::notice, Animal::hare},
-    SceneNpc{"Fox", feet_at({430, 44, 525}), SceneRole::patrol, Animal::fox},
-    SceneNpc{"Roe deer", feet_at({248, 70, 419}), SceneRole::patrol, Animal::deer},
-    SceneNpc{"Badger", feet_at({604, 42, 555}), SceneRole::wait, Animal::badger},
-    SceneNpc{"Goose", feet_at({481, 32, 641}), SceneRole::notice, Animal::goose},
+    SceneNpc{"Forester Iona", feet_at({711, kLodgeGround, 877}), SceneRole::patrol},
+    SceneNpc{"Rowan", feet_at({713, kLodgeGround, 879}), SceneRole::wait},
+    SceneNpc{"Fen tender Mara", feet_at({912, kFenGround, 1351}), SceneRole::notice},
+    SceneNpc{"Nell", feet_at({913, kFenGround, 1349}), SceneRole::patrol},
+    SceneNpc{"Watchkeeper Ari", feet_at({1295, kRidgeGround, 957}), SceneRole::wait},
+    SceneNpc{"Bram", feet_at({1297, kRidgeGround, 959}), SceneRole::notice},
+    SceneNpc{"Hare", feet_at({1059, 32, 1051}), SceneRole::notice, Animal::hare},
+    SceneNpc{"Fox", feet_at({942, 44, 1037}), SceneRole::patrol, Animal::fox},
+    SceneNpc{"Roe deer", feet_at({712, 70, 883}), SceneRole::patrol, Animal::deer},
+    SceneNpc{"Badger", feet_at({1116, 42, 1067}), SceneRole::wait, Animal::badger},
+    SceneNpc{"Goose", feet_at({969, 32, 1129}), SceneRole::notice, Animal::goose},
 };
 
 constexpr std::array kSignBlades{
-    VoxelBox{{529, 38, 540}, {533, 39, 541}, birchwoodSign},
-    VoxelBox{{533, 37, 541}, {534, 38, 544}, alderfenSign},
-    VoxelBox{{534, 36, 540}, {538, 37, 541}, emberSign},
-    VoxelBox{{491, 37, 646}, {492, 38, 650}, pondSign},
+    VoxelBox{{1041, 38, 1052}, {1045, 39, 1053}, birchwoodSign},
+    VoxelBox{{1045, 37, 1053}, {1046, 38, 1056}, alderfenSign},
+    VoxelBox{{1046, 36, 1052}, {1050, 37, 1053}, emberSign},
+    VoxelBox{{979, 37, 1134}, {980, 38, 1138}, pondSign},
 };
 
 constexpr std::array kSigns{
@@ -170,9 +170,9 @@ constexpr auto make_plant_positions() {
     for (std::size_t half = 0; half < plants.size(); ++half)
         for (std::size_t plant = 0; plant < plants[half].size(); ++plant)
             plants[half][plant] =
-                feet_at({516 + 5 * static_cast<std::int64_t>(half) +
+                feet_at({1028 + 5 * static_cast<std::int64_t>(half) +
                              2 * static_cast<std::int64_t>(plant % 2),
-                         kPlazaGround, 537 + 2 * static_cast<std::int64_t>(plant / 2)});
+                         kPlazaGround, 1049 + 2 * static_cast<std::int64_t>(plant / 2)});
     return plants;
 }
 constexpr auto kPlantPositions = make_plant_positions();
@@ -243,10 +243,10 @@ GradeTarget pad_grade(float x, float z) {
         float minX, maxX, minZ, maxZ, height;
     };
     constexpr Pad pads[] = {
-        {512, 543, 512, 543, kPlazaGround},
-        {234, 255, 395, 417, kLodgeGround},
-        {317, 339, 769, 790, kFenGround},
-        {748, 772, 398, 418, kRidgeGround},
+        {1024, 1055, 1024, 1055, kPlazaGround},
+        {698, 719, 859, 881, kLodgeGround},
+        {893, 915, 1345, 1366, kFenGround},
+        {1292, 1316, 942, 962, kRidgeGround},
     };
     GradeTarget nearest{std::numeric_limits<float>::max(), 0};
     for (const auto &pad : pads) {
@@ -291,22 +291,26 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     // Use the same warped biome weights for color and relief. Long, oblique
     // woodland folds give way to shallow fen swales and sharper rock spines.
     const float sum = wood + fen + ridge;
-    const float weathering = value_noise(fx / 31, fz / 31, kSeed + 67) - .5F;
-    const float woodland = 35.F + 12.F * std::sin((fx + .43F * fz) / 48.F + warpX * .16F) +
-                           7.F * std::sin((fz - .28F * fx) / 81.F) + 5.F * weathering;
-    const float wetland = 24.F + 3.F * std::sin((fz + .20F * fx) / 78.F + warpZ * .12F) +
-                          1.5F * std::cos(fx / 43.F) + 1.5F * weathering;
-    const float spine = 1.F - std::abs(std::sin((fx + .68F * fz) / 34.F + warpX * .14F));
-    const float crags =
-        34.F + 34.F * spine * spine + 8.F * std::sin((fz - .35F * fx) / 58.F) + 10.F * weathering;
+    const float terrainX = fx - 512.F, terrainZ = fz - 512.F;
+    const float weathering = value_noise(terrainX / 31, terrainZ / 31, kSeed + 67) - .5F;
+    const float woodland = 35.F +
+                           12.F * std::sin((terrainX + .43F * terrainZ) / 48.F + warpX * .16F) +
+                           7.F * std::sin((terrainZ - .28F * terrainX) / 81.F) + 5.F * weathering;
+    const float wetland = 24.F +
+                          3.F * std::sin((terrainZ + .20F * terrainX) / 78.F + warpZ * .12F) +
+                          1.5F * std::cos(terrainX / 43.F) + 1.5F * weathering;
+    const float spine =
+        1.F - std::abs(std::sin((terrainX + .68F * terrainZ) / 34.F + warpX * .14F));
+    const float crags = 34.F + 34.F * spine * spine +
+                        8.F * std::sin((terrainZ - .35F * terrainX) / 58.F) + 10.F * weathering;
     float height = (wood * woodland + fen * wetland + ridge * crags) / sum;
-    height += 43.0F * gauss(fx, fz, 244, 379, 147);
-    height += 47.0F * gauss(fx, fz, 770, 389, 169) + 37.0F * gauss(fx, fz, 841, 317, 112) +
-              21.0F * gauss(fx, fz, 674, 322, 80);
-    height += 36.0F * gauss(fx, fz, 571, 586, 52) + 24.0F * gauss(fx, fz, 477, 574, 41) +
-              24.0F * gauss(fx, fz, 553, 463, 63);
-    height += 28.0F * gauss(fx, fz, 503, 764, 48) + 18.0F * gauss(fx, fz, 554, 711, 42);
-    height -= 12.0F * gauss(fx, fz, 337, 767, 146) + 5.0F * gauss(fx, fz, 462, 724, 95);
+    height += 43.0F * gauss(fx, fz, 708, 843, 147);
+    height += 47.0F * gauss(fx, fz, 1314, 933, 169) + 37.0F * gauss(fx, fz, 1353, 829, 112) +
+              21.0F * gauss(fx, fz, 1186, 834, 80);
+    height += 36.0F * gauss(fx, fz, 1083, 1098, 52) + 24.0F * gauss(fx, fz, 989, 1086, 41) +
+              24.0F * gauss(fx, fz, 1065, 975, 63);
+    height += 28.0F * gauss(fx, fz, 1015, 1276, 48) + 18.0F * gauss(fx, fz, 1066, 1223, 42);
+    height -= 12.0F * gauss(fx, fz, 912, 1344, 146) + 5.0F * gauss(fx, fz, 974, 1236, 95);
     height = std::clamp(height, 10.0F, 113.0F);
 
     // The road center grades independently of relief. Shore and landmark
@@ -330,8 +334,8 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
         lerp(base, {0.60F, 0.57F, 0.52F}, smooth((static_cast<float>(firstAir) - 71.0F) / 31.0F));
     const float speckle = (lattice(x, z, kSeed + 9) - 0.5F) * 0.035F;
     const Color tint{highland.x + speckle, highland.y + speckle, highland.z + speckle, 1.0F};
-    const bool garden = x >= 515 && x <= 524 && x != 520 && z >= 536 && z <= 542;
-    const bool houseWalk = x >= 525 && x <= 529 && z >= 530 && z <= 534;
+    const bool garden = x >= 1027 && x <= 1036 && x != 1032 && z >= 1048 && z <= 1054;
+    const bool houseWalk = x >= 1037 && x <= 1041 && z >= 1042 && z <= 1046;
     const MaterialId surface = depth > 0 || pondRadius < 1.12F       ? shoreline
                                : garden                              ? tilled
                                : trail.distance <= 2.8F || houseWalk ? path
@@ -342,11 +346,11 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
 MaterialId cove_house(CellCoord p) {
     if (!kHouse.contains(p))
         return air;
-    const auto ridgeDistance = std::abs(p.x - 527);
-    const bool front = p.z == 529, back = p.z == 515;
-    const bool side = p.x == 519 || p.x == 535;
-    const bool insideWalls = p.x >= 519 && p.x <= 535 && p.z >= 515 && p.z <= 529;
-    if (p.x >= 531 && p.x <= 533 && p.z >= 518 && p.z <= 520 && p.y >= 44)
+    const auto ridgeDistance = std::abs(p.x - 1039);
+    const bool front = p.z == 1041, back = p.z == 1027;
+    const bool side = p.x == 1031 || p.x == 1047;
+    const bool insideWalls = p.x >= 1031 && p.x <= 1047 && p.z >= 1027 && p.z <= 1041;
+    if (p.x >= 1043 && p.x <= 1045 && p.z >= 1030 && p.z <= 1032 && p.y >= 44)
         return brick;
     const auto roofHeight = 49 - ridgeDistance;
     if (p.y == roofHeight || p.y == roofHeight - 1)
@@ -358,13 +362,14 @@ MaterialId cove_house(CellCoord p) {
     if (p.y < roofHeight && ((p.y <= 40 && side) || front || back)) {
         if (front && ridgeDistance <= 1 && p.y <= 39)
             return air;
-        const bool sideWindow = side && ((p.z >= 518 && p.z <= 521) || (p.z >= 523 && p.z <= 526));
+        const bool sideWindow =
+            side && ((p.z >= 1030 && p.z <= 1033) || (p.z >= 1035 && p.z <= 1038));
         const bool endWindow = (front || back) && ridgeDistance >= 4 && ridgeDistance <= 7;
         if ((sideWindow || endWindow) && p.y >= 35 && p.y <= 39) {
-            const bool divider = side ? p.z == 519 || p.z == 524 : ridgeDistance == 5;
+            const bool divider = side ? p.z == 1031 || p.z == 1036 : ridgeDistance == 5;
             return p.y == 35 || p.y == 39 || divider ? trim : window;
         }
-        if (p.y == 33 || p.x == 519 || p.x == 535 || (front && ridgeDistance == 2))
+        if (p.y == 33 || p.x == 1031 || p.x == 1047 || (front && ridgeDistance == 2))
             return trim;
         return siding;
     }
@@ -389,18 +394,18 @@ MaterialId lodge(CellCoord p) {
     if (!kLodge.contains(p))
         return air;
     const auto height = p.y - kLodgeGround;
-    const auto endDistance = std::abs(p.z - 403);
+    const auto endDistance = std::abs(p.z - 867);
     if (height == 12 - endDistance || height == 11 - endDistance)
         return roof;
-    const bool insideWalls = p.x > 236 && p.x < 252 && p.z > 397 && p.z < 409;
+    const bool insideWalls = p.x > 700 && p.x < 716 && p.z > 861 && p.z < 873;
     if (!insideWalls)
         return air;
     if (height == 0)
         return floorboard;
-    if (p.z == 408 && p.x >= 246 && p.x <= 250 && height < 8)
+    if (p.z == 872 && p.x >= 710 && p.x <= 714 && height < 8)
         return air;
-    if (height < 11 - endDistance && (p.x == 237 || p.x == 251 || p.z == 398 || p.z == 408))
-        return height >= 4 && height <= 6 && p.x >= 239 && p.x <= 243 ? window : siding;
+    if (height < 11 - endDistance && (p.x == 701 || p.x == 715 || p.z == 862 || p.z == 872))
+        return height >= 4 && height <= 6 && p.x >= 703 && p.x <= 707 ? window : siding;
     return air;
 }
 
@@ -408,18 +413,18 @@ MaterialId station(CellCoord p) {
     if (!kStation.contains(p))
         return air;
     const auto height = p.y - kFenGround;
-    const auto ridgeDistance = std::abs(p.x - 325);
+    const auto ridgeDistance = std::abs(p.x - 901);
     if (height == 12 - ridgeDistance / 2)
         return roof;
-    const bool insideWalls = p.x > 319 && p.x < 331 && p.z > 771 && p.z < 787;
+    const bool insideWalls = p.x > 895 && p.x < 907 && p.z > 1347 && p.z < 1363;
     if (!insideWalls)
         return air;
     if (height == 0)
         return floorboard;
-    if (p.x == 330 && p.z >= 774 && p.z <= 777 && height < 8)
+    if (p.x == 906 && p.z >= 1350 && p.z <= 1353 && height < 8)
         return air;
-    if (height < 12 - ridgeDistance / 2 && (p.x == 320 || p.x == 330 || p.z == 772 || p.z == 786))
-        return height >= 4 && height <= 6 && p.z >= 780 && p.z <= 784 ? window : trim;
+    if (height < 12 - ridgeDistance / 2 && (p.x == 896 || p.x == 906 || p.z == 1348 || p.z == 1362))
+        return height >= 4 && height <= 6 && p.z >= 1356 && p.z <= 1360 ? window : trim;
     return air;
 }
 
@@ -427,10 +432,10 @@ MaterialId cairnwatch(CellCoord p) {
     if (!kCairn.contains(p))
         return air;
     const auto height = p.y - kRidgeGround;
-    const bool doorway = p.x <= 757 && p.z >= 410 && p.z <= 414 && height < 7;
+    const bool doorway = p.x <= 1301 && p.z >= 954 && p.z <= 958 && height < 7;
     if (doorway)
         return air;
-    const bool wall = p.x <= 757 || p.x >= 768 || p.z <= 401 || p.z >= 414;
+    const bool wall = p.x <= 1301 || p.x >= 1312 || p.z <= 945 || p.z >= 958;
     const bool upper = height >= 13;
     const bool crenel = (p.x + p.z) % 4 < 2;
     if (height == 0 || height == 12 || (wall && (!upper || crenel)))
