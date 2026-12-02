@@ -1,0 +1,56 @@
+#pragma once
+
+#include "birch/world.hpp"
+
+namespace birch {
+
+struct ColumnCoord {
+    std::int64_t x{}, z{};
+    friend constexpr auto operator<=>(ColumnCoord, ColumnCoord) = default;
+};
+
+constexpr ColumnCoord columnOf(CellCoord cell) {
+    return {floorDiv(cell.x, kChunkSize), floorDiv(cell.z, kChunkSize)};
+}
+
+struct StreamRadii {
+    int ready = 2, prefetch = 4, retain = 5;
+};
+
+struct ChunkRequest {
+    ColumnCoord column;
+    std::uint64_t ticket{};
+    friend constexpr bool operator==(ChunkRequest, ChunkRequest) = default;
+};
+
+// Single-owner residency policy. The caller owns an executor and any resources;
+// this class is usable in a deterministic replay without threads, SDL or Jolt.
+class ChunkStreamer {
+  public:
+    explicit ChunkStreamer(WorldBounds bounds, StreamRadii radii = {});
+    [[nodiscard]] std::vector<ColumnCoord> moveObserver(CellCoord cell);
+    [[nodiscard]] std::optional<ChunkRequest> takeRequest();
+    [[nodiscard]] bool accepts(ChunkRequest request) const;
+    [[nodiscard]] bool markResident(ChunkRequest request);
+    void abandon(ChunkRequest request);
+    [[nodiscard]] bool resident(ColumnCoord column) const;
+    [[nodiscard]] std::size_t pendingCount() const;
+
+  private:
+    struct Entry {
+        ColumnCoord column;
+        std::uint64_t ticket{}; // Zero means queued, not submitted.
+        bool resident{};
+    };
+    [[nodiscard]] bool valid(ColumnCoord column) const;
+    [[nodiscard]] std::int64_t distance(ColumnCoord column) const;
+    [[nodiscard]] const Entry *find(ColumnCoord column) const;
+
+    ColumnCoord min_, max_;
+    StreamRadii radii_;
+    std::optional<ColumnCoord> observer_;
+    std::vector<Entry> entries_;
+    std::uint64_t nextTicket_ = 1;
+};
+
+} // namespace birch

@@ -15,6 +15,9 @@ macOS uses native Metal. Windows/macOS native validation is still pending;
 and mouse. Engine version `0.0.1`, content schema `1` and game API `1` are separate
 contracts.
 
+For current design decisions and where to resume development, start with the
+[Birch project direction and handoff](docs/PROJECT_DIRECTION.md).
+
 ## Run the packaged game
 
 Extract `birch-0.0.1-fabric-linux-x86_64.tar.gz`, then run:
