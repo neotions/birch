@@ -262,3 +262,14 @@ to replace its previously marked output. See [PACKAGING.md](PACKAGING.md).
 A complete acceptance record still needs native graphics/control checks and a
 clean second-machine run on each supported OS. Never substitute a configured
 workflow or simulated path test for a test actually executed on that OS.
+
+### Measure terrain generation separately
+
+Build `world_column_benchmark` explicitly: it is not in the default build or
+CTest. For example, use `cmake --build --preset release --target world_column_benchmark`.
+Run the binary with no arguments to time three serial sweeps of all 1,024 World
+columns, with sampling and meshing reported separately. Use `verify` for a
+single sweep that additionally fingerprints voxel IDs and ordered visual and
+collision mesh data. Use the same compiler and optimization flags on both
+revisions. This isolates the builder; it does not measure worker scheduling,
+collider installation, GPU upload, or presented frame pacing.
