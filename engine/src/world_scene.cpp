@@ -71,9 +71,15 @@ constexpr std::array kEmberRoute{
 };
 // The southern approach gives the ridge a continuous downhill return to the plaza.
 constexpr std::array kCliffRoute{
-    kSpawn, CellCoord{544, kPlazaGround, 534}, CellCoord{576, 40, 534},
-    CellCoord{606, 42, 562}, CellCoord{660, 48, 589}, CellCoord{722, 55, 574},
-    CellCoord{777, 63, 537}, CellCoord{802, 72, 480}, CellCoord{790, 80, 438},
+    kSpawn,
+    CellCoord{544, kPlazaGround, 534},
+    CellCoord{576, 40, 534},
+    CellCoord{606, 42, 562},
+    CellCoord{660, 48, 589},
+    CellCoord{722, 55, 574},
+    CellCoord{777, 63, 537},
+    CellCoord{802, 72, 480},
+    CellCoord{790, 80, 438},
     kEmberRoute.back(),
 };
 constexpr std::array kPondRoute{
@@ -138,6 +144,11 @@ constexpr std::array kNpcStarts{
     SceneNpc{"Nell", feet_at({337, kFenGround, 773}), SceneRole::patrol},
     SceneNpc{"Watchkeeper Ari", feet_at({751, kRidgeGround, 413}), SceneRole::wait},
     SceneNpc{"Bram", feet_at({753, kRidgeGround, 415}), SceneRole::notice},
+    SceneNpc{"Hare", feet_at({547, 32, 539}), SceneRole::notice, Animal::hare},
+    SceneNpc{"Fox", feet_at({430, 44, 525}), SceneRole::patrol, Animal::fox},
+    SceneNpc{"Roe deer", feet_at({248, 70, 419}), SceneRole::patrol, Animal::deer},
+    SceneNpc{"Badger", feet_at({604, 42, 555}), SceneRole::wait, Animal::badger},
+    SceneNpc{"Goose", feet_at({481, 32, 641}), SceneRole::notice, Animal::goose},
 };
 
 constexpr std::array kSignBlades{

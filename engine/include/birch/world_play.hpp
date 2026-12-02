@@ -29,6 +29,7 @@ struct WorldFigure {
     std::optional<std::size_t> gardenHalf;
     std::optional<EntityHandle> entity;
     Vec3 facing{};
+    Animal animal = Animal::human;
 };
 
 // Owns the fixed clock, actors, and motor on the game thread. The renderer may

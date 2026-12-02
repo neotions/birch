@@ -22,10 +22,12 @@ struct SceneSign {
     std::string_view destination;
 };
 enum class SceneRole { patrol, wait, notice };
+enum class Animal { human, hare, fox, deer, badger, goose };
 struct SceneNpc {
     std::string_view name;
     Vec3 position;
     SceneRole role;
+    Animal animal = Animal::human;
 };
 struct SceneLandmark {
     std::string_view biome, name;
