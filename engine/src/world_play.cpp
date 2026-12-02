@@ -59,8 +59,6 @@ void WorldPlay::pump() {
         MotorConfig config;
         // Allow clearance above a 1/3 m stair, while two-voxel ledges still need a jump.
         config.step_height = .42F;
-        // At 120 Hz the normal movement delta can be too short to probe a stair tread.
-        config.step_forward_min = .17F;
         if (!terrain_.allows_motion(*pendingSpawn_, *pendingSpawn_, config.radius + .02F))
             throw std::runtime_error("World destination has no dry, collision-ready footprint");
         if (!motor_)

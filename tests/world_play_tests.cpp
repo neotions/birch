@@ -198,6 +198,28 @@ void mini_replay() {
           "trace marker captures the current hover with valid CSV quoting");
 }
 
+void uphill_walking_pace() {
+    WorldPlay play;
+    // The straight Ember Ridge road rises one voxel every four cells here.
+    const auto start = app::road_feet({567, play.definition().ground_height(567, 534), 534});
+    play.teleport(start);
+    wait_for_spawn(play);
+
+    for (int window = 0; window < 8; ++window) {
+        const float startX = play.position().x;
+        for (int tick = 0; tick < 12; ++tick) {
+            const float before = play.position().x;
+            play.tick({{1, 0, 0}, false});
+            check(play.position().x - before < .08F, "a stair probe cannot lurch the player ahead");
+        }
+        // At full speed a 100 ms window covers .70 m on level ground.
+        if (window >= 2)
+            check(play.position().x - startX > .35F,
+                  "walking uphill keeps making forward progress");
+    }
+    check(play.position().y >= start.y + 2 * kWorldVoxelSize, "the walk climbed successive risers");
+}
+
 void garden_replay() {
     WorldPlay play;
     wait_for_spawn(play);
@@ -274,6 +296,7 @@ int main() {
         column_contract();
         column_envelope();
         mini_replay();
+        uphill_walking_pace();
         garden_replay();
         return 0;
     } catch (const std::exception &error) {

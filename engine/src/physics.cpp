@@ -445,6 +445,10 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     JPH::CharacterVirtual::ExtendedUpdateSettings settings;
     settings.mWalkStairsStepUp = JPH::Vec3(0, c.step_height, 0);
     settings.mWalkStairsMinStepForward = c.step_forward_min;
+    // A short step can land on the steep lip. Probe across the capsule for
+    // walkable support without advancing the player by that probe distance.
+    settings.mWalkStairsStepForwardTest =
+        std::max(settings.mWalkStairsStepForwardTest, paddedRadius);
     settings.mStickToFloorStepDown = JPH::Vec3(0, -c.step_height, 0);
     if (jumping || vertical > 0.0F)
         settings.mStickToFloorStepDown = JPH::Vec3::sZero();
