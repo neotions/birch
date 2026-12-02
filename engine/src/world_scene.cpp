@@ -69,6 +69,13 @@ constexpr std::array kEmberRoute{
     CellCoord{712, 75, 454},
     CellCoord{752, kRidgeGround, 414},
 };
+// The southern approach gives the ridge a continuous downhill return to the plaza.
+constexpr std::array kCliffRoute{
+    kSpawn, CellCoord{544, kPlazaGround, 534}, CellCoord{576, 40, 534},
+    CellCoord{606, 42, 562}, CellCoord{660, 48, 589}, CellCoord{722, 55, 574},
+    CellCoord{777, 63, 537}, CellCoord{802, 72, 480}, CellCoord{790, 80, 438},
+    kEmberRoute.back(),
+};
 constexpr std::array kPondRoute{
     kAlderfenRoute[0],
     kAlderfenRoute[1],
@@ -113,6 +120,7 @@ constexpr std::array kLandmarks{
     SceneLandmark{"Alderfen", "Reedwater Station", feet_at(kAlderfenRoute.back()), kAlderfenRoute},
     SceneLandmark{"Ember Ridge", "Cairnwatch", feet_at(kEmberRoute.back()), kEmberRoute},
     SceneLandmark{"Pond", "Birch Pond", feet_at(kPondRoute.back()), kPondRoute},
+    SceneLandmark{"Ember Ridge", "Ember Cliff", feet_at(kCliffRoute.back()), kCliffRoute},
 };
 
 constexpr std::array kObjects{

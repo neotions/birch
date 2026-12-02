@@ -59,3 +59,8 @@ On Linux x64, five optimized single-thread builds of the same 64² spawn area
 had median sampling-plus-meshing times of 10.46 ms (four 32² columns) and
 9.35 ms (one 64² column). Total result storage was 3,471,328 and 3,471,160
 bytes respectively. This comparison covers CPU generation only.
+
+From the east sign, climb the original Ember Ridge road to the cairn.
+Follow the southern shoulder toward Ember Cliff, descending around its flank
+through grassland before the trail rejoins the east road beside the crossroads.
+The two approaches share the summit and plaza. The high point is 18 m above spawn.
