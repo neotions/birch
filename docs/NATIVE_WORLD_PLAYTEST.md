@@ -64,3 +64,42 @@ From the east sign, climb the original Ember Ridge road to the cairn.
 Follow the southern shoulder toward Ember Cliff, descending around its flank
 through grassland before the trail rejoins the east road beside the crossroads.
 The two approaches share the summit and plaza. The high point is 18 m above spawn.
+
+## Starter map and biome relief
+
+![Starter roads and lake over sampled ground heights, with a 50 m scale](STARTER_TERRAIN.png)
+
+The map samples the generator at one pixel per horizontal cell, with relief
+shading and the actual replay waypoints. Increasing Z runs down the page.
+Crossroads is at (1040, 1046), within ten meters of the center of the
+2,048 × 2,048 world. The house, birch, signs and both garden rows stay together.
+The west road climbs in two bends to Forester's Lodge (712, 878). South of
+the plaza, the pond spur splits from the fen road before the lake. The main
+trail skirts the west shore and descends to Reedwater Station (912, 1350).
+East of the plaza, a shared climb divides into a direct ascent and a longer
+southern shoulder, meeting at Cairnwatch (1296, 958).
+
+In `profile_at`, the color and relief fields share the same three continuously
+blended biome weights. Feature sizes below are in voxels. For sine terms,
+the scale is cells per radian; one full period is 2π times that scale.
+
+| Region | Shape and tuning |
+| --- | --- |
+| Birchwood | Two oblique folds with amplitudes 12 and 7 and scales 48 and 81. A 43-cell-high broad hill supports the lodge. Fine weathering has weight 5. |
+| Alderfen | Shallow swales with amplitudes 3 and 1.5 at scales 78 and 43. A broad depression leads into the station. Fine weathering has weight 1.5. |
+| Ember Ridge | A squared ridge profile at scale 34 gives narrow crests and broad saddles. Its amplitude is 34; a second 8-cell undulation and weathering weight 10 break up the flanks. |
+| Birch Pond | The original elliptical basin is 20 cells deep at its center. The west landing eases up 3 cells; the opposite shelf can rise 12 before blending into surrounding terrain. The innermost dry rim meets the waterline. |
+
+The road grade controls the first five cells from the centerline and blends into
+the hillside over the next 24. Landmark pads have separate, local blends.
+The generation regression measures mean absolute rise over eight cells in two
+directions at 256 positions per patch. Two 64² patches per land biome yielded
+1.20–1.47 cells in Birchwood, 0.39–0.40 in Alderfen, and 3.89–4.63 on Ember Ridge.
+
+The Linux x64 CPU comparison used seven optimized single-thread passes over
+nine 64² columns, sampling two patches per land biome, two near the lake and
+one distant patch. Patches around the starter features followed their new
+positions. Median total sampling plus meshing was 75.87 ms at the previous
+draft head and 78.37 ms after recomposition (+3.3%). Combined column result
+storage rose from 19.48 MB to 21.93 MB (+12.6%). These are worker and mesh
+measurements; Windows frame pacing remains a separate acceptance check.
