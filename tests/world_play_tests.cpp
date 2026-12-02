@@ -27,10 +27,10 @@ void wait_for_spawn(WorldPlay &play) {
 
 void column_contract() {
     WorldDefinition definition;
-    const auto west = build_column(definition, {15, 16});
+    const auto west = build_column(definition, {7, 8});
     const auto mini = build_column(definition, kMiniColumn);
     const auto repeated = build_column(definition, kMiniColumn);
-    const auto westAgain = build_column(definition, {15, 16});
+    const auto westAgain = build_column(definition, {7, 8});
     check(mini.sections.size() == repeated.sections.size() &&
               west.sections.size() == westAgain.sections.size() &&
               mini.storage_bytes() == repeated.storage_bytes(),
@@ -132,10 +132,10 @@ void column_envelope() {
                                  ColumnCoord{25, 10}, ColumnCoord{31, 31}};
     for (const auto coord : columns) {
         const auto column = build_column(definition, coord);
-        for (int z = 0; z < kChunkSize; z += 3)
-            for (int x = 0; x < kChunkSize; x += 3)
+        for (int z = 0; z < kColumnWidth; z += 3)
+            for (int x = 0; x < kColumnWidth; x += 3)
                 for (int y = 0; y < kWorldSceneBounds.max.y; ++y) {
-                    const CellCoord cell{coord.x * kChunkSize + x, y, coord.z * kChunkSize + z};
+                    const CellCoord cell{coord.x * kColumnWidth + x, y, coord.z * kColumnWidth + z};
                     check(column.material_at(cell) == definition.material(cell),
                           "vertical bound preserves direct material sampling");
                 }
@@ -154,8 +154,8 @@ void column_envelope() {
 void mini_replay() {
     WorldPlay mini(true);
     wait_for_spawn(mini);
-    check(mini.terrain().stats().resident_columns == 1 && mini.plot_visible(),
-          "Mini presents the complete spawn column only");
+    check(mini.terrain().stats().resident_columns == 4 && mini.plot_visible(),
+          "Mini presents the complete four spawn columns");
     const auto &sign = mini.definition().signs().front();
     const auto middle = (sign.object.bounds.min + sign.object.bounds.max) * .5F;
     const auto eye = mini.position() + kWorldEyeOffset;

@@ -6,7 +6,7 @@ const canvas = el('world'), menu = el('menu'), start = el('start'), status = el(
 el(mini ? 'mini' : 'full').setAttribute('aria-current', 'page');
 if (mini) {
     document.title = 'Birch · Mini';
-    el('description').textContent = 'Explore the crossroads garden, birch tree and Cove house in one chunk.';
+    el('description').textContent = 'Explore the crossroads garden, birch tree and Cove house across four chunks.';
 }
 const standalone = el('standalone');
 standalone.href = location.href;

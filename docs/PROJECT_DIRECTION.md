@@ -4,11 +4,11 @@
 
 Birch is the native engine. Fabric: The Tideline is its existing timed movement-course demo, not the engine itself. Native C++20 remains the choice: SDL3 GPU (Vulkan on Windows/Linux, Metal on macOS), Jolt physics, YAML data, Lua game rules. Windows x64 comes first. Keep hot loops and resource ownership in the engine rather than Lua. Use RAII, explicit ownership and tests for stale results rather than rewriting in Rust.
 
-Three Roads is the separate Babylon browser reference for movement, scale, color and interaction. Native Mini opens the same 32 × 32 × 128 spawn column as the full World, with the Cove house, birch, signpost, and garden. Keep the controls plain, with a visible FPS readout and optional diagnostics. Preserve believable eye and tree height, walk and jump, and adjustable FOV. The [WebAssembly build](WEB_WORLD.md) compiles the current World and Mini simulation, including Jolt and the column workers, with a WebGL 2 presentation.
+Three Roads is the separate Babylon browser reference for movement, scale, color and interaction. Native Mini opens the same four spawn-area columns as the full World, with the Cove house, birch, signpost, and garden. Keep the controls plain, with a visible FPS readout and optional diagnostics. Preserve believable eye and tree height, walk and jump, and adjustable FOV. The [WebAssembly build](WEB_WORLD.md) compiles the current World and Mini simulation, including Jolt and the column workers, with a WebGL 2 presentation.
 
 ## Native World target
 
-1,024 × 1,024 horizontal voxels and 128 vertical voxels, at one-third meter per voxel. Start at a signposted crossroads. Inspect a blade to read the road’s destination. The roads connect Birchwood, Alderfen, and Ember Ridge, each with a landmark and two named NPCs. A spur from Alderfen reaches the multi-column pond biome, which is 20 voxels deep at its deepest point. The NPC roles are patrol, wait, and notice. Looking at a plant or NPC shows its name. Preserve a clear voxel look, subtly blended color, legible paths, and smooth traversal.
+2,048 × 2,048 horizontal voxels and 128 vertical voxels, at one-third meter per voxel. Start at a signposted crossroads. Inspect a blade to read the road’s destination. The roads connect Birchwood, Alderfen, and Ember Ridge, each with a landmark and two named NPCs. A spur from Alderfen reaches the multi-column pond biome, which is 20 voxels deep at its deepest point. The NPC roles are patrol, wait, and notice. Looking at a plant or NPC shows its name. Preserve a clear voxel look, subtly blended color, legible paths, and smooth traversal.
 
 ## What is in this branch
 

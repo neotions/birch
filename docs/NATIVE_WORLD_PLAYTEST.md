@@ -8,7 +8,7 @@ py -3 scripts/run.py --world
 py -3 scripts/run.py --world --mini
 ```
 
-Mini shows the full World's spawn column at the same scale. It includes the
+Mini shows the full World's four spawn-area columns at the same scale. It includes the
 Cove house, crossroads sign, birch, and farm plot. The full world has the three
 original road destinations and a spur to Birch Pond. Use `--build-dir` when
 launching an explicitly configured CMake build tree.
@@ -51,3 +51,11 @@ border. The engine thread stages GPU uploads and installs Jolt colliders between
 ticks. Only collision-ready terrain can support player movement. The simulation
 owns plant and NPC state independently of terrain. Fabric has a separate launcher
 entry point and uses the authored world path.
+
+World now spans 2,048 × 2,048 × 128 cells. Mini covers four 64 × 64 columns.
+Each column holds sixteen existing 32³ storage blocks. Sections stay 16³ and
+voxels stay one third of a meter. The ready/prefetch/retain radii are 1/2/3.
+On Linux x64, five optimized single-thread builds of the same 64² spawn area
+had median sampling-plus-meshing times of 10.46 ms (four 32² columns) and
+9.35 ms (one 64² column). Total result storage was 3,471,328 and 3,471,160
+bytes respectively. This comparison covers CPU generation only.

@@ -201,8 +201,8 @@ WorldBounds checked_bounds(WorldBounds bounds) {
     if (bounds.min.y != kWorldSceneBounds.min.y || bounds.max.y != kWorldSceneBounds.max.y ||
         bounds.min.x < kWorldSceneBounds.min.x || bounds.min.z < kWorldSceneBounds.min.z ||
         bounds.max.x > kWorldSceneBounds.max.x || bounds.max.z > kWorldSceneBounds.max.z ||
-        bounds.min.x % kChunkSize || bounds.min.z % kChunkSize || bounds.max.x % kChunkSize ||
-        bounds.max.z % kChunkSize)
+        bounds.min.x % kColumnWidth || bounds.min.z % kColumnWidth || bounds.max.x % kColumnWidth ||
+        bounds.max.z % kColumnWidth)
         throw std::invalid_argument("World play bounds must select whole authored columns");
     return bounds;
 }

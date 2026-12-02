@@ -492,9 +492,10 @@ MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColu
     return air;
 }
 
-constexpr int kHaloSide = kChunkSize + 2;
+constexpr int kHaloSide = kColumnWidth + 2;
 constexpr int kHeight = static_cast<int>(kWorldSceneBounds.max.y);
-constexpr std::size_t kColumnSections = 4 * kHeight / kSectionSize;
+constexpr std::size_t kColumnSections =
+    (kColumnWidth / kSectionSize) * (kColumnWidth / kSectionSize) * kHeight / kSectionSize;
 constexpr std::size_t kHaloArea = kHaloSide * kHaloSide;
 
 std::size_t profile_index(int x, int z) noexcept {
@@ -591,23 +592,24 @@ MaterialId BuiltColumn::material_at(CellCoord cell) const noexcept {
         return air;
     const auto local = localInChunk(cell);
     const auto index = static_cast<std::size_t>(cell.y / kChunkSize);
-    return chunks[index].at(static_cast<int>(local.x), static_cast<int>(local.y),
-                            static_cast<int>(local.z));
+    return chunks[index * 4 + floorMod(cell.z, kColumnWidth) / kChunkSize * 2 +
+                  floorMod(cell.x, kColumnWidth) / kChunkSize]
+        .at(static_cast<int>(local.x), static_cast<int>(local.y), static_cast<int>(local.z));
 }
 
 BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::size_t byteLimit) {
-    if (column.x < 0 || column.z < 0 || column.x >= kWorldSceneBounds.max.x / kChunkSize ||
-        column.z >= kWorldSceneBounds.max.z / kChunkSize)
+    if (column.x < 0 || column.z < 0 || column.x >= kWorldSceneBounds.max.x / kColumnWidth ||
+        column.z >= kWorldSceneBounds.max.z / kColumnWidth)
         throw std::out_of_range("column lies outside Birch World");
     constexpr auto storageCeiling = sizeof(BuiltColumn) + kColumnSections * sizeof(SectionMesh) +
-                                    kVerticalChunks * kChunkVolume * sizeof(MaterialId);
+                                    4 * kVerticalChunks * kChunkVolume * sizeof(MaterialId);
     if (byteLimit < storageCeiling)
         throw std::length_error("column slot cannot cover bounded voxel storage");
     const auto started = std::chrono::steady_clock::now();
     BuiltColumn result;
     result.column = column;
     result.sections.reserve(kColumnSections);
-    const CellCoord base{column.x * kChunkSize, 0, column.z * kChunkSize};
+    const CellCoord base{column.x * kColumnWidth, 0, column.z * kColumnWidth};
     std::array<Color, kHaloArea> tints{};
     std::vector<MaterialId> samples(kHaloArea * (kHeight + 2), air);
     int highest = 0;
@@ -631,18 +633,21 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
             for (int y = 0; y < top; ++y)
                 samples[sample_index(x, y, z)] = scene_voxel({worldX, y, worldZ}, terrain, tree);
         }
-    for (std::size_t cy = 0; cy < result.chunks.size(); ++cy) {
-        const auto firstY = static_cast<int>(cy) * kChunkSize;
-        // Choose the first material as the uniform seed to avoid ever
-        // allocating dense storage for pure bedrock or air.
-        Chunk chunk(samples[sample_index(1, firstY, 1)]);
-        for (int z = 0; z < kChunkSize; ++z)
-            for (int y = 0; y < kChunkSize; ++y)
-                for (int x = 0; x < kChunkSize; ++x)
-                    chunk.set(x, y, z, samples[sample_index(x + 1, y + firstY, z + 1)]);
-        chunk.compact();
-        result.chunks[cy] = std::move(chunk);
-    }
+    for (std::size_t cy = 0; cy < kVerticalChunks; ++cy)
+        for (int cz = 0; cz < 2; ++cz)
+            for (int cx = 0; cx < 2; ++cx) {
+                const int ox = cx * kChunkSize + 1, oz = cz * kChunkSize + 1;
+                const auto firstY = static_cast<int>(cy) * kChunkSize;
+                // Choose the first material as the uniform seed to avoid ever
+                // allocating dense storage for pure bedrock or air.
+                Chunk chunk(samples[sample_index(ox, firstY, oz)]);
+                for (int z = 0; z < kChunkSize; ++z)
+                    for (int y = 0; y < kChunkSize; ++y)
+                        for (int x = 0; x < kChunkSize; ++x)
+                            chunk.set(x, y, z, samples[sample_index(x + ox, y + firstY, z + oz)]);
+                chunk.compact();
+                result.chunks[cy * 4 + cz * 2 + cx] = std::move(chunk);
+            }
     const auto meshing = std::chrono::steady_clock::now();
     const auto sample = [&](CellCoord cell) {
         return samples[sample_index(static_cast<int>(cell.x - base.x) + 1, static_cast<int>(cell.y),
@@ -660,8 +665,8 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
         // horizontal halo and the first row above them are still solid stone.
         if (sy * kSectionSize >= highest || (sy + 1) * kSectionSize < stoneTop)
             continue;
-        for (int sz = 0; sz < kChunkSize / kSectionSize; ++sz)
-            for (int sx = 0; sx < kChunkSize / kSectionSize; ++sx) {
+        for (int sz = 0; sz < kColumnWidth / kSectionSize; ++sz)
+            for (int sx = 0; sx < kColumnWidth / kSectionSize; ++sx) {
                 SectionMesh mesh;
                 const SectionCoord section{base.x / kSectionSize + sx, sy,
                                            base.z / kSectionSize + sz};
