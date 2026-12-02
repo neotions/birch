@@ -76,13 +76,28 @@ class ColumnWorkers {
         : definition_(definition), config_(config), render_(render),
           slots_(config.pending_columns) {
         threads_.reserve(config_.workers);
-        for (std::size_t i = 0; i < config_.workers; ++i)
-            threads_.emplace_back([this](std::stop_token stop) { work(stop); });
+        try {
+            for (std::size_t i = 0; i < config_.workers; ++i)
+                threads_.emplace_back(&ColumnWorkers::work, this);
+        } catch (...) {
+            // If thread creation fails, already-started workers still reference this pool.
+            stop();
+            throw;
+        }
+    }
+
+    ~ColumnWorkers() {
+        stop();
     }
 
     void stop() noexcept {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        signal_.notify_all();
         for (auto &thread : threads_)
-            thread.request_stop();
+            thread.join();
         threads_.clear();
     }
 
@@ -141,18 +156,17 @@ class ColumnWorkers {
         return next;
     }
 
-    void work(std::stop_token stop) {
+    void work() {
         for (;;) {
             std::unique_lock lock(mutex_);
-            if (!signal_.wait(lock, stop, [this] { return oldest_job() != nullptr; }) ||
-                stop.stop_requested())
+            signal_.wait(lock, [this] { return stopping_ || oldest_job() != nullptr; });
+            if (stopping_)
                 return;
             auto &slot = *oldest_job();
             const auto request = slot.request;
             slot.state = State::working;
-            if (config_.worker_delay.count() > 0)
-                signal_.wait_for(lock, stop, config_.worker_delay, [] { return false; });
-            if (stop.stop_requested())
+            if (config_.worker_delay.count() > 0 &&
+                signal_.wait_for(lock, config_.worker_delay, [this] { return stopping_; }))
                 return;
             lock.unlock();
             auto result = build(definition_, request, config_.column_bytes, render_);
@@ -166,9 +180,10 @@ class ColumnWorkers {
     const ColumnRuntimeConfig &config_;
     bool render_;
     mutable std::mutex mutex_;
-    std::condition_variable_any signal_;
+    std::condition_variable signal_;
+    bool stopping_{}; // Guarded by mutex_ along with the slot states.
     std::vector<Slot> slots_;
-    std::vector<std::jthread> threads_;
+    std::vector<std::thread> threads_;
 };
 
 ColumnRuntimeConfig checked_config(ColumnRuntimeConfig config) {

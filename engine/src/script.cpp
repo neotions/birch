@@ -111,9 +111,9 @@ struct ScriptRuntime::Impl {
         // loop.
         for (const char *name : {"dofile", "loadfile", "load", "require", "collectgarbage", "print",
                                  "warn", "pcall", "xpcall", "getmetatable", "setmetatable"})
-            lua[name] = sol::nil;
-        lua["math"]["random"] = sol::nil;
-        lua["math"]["randomseed"] = sol::nil;
+            lua[name] = sol::lua_nil;
+        lua["math"]["random"] = sol::lua_nil;
+        lua["math"]["randomseed"] = sol::lua_nil;
         std::ifstream in(source, std::ios::binary);
         if (!in)
             throw ScriptError("E_SCRIPT_IO: cannot open " + path_to_utf8(source));
