@@ -259,8 +259,9 @@ GradeTarget pad_grade(float x, float z) {
 }
 
 float pond_radius_squared(std::int64_t x, std::int64_t z) noexcept {
-    if (x < 430 || x > 550 || z < 640 || z > 750)
-        return 2.0F;
+    if (x < kPondCenter.x - 85 || x > kPondCenter.x + 85 || z < kPondCenter.z - 69 ||
+        z > kPondCenter.z + 69)
+        return 4.0F;
     const float dx = static_cast<float>(x - kPondCenter.x) / 53.0F;
     const float dz = static_cast<float>(z - kPondCenter.z) / 43.0F;
     return dx * dx + dz * dz;
@@ -287,12 +288,20 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     const auto trail = route_grade(fx, fz);
     const auto pad = pad_grade(fx, fz);
 
-    // Large landforms establish the elevation changes. Absolute-coordinate
-    // noise breaks the faces into ledges without changing the authored grade.
-    float height = 28.0F + (value_noise(sourceX / 20, sourceZ / 20, kSeed + 29) - 0.48F) * 9.0F +
-                   (value_noise(fx / 24, fz / 24, kSeed + 67) - 0.5F) * 6.0F;
+    // Use the same warped biome weights for color and relief. Long, oblique
+    // woodland folds give way to shallow fen swales and sharper rock spines.
+    const float sum = wood + fen + ridge;
+    const float weathering = value_noise(fx / 31, fz / 31, kSeed + 67) - .5F;
+    const float woodland = 35.F + 12.F * std::sin((fx + .43F * fz) / 48.F + warpX * .16F) +
+                           7.F * std::sin((fz - .28F * fx) / 81.F) + 5.F * weathering;
+    const float wetland = 24.F + 3.F * std::sin((fz + .20F * fx) / 78.F + warpZ * .12F) +
+                          1.5F * std::cos(fx / 43.F) + 1.5F * weathering;
+    const float spine = 1.F - std::abs(std::sin((fx + .68F * fz) / 34.F + warpX * .14F));
+    const float crags =
+        34.F + 34.F * spine * spine + 8.F * std::sin((fz - .35F * fx) / 58.F) + 10.F * weathering;
+    float height = (wood * woodland + fen * wetland + ridge * crags) / sum;
     height += 43.0F * gauss(fx, fz, 244, 379, 147);
-    height += 61.0F * gauss(fx, fz, 770, 389, 169) + 46.0F * gauss(fx, fz, 841, 317, 112) +
+    height += 47.0F * gauss(fx, fz, 770, 389, 169) + 37.0F * gauss(fx, fz, 841, 317, 112) +
               21.0F * gauss(fx, fz, 674, 322, 80);
     height += 36.0F * gauss(fx, fz, 571, 586, 52) + 24.0F * gauss(fx, fz, 477, 574, 41) +
               24.0F * gauss(fx, fz, 553, 463, 63);
@@ -302,13 +311,18 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
 
     // The road center grades independently of relief. Shore and landmark
     // landings stay level, with only the terrain outside the corridor blended.
-    const float shoreGrade = 1.0F - smooth((std::sqrt(pondRadius) - 1.0F) * 6.0F);
-    height = std::lerp(height, static_cast<float>(kPondSurface), shoreGrade);
+    if (pondRadius < 2.25F) {
+        const float bank = std::max(0.F, std::sqrt(pondRadius) - 1.F);
+        // A low west landing faces the pond spur; the opposite bank rises
+        // in a wooded shoulder. The ellipse itself keeps a level waterline.
+        const float east = smooth((fx - static_cast<float>(kPondCenter.x) + 24.F) / 48.F);
+        const float shelf = kPondSurface + smooth(bank / .36F) * (3.F + 9.F * east);
+        height = std::lerp(shelf, height, smooth((bank - .20F) / .30F));
+    }
     height = std::lerp(height, trail.height, 1.0F - smooth((trail.distance - 5.0F) / 24.0F));
     height = std::lerp(height, pad.height, 1.0F - smooth(pad.distance / 13.0F));
     const int firstAir = depth == 0 ? static_cast<int>(std::round(height)) : kPondSurface - depth;
 
-    const float sum = wood + fen + ridge;
     const Vec3 base = (Vec3{0.33F, 0.53F, 0.29F} * wood + Vec3{0.42F, 0.52F, 0.32F} * fen +
                        Vec3{0.55F, 0.45F, 0.32F} * ridge) /
                       sum;

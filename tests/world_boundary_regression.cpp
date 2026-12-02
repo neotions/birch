@@ -79,3 +79,57 @@ TEST(StarterRidge, WalksUpEmberRoadAndDownTheSouthernApproach) {
     EXPECT_NEAR(peak - play.definition().spawn().y, 18.F, .5F);
     EXPECT_LT(length(play.position() - play.definition().spawn()), .4F);
 }
+
+TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
+    WorldDefinition world;
+    // Average absolute rise over eight cells in both directions across
+    // 64-cell patches. Broad bands permit local detail and seed tuning.
+    auto relief = [&](int west, int north) {
+        int rise = 0;
+        for (int z = north; z < north + 64; z += 4)
+            for (int x = west; x < west + 64; x += 4) {
+                const int h = world.ground_height(x, z);
+                rise += std::abs(h - world.ground_height(x + 8, z)) +
+                        std::abs(h - world.ground_height(x, z + 8));
+            }
+        return static_cast<float>(rise) / 512;
+    };
+    for (auto [x, z] : {std::pair{110, 310}, std::pair{260, 215}}) {
+        EXPECT_GT(relief(x, z), 1.F);
+        EXPECT_LT(relief(x, z), 3.F);
+    }
+    for (auto [x, z] : {std::pair{190, 890}, std::pair{350, 930}})
+        EXPECT_LT(relief(x, z), .8F);
+    for (auto [x, z] : {std::pair{880, 420}, std::pair{950, 310}})
+        EXPECT_GT(relief(x, z), 3.F);
+    EXPECT_EQ(world.pond_depth(490, 695), 20);
+    EXPECT_EQ(world.ground_height(437, 695), kPondSurface);
+    EXPECT_EQ(world.ground_height(543, 695), kPondSurface);
+    EXPECT_GT(world.ground_height(552, 695), world.ground_height(428, 695));
+}
+
+TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {
+    WorldPlay play;
+    for (const auto index : {0u, 1u, 3u}) {
+        const auto &landmark = play.definition().landmarks()[index];
+        play.teleport(play.definition().spawn());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+            play.pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ASSERT_TRUE(play.ready());
+        std::vector<app::WorldRouteStop> stops;
+        for (const auto cell : landmark.waypoints)
+            stops.push_back({app::road_feet(cell), {}});
+        stops.back().landmark = landmark.name;
+        app::WorldRoute route(std::move(stops));
+        for (int tick = 0; tick < 16000 && !route.finished(); ++tick) {
+            play.pump();
+            route.step(play);
+            if (tick % 4 == 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ASSERT_TRUE(route.finished()) << landmark.name;
+    }
+}
