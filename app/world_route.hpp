@@ -70,7 +70,8 @@ inline std::vector<WorldRouteStop> landmark_route(const WorldDefinition &world) 
 // can delay a waypoint; it cannot skip the intervening movement.
 class WorldRoute {
   public:
-    explicit WorldRoute(std::vector<WorldRouteStop> stops) : stops_(std::move(stops)) {}
+    explicit WorldRoute(std::vector<WorldRouteStop> stops, bool sprint = false)
+        : stops_(std::move(stops)), sprint_(sprint) {}
     [[nodiscard]] bool finished() const {
         return current_ == stops_.size();
     }
@@ -102,7 +103,7 @@ class WorldRoute {
         const auto distance = length(delta);
         if (distance > .34F) {
             aim_ = normalized(delta + Vec3{0, -.07F * distance, 0});
-            play.tick({normalized(delta) * std::min(1.0F, .15F + distance), false});
+            play.tick({normalized(delta) * std::min(1.0F, .15F + distance), false, sprint_});
             return;
         }
         if (waypoint.water) {
@@ -128,6 +129,7 @@ class WorldRoute {
     std::size_t current_{};
     Vec3 aim_{0, -.08F, 1};
     bool watered_{};
+    bool sprint_{};
 };
 
 } // namespace birch::app

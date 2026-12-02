@@ -291,7 +291,9 @@ int play_world(const Options &options) {
                     route->step(play);
                     aim = route->aim();
                 } else
-                    play.tick({focus, std::exchange(jump, false)},
+                    play.tick({focus, std::exchange(jump, false),
+                               SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_LSHIFT] ||
+                                   SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_RSHIFT]},
                               std::exchange(use, false) ? std::optional<Vec3>{aim} : std::nullopt);
                 accumulator -= kWorldFixedStep;
             }

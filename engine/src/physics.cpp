@@ -410,7 +410,8 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     const bool steering = direction.LengthSq() > 1.0e-8F;
     JPH::Vec3 horizontal(v.GetX(), 0, v.GetZ());
     if (supported || steering) {
-        const JPH::Vec3 difference = direction * c.max_speed - horizontal;
+        const JPH::Vec3 difference =
+            direction * (input.sprint ? 1.45F * c.max_speed : c.max_speed) - horizontal;
         const float speed_delta =
             (supported ? (steering ? c.ground_acceleration : c.braking) : c.air_acceleration) * dt;
         const float distance = difference.Length();

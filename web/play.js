@@ -88,7 +88,7 @@ document.addEventListener('mousemove', event => {
     yaw += event.movementX * .0024;
     pitch = Math.min(1.45, Math.max(-1.45, pitch + event.movementY * .0024));
 });
-const actions = new Set(['KeyW','KeyA','KeyS','KeyD','Space','KeyE','KeyR','BracketLeft','BracketRight','F3','F6','F7']);
+const actions = new Set(['ShiftLeft','ShiftRight','KeyW','KeyA','KeyS','KeyD','Space','KeyE','KeyR','BracketLeft','BracketRight','F3','F6','F7']);
 document.addEventListener('keydown', event => {
     if (!ready || failed || !actions.has(event.code) || (!playing && !(recording && event.code === 'F6'))) return;
     event.preventDefault();
@@ -123,7 +123,7 @@ function frame(now) {
     if (ms > 0) fps = fps ? fps*.94 + .06*1000/ms : 1000/ms;
     try {
         if (!engine._birch_frame(ms, playing, Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark)) return;
+            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'))) return;
     } catch (e) { showError('Birch stopped. ' + e.message); return; }
     jump = water = reset = mark = false;
     requestAnimationFrame(frame);
