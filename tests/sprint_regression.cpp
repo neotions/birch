@@ -1,3 +1,4 @@
+#include "birch/content.hpp"
 #include "birch/physics.hpp"
 #include <gtest/gtest.h>
 using namespace birch;
