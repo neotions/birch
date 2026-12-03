@@ -17,7 +17,7 @@ struct CameraView {
     float far_distance = 450;
 };
 struct DrawList {
-    enum class TextStyle { legacy, nunito };
+    enum class TextStyle { legacy, modern, nunito = modern };
     std::vector<DrawVertex> vertices;
     TextStyle text_style = TextStyle::legacy;
     float text_width(std::string_view text, float scale) const noexcept;

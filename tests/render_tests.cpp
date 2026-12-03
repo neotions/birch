@@ -71,8 +71,8 @@ void ui_contract(Renderer &renderer, const std::filesystem::path &output) {
 void font_contract(Renderer &renderer, const std::filesystem::path &output) {
     DrawList ui;
     require(ui.text_width("ii", 3) == ui.text_width("WW", 3), "Fabric text remains monospaced");
-    ui.text_style = DrawList::TextStyle::nunito;
-    require(ui.text_width("ii", 3) < ui.text_width("WW", 3), "Nunito advances are proportional");
+    ui.text_style = DrawList::TextStyle::modern;
+    require(ui.text_width("ii", 3) < ui.text_width("WW", 3), "Atkinson advances are proportional");
     require(ui.text_width("i\nWW", 3) == ui.text_width("WW", 3), "line width is the longest run");
     ui.rect(0, 0, 230, 84, {0, 0, 0, 1});
     const auto rectVertices = ui.vertices.size();
@@ -81,7 +81,7 @@ void font_contract(Renderer &renderer, const std::filesystem::path &output) {
 
     const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
     renderer.draw(camera, {}, ui);
-    const auto image = capture(renderer, output / "renderer-nunito.bmp");
+    const auto image = capture(renderer, output / "renderer-atkinson.bmp");
     int solid = 0, edge = 0;
     for (int y = 8; y < 52; ++y)
         for (int x = 8; x < 224; ++x) {

@@ -3,7 +3,7 @@
 No public open-source license has been selected for the original Birch source,
 Fabric level/rules, shader source, palette, geometry or compact HUD glyphs. These
 remain all rights reserved; see `LICENSE` in the package or repository root. The
-World UI uses Nunito Sans. No other external art, model, audio or font files are
+World UI uses Atkinson Hyperlegible Next. No other external art, model, audio or font files are
 used by this slice.
 
 The executable includes these statically linked or header-only components:
@@ -18,11 +18,11 @@ The executable includes these statically linked or header-only components:
 
 ## World UI font
 
-Nunito Sans is redistributed under the SIL Open Font License 1.1
-([license](../third_party/licenses/NunitoSans.txt)). The font file is the
-[upstream variable font at Google Fonts revision 8b0a1d0f](https://github.com/google/fonts/tree/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/nunitosans).
+Atkinson Hyperlegible Next is redistributed under the SIL Open Font License 1.1
+([license](../third_party/licenses/AtkinsonHyperlegibleNext.txt)). The font file is the
+[upstream variable font at Google Fonts revision afbb27a8](https://github.com/google/fonts/tree/afbb27a87bc4be2b0005e17c144831438e82ab37/ofl/atkinsonhyperlegiblenext).
 The web build ships the font and notice locally. Native uses a small, generated
-ASCII coverage atlas at a fixed weight of 550 with one quad per visible glyph.
+ASCII coverage atlas at a fixed weight of 500 with one quad per visible glyph.
 Fabric still uses its original bitmap HUD.
 
 To regenerate, use Python with `Pillow==11.3.0` and run

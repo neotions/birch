@@ -1,6 +1,6 @@
 #include "birch/render.hpp"
 #include "birch/distant_terrain.hpp"
-#include "../assets/nunito_atlas.hpp"
+#include "../assets/menu_font_atlas.hpp"
 #include "birch/chunk_streamer.hpp"
 #include "birch/path.hpp"
 #include <SDL3/SDL.h>
@@ -178,14 +178,14 @@ void DrawList::rect(float x, float y, float w, float h, Color c) {
         vertices.push_back({p[i], {0, 0, 1}, c});
 }
 namespace {
-constexpr float nunitoScale(float scale) {
-    return scale * (8.0F / nunito::pixels);
+constexpr float menuFontScale(float scale) {
+    return scale * (8.0F / menu_font::pixels);
 }
 
-const nunito::Glyph *uiGlyph(unsigned char ch) {
+const menu_font::Glyph *uiGlyph(unsigned char ch) {
     if ((ch & 0xc0) == 0x80)
         return nullptr; // A UTF-8 character outside the native atlas gets one '?'.
-    return &nunito::glyphs[(ch >= 32 && ch <= 126 ? ch : '?') - 32];
+    return &menu_font::glyphs[(ch >= 32 && ch <= 126 ? ch : '?') - 32];
 }
 } // namespace
 
@@ -199,18 +199,18 @@ float DrawList::text_width(std::string_view text, float scale) const noexcept {
         } else if (text_style == TextStyle::legacy) {
             line += 6 * scale;
         } else if (const auto *g = uiGlyph(ch)) {
-            line += g->advance * nunitoScale(scale);
+            line += g->advance * menuFontScale(scale);
         }
     }
     return std::max(widest, line);
 }
 
 void DrawList::text(float x, float y, const std::string &t, float scale, Color c) {
-    if (text_style == TextStyle::nunito) {
-        const float px = nunitoScale(scale);
+    if (text_style == TextStyle::modern) {
+        const float px = menuFontScale(scale);
         const float origin = x;
         float baseline = y + 29 * px;
-        constexpr auto u = 1.0F / nunito::width, v = 1.0F / nunito::height;
+        constexpr auto u = 1.0F / menu_font::width, v = 1.0F / menu_font::height;
         for (const char byte : t) {
             const auto ch = static_cast<unsigned char>(byte);
             if (ch == '\n') {
@@ -356,11 +356,11 @@ struct Renderer::Impl {
         return out;
     }
     void load_font_atlas() {
-        constexpr Uint32 width = nunito::width, height = nunito::height;
+        constexpr Uint32 width = menu_font::width, height = menu_font::height;
         constexpr auto decodedSize = [] {
             std::size_t count = 0;
-            for (std::size_t j = 0; j < sizeof(nunito::coverage); j += 2)
-                count += nunito::coverage[j];
+            for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2)
+                count += menu_font::coverage[j];
             return count;
         }();
         static_assert(decodedSize == width * height);
@@ -397,9 +397,9 @@ struct Renderer::Impl {
             static_cast<std::uint8_t *>(SDL_MapGPUTransferBuffer(gpu, atlasTransfer.get(), false));
         if (!dst)
             fail("font atlas staging map");
-        for (std::size_t j = 0; j < sizeof(nunito::coverage); j += 2) {
-            std::fill_n(dst, nunito::coverage[j], nunito::coverage[j + 1]);
-            dst += nunito::coverage[j];
+        for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2) {
+            std::fill_n(dst, menu_font::coverage[j], menu_font::coverage[j + 1]);
+            dst += menu_font::coverage[j];
         }
         SDL_UnmapGPUTransferBuffer(gpu, atlasTransfer.get());
 

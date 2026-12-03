@@ -9,8 +9,8 @@ if (!game || !dist) throw new Error('Usage: node package_web_site.mjs GAME_DIREC
 const types = {
     'index.html': 'text/html; charset=utf-8',
     'game.css': 'text/css; charset=utf-8',
-    'nunito-sans.ttf': 'font/ttf',
-    'NunitoSans.txt': 'text/plain; charset=utf-8',
+    'atkinson-hyperlegible-next.ttf': 'font/ttf',
+    'AtkinsonHyperlegibleNext.txt': 'text/plain; charset=utf-8',
     'play.js': 'text/javascript; charset=utf-8',
     'graphics.js': 'text/javascript; charset=utf-8',
     'birch.js': 'text/javascript; charset=utf-8',
