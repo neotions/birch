@@ -378,19 +378,19 @@ struct Renderer::Impl {
         const auto release = [this](SDL_GPUTransferBuffer *buffer) {
             SDL_ReleaseGPUTransferBuffer(gpu, buffer);
         };
-        const std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> transfer(
+        const std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> atlasTransfer(
             SDL_CreateGPUTransferBuffer(gpu, &staging), release);
-        if (!transfer)
+        if (!atlasTransfer)
             fail("font atlas staging buffer");
         auto *dst =
-            static_cast<std::uint8_t *>(SDL_MapGPUTransferBuffer(gpu, transfer.get(), false));
+            static_cast<std::uint8_t *>(SDL_MapGPUTransferBuffer(gpu, atlasTransfer.get(), false));
         if (!dst)
             fail("font atlas staging map");
         for (std::size_t j = 0; j < sizeof(nunito::coverage); j += 2) {
             std::fill_n(dst, nunito::coverage[j], nunito::coverage[j + 1]);
             dst += nunito::coverage[j];
         }
-        SDL_UnmapGPUTransferBuffer(gpu, transfer.get());
+        SDL_UnmapGPUTransferBuffer(gpu, atlasTransfer.get());
 
         auto *cmd = SDL_AcquireGPUCommandBuffer(gpu);
         if (!cmd)
@@ -400,7 +400,7 @@ struct Renderer::Impl {
             SDL_CancelGPUCommandBuffer(cmd);
             fail("font atlas copy pass");
         }
-        const SDL_GPUTextureTransferInfo from{transfer.get(), 0, width, height};
+        const SDL_GPUTextureTransferInfo from{atlasTransfer.get(), 0, width, height};
         SDL_GPUTextureRegion to{};
         to.texture = fontCoverage;
         to.w = width;
