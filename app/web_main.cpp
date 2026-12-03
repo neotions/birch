@@ -1,8 +1,10 @@
 #include "world_figures.hpp"
+#include "world_hud.hpp"
 #include "world_trace.hpp"
 #include <emscripten.h>
 
 #include <cstddef>
+#include <cstdio>
 #include <utility>
 
 namespace {
@@ -26,9 +28,10 @@ EM_JS(void, draw_frame, (const void* p, unsigned bytes, float x, float y, float 
                          float yaw, float pitch, float fov), {
     Module['display'].draw(HEAPU8.subarray(p, p + bytes), x, y, z, yaw, pitch, fov);
 });
-EM_JS(void, describe_frame, (int ready, unsigned columns, unsigned jobs,
-                             const char* name, unsigned length, const char* detail), {
-    Module['hud'](ready, columns, jobs, length ? UTF8ToString(name, length) : "", UTF8ToString(detail));
+EM_JS(void, describe_frame, (int ready, const char* name, unsigned length, const char* detail,
+                             int canWater, const char* coordinates, const char* diagnostics), {
+    Module['hud'](ready, length ? UTF8ToString(name, length) : "", UTF8ToString(detail),
+                  canWater, UTF8ToString(coordinates), UTF8ToString(diagnostics));
 });
 EM_JS(void, report_error, (const char* message), { Module['showError'](UTF8ToString(message)); });
 // clang-format on
@@ -79,7 +82,7 @@ EMSCRIPTEN_KEEPALIVE int birch_start(int mode) {
 
 EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float forward, float yaw,
                                      float pitch, float fov, int jump, int water, int reset,
-                                     int mark, int sprint) {
+                                     int mark, int sprint, int inspect) {
     try {
         auto &s = *session;
         if (reset)
@@ -111,9 +114,30 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
         const auto stats = s.play.terrain().stats();
         draw_frame(s.figures.vertices.data(), s.figures.vertices.size() * sizeof(DrawVertex), eye.x,
                    eye.y, eye.z, yaw, pitch, fov);
-        describe_frame(s.play.ready(), stats.resident_columns, stats.pending_jobs,
-                       hover ? hover->name.data() : "", hover ? hover->name.size() : 0,
-                       hover ? hover->detail.c_str() : "");
+        std::string detail = hover ? hover->detail : "";
+        constexpr std::string_view waterHint = "  E to water";
+        const bool canWater = hover && hover->gardenHalf && detail.ends_with(waterHint);
+        if (canWater)
+            detail.resize(detail.size() - waterHint.size());
+        const auto coords = s.play.ready() ? app::hud_coordinates(s.play.position()) : "";
+        std::string diagnostics;
+        if (inspect && s.play.ready()) {
+            char runtime[360]{};
+            std::snprintf(runtime, sizeof(runtime),
+                          "Frame %.1f ms  |  Commit %.2f ms\n"
+                          "Columns %zu  |  Jobs %zu  |  Stalls %zu\n"
+                          "Terrain CPU %.1f MiB  |  GPU payload %.1f MiB\n"
+                          "Pending reservation %.1f MiB  |  Tick %llu\n",
+                          ms, stats.last_commit_ms, stats.resident_columns, stats.pending_jobs,
+                          stats.collision_stalls, app::hud_mib(stats.resident_bytes),
+                          app::hud_mib(stats.gpu_bytes), app::hud_mib(stats.pending_bytes),
+                          static_cast<unsigned long long>(s.play.time()));
+            diagnostics =
+                std::string(runtime) + app::hud_garden(s.play) + "\n" + app::hud_growth_rule();
+        }
+        describe_frame(s.play.ready(), hover ? hover->name.data() : "",
+                       hover ? hover->name.size() : 0, detail.c_str(), canWater, coords.c_str(),
+                       diagnostics.c_str());
         s.trace.frame(mark != 0, s.mini, s.frames++, static_cast<float>(ms), fov, aim, s.play,
                       stats, hover);
         return 1;
