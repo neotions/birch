@@ -54,7 +54,7 @@ GradeTarget vista_route_grade(float x, float z) {
             const auto a = road[i - 1], b = road[i];
             const float ox = x - static_cast<float>(a.x), oz = z - static_cast<float>(a.z);
             const float dx = static_cast<float>(b.x - a.x), dz = static_cast<float>(b.z - a.z);
-            constexpr float shoulder = 42.F;
+            constexpr float shoulder = 154.F;
             if (ox < std::min(0.F, dx) - shoulder || ox > std::max(0.F, dx) + shoulder ||
                 oz < std::min(0.F, dz) - shoulder || oz > std::max(0.F, dz) + shoulder)
                 continue;
@@ -81,16 +81,20 @@ GroundProfile vista_profile(std::int64_t cellX, std::int64_t cellZ) {
     const float eastRidge = lobe(2810, 1690, 760, 1230);
     const float westShoulder = lobe(1310, 2130, 940, 1090);
     const float bowl = lobe(2060, 2240, 510, 410);
+    const float saddle = lobe(2540, 1960, 350, 200);
     const float mass = std::max({summit * 536.F, eastRidge * 462.F, westShoulder * 355.F});
     const float bigNoise = value_noise(x / 185.F, z / 185.F, 294) - .5F;
     const float smallNoise = value_noise(x / 42.F, z / 42.F, 357) - .5F;
     const float edge = smooth(std::min({x, z, 4095.F - x, 4095.F - z}) / 250.F);
-    const float land = std::lerp(7.F, 79.F + mass - 149.F * bowl + 33.F * bigNoise +
-                                             (7.F + 9.F * summit) * smallNoise,
+    const float land = std::lerp(7.F, 79.F + mass - 149.F * bowl - 77.F * saddle +
+                                             33.F * bigNoise + (7.F + 9.F * summit) * smallNoise,
                                  edge);
     const auto road = vista_route_grade(x, z);
     const bool trail = road.distance <= 3.F;
-    float finished = std::lerp(road.height, land, smooth((road.distance - 6.F) / 34.F));
+    // At the saddle the grade joins the broad pass instead of cutting a thin trench
+    // between two tall banks. The treads themselves keep the same elevations.
+    const float shoulderWidth = 46.F + 91.F * saddle;
+    float finished = std::lerp(road.height, land, smooth((road.distance - 6.F) / shoulderWidth));
     // Level immediate spawn and cairn surroundings without flattening the ridgeline.
     float pad = std::hypot(x - static_cast<float>(kVistaAscent.front().x),
                           z - static_cast<float>(kVistaAscent.front().z));

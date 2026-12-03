@@ -661,9 +661,9 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
+            std::cout << "world_playtest [--peaceful | --mini | --xtreme | --mountain-vista] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "
-                         "[--view-distance METRES] [--near-only] [--ridge-view] "
+                         "[--view-distance METRES] [--near-only] [--ridge-view | --vista-overlook] "
                          "[--capture FILE] [--capture-menu picker|pause|distance] [--trace FILE]\n";
             return 0;
         }

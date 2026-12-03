@@ -30,6 +30,10 @@ TEST(MountainVista, HasItsOwnFiniteBoundsAndSharedTerrainSamples) {
     EXPECT_GT((ascent.back().y - ascent.front().y) * kWorldVoxelSize, 150.F);
     EXPECT_EQ(vista.ground_height(4096, 10), 0);
     EXPECT_EQ(vista.pond_depth(ascent.front().x, ascent.front().z), 0);
+    // The saddle must be an open pass, not a trench the width of its tread.
+    const auto saddle = vista.landmarks().front().waypoints.back();
+    for (const auto offset : {-32, 32})
+        EXPECT_LT(std::abs(vista.ground_height(saddle.x + offset, saddle.z) - saddle.y), 15);
     for (const auto route : {ascent, descent})
         for (const auto cell : route) {
             EXPECT_EQ(vista.ground_height(cell.x, cell.z), cell.y) << cell.x << ',' << cell.z;
