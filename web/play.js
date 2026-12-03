@@ -20,7 +20,7 @@ const minDistance = 24, maxDistance = 2048;
 const distance = el('distance'), distanceHint = el('distance-hint');
 function updateDistanceHint() {
     distanceHint.textContent = minDistance + '–' + maxDistance + ' m · ' +
-        settings.distance + ' m applied. Visibility only.';
+        settings.distance + ' m applied. Clips visibility; does not load more chunks.';
 }
 updateDistanceHint();
 el('show-fps').onchange = () => { el('fps').hidden = !el('show-fps').checked; };

@@ -224,7 +224,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
                                        : std::to_string(static_cast<int>(fov)) + " deg");
     row(6, recording ? "Stop and save trace" : "Start CSV trace", "F6");
     row(7, "Mark trace", "F7", std::to_string(markers));
-    std::string hint = "Click or press a shortcut | 4 sets camera range";
+    std::string hint = "4 sets camera range, not chunk loading";
     if (!editor.message.empty() && editor.field != EditField::none)
         hint = editor.message;
     else if (editor.field == EditField::renderDistance)
