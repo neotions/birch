@@ -5,15 +5,23 @@
 #include <set>
 #include <thread>
 using namespace birch;
+namespace {
+constexpr int kAuthorOffset = kWorldSceneCenter - 2048;
+constexpr int kLastCell = kWorldSceneExtent - 1;
+constexpr int kLastColumn = kLastCell / kColumnWidth;
+constexpr int kCornerSpawn = kLastCell - 3;
+} // namespace
 
 TEST(WorldBoundary, FourMiniColumnsAndLastFullColumn) {
     const auto mini = scene_bounds(true);
     EXPECT_EQ(mini.max.x - mini.min.x, 2 * kColumnWidth);
     EXPECT_EQ(mini.max.z - mini.min.z, 2 * kColumnWidth);
-    EXPECT_TRUE(kWorldSceneBounds.contains({4095, 127, 4095}));
-    EXPECT_FALSE(kWorldSceneBounds.contains({4096, 0, 0}));
+    EXPECT_EQ(mini.max.y, kWorldSceneBounds.max.y);
+    EXPECT_TRUE(kWorldSceneBounds.contains({kLastCell, 255, kLastCell}));
+    EXPECT_FALSE(kWorldSceneBounds.contains({kWorldSceneExtent, 0, 0}));
+    EXPECT_FALSE(kWorldSceneBounds.contains({kWorldSceneCenter, 256, kWorldSceneCenter}));
     WorldDefinition world;
-    const CellCoord edge{4095, 5, 4095};
+    const CellCoord edge{kLastCell, 5, kLastCell};
     EXPECT_EQ(build_column(world, columnOf(edge)).material_at(edge), world.material(edge));
 }
 
@@ -58,7 +66,7 @@ TEST(StarterRidge, WalksUpEmberRoadAndDownTheSouthernApproach) {
     for (const auto &npc : play.definition().npcs())
         if (npc.animal != Animal::human)
             animals.insert(npc.animal);
-    EXPECT_EQ(animals.size(), 5u);
+    EXPECT_EQ(animals.size(), 8u);
     auto landmarks = play.definition().landmarks();
     std::vector<app::WorldRouteStop> stops;
     for (auto cell : landmarks[2].waypoints)
@@ -70,9 +78,10 @@ TEST(StarterRidge, WalksUpEmberRoadAndDownTheSouthernApproach) {
     float peak = play.position().y;
     for (size_t i = 0; i < 20000 && !route.finished(); ++i) {
         play.pump();
+        const auto before = play.position();
         route.step(play);
         peak = std::max(peak, play.position().y);
-        if (i % 4 == 0)
+        if (i % 4 == 0 && lengthSquared(play.position() - before) < .000001F)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     EXPECT_TRUE(route.finished());
@@ -85,6 +94,8 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
     // Average absolute rise over eight cells in both directions across
     // 64-cell patches. Broad bands permit local detail and seed tuning.
     auto relief = [&](int west, int north) {
+        west += kAuthorOffset;
+        north += kAuthorOffset;
         int rise = 0;
         for (int z = north; z < north + 64; z += 4)
             for (int x = west; x < west + 64; x += 4) {
@@ -95,7 +106,7 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
         return static_cast<float>(rise) / 512;
     };
     for (auto [x, z] : {std::pair{1100, 1500}, std::pair{1400, 1340}, std::pair{800, 1240}}) {
-        EXPECT_GT(relief(x, z), .8F);
+        EXPECT_GT(relief(x, z), .8F) << x << ',' << z;
         EXPECT_LT(relief(x, z), 3.F);
     }
     for (auto [x, z] : {std::pair{1840, 3020}, std::pair{2020, 3160}, std::pair{1800, 2880}})
@@ -105,17 +116,20 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
     EXPECT_LT(relief(3060, 1830), 2.5F);
     for (auto [x, z] : {std::pair{3270, 1350}, std::pair{2872, 1432}})
         EXPECT_GT(relief(x, z), 2.5F);
-    EXPECT_EQ(world.pond_depth(2002, 2207), 20);
-    EXPECT_EQ(world.ground_height(1949, 2207), kPondSurface);
-    EXPECT_EQ(world.ground_height(2055, 2207), kPondSurface);
-    EXPECT_GT(world.ground_height(2064, 2207), world.ground_height(1940, 2207));
+    EXPECT_EQ(world.pond_depth(2002 + kAuthorOffset, 2207 + kAuthorOffset), 20);
+    auto height = [&](int x, int z) {
+        return world.ground_height(x + kAuthorOffset, z + kAuthorOffset);
+    };
+    EXPECT_EQ(height(1949, 2207), kPondSurface);
+    EXPECT_EQ(height(2055, 2207), kPondSurface);
+    EXPECT_GT(height(2064, 2207), height(1940, 2207));
 }
 
-TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {
+TEST(BiomeTraversal, ForestFenPondAndSpruceApproachesRemainWalkable) {
     WorldPlay play;
     const auto spawn = play.definition().spawn() / kWorldVoxelSize;
-    EXPECT_LT(std::hypot(spawn.x - 2048.F, spawn.z - 2048.F), kColumnWidth);
-    for (const auto index : {0u, 1u, 3u}) {
+    EXPECT_LT(std::hypot(spawn.x - kWorldSceneCenter, spawn.z - kWorldSceneCenter), kColumnWidth);
+    for (const auto index : {0u, 1u, 3u, 4u}) {
         const auto &landmark = play.definition().landmarks()[index];
         play.teleport(play.definition().spawn());
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
@@ -129,10 +143,11 @@ TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {
             stops.push_back({app::road_feet(cell), {}});
         stops.back().landmark = landmark.name;
         app::WorldRoute route(std::move(stops));
-        for (int tick = 0; tick < 16000 && !route.finished(); ++tick) {
+        for (int tick = 0; tick < 26400 && !route.finished(); ++tick) {
             play.pump();
+            const auto before = play.position();
             route.step(play);
-            if (tick % 4 == 0)
+            if (tick % 4 == 0 && lengthSquared(play.position() - before) < .000001F)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         ASSERT_TRUE(route.finished()) << landmark.name;
@@ -141,8 +156,8 @@ TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {
 
 TEST(WorldBoundary, FourCornerColumnsBuildAndStream) {
     WorldDefinition definition;
-    for (const int x : {0, 63})
-        for (const int z : {0, 63}) {
+    for (const int x : {0, kLastColumn})
+        for (const int z : {0, kLastColumn}) {
             const ColumnCoord column{x, z};
             const auto a = build_column(definition, column), b = build_column(definition, column);
             ASSERT_EQ(a.sections.size(), b.sections.size());
@@ -155,7 +170,7 @@ TEST(WorldBoundary, FourCornerColumnsBuildAndStream) {
                     ASSERT_EQ(v.color, b.sections[i].vertices[j].color);
                 }
             }
-            CellCoord edge{x ? 4095 : 0, 0, z ? 4095 : 0};
+            CellCoord edge{x ? kLastCell : 0, 0, z ? kLastCell : 0};
             EXPECT_EQ(a.material_at(edge), definition.material(edge));
             ChunkStreamer policy(scene_bounds(false), ColumnRuntimeConfig{}.radii);
             (void)policy.moveObserver(edge);
@@ -164,7 +179,7 @@ TEST(WorldBoundary, FourCornerColumnsBuildAndStream) {
             ASSERT_TRUE(first);
             EXPECT_EQ(first->column, column);
         }
-    EXPECT_THROW((void)build_column(definition, {64, 0}), std::out_of_range);
+    EXPECT_THROW((void)build_column(definition, {kLastColumn + 1, 0}), std::out_of_range);
     EXPECT_THROW((void)build_column(definition, {-1, 0}), std::out_of_range);
 }
 
@@ -195,10 +210,11 @@ TEST(BiomeTraversal, SaddleReturnsFromBirchwoodViaFen) {
     bool evicted = false;
     for (int i = 0; i < 24000 && !route.finished(); ++i) {
         play.pump();
+        const auto before = play.position();
         route.step(play);
         evicted |= !play.plot_visible();
         ASSERT_GT(play.position().y, 5.F);
-        if (i % 4 == 0)
+        if (i % 4 == 0 && lengthSquared(play.position() - before) < .000001F)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     EXPECT_TRUE(route.finished());
@@ -224,16 +240,67 @@ TEST(WorldBoundary, MotorSpawnsOnFarGroundAndReturnsToCrossroads) {
     };
     ASSERT_TRUE(settle());
     const auto spawn = play.definition().spawn();
-    const CellCoord last{4092, play.definition().ground_height(4092, 4092), 4092};
+    const CellCoord last{kCornerSpawn, play.definition().ground_height(kCornerSpawn, kCornerSpawn),
+                         kCornerSpawn};
     play.teleport(app::road_feet(last));
     ASSERT_TRUE(settle());
     ASSERT_FALSE(play.plot_visible());
-    EXPECT_TRUE(play.terrain().collision_ready({63, 63}));
+    EXPECT_TRUE(play.terrain().collision_ready({kLastColumn, kLastColumn}));
     EXPECT_LT(std::abs(play.position().y - app::road_feet(last).y), .10F);
     play.teleport(spawn);
     ASSERT_TRUE(settle());
     EXPECT_TRUE(play.plot_visible());
     EXPECT_LT(length(play.position() - spawn), .10F);
+}
+
+TEST(WorldLife, WildPlantsAreBoundedAndSeparateFromGarden) {
+    WorldDefinition world, second;
+    const auto &materials = world.materials();
+    std::set<std::string> species;
+    // The transition bands are intentionally spared by habitat-specific planting.
+    // Sample sizable interior patches in each established habitat.
+    for (const auto &[west, north] : {std::pair{1100, 1520}, std::pair{1830, 2960},
+                                      std::pair{3250, 1370}, std::pair{1250, -500}}) {
+        for (int z = north; z < north + 128; ++z)
+            for (int x = west; x < west + 128; ++x) {
+                const auto wx = x + kAuthorOffset, wz = z + kAuthorOffset;
+                const int height = world.ground_height(wx, wz);
+                for (int y = height; y < height + 2; ++y) {
+                    const auto id = world.material({wx, y, wz});
+                    const auto &material = materials[id];
+                    if (!material.name.starts_with("world:wild-"))
+                        continue;
+                    EXPECT_FALSE(material.solid);
+                    EXPECT_EQ(second.material({wx, y, wz}), id);
+                    species.insert(material.name);
+                }
+            }
+    }
+    EXPECT_EQ(species.size(), 10u);
+    for (const auto &plot : world.plant_positions())
+        for (const auto p : plot) {
+            const CellCoord feet{
+                static_cast<std::int64_t>(p.x / kWorldVoxelSize),
+                static_cast<std::int64_t>(std::round(p.y / kWorldVoxelSize)),
+                static_cast<std::int64_t>(p.z / kWorldVoxelSize),
+            };
+            EXPECT_EQ(world.material(feet), MaterialId{0});
+        }
+}
+
+TEST(WorldLife, FiveNewStructuresHaveSolidFootprints) {
+    WorldDefinition world;
+    ASSERT_EQ(world.objects().size(), 10u);
+    for (const auto &object : world.objects().subspan(5)) {
+        const auto point = (object.bounds.min + object.bounds.max) * .5F;
+        const CellCoord floor{
+            static_cast<std::int64_t>(std::floor(point.x / kWorldVoxelSize)),
+            static_cast<std::int64_t>(std::round(object.bounds.min.y / kWorldVoxelSize)),
+            static_cast<std::int64_t>(std::floor(point.z / kWorldVoxelSize)),
+        };
+        EXPECT_TRUE(world.materials()[world.material(floor)].solid) << object.name;
+        EXPECT_EQ(build_column(world, columnOf(floor)).material_at(floor), world.material(floor));
+    }
 }
 
 TEST(WorldBoundary, XtremeUsesTheSameStreamAtFullHeightAndExtent) {

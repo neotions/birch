@@ -12,7 +12,7 @@ XTREME uses a fixed amplified terrain definition spanning 65,536 × 65,536 × 51
 
 Mini shows the full World's four spawn-area columns at the same scale. It includes the
 Cove house, crossroads sign, birch, and farm plot. The full world has the three
-original road destinations and a spur to Birch Pond. Use `--build-dir` when
+original road destinations, a spur to Birch Pond, and the high Spruce Basin road. Use `--build-dir` when
 launching an explicitly configured CMake build tree.
 
 | Control | Action |
@@ -52,7 +52,7 @@ and failed uploads, deferred publication, collider ownership, and movement gates
 
 Use `--replay` for idle, first-route, and repeat-route measurements. The route
 waters one half of the garden and follows a road far enough to evict the plot
-before returning. Use `--tour` for the four landmarks. The tour runs the fixed
+before returning. Use `--tour` for the landmark routes. The tour runs the fixed
 simulation at accelerated speed to check reachability. Use normal-speed replays
 for the frame-pacing comparison. `--capture PATH` saves the last frame.
 
@@ -62,10 +62,13 @@ ticks. Only collision-ready terrain can support player movement. The simulation
 owns plant and NPC state independently of terrain. Fabric has a separate launcher
 entry point and uses the authored world path.
 
-World now spans 4,096 × 4,096 × 128 cells. Mini covers four 64 × 64 columns.
-Each column holds sixteen existing 32³ storage blocks. Sections stay 16³ and
-voxels stay one third of a meter. The ready/prefetch/retain radii are 1/2/3.
-On Linux x64, five optimized single-thread builds of the same 64² spawn area
+Peaceful spans 8,192 × 8,192 × 256 cells. Mini covers four 64 × 64
+columns. Chunk storage and mesh sections stay 32³ and 16³ respectively,
+and voxels stay one third of a meter. The ready/prefetch/retain radii are
+1/2/3. Read the [expansion notes](WORLD_EXPANSION.md) for the new biome,
+structures and wild plants.
+
+Historical column-size comparison: On Linux x64, five optimized single-thread builds of the same 64² spawn area
 had median sampling-plus-meshing times of 10.46 ms (four 32² columns) and
 9.35 ms (one 64² column). Total result storage was 3,471,328 and 3,471,160
 bytes respectively. This comparison covers CPU generation only.
@@ -76,6 +79,11 @@ through grassland before the trail rejoins the east road beside the crossroads.
 The two approaches share the summit and plaza. The high point is 18 m above spawn.
 
 ## Starter map and biome relief
+
+The [current 8,192-cell composition](WORLD_EXPANSION.md) retains the core
+routes from this earlier 4,096-cell map, but translates the authored
+coordinates by +2,048 in both X and Z. The map and numeric coordinates below
+are historical; use the expansion notes for the new Spruce Basin road.
 
 ![Starter roads and lake over sampled ground heights, with a 200 m scale](STARTER_TERRAIN.png)
 
@@ -117,7 +125,7 @@ ridge faces and the sheltered ridge approach. The GoogleTests also replay the
 woodland/fen loop, the ridge loop, all destination landings, the four map
 corners, and a Jolt teleport to the last column and back.
 
-### Extent and residency measurements
+### Historical 4,096-cell residency measurements
 
 The 4,096² footprint has 64 × 64 possible streaming columns. Each is still
 64 cells wide. Mini still covers 2 × 2 columns. The 1/2/3 ready, prefetch,
