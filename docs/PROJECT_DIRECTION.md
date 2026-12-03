@@ -1,5 +1,7 @@
 # Birch project direction and handoff
 
+Next release: [Birch 0.0.2](RELEASE_0_0_2.md).
+
 ## The engine and its demos
 
 Birch is the native engine. Fabric: The Tideline is its existing timed movement-course demo, not the engine itself. Native C++20 remains the choice: SDL3 GPU (Vulkan on Windows/Linux, Metal on macOS), Jolt physics, YAML data, Lua game rules. Windows x64 comes first. Keep hot loops and resource ownership in the engine rather than Lua. Use RAII, explicit ownership and tests for stale results rather than rewriting in Rust.

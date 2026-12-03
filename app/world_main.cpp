@@ -602,6 +602,10 @@ int play_world(const Options &options) {
 
 int main(int argc, char *argv[]) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--version") {
+            std::cout << "birch " BIRCH_VERSION " | world playtest\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "

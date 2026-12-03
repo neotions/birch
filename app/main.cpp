@@ -257,7 +257,7 @@ int main(int argc, char **argv) {
         if (o.validate) {
             Session validated(o.game);
             const auto &cfg = validated.config;
-            std::cout << (json ? "{\"ok\":true,\"engine\":\"0.0.1\",\"game\":" + jsonQuote(cfg.id) +
+            std::cout << (json ? "{\"ok\":true,\"engine\":\"" BIRCH_VERSION "\",\"game\":" + jsonQuote(cfg.id) +
                                      ",\"schema\":1,\"api\":1}"
                                : "VALID: " + cfg.id +
                                      " (YAML, Lua, world budgets and native startup checked)")
