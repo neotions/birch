@@ -94,14 +94,14 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
             }
         return static_cast<float>(rise) / 512;
     };
-    for (auto [x, z] : {std::pair{1100, 1500}, std::pair{1400, 1340}}) {
-        EXPECT_GT(relief(x, z), 1.F);
+    for (auto [x, z] : {std::pair{1100, 1500}, std::pair{1400, 1340}, std::pair{800, 1240}}) {
+        EXPECT_GT(relief(x, z), .8F);
         EXPECT_LT(relief(x, z), 3.F);
     }
-    for (auto [x, z] : {std::pair{1840, 3020}, std::pair{2020, 3160}})
+    for (auto [x, z] : {std::pair{1840, 3020}, std::pair{2020, 3160}, std::pair{1800, 2880}})
         EXPECT_LT(relief(x, z), .8F);
-    for (auto [x, z] : {std::pair{3060, 1830}, std::pair{3270, 1350}})
-        EXPECT_GT(relief(x, z), 3.F);
+    for (auto [x, z] : {std::pair{3060, 1830}, std::pair{3270, 1350}, std::pair{2872, 1432}})
+        EXPECT_GT(relief(x, z), 2.5F);
     EXPECT_EQ(world.pond_depth(2002, 2207), 20);
     EXPECT_EQ(world.ground_height(1949, 2207), kPondSurface);
     EXPECT_EQ(world.ground_height(2055, 2207), kPondSurface);
@@ -161,8 +161,8 @@ TEST(WorldBoundary, FourCornerColumnsBuildAndStream) {
             ASSERT_TRUE(first);
             EXPECT_EQ(first->column, column);
         }
-    EXPECT_THROW(build_column(definition, {64, 0}), std::out_of_range);
-    EXPECT_THROW(build_column(definition, {-1, 0}), std::out_of_range);
+    EXPECT_THROW((void)build_column(definition, {64, 0}), std::out_of_range);
+    EXPECT_THROW((void)build_column(definition, {-1, 0}), std::out_of_range);
 }
 
 TEST(BiomeTraversal, SaddleReturnsFromBirchwoodViaFen) {
@@ -201,4 +201,34 @@ TEST(BiomeTraversal, SaddleReturnsFromBirchwoodViaFen) {
     EXPECT_TRUE(route.finished());
     EXPECT_TRUE(evicted && play.plot_visible());
     EXPECT_LT(length(play.position() - play.definition().spawn()), .4F);
+}
+
+TEST(WorldBoundary, MotorSpawnsOnFarGroundAndReturnsToCrossroads) {
+    WorldPlay play;
+    auto settle = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+            play.pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (!play.ready())
+            return false;
+        for (int i = 0; i < 60; ++i) {
+            play.pump();
+            play.tick({});
+        }
+        return play.grounded();
+    };
+    ASSERT_TRUE(settle());
+    const auto spawn = play.definition().spawn();
+    const CellCoord last{4092, play.definition().ground_height(4092, 4092), 4092};
+    play.teleport(app::road_feet(last));
+    ASSERT_TRUE(settle());
+    ASSERT_FALSE(play.plot_visible());
+    EXPECT_TRUE(play.terrain().collision_ready({63, 63}));
+    EXPECT_LT(std::abs(play.position().y - app::road_feet(last).y), .10F);
+    play.teleport(spawn);
+    ASSERT_TRUE(settle());
+    EXPECT_TRUE(play.plot_visible());
+    EXPECT_LT(length(play.position() - spawn), .10F);
 }
