@@ -2,7 +2,10 @@
 
 #include "birch/render.hpp"
 #include "birch/world_scene.hpp"
+#include "menu_layout.hpp"
 #include "world_settings.hpp"
+#include "world_ui.hpp"
+
 #include <SDL3/SDL.h>
 #include <optional>
 
@@ -18,53 +21,112 @@ inline std::string_view mode_name(WorldMode mode) {
     }
 }
 
-// Both hit testing and drawing use renderer pixels. SDL mouse events use window coordinates.
-struct MenuLayout {
-    float x, y, width;
-    static constexpr float rowHeight = 32;
-    MenuLayout(const Renderer &r, int rows)
-        : x(std::max(8.F, (static_cast<float>(r.width()) - 480.F) * .5F)),
-          y(std::max(45.F, (static_cast<float>(r.height()) - static_cast<float>(rows) * rowHeight) *
-                               .5F)),
-          width(std::min(480.F, static_cast<float>(r.width()) - 16.F)) {}
-    int hit(const Renderer &r, const SDL_MouseButtonEvent &e, int rows) const {
-        int w{}, h{};
-        SDL_GetWindowSize(r.window(), &w, &h);
-        const float px = e.x * static_cast<float>(r.width()) / static_cast<float>(std::max(1, w)),
-                    py = e.y * static_cast<float>(r.height()) / static_cast<float>(std::max(1, h));
-        if (px < x || px >= x + width || py < y || py >= y + static_cast<float>(rows) * rowHeight)
-            return -1;
-        return static_cast<int>((py - y) / rowHeight);
-    }
-    void heading(DrawList &ui, std::string_view title) const {
-        ui.text(x, y - 32, std::string(title), 2.5F, {.92F, .96F, .8F, 1});
-    }
-    void row(DrawList &ui, int i, std::string_view label) const {
-        const float top = y + static_cast<float>(i) * rowHeight;
-        ui.rect(x, top, width, rowHeight - 2, {.08F, .16F, .14F, .96F});
-        ui.text(x + 10, top + 8, std::string(label), 2.F, {.94F, .97F, .9F, 1});
-    }
-};
-
-inline void draw_loading(Renderer &r, std::string_view title, std::string_view status) {
-    DrawList ui;
-    MenuLayout layout(r, 1);
-    layout.heading(ui, title);
-    layout.row(ui, 0, status);
-    r.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+inline MenuLayout menu_layout(const Renderer &renderer, int rows, float step) {
+    return {static_cast<float>(renderer.width()), static_cast<float>(renderer.height()), rows,
+            step};
 }
 
-inline std::optional<WorldMode> choose_mode(Renderer &r) {
-    constexpr std::array modes{WorldMode::peaceful, WorldMode::xtreme, WorldMode::mini};
+inline int menu_hit(const MenuLayout &layout, const Renderer &renderer, float x, float y) {
+    int w{}, h{};
+    SDL_GetWindowSize(renderer.window(), &w, &h);
+    return layout.hit(x * renderer.width() / static_cast<float>(std::max(1, w)),
+                      y * renderer.height() / static_cast<float>(std::max(1, h)));
+}
+
+inline int menu_hover(const MenuLayout &layout, const Renderer &renderer) {
+    float x{}, y{};
+    SDL_GetMouseState(&x, &y);
+    return menu_hit(layout, renderer, x, y);
+}
+
+inline constexpr Color menuText{.94F, .97F, .90F, 1};
+inline constexpr Color menuMuted{.71F, .81F, .73F, 1};
+inline constexpr Color menuAccent{.81F, .91F, .66F, 1};
+
+inline void menu_text(DrawList &ui, const MenuLayout &menu, float dx, float dy,
+                      std::string_view label, float size, Color color) {
+    ui.text(menu.x + dx * menu.scale, menu.y + dy * menu.scale, std::string(label),
+            size * menu.scale, color);
+}
+
+inline void menu_panel(DrawList &ui, const MenuLayout &menu, std::string_view title,
+                       std::string_view description) {
+    const auto x = menu.x, y = menu.y, w = menu.width(), h = menu.height(), s = menu.scale;
+    hud_rounded_fill(ui, x + 2*s, y + 5*s, w, h, 12*s, {.01F, .02F, .02F, .31F});
+    hud_rounded_fill(ui, x, y, w, h, 12*s, {.60F, .71F, .58F, .46F});
+    hud_rounded_fill(ui, x + s, y + s, w - 2*s, h - 2*s, 11*s,
+                     {.035F, .069F, .060F, .94F});
+    menu_text(ui, menu, 18, 16, title, 2.85F, menuText);
+    menu_text(ui, menu, 18, 44, description, 1.4F, menuMuted);
+}
+
+inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::string_view label,
+                     std::string_view key = {}, std::string_view value = {},
+                     std::string_view detail = {}, bool highlighted = false,
+                     bool primary = false) {
+    const float s = menu.scale, x = menu.left(), y = menu.rowTop(index);
+    const float w = menu.right() - x, h = menu.rowHeight();
+    const Color fill = highlighted ? Color{.26F, .42F, .30F, .96F}
+                       : primary   ? Color{.17F, .29F, .19F, .91F}
+                                   : Color{.085F, .15F, .13F, .92F};
+    hud_rounded_fill(ui, x, y, w, h, 6*s, fill);
+    if (!key.empty()) {
+        hud_rounded_fill(ui, x + 8*s, y + (h - 18*s)*.5F, 34*s, 18*s, 4*s,
+                         {.02F, .05F, .04F, .87F});
+        const auto keyWidth = static_cast<float>(key.size()) * 7.2F * s;
+        ui.text(x + 25*s - keyWidth*.5F, y + (h - 8.4F*s)*.5F,
+                std::string(key), 1.2F*s, menuAccent);
+    }
+    const float labelX = x + (key.empty() ? 11.F : 53.F)*s;
+    ui.text(labelX, y + (detail.empty() ? (h - 12.6F*s)*.5F : 8*s),
+            std::string(label), 1.8F*s, menuText);
+    if (!detail.empty())
+        ui.text(labelX, y + 28*s, std::string(detail), 1.35F*s, menuMuted);
+    if (!value.empty()) {
+        // Keep editor input right-aligned and separate from the row label.
+        const float textWidth = static_cast<float>(value.size()) * 9.F * s;
+        ui.text(x + w - 12*s - textWidth, y + (h - 10.5F*s)*.5F,
+                std::string(value), 1.5F*s, menuAccent);
+    }
+}
+
+inline constexpr std::array realmModes{WorldMode::peaceful, WorldMode::xtreme, WorldMode::mini};
+inline constexpr std::array<std::string_view, 3> realmDetails{
+    "Woods and roads from the crossroads",
+    "An amplified terrain stress test",
+    "The Cove house and its garden"};
+inline constexpr float realmStep = 55.F, settingsStep = 34.F;
+
+inline void draw_picker(Renderer &renderer, const MenuLayout &layout) {
+    DrawList ui;
+    menu_panel(ui, layout, "Choose a world", "Pick a realm to explore");
+    const int hovered = menu_hover(layout, renderer);
+    for (std::size_t i = 0; i < realmModes.size(); ++i)
+        menu_row(ui, layout, static_cast<int>(i), mode_name(realmModes[i]), std::to_string(i + 1),
+                 {}, realmDetails[i], hovered == static_cast<int>(i), i == 0);
+    menu_text(ui, layout, 18, MenuLayout::header + 3 * realmStep + 9,
+              "Click or press 1-3   |   Esc to close", 1.4F, menuMuted);
+    renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+}
+
+inline void draw_loading(Renderer &renderer, std::string_view title, std::string_view status) {
+    DrawList ui;
+    const auto layout = menu_layout(renderer, 1, settingsStep);
+    menu_panel(ui, layout, title, "Loading world");
+    menu_row(ui, layout, 0, status);
+    renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+}
+
+inline std::optional<WorldMode> choose_mode(Renderer &renderer) {
     while (true) {
-        MenuLayout layout(r, 3);
+        const auto layout = menu_layout(renderer, 3, realmStep);
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT)
                 return {};
             int index = -1;
             if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT)
-                index = layout.hit(r, e.button, 3);
+                index = menu_hit(layout, renderer, e.button.x, e.button.y);
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
                 if (e.key.scancode == SDL_SCANCODE_ESCAPE)
                     return {};
@@ -72,19 +134,13 @@ inline std::optional<WorldMode> choose_mode(Renderer &r) {
                     index = e.key.scancode - SDL_SCANCODE_1;
             }
             if (index >= 0)
-                return modes[static_cast<size_t>(index)];
+                return realmModes[static_cast<std::size_t>(index)];
         }
-        DrawList ui;
-        layout.heading(ui, "Choose a world");
-        for (size_t i = 0; i < modes.size(); ++i)
-            layout.row(ui, static_cast<int>(i),
-                       std::to_string(i + 1) + "   " + std::string(mode_name(modes[i])));
-        ui.text(layout.x, layout.y + 3 * layout.rowHeight + 12,
-                "Esc in game for settings and traces", 1.5F, {.9F, .95F, .88F, 1});
-        r.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+        draw_picker(renderer, layout);
         SDL_Delay(16);
     }
 }
+
 
 enum class EditField { none, resolution, fov };
 class SettingEditor {
@@ -124,34 +180,45 @@ class SettingEditor {
         finish(window);
     }
 };
+inline MenuLayout settings_layout(const Renderer &renderer) {
+    return menu_layout(renderer, 8, settingsStep);
+}
 inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::string &title,
                           const WorldSettings &settings, const SettingEditor &editor, float fov,
                           bool recording, unsigned markers) {
-    const MenuLayout menu(renderer, 8);
-    menu.heading(ui, title + "   Settings");
-    menu.row(ui, 0, "Resume   Esc");
-    menu.row(ui, 1, std::string("1   Show FPS   ") + (settings.showFps ? "On" : "Off"));
+    const auto menu = settings_layout(renderer);
+    menu_panel(ui, menu, "Paused", title);
+    const int hovered = menu_hover(menu, renderer);
+    auto row = [&](int index, std::string_view label, std::string_view key,
+                   std::string_view value = {}) {
+        menu_row(ui, menu, index, label, key, value, {}, hovered == index, index == 0);
+    };
+    row(0, "Resume", "Esc");
+    row(1, "Show FPS", "1", settings.showFps ? "On" : "Off");
     int w{}, h{};
-    SDL_GetWindowSize(renderer.window(), &w, &h);
-    menu.row(ui, 2,
-             editor.field == EditField::resolution
-                 ? "Width x height   " + editor.input + "_"
-                 : "2   Resolution   " + std::to_string(w) + "x" + std::to_string(h));
+    if (!SDL_GetWindowSize(renderer.window(), &w, &h) || w <= 0 || h <= 0) {
+        w = renderer.width();
+        h = renderer.height();
+    }
+    row(2, "Resolution", "2",
+        editor.field == EditField::resolution ? editor.input + "_"
+                                              : std::to_string(w) + " x " + std::to_string(h));
     const int cap = settings.targets[settings.target];
-    menu.row(ui, 3, "3   Target FPS   " + (cap ? std::to_string(cap) : std::string("Unlimited")));
-    menu.row(ui, 4,
-             "4   Render distance   " + std::to_string(settings.distances[settings.distance]) +
-                 " m");
-    menu.row(ui, 5,
-             editor.field == EditField::fov
-                 ? "Field of view   " + editor.input + "_"
-                 : "5   Field of view   " + std::to_string(static_cast<int>(fov)));
-    menu.row(ui, 6, recording ? "F6   Stop and save trace" : "F6   Start CSV trace");
-    menu.row(ui, 7, "F7   Mark trace   " + std::to_string(markers));
-    if (editor.field != EditField::none)
-        ui.text(menu.x, menu.y + 8 * menu.rowHeight + 5,
-                editor.message.empty() ? "Enter to apply   Esc to cancel" : editor.message, 1.5F,
-                {.95F, .98F, .91F, 1});
+    row(3, "Target FPS", "3", cap ? std::to_string(cap) : "Unlimited");
+    row(4, "Render distance", "4", std::to_string(settings.distances[settings.distance]) + " m");
+    row(5, "Field of view", "5",
+        editor.field == EditField::fov ? editor.input + "_"
+                                       : std::to_string(static_cast<int>(fov)) + " deg");
+    row(6, recording ? "Stop and save trace" : "Start CSV trace", "F6");
+    row(7, "Mark trace", "F7", std::to_string(markers));
+    const auto hint = editor.field == EditField::none
+                          ? "Click a setting or use its shortcut"
+                          : editor.message.empty() ? "Enter to apply   |   Esc to cancel"
+                                                   : editor.message;
+    // Keep driver error messages within the visible panel.
+    const std::string message(hint);
+    const auto line = message.size() > 50 ? message.substr(0, 47) + "..." : message;
+    menu_text(ui, menu, 18, MenuLayout::header + 8 * settingsStep + 7, line, 1.4F, menuMuted);
 }
 
 } // namespace birch::app

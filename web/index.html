@@ -18,29 +18,42 @@
       <span id="detail"></span><span id="water-action" hidden><kbd>E</kbd> Water</span>
     </div></div>
     <div id="recording" hidden>Recording &middot; F7 to mark</div>
-    <section id="menu" aria-labelledby="title">
-      <h1 id="title">Birch</h1>
-      <nav aria-label="Choose world"><a href="?world" id="full">Peaceful Realm</a><a href="?xtreme" id="xtreme">XTREME Mode</a><a href="?mini" id="mini">Mini</a></nav>
-      <p id="description">Choose a world to load.</p>
-      <p class="controls"><kbd>WASD</kbd> move &middot; Shift sprint &middot; Mouse look &middot; <kbd>Space</kbd> jump<br>
-        <kbd>E</kbd> water &middot; <kbd>R</kbd> respawn &middot; <kbd>Esc</kbd> pause<br>
-        <kbd>F3</kbd> diagnostics · <kbd>F6</kbd> record trace &middot; <kbd>F7</kbd> mark &middot; <kbd>[ ]</kbd> field of view</p>
-      <fieldset><legend>Options</legend>
-        <label><input id="show-fps" type="checkbox" checked> Show FPS</label>
+    <section id="menu" data-screen="picker" aria-labelledby="title">
+      <header class="menu-heading">
+        <h1 id="title">Choose a world</h1>
+        <p id="description">Pick a realm to explore.</p>
+      </header>
+      <button id="start" class="menu-primary" disabled>Preparing terrain</button>
+      <fieldset><legend>Display</legend>
+        <label class="fps-setting"><span>Show FPS</span><input id="show-fps" type="checkbox" checked></label>
+        <div class="menu-selects">
+          <label>Target FPS <select id="target"><option value="0">Display rate</option><option>30</option><option>60</option><option>120</option></select></label>
+          <label>Render distance <select id="distance"><option>24</option><option>48</option><option>96</option><option selected>450</option></select> m</label>
+        </div>
         <form id="view-settings">
           <label>Width <input id="width" type="number" min="320" max="8192" required></label>
           <label>Height <input id="height" type="number" min="180" max="8192" required></label>
-          <label>Field of view <input id="fov" type="number" min="55" max="100" value="78" required> &deg;</label>
-          <button>Apply view settings</button>
+          <label>FOV (&deg;) <input id="fov" type="number" min="55" max="100" value="78" required></label>
+          <button type="submit">Apply view</button>
         </form>
-        <label>Target FPS <select id="target"><option value="0">Display rate</option><option>30</option><option>60</option><option>120</option></select></label>
-        <label>Render distance <select id="distance"><option>24</option><option>48</option><option>96</option><option selected>450</option></select> m</label>
       </fieldset>
-      <button id="start" disabled>Loading Birch.</button>
-      <button id="trace" disabled>Record CSV trace</button>
-      <button id="marker" disabled>Mark trace</button>
+      <div class="trace-actions">
+        <button id="trace" disabled>Record CSV trace</button>
+        <button id="marker" disabled>Mark trace</button>
+      </div>
+      <details class="controls">
+        <summary>Controls</summary>
+        <p><kbd>WASD</kbd> move &middot; <kbd>Shift</kbd> sprint &middot; Mouse look &middot; <kbd>Space</kbd> jump<br>
+          <kbd>E</kbd> water &middot; <kbd>R</kbd> respawn &middot; <kbd>Esc</kbd> pause<br>
+          <kbd>F3</kbd> diagnostics &middot; <kbd>F6</kbd> record trace &middot; <kbd>F7</kbd> mark &middot; <kbd>[ ]</kbd> field of view</p>
+      </details>
       <a id="standalone" href="./" target="_blank" rel="noopener" hidden>Open in a new tab</a>
       <p id="status" role="status"></p>
+      <nav class="realm-list" aria-label="Choose world">
+        <a href="?world" id="full"><span>Peaceful Realm</span><small>Roads, woods and the crossroads garden</small></a>
+        <a href="?xtreme" id="xtreme"><span>XTREME Mode</span><small>An amplified terrain stress test</small></a>
+        <a href="?mini" id="mini"><span>Mini</span><small>The Cove house and its garden</small></a>
+      </nav>
     </section>
   </main>
   <script type="module" src="./play.js"></script>
