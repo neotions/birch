@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstddef>
@@ -42,4 +43,23 @@ struct WorldSettings {
         target = (target + 1) % targets.size();
     }
 };
+
+// Independent of SDL so selection, cancellation and rollover can be tested.
+struct DropdownCursor {
+    int row = -1, item = 0;
+    [[nodiscard]] bool open() const {
+        return row >= 0;
+    }
+    void start(int anchor, int active, int count) {
+        row = anchor;
+        item = std::clamp(active, 0, count - 1);
+    }
+    void move(int amount, int count) {
+        item = (item + count + amount) % count;
+    }
+    void cancel() {
+        row = -1;
+    }
+};
+
 } // namespace birch::app

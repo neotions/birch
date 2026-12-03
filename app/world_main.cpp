@@ -5,9 +5,9 @@
 #include "birch/distant_terrain.hpp"
 #include "world_hud.hpp"
 #include "world_menu.hpp"
-#include "world_ui.hpp"
 #include "world_route.hpp"
 #include "world_trace.hpp"
+#include "world_ui.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <thread>
@@ -89,8 +89,10 @@ Options parse(int argc, char *argv[]) {
         throw std::invalid_argument("--tour opens the full World by itself");
     if (!options.captureMenu.empty() &&
         (options.capture.empty() || options.replay || options.tour || options.frames ||
-         (options.captureMenu != "picker" && options.captureMenu != "pause")))
-        throw std::invalid_argument("--capture-menu requires picker or pause, plus --capture FILE");
+         (options.captureMenu != "picker" && options.captureMenu != "pause" &&
+          options.captureMenu != "distance")))
+        throw std::invalid_argument(
+            "--capture-menu requires picker, pause or distance, plus --capture FILE");
     if (options.ridgeView &&
         (!options.frames || options.replay || options.tour ||
          (options.mode && options.mode != WorldMode::peaceful)))
@@ -285,7 +287,7 @@ int play_world(const Options &options) {
         renderer.capture(options.capture);
         return 0;
     }
-    const bool capturePause = options.captureMenu == "pause";
+    const bool capturePause = options.captureMenu == "pause" || options.captureMenu == "distance";
     const bool scripted = options.replay || options.tour;
     WorldMode mode = options.mode.value_or(WorldMode::peaceful);
     if (!options.mode && !scripted && !options.frames && options.trace.empty() &&
@@ -325,6 +327,8 @@ int play_world(const Options &options) {
         yaw = std::atan2(toward.x, toward.z);
         pitch = .18F;
     }
+    if (options.captureMenu == "distance")
+        editor.open_choice(4, renderer, settings, fov);
     double accumulator = 0;
     double maxDistantMs = 0;
     FrameHistory history;
@@ -367,32 +371,12 @@ int play_world(const Options &options) {
                 yaw += event.motion.xrel * .0024F;
                 pitch = std::clamp(pitch + event.motion.yrel * .0024F, -1.45F, 1.45F);
             }
-            if (paused && editor.field != app::EditField::none) {
-                if (event.type == SDL_EVENT_TEXT_INPUT && editor.input.size() < 25)
-                    editor.input += event.text.text;
-                if (event.type == SDL_EVENT_KEY_DOWN) {
-                    if (event.key.scancode == SDL_SCANCODE_BACKSPACE && !editor.input.empty())
-                        editor.input.pop_back();
-                    if (event.key.scancode == SDL_SCANCODE_ESCAPE)
-                        editor.finish(renderer.window());
-                    if (event.key.scancode == SDL_SCANCODE_RETURN ||
-                        event.key.scancode == SDL_SCANCODE_KP_ENTER)
-                        editor.apply(renderer.window(), settings, fov);
-                }
+            const auto menuInput = paused ? app::pause_input(editor, renderer, settings, fov, event)
+                                          : app::PauseInput{};
+            if (menuInput.consumed && menuInput.action == SDL_SCANCODE_UNKNOWN)
                 continue;
-            }
-            SDL_Scancode action = SDL_SCANCODE_UNKNOWN;
-            if (paused && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-                event.button.button == SDL_BUTTON_LEFT) {
-                constexpr std::array actions{SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1, SDL_SCANCODE_2,
-                                             SDL_SCANCODE_3,      SDL_SCANCODE_4, SDL_SCANCODE_5,
-                                             SDL_SCANCODE_F6,     SDL_SCANCODE_F7};
-                const int row = app::menu_hit(app::settings_layout(renderer), renderer,
-                                              event.button.x, event.button.y);
-                if (row >= 0)
-                    action = actions[static_cast<size_t>(row)];
-            }
-            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
+            auto action = menuInput.action;
+            if (!menuInput.consumed && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
                 action = event.key.scancode;
             if (action != SDL_SCANCODE_UNKNOWN) {
                 switch (action) {
@@ -407,19 +391,19 @@ int play_world(const Options &options) {
                     break;
                 case SDL_SCANCODE_2:
                     if (paused)
-                        editor.begin(renderer.window(), app::EditField::resolution);
+                        editor.open_choice(2, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_3:
                     if (paused)
-                        settings.nextTarget();
+                        editor.open_choice(3, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_4:
                     if (paused)
-                        editor.begin(renderer.window(), app::EditField::renderDistance);
+                        editor.open_choice(4, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_5:
                     if (paused)
-                        editor.begin(renderer.window(), app::EditField::fov);
+                        editor.open_choice(5, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_SPACE:
                     jump = !paused;
@@ -593,7 +577,7 @@ int play_world(const Options &options) {
             panel(ui, width - extent - 14, 14, coordinates, coordinateScale);
         }
         if (paused) {
-            ui.rect(0, 0, width, height, {.03F, .06F, .07F, .52F});
+            ui.rect(0, 0, width, height, {.016F, .019F, .026F, .33F});
             app::draw_settings(ui, renderer, title, settings, editor, fov, trace.active(),
                                trace.markers());
         } else {
@@ -659,7 +643,7 @@ int main(int argc, char *argv[]) {
             std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "
                          "[--view-distance METRES] [--near-only] [--ridge-view] "
-                         "[--capture FILE] [--capture-menu picker|pause] [--trace FILE]\n";
+                         "[--capture FILE] [--capture-menu picker|pause|distance] [--trace FILE]\n";
             return 0;
         }
         return play_world(parse(argc, argv));

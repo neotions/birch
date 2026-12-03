@@ -41,21 +41,39 @@ handlers.get('keydown')({code:'F3', preventDefault(){}});
 assert.equal(element('diagnostics').hidden, true);
 const submitView = () => element('view-settings').onsubmit({preventDefault(){}});
 const activeDistance = () => vm.runInContext('settings.distance', context);
+const select = (id, value) => {
+    element(id).value = value;
+    element(id).onchange();
+};
 assert.equal(activeDistance(), 450);
-for (const value of ['24','48','96','327','450','2048']) {
-    element('distance').value = value;
-    submitView();
-    assert.equal(activeDistance(), Number(value));
-    assert.match(element('distance-hint').textContent, new RegExp(value + ' m applied'));
+for (const v of ['24','48','96','450','1024','2048']) {
+    select('distance-choice', v);
+    assert.equal(activeDistance(), Number(v));
+    assert.match(element('distance-hint').textContent, new RegExp(v + ' m applied'));
+    assert.equal(element('distance').disabled, true);
 }
+select('distance-choice', 'custom');
+assert.equal(element('distance').disabled, false);
+assert.equal(element('apply-custom').hidden, false);
 for (const value of ['','23','2049','96.5','3e2','+24',' 96','96m']) {
     element('distance').value = value;
     submitView();
     assert.equal(activeDistance(), 2048);
     assert.equal(element('distance').attributes['aria-invalid'], 'true');
 }
-element('distance').value = '500';
+element('distance').value = '327';
 submitView();
-assert.equal(activeDistance(), 500);
+assert.equal(activeDistance(), 327);
 assert.equal(element('distance').attributes['aria-invalid'], undefined);
-console.log('Browser HUD and render-distance contracts passed.');
+select('fov-choice', '90');
+assert.equal(vm.runInContext('fov', context), 90);
+select('resolution-choice', '1920 x 1080');
+assert.equal(vm.runInContext('settings.width', context), 1920);
+assert.equal(vm.runInContext('settings.height', context), 1080);
+select('target', '60');
+assert.equal(vm.runInContext('settings.target', context), 60);
+select('resolution-choice', 'auto');
+assert.equal(vm.runInContext('settings.width', context), 0);
+select('distance-choice', '450');
+assert.equal(element('apply-custom').hidden, true);
+console.log('Browser HUD and display dropdown contracts passed.');
