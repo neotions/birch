@@ -100,7 +100,8 @@ class ToolingTests(unittest.TestCase):
             self.assertEqual(env["SDL_VIDEODRIVER"], "offscreen")
 
     def test_command_arguments_and_failure_propagation(self):
-        with patch("devtools.subprocess.run") as mocked:
+        with patch("devtools.subprocess") as child:
+            mocked = child.run
             devtools.run(["C:/path with spaces/tool.exe", "literal;not-shell", "a & b"])
             args, kw = mocked.call_args
             self.assertEqual(args[0], ["C:/path with spaces/tool.exe", "literal;not-shell", "a & b"])
@@ -111,11 +112,11 @@ class ToolingTests(unittest.TestCase):
                 devtools.run(["/absolute/fixture"])
 
     def test_bare_commands_resolve_against_child_path_before_spawn(self):
-        with patch("devtools.shutil.which", return_value="/native tools/cmake.exe") as which, patch("devtools.subprocess.run") as spawned:
+        with patch("devtools.shutil.which", return_value="/native tools/cmake.exe") as which, patch("devtools.subprocess") as child:
             devtools.run(["cmake", "--version"])
             self.assertEqual(which.call_args.args, ("cmake",))
             self.assertIn("path", which.call_args.kwargs)
-            self.assertEqual(spawned.call_args.args[0][0], str(Path("/native tools/cmake.exe").resolve()))
+            self.assertEqual(child.run.call_args.args[0][0], str(Path("/native tools/cmake.exe").resolve()))
         with patch("devtools.shutil.which", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "Command not found"):
                 devtools.run(["nonexistent-birch-command"])
