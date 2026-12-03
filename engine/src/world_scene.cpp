@@ -30,6 +30,18 @@ enum TerrainMaterial : MaterialId {
     alderfenSign,
     emberSign,
     pondSign,
+    spruceBark,
+    spruceNeedles,
+    cloudberry,
+    woodSorrel,
+    bluebell,
+    fern,
+    rush,
+    marshMarigold,
+    loosestrife,
+    heather,
+    fireweed,
+    mountainAvens,
     materialCount,
 };
 
@@ -45,6 +57,20 @@ constexpr CellCoord kPondCenter{2002, 0, 2207};
 constexpr int kHeightSpacing = 256;
 constexpr int kHeightSide = 65536 / kHeightSpacing + 1;
 constexpr std::int64_t kSeed = 31;
+// Keep local authoring coordinates stable as the clip boundary changes. Routes,
+// interactions and mesh vertices are translated back to absolute world cells.
+constexpr std::int64_t kWorldOffset = kWorldSceneCenter - 2048;
+
+constexpr CellCoord world_cell(CellCoord cell) noexcept {
+    return {cell.x + kWorldOffset, cell.y, cell.z + kWorldOffset};
+}
+
+template <std::size_t N>
+constexpr std::array<CellCoord, N> world_route(std::array<CellCoord, N> cells) noexcept {
+    for (auto &cell : cells)
+        cell = world_cell(cell);
+    return cells;
+}
 
 constexpr std::array kBirchwoodRoute{
     kSpawn,
@@ -100,14 +126,44 @@ constexpr std::array kSaddleRoute{kBirchwoodRoute[3], CellCoord{1720, 49, 2076},
                                   CellCoord{1690, 41, 2210}, CellCoord{1784, 30, 2330},
                                   kAlderfenRoute[4]};
 
+// Follow the northern shoulder past short-range discoveries into a distinct
+// high basin. The return splice approaches through the woodland, not bare filler.
+constexpr std::array kSpruceRoute{
+    kEmberRoute[1],
+    CellCoord{2112, 35, 2023},
+    CellCoord{2060, 48, 1860},
+    CellCoord{1855, 71, 1534},
+    CellCoord{1580, 109, 1080},
+    CellCoord{1500, 139, 614},
+    CellCoord{1460, 161, 270},
+    CellCoord{1335, 151, -24},
+};
+constexpr std::array kSpruceReturn{
+    kBirchwoodRoute[4],
+    CellCoord{1330, 83, 1510},
+    CellCoord{1355, 97, 1250},
+    kSpruceRoute[4],
+};
+constexpr auto kBirchwoodWorldRoute = world_route(kBirchwoodRoute);
+constexpr auto kAlderfenWorldRoute = world_route(kAlderfenRoute);
+constexpr auto kEmberWorldRoute = world_route(kEmberRoute);
+constexpr auto kPondWorldRoute = world_route(kPondRoute);
+constexpr auto kCliffWorldRoute = world_route(kCliffRoute);
+constexpr auto kSaddleWorldRoute = world_route(kSaddleRoute);
+constexpr auto kSpruceWorldRoute = world_route(kSpruceRoute);
+
 constexpr Vec3 cell_corner(CellCoord cell) noexcept {
     return {static_cast<float>(cell.x) * kWorldVoxelSize,
             static_cast<float>(cell.y) * kWorldVoxelSize,
             static_cast<float>(cell.z) * kWorldVoxelSize};
 }
 
-constexpr Vec3 feet_at(CellCoord cell) noexcept {
+constexpr Vec3 absolute_feet_at(CellCoord cell) noexcept {
     return cell_corner(cell) + Vec3{0.5F * kWorldVoxelSize, 0.0F, 0.5F * kWorldVoxelSize};
+}
+
+constexpr Vec3 feet_at(CellCoord cell) noexcept {
+    return absolute_feet_at(world_cell(cell));
 }
 
 struct VoxelBox {
@@ -120,7 +176,7 @@ struct VoxelBox {
         return WorldBounds{min, max}.contains(cell);
     }
     constexpr Aabb bounds() const noexcept {
-        return {cell_corner(min), cell_corner(max)};
+        return {cell_corner(world_cell(min)), cell_corner(world_cell(max))};
     }
 };
 
@@ -130,13 +186,30 @@ constexpr VoxelBox kLodge{{1180, kLodgeGround, 1725}, {1197, kLodgeGround + 13, 
 constexpr VoxelBox kStation{{2047, kFenGround, 2915}, {2060, kFenGround + 13, 2932}, trim};
 constexpr VoxelBox kCairn{{3028, kRidgeGround, 1728}, {3042, kRidgeGround + 16, 1744}, stone};
 
+struct SmallStructure {
+    VoxelBox box;
+    std::string_view name;
+    bool openShelter;
+};
+
+constexpr std::array kSmallStructures{
+    SmallStructure{{{2032, 32, 2050}, {2045, 42, 2061}, siding}, "Crossroads Bakehouse", false},
+    SmallStructure{{{2053, 32, 2034}, {2065, 41, 2044}, trim}, "Trail Shelter", true},
+    SmallStructure{{{1904, 25, 2356}, {1916, 35, 2368}, trim}, "Fen Bird Hide", true},
+    SmallStructure{{{2461, 50, 2260}, {2475, 63, 2272}, stone}, "Ridge Waystation", false},
+    SmallStructure{{{1318, 151, -29}, {1332, 163, -17}, trim}, "Spruce Basin Lookout", true},
+};
+
 constexpr std::array kLandmarks{
     SceneLandmark{"Birchwood", "Forester's Lodge", feet_at(kBirchwoodRoute.back()),
-                  kBirchwoodRoute},
-    SceneLandmark{"Alderfen", "Reedwater Station", feet_at(kAlderfenRoute.back()), kAlderfenRoute},
-    SceneLandmark{"Ember Ridge", "Cairnwatch", feet_at(kEmberRoute.back()), kEmberRoute},
-    SceneLandmark{"Pond", "Birch Pond", feet_at(kPondRoute.back()), kPondRoute},
-    SceneLandmark{"Ember Ridge", "Ember Cliff", feet_at(kCliffRoute.back()), kCliffRoute},
+                  kBirchwoodWorldRoute},
+    SceneLandmark{"Alderfen", "Reedwater Station", feet_at(kAlderfenRoute.back()),
+                  kAlderfenWorldRoute},
+    SceneLandmark{"Ember Ridge", "Cairnwatch", feet_at(kEmberRoute.back()), kEmberWorldRoute},
+    SceneLandmark{"Pond", "Birch Pond", feet_at(kPondRoute.back()), kPondWorldRoute},
+    SceneLandmark{"Spruce Basin", "Spruce Basin Lookout", feet_at(kSpruceRoute.back()),
+                  kSpruceWorldRoute},
+    SceneLandmark{"Ember Ridge", "Ember Cliff", feet_at(kCliffRoute.back()), kCliffWorldRoute},
 };
 
 constexpr std::array kObjects{
@@ -145,6 +218,11 @@ constexpr std::array kObjects{
     SceneObject{"Forester's Lodge", kLodge.bounds()},
     SceneObject{"Reedwater Station", kStation.bounds()},
     SceneObject{"Cairnwatch", kCairn.bounds()},
+    SceneObject{kSmallStructures[0].name, kSmallStructures[0].box.bounds()},
+    SceneObject{kSmallStructures[1].name, kSmallStructures[1].box.bounds()},
+    SceneObject{kSmallStructures[2].name, kSmallStructures[2].box.bounds()},
+    SceneObject{kSmallStructures[3].name, kSmallStructures[3].box.bounds()},
+    SceneObject{kSmallStructures[4].name, kSmallStructures[4].box.bounds()},
 };
 
 constexpr std::array kNpcStarts{
@@ -159,6 +237,9 @@ constexpr std::array kNpcStarts{
     SceneNpc{"Roe deer", feet_at({1192, 70, 1747}), SceneRole::patrol, Animal::deer},
     SceneNpc{"Badger", feet_at({2140, 42, 2091}), SceneRole::wait, Animal::badger},
     SceneNpc{"Goose", feet_at({1993, 32, 2153}), SceneRole::notice, Animal::goose},
+    SceneNpc{"Red squirrel", feet_at({1981, 43, 2047}), SceneRole::patrol, Animal::squirrel},
+    SceneNpc{"Marmot", feet_at({2447, 51, 2250}), SceneRole::wait, Animal::marmot},
+    SceneNpc{"Raven", feet_at({1335, 151, -21}), SceneRole::notice, Animal::raven},
 };
 
 constexpr std::array kSignBlades{
@@ -166,6 +247,7 @@ constexpr std::array kSignBlades{
     VoxelBox{{2069, 37, 2077}, {2070, 38, 2080}, alderfenSign},
     VoxelBox{{2070, 36, 2076}, {2074, 37, 2077}, emberSign},
     VoxelBox{{2003, 37, 2158}, {2004, 38, 2162}, pondSign},
+    VoxelBox{{2069, 39, 2073}, {2070, 40, 2076}, alderfenSign},
 };
 
 constexpr std::array kSigns{
@@ -173,6 +255,7 @@ constexpr std::array kSigns{
     SceneSign{{"Alderfen", kSignBlades[1].bounds()}, "Reedwater Station"},
     SceneSign{{"Ember Ridge", kSignBlades[2].bounds()}, "Cairnwatch"},
     SceneSign{{"Pond", kSignBlades[3].bounds()}, "Birch Pond"},
+    SceneSign{{"Spruce Basin", kSignBlades[4].bounds()}, "Spruce Basin Lookout"},
 };
 
 constexpr auto make_plant_positions() {
@@ -192,6 +275,7 @@ struct GroundProfile {
     int depth;
     MaterialId surface;
     Color tint;
+    float wood{}, fen{}, ridge{}, spruce{};
 };
 
 constexpr float smooth(float x) noexcept {
@@ -231,6 +315,12 @@ GradeTarget route_grade(float x, float z) {
             const auto a = road[i - 1], b = road[i];
             const float ox = x - static_cast<float>(a.x), oz = z - static_cast<float>(a.z);
             const float dx = static_cast<float>(b.x - a.x), dz = static_cast<float>(b.z - a.z);
+            // Outside this expanded segment box the road cannot affect terrain
+            // or vegetation. Exclusion keeps distant columns cheap.
+            constexpr float shoulder = 30.F;
+            if (ox < std::min(0.F, dx) - shoulder || ox > std::max(0.F, dx) + shoulder ||
+                oz < std::min(0.F, dz) - shoulder || oz > std::max(0.F, dz) + shoulder)
+                continue;
             const float t = std::clamp((ox * dx + oz * dz) / (dx * dx + dz * dz), 0.0F, 1.0F);
             const float rx = ox - t * dx, rz = oz - t * dz;
             const auto distanceSquared = rx * rx + rz * rz;
@@ -245,9 +335,12 @@ GradeTarget route_grade(float x, float z) {
             }
         }
     };
-    for (const auto &landmark : kLandmarks)
-        consider(landmark.waypoints);
-    consider(kSaddleRoute);
+    for (const auto road :
+         {std::span<const CellCoord>{kBirchwoodRoute}, std::span<const CellCoord>{kAlderfenRoute},
+          std::span<const CellCoord>{kEmberRoute}, std::span<const CellCoord>{kPondRoute},
+          std::span<const CellCoord>{kCliffRoute}, std::span<const CellCoord>{kSaddleRoute},
+          std::span<const CellCoord>{kSpruceRoute}, std::span<const CellCoord>{kSpruceReturn}})
+        consider(road);
     nearest.distance = std::sqrt(nearest.distance);
     return nearest;
 }
@@ -268,6 +361,14 @@ GradeTarget pad_grade(float x, float z) {
             std::max({pad.minX - x, x - pad.maxX, pad.minZ - z, z - pad.maxZ, 0.0F});
         if (distance < nearest.distance)
             nearest = {distance, pad.height};
+    }
+    for (const auto &structure : kSmallStructures) {
+        const auto &box = structure.box;
+        const float distance = std::max(
+            {static_cast<float>(box.min.x - 2) - x, x - static_cast<float>(box.max.x + 2),
+             static_cast<float>(box.min.z - 2) - z, z - static_cast<float>(box.max.z + 2), 0.F});
+        if (distance < nearest.distance)
+            nearest = {distance, static_cast<float>(box.min.y)};
     }
     return nearest;
 }
@@ -294,9 +395,24 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     const float warpX = (value_noise(sourceX / 20, sourceZ / 20, kSeed + 7) - 0.5F) * 12.0F;
     const float warpZ = (value_noise(sourceX / 20, sourceZ / 20, kSeed + 13) - 0.5F) * 12.0F;
     const float regionX = sourceX + warpX, regionZ = sourceZ + warpZ;
-    const float wood = gauss(regionX, regionZ, 21, 70, 39);
-    const float fen = gauss(regionX, regionZ, 32, 25, 36);
-    const float ridge = gauss(regionX, regionZ, 84, 70, 39);
+    // Use broad weights beyond the familiar routes instead of normalizing
+    // three nearly-zero weights into an accidental plateau at the new edges.
+    const float outer = smooth((std::hypot(fx - 2048.F, fz - 2048.F) - 1520.F) / 1700.F);
+    const float spruceMask =
+        fz < 1180.F ? smooth((1180.F - fz) / 1000.F) * gauss(fx, fz, 1420.F, -630.F, 2150.F) : 0.F;
+    const float localWood = gauss(regionX, regionZ, 21, 70, 39);
+    const float localFen = gauss(regionX, regionZ, 32, 25, 36);
+    const float localRidge = gauss(regionX, regionZ, 84, 70, 39);
+    const float wood =
+        outer > 0.F ? std::lerp(localWood, .08F + gauss(fx, fz, -700.F, 1650.F, 2400.F), outer)
+                    : localWood;
+    const float fen = outer > 0.F
+                          ? std::lerp(localFen, .06F + gauss(fx, fz, 1980.F, 5050.F, 2300.F), outer)
+                          : localFen;
+    const float ridge =
+        outer > 0.F ? std::lerp(localRidge, .08F + gauss(fx, fz, 5100.F, 1250.F, 2500.F), outer)
+                    : localRidge;
+    const float spruce = spruceMask * 2.2F;
     const float pondRadius = pond_radius_squared(x, z);
     const auto depth = pond_depth_from_radius(pondRadius);
     const auto trail = route_grade(fx, fz);
@@ -304,7 +420,7 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
 
     // Use the same warped biome weights for color and relief. Long, oblique
     // woodland folds give way to shallow fen swales and sharper rock spines.
-    const float sum = wood + fen + ridge;
+    const float sum = wood + fen + ridge + spruce;
     const float terrainX = fx - 1536.F, terrainZ = fz - 1536.F;
     const float weathering = value_noise(terrainX / 31, terrainZ / 31, kSeed + 67) - .5F;
     const float woodland = 35.F +
@@ -324,7 +440,21 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     const float crags = 30.F + (6.F + 32.F * exposure) * spine * spine + 12.F * bend +
                         8.F * std::sin((terrainZ - .35F * terrainX) / 58.F) +
                         (4.F + 6.F * exposure) * weathering;
-    float height = (wood * woodland + fen * wetland + ridge * crags) / sum;
+    // The spruce basin is a high bowl, with a rim of blue shoulders and a
+    // sheltered center. Low southern wetlands and existing routes retain scale.
+    float spruceBowl = 0.F;
+    if (spruce > 0.F) {
+        const float bowlRadius = std::hypot((fx - 1280.F) / 1.2F, fz + 420.F);
+        const float rimPosition = (bowlRadius - 925.F) / 365.F;
+        const float rim = std::exp(-(rimPosition * rimPosition));
+        spruceBowl = 112.F + 92.F * rim + 9.F * weathering +
+                     11.F * std::sin((terrainX - terrainZ * .37F) / 119.F);
+    }
+    float height = (wood * woodland + fen * wetland + ridge * crags + spruce * spruceBowl) / sum;
+    if (outer > 0.F)
+        height += outer * (47.F * gauss(fx, fz, 4650.F, 1420.F, 1000.F) +
+                           35.F * gauss(fx, fz, -650.F, 1230.F, 760.F) -
+                           9.F * gauss(fx, fz, 2240.F, 4710.F, 980.F));
     height += 43.0F * gauss(fx, fz, 1190, 1710, 305);
     height += 47.0F * gauss(fx, fz, 3000, 1740, 325) + 37.0F * gauss(fx, fz, 3240, 1550, 260) +
               21.0F * gauss(fx, fz, 2210, 1858, 80);
@@ -336,7 +466,13 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     // Their centers and widths are authored in cells, independent of the edge.
     height += 24.F * gauss(fx, fz, 810, 1180, 680) + 29.F * northFace;
     height -= 9.F * gauss(fx, fz, 1870, 3180, 560);
-    height = std::clamp(height, 10.0F, 113.0F);
+    // Lower the remote edge over a broad band so exposed world-edge faces
+    // stay within the normal per-column mesh budget. No route relies on it.
+    const auto absolute = world_cell({x, 0, z});
+    const auto edge = std::min({absolute.x, absolute.z, kWorldSceneExtent - 1 - absolute.x,
+                                kWorldSceneExtent - 1 - absolute.z});
+    height = std::lerp(24.F, height, smooth(static_cast<float>(edge) / 640.F));
+    height = std::clamp(height, 10.0F, 221.0F);
 
     // The road center grades independently of relief. Shore and landmark
     // landings stay level, with only the terrain outside the corridor blended.
@@ -358,10 +494,11 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     const int firstAir = depth == 0 ? static_cast<int>(std::round(height)) : kPondSurface - depth;
 
     const Vec3 base = (Vec3{0.33F, 0.53F, 0.29F} * wood + Vec3{0.42F, 0.52F, 0.32F} * fen +
-                       Vec3{0.55F, 0.45F, 0.32F} * ridge) /
+                       Vec3{0.55F, 0.45F, 0.32F} * ridge + Vec3{0.26F, 0.47F, 0.43F} * spruce) /
                       sum;
     const auto highland =
-        lerp(base, {0.60F, 0.57F, 0.52F}, smooth((static_cast<float>(firstAir) - 71.0F) / 31.0F));
+        lerp(base, lerp({0.60F, 0.57F, 0.52F}, {0.57F, 0.65F, 0.65F}, spruce / sum),
+             smooth((static_cast<float>(firstAir) - 71.0F) / 31.0F) * (1.F - .70F * spruce / sum));
     const float speckle = (lattice(x, z, kSeed + 9) - 0.5F) * 0.035F;
     const Color tint{highland.x + speckle, highland.y + speckle, highland.z + speckle, 1.0F};
     const bool garden = x >= 2051 && x <= 2060 && x != 2056 && z >= 2072 && z <= 2078;
@@ -370,7 +507,7 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
                                : garden                              ? tilled
                                : trail.distance <= 2.8F || houseWalk ? path
                                                                      : ground;
-    return {firstAir, depth, surface, tint};
+    return {firstAir, depth, surface, tint, wood / sum, fen / sum, ridge / sum, spruce / sum};
 }
 
 MaterialId cove_house(CellCoord p) {
@@ -474,18 +611,44 @@ MaterialId cairnwatch(CellCoord p) {
     return air;
 }
 
+MaterialId small_structure(CellCoord p, const SmallStructure &structure) {
+    const auto &box = structure.box;
+    const auto x = p.x - box.min.x, y = p.y - box.min.y, z = p.z - box.min.z;
+    const auto width = box.max.x - box.min.x, length = box.max.z - box.min.z;
+    const auto roofBase = box.max.y - box.min.y - 3;
+    if ((y == roofBase + (z > 1 && z < length - 2 ? 1 : 0)) ||
+        (z > 2 && z < length - 3 && y == roofBase + 2))
+        return roof;
+    if (!y)
+        return floorboard;
+    if (x == 1 || x == width - 2) {
+        if (z == 1 || z == length - 2)
+            return trim;
+        if (!structure.openShelter && y < roofBase)
+            return y == 4 && z % 3 != 0 ? window : box.id;
+    }
+    if (z == 1 || z == length - 2) {
+        if (structure.openShelter || y >= roofBase ||
+            (z == length - 2 && std::abs(x - width / 2) <= 1 && y < 7))
+            return air;
+        if (x > 1 && x < width - 2)
+            return y == 4 && x % 3 != 0 ? window : box.id;
+    }
+    return air;
+}
+
 struct TreeColumn {
     int ground{}, trunkHeight{}, leavesStart{}, leavesEnd{};
-    bool trunk{};
+    bool trunk{}, spruce{};
 };
 
 TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terrain) {
     if (terrain.surface != ground || terrain.depth > 0)
         return {};
     constexpr std::int64_t spacing = 20;
-    const auto tx = x / spacing, tz = z / spacing;
+    const auto tx = floorDiv(x, spacing), tz = floorDiv(z, spacing);
     const auto seed = lattice(tx, tz, kSeed + 34);
-    if (seed < 0.66F)
+    if (seed < (terrain.spruce > .45F ? .32F : .66F))
         return {};
     const auto cx = tx * spacing + 8 + static_cast<int>(lattice(tx, tz, kSeed + 37) * 5.0F);
     const auto cz = tz * spacing + 8 + static_cast<int>(lattice(tx, tz, kSeed + 42) * 5.0F);
@@ -496,13 +659,51 @@ TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terr
         pad_grade(static_cast<float>(cx), static_cast<float>(cz)).distance < 6.0F ||
         pond_radius_squared(cx, cz) < 1.35F)
         return {};
-    const int base = profile_at(cx, cz).height;
+    const auto site = profile_at(cx, cz);
+    const int base = site.height;
+    if (site.spruce > .45F) {
+        // Stagger pointed spruce silhouettes rather than recoloring birches.
+        const int tier = static_cast<int>(radiusSquared / 4);
+        const int stem = 13 + static_cast<int>(seed * 8.F);
+        return {base, stem, base + 7 + tier, base + stem + 4 - tier, radiusSquared == 0, true};
+    }
     if (base > 95)
         return {};
     const int height = 9 + static_cast<int>((seed - 0.66F) * 18.0F);
     const bool trunk = radiusSquared == 0;
     const bool crown = radiusSquared <= 9;
     return {base, height, base + height - (crown ? 4 : 2), base + height + (crown ? 3 : 0), trunk};
+}
+
+struct WildPlantColumn {
+    MaterialId bloom{air};
+    int height{};
+};
+
+WildPlantColumn wild_plant(std::int64_t x, std::int64_t z, const GroundProfile &terrain,
+                           const TreeColumn &tree) noexcept {
+    if (terrain.surface != ground || tree.trunk || tree.leavesEnd > 0)
+        return {};
+    constexpr std::int64_t spacing = 8;
+    const auto tx = floorDiv(x, spacing), tz = floorDiv(z, spacing);
+    const auto seed = lattice(tx, tz, kSeed + 100);
+    if (seed < .44F)
+        return {};
+    const auto cx = tx * spacing + 1 + static_cast<int>(lattice(tx, tz, kSeed + 101) * 5.F);
+    const auto cz = tz * spacing + 1 + static_cast<int>(lattice(tx, tz, kSeed + 102) * 5.F);
+    if (x != cx || z != cz ||
+        pad_grade(static_cast<float>(x), static_cast<float>(z)).distance < 2.F)
+        return {};
+    constexpr std::array<MaterialId, 10> blooms{woodSorrel,    bluebell,    fern,    rush,
+                                                marshMarigold, loosestrife, heather, fireweed,
+                                                mountainAvens, cloudberry};
+    constexpr std::array<int, 10> heights{1, 2, 1, 2, 1, 2, 1, 2, 1, 1};
+    const auto roll = static_cast<std::size_t>(lattice(tx, tz, kSeed + 103) * 3.F);
+    const auto select = terrain.spruce > .45F                                       ? 8 + (roll % 2)
+                        : terrain.fen > terrain.wood && terrain.fen > terrain.ridge ? 3 + roll % 3
+                        : terrain.ridge > terrain.wood                              ? 6 + roll % 2
+                                                                                    : roll % 3;
+    return {blooms[select], heights[select]};
 }
 
 constexpr bool is_sign_post(std::int64_t x, std::int64_t z) noexcept {
@@ -515,9 +716,9 @@ constexpr std::array kSceneryBoxes{kHouse, kBirch, kLodge, kStation, kCairn};
 
 // Conservative exclusive top: the shared per-voxel rules still decide which
 // cells inside the envelope are actually occupied (windows, roof gaps, etc.).
-int column_top(std::int64_t x, std::int64_t z, const GroundProfile &terrain,
-               const TreeColumn &tree) noexcept {
-    int top = terrain.depth > 0 ? kPondSurface : terrain.height;
+int column_top(std::int64_t x, std::int64_t z, const GroundProfile &terrain, const TreeColumn &tree,
+               const WildPlantColumn &plant) noexcept {
+    int top = terrain.depth > 0 ? kPondSurface : terrain.height + plant.height;
     top = std::max(top, std::max(tree.leavesEnd, tree.ground + tree.trunkHeight));
     if (is_sign_post(x, z))
         top = std::max(top, kPostTop);
@@ -527,10 +728,14 @@ int column_top(std::int64_t x, std::int64_t z, const GroundProfile &terrain,
     for (const auto &box : kSceneryBoxes)
         if (box.contains_xz(x, z))
             top = std::max(top, static_cast<int>(box.max.y));
+    for (const auto &structure : kSmallStructures)
+        if (structure.box.contains_xz(x, z))
+            top = std::max(top, static_cast<int>(structure.box.max.y));
     return top;
 }
 
-MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColumn &tree) {
+MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColumn &tree,
+                       const WildPlantColumn &plant) {
     if (p.y < terrain.height - 3)
         return stone;
     if (p.y < terrain.height - 1)
@@ -554,10 +759,15 @@ MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColu
         return station(p);
     if (kCairn.contains(p))
         return cairnwatch(p);
+    for (const auto &structure : kSmallStructures)
+        if (structure.box.contains(p))
+            return small_structure(p, structure);
     if (tree.trunk && p.y >= tree.ground && p.y < tree.ground + tree.trunkHeight)
-        return p.y % 5 == 0 ? birchMark : birchBark;
+        return tree.spruce ? spruceBark : p.y % 5 == 0 ? birchMark : birchBark;
     if (p.y >= tree.leavesStart && p.y < tree.leavesEnd)
-        return birchLeaf;
+        return tree.spruce ? spruceNeedles : birchLeaf;
+    if (plant.height > 0 && p.y < terrain.height + plant.height)
+        return p.y == terrain.height + plant.height - 1 ? plant.bloom : fern;
     return air;
 }
 
@@ -616,6 +826,18 @@ WorldDefinition::WorldDefinition(WorldMode mode) {
         {"world:alderfen-blade", {0.39F, 0.65F, 0.61F, 1}},
         {"world:ember-ridge-blade", {0.77F, 0.50F, 0.29F, 1}},
         {"world:pond-blade", {0.32F, 0.54F, 0.69F, 1}},
+        {"world:spruce-bark", {.37F, .28F, .22F, 1}},
+        {"world:spruce-needles", {.19F, .40F, .35F, 1}, false, true},
+        {"world:wild-cloudberry", {.93F, .52F, .20F, 1}, false, true},
+        {"world:wild-wood-sorrel", {.49F, .73F, .38F, 1}, false, true},
+        {"world:wild-bluebell", {.47F, .51F, .83F, 1}, false, true},
+        {"world:wild-fern", {.31F, .59F, .31F, 1}, false, true},
+        {"world:wild-rush", {.49F, .62F, .29F, 1}, false, true},
+        {"world:wild-marsh-marigold", {.95F, .69F, .23F, 1}, false, true},
+        {"world:wild-loosestrife", {.74F, .34F, .57F, 1}, false, true},
+        {"world:wild-heather", {.68F, .53F, .67F, 1}, false, true},
+        {"world:wild-fireweed", {.80F, .39F, .54F, 1}, false, true},
+        {"world:wild-mountain-avens", {.84F, .83F, .63F, 1}, false, true},
     };
     static_assert(std::size(authored) + 1 == materialCount);
     for (const auto &material : authored)
@@ -635,11 +857,13 @@ int WorldDefinition::ground_height(std::int64_t x, std::int64_t z) const {
             std::lerp(float(heights_[i + kHeightSide]), float(heights_[i + kHeightSide + 1]), u),
             v)));
     }
-    return profile_at(x, z).height;
+    return profile_at(x - kWorldOffset, z - kWorldOffset).height;
 }
 
 int WorldDefinition::pond_depth(std::int64_t x, std::int64_t z) const noexcept {
-    return amplified() ? 0 : pond_depth_from_radius(pond_radius_squared(x, z));
+    return amplified()
+               ? 0
+               : pond_depth_from_radius(pond_radius_squared(x - kWorldOffset, z - kWorldOffset));
 }
 
 MaterialId WorldDefinition::material(CellCoord cell) const {
@@ -647,13 +871,16 @@ MaterialId WorldDefinition::material(CellCoord cell) const {
         return air;
     if (amplified())
         return amplified_voxel(static_cast<int>(cell.y), ground_height(cell.x, cell.z));
+    cell.x -= kWorldOffset;
+    cell.z -= kWorldOffset;
     const auto terrain = profile_at(cell.x, cell.z);
-    return scene_voxel(cell, terrain, nearby_tree(cell.x, cell.z, terrain));
+    const auto tree = nearby_tree(cell.x, cell.z, terrain);
+    return scene_voxel(cell, terrain, tree, wild_plant(cell.x, cell.z, terrain, tree));
 }
 
 Vec3 WorldDefinition::spawn() const noexcept {
     if (amplified())
-        return feet_at({32768, ground_height(32768, 32768), 32768});
+        return absolute_feet_at({32768, ground_height(32768, 32768), 32768});
     return feet_at(kSpawn);
 }
 
@@ -682,7 +909,7 @@ std::span<const SceneNpc> WorldDefinition::npcs() const noexcept {
 std::span<const CellCoord> WorldDefinition::saddle_route() const noexcept {
     if (amplified())
         return {};
-    return kSaddleRoute;
+    return kSaddleWorldRoute;
 }
 
 std::span<const SceneLandmark> WorldDefinition::landmarks() const noexcept {
@@ -742,39 +969,49 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
                 stoneTop = 0; // World-edge air must still expose the cliff face.
                 continue;
             }
+            const auto authorX = worldX - kWorldOffset, authorZ = worldZ - kWorldOffset;
             const auto terrain = world.amplified()
                                      ? amplified_profile(world.ground_height(worldX, worldZ))
-                                     : profile_at(worldX, worldZ);
+                                     : profile_at(authorX, authorZ);
             const auto tree =
-                world.amplified() ? TreeColumn{} : nearby_tree(worldX, worldZ, terrain);
+                world.amplified() ? TreeColumn{} : nearby_tree(authorX, authorZ, terrain);
+            const auto plant =
+                world.amplified() ? WildPlantColumn{} : wild_plant(authorX, authorZ, terrain, tree);
             tints[profile_index(x, z)] = terrain.tint;
             // The lower face of the world is never exposed to play. The
             // mesher's halo continues bedrock there to omit buried faces.
             samples[sample_index(x, -1, z)] = stone;
-            const int top =
-                std::min(height, world.amplified() ? terrain.height
-                                                   : column_top(worldX, worldZ, terrain, tree));
+            const int top = std::min(
+                height, world.amplified() ? terrain.height
+                                          : column_top(authorX, authorZ, terrain, tree, plant));
             highest = std::max(highest, top);
             stoneTop = std::min(stoneTop, terrain.height - 3);
             for (int y = 0; y < top; ++y)
                 samples[sample_index(x, y, z)] =
                     world.amplified() ? amplified_voxel(y, terrain.height)
-                                      : scene_voxel({worldX, y, worldZ}, terrain, tree);
+                                      : scene_voxel({authorX, y, authorZ}, terrain, tree, plant);
         }
     for (std::size_t cy = 0; cy < verticalChunks; ++cy)
         for (int cz = 0; cz < 2; ++cz)
             for (int cx = 0; cx < 2; ++cx) {
                 const int ox = cx * kChunkSize + 1, oz = cz * kChunkSize + 1;
                 const auto firstY = static_cast<int>(cy) * kChunkSize;
-                // Choose the first material as the uniform seed to avoid ever
-                // allocating dense storage for pure bedrock or air.
+                const auto chunkIndex = cy * 4 + static_cast<std::size_t>(cz * 2 + cx);
+                // Uniform air and deep bedrock do not need a dense copy pass.
+                // The sampled envelope and halo depth are conservative bounds.
+                if (firstY >= highest)
+                    continue;
+                if (firstY + kChunkSize <= stoneTop) {
+                    result.chunks[chunkIndex] = Chunk(stone);
+                    continue;
+                }
                 Chunk chunk(samples[sample_index(ox, firstY, oz)]);
                 for (int z = 0; z < kChunkSize; ++z)
                     for (int y = 0; y < kChunkSize; ++y)
                         for (int x = 0; x < kChunkSize; ++x)
                             chunk.set(x, y, z, samples[sample_index(x + ox, y + firstY, z + oz)]);
                 chunk.compact();
-                result.chunks[cy * 4 + static_cast<std::size_t>(cz * 2 + cx)] = std::move(chunk);
+                result.chunks[chunkIndex] = std::move(chunk);
             }
     const auto meshing = std::chrono::steady_clock::now();
     const auto sample = [&](CellCoord cell) {

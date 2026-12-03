@@ -43,13 +43,26 @@ inline void draw_figures(DrawList &scene, std::span<const WorldFigure> figures) 
             part(0, .25F, 0, .60F, .43F, .78F, figure.color);
             part(0, .55F, .32F, .42F, .30F, .33F, figure.color);
             for (float side : {-.19F, .19F}) {
-                for (float end : {-.23F, .22F})
-                    part(side, 0, end, .12F, .3F, .13F, figure.color);
+                if (figure.animal == Animal::raven) {
+                    part(side, 0, .02F, .09F, .26F, .12F, {.16F, .16F, .16F, 1});
+                    part(side * 1.45F, .30F, -.11F, .18F, .29F, .55F, {.15F, .19F, .25F, 1});
+                } else {
+                    for (float end : {-.23F, .22F})
+                        part(side, 0, end, .12F, .3F, .13F, figure.color);
+                }
                 if (figure.animal == Animal::hare || figure.animal == Animal::deer)
                     part(side, .8F, .32F, .09F, .2F, .12F, figure.color);
             }
             if (figure.animal == Animal::fox)
                 part(0, .34F, -.43F, .22F, .22F, .45F, figure.color);
+            if (figure.animal == Animal::squirrel)
+                part(0, .43F, -.40F, .31F, .51F, .28F, figure.color);
+            if (figure.animal == Animal::marmot)
+                part(0, .35F, .30F, .50F, .34F, .27F, {.78F, .64F, .45F, 1});
+            if (figure.animal == Animal::raven) {
+                part(0, .55F, .48F, .16F, .13F, .23F, {.12F, .15F, .18F, 1});
+                part(0, .42F, -.49F, .30F, .10F, .40F, figure.color);
+            }
             if (figure.animal == Animal::goose)
                 part(0, .60F, .48F, .19F, .10F, .20F, {.9F, .53F, .19F, 1});
             if (figure.animal == Animal::badger)
