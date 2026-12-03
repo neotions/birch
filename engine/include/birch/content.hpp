@@ -28,6 +28,7 @@ struct MotorConfig {
     float coyote_time = 0.10F, jump_buffer = 0.12F;
     float step_height = 0.35F, max_slope_deg = 45.0F;
     float step_forward_min = 0.02F; // Minimum actual forward travel for a Jolt stair step.
+    bool flat_foot{};               // World uses a rounded cylinder for stable stair contact.
 };
 struct CameraConfig {
     float fov_deg = 78.0F, follow_distance = 5.5F, follow_height = 2.0F;

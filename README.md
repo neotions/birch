@@ -1,8 +1,10 @@
 # Birch 0.0.1
 
+The [developer wiki](wiki/Home.md) covers choosing a realm, settings, traces and world generation.
+
 **Birch World is the current native playtest.** Explore four biomes in the streamed
 world, or open Mini to visit the crossroads, Cove house, birch, and garden in
-one column. The [World playtest guide](docs/NATIVE_WORLD_PLAYTEST.md) covers launching
+four columns. The [World playtest guide](docs/NATIVE_WORLD_PLAYTEST.md) covers launching
 both modes and recording play traces.
 
 World and Mini also have a WebAssembly target that compiles the same C++ world,
@@ -16,7 +18,7 @@ content; Lua owns the timer, checkpoints, score and run rules.
 This is a working early vertical slice, not a finished general-purpose engine.
 The development workflow targets **Windows x64 first**, then **macOS (Apple
 silicon/Intel)**, with Linux regression support. Windows/Linux use SDL3 GPU Vulkan;
-macOS uses native Metal. The Windows World playtest has run under LLVM-MinGW.
+macOS uses native Metal. The Windows World playtest has run under MSVC and LLVM-MinGW.
 [See the exact verification status](docs/CROSS_PLATFORM.md). Controls use keyboard
 and mouse. Engine version `0.0.1`, content schema `1` and game API `1` are separate
 contracts.
@@ -132,7 +134,7 @@ custom games can use the runtime's `--game` option.
 The Fabric course uses authored terrain. Birch World streams terrain and has a
 small set of named NPCs and a two-zone garden. Saves, multiplayer, general ecology,
 and projectiles are outside this slice.
-No graphical editor, controller support or input remapping. No D3D shader path or completed native Windows/macOS validation yet. Voxel edits are finite synchronous
+No graphical editor, controller support or input remapping. Windows uses Vulkan. Windows Debug and native macOS validation are pending. Voxel edits are finite synchronous
 transactions, not asynchronous jobs; the game has no interactive terrain-edit
 binding. The narrow Lua bridge is not the full future engine API and is not a
 security sandbox for hostile mods.

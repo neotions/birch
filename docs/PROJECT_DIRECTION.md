@@ -10,6 +10,10 @@ Three Roads is the separate Babylon browser reference for movement, scale, color
 
 4,096 × 4,096 horizontal voxels and 128 vertical voxels, at one-third meter per voxel. Start at a signposted crossroads. Inspect a blade to read the road’s destination. The roads connect Birchwood, Alderfen, and Ember Ridge, each with a landmark and two named NPCs. A spur from Alderfen reaches the multi-column pond biome, which is 20 voxels deep at its deepest point. The NPC roles are patrol, wait, and notice. Looking at a plant or NPC shows its name. Preserve a clear voxel look, subtly blended color, legible paths, and smooth traversal.
 
+## Playtest modes
+
+The launcher opens a realm picker. Peaceful Realm is the authored World. Mini clips it to the four spawn columns. XTREME Mode generates a separate, fixed-seed surface spanning 65,536 × 65,536 × 512 voxels. Its terrain definition is fixed at load time and supplies columns to the same workers. Escape opens custom resolution, FOV and CSV trace controls. [Developer wiki](../wiki/Home.md)
+
 ## What is in this branch
 
 The `world_playtest` launcher uses a deterministic CPU column builder and bounded workers. The engine thread adopts GPU geometry and Jolt colliders incrementally. The garden advances on the simulation clock independently of terrain residency. A headless test uses the live builder, streamer, motor, and garden to exercise eviction and catch-up. See [the native playtest](NATIVE_WORLD_PLAYTEST.md) for launch and verification commands.
@@ -25,4 +29,4 @@ The `world_playtest` launcher uses a deterministic CPU column builder and bounde
 
 Future expansion should add separately designed areas. Keep the current starter routes and their distances intact. The outer terrain can be trimmed independently.
 
-Keep using the Windows replays to isolate frame-time spikes by stage. Tune the measured bottleneck before adding LOD or more workers. Validate the primary MSVC preset when its compiler and Windows SDK are available.
+Keep using the Windows replays to isolate frame-time spikes by stage. Tune the measured bottleneck before adding LOD or more workers. The Windows MSVC Release preset now has a local verification record. Keep the Debug and hands-on Windows checks open. [Platform verification](CROSS_PLATFORM.md)

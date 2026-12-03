@@ -139,6 +139,33 @@ void seams_wall_and_stairs() {
                 std::to_string(motor.position().x) + " y=" + std::to_string(motor.position().y) +
                 " vy=" + std::to_string(motor.velocity().y));
 }
+void oblique_world_step() {
+    PhysicsWorld world;
+    floor(world);
+    const SectionCoord ledge{1, 0, 0};
+    world.set_section_mesh(box({3, 0, -6}, {12, 1.F / 3.F, 6}, ledge));
+    MotorConfig config;
+    config.flat_foot = true;
+    config.step_height = .42F;
+    CharacterMotor motor(world, config, {0, 0, -2});
+    const auto direction = normalized(Vec3{1, 0, .5F});
+    for (int i = 0; i < 110; ++i) {
+        const auto start = motor.position();
+        motor.fixed_step({direction, false});
+        if (i >= 30) {
+            const float forward = dot(motor.position() - start, direction);
+            require(forward > .040F && forward < .080F,
+                    "oblique one-voxel step interrupts walking pace: " + std::to_string(forward));
+        }
+    }
+    near(motor.position().y, 1.F / 3.F, .04F, "oblique walk reaches the tread");
+    world.remove_section(ledge);
+    world.set_section_mesh(box({3, 0, -6}, {12, 2.F / 3.F, 6}, ledge));
+    require(motor.teleport({0, 0, 0}), "reset for two-voxel ledge");
+    advance(motor, 100, {{1, 0, 0}, false});
+    require(motor.position().x < 3 && motor.position().y < .05F, "two voxels still require a jump");
+}
+
 void slope_limits() {
     PhysicsWorld world;
     floor(world);
@@ -314,6 +341,7 @@ int main() {
         floor_acceleration_braking();
         jump_and_buffer();
         seams_wall_and_stairs();
+        oblique_world_step();
         slope_limits();
         ceiling_and_camera();
         coyote_and_revision();

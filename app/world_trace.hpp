@@ -58,14 +58,17 @@ class WorldTrace {
             std::chrono::duration<double, std::milli>(Clock::now() - started_).count();
         const auto p = play.position();
         file_ << (marker ? "mark" : "frame") << ',' << (marker ? ++markers_ : 0) << ',' << elapsed
-              << ',' << frame << ',' << play.time() << ',' << (mini ? "mini" : "world") << ','
-              << play.ready() << ',' << play.grounded() << ',' << p.x << ',' << p.y << ',' << p.z
-              << ',' << aim.x << ',' << aim.y << ',' << aim.z << ',' << fov << ',' << ms << ','
-              << stats.last_commit_ms << ',' << stats.resident_columns << ',' << stats.pending_jobs
-              << ',' << stats.pending_bytes << ',' << stats.resident_bytes << ',' << stats.gpu_bytes
-              << ',' << stats.collision_stalls << ',' << stats.loaded_columns << ','
-              << stats.retired_columns << ',' << play.garden().stage(0, 0) << ','
-              << play.garden().stage(1, 0) << ',';
+              << ',' << frame << ',' << play.time() << ','
+              << (play.definition().amplified() ? "xtreme"
+                  : mini                        ? "mini"
+                                                : "world")
+              << ',' << play.ready() << ',' << play.grounded() << ',' << p.x << ',' << p.y << ','
+              << p.z << ',' << aim.x << ',' << aim.y << ',' << aim.z << ',' << fov << ',' << ms
+              << ',' << stats.last_commit_ms << ',' << stats.resident_columns << ','
+              << stats.pending_jobs << ',' << stats.pending_bytes << ',' << stats.resident_bytes
+              << ',' << stats.gpu_bytes << ',' << stats.collision_stalls << ','
+              << stats.loaded_columns << ',' << stats.retired_columns << ','
+              << play.garden().stage(0, 0) << ',' << play.garden().stage(1, 0) << ',';
         field(hover ? hover->name : std::string_view{});
         file_ << ',';
         field(hover ? std::string_view{hover->detail} : std::string_view{});

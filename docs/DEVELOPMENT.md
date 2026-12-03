@@ -3,21 +3,20 @@
 Windows x64 is the primary development target; macOS (Apple silicon and Intel) is
 secondary. Linux remains useful for regression testing. Use the same Python tools
 and native CMake targets on all three. See [CROSS_PLATFORM.md](CROSS_PLATFORM.md)
-for the Windows LLVM-MinGW playtest and the remaining MSVC and macOS acceptance.
+for the Windows MSVC Release and LLVM-MinGW playtests and remaining platform checks.
 
 ## Birch World and Mini
 
 World and Mini use the same C++20 scene and simulation on Windows and in the
-browser. World spans 1,024 × 1,024 horizontal voxels and 128 vertical voxels at
-one-third metre per voxel. Mini loads just the 32 × 32 × 128 crossroads column
-at (16, 16), including the Cove house, birch, signpost and twelve garden plants.
+browser. Peaceful Realm spans 4,096 × 4,096 × 128 voxels at
+one-third metre per voxel. XTREME spans 65,536 × 65,536 × 512. Mini loads the four 64 × 64 crossroads columns, including the Cove house, birch, signpost and twelve garden plants.
 Fabric has its own executable and YAML/Lua content. Three Roads is the earlier
 Babylon reference. [Project direction](PROJECT_DIRECTION.md)
 
 | Where to make a change | Implementation |
 | --- | --- |
 | Terrain, routes and landmarks | `engine/src/world_scene.cpp` authors the plaza at Y32, Birchwood at Y70, Alderfen at Y22, Cairnwatch at Y86 and peaks reaching Y113. A spur reaches the shore of Birch Pond, which covers 14 columns and reaches 20 voxels deep. |
-| Column residency and movement | `chunk_streamer.cpp` selects columns at radii 2/4/5 for play, prefetch and retention. `column_runtime.cpp` runs two CPU workers, with four pending columns budgeted at 32 MiB total. The engine thread stages mesh uploads and installs Jolt colliders between ticks. Movement waits for collision-ready ground and stops at the pond shore. |
+| Column residency and movement | `chunk_streamer.cpp` selects columns at radii 1/2/3 for play, prefetch and retention. `column_runtime.cpp` runs two CPU workers, with four pending slots budgeted at 32 MiB total for Peaceful Realm and 96 MiB for XTREME. The engine thread stages mesh uploads and installs Jolt colliders between ticks. Movement waits for collision-ready ground and stops at the pond shore. |
 | Crops and watering | `kWorldCrop` in `engine/include/birch/world_play.hpp` defines one shared row. Dry and watered plants earn 1 and 3 units per simulation tick respectively, with 1,200 units per stage and a maximum stage of 8. `GardenPlot` settles elapsed growth before changing moisture for the selected six-plant half. This also lets an evicted plot catch up to the same tick as a continuously loaded plot. |
 | Actors and targeting | `engine/src/world_play.cpp` owns the 120 Hz simulation, NPC handles, patrol/wait/notice behaviour and hover queries. Aim at a plant, NPC, structure or sign blade for its label. Press E on a plant to water its half of the plot. |
 | Cards and HUD | `web/game.css` styles the browser menu, FPS, hover and recording cards. They use system sans-serif text over a 68% opaque dark background. The native panels and frame graph use the same background opacity in `app/world_main.cpp` with the renderer's bitmap lettering. |
@@ -77,9 +76,7 @@ growth units and stages for all twelve plants after eviction. The Vulkan tour
 reached all four landmarks. Frame pacing missed the 16.7 ms goal. Measured p95
 was 117.7 ms idle, 137.6 ms on the first garden walk and 99.3 ms on the repeat.
 The WebAssembly module passed static validation, the packaged assets were checked
-against the build, and the private Site was deployed. Manual trace hotkeys and
-downloads, browser frame pacing, and the primary MSVC build still need
-verification. [Windows measurements](CROSS_PLATFORM.md) · [Test coverage](TESTING.md)
+against the build, and the private Site was deployed. The subsequent MSVC Release check and browser CSV download are recorded in the platform guide. Hands-on movement and browser frame pacing remain open. [Windows measurements](CROSS_PLATFORM.md) · [Test coverage](TESTING.md)
 
 The code review identified six open issues that affect how to interpret playtests.
 

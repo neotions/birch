@@ -3,6 +3,20 @@
 Windows x64 is the primary development/runtime target. macOS Apple silicon and
 Intel are secondary.
 
+## Realm picker and movement checks, 2026-12-03
+
+The Windows x64 Release preset built with MSVC 19.44. All 25 CTest cases passed. The Vulkan pixel regression and all three Fabric camera captures passed. The World tests cover forward progress on individual uphill ticks, oblique one-block steps, two-block ledges, sprint and landing camera offsets, and XTREME terrain and collision near the far corner.
+
+An SDL event replay selected Peaceful Realm, applied a 1024 × 600 window and a 91° FOV, and saved a CSV containing the requested marker. The Emscripten 4.0.23 build loaded all three modes in local headless Chrome with WebGL 2. The browser settings test applied 800 × 450 and 92° and downloaded a marked XTREME trace. Camera feel still needs hands-on playtesting.
+
+The 1280 × 800 native Vulkan garden replay measured the following frame intervals. Both walks reported zero collision-readiness stalls. XTREME was measured separately at its stationary spawn after all 25 columns finished loading.
+
+| Windows MSVC Release | Frames | p95 | p99 | Worst |
+| --- | ---: | ---: | ---: | ---: |
+| Peaceful Realm, first walk | 4,071 | 6.16 ms | 6.52 ms | 18.06 ms |
+| Peaceful Realm, repeat walk | 4,082 | 6.12 ms | 6.38 ms | 17.26 ms |
+| XTREME, settled spawn | 471 | 6.34 ms | 6.54 ms | 6.74 ms |
+
 ## Windows World playtest, 2026-12-02
 
 The Windows x64 Release build passed with Clang 20.1.8 (LLVM-MinGW) and Ninja.
@@ -86,13 +100,12 @@ contracts. They are not native Windows/macOS execution.
 
 | Target | Build/CPU/package | Native GPU and window/input |
 | --- | --- | --- |
-| Windows x64 / MSVC 2022 Release + Debug | CI configured, not run | Vulkan driver/display needed; not run |
+| Windows x64 / MSVC 2022 | Release build and CTest passed. Debug and clean-machine packaging pending. | Release Vulkan checks passed. Hands-on control checks pending. |
 | macOS Apple silicon / AppleClang Release | CI configured, not run | Metal device/display needed; not run |
 | macOS Intel / AppleClang Release | CI configured, not run | Metal device/display needed; not run |
 | Linux x64 / GCC | Passed on this Debian host; Ubuntu CI not run | Lavapipe passed; physical GPU/second host not run |
 
-No Windows SDK/MSVC or macOS/Xcode runner is available in the current execution
-host. Once the source repository is available to native CI, run this exact source
+The earlier Linux verification host had no Windows SDK/MSVC or macOS/Xcode runner. Once the source repository is available to native CI, run this exact source
 through the committed workflow and repair any resulting native failures. A workflow
 file by itself is not a passing matrix. Hosted graphics availability is not assumed;
 run `scripts/check.py --gpu` on a native graphics-capable machine for each OS.

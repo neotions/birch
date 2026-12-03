@@ -67,10 +67,29 @@ std::optional<float> intersect(Aabb box, Vec3 start, Vec3 direction, float far) 
     }
     return near;
 }
+ColumnRuntimeConfig mode_config(WorldMode mode) {
+    ColumnRuntimeConfig config;
+    if (mode == WorldMode::xtreme) {
+        // A steep 512-high column can expose many more faces in the same footprint.
+        // Keep the same workers, residency radii and per-frame upload/collider caps.
+        config.column_bytes = 24U * 1024U * 1024U;
+        config.resident_bytes = 384U * 1024U * 1024U;
+        config.gpu_bytes = 256U * 1024U * 1024U;
+    }
+    return config;
+}
 } // namespace
 
 WorldPlay::WorldPlay(bool mini, ColumnVisuals *visuals, ColumnRuntimeConfig config)
-    : terrain_(definition_, scene_bounds(mini), physics_, visuals, config),
+    : WorldPlay(mini ? WorldMode::mini : WorldMode::peaceful, visuals, config) {}
+
+WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals)
+    : WorldPlay(mode, visuals, mode_config(mode)) {}
+
+WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig config)
+    : definition_(mode),
+      terrain_(definition_, mode == WorldMode::mini ? scene_bounds(true) : definition_.bounds(),
+               physics_, visuals, config),
       pendingSpawn_(definition_.spawn()) {
     figures_.reserve(definition_.npcs().size() + 12);
     for (const auto &npc : definition_.npcs())
@@ -84,6 +103,7 @@ void WorldPlay::pump() {
         MotorConfig config;
         // Allow clearance above a 1/3 m stair, while two-voxel ledges still need a jump.
         config.step_height = .42F;
+        config.flat_foot = true;
         if (!terrain_.allows_motion(*pendingSpawn_, *pendingSpawn_, config.radius + .02F))
             throw std::runtime_error("World destination has no dry, collision-ready footprint");
         if (!motor_)
@@ -112,13 +132,14 @@ bool WorldPlay::grounded() const {
 void WorldPlay::teleport(Vec3 feet) {
     terrain_.update_observer(cell_at(feet));
     pendingSpawn_ = feet;
+    camera_ = {};
 }
 
 void WorldPlay::tick(MotorInput input, std::optional<Vec3> use) {
     if (!ready())
         return;
     if (use) {
-        const auto target = hover(position() + kWorldEyeOffset, *use);
+        const auto target = hover(eye(), *use);
         if (target && target->gardenHalf && !watered_[*target->gardenHalf]) {
             const auto half = *target->gardenHalf;
             garden_.setWatered(half, true, tick_);
@@ -126,7 +147,11 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use) {
             refresh_garden();
         }
     }
+    const auto previous = position();
+    const bool wasGrounded = grounded();
     motor_->fixed_step(input, kWorldFixedStep, terrain_.movement_guard());
+    const auto travel = position() - previous;
+    camera_.advance(travel, wasGrounded, grounded(), input, motor_->velocity().y, kWorldFixedStep);
     terrain_.update_observer(cell_at(motor_->position()));
     ++tick_;
     if (plotVisible_ && tick_ % 12 == 0)
@@ -142,7 +167,7 @@ ColumnCoord WorldPlay::plot_column() const {
 }
 
 bool WorldPlay::plot_visible() const {
-    return terrain_.resident(plot_column());
+    return !definition_.amplified() && terrain_.resident(plot_column());
 }
 
 const GardenPlot &WorldPlay::garden() const noexcept {

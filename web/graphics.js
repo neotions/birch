@@ -112,7 +112,7 @@ export async function createDisplay(canvas, settings) {
             columns.delete(k);
         },
         draw(figures, x, y, z, yaw, pitch, fov) {
-            const width = settings.width || Math.max(1, canvas.clientWidth), height = Math.max(1, Math.round(width * canvas.clientHeight / Math.max(1, canvas.clientWidth)));
+            const width = settings.width || Math.max(1, canvas.clientWidth), height = settings.height || Math.max(1, canvas.clientHeight);
             if (canvas.width !== width || canvas.height !== height) {
                 canvas.width = width;
                 canvas.height = height;

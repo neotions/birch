@@ -14,7 +14,7 @@ cmake --build build/web --target birch_world_web
 emrun --no-browser --hostname 127.0.0.1 --port 8080 build/web/index.html
 ```
 
-Open `http://127.0.0.1:8080/` for World or `http://127.0.0.1:8080/?mini` for the four crossroads columns. Click **Play** to capture the mouse. Use WASD to move, Space to jump, and E to water a plant under the crosshair. Escape pauses and releases the mouse. F6 starts or downloads a CSV trace, and F7 marks a frame. The pause menu also has trace controls. Download a recording before closing the tab.
+Open `http://127.0.0.1:8080/` for the realm picker, `?world` for Peaceful Realm, `?xtreme` for XTREME Mode, or `http://127.0.0.1:8080/?mini` for the four crossroads columns. Click **Play** to capture the mouse. Use WASD to move, Space to jump, and E to water a plant under the crosshair. Escape pauses and releases the mouse. F6 starts or downloads a CSV trace, and F7 marks a frame. The pause menu also has trace controls. Download a recording before closing the tab.
 
 ## Hosting
 
@@ -23,7 +23,7 @@ Serve the page and its assets from the same HTTPS origin. The document and worke
 The Sites deployment uses a Worker to set those headers. In the Site checkout, use `node package_web_site.mjs game dist` after copying the browser release files from `build/web` into `game/` and the repository's `scripts/package_web_site.mjs` into the checkout. The Worker includes the compiled module, its browser assets, and license notices.
 
 Hold either Shift key to sprint. The Escape overlay controls FPS visibility,
-canvas pixel width (height follows the viewport aspect ratio), frame-rate cap
+custom canvas pixel width and height, vertical field of view, frame-rate cap
 and camera far distance in meters. The browser schedules animation frames and
 may cap the effective rate. Collision readiness and the simulation clock use
 their existing rules. V-sync configuration is deferred.

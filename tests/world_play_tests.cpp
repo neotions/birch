@@ -205,11 +205,14 @@ void uphill_walking_pace() {
     play.teleport(start);
     wait_for_spawn(play);
 
+    float worst = 1;
     for (int window = 0; window < 8; ++window) {
         const float startX = play.position().x;
         for (int tick = 0; tick < 12; ++tick) {
             const float before = play.position().x;
             play.tick({{1, 0, 0}, false});
+            if (window >= 2)
+                worst = std::min(worst, play.position().x - before);
             check(play.position().x - before < .08F, "a stair probe cannot lurch the player ahead");
         }
         // At full speed a 100 ms window covers .70 m on level ground.
@@ -217,6 +220,7 @@ void uphill_walking_pace() {
             check(play.position().x - startX > .35F,
                   "walking uphill keeps making forward progress");
     }
+    check(worst > .042F, "one-block riser interrupted walking pace: " + std::to_string(worst));
     check(play.position().y >= start.y + 2 * kWorldVoxelSize, "the walk climbed successive risers");
 }
 

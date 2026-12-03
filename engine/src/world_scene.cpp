@@ -42,7 +42,8 @@ constexpr CellCoord kTree{2075, kPlazaGround, 2075};
 constexpr CellCoord kCrossroadsPost{2069, kPlazaGround, 2076};
 constexpr CellCoord kPondPost{2003, kPlazaGround, 2157};
 constexpr CellCoord kPondCenter{2002, 0, 2207};
-constexpr std::size_t kVerticalChunks = 128 / kChunkSize;
+constexpr int kHeightSpacing = 256;
+constexpr int kHeightSide = 65536 / kHeightSpacing + 1;
 constexpr std::int64_t kSeed = 31;
 
 constexpr std::array kBirchwoodRoute{
@@ -561,9 +562,15 @@ MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColu
 }
 
 constexpr int kHaloSide = kColumnWidth + 2;
-constexpr int kHeight = static_cast<int>(kWorldSceneBounds.max.y);
-constexpr std::size_t kColumnSections =
-    (kColumnWidth / kSectionSize) * (kColumnWidth / kSectionSize) * kHeight / kSectionSize;
+GroundProfile amplified_profile(int height) {
+    const float t = static_cast<float>(height) / 512;
+    return {height, 0, ground, {.23F + .48F * t, .37F + .36F * t, .26F + .51F * t, 1}};
+}
+
+MaterialId amplified_voxel(int y, int height) {
+    return y >= height ? air : y == height - 1 ? ground : stone;
+}
+
 constexpr std::size_t kHaloArea = kHaloSide * kHaloSide;
 
 std::size_t profile_index(int x, int z) noexcept {
@@ -576,7 +583,17 @@ std::size_t sample_index(int x, int y, int z) noexcept {
 
 } // namespace
 
-WorldDefinition::WorldDefinition() {
+WorldDefinition::WorldDefinition(WorldMode mode) {
+    if (mode == WorldMode::xtreme) {
+        heights_.reserve(kHeightSide * kHeightSide);
+        for (int z = 0; z < kHeightSide; ++z)
+            for (int x = 0; x < kHeightSide; ++x) {
+                // Low perimeter keeps the exposed outer cliff inside the same mesh budget.
+                const bool edge = x == 0 || z == 0 || x == kHeightSide - 1 || z == kHeightSide - 1;
+                heights_.push_back(
+                    edge ? 8 : static_cast<std::uint16_t>(12 + 488 * lattice(x, z, kSeed)));
+            }
+    }
     const birch::Material authored[] = {
         {"world:stone", {0.42F, 0.39F, 0.35F, 1}},
         {"world:earth", {0.37F, 0.27F, 0.19F, 1}},
@@ -606,23 +623,37 @@ WorldDefinition::WorldDefinition() {
 }
 
 int WorldDefinition::ground_height(std::int64_t x, std::int64_t z) const {
-    if (!kWorldSceneBounds.contains({x, 0, z}))
+    if (!bounds().contains({x, 0, z}))
         return 0;
+    if (amplified()) {
+        const auto i =
+            static_cast<std::size_t>((z / kHeightSpacing) * kHeightSide + x / kHeightSpacing);
+        const float u = smooth(static_cast<float>(x % kHeightSpacing) / kHeightSpacing);
+        const float v = smooth(static_cast<float>(z % kHeightSpacing) / kHeightSpacing);
+        return static_cast<int>(std::round(std::lerp(
+            std::lerp(float(heights_[i]), float(heights_[i + 1]), u),
+            std::lerp(float(heights_[i + kHeightSide]), float(heights_[i + kHeightSide + 1]), u),
+            v)));
+    }
     return profile_at(x, z).height;
 }
 
 int WorldDefinition::pond_depth(std::int64_t x, std::int64_t z) const noexcept {
-    return pond_depth_from_radius(pond_radius_squared(x, z));
+    return amplified() ? 0 : pond_depth_from_radius(pond_radius_squared(x, z));
 }
 
 MaterialId WorldDefinition::material(CellCoord cell) const {
-    if (!kWorldSceneBounds.contains(cell))
+    if (!bounds().contains(cell))
         return air;
+    if (amplified())
+        return amplified_voxel(static_cast<int>(cell.y), ground_height(cell.x, cell.z));
     const auto terrain = profile_at(cell.x, cell.z);
     return scene_voxel(cell, terrain, nearby_tree(cell.x, cell.z, terrain));
 }
 
 Vec3 WorldDefinition::spawn() const noexcept {
+    if (amplified())
+        return feet_at({32768, ground_height(32768, 32768), 32768});
     return feet_at(kSpawn);
 }
 
@@ -631,27 +662,38 @@ const std::array<std::array<Vec3, 6>, 2> &WorldDefinition::plant_positions() con
 }
 
 std::span<const SceneObject> WorldDefinition::objects() const noexcept {
+    if (amplified())
+        return {};
     return kObjects;
 }
 
 std::span<const SceneSign> WorldDefinition::signs() const noexcept {
+    if (amplified())
+        return {};
     return kSigns;
 }
 
 std::span<const SceneNpc> WorldDefinition::npcs() const noexcept {
+    if (amplified())
+        return {};
     return kNpcStarts;
 }
 
 std::span<const CellCoord> WorldDefinition::saddle_route() const noexcept {
+    if (amplified())
+        return {};
     return kSaddleRoute;
 }
 
 std::span<const SceneLandmark> WorldDefinition::landmarks() const noexcept {
+    if (amplified())
+        return {};
     return kLandmarks;
 }
 
 std::size_t BuiltColumn::storage_bytes() const noexcept {
-    auto bytes = sizeof(BuiltColumn) + sections.capacity() * sizeof(SectionMesh);
+    auto bytes = sizeof(BuiltColumn) + chunks.capacity() * sizeof(Chunk) +
+                 sections.capacity() * sizeof(SectionMesh);
     for (const auto &chunk : chunks)
         bytes += chunk.storageBytes();
     for (const auto &mesh : sections)
@@ -660,52 +702,66 @@ std::size_t BuiltColumn::storage_bytes() const noexcept {
 }
 
 MaterialId BuiltColumn::material_at(CellCoord cell) const noexcept {
-    if (cell.y < 0 || cell.y >= kHeight || columnOf(cell) != column)
+    if (cell.y < 0 || cell.y / kChunkSize >= static_cast<std::int64_t>(chunks.size() / 4) ||
+        columnOf(cell) != column)
         return air;
     const auto local = localInChunk(cell);
     const auto index = static_cast<std::size_t>(cell.y / kChunkSize);
-    return chunks[index * 4 + floorMod(cell.z, kColumnWidth) / kChunkSize * 2 +
-                  floorMod(cell.x, kColumnWidth) / kChunkSize]
-        .at(static_cast<int>(local.x), static_cast<int>(local.y), static_cast<int>(local.z));
+    const auto horizontal = floorMod(cell.z, kColumnWidth) / kChunkSize * 2 +
+                            floorMod(cell.x, kColumnWidth) / kChunkSize;
+    return chunks[index * 4 + static_cast<std::size_t>(horizontal)].at(
+        static_cast<int>(local.x), static_cast<int>(local.y), static_cast<int>(local.z));
 }
 
 BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::size_t byteLimit) {
-    if (column.x < 0 || column.z < 0 || column.x >= kWorldSceneBounds.max.x / kColumnWidth ||
-        column.z >= kWorldSceneBounds.max.z / kColumnWidth)
+    if (column.x < 0 || column.z < 0 || column.x >= world.bounds().max.x / kColumnWidth ||
+        column.z >= world.bounds().max.z / kColumnWidth)
         throw std::out_of_range("column lies outside Birch World");
-    constexpr auto storageCeiling = sizeof(BuiltColumn) + kColumnSections * sizeof(SectionMesh) +
-                                    4 * kVerticalChunks * kChunkVolume * sizeof(MaterialId);
+    const int height = static_cast<int>(world.bounds().max.y);
+    const auto verticalChunks = static_cast<std::size_t>(height / kChunkSize);
+    const auto sectionCount = static_cast<std::size_t>(height / kSectionSize) * 16;
+    const auto storageCeiling =
+        sizeof(BuiltColumn) + sectionCount * sizeof(SectionMesh) +
+        4 * verticalChunks * (sizeof(Chunk) + kChunkVolume * sizeof(MaterialId));
     if (byteLimit < storageCeiling)
         throw std::length_error("column slot cannot cover bounded voxel storage");
     const auto started = std::chrono::steady_clock::now();
     BuiltColumn result;
     result.column = column;
-    result.sections.reserve(kColumnSections);
+    result.chunks.resize(verticalChunks * 4);
+    result.sections.reserve(sectionCount);
     const CellCoord base{column.x * kColumnWidth, 0, column.z * kColumnWidth};
     std::array<Color, kHaloArea> tints{};
-    std::vector<MaterialId> samples(kHaloArea * (kHeight + 2), air);
+    std::vector<MaterialId> samples(kHaloArea * static_cast<std::size_t>(height + 2), air);
     int highest = 0;
-    int stoneTop = kHeight;
+    int stoneTop = height;
     for (int z = 0; z < kHaloSide; ++z)
         for (int x = 0; x < kHaloSide; ++x) {
             const auto worldX = base.x + x - 1, worldZ = base.z + z - 1;
-            if (!kWorldSceneBounds.contains({worldX, 0, worldZ})) {
+            if (!world.bounds().contains({worldX, 0, worldZ})) {
                 stoneTop = 0; // World-edge air must still expose the cliff face.
                 continue;
             }
-            const auto terrain = profile_at(worldX, worldZ);
-            const auto tree = nearby_tree(worldX, worldZ, terrain);
+            const auto terrain = world.amplified()
+                                     ? amplified_profile(world.ground_height(worldX, worldZ))
+                                     : profile_at(worldX, worldZ);
+            const auto tree =
+                world.amplified() ? TreeColumn{} : nearby_tree(worldX, worldZ, terrain);
             tints[profile_index(x, z)] = terrain.tint;
             // The lower face of the world is never exposed to play. The
             // mesher's halo continues bedrock there to omit buried faces.
             samples[sample_index(x, -1, z)] = stone;
-            const int top = std::min(kHeight, column_top(worldX, worldZ, terrain, tree));
+            const int top =
+                std::min(height, world.amplified() ? terrain.height
+                                                   : column_top(worldX, worldZ, terrain, tree));
             highest = std::max(highest, top);
             stoneTop = std::min(stoneTop, terrain.height - 3);
             for (int y = 0; y < top; ++y)
-                samples[sample_index(x, y, z)] = scene_voxel({worldX, y, worldZ}, terrain, tree);
+                samples[sample_index(x, y, z)] =
+                    world.amplified() ? amplified_voxel(y, terrain.height)
+                                      : scene_voxel({worldX, y, worldZ}, terrain, tree);
         }
-    for (std::size_t cy = 0; cy < kVerticalChunks; ++cy)
+    for (std::size_t cy = 0; cy < verticalChunks; ++cy)
         for (int cz = 0; cz < 2; ++cz)
             for (int cx = 0; cx < 2; ++cx) {
                 const int ox = cx * kChunkSize + 1, oz = cz * kChunkSize + 1;
@@ -718,7 +774,7 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
                         for (int x = 0; x < kChunkSize; ++x)
                             chunk.set(x, y, z, samples[sample_index(x + ox, y + firstY, z + oz)]);
                 chunk.compact();
-                result.chunks[cy * 4 + cz * 2 + cx] = std::move(chunk);
+                result.chunks[cy * 4 + static_cast<std::size_t>(cz * 2 + cx)] = std::move(chunk);
             }
     const auto meshing = std::chrono::steady_clock::now();
     const auto sample = [&](CellCoord cell) {
@@ -732,7 +788,7 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
         return world.materials()[id].color;
     };
     std::size_t bytes = result.storage_bytes();
-    for (int sy = 0; sy < kHeight / kSectionSize; ++sy) {
+    for (int sy = 0; sy < height / kSectionSize; ++sy) {
         // Empty slabs own no faces. Buried slabs only qualify if the entire
         // horizontal halo and the first row above them are still solid stone.
         if (sy * kSectionSize >= highest || (sy + 1) * kSectionSize < stoneTop)

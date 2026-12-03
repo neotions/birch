@@ -6,6 +6,8 @@ namespace birch {
 
 inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
 inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {4096, 128, 4096}};
+inline constexpr WorldBounds kXtremeBounds{{0, 0, 0}, {65536, 512, 65536}};
+enum class WorldMode { peaceful, mini, xtreme };
 inline constexpr ColumnCoord kMiniColumn{32, 32};
 inline constexpr int kPondSurface = 32;
 
@@ -39,7 +41,13 @@ struct SceneLandmark {
 // coordinates, including when Mini displays a clipped window of the same scene.
 class WorldDefinition {
   public:
-    WorldDefinition();
+    explicit WorldDefinition(WorldMode mode = WorldMode::peaceful);
+    [[nodiscard]] bool amplified() const noexcept {
+        return !heights_.empty();
+    }
+    [[nodiscard]] WorldBounds bounds() const noexcept {
+        return amplified() ? kXtremeBounds : kWorldSceneBounds;
+    }
     [[nodiscard]] int ground_height(std::int64_t x, std::int64_t z) const;
     [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept;
     [[nodiscard]] MaterialId material(CellCoord cell) const;
@@ -55,13 +63,14 @@ class WorldDefinition {
     [[nodiscard]] std::span<const SceneLandmark> landmarks() const noexcept;
 
   private:
+    // The immutable control heights define the entire amplified surface before workers start.
+    std::vector<std::uint16_t> heights_;
     MaterialRegistry materials_;
 };
 
 struct BuiltColumn {
-    BuiltColumn() {} // Default-initialize each explicit Chunk constructor.
     ColumnCoord column;
-    std::array<Chunk, 16> chunks;
+    std::vector<Chunk> chunks;
     std::vector<SectionMesh> sections;
     double sample_ms{}, mesh_ms{};
     [[nodiscard]] std::size_t storage_bytes() const noexcept;

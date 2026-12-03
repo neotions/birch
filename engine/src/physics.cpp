@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -308,10 +309,13 @@ struct CharacterMotor::Impl {
     bool on_ground{false};
 
     Impl(PhysicsWorld::Impl &w, const MotorConfig &c, Vec3 feet) : world(w), config(c) {
-        JPH::RefConst<JPH::Shape> capsule =
-            new JPH::CapsuleShape(0.5F * c.standing_height - c.radius, c.radius);
+        JPH::RefConst<JPH::Shape> body;
+        if (c.flat_foot)
+            body = new JPH::CylinderShape(.5F * c.standing_height, c.radius, .012F);
+        else
+            body = new JPH::CapsuleShape(0.5F * c.standing_height - c.radius, c.radius);
         JPH::RefConst<JPH::Shape> shape = new JPH::RotatedTranslatedShape(
-            JPH::Vec3(0, 0.5F * c.standing_height, 0), JPH::Quat::sIdentity(), capsule);
+            JPH::Vec3(0, 0.5F * c.standing_height, 0), JPH::Quat::sIdentity(), body);
         JPH::CharacterVirtualSettings settings;
         settings.mShape = shape;
         settings.mMaxSlopeAngle = JPH::DegreesToRadians(c.max_slope_deg);
@@ -472,6 +476,11 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     // velocity ownership to the game. Cancel upward speed at ceilings. Preserve
     // horizontal intent against contacts: stair traversal needs that intent.
     v = m.character->GetLinearVelocity();
+    // Keep World stair intent through the steep-contact projection in ExtendedUpdate.
+    if (c.flat_foot && !rejected) {
+        v.SetX(horizontal.GetX());
+        v.SetZ(horizontal.GetZ());
+    }
     if (rejected) {
         v.SetX(0);
         v.SetZ(0);

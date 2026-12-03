@@ -2,8 +2,8 @@
 #include "birch/render.hpp"
 #include "birch/world_play.hpp"
 #include "world_figures.hpp"
+#include "world_menu.hpp"
 #include "world_route.hpp"
-#include "world_settings.hpp"
 #include "world_trace.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -22,7 +22,8 @@ using app::WorldRoute;
 using Clock = std::chrono::steady_clock;
 
 struct Options {
-    bool mini{}, replay{}, sprintReplay{}, tour{};
+    std::optional<WorldMode> mode;
+    bool replay{}, sprintReplay{}, tour{};
     int frames{};
     std::filesystem::path capture, trace;
 };
@@ -31,9 +32,13 @@ Options parse(int argc, char *argv[]) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
-        if (option == "--mini")
-            options.mini = true;
-        else if (option == "--replay")
+        if (option == "--mini" || option == "--xtreme" || option == "--peaceful") {
+            if (options.mode)
+                throw std::invalid_argument("Choose one world mode");
+            options.mode = option == "--mini"     ? WorldMode::mini
+                           : option == "--xtreme" ? WorldMode::xtreme
+                                                  : WorldMode::peaceful;
+        } else if (option == "--replay")
             options.replay = true;
         else if (option == "--sprint-replay") {
             options.replay = true;
@@ -53,7 +58,9 @@ Options parse(int argc, char *argv[]) {
         } else
             throw std::invalid_argument("unknown World option " + std::string(option));
     }
-    if (options.tour && (options.mini || options.replay))
+    if (options.mode == WorldMode::xtreme && (options.tour || options.replay))
+        throw std::invalid_argument("The authored replays require Peaceful Realm or Mini.");
+    if (options.tour && (options.mode == WorldMode::mini || options.replay))
         throw std::invalid_argument("--tour opens the full World by itself");
     return options;
 }
@@ -154,10 +161,21 @@ void print_frames(std::string_view label, std::vector<float> &samples,
 
 int play_world(const Options &options) {
     const auto shaders = shader_path();
-    Renderer renderer(options.mini ? "Birch - Mini" : "Birch - World", shaders, 1280, 800);
-    TerrainVisuals visuals(renderer);
-    WorldPlay play(options.mini, &visuals);
+    Renderer renderer("Birch", shaders, 1280, 800);
     const bool scripted = options.replay || options.tour;
+    WorldMode mode = options.mode.value_or(WorldMode::peaceful);
+    if (!options.mode && !scripted && !options.frames && options.trace.empty() &&
+        options.capture.empty()) {
+        const auto choice = app::choose_mode(renderer);
+        if (!choice)
+            return 0;
+        mode = *choice;
+    }
+    const std::string title(app::mode_name(mode));
+    SDL_SetWindowTitle(renderer.window(), ("Birch - " + title).c_str());
+    app::draw_loading(renderer, title, "Preparing terrain");
+    TerrainVisuals visuals(renderer);
+    WorldPlay play(mode, &visuals);
     std::optional<WorldRoute> route;
     enum class Pass { idle, cold, warm, tour, done };
     Pass pass = options.tour ? Pass::tour : Pass::idle;
@@ -167,6 +185,7 @@ int play_world(const Options &options) {
     if (scripted)
         samples.reserve(24000);
     app::WorldSettings settings;
+    app::SettingEditor editor;
     bool running = true, paused = false, diagnostics = false, jump = false, use = false;
     if (!scripted && !options.frames)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
@@ -211,8 +230,34 @@ int play_world(const Options &options) {
                 yaw += event.motion.xrel * .0024F;
                 pitch = std::clamp(pitch + event.motion.yrel * .0024F, -1.45F, 1.45F);
             }
-            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-                switch (event.key.scancode) {
+            if (paused && editor.field != app::EditField::none) {
+                if (event.type == SDL_EVENT_TEXT_INPUT && editor.input.size() < 25)
+                    editor.input += event.text.text;
+                if (event.type == SDL_EVENT_KEY_DOWN) {
+                    if (event.key.scancode == SDL_SCANCODE_BACKSPACE && !editor.input.empty())
+                        editor.input.pop_back();
+                    if (event.key.scancode == SDL_SCANCODE_ESCAPE)
+                        editor.finish(renderer.window());
+                    if (event.key.scancode == SDL_SCANCODE_RETURN ||
+                        event.key.scancode == SDL_SCANCODE_KP_ENTER)
+                        editor.apply(renderer.window(), fov);
+                }
+                continue;
+            }
+            SDL_Scancode action = SDL_SCANCODE_UNKNOWN;
+            if (paused && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                event.button.button == SDL_BUTTON_LEFT) {
+                constexpr std::array actions{SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1, SDL_SCANCODE_2,
+                                             SDL_SCANCODE_3,      SDL_SCANCODE_4, SDL_SCANCODE_5,
+                                             SDL_SCANCODE_F6,     SDL_SCANCODE_F7};
+                int row = app::MenuLayout(renderer, 8).hit(renderer, event.button, 8);
+                if (row >= 0)
+                    action = actions[static_cast<size_t>(row)];
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
+                action = event.key.scancode;
+            if (action != SDL_SCANCODE_UNKNOWN) {
+                switch (action) {
                 case SDL_SCANCODE_ESCAPE:
                     paused = !paused;
                     jump = use = false;
@@ -223,12 +268,8 @@ int play_world(const Options &options) {
                         settings.showFps = !settings.showFps;
                     break;
                 case SDL_SCANCODE_2:
-                    if (paused) {
-                        settings.nextResolution();
-                        const auto size = settings.sizes[settings.resolution];
-                        if (!SDL_SetWindowSize(renderer.window(), size.width, size.height))
-                            throw std::runtime_error(SDL_GetError());
-                    }
+                    if (paused)
+                        editor.begin(renderer.window(), app::EditField::resolution);
                     break;
                 case SDL_SCANCODE_3:
                     if (paused)
@@ -237,6 +278,10 @@ int play_world(const Options &options) {
                 case SDL_SCANCODE_4:
                     if (paused)
                         settings.nextDistance();
+                    break;
+                case SDL_SCANCODE_5:
+                    if (paused)
+                        editor.begin(renderer.window(), app::EditField::fov);
                     break;
                 case SDL_SCANCODE_SPACE:
                     jump = !paused;
@@ -251,7 +296,8 @@ int play_world(const Options &options) {
                     try {
                         if (trace.active()) {
                             trace.stop();
-                            traceStatus = "Saved " + path_to_utf8(trace.path().filename());
+                            traceStatus = "Saved " + path_to_utf8(trace.path().lexically_proximate(
+                                                         std::filesystem::current_path()));
                             std::cout << "Saved " << path_to_utf8(trace.path()) << std::endl;
                         } else {
                             const auto id = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -343,7 +389,7 @@ int play_world(const Options &options) {
             if (options.replay && pass == Pass::idle && idleTiming &&
                 play.time() - tickStart >= 240) {
                 endPass("idle", stats);
-                route.emplace(app::garden_route(play.definition(), options.mini, true),
+                route.emplace(app::garden_route(play.definition(), mode == WorldMode::mini, true),
                               options.sprintReplay);
                 pass = Pass::cold;
                 lastStop = 0;
@@ -356,11 +402,12 @@ int play_world(const Options &options) {
                 for (const auto landmark : route->visited())
                     std::cout << "Visited " << landmark << '\n';
                 if (pass == Pass::cold) {
-                    if (!options.mini && (!evicted || !returned))
+                    if (mode != WorldMode::mini && (!evicted || !returned))
                         throw std::runtime_error(
                             "World replay did not evict and revisit the garden");
-                    route.emplace(app::garden_route(play.definition(), options.mini, false),
-                                  options.sprintReplay);
+                    route.emplace(
+                        app::garden_route(play.definition(), mode == WorldMode::mini, false),
+                        options.sprintReplay);
                     pass = Pass::warm;
                     lastStop = 0;
                     lastStopTick = play.time();
@@ -387,31 +434,16 @@ int play_world(const Options &options) {
         const auto height = static_cast<float>(renderer.height());
         DrawList scene, ui;
         app::draw_figures(scene, play.figures());
-        const auto eye = play.position() + kWorldEyeOffset;
+        const auto eye = play.eye();
         const auto hover = !paused ? play.hover(eye, aim) : std::nullopt;
         char line[128]{};
         std::snprintf(line, sizeof(line), "%.0f FPS", static_cast<double>(fps));
         if (settings.showFps)
             panel(ui, 14, 14, line);
-        if (!play.ready())
-            panel(ui, 14, 42, "Preparing terrain");
-        else if (paused) {
+        if (paused) {
             ui.rect(0, 0, width, height, {.03F, .06F, .07F, .52F});
-            const float x = width * .5F - 150, y = height * .5F - 85;
-            const auto size = settings.sizes[settings.resolution];
-            const int fpsTarget = settings.targets[settings.target];
-            panel(ui, x, y, "Paused   Esc to resume");
-            panel(ui, x, y + 38,
-                  std::string("1   Show FPS   ") + (settings.showFps ? "On" : "Off"));
-            panel(ui, x, y + 66,
-                  "2   Resolution   " + std::to_string(size.width) + " x " +
-                      std::to_string(size.height));
-            panel(ui, x, y + 94,
-                  "3   Target FPS   " +
-                      (fpsTarget ? std::to_string(fpsTarget) : std::string("Unlimited")));
-            panel(ui, x, y + 122,
-                  "4   Render distance   " + std::to_string(settings.distances[settings.distance]) +
-                      " m");
+            app::draw_settings(ui, renderer, title, settings, editor, fov, trace.active(),
+                               trace.markers());
         } else {
             constexpr Color crosshair{.97F, .98F, .94F, 1};
             ui.rect(width * .5F - 5, height * .5F, 11, 1, crosshair);
@@ -430,7 +462,8 @@ int play_world(const Options &options) {
             history.draw(ui);
         }
         try {
-            trace.frame(traceMarker, options.mini, frames, ms, fov, aim, play, stats, hover);
+            trace.frame(traceMarker, mode == WorldMode::mini, frames, ms, fov, aim, play, stats,
+                        hover);
         } catch (const std::exception &error) {
             if (!options.trace.empty())
                 throw;
@@ -441,9 +474,14 @@ int play_world(const Options &options) {
             panel(ui, 14, height - 30, "REC  F7 marker " + std::to_string(trace.markers()), 1.5F);
         else if (!traceStatus.empty())
             panel(ui, 14, height - 30, traceStatus, 1.5F);
-        renderer.draw(
-            {eye, eye + aim, fov, static_cast<float>(settings.distances[settings.distance])}, scene,
-            ui);
+        if (!play.ready())
+            app::draw_loading(renderer, title,
+                              "Loading spawn columns   " + std::to_string(stats.resident_columns) +
+                                  " ready");
+        else
+            renderer.draw(
+                {eye, eye + aim, fov, static_cast<float>(settings.distances[settings.distance])},
+                scene, ui);
         if (const int target = settings.targets[settings.target])
             std::this_thread::sleep_until(previous + std::chrono::duration<double>(1.0 / target));
         ++frames;
@@ -456,9 +494,9 @@ int play_world(const Options &options) {
         trace.stop();
         std::cout << "Saved " << path_to_utf8(trace.path()) << '\n';
     }
-    std::cout << "World " << (options.mini ? "Mini" : "full") << " driver=" << renderer.driver()
-              << " frames=" << frames << " triangles=" << renderer.triangles()
-              << " garden_evicted=" << evicted << " garden_returned=" << returned << '\n';
+    std::cout << "World " << title << " driver=" << renderer.driver() << " frames=" << frames
+              << " triangles=" << renderer.triangles() << " garden_evicted=" << evicted
+              << " garden_returned=" << returned << '\n';
     return scripted && pass != Pass::done ? 1 : 0;
 }
 
@@ -467,9 +505,9 @@ int play_world(const Options &options) {
 int main(int argc, char *argv[]) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout
-                << "world_playtest [--mini] [--replay | --sprint-replay | --tour] [--frames N] "
-                   "[--capture FILE] [--trace FILE]\n";
+            std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
+                         "--sprint-replay | --tour] [--frames N] "
+                         "[--capture FILE] [--trace FILE]\n";
             return 0;
         }
         return play_world(parse(argc, argv));

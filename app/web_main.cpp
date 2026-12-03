@@ -51,7 +51,7 @@ class WebVisuals final : public ColumnVisuals {
 };
 
 struct Session {
-    explicit Session(bool isMini) : mini(isMini), play(isMini, &visuals) {}
+    explicit Session(WorldMode mode) : mini(mode == WorldMode::mini), play(mode, &visuals) {}
     bool mini;
     WebVisuals visuals;
     WorldPlay play;
@@ -65,9 +65,11 @@ std::unique_ptr<Session> session;
 } // namespace
 
 extern "C" {
-EMSCRIPTEN_KEEPALIVE int birch_start(int mini) {
+EMSCRIPTEN_KEEPALIVE int birch_start(int mode) {
     try {
-        session = std::make_unique<Session>(mini != 0);
+        session = std::make_unique<Session>(mode == 2   ? WorldMode::xtreme
+                                            : mode == 1 ? WorldMode::mini
+                                                        : WorldMode::peaceful);
         return 1;
     } catch (const std::exception &error) {
         report_error(error.what());
@@ -104,7 +106,7 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
         }
         s.figures.vertices.clear();
         app::draw_figures(s.figures, s.play.figures());
-        const auto eye = s.play.position() + kWorldEyeOffset;
+        const auto eye = s.play.eye();
         const auto hover = playing ? s.play.hover(eye, aim) : std::nullopt;
         const auto stats = s.play.terrain().stats();
         draw_frame(s.figures.vertices.data(), s.figures.vertices.size() * sizeof(DrawVertex), eye.x,

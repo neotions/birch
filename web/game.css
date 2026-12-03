@@ -2,7 +2,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; color: #f3f5e9; background: #1c3b36; }
 main { position: fixed; inset: 0; overflow: hidden; background: linear-gradient(#1f85b3, #abe0d6); }
-canvas { width: 100%; height: 100%; display: block; }
+canvas { width: 100%; height: 100%; display: block; object-fit: contain; }
 [hidden] { display: none !important; }
 .hud, #focus, #recording, #menu { position: absolute; background: rgb(12 27 25 / 68%); }
 .hud { top: 1rem; left: 1rem; padding: .25rem .75rem; font-variant-numeric: tabular-nums; }
@@ -32,3 +32,8 @@ button:disabled { opacity: .7; cursor: wait; }
 #reticle::after { width: 1px; height: 11px; }
 #focus { margin: .5rem 1rem; padding: .25rem .6rem; width: max-content; }
 #recording { right: 1rem; top: 1rem; padding: .25rem .65rem; }
+
+#view-settings { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; align-items: end; }
+#view-settings input { display: block; width: 100%; font: inherit; }
+#view-settings button { font-size: .875rem; }
+nav { flex-wrap: wrap; }

@@ -197,12 +197,11 @@ ColumnRuntimeConfig checked_config(ColumnRuntimeConfig config) {
     return config;
 }
 
-WorldBounds checked_bounds(WorldBounds bounds) {
-    if (bounds.min.y != kWorldSceneBounds.min.y || bounds.max.y != kWorldSceneBounds.max.y ||
-        bounds.min.x < kWorldSceneBounds.min.x || bounds.min.z < kWorldSceneBounds.min.z ||
-        bounds.max.x > kWorldSceneBounds.max.x || bounds.max.z > kWorldSceneBounds.max.z ||
-        bounds.min.x % kColumnWidth || bounds.min.z % kColumnWidth || bounds.max.x % kColumnWidth ||
-        bounds.max.z % kColumnWidth)
+WorldBounds checked_bounds(WorldBounds bounds, WorldBounds extent) {
+    if (bounds.min.y != extent.min.y || bounds.max.y != extent.max.y ||
+        bounds.min.x < extent.min.x || bounds.min.z < extent.min.z || bounds.max.x > extent.max.x ||
+        bounds.max.z > extent.max.z || bounds.min.x % kColumnWidth || bounds.min.z % kColumnWidth ||
+        bounds.max.x % kColumnWidth || bounds.max.z % kColumnWidth)
         throw std::invalid_argument("World play bounds must select whole authored columns");
     return bounds;
 }
@@ -248,8 +247,8 @@ struct ColumnRuntime::Impl {
 
     Impl(const WorldDefinition &def, WorldBounds range, PhysicsWorld &physical,
          ColumnVisuals *adapter, ColumnRuntimeConfig tuning)
-        : definition(def), bounds(checked_bounds(range)), physics(physical), visuals(adapter),
-          config(checked_config(tuning)), policy(bounds, config.radii),
+        : definition(def), bounds(checked_bounds(range, def.bounds())), physics(physical),
+          visuals(adapter), config(checked_config(tuning)), policy(bounds, config.radii),
           workers(definition, config, visuals != nullptr) {
         staging.reserve(config.pending_columns);
         update_collider_bytes();
@@ -613,8 +612,8 @@ std::optional<MaterialId> ColumnRuntime::resident_material(CellCoord cell) const
 
 RayQuery ColumnRuntime::visible_ray(Vec3 origin, Vec3 direction, float max_distance) const {
     if (!finite(origin) || !finite(direction) || !std::isfinite(max_distance) || max_distance < 0 ||
-        max_distance > 32.0F || std::abs(origin.x) > 4096.0F || std::abs(origin.y) > 4096.0F ||
-        std::abs(origin.z) > 4096.0F)
+        max_distance > 32.0F || std::abs(origin.x) > 100000.F || std::abs(origin.y) > 4096.0F ||
+        std::abs(origin.z) > 100000.F)
         return {QueryStatus::invalid, {}};
     const CellCoord initial{static_cast<std::int64_t>(std::floor(origin.x / kWorldVoxelSize)),
                             static_cast<std::int64_t>(std::floor(origin.y / kWorldVoxelSize)),

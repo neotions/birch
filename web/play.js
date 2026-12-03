@@ -1,23 +1,39 @@
 import {createDisplay} from './graphics.js';
 
 const el = id => document.getElementById(id);
-const mini = new URLSearchParams(location.search).has('mini');
+const query = new URLSearchParams(location.search);
+const mode = query.has('mini') ? 'mini' : query.has('xtreme') ? 'xtreme' : query.has('world') ? 'full' : null;
+const modeNames = {full:'Peaceful Realm', xtreme:'XTREME Mode', mini:'Mini'};
 const canvas = el('world'), menu = el('menu'), start = el('start'), status = el('status');
-el(mini ? 'mini' : 'full').setAttribute('aria-current', 'page');
-if (mini) {
-    document.title = 'Birch · Mini';
-    el('description').textContent = 'Explore the crossroads garden, birch tree and Cove house across four chunks.';
+if (mode) {
+    el(mode).setAttribute('aria-current','page');
+    document.title = 'Birch · ' + modeNames[mode];
+    el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 × 65,536 × 512 voxels.'}[mode];
+} else {
+    start.hidden = true;
+    for (const node of menu.querySelectorAll('fieldset, .controls, #trace, #marker')) node.hidden = true;
 }
 const standalone = el('standalone');
 standalone.href = location.href;
-const settings = {width:0, target:0, distance:450};
-for (const [id, key] of [['resolution','width'],['target','target'],['distance','distance']])
+const settings = {width:0, height:0, target:0, distance:450};
+for (const [id, key] of [['target','target'],['distance','distance']])
     el(id).onchange = () => { settings[key] = Number(el(id).value); };
 el('show-fps').onchange = () => { el('fps').hidden = !el('show-fps').checked; };
 const keys = new Set();
 let engine, ready = false, playing = false, failed = false, recording = false, diagnostics = false;
 let yaw = .45, pitch = .10, fov = 78, jump = false, water = false, reset = false, mark = false;
 let previous, fps = 0, lastHud = 0;
+
+el('width').value = canvas.clientWidth || 1280;
+el('height').value = canvas.clientHeight || 800;
+el('view-settings').onsubmit = e => {
+    e.preventDefault();
+    settings.width = el('width').valueAsNumber;
+    settings.height = el('height').valueAsNumber;
+    fov = el('fov').valueAsNumber;
+    status.textContent = 'View settings applied.';
+};
+el('marker').onclick = () => { mark = recording; };
 
 function showError(message) {
     failed = true;
@@ -31,8 +47,8 @@ function hud(isReady, columns, jobs, name, detail) {
     if (Boolean(isReady) !== ready) {
         ready = Boolean(isReady);
         start.disabled = !ready;
-        el('trace').hidden = !ready;
-        start.textContent = ready ? 'Play ' + (mini ? 'Mini' : 'World') : 'Preparing terrain…';
+        el('trace').disabled = !ready;
+        start.textContent = ready ? 'Play ' + modeNames[mode] : 'Preparing terrain…';
     }
     el('focus').hidden = !name || !playing;
     if (el('name').textContent !== name) el('name').textContent = name;
@@ -48,13 +64,14 @@ function toggleTrace() {
     if (!engine._birch_trace(recording ? 0 : 1)) return;
     recording = !recording;
     el('recording').hidden = !recording;
-    el('trace').textContent = recording ? 'Download trace' : 'Record trace';
+    el('marker').disabled = !recording;
+    el('trace').textContent = recording ? 'Stop and download CSV' : 'Record CSV trace';
     if (!recording) {
         const file = '/birch-trace.csv', bytes = engine.FS.readFile(file);
         const url = URL.createObjectURL(new Blob([bytes], {type: 'text/csv'}));
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'birch-' + (mini ? 'mini-' : 'world-') + Date.now() + '.csv';
+        a.download = 'birch-' + (mode + '-') + Date.now() + '.csv';
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 60000);
         engine.FS.unlink(file);
@@ -102,8 +119,8 @@ document.addEventListener('keydown', event => {
     case 'Space': jump = true; break;
     case 'KeyE': water = true; break;
     case 'KeyR': reset = true; break;
-    case 'BracketLeft': fov = Math.max(55, fov - 3); break;
-    case 'BracketRight': fov = Math.min(100, fov + 3); break;
+    case 'BracketLeft': fov = Math.max(55, fov - 3); el('fov').value = fov; break;
+    case 'BracketRight': fov = Math.min(100, fov + 3); el('fov').value = fov; break;
     case 'F3': diagnostics = !diagnostics; el('diagnostics').hidden = !diagnostics; break;
     case 'F6': toggleTrace(); break;
     case 'F7': mark = recording; break;
@@ -149,6 +166,6 @@ async function launch() {
     engine.hud = hud;
     engine.showError = showError;
     start.textContent = 'Preparing terrain…';
-    if (engine._birch_start(mini)) requestAnimationFrame(frame);
+    if (engine._birch_start({mini:1,full:0,xtreme:2}[mode])) requestAnimationFrame(frame);
 }
-launch().catch(e => showError(e.message));
+if (mode) launch().catch(e => showError(e.message));

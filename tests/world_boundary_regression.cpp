@@ -235,3 +235,39 @@ TEST(WorldBoundary, MotorSpawnsOnFarGroundAndReturnsToCrossroads) {
     EXPECT_TRUE(play.plot_visible());
     EXPECT_LT(length(play.position() - spawn), .10F);
 }
+
+TEST(WorldBoundary, XtremeUsesTheSameStreamAtFullHeightAndExtent) {
+    WorldPlay play(WorldMode::xtreme);
+    const auto &world = play.definition();
+    ASSERT_TRUE(world.bounds().contains({65535, 511, 65535}));
+    ASSERT_FALSE(world.bounds().contains({65536, 0, 65535}));
+    ASSERT_TRUE(world.npcs().empty());
+    const WorldDefinition second(WorldMode::xtreme);
+    int high = 0, low = 512;
+    for (int z = 32000; z <= 33024; z += 256)
+        for (int x = 32000; x <= 33024; x += 256) {
+            const int h = world.ground_height(x, z);
+            EXPECT_EQ(h, second.ground_height(x, z));
+            high = std::max(h, high);
+            low = std::min(h, low);
+        }
+    EXPECT_GT(high - low, 300);
+    for (auto cell : {CellCoord{32768, 0, 32768}, CellCoord{65531, 0, 65531}}) {
+        cell.y = world.ground_height(cell.x, cell.z);
+        play.teleport(app::road_feet(cell));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+            play.pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ASSERT_TRUE(play.ready());
+        for (int i = 0; i < 60; ++i)
+            play.tick({});
+        EXPECT_TRUE(play.grounded());
+        EXPECT_FALSE(play.plot_visible());
+        auto ray = play.terrain().visible_ray(play.eye(), {0, -1, 0}, 4);
+        EXPECT_TRUE(ray.hit);
+        --cell.y;
+        EXPECT_EQ(play.terrain().resident_material(cell), world.material(cell));
+    }
+}

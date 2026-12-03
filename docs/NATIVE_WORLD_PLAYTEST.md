@@ -1,12 +1,14 @@
 # Native World playtest
 
 Windows x64 is the primary play target. Build `world_playtest` with the
-`windows-release` preset and use the same launcher for both World modes.
+`windows-release` preset and use the same launcher for the realm picker. Select Peaceful Realm, XTREME Mode or Mini.
 
 ```powershell
 py -3 scripts/run.py --world
 py -3 scripts/run.py --world --mini
 ```
+
+XTREME uses a fixed amplified terrain definition spanning 65,536 × 65,536 × 512 voxels. For a direct launch pass `--xtreme` or `--peaceful`. [Developer wiki](../wiki/Home.md)
 
 Mini shows the full World's four spawn-area columns at the same scale. It includes the
 Cove house, crossroads sign, birch, and farm plot. The full world has the three
@@ -32,8 +34,9 @@ entity, garden state, and streaming measurements at those moments. To select a
 filename at launch, pass `--trace PATH` to World. An existing file is preserved.
 
 Hold either Shift key to sprint. Escape pauses and dims the scene. While paused,
-1 toggles FPS, 2 cycles window resolution, 3 cycles the frame-rate cap, and
-4 cycles visible distance. Escape resumes. V-sync configuration is deferred.
+click the settings rows or use their displayed shortcuts. Press 2 to enter
+a custom WIDTHxHEIGHT and 5 to type a vertical FOV. Enter applies the edit.
+The F6 and F7 rows start, save and mark CSV traces. Escape resumes. V-sync configuration is deferred.
 
 Use `scripts/run.py --world --sprint-replay` for repeated, timed garden routes
 with sprint held. Compare with the walking replay on the same hardware.

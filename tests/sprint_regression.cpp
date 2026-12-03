@@ -33,9 +33,12 @@ TEST(WorldSettings, BoundedIndependentChoices) {
     for (int i = 0; i < 4; ++i)
         settings.nextTarget();
     EXPECT_EQ(settings.targets[settings.target], 0);
-    for (int i = 0; i < 3; ++i)
-        settings.nextResolution();
-    EXPECT_EQ(settings.sizes[settings.resolution].width, 1280);
+    const auto size = settings.parseSize("3440x1440");
+    ASSERT_TRUE(size);
+    EXPECT_EQ(size->width, 3440);
+    EXPECT_EQ(size->height, 1440);
+    EXPECT_FALSE(settings.parseSize("1920x1080x"));
+    EXPECT_FALSE(settings.parseSize("0x1080"));
     EXPECT_TRUE(settings.showFps);
 }
 
@@ -77,4 +80,26 @@ TEST(Sprint, StreamedGardenRoundTrip) {
     for (size_t half = 0; half < 2; ++half)
         for (size_t i = 0; i < 6; ++i)
             EXPECT_EQ(play.garden().growthUnits(half, i), control.growthUnits(half, i));
+}
+
+TEST(WorldCamera, SprintAndLandingOffsetsAreBoundedAndSettle) {
+    WorldCameraMotion camera;
+    float peak = 0;
+    for (int i = 0; i < 120; ++i) {
+        camera.advance({.08F, 0, 0}, true, true, {{1, 0, 0}, false, true}, 0, kWorldFixedStep);
+        peak = std::max(peak, std::abs(camera.offset()));
+    }
+    EXPECT_GT(peak, .005F);
+    EXPECT_LE(peak, .012F);
+    for (int i = 0; i < 60; ++i)
+        camera.advance({}, true, true, {}, 0, kWorldFixedStep);
+    EXPECT_NEAR(camera.offset(), 0, .0001F);
+    camera.advance({0, -.05F, 0}, false, false, {}, -6, kWorldFixedStep);
+    camera.advance({}, false, true, {}, 0, kWorldFixedStep);
+    EXPECT_LT(camera.offset(), 0);
+    for (int i = 0; i < 30; ++i) {
+        EXPECT_GE(camera.offset(), -.028F);
+        camera.advance({}, true, true, {}, 0, kWorldFixedStep);
+    }
+    EXPECT_NEAR(camera.offset(), 0, .0001F);
 }

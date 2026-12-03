@@ -3,6 +3,7 @@
 #include "birch/column_runtime.hpp"
 #include "birch/entities.hpp"
 #include "birch/garden.hpp"
+#include "birch/world_camera_motion.hpp"
 #include "birch/world_scene.hpp"
 
 #include <optional>
@@ -38,12 +39,17 @@ class WorldPlay {
   public:
     explicit WorldPlay(bool mini = false, ColumnVisuals *visuals = nullptr,
                        ColumnRuntimeConfig config = {});
+    explicit WorldPlay(WorldMode mode, ColumnVisuals *visuals = nullptr);
+    WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig config);
     void pump();
     void tick(MotorInput input, std::optional<Vec3> use = std::nullopt);
     void teleport(Vec3 feet);
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] bool grounded() const;
+    [[nodiscard]] Vec3 eye() const {
+        return position() + kWorldEyeOffset + Vec3{0, camera_.offset(), 0};
+    }
     [[nodiscard]] GrowthTick time() const noexcept;
     [[nodiscard]] bool plot_visible() const;
     [[nodiscard]] ColumnCoord plot_column() const;
@@ -70,6 +76,7 @@ class WorldPlay {
     std::vector<WorldFigure> figures_;
     GrowthTick tick_{};
     bool plotVisible_{};
+    WorldCameraMotion camera_;
 };
 
 } // namespace birch
