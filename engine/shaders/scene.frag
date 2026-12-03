@@ -4,6 +4,9 @@ layout(location=1) in vec3 vWorld;
 layout(location=2) in float vDistance;
 layout(location=3) in vec3 vNormal;
 layout(location=0) out vec4 outColor;
+#ifndef BIRCH_WEBGL
+layout(set=2,binding=0) uniform sampler2D uiAtlas;
+#endif
 
 const vec3 horizon = vec3(0.66, 0.82, 0.83);
 const vec3 zenith = vec3(0.20, 0.49, 0.72);
@@ -34,6 +37,12 @@ vec3 sky(vec3 ray) {
 }
 
 void main() {
+#ifndef BIRCH_WEBGL
+    if (vDistance < -2.5) {
+        outColor = vec4(vColor.rgb, vColor.a * texture(uiAtlas, vNormal.xy).r);
+        return;
+    }
+#endif
     // Negative distances are the unlit presentation layers, not world geometry.
     if (vDistance < -1.5) { outColor = vec4(sky(vNormal), 1.0); return; }
     if (vDistance < 0.0) { outColor = vColor; return; }

@@ -1,4 +1,11 @@
-:root { color-scheme: dark; font: 100%/1.5 "Segoe UI", system-ui, sans-serif; }
+@font-face {
+  font-family: "Nunito Sans";
+  src: url("./nunito-sans.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 1000;
+  font-display: swap;
+}
+:root { color-scheme: dark; font: 100%/1.5 "Nunito Sans", "Segoe UI", system-ui, sans-serif; }
 * { box-sizing: border-box; }
 body { margin: 0; color: #f3f5e9; background: #1c3b36; }
 main { position: fixed; inset: 0; overflow: hidden; background: linear-gradient(#1f85b3, #abe0d6); }

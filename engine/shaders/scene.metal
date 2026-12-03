@@ -32,6 +32,9 @@ vertex VertexOutput birch_vertex(VertexInput in [[stage_in]],
     out.world = in.position;
     out.normal = in.normal;
     out.viewDistance = frame.params.x > 0.5 ? -frame.params.x : distance(in.position, frame.eye.xyz);
+    if (frame.params.x == 1.0 && in.normal.z < -1.5) {
+        out.viewDistance = -3.0;
+    }
     return out;
 }
 
@@ -63,7 +66,11 @@ float3 sky(float3 ray) {
     return mix(blue, float3(1.0, 0.90, 0.65), max(disk, halo));
 }
 
-fragment float4 birch_fragment(VertexOutput in [[stage_in]]) [[color(0)]] {
+fragment float4 birch_fragment(VertexOutput in [[stage_in]], texture2d<float> uiAtlas [[texture(0)]],
+                               sampler uiSampler [[sampler(0)]]) [[color(0)]] {
+    if (in.viewDistance < -2.5) {
+        return float4(in.color.rgb, in.color.a * uiAtlas.sample(uiSampler, in.normal.xy).r);
+    }
     if (in.viewDistance < -1.5) { return float4(sky(in.normal), 1.0); }
     if (in.viewDistance < 0.0) { return in.color; }
     float3 n = normalize(in.normal + float3(0.0001));

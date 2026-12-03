@@ -13,4 +13,5 @@ void main() {
     vWorld = position;
     vNormal = normal;
     vDistance = frame.params.x > 0.5 ? -frame.params.x : distance(position, frame.eye.xyz);
+    if (frame.params.x == 1.0 && normal.z < -1.5) vDistance = -3.0;
 }

@@ -5,6 +5,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 struct SDL_Window;
 namespace birch {
@@ -15,7 +16,10 @@ struct CameraView {
     float far_distance = 450;
 };
 struct DrawList {
+    enum class TextStyle { legacy, nunito };
     std::vector<DrawVertex> vertices;
+    TextStyle text_style = TextStyle::legacy;
+    float text_width(std::string_view text, float scale) const noexcept;
     void box(Vec3 minimum, Vec3 size, Color color);
     void ring(Vec3 center, float radius, float thickness, Color color, bool vertical = true);
     void rect(float x, float y, float w, float h, Color color);

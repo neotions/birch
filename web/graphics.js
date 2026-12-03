@@ -74,7 +74,7 @@ export async function createDisplay(canvas, settings) {
     if (!response.ok) throw new Error('Could not load the Birch scene shader.');
     // Reuse the shipped lighting and fog. GLSL ES assigns fragment inputs by name.
     const fragmentSource = (await response.text())
-        .replace('#version 450', '#version 300 es\nprecision highp float;')
+        .replace('#version 450', '#version 300 es\nprecision highp float;\n#define BIRCH_WEBGL 1')
         .replace(/layout\(location=\d+\) in /g, 'in ');
     const program = gl.createProgram();
     gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertexSource));
