@@ -12,6 +12,8 @@ Click a realm or press its number. The loading screen stays up while workers pre
 
 ## Settings and recording
 
+World-space XYZ appears opposite FPS. During play, F3 toggles diagnostics and lists frame/streaming counters, reported hardware, and coefficient-driven garden state. Engine-accounted GPU payload is not physical VRAM. See the [font shortlist](../docs/BIRCH_TYPOGRAPHY.md).
+
 Press Escape to open settings. Click **Resolution**, type a window size such as `2560x1440` and press Enter. **Field of view** accepts a vertical angle from 55 to 100 degrees. Escape cancels an edit. In the browser, enter width and height separately and click **Apply view settings**.
 
 1. Click **Start CSV trace** in the native settings or press F6. Resume and walk the route.
