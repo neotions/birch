@@ -1,4 +1,5 @@
 #pragma once
+#include "birch/distant_terrain.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -9,7 +10,7 @@ namespace birch::app {
 enum class TerrainQuality : std::size_t { standard, high, ultra };
 inline constexpr std::array<std::string_view, 3> terrainQualityNames{"Standard", "High", "Ultra"};
 inline constexpr std::array<std::string_view, 3> terrainQualityKeys{"standard", "high", "ultra"};
-inline constexpr std::array terrainQualityDistance{450, 900, 1600};
+inline constexpr std::array terrainQualityDistance{450, 900, kMaxTerrainDrawDistance};
 inline constexpr std::array<std::string_view, 4> hazeNames{"Normal", "Light", "Clear", "Off"};
 inline constexpr std::array hazeScale{1.F, .42F, .27F, 0.F};
 inline constexpr std::size_t quality_index(TerrainQuality quality) {
@@ -50,7 +51,8 @@ struct WorldSettings {
         return size;
     }
     static constexpr std::array targets{0, 30, 60, 120};
-    static constexpr int minRenderDistance = 24, maxRenderDistance = 2048;
+    static constexpr int minRenderDistance = kMinTerrainDrawDistance;
+    static constexpr int maxRenderDistance = kMaxTerrainDrawDistance;
     static constexpr int defaultRenderDistance = 450;
     static std::optional<int> parseRenderDistance(std::string_view text) {
         const int metres = number(text);

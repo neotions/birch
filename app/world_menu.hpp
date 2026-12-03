@@ -224,7 +224,7 @@ enum class EditField { none, resolution, renderDistance, fov };
 inline constexpr std::array resolutions{
     WorldSettings::Size{1280, 720}, WorldSettings::Size{1600, 900}, WorldSettings::Size{1920, 1080},
     WorldSettings::Size{2560, 1440}, WorldSettings::Size{3840, 2160}};
-inline constexpr std::array viewDistances{24, 48, 96, 450, 1024, 2048};
+inline constexpr std::array viewDistances{24, 48, 96, 450, 1024, 2048, WorldSettings::maxRenderDistance};
 inline constexpr std::array viewFovs{65, 78, 90, 100};
 
 inline std::string size_label(int w, int h) {

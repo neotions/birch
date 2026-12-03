@@ -11,6 +11,8 @@ namespace birch {
 
 // 8 x 8 ordinary columns per GPU buffer. Each owns a contiguous range;
 // independently gated risers connect two coarse columns within the patch.
+inline constexpr int kMinTerrainDrawDistance = 24;
+inline constexpr int kMaxTerrainDrawDistance = 4096;
 inline constexpr int kDistantPatchSide = 8;
 inline constexpr int kDistantSampleStep = 32;
 inline constexpr std::uint32_t kDistantColumnVertices =
