@@ -63,13 +63,18 @@ main:has(#menu:not([hidden]))::after {
 .fps-setting { display: flex; justify-content: space-between; align-items: center; }
 .menu-selects, .trace-actions { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
 #menu input, #menu select { color: inherit; accent-color: #c7dfaa; font: inherit; }
-#menu input[type="number"], #menu select { background: #132620;
+#menu input[type="number"], #distance, #menu select { background: #132620;
   border: 1px solid #5b7565; border-radius: .3rem; padding: .25rem; }
-#view-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+#view-settings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .4rem; align-items: end; }
 #view-settings input { display: block; width: 100%; }
+#distance-hint { grid-column: span 3; color: #c5d6c6; line-height: 1.3; }
+#distance[aria-invalid="true"] { border-color: #e2ab87; }
 #view-settings button { font-size: .83rem; white-space: nowrap; }
-@media (max-width: 430px) { #view-settings button { grid-column: 1 / -1; } }
+@media (max-width: 430px) {
+  #view-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #distance-hint, #view-settings button { grid-column: 1 / -1; }
+}
 .controls { color: #c5d6c6; }
 .controls summary { cursor: pointer; width: fit-content; }
 .controls p { margin: .35rem 0 0; line-height: 1.6; }

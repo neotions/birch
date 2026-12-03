@@ -338,7 +338,7 @@ int play_world(const Options &options) {
                         editor.finish(renderer.window());
                     if (event.key.scancode == SDL_SCANCODE_RETURN ||
                         event.key.scancode == SDL_SCANCODE_KP_ENTER)
-                        editor.apply(renderer.window(), fov);
+                        editor.apply(renderer.window(), settings, fov);
                 }
                 continue;
             }
@@ -376,7 +376,7 @@ int play_world(const Options &options) {
                     break;
                 case SDL_SCANCODE_4:
                     if (paused)
-                        settings.nextDistance();
+                        editor.begin(renderer.window(), app::EditField::renderDistance);
                     break;
                 case SDL_SCANCODE_5:
                     if (paused)
@@ -578,9 +578,8 @@ int play_world(const Options &options) {
                               "Loading spawn columns   " + std::to_string(stats.resident_columns) +
                                   " ready");
         else
-            renderer.draw(
-                {eye, eye + aim, fov, static_cast<float>(settings.distances[settings.distance])},
-                scene, ui);
+            renderer.draw({eye, eye + aim, fov, static_cast<float>(settings.renderDistance)}, scene,
+                          ui);
         if (const int target = settings.targets[settings.target])
             std::this_thread::sleep_until(previous + std::chrono::duration<double>(1.0 / target));
         ++frames;

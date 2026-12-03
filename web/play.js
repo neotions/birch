@@ -15,8 +15,14 @@ if (mode) {
 const standalone = el('standalone');
 standalone.href = location.href;
 const settings = {width:0, height:0, target:0, distance:450};
-for (const [id, key] of [['target','target'],['distance','distance']])
-    el(id).onchange = () => { settings[key] = Number(el(id).value); };
+el('target').onchange = () => { settings.target = Number(el('target').value); };
+const minDistance = 24, maxDistance = 2048;
+const distance = el('distance'), distanceHint = el('distance-hint');
+function updateDistanceHint() {
+    distanceHint.textContent = minDistance + '–' + maxDistance + ' m · ' +
+        settings.distance + ' m applied. Visibility only.';
+}
+updateDistanceHint();
 el('show-fps').onchange = () => { el('fps').hidden = !el('show-fps').checked; };
 const keys = new Set();
 let engine, ready = false, playing = false, failed = false, recording = false, diagnostics = false;
@@ -41,11 +47,22 @@ el('width').value = canvas.clientWidth || 1280;
 el('height').value = canvas.clientHeight || 800;
 el('view-settings').onsubmit = e => {
     e.preventDefault();
+    const metres = /^[0-9]+$/.test(distance.value) ? Number(distance.value) : NaN;
+    if (!Number.isInteger(metres) || metres < minDistance || metres > maxDistance) {
+        status.textContent = 'Enter a whole render distance from ' + minDistance + ' to ' + maxDistance + ' m.';
+        distance.setAttribute('aria-invalid', 'true');
+        distance.focus();
+        return;
+    }
+    distance.removeAttribute('aria-invalid');
+    settings.distance = metres; // Only the WebGL camera's far clip uses this setting.
+    updateDistanceHint();
     settings.width = el('width').valueAsNumber;
     settings.height = el('height').valueAsNumber;
     fov = el('fov').valueAsNumber;
     status.textContent = 'View settings applied.';
 };
+distance.oninput = () => { distance.removeAttribute('aria-invalid'); };
 el('marker').onclick = () => { mark = recording; };
 
 function showError(message) {

@@ -141,8 +141,12 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer) {
     }
 }
 
+inline std::string distance_range() {
+    return std::to_string(WorldSettings::minRenderDistance) + "-" +
+           std::to_string(WorldSettings::maxRenderDistance) + " m";
+}
 
-enum class EditField { none, resolution, fov };
+enum class EditField { none, resolution, renderDistance, fov };
 class SettingEditor {
   public:
     EditField field{};
@@ -157,7 +161,7 @@ class SettingEditor {
         field = EditField::none;
         SDL_StopTextInput(window);
     }
-    void apply(SDL_Window *window, float &fov) {
+    void apply(SDL_Window *window, WorldSettings &settings, float &fov) {
         if (field == EditField::resolution) {
             const auto size = WorldSettings::parseSize(input);
             if (!size) {
@@ -168,6 +172,13 @@ class SettingEditor {
                 message = SDL_GetError();
                 return;
             }
+        } else if (field == EditField::renderDistance) {
+            const auto metres = WorldSettings::parseRenderDistance(input);
+            if (!metres) {
+                message = "Enter a whole distance in " + distance_range();
+                return;
+            }
+            settings.renderDistance = *metres;
         } else {
             const auto value = WorldSettings::number(input);
             if (value < 55 || value > 100) {
@@ -205,19 +216,23 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
                                               : std::to_string(w) + " x " + std::to_string(h));
     const int cap = settings.targets[settings.target];
     row(3, "Target FPS", "3", cap ? std::to_string(cap) : "Unlimited");
-    row(4, "Render distance", "4", std::to_string(settings.distances[settings.distance]) + " m");
+    row(4, "Render distance", "4",
+        editor.field == EditField::renderDistance ? editor.input + "_"
+                                                  : std::to_string(settings.renderDistance) + " m");
     row(5, "Field of view", "5",
         editor.field == EditField::fov ? editor.input + "_"
                                        : std::to_string(static_cast<int>(fov)) + " deg");
     row(6, recording ? "Stop and save trace" : "Start CSV trace", "F6");
     row(7, "Mark trace", "F7", std::to_string(markers));
-    const auto hint = editor.field == EditField::none
-                          ? "Click a setting or use its shortcut"
-                          : editor.message.empty() ? "Enter to apply   |   Esc to cancel"
-                                                   : editor.message;
+    std::string hint = "Click or press a shortcut | 4 sets camera range";
+    if (!editor.message.empty() && editor.field != EditField::none)
+        hint = editor.message;
+    else if (editor.field == EditField::renderDistance)
+        hint = std::to_string(settings.renderDistance) + " m now | " + distance_range() + " | Enter / Esc";
+    else if (editor.field != EditField::none)
+        hint = "Enter to apply   |   Esc to cancel";
     // Keep driver error messages within the visible panel.
-    const std::string message(hint);
-    const auto line = message.size() > 50 ? message.substr(0, 47) + "..." : message;
+    const auto line = hint.size() > 50 ? hint.substr(0, 47) + "..." : hint;
     menu_text(ui, menu, 18, MenuLayout::header + 8 * settingsStep + 7, line, 1.4F, menuMuted);
 }
 

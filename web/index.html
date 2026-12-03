@@ -28,12 +28,14 @@
         <label class="fps-setting"><span>Show FPS</span><input id="show-fps" type="checkbox" checked></label>
         <div class="menu-selects">
           <label>Target FPS <select id="target"><option value="0">Display rate</option><option>30</option><option>60</option><option>120</option></select></label>
-          <label>Render distance <select id="distance"><option>24</option><option>48</option><option>96</option><option selected>450</option></select> m</label>
         </div>
         <form id="view-settings">
           <label>Width <input id="width" type="number" min="320" max="8192" required></label>
           <label>Height <input id="height" type="number" min="180" max="8192" required></label>
           <label>FOV (&deg;) <input id="fov" type="number" min="55" max="100" value="78" required></label>
+          <label>Distance (m) <input id="distance" type="text" inputmode="numeric" maxlength="4"
+            value="450" required aria-describedby="distance-hint"></label>
+          <small id="distance-hint">24–2048 m &middot; 450 m applied. Visibility only.</small>
           <button type="submit">Apply view</button>
         </form>
       </fieldset>

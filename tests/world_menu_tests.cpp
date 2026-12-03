@@ -1,9 +1,24 @@
 #include "../app/menu_layout.hpp"
-#include <gtest/gtest.h>
+#include "../app/world_settings.hpp"
 #include <array>
+#include <gtest/gtest.h>
+#include <string>
 
 namespace {
 using birch::app::MenuLayout;
+using birch::app::WorldSettings;
+
+TEST(WorldMenu, AcceptsWholeRenderDistancesOnlyWithinClipRange) {
+    EXPECT_EQ(WorldSettings{}.renderDistance, 450);
+    for (const char *distance : {"24", "48", "96", "327", "450", "2048"}) {
+        const auto parsed = WorldSettings::parseRenderDistance(distance);
+        ASSERT_TRUE(parsed);
+        EXPECT_EQ(*parsed, std::stoi(distance));
+    }
+    for (const char *distance :
+         {"", "23", "2049", "-24", "+24", "96.5", "3e2", " 96", "96m", "9999999999999"})
+        EXPECT_FALSE(WorldSettings::parseRenderDistance(distance)) << distance;
+}
 
 TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
     for (const auto size : {std::array{640.F, 360.F}, std::array{1280.F, 800.F},
@@ -27,4 +42,4 @@ TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
         }
     }
 }
-}
+} // namespace

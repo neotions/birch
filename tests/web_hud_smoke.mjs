@@ -7,6 +7,8 @@ const handlers = new Map(), elements = new Map();
 const element = id => {
     if (!elements.has(id)) elements.set(id, {
         hidden: false, textContent: '', querySelectorAll: () => [], addEventListener() {},
+        attributes: {}, setAttribute(key, value) { this.attributes[key] = value; },
+        removeAttribute(key) { delete this.attributes[key]; }, focus() {},
     });
     return elements.get(id);
 };
@@ -37,4 +39,23 @@ assert.match(element('diagnostics').textContent, /adapter not disclosed/);
 assert.equal(element('water-action').hidden, true);
 handlers.get('keydown')({code:'F3', preventDefault(){}});
 assert.equal(element('diagnostics').hidden, true);
-console.log('Browser HUD contract passed.');
+const submitView = () => element('view-settings').onsubmit({preventDefault(){}});
+const activeDistance = () => vm.runInContext('settings.distance', context);
+assert.equal(activeDistance(), 450);
+for (const value of ['24','48','96','327','450','2048']) {
+    element('distance').value = value;
+    submitView();
+    assert.equal(activeDistance(), Number(value));
+    assert.match(element('distance-hint').textContent, new RegExp(value + ' m applied'));
+}
+for (const value of ['','23','2049','96.5','3e2','+24',' 96','96m']) {
+    element('distance').value = value;
+    submitView();
+    assert.equal(activeDistance(), 2048);
+    assert.equal(element('distance').attributes['aria-invalid'], 'true');
+}
+element('distance').value = '500';
+submitView();
+assert.equal(activeDistance(), 500);
+assert.equal(element('distance').attributes['aria-invalid'], undefined);
+console.log('Browser HUD and render-distance contracts passed.');

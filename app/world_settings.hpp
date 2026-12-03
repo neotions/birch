@@ -26,14 +26,20 @@ struct WorldSettings {
         return size;
     }
     static constexpr std::array targets{0, 30, 60, 120};
-    static constexpr std::array distances{24, 48, 96, 450};
+    static constexpr int minRenderDistance = 24, maxRenderDistance = 2048;
+    static constexpr int defaultRenderDistance = 450;
+    static std::optional<int> parseRenderDistance(std::string_view text) {
+        const int metres = number(text);
+        if (metres < minRenderDistance || metres > maxRenderDistance)
+            return {};
+        return metres;
+    }
     bool showFps{true};
-    size_t target{}, distance{3};
+    std::size_t target{};
+    // Camera clip only. ColumnRuntime intentionally owns residency separately.
+    int renderDistance{defaultRenderDistance};
     void nextTarget() {
         target = (target + 1) % targets.size();
-    }
-    void nextDistance() {
-        distance = (distance + 1) % distances.size();
     }
 };
 } // namespace birch::app
