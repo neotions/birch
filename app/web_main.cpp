@@ -138,8 +138,13 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
         s.figures.vertices.clear();
         app::draw_figures(s.figures, s.play.figures());
         const auto eye = s.play.eye();
-        if (!s.mini)
+        std::size_t transitionBytes = 0;
+        if (!s.mini) {
             s.visuals.distant.update(s.play.definition(), eye, distance);
+            const auto bridges = s.visuals.distant.detail_bridges(s.play.definition());
+            s.figures.vertices.insert(s.figures.vertices.end(), bridges.begin(), bridges.end());
+            transitionBytes = bridges.size_bytes();
+        }
         const auto hover = playing ? s.play.hover(eye, aim) : std::nullopt;
         const auto stats = s.play.terrain().stats();
         draw_frame(s.figures.vertices.data(), s.figures.vertices.size() * sizeof(DrawVertex), eye.x,
@@ -172,7 +177,8 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
                        visiblePrompt ? hover->name.size() : 0, detail.c_str(), canWater, coords.c_str(),
                        diagnostics.c_str());
         s.trace.frame(mark != 0, s.mini, s.frames++, static_cast<float>(ms), fov, aim, s.play,
-                      stats, hover);
+                      stats, hover, {distance, 2, 2, s.visuals.distant.patch_count(),
+                                    s.visuals.distant.stats().resident_bytes, transitionBytes});
         return 1;
     } catch (const std::exception &error) {
         report_error(error.what());

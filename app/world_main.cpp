@@ -35,8 +35,10 @@ struct Options {
     std::optional<WorldMode> mode;
     bool replay{}, sprintReplay{}, tour{}, diagnostics{};
     std::string_view captureMenu;
-    std::optional<int> renderDistance;
-    DistantLod distantLod{DistantLod::alpha};
+    std::optional<int> renderDistance, detailRadius, streamWorkers, uploadMiB;
+    std::optional<DistantLod> distantLod;
+    app::TerrainQuality terrainQuality{app::TerrainQuality::standard};
+    std::optional<std::size_t> haze;
     bool nearOnly{}, ridgeView{};
     int frames{};
     std::filesystem::path capture, trace;
@@ -65,7 +67,29 @@ Options parse(int argc, char *argv[]) {
             options.ridgeView = true;
         else if (option == "--near-only")
             options.nearOnly = true;
-        else if (option == "--distant-lod" && i + 1 < argc) {
+        else if (option == "--terrain-quality" && i + 1 < argc) {
+            const auto quality = app::parse_terrain_quality(argv[++i]);
+            if (!quality)
+                throw std::invalid_argument("--terrain-quality requires standard, high, or ultra");
+            options.terrainQuality = *quality;
+        } else if ((option == "--detail-radius" || option == "--stream-workers" ||
+                    option == "--upload-mib") && i + 1 < argc) {
+            const auto value = app::WorldSettings::number(argv[++i]);
+            const int minimum = option == "--upload-mib" ? 1 : 2;
+            const int maximum = option == "--stream-workers" ? 16 : 8;
+            if (value < minimum || value > maximum)
+                throw std::invalid_argument(std::string(option) + " is outside the supported range");
+            if (option == "--detail-radius") options.detailRadius = value;
+            else if (option == "--stream-workers") options.streamWorkers = value;
+            else options.uploadMiB = value;
+        } else if (option == "--haze" && i + 1 < argc) {
+            const std::string_view mode = argv[++i];
+            if (mode == "normal") options.haze = 0;
+            else if (mode == "light") options.haze = 1;
+            else if (mode == "clear") options.haze = 2;
+            else if (mode == "off") options.haze = 3;
+            else throw std::invalid_argument("--haze requires normal, light, clear, or off");
+        } else if (option == "--distant-lod" && i + 1 < argc) {
             const std::string_view mode = argv[++i];
             if (mode == "alpha")
                 options.distantLod = DistantLod::alpha;
@@ -289,21 +313,43 @@ void print_frames(std::string_view label, std::vector<float> &samples,
     samples.clear();
 }
 
+ColumnRuntimeConfig terrain_config(WorldMode mode, app::TerrainQuality quality) {
+    auto config = WorldPlay::default_config(mode);
+    if (quality == app::TerrainQuality::standard)
+        return config;
+    constexpr std::size_t MiB = 1024U * 1024U;
+    const bool ultra = quality == app::TerrainQuality::ultra;
+    // Keep the collision-ready radius unchanged. Higher presets buy visual
+    // residency and CPU throughput, not a larger synchronized physics world.
+    config.radii.prefetch = ultra ? 6 : 4;
+    config.radii.retain = ultra ? 7 : 5;
+    config.workers = app::terrain_workers(quality, std::thread::hardware_concurrency());
+    config.pending_columns = 2 * config.workers;
+    config.resident_bytes = (ultra ? 2048 : 1024) * MiB;
+    config.gpu_bytes = (ultra ? 1536 : 768) * MiB;
+    config.upload_bytes = (ultra ? 4 : 2) * MiB;
+    return config;
+}
+
 int play_world(const Options &options) {
     const auto shaders = shader_path();
     Renderer renderer("Birch Alpha " BIRCH_VERSION, shaders, 1280, 800);
     // Use the same draw path as the live launcher for offscreen visual checks.
     if (options.captureMenu == "picker") {
-        app::draw_picker(renderer, app::menu_layout(renderer, 3, app::realmStep));
+        app::draw_picker(renderer, app::menu_layout(renderer, app::pickerRows, app::realmStep),
+                         options.terrainQuality,
+                         static_cast<std::size_t>(options.streamWorkers.value_or(0)));
         renderer.capture(options.capture);
         return 0;
     }
     const bool capturePause = options.captureMenu == "pause" || options.captureMenu == "distance";
     const bool scripted = options.replay || options.tour;
     WorldMode mode = options.mode.value_or(WorldMode::peaceful);
+    auto quality = options.terrainQuality;
+    auto workerChoice = static_cast<std::size_t>(options.streamWorkers.value_or(0));
     if (!options.mode && !scripted && !options.frames && options.trace.empty() &&
         options.capture.empty()) {
-        const auto choice = app::choose_mode(renderer);
+        const auto choice = app::choose_mode(renderer, quality, workerChoice);
         if (!choice)
             return 0;
         mode = *choice;
@@ -311,8 +357,26 @@ int play_world(const Options &options) {
     const std::string title(app::mode_name(mode));
     SDL_SetWindowTitle(renderer.window(), ("Birch Alpha " BIRCH_VERSION " - " + title).c_str());
     app::draw_loading(renderer, title, "Preparing terrain");
-    TerrainVisuals visuals(renderer, options.distantLod);
-    WorldPlay play(mode, &visuals);
+    const auto distantLod = options.distantLod.value_or(
+        quality == app::TerrainQuality::standard ? DistantLod::alpha : DistantLod::stepped);
+    TerrainVisuals visuals(renderer, distantLod);
+    auto tuning = terrain_config(mode, quality);
+    constexpr std::size_t MiB = 1024U * 1024U;
+    if (options.detailRadius) {
+        tuning.radii.prefetch = *options.detailRadius;
+        tuning.radii.retain = *options.detailRadius + 1;
+        if (*options.detailRadius > 2) {
+            tuning.resident_bytes = 2048 * MiB;
+            tuning.gpu_bytes = 1536 * MiB;
+        }
+    }
+    if (workerChoice) {
+        tuning.workers = workerChoice;
+        tuning.pending_columns = 2 * tuning.workers;
+    }
+    if (options.uploadMiB)
+        tuning.upload_bytes = static_cast<std::size_t>(*options.uploadMiB) * MiB;
+    WorldPlay play(mode, &visuals, tuning);
     std::optional<WorldRoute> route;
     enum class Pass { idle, cold, warm, tour, done };
     Pass pass = options.tour ? Pass::tour : Pass::idle;
@@ -322,8 +386,9 @@ int play_world(const Options &options) {
     if (scripted)
         samples.reserve(24000);
     app::WorldSettings settings;
-    if (options.renderDistance)
-        settings.renderDistance = *options.renderDistance;
+    settings.renderDistance = options.renderDistance.value_or(
+        app::terrainQualityDistance[app::quality_index(quality)]);
+    settings.haze = options.haze.value_or(app::quality_index(quality));
     app::SettingEditor editor;
     bool running = true, paused = capturePause, diagnostics = options.diagnostics, jump = false,
          use = false;
@@ -415,6 +480,10 @@ int play_world(const Options &options) {
                 case SDL_SCANCODE_5:
                     if (paused)
                         editor.open_choice(5, renderer, settings, fov);
+                    break;
+                case SDL_SCANCODE_6:
+                    if (paused)
+                        editor.open_choice(8, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_SPACE:
                     jump = !paused;
@@ -569,9 +638,13 @@ int play_world(const Options &options) {
         auto ui = app::make_world_ui();
         app::draw_figures(scene, play.figures());
         const auto eye = play.eye();
+        std::size_t transitionBytes = 0;
         if (mode != WorldMode::mini && !options.nearOnly) {
             const auto before = Clock::now();
             visuals.distant.update(play.definition(), eye, settings.renderDistance);
+            const auto bridges = visuals.distant.detail_bridges(play.definition());
+            scene.vertices.insert(scene.vertices.end(), bridges.begin(), bridges.end());
+            transitionBytes = bridges.size_bytes();
             const auto distantMs =
                 std::chrono::duration<double, std::milli>(Clock::now() - before).count();
             maxDistantMs = std::max(maxDistantMs, distantMs);
@@ -604,7 +677,9 @@ int play_world(const Options &options) {
         }
         try {
             trace.frame(traceMarker, mode == WorldMode::mini, frames, ms, fov, aim, play, stats,
-                        hover);
+                        hover, {settings.renderDistance, tuning.radii.prefetch, tuning.workers,
+                                visuals.distant.patch_count(), visuals.distant.stats().resident_bytes,
+                                transitionBytes});
         } catch (const std::exception &error) {
             if (!options.trace.empty())
                 throw;
@@ -620,7 +695,8 @@ int play_world(const Options &options) {
                               "Loading spawn columns   " + std::to_string(stats.resident_columns) +
                                   " ready");
         else
-            renderer.draw({eye, eye + aim, fov, static_cast<float>(settings.renderDistance)}, scene,
+            renderer.draw({eye, eye + aim, fov, static_cast<float>(settings.renderDistance),
+                           app::hazeScale[settings.haze]}, scene,
                           ui);
         if (const int target = settings.targets[settings.target])
             std::this_thread::sleep_until(previous + std::chrono::duration<double>(1.0 / target));
@@ -635,11 +711,16 @@ int play_world(const Options &options) {
         std::cout << "Saved " << path_to_utf8(trace.path()) << '\n';
     }
     const auto &distantStats = visuals.distant.stats();
-    const char *lodName = options.distantLod == DistantLod::fine      ? "fine"
-                          : options.distantLod == DistantLod::stepped ? "stepped"
+    const char *lodName = distantLod == DistantLod::fine      ? "fine"
+                          : distantLod == DistantLod::stepped ? "stepped"
                                                                        : "alpha";
     std::cout << "World " << title << " driver=" << renderer.driver() << " frames=" << frames
               << " triangles=" << renderer.triangles()
+              << " terrain_quality=" << app::terrainQualityKeys[app::quality_index(quality)]
+              << " detail_columns=" << play.terrain().stats().resident_columns
+              << " detail_radius=" << tuning.radii.prefetch << " workers=" << tuning.workers
+              << " detail_cpu_bytes=" << play.terrain().stats().peak_resident_bytes
+              << " detail_gpu_bytes=" << play.terrain().stats().peak_gpu_bytes
               << " distant_lod=" << lodName << " distant_patches=" << visuals.distant.patch_count()
               << " distant_refined_patches=" << distantStats.refined_patches
               << " distant_resident_bytes=" << distantStats.resident_bytes
@@ -664,6 +745,8 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "
+                         "[--terrain-quality standard|high|ultra] [--haze normal|light|clear|off] "
+                         "[--detail-radius 2-8] [--stream-workers 2-16] [--upload-mib 1-8] "
                          "[--view-distance METRES] [--distant-lod alpha|fine|stepped] "
                          "[--near-only] [--ridge-view] "
                          "[--capture FILE] [--capture-menu picker|pause|distance] [--trace FILE]\n";

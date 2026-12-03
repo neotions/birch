@@ -6,6 +6,29 @@
 #include <optional>
 #include <string_view>
 namespace birch::app {
+enum class TerrainQuality : std::size_t { standard, high, ultra };
+inline constexpr std::array<std::string_view, 3> terrainQualityNames{"Standard", "High", "Ultra"};
+inline constexpr std::array<std::string_view, 3> terrainQualityKeys{"standard", "high", "ultra"};
+inline constexpr std::array terrainQualityDistance{450, 900, 1600};
+inline constexpr std::array<std::string_view, 4> hazeNames{"Normal", "Light", "Clear", "Off"};
+inline constexpr std::array hazeScale{1.F, .42F, .27F, 0.F};
+inline constexpr std::size_t quality_index(TerrainQuality quality) {
+    return static_cast<std::size_t>(quality);
+}
+inline constexpr std::array<std::size_t, 6> terrainWorkerChoices{0, 2, 4, 8, 12, 16};
+inline constexpr std::size_t terrain_workers(TerrainQuality q, unsigned logicalCores) {
+    // Keep enough CPU available for SDL, the render owner, and other apps.
+    const auto usable = std::max(2U, (logicalCores ? logicalCores : 8U) / 2);
+    return q == TerrainQuality::standard ? 2U
+           : q == TerrainQuality::high ? std::min(4U, usable) : std::min(16U, usable);
+}
+inline std::optional<TerrainQuality> parse_terrain_quality(std::string_view name) {
+    const auto it = std::find(terrainQualityKeys.begin(), terrainQualityKeys.end(), name);
+    if (it == terrainQualityKeys.end())
+        return {};
+    return static_cast<TerrainQuality>(it - terrainQualityKeys.begin());
+}
+
 struct WorldSettings {
     struct Size {
         int width, height;
@@ -37,8 +60,9 @@ struct WorldSettings {
     }
     bool showFps{true};
     std::size_t target{};
-    // Camera clip only. ColumnRuntime intentionally owns residency separately.
+    // Camera clip and coarse terrain range. Full-detail residency has its own preset.
     int renderDistance{defaultRenderDistance};
+    std::size_t haze{};
     void nextTarget() {
         target = (target + 1) % targets.size();
     }

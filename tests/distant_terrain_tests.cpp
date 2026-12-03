@@ -267,6 +267,40 @@ TEST(DistantTerrain, MovingRefinedRingDoesNotGrowThePayloadBudget) {
     EXPECT_GE(stats.peak_resident_bytes, stats.resident_bytes);
 }
 
+TEST(DistantTerrain, DetailedEdgeBridgeFollowsPublishedOwnershipAcrossPatchBoundary) {
+    const WorldDefinition world;
+    const auto eye = world.landmarks()[2].position;
+    const auto patch = containing_patch(eye);
+    const ColumnCoord near{patch.x + kDistantPatchSide - 1, patch.z + 2};
+    const ColumnCoord far{near.x + 1, near.z};
+    const auto edgeX = far.x * kColumnWidth;
+    const auto edgeZ = near.z * kColumnWidth;
+    for (const auto lod : {DistantLod::alpha, DistantLod::stepped}) {
+        PatchRecorder sink;
+        sink.stockOnly = false;
+        DistantTerrain range(sink, lod);
+        settle(world, range, sink, eye, 450);
+        const auto count_edge = [&] {
+            const auto bridges = range.detail_bridges(world);
+            return std::count_if(bridges.begin(), bridges.end(), [&](const auto &v) {
+                return voxel(v.position.x) == edgeX && voxel(v.position.z) > edgeZ &&
+                       voxel(v.position.z) < edgeZ + kColumnWidth;
+            });
+        };
+        ASSERT_EQ(count_edge(), 0);
+        range.detail_published(near);
+        const auto first = count_edge();
+        EXPECT_GT(first, 0);
+        EXPECT_EQ(count_edge(), first);
+        range.detail_published(far);
+        EXPECT_EQ(count_edge(), 0);
+        range.detail_removed(far);
+        EXPECT_EQ(count_edge(), first);
+        range.detail_removed(near);
+        EXPECT_EQ(count_edge(), 0);
+    }
+}
+
 TEST(DistantTerrain, ThePondUsesWaterSurfaceNotBedElevation) {
     const WorldDefinition world;
     const auto offset = kWorldSceneCenter - 2048;

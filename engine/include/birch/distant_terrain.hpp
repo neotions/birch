@@ -47,6 +47,9 @@ class DistantTerrain {
     void update(const WorldDefinition &, Vec3 observer, int distanceMetres);
     void detail_published(ColumnCoord);
     void detail_removed(ColumnCoord);
+    // Visual-only transition faces. The interval is invalidated by publication,
+    // eviction, and replacement of coarse terrain.
+    std::span<const DrawVertex> detail_bridges(const WorldDefinition &);
     std::size_t patch_count() const noexcept { return patches_.size(); }
     const DistantTerrainStats &stats() const noexcept { return stats_; }
 
@@ -67,6 +70,10 @@ class DistantTerrain {
         std::size_t bytes{};
         std::array<DistantDrawRange, kDistantColumnsPerPatch> columns{};
         std::vector<Seam> seams;
+        // Each coarse edge records its actual rendered endpoints, including
+        // caps/skirts at a refined patch's perimeter.
+        std::vector<std::array<float, 2>> edge_heights;
+        int edge_step{};
     };
     void adopt(const WorldDefinition &, ColumnCoord, DistantLod);
     void refresh_ranges(ColumnCoord first);
@@ -79,6 +86,8 @@ class DistantTerrain {
     std::size_t next_{};
     std::map<ColumnCoord, Patch> patches_;
     std::set<ColumnCoord> detailed_;
+    std::vector<DrawVertex> bridges_;
+    bool bridges_dirty_{true};
 };
 
 } // namespace birch

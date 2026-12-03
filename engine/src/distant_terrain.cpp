@@ -15,6 +15,11 @@ constexpr float patchMetres = patchCells * kWorldVoxelSize;
 constexpr std::size_t maxPatches = 625; // 2,048 m radius at 170.67 m per patch.
 constexpr std::size_t maxRefined = 9;
 constexpr int retirementsPerFrame = 8;
+constexpr std::array sides{ColumnCoord{-1, 0}, ColumnCoord{1, 0},
+                           ColumnCoord{0, -1}, ColumnCoord{0, 1}};
+auto edge_index(int column, int side, int sample, int samplesPerEdge) {
+    return static_cast<std::size_t>((column * 4 + side) * samplesPerEdge + sample);
+}
 static_assert(kColumnWidth % kDistantSampleStep == 0);
 static_assert(kDistantSampleStep % refinedStep == 0);
 static_assert(kWorldSceneExtent % patchCells == 0 && kXtremeBounds.max.x % patchCells == 0);
@@ -161,6 +166,8 @@ void DistantTerrain::adopt(const WorldDefinition &world, ColumnCoord key, Distan
 
     Patch patch;
     patch.lod = lod;
+    patch.edge_step = step;
+    patch.edge_heights.resize(static_cast<std::size_t>(kDistantColumnsPerPatch * 4 * perColumn));
     std::vector<DrawVertex> vertices;
     vertices.reserve(static_cast<std::size_t>(side * side * 6 * (lod == DistantLod::stepped ? 3 : 1)));
     auto first = [&] { return static_cast<std::uint32_t>(vertices.size()); };
@@ -187,6 +194,15 @@ void DistantTerrain::adopt(const WorldDefinition &world, ColumnCoord key, Distan
                     const auto q = quad(x, z);
                     triangle(q.a, q.b, q.c);
                     triangle(q.c, q.b, q.d);
+                    const int id = column(cx, cz);
+                    const auto edge = [&](int face, int t, SurfaceVertex a, SurfaceVertex b) {
+                        patch.edge_heights[edge_index(id, face, t, perColumn)] =
+                            {a.position.y, b.position.y};
+                    };
+                    if (dx == 0) edge(0, dz, q.a, q.b);
+                    if (dx == perColumn - 1) edge(1, dz, q.c, q.d);
+                    if (dz == 0) edge(2, dx, q.a, q.c);
+                    if (dz == perColumn - 1) edge(3, dx, q.b, q.d);
                     if (stepped && dx + 1 < perColumn)
                         east(q, quad(x + 1, z));
                     if (stepped && dz + 1 < perColumn)
@@ -241,6 +257,13 @@ void DistantTerrain::adopt(const WorldDefinition &world, ColumnCoord key, Distan
     stats_.max_upload_bytes = std::max(stats_.max_upload_bytes, patch.bytes);
     stats_.peak_resident_bytes = std::max(stats_.peak_resident_bytes, stats_.resident_bytes);
     patches_.insert_or_assign(key, std::move(patch));
+    // A far-only patch cannot affect a detailed-to-coarse transition.
+    for (const auto detailed : detailed_)
+        if (detailed.x >= key.x - 1 && detailed.x <= key.x + kDistantPatchSide &&
+            detailed.z >= key.z - 1 && detailed.z <= key.z + kDistantPatchSide) {
+            bridges_dirty_ = true;
+            break;
+        }
     refresh_ranges(key);
 }
 
@@ -279,6 +302,7 @@ void DistantTerrain::update(const WorldDefinition &world, Vec3 eye, int distance
             if (it->second.lod != DistantLod::alpha)
                 --stats_.refined_patches;
             it = patches_.erase(it);
+            bridges_dirty_ = true;
             ++retired;
         }
     }
@@ -321,13 +345,69 @@ void DistantTerrain::update(const WorldDefinition &world, Vec3 eye, int distance
 }
 
 void DistantTerrain::detail_published(ColumnCoord key) {
-    if (detailed_.insert(key).second)
+    if (detailed_.insert(key).second) {
+        bridges_dirty_ = true;
         refresh_ranges(patch_origin(key));
+    }
 }
 
 void DistantTerrain::detail_removed(ColumnCoord key) {
-    if (detailed_.erase(key))
+    if (detailed_.erase(key)) {
+        bridges_dirty_ = true;
         refresh_ranges(patch_origin(key));
+    }
+}
+
+std::span<const DrawVertex> DistantTerrain::detail_bridges(const WorldDefinition &world) {
+    if (!bridges_dirty_)
+        return bridges_;
+    bridges_dirty_ = false;
+    bridges_.clear();
+    for (const auto detail : detailed_) {
+        for (int direction = 0; direction < static_cast<int>(sides.size()); ++direction) {
+            const auto offset = sides[static_cast<std::size_t>(direction)];
+            const ColumnCoord coarse{detail.x + offset.x, detail.z + offset.z};
+            if (detailed_.contains(coarse))
+                continue;
+            const auto origin = patch_origin(coarse);
+            const auto found = patches_.find(origin);
+            if (found == patches_.end())
+                continue;
+            const auto &patch = found->second;
+            const int face = direction ^ 1; // Face of the coarse column pointing toward detail.
+            const auto reverse = sides[static_cast<std::size_t>(face)];
+            const int id = static_cast<int>((coarse.z - origin.z) * kDistantPatchSide +
+                                            coarse.x - origin.x);
+            const int perColumn = kColumnWidth / patch.edge_step;
+            const auto x0 = coarse.x * kColumnWidth + (face == 1 ? kColumnWidth : 0);
+            const auto z0 = coarse.z * kColumnWidth + (face == 3 ? kColumnWidth : 0);
+            const bool alongZ = face < 2;
+            const Vec3 across{static_cast<float>(reverse.x), 0, static_cast<float>(reverse.z)};
+            for (int i = 0; i < kColumnWidth; ++i) {
+                const auto x = x0 + (alongZ ? 0 : i);
+                const auto z = z0 + (alongZ ? i : 0);
+                const auto precise =
+                    world.distant_surface(x + std::min<std::int64_t>(0, reverse.x),
+                                          z + std::min<std::int64_t>(0, reverse.z));
+                const float height = static_cast<float>(precise.height) * kWorldVoxelSize;
+                const auto endpoint = [&](int i1, float y) {
+                    return SurfaceVertex{{static_cast<float>(x + (alongZ ? 0 : i1)) * kWorldVoxelSize,
+                                          y,
+                                          static_cast<float>(z + (alongZ ? i1 : 0)) * kWorldVoxelSize},
+                                         precise.color};
+                };
+                const auto &edge = patch.edge_heights[
+                    edge_index(id, face, i / patch.edge_step, perColumn)];
+                const float interp = static_cast<float>(i % patch.edge_step) /
+                                     static_cast<float>(patch.edge_step);
+                const float delta = 1.F / static_cast<float>(patch.edge_step);
+                add_riser({endpoint(0, std::lerp(edge[0], edge[1], interp)),
+                           endpoint(1, std::lerp(edge[0], edge[1], interp + delta))},
+                          {endpoint(0, height), endpoint(1, height)}, across, bridges_);
+            }
+        }
+    }
+    return bridges_;
 }
 
 void DistantTerrain::refresh_ranges(ColumnCoord first) {

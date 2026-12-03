@@ -48,6 +48,7 @@ class WorldPlay {
     explicit WorldPlay(bool mini = false, ColumnVisuals *visuals = nullptr,
                        ColumnRuntimeConfig config = {});
     explicit WorldPlay(WorldMode mode, ColumnVisuals *visuals = nullptr);
+    static ColumnRuntimeConfig default_config(WorldMode mode);
     WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig config);
     void pump();
     void tick(MotorInput input, std::optional<Vec3> use = std::nullopt);
