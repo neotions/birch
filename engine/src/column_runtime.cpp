@@ -187,8 +187,8 @@ class ColumnWorkers {
 };
 
 ColumnRuntimeConfig checked_config(ColumnRuntimeConfig config) {
-    if (config.workers == 0 || config.workers > 8 || config.pending_columns < config.workers ||
-        config.pending_columns > 16 || config.column_bytes == 0 ||
+    if (config.workers == 0 || config.workers > 16 || config.pending_columns < config.workers ||
+        config.pending_columns > 32 || config.column_bytes == 0 ||
         config.column_bytes > 64U * 1024U * 1024U || config.resident_bytes < config.column_bytes ||
         config.gpu_bytes < config.column_bytes || config.upload_bytes < 3 * sizeof(DrawVertex) ||
         config.collider_changes == 0 || config.commit_budget.count() <= 0 ||

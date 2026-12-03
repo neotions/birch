@@ -293,7 +293,7 @@ struct Renderer::Impl {
         std::unique_ptr<SDL_GPUBuffer, BufferRelease> buffer;
         Vec3 center{};
         float half{};
-        std::array<DistantDrawRange, kDistantPatchSide * kDistantPatchSide> ranges{};
+        std::array<DistantDrawRange, kDistantMaxDrawRanges> ranges{};
         std::size_t rangeCount{};
     };
     std::map<ColumnCoord, TerrainColumn> columns;
@@ -732,24 +732,19 @@ void Renderer::remove_terrain_column(ColumnCoord column) noexcept {
 void Renderer::upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices,
                                     Aabb bounds) {
     auto &i = *impl_;
-    const auto [it, inserted] = i.distant.try_emplace(first, i.gpu);
-    if (!inserted)
-        throw std::logic_error("distant patch already allocated");
-    auto &patch = it->second;
+    Impl::DistantPatch patch(i.gpu);
     const auto half = (bounds.max - bounds.min) * .5F;
     patch.center = bounds.min + half;
     patch.half = std::max({half.x, half.y, half.z});
-    try {
-        SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX,
-                                     static_cast<Uint32>(vertices.size_bytes()), 0};
-        patch.buffer.reset(SDL_CreateGPUBuffer(i.gpu, &info));
-        if (!patch.buffer)
-            fail("distant patch allocation");
-        i.upload_terrain(patch.buffer.get(), 0, vertices);
-    } catch (...) {
-        i.distant.erase(it);
-        throw;
-    }
+    SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX,
+                                 static_cast<Uint32>(vertices.size_bytes()), 0};
+    patch.buffer.reset(SDL_CreateGPUBuffer(i.gpu, &info));
+    if (!patch.buffer)
+        fail("distant patch allocation");
+    i.upload_terrain(patch.buffer.get(), 0, vertices);
+    // Only replace the resident record after submitting the new buffer.
+    // SDL keeps the old buffer alive while any earlier frame uses it.
+    i.distant.insert_or_assign(first, std::move(patch));
 }
 void Renderer::set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges) {
     auto &patch = impl_->distant.at(first);
@@ -830,7 +825,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         fail("render pass");
     FrameUniforms uniform{viewProjection(camera, float(sw) / float(sh)),
                           {camera.eye.x, camera.eye.y, camera.eye.z, 1},
-                          {0, 0, 0, 0}};
+                          {0, camera.haze_scale, 0, 0}};
     const Matrix worldVP = uniform.vp;
     uniform.vp = ortho(float(sw), float(sh));
     uniform.params[0] = 2; // Sky rays are in the normal attribute of the fullscreen quad.

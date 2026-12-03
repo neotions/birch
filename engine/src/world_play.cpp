@@ -76,7 +76,9 @@ std::optional<float> intersect(Aabb box, Vec3 start, Vec3 direction, float far) 
     }
     return near;
 }
-ColumnRuntimeConfig mode_config(WorldMode mode) {
+} // namespace
+
+ColumnRuntimeConfig WorldPlay::default_config(WorldMode mode) {
     ColumnRuntimeConfig config;
     if (mode == WorldMode::xtreme) {
         // A steep 512-high column can expose many more faces in the same footprint.
@@ -87,13 +89,12 @@ ColumnRuntimeConfig mode_config(WorldMode mode) {
     }
     return config;
 }
-} // namespace
 
 WorldPlay::WorldPlay(bool mini, ColumnVisuals *visuals, ColumnRuntimeConfig config)
     : WorldPlay(mini ? WorldMode::mini : WorldMode::peaceful, visuals, config) {}
 
 WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals)
-    : WorldPlay(mode, visuals, mode_config(mode)) {}
+    : WorldPlay(mode, visuals, default_config(mode)) {}
 
 WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig config)
     : definition_(mode),

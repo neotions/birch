@@ -15,6 +15,7 @@ struct CameraView {
     Vec3 eye, target;
     float fov_deg = 78;
     float far_distance = 450;
+    float haze_scale = 1;
 };
 struct DrawList {
     enum class TextStyle { legacy, modern, nunito = modern };

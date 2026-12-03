@@ -31,7 +31,7 @@ vertex VertexOutput birch_vertex(VertexInput in [[stage_in]],
     out.color = in.color;
     out.world = in.position;
     out.normal = in.normal;
-    out.viewDistance = frame.params.x > 0.5 ? -frame.params.x : distance(in.position, frame.eye.xyz);
+    out.viewDistance = frame.params.x > 0.5 ? -frame.params.x : distance(in.position, frame.eye.xyz) * frame.params.y;
     if (frame.params.x == 1.0 && in.normal.z < -1.5) {
         out.viewDistance = -3.0;
     }
