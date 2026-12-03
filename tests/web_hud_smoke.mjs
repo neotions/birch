@@ -38,4 +38,3 @@ assert.equal(element('water-action').hidden, true);
 handlers.get('keydown')({code:'F3', preventDefault(){}});
 assert.equal(element('diagnostics').hidden, true);
 console.log('Browser HUD contract passed.');
-

@@ -11,4 +11,3 @@ The current readable fallback stays until a face is picked. These five can be re
 | **IBM Plex Sans** | A crisp, slightly technical contrast to the scenery, especially for debug readouts. | [Publisher specimen](https://www.ibm.com/plex/) · [License](https://github.com/IBM/plex/blob/master/packages/plex-sans/LICENSE.txt) |
 
 Open [the side-by-side sample](birch-font-specimens.html) locally in a browser. The optional preview fetches the five display fonts from Google Fonts; the game never does. Preview with the same text, sizes and cards. Judge the name first, then the E key and signed coordinates across DPI settings. If two faces feel equally good, use one family with tabular numerals wherever available; do not add a second font just for F3.
-
