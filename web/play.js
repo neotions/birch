@@ -7,8 +7,8 @@ const modeNames = {full:'Peaceful Realm', xtreme:'XTREME Mode', mini:'Mini'};
 const canvas = el('world'), menu = el('menu'), start = el('start'), status = el('status');
 if (mode) {
     el(mode).setAttribute('aria-current','page');
-    document.title = 'Birch · ' + modeNames[mode];
-    el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 × 65,536 × 512 voxels.'}[mode];
+    document.title = 'Birch � ' + modeNames[mode];
+    el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 x 65,536 x 512 voxels.'}[mode];
 } else {
     start.hidden = true;
     for (const node of menu.querySelectorAll('fieldset, .controls, #trace, #marker')) node.hidden = true;
@@ -22,7 +22,21 @@ el('show-fps').onchange = () => { el('fps').hidden = !el('show-fps').checked; };
 const keys = new Set();
 let engine, ready = false, playing = false, failed = false, recording = false, diagnostics = false;
 let yaw = .45, pitch = .10, fov = 78, jump = false, water = false, reset = false, mark = false;
-let previous, fps = 0, lastHud = 0;
+let previous, fps = 0, lastHud = 0, hardware = '';
+const title = el('name'), detailLabel = el('detail'), waterAction = el('water-action');
+const coordinateLabel = el('coordinates'), diagnosticLabel = el('diagnostics');
+
+function browserHardware() {
+    // Browsers may conceal adapter and system details. Do not infer VRAM.
+    const gl = canvas.getContext('webgl2');
+    const debug = gl?.getExtension('WEBGL_debug_renderer_info');
+    const adapter = debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL);
+    const cpu = navigator.hardwareConcurrency;
+    const ram = navigator.deviceMemory;
+    return 'WebGL 2 | ' + (adapter || 'adapter not disclosed') + '\n' +
+        (cpu > 0 ? cpu + ' logical CPU reported' : 'CPU count not disclosed') + ' | ' +
+        (ram > 0 ? '~' + ram + ' GiB device RAM reported' : 'device RAM not disclosed');
+}
 
 el('width').value = canvas.clientWidth || 1280;
 el('height').value = canvas.clientHeight || 800;
@@ -43,20 +57,24 @@ function showError(message) {
     status.textContent = message;
 }
 
-function hud(isReady, columns, jobs, name, detail) {
+function hud(isReady, name, detail, canWater, coordinates, runtime) {
     if (Boolean(isReady) !== ready) {
         ready = Boolean(isReady);
         start.disabled = !ready;
         el('trace').disabled = !ready;
-        start.textContent = ready ? 'Play ' + modeNames[mode] : 'Preparing terrain…';
+        start.textContent = ready ? 'Play ' + modeNames[mode] : 'Preparing terrain.';
     }
     el('focus').hidden = !name || !playing;
-    if (el('name').textContent !== name) el('name').textContent = name;
-    if (el('detail').textContent !== detail) el('detail').textContent = detail;
+    if (title.textContent !== name) title.textContent = name;
+    if (detailLabel.textContent !== detail) detailLabel.textContent = detail;
+    detailLabel.hidden = !detail;
+    waterAction.hidden = !canWater;
+    coordinateLabel.hidden = !coordinates;
     if (previous - lastHud > 250) {
         lastHud = previous;
         el('fps').textContent = Math.round(fps) + ' FPS';
-        if (diagnostics) el('diagnostics').textContent = columns + ' columns · ' + jobs + ' queued · ' + fov + '°';
+        if (coordinates) coordinateLabel.textContent = coordinates;
+        if (diagnostics) diagnosticLabel.textContent = runtime ? runtime + '\n\n' + hardware : hardware;
     }
 }
 
@@ -87,6 +105,7 @@ document.addEventListener('pointerlockchange', () => {
     playing = document.pointerLockElement === canvas;
     menu.hidden = playing;
     el('reticle').hidden = !playing;
+    diagnosticLabel.hidden = !playing || !diagnostics;
     if (!playing) {
         if (ready) start.textContent = 'Resume';
         el('focus').hidden = true;
@@ -121,7 +140,11 @@ document.addEventListener('keydown', event => {
     case 'KeyR': reset = true; break;
     case 'BracketLeft': fov = Math.max(55, fov - 3); el('fov').value = fov; break;
     case 'BracketRight': fov = Math.min(100, fov + 3); el('fov').value = fov; break;
-    case 'F3': diagnostics = !diagnostics; el('diagnostics').hidden = !diagnostics; break;
+    case 'F3':
+        diagnostics = !diagnostics;
+        if (diagnostics && !hardware) hardware = browserHardware();
+        diagnosticLabel.hidden = !diagnostics;
+        break;
     case 'F6': toggleTrace(); break;
     case 'F7': mark = recording; break;
     }
@@ -148,7 +171,7 @@ function frame(now) {
     if (ms > 0) fps = fps ? fps*.94 + .06*1000/ms : 1000/ms;
     try {
         if (!engine._birch_frame(ms, playing, Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'))) return;
+            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'), diagnostics && playing)) return;
     } catch (e) { showError('Birch stopped. ' + e.message); return; }
     jump = water = reset = mark = false;
     requestAnimationFrame(frame);
@@ -165,7 +188,7 @@ async function launch() {
     engine.display = display;
     engine.hud = hud;
     engine.showError = showError;
-    start.textContent = 'Preparing terrain…';
+    start.textContent = 'Preparing terrain.';
     if (engine._birch_start({mini:1,full:0,xtreme:2}[mode])) requestAnimationFrame(frame);
 }
 if (mode) launch().catch(e => showError(e.message));

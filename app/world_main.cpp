@@ -2,12 +2,20 @@
 #include "birch/render.hpp"
 #include "birch/world_play.hpp"
 #include "world_figures.hpp"
+#include "world_hud.hpp"
 #include "world_menu.hpp"
 #include "world_route.hpp"
 #include "world_trace.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <thread>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <charconv>
 #include <chrono>
@@ -23,7 +31,7 @@ using Clock = std::chrono::steady_clock;
 
 struct Options {
     std::optional<WorldMode> mode;
-    bool replay{}, sprintReplay{}, tour{};
+    bool replay{}, sprintReplay{}, tour{}, diagnostics{};
     int frames{};
     std::filesystem::path capture, trace;
 };
@@ -45,6 +53,8 @@ Options parse(int argc, char *argv[]) {
             options.sprintReplay = true;
         } else if (option == "--tour")
             options.tour = true;
+        else if (option == "--diagnostics")
+            options.diagnostics = true;
         else if (option == "--capture" && i + 1 < argc)
             options.capture = path_from_utf8(argv[++i]);
         else if (option == "--trace" && i + 1 < argc)
@@ -111,6 +121,76 @@ void panel(DrawList &ui, float x, float y, std::string text, float scale = 2.0F)
     ui.text(x, y, text, scale, {.95F, .98F, .91F, 1});
 }
 
+std::string detected_display() {
+#ifdef _WIN32
+    DISPLAY_DEVICEA adapter{};
+    adapter.cb = sizeof(adapter);
+    for (DWORD index = 0; EnumDisplayDevicesA(nullptr, index, &adapter, 0); ++index) {
+        if ((adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0 && adapter.DeviceString[0])
+            return std::string(adapter.DeviceString).substr(0, 44);
+        adapter = {};
+        adapter.cb = sizeof(adapter);
+    }
+#endif
+    return {};
+}
+
+void draw_focus(DrawList &ui, const WorldAim &aim, float width, float height) {
+    std::string detail = aim.detail;
+    constexpr std::string_view action = "  E to water";
+    const bool water = aim.gardenHalf && detail.ends_with(action);
+    if (water)
+        detail.resize(detail.size() - action.size());
+    constexpr float titleScale = 1.45F, bodyScale = 1.15F, pad = 10;
+    const float titleW = static_cast<float>(aim.name.size()) * 6 * titleScale;
+    const float detailW = static_cast<float>(detail.size()) * 6 * bodyScale + (water ? 76.F : 0.F);
+    const float w = std::max(titleW, detailW) + pad * 2;
+    const float x = std::clamp(width * .5F + 16, 8.F, std::max(8.F, width - w - 8));
+    const float y = height * .5F + 12;
+    const float h = detail.empty() ? 31.F : 48.F;
+    app::hud_card(ui, x, y, w, h);
+    ui.text(x + pad, y + 9, std::string(aim.name), titleScale, {.97F, .98F, .93F, 1});
+    if (!detail.empty())
+        ui.text(x + pad, y + 28, detail, bodyScale, {.76F, .84F, .75F, 1});
+    if (water) {
+        const float actionX = x + w - 75;
+        app::hud_rounded_fill(ui, actionX, y + 24, 16, 16, 4, {.73F, .85F, .72F, .24F});
+        ui.text(actionX + 5, y + 28, "E", bodyScale, {.96F, .99F, .92F, 1});
+        ui.text(actionX + 22, y + 28, "Water", bodyScale, {.91F, .96F, .86F, 1});
+    }
+}
+
+void draw_diagnostic(DrawList &ui, const Renderer &renderer, const WorldPlay &play,
+                     const ColumnRuntimeStats &stats, float ms, const std::string &display) {
+    constexpr float x = 22, y = 58;
+    const float scale = std::min(1.2F, (static_cast<float>(renderer.width()) - 48) / 360.F);
+    constexpr Color text{.9F, .95F, .88F, 1};
+    char engine[375]{}, host[160]{};
+    std::snprintf(engine, sizeof(engine),
+                  "Frame %.1f ms  |  Commit %.2f ms\n"
+                  "Columns %zu  |  Jobs %zu  |  Stalls %zu\n"
+                  "Terrain CPU %.1f MiB | GPU payload %.1f MiB\n"
+                  "Pending reservation %.1f MiB | Tick %llu",
+                  static_cast<double>(ms), stats.last_commit_ms, stats.resident_columns,
+                  stats.pending_jobs, stats.collision_stalls, app::hud_mib(stats.resident_bytes),
+                  app::hud_mib(renderer.streamed_terrain_bytes()),
+                  app::hud_mib(stats.pending_bytes), static_cast<unsigned long long>(play.time()));
+    const int hostRam = SDL_GetSystemRAM();
+    const int logicalCpus = SDL_GetNumLogicalCPUCores();
+    std::snprintf(host, sizeof(host), "%s | %s | CPU %s\nHost RAM %s | GPU model unknown",
+                  SDL_GetPlatform(), renderer.driver(),
+                  logicalCpus > 0 ? std::to_string(logicalCpus).c_str() : "unknown",
+                  hostRam > 0 ? (std::to_string(hostRam) + " MiB").c_str() : "unknown");
+    app::hud_card(ui, 12, 45, std::min(392.F, static_cast<float>(renderer.width()) - 24.F), 169);
+    ui.text(x, y, "Runtime", 1.35F, {.88F, .96F, .81F, 1});
+    ui.text(x, y + 16, engine, scale, text);
+    ui.text(x, y + 66, host, scale, text);
+    if (!display.empty())
+        ui.text(x, y + 88, "Primary display: " + display, scale, text);
+    ui.text(x, y + 101, app::hud_garden(play), scale, text);
+    ui.text(x, y + 135, app::hud_growth_rule(), scale, text);
+}
+
 class FrameHistory {
   public:
     void add(float ms) {
@@ -118,12 +198,13 @@ class FrameHistory {
         next_ = (next_ + 1) % graph_.size();
     }
     void draw(DrawList &ui) const {
-        ui.rect(10, 82, 244, 56, cardBackground);
-        ui.rect(12, 119.3F, 240, 1, {.59F, .61F, .54F, 1});
+        constexpr float top = 223;
+        app::hud_card(ui, 12, top, 244, 56);
+        ui.rect(14, top + 37.3F, 240, 1, {.59F, .61F, .54F, 1});
         for (std::size_t i = 0; i < graph_.size(); ++i) {
             const auto ms = graph_[(next_ + i) % graph_.size()];
             const auto h = std::min(ms, 52.0F);
-            ui.rect(12.0F + static_cast<float>(i) * 2, 136 - h, 1, h,
+            ui.rect(14.0F + static_cast<float>(i) * 2, top + 54 - h, 1, h,
                     ms <= 16.7F ? Color{.41F, .86F, .56F, 1} : Color{.90F, .61F, .31F, 1});
         }
     }
@@ -186,12 +267,14 @@ int play_world(const Options &options) {
         samples.reserve(24000);
     app::WorldSettings settings;
     app::SettingEditor editor;
-    bool running = true, paused = false, diagnostics = false, jump = false, use = false;
+    bool running = true, paused = false, diagnostics = options.diagnostics, jump = false,
+         use = false;
     if (!scripted && !options.frames)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
     float yaw = .45F, pitch = .10F, fov = 78, fps = 60;
     double accumulator = 0;
     FrameHistory history;
+    const auto primaryDisplay = detected_display();
     app::WorldTrace trace;
     std::string traceStatus;
     if (!options.trace.empty()) {
@@ -439,7 +522,13 @@ int play_world(const Options &options) {
         char line[128]{};
         std::snprintf(line, sizeof(line), "%.0f FPS", static_cast<double>(fps));
         if (settings.showFps)
-            panel(ui, 14, 14, line);
+            panel(ui, 14, 14, line, 1.35F);
+        if (play.ready()) {
+            const auto coordinates = app::hud_coordinates(play.position());
+            constexpr float coordinateScale = 1.35F;
+            const auto extent = 6 * coordinateScale * static_cast<float>(coordinates.size());
+            panel(ui, width - extent - 14, 14, coordinates, coordinateScale);
+        }
         if (paused) {
             ui.rect(0, 0, width, height, {.03F, .06F, .07F, .52F});
             app::draw_settings(ui, renderer, title, settings, editor, fov, trace.active(),
@@ -448,17 +537,11 @@ int play_world(const Options &options) {
             constexpr Color crosshair{.97F, .98F, .94F, 1};
             ui.rect(width * .5F - 5, height * .5F, 11, 1, crosshair);
             ui.rect(width * .5F, height * .5F - 5, 1, 11, crosshair);
-            if (hover) {
-                panel(ui, width * .5F + 16, height * .5F + 8, std::string(hover->name));
-                if (!hover->detail.empty())
-                    panel(ui, width * .5F + 16, height * .5F + 33, hover->detail, 1.5F);
-            }
+            if (hover)
+                draw_focus(ui, *hover, width, height);
         }
-        if (diagnostics) {
-            std::snprintf(line, sizeof(line), "%.1f MS  %.0f FOV  %zu GPU KB",
-                          static_cast<double>(ms), static_cast<double>(fov),
-                          renderer.streamed_terrain_bytes() / 1024);
-            panel(ui, 14, 52, line, 1.4F);
+        if (diagnostics && !paused) {
+            draw_diagnostic(ui, renderer, play, stats, ms, primaryDisplay);
             history.draw(ui);
         }
         try {
