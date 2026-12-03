@@ -1,6 +1,6 @@
 # Birch project direction and handoff
 
-Next release: [Birch 0.0.2](RELEASE_0_0_2.md).
+Next release: [Birch Alpha 0.0.2](RELEASE_0_0_2.md).
 
 ## The engine and its demos
 

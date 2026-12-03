@@ -2,6 +2,7 @@
 #include "birch/render.hpp"
 #include "birch/world_play.hpp"
 #include "world_figures.hpp"
+#include "birch/distant_terrain.hpp"
 #include "world_hud.hpp"
 #include "world_menu.hpp"
 #include "world_ui.hpp"
@@ -34,6 +35,8 @@ struct Options {
     std::optional<WorldMode> mode;
     bool replay{}, sprintReplay{}, tour{}, diagnostics{};
     std::string_view captureMenu;
+    std::optional<int> renderDistance;
+    bool nearOnly{}, ridgeView{};
     int frames{};
     std::filesystem::path capture, trace;
 };
@@ -57,7 +60,15 @@ Options parse(int argc, char *argv[]) {
             options.tour = true;
         else if (option == "--diagnostics")
             options.diagnostics = true;
-        else if (option == "--capture-menu" && i + 1 < argc)
+        else if (option == "--ridge-view")
+            options.ridgeView = true;
+        else if (option == "--near-only")
+            options.nearOnly = true;
+        else if (option == "--view-distance" && i + 1 < argc) {
+            options.renderDistance = app::WorldSettings::number(argv[++i]);
+            if (*options.renderDistance < 24 || *options.renderDistance > 2048)
+                throw std::invalid_argument("--view-distance requires 24-2048 whole metres");
+        } else if (option == "--capture-menu" && i + 1 < argc)
             options.captureMenu = argv[++i];
         else if (option == "--capture" && i + 1 < argc)
             options.capture = path_from_utf8(argv[++i]);
@@ -80,6 +91,10 @@ Options parse(int argc, char *argv[]) {
         (options.capture.empty() || options.replay || options.tour || options.frames ||
          (options.captureMenu != "picker" && options.captureMenu != "pause")))
         throw std::invalid_argument("--capture-menu requires picker or pause, plus --capture FILE");
+    if (options.ridgeView &&
+        (!options.frames || options.replay || options.tour ||
+         (options.mode && options.mode != WorldMode::peaceful)))
+        throw std::invalid_argument("--ridge-view requires Peaceful and --frames");
     return options;
 }
 
@@ -100,9 +115,9 @@ std::filesystem::path shader_path() {
     return directory / "engine/shaders";
 }
 
-class TerrainVisuals final : public ColumnVisuals {
+class TerrainVisuals final : public ColumnVisuals, public DistantTerrainSink {
   public:
-    explicit TerrainVisuals(Renderer &renderer) : renderer_(renderer) {}
+    explicit TerrainVisuals(Renderer &renderer) : renderer_(renderer), distant(*this) {}
     void begin_terrain_column(ColumnCoord column, std::size_t vertices) override {
         renderer_.begin_terrain_column(column, vertices);
     }
@@ -112,13 +127,25 @@ class TerrainVisuals final : public ColumnVisuals {
     }
     void publish_terrain_column(ColumnCoord column) override {
         renderer_.publish_terrain_column(column);
+        distant.detail_published(column);
     }
     void remove_terrain_column(ColumnCoord column) noexcept override {
         renderer_.remove_terrain_column(column);
+        distant.detail_removed(column);
     }
+
+    void upload_distant(ColumnCoord first, std::span<const DrawVertex> vertices, Aabb bounds) override {
+        renderer_.upload_distant_patch(first, vertices, bounds);
+    }
+    void draw_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges) override {
+        renderer_.set_distant_ranges(first, ranges);
+    }
+    void remove_distant(ColumnCoord first) noexcept override { renderer_.remove_distant_patch(first); }
 
   private:
     Renderer &renderer_;
+  public:
+    DistantTerrain distant;
 };
 
 constexpr Color cardBackground{12.0F / 255, 27.0F / 255, 25.0F / 255, .68F};
@@ -251,7 +278,7 @@ void print_frames(std::string_view label, std::vector<float> &samples,
 
 int play_world(const Options &options) {
     const auto shaders = shader_path();
-    Renderer renderer("Birch", shaders, 1280, 800);
+    Renderer renderer("Birch Alpha " BIRCH_VERSION, shaders, 1280, 800);
     // Use the same draw path as the live launcher for offscreen visual checks.
     if (options.captureMenu == "picker") {
         app::draw_picker(renderer, app::menu_layout(renderer, 3, app::realmStep));
@@ -269,7 +296,7 @@ int play_world(const Options &options) {
         mode = *choice;
     }
     const std::string title(app::mode_name(mode));
-    SDL_SetWindowTitle(renderer.window(), ("Birch - " + title).c_str());
+    SDL_SetWindowTitle(renderer.window(), ("Birch Alpha " BIRCH_VERSION " - " + title).c_str());
     app::draw_loading(renderer, title, "Preparing terrain");
     TerrainVisuals visuals(renderer);
     WorldPlay play(mode, &visuals);
@@ -282,13 +309,24 @@ int play_world(const Options &options) {
     if (scripted)
         samples.reserve(24000);
     app::WorldSettings settings;
+    if (options.renderDistance)
+        settings.renderDistance = *options.renderDistance;
     app::SettingEditor editor;
     bool running = true, paused = capturePause, diagnostics = options.diagnostics, jump = false,
          use = false;
     if (!scripted && !options.frames && !capturePause)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
     float yaw = .45F, pitch = .10F, fov = 78, fps = 60;
+    if (options.ridgeView) {
+        const auto road = play.definition().landmarks()[2].waypoints;
+        const auto ridge = app::road_feet(road[road.size() - 2]);
+        play.teleport(ridge);
+        const auto toward = play.definition().spawn() - ridge;
+        yaw = std::atan2(toward.x, toward.z);
+        pitch = .18F;
+    }
     double accumulator = 0;
+    double maxDistantMs = 0;
     FrameHistory history;
     const auto primaryDisplay = detected_display();
     app::WorldTrace trace;
@@ -536,6 +574,13 @@ int play_world(const Options &options) {
         auto ui = app::make_world_ui();
         app::draw_figures(scene, play.figures());
         const auto eye = play.eye();
+        if (mode != WorldMode::mini && !options.nearOnly) {
+            const auto before = Clock::now();
+            visuals.distant.update(play.definition(), eye, settings.renderDistance);
+            const auto distantMs =
+                std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+            maxDistantMs = std::max(maxDistantMs, distantMs);
+        }
         const auto hover = !paused ? play.hover(eye, aim) : std::nullopt;
         char line[128]{};
         std::snprintf(line, sizeof(line), "%.0f FPS", static_cast<double>(fps));
@@ -555,7 +600,7 @@ int play_world(const Options &options) {
             constexpr Color crosshair{.97F, .98F, .94F, 1};
             ui.rect(width * .5F - 5, height * .5F, 11, 1, crosshair);
             ui.rect(width * .5F, height * .5F - 5, 1, 11, crosshair);
-            if (hover)
+            if (hover && hover->showPrompt)
                 draw_focus(ui, *hover, width, height);
         }
         if (diagnostics && !paused) {
@@ -595,7 +640,9 @@ int play_world(const Options &options) {
         std::cout << "Saved " << path_to_utf8(trace.path()) << '\n';
     }
     std::cout << "World " << title << " driver=" << renderer.driver() << " frames=" << frames
-              << " triangles=" << renderer.triangles() << " garden_evicted=" << evicted
+              << " triangles=" << renderer.triangles()
+              << " distant_patches=" << visuals.distant.patch_count()
+              << " max_distant_ms=" << maxDistantMs << " garden_evicted=" << evicted
               << " garden_returned=" << returned << '\n';
     return scripted && pass != Pass::done ? 1 : 0;
 }
@@ -605,12 +652,13 @@ int play_world(const Options &options) {
 int main(int argc, char *argv[]) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--version") {
-            std::cout << "birch " BIRCH_VERSION " | world playtest\n";
+            std::cout << "Birch Alpha " BIRCH_VERSION " | world playtest\n";
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "
+                         "[--view-distance METRES] [--near-only] [--ridge-view] "
                          "[--capture FILE] [--capture-menu picker|pause] [--trace FILE]\n";
             return 0;
         }

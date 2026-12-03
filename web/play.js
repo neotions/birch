@@ -9,7 +9,7 @@ if (mode) {
     el(mode).setAttribute('aria-current','page');
     menu.dataset.screen = 'world';
     el('title').textContent = modeNames[mode];
-    document.title = 'Birch \u00b7 ' + modeNames[mode];
+    document.title = 'Birch Alpha 0.0.2 \u00b7 ' + modeNames[mode];
     el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 x 65,536 x 512 voxels.'}[mode];
 }
 const standalone = el('standalone');
@@ -192,7 +192,7 @@ function frame(now) {
     if (ms > 0) fps = fps ? fps*.94 + .06*1000/ms : 1000/ms;
     try {
         if (!engine._birch_frame(ms, playing, Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'), diagnostics && playing)) return;
+            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'), diagnostics && playing, settings.distance)) return;
     } catch (e) { showError('Birch stopped. ' + e.message); return; }
     jump = water = reset = mark = false;
     requestAnimationFrame(frame);

@@ -10,6 +10,7 @@
 struct SDL_Window;
 namespace birch {
 struct ColumnCoord;
+struct DistantDrawRange;
 struct CameraView {
     Vec3 eye, target;
     float fov_deg = 78;
@@ -41,6 +42,9 @@ class Renderer {
                                 Vec3 center, float halfSize);
     void publish_terrain_column(ColumnCoord column);
     void remove_terrain_column(ColumnCoord column) noexcept;
+    void upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices, Aabb bounds);
+    void set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges);
+    void remove_distant_patch(ColumnCoord first) noexcept;
     // Staged and published vertex buffer payload. SDL manages in-flight copies.
     std::size_t streamed_terrain_bytes() const noexcept;
     void draw(const CameraView &, const DrawList &scene, const DrawList &ui);

@@ -1,4 +1,5 @@
 #include "birch/render.hpp"
+#include "birch/distant_terrain.hpp"
 #include "../assets/nunito_atlas.hpp"
 #include "birch/chunk_streamer.hpp"
 #include "birch/path.hpp"
@@ -287,12 +288,22 @@ struct Renderer::Impl {
         std::vector<Range> ranges;
     };
     std::vector<Range> ranges;
+    struct DistantPatch {
+        explicit DistantPatch(SDL_GPUDevice *device) : buffer(nullptr, BufferRelease{device}) {}
+        std::unique_ptr<SDL_GPUBuffer, BufferRelease> buffer;
+        Vec3 center{};
+        float half{};
+        std::array<DistantDrawRange, kDistantPatchSide * kDistantPatchSide> ranges{};
+        std::size_t rangeCount{};
+    };
     std::map<ColumnCoord, TerrainColumn> columns;
+    std::map<ColumnCoord, DistantPatch> distant;
     std::size_t streamedBytes = 0, publishedVertices = 0;
     ~Impl() {
         if (gpu) {
             SDL_WaitForGPUIdle(gpu);
             columns.clear();
+            distant.clear();
             for (auto *fence : offscreenFrames)
                 if (fence)
                     SDL_ReleaseGPUFence(gpu, fence);
@@ -718,6 +729,38 @@ void Renderer::remove_terrain_column(ColumnCoord column) noexcept {
     // allocation alive until any already-submitted frames finish using it.
     i.columns.erase(entry);
 }
+void Renderer::upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices,
+                                    Aabb bounds) {
+    auto &i = *impl_;
+    const auto [it, inserted] = i.distant.try_emplace(first, i.gpu);
+    if (!inserted)
+        throw std::logic_error("distant patch already allocated");
+    auto &patch = it->second;
+    const auto half = (bounds.max - bounds.min) * .5F;
+    patch.center = bounds.min + half;
+    patch.half = std::max({half.x, half.y, half.z});
+    try {
+        SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX,
+                                     static_cast<Uint32>(vertices.size_bytes()), 0};
+        patch.buffer.reset(SDL_CreateGPUBuffer(i.gpu, &info));
+        if (!patch.buffer)
+            fail("distant patch allocation");
+        i.upload_terrain(patch.buffer.get(), 0, vertices);
+    } catch (...) {
+        i.distant.erase(it);
+        throw;
+    }
+}
+void Renderer::set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges) {
+    auto &patch = impl_->distant.at(first);
+    if (ranges.size() > patch.ranges.size())
+        throw std::invalid_argument("too many distant draws for patch");
+    std::copy(ranges.begin(), ranges.end(), patch.ranges.begin());
+    patch.rangeCount = ranges.size();
+}
+void Renderer::remove_distant_patch(ColumnCoord first) noexcept {
+    impl_->distant.erase(first);
+}
 std::size_t Renderer::streamed_terrain_bytes() const noexcept {
     return impl_->streamedBytes;
 }
@@ -816,6 +859,16 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             }
         }
     };
+    for (const auto &[key, patch] : i.distant) {
+        if (!patch.rangeCount || !intersects(frustum, patch.center, patch.half))
+            continue;
+        const SDL_GPUBufferBinding binding{patch.buffer.get(), 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+        for (std::size_t index = 0; index < patch.rangeCount; ++index) {
+            const auto range = patch.ranges[index];
+            SDL_DrawGPUPrimitives(pass, range.count, 1, range.first, 0);
+        }
+    }
     if (i.terrain)
         drawTerrain(i.terrain, i.ranges);
     for (const auto &entry : i.columns)

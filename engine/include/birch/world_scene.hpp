@@ -58,6 +58,11 @@ struct ScenePlant {
 };
 inline constexpr std::size_t kMaxPlantsPerColumn = 42;
 
+struct DistantSurface {
+    int height;
+    Color color;
+};
+
 // Owns only immutable authoring data. Generation is a pure function of absolute
 // coordinates, including when Mini displays a clipped window of the same scene.
 class WorldDefinition {
@@ -70,6 +75,7 @@ class WorldDefinition {
         return amplified() ? kXtremeBounds : kWorldSceneBounds;
     }
     [[nodiscard]] int ground_height(std::int64_t x, std::int64_t z) const;
+    [[nodiscard]] DistantSurface distant_surface(std::int64_t x, std::int64_t z) const;
     [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept;
     [[nodiscard]] MaterialId material(CellCoord cell) const;
     [[nodiscard]] std::optional<CellCoord> plant_owner(CellCoord cell, MaterialId material) const;
