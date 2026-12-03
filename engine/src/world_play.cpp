@@ -40,6 +40,12 @@ CellCoord cell_at(Vec3 position) {
             static_cast<std::int64_t>(std::floor(position.z / kWorldVoxelSize))};
 }
 
+Vec3 plant_feet(CellCoord root) {
+    return {(static_cast<float>(root.x) + .5F) * kWorldVoxelSize,
+            static_cast<float>(root.y) * kWorldVoxelSize,
+            (static_cast<float>(root.z) + .5F) * kWorldVoxelSize};
+}
+
 Aabb at_feet(Vec3 feet, float radius, float height) {
     return {feet - Vec3{radius, 0, radius}, feet + Vec3{radius, height, radius}};
 }
@@ -93,15 +99,33 @@ WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig
     : definition_(mode),
       terrain_(definition_, mode == WorldMode::mini ? scene_bounds(true) : definition_.bounds(),
                physics_, visuals, config),
-      pendingSpawn_(definition_.spawn()) {
+      pendingSpawn_(definition_.spawn()),
+      // The terrain policy already validated the radius. Bound slots by the same
+      // retention window rather than the total number of plants in the world.
+      entities_(definition_.amplified() ? 64U :
+          64U + static_cast<std::size_t>((2 * config.radii.retain + 1) *
+                                        (2 * config.radii.retain + 1)) * kMaxPlantsPerColumn) {
     figures_.reserve(definition_.npcs().size() + 12);
+    player_ = entities_.spawn({*pendingSpawn_, 0});
+    for (const auto &sign : definition_.signs())
+        signs_.push_back(entities_.spawn({(sign.object.bounds.min + sign.object.bounds.max) * .5F, 0}));
+    for (const auto &object : definition_.objects())
+        objects_.push_back(object.plantRoot
+            ? std::optional<EntityHandle>{}
+            : entities_.spawn({(object.bounds.min + object.bounds.max) * .5F, 0}));
     for (const auto &npc : definition_.npcs())
         npcs_.push_back(entities_.spawn({npc.position, 0}));
+    if (!definition_.amplified())
+        for (std::size_t half = 0; half < crops_.size(); ++half)
+            for (std::size_t i = 0; i < crops_[half].size(); ++i)
+                crops_[half][i] =
+                    entities_.spawn({definition_.plant_positions()[half][i], kWorldPlantTag});
     terrain_.update_observer(cell_at(*pendingSpawn_));
 }
 
 void WorldPlay::pump() {
     terrain_.pump();
+    sync_plant_entities();
     if (pendingSpawn_ && terrain_.ready_around(cell_at(*pendingSpawn_))) {
         MotorConfig config;
         // Allow clearance above a 1/3 m stair, while two-voxel ledges still need a jump.
@@ -135,6 +159,7 @@ bool WorldPlay::grounded() const {
 void WorldPlay::teleport(Vec3 feet) {
     terrain_.update_observer(cell_at(feet));
     pendingSpawn_ = feet;
+    entities_.setPosition(player_, feet);
     camera_ = {};
 }
 
@@ -153,7 +178,10 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use) {
     const auto previous = position();
     const bool wasGrounded = grounded();
     motor_->fixed_step(input, kWorldFixedStep, terrain_.movement_guard());
-    const auto travel = position() - previous;
+    const auto current = position();
+    const auto travel = current - previous;
+    if (!entities_.setPosition(player_, current))
+        throw std::logic_error("World player lost its simulation handle");
     camera_.advance(travel, wasGrounded, grounded(), input, motor_->velocity().y, kWorldFixedStep);
     terrain_.update_observer(cell_at(motor_->position()));
     ++tick_;
@@ -191,6 +219,53 @@ std::span<const EntityHandle> WorldPlay::npc_handles() const noexcept {
 
 std::span<const WorldFigure> WorldPlay::figures() const noexcept {
     return figures_;
+}
+
+std::span<const WorldPlant> WorldPlay::wild_plants(ColumnCoord column) const {
+    if (!terrain_.resident(column))
+        return {};
+    const auto found = wild_.find(column);
+    return found == wild_.end() ? std::span<const WorldPlant>{} :
+                                 std::span<const WorldPlant>{found->second};
+}
+
+const WorldPlant *WorldPlay::plant_at_root(CellCoord root) const {
+    const auto plants = wild_plants(columnOf(root));
+    for (const auto &plant : plants)
+        if (plant.definition.root == root)
+            return &plant;
+    return nullptr;
+}
+
+void WorldPlay::sync_plant_entities() {
+    if (definition_.amplified())
+        return;
+    const auto stats = terrain_.stats();
+    if (stats.loaded_columns == plantLoads_ && stats.retired_columns == plantRetires_)
+        return;
+
+    // Retire first so pool capacity is bounded, including on teleports. Handles
+    // are transient; the absolute root identifies the same plant on return.
+    for (auto it = wild_.begin(); it != wild_.end();) {
+        if (terrain_.resident(it->first)) {
+            ++it;
+            continue;
+        }
+        for (const auto &plant : it->second)
+            entities_.destroy(plant.handle);
+        it = wild_.erase(it);
+    }
+    for (const auto column : terrain_.resident_columns()) {
+        if (wild_.contains(column))
+            continue;
+        const auto definitions = terrain_.column_plants(column);
+        auto &live = wild_[column];
+        live.reserve(definitions.size());
+        for (const auto &plant : definitions)
+            live.push_back({plant, entities_.spawn({plant_feet(plant.root), kWorldPlantTag})});
+    }
+    plantLoads_ = stats.loaded_columns;
+    plantRetires_ = stats.retired_columns;
 }
 
 void WorldPlay::refresh_garden() {
@@ -251,7 +326,7 @@ void WorldPlay::refresh_figures() {
                                     crop.name,
                                     stage,
                                     half,
-                                    std::nullopt,
+                                    crops_[half][plant],
                                     {}});
             }
 }
@@ -288,12 +363,17 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
     }
     if (result || !ray.hit)
         return result;
-    for (const auto &sign : definition_.signs())
-        if (contains_hit(sign.object.bounds, ray.hit->point))
-            return WorldAim{sign.object.name, std::string(sign.destination), {}, {}};
-    for (const auto &object : definition_.objects())
-        if (contains_hit(object.bounds, ray.hit->point))
-            return WorldAim{object.name, {}, {}, {}};
+    if (const auto root = definition_.plant_owner(ray.hit->cell, ray.hit->material))
+        if (const auto *plant = plant_at_root(*root))
+            return WorldAim{plant->definition.name, {}, {}, plant->handle};
+    const auto signs = definition_.signs();
+    for (std::size_t i = 0; i < signs.size(); ++i)
+        if (contains_hit(signs[i].object.bounds, ray.hit->point))
+            return WorldAim{signs[i].object.name, std::string(signs[i].destination), {}, signs_[i]};
+    const auto objects = definition_.objects();
+    for (std::size_t i = 0; i < objects.size(); ++i)
+        if (objects_[i] && contains_hit(objects[i].bounds, ray.hit->point))
+            return WorldAim{objects[i].name, {}, {}, objects_[i]};
     return std::nullopt;
 }
 
