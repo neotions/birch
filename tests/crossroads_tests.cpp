@@ -27,7 +27,7 @@ void check(bool pass, const char *message) {
 World makeRoad() {
     World world(MaterialRegistry::defaults(), voxelSize, bounds);
     std::vector<VoxelEdit> cells;
-    for (std::int64_t z = 496; z < 624; ++z)
+    for (std::int64_t z = 496; z < 760; ++z)
         for (std::int64_t x = 506; x < 522; ++x)
             cells.push_back({{x, 8, z}, MaterialId{4}, std::nullopt});
     for (std::int64_t z = 506; z < 522; ++z)
@@ -73,8 +73,8 @@ int main() {
     streamed.setWatered(0, true, 0);
 
     bool evicted = false, returned = false;
-    for (GrowthTick tick = 1; tick <= 840; ++tick) {
-        const Vec3 intent{0, 0, tick <= 420 ? 1.0F : -1.0F};
+    for (GrowthTick tick = 1; tick <= 1680; ++tick) {
+        const Vec3 intent{0, 0, tick <= 840 ? 1.0F : -1.0F};
         player.fixed_step({intent, false}, step);
         const auto p = player.position();
         const auto cell = road.cellAt(p);

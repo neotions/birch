@@ -76,7 +76,7 @@ void stale_and_retry() {
     WorldDefinition definition;
     PhysicsWorld physics;
     FakeVisuals visuals;
-    constexpr CellCoord spawn{528, 33, 528}, east{560, 33, 528};
+    constexpr CellCoord spawn{2064, 33, 2064}, east{2128, 33, 2064};
     const ColumnCoord second = columnOf(east);
     {
         ColumnRuntime runtime(definition, kWorldSceneBounds, physics, &visuals, test_config());

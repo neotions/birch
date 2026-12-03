@@ -9,8 +9,10 @@ struct ColumnCoord {
     friend constexpr auto operator<=>(ColumnCoord, ColumnCoord) = default;
 };
 
+inline constexpr int kColumnWidth = 2 * kChunkSize;
+
 constexpr ColumnCoord columnOf(CellCoord cell) {
-    return {floorDiv(cell.x, kChunkSize), floorDiv(cell.z, kChunkSize)};
+    return {floorDiv(cell.x, kColumnWidth), floorDiv(cell.z, kColumnWidth)};
 }
 
 struct StreamRadii {

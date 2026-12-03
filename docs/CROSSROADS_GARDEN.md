@@ -21,3 +21,9 @@ The proof has two parts: the watered half grows faster, and an unloaded plot giv
 4. Check that the route, sign interaction and walking surface still work after reloading. Log when the garden leaves and reenters memory so the test actually exercises eviction.
 
 Use one plot and one species to start. The plant data and plot events persist independently of terrain meshes. Keep Babylon unchanged for this milestone. See the [native streaming design and simulation principles](NATIVE_WORLD_DESIGN.md).
+
+Each half contains the same six varieties, laid out in matching order.
+Stem height, crown width, color, and leaf pairs make the shared stage visible.
+Leaf pairs appear at stages 2, 4 and 6. Aim at either half and press E, leave
+the retention ring in full World, then return to compare the rows. Mini stays
+resident and is useful for comparing the plant silhouettes up close.

@@ -3,6 +3,31 @@
 
 namespace birch {
 namespace {
+struct CropAppearance {
+    std::string_view name;
+    Color color;
+    float height, width;
+};
+constexpr std::array crops{
+    CropAppearance{"Garden plant", {.38F, .68F, .24F, 1}, 1, 1},
+    CropAppearance{"Chives", {.33F, .58F, .26F, 1}, 1.5F, .55F},
+    CropAppearance{"Radish", {.72F, .27F, .34F, 1}, .70F, 1.2F},
+    CropAppearance{"Flax", {.39F, .54F, .81F, 1}, 1.4F, .72F},
+    CropAppearance{"Marigold", {.92F, .64F, .18F, 1}, 1.1F, 1.2F},
+    CropAppearance{"Sorrel", {.29F, .50F, .20F, 1}, .88F, 1.5F},
+};
+struct AnimalAppearance {
+    float radius, height;
+    Color coat;
+};
+constexpr std::array animals{
+    AnimalAppearance{.24F, 1.63F, {}},
+    AnimalAppearance{.15F, .36F, {.58F, .49F, .38F, 1}},
+    AnimalAppearance{.28F, .53F, {.76F, .36F, .16F, 1}},
+    AnimalAppearance{.42F, 1.18F, {.57F, .39F, .22F, 1}},
+    AnimalAppearance{.29F, .38F, {.34F, .34F, .32F, 1}},
+    AnimalAppearance{.25F, .61F, {.82F, .81F, .72F, 1}},
+};
 constexpr float reach = 6.0F;
 constexpr float contactTolerance = .004F;
 
@@ -47,7 +72,7 @@ std::optional<float> intersect(Aabb box, Vec3 start, Vec3 direction, float far) 
 WorldPlay::WorldPlay(bool mini, ColumnVisuals *visuals, ColumnRuntimeConfig config)
     : terrain_(definition_, scene_bounds(mini), physics_, visuals, config),
       pendingSpawn_(definition_.spawn()) {
-    figures_.reserve(18);
+    figures_.reserve(definition_.npcs().size() + 12);
     for (const auto &npc : definition_.npcs())
         npcs_.push_back(entities_.spawn({npc.position, 0}));
     terrain_.update_observer(cell_at(*pendingSpawn_));
@@ -171,11 +196,18 @@ void WorldPlay::refresh_figures() {
                              : Vec3{0, 0, toward.z > 0 ? 1.0F : -1.0F};
             coat = {.51F, .33F, .49F, 1};
         }
+        const auto appearance = animals[static_cast<size_t>(npc.animal)];
+        if (npc.animal != Animal::human) {
+            const auto cell = cell_at(point);
+            point.y =
+                static_cast<float>(definition_.ground_height(cell.x, cell.z)) * kWorldVoxelSize;
+            coat = appearance.coat;
+        }
         if (!entities_.setPosition(npcs_[i], point))
             throw std::logic_error("World NPC lost its simulation handle");
         if (terrain_.resident(columnOf(cell_at(point))))
-            figures_.push_back(
-                {at_feet(point, .24F, 1.63F), coat, npc.name, 0, std::nullopt, npcs_[i], facing});
+            figures_.push_back({at_feet(point, appearance.radius, appearance.height), coat,
+                                npc.name, 0, std::nullopt, npcs_[i], facing, npc.animal});
     }
     if (plotVisible_)
         for (std::size_t half = 0; half < 2; ++half)
@@ -184,16 +216,15 @@ void WorldPlay::refresh_figures() {
                 const auto stage = garden_.stage(half, plant);
                 const auto height = .12F + .048F * static_cast<float>(stage);
                 const auto width = .07F + .005F * static_cast<float>(stage);
-                const auto color =
-                    watered_[half] ? Color{.32F, .76F, .24F, 1} : Color{.48F, .64F, .25F, 1};
-                figures_.push_back(
-                    {at_feet(definition_.plant_positions()[half][plant], width, height),
-                     color,
-                     "Garden plant",
-                     stage,
-                     half,
-                     std::nullopt,
-                     {}});
+                const auto &crop = crops[plant];
+                figures_.push_back({at_feet(definition_.plant_positions()[half][plant],
+                                            width * crop.width, height * crop.height),
+                                    crop.color,
+                                    crop.name,
+                                    stage,
+                                    half,
+                                    std::nullopt,
+                                    {}});
             }
 }
 

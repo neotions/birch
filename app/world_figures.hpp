@@ -11,8 +11,49 @@ inline void draw_figures(DrawList &scene, std::span<const WorldFigure> figures) 
         if (figure.gardenHalf) {
             scene.box({center.x - .028F, figure.bounds.min.y, center.z - .028F},
                       {.056F, size.y * .8F, .056F}, {.26F, .48F, .20F, 1});
+            // Leaf pairs appear at growth thresholds on both render adapters.
+            const auto leafPairs = std::min(3U, figure.stage / 2);
+            for (unsigned pair = 0; pair < leafPairs; ++pair) {
+                const float y =
+                    figure.bounds.min.y + size.y * (.25F + .16F * static_cast<float>(pair));
+                const float length = size.x * .48F;
+                if (pair % 2 == 0)
+                    scene.box({center.x - length, y, center.z - .024F}, {2 * length, .035F, .048F},
+                              figure.color);
+                else
+                    scene.box({center.x - .024F, y, center.z - length}, {.048F, .035F, 2 * length},
+                              figure.color);
+            }
             scene.box({figure.bounds.min.x, figure.bounds.max.y - .09F, figure.bounds.min.z},
                       {size.x, .09F, size.z}, figure.color);
+            continue;
+        }
+        if (figure.animal != Animal::human) {
+            const auto h = size.y, w = size.x;
+            auto part = [&](float across, float up, float forward, float width, float height,
+                            float depth, Color color) {
+                const Vec3 f = figure.facing, side{f.z, 0, -f.x};
+                const auto origin = Vec3{center.x, figure.bounds.min.y, center.z} +
+                                    f * (forward * w) + side * (across * w);
+                const Vec3 extent{(std::abs(side.x) * width + std::abs(f.x) * depth) * w,
+                                  height * h,
+                                  (std::abs(side.z) * width + std::abs(f.z) * depth) * w};
+                scene.box(origin + Vec3{-extent.x * .5F, up * h, -extent.z * .5F}, extent, color);
+            };
+            part(0, .25F, 0, .60F, .43F, .78F, figure.color);
+            part(0, .55F, .32F, .42F, .30F, .33F, figure.color);
+            for (float side : {-.19F, .19F}) {
+                for (float end : {-.23F, .22F})
+                    part(side, 0, end, .12F, .3F, .13F, figure.color);
+                if (figure.animal == Animal::hare || figure.animal == Animal::deer)
+                    part(side, .8F, .32F, .09F, .2F, .12F, figure.color);
+            }
+            if (figure.animal == Animal::fox)
+                part(0, .34F, -.43F, .22F, .22F, .45F, figure.color);
+            if (figure.animal == Animal::goose)
+                part(0, .60F, .48F, .19F, .10F, .20F, {.9F, .53F, .19F, 1});
+            if (figure.animal == Animal::badger)
+                part(0, .76F, .34F, .12F, .10F, .34F, {.85F, .83F, .75F, 1});
             continue;
         }
         const auto feet = figure.bounds.min.y;

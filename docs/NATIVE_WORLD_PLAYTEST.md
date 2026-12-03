@@ -8,7 +8,7 @@ py -3 scripts/run.py --world
 py -3 scripts/run.py --world --mini
 ```
 
-Mini shows the full World's spawn column at the same scale. It includes the
+Mini shows the full World's four spawn-area columns at the same scale. It includes the
 Cove house, crossroads sign, birch, and farm plot. The full world has the three
 original road destinations and a spur to Birch Pond. Use `--build-dir` when
 launching an explicitly configured CMake build tree.
@@ -51,3 +51,86 @@ border. The engine thread stages GPU uploads and installs Jolt colliders between
 ticks. Only collision-ready terrain can support player movement. The simulation
 owns plant and NPC state independently of terrain. Fabric has a separate launcher
 entry point and uses the authored world path.
+
+World now spans 4,096 × 4,096 × 128 cells. Mini covers four 64 × 64 columns.
+Each column holds sixteen existing 32³ storage blocks. Sections stay 16³ and
+voxels stay one third of a meter. The ready/prefetch/retain radii are 1/2/3.
+On Linux x64, five optimized single-thread builds of the same 64² spawn area
+had median sampling-plus-meshing times of 10.46 ms (four 32² columns) and
+9.35 ms (one 64² column). Total result storage was 3,471,328 and 3,471,160
+bytes respectively. This comparison covers CPU generation only.
+
+From the east sign, climb the original Ember Ridge road to the cairn.
+Follow the southern shoulder toward Ember Cliff, descending around its flank
+through grassland before the trail rejoins the east road beside the crossroads.
+The two approaches share the summit and plaza. The high point is 18 m above spawn.
+
+## Starter map and biome relief
+
+![Starter roads and lake over sampled ground heights, with a 200 m scale](STARTER_TERRAIN.png)
+
+The relief map covers the entire World at four cells per pixel; increasing Z
+runs down the page. Spawn is (2064, 2070), about nine meters from the map
+center. The house, birch and garden are in Mini. Follow the south road to
+reach the lake landing in 44 m of walking. The first west and east climbs
+start near the plaza. Full horizontal path lengths from spawn are:
+
+| Destination | World cell (X, Z) | Path length |
+| --- | --- | ---: |
+| Forester's Lodge | 1192, 1742 | 314 m |
+| Reedwater Station | 2064, 2918 | 314 m |
+| Cairnwatch | 3024, 1742 | 343 m direct; 460 m by the southern shoulder |
+
+Birchwood rises across the northwest. The woodland saddle connects its
+approach to the fen road west of Birch Pond, giving walkers a loop back to
+the plaza. The fen basin continues south past the station. On the eastern
+divide two approaches join at the summit, backed by a higher northeast face.
+The outer slopes can be trimmed while retaining every road and landing.
+Beyond this footprint, design additional areas around new destinations.
+
+In `profile_at`, the color and relief fields share the same three continuously
+blended biome weights. Feature sizes below are in voxels. For sine terms,
+the scale is cells per radian; one full period is 2π times that scale.
+
+| Region | Shape and tuning |
+| --- | --- |
+| Birchwood | Two oblique folds with amplitudes 12 and 7 and scales 48 and 81. A 43-cell-high broad hill supports the lodge. Fine weathering has weight 5. |
+| Alderfen | Shallow swales with amplitudes 3 and 1.5 at scales 78 and 43. A broad depression leads into the station. Fine weathering has weight 1.5. |
+| Ember Ridge | A squared ridge profile at scale 34 gives narrow crests and broad saddles. Exposure to the divide and northeast face varies the amplitude from 6 to 38; a 245-cell noise field bends the crests. Weathering varies from 4 to 10. |
+| Birch Pond | The original elliptical basin is 20 cells deep at its center. The west landing eases up 3 cells; the opposite shelf can rise 12 before blending into surrounding terrain. The innermost dry rim meets the waterline. |
+
+The road grade controls the first five cells from the centerline and blends into
+the hillside over the next 24. Landmark pads have separate, local blends.
+The generation regression samples absolute rise over eight cells in both axes
+at 256 points per patch. It checks rolling woodland, gentler fen, two exposed
+ridge faces and the sheltered ridge approach. The GoogleTests also replay the
+woodland/fen loop, the ridge loop, all destination landings, the four map
+corners, and a Jolt teleport to the last column and back.
+
+### Extent and residency measurements
+
+The 4,096² footprint has 64 × 64 possible streaming columns. Each is still
+64 cells wide. Mini still covers 2 × 2 columns. The 1/2/3 ready, prefetch,
+and retain radii, per-frame budgets, and one-third-meter voxel scale are
+unchanged. At the outer edge a coordinate is about 1,365 m, within both the
+4,096 m World visibility-query limit and the 100,000 m motor position limit.
+
+Three interleaved Linux x64 Release processes per revision replayed the same
+headless garden route twice with two workers, using the same input driver and
+tick pacing. Both maps evicted and restored the garden on every pass.
+Values are medians. Worker times sum sampling and meshing across workers.
+
+| Measurement | 2,048² (ade142b) | 4,096² |
+| --- | ---: | ---: |
+| Peak process RSS after two runs | 48.13 MiB | 45.49 MiB |
+| Peak engine-accounted CPU residency | 35.78 MiB | 33.93 MiB |
+| Peak pending-byte reservations | 32 MiB | 32 MiB |
+| First route worker time | 362.7 ms | 336.7 ms |
+| Repeat route worker time | 263.5 ms | 262.8 ms |
+| Column adoptions, first / repeat | 41 / 32 | 41 / 32 |
+
+RSS includes Jolt, workers and other process allocations. CPU residency and
+pending reservations are separate engine counters. Terrain content differs
+between revisions, so the small RSS difference is specific to these routes.
+The headless comparison has no GPU adapter and does not measure VRAM.
+Windows physical-GPU timing remains an open acceptance check.

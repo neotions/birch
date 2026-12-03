@@ -5,12 +5,12 @@
 namespace birch {
 
 inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
-inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {1024, 128, 1024}};
-inline constexpr ColumnCoord kMiniColumn{16, 16};
+inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {4096, 128, 4096}};
+inline constexpr ColumnCoord kMiniColumn{32, 32};
 inline constexpr int kPondSurface = 32;
 
 constexpr WorldBounds scene_bounds(bool mini) noexcept {
-    return mini ? WorldBounds{{512, 0, 512}, {544, 128, 544}} : kWorldSceneBounds;
+    return mini ? WorldBounds{{2048, 0, 2048}, {2176, 128, 2176}} : kWorldSceneBounds;
 }
 
 struct SceneObject {
@@ -22,10 +22,12 @@ struct SceneSign {
     std::string_view destination;
 };
 enum class SceneRole { patrol, wait, notice };
+enum class Animal { human, hare, fox, deer, badger, goose };
 struct SceneNpc {
     std::string_view name;
     Vec3 position;
     SceneRole role;
+    Animal animal = Animal::human;
 };
 struct SceneLandmark {
     std::string_view biome, name;
@@ -49,6 +51,7 @@ class WorldDefinition {
     [[nodiscard]] std::span<const SceneObject> objects() const noexcept;
     [[nodiscard]] std::span<const SceneSign> signs() const noexcept;
     [[nodiscard]] std::span<const SceneNpc> npcs() const noexcept;
+    [[nodiscard]] std::span<const CellCoord> saddle_route() const noexcept;
     [[nodiscard]] std::span<const SceneLandmark> landmarks() const noexcept;
 
   private:
@@ -56,8 +59,9 @@ class WorldDefinition {
 };
 
 struct BuiltColumn {
+    BuiltColumn() {} // Default-initialize each explicit Chunk constructor.
     ColumnCoord column;
-    std::array<Chunk, 4> chunks{Chunk{}, Chunk{}, Chunk{}, Chunk{}};
+    std::array<Chunk, 16> chunks;
     std::vector<SectionMesh> sections;
     double sample_ms{}, mesh_ms{};
     [[nodiscard]] std::size_t storage_bytes() const noexcept;

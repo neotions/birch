@@ -21,7 +21,7 @@ struct ColumnVisuals {
 };
 
 struct ColumnRuntimeConfig {
-    StreamRadii radii{};
+    StreamRadii radii{1, 2, 3};
     std::size_t workers{2};
     std::size_t pending_columns{4};
     std::size_t column_bytes{8U * 1024U * 1024U};

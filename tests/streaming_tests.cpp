@@ -31,12 +31,12 @@ void demandCounts() {
     ChunkStreamer axis(bounds);
     check(axis.moveObserver(crossroads).empty() && axis.pendingCount() == 81, "initial square");
     check(fill(axis) == 81, "initial resident columns");
-    check(axis.moveObserver({544, 24, 512}).empty() && fill(axis) == 9, "cardinal adds nine");
+    check(axis.moveObserver({576, 24, 512}).empty() && fill(axis) == 9, "cardinal adds nine");
 
     ChunkStreamer diagonal(bounds);
     (void)diagonal.moveObserver(crossroads);
     check(fill(diagonal) == 81, "initial diagonal square");
-    check(diagonal.moveObserver({544, 24, 544}).empty() && fill(diagonal) == 17,
+    check(diagonal.moveObserver({576, 24, 576}).empty() && fill(diagonal) == 17,
           "diagonal adds seventeen");
     check(diagonal.moveObserver(crossroads).empty() && fill(diagonal) == 0,
           "retention ring prevents churn");
@@ -44,9 +44,9 @@ void demandCounts() {
     ChunkStreamer boundary(bounds);
     (void)boundary.moveObserver({0, 0, 0});
     check(fill(boundary) == 25, "prefetch clips to half-open world bounds");
-    constexpr WorldBounds signedBounds{{-64, 0, -64}, {64, 128, 64}};
+    constexpr WorldBounds signedBounds{{-128, 0, -128}, {64, 128, 64}};
     ChunkStreamer signedWorld(signedBounds, {0, 0, 0});
-    (void)signedWorld.moveObserver({-1, 0, -33});
+    (void)signedWorld.moveObserver({-1, 0, -65});
     const auto signedRequest = signedWorld.takeRequest();
     check(signedRequest && signedRequest->column == ColumnCoord{-1, -2}, "signed column math");
 }
@@ -57,9 +57,9 @@ void lateResults() {
     const auto original = stream.takeRequest();
     const auto next = stream.takeRequest();
     check(original && original->column == gardenColumn, "nearest request starts first");
-    check(next && next->column == ColumnCoord{15, 16}, "distance tie uses coordinate");
+    check(next && next->column == ColumnCoord{7, 8}, "distance tie uses coordinate");
     check(stream.markResident(*next), "finish second request before first");
-    (void)stream.moveObserver({864, 24, 864});
+    (void)stream.moveObserver({960, 24, 960});
     check(!stream.accepts(*original), "late request rejected after moving far away");
     (void)stream.moveObserver(crossroads);
     const auto replacement = stream.takeRequest();
@@ -80,7 +80,7 @@ void gardenRoundTrip() {
     check(fill(stream) == 81 && stream.resident(gardenColumn), "garden loaded at crossroads");
     reference.setWatered(0, true, 6);
     streamed.setWatered(0, true, 6);
-    const auto retired = stream.moveObserver({736, 24, 736});
+    const auto retired = stream.moveObserver({960, 24, 960});
     check(std::find(retired.begin(), retired.end(), gardenColumn) != retired.end() &&
               !stream.resident(gardenColumn),
           "garden actually evicted");
