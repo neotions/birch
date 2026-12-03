@@ -20,25 +20,51 @@ inline constexpr std::array<std::uint32_t, 6> kAlternateCorners{0, 1, 3, 1, 2, 3
 
 enum class ContactShadows { disabled, baked };
 
-// Sample two sides and their diagonal just outside this exposed face. This
-// fits the existing one-cell halo, even at a section or column corner.
+struct OcclusionStencil {
+    std::array<CellCoord, 4> side, diagonal;
+};
+
+constexpr CellCoord offset(CellCoord a, CellCoord b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+
+// Each adjacent corner shares an edge sample. Compute the offsets once and
+// sample each edge once per face; the entire stencil fits the one-cell halo.
+inline constexpr auto kOcclusionStencils = [] {
+    std::array<OcclusionStencil, kFaceDirections.size()> stencils{};
+    for (unsigned face = 0; face < kFaceDirections.size(); ++face) {
+        const auto n = kFaceDirections[face];
+        auto &stencil = stencils[face];
+        for (unsigned edge = 0; edge < 4; ++edge) {
+            const auto a = kFaceCorners[face][edge];
+            const auto b = kFaceCorners[face][(edge + 1) % 4];
+            const auto tangent = [](std::int64_t normal, float p, float q) -> std::int64_t {
+                return normal == 0 && p == q ? (p > 0 ? 1 : -1) : 0;
+            };
+            stencil.side[edge] = {tangent(n.x, a.x, b.x), tangent(n.y, a.y, b.y),
+                                  tangent(n.z, a.z, b.z)};
+        }
+        for (unsigned corner = 0; corner < 4; ++corner)
+            stencil.diagonal[corner] =
+                offset(n, offset(stencil.side[corner], stencil.side[(corner + 3) % 4]));
+        for (auto &side : stencil.side)
+            side = offset(n, side);
+    }
+    return stencils;
+}();
+
 template <class Opaque>
-int cornerOcclusion(CellCoord cell, CellCoord normal, Vec3 corner, Opaque opaque) {
-    const CellCoord outside{cell.x + normal.x, cell.y + normal.y, cell.z + normal.z};
-    const std::array<std::int64_t, 3> n{normal.x, normal.y, normal.z};
-    const std::array<float, 3> c{corner.x, corner.y, corner.z};
-    std::array<std::int64_t, 3> side[2]{};
-    unsigned next = 0;
-    for (unsigned axis = 0; axis < 3; ++axis)
-        if (n[axis] == 0)
-            side[next++][axis] = c[axis] > 0 ? 1 : -1;
-    const bool a = opaque({outside.x + side[0][0], outside.y + side[0][1], outside.z + side[0][2]});
-    const bool b = opaque({outside.x + side[1][0], outside.y + side[1][1], outside.z + side[1][2]});
-    if (a && b)
-        return 3;
-    return int(a) + int(b) +
-           int(opaque({outside.x + side[0][0] + side[1][0], outside.y + side[0][1] + side[1][1],
-                       outside.z + side[0][2] + side[1][2]}));
+std::array<int, 4> faceOcclusion(CellCoord cell, unsigned face, Opaque opaque) {
+    const auto &stencil = kOcclusionStencils[face];
+    std::array<bool, 4> side{};
+    std::array<int, 4> corners{};
+    for (unsigned i = 0; i < 4; ++i)
+        side[i] = opaque(offset(cell, stencil.side[i]));
+    for (unsigned i = 0; i < 4; ++i) {
+        const bool a = side[i], b = side[(i + 3) % 4];
+        corners[i] = a && b ? 3 : int(a) + int(b) + int(opaque(offset(cell, stencil.diagonal[i])));
+    }
+    return corners;
 }
 
 struct MeshBudget {
@@ -47,7 +73,7 @@ struct MeshBudget {
 };
 enum class MeshFailure { none, visualBudget, collisionBudget, byteBudget };
 
-// The sampler provides the surrounding six cells without mutating or loading
+// The sampler provides a one-cell halo without mutating or loading
 // storage. Count and reserve first so a hard result budget also bounds allocation.
 template <class Sample, class Tint>
 MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t revision,
@@ -112,6 +138,7 @@ MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t 
                 const CellCoord cell{base.x + x, base.y + y, base.z + z};
                 const auto id = sample(cell);
                 const auto color = tint(cell, id);
+                const bool shade = shadows == ContactShadows::baked && materials[id].solid;
                 for (unsigned face = 0; face < kFaceDirections.size(); ++face) {
                     const bool draw = (mask & (1U << face)) != 0;
                     const bool collide = (mask & (1U << (face + collisionShift))) != 0;
@@ -120,13 +147,11 @@ MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t 
                     const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
                     const auto collisionFirst =
                         static_cast<std::uint32_t>(mesh.collisionVertices.size());
-                    std::array<int, 4> occlusion{};
+                    const auto occlusion =
+                        (draw && shade) ? faceOcclusion(cell, face, opaque) : std::array<int, 4>{};
                     for (unsigned i = 0; i < 4; ++i) {
                         const auto corner = kFaceCorners[face][i];
                         if (draw) {
-                            if (shadows == ContactShadows::baked && materials[id].solid)
-                                occlusion[i] =
-                                    cornerOcclusion(cell, kFaceDirections[face], corner, opaque);
                             const float light = 1.0F - .062F * static_cast<float>(occlusion[i]);
                             // Quantize absolute visual corners the same way in every
                             // section. Separately rounded origin + local positions
