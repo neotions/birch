@@ -59,9 +59,10 @@ class WorldTrace {
         const auto p = play.position();
         file_ << (marker ? "mark" : "frame") << ',' << (marker ? ++markers_ : 0) << ',' << elapsed
               << ',' << frame << ',' << play.time() << ','
-              << (play.definition().amplified() ? "xtreme"
-                  : mini                        ? "mini"
-                                                : "world")
+              << (play.definition().amplified()        ? "xtreme"
+                  : play.definition().mountain_vista() ? "mountain_vista"
+                  : mini                              ? "mini"
+                                                      : "world")
               << ',' << play.ready() << ',' << play.grounded() << ',' << p.x << ',' << p.y << ','
               << p.z << ',' << aim.x << ',' << aim.y << ',' << aim.z << ',' << fov << ',' << ms
               << ',' << stats.last_commit_ms << ',' << stats.resident_columns << ','

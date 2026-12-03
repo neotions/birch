@@ -53,6 +53,17 @@ inline std::vector<WorldRouteStop> garden_route(const WorldDefinition &world, bo
 inline std::vector<WorldRouteStop> landmark_route(const WorldDefinition &world) {
     std::vector<WorldRouteStop> stops;
     const auto landmarks = world.landmarks();
+    if (world.mountain_vista()) {
+        const auto saddle = landmarks.front().waypoints.back();
+        const auto summit = landmarks.back().waypoints.back();
+        for (auto cell : landmarks.back().waypoints)
+            stops.push_back({road_feet(cell), {}, cell == saddle ? landmarks.front().name
+                                                 : cell == summit ? landmarks.back().name
+                                                                  : std::string_view{}});
+        for (auto cell : world.mountain_return().subspan(1))
+            stops.push_back({road_feet(cell), {}});
+        return stops;
+    }
     for (const auto &landmark : landmarks) {
         for (const auto cell : landmark.waypoints)
             stops.push_back({road_feet(cell), {}});

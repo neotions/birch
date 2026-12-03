@@ -78,8 +78,8 @@ std::optional<float> intersect(Aabb box, Vec3 start, Vec3 direction, float far) 
 }
 ColumnRuntimeConfig mode_config(WorldMode mode) {
     ColumnRuntimeConfig config;
-    if (mode == WorldMode::xtreme) {
-        // A steep 512-high column can expose many more faces in the same footprint.
+    if (mode == WorldMode::xtreme || mode == WorldMode::mountainVista) {
+        // A taller column can expose more faces in the same footprint.
         // Keep the same workers, residency radii and per-frame upload/collider caps.
         config.column_bytes = 24U * 1024U * 1024U;
         config.resident_bytes = 384U * 1024U * 1024U;
@@ -115,7 +115,7 @@ WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig
             : entities_.spawn({(object.bounds.min + object.bounds.max) * .5F, 0}));
     for (const auto &npc : definition_.npcs())
         npcs_.push_back(entities_.spawn({npc.position, 0}));
-    if (!definition_.amplified())
+    if (definition_.has_garden())
         for (std::size_t half = 0; half < crops_.size(); ++half)
             for (std::size_t i = 0; i < crops_[half].size(); ++i)
                 crops_[half][i] =
@@ -198,7 +198,7 @@ ColumnCoord WorldPlay::plot_column() const {
 }
 
 bool WorldPlay::plot_visible() const {
-    return !definition_.amplified() && terrain_.resident(plot_column());
+    return definition_.has_garden() && terrain_.resident(plot_column());
 }
 
 const GardenPlot &WorldPlay::garden() const noexcept {
