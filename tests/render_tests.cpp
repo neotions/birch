@@ -137,6 +137,7 @@ class GpuDistantTerrain final : public DistantTerrainSink {
         for (auto key : active_)
             renderer_.remove_distant_patch(key);
     }
+    bool contains(ColumnCoord key) const { return active_.contains(key); }
 
   private:
     Renderer &renderer_;
@@ -183,6 +184,13 @@ void distant_seam_contract(Renderer &renderer, const std::filesystem::path &outp
     };
     check(observer, "stepped-to-alpha");
     check(observer + Vec3{3 * patchMetres, 0, 0}, "alpha-to-stepped");
+    const ColumnCoord west{edgeX / kColumnWidth - kDistantPatchSide,
+                           centerZ / patchCells * kDistantPatchSide};
+    const ColumnCoord east{west.x + kDistantPatchSide, west.z};
+    require(sink.contains(west) && sink.contains(east), "both mixed patches exist before eviction");
+    for (int i = 0; i < 100; ++i)
+        range.update(world, observer + Vec3{7 * patchMetres, 0, 0}, 24);
+    require(!sink.contains(west) && !sink.contains(east), "evicted both seam patches");
     check(observer, "return");
 }
 } // namespace
