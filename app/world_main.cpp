@@ -320,8 +320,6 @@ int play_world(const Options &options) {
     if (scripted)
         samples.reserve(24000);
     app::WorldSettings settings;
-    if (mode == WorldMode::mountainVista)
-        settings.renderDistance = 600;
     if (options.renderDistance)
         settings.renderDistance = *options.renderDistance;
     app::SettingEditor editor;
