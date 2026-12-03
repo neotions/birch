@@ -10,6 +10,11 @@
 namespace birch::app {
 
 // Stream to disk so a long session needs no in-memory trace buffer.
+struct TraceTerrainVisuals {
+    int distance_m{}, detail_radius{};
+    std::size_t workers{}, far_patches{}, far_bytes{}, transition_bytes{};
+};
+
 class WorldTrace {
   public:
     [[nodiscard]] bool active() const {
@@ -39,7 +44,8 @@ class WorldTrace {
         file_ << "event,marker,elapsed_ms,frame,simulation_tick,mode,ready,grounded,x_m,y_m,z_m,"
                  "aim_x,aim_y,aim_z,fov_deg,frame_ms,commit_ms,columns,pending_jobs,pending_bytes,"
                  "cpu_bytes,gpu_bytes,collision_stalls,loaded_columns,retired_columns,"
-                 "garden_half0_stage,garden_half1_stage,hover_name,hover_detail\n"
+                 "garden_half0_stage,garden_half1_stage,render_distance_m,detail_radius,workers,"
+                 "far_patches,far_bytes,transition_bytes,hover_name,hover_detail\n"
               << std::fixed << std::setprecision(3);
     }
 
@@ -51,7 +57,7 @@ class WorldTrace {
 
     void frame(bool marker, bool mini, int frame, float ms, float fov, Vec3 aim,
                const WorldPlay &play, const ColumnRuntimeStats &stats,
-               const std::optional<WorldAim> &hover) {
+               const std::optional<WorldAim> &hover, TraceTerrainVisuals visual = {}) {
         if (!active())
             return;
         const auto elapsed =
@@ -69,7 +75,9 @@ class WorldTrace {
               << stats.pending_jobs << ',' << stats.pending_bytes << ',' << stats.resident_bytes
               << ',' << stats.gpu_bytes << ',' << stats.collision_stalls << ','
               << stats.loaded_columns << ',' << stats.retired_columns << ','
-              << play.garden().stage(0, 0) << ',' << play.garden().stage(1, 0) << ',';
+              << play.garden().stage(0, 0) << ',' << play.garden().stage(1, 0) << ','
+              << visual.distance_m << ',' << visual.detail_radius << ',' << visual.workers << ','
+              << visual.far_patches << ',' << visual.far_bytes << ',' << visual.transition_bytes << ',';
         field(hover ? hover->name : std::string_view{});
         file_ << ',';
         field(hover ? std::string_view{hover->detail} : std::string_view{});

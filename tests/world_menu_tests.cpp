@@ -20,11 +20,22 @@ TEST(WorldMenu, AcceptsWholeRenderDistancesOnlyWithinClipRange) {
         EXPECT_FALSE(WorldSettings::parseRenderDistance(distance)) << distance;
 }
 
+TEST(WorldMenu, WorkerPresetsUseAvailableLogicalCoresAndLeaveHeadroom) {
+    using birch::app::TerrainQuality;
+    using birch::app::terrain_workers;
+    EXPECT_EQ(terrain_workers(TerrainQuality::standard, 24), 2u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::high, 24), 4u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 24), 12u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 128), 16u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 0), 4u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 2), 2u);
+}
+
 TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
     for (const auto size : {std::array{640.F, 360.F}, std::array{1280.F, 800.F},
                             std::array{2560.F, 1440.F}, std::array{320.F, 240.F}}) {
         for (const bool pause : {false, true}) {
-            const MenuLayout menu(size[0], size[1], pause ? 8 : 3, pause ? 34.F : 55.F);
+            const MenuLayout menu(size[0], size[1], pause ? 9 : 6, pause ? 34.F : 55.F);
             ASSERT_GE(menu.x, 0);
             ASSERT_GE(menu.y, 0);
             ASSERT_LE(menu.x + menu.width(), size[0]);
@@ -46,8 +57,8 @@ TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
 TEST(WorldMenu, AnchoredDropdownStaysInsideSheetAndUsesSameHitGeometry) {
     for (const auto size :
          {std::array{320.F, 240.F}, std::array{640.F, 360.F}, std::array{1280.F, 800.F}}) {
-        const MenuLayout menu(size[0], size[1], 8, 36.F);
-        for (int row = 2; row <= 5; ++row) {
+        const MenuLayout menu(size[0], size[1], 9, 36.F);
+        for (int row : {2, 3, 4, 5, 8}) {
             const birch::app::DropdownLayout popup(menu, row, 7);
             EXPECT_GE(popup.y, menu.y);
             EXPECT_LE(popup.y + popup.height(), menu.y + menu.height());

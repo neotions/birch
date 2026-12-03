@@ -22,7 +22,7 @@ Press Escape to open settings. Click **Resolution**, type a window size such as 
 
 For a native trace, compare commit on row n with frame interval on row n+1; that interval can also include draw and frame-cap wait. Record independent eviction/return and simulation ticks for each pass. Compare frame time, position, simulation tick, grounded state, collision stalls and commit time around the marker. A slow frame and a tick with little forward displacement are different observations. The Ember Ridge uphill regression measures displacement at 120 Hz. For a repeatable garden walk, run `py -3 scripts/run.py --world --replay`. [Playtest guide](../docs/NATIVE_WORLD_PLAYTEST.md)
 
-## Mountain Vista (native)
+## Mountain Vista world
 
 Choose **Mountain Vista** in the native world picker, or run
 `py -3 scripts/run.py --world -- --mountain-vista` on Windows. Follow the lighter
@@ -35,7 +35,8 @@ the stationary trailhead through the ordinary renderer. Add
 `--vista-overlook` to capture the saddle looking back down the valley.
 
 This realm is 4,096 × 4,096 × 1,024 voxels at the existing ⅓-meter scale.
-The trail rises 460 cells (about 153 m). The visual range defaults to 600 m here,
-but detailed collision uses the ordinary bounded column streamer. Peaceful,
-XTREME, and the native/browser Mini are unchanged; Mountain Vista is not
-selectable in the browser adapter.
+The trail rises 460 cells (about 153 m). Mountain Vista is a world in Birch,
+not a separate game or renderer. Its terrain, landmarks, route and starting
+view are world content. Display defaults, rendering, streaming, and movement
+are shared with the other worlds. Use the same Render distance control in any
+world. The browser picker does not expose Mountain Vista in this revision.

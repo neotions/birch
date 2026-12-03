@@ -825,7 +825,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         fail("render pass");
     FrameUniforms uniform{viewProjection(camera, float(sw) / float(sh)),
                           {camera.eye.x, camera.eye.y, camera.eye.z, 1},
-                          {0, 0, 0, 0}};
+                          {0, camera.haze_scale, 0, 0}};
     const Matrix worldVP = uniform.vp;
     uniform.vp = ortho(float(sw), float(sh));
     uniform.params[0] = 2; // Sky rays are in the normal attribute of the fullscreen quad.

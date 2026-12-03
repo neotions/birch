@@ -44,3 +44,36 @@ cliff-edge view across stepped/Alpha, Alpha/stepped, and eviction/return.
 Focused GoogleTests check edge heights, winding, bounded movement of the
 refinement window, and masking/restoring a riser when either facing column
 publishes first. These are targeted checks, not a full visual or pacing signoff.
+
+## Shared terrain controls
+
+In the native world picker, **Q** cycles Terrain quality and **W** cycles
+Terrain workers. Both apply to the world you open next; changing worker count
+does not disturb a live world. **Esc** opens Render distance and Haze while
+playing. These are Birch settings, not Mountain Vista settings.
+
+| Preset | Detailed demand radius | Stationary unclipped column count | Workers | Upload ceiling per pump | Distant range |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Standard | 2 | 25 | 2 | 512 KiB | 450 m |
+| High | 4 | 81 | Up to 4 | 2 MiB | 900 m |
+| Ultra | 6 | 169 | Half the logical cores, 2–16 | 4 MiB | 1,600 m |
+
+High and Ultra also select stepped distance meshes and lighter haze. A world
+edge can reduce visible coverage, and Mini cannot exceed its four authored
+columns. Settings are independent from collision-ready radius; changing the
+visual limits does not create extra collision obligations. The worker pool
+handles column sampling, meshing and vertex packing; the owner thread still
+controls GPU submissions, publication and Jolt installation.
+
+CLI overrides: `--terrain-quality standard|high|ultra`, `--detail-radius 2-8`,
+`--stream-workers 2-16`, `--upload-mib 1-8`, `--view-distance 24-2048`,
+`--distant-lod alpha|fine|stepped`, and `--haze normal|light|clear|off`.
+The byte limits are ceilings, not allocations or estimates of total VRAM.
+
+Coarse-to-detail transition faces draw only when one column is published in
+full detail and the other is represented by a resident distant patch. Their
+heights use the actual coarse surface endpoints and the neighboring world's
+one-voxel ground samples. They are visual geometry only. Coarse geometry and
+transition payload are recorded separately from detailed buffer payload in the
+trace. Native performance was not measured on a physical Windows GPU for
+these presets; browser/Wasm execution must be verified separately.

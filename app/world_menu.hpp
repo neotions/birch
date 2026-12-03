@@ -124,12 +124,17 @@ inline constexpr std::array<std::string_view, realmModes.size()> realmDetails{
     "Woods, paths and the crossroads", "Amplified terrain to explore",
     "The Cove house and its garden", "Climb from spruce woods to a granite summit"};
 inline constexpr float realmStep = 54.F, settingsStep = 36.F;
-inline constexpr int settingRows = 8;
+inline constexpr int settingRows = 9;
+inline constexpr int qualityPickerRow = static_cast<int>(realmModes.size());
+inline constexpr int workerPickerRow = qualityPickerRow + 1;
+inline constexpr int pickerRows = workerPickerRow + 1;
 inline constexpr std::array settingKeys{SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1, SDL_SCANCODE_2,
                                         SDL_SCANCODE_3,      SDL_SCANCODE_4, SDL_SCANCODE_5,
-                                        SDL_SCANCODE_F6,     SDL_SCANCODE_F7};
+                                        SDL_SCANCODE_F6,     SDL_SCANCODE_F7, SDL_SCANCODE_6};
 
-inline void draw_picker(Renderer &renderer, const MenuLayout &layout, int focused = -1) {
+inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
+                        TerrainQuality quality = TerrainQuality::standard, std::size_t workerChoice = 0,
+                        int focused = -1) {
     auto ui = make_world_ui();
     menu_panel(ui, layout, "Choose a world", "Birch");
     const int hovered = menu_hover(layout, renderer);
@@ -137,8 +142,16 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout, int focuse
         menu_row(ui, layout, static_cast<int>(i), mode_name(realmModes[i]), std::to_string(i + 1),
                  {}, realmDetails[i],
                  hovered == static_cast<int>(i) || focused == static_cast<int>(i), i == 0);
-    menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(realmModes.size()) * realmStep + 8,
-              "Click or press 1-4   |   Esc to close", 1.3F, menuMuted);
+    menu_row(ui, layout, qualityPickerRow, "Terrain quality", "Q",
+             std::string(terrainQualityNames[quality_index(quality)]),
+             "More detailed terrain, longer sightlines", hovered == qualityPickerRow ||
+                 focused == qualityPickerRow);
+    menu_row(ui, layout, workerPickerRow, "Terrain workers", "W",
+             workerChoice ? std::to_string(workerChoice) : "Auto",
+             "CPU cores for terrain builds", hovered == workerPickerRow ||
+                 focused == workerPickerRow);
+    menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(pickerRows) * realmStep + 8,
+              "1-4 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
@@ -150,8 +163,9 @@ inline void draw_loading(Renderer &renderer, std::string_view title, std::string
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
-inline std::optional<WorldMode> choose_mode(Renderer &renderer) {
-    constexpr int rows = static_cast<int>(realmModes.size());
+inline std::optional<WorldMode> choose_mode(Renderer &renderer, TerrainQuality &quality,
+                                            std::size_t &workerChoice) {
+    constexpr int rows = pickerRows;
     int focused = 0;
     while (true) {
         const auto layout = menu_layout(renderer, rows, realmStep);
@@ -166,6 +180,10 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer) {
                 const auto key = e.key.scancode;
                 if (key == SDL_SCANCODE_ESCAPE)
                     return {};
+                if (key == SDL_SCANCODE_Q)
+                    index = qualityPickerRow;
+                if (key == SDL_SCANCODE_W)
+                    index = workerPickerRow;
                 if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_4)
                     index = key - SDL_SCANCODE_1;
                 if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB)
@@ -178,10 +196,21 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer) {
                 if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER)
                     index = focused;
             }
-            if (index >= 0)
+            if (index == qualityPickerRow) {
+                quality = static_cast<TerrainQuality>((quality_index(quality) + 1) %
+                                                      terrainQualityNames.size());
+                focused = index;
+            } else if (index == workerPickerRow) {
+                const auto it = std::find(terrainWorkerChoices.begin(), terrainWorkerChoices.end(),
+                                          workerChoice);
+                const auto next = static_cast<std::size_t>(it - terrainWorkerChoices.begin()) + 1;
+                workerChoice = terrainWorkerChoices[next % terrainWorkerChoices.size()];
+                focused = index;
+            } else if (index >= 0 && index < qualityPickerRow) {
                 return realmModes[static_cast<std::size_t>(index)];
+            }
         }
-        draw_picker(renderer, layout, focused);
+        draw_picker(renderer, layout, quality, focused);
         SDL_Delay(16);
     }
 }
@@ -223,6 +252,8 @@ inline int choices(int row) {
         return static_cast<int>(viewDistances.size()) + 1;
     case 5:
         return static_cast<int>(viewFovs.size()) + 1;
+    case 8:
+        return static_cast<int>(hazeNames.size());
     default:
         return 0;
     }
@@ -242,6 +273,8 @@ inline int chosen(int row, const Renderer &renderer, const WorldSettings &settin
         return static_cast<int>(
             std::find(viewDistances.begin(), viewDistances.end(), settings.renderDistance) -
             viewDistances.begin());
+    if (row == 8)
+        return static_cast<int>(settings.haze);
     return static_cast<int>(std::find(viewFovs.begin(), viewFovs.end(), static_cast<int>(fov)) -
                             viewFovs.begin());
 }
@@ -256,6 +289,8 @@ inline std::string choice_label(int row, int item) {
         return rate_label(WorldSettings::targets[i]);
     case 4:
         return i == viewDistances.size() ? "Custom..." : std::to_string(viewDistances[i]) + " m";
+    case 8:
+        return std::string(hazeNames[i]);
     default:
         return i == viewFovs.size() ? "Custom..." : std::to_string(viewFovs[i]) + " deg";
     }
@@ -342,6 +377,9 @@ class SettingEditor {
                 begin(window, EditField::fov);
             else
                 fov = static_cast<float>(viewFovs[i]);
+            break;
+        case 8:
+            settings.haze = i;
             break;
         }
     }
@@ -472,6 +510,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
         true);
     row(6, recording ? "Stop and save trace" : "Record trace", "F6");
     row(7, "Mark trace", "F7", std::to_string(markers));
+    row(8, "Haze", "6", std::string(hazeNames[settings.haze]), true);
 
     std::string hint = title == mode_name(WorldMode::mini)
                            ? "Mini stays four columns"
