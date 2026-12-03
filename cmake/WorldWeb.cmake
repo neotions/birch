@@ -16,7 +16,8 @@ target_link_options(birch_world_web PRIVATE
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createBirch -sENVIRONMENT=web,worker
   -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS)
 
-foreach(asset web/index.html web/play.js web/graphics.js web/game.css
+foreach(asset web/index.html web/play.js web/graphics.js web/game.css web/fonts/atkinson-hyperlegible-next.ttf
+              third_party/licenses/AtkinsonHyperlegibleNext.txt
               engine/shaders/scene.frag third_party/licenses/Jolt.txt LICENSE)
   get_filename_component(name "${asset}" NAME)
   set(output "${CMAKE_CURRENT_BINARY_DIR}/${name}")

@@ -365,7 +365,7 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
         return result;
     if (const auto root = definition_.plant_owner(ray.hit->cell, ray.hit->material))
         if (const auto *plant = plant_at_root(*root))
-            return WorldAim{plant->definition.name, {}, {}, plant->handle};
+            return WorldAim{plant->definition.name, {}, {}, plant->handle, false};
     const auto signs = definition_.signs();
     for (std::size_t i = 0; i < signs.size(); ++i)
         if (contains_hit(signs[i].object.bounds, ray.hit->point))

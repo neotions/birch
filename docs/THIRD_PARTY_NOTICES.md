@@ -2,8 +2,9 @@
 
 No public open-source license has been selected for the original Birch source,
 Fabric level/rules, shader source, palette, geometry or compact HUD glyphs. These
-remain all rights reserved; see `LICENSE` in the package or repository root. No
-external art, model, audio or font files are used by this slice.
+remain all rights reserved; see `LICENSE` in the package or repository root. The
+World UI uses Atkinson Hyperlegible Next. No other external art, model, audio or font files are
+used by this slice.
 
 The executable includes these statically linked or header-only components:
 
@@ -14,6 +15,21 @@ The executable includes these statically linked or header-only components:
 | Lua | 5.4.8 | MIT | `third_party/licenses/Lua.txt` |
 | sol2 | 3.5.0 | MIT | `third_party/licenses/sol2.txt` |
 | yaml-cpp | 0.8.0 | MIT | `third_party/licenses/yaml-cpp.txt` |
+
+## World UI font
+
+Atkinson Hyperlegible Next is redistributed under the SIL Open Font License 1.1
+([license](../third_party/licenses/AtkinsonHyperlegibleNext.txt)). The font file is the
+[upstream variable font at Google Fonts revision afbb27a8](https://github.com/google/fonts/tree/afbb27a87bc4be2b0005e17c144831438e82ab37/ofl/atkinsonhyperlegiblenext).
+The web build ships the font and notice locally. Native uses a small, generated
+ASCII coverage atlas at a fixed weight of 500 with one quad per visible glyph.
+Fabric still uses its original bitmap HUD.
+
+To regenerate, use Python with `Pillow==11.3.0` and run
+`python scripts/generate_ui_font.py`. The generator checks the pinned font hash.
+The atlas is checked in so building or running Birch needs neither Pillow nor
+network access for its font. The native atlas uses the fallback question-mark
+glyph for characters outside ASCII; the browser uses normal font fallback.
 
 Keep each upstream copyright/license text unchanged when redistributing the binary.
 The lockfile `third_party/dependencies.lock.json` carries each exact archive,

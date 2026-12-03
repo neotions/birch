@@ -28,11 +28,13 @@ TEST(Sprint, FasterGroundTravelStillStopsAtUnreadyBoundary) {
 #include "../app/world_settings.hpp"
 TEST(WorldSettings, BoundedIndependentChoices) {
     birch::app::WorldSettings settings;
-    settings.nextDistance();
-    EXPECT_EQ(settings.distances[settings.distance], 24);
+    const auto distance = settings.parseRenderDistance("72");
+    ASSERT_TRUE(distance);
+    settings.renderDistance = *distance;
     for (int i = 0; i < 4; ++i)
         settings.nextTarget();
     EXPECT_EQ(settings.targets[settings.target], 0);
+    EXPECT_EQ(settings.renderDistance, 72);
     const auto size = settings.parseSize("3440x1440");
     ASSERT_TRUE(size);
     EXPECT_EQ(size->width, 3440);
@@ -102,4 +104,109 @@ TEST(WorldCamera, SprintAndLandingOffsetsAreBoundedAndSettle) {
         camera.advance({}, true, true, {}, 0, kWorldFixedStep);
     }
     EXPECT_NEAR(camera.offset(), 0, .0001F);
+}
+
+namespace {
+constexpr float terraceVoxel = 1.F / 3.F;
+constexpr int terraceTicks = 120;
+
+void build_terraces(PhysicsWorld &physics, bool doubleStep = false) {
+    // Three-cell treads keep the real voxel seam and riser geometry. The
+    // outer flat runs let sprint reach speed before it meets the stairs.
+    World terrain(MaterialRegistry::defaults(), terraceVoxel);
+    std::vector<VoxelEdit> edits;
+    for (int x = -18; x < 46; ++x) {
+        const int height = doubleStep ? (x < 9 ? 1 : 3) : std::clamp((x - 3) / 3 + 1, 1, 6);
+        for (int z = -6; z <= 6; ++z)
+            for (int y = 0; y < height; ++y)
+                edits.push_back({{x, y, z}, MaterialId{1}, {}});
+    }
+    ASSERT_TRUE(terrain.edit(edits).ok);
+    for (const auto &[key, mesh] : terrain.meshes())
+        ASSERT_TRUE(physics.set_section_mesh(key, mesh));
+}
+} // namespace
+
+TEST(WorldCamera, SprintOverRealVoxelTerracesInBothDirections) {
+    PhysicsWorld physics;
+    build_terraces(physics);
+    MotorConfig config;
+    config.flat_foot = true;
+    config.step_height = .42F;
+    for (const bool uphill : {true, false})
+        for (const float sideways : {0.F, .18F}) {
+            SCOPED_TRACE(uphill ? "ascent" : "descent");
+            SCOPED_TRACE(sideways);
+            CharacterMotor motor(physics, config,
+                                 {uphill ? -2.F : 8.F, uphill ? terraceVoxel : 2.F, -.8F});
+            WorldCameraMotion camera;
+            const MotorInput sprint{normalized({uphill ? 1.F : -1.F, 0, sideways}), false, true};
+            float peakEye = 0, peakStep = 0, minimumRun = 1.F;
+            int unsupported = 0;
+            for (int tick = 0; tick < terraceTicks; ++tick) {
+                const auto before = motor.position();
+                const float beforeEye = before.y + camera.offset();
+                const bool wasGrounded = motor.grounded();
+                motor.fixed_step(sprint, kWorldFixedStep);
+                const auto travel = motor.position() - before;
+                const auto grounded = motor.grounded();
+                camera.advance(travel, wasGrounded, grounded, sprint, motor.velocity().y,
+                               kWorldFixedStep);
+                peakStep = std::max(peakStep, std::abs(travel.y));
+                if (tick > 25) {
+                    peakEye = std::max(peakEye,
+                                       std::abs(motor.position().y + camera.offset() - beforeEye));
+                    minimumRun = std::min(minimumRun, std::abs(travel.x));
+                    unsupported += grounded ? 0 : 1;
+                }
+            }
+            EXPECT_NEAR(motor.position().y, uphill ? 2.F : terraceVoxel, .06F);
+            EXPECT_GT(minimumRun, .040F);
+            EXPECT_EQ(unsupported, 0);
+            EXPECT_LT(peakEye, .060F)
+                << "eye displacement per tick; feet displaced as much as " << peakStep;
+            const auto label =
+                std::string(uphill ? "ascent" : "descent") + (sideways > 0 ? "_oblique" : "");
+            RecordProperty(label + "_eye_peak_mm", static_cast<int>(std::round(peakEye * 1000.F)));
+            RecordProperty(label + "_feet_peak_mm",
+                           static_cast<int>(std::round(peakStep * 1000.F)));
+        }
+}
+
+TEST(WorldCamera, SprintLeavesRealDropAndCannotAutoClimbTwoVoxels) {
+    MotorConfig config;
+    config.flat_foot = true;
+    config.step_height = .42F;
+
+    PhysicsWorld openEdge;
+    build_terraces(openEdge);
+    CharacterMotor offEdge(openEdge, config, {12.F, 2.F, 0});
+    WorldCameraMotion camera;
+    const MotorInput sprint{{1, 0, 0}, false, true};
+    for (int tick = 0; tick < terraceTicks; ++tick) {
+        const auto before = offEdge.position();
+        const bool supported = offEdge.grounded();
+        offEdge.fixed_step(sprint, kWorldFixedStep);
+        camera.advance(offEdge.position() - before, supported, offEdge.grounded(), sprint,
+                       offEdge.velocity().y, kWorldFixedStep);
+    }
+    EXPECT_GT(offEdge.position().x, 16.F);
+    EXPECT_LT(offEdge.position().y, 1.F);
+    EXPECT_FALSE(offEdge.grounded());
+    EXPECT_LT(offEdge.velocity().y, -2.F);
+    EXPECT_NEAR(camera.offset(), 0, .001F);
+
+    PhysicsWorld wall;
+    build_terraces(wall, true);
+    CharacterMotor atWall(wall, config, {0, terraceVoxel, 0});
+    for (int tick = 0; tick < terraceTicks; ++tick)
+        atWall.fixed_step(sprint, kWorldFixedStep);
+    EXPECT_LT(atWall.position().x, 3.F);
+    EXPECT_NEAR(atWall.position().y, terraceVoxel, .04F);
+
+    atWall.fixed_step({sprint.direction, true, true}, kWorldFixedStep);
+    for (int tick = 0; tick < 60; ++tick)
+        atWall.fixed_step(sprint, kWorldFixedStep);
+    EXPECT_GT(atWall.position().x, 4.F);
+    EXPECT_GT(atWall.position().y, .95F);
 }

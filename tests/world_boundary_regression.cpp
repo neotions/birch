@@ -248,6 +248,7 @@ TEST(WorldBoundary, MotorSpawnsOnFarGroundAndReturnsToCrossroads) {
     const auto aimed = play.hover(app::road_feet(treeRoot) + Vec3{0, 2.F, -1.F}, {0, 0, 1});
     ASSERT_TRUE(aimed);
     EXPECT_EQ(aimed->entity, treeHandle);
+    EXPECT_FALSE(aimed->showPrompt);
     EntityHandle cropHandle;
     for (const auto &figure : play.figures())
         if (figure.gardenHalf) {

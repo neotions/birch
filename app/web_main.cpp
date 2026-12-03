@@ -1,4 +1,5 @@
 #include "world_figures.hpp"
+#include "birch/distant_terrain.hpp"
 #include "world_hud.hpp"
 #include "world_trace.hpp"
 #include <emscripten.h>
@@ -24,6 +25,16 @@ EM_JS(void, upload_section, (int x, int z, const void* p, unsigned bytes,
 });
 EM_JS(void, publish_column, (int x, int z), { Module['display'].publish(x, z); });
 EM_JS(void, remove_column, (int x, int z), { Module['display'].remove(x, z); });
+EM_JS(void, upload_distant_patch, (int x, int z, const void* p, unsigned bytes,
+                                  float minX, float minY, float minZ,
+                                  float maxX, float maxY, float maxZ), {
+    Module['display'].uploadDistant(x, z, HEAPU8.subarray(p, p + bytes),
+                                    [minX, minY, minZ], [maxX, maxY, maxZ]);
+});
+EM_JS(void, set_distant_ranges, (int x, int z, const void* p, unsigned pairs), {
+    Module['display'].distantRanges(x, z, HEAPU32.subarray(p >>> 2, (p >>> 2) + pairs*2));
+});
+EM_JS(void, remove_distant_patch, (int x, int z), { Module['display'].removeDistant(x, z); });
 EM_JS(void, draw_frame, (const void* p, unsigned bytes, float x, float y, float z,
                          float yaw, float pitch, float fov), {
     Module['display'].draw(HEAPU8.subarray(p, p + bytes), x, y, z, yaw, pitch, fov);
@@ -36,7 +47,11 @@ EM_JS(void, describe_frame, (int ready, const char* name, unsigned length, const
 EM_JS(void, report_error, (const char* message), { Module['showError'](UTF8ToString(message)); });
 // clang-format on
 
-class WebVisuals final : public ColumnVisuals {
+static_assert(sizeof(DistantDrawRange) == 2 * sizeof(std::uint32_t));
+class WebVisuals final : public ColumnVisuals, public DistantTerrainSink {
+  public:
+    DistantTerrain distant{*this};
+  private:
     void begin_terrain_column(ColumnCoord c, std::size_t count) override {
         begin_column(static_cast<int>(c.x), static_cast<int>(c.z), count);
     }
@@ -47,9 +62,22 @@ class WebVisuals final : public ColumnVisuals {
     }
     void publish_terrain_column(ColumnCoord c) override {
         publish_column(static_cast<int>(c.x), static_cast<int>(c.z));
+        distant.detail_published(c);
     }
     void remove_terrain_column(ColumnCoord c) noexcept override {
         remove_column(static_cast<int>(c.x), static_cast<int>(c.z));
+        distant.detail_removed(c);
+    }
+    void upload_distant(ColumnCoord c, std::span<const DrawVertex> vertices, Aabb bounds) override {
+        upload_distant_patch(static_cast<int>(c.x), static_cast<int>(c.z), vertices.data(),
+                             vertices.size_bytes(), bounds.min.x, bounds.min.y, bounds.min.z,
+                             bounds.max.x, bounds.max.y, bounds.max.z);
+    }
+    void draw_distant_ranges(ColumnCoord c, std::span<const DistantDrawRange> ranges) override {
+        set_distant_ranges(static_cast<int>(c.x), static_cast<int>(c.z), ranges.data(), ranges.size());
+    }
+    void remove_distant(ColumnCoord c) noexcept override {
+        remove_distant_patch(static_cast<int>(c.x), static_cast<int>(c.z));
     }
 };
 
@@ -82,7 +110,7 @@ EMSCRIPTEN_KEEPALIVE int birch_start(int mode) {
 
 EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float forward, float yaw,
                                      float pitch, float fov, int jump, int water, int reset,
-                                     int mark, int sprint, int inspect) {
+                                     int mark, int sprint, int inspect, int distance) {
     try {
         auto &s = *session;
         if (reset)
@@ -110,6 +138,8 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
         s.figures.vertices.clear();
         app::draw_figures(s.figures, s.play.figures());
         const auto eye = s.play.eye();
+        if (!s.mini)
+            s.visuals.distant.update(s.play.definition(), eye, distance);
         const auto hover = playing ? s.play.hover(eye, aim) : std::nullopt;
         const auto stats = s.play.terrain().stats();
         draw_frame(s.figures.vertices.data(), s.figures.vertices.size() * sizeof(DrawVertex), eye.x,
@@ -127,16 +157,19 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
                           "Frame %.1f ms  |  Commit %.2f ms\n"
                           "Columns %zu  |  Jobs %zu  |  Stalls %zu\n"
                           "Terrain CPU %.1f MiB  |  GPU payload %.1f MiB\n"
-                          "Pending reservation %.1f MiB  |  Tick %llu\n",
+                          "Pending reservation %.1f MiB  |  Tick %llu\n"
+                          "Visual terrain patches %zu\n",
                           ms, stats.last_commit_ms, stats.resident_columns, stats.pending_jobs,
                           stats.collision_stalls, app::hud_mib(stats.resident_bytes),
                           app::hud_mib(stats.gpu_bytes), app::hud_mib(stats.pending_bytes),
-                          static_cast<unsigned long long>(s.play.time()));
+                          static_cast<unsigned long long>(s.play.time()),
+                          s.visuals.distant.patch_count());
             diagnostics =
                 std::string(runtime) + app::hud_garden(s.play) + "\n" + app::hud_growth_rule();
         }
-        describe_frame(s.play.ready(), hover ? hover->name.data() : "",
-                       hover ? hover->name.size() : 0, detail.c_str(), canWater, coords.c_str(),
+        const auto visiblePrompt = hover && hover->showPrompt;
+        describe_frame(s.play.ready(), visiblePrompt ? hover->name.data() : "",
+                       visiblePrompt ? hover->name.size() : 0, detail.c_str(), canWater, coords.c_str(),
                        diagnostics.c_str());
         s.trace.frame(mark != 0, s.mini, s.frames++, static_cast<float>(ms), fov, aim, s.play,
                       stats, hover);

@@ -1,4 +1,6 @@
 #include "birch/render.hpp"
+#include "birch/distant_terrain.hpp"
+#include "../assets/menu_font_atlas.hpp"
 #include "birch/chunk_streamer.hpp"
 #include "birch/path.hpp"
 #include <SDL3/SDL.h>
@@ -175,7 +177,69 @@ void DrawList::rect(float x, float y, float w, float h, Color c) {
     for (int i : {0, 1, 2, 0, 2, 3})
         vertices.push_back({p[i], {0, 0, 1}, c});
 }
+namespace {
+constexpr float menuFontScale(float scale) {
+    return scale * (8.0F / menu_font::pixels);
+}
+
+const menu_font::Glyph *uiGlyph(unsigned char ch) {
+    if ((ch & 0xc0) == 0x80)
+        return nullptr; // A UTF-8 character outside the native atlas gets one '?'.
+    return &menu_font::glyphs[(ch >= 32 && ch <= 126 ? ch : '?') - 32];
+}
+} // namespace
+
+float DrawList::text_width(std::string_view text, float scale) const noexcept {
+    float line = 0, widest = 0;
+    for (const char byte : text) {
+        const auto ch = static_cast<unsigned char>(byte);
+        if (ch == '\n') {
+            widest = std::max(widest, line);
+            line = 0;
+        } else if (text_style == TextStyle::legacy) {
+            line += 6 * scale;
+        } else if (const auto *g = uiGlyph(ch)) {
+            line += g->advance * menuFontScale(scale);
+        }
+    }
+    return std::max(widest, line);
+}
+
 void DrawList::text(float x, float y, const std::string &t, float scale, Color c) {
+    if (text_style == TextStyle::modern) {
+        const float px = menuFontScale(scale);
+        const float origin = x;
+        float baseline = y + 29 * px;
+        constexpr auto u = 1.0F / menu_font::width, v = 1.0F / menu_font::height;
+        for (const char byte : t) {
+            const auto ch = static_cast<unsigned char>(byte);
+            if (ch == '\n') {
+                x = origin;
+                baseline += 40 * px;
+                continue;
+            }
+            const auto *g = uiGlyph(ch);
+            if (!g)
+                continue;
+            if (g->width && g->height) {
+                // Draw a single quad, including one transparent texel at each
+                // edge; the UI pass samples coverage without changing its order.
+                const float l = x + float(g->left - 1) * px;
+                const float a = baseline + float(g->top - 1) * px;
+                const float r = l + float(g->width + 2) * px;
+                const float b = a + float(g->height + 2) * px;
+                const float u0 = float(g->x - 1) * u, u1 = float(g->x + g->width + 1) * u;
+                const float v0 = float(g->y - 1) * v, v1 = float(g->y + g->height + 1) * v;
+                const Vec3 position[] = {{l, a, 0}, {r, a, 0}, {r, b, 0}, {l, b, 0}};
+                // In the unlit 2D pass only: normal.xy is UV, -2 is the atlas tag.
+                const Vec3 uv[] = {{u0, v0, -2}, {u1, v0, -2}, {u1, v1, -2}, {u0, v1, -2}};
+                for (int i : {0, 1, 2, 0, 2, 3})
+                    vertices.push_back({position[i], uv[i], c});
+            }
+            x += g->advance * px;
+        }
+        return;
+    }
     float origin = x;
     for (char ch : t) {
         if (ch == '\n') {
@@ -199,6 +263,8 @@ struct Renderer::Impl {
     SDL_GPUBuffer *terrain = nullptr, *dynamic = nullptr;
     SDL_GPUTransferBuffer *transfer = nullptr;
     SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
+    SDL_GPUTexture *fontCoverage = nullptr;
+    SDL_GPUSampler *fontSampler = nullptr;
     int w = 0, h = 0;
     Uint32 terrainCount = 0, capacity = 0;
     std::array<SDL_GPUFence *, 2> offscreenFrames{};
@@ -222,12 +288,22 @@ struct Renderer::Impl {
         std::vector<Range> ranges;
     };
     std::vector<Range> ranges;
+    struct DistantPatch {
+        explicit DistantPatch(SDL_GPUDevice *device) : buffer(nullptr, BufferRelease{device}) {}
+        std::unique_ptr<SDL_GPUBuffer, BufferRelease> buffer;
+        Vec3 center{};
+        float half{};
+        std::array<DistantDrawRange, kDistantPatchSide * kDistantPatchSide> ranges{};
+        std::size_t rangeCount{};
+    };
     std::map<ColumnCoord, TerrainColumn> columns;
+    std::map<ColumnCoord, DistantPatch> distant;
     std::size_t streamedBytes = 0, publishedVertices = 0;
     ~Impl() {
         if (gpu) {
             SDL_WaitForGPUIdle(gpu);
             columns.clear();
+            distant.clear();
             for (auto *fence : offscreenFrames)
                 if (fence)
                     SDL_ReleaseGPUFence(gpu, fence);
@@ -237,6 +313,10 @@ struct Renderer::Impl {
                 SDL_ReleaseGPUBuffer(gpu, dynamic);
             if (transfer)
                 SDL_ReleaseGPUTransferBuffer(gpu, transfer);
+            if (fontSampler)
+                SDL_ReleaseGPUSampler(gpu, fontSampler);
+            if (fontCoverage)
+                SDL_ReleaseGPUTexture(gpu, fontCoverage);
             if (color)
                 SDL_ReleaseGPUTexture(gpu, color);
             if (sceneSamples)
@@ -269,11 +349,87 @@ struct Renderer::Impl {
         s.format = nativeBackend.format;
         s.stage = stage;
         s.num_uniform_buffers = stage == SDL_GPU_SHADERSTAGE_VERTEX ? 1 : 0;
+        s.num_samplers = stage == SDL_GPU_SHADERSTAGE_FRAGMENT ? 1 : 0;
         auto *out = SDL_CreateGPUShader(gpu, &s);
         if (!out)
             fail("shader creation");
         return out;
     }
+    void load_font_atlas() {
+        constexpr Uint32 width = menu_font::width, height = menu_font::height;
+        constexpr auto decodedSize = [] {
+            std::size_t count = 0;
+            for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2)
+                count += menu_font::coverage[j];
+            return count;
+        }();
+        static_assert(decodedSize == width * height);
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = width;
+        info.height = height;
+        info.layer_count_or_depth = info.num_levels = 1;
+        info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        fontCoverage = SDL_CreateGPUTexture(gpu, &info);
+        if (!fontCoverage)
+            fail("font atlas texture");
+
+        SDL_GPUSamplerCreateInfo sampler{};
+        sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+        sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w =
+            SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        fontSampler = SDL_CreateGPUSampler(gpu, &sampler);
+        if (!fontSampler)
+            fail("font atlas sampler");
+
+        SDL_GPUTransferBufferCreateInfo staging{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, width * height,
+                                                0};
+        const auto release = [this](SDL_GPUTransferBuffer *buffer) {
+            SDL_ReleaseGPUTransferBuffer(gpu, buffer);
+        };
+        const std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> atlasTransfer(
+            SDL_CreateGPUTransferBuffer(gpu, &staging), release);
+        if (!atlasTransfer)
+            fail("font atlas staging buffer");
+        auto *dst =
+            static_cast<std::uint8_t *>(SDL_MapGPUTransferBuffer(gpu, atlasTransfer.get(), false));
+        if (!dst)
+            fail("font atlas staging map");
+        for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2) {
+            std::fill_n(dst, menu_font::coverage[j], menu_font::coverage[j + 1]);
+            dst += menu_font::coverage[j];
+        }
+        SDL_UnmapGPUTransferBuffer(gpu, atlasTransfer.get());
+
+        auto *cmd = SDL_AcquireGPUCommandBuffer(gpu);
+        if (!cmd)
+            fail("font atlas upload command buffer");
+        auto *copy = SDL_BeginGPUCopyPass(cmd);
+        if (!copy) {
+            SDL_CancelGPUCommandBuffer(cmd);
+            fail("font atlas copy pass");
+        }
+        const SDL_GPUTextureTransferInfo from{atlasTransfer.get(), 0, width, height};
+        SDL_GPUTextureRegion to{};
+        to.texture = fontCoverage;
+        to.w = width;
+        to.h = height;
+        to.d = 1;
+        SDL_UploadToGPUTexture(copy, &from, &to, false);
+        SDL_EndGPUCopyPass(copy);
+        // SDL keeps staging alive until this command finishes. The immutable
+        // atlas is only bound for sampling after this upload is submitted.
+        if (!SDL_SubmitGPUCommandBuffer(cmd))
+            fail("font atlas submission");
+    }
+
+    void bind_atlas(SDL_GPURenderPass *pass) const {
+        const SDL_GPUTextureSamplerBinding binding{fontCoverage, fontSampler};
+        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+    }
+
     enum class Pass { world, sky, ui };
     SDL_GPUGraphicsPipeline *pipeline(SDL_GPUShader *vs, SDL_GPUShader *fs, Pass layer) {
         SDL_GPUVertexBufferDescription vb{0, sizeof(DrawVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
@@ -448,6 +604,7 @@ Renderer::Renderer(const std::string &title, const std::filesystem::path &shader
     }
     SDL_ReleaseGPUShader(i.gpu, v);
     SDL_ReleaseGPUShader(i.gpu, f);
+    i.load_font_atlas();
     i.targets(width, height);
 }
 Renderer::~Renderer() = default;
@@ -572,6 +729,38 @@ void Renderer::remove_terrain_column(ColumnCoord column) noexcept {
     // allocation alive until any already-submitted frames finish using it.
     i.columns.erase(entry);
 }
+void Renderer::upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices,
+                                    Aabb bounds) {
+    auto &i = *impl_;
+    const auto [it, inserted] = i.distant.try_emplace(first, i.gpu);
+    if (!inserted)
+        throw std::logic_error("distant patch already allocated");
+    auto &patch = it->second;
+    const auto half = (bounds.max - bounds.min) * .5F;
+    patch.center = bounds.min + half;
+    patch.half = std::max({half.x, half.y, half.z});
+    try {
+        SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX,
+                                     static_cast<Uint32>(vertices.size_bytes()), 0};
+        patch.buffer.reset(SDL_CreateGPUBuffer(i.gpu, &info));
+        if (!patch.buffer)
+            fail("distant patch allocation");
+        i.upload_terrain(patch.buffer.get(), 0, vertices);
+    } catch (...) {
+        i.distant.erase(it);
+        throw;
+    }
+}
+void Renderer::set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges) {
+    auto &patch = impl_->distant.at(first);
+    if (ranges.size() > patch.ranges.size())
+        throw std::invalid_argument("too many distant draws for patch");
+    std::copy(ranges.begin(), ranges.end(), patch.ranges.begin());
+    patch.rangeCount = ranges.size();
+}
+void Renderer::remove_distant_patch(ColumnCoord first) noexcept {
+    impl_->distant.erase(first);
+}
 std::size_t Renderer::streamed_terrain_bytes() const noexcept {
     return impl_->streamedBytes;
 }
@@ -647,6 +836,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     uniform.params[0] = 2; // Sky rays are in the normal attribute of the fullscreen quad.
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     SDL_BindGPUGraphicsPipeline(pass, i.skyPipeline);
+    i.bind_atlas(pass);
     SDL_GPUBufferBinding background{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &background, 1);
     SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
@@ -654,6 +844,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     uniform.params[0] = 0;
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     SDL_BindGPUGraphicsPipeline(pass, i.worldPipeline);
+    i.bind_atlas(pass);
     const auto frustum = frustumPlanes(worldVP);
     const auto drawTerrain = [&](SDL_GPUBuffer *buffer, const std::vector<Impl::Range> &ranges) {
         bool bound = false;
@@ -668,6 +859,16 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             }
         }
     };
+    for (const auto &[key, patch] : i.distant) {
+        if (!patch.rangeCount || !intersects(frustum, patch.center, patch.half))
+            continue;
+        const SDL_GPUBufferBinding binding{patch.buffer.get(), 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+        for (std::size_t index = 0; index < patch.rangeCount; ++index) {
+            const auto range = patch.ranges[index];
+            SDL_DrawGPUPrimitives(pass, range.count, 1, range.first, 0);
+        }
+    }
     if (i.terrain)
         drawTerrain(i.terrain, i.ranges);
     for (const auto &entry : i.columns)
@@ -691,6 +892,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         uniform.params[0] = 1;
         SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
         SDL_BindGPUGraphicsPipeline(pass, i.uiPipeline);
+        i.bind_atlas(pass);
         SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         SDL_DrawGPUPrimitives(pass, Uint32(ui.vertices.size()), 1,
                               Uint32(scene.vertices.size() + 6), 0);

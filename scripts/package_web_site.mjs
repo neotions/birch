@@ -9,6 +9,8 @@ if (!game || !dist) throw new Error('Usage: node package_web_site.mjs GAME_DIREC
 const types = {
     'index.html': 'text/html; charset=utf-8',
     'game.css': 'text/css; charset=utf-8',
+    'atkinson-hyperlegible-next.ttf': 'font/ttf',
+    'AtkinsonHyperlegibleNext.txt': 'text/plain; charset=utf-8',
     'play.js': 'text/javascript; charset=utf-8',
     'graphics.js': 'text/javascript; charset=utf-8',
     'birch.js': 'text/javascript; charset=utf-8',
@@ -21,7 +23,8 @@ const types = {
 const assets = {};
 for (const [name, type] of Object.entries(types)) {
     const bytes = await readFile(path.join(game, name));
-    assets['/' + name] = [type, type === 'application/wasm' ? bytes.toString('base64') : bytes.toString('utf8')];
+    const binary = type === 'application/wasm' || type === 'font/ttf';
+    assets['/' + name] = [type, binary, bytes.toString(binary ? 'base64' : 'utf8')];
 }
 
 function serve(request) {
@@ -37,10 +40,10 @@ function serve(request) {
     if (!asset) return new Response('Not found', {status: 404, headers});
     if (request.method !== 'GET' && request.method !== 'HEAD')
         return new Response(null, {status: 405, headers: {...headers, Allow: 'GET, HEAD'}});
-    const [type, text] = asset;
+    const [type, binary, text] = asset;
     let body = null;
     if (request.method === 'GET') {
-        body = type === 'application/wasm' ? Uint8Array.from(atob(text), c => c.charCodeAt(0)) : text;
+        body = binary ? Uint8Array.from(atob(text), c => c.charCodeAt(0)) : text;
     }
     return new Response(body, {headers: {...headers, 'Content-Type': type}});
 }

@@ -2,11 +2,12 @@
 #include "birch/render.hpp"
 #include "birch/world_play.hpp"
 #include "world_figures.hpp"
+#include "birch/distant_terrain.hpp"
 #include "world_hud.hpp"
 #include "world_menu.hpp"
-#include "world_ui.hpp"
 #include "world_route.hpp"
 #include "world_trace.hpp"
+#include "world_ui.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <thread>
@@ -34,6 +35,8 @@ struct Options {
     std::optional<WorldMode> mode;
     bool replay{}, sprintReplay{}, tour{}, diagnostics{};
     std::string_view captureMenu;
+    std::optional<int> renderDistance;
+    bool nearOnly{}, ridgeView{};
     int frames{};
     std::filesystem::path capture, trace;
 };
@@ -57,7 +60,15 @@ Options parse(int argc, char *argv[]) {
             options.tour = true;
         else if (option == "--diagnostics")
             options.diagnostics = true;
-        else if (option == "--capture-menu" && i + 1 < argc)
+        else if (option == "--ridge-view")
+            options.ridgeView = true;
+        else if (option == "--near-only")
+            options.nearOnly = true;
+        else if (option == "--view-distance" && i + 1 < argc) {
+            options.renderDistance = app::WorldSettings::number(argv[++i]);
+            if (*options.renderDistance < 24 || *options.renderDistance > 2048)
+                throw std::invalid_argument("--view-distance requires 24-2048 whole metres");
+        } else if (option == "--capture-menu" && i + 1 < argc)
             options.captureMenu = argv[++i];
         else if (option == "--capture" && i + 1 < argc)
             options.capture = path_from_utf8(argv[++i]);
@@ -78,8 +89,14 @@ Options parse(int argc, char *argv[]) {
         throw std::invalid_argument("--tour opens the full World by itself");
     if (!options.captureMenu.empty() &&
         (options.capture.empty() || options.replay || options.tour || options.frames ||
-         (options.captureMenu != "picker" && options.captureMenu != "pause")))
-        throw std::invalid_argument("--capture-menu requires picker or pause, plus --capture FILE");
+         (options.captureMenu != "picker" && options.captureMenu != "pause" &&
+          options.captureMenu != "distance")))
+        throw std::invalid_argument(
+            "--capture-menu requires picker, pause or distance, plus --capture FILE");
+    if (options.ridgeView &&
+        (!options.frames || options.replay || options.tour ||
+         (options.mode && options.mode != WorldMode::peaceful)))
+        throw std::invalid_argument("--ridge-view requires Peaceful and --frames");
     return options;
 }
 
@@ -100,9 +117,9 @@ std::filesystem::path shader_path() {
     return directory / "engine/shaders";
 }
 
-class TerrainVisuals final : public ColumnVisuals {
+class TerrainVisuals final : public ColumnVisuals, public DistantTerrainSink {
   public:
-    explicit TerrainVisuals(Renderer &renderer) : renderer_(renderer) {}
+    explicit TerrainVisuals(Renderer &renderer) : renderer_(renderer), distant(*this) {}
     void begin_terrain_column(ColumnCoord column, std::size_t vertices) override {
         renderer_.begin_terrain_column(column, vertices);
     }
@@ -112,20 +129,31 @@ class TerrainVisuals final : public ColumnVisuals {
     }
     void publish_terrain_column(ColumnCoord column) override {
         renderer_.publish_terrain_column(column);
+        distant.detail_published(column);
     }
     void remove_terrain_column(ColumnCoord column) noexcept override {
         renderer_.remove_terrain_column(column);
+        distant.detail_removed(column);
     }
+
+    void upload_distant(ColumnCoord first, std::span<const DrawVertex> vertices, Aabb bounds) override {
+        renderer_.upload_distant_patch(first, vertices, bounds);
+    }
+    void draw_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges) override {
+        renderer_.set_distant_ranges(first, ranges);
+    }
+    void remove_distant(ColumnCoord first) noexcept override { renderer_.remove_distant_patch(first); }
 
   private:
     Renderer &renderer_;
+  public:
+    DistantTerrain distant;
 };
 
 constexpr Color cardBackground{12.0F / 255, 27.0F / 255, 25.0F / 255, .68F};
 
 void panel(DrawList &ui, float x, float y, std::string text, float scale = 2.0F) {
-    ui.rect(x - 5, y - 4, 6 * scale * static_cast<float>(text.size()) + 10, 7 * scale + 8,
-            cardBackground);
+    ui.rect(x - 5, y - 4, ui.text_width(text, scale) + 10, 8 * scale + 8, cardBackground);
     ui.text(x, y, text, scale, {.95F, .98F, .91F, 1});
 }
 
@@ -150,8 +178,9 @@ void draw_focus(DrawList &ui, const WorldAim &aim, float width, float height) {
     if (water)
         detail.resize(detail.size() - action.size());
     constexpr float titleScale = 1.45F, bodyScale = 1.15F, pad = 10;
-    const float titleW = static_cast<float>(aim.name.size()) * 6 * titleScale;
-    const float detailW = static_cast<float>(detail.size()) * 6 * bodyScale + (water ? 76.F : 0.F);
+    const float titleW = ui.text_width(aim.name, titleScale);
+    const float actionW = 22 + ui.text_width("Water", bodyScale);
+    const float detailW = ui.text_width(detail, bodyScale) + (water ? 12 + actionW : 0.F);
     const float w = std::max(titleW, detailW) + pad * 2;
     const float x = std::clamp(width * .5F + 16, 8.F, std::max(8.F, width - w - 8));
     const float y = height * .5F + 12;
@@ -161,9 +190,10 @@ void draw_focus(DrawList &ui, const WorldAim &aim, float width, float height) {
     if (!detail.empty())
         ui.text(x + pad, y + 28, detail, bodyScale, {.76F, .84F, .75F, 1});
     if (water) {
-        const float actionX = x + w - 75;
+        const float actionX = x + w - pad - actionW;
         app::hud_rounded_fill(ui, actionX, y + 24, 16, 16, 4, {.73F, .85F, .72F, .24F});
-        ui.text(actionX + 5, y + 28, "E", bodyScale, {.96F, .99F, .92F, 1});
+        ui.text(actionX + (16 - ui.text_width("E", bodyScale)) * .5F, y + 28, "E", bodyScale,
+                {.96F, .99F, .92F, 1});
         ui.text(actionX + 22, y + 28, "Water", bodyScale, {.91F, .96F, .86F, 1});
     }
 }
@@ -250,14 +280,14 @@ void print_frames(std::string_view label, std::vector<float> &samples,
 
 int play_world(const Options &options) {
     const auto shaders = shader_path();
-    Renderer renderer("Birch", shaders, 1280, 800);
+    Renderer renderer("Birch Alpha " BIRCH_VERSION, shaders, 1280, 800);
     // Use the same draw path as the live launcher for offscreen visual checks.
     if (options.captureMenu == "picker") {
         app::draw_picker(renderer, app::menu_layout(renderer, 3, app::realmStep));
         renderer.capture(options.capture);
         return 0;
     }
-    const bool capturePause = options.captureMenu == "pause";
+    const bool capturePause = options.captureMenu == "pause" || options.captureMenu == "distance";
     const bool scripted = options.replay || options.tour;
     WorldMode mode = options.mode.value_or(WorldMode::peaceful);
     if (!options.mode && !scripted && !options.frames && options.trace.empty() &&
@@ -268,7 +298,7 @@ int play_world(const Options &options) {
         mode = *choice;
     }
     const std::string title(app::mode_name(mode));
-    SDL_SetWindowTitle(renderer.window(), ("Birch - " + title).c_str());
+    SDL_SetWindowTitle(renderer.window(), ("Birch Alpha " BIRCH_VERSION " - " + title).c_str());
     app::draw_loading(renderer, title, "Preparing terrain");
     TerrainVisuals visuals(renderer);
     WorldPlay play(mode, &visuals);
@@ -281,13 +311,26 @@ int play_world(const Options &options) {
     if (scripted)
         samples.reserve(24000);
     app::WorldSettings settings;
+    if (options.renderDistance)
+        settings.renderDistance = *options.renderDistance;
     app::SettingEditor editor;
     bool running = true, paused = capturePause, diagnostics = options.diagnostics, jump = false,
          use = false;
     if (!scripted && !options.frames && !capturePause)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
     float yaw = .45F, pitch = .10F, fov = 78, fps = 60;
+    if (options.ridgeView) {
+        const auto road = play.definition().landmarks()[2].waypoints;
+        const auto ridge = app::road_feet(road[road.size() - 2]);
+        play.teleport(ridge);
+        const auto toward = play.definition().spawn() - ridge;
+        yaw = std::atan2(toward.x, toward.z);
+        pitch = .18F;
+    }
+    if (options.captureMenu == "distance")
+        editor.open_choice(4, renderer, settings, fov);
     double accumulator = 0;
+    double maxDistantMs = 0;
     FrameHistory history;
     const auto primaryDisplay = detected_display();
     app::WorldTrace trace;
@@ -328,32 +371,12 @@ int play_world(const Options &options) {
                 yaw += event.motion.xrel * .0024F;
                 pitch = std::clamp(pitch + event.motion.yrel * .0024F, -1.45F, 1.45F);
             }
-            if (paused && editor.field != app::EditField::none) {
-                if (event.type == SDL_EVENT_TEXT_INPUT && editor.input.size() < 25)
-                    editor.input += event.text.text;
-                if (event.type == SDL_EVENT_KEY_DOWN) {
-                    if (event.key.scancode == SDL_SCANCODE_BACKSPACE && !editor.input.empty())
-                        editor.input.pop_back();
-                    if (event.key.scancode == SDL_SCANCODE_ESCAPE)
-                        editor.finish(renderer.window());
-                    if (event.key.scancode == SDL_SCANCODE_RETURN ||
-                        event.key.scancode == SDL_SCANCODE_KP_ENTER)
-                        editor.apply(renderer.window(), fov);
-                }
+            const auto menuInput = paused ? app::pause_input(editor, renderer, settings, fov, event)
+                                          : app::PauseInput{};
+            if (menuInput.consumed && menuInput.action == SDL_SCANCODE_UNKNOWN)
                 continue;
-            }
-            SDL_Scancode action = SDL_SCANCODE_UNKNOWN;
-            if (paused && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-                event.button.button == SDL_BUTTON_LEFT) {
-                constexpr std::array actions{SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1, SDL_SCANCODE_2,
-                                             SDL_SCANCODE_3,      SDL_SCANCODE_4, SDL_SCANCODE_5,
-                                             SDL_SCANCODE_F6,     SDL_SCANCODE_F7};
-                const int row = app::menu_hit(app::settings_layout(renderer), renderer,
-                                              event.button.x, event.button.y);
-                if (row >= 0)
-                    action = actions[static_cast<size_t>(row)];
-            }
-            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
+            auto action = menuInput.action;
+            if (!menuInput.consumed && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
                 action = event.key.scancode;
             if (action != SDL_SCANCODE_UNKNOWN) {
                 switch (action) {
@@ -368,19 +391,19 @@ int play_world(const Options &options) {
                     break;
                 case SDL_SCANCODE_2:
                     if (paused)
-                        editor.begin(renderer.window(), app::EditField::resolution);
+                        editor.open_choice(2, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_3:
                     if (paused)
-                        settings.nextTarget();
+                        editor.open_choice(3, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_4:
                     if (paused)
-                        settings.nextDistance();
+                        editor.open_choice(4, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_5:
                     if (paused)
-                        editor.begin(renderer.window(), app::EditField::fov);
+                        editor.open_choice(5, renderer, settings, fov);
                     break;
                 case SDL_SCANCODE_SPACE:
                     jump = !paused;
@@ -531,9 +554,17 @@ int play_world(const Options &options) {
 
         const auto width = static_cast<float>(renderer.width());
         const auto height = static_cast<float>(renderer.height());
-        DrawList scene, ui;
+        DrawList scene;
+        auto ui = app::make_world_ui();
         app::draw_figures(scene, play.figures());
         const auto eye = play.eye();
+        if (mode != WorldMode::mini && !options.nearOnly) {
+            const auto before = Clock::now();
+            visuals.distant.update(play.definition(), eye, settings.renderDistance);
+            const auto distantMs =
+                std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+            maxDistantMs = std::max(maxDistantMs, distantMs);
+        }
         const auto hover = !paused ? play.hover(eye, aim) : std::nullopt;
         char line[128]{};
         std::snprintf(line, sizeof(line), "%.0f FPS", static_cast<double>(fps));
@@ -542,18 +573,18 @@ int play_world(const Options &options) {
         if (play.ready()) {
             const auto coordinates = app::hud_coordinates(play.position());
             constexpr float coordinateScale = 1.35F;
-            const auto extent = 6 * coordinateScale * static_cast<float>(coordinates.size());
+            const auto extent = ui.text_width(coordinates, coordinateScale);
             panel(ui, width - extent - 14, 14, coordinates, coordinateScale);
         }
         if (paused) {
-            ui.rect(0, 0, width, height, {.03F, .06F, .07F, .52F});
+            ui.rect(0, 0, width, height, {.016F, .019F, .026F, .33F});
             app::draw_settings(ui, renderer, title, settings, editor, fov, trace.active(),
                                trace.markers());
         } else {
             constexpr Color crosshair{.97F, .98F, .94F, 1};
             ui.rect(width * .5F - 5, height * .5F, 11, 1, crosshair);
             ui.rect(width * .5F, height * .5F - 5, 1, 11, crosshair);
-            if (hover)
+            if (hover && hover->showPrompt)
                 draw_focus(ui, *hover, width, height);
         }
         if (diagnostics && !paused) {
@@ -578,9 +609,8 @@ int play_world(const Options &options) {
                               "Loading spawn columns   " + std::to_string(stats.resident_columns) +
                                   " ready");
         else
-            renderer.draw(
-                {eye, eye + aim, fov, static_cast<float>(settings.distances[settings.distance])},
-                scene, ui);
+            renderer.draw({eye, eye + aim, fov, static_cast<float>(settings.renderDistance)}, scene,
+                          ui);
         if (const int target = settings.targets[settings.target])
             std::this_thread::sleep_until(previous + std::chrono::duration<double>(1.0 / target));
         ++frames;
@@ -594,7 +624,9 @@ int play_world(const Options &options) {
         std::cout << "Saved " << path_to_utf8(trace.path()) << '\n';
     }
     std::cout << "World " << title << " driver=" << renderer.driver() << " frames=" << frames
-              << " triangles=" << renderer.triangles() << " garden_evicted=" << evicted
+              << " triangles=" << renderer.triangles()
+              << " distant_patches=" << visuals.distant.patch_count()
+              << " max_distant_ms=" << maxDistantMs << " garden_evicted=" << evicted
               << " garden_returned=" << returned << '\n';
     return scripted && pass != Pass::done ? 1 : 0;
 }
@@ -603,10 +635,15 @@ int play_world(const Options &options) {
 
 int main(int argc, char *argv[]) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--version") {
+            std::cout << "Birch Alpha " BIRCH_VERSION " | world playtest\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "
-                         "[--capture FILE] [--capture-menu picker|pause] [--trace FILE]\n";
+                         "[--view-distance METRES] [--near-only] [--ridge-view] "
+                         "[--capture FILE] [--capture-menu picker|pause|distance] [--trace FILE]\n";
             return 0;
         }
         return play_world(parse(argc, argv));

@@ -27,6 +27,7 @@ struct WorldAim {
     std::string detail;
     std::optional<std::size_t> gardenHalf;
     std::optional<EntityHandle> entity;
+    bool showPrompt = true;
 };
 
 struct WorldFigure {

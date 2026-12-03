@@ -5,17 +5,22 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 struct SDL_Window;
 namespace birch {
 struct ColumnCoord;
+struct DistantDrawRange;
 struct CameraView {
     Vec3 eye, target;
     float fov_deg = 78;
     float far_distance = 450;
 };
 struct DrawList {
+    enum class TextStyle { legacy, modern, nunito = modern };
     std::vector<DrawVertex> vertices;
+    TextStyle text_style = TextStyle::legacy;
+    float text_width(std::string_view text, float scale) const noexcept;
     void box(Vec3 minimum, Vec3 size, Color color);
     void ring(Vec3 center, float radius, float thickness, Color color, bool vertical = true);
     void rect(float x, float y, float w, float h, Color color);
@@ -37,6 +42,9 @@ class Renderer {
                                 Vec3 center, float halfSize);
     void publish_terrain_column(ColumnCoord column);
     void remove_terrain_column(ColumnCoord column) noexcept;
+    void upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices, Aabb bounds);
+    void set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges);
+    void remove_distant_patch(ColumnCoord first) noexcept;
     // Staged and published vertex buffer payload. SDL manages in-flight copies.
     std::size_t streamed_terrain_bytes() const noexcept;
     void draw(const CameraView &, const DrawList &scene, const DrawList &ui);

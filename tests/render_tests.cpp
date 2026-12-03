@@ -68,6 +68,30 @@ void ui_contract(Renderer &renderer, const std::filesystem::path &output) {
     expect(image.get(), 3 * w / 4, 3 * h / 4, {255, 255, 0, 255}, "bottom-right / UI unlit flag");
     expect(image.get(), 8, 8, {255, 128, 128, 255}, "source-alpha blend");
 }
+void font_contract(Renderer &renderer, const std::filesystem::path &output) {
+    DrawList ui;
+    require(ui.text_width("ii", 3) == ui.text_width("WW", 3), "Fabric text remains monospaced");
+    ui.text_style = DrawList::TextStyle::modern;
+    require(ui.text_width("ii", 3) < ui.text_width("WW", 3), "Atkinson advances are proportional");
+    require(ui.text_width("i\nWW", 3) == ui.text_width("WW", 3), "line width is the longest run");
+    ui.rect(0, 0, 230, 84, {0, 0, 0, 1});
+    const auto rectVertices = ui.vertices.size();
+    ui.text(8, 8, "World settings", 3, {1, 1, 1, 1});
+    require(ui.vertices.size() == rectVertices + 13 * 6, "one quad per non-space glyph");
+
+    const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
+    renderer.draw(camera, {}, ui);
+    const auto image = capture(renderer, output / "renderer-atkinson.bmp");
+    int solid = 0, edge = 0;
+    for (int y = 8; y < 52; ++y)
+        for (int x = 8; x < 224; ++x) {
+            const auto red = pixel(image.get(), x, y)[0];
+            solid += red > 225 ? 1 : 0;
+            edge += red > 24 && red < 225 ? 1 : 0;
+        }
+    require(solid > 30 && edge > 30, "font has filled strokes and antialiased coverage");
+}
+
 void world_contract(Renderer &renderer, const std::filesystem::path &output, bool reversed) {
     // Translation exercises the entire column-major matrix and eye uniform.
     // A distant, fractional world origin makes an incorrect eye-buffer offset
@@ -115,6 +139,7 @@ int main(int argc, char **argv) {
                     (renderer.antialias_samples() == 2 && (!msaa || std::string(msaa) != "0")),
                 "2x is optional, with a usable 1x path");
         ui_contract(renderer, output);
+        font_contract(renderer, output);
         world_contract(renderer, output, false);
         world_contract(renderer, output, true);
         std::cout << "PASS: renderer " << renderer.driver()

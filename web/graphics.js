@@ -74,7 +74,7 @@ export async function createDisplay(canvas, settings) {
     if (!response.ok) throw new Error('Could not load the Birch scene shader.');
     // Reuse the shipped lighting and fog. GLSL ES assigns fragment inputs by name.
     const fragmentSource = (await response.text())
-        .replace('#version 450', '#version 300 es\nprecision highp float;')
+        .replace('#version 450', '#version 300 es\nprecision highp float;\n#define BIRCH_WEBGL 1')
         .replace(/layout\(location=\d+\) in /g, 'in ');
     const program = gl.createProgram();
     gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertexSource));
@@ -88,7 +88,7 @@ export async function createDisplay(canvas, settings) {
     const skyPass = gl.getUniformLocation(program, 'skyPass');
     const skyBasis = gl.getUniformLocation(program, 'skyBasis');
     const skyVao = gl.createVertexArray();
-    const columns = new Map(), actors = gl.createBuffer();
+    const columns = new Map(), distant = new Map(), actors = gl.createBuffer();
     const stride = 40;
     function bind(buffer) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -126,6 +126,22 @@ export async function createDisplay(canvas, settings) {
             if (column) gl.deleteBuffer(column.buffer);
             columns.delete(k);
         },
+        uploadDistant(x, z, bytes, min, max) {
+            const buffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
+            distant.set(key(x, z), {buffer, min, max, ranges: new Uint32Array(128), used: 0});
+        },
+        distantRanges(x, z, ranges) {
+            const patch = distant.get(key(x, z));
+            patch.ranges.set(ranges);
+            patch.used = ranges.length;
+        },
+        removeDistant(x, z) {
+            const k = key(x, z), patch = distant.get(k);
+            if (patch) gl.deleteBuffer(patch.buffer);
+            distant.delete(k);
+        },
         draw(figures, x, y, z, yaw, pitch, fov) {
             const width = settings.width || Math.max(1, canvas.clientWidth), height = settings.height || Math.max(1, canvas.clientHeight);
             if (canvas.width !== width || canvas.height !== height) {
@@ -154,6 +170,12 @@ export async function createDisplay(canvas, settings) {
             const frustum = planes(matrix);
             gl.uniformMatrix4fv(vp, false, matrix);
             gl.uniform3f(eye, x, y, z);
+            for (const patch of distant.values()) {
+                if (!patch.used || !intersects(frustum, patch)) continue;
+                bind(patch.buffer);
+                for (let i = 0; i < patch.used; i += 2)
+                    gl.drawArrays(gl.TRIANGLES, patch.ranges[i], patch.ranges[i + 1]);
+            }
             for (const column of columns.values()) {
                 if (!column.published || !column.count || !intersects(frustum, column)) continue;
                 bind(column.buffer);

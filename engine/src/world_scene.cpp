@@ -882,6 +882,14 @@ int WorldDefinition::ground_height(std::int64_t x, std::int64_t z) const {
     return profile_at(x - kWorldOffset, z - kWorldOffset).height;
 }
 
+DistantSurface WorldDefinition::distant_surface(std::int64_t x, std::int64_t z) const {
+    const auto terrain = amplified() ? amplified_profile(ground_height(x, z))
+                                     : profile_at(x - kWorldOffset, z - kWorldOffset);
+    if (terrain.depth > 0)
+        return {kPondSurface, materials_[water].color};
+    return {terrain.height, terrain.surface == ground ? terrain.tint : materials_[terrain.surface].color};
+}
+
 int WorldDefinition::pond_depth(std::int64_t x, std::int64_t z) const noexcept {
     return amplified()
                ? 0

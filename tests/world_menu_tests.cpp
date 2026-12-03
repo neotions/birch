@@ -1,9 +1,24 @@
 #include "../app/menu_layout.hpp"
-#include <gtest/gtest.h>
+#include "../app/world_settings.hpp"
 #include <array>
+#include <gtest/gtest.h>
+#include <string>
 
 namespace {
 using birch::app::MenuLayout;
+using birch::app::WorldSettings;
+
+TEST(WorldMenu, AcceptsWholeRenderDistancesOnlyWithinClipRange) {
+    EXPECT_EQ(WorldSettings{}.renderDistance, 450);
+    for (const char *distance : {"24", "48", "96", "327", "450", "2048"}) {
+        const auto parsed = WorldSettings::parseRenderDistance(distance);
+        ASSERT_TRUE(parsed);
+        EXPECT_EQ(*parsed, std::stoi(distance));
+    }
+    for (const char *distance :
+         {"", "23", "2049", "-24", "+24", "96.5", "3e2", " 96", "96m", "9999999999999"})
+        EXPECT_FALSE(WorldSettings::parseRenderDistance(distance)) << distance;
+}
 
 TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
     for (const auto size : {std::array{640.F, 360.F}, std::array{1280.F, 800.F},
@@ -27,4 +42,41 @@ TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
         }
     }
 }
+
+TEST(WorldMenu, AnchoredDropdownStaysInsideSheetAndUsesSameHitGeometry) {
+    for (const auto size :
+         {std::array{320.F, 240.F}, std::array{640.F, 360.F}, std::array{1280.F, 800.F}}) {
+        const MenuLayout menu(size[0], size[1], 8, 36.F);
+        for (int row = 2; row <= 5; ++row) {
+            const birch::app::DropdownLayout popup(menu, row, 7);
+            EXPECT_GE(popup.y, menu.y);
+            EXPECT_LE(popup.y + popup.height(), menu.y + menu.height());
+            const auto x = popup.x + popup.width * .5F;
+            for (int item = 0; item < popup.rows; ++item)
+                EXPECT_EQ(popup.hit(x, popup.rowTop(item) + popup.step * .5F), item);
+            EXPECT_EQ(popup.hit(x, popup.y - 1), -1);
+            EXPECT_EQ(popup.hit(popup.x - 1, popup.y + 1), -1);
+            EXPECT_EQ(popup.hit(x, popup.y + popup.height() + 1), -1);
+        }
+    }
 }
+
+TEST(WorldMenu, DropdownStartsAtCurrentValueWrapsAndCancels) {
+    birch::app::DropdownCursor cursor;
+    EXPECT_FALSE(cursor.open());
+    cursor.start(4, 3, 7);
+    EXPECT_TRUE(cursor.open());
+    EXPECT_EQ(cursor.row, 4);
+    EXPECT_EQ(cursor.item, 3);
+    cursor.move(-1, 7);
+    EXPECT_EQ(cursor.item, 2);
+    cursor.item = 0;
+    cursor.move(-1, 7);
+    EXPECT_EQ(cursor.item, 6);
+    cursor.move(1, 7);
+    EXPECT_EQ(cursor.item, 0);
+    cursor.cancel();
+    EXPECT_FALSE(cursor.open());
+}
+
+} // namespace

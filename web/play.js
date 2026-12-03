@@ -9,14 +9,21 @@ if (mode) {
     el(mode).setAttribute('aria-current','page');
     menu.dataset.screen = 'world';
     el('title').textContent = modeNames[mode];
-    document.title = 'Birch \u00b7 ' + modeNames[mode];
+    document.title = 'Birch Alpha 0.0.2 \u00b7 ' + modeNames[mode];
     el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 x 65,536 x 512 voxels.'}[mode];
 }
 const standalone = el('standalone');
 standalone.href = location.href;
 const settings = {width:0, height:0, target:0, distance:450};
-for (const [id, key] of [['target','target'],['distance','distance']])
-    el(id).onchange = () => { settings[key] = Number(el(id).value); };
+el('target').onchange = () => { settings.target = Number(el('target').value); };
+const minDistance = 24, maxDistance = 2048;
+const distance = el('distance'), distanceHint = el('distance-hint');
+function updateDistanceHint() {
+    distanceHint.textContent = minDistance + '–' + maxDistance + ' m · ' +
+        settings.distance + ' m applied. ' + (mode === 'mini'
+            ? 'Mini stays four columns.' : 'Distant terrain only; collision stays nearby.');
+}
+updateDistanceHint();
 el('show-fps').onchange = () => { el('fps').hidden = !el('show-fps').checked; };
 const keys = new Set();
 let engine, ready = false, playing = false, failed = false, recording = false, diagnostics = false;
@@ -37,15 +44,81 @@ function browserHardware() {
         (ram > 0 ? '~' + ram + ' GiB device RAM reported' : 'device RAM not disclosed');
 }
 
-el('width').value = canvas.clientWidth || 1280;
-el('height').value = canvas.clientHeight || 800;
+const resolutionChoice = el('resolution-choice'), distanceChoice = el('distance-choice'),
+    fovChoice = el('fov-choice');
+const widthField = el('width'), heightField = el('height'), fovField = el('fov');
+const custom = [
+    [resolutionChoice, el('resolution-custom'), [widthField, heightField]],
+    [distanceChoice, el('distance-custom'), [distance]],
+    [fovChoice, el('fov-custom'), [fovField]],
+];
+function revealCustom() {
+    let any = false;
+    for (const [choice, box, fields] of custom) {
+        const active = choice.value === 'custom';
+        box.hidden = !active;
+        for (const field of fields) field.disabled = !active;
+        any ||= active;
+    }
+    el('apply-custom').hidden = !any;
+}
+
+function applyPreset(which) {
+    status.textContent = '';
+    const value = which.value;
+    revealCustom();
+    if (value === 'custom') {
+        custom.find(([choice]) => which === choice)?.[2][0].focus();
+        return;
+    }
+    if (which === resolutionChoice) {
+        if (value === 'auto') {
+            settings.width = settings.height = 0;
+        } else {
+            [settings.width, settings.height] = value.split(' x ').map(Number);
+            widthField.value = settings.width;
+            heightField.value = settings.height;
+        }
+    } else if (which === distanceChoice) {
+        settings.distance = Number(value);
+        distance.value = settings.distance;
+        distance.removeAttribute('aria-invalid');
+        updateDistanceHint();
+    } else {
+        fov = Number(value);
+        fovField.value = fov;
+    }
+}
+for (const [choice] of custom) choice.onchange = () => applyPreset(choice);
+function syncFovChoice() {
+    fovField.value = fov;
+    fovChoice.value = [65, 78, 90, 100].includes(fov) ? String(fov) : 'custom';
+    revealCustom();
+}
+widthField.value = canvas.clientWidth || 1280;
+heightField.value = canvas.clientHeight || 800;
 el('view-settings').onsubmit = e => {
     e.preventDefault();
-    settings.width = el('width').valueAsNumber;
-    settings.height = el('height').valueAsNumber;
-    fov = el('fov').valueAsNumber;
+    if (distanceChoice.value === 'custom') {
+        const metres = /^[0-9]+$/.test(distance.value) ? Number(distance.value) : NaN;
+        if (!Number.isInteger(metres) || metres < minDistance || metres > maxDistance) {
+            status.textContent = 'Enter a whole render distance from ' + minDistance + ' to ' + maxDistance + ' m.';
+            distance.setAttribute('aria-invalid', 'true');
+            distance.focus();
+            return;
+        }
+        distance.removeAttribute('aria-invalid');
+        settings.distance = metres;
+        updateDistanceHint();
+    }
+    if (resolutionChoice.value === 'custom') {
+        settings.width = widthField.valueAsNumber;
+        settings.height = heightField.valueAsNumber;
+    }
+    if (fovChoice.value === 'custom') fov = fovField.valueAsNumber;
     status.textContent = 'View settings applied.';
 };
+distance.oninput = () => { distance.removeAttribute('aria-invalid'); };
 el('marker').onclick = () => { mark = recording; };
 
 function showError(message) {
@@ -142,8 +215,8 @@ document.addEventListener('keydown', event => {
     case 'Space': jump = true; break;
     case 'KeyE': water = true; break;
     case 'KeyR': reset = true; break;
-    case 'BracketLeft': fov = Math.max(55, fov - 3); el('fov').value = fov; break;
-    case 'BracketRight': fov = Math.min(100, fov + 3); el('fov').value = fov; break;
+    case 'BracketLeft': fov = Math.max(55, fov - 3); syncFovChoice(); break;
+    case 'BracketRight': fov = Math.min(100, fov + 3); syncFovChoice(); break;
     case 'F3':
         diagnostics = !diagnostics;
         if (diagnostics && !hardware) hardware = browserHardware();
@@ -175,7 +248,7 @@ function frame(now) {
     if (ms > 0) fps = fps ? fps*.94 + .06*1000/ms : 1000/ms;
     try {
         if (!engine._birch_frame(ms, playing, Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'), diagnostics && playing)) return;
+            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'), diagnostics && playing, settings.distance)) return;
     } catch (e) { showError('Birch stopped. ' + e.message); return; }
     jump = water = reset = mark = false;
     requestAnimationFrame(frame);
