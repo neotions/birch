@@ -50,6 +50,7 @@ class PhysicsWorld {
 struct MotorInput {
     Vec3 direction{};         // World-space X/Z intent; length is clamped to one.
     bool jump_pressed{false}; // An edge, consumed once by the calling fixed loop.
+    bool sprint{};
 };
 
 struct MotorMovementGuard {

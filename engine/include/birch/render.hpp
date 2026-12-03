@@ -12,6 +12,7 @@ struct ColumnCoord;
 struct CameraView {
     Vec3 eye, target;
     float fov_deg = 78;
+    float far_distance = 450;
 };
 struct DrawList {
     std::vector<DrawVertex> vertices;

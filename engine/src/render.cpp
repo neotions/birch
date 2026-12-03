@@ -76,7 +76,7 @@ Matrix viewProjection(const CameraView &c, float aspect) {
                       -dot(u, c.eye),
                       -dot(f, c.eye),
                       1};
-    const float s = 1 / std::tan(c.fov_deg * pi / 360), near = .07F, far = 450;
+    const float s = 1 / std::tan(c.fov_deg * pi / 360), near = .07F, far = c.far_distance;
     Matrix p{};
     p[0] = s / aspect;
     p[5] = s;
@@ -193,6 +193,8 @@ struct Renderer::Impl {
     SDL_GPUTexture *color = nullptr, *depth = nullptr;
     int w = 0, h = 0;
     Uint32 terrainCount = 0, capacity = 0;
+    std::array<SDL_GPUFence *, 2> offscreenFrames{};
+    std::size_t nextFrame{};
     struct Range {
         Uint32 first, count;
         Vec3 center;
@@ -218,6 +220,9 @@ struct Renderer::Impl {
         if (gpu) {
             SDL_WaitForGPUIdle(gpu);
             columns.clear();
+            for (auto *fence : offscreenFrames)
+                if (fence)
+                    SDL_ReleaseGPUFence(gpu, fence);
             if (terrain)
                 SDL_ReleaseGPUBuffer(gpu, terrain);
             if (dynamic)
@@ -655,8 +660,23 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         blit.filter = SDL_GPU_FILTER_NEAREST;
         SDL_BlitGPUTexture(cmd, &blit);
     }
-    if (!SDL_SubmitGPUCommandBuffer(cmd))
-        fail("frame submission");
+    if (i.window) {
+        if (!SDL_SubmitGPUCommandBuffer(cmd))
+            fail("frame submission");
+    } else {
+        // Offscreen has no swapchain acquisition to limit frames in flight.
+        // Bound cycling of color/depth and dynamic buffers on a slow GPU.
+        auto &oldest = i.offscreenFrames[i.nextFrame];
+        if (oldest) {
+            if (!SDL_WaitForGPUFences(i.gpu, true, &oldest, 1))
+                fail("offscreen frame wait");
+            SDL_ReleaseGPUFence(i.gpu, oldest);
+        }
+        oldest = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (!oldest)
+            fail("offscreen frame submission");
+        i.nextFrame = (i.nextFrame + 1) % i.offscreenFrames.size();
+    }
 }
 void Renderer::capture(const std::filesystem::path &file) {
     auto &i = *impl_;

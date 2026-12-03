@@ -77,7 +77,7 @@ EMSCRIPTEN_KEEPALIVE int birch_start(int mini) {
 
 EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float forward, float yaw,
                                      float pitch, float fov, int jump, int water, int reset,
-                                     int mark) {
+                                     int mark, int sprint) {
     try {
         auto &s = *session;
         if (reset)
@@ -93,9 +93,9 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
                             forward * std::cos(yaw) - strafe * std::sin(yaw)};
             // Limit catch-up per animation frame; keep surplus time for later frames.
             for (int i = 0; i < 12 && s.accumulator >= kWorldFixedStep; ++i) {
-                s.play.tick({move, std::exchange(s.jump, false)}, std::exchange(s.water, false)
-                                                                      ? std::optional<Vec3>{aim}
-                                                                      : std::nullopt);
+                s.play.tick({move, std::exchange(s.jump, false), sprint != 0},
+                            std::exchange(s.water, false) ? std::optional<Vec3>{aim}
+                                                          : std::nullopt);
                 s.accumulator -= kWorldFixedStep;
             }
         } else {

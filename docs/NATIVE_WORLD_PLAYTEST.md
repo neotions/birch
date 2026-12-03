@@ -31,6 +31,13 @@ Open the CSV to find F7 markers and see the player position, camera, hovered
 entity, garden state, and streaming measurements at those moments. To select a
 filename at launch, pass `--trace PATH` to World. An existing file is preserved.
 
+Hold either Shift key to sprint. Escape pauses and dims the scene. While paused,
+1 toggles FPS, 2 cycles window resolution, 3 cycles the frame-rate cap, and
+4 cycles visible distance. Escape resumes. V-sync configuration is deferred.
+
+Use `scripts/run.py --world --sprint-replay` for repeated, timed garden routes
+with sprint held. Compare with the walking replay on the same hardware.
+
 ## Verification
 
 After building, run the World regressions with

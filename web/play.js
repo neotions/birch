@@ -10,6 +10,10 @@ if (mini) {
 }
 const standalone = el('standalone');
 standalone.href = location.href;
+const settings = {width:0, target:0, distance:450};
+for (const [id, key] of [['resolution','width'],['target','target'],['distance','distance']])
+    el(id).onchange = () => { settings[key] = Number(el(id).value); };
+el('show-fps').onchange = () => { el('fps').hidden = !el('show-fps').checked; };
 const keys = new Set();
 let engine, ready = false, playing = false, failed = false, recording = false, diagnostics = false;
 let yaw = .45, pitch = .10, fov = 78, jump = false, water = false, reset = false, mark = false;
@@ -88,7 +92,7 @@ document.addEventListener('mousemove', event => {
     yaw += event.movementX * .0024;
     pitch = Math.min(1.45, Math.max(-1.45, pitch + event.movementY * .0024));
 });
-const actions = new Set(['KeyW','KeyA','KeyS','KeyD','Space','KeyE','KeyR','BracketLeft','BracketRight','F3','F6','F7']);
+const actions = new Set(['ShiftLeft','ShiftRight','KeyW','KeyA','KeyS','KeyD','Space','KeyE','KeyR','BracketLeft','BracketRight','F3','F6','F7']);
 document.addEventListener('keydown', event => {
     if (!ready || failed || !actions.has(event.code) || (!playing && !(recording && event.code === 'F6'))) return;
     event.preventDefault();
@@ -119,11 +123,15 @@ canvas.addEventListener('webglcontextlost', event => {
 function frame(now) {
     if (failed) return;
     const ms = previous === undefined ? 0 : now - previous;
+    if (settings.target && previous !== undefined && ms + .5 < 1000/settings.target) {
+        requestAnimationFrame(frame);
+        return;
+    }
     previous = now;
     if (ms > 0) fps = fps ? fps*.94 + .06*1000/ms : 1000/ms;
     try {
         if (!engine._birch_frame(ms, playing, Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark)) return;
+            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'))) return;
     } catch (e) { showError('Birch stopped. ' + e.message); return; }
     jump = water = reset = mark = false;
     requestAnimationFrame(frame);
@@ -135,7 +143,7 @@ async function launch() {
         throw new Error('Birch needs an isolated browser tab to run its terrain workers. ' +
             (window !== window.top ? 'Open the demo in its own tab.' : 'Check the hosting isolation headers and reload.'));
     }
-    const [display, {default: createBirch}] = await Promise.all([createDisplay(canvas), import('./birch.js')]);
+    const [display, {default: createBirch}] = await Promise.all([createDisplay(canvas,settings), import('./birch.js')]);
     engine = await createBirch({onAbort: reason => showError('Birch stopped. ' + reason)});
     engine.display = display;
     engine.hud = hud;

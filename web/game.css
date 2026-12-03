@@ -9,6 +9,8 @@ canvas { width: 100%; height: 100%; display: block; }
 .hud span, #focus span { display: block; font-size: .875rem; }
 #menu { left: clamp(.75rem, 3vw, 3rem); bottom: clamp(.75rem, 4vh, 3rem); border: 1px solid #aec6ad55;
   padding: 1.25rem 1.5rem; width: min(25rem, calc(100% - 1.5rem)); max-height: calc(100% - 3.75rem); overflow: auto; }
+main:has(#menu:not([hidden])) canvas { filter: brightness(.55); }
+fieldset { display: grid; gap: .4rem; margin: .8rem 0; }
 h1 { font-size: 3rem; font-weight: 600; line-height: 1; letter-spacing: -.04em; margin: 0 0 .8rem; }
 nav { display: flex; gap: 1rem; }
 a { color: #d6e5d0; text-underline-offset: .25rem; }

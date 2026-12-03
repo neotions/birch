@@ -18,9 +18,15 @@
       <h1 id="title">Birch</h1>
       <nav aria-label="Choose world"><a href="./" id="full">World</a><a href="?mini" id="mini">Mini</a></nav>
       <p id="description">Start at the crossroads and follow the signposted roads.</p>
-      <p class="controls"><kbd>WASD</kbd> move · Mouse look · <kbd>Space</kbd> jump<br>
+      <p class="controls"><kbd>WASD</kbd> move · Shift sprint · Mouse look · <kbd>Space</kbd> jump<br>
         <kbd>E</kbd> water · <kbd>R</kbd> respawn · <kbd>Esc</kbd> pause<br>
         <kbd>F6</kbd> record trace · <kbd>F7</kbd> mark · <kbd>[ ]</kbd> field of view</p>
+      <fieldset><legend>Options</legend>
+        <label><input id="show-fps" type="checkbox" checked> Show FPS</label>
+        <label>Resolution <select id="resolution"><option value="0">Canvas size</option><option>960</option><option>1280</option><option>1600</option></select></label>
+        <label>Target FPS <select id="target"><option value="0">Display rate</option><option>30</option><option>60</option><option>120</option></select></label>
+        <label>Render distance <select id="distance"><option>24</option><option>48</option><option>96</option><option selected>450</option></select> m</label>
+      </fieldset>
       <button id="start" disabled>Loading Birch…</button>
       <button id="trace" hidden>Record trace</button>
       <a id="standalone" href="./" target="_blank" rel="noopener" hidden>Open in a new tab</a>
