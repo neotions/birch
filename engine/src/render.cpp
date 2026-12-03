@@ -85,6 +85,13 @@ Matrix viewProjection(const CameraView &c, float aspect) {
     p[14] = -near * far / (far - near);
     return multiply(p, v);
 }
+Vec3 skyRay(const CameraView &camera, float aspect, float x, float y) {
+    const auto forward = normalized(camera.target - camera.eye);
+    const auto right = normalized(cross(Vec3{0, 1, 0}, forward));
+    const auto up = cross(forward, right);
+    const auto span = std::tan(camera.fov_deg * pi / 360);
+    return forward + right * (x * span * aspect) + up * (y * span);
+}
 Matrix ortho(float w, float h) {
     return {2 / w, 0, 0, 0, 0, -2 / h, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
 }
@@ -187,10 +194,11 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
 struct Renderer::Impl {
     SDL_Window *window = nullptr;
     SDL_GPUDevice *gpu = nullptr;
-    SDL_GPUGraphicsPipeline *worldPipeline = nullptr, *uiPipeline = nullptr;
+    SDL_GPUGraphicsPipeline *worldPipeline = nullptr, *skyPipeline = nullptr, *uiPipeline = nullptr;
+    SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUBuffer *terrain = nullptr, *dynamic = nullptr;
     SDL_GPUTransferBuffer *transfer = nullptr;
-    SDL_GPUTexture *color = nullptr, *depth = nullptr;
+    SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
     int w = 0, h = 0;
     Uint32 terrainCount = 0, capacity = 0;
     std::array<SDL_GPUFence *, 2> offscreenFrames{};
@@ -231,10 +239,14 @@ struct Renderer::Impl {
                 SDL_ReleaseGPUTransferBuffer(gpu, transfer);
             if (color)
                 SDL_ReleaseGPUTexture(gpu, color);
+            if (sceneSamples)
+                SDL_ReleaseGPUTexture(gpu, sceneSamples);
             if (depth)
                 SDL_ReleaseGPUTexture(gpu, depth);
             if (worldPipeline)
                 SDL_ReleaseGPUGraphicsPipeline(gpu, worldPipeline);
+            if (skyPipeline)
+                SDL_ReleaseGPUGraphicsPipeline(gpu, skyPipeline);
             if (uiPipeline)
                 SDL_ReleaseGPUGraphicsPipeline(gpu, uiPipeline);
             if (window)
@@ -262,7 +274,8 @@ struct Renderer::Impl {
             fail("shader creation");
         return out;
     }
-    SDL_GPUGraphicsPipeline *pipeline(SDL_GPUShader *vs, SDL_GPUShader *fs, bool ui) {
+    enum class Pass { world, sky, ui };
+    SDL_GPUGraphicsPipeline *pipeline(SDL_GPUShader *vs, SDL_GPUShader *fs, Pass layer) {
         SDL_GPUVertexBufferDescription vb{0, sizeof(DrawVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
         SDL_GPUVertexAttribute attrs[] = {
             {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(DrawVertex, position)},
@@ -288,11 +301,11 @@ struct Renderer::Impl {
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         info.rasterizer_state.enable_depth_clip = true;
-        info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        info.multisample_state.sample_count = layer == Pass::ui ? SDL_GPU_SAMPLECOUNT_1 : samples;
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-        info.depth_stencil_state.enable_depth_test = !ui;
-        info.depth_stencil_state.enable_depth_write = !ui;
-        info.target_info = {&ct, 1, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, true, 0, 0, 0};
+        info.depth_stencil_state.enable_depth_test = layer == Pass::world;
+        info.depth_stencil_state.enable_depth_write = layer == Pass::world;
+        info.target_info = {&ct, 1, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, layer != Pass::ui, 0, 0, 0};
         auto *p = SDL_CreateGPUGraphicsPipeline(gpu, &info);
         if (!p)
             fail("pipeline creation");
@@ -303,6 +316,8 @@ struct Renderer::Impl {
             return;
         if (color)
             SDL_ReleaseGPUTexture(gpu, color);
+        if (sceneSamples)
+            SDL_ReleaseGPUTexture(gpu, sceneSamples);
         if (depth)
             SDL_ReleaseGPUTexture(gpu, depth);
         w = width;
@@ -317,10 +332,15 @@ struct Renderer::Impl {
         t.num_levels = 1;
         t.sample_count = SDL_GPU_SAMPLECOUNT_1;
         color = SDL_CreateGPUTexture(gpu, &t);
+        t.sample_count = samples;
+        if (samples != SDL_GPU_SAMPLECOUNT_1) {
+            t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+            sceneSamples = SDL_CreateGPUTexture(gpu, &t);
+        }
         t.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
         depth = SDL_CreateGPUTexture(gpu, &t);
-        if (!color || !depth)
+        if (!color || !depth || (samples != SDL_GPU_SAMPLECOUNT_1 && !sceneSamples))
             fail("render target creation");
     }
     void ensure(Uint32 size) {
@@ -409,8 +429,17 @@ Renderer::Renderer(const std::string &title, const std::filesystem::path &shader
     try {
         f = i.shader(shaders / nativeBackend.fragmentFile, SDL_GPU_SHADERSTAGE_FRAGMENT,
                      nativeBackend.fragmentEntry);
-        i.worldPipeline = i.pipeline(v, f, false);
-        i.uiPipeline = i.pipeline(v, f, true);
+        // 2x is a modest starting budget. Disable with BIRCH_MSAA=0 for comparisons.
+        const char *msaa = SDL_GetHint("BIRCH_MSAA");
+        if ((!msaa || std::strcmp(msaa, "0") != 0) &&
+            SDL_GPUTextureSupportsSampleCount(i.gpu, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                              SDL_GPU_SAMPLECOUNT_2) &&
+            SDL_GPUTextureSupportsSampleCount(i.gpu, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+                                              SDL_GPU_SAMPLECOUNT_2))
+            i.samples = SDL_GPU_SAMPLECOUNT_2;
+        i.worldPipeline = i.pipeline(v, f, Impl::Pass::world);
+        i.skyPipeline = i.pipeline(v, f, Impl::Pass::sky);
+        i.uiPipeline = i.pipeline(v, f, Impl::Pass::ui);
     } catch (...) {
         SDL_ReleaseGPUShader(i.gpu, v);
         if (f)
@@ -433,6 +462,9 @@ int Renderer::height() const noexcept {
 }
 std::size_t Renderer::triangles() const noexcept {
     return (impl_->terrainCount + impl_->publishedVertices) / 3;
+}
+int Renderer::antialias_samples() const noexcept {
+    return impl_->samples == SDL_GPU_SAMPLECOUNT_2 ? 2 : 1;
 }
 const char *Renderer::driver() const noexcept {
     return SDL_GetGPUDeviceDriver(impl_->gpu);
@@ -568,14 +600,17 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         auto *dst = static_cast<DrawVertex *>(SDL_MapGPUTransferBuffer(i.gpu, i.transfer, true));
         if (!dst)
             fail("frame buffer map");
-        const Color high{.12F, .52F, .70F, 1}, low{.67F, .88F, .84F, 1};
-        const std::array<DrawVertex, 6> sky = {{{{0, 0, 0}, {0, 0, 1}, high},
-                                                {{float(sw), 0, 0}, {0, 0, 1}, high},
-                                                {{float(sw), float(sh), 0}, {0, 0, 1}, low},
-                                                {{0, 0, 0}, {0, 0, 1}, high},
-                                                {{float(sw), float(sh), 0}, {0, 0, 1}, low},
-                                                {{0, float(sh), 0}, {0, 0, 1}, low}}};
-        std::copy(sky.begin(), sky.end(), dst);
+        const float aspect = float(sw) / float(sh);
+        const std::array<Vec3, 4> corners{
+            {{0, 0, 0}, {float(sw), 0, 0}, {float(sw), float(sh), 0}, {0, float(sh), 0}}};
+        const std::array<Vec3, 4> rays{skyRay(camera, aspect, -1, 1), skyRay(camera, aspect, 1, 1),
+                                       skyRay(camera, aspect, 1, -1),
+                                       skyRay(camera, aspect, -1, -1)};
+        constexpr std::array<int, 6> triangles{0, 1, 2, 0, 2, 3};
+        for (std::size_t j = 0; j < triangles.size(); ++j) {
+            const auto corner = static_cast<std::size_t>(triangles[j]);
+            dst[j] = {corners[corner], rays[corner], {}};
+        }
         std::copy(scene.vertices.begin(), scene.vertices.end(), dst + 6);
         std::copy(ui.vertices.begin(), ui.vertices.end(), dst + scene.vertices.size() + 6);
         SDL_UnmapGPUTransferBuffer(i.gpu, i.transfer);
@@ -586,10 +621,12 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_EndGPUCopyPass(cp);
     }
     SDL_GPUColorTargetInfo color{};
-    color.texture = i.color;
-    color.clear_color = {.40F, .77F, .81F, 1};
+    color.texture = i.sceneSamples ? i.sceneSamples : i.color;
+    color.clear_color = {.66F, .82F, .83F, 1};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
-    color.store_op = SDL_GPU_STOREOP_STORE;
+    color.store_op = i.sceneSamples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
+    color.resolve_texture = i.sceneSamples ? i.color : nullptr;
+    color.cycle_resolve_texture = i.sceneSamples != nullptr;
     color.cycle = true;
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = i.depth;
@@ -607,9 +644,9 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
                           {0, 0, 0, 0}};
     const Matrix worldVP = uniform.vp;
     uniform.vp = ortho(float(sw), float(sh));
-    uniform.params[0] = 1;
+    uniform.params[0] = 2; // Sky rays are in the normal attribute of the fullscreen quad.
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
-    SDL_BindGPUGraphicsPipeline(pass, i.uiPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, i.skyPipeline);
     SDL_GPUBufferBinding background{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &background, 1);
     SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
@@ -640,14 +677,25 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
     if (!scene.vertices.empty())
         SDL_DrawGPUPrimitives(pass, Uint32(scene.vertices.size()), 1, 6, 0);
-    uniform.vp = ortho(float(sw), float(sh));
-    uniform.params[0] = 1;
-    SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
-    SDL_BindGPUGraphicsPipeline(pass, i.uiPipeline);
-    if (!ui.vertices.empty())
+    SDL_EndGPURenderPass(pass);
+    if (!ui.vertices.empty()) {
+        // Draw UI after resolving so text and the crosshair stay pixel-sharp.
+        SDL_GPUColorTargetInfo hud{};
+        hud.texture = i.color;
+        hud.load_op = SDL_GPU_LOADOP_LOAD;
+        hud.store_op = SDL_GPU_STOREOP_STORE;
+        pass = SDL_BeginGPURenderPass(cmd, &hud, 1, nullptr);
+        if (!pass)
+            fail("HUD render pass");
+        uniform.vp = ortho(float(sw), float(sh));
+        uniform.params[0] = 1;
+        SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
+        SDL_BindGPUGraphicsPipeline(pass, i.uiPipeline);
+        SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         SDL_DrawGPUPrimitives(pass, Uint32(ui.vertices.size()), 1,
                               Uint32(scene.vertices.size() + 6), 0);
-    SDL_EndGPURenderPass(pass);
+        SDL_EndGPURenderPass(pass);
+    }
     if (swap) {
         SDL_GPUBlitInfo blit{};
         blit.source.texture = i.color;

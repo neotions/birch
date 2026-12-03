@@ -5,11 +5,23 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec4 color;
 uniform mat4 vp;
 uniform vec3 eye;
+uniform bool skyPass;
+uniform mat3 skyBasis;
 out vec4 vColor;
 out vec3 vWorld;
 out float vDistance;
 out vec3 vNormal;
 void main() {
+    if (skyPass) {
+        vec2 corner = vec2(gl_VertexID == 1 ? 3.0 : -1.0,
+                           gl_VertexID == 2 ? 3.0 : -1.0);
+        gl_Position = vec4(corner, 0.0, 1.0);
+        vColor = vec4(1.0);
+        vWorld = vec3(0.0);
+        vNormal = skyBasis * vec3(corner, 1.0);
+        vDistance = -2.0;
+        return;
+    }
     gl_Position = vp * vec4(position, 1.0);
     vColor = color; vWorld = position; vNormal = normal;
     vDistance = distance(position, eye);
@@ -56,7 +68,7 @@ function intersects(p, {min, max}) {
 }
 
 export async function createDisplay(canvas, settings) {
-    const gl = canvas.getContext('webgl2', {alpha: true, antialias: false});
+    const gl = canvas.getContext('webgl2', {alpha: false, antialias: true});
     if (!gl) throw new Error('WebGL 2 is unavailable in this browser.');
     const response = await fetch('./scene.frag');
     if (!response.ok) throw new Error('Could not load the Birch scene shader.');
@@ -73,6 +85,9 @@ export async function createDisplay(canvas, settings) {
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0, 0, 0, 0);
     const vp = gl.getUniformLocation(program, 'vp'), eye = gl.getUniformLocation(program, 'eye');
+    const skyPass = gl.getUniformLocation(program, 'skyPass');
+    const skyBasis = gl.getUniformLocation(program, 'skyBasis');
+    const skyVao = gl.createVertexArray();
     const columns = new Map(), actors = gl.createBuffer();
     const stride = 40;
     function bind(buffer) {
@@ -119,7 +134,23 @@ export async function createDisplay(canvas, settings) {
                 gl.viewport(0, 0, width, height);
             }
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-            const matrix = cameraMatrix(x, y, z, yaw, pitch, fov, width / height, settings.distance);
+            const aspect = width / height;
+            const horizontal = Math.tan(fov * Math.PI / 360);
+            const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
+            gl.uniform1i(skyPass, 1);
+            gl.uniformMatrix3fv(skyBasis, false, [
+                cy * horizontal * aspect, 0, -sy * horizontal * aspect,
+                sy * sp * horizontal, cp * horizontal, cy * sp * horizontal,
+                sy * cp, -sp, cy * cp,
+            ]);
+            gl.disable(gl.DEPTH_TEST);
+            gl.bindVertexArray(skyVao);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.bindVertexArray(null);
+            gl.enable(gl.DEPTH_TEST);
+            gl.uniform1i(skyPass, 0);
+
+            const matrix = cameraMatrix(x, y, z, yaw, pitch, fov, aspect, settings.distance);
             const frustum = planes(matrix);
             gl.uniformMatrix4fv(vp, false, matrix);
             gl.uniform3f(eye, x, y, z);

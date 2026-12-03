@@ -84,7 +84,7 @@ void world_contract(Renderer &renderer, const std::filesystem::path &output, boo
     auto image = capture(
         renderer, output / (reversed ? "renderer-world-back.bmp" : "renderer-world-front.bmp"));
     const auto center = pixel(image.get(), renderer.width() / 2, renderer.height() / 2);
-    require(center[0] >= 185 && center[0] <= 191 && center[1] < 3 && center[2] < 3,
+    require(center[0] >= 195 && center[0] <= 205 && center[1] < 3 && center[2] < 3,
             "lit red foreground survives depth test, near clipping and either winding; got " +
                 std::to_string(center[0]) + "," + std::to_string(center[1]) + "," +
                 std::to_string(center[2]));
@@ -110,11 +110,16 @@ int main(int argc, char **argv) {
 #else
         require(std::string(renderer.driver()) == "vulkan", "Windows/Linux driver is Vulkan");
 #endif
+        const auto *msaa = SDL_GetHint("BIRCH_MSAA");
+        require(renderer.antialias_samples() == 1 ||
+                    (renderer.antialias_samples() == 2 && (!msaa || std::string(msaa) != "0")),
+                "2x is optional, with a usable 1x path");
         ui_contract(renderer, output);
         world_contract(renderer, output, false);
         world_contract(renderer, output, true);
         std::cout << "PASS: renderer " << renderer.driver()
-                  << " shader attributes, uniform layout, orientation, lighting, depth, winding, "
+                  << " samples=" << renderer.antialias_samples()
+                  << ", shader attributes, uniform layout, orientation, lighting, depth, winding, "
                      "HUD and alpha blending\n";
         return 0;
     } catch (const std::exception &error) {

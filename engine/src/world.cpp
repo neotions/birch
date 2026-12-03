@@ -240,7 +240,9 @@ EditResult World::edit(std::span<const VoxelEdit> edits) {
                          limits_.maxResidentCollisionVertices - collisionTotal)};
             const auto failure = detail::mesh_section(
                 mesh, section, revision_ + 1, voxelSize_, materials_, candidateMaterial,
-                [&](CellCoord, MaterialId id) { return materials_[id].color; }, meshBudget);
+                // Editable Fabric keeps its original six-neighbor invalidation footprint.
+                [&](CellCoord, MaterialId id) { return materials_[id].color; }, meshBudget,
+                detail::ContactShadows::disabled);
             if (failure == detail::MeshFailure::visualBudget)
                 return fail(EditError::meshBudget,
                             "edit exceeds bounded visual mesh vertex budget");
