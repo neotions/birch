@@ -190,7 +190,8 @@ const nunito::Glyph *uiGlyph(unsigned char ch) {
 
 float DrawList::text_width(std::string_view text, float scale) const noexcept {
     float line = 0, widest = 0;
-    for (const unsigned char ch : text) {
+    for (const char byte : text) {
+        const auto ch = static_cast<unsigned char>(byte);
         if (ch == '\n') {
             widest = std::max(widest, line);
             line = 0;
@@ -209,7 +210,8 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
         const float origin = x;
         float baseline = y + 29 * px;
         constexpr auto u = 1.0F / nunito::width, v = 1.0F / nunito::height;
-        for (const unsigned char ch : t) {
+        for (const char byte : t) {
+            const auto ch = static_cast<unsigned char>(byte);
             if (ch == '\n') {
                 x = origin;
                 baseline += 40 * px;
@@ -221,10 +223,12 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
             if (g->width && g->height) {
                 // Draw a single quad, including one transparent texel at each
                 // edge; the UI pass samples coverage without changing its order.
-                const float l = x + (g->left - 1) * px, a = baseline + (g->top - 1) * px;
-                const float r = l + (g->width + 2) * px, b = a + (g->height + 2) * px;
-                const float u0 = (g->x - 1) * u, u1 = (g->x + g->width + 1) * u;
-                const float v0 = (g->y - 1) * v, v1 = (g->y + g->height + 1) * v;
+                const float l = x + float(g->left - 1) * px;
+                const float a = baseline + float(g->top - 1) * px;
+                const float r = l + float(g->width + 2) * px;
+                const float b = a + float(g->height + 2) * px;
+                const float u0 = float(g->x - 1) * u, u1 = float(g->x + g->width + 1) * u;
+                const float v0 = float(g->y - 1) * v, v1 = float(g->y + g->height + 1) * v;
                 const Vec3 position[] = {{l, a, 0}, {r, a, 0}, {r, b, 0}, {l, b, 0}};
                 // In the unlit 2D pass only: normal.xy is UV, -2 is the atlas tag.
                 const Vec3 uv[] = {{u0, v0, -2}, {u1, v0, -2}, {u1, v1, -2}, {u0, v1, -2}};
