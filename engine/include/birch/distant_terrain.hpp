@@ -3,22 +3,36 @@
 #include "birch/draw_vertex.hpp"
 #include "birch/world_scene.hpp"
 
+#include <array>
 #include <map>
 #include <set>
 
 namespace birch {
 
-// 8 x 8 ordinary columns per GPU buffer. Every column occupies a fixed
-// contiguous range, so publication masks can change without re-uploading it.
+// 8 x 8 ordinary columns per GPU buffer. Each owns a contiguous range;
+// independently gated risers connect two coarse columns within the patch.
 inline constexpr int kDistantPatchSide = 8;
 inline constexpr int kDistantSampleStep = 32;
 inline constexpr std::uint32_t kDistantColumnVertices =
     6 * (kColumnWidth / kDistantSampleStep) * (kColumnWidth / kDistantSampleStep);
+inline constexpr int kDistantColumnsPerPatch = kDistantPatchSide * kDistantPatchSide;
+inline constexpr int kDistantSeamsPerPatch = 2 * kDistantPatchSide * (kDistantPatchSide - 1);
+inline constexpr int kDistantMaxDrawRanges = kDistantColumnsPerPatch + kDistantSeamsPerPatch;
+enum class DistantLod { alpha, fine, stepped };
+
+struct DistantTerrainStats {
+    std::size_t refined_patches{}, resident_bytes{}, peak_resident_bytes{};
+    std::size_t uploaded_bytes{}, max_upload_bytes{};
+    double max_build_ms{}, max_upload_ms{};
+};
+
 struct DistantDrawRange {
     std::uint32_t first{}, count{};
 };
 struct DistantTerrainSink {
     virtual ~DistantTerrainSink() = default;
+    // The same key can be replaced. The prior representation must remain
+    // drawable until the new upload succeeds.
     virtual void upload_distant(ColumnCoord first, std::span<const DrawVertex>, Aabb) = 0;
     virtual void draw_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange>) = 0;
     virtual void remove_distant(ColumnCoord first) noexcept = 0;
@@ -28,11 +42,13 @@ struct DistantTerrainSink {
 // full-detail request queue. All methods are called on the draw-owner thread.
 class DistantTerrain {
   public:
-    explicit DistantTerrain(DistantTerrainSink &sink) : sink_(sink) {}
+    explicit DistantTerrain(DistantTerrainSink &sink, DistantLod lod = DistantLod::alpha)
+        : sink_(sink), lod_(lod) {}
     void update(const WorldDefinition &, Vec3 observer, int distanceMetres);
     void detail_published(ColumnCoord);
     void detail_removed(ColumnCoord);
     std::size_t patch_count() const noexcept { return patches_.size(); }
+    const DistantTerrainStats &stats() const noexcept { return stats_; }
 
   private:
     struct Window {
@@ -42,13 +58,27 @@ class DistantTerrain {
             return c.x >= first.x && c.z >= first.z && c.x <= last.x && c.z <= last.z;
         }
     };
+    struct Seam {
+        DistantDrawRange draw;
+        int firstColumn{}, secondColumn{};
+    };
+    struct Patch {
+        DistantLod lod{};
+        std::size_t bytes{};
+        std::array<DistantDrawRange, kDistantColumnsPerPatch> columns{};
+        std::vector<Seam> seams;
+    };
+    void adopt(const WorldDefinition &, ColumnCoord, DistantLod);
     void refresh_ranges(ColumnCoord first);
     DistantTerrainSink &sink_;
+    DistantLod lod_;
+    DistantTerrainStats stats_;
     std::optional<Window> window_;
     std::optional<ColumnCoord> observerPatch_;
     std::vector<ColumnCoord> pending_;
     std::size_t next_{};
-    std::set<ColumnCoord> patches_, detailed_;
+    std::map<ColumnCoord, Patch> patches_;
+    std::set<ColumnCoord> detailed_;
 };
 
 } // namespace birch

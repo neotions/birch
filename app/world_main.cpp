@@ -36,6 +36,7 @@ struct Options {
     bool replay{}, sprintReplay{}, tour{}, diagnostics{};
     std::string_view captureMenu;
     std::optional<int> renderDistance;
+    DistantLod distantLod{DistantLod::alpha};
     bool nearOnly{}, ridgeView{};
     int frames{};
     std::filesystem::path capture, trace;
@@ -64,7 +65,17 @@ Options parse(int argc, char *argv[]) {
             options.ridgeView = true;
         else if (option == "--near-only")
             options.nearOnly = true;
-        else if (option == "--view-distance" && i + 1 < argc) {
+        else if (option == "--distant-lod" && i + 1 < argc) {
+            const std::string_view mode = argv[++i];
+            if (mode == "alpha")
+                options.distantLod = DistantLod::alpha;
+            else if (mode == "fine")
+                options.distantLod = DistantLod::fine;
+            else if (mode == "stepped")
+                options.distantLod = DistantLod::stepped;
+            else
+                throw std::invalid_argument("--distant-lod requires alpha, fine, or stepped");
+        } else if (option == "--view-distance" && i + 1 < argc) {
             options.renderDistance = app::WorldSettings::number(argv[++i]);
             if (*options.renderDistance < 24 || *options.renderDistance > 2048)
                 throw std::invalid_argument("--view-distance requires 24-2048 whole metres");
@@ -119,7 +130,7 @@ std::filesystem::path shader_path() {
 
 class TerrainVisuals final : public ColumnVisuals, public DistantTerrainSink {
   public:
-    explicit TerrainVisuals(Renderer &renderer) : renderer_(renderer), distant(*this) {}
+    TerrainVisuals(Renderer &renderer, DistantLod lod) : renderer_(renderer), distant(*this, lod) {}
     void begin_terrain_column(ColumnCoord column, std::size_t vertices) override {
         renderer_.begin_terrain_column(column, vertices);
     }
@@ -300,7 +311,7 @@ int play_world(const Options &options) {
     const std::string title(app::mode_name(mode));
     SDL_SetWindowTitle(renderer.window(), ("Birch Alpha " BIRCH_VERSION " - " + title).c_str());
     app::draw_loading(renderer, title, "Preparing terrain");
-    TerrainVisuals visuals(renderer);
+    TerrainVisuals visuals(renderer, options.distantLod);
     WorldPlay play(mode, &visuals);
     std::optional<WorldRoute> route;
     enum class Pass { idle, cold, warm, tour, done };
@@ -623,9 +634,20 @@ int play_world(const Options &options) {
         trace.stop();
         std::cout << "Saved " << path_to_utf8(trace.path()) << '\n';
     }
+    const auto &distantStats = visuals.distant.stats();
+    const char *lodName = options.distantLod == DistantLod::fine      ? "fine"
+                          : options.distantLod == DistantLod::stepped ? "stepped"
+                                                                       : "alpha";
     std::cout << "World " << title << " driver=" << renderer.driver() << " frames=" << frames
               << " triangles=" << renderer.triangles()
-              << " distant_patches=" << visuals.distant.patch_count()
+              << " distant_lod=" << lodName << " distant_patches=" << visuals.distant.patch_count()
+              << " distant_refined_patches=" << distantStats.refined_patches
+              << " distant_resident_bytes=" << distantStats.resident_bytes
+              << " distant_peak_bytes=" << distantStats.peak_resident_bytes
+              << " distant_uploaded_bytes=" << distantStats.uploaded_bytes
+              << " distant_max_upload_bytes=" << distantStats.max_upload_bytes
+              << " distant_max_build_ms=" << distantStats.max_build_ms
+              << " distant_max_upload_ms=" << distantStats.max_upload_ms
               << " max_distant_ms=" << maxDistantMs << " garden_evicted=" << evicted
               << " garden_returned=" << returned << '\n';
     return scripted && pass != Pass::done ? 1 : 0;
@@ -642,7 +664,8 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "
-                         "[--view-distance METRES] [--near-only] [--ridge-view] "
+                         "[--view-distance METRES] [--distant-lod alpha|fine|stepped] "
+                         "[--near-only] [--ridge-view] "
                          "[--capture FILE] [--capture-menu picker|pause|distance] [--trace FILE]\n";
             return 0;
         }

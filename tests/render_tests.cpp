@@ -1,3 +1,4 @@
+#include "birch/distant_terrain.hpp"
 #include "birch/path.hpp"
 #include "birch/render.hpp"
 #include <SDL3/SDL.h>
@@ -118,6 +119,72 @@ void world_contract(Renderer &renderer, const std::filesystem::path &output, boo
     require(skyTop[0] < skyBottom[0] && skyTop[1] < skyBottom[1],
             "sky gradient retains top-to-bottom orientation");
 }
+class GpuDistantTerrain final : public DistantTerrainSink {
+  public:
+    explicit GpuDistantTerrain(Renderer &renderer) : renderer_(renderer) {}
+    void upload_distant(ColumnCoord key, std::span<const DrawVertex> vertices, Aabb bounds) override {
+        renderer_.upload_distant_patch(key, vertices, bounds);
+        active_.insert(key);
+    }
+    void draw_distant_ranges(ColumnCoord key, std::span<const DistantDrawRange> ranges) override {
+        renderer_.set_distant_ranges(key, ranges);
+    }
+    void remove_distant(ColumnCoord key) noexcept override {
+        renderer_.remove_distant_patch(key);
+        active_.erase(key);
+    }
+    ~GpuDistantTerrain() override {
+        for (auto key : active_)
+            renderer_.remove_distant_patch(key);
+    }
+
+  private:
+    Renderer &renderer_;
+    std::set<ColumnCoord> active_;
+};
+
+void distant_seam_contract(Renderer &renderer, const std::filesystem::path &output) {
+    const WorldDefinition world(WorldMode::xtreme);
+    const auto observer = world.spawn();
+    constexpr int patchCells = kDistantPatchSide * kColumnWidth;
+    constexpr float patchMetres = patchCells * kWorldVoxelSize;
+    // East edge of the original 3x3 refined ring. The camera stays fixed while
+    // observer updates change Alpha/stepped neighbors on either side of it.
+    const auto observerX = static_cast<int>(std::floor(observer.x / patchMetres));
+    const auto observerZ = static_cast<int>(std::floor(observer.z / patchMetres));
+    const int edgeX = (observerX + 2) * patchCells;
+    const int centerZ = observerZ * patchCells + patchCells / 2;
+    const Vec3 focus{static_cast<float>(edgeX) * kWorldVoxelSize,
+                     static_cast<float>(world.distant_surface(edgeX, centerZ).height) *
+                         kWorldVoxelSize,
+                     static_cast<float>(centerZ) * kWorldVoxelSize};
+    const CameraView camera{focus + Vec3{0, 48, -5}, focus, 50};
+    renderer.draw(camera, {}, {});
+    const auto sky = capture(renderer, output / "renderer-distant-empty.bmp");
+    GpuDistantTerrain sink(renderer);
+    DistantTerrain range(sink, DistantLod::stepped);
+    const auto check = [&](Vec3 eye, const char *name) {
+        for (int i = 0; i < 100; ++i)
+            range.update(world, eye, 450);
+        require(range.stats().refined_patches == 9u, "distant fixture filled nine fine patches");
+        renderer.draw(camera, {}, {});
+        const auto covered = capture(renderer, output / (std::string("renderer-distant-") +
+                                                         name + ".bmp"));
+        const int centerX = renderer.width() / 2, centerY = renderer.height() / 2;
+        for (int y = centerY - 10; y <= centerY + 10; ++y)
+            for (int x = centerX - 2; x <= centerX + 2; ++x) {
+                const auto clear = pixel(sky.get(), x, y), actual = pixel(covered.get(), x, y);
+                const int difference = std::abs(clear[0] - actual[0]) + std::abs(clear[1] - actual[1]) +
+                                       std::abs(clear[2] - actual[2]);
+                require(difference > 12, std::string("sky leaking through distant seam: ") +
+                                             name + " at " + std::to_string(x) + "," +
+                                             std::to_string(y));
+            }
+    };
+    check(observer, "stepped-to-alpha");
+    check(observer + Vec3{3 * patchMetres, 0, 0}, "alpha-to-stepped");
+    check(observer, "return");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -142,10 +209,11 @@ int main(int argc, char **argv) {
         font_contract(renderer, output);
         world_contract(renderer, output, false);
         world_contract(renderer, output, true);
+        distant_seam_contract(renderer, output);
         std::cout << "PASS: renderer " << renderer.driver()
                   << " samples=" << renderer.antialias_samples()
                   << ", shader attributes, uniform layout, orientation, lighting, depth, winding, "
-                     "HUD and alpha blending\n";
+                     "HUD, alpha blending and distant patch seams\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "FAIL: renderer " << error.what() << '\n';
