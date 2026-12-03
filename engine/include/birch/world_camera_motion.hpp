@@ -8,10 +8,13 @@ class WorldCameraMotion {
   public:
     void advance(Vec3 travel, bool wasGrounded, bool grounded, MotorInput input,
                  float verticalSpeed, float dt) {
-        // Ease the eye across discrete stair heights without delaying jumps or falls.
-        stepOffset_ *= .87F;
-        if (wasGrounded && !input.jump_pressed && travel.y > 0 && travel.y < .45F)
-            stepOffset_ = std::max(-.34F, stepOffset_ - travel.y);
+        // A one-block tread changes the collider height at once. Feedback only
+        // when both ticks were supported; jumps and open gaps stay physical.
+        constexpr float settleSeconds = .058F;
+        constexpr float maxStep = .42F;
+        stepOffset_ *= std::exp(-dt / settleSeconds);
+        if (wasGrounded && grounded && !input.jump_pressed && std::abs(travel.y) <= maxStep)
+            stepOffset_ = std::clamp(stepOffset_ - travel.y, -maxStep, maxStep);
         const float distance = std::hypot(travel.x, travel.z);
         float targetBob = 0;
         if (grounded && input.sprint && distance > .001F) {
