@@ -76,6 +76,23 @@ int main() {
                   "triangle outward winding");
         }
     }
+    // Section-local multiples of one third round differently across this seam
+    // without canonical absolute corners. Both sides must reconstruct one point.
+    constexpr float third = 1.0F / 3.0F;
+    World fractional(MaterialRegistry::defaults(), third);
+    check(fractional.edit({{{111, 0, 0}, 1, {}}, {{112, 0, 0}, 1, {}}}).ok,
+          "fractional seam fixture");
+    for (const int sx : {6, 7}) {
+        const auto *mesh = fractional.mesh({sx, 0, 0});
+        check(mesh != nullptr, "both adjacent meshes exist");
+        const auto target = Vec3{112.0F * third, third, third};
+        check(std::any_of(mesh->vertices.begin(), mesh->vertices.end(),
+                          [&](const Vertex &v) {
+                              return v.normal == Vec3{0, 1, 0} &&
+                                     v.position + mesh->origin == target;
+                          }),
+              "shared visual corner reconstructs the exact canonical coordinate");
+    }
     const auto revision = world.revision();
     edit = world.edit({{{31, 0, 0}, 0, MaterialId{2}}, {{32, 0, 0}, 0, {}}});
     check(!edit.ok && edit.code == EditError::guardFailed && world.revision() == revision &&

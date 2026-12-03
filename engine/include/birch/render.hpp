@@ -43,6 +43,7 @@ class Renderer {
     void capture(const std::filesystem::path &file);
     int width() const noexcept;
     int height() const noexcept;
+    int antialias_samples() const noexcept;
     std::size_t triangles() const noexcept;
     const char *driver() const noexcept;
 

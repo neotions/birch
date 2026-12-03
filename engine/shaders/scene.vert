@@ -8,7 +8,9 @@ layout(location=1) out vec3 vWorld;
 layout(location=2) out float vDistance;
 layout(location=3) out vec3 vNormal;
 void main() {
- gl_Position=frame.vp*vec4(position,1.0);
- vColor=color; vWorld=position; vNormal=normal;
- vDistance=frame.params.x>0.5 ? -1.0 : distance(position,frame.eye.xyz);
+    gl_Position = frame.vp * vec4(position, 1.0);
+    vColor = color;
+    vWorld = position;
+    vNormal = normal;
+    vDistance = frame.params.x > 0.5 ? -frame.params.x : distance(position, frame.eye.xyz);
 }
