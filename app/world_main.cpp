@@ -4,6 +4,7 @@
 #include "world_figures.hpp"
 #include "world_hud.hpp"
 #include "world_menu.hpp"
+#include "world_ui.hpp"
 #include "world_route.hpp"
 #include "world_trace.hpp"
 #include <SDL3/SDL.h>
@@ -32,6 +33,7 @@ using Clock = std::chrono::steady_clock;
 struct Options {
     std::optional<WorldMode> mode;
     bool replay{}, sprintReplay{}, tour{}, diagnostics{};
+    std::string_view captureMenu;
     int frames{};
     std::filesystem::path capture, trace;
 };
@@ -55,6 +57,8 @@ Options parse(int argc, char *argv[]) {
             options.tour = true;
         else if (option == "--diagnostics")
             options.diagnostics = true;
+        else if (option == "--capture-menu" && i + 1 < argc)
+            options.captureMenu = argv[++i];
         else if (option == "--capture" && i + 1 < argc)
             options.capture = path_from_utf8(argv[++i]);
         else if (option == "--trace" && i + 1 < argc)
@@ -72,6 +76,10 @@ Options parse(int argc, char *argv[]) {
         throw std::invalid_argument("The authored replays require Peaceful Realm or Mini.");
     if (options.tour && (options.mode == WorldMode::mini || options.replay))
         throw std::invalid_argument("--tour opens the full World by itself");
+    if (!options.captureMenu.empty() &&
+        (options.capture.empty() || options.replay || options.tour || options.frames ||
+         (options.captureMenu != "picker" && options.captureMenu != "pause")))
+        throw std::invalid_argument("--capture-menu requires picker or pause, plus --capture FILE");
     return options;
 }
 
@@ -243,6 +251,13 @@ void print_frames(std::string_view label, std::vector<float> &samples,
 int play_world(const Options &options) {
     const auto shaders = shader_path();
     Renderer renderer("Birch", shaders, 1280, 800);
+    // Use the same draw path as the live launcher for offscreen visual checks.
+    if (options.captureMenu == "picker") {
+        app::draw_picker(renderer, app::menu_layout(renderer, 3, app::realmStep));
+        renderer.capture(options.capture);
+        return 0;
+    }
+    const bool capturePause = options.captureMenu == "pause";
     const bool scripted = options.replay || options.tour;
     WorldMode mode = options.mode.value_or(WorldMode::peaceful);
     if (!options.mode && !scripted && !options.frames && options.trace.empty() &&
@@ -267,9 +282,9 @@ int play_world(const Options &options) {
         samples.reserve(24000);
     app::WorldSettings settings;
     app::SettingEditor editor;
-    bool running = true, paused = false, diagnostics = options.diagnostics, jump = false,
+    bool running = true, paused = capturePause, diagnostics = options.diagnostics, jump = false,
          use = false;
-    if (!scripted && !options.frames)
+    if (!scripted && !options.frames && !capturePause)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
     float yaw = .45F, pitch = .10F, fov = 78, fps = 60;
     double accumulator = 0;
@@ -333,7 +348,8 @@ int play_world(const Options &options) {
                 constexpr std::array actions{SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1, SDL_SCANCODE_2,
                                              SDL_SCANCODE_3,      SDL_SCANCODE_4, SDL_SCANCODE_5,
                                              SDL_SCANCODE_F6,     SDL_SCANCODE_F7};
-                int row = app::MenuLayout(renderer, 8).hit(renderer, event.button, 8);
+                const int row = app::menu_hit(app::settings_layout(renderer), renderer,
+                                              event.button.x, event.button.y);
                 if (row >= 0)
                     action = actions[static_cast<size_t>(row)];
             }
@@ -568,7 +584,7 @@ int play_world(const Options &options) {
         if (const int target = settings.targets[settings.target])
             std::this_thread::sleep_until(previous + std::chrono::duration<double>(1.0 / target));
         ++frames;
-        if (options.frames && frames >= options.frames && play.ready())
+        if ((capturePause || (options.frames && frames >= options.frames)) && play.ready())
             running = false;
     }
     if (!options.capture.empty())
@@ -590,7 +606,7 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "world_playtest [--peaceful | --mini | --xtreme] [--replay | "
                          "--sprint-replay | --tour] [--frames N] "
-                         "[--capture FILE] [--trace FILE]\n";
+                         "[--capture FILE] [--capture-menu picker|pause] [--trace FILE]\n";
             return 0;
         }
         return play_world(parse(argc, argv));

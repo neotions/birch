@@ -15,6 +15,17 @@ Cove house, crossroads sign, birch, and farm plot. The full world has the three
 original road destinations, a spur to Birch Pond, and the high Spruce Basin road. Use `--build-dir` when
 launching an explicitly configured CMake build tree.
 
+The realm picker has short descriptions and keeps the 1–3 shortcuts. Escape dims the
+scene behind a translucent settings card; native uses the existing UI pass with no
+blur pass, while the browser uses a small backdrop blur where supported. Mouse and
+keyboard use the same native rows; the darkened world remains visible behind them.
+
+For visual review, the same native draw paths can save either screen without an
+interactive window: use
+`world_playtest --capture-menu picker --capture picker.bmp` or
+`world_playtest --mini --capture-menu pause --capture pause.bmp`.
+Use SDL's offscreen driver on a machine with a supported GPU backend.
+
 | Control | Action |
 | --- | --- |
 | W, A, S, D and mouse | Walk and look |

@@ -7,11 +7,10 @@ const modeNames = {full:'Peaceful Realm', xtreme:'XTREME Mode', mini:'Mini'};
 const canvas = el('world'), menu = el('menu'), start = el('start'), status = el('status');
 if (mode) {
     el(mode).setAttribute('aria-current','page');
+    menu.dataset.screen = 'world';
+    el('title').textContent = modeNames[mode];
     document.title = 'Birch \u00b7 ' + modeNames[mode];
     el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 x 65,536 x 512 voxels.'}[mode];
-} else {
-    start.hidden = true;
-    for (const node of menu.querySelectorAll('fieldset, .controls, #trace, #marker')) node.hidden = true;
 }
 const standalone = el('standalone');
 standalone.href = location.href;
@@ -107,7 +106,12 @@ document.addEventListener('pointerlockchange', () => {
     el('reticle').hidden = !playing;
     diagnosticLabel.hidden = !playing || !diagnostics;
     if (!playing) {
-        if (ready) start.textContent = 'Resume';
+        if (ready && !failed) {
+            el('title').textContent = 'Paused';
+            el('description').textContent = modeNames[mode];
+            start.textContent = 'Resume';
+            start.focus({preventScroll:true});
+        }
         el('focus').hidden = true;
         keys.clear();
         jump = water = false;
