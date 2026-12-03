@@ -312,10 +312,17 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     const float wetland = 24.F +
                           3.F * std::sin((terrainZ + .20F * terrainX) / 78.F + warpZ * .12F) +
                           1.5F * std::cos(terrainX / 43.F) + 1.5F * weathering;
+    // Concentrate the rock ribs in the eastern divide. Slow bends and
+    // varying exposure let crests terminate into saddles and lower foothills.
+    const float bend = value_noise(fx / 245.F, fz / 245.F, kSeed + 89);
+    const float divide = gauss(fx, fz, 3020, 1650, 650);
+    const float northFace = gauss(fx, fz, 3450, 780, 570);
+    const float exposure = std::min(1.F, divide + northFace);
     const float spine =
-        1.F - std::abs(std::sin((terrainX + .68F * terrainZ) / 34.F + warpX * .14F));
-    const float crags = 34.F + 34.F * spine * spine +
-                        8.F * std::sin((terrainZ - .35F * terrainX) / 58.F) + 10.F * weathering;
+        1.F - std::abs(std::sin((terrainX + .68F * terrainZ) / 34.F + 6.F * bend + warpX * .14F));
+    const float crags = 30.F + (6.F + 32.F * exposure) * spine * spine + 12.F * bend +
+                        8.F * std::sin((terrainZ - .35F * terrainX) / 58.F) +
+                        (4.F + 6.F * exposure) * weathering;
     float height = (wood * woodland + fen * wetland + ridge * crags) / sum;
     height += 43.0F * gauss(fx, fz, 1190, 1710, 305);
     height += 47.0F * gauss(fx, fz, 3000, 1740, 325) + 37.0F * gauss(fx, fz, 3240, 1550, 260) +
@@ -326,7 +333,7 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     height -= 12.0F * gauss(fx, fz, 2052, 2860, 340) + 5.0F * gauss(fx, fz, 1998, 2260, 95);
     // A western upland and a northeast divide frame the southward fen basin.
     // Their centers and widths are authored in cells, independent of the edge.
-    height += 24.F * gauss(fx, fz, 810, 1180, 680) + 29.F * gauss(fx, fz, 3350, 940, 590);
+    height += 24.F * gauss(fx, fz, 810, 1180, 680) + 29.F * northFace;
     height -= 9.F * gauss(fx, fz, 1870, 3180, 560);
     height = std::clamp(height, 10.0F, 113.0F);
 
