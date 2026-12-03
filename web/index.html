@@ -46,11 +46,11 @@
             <select id="distance-choice" aria-describedby="distance-hint">
               <option value="24">24 m</option><option value="48">48 m</option><option value="96">96 m</option>
               <option value="450" selected>450 m</option><option value="1024">1024 m</option>
-              <option value="2048">2048 m</option><option value="custom">Custom…</option>
+              <option value="2048">2048 m</option><option value="4096">4096 m</option><option value="custom">Custom…</option>
             </select>
           </label>
           <div id="distance-custom" class="custom-inputs" hidden>
-            <label>Distance (24–2048 m) <input id="distance" type="text" inputmode="numeric"
+            <label>Distance (24–4096 m) <input id="distance" type="text" inputmode="numeric"
               maxlength="4" value="450" required disabled aria-describedby="distance-hint"></label>
           </div>
           <small id="distance-hint">450 m applied. Distant terrain only; collision stays nearby.</small>

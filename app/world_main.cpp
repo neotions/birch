@@ -104,9 +104,9 @@ Options parse(int argc, char *argv[]) {
             else
                 throw std::invalid_argument("--distant-lod requires alpha, fine, or stepped");
         } else if (option == "--view-distance" && i + 1 < argc) {
-            options.renderDistance = app::WorldSettings::number(argv[++i]);
-            if (*options.renderDistance < 24 || *options.renderDistance > 2048)
-                throw std::invalid_argument("--view-distance requires 24-2048 whole metres");
+            options.renderDistance = app::WorldSettings::parseRenderDistance(argv[++i]);
+            if (!options.renderDistance)
+                throw std::invalid_argument("--view-distance requires " + app::distance_range());
         } else if (option == "--capture-menu" && i + 1 < argc)
             options.captureMenu = argv[++i];
         else if (option == "--capture" && i + 1 < argc)

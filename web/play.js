@@ -16,7 +16,7 @@ const standalone = el('standalone');
 standalone.href = location.href;
 const settings = {width:0, height:0, target:0, distance:450};
 el('target').onchange = () => { settings.target = Number(el('target').value); };
-const minDistance = 24, maxDistance = 2048;
+const minDistance = 24, maxDistance = 4096;
 const distance = el('distance'), distanceHint = el('distance-hint');
 function updateDistanceHint() {
     distanceHint.textContent = minDistance + '–' + maxDistance + ' m · ' +

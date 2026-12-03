@@ -12,7 +12,10 @@ constexpr int patchCells = kDistantPatchSide * kColumnWidth;
 constexpr int refinedStep = kDistantSampleStep / 2;
 constexpr int maxGrid = patchCells / refinedStep + 1;
 constexpr float patchMetres = patchCells * kWorldVoxelSize;
-constexpr std::size_t maxPatches = 625; // 2,048 m radius at 170.67 m per patch.
+// Bound the full square of coarse geometry, including both edge patches.
+constexpr auto maxPatchSide = static_cast<std::size_t>(
+    2.F * kMaxTerrainDrawDistance / patchMetres) + 2;
+constexpr auto maxPatches = maxPatchSide * maxPatchSide;
 constexpr std::size_t maxRefined = 9;
 constexpr int retirementsPerFrame = 8;
 constexpr std::array sides{ColumnCoord{-1, 0}, ColumnCoord{1, 0},
@@ -268,7 +271,8 @@ void DistantTerrain::adopt(const WorldDefinition &world, ColumnCoord key, Distan
 }
 
 void DistantTerrain::update(const WorldDefinition &world, Vec3 eye, int distanceMetres) {
-    const float range = static_cast<float>(std::clamp(distanceMetres, 24, 2048));
+    const float range = static_cast<float>(std::clamp(distanceMetres, kMinTerrainDrawDistance,
+                                                     kMaxTerrainDrawDistance));
     auto lo = patch_at(eye.x - range, eye.z - range);
     auto hi = patch_at(eye.x + range, eye.z + range);
     const auto max = world.bounds().max;

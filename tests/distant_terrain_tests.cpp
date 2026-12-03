@@ -106,6 +106,23 @@ TEST(DistantTerrain, KeepsTheFootprintUntilDetailPublishesAndRestoresItOnRemoval
     EXPECT_EQ(sink.uploads, priorUploads);
 }
 
+TEST(DistantTerrain, HigherRangePublishesGeometryBeyondOldCap) {
+    const WorldDefinition world(WorldMode::xtreme);
+    PatchRecorder sink;
+    DistantTerrain range(sink);
+    const auto eye = world.spawn();
+    const auto distant = containing_patch({eye.x + 3200.F, eye.y, eye.z});
+    for (int i = 0; i < 700; ++i)
+        range.update(world, eye, 2048);
+    const auto originalCount = range.patch_count();
+    ASSERT_FALSE(sink.active.contains(distant));
+    for (int i = 0; i < 2000 && !sink.active.contains(distant); ++i)
+        range.update(world, eye, kMaxTerrainDrawDistance);
+    ASSERT_TRUE(sink.active.contains(distant));
+    EXPECT_FALSE(sink.active.at(distant).empty());
+    EXPECT_GT(range.patch_count(), originalCount);
+}
+
 TEST(DistantTerrain, ExpansionAndContractionHaveBoundedWork) {
     const WorldDefinition world;
     PatchRecorder sink;
