@@ -2,6 +2,8 @@
 
 #include "birch/chunk_streamer.hpp"
 
+#include <optional>
+
 namespace birch {
 
 inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
@@ -26,6 +28,8 @@ constexpr WorldBounds scene_bounds(bool mini) noexcept {
 struct SceneObject {
     std::string_view name;
     Aabb bounds;
+    // A plant landmark is an alias for its rooted entity, not a second entity.
+    std::optional<CellCoord> plantRoot{};
 };
 struct SceneSign {
     SceneObject object;
@@ -45,6 +49,15 @@ struct SceneLandmark {
     std::span<const CellCoord> waypoints;
 };
 
+// Immutable identity of a plant in the world. A tree's crown may span columns,
+// but its entity belongs only to the column containing its root.
+struct ScenePlant {
+    CellCoord root;
+    std::string_view name;
+    friend constexpr bool operator==(const ScenePlant &, const ScenePlant &) = default;
+};
+inline constexpr std::size_t kMaxPlantsPerColumn = 42;
+
 // Owns only immutable authoring data. Generation is a pure function of absolute
 // coordinates, including when Mini displays a clipped window of the same scene.
 class WorldDefinition {
@@ -59,6 +72,7 @@ class WorldDefinition {
     [[nodiscard]] int ground_height(std::int64_t x, std::int64_t z) const;
     [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept;
     [[nodiscard]] MaterialId material(CellCoord cell) const;
+    [[nodiscard]] std::optional<CellCoord> plant_owner(CellCoord cell, MaterialId material) const;
     [[nodiscard]] const MaterialRegistry &materials() const noexcept {
         return materials_;
     }
@@ -80,6 +94,7 @@ struct BuiltColumn {
     ColumnCoord column;
     std::vector<Chunk> chunks;
     std::vector<SectionMesh> sections;
+    std::vector<ScenePlant> plants;
     double sample_ms{}, mesh_ms{};
     [[nodiscard]] std::size_t storage_bytes() const noexcept;
     [[nodiscard]] MaterialId material_at(CellCoord cell) const noexcept;

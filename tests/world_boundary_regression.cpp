@@ -240,23 +240,50 @@ TEST(WorldBoundary, MotorSpawnsOnFarGroundAndReturnsToCrossroads) {
     };
     ASSERT_TRUE(settle());
     const auto spawn = play.definition().spawn();
+    const CellCoord treeRoot{2075 + kAuthorOffset, 32, 2075 + kAuthorOffset};
+    const auto *tree = play.plant_at_root(treeRoot);
+    ASSERT_NE(tree, nullptr);
+    const auto treeHandle = tree->handle;
+    EXPECT_EQ(tree->definition.name, "Birch tree");
+    const auto aimed = play.hover(app::road_feet(treeRoot) + Vec3{0, 2.F, -1.F}, {0, 0, 1});
+    ASSERT_TRUE(aimed);
+    EXPECT_EQ(aimed->entity, treeHandle);
+    EntityHandle cropHandle;
+    for (const auto &figure : play.figures())
+        if (figure.gardenHalf) {
+            ASSERT_TRUE(figure.entity);
+            EXPECT_EQ(play.entities().get(*figure.entity)->tags, kWorldPlantTag);
+            if (cropHandle == EntityHandle{})
+                cropHandle = *figure.entity;
+        }
+    ASSERT_TRUE(play.entities().alive(cropHandle));
     const CellCoord last{kCornerSpawn, play.definition().ground_height(kCornerSpawn, kCornerSpawn),
                          kCornerSpawn};
     play.teleport(app::road_feet(last));
     ASSERT_TRUE(settle());
     ASSERT_FALSE(play.plot_visible());
+    EXPECT_EQ(play.plant_at_root(treeRoot), nullptr);
+    EXPECT_FALSE(play.entities().alive(treeHandle));
+    EXPECT_TRUE(play.entities().alive(cropHandle));
     EXPECT_TRUE(play.terrain().collision_ready({kLastColumn, kLastColumn}));
     EXPECT_LT(std::abs(play.position().y - app::road_feet(last).y), .10F);
     play.teleport(spawn);
     ASSERT_TRUE(settle());
     EXPECT_TRUE(play.plot_visible());
     EXPECT_LT(length(play.position() - spawn), .10F);
+    tree = play.plant_at_root(treeRoot);
+    ASSERT_NE(tree, nullptr);
+    EXPECT_EQ(tree->definition.root, treeRoot);
+    EXPECT_NE(tree->handle, treeHandle);
+    EXPECT_TRUE(play.entities().alive(tree->handle));
+    EXPECT_TRUE(play.entities().alive(cropHandle));
 }
 
 TEST(WorldLife, WildPlantsAreBoundedAndSeparateFromGarden) {
     WorldDefinition world, second;
     const auto &materials = world.materials();
     std::set<std::string> species;
+    std::set<CellCoord> roots;
     // The transition bands are intentionally spared by habitat-specific planting.
     // Sample sizable interior patches in each established habitat.
     for (const auto &[west, north] : {std::pair{1100, 1520}, std::pair{1830, 2960},
@@ -272,11 +299,23 @@ TEST(WorldLife, WildPlantsAreBoundedAndSeparateFromGarden) {
                         continue;
                     EXPECT_FALSE(material.solid);
                     EXPECT_EQ(second.material({wx, y, wz}), id);
+                    const auto owner = world.plant_owner({wx, y, wz}, id);
+                    EXPECT_EQ(owner, (CellCoord{wx, height, wz}));
+                    if (owner)
+                        roots.insert(*owner);
                     species.insert(material.name);
                 }
             }
     }
     EXPECT_EQ(species.size(), 10u);
+    EXPECT_LE(roots.size(), 112u); // Four 128 x 128 habitat patches; no flower carpet.
+    ASSERT_FALSE(roots.empty());
+    const auto root = *roots.begin();
+    const auto column = build_column(world, columnOf(root));
+    const auto duplicate = build_column(second, columnOf(root));
+    EXPECT_EQ(column.plants, duplicate.plants);
+    EXPECT_EQ(std::count_if(column.plants.begin(), column.plants.end(),
+                            [root](const auto &p) { return p.root == root; }), 1);
     for (const auto &plot : world.plant_positions())
         for (const auto p : plot) {
             const CellCoord feet{

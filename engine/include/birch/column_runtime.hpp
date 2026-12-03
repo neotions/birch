@@ -56,6 +56,9 @@ class ColumnRuntime {
     void update_observer(CellCoord cell);
     void pump();
     [[nodiscard]] bool resident(ColumnCoord column) const;
+    [[nodiscard]] std::vector<ColumnCoord> resident_columns() const;
+    // Borrowed until pump/observer updates. The simulation copies live identity data.
+    [[nodiscard]] std::span<const ScenePlant> column_plants(ColumnCoord column) const;
     [[nodiscard]] bool collision_ready(ColumnCoord column) const;
     [[nodiscard]] bool ready_around(CellCoord cell) const;
     [[nodiscard]] bool allows_motion(Vec3 current, Vec3 destination, float capsule_radius);

@@ -545,6 +545,22 @@ bool ColumnRuntime::resident(ColumnCoord column) const {
     return impl_->policy.resident(column);
 }
 
+std::vector<ColumnCoord> ColumnRuntime::resident_columns() const {
+    std::vector<ColumnCoord> result;
+    result.reserve(impl_->stats.resident_columns);
+    for (const auto &[key, column] : impl_->columns)
+        if (!column.retiring)
+            result.push_back(key);
+    return result;
+}
+
+std::span<const ScenePlant> ColumnRuntime::column_plants(ColumnCoord column) const {
+    const auto it = impl_->columns.find(column);
+    if (it == impl_->columns.end() || it->second.retiring)
+        return {};
+    return it->second.data.plants;
+}
+
 bool ColumnRuntime::collision_ready(ColumnCoord column) const {
     const auto it = impl_->columns.find(column);
     return it != impl_->columns.end() && it->second.collision_ready && !it->second.retiring;

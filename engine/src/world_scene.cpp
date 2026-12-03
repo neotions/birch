@@ -214,7 +214,7 @@ constexpr std::array kLandmarks{
 
 constexpr std::array kObjects{
     SceneObject{"Cove house", kHouse.bounds()},
-    SceneObject{"Birch tree", kBirch.bounds()},
+    SceneObject{"Birch tree", kBirch.bounds(), world_cell(kTree)},
     SceneObject{"Forester's Lodge", kLodge.bounds()},
     SceneObject{"Reedwater Station", kStation.bounds()},
     SceneObject{"Cairnwatch", kCairn.bounds()},
@@ -640,6 +640,7 @@ MaterialId small_structure(CellCoord p, const SmallStructure &structure) {
 struct TreeColumn {
     int ground{}, trunkHeight{}, leavesStart{}, leavesEnd{};
     bool trunk{}, spruce{};
+    CellCoord root{};
 };
 
 TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terrain) {
@@ -661,49 +662,70 @@ TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terr
         return {};
     const auto site = profile_at(cx, cz);
     const int base = site.height;
+    const CellCoord root = world_cell({cx, base, cz});
+    if (site.surface != ground || site.depth > 0 || kBirch.contains_xz(cx, cz) ||
+        !kWorldSceneBounds.contains(root))
+        return {};
     if (site.spruce > .45F) {
         // Stagger pointed spruce silhouettes rather than recoloring birches.
         const int tier = static_cast<int>(radiusSquared / 4);
         const int stem = 13 + static_cast<int>(seed * 8.F);
-        return {base, stem, base + 7 + tier, base + stem + 4 - tier, radiusSquared == 0, true};
+        return {base, stem, base + 7 + tier, base + stem + 4 - tier, radiusSquared == 0, true, root};
     }
     if (base > 95)
         return {};
     const int height = 9 + static_cast<int>((seed - 0.66F) * 18.0F);
     const bool trunk = radiusSquared == 0;
     const bool crown = radiusSquared <= 9;
-    return {base, height, base + height - (crown ? 4 : 2), base + height + (crown ? 3 : 0), trunk};
+    return {base, height, base + height - (crown ? 4 : 2), base + height + (crown ? 3 : 0),
+            trunk, false, root};
 }
 
 struct WildPlantColumn {
     MaterialId bloom{air};
     int height{};
+    ScenePlant entity{};
 };
 
 WildPlantColumn wild_plant(std::int64_t x, std::int64_t z, const GroundProfile &terrain,
                            const TreeColumn &tree) noexcept {
     if (terrain.surface != ground || tree.trunk || tree.leavesEnd > 0)
         return {};
-    constexpr std::int64_t spacing = 8;
+    // At most one wild plant per 16 x 16 cell. Keep the 10 species, not the carpet.
+    constexpr std::int64_t spacing = 16;
     const auto tx = floorDiv(x, spacing), tz = floorDiv(z, spacing);
     const auto seed = lattice(tx, tz, kSeed + 100);
-    if (seed < .44F)
+    if (seed < .60F)
         return {};
-    const auto cx = tx * spacing + 1 + static_cast<int>(lattice(tx, tz, kSeed + 101) * 5.F);
-    const auto cz = tz * spacing + 1 + static_cast<int>(lattice(tx, tz, kSeed + 102) * 5.F);
+    const auto cx = tx * spacing + 1 + static_cast<int>(lattice(tx, tz, kSeed + 101) * 13.F);
+    const auto cz = tz * spacing + 1 + static_cast<int>(lattice(tx, tz, kSeed + 102) * 13.F);
     if (x != cx || z != cz ||
-        pad_grade(static_cast<float>(x), static_cast<float>(z)).distance < 2.F)
+        pad_grade(static_cast<float>(x), static_cast<float>(z)).distance < 5.F)
         return {};
+    for (const auto &building : kSmallStructures)
+        if (building.box.contains_xz(x, z))
+            return {};
+    if (kHouse.contains_xz(x, z) || kBirch.contains_xz(x, z) || kLodge.contains_xz(x, z) ||
+        kStation.contains_xz(x, z) || kCairn.contains_xz(x, z) ||
+        (x == kCrossroadsPost.x && z == kCrossroadsPost.z) ||
+        (x == kPondPost.x && z == kPondPost.z))
+        return {};
+    for (const auto &blade : kSignBlades)
+        if (blade.contains_xz(x, z))
+            return {};
     constexpr std::array<MaterialId, 10> blooms{woodSorrel,    bluebell,    fern,    rush,
                                                 marshMarigold, loosestrife, heather, fireweed,
                                                 mountainAvens, cloudberry};
     constexpr std::array<int, 10> heights{1, 2, 1, 2, 1, 2, 1, 2, 1, 1};
+    constexpr std::array<std::string_view, 10> names{
+        "Wood sorrel", "Bluebell", "Fern", "Rush", "Marsh marigold", "Loosestrife",
+        "Heather", "Fireweed", "Mountain avens", "Cloudberry"};
     const auto roll = static_cast<std::size_t>(lattice(tx, tz, kSeed + 103) * 3.F);
     const auto select = terrain.spruce > .45F                                       ? 8 + (roll % 2)
                         : terrain.fen > terrain.wood && terrain.fen > terrain.ridge ? 3 + roll % 3
                         : terrain.ridge > terrain.wood                              ? 6 + roll % 2
                                                                                     : roll % 3;
-    return {blooms[select], heights[select]};
+    return {blooms[select], heights[select], {world_cell({x, terrain.height, z}), names[select]}};
 }
 
 constexpr bool is_sign_post(std::int64_t x, std::int64_t z) noexcept {
@@ -878,6 +900,23 @@ MaterialId WorldDefinition::material(CellCoord cell) const {
     return scene_voxel(cell, terrain, tree, wild_plant(cell.x, cell.z, terrain, tree));
 }
 
+std::optional<CellCoord> WorldDefinition::plant_owner(CellCoord cell, MaterialId id) const {
+    // The ray already looked up a resident voxel. Common terrain hits should
+    // not re-run vegetation placement on the game thread.
+    const bool treeVoxel = id == birchBark || id == birchMark || id == birchLeaf ||
+                           id == spruceBark || id == spruceNeedles;
+    const bool wildVoxel = id >= cloudberry && id <= mountainAvens;
+    if ((!treeVoxel && !wildVoxel) || amplified() || !bounds().contains(cell))
+        return {};
+    if (wildVoxel)
+        return CellCoord{cell.x, ground_height(cell.x, cell.z), cell.z};
+    cell.x -= kWorldOffset;
+    cell.z -= kWorldOffset;
+    if (kBirch.contains(cell))
+        return world_cell(kTree);
+    return nearby_tree(cell.x, cell.z, profile_at(cell.x, cell.z)).root;
+}
+
 Vec3 WorldDefinition::spawn() const noexcept {
     if (amplified())
         return absolute_feet_at({32768, ground_height(32768, 32768), 32768});
@@ -920,7 +959,7 @@ std::span<const SceneLandmark> WorldDefinition::landmarks() const noexcept {
 
 std::size_t BuiltColumn::storage_bytes() const noexcept {
     auto bytes = sizeof(BuiltColumn) + chunks.capacity() * sizeof(Chunk) +
-                 sections.capacity() * sizeof(SectionMesh);
+                 sections.capacity() * sizeof(SectionMesh) + plants.capacity() * sizeof(ScenePlant);
     for (const auto &chunk : chunks)
         bytes += chunk.storageBytes();
     for (const auto &mesh : sections)
@@ -947,8 +986,10 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
     const int height = static_cast<int>(world.bounds().max.y);
     const auto verticalChunks = static_cast<std::size_t>(height / kChunkSize);
     const auto sectionCount = static_cast<std::size_t>(height / kSectionSize) * 16;
+    const auto plantCapacity = world.amplified() ? 0U : kMaxPlantsPerColumn;
     const auto storageCeiling =
         sizeof(BuiltColumn) + sectionCount * sizeof(SectionMesh) +
+        plantCapacity * sizeof(ScenePlant) +
         4 * verticalChunks * (sizeof(Chunk) + kChunkVolume * sizeof(MaterialId));
     if (byteLimit < storageCeiling)
         throw std::length_error("column slot cannot cover bounded voxel storage");
@@ -957,6 +998,9 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
     result.column = column;
     result.chunks.resize(verticalChunks * 4);
     result.sections.reserve(sectionCount);
+    result.plants.reserve(plantCapacity);
+    if (!world.amplified() && columnOf(world_cell(kTree)) == column)
+        result.plants.push_back({world_cell(kTree), "Birch tree"});
     const CellCoord base{column.x * kColumnWidth, 0, column.z * kColumnWidth};
     std::array<Color, kHaloArea> tints{};
     std::vector<MaterialId> samples(kHaloArea * static_cast<std::size_t>(height + 2), air);
@@ -977,6 +1021,13 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
                 world.amplified() ? TreeColumn{} : nearby_tree(authorX, authorZ, terrain);
             const auto plant =
                 world.amplified() ? WildPlantColumn{} : wild_plant(authorX, authorZ, terrain, tree);
+            // Halo voxels may project a neighbor's tree, but never duplicate its entity.
+            if (x > 0 && x < kHaloSide - 1 && z > 0 && z < kHaloSide - 1) {
+                if (tree.trunk)
+                    result.plants.push_back({tree.root, tree.spruce ? "Spruce tree" : "Birch tree"});
+                if (plant.height > 0)
+                    result.plants.push_back(plant.entity);
+            }
             tints[profile_index(x, z)] = terrain.tint;
             // The lower face of the world is never exposed to play. The
             // mesher's halo continues bedrock there to omit buried faces.

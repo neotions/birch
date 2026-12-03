@@ -11,6 +11,16 @@ Three Roads is the separate Babylon browser reference for movement, scale, color
 Peaceful Realm spans 8,192 x 8,192 x 256 voxels, at one-third meter per voxel. The signposted crossroads, house, birch and garden stay at its center. Roads connect Birchwood, Alderfen, Ember Ridge and the new Spruce Basin. The pond remains 20 voxels deep at its deepest point. NPCs use patrol, wait and notice roles; preserve the humanoid silhouettes. Wild plants belong out in the terrain, not in the crop simulation. Keep the clear voxel look, subtly blended color, legible paths and smooth traversal. See the [expansion notes](WORLD_EXPANSION.md) for the design and test boundary.
 
 
+## Game-world identity
+
+Everything in Birch's game world is an entity. A plant is not a decorative voxel
+or a renderer-only instance. The worker emits one stable root identity per plant;
+the owning column supplies short-lived registry handles as it streams. Tree and
+wildflower voxels are the visual (and, for trunks, collision) representation of
+those entities, not independent plants. Garden crops retain handles and batched
+growth when their terrain is unloaded. Identity does not require a per-frame
+tick, an individual GPU draw, or an object permanently loaded into RAM.
+
 ## Playtest modes
 
 The launcher opens a realm picker. Peaceful Realm is the authored World. Mini clips it to the four spawn columns. XTREME Mode generates a separate, fixed-seed surface spanning 65,536 × 65,536 × 512 voxels. Its terrain definition is fixed at load time and supplies columns to the same workers. Escape opens custom resolution, FOV and CSV trace controls. [Developer wiki](../wiki/Home.md)
