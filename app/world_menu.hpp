@@ -39,6 +39,12 @@ inline int menu_hover(const MenuLayout &layout, const Renderer &renderer) {
     return menu_hit(layout, renderer, x, y);
 }
 
+inline DrawList make_world_ui() {
+    DrawList ui;
+    ui.text_style = DrawList::TextStyle::nunito;
+    return ui;
+}
+
 inline constexpr Color menuText{.94F, .97F, .90F, 1};
 inline constexpr Color menuMuted{.71F, .81F, .73F, 1};
 inline constexpr Color menuAccent{.81F, .91F, .66F, 1};
@@ -73,7 +79,7 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
     if (!key.empty()) {
         hud_rounded_fill(ui, x + 8*s, y + (h - 18*s)*.5F, 34*s, 18*s, 4*s,
                          {.02F, .05F, .04F, .87F});
-        const auto keyWidth = static_cast<float>(key.size()) * 7.2F * s;
+        const auto keyWidth = ui.text_width(key, 1.2F * s);
         ui.text(x + 25*s - keyWidth*.5F, y + (h - 8.4F*s)*.5F,
                 std::string(key), 1.2F*s, menuAccent);
     }
@@ -84,7 +90,7 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
         ui.text(labelX, y + 28*s, std::string(detail), 1.35F*s, menuMuted);
     if (!value.empty()) {
         // Keep editor input right-aligned and separate from the row label.
-        const float textWidth = static_cast<float>(value.size()) * 9.F * s;
+        const float textWidth = ui.text_width(value, 1.5F * s);
         ui.text(x + w - 12*s - textWidth, y + (h - 10.5F*s)*.5F,
                 std::string(value), 1.5F*s, menuAccent);
     }
@@ -98,7 +104,7 @@ inline constexpr std::array<std::string_view, 3> realmDetails{
 inline constexpr float realmStep = 55.F, settingsStep = 34.F;
 
 inline void draw_picker(Renderer &renderer, const MenuLayout &layout) {
-    DrawList ui;
+    auto ui = make_world_ui();
     menu_panel(ui, layout, "Choose a world", "Pick a realm to explore");
     const int hovered = menu_hover(layout, renderer);
     for (std::size_t i = 0; i < realmModes.size(); ++i)
@@ -110,7 +116,7 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout) {
 }
 
 inline void draw_loading(Renderer &renderer, std::string_view title, std::string_view status) {
-    DrawList ui;
+    auto ui = make_world_ui();
     const auto layout = menu_layout(renderer, 1, settingsStep);
     menu_panel(ui, layout, title, "Loading world");
     menu_row(ui, layout, 0, status);

@@ -124,8 +124,7 @@ class TerrainVisuals final : public ColumnVisuals {
 constexpr Color cardBackground{12.0F / 255, 27.0F / 255, 25.0F / 255, .68F};
 
 void panel(DrawList &ui, float x, float y, std::string text, float scale = 2.0F) {
-    ui.rect(x - 5, y - 4, 6 * scale * static_cast<float>(text.size()) + 10, 7 * scale + 8,
-            cardBackground);
+    ui.rect(x - 5, y - 4, ui.text_width(text, scale) + 10, 8 * scale + 8, cardBackground);
     ui.text(x, y, text, scale, {.95F, .98F, .91F, 1});
 }
 
@@ -150,8 +149,9 @@ void draw_focus(DrawList &ui, const WorldAim &aim, float width, float height) {
     if (water)
         detail.resize(detail.size() - action.size());
     constexpr float titleScale = 1.45F, bodyScale = 1.15F, pad = 10;
-    const float titleW = static_cast<float>(aim.name.size()) * 6 * titleScale;
-    const float detailW = static_cast<float>(detail.size()) * 6 * bodyScale + (water ? 76.F : 0.F);
+    const float titleW = ui.text_width(aim.name, titleScale);
+    const float actionW = 22 + ui.text_width("Water", bodyScale);
+    const float detailW = ui.text_width(detail, bodyScale) + (water ? 12 + actionW : 0.F);
     const float w = std::max(titleW, detailW) + pad * 2;
     const float x = std::clamp(width * .5F + 16, 8.F, std::max(8.F, width - w - 8));
     const float y = height * .5F + 12;
@@ -161,9 +161,10 @@ void draw_focus(DrawList &ui, const WorldAim &aim, float width, float height) {
     if (!detail.empty())
         ui.text(x + pad, y + 28, detail, bodyScale, {.76F, .84F, .75F, 1});
     if (water) {
-        const float actionX = x + w - 75;
+        const float actionX = x + w - pad - actionW;
         app::hud_rounded_fill(ui, actionX, y + 24, 16, 16, 4, {.73F, .85F, .72F, .24F});
-        ui.text(actionX + 5, y + 28, "E", bodyScale, {.96F, .99F, .92F, 1});
+        ui.text(actionX + (16 - ui.text_width("E", bodyScale)) * .5F, y + 28, "E", bodyScale,
+                {.96F, .99F, .92F, 1});
         ui.text(actionX + 22, y + 28, "Water", bodyScale, {.91F, .96F, .86F, 1});
     }
 }
@@ -531,7 +532,8 @@ int play_world(const Options &options) {
 
         const auto width = static_cast<float>(renderer.width());
         const auto height = static_cast<float>(renderer.height());
-        DrawList scene, ui;
+        DrawList scene;
+        auto ui = app::make_world_ui();
         app::draw_figures(scene, play.figures());
         const auto eye = play.eye();
         const auto hover = !paused ? play.hover(eye, aim) : std::nullopt;
@@ -542,7 +544,7 @@ int play_world(const Options &options) {
         if (play.ready()) {
             const auto coordinates = app::hud_coordinates(play.position());
             constexpr float coordinateScale = 1.35F;
-            const auto extent = 6 * coordinateScale * static_cast<float>(coordinates.size());
+            const auto extent = ui.text_width(coordinates, coordinateScale);
             panel(ui, width - extent - 14, 14, coordinates, coordinateScale);
         }
         if (paused) {
