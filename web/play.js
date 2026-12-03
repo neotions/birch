@@ -7,7 +7,7 @@ const modeNames = {full:'Peaceful Realm', xtreme:'XTREME Mode', mini:'Mini'};
 const canvas = el('world'), menu = el('menu'), start = el('start'), status = el('status');
 if (mode) {
     el(mode).setAttribute('aria-current','page');
-    document.title = 'Birch � ' + modeNames[mode];
+    document.title = 'Birch \u00b7 ' + modeNames[mode];
     el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 x 65,536 x 512 voxels.'}[mode];
 } else {
     start.hidden = true;
