@@ -5,12 +5,12 @@
 namespace birch {
 
 inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
-inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {2048, 128, 2048}};
-inline constexpr ColumnCoord kMiniColumn{16, 16};
+inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {4096, 128, 4096}};
+inline constexpr ColumnCoord kMiniColumn{32, 32};
 inline constexpr int kPondSurface = 32;
 
 constexpr WorldBounds scene_bounds(bool mini) noexcept {
-    return mini ? WorldBounds{{1024, 0, 1024}, {1152, 128, 1152}} : kWorldSceneBounds;
+    return mini ? WorldBounds{{2048, 0, 2048}, {2176, 128, 2176}} : kWorldSceneBounds;
 }
 
 struct SceneObject {
@@ -51,6 +51,7 @@ class WorldDefinition {
     [[nodiscard]] std::span<const SceneObject> objects() const noexcept;
     [[nodiscard]] std::span<const SceneSign> signs() const noexcept;
     [[nodiscard]] std::span<const SceneNpc> npcs() const noexcept;
+    [[nodiscard]] std::span<const CellCoord> saddle_route() const noexcept;
     [[nodiscard]] std::span<const SceneLandmark> landmarks() const noexcept;
 
   private:

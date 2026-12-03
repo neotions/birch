@@ -27,10 +27,10 @@ void wait_for_spawn(WorldPlay &play) {
 
 void column_contract() {
     WorldDefinition definition;
-    const auto west = build_column(definition, {15, 16});
+    const auto west = build_column(definition, {31, 32});
     const auto mini = build_column(definition, kMiniColumn);
     const auto repeated = build_column(definition, kMiniColumn);
-    const auto westAgain = build_column(definition, {15, 16});
+    const auto westAgain = build_column(definition, {31, 32});
     check(mini.sections.size() == repeated.sections.size() &&
               west.sections.size() == westAgain.sections.size() &&
               mini.storage_bytes() == repeated.storage_bytes(),
@@ -55,13 +55,13 @@ void column_contract() {
                                      mesh.vertices[mesh.indices[i + 2]].position) /
                                         3 +
                                     mesh.origin;
-                if (std::abs(center.x - 1024 * kWorldVoxelSize) > .0001F || a.normal.x == 0)
+                if (std::abs(center.x - 2048 * kWorldVoxelSize) > .0001F || a.normal.x == 0)
                     continue;
                 const auto y = static_cast<std::int64_t>(std::floor(center.y / kWorldVoxelSize));
                 const auto z = static_cast<std::int64_t>(std::floor(center.z / kWorldVoxelSize));
                 const auto &materials = definition.materials();
-                check(materials[definition.material({1023, y, z})].visible !=
-                          materials[definition.material({1024, y, z})].visible,
+                check(materials[definition.material({2047, y, z})].visible !=
+                          materials[definition.material({2048, y, z})].visible,
                       "halo suppresses faces between two visible seam voxels");
             }
     }
@@ -201,7 +201,7 @@ void mini_replay() {
 void uphill_walking_pace() {
     WorldPlay play;
     // The straight Ember Ridge road rises one voxel every four cells here.
-    const auto start = app::road_feet({1079, play.definition().ground_height(1079, 1046), 1046});
+    const auto start = app::road_feet({2103, play.definition().ground_height(2103, 2070), 2070});
     play.teleport(start);
     wait_for_spawn(play);
 

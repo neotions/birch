@@ -10,10 +10,10 @@ TEST(WorldBoundary, FourMiniColumnsAndLastFullColumn) {
     const auto mini = scene_bounds(true);
     EXPECT_EQ(mini.max.x - mini.min.x, 2 * kColumnWidth);
     EXPECT_EQ(mini.max.z - mini.min.z, 2 * kColumnWidth);
-    EXPECT_TRUE(kWorldSceneBounds.contains({2047, 127, 2047}));
-    EXPECT_FALSE(kWorldSceneBounds.contains({2048, 0, 0}));
+    EXPECT_TRUE(kWorldSceneBounds.contains({4095, 127, 4095}));
+    EXPECT_FALSE(kWorldSceneBounds.contains({4096, 0, 0}));
     WorldDefinition world;
-    const CellCoord edge{2047, 5, 2047};
+    const CellCoord edge{4095, 5, 4095};
     EXPECT_EQ(build_column(world, columnOf(edge)).material_at(edge), world.material(edge));
 }
 
@@ -94,24 +94,24 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
             }
         return static_cast<float>(rise) / 512;
     };
-    for (auto [x, z] : {std::pair{622, 822}, std::pair{772, 727}}) {
+    for (auto [x, z] : {std::pair{1100, 1500}, std::pair{1400, 1340}}) {
         EXPECT_GT(relief(x, z), 1.F);
         EXPECT_LT(relief(x, z), 3.F);
     }
-    for (auto [x, z] : {std::pair{702, 1402}, std::pair{862, 1442}})
+    for (auto [x, z] : {std::pair{1840, 3020}, std::pair{2020, 3160}})
         EXPECT_LT(relief(x, z), .8F);
-    for (auto [x, z] : {std::pair{1392, 932}, std::pair{1462, 822}})
+    for (auto [x, z] : {std::pair{3060, 1830}, std::pair{3270, 1350}})
         EXPECT_GT(relief(x, z), 3.F);
-    EXPECT_EQ(world.pond_depth(978, 1183), 20);
-    EXPECT_EQ(world.ground_height(925, 1183), kPondSurface);
-    EXPECT_EQ(world.ground_height(1031, 1183), kPondSurface);
-    EXPECT_GT(world.ground_height(1040, 1183), world.ground_height(916, 1183));
+    EXPECT_EQ(world.pond_depth(2002, 2207), 20);
+    EXPECT_EQ(world.ground_height(1949, 2207), kPondSurface);
+    EXPECT_EQ(world.ground_height(2055, 2207), kPondSurface);
+    EXPECT_GT(world.ground_height(2064, 2207), world.ground_height(1940, 2207));
 }
 
 TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {
     WorldPlay play;
     const auto spawn = play.definition().spawn() / kWorldVoxelSize;
-    EXPECT_LT(std::hypot(spawn.x - 1024.F, spawn.z - 1024.F), kColumnWidth);
+    EXPECT_LT(std::hypot(spawn.x - 2048.F, spawn.z - 2048.F), kColumnWidth);
     for (const auto index : {0u, 1u, 3u}) {
         const auto &landmark = play.definition().landmarks()[index];
         play.teleport(play.definition().spawn());
@@ -134,4 +134,71 @@ TEST(BiomeTraversal, ForestFenAndPondApproachesRemainWalkable) {
         }
         ASSERT_TRUE(route.finished()) << landmark.name;
     }
+}
+
+TEST(WorldBoundary, FourCornerColumnsBuildAndStream) {
+    WorldDefinition definition;
+    for (const int x : {0, 63})
+        for (const int z : {0, 63}) {
+            const ColumnCoord column{x, z};
+            const auto a = build_column(definition, column), b = build_column(definition, column);
+            ASSERT_EQ(a.sections.size(), b.sections.size());
+            for (size_t i = 0; i < a.sections.size(); ++i) {
+                EXPECT_EQ(a.sections[i].indices, b.sections[i].indices);
+                ASSERT_EQ(a.sections[i].vertices.size(), b.sections[i].vertices.size());
+                for (size_t j = 0; j < a.sections[i].vertices.size(); ++j) {
+                    const auto &v = a.sections[i].vertices[j];
+                    ASSERT_EQ(v.position, b.sections[i].vertices[j].position);
+                    ASSERT_EQ(v.color, b.sections[i].vertices[j].color);
+                }
+            }
+            CellCoord edge{x ? 4095 : 0, 0, z ? 4095 : 0};
+            EXPECT_EQ(a.material_at(edge), definition.material(edge));
+            ChunkStreamer policy(scene_bounds(false), ColumnRuntimeConfig{}.radii);
+            (void)policy.moveObserver(edge);
+            EXPECT_EQ(policy.pendingCount(), 9u);
+            auto first = policy.takeRequest();
+            ASSERT_TRUE(first);
+            EXPECT_EQ(first->column, column);
+        }
+    EXPECT_THROW(build_column(definition, {64, 0}), std::out_of_range);
+    EXPECT_THROW(build_column(definition, {-1, 0}), std::out_of_range);
+}
+
+TEST(BiomeTraversal, SaddleReturnsFromBirchwoodViaFen) {
+    WorldPlay play;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+        play.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(play.ready());
+    const auto roads = play.definition().landmarks();
+    auto saddle = play.definition().saddle_route();
+    std::vector<app::WorldRouteStop> stops;
+    for (auto cell : roads[0].waypoints) {
+        stops.push_back({app::road_feet(cell), {}});
+        if (cell == saddle.front())
+            break;
+    }
+    for (auto cell : saddle.subspan(1))
+        stops.push_back({app::road_feet(cell), {}});
+    auto fen = roads[1].waypoints;
+    auto junction = std::find(fen.begin(), fen.end(), saddle.back());
+    ASSERT_NE(junction, fen.end());
+    while (junction != fen.begin())
+        stops.push_back({app::road_feet(*--junction), {}});
+    app::WorldRoute route(std::move(stops));
+    bool evicted = false;
+    for (int i = 0; i < 24000 && !route.finished(); ++i) {
+        play.pump();
+        route.step(play);
+        evicted |= !play.plot_visible();
+        ASSERT_GT(play.position().y, 5.F);
+        if (i % 4 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(route.finished());
+    EXPECT_TRUE(evicted && play.plot_visible());
+    EXPECT_LT(length(play.position() - play.definition().spawn()), .4F);
 }
