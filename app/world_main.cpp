@@ -36,7 +36,7 @@ struct Options {
     bool replay{}, sprintReplay{}, tour{}, diagnostics{};
     std::string_view captureMenu;
     std::optional<int> renderDistance;
-    bool nearOnly{}, ridgeView{};
+    bool nearOnly{}, ridgeView{}, vistaOverlook{};
     int frames{};
     std::filesystem::path capture, trace;
 };
@@ -45,11 +45,13 @@ Options parse(int argc, char *argv[]) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
-        if (option == "--mini" || option == "--xtreme" || option == "--peaceful") {
+        if (option == "--mini" || option == "--xtreme" || option == "--peaceful" ||
+            option == "--mountain-vista") {
             if (options.mode)
                 throw std::invalid_argument("Choose one world mode");
             options.mode = option == "--mini"     ? WorldMode::mini
                            : option == "--xtreme" ? WorldMode::xtreme
+                           : option == "--mountain-vista" ? WorldMode::mountainVista
                                                   : WorldMode::peaceful;
         } else if (option == "--replay")
             options.replay = true;
@@ -62,6 +64,8 @@ Options parse(int argc, char *argv[]) {
             options.diagnostics = true;
         else if (option == "--ridge-view")
             options.ridgeView = true;
+        else if (option == "--vista-overlook")
+            options.vistaOverlook = true;
         else if (option == "--near-only")
             options.nearOnly = true;
         else if (option == "--view-distance" && i + 1 < argc) {
@@ -83,6 +87,8 @@ Options parse(int argc, char *argv[]) {
         } else
             throw std::invalid_argument("unknown World option " + std::string(option));
     }
+    if (options.mode == WorldMode::mountainVista && options.replay)
+        throw std::invalid_argument("Use --tour for Mountain Vista; garden replays require Peaceful or Mini.");
     if (options.mode == WorldMode::xtreme && (options.tour || options.replay))
         throw std::invalid_argument("The authored replays require Peaceful Realm or Mini.");
     if (options.tour && (options.mode == WorldMode::mini || options.replay))
@@ -93,6 +99,9 @@ Options parse(int argc, char *argv[]) {
           options.captureMenu != "distance")))
         throw std::invalid_argument(
             "--capture-menu requires picker, pause or distance, plus --capture FILE");
+    if (options.vistaOverlook &&
+        (!options.frames || options.replay || options.tour || options.mode != WorldMode::mountainVista))
+        throw std::invalid_argument("--vista-overlook requires --mountain-vista and --frames");
     if (options.ridgeView &&
         (!options.frames || options.replay || options.tour ||
          (options.mode && options.mode != WorldMode::peaceful)))
@@ -283,7 +292,7 @@ int play_world(const Options &options) {
     Renderer renderer("Birch Alpha " BIRCH_VERSION, shaders, 1280, 800);
     // Use the same draw path as the live launcher for offscreen visual checks.
     if (options.captureMenu == "picker") {
-        app::draw_picker(renderer, app::menu_layout(renderer, 3, app::realmStep));
+        app::draw_picker(renderer, app::menu_layout(renderer, static_cast<int>(app::realmModes.size()), app::realmStep));
         renderer.capture(options.capture);
         return 0;
     }
@@ -311,6 +320,8 @@ int play_world(const Options &options) {
     if (scripted)
         samples.reserve(24000);
     app::WorldSettings settings;
+    if (mode == WorldMode::mountainVista)
+        settings.renderDistance = 600;
     if (options.renderDistance)
         settings.renderDistance = *options.renderDistance;
     app::SettingEditor editor;
@@ -319,6 +330,16 @@ int play_world(const Options &options) {
     if (!scripted && !options.frames && !capturePause)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
     float yaw = .45F, pitch = .10F, fov = 78, fps = 60;
+    if (mode == WorldMode::mountainVista) {
+        const auto saddle = play.definition().landmarks().front().position;
+        auto toward = saddle - play.definition().spawn();
+        if (options.vistaOverlook) {
+            play.teleport(saddle);
+            toward = play.definition().spawn() - saddle;
+        }
+        yaw = std::atan2(toward.x, toward.z);
+        pitch = -std::atan2(toward.y, std::hypot(toward.x, toward.z)) * .70F;
+    }
     if (options.ridgeView) {
         const auto road = play.definition().landmarks()[2].waypoints;
         const auto ridge = app::road_feet(road[road.size() - 2]);

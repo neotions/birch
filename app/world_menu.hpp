@@ -16,6 +16,8 @@ inline std::string_view mode_name(WorldMode mode) {
         return "XTREME Mode";
     case WorldMode::mini:
         return "Mini";
+    case WorldMode::mountainVista:
+        return "Mountain Vista";
     default:
         return "Peaceful Realm";
     }
@@ -116,10 +118,11 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
     }
 }
 
-inline constexpr std::array realmModes{WorldMode::peaceful, WorldMode::xtreme, WorldMode::mini};
-inline constexpr std::array<std::string_view, 3> realmDetails{"Woods, paths and the crossroads",
-                                                              "Amplified terrain to explore",
-                                                              "The Cove house and its garden"};
+inline constexpr std::array realmModes{WorldMode::peaceful, WorldMode::xtreme, WorldMode::mini,
+                                       WorldMode::mountainVista};
+inline constexpr std::array<std::string_view, realmModes.size()> realmDetails{
+    "Woods, paths and the crossroads", "Amplified terrain to explore",
+    "The Cove house and its garden", "Climb from spruce woods to a granite summit"};
 inline constexpr float realmStep = 54.F, settingsStep = 36.F;
 inline constexpr int settingRows = 8;
 inline constexpr std::array settingKeys{SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1, SDL_SCANCODE_2,
@@ -134,8 +137,8 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout, int focuse
         menu_row(ui, layout, static_cast<int>(i), mode_name(realmModes[i]), std::to_string(i + 1),
                  {}, realmDetails[i],
                  hovered == static_cast<int>(i) || focused == static_cast<int>(i), i == 0);
-    menu_text(ui, layout, 22, MenuLayout::header + 3 * realmStep + 8,
-              "Click or press 1-3   |   Esc to close", 1.3F, menuMuted);
+    menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(realmModes.size()) * realmStep + 8,
+              "Click or press 1-4   |   Esc to close", 1.3F, menuMuted);
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
@@ -148,9 +151,10 @@ inline void draw_loading(Renderer &renderer, std::string_view title, std::string
 }
 
 inline std::optional<WorldMode> choose_mode(Renderer &renderer) {
+    constexpr int rows = static_cast<int>(realmModes.size());
     int focused = 0;
     while (true) {
-        const auto layout = menu_layout(renderer, 3, realmStep);
+        const auto layout = menu_layout(renderer, rows, realmStep);
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT)
@@ -162,15 +166,15 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer) {
                 const auto key = e.key.scancode;
                 if (key == SDL_SCANCODE_ESCAPE)
                     return {};
-                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_3)
+                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_4)
                     index = key - SDL_SCANCODE_1;
                 if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB)
-                    focused = (focused + 3 +
+                    focused = (focused + rows +
                                ((key == SDL_SCANCODE_UP ||
                                  (key == SDL_SCANCODE_TAB && (e.key.mod & SDL_KMOD_SHIFT)))
                                     ? -1
                                     : 1)) %
-                              3;
+                              rows;
                 if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER)
                     index = focused;
             }

@@ -13,7 +13,8 @@ inline constexpr int kWorldSceneCenter = kWorldSceneExtent / 2;
 inline constexpr WorldBounds kWorldSceneBounds{
     {0, 0, 0}, {kWorldSceneExtent, kWorldSceneHeight, kWorldSceneExtent}};
 inline constexpr WorldBounds kXtremeBounds{{0, 0, 0}, {65536, 512, 65536}};
-enum class WorldMode { peaceful, mini, xtreme };
+inline constexpr WorldBounds kMountainVistaBounds{{0, 0, 0}, {4096, 1024, 4096}};
+enum class WorldMode { peaceful, mini, xtreme, mountainVista };
 inline constexpr ColumnCoord kMiniColumn{kWorldSceneCenter / kColumnWidth,
                                          kWorldSceneCenter / kColumnWidth};
 inline constexpr int kPondSurface = 32;
@@ -71,8 +72,15 @@ class WorldDefinition {
     [[nodiscard]] bool amplified() const noexcept {
         return !heights_.empty();
     }
+    [[nodiscard]] bool mountain_vista() const noexcept {
+        return mode_ == WorldMode::mountainVista;
+    }
+    [[nodiscard]] bool has_garden() const noexcept {
+        return !amplified() && !mountain_vista();
+    }
     [[nodiscard]] WorldBounds bounds() const noexcept {
-        return amplified() ? kXtremeBounds : kWorldSceneBounds;
+        return amplified() ? kXtremeBounds
+                           : mountain_vista() ? kMountainVistaBounds : kWorldSceneBounds;
     }
     [[nodiscard]] int ground_height(std::int64_t x, std::int64_t z) const;
     [[nodiscard]] DistantSurface distant_surface(std::int64_t x, std::int64_t z) const;
@@ -89,9 +97,11 @@ class WorldDefinition {
     [[nodiscard]] std::span<const SceneNpc> npcs() const noexcept;
     [[nodiscard]] std::span<const CellCoord> saddle_route() const noexcept;
     [[nodiscard]] std::span<const SceneLandmark> landmarks() const noexcept;
+    [[nodiscard]] std::span<const CellCoord> mountain_return() const noexcept;
 
   private:
     // The immutable control heights define the entire amplified surface before workers start.
+    WorldMode mode_;
     std::vector<std::uint16_t> heights_;
     MaterialRegistry materials_;
 };

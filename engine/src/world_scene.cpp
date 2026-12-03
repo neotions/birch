@@ -42,6 +42,9 @@ enum TerrainMaterial : MaterialId {
     heather,
     fireweed,
     mountainAvens,
+    vistaGranite,
+    vistaScree,
+    vistaTrail,
     materialCount,
 };
 
@@ -793,6 +796,8 @@ MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColu
     return air;
 }
 
+#include "mountain_vista_scene.inl"
+
 constexpr int kHaloSide = kColumnWidth + 2;
 GroundProfile amplified_profile(int height) {
     const float t = static_cast<float>(height) / 512;
@@ -815,7 +820,7 @@ std::size_t sample_index(int x, int y, int z) noexcept {
 
 } // namespace
 
-WorldDefinition::WorldDefinition(WorldMode mode) {
+WorldDefinition::WorldDefinition(WorldMode mode) : mode_(mode) {
     if (mode == WorldMode::xtreme) {
         heights_.reserve(kHeightSide * kHeightSide);
         for (int z = 0; z < kHeightSide; ++z)
@@ -860,6 +865,9 @@ WorldDefinition::WorldDefinition(WorldMode mode) {
         {"world:wild-heather", {.68F, .53F, .67F, 1}, false, true},
         {"world:wild-fireweed", {.80F, .39F, .54F, 1}, false, true},
         {"world:wild-mountain-avens", {.84F, .83F, .63F, 1}, false, true},
+        {"world:vista-granite", {.49F, .50F, .52F, 1}},
+        {"world:vista-scree", {.60F, .58F, .55F, 1}},
+        {"world:vista-trail", {.47F, .40F, .31F, 1}},
     };
     static_assert(std::size(authored) + 1 == materialCount);
     for (const auto &material : authored)
@@ -879,19 +887,21 @@ int WorldDefinition::ground_height(std::int64_t x, std::int64_t z) const {
             std::lerp(float(heights_[i + kHeightSide]), float(heights_[i + kHeightSide + 1]), u),
             v)));
     }
-    return profile_at(x - kWorldOffset, z - kWorldOffset).height;
+    return mountain_vista() ? vista_profile(x, z).height
+                            : profile_at(x - kWorldOffset, z - kWorldOffset).height;
 }
 
 DistantSurface WorldDefinition::distant_surface(std::int64_t x, std::int64_t z) const {
     const auto terrain = amplified() ? amplified_profile(ground_height(x, z))
-                                     : profile_at(x - kWorldOffset, z - kWorldOffset);
+                                     : mountain_vista() ? vista_profile(x, z)
+                                                        : profile_at(x - kWorldOffset, z - kWorldOffset);
     if (terrain.depth > 0)
         return {kPondSurface, materials_[water].color};
     return {terrain.height, terrain.surface == ground ? terrain.tint : materials_[terrain.surface].color};
 }
 
 int WorldDefinition::pond_depth(std::int64_t x, std::int64_t z) const noexcept {
-    return amplified()
+    return !has_garden()
                ? 0
                : pond_depth_from_radius(pond_radius_squared(x - kWorldOffset, z - kWorldOffset));
 }
@@ -901,6 +911,11 @@ MaterialId WorldDefinition::material(CellCoord cell) const {
         return air;
     if (amplified())
         return amplified_voxel(static_cast<int>(cell.y), ground_height(cell.x, cell.z));
+    if (mountain_vista()) {
+        const auto terrain = vista_profile(cell.x, cell.z);
+        const auto tree = vista_tree(cell.x, cell.z, terrain);
+        return vista_voxel(cell, terrain, tree, vista_plant(cell.x, cell.z, terrain, tree));
+    }
     cell.x -= kWorldOffset;
     cell.z -= kWorldOffset;
     const auto terrain = profile_at(cell.x, cell.z);
@@ -918,6 +933,8 @@ std::optional<CellCoord> WorldDefinition::plant_owner(CellCoord cell, MaterialId
         return {};
     if (wildVoxel)
         return CellCoord{cell.x, ground_height(cell.x, cell.z), cell.z};
+    if (mountain_vista())
+        return vista_tree(cell.x, cell.z, vista_profile(cell.x, cell.z)).root;
     cell.x -= kWorldOffset;
     cell.z -= kWorldOffset;
     if (kBirch.contains(cell))
@@ -928,7 +945,7 @@ std::optional<CellCoord> WorldDefinition::plant_owner(CellCoord cell, MaterialId
 Vec3 WorldDefinition::spawn() const noexcept {
     if (amplified())
         return absolute_feet_at({32768, ground_height(32768, 32768), 32768});
-    return feet_at(kSpawn);
+    return mountain_vista() ? absolute_feet_at(kVistaAscent.front()) : feet_at(kSpawn);
 }
 
 const std::array<std::array<Vec3, 6>, 2> &WorldDefinition::plant_positions() const noexcept {
@@ -936,33 +953,46 @@ const std::array<std::array<Vec3, 6>, 2> &WorldDefinition::plant_positions() con
 }
 
 std::span<const SceneObject> WorldDefinition::objects() const noexcept {
+    if (mountain_vista())
+        return kVistaObjects;
     if (amplified())
         return {};
     return kObjects;
 }
 
 std::span<const SceneSign> WorldDefinition::signs() const noexcept {
+    if (mountain_vista())
+        return kVistaSigns;
     if (amplified())
         return {};
     return kSigns;
 }
 
 std::span<const SceneNpc> WorldDefinition::npcs() const noexcept {
+    if (mountain_vista())
+        return kVistaNpcs;
     if (amplified())
         return {};
     return kNpcStarts;
 }
 
 std::span<const CellCoord> WorldDefinition::saddle_route() const noexcept {
-    if (amplified())
+    if (!has_garden())
         return {};
     return kSaddleWorldRoute;
 }
 
 std::span<const SceneLandmark> WorldDefinition::landmarks() const noexcept {
+    if (mountain_vista())
+        return kVistaLandmarks;
     if (amplified())
         return {};
     return kLandmarks;
+}
+
+std::span<const CellCoord> WorldDefinition::mountain_return() const noexcept {
+    return mountain_vista() ? std::span<const CellCoord>{kVistaDescent}
+                           : std::span<const CellCoord>{};
 }
 
 std::size_t BuiltColumn::storage_bytes() const noexcept {
@@ -992,8 +1022,10 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
         column.z >= world.bounds().max.z / kColumnWidth)
         throw std::out_of_range("column lies outside Birch World");
     const int height = static_cast<int>(world.bounds().max.y);
+    const bool vista = world.mountain_vista();
+    const int sampleHeight = vista ? kVistaHighestMesh : height;
     const auto verticalChunks = static_cast<std::size_t>(height / kChunkSize);
-    const auto sectionCount = static_cast<std::size_t>(height / kSectionSize) * 16;
+    const auto sectionCount = static_cast<std::size_t>(sampleHeight / kSectionSize) * 16;
     const auto plantCapacity = world.amplified() ? 0U : kMaxPlantsPerColumn;
     const auto storageCeiling =
         sizeof(BuiltColumn) + sectionCount * sizeof(SectionMesh) +
@@ -1007,11 +1039,11 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
     result.chunks.resize(verticalChunks * 4);
     result.sections.reserve(sectionCount);
     result.plants.reserve(plantCapacity);
-    if (!world.amplified() && columnOf(world_cell(kTree)) == column)
+    if (world.has_garden() && columnOf(world_cell(kTree)) == column)
         result.plants.push_back({world_cell(kTree), "Birch tree"});
     const CellCoord base{column.x * kColumnWidth, 0, column.z * kColumnWidth};
     std::array<Color, kHaloArea> tints{};
-    std::vector<MaterialId> samples(kHaloArea * static_cast<std::size_t>(height + 2), air);
+    std::vector<MaterialId> samples(kHaloArea * static_cast<std::size_t>(sampleHeight + 2), air);
     int highest = 0;
     int stoneTop = height;
     for (int z = 0; z < kHaloSide; ++z)
@@ -1021,14 +1053,18 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
                 stoneTop = 0; // World-edge air must still expose the cliff face.
                 continue;
             }
-            const auto authorX = worldX - kWorldOffset, authorZ = worldZ - kWorldOffset;
+            const auto authorX = vista ? worldX : worldX - kWorldOffset;
+            const auto authorZ = vista ? worldZ : worldZ - kWorldOffset;
             const auto terrain = world.amplified()
                                      ? amplified_profile(world.ground_height(worldX, worldZ))
-                                     : profile_at(authorX, authorZ);
-            const auto tree =
-                world.amplified() ? TreeColumn{} : nearby_tree(authorX, authorZ, terrain);
-            const auto plant =
-                world.amplified() ? WildPlantColumn{} : wild_plant(authorX, authorZ, terrain, tree);
+                                     : vista ? vista_profile(authorX, authorZ)
+                                             : profile_at(authorX, authorZ);
+            const auto tree = world.amplified() ? TreeColumn{}
+                            : vista ? vista_tree(authorX, authorZ, terrain)
+                                    : nearby_tree(authorX, authorZ, terrain);
+            const auto plant = world.amplified() ? WildPlantColumn{}
+                             : vista ? vista_plant(authorX, authorZ, terrain, tree)
+                                     : wild_plant(authorX, authorZ, terrain, tree);
             // Halo voxels may project a neighbor's tree, but never duplicate its entity.
             if (x > 0 && x < kHaloSide - 1 && z > 0 && z < kHaloSide - 1) {
                 if (tree.trunk)
@@ -1042,13 +1078,25 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
             samples[sample_index(x, -1, z)] = stone;
             const int top = std::min(
                 height, world.amplified() ? terrain.height
-                                          : column_top(authorX, authorZ, terrain, tree, plant));
+                      : vista ? vista_column_top(authorX, authorZ, terrain, tree, plant)
+                              : column_top(authorX, authorZ, terrain, tree, plant));
             highest = std::max(highest, top);
-            stoneTop = std::min(stoneTop, terrain.height - 3);
-            for (int y = 0; y < top; ++y)
-                samples[sample_index(x, y, z)] =
-                    world.amplified() ? amplified_voxel(y, terrain.height)
-                                      : scene_voxel({authorX, y, authorZ}, terrain, tree, plant);
+            stoneTop = std::min(stoneTop, terrain.height - (vista ? kVistaRockSkin : 3));
+            if (vista) {
+                // Mountain bedrock can be hundreds of voxels deep. Avoid querying
+                // landmarks and plants for each interior cell.
+                const int interiorTop = std::max(0, terrain.height - kVistaRockSkin);
+                for (int y = 0; y < interiorTop; ++y)
+                    samples[sample_index(x, y, z)] = stone;
+                for (int y = interiorTop; y < top; ++y)
+                    samples[sample_index(x, y, z)] =
+                        vista_voxel({authorX, y, authorZ}, terrain, tree, plant);
+            } else {
+                for (int y = 0; y < top; ++y)
+                    samples[sample_index(x, y, z)] =
+                        world.amplified() ? amplified_voxel(y, terrain.height)
+                                          : scene_voxel({authorX, y, authorZ}, terrain, tree, plant);
+            }
         }
     for (std::size_t cy = 0; cy < verticalChunks; ++cy)
         for (int cz = 0; cz < 2; ++cz)
@@ -1084,7 +1132,7 @@ BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::
         return world.materials()[id].color;
     };
     std::size_t bytes = result.storage_bytes();
-    for (int sy = 0; sy < height / kSectionSize; ++sy) {
+    for (int sy = 0; sy < sampleHeight / kSectionSize; ++sy) {
         // Empty slabs own no faces. Buried slabs only qualify if the entire
         // horizontal halo and the first row above them are still solid stone.
         if (sy * kSectionSize >= highest || (sy + 1) * kSectionSize < stoneTop)
