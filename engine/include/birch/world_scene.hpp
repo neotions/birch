@@ -5,14 +5,22 @@
 namespace birch {
 
 inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
-inline constexpr WorldBounds kWorldSceneBounds{{0, 0, 0}, {4096, 128, 4096}};
+inline constexpr int kWorldSceneExtent = 8192;
+inline constexpr int kWorldSceneHeight = 256;
+inline constexpr int kWorldSceneCenter = kWorldSceneExtent / 2;
+inline constexpr WorldBounds kWorldSceneBounds{
+    {0, 0, 0}, {kWorldSceneExtent, kWorldSceneHeight, kWorldSceneExtent}};
 inline constexpr WorldBounds kXtremeBounds{{0, 0, 0}, {65536, 512, 65536}};
 enum class WorldMode { peaceful, mini, xtreme };
-inline constexpr ColumnCoord kMiniColumn{32, 32};
+inline constexpr ColumnCoord kMiniColumn{kWorldSceneCenter / kColumnWidth,
+                                         kWorldSceneCenter / kColumnWidth};
 inline constexpr int kPondSurface = 32;
 
 constexpr WorldBounds scene_bounds(bool mini) noexcept {
-    return mini ? WorldBounds{{2048, 0, 2048}, {2176, 128, 2176}} : kWorldSceneBounds;
+    return mini ? WorldBounds{{kWorldSceneCenter, 0, kWorldSceneCenter},
+                              {kWorldSceneCenter + 2 * kColumnWidth, kWorldSceneHeight,
+                               kWorldSceneCenter + 2 * kColumnWidth}}
+                : kWorldSceneBounds;
 }
 
 struct SceneObject {
@@ -24,7 +32,7 @@ struct SceneSign {
     std::string_view destination;
 };
 enum class SceneRole { patrol, wait, notice };
-enum class Animal { human, hare, fox, deer, badger, goose };
+enum class Animal { human, hare, fox, deer, badger, goose, squirrel, marmot, raven };
 struct SceneNpc {
     std::string_view name;
     Vec3 position;

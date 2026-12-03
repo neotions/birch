@@ -27,6 +27,9 @@ constexpr std::array animals{
     AnimalAppearance{.42F, 1.18F, {.57F, .39F, .22F, 1}},
     AnimalAppearance{.29F, .38F, {.34F, .34F, .32F, 1}},
     AnimalAppearance{.25F, .61F, {.82F, .81F, .72F, 1}},
+    AnimalAppearance{.13F, .30F, {.66F, .29F, .17F, 1}},
+    AnimalAppearance{.25F, .42F, {.60F, .44F, .29F, 1}},
+    AnimalAppearance{.20F, .39F, {.20F, .23F, .29F, 1}},
 };
 constexpr float reach = 6.0F;
 constexpr float contactTolerance = .004F;

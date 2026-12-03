@@ -8,7 +8,8 @@ Three Roads is the separate Babylon browser reference for movement, scale, color
 
 ## Native World target
 
-4,096 × 4,096 horizontal voxels and 128 vertical voxels, at one-third meter per voxel. Start at a signposted crossroads. Inspect a blade to read the road’s destination. The roads connect Birchwood, Alderfen, and Ember Ridge, each with a landmark and two named NPCs. A spur from Alderfen reaches the multi-column pond biome, which is 20 voxels deep at its deepest point. The NPC roles are patrol, wait, and notice. Looking at a plant or NPC shows its name. Preserve a clear voxel look, subtly blended color, legible paths, and smooth traversal.
+Peaceful Realm spans 8,192 x 8,192 x 256 voxels, at one-third meter per voxel. The signposted crossroads, house, birch and garden stay at its center. Roads connect Birchwood, Alderfen, Ember Ridge and the new Spruce Basin. The pond remains 20 voxels deep at its deepest point. NPCs use patrol, wait and notice roles; preserve the humanoid silhouettes. Wild plants belong out in the terrain, not in the crop simulation. Keep the clear voxel look, subtly blended color, legible paths and smooth traversal. See the [expansion notes](WORLD_EXPANSION.md) for the design and test boundary.
+
 
 ## Playtest modes
 

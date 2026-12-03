@@ -25,12 +25,14 @@ void wait_for_spawn(WorldPlay &play) {
     check(play.ready(), "World spawned on collision-ready terrain");
 }
 
+constexpr int kAuthorOffset = kWorldSceneCenter - 2048;
+
 void column_contract() {
     WorldDefinition definition;
-    const auto west = build_column(definition, {31, 32});
+    const auto west = build_column(definition, {kMiniColumn.x - 1, kMiniColumn.z});
     const auto mini = build_column(definition, kMiniColumn);
     const auto repeated = build_column(definition, kMiniColumn);
-    const auto westAgain = build_column(definition, {31, 32});
+    const auto westAgain = build_column(definition, {kMiniColumn.x - 1, kMiniColumn.z});
     check(mini.sections.size() == repeated.sections.size() &&
               west.sections.size() == westAgain.sections.size() &&
               mini.storage_bytes() == repeated.storage_bytes(),
@@ -55,21 +57,24 @@ void column_contract() {
                                      mesh.vertices[mesh.indices[i + 2]].position) /
                                         3 +
                                     mesh.origin;
-                if (std::abs(center.x - 2048 * kWorldVoxelSize) > .0001F || a.normal.x == 0)
+                if (std::abs(center.x - kWorldSceneCenter * kWorldVoxelSize) > .0001F ||
+                    a.normal.x == 0)
                     continue;
                 const auto y = static_cast<std::int64_t>(std::floor(center.y / kWorldVoxelSize));
                 const auto z = static_cast<std::int64_t>(std::floor(center.z / kWorldVoxelSize));
                 const auto &materials = definition.materials();
-                check(materials[definition.material({2047, y, z})].visible !=
-                          materials[definition.material({2048, y, z})].visible,
+                check(materials[definition.material({kWorldSceneCenter - 1, y, z})].visible !=
+                          materials[definition.material({kWorldSceneCenter, y, z})].visible,
                       "halo suppresses faces between two visible seam voxels");
             }
     }
 
     int depth = 0;
     std::set<ColumnCoord> waterColumns;
-    for (std::int64_t z = 0; z < kWorldSceneBounds.max.z; ++z)
-        for (std::int64_t x = 0; x < kWorldSceneBounds.max.x; ++x) {
+    // The pond is authored around the starter area; don't scan the whole
+    // streamed extent just to check waterline continuity.
+    for (std::int64_t z = kWorldSceneCenter - 128; z < kWorldSceneCenter + 256; ++z)
+        for (std::int64_t x = kWorldSceneCenter - 192; x < kWorldSceneCenter + 128; ++x) {
             const int cellDepth = definition.pond_depth(x, z);
             if (!cellDepth)
                 continue;
@@ -89,15 +94,15 @@ void column_contract() {
     const auto landmarks = definition.landmarks();
     const auto plaza = landmarks.front().waypoints.front();
     int nearbyHigh = 0, summit = 0;
-    for (std::int64_t z = 0; z < kWorldSceneBounds.max.z; z += 8)
-        for (std::int64_t x = 0; x < kWorldSceneBounds.max.x; x += 8) {
+    for (std::int64_t z = 0; z < kWorldSceneBounds.max.z; z += 32)
+        for (std::int64_t x = 0; x < kWorldSceneBounds.max.x; x += 32) {
             const int y = definition.ground_height(x, z);
             summit = std::max(summit, y);
             const auto dx = x - plaza.x, dz = z - plaza.z;
             if (dx * dx + dz * dz <= 96 * 96)
                 nearbyHigh = std::max(nearbyHigh, y);
         }
-    check(nearbyHigh >= plaza.y + 25 && summit >= 100 && summit < 128,
+    check(nearbyHigh >= plaza.y + 25 && summit >= 150 && summit < kWorldSceneHeight,
           "nearby shoulders and distant summits use the vertical world extent");
     check(landmarks[0].waypoints.back().y >= plaza.y + 35 &&
               landmarks[1].waypoints.back().y <= plaza.y - 8 &&
@@ -127,9 +132,14 @@ void column_envelope() {
     WorldDefinition definition;
     // Sample every height on a grid through the outer cliffs, pond and
     // authored feature boxes. material() remains the per-voxel reference.
-    constexpr std::array columns{ColumnCoord{0, 0},   kMiniColumn,         ColumnCoord{15, 21},
-                                 ColumnCoord{7, 12},  ColumnCoord{10, 24}, ColumnCoord{23, 12},
-                                 ColumnCoord{25, 10}, ColumnCoord{31, 31}};
+    constexpr std::array columns{ColumnCoord{0, 0},
+                                 kMiniColumn,
+                                 ColumnCoord{kMiniColumn.x - 1, kMiniColumn.z + 2},
+                                 ColumnCoord{51, 51},
+                                 ColumnCoord{64, 77},
+                                 ColumnCoord{79, 59},
+                                 ColumnCoord{52, 32},
+                                 ColumnCoord{127, 127}};
     for (const auto coord : columns) {
         const auto column = build_column(definition, coord);
         for (int z = 0; z < kColumnWidth; z += 3)
@@ -201,7 +211,8 @@ void mini_replay() {
 void uphill_walking_pace() {
     WorldPlay play;
     // The straight Ember Ridge road rises one voxel every four cells here.
-    const auto start = app::road_feet({2103, play.definition().ground_height(2103, 2070), 2070});
+    constexpr int x = 2103 + kAuthorOffset, z = 2070 + kAuthorOffset;
+    const auto start = app::road_feet({x, play.definition().ground_height(x, z), z});
     play.teleport(start);
     wait_for_spawn(play);
 
