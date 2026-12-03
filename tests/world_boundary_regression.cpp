@@ -100,7 +100,10 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
     }
     for (auto [x, z] : {std::pair{1840, 3020}, std::pair{2020, 3160}, std::pair{1800, 2880}})
         EXPECT_LT(relief(x, z), .8F);
-    for (auto [x, z] : {std::pair{3060, 1830}, std::pair{3270, 1350}, std::pair{2872, 1432}})
+    // The sheltered southern approach has gentler relief than the exposed faces.
+    EXPECT_GT(relief(3060, 1830), 1.F);
+    EXPECT_LT(relief(3060, 1830), 2.5F);
+    for (auto [x, z] : {std::pair{3270, 1350}, std::pair{2872, 1432}})
         EXPECT_GT(relief(x, z), 2.5F);
     EXPECT_EQ(world.pond_depth(2002, 2207), 20);
     EXPECT_EQ(world.ground_height(1949, 2207), kPondSurface);

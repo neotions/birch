@@ -8,7 +8,7 @@ Three Roads is the separate Babylon browser reference for movement, scale, color
 
 ## Native World target
 
-2,048 × 2,048 horizontal voxels and 128 vertical voxels, at one-third meter per voxel. Start at a signposted crossroads. Inspect a blade to read the road’s destination. The roads connect Birchwood, Alderfen, and Ember Ridge, each with a landmark and two named NPCs. A spur from Alderfen reaches the multi-column pond biome, which is 20 voxels deep at its deepest point. The NPC roles are patrol, wait, and notice. Looking at a plant or NPC shows its name. Preserve a clear voxel look, subtly blended color, legible paths, and smooth traversal.
+4,096 × 4,096 horizontal voxels and 128 vertical voxels, at one-third meter per voxel. Start at a signposted crossroads. Inspect a blade to read the road’s destination. The roads connect Birchwood, Alderfen, and Ember Ridge, each with a landmark and two named NPCs. A spur from Alderfen reaches the multi-column pond biome, which is 20 voxels deep at its deepest point. The NPC roles are patrol, wait, and notice. Looking at a plant or NPC shows its name. Preserve a clear voxel look, subtly blended color, legible paths, and smooth traversal.
 
 ## What is in this branch
 
@@ -22,5 +22,7 @@ The `world_playtest` launcher uses a deterministic CPU column builder and bounde
 4. [Terrain noise experiments](TERRAIN_NOISE.md): results, caveats and next research question.
 
 ## Next change
+
+Future expansion should add separately designed areas. Keep the current starter routes and their distances intact. The outer terrain can be trimmed independently.
 
 Keep using the Windows replays to isolate frame-time spikes by stage. Tune the measured bottleneck before adding LOD or more workers. Validate the primary MSVC preset when its compiler and Windows SDK are available.
