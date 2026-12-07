@@ -2,12 +2,43 @@
 
 #include "birch/render.hpp"
 #include "birch/world_play.hpp"
+#include "held_shovel_visual.hpp"
 
 namespace birch::app {
 inline void draw_figures(DrawList &scene, std::span<const WorldFigure> figures) {
     for (const auto &figure : figures) {
         const auto size = figure.bounds.max - figure.bounds.min;
         const auto center = figure.bounds.min + size * .5F;
+
+        if (figure.solidBox) {
+            scene.box(figure.bounds.min, size, figure.color);
+            continue;
+        }
+        if (figure.terrainToolPickup) {
+            draw_shovel_pickup(scene, {center.x, figure.bounds.min.y, center.z}, size);
+            continue;
+        }
+        if (figure.pickup) {
+            scene.box(figure.bounds.min, size, figure.color);
+            scene.box(center + Vec3{-.065F, .13F, -.065F}, {.13F, .08F, .13F},
+                      {.38F, .65F, .28F, 1.F});
+            continue;
+        }
+        if (!figure.model.empty()) {
+            const Vec3 anchor{center.x, figure.bounds.min.y, center.z};
+            const Vec3 f = figure.facing, side{f.z, 0, -f.x};
+            for (const auto &part : figure.model) {
+                const auto stride = figure.stride * static_cast<float>(part.stridePhase);
+                const auto origin = anchor + side * part.center.x +
+                                    Vec3{0, part.center.y + .026F * std::max(0.F, stride), 0} +
+                                    f * (part.center.z + .049F * stride);
+                const Vec3 extent{std::abs(side.x) * part.size.x + std::abs(f.x) * part.size.z,
+                                  part.size.y,
+                                  std::abs(side.z) * part.size.x + std::abs(f.z) * part.size.z};
+                scene.box(origin - extent * .5F, extent, part.color);
+            }
+            continue;
+        }
         if (figure.gardenHalf) {
             scene.box({center.x - .028F, figure.bounds.min.y, center.z - .028F},
                       {.056F, size.y * .8F, .056F}, {.26F, .48F, .20F, 1});

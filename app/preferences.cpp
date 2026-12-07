@@ -1,0 +1,187 @@
+#include "preferences.hpp"
+#include "birch/path.hpp"
+
+#include <sqlite3.h>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+namespace birch::app {
+namespace {
+constexpr std::array<std::string_view, 4> hazeKeys{"normal", "light", "clear", "off"};
+constexpr int schemaVersion = 1;
+using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+void require(sqlite3 *db, int result, int expected = SQLITE_OK) {
+    if (result != expected)
+        throw std::runtime_error(sqlite3_errmsg(db));
+}
+
+void exec(sqlite3 *db, const char *sql) { require(db, sqlite3_exec(db, sql, nullptr, nullptr, nullptr)); }
+
+Statement prepare(sqlite3 *db, const char *sql) {
+    sqlite3_stmt *raw{};
+    const int result = sqlite3_prepare_v2(db, sql, -1, &raw, nullptr);
+    Statement statement(raw, sqlite3_finalize);
+    require(db, result);
+    return statement;
+}
+
+int scalar(sqlite3 *db, const char *sql) {
+    const auto statement = prepare(db, sql);
+    require(db, sqlite3_step(statement.get()), SQLITE_ROW);
+    return sqlite3_column_int(statement.get(), 0);
+}
+
+std::string_view column(sqlite3_stmt *statement, int index) {
+    const auto *text = sqlite3_column_text(statement, index);
+    return text ? std::string_view(reinterpret_cast<const char *>(text),
+                                  static_cast<std::size_t>(sqlite3_column_bytes(statement, index)))
+                : std::string_view{};
+}
+
+void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
+    const auto integer = WorldSettings::number(text);
+    const auto asFlag = [integer](bool &value) { if (integer == 0 || integer == 1) value = integer != 0; };
+    const auto percent = [integer](float &value) {
+        if (integer >= 0 && integer <= 100)
+            value = static_cast<float>(integer) / 100.F;
+    };
+    if (key == "fps_display") asFlag(p.settings.showFps);
+    else if (key == "anti_aliasing") {
+        if (integer == 0) p.settings.antialiasing = Antialiasing::off;
+        else if (integer == 2) p.settings.antialiasing = Antialiasing::msaa2;
+        else if (integer == 4) p.settings.antialiasing = Antialiasing::msaa4;
+    } else if (key == "day_night") asFlag(p.settings.dayNight);
+    else if (key == "invert_y") asFlag(p.settings.invertY);
+    else if (key == "mono") asFlag(p.settings.sound.mono);
+    else if (key == "master_percent") percent(p.settings.sound.master);
+    else if (key == "effects_percent") percent(p.settings.sound.effects);
+    else if (key == "ambience_percent") percent(p.settings.sound.ambience);
+    else if (key == "fov_degrees" && integer >= 55 && integer <= 100) p.fov = static_cast<float>(integer);
+    else if (key == "render_metres") {
+        if (const auto metres = WorldSettings::parseRenderDistance(text)) p.settings.renderDistance = *metres;
+    } else if (key == "terrain_quality") {
+        if (const auto quality = parse_terrain_quality(text)) p.quality = *quality;
+    } else if (key == "haze") {
+        const auto it = std::find(hazeKeys.begin(), hazeKeys.end(), text);
+        if (it != hazeKeys.end()) p.settings.haze = static_cast<std::size_t>(it - hazeKeys.begin());
+    } else if (key == "fps_cap") {
+        const auto it = std::find(WorldSettings::targets.begin(), WorldSettings::targets.end(),
+                                  text == "unlimited" ? 0 : integer);
+        if (it != WorldSettings::targets.end()) p.settings.target = static_cast<std::size_t>(it - WorldSettings::targets.begin());
+    } else if (key == "terrain_workers") {
+        if (text == "auto") p.workerChoice = 0;
+        else if (integer > 0 && std::ranges::find(terrainWorkerChoices, static_cast<std::size_t>(integer)) != terrainWorkerChoices.end())
+            p.workerChoice = static_cast<std::size_t>(integer);
+    } else if (key == "resolution") {
+        if (const auto size = WorldSettings::parseSize(text)) p.settings.window = *size;
+    }
+}
+} // namespace
+
+PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
+    const auto &s = p.settings;
+    const auto number = [](auto value) { return std::to_string(value); };
+    const auto percent = [](float value) { return std::to_string(std::lround(value * 100.F)); };
+    const auto samples = s.antialiasing == Antialiasing::off ? 0
+                       : s.antialiasing == Antialiasing::msaa2 ? 2 : 4;
+    return {{"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)}, {"day_night", number(s.dayNight)},
+            {"invert_y", number(s.invertY)}, {"mono", number(s.sound.mono)},
+            {"master_percent", percent(s.sound.master)}, {"effects_percent", percent(s.sound.effects)},
+            {"ambience_percent", percent(s.sound.ambience)}, {"fov_degrees", number(std::lround(p.fov))},
+            {"render_metres", number(s.renderDistance)}, {"terrain_quality", std::string(terrainQualityKeys.at(quality_index(p.quality)))},
+            {"haze", std::string(hazeKeys.at(s.haze))},
+            {"fps_cap", s.target ? number(WorldSettings::targets.at(s.target)) : "unlimited"},
+            {"terrain_workers", p.workerChoice ? number(p.workerChoice) : "auto"},
+            {"resolution", number(p.settings.window.width) + "x" + number(p.settings.window.height)}};
+}
+
+PreferencesStore::PreferencesStore(const std::filesystem::path &database) {
+    if (database.empty())
+        return;
+    try {
+        if (database.has_parent_path())
+            std::filesystem::create_directories(database.parent_path());
+        const int open = sqlite3_open_v2(path_to_utf8(database).c_str(), &db_,
+                                         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+        if (!db_)
+            throw std::runtime_error("unable to allocate a preferences database");
+        require(db_, open);
+        sqlite3_busy_timeout(db_, 50);
+        exec(db_, "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY");
+        const int version = scalar(db_, "PRAGMA user_version");
+        if (version == 0) {
+            exec(db_, "BEGIN IMMEDIATE");
+            // Another Birch process may have initialized the profile while opening this one.
+            const int lockedVersion = scalar(db_, "PRAGMA user_version");
+            if (lockedVersion == 0) {
+                if (scalar(db_, "SELECT COUNT(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") != 0)
+                    throw std::runtime_error("existing database has no Birch schema version");
+                exec(db_, "CREATE TABLE preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;"
+                          "PRAGMA user_version=1");
+            } else if (lockedVersion != schemaVersion) {
+                throw std::runtime_error("unsupported preferences schema version " +
+                                         std::to_string(lockedVersion));
+            }
+            exec(db_, "COMMIT");
+        } else if (version != schemaVersion) {
+            throw std::runtime_error("unsupported preferences schema version " + std::to_string(version));
+        }
+        auto candidate = current;
+        const auto read = prepare(db_, "SELECT key,value FROM preferences");
+        int result{};
+        while ((result = sqlite3_step(read.get())) == SQLITE_ROW)
+            decode(candidate, column(read.get(), 0), column(read.get(), 1));
+        require(db_, result, SQLITE_DONE);
+        current = candidate;
+    } catch (const std::exception &e) {
+        fail(e.what());
+    }
+}
+
+PreferencesStore::~PreferencesStore() { if (db_) sqlite3_close(db_); }
+
+void PreferencesStore::fail(std::string reason) {
+    if (db_) {
+        sqlite3_close(db_);
+        db_ = nullptr;
+    }
+    error_ = std::move(reason);
+    std::cerr << "Birch preferences: " << error_ << ". Using settings in memory.\n";
+}
+
+void PreferencesStore::write(const Values &values) {
+    if (values.empty() || !db_)
+        return;
+    try {
+        exec(db_, "BEGIN IMMEDIATE");
+        auto statement = prepare(db_, "INSERT INTO preferences VALUES(?,?) ON CONFLICT(key) "
+                                      "DO UPDATE SET value=excluded.value");
+        for (const auto &[key, value] : values) {
+            require(db_, sqlite3_bind_text(statement.get(), 1, key.c_str(), -1, SQLITE_TRANSIENT));
+            require(db_, sqlite3_bind_text(statement.get(), 2, value.c_str(), -1, SQLITE_TRANSIENT));
+            require(db_, sqlite3_step(statement.get()), SQLITE_DONE);
+            require(db_, sqlite3_reset(statement.get()));
+        }
+        exec(db_, "COMMIT");
+    } catch (const std::exception &e) {
+        fail(e.what());
+    }
+}
+
+void PreferencesStore::persist_changes(const WorldPreferences &before) {
+    if (!db_)
+        return;
+    const auto previous = encode(before);
+    auto changed = encode(current);
+    std::erase_if(changed, [&](const auto &entry) { return previous.at(entry.first) == entry.second; });
+    write(changed);
+}
+
+void PreferencesStore::reset() {
+    current = {};
+    write(encode(current));
+}
+} // namespace birch::app

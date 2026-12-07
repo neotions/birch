@@ -4,6 +4,7 @@
 /.tools/
 /third_party/archives/
 /artifacts/
+/.birch-profile/
 *.log
 __pycache__/
 *.py[cod]

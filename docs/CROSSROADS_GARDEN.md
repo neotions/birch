@@ -24,6 +24,6 @@ Use one plot and one species to start. The plant data and plot events persist in
 
 Each half contains the same six varieties, laid out in matching order.
 Stem height, crown width, color, and leaf pairs make the shared stage visible.
-Leaf pairs appear at stages 2, 4 and 6. Aim at either half and press E, leave
+Leaf pairs appear at stages 2, 4 and 6. Aim at either half and press F, leave
 the retention ring in full World, then return to compare the rows. Mini stays
 resident and is useful for comparing the plant silhouettes up close.

@@ -1,8 +1,9 @@
 #include "birch/world_scene.hpp"
-#include "section_mesh.hpp"
+#include "terrain_column_input.hpp"
 
 #include <chrono>
 #include <limits>
+#include <map>
 
 namespace birch {
 namespace {
@@ -45,6 +46,16 @@ enum TerrainMaterial : MaterialId {
     vistaGranite,
     vistaScree,
     vistaTrail,
+    glass,
+    grassBlades,
+    labPanel,
+    labFloor,
+    labMark,
+    labTile,
+    labPace,
+    labSurge,
+    labReset,
+    labMossStone,
     materialCount,
 };
 
@@ -60,6 +71,7 @@ constexpr CellCoord kPondCenter{2002, 0, 2207};
 constexpr int kHeightSpacing = 256;
 constexpr int kHeightSide = 65536 / kHeightSpacing + 1;
 constexpr std::int64_t kSeed = 31;
+constexpr Color kDeepWater{.15F, .26F, .20F, 1.F};
 // Keep local authoring coordinates stable as the clip boundary changes. Routes,
 // interactions and mesh vertices are translated back to absolute world cells.
 constexpr std::int64_t kWorldOffset = kWorldSceneCenter - 2048;
@@ -116,6 +128,15 @@ constexpr std::array kCliffRoute{
     CellCoord{3092, 79, 1876},
     kEmberRoute.back(),
 };
+// Springs on the low shoulder southeast of Crossroads, and joins the
+// northeast shore. The creek stays east of the Alderfen road and pond spur.
+constexpr std::array kInletGrade{
+    CellCoord{2087, 51, 2091}, CellCoord{2083, 50, 2102}, CellCoord{2078, 49, 2110},
+    CellCoord{2071, 47, 2121}, CellCoord{2072, 45, 2130}, CellCoord{2064, 43, 2141},
+    CellCoord{2056, 40, 2151}, CellCoord{2048, 37, 2161}, CellCoord{2041, 34, 2170},
+    CellCoord{2035, 31, 2178},
+};
+
 constexpr std::array kPondRoute{
     kAlderfenRoute[0],
     kAlderfenRoute[1],
@@ -183,7 +204,7 @@ struct VoxelBox {
     }
 };
 
-constexpr VoxelBox kHouse{{2054, 32, 2050}, {2073, 51, 2067}, siding};
+#include "cove_house_scene.inl"
 constexpr VoxelBox kBirch{{2071, 32, 2071}, {2080, 49, 2080}, birchBark};
 constexpr VoxelBox kLodge{{1180, kLodgeGround, 1725}, {1197, kLodgeGround + 13, 1738}, siding};
 constexpr VoxelBox kStation{{2047, kFenGround, 2915}, {2060, kFenGround + 13, 2932}, trim};
@@ -215,8 +236,157 @@ constexpr std::array kLandmarks{
     SceneLandmark{"Ember Ridge", "Ember Cliff", feet_at(kCliffRoute.back()), kCliffWorldRoute},
 };
 
+constexpr Color kLilyGreen{.38F, .56F, .23F, 1}, kSedgeGreen{.48F, .57F, .28F, 1};
+constexpr Color kFrogGreen{.38F, .53F, .19F, 1}, kLoonDark{.08F, .11F, .13F, 1};
+constexpr Color kLoonWhite{.86F, .85F, .78F, 1};
+constexpr std::array kLilyModel{
+    SceneBox{{0, .02F, 0}, {.42F, .035F, .30F}, kLilyGreen},
+    SceneBox{{-.04F, .02F, -.16F}, {.29F, .035F, .12F}, kLilyGreen},
+    SceneBox{{-.09F, .02F, .17F}, {.19F, .035F, .11F}, kLilyGreen},
+};
+constexpr std::array kSedgeModel{
+    SceneBox{{-.11F, .23F, -.05F}, {.05F, .46F, .06F}, kSedgeGreen},
+    SceneBox{{-.04F, .32F, .035F}, {.042F, .64F, .05F}, kSedgeGreen},
+    SceneBox{{.035F, .25F, -.06F}, {.045F, .50F, .045F}, kSedgeGreen},
+    SceneBox{{.12F, .20F, .05F}, {.05F, .40F, .05F}, kSedgeGreen},
+    SceneBox{{-.04F, .56F, .035F}, {.062F, .095F, .069F}, {.59F, .45F, .23F, 1}},
+};
+constexpr std::array kFrogModel{
+    SceneBox{{0, .10F, 0}, {.27F, .18F, .27F}, kFrogGreen},
+    SceneBox{{0, .14F, .13F}, {.23F, .13F, .13F}, kFrogGreen},
+    SceneBox{{-.14F, .055F, -.08F}, {.095F, .105F, .17F}, kFrogGreen},
+    SceneBox{{.14F, .055F, -.08F}, {.095F, .105F, .17F}, kFrogGreen},
+    SceneBox{{-.075F, .21F, .15F}, {.044F, .04F, .04F}, {.18F, .17F, .08F, 1}},
+    SceneBox{{.075F, .21F, .15F}, {.044F, .04F, .04F}, {.18F, .17F, .08F, 1}},
+};
+constexpr std::array kLoonModel{
+    SceneBox{{0, .17F, 0}, {.36F, .26F, .68F}, kLoonDark},
+    SceneBox{{0, .125F, .04F}, {.40F, .075F, .53F}, kLoonWhite},
+    SceneBox{{0, .35F, .24F}, {.19F, .21F, .19F}, kLoonDark},
+    SceneBox{{0, .43F, .26F}, {.22F, .047F, .18F}, kLoonWhite},
+    SceneBox{{0, .49F, .29F}, {.20F, .15F, .22F}, kLoonDark},
+    SceneBox{{0, .465F, .45F}, {.07F, .048F, .14F}, {.31F, .35F, .34F, 1}},
+};
+
+constexpr Color kPerchOlive{.45F, .49F, .16F, 1.F};
+constexpr Color kPerchGold{.78F, .67F, .25F, 1.F};
+constexpr Color kPerchBar{.24F, .25F, .095F, 1.F};
+constexpr auto kPerchModel = [] {
+    std::array<SceneBox, 22> boxes{
+        SceneBox{{0, .079F, .02F}, {.083F, .106F, .225F}, kPerchGold},
+        SceneBox{{0, .126F, .018F}, {.075F, .041F, .210F}, kPerchOlive},
+        SceneBox{{0, .052F, .144F}, {.058F, .069F, .074F}, kPerchGold},
+        SceneBox{{0, .071F, -.119F}, {.040F, .042F, .086F}, kPerchOlive},
+        SceneBox{{0, .100F, -.174F}, {.022F, .036F, .049F}, kPerchOlive},
+        SceneBox{{0, .046F, -.174F}, {.022F, .036F, .050F}, kPerchOlive},
+        SceneBox{{0, .150F, .050F}, {.018F, .035F, .062F}, kPerchOlive},
+        SceneBox{{0, .144F, -.052F}, {.018F, .026F, .041F}, kPerchOlive},
+        SceneBox{{0, .022F, .030F}, {.020F, .032F, .044F}, {.89F, .41F, .12F, 1.F}},
+        SceneBox{{0, .026F, -.047F}, {.020F, .030F, .038F}, {.89F, .41F, .12F, 1.F}},
+    };
+    std::size_t part = 10;
+    for (float side : {-1.F, 1.F}) {
+        boxes[part++] = SceneBox{{side * .030F, .076F, .151F}, {.008F, .018F, .018F},
+                                  {.08F, .10F, .045F, 1.F}};
+        for (int band = 0; band < 5; ++band)
+            boxes[part++] = SceneBox{{side * .042F, .091F, .098F - .042F * band},
+                                     {.006F, .079F, .012F}, kPerchBar};
+    }
+    return boxes;
+}();
+
+constexpr auto cat_model(Color eyes) {
+    constexpr Color coat{.048F, .055F, .064F, 1.F};
+    constexpr Color face{.068F, .072F, .081F, 1.F};
+    constexpr Color pupil{.012F, .014F, .018F, 1.F};
+    return std::array{
+        SceneBox{{0, .228F, -.035F}, {.236F, .180F, .401F}, coat},
+        SceneBox{{0, .239F, .144F}, {.177F, .158F, .174F}, coat},
+        SceneBox{{0, .328F, .230F}, {.209F, .166F, .194F}, face},
+        SceneBox{{0, .279F, .314F}, {.116F, .061F, .070F}, coat},
+        SceneBox{{0, .294F, .351F}, {.039F, .025F, .016F}, pupil},
+        SceneBox{{-.071F, .433F, .214F}, {.063F, .078F, .060F}, coat},
+        SceneBox{{.071F, .433F, .214F}, {.063F, .078F, .060F}, coat},
+        SceneBox{{-.080F, .482F, .217F}, {.038F, .035F, .046F}, face},
+        SceneBox{{.080F, .482F, .217F}, {.038F, .035F, .046F}, face},
+        SceneBox{{-.057F, .346F, .328F}, {.057F, .048F, .018F}, eyes},
+        SceneBox{{.057F, .346F, .328F}, {.057F, .048F, .018F}, eyes},
+        SceneBox{{-.057F, .347F, .339F}, {.016F, .036F, .010F}, pupil},
+        SceneBox{{.057F, .347F, .339F}, {.016F, .036F, .010F}, pupil},
+        SceneBox{{-.073F, .077F, .100F}, {.052F, .154F, .072F}, coat, 1},
+        SceneBox{{.073F, .077F, .100F}, {.052F, .154F, .072F}, coat, -1},
+        SceneBox{{-.073F, .077F, -.149F}, {.061F, .154F, .075F}, coat, -1},
+        SceneBox{{.073F, .077F, -.149F}, {.061F, .154F, .075F}, coat, 1},
+        SceneBox{{0, .272F, -.255F}, {.066F, .065F, .113F}, coat},
+        SceneBox{{0, .323F, -.326F}, {.061F, .111F, .072F}, coat},
+        SceneBox{{0, .402F, -.354F}, {.056F, .090F, .058F}, face},
+    };
+}
+constexpr auto kEchoModel = cat_model({1.F, .45F, .075F, 1.F});
+constexpr auto kPixelModel = cat_model({.44F, .88F, .19F, 1.F});
+constexpr std::size_t kCoveResidentCount = 2;
+
+constexpr std::array kResidents{
+    // Both realms share the Cove plaza. These level routes flank the front walk.
+    SceneResident{.name = "Echo",
+                  .home = world_cell({2054, kPlazaGround, 2066}),
+                  .destination = world_cell({2058, kPlazaGround, 2066}),
+                  .radius = .40F,
+                  .height = .51F,
+                  .model = kEchoModel,
+                  .travelTicks = 360,
+                  .pauseTicks = 175,
+                  .strideTicks = 60},
+    SceneResident{.name = "Pixel",
+                  .home = world_cell({2071, kPlazaGround, 2066}),
+                  .destination = world_cell({2068, kPlazaGround, 2066}),
+                  .radius = .40F,
+                  .height = .51F,
+                  .model = kPixelModel,
+                  .travelTicks = 300,
+                  .pauseTicks = 240,
+                  .strideTicks = 60},
+    SceneResident{
+        "Lily pad", world_cell({1995, kPondSurface, 2169}), {}, .24F, .045F, kLilyModel, true},
+    SceneResident{
+        "Lily pad", world_cell({1996, kPondSurface, 2172}), {}, .24F, .045F, kLilyModel, true},
+    SceneResident{
+        "Lily pad", world_cell({2008, kPondSurface, 2170}), {}, .24F, .045F, kLilyModel, true},
+    SceneResident{
+        "Lily pad", world_cell({1994, kPondSurface, 2242}), {}, .24F, .045F, kLilyModel, true},
+    SceneResident{
+        "Sedge", world_cell({1994, kPondSurface, 2163}), {}, .17F, .65F, kSedgeModel, true},
+    SceneResident{
+        "Sedge", world_cell({2009, kPondSurface, 2163}), {}, .17F, .65F, kSedgeModel, true},
+    SceneResident{
+        "Sedge", world_cell({2009, kPondSurface, 2252}), {}, .17F, .65F, kSedgeModel, true},
+    SceneResident{"Frog", world_cell({1998, kPondSurface, 2163}),
+                  world_cell({1998, kPondSurface, 2168}), .21F, .24F, kFrogModel, false, 66, 310,
+                  .55F},
+    SceneResident{.name = "Yellow perch",
+                  .home = world_cell({1995, kPondSurface - 4, 2180}),
+                  .destination = world_cell({2011, kPondSurface - 4, 2180}),
+                  .radius = .21F,
+                  .height = .17F,
+                  .model = kPerchModel,
+                  .travelTicks = 1120,
+                  .hopHeight = .17F},
+    SceneResident{.name = "Loon",
+                  .home = world_cell({1993, kPondSurface, 2180}),
+                  .destination = world_cell({2015, kPondSurface, 2180}),
+                  .radius = .54F,
+                  .height = .58F,
+                  .model = kLoonModel,
+                  .travelTicks = 1300,
+                  .pauseTicks = 180,
+                  .diveDepth = 1.05F,
+                  .diveStart = 535,
+                  .diveTicks = 360,
+                  .loonCall = true},
+};
+
 constexpr std::array kObjects{
-    SceneObject{"Cove house", kHouse.bounds()},
+    kCoveHouse,
     SceneObject{"Birch tree", kBirch.bounds(), world_cell(kTree)},
     SceneObject{"Forester's Lodge", kLodge.bounds()},
     SceneObject{"Reedwater Station", kStation.bounds()},
@@ -386,12 +556,49 @@ float pond_radius_squared(std::int64_t x, std::int64_t z) noexcept {
 }
 
 int pond_depth_from_radius(float radiusSquared) noexcept {
-    return radiusSquared < 1.0F
-               ? std::clamp(static_cast<int>(std::ceil(20.0F * (1.0F - radiusSquared))), 1, 20)
-               : 0;
+    if (radiusSquared >= 1.F)
+        return 0;
+    // The broad shelf creates shallow steps at both landings. The basin
+    // deepens inside the shelf to give the player room to dive.
+    const float inward = 1.F - std::sqrt(radiusSquared);
+    return 1 + static_cast<int>(std::round(3.F * smooth(inward / .27F) +
+                                           (kPondMaxDepth - 4.F) * smooth((inward - .20F) / .70F)));
 }
 
-GroundProfile profile_at(std::int64_t x, std::int64_t z) {
+Color pond_water_color(int depth) noexcept {
+    // A warmer rim shows where the shallow shelf ends.
+    constexpr Color shallow{.25F, .38F, .30F, 1.F};
+    const float deep = smooth((static_cast<float>(depth) - 1.F) / 6.F);
+    return {std::lerp(shallow.r, kDeepWater.r, deep), std::lerp(shallow.g, kDeepWater.g, deep),
+            std::lerp(shallow.b, kDeepWater.b, deep), 1.F};
+}
+
+struct InletFootprint {
+    float distance = 100.F;
+    float bed{};
+    float wetRadius{};
+};
+
+InletFootprint inlet_footprint(std::int64_t x, std::int64_t z) noexcept {
+    if (x < 2025 || x > 2098 || z < 2081 || z > 2188)
+        return {};
+    InletFootprint footprint;
+    for (std::size_t i = 1; i < kInletGrade.size(); ++i) {
+        const auto a = kInletGrade[i - 1], b = kInletGrade[i];
+        const float dx = static_cast<float>(b.x - a.x), dz = static_cast<float>(b.z - a.z);
+        const float ox = static_cast<float>(x - a.x), oz = static_cast<float>(z - a.z);
+        const float t = std::clamp((ox * dx + oz * dz) / (dx * dx + dz * dz), 0.F, 1.F);
+        const float distance = std::hypot(ox - t * dx, oz - t * dz);
+        if (distance < footprint.distance) {
+            const float along = static_cast<float>(i - 1) + t;
+            footprint = {distance, std::lerp(static_cast<float>(a.y), static_cast<float>(b.y), t),
+                         1.48F + .32F * std::sin(along * 1.8F)};
+        }
+    }
+    return footprint;
+}
+
+GroundProfile profile_at(std::int64_t x, std::int64_t z, bool withInlet) {
     const float fx = static_cast<float>(x), fz = static_cast<float>(z);
     const float sourceX = static_cast<float>(x - kSpawn.x) * 0.055F + 56.0F;
     const float sourceZ = static_cast<float>(kSpawn.z - z) * 0.055F + 55.0F;
@@ -481,10 +688,12 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     // landings stay level, with only the terrain outside the corridor blended.
     if (pondRadius < 2.25F) {
         const float bank = std::max(0.F, std::sqrt(pondRadius) - 1.F);
-        // A low west landing faces the pond spur; the opposite bank rises
-        // in a wooded shoulder. The ellipse itself keeps a level waterline.
-        const float east = smooth((fx - static_cast<float>(kPondCenter.x) + 24.F) / 48.F);
-        const float shelf = kPondSurface + smooth(bank / .36F) * (3.F + 9.F * east);
+        // Leave low, broad landings at the path and on the far side of the
+        // crossing. The wooded east and west shoulders frame the two exits.
+        const float across = fx - static_cast<float>(kPondCenter.x);
+        const float shoulder = smooth((std::abs(across) - 9.F) / 37.F);
+        const float rise = across > 0.F ? 9.F : 3.F;
+        const float shelf = kPondSurface + smooth(bank / .45F) * (3.F + rise * shoulder);
         height = std::lerp(shelf, height, smooth((bank - .20F) / .30F));
     }
     height = std::lerp(height, trail.height, 1.0F - smooth((trail.distance - 5.0F) / 24.0F));
@@ -494,6 +703,12 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     if (pondRadius < 1.16F)
         height =
             std::lerp(static_cast<float>(kPondSurface), height, smooth((pondRadius - 1.F) / .16F));
+    const auto inlet = withInlet ? inlet_footprint(x, z) : InletFootprint{};
+    if (depth == 0 && inlet.distance < 10.F) {
+        const float bank = inlet.distance - inlet.wetRadius;
+        const float channel = inlet.bed + 2.F * smooth(bank / 1.8F);
+        height = std::lerp(channel, height, smooth((bank - 1.8F) / 6.5F));
+    }
     const int firstAir = depth == 0 ? static_cast<int>(std::round(height)) : kPondSurface - depth;
 
     const Vec3 base = (Vec3{0.33F, 0.53F, 0.29F} * wood + Vec3{0.42F, 0.52F, 0.32F} * fen +
@@ -506,44 +721,11 @@ GroundProfile profile_at(std::int64_t x, std::int64_t z) {
     const Color tint{highland.x + speckle, highland.y + speckle, highland.z + speckle, 1.0F};
     const bool garden = x >= 2051 && x <= 2060 && x != 2056 && z >= 2072 && z <= 2078;
     const bool houseWalk = x >= 2061 && x <= 2065 && z >= 2066 && z <= 2070;
-    const MaterialId surface = depth > 0 || pondRadius < 1.12F       ? shoreline
+    const MaterialId surface = depth > 0 || pondRadius < 1.12F || inlet.distance < 3.F ? shoreline
                                : garden                              ? tilled
                                : trail.distance <= 2.8F || houseWalk ? path
                                                                      : ground;
     return {firstAir, depth, surface, tint, wood / sum, fen / sum, ridge / sum, spruce / sum};
-}
-
-MaterialId cove_house(CellCoord p) {
-    if (!kHouse.contains(p))
-        return air;
-    const auto ridgeDistance = std::abs(p.x - 2063);
-    const bool front = p.z == 2065, back = p.z == 2051;
-    const bool side = p.x == 2055 || p.x == 2071;
-    const bool insideWalls = p.x >= 2055 && p.x <= 2071 && p.z >= 2051 && p.z <= 2065;
-    if (p.x >= 2067 && p.x <= 2069 && p.z >= 2054 && p.z <= 2056 && p.y >= 44)
-        return brick;
-    const auto roofHeight = 49 - ridgeDistance;
-    if (p.y == roofHeight || p.y == roofHeight - 1)
-        return roof;
-    if (!insideWalls)
-        return air;
-    if (p.y == kPlazaGround)
-        return floorboard;
-    if (p.y < roofHeight && ((p.y <= 40 && side) || front || back)) {
-        if (front && ridgeDistance <= 1 && p.y <= 39)
-            return air;
-        const bool sideWindow =
-            side && ((p.z >= 2054 && p.z <= 2057) || (p.z >= 2059 && p.z <= 2062));
-        const bool endWindow = (front || back) && ridgeDistance >= 4 && ridgeDistance <= 7;
-        if ((sideWindow || endWindow) && p.y >= 35 && p.y <= 39) {
-            const bool divider = side ? p.z == 2055 || p.z == 2060 : ridgeDistance == 5;
-            return p.y == 35 || p.y == 39 || divider ? trim : window;
-        }
-        if (p.y == 33 || p.x == 2055 || p.x == 2071 || (front && ridgeDistance == 2))
-            return trim;
-        return siding;
-    }
-    return air;
 }
 
 MaterialId crossroads_birch(CellCoord p) {
@@ -646,7 +828,8 @@ struct TreeColumn {
     CellCoord root{};
 };
 
-TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terrain) {
+TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terrain,
+                       bool withInlet) {
     if (terrain.surface != ground || terrain.depth > 0)
         return {};
     constexpr std::int64_t spacing = 20;
@@ -663,7 +846,7 @@ TreeColumn nearby_tree(std::int64_t x, std::int64_t z, const GroundProfile &terr
         pad_grade(static_cast<float>(cx), static_cast<float>(cz)).distance < 6.0F ||
         pond_radius_squared(cx, cz) < 1.35F)
         return {};
-    const auto site = profile_at(cx, cz);
+    const auto site = profile_at(cx, cz, withInlet);
     const int base = site.height;
     const CellCoord root = world_cell({cx, base, cz});
     if (site.surface != ground || site.depth > 0 || kBirch.contains_xz(cx, cz) ||
@@ -797,8 +980,9 @@ MaterialId scene_voxel(CellCoord p, const GroundProfile &terrain, const TreeColu
 }
 
 #include "mountain_vista_scene.inl"
+#include "laboratory_scene.inl"
 
-constexpr int kHaloSide = kColumnWidth + 2;
+constexpr int kHaloSide = detail::ColumnField::side;
 GroundProfile amplified_profile(int height) {
     const float t = static_cast<float>(height) / 512;
     return {height, 0, ground, {.23F + .48F * t, .37F + .36F * t, .26F + .51F * t, 1}};
@@ -808,15 +992,57 @@ MaterialId amplified_voxel(int y, int height) {
     return y >= height ? air : y == height - 1 ? ground : stone;
 }
 
-constexpr std::size_t kHaloArea = kHaloSide * kHaloSide;
-
-std::size_t profile_index(int x, int z) noexcept {
-    return static_cast<std::size_t>(x + z * kHaloSide);
+std::uint64_t grass_roll(std::int64_t x, std::int64_t z) {
+    return CellHash::mix(static_cast<std::uint64_t>(x) +
+                         CellHash::mix(static_cast<std::uint64_t>(z) + 109U));
 }
 
-std::size_t sample_index(int x, int y, int z) noexcept {
-    return profile_index(x, z) + static_cast<std::size_t>(y + 1) * kHaloArea;
+bool grass_site(std::int64_t x, std::int64_t z) {
+    const auto tile = grass_roll(floorDiv(x, kGrassPatchWidth), floorDiv(z, kGrassPatchWidth));
+    // At most one rooted tuft in each aligned ground patch, with empty patches.
+    if ((tile & 3U) != static_cast<std::uint64_t>(floorMod(x, kGrassPatchWidth)) ||
+        ((tile >> 2U) & 3U) != static_cast<std::uint64_t>(floorMod(z, kGrassPatchWidth)))
+        return false;
+    const auto local = world_cell(kSpawn);
+    const auto distance = std::hypot(static_cast<float>(x - local.x), static_cast<float>(z - local.z));
+    const float density = 144.F * (1.F - smooth((distance - 120.F) / 75.F));
+    return static_cast<float>((tile >> 8U) & 255U) < density;
 }
+
+void append_grass(SectionMesh &mesh, CellCoord root, Color groundTint) {
+    const auto roll = grass_roll(root.x, root.z);
+    const int blades = 3 + static_cast<int>((roll >> 12U) & 1U);
+    constexpr float subdivision = kWorldVoxelSize / 4.F;
+    const auto origin = cell_corner(root);
+    for (int blade = 0; blade < blades; ++blade) {
+        // An odd stride visits distinct subcells of the voxel's 4×4 footprint.
+        const auto subcell = static_cast<unsigned>(roll + blade * 5U) & 15U;
+        const auto shape = (roll >> (16 + blade * 9)) & 511U;
+        const float height = .066F + .0075F * (shape & 15U);
+        const float width = subdivision * (.35F + .045F * ((shape >> 4U) & 3U));
+        const float shade = .86F + .045F * ((shape >> 6U) & 7U);
+        const auto center = origin + Vec3{((subcell & 3U) + .5F) * subdivision, 0.F,
+                                          ((subcell >> 2U) + .5F) * subdivision};
+        const Vec3 minimum = center - Vec3{width * .5F, .001F, width * .5F};
+        for (unsigned face : {0U, 1U, 2U, 4U, 5U}) {
+            const auto index = static_cast<std::uint32_t>(mesh.vertices.size());
+            for (const auto corner : detail::kFaceCorners[face]) {
+                const float tip = corner.y == 1.F ? 1.11F : .76F;
+                const Color color{groundTint.r * shade * tip, groundTint.g * shade * tip,
+                                  groundTint.b * .79F * tip, 1.F};
+                const auto position = minimum + Vec3{corner.x * width, corner.y * height,
+                                                     corner.z * width};
+                mesh.vertices.push_back({position - mesh.origin, detail::kFaceNormals[face],
+                                         color, grassBlades});
+            }
+            for (const auto corner : detail::kTriangleCorners)
+                mesh.indices.push_back(index + corner);
+        }
+    }
+}
+
+constexpr auto profile_index = detail::ColumnField::xz;
+constexpr auto sample_index = detail::ColumnField::index;
 
 } // namespace
 
@@ -838,7 +1064,7 @@ WorldDefinition::WorldDefinition(WorldMode mode) : mode_(mode) {
         {"world:path", {0.57F, 0.47F, 0.33F, 1}},
         {"world:tilled-soil", {0.29F, 0.19F, 0.13F, 1}},
         {"world:shore", {0.60F, 0.54F, 0.36F, 1}},
-        {"world:pond", {0.21F, 0.46F, 0.55F, 1}, false, true},
+        {"world:pond", kDeepWater, false, true, true},
         {"world:siding", {0.73F, 0.50F, 0.31F, 1}},
         {"world:trim", {0.38F, 0.24F, 0.17F, 1}},
         {"world:roof", {0.42F, 0.22F, 0.17F, 1}},
@@ -868,15 +1094,32 @@ WorldDefinition::WorldDefinition(WorldMode mode) : mode_(mode) {
         {"world:vista-granite", {.49F, .50F, .52F, 1}},
         {"world:vista-scree", {.60F, .58F, .55F, 1}},
         {"world:vista-trail", {.47F, .40F, .31F, 1}},
+        {"world:glass", {.62F, .81F, .84F, .17F}},
+        {"world:grass-blades", {.41F, .58F, .25F, 1.F}, false},
+        {"world:lab-panel", {.72F, .76F, .77F, 1}},
+        {"world:lab-floor", {.57F, .64F, .67F, 1}},
+        {"world:lab-mark", {.88F, .67F, .25F, 1}},
+        {"world:lab-tile", {.28F, .47F, .56F, 1}},
+        {"world:lab-pace", {.57F, .41F, .81F, 1}},
+        {"world:lab-surge", {.82F, .34F, .62F, 1}},
+        {"world:lab-reset", {.86F, .89F, .89F, 1}},
+        {"world:lab-moss-stone", {.29F, .47F, .26F, 1.F}},
     };
     static_assert(std::size(authored) + 1 == materialCount);
     for (const auto &material : authored)
         materials_.add(material);
 }
 
+TerrainPresentation WorldDefinition::terrain_presentation() const noexcept {
+    // An interior map and exterior coverage are different products; a game
+    // can choose not to draw exterior patches without losing that capability.
+    return {has_garden() ? 512 : 1152, mode_ != WorldMode::mini && !laboratory()};
+}
+
 int WorldDefinition::ground_height(std::int64_t x, std::int64_t z) const {
     if (!bounds().contains({x, 0, z}))
         return 0;
+    if (laboratory()) return lab_floor(x, z);
     if (amplified()) {
         const auto i =
             static_cast<std::size_t>((z / kHeightSpacing) * kHeightSide + x / kHeightSpacing);
@@ -888,16 +1131,127 @@ int WorldDefinition::ground_height(std::int64_t x, std::int64_t z) const {
             v)));
     }
     return mountain_vista() ? vista_profile(x, z).height
-                            : profile_at(x - kWorldOffset, z - kWorldOffset).height;
+                            : profile_at(x - kWorldOffset, z - kWorldOffset, has_inlet()).height;
 }
 
-DistantSurface WorldDefinition::distant_surface(std::int64_t x, std::int64_t z) const {
+DistantSurface WorldDefinition::navigation_surface(std::int64_t x, std::int64_t z) const {
+    if (laboratory()) {
+        // The indoor plan looks through the roof to the actual floor, basin and walls.
+        const int floor = lab_floor(x, z);
+        const auto above = lab_voxel({x, floor, z});
+        if (materials_[above].liquid)
+            return {kLabFloor - 1, {.19F, .43F, .54F, 1.F}};
+        const auto floorMaterial = lab_voxel({x, floor - 1, z});
+        if (materials_[above].solid)
+            return {floor + 1, Color{.25F, .31F, .34F, 1.F}};
+        return {floor, materials_[floorMaterial].color};
+    }
     const auto terrain = amplified() ? amplified_profile(ground_height(x, z))
                                      : mountain_vista() ? vista_profile(x, z)
-                                                        : profile_at(x - kWorldOffset, z - kWorldOffset);
+                                                        : profile_at(x - kWorldOffset, z - kWorldOffset, has_inlet());
     if (terrain.depth > 0)
-        return {kPondSurface, materials_[water].color};
+        return {kPondSurface, pond_water_color(terrain.depth)};
     return {terrain.height, terrain.surface == ground ? terrain.tint : materials_[terrain.surface].color};
+}
+
+DistantSurface WorldDefinition::exterior_surface(std::int64_t x, std::int64_t z) const {
+    if (laboratory()) {
+        // This coverage represents the immutable shell, never the movable partition.
+        const auto roof = lab_voxel({x, kLabRoof, z});
+        if (roof != air)
+            return {kLabRoof + 1, materials_[roof].color};
+    }
+    return navigation_surface(x, z);
+}
+
+std::span<const SceneResident> WorldDefinition::residents() const noexcept {
+    const std::span residents{kResidents};
+    switch (mode_) {
+    case WorldMode::peaceful:
+        return residents;
+    case WorldMode::mini:
+        return residents.first(kCoveResidentCount);
+    default:
+        return {};
+    }
+}
+
+std::span<const SceneResident> WorldDefinition::pond_life() const noexcept {
+    return mode_ == WorldMode::peaceful
+               ? std::span<const SceneResident>{kResidents}.subspan(kCoveResidentCount)
+               : std::span<const SceneResident>{};
+}
+
+std::optional<LiquidSource> WorldDefinition::liquid_source() const noexcept {
+    if (!has_inlet())
+        return {};
+    return LiquidSource{world_cell(kInletGrade.front()), water, {.23F, .36F, .31F, .58F}};
+}
+
+SoundCue WorldDefinition::step_sound(MaterialId material) const noexcept {
+    switch (material) {
+    case siding:
+    case trim:
+    case floorboard:
+        return SoundCue::wood;
+    case path:
+    case vistaTrail:
+    case earth:
+    case tilled:
+        return SoundCue::dirt;
+    case labPanel:
+    case labFloor:
+    case labMark:
+    case labTile:
+    case labPace:
+    case labSurge:
+    case labReset:
+    case vistaScree:
+    case vistaGranite:
+    case stone:
+    case brick:
+        return SoundCue::gravel;
+    case shoreline:
+    case ground:
+        return SoundCue::grass;
+    default:
+        return SoundCue::none;
+    }
+}
+
+std::span<const SoundSource> WorldDefinition::shore_sounds() const noexcept {
+    static constexpr std::array shore{
+        SoundSource{1, feet_at({2002, kPondSurface, 2169}), SoundCue::shore, .55F},
+        SoundSource{2, feet_at({2049, kPondSurface, 2207}), SoundCue::shore, .55F},
+        SoundSource{3, feet_at({2002, kPondSurface, 2246}), SoundCue::shore, .55F},
+        SoundSource{4, feet_at({1953, kPondSurface, 2207}), SoundCue::shore, .55F},
+    };
+    const auto center = world_cell(kPondCenter);
+    const auto playable = mode_ == WorldMode::mini ? scene_bounds(true) : bounds();
+    return playable.contains(center) && pond_depth(center.x, center.z) > 0
+               ? std::span<const SoundSource>{shore} : std::span<const SoundSource>{};
+}
+
+LiquidSpace WorldDefinition::liquid_space(CellCoord cell) const noexcept {
+    if (!has_inlet() || !bounds().contains(cell))
+        return LiquidSpace::blocked;
+    const auto x = cell.x - kWorldOffset, z = cell.z - kWorldOffset;
+    const auto channel = inlet_footprint(x, z);
+    if (channel.distance > channel.wetRadius)
+        return LiquidSpace::blocked;
+    const auto depth = pond_depth_from_radius(pond_radius_squared(x, z));
+    if (depth > 0) {
+        // The pond absorbs the inlet. An air voxel at the lip lets a higher
+        // adjacent creek voxel drop into the pond instead of damming at y=32.
+        if (cell.y == kPondSurface)
+            return LiquidSpace::flowable;
+        if (cell.y == kPondSurface - 1)
+            return LiquidSpace::receivingWater;
+        return LiquidSpace::blocked;
+    }
+    const auto bed = static_cast<int>(std::round(channel.bed));
+    return cell.y == bed || cell.y == bed + 1 ? LiquidSpace::flowable
+                                               : LiquidSpace::blocked;
 }
 
 int WorldDefinition::pond_depth(std::int64_t x, std::int64_t z) const noexcept {
@@ -909,6 +1263,8 @@ int WorldDefinition::pond_depth(std::int64_t x, std::int64_t z) const noexcept {
 MaterialId WorldDefinition::material(CellCoord cell) const {
     if (!bounds().contains(cell))
         return air;
+    if (laboratory())
+        return lab_voxel(cell);
     if (amplified())
         return amplified_voxel(static_cast<int>(cell.y), ground_height(cell.x, cell.z));
     if (mountain_vista()) {
@@ -918,8 +1274,8 @@ MaterialId WorldDefinition::material(CellCoord cell) const {
     }
     cell.x -= kWorldOffset;
     cell.z -= kWorldOffset;
-    const auto terrain = profile_at(cell.x, cell.z);
-    const auto tree = nearby_tree(cell.x, cell.z, terrain);
+    const auto terrain = profile_at(cell.x, cell.z, has_inlet());
+    const auto tree = nearby_tree(cell.x, cell.z, terrain, has_inlet());
     return scene_voxel(cell, terrain, tree, wild_plant(cell.x, cell.z, terrain, tree));
 }
 
@@ -939,13 +1295,15 @@ std::optional<CellCoord> WorldDefinition::plant_owner(CellCoord cell, MaterialId
     cell.z -= kWorldOffset;
     if (kBirch.contains(cell))
         return world_cell(kTree);
-    return nearby_tree(cell.x, cell.z, profile_at(cell.x, cell.z)).root;
+    return nearby_tree(cell.x, cell.z, profile_at(cell.x, cell.z, has_inlet()), has_inlet()).root;
 }
 
 Vec3 WorldDefinition::spawn() const noexcept {
+    if (laboratory())
+        return absolute_feet_at(kLabSpawn);
     if (amplified())
         return absolute_feet_at({32768, ground_height(32768, 32768), 32768});
-    return mountain_vista() ? absolute_feet_at(kVistaAscent.front()) : feet_at(kSpawn);
+    return mountain_vista() ? absolute_feet_at(kVistaDeckSpawn) : feet_at(kSpawn);
 }
 
 const std::array<std::array<Vec3, 6>, 2> &WorldDefinition::plant_positions() const noexcept {
@@ -953,6 +1311,7 @@ const std::array<std::array<Vec3, 6>, 2> &WorldDefinition::plant_positions() con
 }
 
 std::span<const SceneObject> WorldDefinition::objects() const noexcept {
+    if (laboratory()) return {};
     if (mountain_vista())
         return kVistaObjects;
     if (amplified())
@@ -961,6 +1320,7 @@ std::span<const SceneObject> WorldDefinition::objects() const noexcept {
 }
 
 std::span<const SceneSign> WorldDefinition::signs() const noexcept {
+    if (laboratory()) return kLabSigns;
     if (mountain_vista())
         return kVistaSigns;
     if (amplified())
@@ -969,6 +1329,7 @@ std::span<const SceneSign> WorldDefinition::signs() const noexcept {
 }
 
 std::span<const SceneNpc> WorldDefinition::npcs() const noexcept {
+    if (laboratory()) return {};
     if (mountain_vista())
         return kVistaNpcs;
     if (amplified())
@@ -982,7 +1343,48 @@ std::span<const CellCoord> WorldDefinition::saddle_route() const noexcept {
     return kSaddleWorldRoute;
 }
 
+std::span<const SceneItemPlacement> WorldDefinition::item_placements() const noexcept {
+    return laboratory() ? std::span<const SceneItemPlacement>{kLabItems} : std::span<const SceneItemPlacement>{};
+}
+
+std::span<const LabStation> WorldDefinition::laboratory_stations() const noexcept {
+    return laboratory() ? std::span<const LabStation>{kLabPads} : std::span<const LabStation>{};
+}
+
+std::optional<LabLeverPlacement> WorldDefinition::laboratory_lever() const noexcept {
+    return laboratory() ? std::optional{kLabLever} : std::nullopt;
+}
+
+std::optional<LabPartitionPlacement> WorldDefinition::laboratory_partition() const noexcept {
+    return laboratory() ? std::optional{kLabPartition} : std::nullopt;
+}
+
+std::optional<LabDemonstrator> WorldDefinition::laboratory_demonstrator() const noexcept {
+    return laboratory() ? std::optional{kLabPilot} : std::nullopt;
+}
+
+std::optional<SceneTerrainControl> WorldDefinition::laboratory_terrain_control() const noexcept {
+    return laboratory() ? std::optional{kLabTerrainControl} : std::nullopt;
+}
+
+std::string_view WorldDefinition::laboratory_room(Vec3 feet) const noexcept {
+    if (!laboratory())
+        return {};
+    const auto x = feet.x / kWorldVoxelSize;
+    const auto z = feet.z / kWorldVoxelSize;
+    if (environment_footprint(static_cast<std::int64_t>(std::floor(x)),
+                              static_cast<std::int64_t>(std::floor(z))))
+        return "Environment";
+    if (x <= kLabWestWall)
+        return "Movement and basin";
+    if (x < kLabEastWall + 1)
+        return "Central hall";
+    return z < 83 ? "Leap" : z < 155 ? "Breath" : "Overlap";
+}
+
 std::span<const SceneLandmark> WorldDefinition::landmarks() const noexcept {
+    if (laboratory())
+        return kLabLandmarks;
     if (mountain_vista())
         return kVistaLandmarks;
     if (amplified())
@@ -1017,147 +1419,6 @@ MaterialId BuiltColumn::material_at(CellCoord cell) const noexcept {
         static_cast<int>(local.x), static_cast<int>(local.y), static_cast<int>(local.z));
 }
 
-BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::size_t byteLimit) {
-    if (column.x < 0 || column.z < 0 || column.x >= world.bounds().max.x / kColumnWidth ||
-        column.z >= world.bounds().max.z / kColumnWidth)
-        throw std::out_of_range("column lies outside Birch World");
-    const int height = static_cast<int>(world.bounds().max.y);
-    const bool vista = world.mountain_vista();
-    const int sampleHeight = vista ? kVistaHighestMesh : height;
-    const auto verticalChunks = static_cast<std::size_t>(height / kChunkSize);
-    const auto sectionCount = static_cast<std::size_t>(sampleHeight / kSectionSize) * 16;
-    const auto plantCapacity = world.amplified() ? 0U : kMaxPlantsPerColumn;
-    const auto storageCeiling =
-        sizeof(BuiltColumn) + sectionCount * sizeof(SectionMesh) +
-        plantCapacity * sizeof(ScenePlant) +
-        4 * verticalChunks * (sizeof(Chunk) + kChunkVolume * sizeof(MaterialId));
-    if (byteLimit < storageCeiling)
-        throw std::length_error("column slot cannot cover bounded voxel storage");
-    const auto started = std::chrono::steady_clock::now();
-    BuiltColumn result;
-    result.column = column;
-    result.chunks.resize(verticalChunks * 4);
-    result.sections.reserve(sectionCount);
-    result.plants.reserve(plantCapacity);
-    if (world.has_garden() && columnOf(world_cell(kTree)) == column)
-        result.plants.push_back({world_cell(kTree), "Birch tree"});
-    const CellCoord base{column.x * kColumnWidth, 0, column.z * kColumnWidth};
-    std::array<Color, kHaloArea> tints{};
-    std::vector<MaterialId> samples(kHaloArea * static_cast<std::size_t>(sampleHeight + 2), air);
-    int highest = 0;
-    int stoneTop = height;
-    for (int z = 0; z < kHaloSide; ++z)
-        for (int x = 0; x < kHaloSide; ++x) {
-            const auto worldX = base.x + x - 1, worldZ = base.z + z - 1;
-            if (!world.bounds().contains({worldX, 0, worldZ})) {
-                stoneTop = 0; // World-edge air must still expose the cliff face.
-                continue;
-            }
-            const auto authorX = vista ? worldX : worldX - kWorldOffset;
-            const auto authorZ = vista ? worldZ : worldZ - kWorldOffset;
-            const auto terrain = world.amplified()
-                                     ? amplified_profile(world.ground_height(worldX, worldZ))
-                                     : vista ? vista_profile(authorX, authorZ)
-                                             : profile_at(authorX, authorZ);
-            const auto tree = world.amplified() ? TreeColumn{}
-                            : vista ? vista_tree(authorX, authorZ, terrain)
-                                    : nearby_tree(authorX, authorZ, terrain);
-            const auto plant = world.amplified() ? WildPlantColumn{}
-                             : vista ? vista_plant(authorX, authorZ, terrain, tree)
-                                     : wild_plant(authorX, authorZ, terrain, tree);
-            // Halo voxels may project a neighbor's tree, but never duplicate its entity.
-            if (x > 0 && x < kHaloSide - 1 && z > 0 && z < kHaloSide - 1) {
-                if (tree.trunk)
-                    result.plants.push_back({tree.root, tree.spruce ? "Spruce tree" : "Birch tree"});
-                if (plant.height > 0)
-                    result.plants.push_back(plant.entity);
-            }
-            tints[profile_index(x, z)] = terrain.tint;
-            // The lower face of the world is never exposed to play. The
-            // mesher's halo continues bedrock there to omit buried faces.
-            samples[sample_index(x, -1, z)] = stone;
-            const int top = std::min(
-                height, world.amplified() ? terrain.height
-                      : vista ? vista_column_top(authorX, authorZ, terrain, tree, plant)
-                              : column_top(authorX, authorZ, terrain, tree, plant));
-            highest = std::max(highest, top);
-            stoneTop = std::min(stoneTop, terrain.height - (vista ? kVistaRockSkin : 3));
-            if (vista) {
-                // Mountain bedrock can be hundreds of voxels deep. Avoid querying
-                // landmarks and plants for each interior cell.
-                const int interiorTop = std::max(0, terrain.height - kVistaRockSkin);
-                for (int y = 0; y < interiorTop; ++y)
-                    samples[sample_index(x, y, z)] = stone;
-                for (int y = interiorTop; y < top; ++y)
-                    samples[sample_index(x, y, z)] =
-                        vista_voxel({authorX, y, authorZ}, terrain, tree, plant);
-            } else {
-                for (int y = 0; y < top; ++y)
-                    samples[sample_index(x, y, z)] =
-                        world.amplified() ? amplified_voxel(y, terrain.height)
-                                          : scene_voxel({authorX, y, authorZ}, terrain, tree, plant);
-            }
-        }
-    for (std::size_t cy = 0; cy < verticalChunks; ++cy)
-        for (int cz = 0; cz < 2; ++cz)
-            for (int cx = 0; cx < 2; ++cx) {
-                const int ox = cx * kChunkSize + 1, oz = cz * kChunkSize + 1;
-                const auto firstY = static_cast<int>(cy) * kChunkSize;
-                const auto chunkIndex = cy * 4 + static_cast<std::size_t>(cz * 2 + cx);
-                // Uniform air and deep bedrock do not need a dense copy pass.
-                // The sampled envelope and halo depth are conservative bounds.
-                if (firstY >= highest)
-                    continue;
-                if (firstY + kChunkSize <= stoneTop) {
-                    result.chunks[chunkIndex] = Chunk(stone);
-                    continue;
-                }
-                Chunk chunk(samples[sample_index(ox, firstY, oz)]);
-                for (int z = 0; z < kChunkSize; ++z)
-                    for (int y = 0; y < kChunkSize; ++y)
-                        for (int x = 0; x < kChunkSize; ++x)
-                            chunk.set(x, y, z, samples[sample_index(x + ox, y + firstY, z + oz)]);
-                chunk.compact();
-                result.chunks[chunkIndex] = std::move(chunk);
-            }
-    const auto meshing = std::chrono::steady_clock::now();
-    const auto sample = [&](CellCoord cell) {
-        return samples[sample_index(static_cast<int>(cell.x - base.x) + 1, static_cast<int>(cell.y),
-                                    static_cast<int>(cell.z - base.z) + 1)];
-    };
-    const auto tint = [&](CellCoord cell, MaterialId id) {
-        if (id == ground)
-            return tints[profile_index(static_cast<int>(cell.x - base.x) + 1,
-                                       static_cast<int>(cell.z - base.z) + 1)];
-        return world.materials()[id].color;
-    };
-    std::size_t bytes = result.storage_bytes();
-    for (int sy = 0; sy < sampleHeight / kSectionSize; ++sy) {
-        // Empty slabs own no faces. Buried slabs only qualify if the entire
-        // horizontal halo and the first row above them are still solid stone.
-        if (sy * kSectionSize >= highest || (sy + 1) * kSectionSize < stoneTop)
-            continue;
-        for (int sz = 0; sz < kColumnWidth / kSectionSize; ++sz)
-            for (int sx = 0; sx < kColumnWidth / kSectionSize; ++sx) {
-                SectionMesh mesh;
-                const SectionCoord section{base.x / kSectionSize + sx, sy,
-                                           base.z / kSectionSize + sz};
-                constexpr auto maxVertices = std::numeric_limits<std::size_t>::max();
-                if (detail::mesh_section(
-                        mesh, section, 1, kWorldVoxelSize, world.materials(), sample, tint,
-                        {maxVertices, maxVertices, byteLimit - bytes}) != detail::MeshFailure::none)
-                    throw std::length_error("column mesh exceeds reserved result bytes");
-                bytes += detail::mesh_storage_bytes(mesh);
-                if (bytes > byteLimit)
-                    throw std::length_error("column allocations exceed reserved result bytes");
-                if (!mesh.vertices.empty() || !mesh.collisionVertices.empty())
-                    result.sections.push_back(std::move(mesh));
-            }
-    }
-    using Milliseconds = std::chrono::duration<double, std::milli>;
-    result.sample_ms = Milliseconds(meshing - started).count();
-    result.mesh_ms = Milliseconds(std::chrono::steady_clock::now() - meshing).count();
-    return result;
-}
+#include "authored_column_source.inl"
 
 } // namespace birch

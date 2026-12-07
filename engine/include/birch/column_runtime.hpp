@@ -5,6 +5,8 @@
 #include "birch/world_scene.hpp"
 
 #include <chrono>
+#include <functional>
+#include <stdexcept>
 #include <memory>
 #include <span>
 
@@ -18,10 +20,24 @@ struct ColumnVisuals {
                                         Vec3 center, float half_size) = 0;
     virtual void publish_terrain_column(ColumnCoord column) = 0;
     virtual void remove_terrain_column(ColumnCoord column) noexcept = 0;
+    // Detached replacement allocations must not disturb the old drawable.
+    virtual bool supports_terrain_replacement() const noexcept { return false; }
+    virtual void begin_terrain_replacement(ColumnCoord, std::size_t) {
+        throw std::logic_error("terrain replacement unavailable");
+    }
+    virtual void upload_terrain_replacement_section(ColumnCoord, std::span<const DrawVertex>, Vec3, float) {
+        throw std::logic_error("terrain replacement unavailable");
+    }
+    virtual void publish_terrain_replacement(ColumnCoord) noexcept {}
+    virtual void cancel_terrain_replacement(ColumnCoord) noexcept {}
 };
+
+enum class TerrainEditStatus { idle, preparing, ready, committed, busy, invalid,
+                               unavailable, occupied, capacity, stale, failed };
 
 struct ColumnRuntimeConfig {
     StreamRadii radii{1, 2, 3};
+    int spawn_visual_radius{}; // Published detail required around a spawn or teleport.
     std::size_t workers{2};
     std::size_t pending_columns{4};
     std::size_t column_bytes{8U * 1024U * 1024U};
@@ -31,6 +47,9 @@ struct ColumnRuntimeConfig {
     std::size_t collider_changes{4};
     std::chrono::microseconds commit_budget{2000};
     std::chrono::milliseconds worker_delay{}; // Exercise late work and movement gating.
+    // Deterministic replay only: retain a finished ordinary result in its
+    // existing bounded slot. Nonblocking, no reentry, borrowed payload.
+    std::function<bool(ChunkRequest, const BuiltColumn &)> admit_worker_result;
 };
 
 struct ColumnRuntimeStats {
@@ -40,6 +59,8 @@ struct ColumnRuntimeStats {
     std::size_t collider_bytes{};
     std::size_t peak_resident_bytes{}, peak_gpu_bytes{}, peak_pending_bytes{}, peak_pending_jobs{};
     std::size_t collision_stalls{}, stale_results{}, loaded_columns{}, retired_columns{};
+    std::size_t liquid_cells{}, liquid_frontier{}, liquid_visits{}, liquid_remeshes{};
+    bool liquid_reached_receiver{};
     double last_commit_ms{}, max_commit_ms{}, build_ms{}, sample_ms{}, mesh_ms{}, packing_ms{};
 };
 
@@ -55,15 +76,41 @@ class ColumnRuntime {
 
     void update_observer(CellCoord cell);
     void pump();
+    // Static resident terrain only, separately from dynamic bodies and liquid.
+    [[nodiscard]] CellRead read_terrain(CellCoord cell) const noexcept;
+    [[nodiscard]] TerrainEditStatus begin_terrain_edit(std::span<const VoxelEdit> edits);
+    // Call on the owner thread immediately before motion. These actor/body
+    // bounds describe the current tick, not what was clear during preflight.
+    [[nodiscard]] TerrainEditStatus commit_terrain_edit(std::span<const Aabb> liveOccupancy);
+    [[nodiscard]] TerrainEditStatus terrain_edit_status() const noexcept;
+    // Gameplay starts with this receipted variant; an unqualified commit cannot
+    // publish it. Save the live nonzero token after a preparing result. Terminal
+    // outcomes stay ticketed until a new real batch; no-op/rejected starts issue none.
+    [[nodiscard]] TerrainEditStatus begin_receipted_terrain_edit(std::span<const VoxelEdit> edits);
+    [[nodiscard]] std::uint64_t terrain_edit_ticket() const noexcept;
+    [[nodiscard]] TerrainEditStatus terrain_edit_status(std::uint64_t ticket) const noexcept;
+    [[nodiscard]] TerrainEditStatus commit_terrain_edit(std::uint64_t ticket,
+                                                      std::span<const Aabb> liveOccupancy);
+    void cancel_terrain_edit(std::uint64_t ticket) noexcept;
+    [[nodiscard]] std::uint64_t terrain_revision() const noexcept;
+    [[nodiscard]] std::span<const ColumnCoord> last_terrain_edit_columns() const noexcept;
+    void advance_liquid();
+    void append_liquid_vertices(std::vector<DrawVertex> &out) const;
+    void enable_flow_sounds();
+    [[nodiscard]] std::span<const SoundSource> flow_sounds() const noexcept;
+    void append_liquid_flecks(std::vector<DrawVertex> &out, double seconds) const;
     [[nodiscard]] bool resident(ColumnCoord column) const;
     [[nodiscard]] std::vector<ColumnCoord> resident_columns() const;
-    // Borrowed until pump/observer updates. The simulation copies live identity data.
+    // Borrowed until pump/observer updates. A retiring column keeps its plant
+    // owners while its published visual is still drawable.
     [[nodiscard]] std::span<const ScenePlant> column_plants(ColumnCoord column) const;
+    [[nodiscard]] std::size_t plant_revision() const noexcept;
     [[nodiscard]] bool collision_ready(ColumnCoord column) const;
     [[nodiscard]] bool ready_around(CellCoord cell) const;
     [[nodiscard]] bool allows_motion(Vec3 current, Vec3 destination, float capsule_radius);
     [[nodiscard]] MotorMovementGuard movement_guard();
     [[nodiscard]] std::optional<MaterialId> resident_material(CellCoord cell) const;
+    [[nodiscard]] float liquid_depth(Vec3 position) const;
     [[nodiscard]] RayQuery visible_ray(Vec3 origin, Vec3 direction, float max_distance) const;
     [[nodiscard]] ColumnRuntimeStats stats() const;
 

@@ -89,7 +89,8 @@ void column_contract() {
                       !materials[definition.material({x, kPondSurface, z})].visible,
                   "pond has a common waterline and a solid floor");
         }
-    check(depth == 20 && waterColumns.size() > 1, "pond is 20 voxels deep across columns");
+    check(depth == kPondMaxDepth && waterColumns.size() > 1,
+          "pond reaches full depth across columns");
 
     const auto landmarks = definition.landmarks();
     const auto plaza = landmarks.front().waypoints.front();
@@ -226,12 +227,15 @@ void uphill_walking_pace() {
                 worst = std::min(worst, play.position().x - before);
             check(play.position().x - before < .08F, "a stair probe cannot lurch the player ahead");
         }
-        // At full speed a 100 ms window covers .70 m on level ground.
+        // At the 5.6 m/s walking cap, 100 ms covers .56 m on level ground.
         if (window >= 2)
             check(play.position().x - startX > .35F,
                   "walking uphill keeps making forward progress");
     }
-    check(worst > .042F, "one-block riser interrupted walking pace: " + std::to_string(worst));
+    constexpr float fullStep = 5.6F * kWorldFixedStep;
+    // Hold the existing ~16 mm contact-loss allowance as the walk cap changes.
+    check(worst > fullStep - .016F,
+          "one-block riser interrupted walking pace: " + std::to_string(worst));
     check(play.position().y >= start.y + 2 * kWorldVoxelSize, "the walk climbed successive risers");
 }
 

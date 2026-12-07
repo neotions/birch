@@ -1,5 +1,7 @@
 #pragma once
 #include "birch/distant_terrain.hpp"
+#include "birch/audio.hpp"
+#include "birch/render_settings.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -11,6 +13,7 @@ enum class TerrainQuality : std::size_t { standard, high, ultra };
 inline constexpr std::array<std::string_view, 3> terrainQualityNames{"Standard", "High", "Ultra"};
 inline constexpr std::array<std::string_view, 3> terrainQualityKeys{"standard", "high", "ultra"};
 inline constexpr std::array terrainQualityDistance{450, 900, kMaxTerrainDrawDistance};
+inline constexpr std::array terrainDetailRadii{4, 8, 12};
 inline constexpr std::array<std::string_view, 4> hazeNames{"Normal", "Light", "Clear", "Off"};
 inline constexpr std::array hazeScale{1.F, .42F, .27F, 0.F};
 inline constexpr std::size_t quality_index(TerrainQuality quality) {
@@ -20,8 +23,8 @@ inline constexpr std::array<std::size_t, 6> terrainWorkerChoices{0, 2, 4, 8, 12,
 inline constexpr std::size_t terrain_workers(TerrainQuality q, unsigned logicalCores) {
     // Keep enough CPU available for SDL, the render owner, and other apps.
     const auto usable = std::max(2U, (logicalCores ? logicalCores : 8U) / 2);
-    return q == TerrainQuality::standard ? 2U
-           : q == TerrainQuality::high ? std::min(4U, usable) : std::min(16U, usable);
+    constexpr std::array workerCaps{4U, 8U, 16U};
+    return std::min(workerCaps[quality_index(q)], usable);
 }
 inline std::optional<TerrainQuality> parse_terrain_quality(std::string_view name) {
     const auto it = std::find(terrainQualityKeys.begin(), terrainQualityKeys.end(), name);
@@ -60,7 +63,12 @@ struct WorldSettings {
             return {};
         return metres;
     }
+    Antialiasing antialiasing = Antialiasing::msaa4;
     bool showFps{true};
+    bool dayNight = false;
+    bool invertY{};
+    AudioLevels sound;
+    Size window{1280, 800};
     std::size_t target{};
     // Camera clip and coarse terrain range. Full-detail residency has its own preset.
     int renderDistance{defaultRenderDistance};

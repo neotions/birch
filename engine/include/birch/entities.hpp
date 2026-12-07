@@ -1,13 +1,19 @@
 #pragma once
 
 #include "birch/math.hpp"
+#include "birch/player_content.hpp"
+#include <algorithm>
+#include <array>
+#include <map>
 #include <cstdint>
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace birch {
@@ -22,6 +28,38 @@ struct Entity {
     Vec3 position{};
     std::uint64_t tags{};
 };
+struct AttributeChanged {
+    EntityHandle entity;
+    Attribute attribute;
+    float before, after;
+};
+
+enum class EffectChange { applied, refreshed, expired, cleared, suppressed, resumed };
+struct EffectChanged {
+    EntityHandle entity;
+    std::uint64_t tick;
+    std::string id;
+    Attribute attribute;
+    EffectChange change;
+    bool active;
+};
+
+struct EntityInteracted {
+    EntityHandle actor, target;
+};
+
+struct ItemUsed {
+    EntityHandle actor, item;
+    std::string definition;
+};
+
+struct SolidMoved {
+    EntityHandle entity, actor;
+    Aabb before, after;
+};
+
+using GameplayFact = std::variant<AttributeChanged, EffectChanged, EntityInteracted, ItemUsed, SolidMoved>;
+
 struct NearbyResult {
     std::vector<EntityHandle> entities;
     bool complete{true};
@@ -65,6 +103,10 @@ class EntityRegistry {
         removeFromBucket(bucket(entity->position), handle);
         auto &slot = slots_[handle.index];
         slot.entity.reset();
+        if (const auto it = attributes_.find(handle); it != attributes_.end()) {
+            unscheduleEffects(handle, it->second);
+            attributes_.erase(it);
+        }
         --size_;
         // Retire exhausted slots permanently rather than resurrect an old handle.
         if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {
@@ -81,6 +123,159 @@ class EntityRegistry {
     }
     bool alive(EntityHandle handle) const noexcept {
         return get(handle) != nullptr;
+    }
+    bool attachAttribute(EntityHandle h, Attribute attribute, AttributeRange range) {
+        if (!alive(h) || attribute >= Attribute::count || !std::isfinite(range.minimum) ||
+            !std::isfinite(range.maximum) || !std::isfinite(range.initial) ||
+            range.minimum > range.initial || range.initial > range.maximum)
+            return false;
+        auto &value = attributes_[h].values[static_cast<std::size_t>(attribute)];
+        if (value)
+            return false;
+        value = AttributeValue{range, range.initial};
+        return true;
+    }
+    std::optional<float> attribute(EntityHandle h, Attribute key, std::uint64_t now = 0) const {
+        const auto it = attributes_.find(h);
+        if (it == attributes_.end() || key >= Attribute::count)
+            return {};
+        const auto &value = it->second.values[static_cast<std::size_t>(key)];
+        if (!value)
+            return {};
+        const auto *effect = winner(it->second, key, now);
+        return value->base * (effect ? effect->definition.multiplier : 1.F);
+    }
+    void changeAttribute(EntityHandle h, Attribute key, float delta) {
+        const auto it = attributes_.find(h);
+        if (it == attributes_.end() || key >= Attribute::count || !std::isfinite(delta))
+            return;
+        if (auto &value = it->second.values[static_cast<std::size_t>(key)]) {
+            const float next = std::clamp(value->base + delta, value->range.minimum, value->range.maximum);
+            if (next != value->base) {
+                facts_.emplace_back(AttributeChanged{h, key, value->base, next});
+                value->base = next;
+            }
+        }
+    }
+    bool attachHealth(EntityHandle h, AttributeRange range) { return attachAttribute(h, Attribute::health, range); }
+    std::optional<float> health(EntityHandle h) const { return attribute(h, Attribute::health); }
+    void changeHealth(EntityHandle h, float delta) { changeAttribute(h, Attribute::health, delta); }
+
+    bool applyEffect(EntityHandle h, const EffectDefinition &definition, std::uint64_t now) {
+        if (now < effectTick_ || definition.attribute == Attribute::health ||
+            !attribute(h, definition.attribute, now) || definition.id.empty() || definition.name.empty() ||
+            !std::isfinite(definition.multiplier) || definition.multiplier < .25F || definition.multiplier > 4.F ||
+            definition.durationTicks == 0 || now > std::numeric_limits<std::uint64_t>::max() - definition.durationTicks)
+            return false;
+
+        advanceEffects(now);
+        auto &state = attributes_.at(h);
+        auto &entries = state.effects;
+        const auto same = std::ranges::find_if(entries, [&](const auto &effect) {
+            return effect.definition.id == definition.id && effect.definition.attribute == definition.attribute;
+        });
+        const bool refresh = same != entries.end();
+        if (!refresh && entries.size() == 8)
+            return false;
+        const auto *previous = winner(state, definition.attribute, now);
+        const std::string oldId = previous ? previous->definition.id : std::string{};
+        const auto index = static_cast<std::size_t>(same - entries.begin());
+        unscheduleEffects(h, state);
+        if (refresh)
+            entries[index] = {definition, now + definition.durationTicks};
+        else
+            entries.push_back({definition, now + definition.durationTicks});
+        scheduleEffects(h, state);
+
+        const auto *active = winner(state, definition.attribute, now);
+        effectFact(h, now, entries[index], refresh ? EffectChange::refreshed : EffectChange::applied,
+                   active == &entries[index]);
+        if (active->definition.id != oldId) {
+            if (!oldId.empty()) {
+                const auto old = std::ranges::find_if(entries, [&](const auto &effect) {
+                    return effect.definition.id == oldId && effect.definition.attribute == definition.attribute;
+                });
+                effectFact(h, now, *old, EffectChange::suppressed, false);
+            }
+            if (refresh)
+                effectFact(h, now, *active, EffectChange::resumed, true);
+        }
+        return true;
+    }
+
+    void advanceEffects(std::uint64_t now) {
+        if (now < effectTick_)
+            throw std::invalid_argument("Effect clock cannot go backwards");
+        // Only owners with a due deadline are visited. The pair orders simultaneous
+        // deadlines by the full handle, with equal effects in insertion order.
+        while (!effectDeadlines_.empty() && effectDeadlines_.begin()->first <= now) {
+            const auto [deadline, h] = *effectDeadlines_.begin();
+            effectDeadlines_.erase(effectDeadlines_.begin());
+            auto &state = attributes_.at(h);
+            for (const auto &effect : state.effects)
+                if (effect.end == deadline)
+                    effectFact(h, deadline, effect, EffectChange::expired,
+                               &effect == winner(state, effect.definition.attribute, deadline - 1));
+            for (const auto &effect : state.effects)
+                if (effect.end > deadline && &effect == winner(state, effect.definition.attribute, deadline)) {
+                    const auto *previous = winner(state, effect.definition.attribute, deadline - 1);
+                    if (previous->end == deadline)
+                        effectFact(h, deadline, effect, EffectChange::resumed, true);
+                }
+            std::erase_if(state.effects, [deadline](const auto &effect) { return effect.end == deadline; });
+            scheduleEffects(h, state);
+        }
+        effectTick_ = now;
+    }
+
+    void clearEffects(EntityHandle h) {
+        if (const auto it = attributes_.find(h); it != attributes_.end()) {
+            auto &state = it->second;
+            for (const auto &effect : state.effects)
+                effectFact(h, effectTick_, effect, EffectChange::cleared,
+                           &effect == winner(state, effect.definition.attribute, effectTick_));
+            unscheduleEffects(h, state);
+            state.effects.clear();
+        }
+    }
+
+    bool recordInteraction(EntityHandle actor, EntityHandle target) {
+        if (!alive(actor) || !alive(target))
+            return false;
+        facts_.emplace_back(EntityInteracted{actor, target});
+        return true;
+    }
+
+    void recordItemUsed(EntityHandle actor, EntityHandle item, std::string_view definition) {
+        if (alive(actor))
+            facts_.emplace_back(ItemUsed{actor, item, std::string(definition)});
+    }
+
+    void recordSolidMoved(EntityHandle entity, EntityHandle actor, Aabb before, Aabb after) {
+        if (alive(entity))
+            facts_.emplace_back(SolidMoved{entity, actor, before, after});
+    }
+
+    // Swap into a separate buffer before dispatch. Mutations made by deferred
+    // responses can only appear in the next batch.
+    void drainFacts(std::vector<GameplayFact> &output) {
+        output.clear();
+        facts_.swap(output);
+    }
+    // Names are borrowed until an effect is added, the entity is reset, or it is destroyed.
+    std::vector<EffectStatus> effects(EntityHandle h, std::uint64_t now) const {
+        std::vector<EffectStatus> statuses;
+        const auto it = attributes_.find(h);
+        if (it == attributes_.end())
+            return statuses;
+        for (const auto &effect : it->second.effects)
+            if (effect.end > now) {
+                const auto &definition = effect.definition;
+                statuses.push_back({definition.name, definition.attribute, effect.end - now,
+                                    definition.durationTicks,
+                                    &effect == winner(it->second, definition.attribute, now)});
+            }
+        return statuses;
     }
     bool setPosition(EntityHandle h, Vec3 position) {
         if (!validPosition(position))
@@ -185,6 +380,39 @@ class EntityRegistry {
     }
     std::size_t capacity_, size_{};
     std::vector<Slot> slots_;
+    struct AttributeValue { AttributeRange range; float base; };
+    struct TimedEffect { EffectDefinition definition; std::uint64_t end; };
+    struct AttributeState {
+        std::array<std::optional<AttributeValue>, static_cast<std::size_t>(Attribute::count)> values{};
+        std::vector<TimedEffect> effects;
+    };
+    // An attribute is a replacement group. Suppressed durations keep counting.
+    static const TimedEffect *winner(const AttributeState &state, Attribute key, std::uint64_t now) {
+        const TimedEffect *active = nullptr;
+        for (const auto &effect : state.effects)
+            if (effect.end > now && effect.definition.attribute == key &&
+                (!active || effect.definition.multiplier > active->definition.multiplier))
+                active = &effect;
+        return active;
+    }
+    void effectFact(EntityHandle h, std::uint64_t tick, const TimedEffect &effect,
+                    EffectChange change, bool active) {
+        facts_.emplace_back(EffectChanged{h, tick, effect.definition.id, effect.definition.attribute,
+                                         change, active});
+    }
+    void unscheduleEffects(EntityHandle h, const AttributeState &state) {
+        if (!state.effects.empty())
+            effectDeadlines_.erase({std::ranges::min_element(state.effects, {}, &TimedEffect::end)->end, h});
+    }
+    void scheduleEffects(EntityHandle h, const AttributeState &state) {
+        if (!state.effects.empty())
+            effectDeadlines_.emplace(std::ranges::min_element(state.effects, {}, &TimedEffect::end)->end, h);
+    }
+
+    std::map<EntityHandle, AttributeState> attributes_;
+    std::set<std::pair<std::uint64_t, EntityHandle>> effectDeadlines_;
+    std::uint64_t effectTick_{};
+    std::vector<GameplayFact> facts_;
     std::vector<std::uint32_t> free_;
     std::unordered_map<CellCoord, std::vector<EntityHandle>, CellHash> buckets_;
 };

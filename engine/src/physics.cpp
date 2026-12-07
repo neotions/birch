@@ -1,5 +1,6 @@
 #include "birch/physics.hpp"
 #include "birch/content.hpp"
+#include "birch/terrain_collision_stage.hpp"
 
 #include <Jolt/Jolt.h>
 
@@ -10,6 +11,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -124,6 +126,7 @@ struct PhysicsWorld::Impl {
     JPH::PhysicsSystem system;
     JPH::TempAllocatorImpl allocator{16 * 1024 * 1024};
     std::unordered_map<SectionCoord, SectionBody, CellHash> sections;
+    std::unordered_multimap<SectionCoord, bool *, CellHash> terrain_watchers;
     std::size_t section_bytes{};
 
     Impl() {
@@ -158,11 +161,67 @@ struct PhysicsWorld::Impl {
     }
 };
 
+#include "terrain_collision_stage.inl"
+
 PhysicsWorld::PhysicsWorld() {
     initialize_jolt();
     impl_ = std::make_unique<Impl>();
 }
 PhysicsWorld::~PhysicsWorld() = default;
+
+struct SolidBox::Impl {
+    JPH::BodyInterface &bodies;
+    JPH::BodyID id;
+
+    ~Impl() {
+        if (!id.IsInvalid()) {
+            bodies.RemoveBody(id);
+            bodies.DestroyBody(id);
+        }
+    }
+};
+
+SolidBox::SolidBox(PhysicsWorld &world, Aabb bounds)
+    : impl_(new Impl{world.impl_->system.GetBodyInterface(), JPH::BodyID{}}), bounds_(bounds) {
+    check_position(bounds.min);
+    check_position(bounds.max);
+    const auto half = (bounds.max - bounds.min) * .5F;
+    if (half.x < .01F || half.y < .01F || half.z < .01F)
+        throw std::invalid_argument("Solid box requires positive extents");
+    JPH::RefConst<JPH::Shape> shape = new JPH::BoxShape(jolt(half), 0.F);
+    JPH::BodyCreationSettings settings(shape.GetPtr(), jolt_position(bounds.min + half),
+                                       JPH::Quat::sIdentity(), JPH::EMotionType::Static, terrain_layer);
+    settings.mFriction = 0.F;
+    auto *body = impl_->bodies.CreateBody(settings);
+    if (!body)
+        throw std::runtime_error("Jolt solid box capacity exceeded");
+    impl_->id = body->GetID();
+    impl_->bodies.AddBody(impl_->id, JPH::EActivation::DontActivate);
+}
+
+SolidBox::~SolidBox() = default;
+
+bool SolidBox::translate_to(Vec3 minimum, std::span<const Aabb> keepClear) {
+    if (minimum == bounds_.min)
+        return false;
+    const Vec3 size = bounds_.max - bounds_.min;
+    const Aabb next{minimum, minimum + size};
+    check_position(next.min);
+    check_position(next.max);
+    const Aabb swept{
+        {std::min(bounds_.min.x, next.min.x), std::min(bounds_.min.y, next.min.y), std::min(bounds_.min.z, next.min.z)},
+        {std::max(bounds_.max.x, next.max.x), std::max(bounds_.max.y, next.max.y), std::max(bounds_.max.z, next.max.z)}};
+    for (const auto &area : keepClear)
+        if (!area.valid() ||
+            (area.min.x <= swept.max.x && area.max.x >= swept.min.x &&
+             area.min.y <= swept.max.y && area.max.y >= swept.min.y &&
+             area.min.z <= swept.max.z && area.max.z >= swept.min.z))
+            return false;
+    impl_->bodies.SetPosition(impl_->id, jolt_position(next.min + size * .5F),
+                              JPH::EActivation::DontActivate);
+    bounds_ = next;
+    return true;
+}
 
 bool PhysicsWorld::set_section_mesh(const SectionMesh &mesh) {
     return set_section_mesh(mesh.section, mesh);
@@ -178,45 +237,12 @@ bool PhysicsWorld::set_section_mesh(SectionCoord section, const SectionMesh &mes
     const auto previous = impl_->sections.find(section);
     if (previous != impl_->sections.end() && previous->second.revision >= mesh.revision)
         return false;
-    check_position(mesh.origin);
-    if (mesh.collisionIndices.size() % 3 != 0 || mesh.collisionIndices.size() > 3000000)
-        throw std::invalid_argument("collision section has an invalid triangle count");
-    if (mesh.collisionIndices.empty()) {
+    auto &bodies = impl_->system.GetBodyInterface();
+    const auto [id, shape_bytes] = make_detached_terrain_body(bodies, mesh, shape_byte_limit);
+    if (id.IsInvalid()) {
         remove_section(section);
         return true;
     }
-    JPH::TriangleList triangles;
-    triangles.reserve(mesh.collisionIndices.size() / 3);
-    for (std::size_t i = 0; i < mesh.collisionIndices.size(); i += 3) {
-        Vec3 p[3];
-        for (std::size_t j = 0; j < 3; ++j) {
-            const auto index = mesh.collisionIndices[i + j];
-            if (index >= mesh.collisionVertices.size())
-                throw std::invalid_argument("collision mesh index is out of range");
-            p[j] = mesh.collisionVertices[index];
-            check_position(p[j]);
-            check_position(p[j] + mesh.origin);
-        }
-        triangles.emplace_back(jolt(p[0]), jolt(p[1]), jolt(p[2]));
-    }
-    JPH::MeshShapeSettings settings(triangles);
-    const auto shape = settings.Create();
-    if (shape.HasError())
-        throw std::runtime_error("Jolt collision mesh build failed: " +
-                                 std::string(shape.GetError().c_str()));
-    const auto shape_bytes = shape.Get()->GetStats().mSizeBytes;
-    if (shape_bytes > shape_byte_limit)
-        throw std::length_error("World collider exceeds resident byte budget");
-    JPH::BodyCreationSettings body_settings(shape.Get(), jolt_position(mesh.origin),
-                                            JPH::Quat::sIdentity(), JPH::EMotionType::Static,
-                                            terrain_layer);
-    body_settings.mFriction = 0.0F;
-    body_settings.mEnhancedInternalEdgeRemoval = true;
-    auto &bodies = impl_->system.GetBodyInterface();
-    JPH::Body *body = bodies.CreateBody(body_settings);
-    if (body == nullptr)
-        throw std::runtime_error("Jolt collision section capacity exceeded");
-    const JPH::BodyID id = body->GetID();
     // Allocate the ownership entry before replacing anything. In particular,
     // a host allocation failure must not orphan a body or drop the old collider.
     auto slot = impl_->sections.end();
@@ -239,6 +265,7 @@ bool PhysicsWorld::set_section_mesh(SectionCoord section, const SectionMesh &mes
     bodies.AddBody(id, JPH::EActivation::DontActivate);
     slot->second = Impl::SectionBody{id, mesh.revision, shape_bytes};
     impl_->section_bytes += shape_bytes;
+    notify_terrain_section_change(impl_->terrain_watchers, section);
     return true;
 }
 void PhysicsWorld::remove_section(SectionCoord section) {
@@ -250,6 +277,7 @@ void PhysicsWorld::remove_section(SectionCoord section) {
     bodies.DestroyBody(it->second.body);
     impl_->section_bytes -= it->second.bytes;
     impl_->sections.erase(it);
+    notify_terrain_section_change(impl_->terrain_watchers, section);
 }
 std::size_t PhysicsWorld::section_count() const {
     return impl_->sections.size();
@@ -392,7 +420,8 @@ void CharacterMotor::add_impulse(Vec3 delta_velocity) {
         impl_->coyote_remaining = 0.0F;
     }
 }
-void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovementGuard guard) {
+void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovementGuard guard,
+                                MotorMedium medium) {
     if (!std::isfinite(dt) || dt <= 0.0F || dt > 1.0F / 30.0F)
         throw std::invalid_argument("motor tick duration must be finite and in (0, 1/30] seconds");
     if (!finite3(input.direction))
@@ -403,8 +432,13 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     const bool supported = m.on_ground && v.GetY() <= 0.1F;
     m.coyote_remaining = supported ? c.coyote_time : std::max(0.0F, m.coyote_remaining - dt);
     m.buffer_remaining = std::max(0.0F, m.buffer_remaining - dt);
-    if (input.jump_pressed)
+    const bool swimming = medium.vertical_target.has_value();
+    if (swimming) {
+        m.coyote_remaining = 0.F;
+        m.buffer_remaining = 0.F;
+    } else if (input.jump_pressed) {
         m.buffer_remaining = std::max(c.jump_buffer, dt);
+    }
 
     const double input_length =
         std::hypot(static_cast<double>(input.direction.x), static_cast<double>(input.direction.z));
@@ -413,11 +447,15 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
                         static_cast<float>(input.direction.z * input_scale));
     const bool steering = direction.LengthSq() > 1.0e-8F;
     JPH::Vec3 horizontal(v.GetX(), 0, v.GetZ());
-    if (supported || steering) {
-        const JPH::Vec3 difference =
-            direction * (input.sprint ? 1.45F * c.max_speed : c.max_speed) - horizontal;
-        const float speed_delta =
-            (supported ? (steering ? c.ground_acceleration : c.braking) : c.air_acceleration) * dt;
+    if (supported || steering || swimming) {
+        const float pace = medium.speed_scale == 1.F
+                               ? (input.sprint ? 1.45F : medium.walk_scale)
+                               : medium.speed_scale;
+        const JPH::Vec3 difference = direction * (c.max_speed * pace * medium.move_multiplier) - horizontal;
+        const float acceleration = swimming    ? 6.F
+                                   : supported ? (steering ? c.ground_acceleration : c.braking)
+                                               : c.air_acceleration;
+        const float speed_delta = acceleration * dt;
         const float distance = difference.Length();
         horizontal += distance <= speed_delta ? difference : difference * (speed_delta / distance);
     }
@@ -426,7 +464,7 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     const Vec3 attempted = birch_vec(horizontal) * dt;
     if (guard.allows && !guard.allows(guard.context, start, start + attempted, paddedRadius)) {
         // Guard momentum as well as input. Preserve a safe component so the
-        // player can walk along an unloaded edge or follow the pond shoreline.
+        // player can walk along the loaded side of a column boundary.
         const Vec3 alongX{attempted.x, 0, 0};
         const Vec3 alongZ{0, 0, attempted.z};
         if (attempted.x != 0 && attempted.z != 0 &&
@@ -438,14 +476,22 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         else
             horizontal = JPH::Vec3::sZero();
     }
-    float vertical = supported ? 0.0F : v.GetY();
+    float vertical = supported && !swimming ? 0.0F : v.GetY();
     const bool jumping = m.buffer_remaining > 0.0F && (supported || m.coyote_remaining > 0.0F);
     if (jumping) {
-        vertical = std::sqrt(2.0F * c.gravity * c.jump_height);
+        vertical = std::sqrt(2.0F * c.gravity * c.jump_height * medium.jump_height_multiplier);
         m.buffer_remaining = 0.0F;
         m.coyote_remaining = 0.0F;
     }
-    vertical -= c.gravity * dt;
+    if (swimming) {
+        // Both the target speed and the acceleration toward it are bounded.
+        // Jolt still resolves the actual movement against the bottom and banks.
+        constexpr float maxWaterAcceleration = 12.F;
+        vertical += std::clamp(*medium.vertical_target - vertical, -maxWaterAcceleration * dt,
+                               maxWaterAcceleration * dt);
+    } else {
+        vertical -= c.gravity * dt;
+    }
     m.character->SetLinearVelocity(horizontal + JPH::Vec3(0, vertical, 0));
     JPH::CharacterVirtual::ExtendedUpdateSettings settings;
     settings.mWalkStairsStepUp = JPH::Vec3(0, c.step_height, 0);
@@ -455,7 +501,7 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     settings.mWalkStairsStepForwardTest =
         std::max(settings.mWalkStairsStepForwardTest, paddedRadius);
     settings.mStickToFloorStepDown = JPH::Vec3(0, -c.step_height, 0);
-    if (jumping || vertical > 0.0F)
+    if (swimming || jumping || vertical > 0.0F)
         settings.mStickToFloorStepDown = JPH::Vec3::sZero();
     m.character->ExtendedUpdate(dt, JPH::Vec3(0, -c.gravity, 0), settings,
                                 m.world.system.GetDefaultBroadPhaseLayerFilter(character_layer),

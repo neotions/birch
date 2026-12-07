@@ -3,18 +3,29 @@
 No public open-source license has been selected for the original Birch source,
 Fabric level/rules, shader source, palette, geometry or compact HUD glyphs. These
 remain all rights reserved; see `LICENSE` in the package or repository root. The
-World UI uses Atkinson Hyperlegible Next. No other external art, model, audio or font files are
-used by this slice.
+World UI uses Atkinson Hyperlegible Next. The loon recording is a U.S. Fish and
+Wildlife Service recording in the U.S. public domain. See the
+[World audio manifest](../engine/assets/AUDIO_SOURCES.md).
 
 The executable includes these statically linked or header-only components:
 
 | Component | Pinned source version | License | Exact notice |
 | --- | --- | --- | --- |
+| SQLite (native preferences) | 3.54.1 | Public domain | [SQLite copyright and dedication](https://www.sqlite.org/copyright.html) |
+| miniaudio (native World audio only) | 0.11.23 | MIT No Attribution | `third_party/licenses/miniaudio.txt` |
 | SDL3 | 3.2.28 | zlib | `third_party/licenses/SDL3.txt` |
 | Jolt Physics | 5.3.0 | MIT | `third_party/licenses/Jolt.txt` |
 | Lua | 5.4.8 | MIT | `third_party/licenses/Lua.txt` |
 | sol2 | 3.5.0 | MIT | `third_party/licenses/sol2.txt` |
 | yaml-cpp | 0.8.0 | MIT | `third_party/licenses/yaml-cpp.txt` |
+
+## World UI icons
+
+The native map, bag and Laboratory use `map`, `backpack`, `arrow-up`, `waves`
+and `layers-2` from [Lucide 0.468.0 at f12b0de](https://github.com/lucide-icons/lucide/tree/f12b0de177fbc2a6795e99be065887e72b237123/icons).
+The unmodified SVGs are under `engine/assets/ui/lucide`. Keep the [Lucide ISC notice](../third_party/licenses/lucide.txt)
+and the [Feather MIT notice](../third_party/licenses/feather.txt) when redistributing them or their derived geometry.
+Run `python scripts/generate_ui_icons.py` to regenerate the checked-in native geometry.
 
 ## World UI font
 

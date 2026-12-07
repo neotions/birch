@@ -1,4 +1,6 @@
 #pragma once
+
+#include "birch/player_content.hpp"
 #include "birch/content.hpp"
 #include <memory>
 #include <stdexcept>
@@ -6,6 +8,9 @@
 #include <vector>
 
 namespace birch {
+
+PlayerContent load_player_content(const std::filesystem::path &source);
+
 struct RunState {
     bool started = false, finished = false, valid = true;
     double elapsed = 0.0;

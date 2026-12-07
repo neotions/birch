@@ -36,6 +36,20 @@
       "sha256": "fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16",
       "license": "MIT"
     },
+    "sqlite": {
+      "version": "3.54.1",
+      "archive": "sqlite-amalgamation-3540100.zip",
+      "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip",
+      "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
+      "license": "public domain"
+    },
+    "miniaudio": {
+      "version": "0.11.23",
+      "archive": "miniaudio-0.11.23.tar.gz",
+      "url": "https://codeload.github.com/mackron/miniaudio/tar.gz/refs/tags/0.11.23",
+      "sha256": "1062155cc5882b55c48cb37f57a4dc783669e83ae0838535c62b206eeb1587a6",
+      "license": "MIT-0"
+    },
     "googletest": {
       "version": "1.15.2",
       "archive": "googletest-1.15.2.tar.gz",

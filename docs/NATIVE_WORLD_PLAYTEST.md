@@ -1,7 +1,7 @@
 # Native World playtest
 
 Windows x64 is the primary play target. Build `world_playtest` with the
-`windows-release` preset and use the same launcher for the realm picker. Select Peaceful Realm, XTREME Mode or Mini.
+`windows-release` preset and use the same launcher for the realm picker. Select Peaceful Realm, XTREME Mode, Mini, Mountain Vista, or The Laboratory.
 
 ```powershell
 py -3 scripts/run.py --world
@@ -15,7 +15,7 @@ Cove house, crossroads sign, birch, and farm plot. The full world has the three
 original road destinations, a spur to Birch Pond, and the high Spruce Basin road. Use `--build-dir` when
 launching an explicitly configured CMake build tree.
 
-The realm picker has short descriptions and keeps the 1–3 shortcuts. Escape dims the
+The realm picker has short descriptions and uses the 1-5 shortcuts. Escape dims the
 scene behind a translucent settings card; native uses the existing UI pass with no
 blur pass, while the browser uses a small backdrop blur where supported. Mouse and
 keyboard use the same native rows; the darkened world remains visible behind them.
@@ -24,15 +24,26 @@ For visual review, the same native draw paths can save either screen without an
 interactive window: use
 `world_playtest --capture-menu picker --capture picker.bmp` or
 `world_playtest --mini --capture-menu pause --capture pause.bmp`.
+Use `--capture-menu confirm` for the return confirmation and
+`--capture-pond shore`, `underwater`, `creek`, or `loon-dive` for the water views.
+Use `--mini --capture-resident Echo --capture echo.bmp` to frame a spawn-area resident.
 Use SDL's offscreen driver on a machine with a supported GPU backend.
 
 | Control | Action |
 | --- | --- |
 | W, A, S, D and mouse | Walk and look |
-| Space | Jump |
-| Crosshair | Read the name of a plant, NPC, or landmark. Sign blades show destinations. |
-| E | Water the half of the plot containing the targeted plant |
-| R | Return to the crossroads once its collision is ready |
+| Space | Jump on land. Hold to ascend while swimming. |
+| C | Hold to dive while swimming. Release to float back toward the surface. |
+| Crosshair | Read the name of a plant, actor, item, or landmark. Sign blades show destinations. |
+| F / west face button | Interact with the target, such as watering a plot, picking up a berry, or flipping a lever |
+| Q / right shoulder | Use the held item |
+| Left-click during play | Use the selected Action Bar item |
+| Mouse wheel | Select an Action Bar slot |
+| Left Alt + left-click a slot | Use that slot's item |
+| Left- or right-click an item in the Bag | Use the item's default action |
+| M / controller View or Back | Toggle the north-up map |
+| B / controller north face button | Toggle the bag |
+| R | Return to the realm spawn once its collision is ready |
 | [ and ] | Adjust field of view |
 | F3 | Show frame-time diagnostics |
 | F6 | Start or stop a CSV play trace |
@@ -47,7 +58,41 @@ filename at launch, pass `--trace PATH` to World. An existing file is preserved.
 Hold either Shift key to sprint. Escape pauses and dims the scene. While paused,
 click the settings rows or use their displayed shortcuts. Press 2 to enter
 a custom WIDTHxHEIGHT and 5 to type a vertical FOV. Enter applies the edit.
-The F6 and F7 rows start, save and mark CSV traces. Escape resumes. V-sync configuration is deferred.
+The F6 and F7 rows start, save and mark CSV traces. Use **Return to Main Menu**
+or F8 to leave the world. Choose **No** or press Escape to stay. Choose **Yes**
+to save an active trace and reopen the world picker in the same window. Entering
+a world starts again at its original spawn with fresh session state. Preferences
+stay across realms and restarts. The native picker and pause menu support D-pad
+navigation, the south face button to confirm, and the east face button to go back.
+The left and right sticks move and look. Start pauses and resumes.
+
+See [the Laboratory buff rooms](RELEASE_0_4_2.md) for the expanded Lab and reset pad.
+The [0.4 playtest notes](RELEASE_0_4_0.md#040-alpha-playtest) cover drowning, consumables, and profile location.
+
+## Birch Pond
+
+In Peaceful Realm, take the Alderfen road from the Crossroads sign. At the
+Pond sign, take the spur to Birch Pond. Walk straight from the trail down the
+low near bank. The shallow shelf slows your stride before the water gets deep
+enough to swim. The water is translucent over the shallows and the basin reaches
+10 metres. Hold Space to rise or C to dive. The view turns tea-green once
+your eyes dip under. Swim straight across to the low far bank, or turn back to
+the trail bank. Keep moving toward shore to regain your footing and walk out.
+The still surface reflects more of the sky when viewed from a shallow angle.
+Aim at the lily pads and sedges to inspect them. A frog
+hops between the near bank and shallows. A loon paddles across the near cove,
+dives, and resurfaces along the same route.
+
+From Crossroads, head southeast about 10 metres to find the spring. Follow its
+shallow creek downhill on the east side of the Alderfen road and pond spur. It
+empties into the northeast shore of Birch Pond. Both roads stay dry.
+
+Each new session fills the channel from its spring, prioritizing drops and
+limiting how far water can travel without another drop. Water stays in the
+channel when its terrain streams out and returns. Once the inlet reaches its
+settled state, it keeps its appearance and depth without ongoing per-cell
+updates. The pond absorbs the inlet at its shoreline and keeps its authored
+water level.
 
 Use `scripts/run.py --world --sprint-replay` for repeated, timed garden routes
 with sprint held. Compare with the walking replay on the same hardware.
@@ -55,7 +100,7 @@ with sprint held. Compare with the walking replay on the same hardware.
 ## Verification
 
 After building, run the World regressions with
-`ctest --preset windows-release -R "world_play|column_runtime|streaming|crossroads"`.
+`ctest --preset windows-release -R "BirchPond|WorldSession|world_play|column_runtime|streaming|crossroads"`.
 For a custom build use `ctest --test-dir PATH -C Release -R "world_play|column_runtime|streaming|crossroads"`.
 The earlier `crossroads` fixture uses prebuilt geometry. `world_play` exercises the
 live builder, worker, controller, hover, and garden. `column_runtime` covers late
@@ -76,7 +121,9 @@ entry point and uses the authored world path.
 Peaceful spans 8,192 × 8,192 × 256 cells. Mini covers four 64 × 64
 columns. Chunk storage and mesh sections stay 32³ and 16³ respectively,
 and voxels stay one third of a meter. The ready/prefetch/retain radii are
-1/2/3. Read the [expansion notes](WORLD_EXPANSION.md) for the new biome,
+1/4/6 in the native Standard preset and 1/12/14 in Ultra. The full detail window
+publishes before play starts. Finer distant terrain covers the next transition.
+The separate render-distance setting reaches 8,192 metres. Read the [expansion notes](WORLD_EXPANSION.md) for the new biome,
 structures and wild plants.
 
 Historical column-size comparison: On Linux x64, five optimized single-thread builds of the same 64² spawn area

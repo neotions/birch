@@ -15,11 +15,29 @@ Babylon reference. [Project direction](PROJECT_DIRECTION.md)
 
 | Where to make a change | Implementation |
 | --- | --- |
-| Terrain, routes and landmarks | `engine/src/world_scene.cpp` authors the plaza at Y32, Birchwood at Y70, Alderfen at Y22, Cairnwatch at Y86 and peaks reaching Y113. A spur reaches the shore of Birch Pond, which covers 14 columns and reaches 20 voxels deep. |
-| Column residency and movement | `chunk_streamer.cpp` selects columns at radii 1/2/3 for play, prefetch and retention. `column_runtime.cpp` runs two CPU workers, with four pending slots budgeted at 32 MiB total for Peaceful Realm and 96 MiB for XTREME. The engine thread stages mesh uploads and installs Jolt colliders between ticks. Movement waits for collision-ready ground and stops at the pond shore. |
+| Terrain, routes and landmarks | `engine/src/world_scene.cpp` authors the plaza at Y32, Birchwood at Y70, Alderfen at Y22, Cairnwatch at Y86 and peaks reaching Y113. A spur reaches the shore of Birch Pond, which covers 14 columns and reaches 30 voxels deep. |
+| Column residency and movement | `chunk_streamer.cpp` selects columns for collision, prefetch and retention. Native Standard uses radii 1/4/6 with up to four CPU workers. It publishes the full detail window before spawn, and draws a finer version of nearby terrain beyond the detail window. The launcher keeps the far clip independently adjustable up to 8,192 m. The engine thread stages mesh uploads and installs Jolt colliders between ticks. Movement waits for collision-ready terrain. The shared fixed step switches between walking, wading and swimming using the resident liquid voxels. |
 | Crops and watering | `kWorldCrop` in `engine/include/birch/world_play.hpp` defines one shared row. Dry and watered plants earn 1 and 3 units per simulation tick respectively, with 1,200 units per stage and a maximum stage of 8. `GardenPlot` settles elapsed growth before changing moisture for the selected six-plant half. This also lets an evicted plot catch up to the same tick as a continuously loaded plot. |
-| Actors and targeting | `engine/src/world_play.cpp` owns the 120 Hz simulation, NPC handles, patrol/wait/notice behaviour and hover queries. Aim at a plant, NPC, structure or sign blade for its label. Press E on a plant to water its half of the plot. |
-| Cards and HUD | `web/game.css` styles the browser menu, FPS, hover and recording cards. They use system sans-serif text over a 68% opaque dark background. The native panels and frame graph use the same background opacity in `app/world_main.cpp` with the renderer's bitmap lettering. |
+| Actors and targeting | `engine/src/world_play.cpp` owns the 120 Hz simulation, NPC handles, patrol/wait/notice behaviour and hover queries. Aim at a plant, NPC, structure or sign blade for its label. Press F on a plant to water its half of the plot. |
+| Cards and HUD | `web/game.css` styles the browser menu, FPS, hover and recording cards. Use neutral translucent charcoal with equal RGB channels for Birch UI backdrops, including menu cards, map and bag frames, HUD chips, and action surfaces. Keep color in world/map content and meaningful indicators such as health and breath fills. Native UI shares its panel colors in `app/world_ui.hpp`; the browser uses neutral CSS panel colors in `web/game.css`. |
+
+### Built-in UI components
+
+Link the existing native renderer target and include `birch/ui_components.hpp`. The Bag Panel, Map Panel, and Action Bar draw into the existing `DrawList`. Supply read-only views from the game and handle activation commands in the host's input routing.
+
+```cpp
+birch::ui::ActionBar bar{6}; // Ten slots when no count is specified.
+const birch::ui::ActionSlotView slots[]{{"1", "Berry", birch::ui::ActionId{42}}};
+bar.draw(draw, {width, height}, slots);
+if (auto request = bar.activate(slots, mappedSlot, {hasFocus, repeatedKey}))
+    game.enqueue(*request);
+```
+
+Use `BagView` for an item and optional meter, and `MapView` for game-sampled tiles, a player heading, and markers. The host maps keys and pointer events to components. Selection and scrolling have no gameplay effect by themselves. Commands identify an offered action. The game checks current ownership and emits `ItemUsed` once after a successful use.
+
+`WorldDefinition` supplies authored content. `WorldPlay` owns the live session, inventory, attributes, and event queue. The native World host's `worldUiVisibility` table selects panels per demo without changing the session or its rules. A game can place a known item through `WorldPlay::place_item` even when its world definition places none and its UI is hidden. The browser playtest keeps its existing HUD.
+
+`SolidBox` is the shared physics path used by the Laboratory partition. It translates a fixed-size authored box at a fixed-step boundary, checks the caller's protected actor bounds, and leaves the previous collision shape in place on rejection. The Environment room renders the same box bounds and publishes `SolidMoved` for the next event batch after the move succeeds.
 
 ### Launch and record on Windows
 
@@ -32,7 +50,7 @@ py -3 scripts/run.py --world --replay --trace artifacts/world-traces/garden-repl
 py -3 scripts/run.py --world --tour
 ```
 
-WASD and the mouse move and look. Space jumps, R returns to spawn, brackets
+WASD and the mouse move and look. Space jumps or rises while swimming. Hold C to dive. R returns to spawn. Brackets
 adjust field of view, F3 shows diagnostics and Escape pauses. F6 starts or stops
 a CSV under `artifacts/world-traces/`. F7 writes a numbered marker. Use its row
 to find the simulation tick, position, aim, hover target, plant stages, frame

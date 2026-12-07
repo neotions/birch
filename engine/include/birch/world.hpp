@@ -23,6 +23,8 @@ struct Material {
     Color color;
     bool solid{true};
     bool visible{true};
+    bool liquid{false};
+    [[nodiscard]] constexpr bool translucent() const noexcept { return liquid || color.a < 1.F; }
 };
 
 // Build before constructing World. World owns a copy and exposes it read-only.

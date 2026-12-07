@@ -1,0 +1,28 @@
+# Only native World composition chooses an audio device implementation.
+set(BIRCH_AUDIO_BACKEND "miniaudio" CACHE STRING "Native World audio device (miniaudio or null)")
+set_property(CACHE BIRCH_AUDIO_BACKEND PROPERTY STRINGS miniaudio null)
+
+add_library(birch_audio engine/src/audio.cpp)
+target_link_libraries(birch_audio PUBLIC birch_world)
+birch_target_options(birch_audio)
+
+if(BIRCH_AUDIO_BACKEND STREQUAL "miniaudio")
+  birch_declare_dependency(miniaudio "birch-no-upstream-cmake")
+  FetchContent_MakeAvailable(miniaudio)
+  add_library(birch_miniaudio STATIC "${miniaudio_SOURCE_DIR}/miniaudio.c")
+  target_include_directories(birch_miniaudio SYSTEM PUBLIC "${miniaudio_SOURCE_DIR}")
+  target_compile_definitions(birch_miniaudio PUBLIC MA_NO_ENGINE MA_NO_DECODING MA_NO_ENCODING
+    MA_NO_GENERATION MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH)
+  set_target_properties(birch_miniaudio PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  if(UNIX)
+    target_link_libraries(birch_miniaudio PUBLIC Threads::Threads m ${CMAKE_DL_LIBS})
+  endif()
+  add_library(birch_audio_device engine/src/audio_output_miniaudio.cpp)
+  target_link_libraries(birch_audio_device PRIVATE birch_miniaudio)
+elseif(BIRCH_AUDIO_BACKEND STREQUAL "null")
+  add_library(birch_audio_device engine/src/audio_output_null.cpp)
+else()
+  message(FATAL_ERROR "BIRCH_AUDIO_BACKEND must be miniaudio or null")
+endif()
+target_link_libraries(birch_audio_device PUBLIC birch_audio)
+birch_target_options(birch_audio_device)

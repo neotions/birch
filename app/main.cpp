@@ -4,6 +4,7 @@
 #include "birch/render.hpp"
 #include "birch/script.hpp"
 #include "session.hpp"
+#include "world_ui.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
@@ -230,20 +231,24 @@ void hud(DrawList &d, const Session &s, const Renderer &r, int mode, bool paused
         d.rect(w / 2 - 190, 30, 380, 49, ink);
         d.text(w / 2 - 170, 45, "ORBIT / O TO RETURN TO PLAYER", 1.6F, cream);
     }
+    char fpsLabel[32]{}, coordinates[96]{};
     if (diagnostics) {
         const auto p = s.motor->position();
+        std::snprintf(fpsLabel, sizeof(fpsLabel), "%.1f FPS", double(fps));
+        std::snprintf(coordinates, sizeof(coordinates), "X %.2f  Y %.2f  Z %.2f", double(p.x),
+                      double(p.y), double(p.z));
         char buf[300];
         std::snprintf(buf, sizeof(buf),
-                      "BIRCH " BIRCH_VERSION
-                      " / SDL GPU %s\nFPS %.1f  TICK %d HZ  TRI %zu\nCHUNKS %zu  SECTIONS %zu  REV "
-                      "%llu\nPOS %.2f %.2f %.2f  GROUND %s\nLUA %zu BYTES / API 1 / SCHEMA 1",
-                      r.driver(), double(fps), s.config.fixed_hz, r.triangles(),
-                      s.world.chunkCount(), s.world.meshes().size(),
-                      static_cast<unsigned long long>(s.world.revision()), double(p.x), double(p.y),
-                      double(p.z), s.motor->grounded() ? "YES" : "NO", s.script.memory_bytes());
+                      "SDL GPU %s  |  TICK %d HZ  TRI %zu\n"
+                      "CHUNKS %zu  SECTIONS %zu  REV %llu\n"
+                      "GROUND %s  |  LUA %zu BYTES / API 1 / SCHEMA 1",
+                      r.driver(), s.config.fixed_hz, r.triangles(), s.world.chunkCount(),
+                      s.world.meshes().size(), static_cast<unsigned long long>(s.world.revision()),
+                      s.motor->grounded() ? "YES" : "NO", s.script.memory_bytes());
         d.rect(30, 186, 620, 107, ink);
         d.text(42, 198, buf, 1.6F, muted);
     }
+    app::draw_status_hud(d, w, app::status_title("Fabric", BIRCH_HUD_VERSION), fpsLabel, coordinates);
 }
 } // namespace
 int main(int argc, char **argv) {

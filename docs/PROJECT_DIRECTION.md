@@ -1,6 +1,6 @@
 # Birch project direction and handoff
 
-Next release: [Birch Alpha 0.0.2](RELEASE_0_0_2.md).
+The current milestone is [Birch 0.4.4.1-alpha](RELEASE_0_4_4.md), with built-in player UI and the Laboratory Environment room.
 
 ## The engine and its demos
 
@@ -10,7 +10,7 @@ Three Roads is the separate Babylon browser reference for movement, scale, color
 
 ## Native World target
 
-Peaceful Realm spans 8,192 x 8,192 x 256 voxels, at one-third meter per voxel. The signposted crossroads, house, birch and garden stay at its center. Roads connect Birchwood, Alderfen, Ember Ridge and the new Spruce Basin. The pond remains 20 voxels deep at its deepest point. NPCs use patrol, wait and notice roles; preserve the humanoid silhouettes. Wild plants belong out in the terrain, not in the crop simulation. Keep the clear voxel look, subtly blended color, legible paths and smooth traversal. See the [expansion notes](WORLD_EXPANSION.md) for the design and test boundary.
+Peaceful Realm spans 8,192 x 8,192 x 256 voxels, at one-third meter per voxel. The signposted crossroads, house, birch and garden stay at its center. Roads connect Birchwood, Alderfen, Ember Ridge and the new Spruce Basin. Birch Pond has a wading shelf, a 30-voxel-deep basin and two walk-out banks. NPCs use patrol, wait and notice roles; preserve the humanoid silhouettes. Wild plants belong out in the terrain, not in the crop simulation. Keep the clear voxel look, subtly blended color, legible paths and smooth traversal. See the [expansion notes](WORLD_EXPANSION.md) for the design and test boundary.
 
 
 ## Game-world identity

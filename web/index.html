@@ -4,18 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#1c3b36">
-  <title>Birch Alpha 0.0.2 &middot; World</title>
+  <title>Birch &middot; World</title>
   <link rel="stylesheet" href="./game.css">
 </head>
 <body>
   <main>
     <canvas id="world" aria-label="Birch first-person game world"></canvas>
-    <div class="hud"><strong id="fps">Birch</strong></div>
-    <span id="coordinates" hidden aria-label="Position in meters"></span>
+    <div id="status-hud">
+      <span id="version">@BIRCH_HUD_VERSION@</span>
+      <div id="world-readouts">
+        <strong id="fps"></strong>
+        <span id="coordinates" hidden aria-label="Position in meters"></span>
+      </div>
+    </div>
     <aside id="diagnostics" hidden aria-label="Runtime diagnostics"></aside>
     <div id="reticle" hidden aria-hidden="true"></div>
     <div id="focus" hidden><strong id="name"></strong><div class="focus-secondary">
-      <span id="detail"></span><span id="water-action" hidden><kbd>E</kbd> Water</span>
+      <span id="detail"></span><span id="water-action" hidden><kbd>F</kbd> Water</span>
     </div></div>
     <div id="recording" hidden>Recording &middot; F7 to mark</div>
     <section id="menu" data-screen="picker" aria-labelledby="title">
@@ -27,6 +32,7 @@
       <fieldset class="world-settings"><legend>Display</legend>
         <form id="view-settings">
           <label class="setting-line"><span>Show FPS</span><input id="show-fps" type="checkbox" checked></label>
+          <label class="setting-line"><span>Day/night cycle</span><input id="day-night" type="checkbox"></label>
           <label class="setting-line"><span>Resolution</span>
             <select id="resolution-choice">
               <option value="auto">Automatic</option><option>1280 x 720</option><option>1600 x 900</option>
@@ -46,11 +52,11 @@
             <select id="distance-choice" aria-describedby="distance-hint">
               <option value="24">24 m</option><option value="48">48 m</option><option value="96">96 m</option>
               <option value="450" selected>450 m</option><option value="1024">1024 m</option>
-              <option value="2048">2048 m</option><option value="4096">4096 m</option><option value="custom">Custom…</option>
+              <option value="2048">2048 m</option><option value="4096">4096 m</option><option value="8192">8192 m</option><option value="custom">Custom…</option>
             </select>
           </label>
           <div id="distance-custom" class="custom-inputs" hidden>
-            <label>Distance (24–4096 m) <input id="distance" type="text" inputmode="numeric"
+            <label>Distance (24–8192 m) <input id="distance" type="text" inputmode="numeric"
               maxlength="4" value="450" required disabled aria-describedby="distance-hint"></label>
           </div>
           <small id="distance-hint">450 m applied. Distant terrain only; collision stays nearby.</small>
@@ -72,8 +78,8 @@
       </div>
       <details class="controls">
         <summary>Controls</summary>
-        <p><kbd>WASD</kbd> move &middot; <kbd>Shift</kbd> sprint &middot; Mouse look &middot; <kbd>Space</kbd> jump<br>
-          <kbd>E</kbd> water &middot; <kbd>R</kbd> respawn &middot; <kbd>Esc</kbd> pause<br>
+        <p><kbd>WASD</kbd> move &middot; <kbd>Shift</kbd> sprint &middot; Mouse look &middot; <kbd>Space</kbd> jump or ascend &middot; <kbd>C</kbd> dive<br>
+          <kbd>F</kbd> interact &middot; <kbd>R</kbd> return to spawn &middot; <kbd>Esc</kbd> pause<br>
           <kbd>F3</kbd> diagnostics &middot; <kbd>F6</kbd> record trace &middot; <kbd>F7</kbd> mark &middot; <kbd>[ ]</kbd> field of view</p>
       </details>
       <a id="standalone" href="./" target="_blank" rel="noopener" hidden>Open in a new tab</a>

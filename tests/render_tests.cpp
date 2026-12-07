@@ -1,3 +1,7 @@
+#include "../app/world_figures.hpp"
+#include "../app/world_route.hpp"
+#include "../app/world_settings.hpp"
+#include "../app/world_ui.hpp"
 #include "birch/distant_terrain.hpp"
 #include "birch/path.hpp"
 #include "birch/render.hpp"
@@ -5,12 +9,19 @@
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
+
+namespace birch::test {
+void terrain_visual_stage_contract(Renderer &renderer, const std::filesystem::path &output);
+}
 
 namespace {
 using namespace birch;
@@ -93,6 +104,65 @@ void font_contract(Renderer &renderer, const std::filesystem::path &output) {
     require(solid > 30 && edge > 30, "font has filled strokes and antialiased coverage");
 }
 
+void status_hud_contract(Renderer &renderer, const std::filesystem::path &output) {
+    constexpr std::string_view version = BIRCH_HUD_VERSION;
+    constexpr std::string_view coords = "X 21845.3  Y 170.7  Z 21845.3 m";
+    const auto title = app::status_title("Peaceful Realm", version);
+    require(title == std::string("Peaceful Realm | ") + BIRCH_HUD_VERSION, "realm and build share one label");
+    require(app::status_title({}, version) == version, "picker has only the build label");
+    const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
+    DrawList ui;
+    ui.text_style = DrawList::TextStyle::nunito;
+    app::draw_status_hud(ui, static_cast<float>(renderer.width()), title, "120 FPS", coords);
+    const auto left = ui.vertices[1].position.x;
+    const auto nextCard = std::find_if(ui.vertices.begin() + 6, ui.vertices.end(), [](DrawVertex v) {
+        return v.color.a == birch::ui::panelBackground.a;
+    });
+    require(nextCard != ui.vertices.end() && left < nextCard->position.x, "HUD cards stay separate");
+    renderer.draw(camera, {}, ui);
+    const auto image = capture(renderer, output / "renderer-status-hud.bmp");
+    const auto bright_pixels = [&](int leftEdge, int rightEdge) {
+        int count = 0;
+        for (int y = 12; y < 28; ++y)
+            for (int x = leftEdge; x < rightEdge; ++x)
+                count += pixel(image.get(), x, y)[0] > 145 ? 1 : 0;
+        return count;
+    };
+    require(bright_pixels(10, static_cast<int>(left)) > 20 &&
+                bright_pixels(static_cast<int>(nextCard->position.x), renderer.width() - 9) > 20,
+            "both corners draw readable HUD glyphs");
+}
+
+void cat_eye_contract(Renderer &renderer, const std::filesystem::path &output) {
+    const WorldDefinition mini(WorldMode::mini);
+    const auto cats = mini.residents();
+    require(cats.size() == 2, "Mini's render fixture uses both authored cats");
+    for (const auto &cat : cats) {
+        WorldFigure figure{};
+        figure.bounds = {{-cat.radius, 0, -cat.radius}, {cat.radius, cat.height, cat.radius}};
+        figure.facing = {0, 0, 1};
+        figure.model = cat.model;
+        DrawList scene;
+        app::draw_figures(scene, std::span{&figure, 1});
+        renderer.draw({{0, .46F, 1.2F}, {0, .33F, 0}, 42}, scene, {});
+        const auto name = std::string(cat.name);
+        const auto image = capture(renderer, output / ("renderer-cat-" + name + ".bmp"));
+        std::array<int, 2> amber{}, green{};
+        const int mid = renderer.width() / 2;
+        for (int y = 55; y < 120; ++y)
+            for (int x = mid - 34; x < mid + 34; ++x) {
+                const auto [r, g, b, a] = pixel(image.get(), x, y);
+                const int side = x < mid ? 0 : 1;
+                amber[side] += r > g + 50 && g > b + 30 ? 1 : 0;
+                green[side] += g > r + 50 && g > b + 60 ? 1 : 0;
+            }
+        const auto &expected = cat.name == "Echo" ? amber : green;
+        const auto &unexpected = cat.name == "Echo" ? green : amber;
+        require(std::min(expected[0], expected[1]) > 12 && unexpected[0] + unexpected[1] == 0,
+                name + "'s two eye colors are distinguishable in the native draw path");
+    }
+}
+
 void world_contract(Renderer &renderer, const std::filesystem::path &output, bool reversed) {
     // Translation exercises the entire column-major matrix and eye uniform.
     // A distant, fractional world origin makes an incorrect eye-buffer offset
@@ -119,6 +189,423 @@ void world_contract(Renderer &renderer, const std::filesystem::path &output, boo
     require(skyTop[0] < skyBottom[0] && skyTop[1] < skyBottom[1],
             "sky gradient retains top-to-bottom orientation");
 }
+void translucent_terrain_contract(Renderer &renderer, const std::filesystem::path &output) {
+    const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
+    const ColumnCoord column{0, 0};
+    DrawList bed, water, figure;
+    quad(bed, {}, 4.F, 2.F, {1, 0, 0, 1}, false);
+    quad(water, {}, 2.F, 1.F, {0, 1, 0, .5F}, false);
+    quad(figure, {}, 1.F, .12F, {0, 0, 1, 1}, false);
+    renderer.begin_terrain_column(column, bed.vertices.size() + water.vertices.size());
+    renderer.upload_terrain_section(column, water.vertices, {0, 0, 2}, 2.F);
+    renderer.upload_terrain_section(column, bed.vertices, {0, 0, 4}, 2.F);
+    renderer.publish_terrain_column(column);
+    renderer.draw(camera, figure, {});
+    const auto image = capture(renderer, output / "renderer-translucent-terrain.bmp");
+    const auto x = renderer.width() / 2, y = renderer.height() / 2;
+    const auto blended = pixel(image.get(), x + renderer.height() / 8, y);
+    require(blended[0] > 60 && blended[0] < 140 && blended[1] > 60 && blended[1] < 140 &&
+                blended[2] < 8,
+            "translucent water blends with the opaque bed behind it");
+    const auto foreground = pixel(image.get(), x, y);
+    require(foreground[0] < 5 && foreground[1] < 5 && foreground[2] > 180,
+            "translucent water respects depth from a nearer figure");
+    renderer.remove_terrain_column(column);
+
+    bed.vertices.insert(bed.vertices.end(), figure.vertices.begin(), figure.vertices.end());
+    DrawList ui;
+    ui.rect(0, 0, 16, 16, {1, 1, 1, 1});
+    renderer.draw(camera, bed, ui, water.vertices);
+    const auto flowing = capture(renderer, output / "renderer-flowing-terrain.bmp");
+    expect(flowing.get(), x, y, foreground, "dynamic water respects foreground depth");
+    expect(flowing.get(), x + renderer.height() / 8, y, blended,
+           "dynamic water blends like streamed water");
+    expect(flowing.get(), 8, 8, {255, 255, 255, 255}, "HUD follows dynamic water in frame data");
+}
+
+void reflective_water_contract(Renderer &renderer, const std::filesystem::path &output) {
+    const auto horizontal = [](float height, Color color) {
+        DrawList list;
+        quad(list, {}, 0.F, 8.F, color, false);
+        for (auto &vertex : list.vertices) {
+            vertex.position = {vertex.position.x, height, vertex.position.y};
+            vertex.normal = {0, 1, 0};
+        }
+        return list;
+    };
+    const auto bed = horizontal(-.12F, {.55F, .29F, .13F, 1});
+    const auto water = horizontal(0.F, {.22F, .36F, .28F, .35F});
+    const ColumnCoord column{0, 0};
+    renderer.begin_terrain_column(column, bed.vertices.size() + water.vertices.size());
+    renderer.upload_terrain_section(column, bed.vertices, {0, 0, 0}, 8.F);
+    renderer.upload_terrain_section(column, water.vertices, {0, 0, 0}, 8.F);
+    renderer.publish_terrain_column(column);
+    renderer.draw({{0, 3.F, -.3F}, {0, 0, 0}, 70}, {}, {});
+    const auto down = capture(renderer, output / "renderer-water-bed.bmp");
+    renderer.draw({{0, .22F, -4.F}, {0, 0, 0}, 70}, {}, {});
+    const auto grazing = capture(renderer, output / "renderer-water-reflection.bmp");
+    const auto x = renderer.width() / 2, y = renderer.height() / 2;
+    const auto bedColor = pixel(down.get(), x, y);
+    const auto reflection = pixel(grazing.get(), x, y);
+    require(bedColor[0] > bedColor[2] + 30, "downward view sees the warm bed through water");
+    require(reflection[2] > bedColor[2] + 35, "grazing angle increases reflected sky color");
+    renderer.remove_terrain_column(column);
+}
+
+class WorldRenderFixture final : public ColumnVisuals, public DistantTerrainSink {
+  public:
+    explicit WorldRenderFixture(Renderer &renderer) : renderer_(renderer) {}
+    DistantTerrain distant{*this, DistantLod::fine};
+    void begin_terrain_column(ColumnCoord column, std::size_t size) override {
+        renderer_.begin_terrain_column(column, size);
+    }
+    void upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
+                                Vec3 center, float half) override {
+        renderer_.upload_terrain_section(column, vertices, center, half);
+    }
+    void publish_terrain_column(ColumnCoord column) override {
+        renderer_.publish_terrain_column(column);
+        distant.detail_published(column);
+    }
+    void remove_terrain_column(ColumnCoord column) noexcept override {
+        renderer_.remove_terrain_column(column);
+        distant.detail_removed(column);
+    }
+    void upload_distant(ColumnCoord first, std::span<const DrawVertex> vertices, Aabb bounds) override {
+        renderer_.upload_distant_patch(first, vertices, bounds);
+    }
+    void draw_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges) override {
+        renderer_.set_distant_ranges(first, ranges);
+    }
+    void remove_distant(ColumnCoord first) noexcept override {
+        renderer_.remove_distant_patch(first);
+    }
+
+  private:
+    Renderer &renderer_;
+};
+
+void wait_for_scene(WorldPlay &play) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+    while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+        play.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(play.ready(), "capture location became ready");
+}
+
+void cove_surface_contract(Renderer &renderer, const std::filesystem::path &output) {
+    WorldRenderFixture sink(renderer);
+    WorldPlay play(WorldMode::mini, &sink);
+    wait_for_scene(play);
+
+    constexpr float offset = static_cast<float>(kWorldSceneCenter - 2048);
+    const Vec3 pane = Vec3{2057.5F + offset, 37.5F, 2065.5F + offset} * kWorldVoxelSize;
+    const CameraView facingGlass{pane + Vec3{0, 0, 1.6F}, pane, 52};
+    renderer.draw(facingGlass, {}, {});
+    renderer.capture(output / "renderer-cove-glass.bmp");
+    DrawList witness;
+    witness.box(pane + Vec3{-.08F, -.08F, -.66F}, {.16F, .16F, .16F},
+                {1.F, .02F, .92F, 1.F});
+    renderer.draw(facingGlass, witness, {});
+    const auto transmitted = capture(renderer, output / "renderer-cove-glass-transmitted.bmp");
+    const auto through = pixel(transmitted.get(), renderer.width() / 2, renderer.height() / 2);
+    require(through[0] > through[1] + 55 && through[2] > through[1] + 55,
+            "an opaque object is visible through both faces of the actual solid Cove pane");
+
+    const auto desired = Vec3{2077.5F + offset, 32.F, 2061.5F + offset} * kWorldVoxelSize;
+    std::optional<Vec3> tuft;
+    for (const auto &plant : play.wild_plants(kMiniColumn)) {
+        if (plant.definition.name != "Grass tuft")
+            continue;
+        const auto at = play.entities().get(plant.handle)->position;
+        if (!tuft || lengthSquared(at - desired) < lengthSquared(*tuft - desired))
+            tuft = at;
+    }
+    require(tuft.has_value(), "Cove capture has a rooted grass tuft");
+    renderer.draw({*tuft + Vec3{-.24F, .53F, 1.15F}, *tuft + Vec3{0, .07F, 0}, 52}, {}, {});
+    renderer.capture(output / "renderer-cove-grass.bmp");
+}
+
+void atmosphere_contract(Renderer &renderer, const std::filesystem::path &output) {
+    const Vec3 eye{1370.F, 12.F, 1370.F};
+    const auto noon = sample_atmosphere(12.F, 1.F);
+    const auto golden = sample_atmosphere(17.1F, 1.F);
+    const auto sunset = sample_atmosphere(18.F, 1.F);
+    const auto dusk = sample_atmosphere(18.36F, 1.F);
+    const auto night = sample_atmosphere(0.F, 1.F);
+    require(noon.sun[1] > .7F && std::abs(sunset.sun[1]) < .001F && night.key[0] == 0.F,
+            "solar elevation and direct light reach noon, sunset, and night");
+
+    const auto render = [&](Vec3 direction, Atmosphere atmosphere, const char *name) {
+        renderer.draw({eye, eye + direction, 56.F, 450.F, 1.F, atmosphere}, {}, {});
+        return capture(renderer, output / name);
+    };
+    const auto toward = render({-1, .10F, 0}, sunset, "weather-sunset-toward-sky.bmp");
+    const auto away = render({1, .10F, 0}, sunset, "weather-sunset-away-sky.bmp");
+    const auto dark = render({-1, .10F, 0}, night, "weather-night-sky.bmp");
+    const auto day = render({-1, .10F, 0}, noon, "weather-noon-sky.bmp");
+    const auto x = renderer.width() / 2, y = renderer.height() / 2;
+    const auto warmth = pixel(toward.get(), x, y);
+    const auto cool = pixel(away.get(), x, y);
+    require(warmth[0] > warmth[2] + 25 && cool[2] > cool[0] + 25,
+            "the horizon facing the sunset is warm while the antisolar side stays cool");
+    require(pixel(dark.get(), x, y)[2] + 65 < pixel(day.get(), x, y)[2],
+            "noon and night remain distinct");
+
+    CloudLayer clouds;
+    std::vector<DrawVertex> cloudVertices;
+    const auto landscape = [&](WorldMode mode, bool pond) {
+        WorldRenderFixture sink(renderer);
+        WorldPlay play(mode, &sink);
+        const TerrainViews terrain{play.definition()};
+        const auto feet = play.definition().landmarks()[pond ? 3 : 0].position;
+        play.teleport(feet);
+        wait_for_scene(play);
+        DrawList scene;
+        app::draw_figures(scene, play.figures());
+        const auto camera = pond ? play.eye() + Vec3{2.F, 1.8F, 15.F} : play.eye() + Vec3{0, 5.F, 0};
+        constexpr int distance = 900;
+        for (int frame = 0; frame < 200; ++frame)
+            sink.distant.update(terrain, camera, distance);
+        const auto bridge = sink.distant.detail_bridges(terrain);
+        scene.vertices.insert(scene.vertices.end(), bridge.begin(), bridge.end());
+        const auto view = [&](const char *name, Vec3 direction, Atmosphere atmosphere) {
+            cloudVertices.clear();
+            clouds.append(cloudVertices, camera, direction, distance, 64.F,
+                          static_cast<float>(renderer.width()) / static_cast<float>(renderer.height()));
+            require(!cloudVertices.empty(), "the landscape view has quantized cloud geometry");
+            renderer.draw({camera, camera + direction, 64.F, distance, .49F, atmosphere},
+                          scene, {}, {}, cloudVertices);
+            renderer.capture(output / name);
+        };
+        if (pond) {
+            view("weather-pond-noon.bmp", {-1, -.065F, .04F}, noon);
+            view("weather-pond-golden.bmp", {-1, -.065F, .04F}, golden);
+            view("weather-pond-sunset.bmp", {-1, -.065F, .04F}, sunset);
+            view("weather-pond-antisolar.bmp", {1, -.065F, -.04F}, sunset);
+            view("weather-pond-twilight.bmp", {-1, -.065F, .04F}, dusk);
+            view("weather-pond-night.bmp", {-1, -.065F, .04F}, night);
+            view("weather-pond-overhead.bmp", {.19F, 1.F, .30F}, noon);
+        } else {
+            view("weather-vista-sunset.bmp", {-1, .11F, 0.F}, sunset);
+            view("weather-vista-antisolar.bmp", {1, .11F, 0.F}, sunset);
+        }
+    };
+    landscape(WorldMode::peaceful, true);
+    landscape(WorldMode::mountainVista, false);
+}
+
+void vista_deck_contract(Renderer &renderer, const std::filesystem::path &output) {
+    WorldRenderFixture sink(renderer);
+    auto config = WorldPlay::default_config(WorldMode::mountainVista);
+    config.radii.prefetch = app::terrainDetailRadii[0];
+    config.radii.retain = config.radii.prefetch + 1;
+    config.spawn_visual_radius = config.radii.prefetch;
+    WorldPlay play(WorldMode::mountainVista, &sink, config);
+    const TerrainViews terrain{play.definition()};
+    wait_for_scene(play);
+    for (int i = 0; i < 20; ++i)
+        play.tick({});
+    require(play.grounded(), "Mountain Vista capture uses the grounded game spawn");
+    require(length(play.position() - play.definition().spawn()) < .04F,
+            "Mountain Vista capture uses the unmodified spawn position");
+
+    CloudLayer clouds;
+    std::vector<DrawVertex> cloudVertices;
+    const auto view = [&](const char *name, Vec3 direction) {
+        const auto eye = play.eye();
+        constexpr int distance = app::WorldSettings::defaultRenderDistance;
+        constexpr float fov = 78.F;
+        for (int i = 0; i < 200; ++i)
+            sink.distant.update(terrain, eye, distance);
+        DrawList scene;
+        app::draw_figures(scene, play.figures());
+        const auto bridges = sink.distant.detail_bridges(terrain);
+        scene.vertices.insert(scene.vertices.end(), bridges.begin(), bridges.end());
+        cloudVertices.clear();
+        clouds.append(cloudVertices, eye, direction, distance, fov,
+                      static_cast<float>(renderer.width()) / static_cast<float>(renderer.height()));
+        renderer.draw({eye, eye + direction, fov, static_cast<float>(distance), app::hazeScale[0]},
+                      scene, {}, {}, cloudVertices);
+        renderer.capture(output / name);
+    };
+    view("vista-deck-north.bmp", {0, 0, -1});
+    view("vista-deck-east.bmp", {1, 0, 0});
+    view("vista-deck-south.bmp", {0, 0, 1});
+    view("vista-deck-west.bmp", {-1, 0, 0});
+    const auto cosPitch = std::cos(app::kVistaDeckPitch);
+    view("vista-deck-spawn.bmp", {std::sin(app::kVistaDeckYaw) * cosPitch,
+                                 -std::sin(app::kVistaDeckPitch),
+                                 std::cos(app::kVistaDeckYaw) * cosPitch});
+
+    const auto trail = play.definition().landmarks()[2].waypoints;
+    const auto firstBend = lerp(app::road_feet(trail[1]), app::road_feet(trail[2]), .57F);
+    play.teleport(firstBend);
+    wait_for_scene(play);
+    for (int i = 0; i < 28; ++i)
+        play.tick({});
+    view("vista-deck-from-trail.bmp",
+         play.definition().spawn() + Vec3{0, .6F, 0} - play.eye());
+}
+
+void perch_contract(Renderer &renderer, const std::filesystem::path &output) {
+    WorldRenderFixture sink(renderer);
+    WorldPlay play(WorldMode::peaceful, &sink);
+    play.teleport(play.definition().landmarks()[3].position);
+    wait_for_scene(play);
+    for (int tick = 0; tick < 320; ++tick)
+        play.tick({});
+    play.pump();
+    const auto figures = play.figures();
+    const auto perch = std::ranges::find(figures, "Yellow perch", &WorldFigure::name);
+    require(perch != figures.end(), "pond capture has a live perch");
+    const auto at = (perch->bounds.min + perch->bounds.max) * .5F;
+    const auto eye = at + Vec3{.28F, .18F, .72F};
+    const auto aimed = play.hover(eye, at - eye);
+    require(aimed && aimed->name == "Yellow perch", "the perch capture uses the ordinary hover query");
+    const CameraView camera{eye, at, 47};
+    renderer.draw(camera, {}, {});
+    const auto empty = capture(renderer, output / "renderer-perch-background.bmp");
+    DrawList scene, ui;
+    app::draw_figures(scene, figures);
+    ui.rect(0, 0, static_cast<float>(renderer.width()), static_cast<float>(renderer.height()),
+            {.04F, .20F, .16F, .52F});
+    ui.text(8, 8, std::string(aimed->name), 1.F, {1, 1, 1, 1});
+    renderer.draw(camera, scene, {});
+    const auto visible = capture(renderer, output / "renderer-perch-visible.bmp");
+    const int midpoint = renderer.width() / 2, middle = renderer.height() / 2;
+    int changed = 0;
+    for (int y = middle - 14; y <= middle + 14; ++y)
+        for (int x = midpoint - 22; x <= midpoint + 22; ++x) {
+            const auto before = pixel(empty.get(), x, y), after = pixel(visible.get(), x, y);
+            changed += std::abs(before[0] - after[0]) + std::abs(before[2] - after[2]) > 60 ? 1 : 0;
+        }
+    require(changed > 60, "submerged fish contributes visible pixels in the native renderer");
+    renderer.draw(camera, scene, ui);
+    renderer.capture(output / "renderer-yellow-perch.bmp");
+}
+
+void antialias_contract(const std::filesystem::path &shaders,
+                        const std::filesystem::path &output) {
+    constexpr auto hint = "BIRCH_MSAA";
+    const auto offscreen = [] {
+        require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
+                "could not select offscreen driver for MSAA");
+    };
+    offscreen();
+    require(SDL_Init(SDL_INIT_VIDEO), "could not initialize SDL for MSAA capability probe");
+#if defined(SDL_PLATFORM_MACOS)
+    constexpr auto format = SDL_GPU_SHADERFORMAT_MSL;
+    constexpr auto driver = "metal";
+#else
+    constexpr auto format = SDL_GPU_SHADERFORMAT_SPIRV;
+    constexpr auto driver = "vulkan";
+#endif
+    // An independent device probe makes this test fail if the renderer silently
+    // chooses 2x/default on a device that actually supports both 4x targets.
+    std::unique_ptr<SDL_GPUDevice, decltype(&SDL_DestroyGPUDevice)> device(
+        SDL_CreateGPUDevice(format, false, driver), SDL_DestroyGPUDevice);
+    require(bool(device), "could not create GPU for MSAA capability probe");
+    const auto supports = [&](SDL_GPUSampleCount samples) {
+        return SDL_GPUTextureSupportsSampleCount(device.get(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                 samples) &&
+               SDL_GPUTextureSupportsSampleCount(device.get(), SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+                                                 samples);
+    };
+    const int medium = supports(SDL_GPU_SAMPLECOUNT_2) ? 2 : 1;
+    const int automatic = supports(SDL_GPU_SAMPLECOUNT_4) ? 4 : medium;
+    device.reset();
+    SDL_Quit();
+
+    constexpr int width = 256, height = 192;
+    const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
+    DrawList scene, foreground, hud;
+    quad(scene, {}, 4.F, 8.F, {0, 0, 1, 1}, false);
+    for (const auto p : std::array<Vec3, 3>{{{26.22F, 30.12F, 0}, {118.52F, 61.57F, 0},
+                                             {35.74F, 132.62F, 0}}}) {
+        // Invert this fixture camera's 90-degree projection at Z=2 so the
+        // diagonal covers many different subpixel phases on both backends.
+        scene.vertices.push_back({{(p.x - width / 2) * (4.F / height),
+                                   (height / 2 - p.y) * (4.F / height), 2.F},
+                                  {0, 0, -1}, {1, 0, 0, 1}});
+    }
+    for (const auto p : std::array<Vec3, 3>{{{141.48F, 39.54F, 0}, {239.21F, 74.49F, 0},
+                                             {165.76F, 151.78F, 0}}})
+        foreground.vertices.push_back({p, {0, 0, 1}, {1, 0, 0, 1}});
+    // Subpixel-aligned one-pixel bars would gain partially covered neighbors in
+    // a multisampled pass. These should stay identical after scene resolve.
+    hud.rect(12.18F, 158.16F, 1.F, 16.F, {1, 1, 1, 1});
+    hud.rect(21.32F, 161.26F, 1.F, 16.F, {1, 1, 1, 1});
+
+    struct Region {
+        int left, right, top, bottom, insideX, insideY;
+        const char *name;
+    };
+    constexpr Region regions[] = {{22, 122, 26, 137, 50, 95, "world"},
+                                   {137, 243, 35, 156, 175, 82, "foreground"}};
+    offscreen(); // The probe's SDL_Quit clears hints.
+    require(SDL_SetHintWithPriority(hint, "auto", SDL_HINT_OVERRIDE), "could not clear external MSAA override");
+    Renderer renderer("Birch multisample regression", shaders, width, height);
+    require(renderer.antialias_samples() == automatic, "default selects highest supported scene sample count");
+    Surface baseline(nullptr, SDL_DestroySurface);
+    const auto check = [&](Antialiasing mode, const char *setting, int expected) {
+        renderer.set_antialiasing(mode);
+        require(renderer.antialias_samples() == expected,
+                std::string("MSAA setting ") + setting + " selected " +
+                    std::to_string(renderer.antialias_samples()) + ", expected " +
+                    std::to_string(expected));
+        renderer.draw(camera, scene, hud, {}, {}, foreground.vertices);
+        const auto file = "renderer-msaa-" + std::string(setting) + ".bmp";
+        auto image = capture(renderer, output / file);
+        expect(image.get(), 12, 167, {255, 255, 255, 255}, "single-pixel HUD stroke", 0);
+        if (baseline)
+            for (int y = 155; y < 181; ++y)
+                for (int x = 10; x < 24; ++x)
+                    require(pixel(image.get(), x, y) == pixel(baseline.get(), x, y),
+                            "HUD pixels changed with the scene MSAA sample count");
+
+        const int empty = pixel(image.get(), 8, 80)[0];
+        for (const auto &region : regions) {
+            const int full = pixel(image.get(), region.insideX, region.insideY)[0];
+            require(full - empty > 150, std::string("missing solid ") + region.name + " triangle");
+            std::array<int, 3> hit{}; // 25%, 50%, 75% coverage.
+            for (int y = region.top; y < region.bottom; ++y)
+                for (int x = region.left; x < region.right; ++x) {
+                    const int red = pixel(image.get(), x, y)[0];
+                    for (int index = 0; index < 3; ++index) {
+                        const int blend = empty + ((full - empty) * (index + 1) + 2) / 4;
+                        hit[static_cast<std::size_t>(index)] += std::abs(red - blend) <= 3 ? 1 : 0;
+                    }
+                }
+            require((expected == 1 ? hit[1] == 0 : hit[1] > 8) &&
+                        (expected == 4 ? std::min(hit[0], hit[2]) > 8 : hit[0] + hit[2] == 0),
+                    std::string(region.name) + " diagonal did not resolve at " +
+                        std::to_string(expected) + " samples (quarter/half/three-quarter pixels " +
+                        std::to_string(hit[0]) + "/" + std::to_string(hit[1]) + "/" +
+                        std::to_string(hit[2]) + ")");
+            std::cout << "MSAA " << setting << " (" << expected << "x) " << region.name << ": "
+                      << hit[0] << "/" << hit[1] << "/" << hit[2] << " edge coverage pixels\n";
+        }
+        if (!baseline)
+            baseline = std::move(image);
+        else if (mode == Antialiasing::off)
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    require(pixel(image.get(), x, y) == pixel(baseline.get(), x, y),
+                            "returning to 1x changed the original frame");
+        // Submit a frame again before changing modes, without a capture to
+        // synchronously drain it. Retired SDL targets may still be in use.
+        renderer.draw(camera, scene, hud, {}, {}, foreground.vertices);
+    };
+    check(Antialiasing::off, "0", 1);
+    check(Antialiasing::msaa2, "2", medium);
+    check(Antialiasing::msaa4, "4", automatic);
+    check(Antialiasing::off, "0-return", 1);
+    std::cout << "PASS: " << driver << " capability selection, world and foreground MSAA, "
+              << "and byte-identical single-sampled HUD\n";
+}
+
 class GpuDistantTerrain final : public DistantTerrainSink {
   public:
     explicit GpuDistantTerrain(Renderer &renderer) : renderer_(renderer) {}
@@ -146,6 +633,7 @@ class GpuDistantTerrain final : public DistantTerrainSink {
 
 void distant_seam_contract(Renderer &renderer, const std::filesystem::path &output) {
     const WorldDefinition world(WorldMode::xtreme);
+    const TerrainViews terrain{world};
     const auto observer = world.spawn();
     constexpr int patchCells = kDistantPatchSide * kColumnWidth;
     constexpr float patchMetres = patchCells * kWorldVoxelSize;
@@ -156,7 +644,7 @@ void distant_seam_contract(Renderer &renderer, const std::filesystem::path &outp
     const int edgeX = (observerX + 2) * patchCells;
     const int centerZ = observerZ * patchCells + patchCells / 2;
     const Vec3 focus{static_cast<float>(edgeX) * kWorldVoxelSize,
-                     static_cast<float>(world.distant_surface(edgeX, centerZ).height) *
+                     static_cast<float>(terrain.exterior(edgeX, centerZ).height) *
                          kWorldVoxelSize,
                      static_cast<float>(centerZ) * kWorldVoxelSize};
     const CameraView camera{focus + Vec3{0, 48, -5}, focus, 50};
@@ -166,7 +654,7 @@ void distant_seam_contract(Renderer &renderer, const std::filesystem::path &outp
     DistantTerrain range(sink, DistantLod::stepped);
     const auto check = [&](Vec3 eye, const char *name) {
         for (int i = 0; i < 100; ++i)
-            range.update(world, eye, 450);
+            range.update(terrain, eye, 450);
         require(range.stats().refined_patches == 9u, "distant fixture filled nine fine patches");
         renderer.draw(camera, {}, {});
         const auto covered = capture(renderer, output / (std::string("renderer-distant-") +
@@ -189,39 +677,64 @@ void distant_seam_contract(Renderer &renderer, const std::filesystem::path &outp
     const ColumnCoord east{west.x + kDistantPatchSide, west.z};
     require(sink.contains(west) && sink.contains(east), "both mixed patches exist before eviction");
     for (int i = 0; i < 100; ++i)
-        range.update(world, observer + Vec3{7 * patchMetres, 0, 0}, 24);
+        range.update(terrain, observer + Vec3{7 * patchMetres, 0, 0}, 24);
     require(!sink.contains(west) && !sink.contains(east), "evicted both seam patches");
     check(observer, "return");
 }
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY\n";
+    const bool terrainOnly = argc == 4 && std::string_view(argv[3]) == "--terrain-replacement";
+    const bool antialiasOnly = argc == 4 && std::string_view(argv[3]) == "--antialiasing";
+    if (argc != 3 && !terrainOnly && !antialiasOnly) {
+        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY [--terrain-replacement|--antialiasing]\n";
         return 2;
     }
     try {
         const auto output = path_from_utf8(argv[2]);
         std::filesystem::create_directories(output);
-        Renderer renderer("Birch renderer regression", path_from_utf8(argv[1]), 256, 192);
+        const auto shaders = path_from_utf8(argv[1]);
+        if (antialiasOnly) {
+            antialias_contract(shaders, output);
+            return 0;
+        }
+        if (terrainOnly) {
+            // Exercise the real graphics backend without opening a native window.
+            require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
+                    "could not select the offscreen test driver");
+            Renderer renderer("Birch terrain replacement regression", shaders, 256, 192, true);
+            birch::test::terrain_visual_stage_contract(renderer, output);
+            std::cout << "PASS: terrain replacement draw and resource adoption ("
+                      << renderer.driver() << ")\n";
+            return 0;
+        }
+        {
+            Renderer renderer("Birch renderer regression", shaders, 256, 192, true);
 #if defined(SDL_PLATFORM_MACOS)
-        require(std::string(renderer.driver()) == "metal", "native macOS driver is Metal");
+            require(std::string(renderer.driver()) == "metal", "native macOS driver is Metal");
 #else
-        require(std::string(renderer.driver()) == "vulkan", "Windows/Linux driver is Vulkan");
+            require(std::string(renderer.driver()) == "vulkan", "Windows/Linux driver is Vulkan");
 #endif
-        const auto *msaa = SDL_GetHint("BIRCH_MSAA");
-        require(renderer.antialias_samples() == 1 ||
-                    (renderer.antialias_samples() == 2 && (!msaa || std::string(msaa) != "0")),
-                "2x is optional, with a usable 1x path");
-        ui_contract(renderer, output);
-        font_contract(renderer, output);
-        world_contract(renderer, output, false);
-        world_contract(renderer, output, true);
-        distant_seam_contract(renderer, output);
-        std::cout << "PASS: renderer " << renderer.driver()
-                  << " samples=" << renderer.antialias_samples()
-                  << ", shader attributes, uniform layout, orientation, lighting, depth, winding, "
-                     "HUD, alpha blending and distant patch seams\n";
+            ui_contract(renderer, output);
+            font_contract(renderer, output);
+            status_hud_contract(renderer, output);
+            cat_eye_contract(renderer, output);
+            cove_surface_contract(renderer, output);
+            perch_contract(renderer, output);
+            world_contract(renderer, output, false);
+            world_contract(renderer, output, true);
+            translucent_terrain_contract(renderer, output);
+            birch::test::terrain_visual_stage_contract(renderer, output);
+            reflective_water_contract(renderer, output);
+            distant_seam_contract(renderer, output);
+            std::cout << "PASS: renderer " << renderer.driver()
+                      << " samples=" << renderer.antialias_samples()
+                      << ", shader attributes, uniform layout, orientation, lighting, depth, winding, "
+                         "HUD, alpha blending, terrain replacement and distant patch seams\n";
+        }
+        Renderer atmosphereRenderer("Birch weather regression", shaders, 768, 480, true);
+        atmosphere_contract(atmosphereRenderer, output);
+        vista_deck_contract(atmosphereRenderer, output);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "FAIL: renderer " << error.what() << '\n';

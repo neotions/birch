@@ -31,7 +31,9 @@ class ChunkStreamer {
   public:
     explicit ChunkStreamer(WorldBounds bounds, StreamRadii radii = {});
     [[nodiscard]] std::vector<ColumnCoord> moveObserver(CellCoord cell);
-    [[nodiscard]] std::optional<ChunkRequest> takeRequest();
+    [[nodiscard]] std::optional<ChunkRequest> takeRequest(std::span<const ColumnCoord> held = {});
+    // Initial-load and replacement generations share one local ticket space.
+    [[nodiscard]] std::uint64_t reserveTicket();
     [[nodiscard]] bool accepts(ChunkRequest request) const;
     [[nodiscard]] bool markResident(ChunkRequest request);
     void abandon(ChunkRequest request);

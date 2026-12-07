@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace birch {
 
@@ -45,17 +46,48 @@ class PhysicsWorld {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend class CharacterMotor;
+    friend class SolidBox;
+    friend class TerrainCollisionStage;
+};
+
+// A session-owned solid box for moving authored geometry between fixed steps.
+// Its PhysicsWorld must outlive it. The box keeps the same shape and orientation.
+class SolidBox {
+  public:
+    SolidBox(PhysicsWorld &world, Aabb bounds);
+    ~SolidBox();
+    SolidBox(const SolidBox &) = delete;
+    SolidBox &operator=(const SolidBox &) = delete;
+
+    [[nodiscard]] Aabb bounds() const noexcept { return bounds_; }
+    // Returns false without moving if the swept volume intersects protected bounds.
+    [[nodiscard]] bool translate_to(Vec3 minimum, std::span<const Aabb> keepClear = {});
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    Aabb bounds_;
 };
 
 struct MotorInput {
     Vec3 direction{};         // World-space X/Z intent; length is clamped to one.
     bool jump_pressed{false}; // An edge, consumed once by the calling fixed loop.
     bool sprint{};
+    float swim_axis{}; // Held vertical input: +1 ascends and -1 dives.
+    float swim_look{}; // Vertical component of forward/back stroke.
 };
 
 struct MotorMovementGuard {
     void *context{};
     bool (*allows)(void *context, Vec3 current, Vec3 destination, float capsule_radius){};
+};
+
+struct MotorMedium {
+    float speed_scale{1.F};
+    std::optional<float> vertical_target;
+    float walk_scale{1.F};
+    float move_multiplier{1.F};
+    float jump_height_multiplier{1.F};
 };
 
 class CharacterMotor {
@@ -67,7 +99,7 @@ class CharacterMotor {
     CharacterMotor &operator=(const CharacterMotor &) = delete;
 
     void fixed_step(const MotorInput &input, float dt = 1.0F / 120.0F,
-                    MotorMovementGuard guard = {});
+                    MotorMovementGuard guard = {}, MotorMedium medium = {});
     // Collision-safe reset: leaves all state unchanged if destination is blocked.
     [[nodiscard]] bool teleport(Vec3 feet);
     void add_impulse(Vec3 delta_velocity);

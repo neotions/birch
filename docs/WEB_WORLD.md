@@ -14,7 +14,7 @@ cmake --build build/web --target birch_world_web
 emrun --no-browser --hostname 127.0.0.1 --port 8080 build/web/index.html
 ```
 
-Open `http://127.0.0.1:8080/` for the realm picker, `?world` for Peaceful Realm, `?xtreme` for XTREME Mode, or `http://127.0.0.1:8080/?mini` for the four crossroads columns. Click **Play** to capture the mouse. Use WASD to move, Space to jump, and E to water a plant under the crosshair. Escape pauses and releases the mouse. F6 starts or downloads a CSV trace, and F7 marks a frame. The pause menu also has trace controls. Download a recording before closing the tab.
+Open `http://127.0.0.1:8080/` for the realm picker, `?world` for Peaceful Realm, `?xtreme` for XTREME Mode, or `http://127.0.0.1:8080/?mini` for the four crossroads columns. Click **Play** to capture the mouse. Use WASD to move, Space to jump, and F to water a plant under the crosshair. Escape pauses and releases the mouse. F6 starts or downloads a CSV trace, and F7 marks a frame. The pause menu also has trace controls. Download a recording before closing the tab.
 
 ## Hosting
 

@@ -1,0 +1,317 @@
+#pragma once
+
+#include "birch/column_runtime.hpp"
+#include "section_mesh.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <map>
+#include <set>
+
+namespace birch::detail {
+
+// The first moving liquid is a finite, monotone fill over immutable terrain.
+// Solving independently of streamed columns makes the session state stable
+// across eviction and keeps the outcome independent of worker completion order.
+class LiquidFlow {
+  public:
+    explicit LiquidFlow(const WorldDefinition &definition)
+        : definition_(definition), source_(definition.liquid_source()) {
+        if (source_ && definition_.liquid_space(source_->cell) == LiquidSpace::flowable) {
+            spread(source_->cell, source_->cell, maxRun);
+            rebuild(sectionOf(source_->cell));
+            dirty_.clear();
+        }
+    }
+
+    void advance() {
+        if (frontier_.empty())
+            return;
+        const auto previousEnd = flowEnd_;
+        const auto previousOutlet = outlet_;
+        // The same amount of work can be performed per fixed tick during replay.
+        for (int i = 0; i < workPerStep && !frontier_.empty(); ++i) {
+            const auto cell = frontier_.front();
+            frontier_.pop_front();
+            queued_.erase(cell);
+            ++visits_;
+            const auto below = offset(cell, {0, -1, 0});
+            const auto destination = definition_.liquid_space(below);
+            if (destination != LiquidSpace::blocked) {
+                visit(cell, below, destination, maxRun);
+                continue;
+            }
+            const auto remaining = water_.at(cell).remaining;
+            if (!remaining)
+                continue;
+            for (const auto direction : horizontal) {
+                const auto next = offset(cell, direction);
+                visit(cell, next, definition_.liquid_space(next), remaining - 1);
+            }
+        }
+        for (const auto section : dirty_)
+            rebuild(section);
+        dirty_.clear();
+        if (flowEnd_ != previousEnd || outlet_ != previousOutlet)
+            rebuild_fleck_path();
+    }
+
+    [[nodiscard]] std::optional<MaterialId> material_at(CellCoord cell) const {
+        if (source_ && water_.contains(cell))
+            return source_->material;
+        return {};
+    }
+
+    [[nodiscard]] std::optional<float> surface_at(CellCoord cell) const {
+        if (!source_ || !water_.contains(cell))
+            return {};
+        while (water_.contains(offset(cell, {0, 1, 0})))
+            ++cell.y;
+        return (static_cast<float>(cell.y) + surfaceFraction) * kWorldVoxelSize;
+    }
+
+    template <class Resident>
+    void append(std::vector<DrawVertex> &out, Resident resident) const {
+        for (const auto &[key, section] : sections_) {
+            const CellCoord origin{key.x * kSectionSize, key.y * kSectionSize, key.z * kSectionSize};
+            if (resident(columnOf(origin)))
+                out.insert(out.end(), section.vertices.begin(), section.vertices.end());
+        }
+    }
+
+    template <class Resident>
+    void append_flecks(std::vector<DrawVertex> &out, double seconds, Resident resident) const {
+        if (fleckPath_.empty() || !std::isfinite(seconds) || seconds < 0)
+            return;
+        constexpr Color pale{.70F, .82F, .71F, .64F};
+        // Flecks use diffuse lighting on the existing translucent pass.
+        constexpr Vec3 normal{0, .82F, -.57F};
+        constexpr std::size_t maxFlecks = 24;
+        const float duration = fleckPath_.back().end;
+        const auto count = std::min(maxFlecks, static_cast<std::size_t>(std::ceil(duration / 1.7F)));
+        for (std::size_t i = 0; i < count; ++i) {
+            const double delay = duration * static_cast<double>(i) / static_cast<double>(count);
+            const float phase = static_cast<float>(std::fmod(seconds + delay, duration));
+            const auto segment = std::upper_bound(fleckPath_.begin(), fleckPath_.end(), phase,
+                [](float time, const FleckSegment &piece) { return time < piece.end; });
+            if (segment == fleckPath_.end())
+                continue;
+            const float start = segment == fleckPath_.begin() ? 0.F : (segment - 1)->end;
+            const float t = (phase - start) / (segment->end - start);
+            const auto span = segment->to - segment->from;
+            const auto center = segment->from + span * t;
+            const auto cells = center / kWorldVoxelSize;
+            const CellCoord at{static_cast<std::int64_t>(std::floor(cells.x)),
+                               static_cast<std::int64_t>(std::floor(cells.y)),
+                               static_cast<std::int64_t>(std::floor(cells.z))};
+            if (!resident(columnOf(at)))
+                continue;
+
+            auto tint = pale;
+            tint.a *= std::min({1.F, phase / .45F, (duration - phase) / .90F});
+            const auto heading = span.x != 0.F || span.z != 0.F
+                                     ? normalized(Vec3{span.x, 0, span.z}) : Vec3{0, 0, 1};
+            const auto tip = heading * (.045F + .006F * static_cast<float>(i % 3));
+            const auto side = Vec3{heading.z, 0, -heading.x} * .023F;
+            const std::array corners{center - tip, center + side, center + tip, center - side};
+            for (const auto index : kTriangleCorners)
+                out.push_back({corners[index], normal, tint});
+        }
+    }
+
+    void enable_flow_sounds() {
+        collectFlowSounds_ = true;
+        if (flowEnd_)
+            rebuild_fleck_path();
+    }
+
+    [[nodiscard]] std::span<const SoundSource> flow_sounds() const noexcept {
+        return std::span{flowSounds_}.first(flowSoundCount_);
+    }
+
+    void add_stats(ColumnRuntimeStats &stats) const noexcept {
+        stats.liquid_cells = water_.size();
+        stats.liquid_frontier = frontier_.size();
+        stats.liquid_visits = visits_;
+        stats.liquid_remeshes = remeshes_;
+        stats.liquid_reached_receiver = outlet_.has_value();
+    }
+
+  private:
+    static constexpr unsigned maxRun = 24;
+    static constexpr int workPerStep = 12;
+    static constexpr std::size_t maxCells = 2048;
+    static constexpr float surfaceFraction = .65F;
+    static constexpr std::array<CellCoord, 4> horizontal{{{0, 0, 1}, {1, 0, 0},
+                                                          {0, 0, -1}, {-1, 0, 0}}};
+
+    struct Section {
+        std::vector<CellCoord> cells;
+        std::vector<DrawVertex> vertices;
+    };
+
+    struct WetCell {
+        unsigned remaining;
+        CellCoord parent;
+        unsigned distance;
+    };
+
+    struct FleckSegment {
+        Vec3 from, to;
+        float end;
+    };
+
+    void visit(CellCoord from, CellCoord cell, LiquidSpace space, unsigned remaining) {
+        if (space == LiquidSpace::receivingWater && !outlet_) {
+            outlet_ = cell;
+            flowEnd_ = from;
+        } else if (space == LiquidSpace::flowable) {
+            spread(from, cell, remaining);
+        }
+    }
+
+    void spread(CellCoord from, CellCoord cell, unsigned remaining) {
+        const auto existing = water_.find(cell);
+        if (existing != water_.end()) {
+            if (existing->second.remaining >= remaining)
+                return;
+            existing->second.remaining = remaining;
+        } else {
+            if (water_.size() == maxCells)
+                return;
+            const unsigned distance = from == cell ? 0U : water_.at(from).distance + 1U;
+            water_.emplace(cell, WetCell{remaining, from, distance});
+            if (!outlet_ && (!flowEnd_ || cell.y < flowEnd_->y ||
+                             (cell.y == flowEnd_->y && distance > water_.at(*flowEnd_).distance)))
+                flowEnd_ = cell;
+
+            const auto section = sectionOf(cell);
+            sections_[section].cells.push_back(cell);
+            for (int y = -1; y <= 1; ++y) {
+                // A new cell can cover a face at its height or close the gap in a drop above it.
+                mark_dirty(offset(cell, {0, y, 0}));
+                for (const auto direction : horizontal)
+                    mark_dirty(offset(cell, {direction.x, y, direction.z}));
+            }
+        }
+        if (queued_.insert(cell).second)
+            frontier_.push_back(cell);
+    }
+
+    void mark_dirty(CellCoord cell) {
+        const auto key = sectionOf(cell);
+        if (sections_.contains(key))
+            dirty_.insert(key);
+    }
+
+    void rebuild(SectionCoord key) {
+        auto &section = sections_.at(key);
+        section.vertices.clear();
+        ++remeshes_;
+        for (const auto cell : section.cells) {
+            const float top = water_.contains(offset(cell, {0, 1, 0})) ? 1.F : surfaceFraction;
+            for (unsigned face = 0; face < kFaceDirections.size(); ++face) {
+                if (face == 3)
+                    continue;
+                const auto neighbor = offset(cell, kFaceDirections[face]);
+                // Propagation may reject an air cell outside the channel. Meshing uses
+                // the actual terrain material to hide faces against banks and pond water.
+                if (water_.contains(neighbor) ||
+                    definition_.materials()[definition_.material(neighbor)].visible)
+                    continue;
+
+                const bool exposedDrop = face != 2 &&
+                    water_.contains(offset(neighbor, {0, -1, 0}));
+                const float bottom = exposedDrop ? surfaceFraction - 1.F : 0.F;
+                const auto under = offset(cell, {0, -1, 0});
+                const bool againstLedge = exposedDrop &&
+                    definition_.materials()[definition_.material(under)].solid;
+                for (const auto index : kTriangleCorners) {
+                    const auto p = kFaceCorners[face][index];
+                    const Vec3 position{static_cast<float>(cell.x + static_cast<int>(p.x)),
+                                        static_cast<float>(cell.y) + (p.y == 1.F ? top : bottom),
+                                        static_cast<float>(cell.z + static_cast<int>(p.z))};
+                    // Tuck the foot of a cascade just into the downstream water so it
+                    // meets the lower surface without sharing a plane with the solid step.
+                    const auto inset = againstLedge && p.y == 0.F ? .012F : 0.F;
+                    section.vertices.push_back({position * kWorldVoxelSize + kFaceNormals[face] * inset,
+                                                kFaceNormals[face], source_->color});
+                }
+            }
+        }
+    }
+
+    void rebuild_fleck_path() {
+        fleckPath_.clear();
+        flowSoundCount_ = 0;
+        if (!flowEnd_)
+            return;
+        std::vector<CellCoord> path;
+        for (auto cell = *flowEnd_;; cell = water_.at(cell).parent) {
+            path.push_back(cell);
+            if (cell == source_->cell)
+                break;
+        }
+
+        const auto center = [](CellCoord cell, float height) {
+            return Vec3{static_cast<float>(cell.x) + .5F, static_cast<float>(cell.y) + height,
+                        static_cast<float>(cell.z) + .5F} * kWorldVoxelSize;
+        };
+        float time = 0.F;
+        auto last = center(path.back(), surfaceFraction - .035F);
+        Vec3 heading{0, 0, 1};
+        const auto append = [&](Vec3 next, float speed) {
+            time += std::sqrt(lengthSquared(next - last)) / speed;
+            fleckPath_.push_back({last, next, time});
+            last = next;
+        };
+        // First-arrival parents point upstream in the actual fill graph. They are
+        // retained for the visuals only and never affect the frontier or the water level.
+        for (auto it = path.rbegin() + 1; it != path.rend(); ++it) {
+            const auto next = center(*it, surfaceFraction - .035F);
+            const bool drop = it->y < (it - 1)->y;
+            if (!drop)
+                heading = normalized(next - last);
+            if (collectFlowSounds_) {
+                // One wash and at most one drop per 12 m horizontal region.
+                // The anchor is a wet member of the same first-arrival flow path.
+                const auto regionX = static_cast<std::uint64_t>(it->x / 36);
+                const auto regionZ = static_cast<std::uint64_t>(it->z / 36);
+                const auto region = (regionX << 24U) | regionZ;
+                const auto addSound = [&](SoundCue cue, float gain) {
+                    const auto key = 16U + region * 2U + (cue == SoundCue::drop ? 1U : 0U);
+                    const auto populated = std::span{flowSounds_}.first(flowSoundCount_);
+                    if (flowSoundCount_ < flowSounds_.size() &&
+                        std::none_of(populated.begin(), populated.end(),
+                                     [key](const auto &source) { return source.key == key; }))
+                        flowSounds_[flowSoundCount_++] = {key, next, cue, gain};
+                };
+                addSound(SoundCue::creek, .7F);
+                if (drop)
+                    addSound(SoundCue::drop, .9F);
+            }
+            append(next, drop ? 1.9F : .84F);
+        }
+        if (outlet_) {
+            append(center(*outlet_, .94F), 1.9F);
+            append(last + heading * .10F, .15F);
+        }
+    }
+
+    const WorldDefinition &definition_;
+    const std::optional<LiquidSource> source_;
+    std::map<CellCoord, WetCell> water_;
+    std::optional<CellCoord> flowEnd_, outlet_;
+    std::vector<FleckSegment> fleckPath_;
+    std::array<SoundSource, 8> flowSounds_{};
+    std::size_t flowSoundCount_{};
+    bool collectFlowSounds_{};
+    std::deque<CellCoord> frontier_;
+    std::set<CellCoord> queued_;
+    std::map<SectionCoord, Section> sections_;
+    std::set<SectionCoord> dirty_;
+    std::size_t visits_{}, remeshes_{};
+};
+
+} // namespace birch::detail

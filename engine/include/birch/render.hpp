@@ -1,6 +1,8 @@
 #pragma once
 #include "birch/draw_vertex.hpp"
+#include "birch/render_settings.hpp"
 #include "birch/world.hpp"
+#include "birch/weather.hpp"
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -16,6 +18,7 @@ struct CameraView {
     float fov_deg = 78;
     float far_distance = 450;
     float haze_scale = 1;
+    Atmosphere atmosphere{};
 };
 struct DrawList {
     enum class TextStyle { legacy, modern, nunito = modern };
@@ -30,7 +33,8 @@ struct DrawList {
 class Renderer {
   public:
     Renderer(const std::string &title, const std::filesystem::path &shader_path, int width = 1440,
-             int height = 900);
+             int height = 900, bool weather = false,
+             Antialiasing antialiasing = Antialiasing::msaa4);
     ~Renderer();
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
@@ -39,19 +43,35 @@ class Renderer {
     // Owner-thread terrain adoption. Work stays invisible until all sections
     // upload and the column is published. Removal also cancels staged work.
     void begin_terrain_column(ColumnCoord column, std::size_t vertexCount);
+    // Each upload contains either opaque or translucent triangles, classified by alpha.
     void upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
                                 Vec3 center, float halfSize);
     void publish_terrain_column(ColumnCoord column);
     void remove_terrain_column(ColumnCoord column) noexcept;
+    // Replacement uses a second buffer, charged alongside the live one.
+    // Publish only after all sections have uploaded; cancellation keeps the old draw.
+    [[nodiscard]] constexpr bool supports_terrain_replacement() const noexcept { return true; }
+    void begin_terrain_replacement(ColumnCoord column, std::size_t vertexCount);
+    void upload_terrain_replacement_section(ColumnCoord column, std::span<const DrawVertex> vertices,
+                                            Vec3 center, float halfSize);
+    void publish_terrain_replacement(ColumnCoord column) noexcept;
+    void cancel_terrain_replacement(ColumnCoord column) noexcept;
     void upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices, Aabb bounds);
     void set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges);
     void remove_distant_patch(ColumnCoord first) noexcept;
     // Staged and published vertex buffer payload. SDL manages in-flight copies.
     std::size_t streamed_terrain_bytes() const noexcept;
-    void draw(const CameraView &, const DrawList &scene, const DrawList &ui);
+    // Foreground is screen-space scene geometry (e.g. held objects), in pixels.
+    // It ignores world depth, but is resolved with the world before the HUD is drawn.
+    void draw(const CameraView &, const DrawList &scene, const DrawList &ui,
+              std::span<const DrawVertex> translucent = {},
+              std::span<const DrawVertex> clouds = {},
+              std::span<const DrawVertex> foreground = {});
     void capture(const std::filesystem::path &file);
     int width() const noexcept;
     int height() const noexcept;
+    // Applies at a frame boundary; existing resources stay valid if creation fails.
+    void set_antialiasing(Antialiasing mode);
     int antialias_samples() const noexcept;
     std::size_t triangles() const noexcept;
     const char *driver() const noexcept;

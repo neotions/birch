@@ -24,7 +24,11 @@ const context = vm.createContext({
 element('world').getContext = () => ({getExtension:() => null});
 let controller = readFileSync(new URL('../web/play.js', import.meta.url), 'utf8');
 controller = controller.replace(/^import[^\n]*\n/, '');
+const project = readFileSync(new URL('../CMakeLists.txt', import.meta.url), 'utf8');
+const version = 'Birch ' + project.match(/project\(birch VERSION ([\d.]+)/)[1] + ' Alpha';
+element('version').textContent = version;
 vm.runInContext(controller, context);
+assert.equal(element('version').textContent, version);
 vm.runInContext(`playing = true; previous = 300;
     hud(true, "Marigold", "Stage 5", 1, "X 1.0  Y 2.0  Z 3.0 m", "");`, context);
 assert.equal(element('name').textContent, 'Marigold');
@@ -39,6 +43,11 @@ assert.match(element('diagnostics').textContent, /adapter not disclosed/);
 assert.equal(element('water-action').hidden, true);
 handlers.get('keydown')({code:'F3', preventDefault(){}});
 assert.equal(element('diagnostics').hidden, true);
+element('show-fps').checked = false;
+element('show-fps').onchange();
+assert.equal(element('fps').hidden, true);
+assert.equal(element('coordinates').hidden, false);
+assert.equal(element('version').hidden, false);
 const submitView = () => element('view-settings').onsubmit({preventDefault(){}});
 const activeDistance = () => vm.runInContext('settings.distance', context);
 const select = (id, value) => {
@@ -46,7 +55,7 @@ const select = (id, value) => {
     element(id).onchange();
 };
 assert.equal(activeDistance(), 450);
-for (const v of ['24','48','96','450','1024','2048']) {
+for (const v of ['24','48','96','450','1024','2048','4096','8192']) {
     select('distance-choice', v);
     assert.equal(activeDistance(), Number(v));
     assert.match(element('distance-hint').textContent, new RegExp(v + ' m applied'));
@@ -55,10 +64,10 @@ for (const v of ['24','48','96','450','1024','2048']) {
 select('distance-choice', 'custom');
 assert.equal(element('distance').disabled, false);
 assert.equal(element('apply-custom').hidden, false);
-for (const value of ['','23','2049','96.5','3e2','+24',' 96','96m']) {
+for (const value of ['','23','8193','96.5','3e2','+24',' 96','96m']) {
     element('distance').value = value;
     submitView();
-    assert.equal(activeDistance(), 2048);
+    assert.equal(activeDistance(), 8192);
     assert.equal(element('distance').attributes['aria-invalid'], 'true');
 }
 element('distance').value = '327';
@@ -76,4 +85,18 @@ select('resolution-choice', 'auto');
 assert.equal(vm.runInContext('settings.width', context), 0);
 select('distance-choice', '450');
 assert.equal(element('apply-custom').hidden, true);
-console.log('Browser HUD and display dropdown contracts passed.');
+const event = code => ({code, repeat:false, preventDefault() {}});
+handlers.get('keydown')(event('KeyC'));
+assert.equal(vm.runInContext("keys.has('KeyC')", context), true);
+handlers.get('keyup')(event('KeyC'));
+assert.equal(vm.runInContext("keys.has('KeyC')", context), false);
+const keyDown = handlers.get('keydown');
+keyDown(event('KeyE'));
+assert.equal(vm.runInContext('water', context), false);
+keyDown({...event('KeyF'), repeat:true});
+assert.equal(vm.runInContext('water', context), false);
+keyDown(event('KeyF'));
+assert.equal(vm.runInContext('water', context), true);
+assert.match(readFileSync(new URL('../web/index.html', import.meta.url), 'utf8'),
+    /id="water-action" hidden><kbd>F<\/kbd> Water/);
+console.log('Browser HUD, display dropdown, dive and interact input checks passed.');

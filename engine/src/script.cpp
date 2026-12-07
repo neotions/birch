@@ -1,5 +1,6 @@
 #include "birch/script.hpp"
 #include "birch/path.hpp"
+#include "birch/weather.hpp"
 #ifndef SOL_ALL_SAFETIES_ON
 #define SOL_ALL_SAFETIES_ON 1
 #endif
@@ -92,7 +93,93 @@ std::string string(const sol::table &table, const char *field) {
         throw ScriptError(std::string("E_SCRIPT_RESULT: string exceeds 256 bytes: ") + field);
     return result;
 }
+#include "shovel_content_parse.inl"
 } // namespace
+
+PlayerContent load_player_content(const std::filesystem::path &source) {
+    std::ifstream input(source, std::ios::binary);
+    if (!input)
+        throw ScriptError("E_SCRIPT_IO: cannot open " + path_to_utf8(source));
+    std::string text(16385, '\0');
+    input.read(text.data(), static_cast<std::streamsize>(text.size()));
+    if (input.gcount() >= static_cast<std::streamsize>(text.size()) || input.bad())
+        throw ScriptError("E_SCRIPT_LIMIT: invalid or oversized player definitions");
+    text.resize(static_cast<std::size_t>(input.gcount()));
+
+    Limits limits;
+    const std::unique_ptr<lua_State, decltype(&lua_close)> owner(make_state(limits), lua_close);
+    sol::state_view lua(owner.get()); // Data only. No standard libraries or engine callbacks.
+    auto loaded = lua.load(text, "@" + path_to_utf8(source), sol::load_mode::text);
+    if (!loaded.valid()) {
+        const sol::error error = loaded;
+        throw ScriptError("E_SCRIPT_COMPILE: " + std::string(error.what()));
+    }
+    const auto entry = loaded.get<sol::protected_function>();
+    HookGuard guard(owner.get(), limits);
+    const auto result = entry();
+    check(result, "player definitions");
+    const auto root = result.get<sol::object>();
+    if (root.get_type() != sol::type::table)
+        throw ScriptError("E_SCRIPT_RESULT: expected player definitions table");
+    const auto readTable = [](const sol::object &value) {
+        if (value.get_type() != sol::type::table)
+            throw ScriptError("E_SCRIPT_RESULT: expected player definition table");
+        return value.as<sol::table>();
+    };
+    const auto definitions = root.as<sol::table>();
+    const auto health = readTable(definitions.raw_get<sol::object>("player_health"));
+    PlayerContent content;
+    content.health.minimum = static_cast<float>(number(health, "minimum", 0, 1000));
+    content.health.maximum = static_cast<float>(number(health, "maximum", content.health.minimum + 1., 1000));
+    content.health.initial = static_cast<float>(number(health, "initial", content.health.minimum,
+                                                       content.health.maximum));
+    const auto items = readTable(definitions.raw_get<sol::object>("items"));
+    if (items.size() > 8)
+        throw ScriptError("E_SCRIPT_LIMIT: more than eight Laboratory items");
+    for (std::size_t i = 1; i <= items.size(); ++i) {
+        const auto item = readTable(items.raw_get<sol::object>(i));
+        auto id = string(item, "id");
+        auto name = string(item, "name");
+        if (id.empty() || name.empty() || name.size() > 36 ||
+            std::ranges::any_of(content.items, [&](const auto &other) { return other.id == id; }))
+            throw ScriptError("E_SCRIPT_RESULT: invalid or duplicate item identity");
+        if (auto tool = terrain_tool_definition(item)) {
+            content.items.push_back({std::move(id), std::move(name), 0.F, 1.F, 0, std::move(tool)});
+            continue;
+        }
+        const auto duration = integer(item, "duration_seconds", 120);
+        content.items.push_back({
+            std::move(id), std::move(name), static_cast<float>(number(item, "restore_health", 0, 1000)),
+            static_cast<float>(number(item, "move_multiplier", .25, 2.0)),
+            static_cast<std::uint32_t>(duration * kWorldTicksPerSecond),
+        });
+    }
+    const auto manifest = definitions.raw_get<sol::object>("effects");
+    if (manifest.get_type() != sol::type::lua_nil) {
+        const auto effects = readTable(manifest);
+        if (effects.size() > 8)
+            throw ScriptError("E_SCRIPT_LIMIT: more than eight authored buffs");
+        for (std::size_t i = 1; i <= effects.size(); ++i) {
+            const auto record = readTable(effects.raw_get<sol::object>(i));
+            auto id = string(record, "id");
+            auto name = string(record, "name");
+            const auto key = string(record, "attribute");
+            const auto duration = integer(record, "duration_seconds", 120);
+            const auto attribute = key == "move" ? Attribute::move : key == "jump" ? Attribute::jump :
+                                   key == "breath" ? Attribute::breath : Attribute::count;
+            if (id.empty() || name.empty() || name.size() > 24 || duration == 0 ||
+                attribute == Attribute::count ||
+                std::ranges::any_of(content.effects, [&](const auto &buff) { return buff.id == id; }) ||
+                std::ranges::any_of(content.items, [&](const auto &item) { return item.id == id; }))
+                throw ScriptError("E_SCRIPT_RESULT: invalid or duplicate buff definition");
+            content.effects.push_back({std::move(id), std::move(name), attribute,
+                static_cast<float>(number(record, "multiplier", 1.01, 4.0)),
+                static_cast<std::uint32_t>(duration * kWorldTicksPerSecond)});
+        }
+    }
+    return content;
+}
+
 struct ScriptRuntime::Impl {
     Limits limits;
     std::unique_ptr<lua_State, decltype(&lua_close)> owner;

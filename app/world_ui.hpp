@@ -1,54 +1,44 @@
 #pragma once
 
-#include "birch/render.hpp"
-
-#include <algorithm>
-#include <array>
-#include <cmath>
+#include "birch/ui_style.hpp"
 
 namespace birch::app {
 
-// Small fixed-size rounded polygons in the existing native UI pass. Browser
-// uses its own backdrop blur; this native fallback never samples scene pixels.
-inline void hud_rounded_fill(DrawList &ui, float x, float y, float w, float h, float radius,
-                             Color color) {
-    if (w <= 0 || h <= 0)
-        return;
-    const float r = std::clamp(radius, 0.0F, std::min(w, h) * 0.5F);
-    if (r == 0) {
-        ui.rect(x, y, w, h, color);
-        return;
-    }
-    const Vec3 mid{x + w * .5F, y + h * .5F, 0};
-    const std::array<Vec3, 4> centers{{{x + w - r, y + r, 0},
-                                       {x + w - r, y + h - r, 0},
-                                       {x + r, y + h - r, 0},
-                                       {x + r, y + r, 0}}};
-    constexpr int segments = 4;
-    constexpr float quarterTurn = 1.57079632679F;
-    constexpr Vec3 normal{0, 0, 1};
-    auto edge = [&](int corner, int segment) {
-        const auto angle =
-            (static_cast<float>(corner) - 1.F + static_cast<float>(segment) / segments) *
-            quarterTurn;
-        return centers[static_cast<std::size_t>(corner)] +
-               Vec3{r * std::cos(angle), r * std::sin(angle), 0};
-    };
-    Vec3 previous = edge(3, segments);
-    for (int corner = 0; corner < 4; ++corner) {
-        for (int segment = 0; segment <= segments; ++segment) {
-            const auto next = edge(corner, segment);
-            ui.vertices.push_back({mid, normal, color});
-            ui.vertices.push_back({previous, normal, color});
-            ui.vertices.push_back({next, normal, color});
-            previous = next;
-        }
-    }
+using ui::bounded_fraction;
+using ui::draw_value_bar;
+using ui::hud_card;
+using ui::hud_rounded_fill;
+using ui::panelAction;
+using ui::panelBackground;
+using ui::panelBorder;
+using ui::panelInset;
+using ui::ui_neutral;
+
+inline std::string status_title(std::string_view realm, std::string_view version) {
+    return realm.empty() ? std::string{version} : std::string{realm} + " | " + std::string{version};
 }
 
-inline void hud_card(DrawList &ui, float x, float y, float w, float h) {
-    hud_rounded_fill(ui, x, y, w, h, 7, {.57F, .66F, .55F, .34F});
-    hud_rounded_fill(ui, x + 1, y + 1, w - 2, h - 2, 6, {.038F, .073F, .064F, .77F});
+inline void draw_status_hud(DrawList &ui, float width, std::string_view title,
+                            std::string_view fps = {}, std::string_view coordinates = {}) {
+    std::string readouts{fps};
+    if (!coordinates.empty()) {
+        if (!readouts.empty())
+            readouts += "  |  ";
+        readouts += coordinates;
+    }
+    constexpr float margin = 14.F, y = 14.F, requestedScale = 1.45F;
+    const auto textWidth = ui.text_width(title, requestedScale) +
+                           ui.text_width(readouts, requestedScale);
+    const auto available = std::max(1.F, width - 3.F * margin);
+    const auto scale = requestedScale * std::min(1.F, available / textWidth);
+    const auto chip = [&](float x, std::string_view text) {
+        ui.rect(x - 5.F, y - 4.F, ui.text_width(text, scale) + 10.F, 8.F * scale + 8.F,
+                panelBackground);
+        ui.text(x, y, std::string{text}, scale, {.95F, .98F, .93F, 1.F});
+    };
+    chip(margin, title);
+    if (!readouts.empty())
+        chip(width - margin - ui.text_width(readouts, scale), readouts);
 }
 
 } // namespace birch::app

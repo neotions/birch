@@ -11,7 +11,7 @@ Native Birch uses C++20, SDL3, Jolt and Lua. Windows PC is the primary target, m
 The full World should show its relief from the crossroads. Keep the house, garden, signpost, and birch on the shared Mini plaza at elevation 32. A shoulder rises beyond the plaza within the ordinary streaming radius, with the route entrance still visible from the signpost.
 
 - **Birchwood** rises onto a wooded terrace. The forester's lodge sits on a level landing at elevation 70.
-- **Alderfen** descends between enclosing slopes. Reedwater Station anchors the low ground at elevation 22. The pond spur from the main road reaches a shore at elevation 32, above the 20-voxel basin.
+- **Alderfen** descends between enclosing slopes. Reedwater Station anchors the low ground at elevation 22. The pond spur from the main road reaches a shore at elevation 32, above the 30-voxel basin.
 - **Ember Ridge** makes the biggest climb. Cairnwatch sits on an open shoulder at elevation 86, with higher rock above it and a view down the route just walked.
 
 Keep road heights in the authored waypoints. Grade a passable strip across the road width and limit steps to one voxel on the traveled surface. Give bends and structures level landings so the player can stop and look around. Keep the sharper slopes outside these strips. Verify the first view from the plaza, ascent to Cairnwatch, descent into Alderfen, and approach along the pond shore in the native tour.
@@ -29,6 +29,14 @@ Keep road heights in the authored waypoints. Grade a passable strip across the r
 - **Make acceleration optional.** Start with a clear CPU reference. Try CPU SIMD or GPU compute only for sufficiently large batches after measuring end-to-end cost, including transfers and time taken away from rendering. Verify that faster paths preserve gameplay thresholds and event order; visuals can tolerate more approximation.
 
 **First test:** Water half a garden. Run one copy with the garden loaded throughout and a second with it unloaded until the end. Compare plant stages and ordered gameplay events at the same simulation time. A mismatch means streaming has changed the simulation, or the catch-up rule is missing a dependency.
+
+### Gameplay facts and responses
+
+C++ gameplay rules register a rising or falling threshold against an entity's base attribute. The registry emits the before and after values only when a write changes the clamped value. A falling threshold is reached from strictly above it, and a rising threshold from strictly below it. Effect handlers receive applied, refreshed, suppressed, resumed, expired, and cleared facts. A waiting effect keeps its original deadline and can expire while suppressed. Removing a registry entity cancels scheduled effects and invalidates its handle.
+
+Each World step updates movement, triggers, and breath, advances the effect clock, and freezes the ordered fact batch. Producers preserve mutation order. Simultaneous effect deadlines use handle order and effect insertion order for ties. Registered C++ handlers in registration order read const state and append commands. The simulation applies the commands in order after dispatch, and any resulting facts wait for the next tick. Handlers skip stale generations. Commands that retain a handle must resolve it again at execution. Lua still supplies item and effect definitions.
+
+World registers a health threshold at zero and opts actors into the rule. The response sets the actor's Dead state once and leaves its entity present. World simulation gates live actions, and the HUD reads the result. In The Laboratory, the interaction path emits a lever press with actor and target handles. A registered handler queues changes to the lever and lamp entities, and the shared figure renderer draws their current state.
 
 ## Graphics controls and smooth frame pacing
 

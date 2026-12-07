@@ -20,8 +20,8 @@ EM_JS(void, begin_column, (int x, int z, unsigned count), {
     Module['display'].begin(x, z, count);
 });
 EM_JS(void, upload_section, (int x, int z, const void* p, unsigned bytes,
-                             float cx, float cy, float cz, float half), {
-    Module['display'].upload(x, z, HEAPU8.subarray(p, p + bytes), cx, cy, cz, half);
+                             float cx, float cy, float cz, float half, int translucent), {
+    Module['display'].upload(x, z, HEAPU8.subarray(p, p + bytes), cx, cy, cz, half, translucent);
 });
 EM_JS(void, publish_column, (int x, int z), { Module['display'].publish(x, z); });
 EM_JS(void, remove_column, (int x, int z), { Module['display'].remove(x, z); });
@@ -35,10 +35,13 @@ EM_JS(void, set_distant_ranges, (int x, int z, const void* p, unsigned pairs), {
     Module['display'].distantRanges(x, z, HEAPU32.subarray(p >>> 2, (p >>> 2) + pairs*2));
 });
 EM_JS(void, remove_distant_patch, (int x, int z), { Module['display'].removeDistant(x, z); });
-EM_JS(void, draw_frame, (const void* p, unsigned bytes, float x, float y, float z,
-                         float yaw, float pitch, float fov), {
-    Module['display'].draw(HEAPU8.subarray(p, p + bytes), x, y, z, yaw, pitch, fov);
+EM_JS(void, draw_frame, (const void* p, unsigned bytes, unsigned opaque, float x, float y, float z,
+                         float yaw, float pitch, float fov, int submerged,
+                         const void* sky, const void* clouds, unsigned cloudBytes), {
+    Module['display'].draw(HEAPU8.subarray(p, p + bytes), opaque, x, y, z, yaw, pitch, fov, submerged,
+        HEAPF32.subarray(sky >>> 2, (sky >>> 2) + 20), HEAPU8.subarray(clouds, clouds + cloudBytes));
 });
+EM_JS(float, weather_aspect, (), { return Module['display'].aspect(); });
 EM_JS(void, describe_frame, (int ready, const char* name, unsigned length, const char* detail,
                              int canWater, const char* coordinates, const char* diagnostics), {
     Module['hud'](ready, length ? UTF8ToString(name, length) : "", UTF8ToString(detail),
@@ -58,7 +61,8 @@ class WebVisuals final : public ColumnVisuals, public DistantTerrainSink {
     void upload_terrain_section(ColumnCoord c, std::span<const DrawVertex> vertices, Vec3 center,
                                 float half) override {
         upload_section(static_cast<int>(c.x), static_cast<int>(c.z), vertices.data(),
-                       vertices.size_bytes(), center.x, center.y, center.z, half);
+                       vertices.size_bytes(), center.x, center.y, center.z, half,
+                       vertices.front().color.a < 1.F);
     }
     void publish_terrain_column(ColumnCoord c) override {
         publish_column(static_cast<int>(c.x), static_cast<int>(c.z));
@@ -87,6 +91,9 @@ struct Session {
     WebVisuals visuals;
     WorldPlay play;
     DrawList figures;
+    CloudLayer cloudLayer;
+    std::vector<DrawVertex> cloudVertices;
+    float cycleWeight{};
     app::WorldTrace trace;
     int frames{};
     bool jump{}, water{};
@@ -110,11 +117,12 @@ EMSCRIPTEN_KEEPALIVE int birch_start(int mode) {
 
 EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float forward, float yaw,
                                      float pitch, float fov, int jump, int water, int reset,
-                                     int mark, int sprint, int inspect, int distance) {
+                                     int mark, int sprint, int inspect, int distance,
+                                     float swimAxis, int dayNight) {
     try {
         auto &s = *session;
         if (reset)
-            s.play.teleport(s.play.definition().spawn());
+            s.play.return_to_spawn();
         s.play.pump();
         const Vec3 aim{std::sin(yaw) * std::cos(pitch), -std::sin(pitch),
                        std::cos(yaw) * std::cos(pitch)};
@@ -126,7 +134,7 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
                             forward * std::cos(yaw) - strafe * std::sin(yaw)};
             // Limit catch-up per animation frame; keep surplus time for later frames.
             for (int i = 0; i < 12 && s.accumulator >= kWorldFixedStep; ++i) {
-                s.play.tick({move, std::exchange(s.jump, false), sprint != 0},
+                s.play.tick({move, std::exchange(s.jump, false), sprint != 0, swimAxis, aim.y * forward},
                             std::exchange(s.water, false) ? std::optional<Vec3>{aim}
                                                           : std::nullopt);
                 s.accumulator -= kWorldFixedStep;
@@ -139,22 +147,38 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
         app::draw_figures(s.figures, s.play.figures());
         const auto eye = s.play.eye();
         std::size_t transitionBytes = 0;
-        if (!s.mini) {
-            s.visuals.distant.update(s.play.definition(), eye, distance);
-            const auto bridges = s.visuals.distant.detail_bridges(s.play.definition());
+        if (s.play.definition().terrain_presentation().useExteriorLod) {
+            const TerrainViews views{s.play.definition()};
+            s.visuals.distant.update(views, eye, distance);
+            const auto bridges = s.visuals.distant.detail_bridges(views);
             s.figures.vertices.insert(s.figures.vertices.end(), bridges.begin(), bridges.end());
             transitionBytes = bridges.size_bytes();
         }
         const auto hover = playing ? s.play.hover(eye, aim) : std::nullopt;
         const auto stats = s.play.terrain().stats();
-        draw_frame(s.figures.vertices.data(), s.figures.vertices.size() * sizeof(DrawVertex), eye.x,
-                   eye.y, eye.z, yaw, pitch, fov);
+        const auto opaque = s.figures.vertices.size();
+        s.play.terrain().append_liquid_vertices(s.figures.vertices);
+        s.play.terrain().append_liquid_flecks(s.figures.vertices, s.play.time() * double{kWorldFixedStep});
+        s.cloudVertices.clear();
+        const auto calendar = s.play.calendar();
+        const auto blendStep = static_cast<float>(std::clamp(ms, 0.0, 100.0) * .0018);
+        s.cycleWeight += std::clamp((dayNight ? 1.F : 0.F) - s.cycleWeight, -blendStep, blendStep);
+        if (s.play.ready())
+            s.cloudLayer.append(s.cloudVertices, eye, aim, static_cast<float>(distance), fov,
+                                weather_aspect());
+        const auto atmosphere = sample_atmosphere(calendar.solarHour, s.cycleWeight);
+        draw_frame(s.figures.vertices.data(), s.figures.vertices.size() * sizeof(DrawVertex),
+                   opaque, eye.x, eye.y, eye.z, yaw, pitch, fov, s.play.camera_underwater(),
+                   &atmosphere, s.cloudVertices.data(), s.cloudVertices.size() * sizeof(DrawVertex));
         std::string detail = hover ? hover->detail : "";
-        constexpr std::string_view waterHint = "  E to water";
+        constexpr auto waterHint = kWorldWaterHint;
         const bool canWater = hover && hover->gardenHalf && detail.ends_with(waterHint);
         if (canWater)
             detail.resize(detail.size() - waterHint.size());
-        const auto coords = s.play.ready() ? app::hud_coordinates(s.play.position()) : "";
+        const auto coords = s.play.ready()
+                                ? app::hud_coordinates(s.play.position()) + "  |  " + app::hud_date(calendar) +
+                                      (s.play.player_dead() ? "  |  Dead" : "")
+                                : "";
         std::string diagnostics;
         if (inspect && s.play.ready()) {
             char runtime[360]{};
@@ -170,7 +194,8 @@ EMSCRIPTEN_KEEPALIVE int birch_frame(double ms, int playing, float strafe, float
                           static_cast<unsigned long long>(s.play.time()),
                           s.visuals.distant.patch_count());
             diagnostics =
-                std::string(runtime) + app::hud_garden(s.play) + "\n" + app::hud_growth_rule();
+                std::string(runtime) + app::hud_garden(s.play) + "\n" + app::hud_growth_rule() +
+                "\n" + app::hud_gameplay_event(s.play);
         }
         const auto visiblePrompt = hover && hover->showPrompt;
         describe_frame(s.play.ready(), visiblePrompt ? hover->name.data() : "",

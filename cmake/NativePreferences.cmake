@@ -1,0 +1,8 @@
+birch_declare_dependency(sqlite "birch-no-upstream-cmake")
+FetchContent_MakeAvailable(sqlite)
+add_library(birch_sqlite STATIC "${sqlite_SOURCE_DIR}/sqlite3.c")
+target_include_directories(birch_sqlite SYSTEM PUBLIC "${sqlite_SOURCE_DIR}")
+target_compile_definitions(birch_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_TEMP_STORE=3)
+add_library(birch_preferences app/preferences.cpp)
+target_link_libraries(birch_preferences PUBLIC birch_world PRIVATE birch_sqlite)
+birch_target_options(birch_preferences)

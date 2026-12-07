@@ -10,21 +10,27 @@ using birch::app::WorldSettings;
 
 TEST(WorldMenu, AcceptsWholeRenderDistancesOnlyWithinClipRange) {
     EXPECT_EQ(WorldSettings{}.renderDistance, 450);
-    for (const char *distance : {"24", "48", "96", "327", "450", "2048", "2049", "4096"}) {
+    for (const char *distance :
+         {"24", "48", "96", "327", "450", "2048", "2049", "4096", "4097", "8192"}) {
         const auto parsed = WorldSettings::parseRenderDistance(distance);
         ASSERT_TRUE(parsed);
         EXPECT_EQ(*parsed, std::stoi(distance));
     }
     for (const char *distance :
-         {"", "23", "4097", "-24", "+24", "96.5", "3e2", " 96", "96m", "9999999999999"})
+         {"", "23", "8193", "-24", "+24", "96.5", "3e2", " 96", "96m", "9999999999999"})
         EXPECT_FALSE(WorldSettings::parseRenderDistance(distance)) << distance;
+}
+
+TEST(WorldMenu, DayNightCycleStartsOff) {
+    EXPECT_FALSE(WorldSettings{}.dayNight);
 }
 
 TEST(WorldMenu, WorkerPresetsUseAvailableLogicalCoresAndLeaveHeadroom) {
     using birch::app::TerrainQuality;
     using birch::app::terrain_workers;
-    EXPECT_EQ(terrain_workers(TerrainQuality::standard, 24), 2u);
-    EXPECT_EQ(terrain_workers(TerrainQuality::high, 24), 4u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::standard, 24), 4u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::standard, 4), 2u);
+    EXPECT_EQ(terrain_workers(TerrainQuality::high, 24), 8u);
     EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 24), 12u);
     EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 128), 16u);
     EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 0), 4u);
@@ -35,9 +41,9 @@ TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
     for (const auto size : {std::array{640.F, 360.F}, std::array{1280.F, 800.F},
                             std::array{2560.F, 1440.F}, std::array{320.F, 240.F}}) {
         for (const bool pause : {false, true}) {
-            const MenuLayout menu(size[0], size[1], pause ? 9 : 6, pause ? 34.F : 55.F);
+            const MenuLayout menu(size[0], size[1], pause ? 15 : 6, pause ? 36.F : 54.F);
             ASSERT_GE(menu.x, 0);
-            ASSERT_GE(menu.y, 0);
+            ASSERT_GE(menu.y, birch::app::statusHudHeight);
             ASSERT_LE(menu.x + menu.width(), size[0]);
             ASSERT_LE(menu.y + menu.height(), size[1]);
             const float center = size[0] * .5F;
@@ -57,7 +63,7 @@ TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
 TEST(WorldMenu, AnchoredDropdownStaysInsideSheetAndUsesSameHitGeometry) {
     for (const auto size :
          {std::array{320.F, 240.F}, std::array{640.F, 360.F}, std::array{1280.F, 800.F}}) {
-        const MenuLayout menu(size[0], size[1], 9, 36.F);
+        const MenuLayout menu(size[0], size[1], 15, 36.F);
         for (int row : {2, 3, 4, 5, 8}) {
             const birch::app::DropdownLayout popup(menu, row, 7);
             EXPECT_GE(popup.y, menu.y);

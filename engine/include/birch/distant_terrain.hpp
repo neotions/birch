@@ -1,7 +1,8 @@
 #pragma once
 
+#include "birch/chunk_streamer.hpp"
 #include "birch/draw_vertex.hpp"
-#include "birch/world_scene.hpp"
+#include "birch/terrain_views.hpp"
 
 #include <array>
 #include <map>
@@ -12,7 +13,7 @@ namespace birch {
 // 8 x 8 ordinary columns per GPU buffer. Each owns a contiguous range;
 // independently gated risers connect two coarse columns within the patch.
 inline constexpr int kMinTerrainDrawDistance = 24;
-inline constexpr int kMaxTerrainDrawDistance = 4096;
+inline constexpr int kMaxTerrainDrawDistance = 8192;
 inline constexpr int kDistantPatchSide = 8;
 inline constexpr int kDistantSampleStep = 32;
 inline constexpr std::uint32_t kDistantColumnVertices =
@@ -46,12 +47,17 @@ class DistantTerrain {
   public:
     explicit DistantTerrain(DistantTerrainSink &sink, DistantLod lod = DistantLod::alpha)
         : sink_(sink), lod_(lod) {}
-    void update(const WorldDefinition &, Vec3 observer, int distanceMetres);
+    ~DistantTerrain();
+    DistantTerrain(const DistantTerrain &) = delete;
+    DistantTerrain &operator=(const DistantTerrain &) = delete;
+    // The reader is the same immutable mount on each update; create a new
+    // presentation cache when a different mount becomes active.
+    void update(const TerrainViews &, Vec3 observer, int distanceMetres);
     void detail_published(ColumnCoord);
     void detail_removed(ColumnCoord);
     // Visual-only transition faces. The interval is invalidated by publication,
     // eviction, and replacement of coarse terrain.
-    std::span<const DrawVertex> detail_bridges(const WorldDefinition &);
+    std::span<const DrawVertex> detail_bridges(const TerrainViews &);
     std::size_t patch_count() const noexcept { return patches_.size(); }
     const DistantTerrainStats &stats() const noexcept { return stats_; }
 
@@ -77,7 +83,7 @@ class DistantTerrain {
         std::vector<std::array<float, 2>> edge_heights;
         int edge_step{};
     };
-    void adopt(const WorldDefinition &, ColumnCoord, DistantLod);
+    void adopt(const TerrainViews &, ColumnCoord, DistantLod);
     void refresh_ranges(ColumnCoord first);
     DistantTerrainSink &sink_;
     DistantLod lod_;

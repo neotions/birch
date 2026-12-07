@@ -14,10 +14,57 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 namespace birch {
 namespace {
 constexpr float pi = 3.14159265358979323846F;
+
+Antialiasing initial_antialiasing(Antialiasing mode) {
+    // Keep the existing process-local override for capture and benchmarking.
+    if (const char *hint = SDL_GetHint("BIRCH_MSAA")) {
+        if (std::strcmp(hint, "0") == 0) return Antialiasing::off;
+        if (std::strcmp(hint, "2") == 0) return Antialiasing::msaa2;
+        if (std::strcmp(hint, "4") == 0) return Antialiasing::msaa4;
+    }
+    return mode;
+}
+SDL_GPUSampleCount scene_sample_count(SDL_GPUDevice *gpu, Antialiasing mode) {
+    if (mode == Antialiasing::off)
+        return SDL_GPU_SAMPLECOUNT_1;
+    const auto supported = [gpu](SDL_GPUSampleCount count) {
+        return SDL_GPUTextureSupportsSampleCount(gpu, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                count) &&
+               SDL_GPUTextureSupportsSampleCount(gpu, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, count);
+    };
+    // Color, depth and every pipeline in a scene pass must agree. Some Vulkan
+    // devices support 4x but not 2x; test the preferred count independently.
+    if (mode == Antialiasing::msaa4 && supported(SDL_GPU_SAMPLECOUNT_4))
+        return SDL_GPU_SAMPLECOUNT_4;
+    return supported(SDL_GPU_SAMPLECOUNT_2) ? SDL_GPU_SAMPLECOUNT_2 : SDL_GPU_SAMPLECOUNT_1;
+}
+
+// Terrain keeps full position precision. Normalized byte attributes halve its GPU payload.
+struct TerrainVertex {
+    Vec3 position;
+    std::array<std::int8_t, 4> normal;
+    std::array<std::uint8_t, 4> color;
+};
+static_assert(sizeof(TerrainVertex) == 20);
+
+TerrainVertex pack_terrain_vertex(const DrawVertex &vertex) {
+    const auto normal = [](float value) {
+        return static_cast<std::int8_t>(std::round(std::clamp(value, -1.F, 1.F) * 127.F));
+    };
+    const auto color = [](float value) {
+        return static_cast<std::uint8_t>(std::clamp(value, 0.F, 1.F) * 255.F + .5F);
+    };
+    const auto alpha = vertex.color.a < 1.F ? std::min<std::uint8_t>(color(vertex.color.a), 254)
+                                           : std::uint8_t{255};
+    return {vertex.position, {normal(vertex.normal.x), normal(vertex.normal.y),
+                              normal(vertex.normal.z), 0},
+            {color(vertex.color.r), color(vertex.color.g), color(vertex.color.b), alpha}};
+}
 using Matrix = std::array<float, 16>;
 // Matches GLSL std140 Frame and MSL Frame in engine/shaders. Both backends use
 // one vertex uniform buffer at slot 0 and a column-major matrix.
@@ -28,6 +75,7 @@ struct alignas(16) FrameUniforms {
 static_assert(sizeof(FrameUniforms) == 96);
 static_assert(offsetof(FrameUniforms, eye) == 64);
 static_assert(offsetof(FrameUniforms, params) == 80);
+static_assert(sizeof(Atmosphere) == 80);
 static_assert(sizeof(DrawVertex) == 40);
 static_assert(offsetof(DrawVertex, normal) == 12);
 static_assert(offsetof(DrawVertex, color) == 24);
@@ -37,17 +85,20 @@ struct ShaderBackend {
     SDL_GPUShaderFormat format;
     const char *vertexFile, *fragmentFile;
     const char *vertexEntry, *fragmentEntry;
+    const char *weatherFile, *weatherEntry;
 };
 #if defined(SDL_PLATFORM_MACOS)
 // SDL compiles the shipped MSL source with Metal at runtime; no Vulkan loader,
 // MoltenVK, external shader translator or developer tools are needed to play.
 constexpr ShaderBackend nativeBackend{"metal",       SDL_GPU_SHADERFORMAT_MSL, "scene.metal",
-                                      "scene.metal", "birch_vertex",           "birch_fragment"};
+                                      "scene.metal", "birch_vertex", "birch_fragment",
+                                      "scene.metal", "birch_weather_fragment"};
 #else
 // Windows and Linux intentionally use Vulkan. Advertising DXIL/DXBC here would
 // allow SDL to select D3D12, for which Birch does not ship shader artifacts.
 constexpr ShaderBackend nativeBackend{
-    "vulkan", SDL_GPU_SHADERFORMAT_SPIRV, "scene.vert.spv", "scene.frag.spv", "main", "main"};
+    "vulkan", SDL_GPU_SHADERFORMAT_SPIRV, "scene.vert.spv", "scene.frag.spv", "main", "main",
+    "scene_weather.frag.spv", "main"};
 #endif
 Matrix multiply(const Matrix &a, const Matrix &b) {
     Matrix c{};
@@ -258,10 +309,23 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
 struct Renderer::Impl {
     SDL_Window *window = nullptr;
     SDL_GPUDevice *gpu = nullptr;
-    SDL_GPUGraphicsPipeline *worldPipeline = nullptr, *skyPipeline = nullptr, *uiPipeline = nullptr;
+    SDL_GPUShader *vertexShader = nullptr, *fragmentShader = nullptr;
+    SDL_GPUGraphicsPipeline *worldPipeline = nullptr, *translucentPipeline = nullptr;
+    bool weather = false;
+    SDL_GPUGraphicsPipeline *terrainPipeline = nullptr, *terrainWaterPipeline = nullptr;
+    SDL_GPUGraphicsPipeline *skyPipeline = nullptr, *foregroundPipeline = nullptr;
+    SDL_GPUGraphicsPipeline *uiPipeline = nullptr;
     SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUBuffer *terrain = nullptr, *dynamic = nullptr;
     SDL_GPUTransferBuffer *transfer = nullptr;
+    // Keep a bounded number of terrain copies in flight, reusing their upload memory.
+    struct TerrainUpload {
+        SDL_GPUTransferBuffer *buffer = nullptr;
+        SDL_GPUFence *fence = nullptr;
+        Uint32 capacity = 0;
+    };
+    std::array<TerrainUpload, 4> terrainUploads{};
+    std::size_t nextTerrainUpload = 0;
     SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
     SDL_GPUTexture *fontCoverage = nullptr;
     SDL_GPUSampler *fontSampler = nullptr;
@@ -280,12 +344,16 @@ struct Renderer::Impl {
             SDL_ReleaseGPUBuffer(device, buffer);
         }
     };
-    struct TerrainColumn {
-        explicit TerrainColumn(SDL_GPUDevice *device) : buffer(nullptr, BufferRelease{device}) {}
+    struct TerrainPayload {
+        explicit TerrainPayload(SDL_GPUDevice *device) : buffer(nullptr, BufferRelease{device}) {}
         std::unique_ptr<SDL_GPUBuffer, BufferRelease> buffer;
         Uint32 vertexCount = 0, uploaded = 0;
         bool published = false;
-        std::vector<Range> ranges;
+        std::vector<Range> ranges, translucent;
+    };
+    struct TerrainColumn : TerrainPayload {
+        using TerrainPayload::TerrainPayload;
+        std::unique_ptr<TerrainPayload> replacement;
     };
     std::vector<Range> ranges;
     struct DistantPatch {
@@ -313,6 +381,12 @@ struct Renderer::Impl {
                 SDL_ReleaseGPUBuffer(gpu, dynamic);
             if (transfer)
                 SDL_ReleaseGPUTransferBuffer(gpu, transfer);
+            for (auto &upload : terrainUploads) {
+                if (upload.fence)
+                    SDL_ReleaseGPUFence(gpu, upload.fence);
+                if (upload.buffer)
+                    SDL_ReleaseGPUTransferBuffer(gpu, upload.buffer);
+            }
             if (fontSampler)
                 SDL_ReleaseGPUSampler(gpu, fontSampler);
             if (fontCoverage)
@@ -325,10 +399,22 @@ struct Renderer::Impl {
                 SDL_ReleaseGPUTexture(gpu, depth);
             if (worldPipeline)
                 SDL_ReleaseGPUGraphicsPipeline(gpu, worldPipeline);
+            if (translucentPipeline)
+                SDL_ReleaseGPUGraphicsPipeline(gpu, translucentPipeline);
+            if (terrainPipeline)
+                SDL_ReleaseGPUGraphicsPipeline(gpu, terrainPipeline);
+            if (terrainWaterPipeline)
+                SDL_ReleaseGPUGraphicsPipeline(gpu, terrainWaterPipeline);
             if (skyPipeline)
                 SDL_ReleaseGPUGraphicsPipeline(gpu, skyPipeline);
+            if (foregroundPipeline)
+                SDL_ReleaseGPUGraphicsPipeline(gpu, foregroundPipeline);
             if (uiPipeline)
                 SDL_ReleaseGPUGraphicsPipeline(gpu, uiPipeline);
+            if (vertexShader)
+                SDL_ReleaseGPUShader(gpu, vertexShader);
+            if (fragmentShader)
+                SDL_ReleaseGPUShader(gpu, fragmentShader);
             if (window)
                 SDL_ReleaseWindowFromGPUDevice(gpu, window);
             SDL_DestroyGPUDevice(gpu);
@@ -338,7 +424,7 @@ struct Renderer::Impl {
         SDL_Quit();
     }
     SDL_GPUShader *shader(const std::filesystem::path &p, SDL_GPUShaderStage stage,
-                          const char *entrypoint) {
+                          const char *entrypoint, bool weatherFragment = false) {
         auto b = bytes(p);
         if (b.empty())
             throw std::runtime_error("BIRCH_ASSET: empty shader " + path_to_utf8(p));
@@ -348,7 +434,7 @@ struct Renderer::Impl {
         s.entrypoint = entrypoint;
         s.format = nativeBackend.format;
         s.stage = stage;
-        s.num_uniform_buffers = stage == SDL_GPU_SHADERSTAGE_VERTEX ? 1 : 0;
+        s.num_uniform_buffers = stage == SDL_GPU_SHADERSTAGE_VERTEX || weatherFragment ? 1 : 0;
         s.num_samplers = stage == SDL_GPU_SHADERSTAGE_FRAGMENT ? 1 : 0;
         auto *out = SDL_CreateGPUShader(gpu, &s);
         if (!out)
@@ -430,13 +516,22 @@ struct Renderer::Impl {
         SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
     }
 
-    enum class Pass { world, sky, ui };
-    SDL_GPUGraphicsPipeline *pipeline(SDL_GPUShader *vs, SDL_GPUShader *fs, Pass layer) {
+    enum class Pass { world, translucent, sky, foreground, ui };
+    SDL_GPUGraphicsPipeline *pipeline(Pass layer, SDL_GPUSampleCount count,
+                                     bool packedTerrain = false) {
         SDL_GPUVertexBufferDescription vb{0, sizeof(DrawVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
         SDL_GPUVertexAttribute attrs[] = {
             {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(DrawVertex, position)},
             {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(DrawVertex, normal)},
             {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(DrawVertex, color)}};
+        if (packedTerrain) {
+            vb.pitch = sizeof(TerrainVertex);
+            attrs[0].offset = offsetof(TerrainVertex, position);
+            attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM,
+                        offsetof(TerrainVertex, normal)};
+            attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM,
+                        offsetof(TerrainVertex, color)};
+        }
         SDL_GPUColorTargetDescription ct{};
         ct.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         ct.blend_state.enable_blend = true;
@@ -447,8 +542,8 @@ struct Renderer::Impl {
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = vs;
-        info.fragment_shader = fs;
+        info.vertex_shader = vertexShader;
+        info.fragment_shader = fragmentShader;
         info.vertex_input_state = {&vb, 1, attrs, 3};
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
@@ -457,9 +552,10 @@ struct Renderer::Impl {
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         info.rasterizer_state.enable_depth_clip = true;
-        info.multisample_state.sample_count = layer == Pass::ui ? SDL_GPU_SAMPLECOUNT_1 : samples;
+        info.multisample_state.sample_count = layer == Pass::ui ? SDL_GPU_SAMPLECOUNT_1 : count;
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-        info.depth_stencil_state.enable_depth_test = layer == Pass::world;
+        info.depth_stencil_state.enable_depth_test =
+            layer == Pass::world || layer == Pass::translucent;
         info.depth_stencil_state.enable_depth_write = layer == Pass::world;
         info.target_info = {&ct, 1, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, layer != Pass::ui, 0, 0, 0};
         auto *p = SDL_CreateGPUGraphicsPipeline(gpu, &info);
@@ -467,37 +563,79 @@ struct Renderer::Impl {
             fail("pipeline creation");
         return p;
     }
-    void targets(int width, int height) {
-        if (width == w && height == h)
+    void targets(int width, int height, SDL_GPUSampleCount count) {
+        if (color && width == w && height == h && count == samples)
             return;
-        if (color)
-            SDL_ReleaseGPUTexture(gpu, color);
-        if (sceneSamples)
-            SDL_ReleaseGPUTexture(gpu, sceneSamples);
-        if (depth)
-            SDL_ReleaseGPUTexture(gpu, depth);
-        w = width;
-        h = height;
+        const bool resize = !color || width != w || height != h;
         SDL_GPUTextureCreateInfo t{};
         t.type = SDL_GPU_TEXTURETYPE_2D;
         t.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        t.width = Uint32(w);
-        t.height = Uint32(h);
+        t.width = Uint32(width);
+        t.height = Uint32(height);
         t.layer_count_or_depth = 1;
         t.num_levels = 1;
         t.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        color = SDL_CreateGPUTexture(gpu, &t);
-        t.sample_count = samples;
-        if (samples != SDL_GPU_SAMPLECOUNT_1) {
-            t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-            sceneSamples = SDL_CreateGPUTexture(gpu, &t);
-        }
+        const auto release = [this](SDL_GPUTexture *texture) { SDL_ReleaseGPUTexture(gpu, texture); };
+        using Texture = std::unique_ptr<SDL_GPUTexture, decltype(release)>;
+        Texture newColor(resize ? SDL_CreateGPUTexture(gpu, &t) : nullptr, release);
+        if (resize && !newColor)
+            fail("scene color target creation");
+        t.sample_count = count;
+        t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        Texture newSamples(count != SDL_GPU_SAMPLECOUNT_1 ? SDL_CreateGPUTexture(gpu, &t)
+                                                          : nullptr, release);
+        if (count != SDL_GPU_SAMPLECOUNT_1 && !newSamples)
+            fail("multisample color target creation");
         t.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-        depth = SDL_CreateGPUTexture(gpu, &t);
-        if (!color || !depth || (samples != SDL_GPU_SAMPLECOUNT_1 && !sceneSamples))
-            fail("render target creation");
+        Texture newDepth(SDL_CreateGPUTexture(gpu, &t), release);
+        if (!newDepth)
+            fail("scene depth target creation");
+
+        // All targets are valid before releasing any current attachment.
+        // SDL defers releasing backing resources referenced by submitted frames.
+        if (resize) {
+            if (color)
+                release(color);
+            color = newColor.release();
+        }
+        if (sceneSamples)
+            release(sceneSamples);
+        if (depth)
+            release(depth);
+        sceneSamples = newSamples.release();
+        depth = newDepth.release();
+        w = width;
+        h = height;
+    }
+    void configure_scene(int width, int height, SDL_GPUSampleCount count) {
+        const auto release = [this](SDL_GPUGraphicsPipeline *p) {
+            SDL_ReleaseGPUGraphicsPipeline(gpu, p);
+        };
+        using Pipeline = std::unique_ptr<SDL_GPUGraphicsPipeline, decltype(release)>;
+        const auto make = [&](Pass pass, bool packed = false) {
+            return Pipeline(pipeline(pass, count, packed), release);
+        };
+        auto world = make(Pass::world);
+        auto translucent = make(Pass::translucent);
+        auto packedWorld = make(Pass::world, true);
+        auto water = make(Pass::translucent, true);
+        auto sky = make(Pass::sky);
+        auto foreground = make(Pass::foreground);
+        targets(width, height, count);
+        const auto replace = [&](SDL_GPUGraphicsPipeline *&current, Pipeline &next) {
+            if (current)
+                release(current);
+            current = next.release();
+        };
+        replace(worldPipeline, world);
+        replace(translucentPipeline, translucent);
+        replace(terrainPipeline, packedWorld);
+        replace(terrainWaterPipeline, water);
+        replace(skyPipeline, sky);
+        replace(foregroundPipeline, foreground);
+        samples = count;
     }
     void ensure(Uint32 size) {
         if (size <= capacity)
@@ -523,21 +661,38 @@ struct Renderer::Impl {
         transfer = newTransfer;
     }
     void upload_terrain(SDL_GPUBuffer *buffer, Uint32 offset,
-                        std::span<const DrawVertex> vertices) {
-        const auto size = static_cast<Uint32>(vertices.size_bytes());
-        const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
-        const auto release = [this](SDL_GPUTransferBuffer *transferBuffer) {
-            SDL_ReleaseGPUTransferBuffer(gpu, transferBuffer);
-        };
-        const std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> staging(
-            SDL_CreateGPUTransferBuffer(gpu, &info), release);
-        if (!staging)
-            fail("terrain transfer allocation");
-        auto *mapped = SDL_MapGPUTransferBuffer(gpu, staging.get(), false);
+                        std::span<const DrawVertex> vertices, bool packedTerrain = false) {
+        const auto size = static_cast<Uint32>(vertices.size() *
+            (packedTerrain ? sizeof(TerrainVertex) : sizeof(DrawVertex)));
+        auto &staging = terrainUploads[nextTerrainUpload];
+        if (staging.fence) {
+            if (!SDL_WaitForGPUFences(gpu, true, &staging.fence, 1))
+                fail("terrain transfer wait");
+            SDL_ReleaseGPUFence(gpu, staging.fence);
+            staging.fence = nullptr;
+        }
+        if (size > staging.capacity) {
+            const auto newCapacity = std::max<Uint32>(size, 1024 * 1024);
+            const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+                                                       newCapacity, 0};
+            auto *newBuffer = SDL_CreateGPUTransferBuffer(gpu, &info);
+            if (!newBuffer)
+                fail("terrain transfer allocation");
+            if (staging.buffer)
+                SDL_ReleaseGPUTransferBuffer(gpu, staging.buffer);
+            staging.buffer = newBuffer;
+            staging.capacity = newCapacity;
+        }
+        auto *mapped = SDL_MapGPUTransferBuffer(gpu, staging.buffer, false);
         if (!mapped)
             fail("terrain transfer map");
-        std::memcpy(mapped, vertices.data(), size);
-        SDL_UnmapGPUTransferBuffer(gpu, staging.get());
+        if (packedTerrain) {
+            std::transform(vertices.begin(), vertices.end(), static_cast<TerrainVertex *>(mapped),
+                           pack_terrain_vertex);
+        } else {
+            std::memcpy(mapped, vertices.data(), size);
+        }
+        SDL_UnmapGPUTransferBuffer(gpu, staging.buffer);
         auto *command = SDL_AcquireGPUCommandBuffer(gpu);
         if (!command)
             fail("terrain command buffer");
@@ -546,20 +701,22 @@ struct Renderer::Impl {
             SDL_CancelGPUCommandBuffer(command);
             fail("terrain copy pass");
         }
-        const SDL_GPUTransferBufferLocation from{staging.get(), 0};
+        const SDL_GPUTransferBufferLocation from{staging.buffer, 0};
         const SDL_GPUBufferRegion to{buffer, offset, size};
         SDL_UploadToGPUBuffer(pass, &from, &to, false);
         SDL_EndGPUCopyPass(pass);
-        // Copy commands precede later draws on the GPU timeline. Releasing
-        // the transfer buffer only schedules its reclamation once safe.
-        if (!SDL_SubmitGPUCommandBuffer(command))
+        // The queue orders this copy before later draws. The fence protects staging reuse.
+        staging.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+        if (!staging.fence)
             fail("terrain upload");
+        nextTerrainUpload = (nextTerrainUpload + 1) % terrainUploads.size();
     }
 };
 Renderer::Renderer(const std::string &title, const std::filesystem::path &shaders, int width,
-                   int height)
+                   int height, bool weather, Antialiasing antialiasing)
     : impl_(std::make_unique<Impl>()) {
     auto &i = *impl_;
+    i.weather = weather;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         fail("SDL initialization");
     const bool offscreen = std::string(SDL_GetCurrentVideoDriver()) == "offscreen";
@@ -579,33 +736,15 @@ Renderer::Renderer(const std::string &title, const std::filesystem::path &shader
         SDL_SetGPUSwapchainParameters(i.gpu, i.window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
                                       SDL_GPU_PRESENTMODE_VSYNC);
     }
-    auto *v = i.shader(shaders / nativeBackend.vertexFile, SDL_GPU_SHADERSTAGE_VERTEX,
-                       nativeBackend.vertexEntry);
-    SDL_GPUShader *f = nullptr;
-    try {
-        f = i.shader(shaders / nativeBackend.fragmentFile, SDL_GPU_SHADERSTAGE_FRAGMENT,
-                     nativeBackend.fragmentEntry);
-        // 2x is a modest starting budget. Disable with BIRCH_MSAA=0 for comparisons.
-        const char *msaa = SDL_GetHint("BIRCH_MSAA");
-        if ((!msaa || std::strcmp(msaa, "0") != 0) &&
-            SDL_GPUTextureSupportsSampleCount(i.gpu, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                              SDL_GPU_SAMPLECOUNT_2) &&
-            SDL_GPUTextureSupportsSampleCount(i.gpu, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
-                                              SDL_GPU_SAMPLECOUNT_2))
-            i.samples = SDL_GPU_SAMPLECOUNT_2;
-        i.worldPipeline = i.pipeline(v, f, Impl::Pass::world);
-        i.skyPipeline = i.pipeline(v, f, Impl::Pass::sky);
-        i.uiPipeline = i.pipeline(v, f, Impl::Pass::ui);
-    } catch (...) {
-        SDL_ReleaseGPUShader(i.gpu, v);
-        if (f)
-            SDL_ReleaseGPUShader(i.gpu, f);
-        throw;
-    }
-    SDL_ReleaseGPUShader(i.gpu, v);
-    SDL_ReleaseGPUShader(i.gpu, f);
+    i.vertexShader = i.shader(shaders / nativeBackend.vertexFile, SDL_GPU_SHADERSTAGE_VERTEX,
+                              nativeBackend.vertexEntry);
+    i.fragmentShader = i.shader(
+        shaders / (weather ? nativeBackend.weatherFile : nativeBackend.fragmentFile),
+        SDL_GPU_SHADERSTAGE_FRAGMENT,
+        weather ? nativeBackend.weatherEntry : nativeBackend.fragmentEntry, weather);
+    i.uiPipeline = i.pipeline(Impl::Pass::ui, SDL_GPU_SAMPLECOUNT_1);
     i.load_font_atlas();
-    i.targets(width, height);
+    i.configure_scene(width, height, scene_sample_count(i.gpu, initial_antialiasing(antialiasing)));
 }
 Renderer::~Renderer() = default;
 SDL_Window *Renderer::window() const noexcept {
@@ -620,8 +759,21 @@ int Renderer::height() const noexcept {
 std::size_t Renderer::triangles() const noexcept {
     return (impl_->terrainCount + impl_->publishedVertices) / 3;
 }
+void Renderer::set_antialiasing(Antialiasing mode) {
+    auto &i = *impl_;
+    const auto count = scene_sample_count(i.gpu, mode);
+    if (count != i.samples)
+        i.configure_scene(i.w, i.h, count);
+}
 int Renderer::antialias_samples() const noexcept {
-    return impl_->samples == SDL_GPU_SAMPLECOUNT_2 ? 2 : 1;
+    switch (impl_->samples) {
+    case SDL_GPU_SAMPLECOUNT_4:
+        return 4;
+    case SDL_GPU_SAMPLECOUNT_2:
+        return 2;
+    default:
+        return 1;
+    }
 }
 const char *Renderer::driver() const noexcept {
     return SDL_GetGPUDeviceDriver(impl_->gpu);
@@ -668,67 +820,7 @@ void Renderer::set_world(const World &world) {
     i.ranges.swap(ranges);
     i.terrainCount = Uint32(vertices.size());
 }
-void Renderer::begin_terrain_column(ColumnCoord column, std::size_t vertexCount) {
-    if (vertexCount % 3 != 0 ||
-        vertexCount > std::numeric_limits<Uint32>::max() / sizeof(DrawVertex))
-        throw std::invalid_argument("invalid streamed terrain vertex count");
-    auto &i = *impl_;
-    const auto [entry, inserted] = i.columns.try_emplace(column, i.gpu);
-    if (!inserted)
-        throw std::logic_error("streamed terrain column already exists");
-    if (vertexCount == 0)
-        return;
-
-    auto &staged = entry->second;
-    const auto size = static_cast<Uint32>(vertexCount * sizeof(DrawVertex));
-    SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX, size, 0};
-    staged.buffer.reset(SDL_CreateGPUBuffer(i.gpu, &info));
-    if (!staged.buffer) {
-        i.columns.erase(entry);
-        fail("streamed terrain buffer allocation");
-    }
-    staged.vertexCount = static_cast<Uint32>(vertexCount);
-    i.streamedBytes += size;
-}
-void Renderer::upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
-                                      Vec3 center, float halfSize) {
-    auto &i = *impl_;
-    auto &staged = i.columns.at(column);
-    if (staged.published || vertices.empty() || vertices.size() % 3 != 0 ||
-        vertices.size() > staged.vertexCount - staged.uploaded || !finite(center) ||
-        !std::isfinite(halfSize) || halfSize <= 0.0F)
-        throw std::invalid_argument("invalid streamed terrain section");
-    const auto count = static_cast<Uint32>(vertices.size());
-    staged.ranges.push_back({staged.uploaded, count, center, halfSize});
-    try {
-        i.upload_terrain(staged.buffer.get(),
-                         static_cast<Uint32>(staged.uploaded * sizeof(DrawVertex)), vertices);
-    } catch (...) {
-        staged.ranges.pop_back();
-        throw;
-    }
-    staged.uploaded += count;
-}
-void Renderer::publish_terrain_column(ColumnCoord column) {
-    auto &i = *impl_;
-    auto &staged = i.columns.at(column);
-    if (staged.published || staged.uploaded != staged.vertexCount)
-        throw std::logic_error("streamed terrain column has invalid publication state");
-    staged.published = true;
-    i.publishedVertices += staged.vertexCount;
-}
-void Renderer::remove_terrain_column(ColumnCoord column) noexcept {
-    auto &i = *impl_;
-    const auto entry = i.columns.find(column);
-    if (entry == i.columns.end())
-        return;
-    i.streamedBytes -= entry->second.vertexCount * sizeof(DrawVertex);
-    if (entry->second.published)
-        i.publishedVertices -= entry->second.vertexCount;
-    // Erasure removes the draw ranges and releases the buffer. SDL keeps the
-    // allocation alive until any already-submitted frames finish using it.
-    i.columns.erase(entry);
-}
+#include "terrain_visual_stage.inl"
 void Renderer::upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices,
                                     Aabb bounds) {
     auto &i = *impl_;
@@ -736,12 +828,14 @@ void Renderer::upload_distant_patch(ColumnCoord first, std::span<const DrawVerte
     const auto half = (bounds.max - bounds.min) * .5F;
     patch.center = bounds.min + half;
     patch.half = std::max({half.x, half.y, half.z});
+    if (vertices.size() > std::numeric_limits<Uint32>::max() / sizeof(TerrainVertex))
+        throw std::invalid_argument("invalid distant terrain vertex count");
     SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX,
-                                 static_cast<Uint32>(vertices.size_bytes()), 0};
+                                 static_cast<Uint32>(vertices.size() * sizeof(TerrainVertex)), 0};
     patch.buffer.reset(SDL_CreateGPUBuffer(i.gpu, &info));
     if (!patch.buffer)
         fail("distant patch allocation");
-    i.upload_terrain(patch.buffer.get(), 0, vertices);
+    i.upload_terrain(patch.buffer.get(), 0, vertices, true);
     // Only replace the resident record after submitting the new buffer.
     // SDL keeps the old buffer alive while any earlier frame uses it.
     i.distant.insert_or_assign(first, std::move(patch));
@@ -759,9 +853,18 @@ void Renderer::remove_distant_patch(ColumnCoord first) noexcept {
 std::size_t Renderer::streamed_terrain_bytes() const noexcept {
     return impl_->streamedBytes;
 }
-void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawList &ui) {
+void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawList &ui,
+                    std::span<const DrawVertex> translucent,
+                    std::span<const DrawVertex> clouds,
+                    std::span<const DrawVertex> foreground) {
     auto &i = *impl_;
-    const auto count = scene.vertices.size() + ui.vertices.size() + 6;
+    if (!i.weather)
+        clouds = {};
+    const auto translucentStart = scene.vertices.size() + 6;
+    const auto cloudStart = translucentStart + translucent.size();
+    const auto foregroundStart = cloudStart + clouds.size();
+    const auto uiStart = foregroundStart + foreground.size();
+    const auto count = uiStart + ui.vertices.size();
     if (count > 1000000)
         throw std::runtime_error("BIRCH_BUDGET: frame geometry exceeds one million vertices");
     i.ensure(Uint32(std::max<std::size_t>(count, 1) * sizeof(DrawVertex)));
@@ -778,7 +881,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             SDL_Delay(10); // Minimized windows must not busy-spin.
             return;
         }
-        i.targets(int(sw), int(sh));
+        i.targets(int(sw), int(sh), i.samples);
     }
     if (count) {
         auto *dst = static_cast<DrawVertex *>(SDL_MapGPUTransferBuffer(i.gpu, i.transfer, true));
@@ -796,7 +899,10 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             dst[j] = {corners[corner], rays[corner], {}};
         }
         std::copy(scene.vertices.begin(), scene.vertices.end(), dst + 6);
-        std::copy(ui.vertices.begin(), ui.vertices.end(), dst + scene.vertices.size() + 6);
+        std::copy(translucent.begin(), translucent.end(), dst + translucentStart);
+        std::copy(clouds.begin(), clouds.end(), dst + cloudStart);
+        std::copy(foreground.begin(), foreground.end(), dst + foregroundStart);
+        std::copy(ui.vertices.begin(), ui.vertices.end(), dst + uiStart);
         SDL_UnmapGPUTransferBuffer(i.gpu, i.transfer);
         auto *cp = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTransferBufferLocation from{i.transfer, 0};
@@ -830,15 +936,27 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     uniform.vp = ortho(float(sw), float(sh));
     uniform.params[0] = 2; // Sky rays are in the normal attribute of the fullscreen quad.
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
+    if (i.weather)
+        SDL_PushGPUFragmentUniformData(cmd, 0, &camera.atmosphere, sizeof(Atmosphere));
     SDL_BindGPUGraphicsPipeline(pass, i.skyPipeline);
     i.bind_atlas(pass);
     SDL_GPUBufferBinding background{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &background, 1);
     SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+    if (!clouds.empty()) {
+        // The weather lies above all playable terrain. Drawing it between sky
+        // and solids gives it an independent far plane and lets land occlude it.
+        auto cloudCamera = camera;
+        cloudCamera.far_distance = kMaxCloudDistance;
+        uniform.vp = viewProjection(cloudCamera, float(sw) / float(sh));
+        uniform.params[0] = 4;
+        SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
+        SDL_DrawGPUPrimitives(pass, Uint32(clouds.size()), 1, Uint32(cloudStart), 0);
+    }
     uniform.vp = worldVP;
     uniform.params[0] = 0;
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
-    SDL_BindGPUGraphicsPipeline(pass, i.worldPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, i.terrainPipeline);
     i.bind_atlas(pass);
     const auto frustum = frustumPlanes(worldVP);
     const auto drawTerrain = [&](SDL_GPUBuffer *buffer, const std::vector<Impl::Range> &ranges) {
@@ -864,15 +982,41 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             SDL_DrawGPUPrimitives(pass, range.count, 1, range.first, 0);
         }
     }
-    if (i.terrain)
-        drawTerrain(i.terrain, i.ranges);
     for (const auto &entry : i.columns)
         if (entry.second.published && entry.second.buffer)
             drawTerrain(entry.second.buffer.get(), entry.second.ranges);
+    SDL_BindGPUGraphicsPipeline(pass, i.worldPipeline);
+    i.bind_atlas(pass);
+    if (i.terrain)
+        drawTerrain(i.terrain, i.ranges);
     SDL_GPUBufferBinding dyn{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
     if (!scene.vertices.empty())
         SDL_DrawGPUPrimitives(pass, Uint32(scene.vertices.size()), 1, 6, 0);
+    // Draw the connected water surface after the bed, banks and wildlife so
+    // it blends with the scene behind it and respects foreground depth.
+    SDL_BindGPUGraphicsPipeline(pass, i.terrainWaterPipeline);
+    i.bind_atlas(pass);
+    for (const auto &entry : i.columns)
+        if (entry.second.published && entry.second.buffer)
+            drawTerrain(entry.second.buffer.get(), entry.second.translucent);
+    if (!translucent.empty()) {
+        SDL_BindGPUGraphicsPipeline(pass, i.translucentPipeline);
+        i.bind_atlas(pass);
+        SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
+        SDL_DrawGPUPrimitives(pass, Uint32(translucent.size()), 1, Uint32(translucentStart), 0);
+    }
+    if (!foreground.empty()) {
+        // Screen-space geometry such as held objects gets scene coverage without
+        // participating in world depth or blurring the HUD laid over it later.
+        uniform.vp = ortho(float(sw), float(sh));
+        uniform.params[0] = 1;
+        SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
+        SDL_BindGPUGraphicsPipeline(pass, i.foregroundPipeline);
+        i.bind_atlas(pass);
+        SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
+        SDL_DrawGPUPrimitives(pass, Uint32(foreground.size()), 1, Uint32(foregroundStart), 0);
+    }
     SDL_EndGPURenderPass(pass);
     if (!ui.vertices.empty()) {
         // Draw UI after resolving so text and the crosshair stay pixel-sharp.
@@ -890,7 +1034,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.bind_atlas(pass);
         SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         SDL_DrawGPUPrimitives(pass, Uint32(ui.vertices.size()), 1,
-                              Uint32(scene.vertices.size() + 6), 0);
+                              Uint32(uiStart), 0);
         SDL_EndGPURenderPass(pass);
     }
     if (swap) {

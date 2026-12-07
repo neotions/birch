@@ -1,8 +1,12 @@
 #pragma once
 
 #include "birch/world_play.hpp"
+#include <ranges>
 
 namespace birch::app {
+
+inline constexpr float kVistaDeckYaw = .26F;
+inline constexpr float kVistaDeckPitch = .055F;
 
 struct WorldRouteStop {
     Vec3 feet;
@@ -54,14 +58,21 @@ inline std::vector<WorldRouteStop> landmark_route(const WorldDefinition &world) 
     std::vector<WorldRouteStop> stops;
     const auto landmarks = world.landmarks();
     if (world.mountain_vista()) {
-        const auto saddle = landmarks.front().waypoints.back();
-        const auto summit = landmarks.back().waypoints.back();
-        for (auto cell : landmarks.back().waypoints)
-            stops.push_back({road_feet(cell), {}, cell == saddle ? landmarks.front().name
-                                                 : cell == summit ? landmarks.back().name
-                                                                  : std::string_view{}});
+        const auto &saddle = landmarks[0];
+        const auto &summit = landmarks[1];
+        const auto &trailhead = landmarks[2];
+        for (auto cell : trailhead.waypoints)
+            stops.push_back({road_feet(cell), {}, cell == trailhead.waypoints.back()
+                                                    ? trailhead.name : std::string_view{}});
+        for (auto cell : summit.waypoints.subspan(1))
+            stops.push_back({road_feet(cell), {}, cell == saddle.waypoints.back() ? saddle.name
+                                                 : cell == summit.waypoints.back() ? summit.name
+                                                                                   : std::string_view{}});
         for (auto cell : world.mountain_return().subspan(1))
             stops.push_back({road_feet(cell), {}});
+        for (auto cell : trailhead.waypoints | std::views::reverse | std::views::drop(1))
+            stops.push_back({road_feet(cell), {}});
+        stops.push_back({world.spawn(), {}});
         return stops;
     }
     for (const auto &landmark : landmarks) {

@@ -73,6 +73,25 @@ void lateResults() {
           "retry gets a new ticket");
 }
 
+void inFlightColumnsSurviveABacktrack() {
+    ChunkStreamer stream(bounds, {0, 1, 3});
+    (void)stream.moveObserver(crossroads);
+    const auto inFlight = stream.takeRequest();
+    check(inFlight && inFlight->column == gardenColumn, "starts build at center");
+    (void)stream.moveObserver({640, 24, 512});
+    check(stream.accepts(*inFlight), "keeps started work just outside prefetch");
+    (void)stream.moveObserver(crossroads);
+    check(stream.markResident(*inFlight), "completes the same ticket on return");
+
+    const auto retry = stream.takeRequest();
+    check(retry && retry->column == ColumnCoord{7, 8}, "starts a nearby build");
+    (void)stream.moveObserver({640, 24, 512});
+    check(stream.accepts(*retry), "keeps failed ticket until the result arrives");
+    stream.abandon(*retry);
+    check(fill(stream) == 9 && !stream.resident(retry->column),
+          "does not restart failed work outside demand");
+}
+
 void gardenRoundTrip() {
     ChunkStreamer stream(bounds);
     GardenPlot reference({1, 3, 12, 10}, 6, 0), streamed({1, 3, 12, 10}, 6, 0);
@@ -102,5 +121,6 @@ void gardenRoundTrip() {
 int main() {
     demandCounts();
     lateResults();
+    inFlightColumnsSurviveABacktrack();
     gardenRoundTrip();
 }

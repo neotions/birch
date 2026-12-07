@@ -5,12 +5,13 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec4 color;
 uniform mat4 vp;
 uniform vec3 eye;
-uniform bool skyPass;
+uniform bool skyPass, cloudPass;
 uniform mat3 skyBasis;
 out vec4 vColor;
 out vec3 vWorld;
 out float vDistance;
 out vec3 vNormal;
+out vec3 vToEye;
 void main() {
     if (skyPass) {
         vec2 corner = vec2(gl_VertexID == 1 ? 3.0 : -1.0,
@@ -18,13 +19,15 @@ void main() {
         gl_Position = vec4(corner, 0.0, 1.0);
         vColor = vec4(1.0);
         vWorld = vec3(0.0);
+        vToEye = vec3(0.0);
         vNormal = skyBasis * vec3(corner, 1.0);
         vDistance = -2.0;
         return;
     }
     gl_Position = vp * vec4(position, 1.0);
     vColor = color; vWorld = position; vNormal = normal;
-    vDistance = distance(position, eye);
+    vToEye = eye - position;
+    vDistance = cloudPass ? -4.0 : length(vToEye);
 }`;
 
 function shader(gl, type, text) {
@@ -74,7 +77,7 @@ export async function createDisplay(canvas, settings) {
     if (!response.ok) throw new Error('Could not load the Birch scene shader.');
     // Reuse the shipped lighting and fog. GLSL ES assigns fragment inputs by name.
     const fragmentSource = (await response.text())
-        .replace('#version 450', '#version 300 es\nprecision highp float;\n#define BIRCH_WEBGL 1')
+        .replace('#version 450', '#version 300 es\nprecision highp float;\n#define BIRCH_WEBGL 1\n#define BIRCH_ATMOSPHERE 1')
         .replace(/layout\(location=\d+\) in /g, 'in ');
     const program = gl.createProgram();
     gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertexSource));
@@ -86,9 +89,13 @@ export async function createDisplay(canvas, settings) {
     gl.clearColor(0, 0, 0, 0);
     const vp = gl.getUniformLocation(program, 'vp'), eye = gl.getUniformLocation(program, 'eye');
     const skyPass = gl.getUniformLocation(program, 'skyPass');
+    const cloudPass = gl.getUniformLocation(program, 'cloudPass');
+    const atmosphere = ['atSun', 'atHorizon', 'atZenith', 'atKey', 'atAmbient'].map(
+        name => gl.getUniformLocation(program, name));
     const skyBasis = gl.getUniformLocation(program, 'skyBasis');
     const skyVao = gl.createVertexArray();
     const columns = new Map(), distant = new Map(), actors = gl.createBuffer();
+    const cloudVertices = gl.createBuffer();
     const stride = 40;
     function bind(buffer) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -103,13 +110,18 @@ export async function createDisplay(canvas, settings) {
             const buffer = gl.createBuffer();
             gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
             gl.bufferData(gl.ARRAY_BUFFER, count * stride, gl.STATIC_DRAW);
-            columns.set(key(x, z), {buffer, count, bytes: 0, published: false,
+            columns.set(key(x, z), {buffer, count, bytes: 0, published: false, opaque: [], translucent: [],
                 min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity]});
         },
-        upload(x, z, bytes, cx, cy, cz, half) {
+        upload(x, z, bytes, cx, cy, cz, half, translucent) {
             const column = columns.get(key(x, z));
             gl.bindBuffer(gl.ARRAY_BUFFER, column.buffer);
             gl.bufferSubData(gl.ARRAY_BUFFER, column.bytes, bytes);
+            const ranges = translucent ? column.translucent : column.opaque;
+            const first = column.bytes / stride, count = bytes.byteLength / stride;
+            const last = ranges.at(-1);
+            if (last && last[0] + last[1] === first) last[1] += count;
+            else ranges.push([first, count]);
             column.bytes += bytes.byteLength;
             [cx, cy, cz].forEach((v, i) => {
                 column.min[i] = Math.min(column.min[i], v - half);
@@ -142,7 +154,12 @@ export async function createDisplay(canvas, settings) {
             if (patch) gl.deleteBuffer(patch.buffer);
             distant.delete(k);
         },
-        draw(figures, x, y, z, yaw, pitch, fov) {
+        aspect() {
+            return (settings.width || Math.max(1, canvas.clientWidth)) /
+                   (settings.height || Math.max(1, canvas.clientHeight));
+        },
+        draw(figures, opaque, x, y, z, yaw, pitch, fov, submerged, sky, clouds) {
+            canvas.classList.toggle('submerged', Boolean(submerged));
             const width = settings.width || Math.max(1, canvas.clientWidth), height = settings.height || Math.max(1, canvas.clientHeight);
             if (canvas.width !== width || canvas.height !== height) {
                 canvas.width = width;
@@ -154,6 +171,8 @@ export async function createDisplay(canvas, settings) {
             const horizontal = Math.tan(fov * Math.PI / 360);
             const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
             gl.uniform1i(skyPass, 1);
+            for (let i = 0; i < atmosphere.length; ++i)
+                gl.uniform4fv(atmosphere[i], sky, i * 4, 4);
             gl.uniformMatrix3fv(skyBasis, false, [
                 cy * horizontal * aspect, 0, -sy * horizontal * aspect,
                 sy * sp * horizontal, cp * horizontal, cy * sp * horizontal,
@@ -163,8 +182,20 @@ export async function createDisplay(canvas, settings) {
             gl.bindVertexArray(skyVao);
             gl.drawArrays(gl.TRIANGLES, 0, 3);
             gl.bindVertexArray(null);
-            gl.enable(gl.DEPTH_TEST);
             gl.uniform1i(skyPass, 0);
+            if (clouds.byteLength) {
+                gl.uniform1i(cloudPass, 1);
+                gl.uniform3f(eye, x, y, z);
+                gl.uniformMatrix4fv(vp, false, cameraMatrix(x, y, z, yaw, pitch, fov, aspect, 8192));
+                bind(cloudVertices);
+                gl.bufferData(gl.ARRAY_BUFFER, clouds, gl.STREAM_DRAW);
+                gl.enable(gl.BLEND);
+                gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+                gl.drawArrays(gl.TRIANGLES, 0, clouds.byteLength / stride);
+                gl.disable(gl.BLEND);
+                gl.uniform1i(cloudPass, 0);
+            }
+            gl.enable(gl.DEPTH_TEST);
 
             const matrix = cameraMatrix(x, y, z, yaw, pitch, fov, aspect, settings.distance);
             const frustum = planes(matrix);
@@ -179,13 +210,29 @@ export async function createDisplay(canvas, settings) {
             for (const column of columns.values()) {
                 if (!column.published || !column.count || !intersects(frustum, column)) continue;
                 bind(column.buffer);
-                gl.drawArrays(gl.TRIANGLES, 0, column.count);
+                for (const [first, count] of column.opaque)
+                    gl.drawArrays(gl.TRIANGLES, first, count);
             }
             if (figures.byteLength) {
                 bind(actors);
                 gl.bufferData(gl.ARRAY_BUFFER, figures, gl.STREAM_DRAW);
-                gl.drawArrays(gl.TRIANGLES, 0, figures.byteLength / stride);
+                if (opaque) gl.drawArrays(gl.TRIANGLES, 0, opaque);
             }
+            gl.enable(gl.BLEND);
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            gl.depthMask(false);
+            for (const column of columns.values()) {
+                if (!column.published || !column.translucent.length || !intersects(frustum, column)) continue;
+                bind(column.buffer);
+                for (const [first, count] of column.translucent)
+                    gl.drawArrays(gl.TRIANGLES, first, count);
+            }
+            if (figures.byteLength / stride > opaque) {
+                bind(actors);
+                gl.drawArrays(gl.TRIANGLES, opaque, figures.byteLength / stride - opaque);
+            }
+            gl.depthMask(true);
+            gl.disable(gl.BLEND);
         },
     };
 }

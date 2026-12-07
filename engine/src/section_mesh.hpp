@@ -100,8 +100,11 @@ MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t 
                     const auto d = kFaceDirections[face];
                     const auto &neighbor =
                         materials[sample({cell.x + d.x, cell.y + d.y, cell.z + d.z})];
-                    // Visible and solid boundaries are independent.
-                    if (material.visible && !neighbor.visible) {
+                    // The less transparent side owns a shared visual boundary. The
+                    // collision surface is decided independently below.
+                    if (material.visible &&
+                        (!neighbor.visible || (!material.translucent() && neighbor.translucent()) ||
+                         (material.translucent() && !material.liquid && neighbor.liquid))) {
                         masks[index] |= static_cast<std::uint16_t>(1U << face);
                         ++visualFaces;
                     }
@@ -126,7 +129,7 @@ MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t 
     mesh.collisionIndices.reserve(collisionFaces * 6);
     const auto opaque = [&](CellCoord cell) {
         const auto &neighbor = materials[sample(cell)];
-        return neighbor.visible && neighbor.solid;
+        return neighbor.visible && neighbor.solid && !neighbor.translucent();
     };
     index = 0;
     for (int z = 0; z < kSectionSize; ++z)
@@ -138,7 +141,9 @@ MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t 
                 const CellCoord cell{base.x + x, base.y + y, base.z + z};
                 const auto id = sample(cell);
                 const auto color = tint(cell, id);
-                const bool shade = shadows == ContactShadows::baked && materials[id].solid;
+                const auto &material = materials[id];
+                const bool shade = shadows == ContactShadows::baked && material.solid &&
+                                   !material.translucent();
                 for (unsigned face = 0; face < kFaceDirections.size(); ++face) {
                     const bool draw = (mask & (1U << face)) != 0;
                     const bool collide = (mask & (1U << (face + collisionShift))) != 0;
@@ -162,8 +167,11 @@ MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t 
                                                voxelSize;
                             const Color shaded{color.r * light, color.g * light, color.b * light,
                                                color.a};
-                            mesh.vertices.push_back(
-                                {world - mesh.origin, kFaceNormals[face], shaded, id});
+                            // Lighting renormalizes these vectors. A shortened normal
+                            // lets non-liquid alpha surfaces bypass the shared water highlight.
+                            const auto normal = !material.liquid && material.translucent()
+                                                    ? kFaceNormals[face] * .5F : kFaceNormals[face];
+                            mesh.vertices.push_back({world - mesh.origin, normal, shaded, id});
                         }
                         if (collide) {
                             const auto local = Vec3{static_cast<float>(x) + corner.x,

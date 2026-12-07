@@ -43,12 +43,12 @@ std::vector<ColumnCoord> ChunkStreamer::moveObserver(CellCoord cell) {
     std::vector<ColumnCoord> retired;
     retired.reserve(entries_.size());
     std::erase_if(entries_, [&](const Entry &entry) {
-        // Retention applies only to built columns. In-flight work outside
-        // current demand loses its ticket and is rejected on arrival.
+        // Keep resident columns and work already in progress through the
+        // retention ring. Drop requests that have never been dispatched.
         const auto d = distance(entry.column);
         if (entry.resident && d > radii_.retain)
             retired.push_back(entry.column);
-        return d > (entry.resident ? radii_.retain : radii_.prefetch);
+        return d > ((entry.resident || entry.ticket != 0) ? radii_.retain : radii_.prefetch);
     });
     for (auto z = next.z - radii_.prefetch; z <= next.z + radii_.prefetch; ++z)
         for (auto x = next.x - radii_.prefetch; x <= next.x + radii_.prefetch; ++x) {
@@ -60,20 +60,25 @@ std::vector<ColumnCoord> ChunkStreamer::moveObserver(CellCoord cell) {
     return retired;
 }
 
-std::optional<ChunkRequest> ChunkStreamer::takeRequest() {
+std::uint64_t ChunkStreamer::reserveTicket() {
+    if (nextTicket_ == std::numeric_limits<std::uint64_t>::max())
+        throw std::overflow_error("chunk ticket space exhausted");
+    return nextTicket_++;
+}
+
+std::optional<ChunkRequest> ChunkStreamer::takeRequest(std::span<const ColumnCoord> held) {
     Entry *best = nullptr;
     const auto order = [&](const Entry &e) {
         const auto dx = e.column.x - observer_->x, dz = e.column.z - observer_->z;
         return std::tuple{distance(e.column) > radii_.ready, dx * dx + dz * dz, e.column};
     };
     for (auto &e : entries_)
-        if (!e.resident && e.ticket == 0 && (!best || order(e) < order(*best)))
+        if (!e.resident && e.ticket == 0 && !std::binary_search(held.begin(), held.end(), e.column) &&
+            (!best || order(e) < order(*best)))
             best = &e;
     if (!best)
         return std::nullopt;
-    if (nextTicket_ == std::numeric_limits<std::uint64_t>::max())
-        throw std::overflow_error("chunk ticket space exhausted");
-    best->ticket = nextTicket_++;
+    best->ticket = reserveTicket();
     return ChunkRequest{best->column, best->ticket};
 }
 
@@ -94,10 +99,15 @@ bool ChunkStreamer::markResident(ChunkRequest request) {
 }
 
 void ChunkStreamer::abandon(ChunkRequest request) {
-    if (accepts(request))
-        for (auto &e : entries_)
-            if (e.column == request.column)
-                e.ticket = 0;
+    if (!accepts(request))
+        return;
+    if (distance(request.column) > radii_.prefetch) {
+        std::erase_if(entries_, [&](const Entry &e) { return e.column == request.column; });
+        return;
+    }
+    for (auto &e : entries_)
+        if (e.column == request.column)
+            e.ticket = 0;
 }
 
 bool ChunkStreamer::resident(ColumnCoord column) const {

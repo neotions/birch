@@ -9,14 +9,16 @@ if (mode) {
     el(mode).setAttribute('aria-current','page');
     menu.dataset.screen = 'world';
     el('title').textContent = modeNames[mode];
-    document.title = 'Birch Alpha 0.0.2 \u00b7 ' + modeNames[mode];
     el('description').textContent = {full:'Follow the roads from the crossroads.', mini:'Explore the crossroads garden and Cove house.', xtreme:'Explore amplified terrain across 65,536 x 65,536 x 512 voxels.'}[mode];
 }
+const versionLabel = el('version'), version = versionLabel.textContent;
+if (mode) versionLabel.textContent = modeNames[mode] + ' | ' + version;
+document.title = version + ' \u00b7 ' + (mode ? modeNames[mode] : 'World');
 const standalone = el('standalone');
 standalone.href = location.href;
 const settings = {width:0, height:0, target:0, distance:450};
 el('target').onchange = () => { settings.target = Number(el('target').value); };
-const minDistance = 24, maxDistance = 4096;
+const minDistance = 24, maxDistance = 8192;
 const distance = el('distance'), distanceHint = el('distance-hint');
 function updateDistanceHint() {
     distanceHint.textContent = minDistance + '–' + maxDistance + ' m · ' +
@@ -205,7 +207,7 @@ document.addEventListener('mousemove', event => {
     yaw += event.movementX * .0024;
     pitch = Math.min(1.45, Math.max(-1.45, pitch + event.movementY * .0024));
 });
-const actions = new Set(['ShiftLeft','ShiftRight','KeyW','KeyA','KeyS','KeyD','Space','KeyE','KeyR','BracketLeft','BracketRight','F3','F6','F7']);
+const actions = new Set(['ShiftLeft','ShiftRight','KeyW','KeyA','KeyS','KeyD','Space','KeyC','KeyF','KeyR','BracketLeft','BracketRight','F3','F6','F7']);
 document.addEventListener('keydown', event => {
     if (!ready || failed || !actions.has(event.code) || (!playing && !(recording && event.code === 'F6'))) return;
     event.preventDefault();
@@ -213,7 +215,7 @@ document.addEventListener('keydown', event => {
     if (event.repeat) return;
     switch (event.code) {
     case 'Space': jump = true; break;
-    case 'KeyE': water = true; break;
+    case 'KeyF': water = true; break;
     case 'KeyR': reset = true; break;
     case 'BracketLeft': fov = Math.max(55, fov - 3); syncFovChoice(); break;
     case 'BracketRight': fov = Math.min(100, fov + 3); syncFovChoice(); break;
@@ -248,7 +250,8 @@ function frame(now) {
     if (ms > 0) fps = fps ? fps*.94 + .06*1000/ms : 1000/ms;
     try {
         if (!engine._birch_frame(ms, playing, Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'), diagnostics && playing, settings.distance)) return;
+            Number(keys.has('KeyW')) - Number(keys.has('KeyS')), yaw, pitch, fov, jump, water, reset, mark, keys.has('ShiftLeft') || keys.has('ShiftRight'), diagnostics && playing, settings.distance,
+            Number(keys.has('Space')) - Number(keys.has('KeyC')), el('day-night').checked ? 1 : 0)) return;
     } catch (e) { showError('Birch stopped. ' + e.message); return; }
     jump = water = reset = mark = false;
     requestAnimationFrame(frame);

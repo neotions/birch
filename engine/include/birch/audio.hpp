@@ -1,0 +1,105 @@
+#pragma once
+
+#include "birch/sound_events.hpp"
+
+#include <array>
+#include <atomic>
+#include <filesystem>
+#include <memory>
+#include <vector>
+
+namespace birch {
+
+inline constexpr unsigned kAudioRate = 48000;
+inline constexpr unsigned kAudioChannels = 2;
+inline constexpr unsigned kAudioVoices = 32;
+
+struct AudioLevels {
+    float master{.75F}, effects{.75F}, ambience{.75F};
+    bool mono{};
+};
+
+struct AudioDiagnostics {
+    std::uint32_t callbacks{}, minFrames{}, maxFrames{}, deadlineMisses{}, clipping{};
+    std::uint32_t queueDrops{}, staleEvents{}, voiceDrops{}, mixedVoices{}, maxEventAgeTicks{};
+    std::uint32_t worstMicros{}, mixedEvents{};
+    SoundCue lastMixedCue{};
+    std::uint32_t lastVariant{};
+    std::array<std::uint32_t, 101> deadlineHistogram{}; // Percent of block elapsed, 100 is overflow.
+};
+
+struct StereoGain {
+    float left{}, right{};
+};
+
+[[nodiscard]] StereoGain audio_spatial_gains(Vec3 listener, Vec3 forward, Vec3 source, float range);
+[[nodiscard]] const char *sound_cue_name(SoundCue cue) noexcept;
+
+// Owns decoded PCM and a fixed voice pool. One game-thread producer and one PCM
+// consumer. The PCM consumer can be a device callback or an offline test.
+class AudioMixer {
+  public:
+    explicit AudioMixer(const std::filesystem::path &assetDirectory);
+    void publish(const SoundSnapshot &snapshot, AudioLevels levels) noexcept;
+    bool enqueue(const SoundEvent &event) noexcept;
+    void render(std::span<float> interleavedStereo) noexcept;
+    [[nodiscard]] AudioDiagnostics diagnostics() const noexcept;
+    [[nodiscard]] std::size_t decoded_bytes() const noexcept;
+    [[nodiscard]] bool has_loon() const noexcept;
+
+  private:
+    struct Control { SoundSnapshot world; AudioLevels levels; };
+    struct Voice {
+        SoundCue cue{};
+        std::uint8_t variant{};
+        std::uint64_t session{}, key{};
+        std::size_t cursor{};
+        float left{}, right{}, targetLeft{}, targetRight{};
+        bool looping{};
+        Vec3 origin{};
+        float strength{};
+    };
+    struct ClipBank { std::array<std::vector<float>, 8> clips; std::size_t count{}; };
+    void accept_controls() noexcept;
+    void play(const SoundEvent &event) noexcept;
+    void set_ambience(const SoundSnapshot &world) noexcept;
+    void update_effect(Voice &voice) noexcept;
+    void set_loop(const SoundSource &source, const SoundSnapshot &world) noexcept;
+    [[nodiscard]] const std::vector<float> &clip(const Voice &voice) const noexcept;
+
+    std::array<Control, 3> controlSlots_{};
+    std::atomic<unsigned> exchange_{1};
+    unsigned writing_{}, reading_{2};
+    std::array<SoundEvent, 128> events_{};
+    std::atomic<std::uint32_t> read_{}, write_{};
+    std::array<ClipBank, static_cast<std::size_t>(SoundCue::count)> clips_{};
+    std::array<Voice, kAudioVoices> voices_{};
+    Control current_{};
+    StereoGain submergedMemory_{};
+    float wet_{}, wetTarget_{}, master_{};
+    std::size_t frameClock_{};
+    std::atomic<std::uint32_t> callbacks_{}, minFrames_{}, maxFrames_{}, worstMicros_{};
+    std::atomic<std::uint32_t> deadlineMisses_{}, clipping_{}, queueDrops_{}, staleEvents_{};
+    std::atomic<std::uint32_t> voiceDrops_{}, mixedVoices_{}, maxEventAgeTicks_{};
+    std::atomic<std::uint32_t> mixedEvents_{}, lastMixedCue_{}, lastVariant_{};
+    std::array<std::atomic<std::uint32_t>, 101> deadlineHistogram_{};
+};
+
+struct AudioDeviceFormat {
+    unsigned rate{}, channels{}, period{};
+    const char *sampleType{};
+};
+
+class AudioDevice {
+  public:
+    virtual ~AudioDevice() = default;
+    [[nodiscard]] virtual const char *driver() const noexcept = 0;
+    [[nodiscard]] virtual AudioDeviceFormat device_format() const noexcept = 0;
+};
+
+// Only the native composition target supplies this factory. A build-time null
+// implementation returns an empty device without linking a playback library.
+[[nodiscard]] std::unique_ptr<AudioDevice> open_audio_device(AudioMixer &mixer);
+[[nodiscard]] const char *audio_backend_name() noexcept;
+
+} // namespace birch

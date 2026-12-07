@@ -1,4 +1,5 @@
 #include "birch/distant_terrain.hpp"
+#include "birch/world_scene.hpp"
 
 #include <gtest/gtest.h>
 
@@ -69,11 +70,11 @@ ColumnCoord containing_patch(Vec3 eye) {
                 kDistantPatchSide};
 }
 
-void settle(const WorldDefinition &world, DistantTerrain &range, PatchRecorder &sink, Vec3 eye,
+void settle(const TerrainViews &terrain, DistantTerrain &range, PatchRecorder &sink, Vec3 eye,
             int metres) {
     for (int i = 0; i < 100; ++i) {
         const auto before = sink.uploads;
-        range.update(world, eye, metres);
+        range.update(terrain, eye, metres);
         EXPECT_LE(sink.uploads - before, 1u);
         EXPECT_LE(range.stats().refined_patches, 9u);
     }
@@ -81,10 +82,11 @@ void settle(const WorldDefinition &world, DistantTerrain &range, PatchRecorder &
 
 TEST(DistantTerrain, KeepsTheFootprintUntilDetailPublishesAndRestoresItOnRemoval) {
     const WorldDefinition world;
+    const TerrainViews terrain{world};
     PatchRecorder sink;
     DistantTerrain range(sink);
     const auto eye = world.spawn();
-    range.update(world, eye, 450);
+    range.update(terrain, eye, 450);
     ASSERT_EQ(sink.active.size(), 1u);
     const auto patch = sink.active.begin()->first;
     const ColumnCoord delayed{patch.x + 1, patch.z + 1};
@@ -93,8 +95,8 @@ TEST(DistantTerrain, KeepsTheFootprintUntilDetailPublishesAndRestoresItOnRemoval
 
     // Starting a ticket, receiving the CPU result, and uploading only some
     // sections never call publication. The distant footprint stays drawable.
-    range.update(world, eye, 450);
-    range.update(world, eye, 450);
+    range.update(terrain, eye, 450);
+    range.update(terrain, eye, 450);
     EXPECT_TRUE(sink.includes(patch, offset));
     const auto priorUploads = sink.uploads;
     range.detail_published(delayed);
@@ -106,18 +108,36 @@ TEST(DistantTerrain, KeepsTheFootprintUntilDetailPublishesAndRestoresItOnRemoval
     EXPECT_EQ(sink.uploads, priorUploads);
 }
 
+TEST(DistantTerrain, SessionDestructionRetiresEveryUploadedPatch) {
+    const WorldDefinition world;
+    const TerrainViews terrain{world};
+    PatchRecorder sink;
+    {
+        DistantTerrain range(sink);
+        for (int i = 0; i < 4; ++i)
+            range.update(terrain, world.spawn(), 450);
+        ASSERT_EQ(sink.active.size(), 4u);
+    }
+    EXPECT_TRUE(sink.active.empty());
+    EXPECT_EQ(sink.retirements, sink.uploads);
+}
+
 TEST(DistantTerrain, HigherRangePublishesGeometryBeyondOldCap) {
     const WorldDefinition world(WorldMode::xtreme);
+    const TerrainViews terrain{world};
     PatchRecorder sink;
     DistantTerrain range(sink);
     const auto eye = world.spawn();
-    const auto distant = containing_patch({eye.x + 3200.F, eye.y, eye.z});
+    const auto distant = containing_patch({eye.x + 5200.F, eye.y, eye.z});
     for (int i = 0; i < 700; ++i)
-        range.update(world, eye, 2048);
+        range.update(terrain, eye, 4096);
     const auto originalCount = range.patch_count();
     ASSERT_FALSE(sink.active.contains(distant));
-    for (int i = 0; i < 2000 && !sink.active.contains(distant); ++i)
-        range.update(world, eye, kMaxTerrainDrawDistance);
+    for (int i = 0; i < 6000 && !sink.active.contains(distant); ++i) {
+        const auto before = sink.uploads;
+        range.update(terrain, eye, kMaxTerrainDrawDistance);
+        EXPECT_LE(sink.uploads - before, 4u);
+    }
     ASSERT_TRUE(sink.active.contains(distant));
     EXPECT_FALSE(sink.active.at(distant).empty());
     EXPECT_GT(range.patch_count(), originalCount);
@@ -125,17 +145,18 @@ TEST(DistantTerrain, HigherRangePublishesGeometryBeyondOldCap) {
 
 TEST(DistantTerrain, ExpansionAndContractionHaveBoundedWork) {
     const WorldDefinition world;
+    const TerrainViews terrain{world};
     PatchRecorder sink;
     DistantTerrain range(sink);
     const auto eye = world.spawn();
     for (int i = 0; i < 100; ++i)
-        range.update(world, eye, 24);
+        range.update(terrain, eye, 24);
     const auto shortCount = range.patch_count();
     EXPECT_GE(shortCount, 1u);
     EXPECT_LE(shortCount, 4u);
     for (int i = 0; i < 100; ++i) {
         const auto before = sink.uploads;
-        range.update(world, eye, 450);
+        range.update(terrain, eye, 450);
         EXPECT_LE(sink.uploads - before, 1u);
     }
     const auto longCount = range.patch_count();
@@ -143,7 +164,7 @@ TEST(DistantTerrain, ExpansionAndContractionHaveBoundedWork) {
     EXPECT_LE(longCount, 64u);
     for (int i = 0; i < 100; ++i) {
         const auto before = sink.retirements;
-        range.update(world, eye, 24);
+        range.update(terrain, eye, 24);
         EXPECT_LE(sink.retirements - before, 8u);
     }
     EXPECT_EQ(range.patch_count(), shortCount);
@@ -151,6 +172,7 @@ TEST(DistantTerrain, ExpansionAndContractionHaveBoundedWork) {
 
 TEST(DistantTerrain, FinePatchEdgesMatchAlphaAtMixedResolution) {
     const WorldDefinition world;
+    const TerrainViews terrain{world};
     const auto eye = world.spawn();
     const auto center = containing_patch(eye);
     const ColumnCoord refined{center.x + kDistantPatchSide, center.z};
@@ -169,7 +191,7 @@ TEST(DistantTerrain, FinePatchEdgesMatchAlphaAtMixedResolution) {
         sink.stockOnly = false;
         sink.keepMeshes = true;
         DistantTerrain range(sink, lod);
-        settle(world, range, sink, eye, 450);
+        settle(terrain, range, sink, eye, 450);
         ASSERT_EQ(range.stats().refined_patches, 9u);
         ASSERT_TRUE(sink.meshes.contains(refined));
         ASSERT_TRUE(sink.meshes.contains(alpha));
@@ -196,12 +218,13 @@ TEST(DistantTerrain, FinePatchEdgesMatchAlphaAtMixedResolution) {
 
 TEST(DistantTerrain, SteppedRiserIsGatedByBothColumnsAndRestoredAfterEviction) {
     const WorldDefinition world(WorldMode::xtreme);
+    const TerrainViews terrain{world};
     const auto eye = world.spawn();
     PatchRecorder sink;
     sink.stockOnly = false;
     sink.keepMeshes = true;
     DistantTerrain range(sink, DistantLod::stepped);
-    range.update(world, eye, 450);
+    range.update(terrain, eye, 450);
     ASSERT_TRUE(sink.lastUpload);
     const auto patch = *sink.lastUpload;
     const auto &vertices = sink.meshes.at(patch);
@@ -246,9 +269,9 @@ TEST(DistantTerrain, SteppedRiserIsGatedByBothColumnsAndRestoredAfterEviction) {
     // A column can remain detailed while its distant patch is evicted, then
     // return after streamed presentation moves back into the patch window.
     range.detail_published(right);
-    settle(world, range, sink, eye + Vec3{800, 0, 0}, 24);
+    settle(terrain, range, sink, eye + Vec3{800, 0, 0}, 24);
     EXPECT_FALSE(sink.meshes.contains(patch));
-    settle(world, range, sink, eye, 450);
+    settle(terrain, range, sink, eye, 450);
     ASSERT_TRUE(sink.meshes.contains(patch));
     EXPECT_FALSE(sink.includes(patch, riser));
     range.detail_removed(right);
@@ -257,18 +280,19 @@ TEST(DistantTerrain, SteppedRiserIsGatedByBothColumnsAndRestoredAfterEviction) {
 
 TEST(DistantTerrain, MovingRefinedRingDoesNotGrowThePayloadBudget) {
     const WorldDefinition world;
+    const TerrainViews terrain{world};
     const auto start = world.spawn();
     PatchRecorder sink;
     sink.stockOnly = false;
     DistantTerrain range(sink, DistantLod::fine);
-    settle(world, range, sink, start, 450);
+    settle(terrain, range, sink, start, 450);
     ASSERT_EQ(range.stats().refined_patches, 9u);
     const auto oldCenter = containing_patch(start);
     const ColumnCoord oldWest{oldCenter.x - kDistantPatchSide, oldCenter.z};
     ASSERT_EQ(sink.counts.at(oldWest), fineVertices);
     const auto before = range.stats().uploaded_bytes;
     const auto shifted = start + Vec3{patchCells * kWorldVoxelSize, 0, 0};
-    settle(world, range, sink, shifted, 450);
+    settle(terrain, range, sink, shifted, 450);
     ASSERT_EQ(range.stats().refined_patches, 9u);
     ASSERT_EQ(sink.counts.at(oldWest), kDistantColumnsPerPatch * kDistantColumnVertices);
     const auto newCenter = containing_patch(shifted);
@@ -286,6 +310,7 @@ TEST(DistantTerrain, MovingRefinedRingDoesNotGrowThePayloadBudget) {
 
 TEST(DistantTerrain, DetailedEdgeBridgeFollowsPublishedOwnershipAcrossPatchBoundary) {
     const WorldDefinition world;
+    const TerrainViews terrain{world};
     const auto eye = world.landmarks()[2].position;
     const auto patch = containing_patch(eye);
     const ColumnCoord near{patch.x + kDistantPatchSide - 1, patch.z + 2};
@@ -296,9 +321,9 @@ TEST(DistantTerrain, DetailedEdgeBridgeFollowsPublishedOwnershipAcrossPatchBound
         PatchRecorder sink;
         sink.stockOnly = false;
         DistantTerrain range(sink, lod);
-        settle(world, range, sink, eye, 450);
+        settle(terrain, range, sink, eye, 450);
         const auto count_edge = [&] {
-            const auto bridges = range.detail_bridges(world);
+            const auto bridges = range.detail_bridges(terrain);
             return std::count_if(bridges.begin(), bridges.end(), [&](const auto &v) {
                 return voxel(v.position.x) == edgeX && voxel(v.position.z) > edgeZ &&
                        voxel(v.position.z) < edgeZ + kColumnWidth;
@@ -320,11 +345,77 @@ TEST(DistantTerrain, DetailedEdgeBridgeFollowsPublishedOwnershipAcrossPatchBound
 
 TEST(DistantTerrain, ThePondUsesWaterSurfaceNotBedElevation) {
     const WorldDefinition world;
+    const TerrainViews terrain{world};
     const auto offset = kWorldSceneCenter - 2048;
     const auto x = 2002 + offset, z = 2207 + offset;
     ASSERT_GT(world.pond_depth(x, z), 0);
-    const auto surface = world.distant_surface(x, z);
+    const auto surface = terrain.exterior(x, z);
     EXPECT_EQ(surface.height, kPondSurface);
     EXPECT_GT(surface.height, world.ground_height(x, z));
+}
+
+TEST(DistantTerrain, LaboratoryRoofIsExteriorAndThePartialPatchStopsAtTheAssetEdge) {
+    const WorldDefinition lab{WorldMode::laboratory};
+    const TerrainViews terrain{lab};
+    PatchRecorder sink;
+    sink.stockOnly = false;
+    sink.keepMeshes = true;
+    DistantTerrain range(sink);
+    range.update(terrain, lab.spawn(), 450);
+    ASSERT_EQ(sink.meshes.size(), 1u);
+    const auto &vertices = sink.meshes.begin()->second;
+    ASSERT_EQ(vertices.size(), 16u * kDistantColumnVertices);
+    std::array<CartographicSample, 1> map{};
+    terrain.map_tile(CartographicLayer::navigation, {96, 64, 1, 1, 1, 1}, map);
+    EXPECT_EQ(map.front().height, 11);
+    bool foundRoof = false;
+    for (const auto &v : vertices) {
+        EXPECT_GE(voxel(v.position.x), 0);
+        EXPECT_GE(voxel(v.position.z), 0);
+        EXPECT_LE(voxel(v.position.x), lab.bounds().max.x);
+        EXPECT_LE(voxel(v.position.z), lab.bounds().max.z);
+        if (voxel(v.position.x) != 96 || voxel(v.position.z) != 64)
+            continue;
+        EXPECT_EQ(voxel(v.position.y), 35);
+        foundRoof = true;
+    }
+    EXPECT_TRUE(foundRoof);
+}
+
+struct ElevatedPlot {
+    WorldBounds bounds() const { return {{-19, 0, -21}, {37, 16, 41}}; }
+    ExteriorCoverage exterior_coverage() const { return ExteriorCoverage::baseTerrainAndWater; }
+    CellRead base_cell(CellCoord cell) const {
+        return {CellStatus::resident, static_cast<MaterialId>(cell.y < 6)};
+    }
+    void map_tile(CartographicLayer, const MapTileRequest &,
+                  std::span<CartographicSample> out) const {
+        std::fill(out.begin(), out.end(), CartographicSample{6, {}});
+    }
+    ExteriorSample exterior(std::int64_t, std::int64_t) const { return {6, {}}; }
+};
+
+TEST(DistantTerrain, AlternateProviderRendersSignedAssetWithClippedPartialColumns) {
+    const ElevatedPlot plot;
+    const auto terrain = TerrainViews::from_source(plot);
+    PatchRecorder sink;
+    sink.stockOnly = false;
+    sink.keepMeshes = true;
+    DistantTerrain range(sink, DistantLod::fine);
+    settle(terrain, range, sink, {}, 24);
+    ASSERT_EQ(sink.meshes.size(), 4u);
+    const auto bounds = plot.bounds();
+    for (const auto &[key, vertices] : sink.meshes) {
+        ASSERT_FALSE(vertices.empty());
+        EXPECT_FALSE(sink.active.at(key).empty());
+        for (const auto &v : vertices) {
+            EXPECT_GE(voxel(v.position.x), bounds.min.x);
+            EXPECT_GE(voxel(v.position.z), bounds.min.z);
+            EXPECT_LE(voxel(v.position.x), bounds.max.x);
+            EXPECT_LE(voxel(v.position.z), bounds.max.z);
+            EXPECT_EQ(voxel(v.position.y), 6);
+            EXPECT_GT(v.normal.y, 0.F);
+        }
+    }
 }
 } // namespace

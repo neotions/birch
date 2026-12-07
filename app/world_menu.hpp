@@ -4,6 +4,8 @@
 #include "birch/world_scene.hpp"
 #include "menu_layout.hpp"
 #include "world_settings.hpp"
+#include "preferences.hpp"
+#include "world_gamepad.hpp"
 #include "world_ui.hpp"
 
 #include <SDL3/SDL.h>
@@ -18,6 +20,8 @@ inline std::string_view mode_name(WorldMode mode) {
         return "Mini";
     case WorldMode::mountainVista:
         return "Mountain Vista";
+    case WorldMode::laboratory:
+        return "The Laboratory";
     default:
         return "Peaceful Realm";
     }
@@ -56,13 +60,12 @@ inline DrawList make_world_ui() {
 inline constexpr Color menuText{.95F, .96F, .99F, 1};
 inline constexpr Color menuMuted{.72F, .75F, .80F, 1};
 inline constexpr Color menuAccent{.79F, .87F, .99F, 1};
-inline constexpr Color menuBorder{.69F, .74F, .82F, .35F};
 
 inline void menu_sheet(DrawList &ui, float x, float y, float w, float h, float s, bool popup) {
-    hud_rounded_fill(ui, x + 2 * s, y + 6 * s, w, h, 12 * s, {.01F, .01F, .02F, .34F});
-    hud_rounded_fill(ui, x, y, w, h, 12 * s, menuBorder);
+    hud_rounded_fill(ui, x + 2 * s, y + 6 * s, w, h, 12 * s, ui_neutral(.01F, .34F));
+    hud_rounded_fill(ui, x, y, w, h, 12 * s, panelBorder);
     hud_rounded_fill(ui, x + s, y + s, w - 2 * s, h - 2 * s, 11 * s,
-                     popup ? Color{.078F, .085F, .103F, .98F} : Color{.063F, .068F, .082F, .85F});
+                     popup ? ui_neutral(panelBackground.r, .96F) : panelBackground);
 }
 
 inline void menu_text(DrawList &ui, const MenuLayout &menu, float dx, float dy,
@@ -88,8 +91,7 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
     const float w = menu.right() - x, h = menu.rowHeight();
     if (highlighted || primary)
         hud_rounded_fill(ui, x, y, w, h, 6 * s,
-                         highlighted ? Color{.41F, .49F, .62F, .31F}
-                                     : Color{.43F, .50F, .65F, .22F});
+                         highlighted ? ui_neutral(.54F, .36F) : ui_neutral(.50F, .22F));
     else
         ui.rect(x + 6 * s, y + h, w - 12 * s, s, {.76F, .80F, .89F, .10F});
 
@@ -104,7 +106,7 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
         const float left = x + w - 180 * s;
         hud_rounded_fill(ui, left, y + 3 * s, 180 * s, h - 6 * s, 4 * s, {.73F, .78F, .88F, .29F});
         hud_rounded_fill(ui, left + s, y + 4 * s, 178 * s, h - 8 * s, 3 * s,
-                         {.07F, .079F, .099F, .79F});
+                         panelBackground);
         constexpr Vec3 normal{0, 0, 1};
         const Vec3 tip{x + w - 14 * s, y + (h + 3 * s) * .5F, 0};
         ui.vertices.push_back({tip + Vec3{-4 * s, -4 * s, 0}, normal, menuMuted});
@@ -119,24 +121,32 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
 }
 
 inline constexpr std::array realmModes{WorldMode::peaceful, WorldMode::xtreme, WorldMode::mini,
-                                       WorldMode::mountainVista};
+                                       WorldMode::mountainVista, WorldMode::laboratory};
 inline constexpr std::array<std::string_view, realmModes.size()> realmDetails{
     "Woods, paths and the crossroads", "Amplified terrain to explore",
-    "The Cove house and its garden", "Climb from spruce woods to a granite summit"};
+    "The Cove house and its garden", "A mountain deck above a trail into the valley",
+    "A jump lane and a swimmable test basin"};
 inline constexpr float realmStep = 54.F, settingsStep = 36.F;
-inline constexpr int settingRows = 9;
+inline constexpr int settingRows = 18;
+inline constexpr int antialiasingRow = 15;
+inline constexpr std::array antialiasingChoices{Antialiasing::off, Antialiasing::msaa2,
+                                               Antialiasing::msaa4};
 inline constexpr int qualityPickerRow = static_cast<int>(realmModes.size());
 inline constexpr int workerPickerRow = qualityPickerRow + 1;
 inline constexpr int pickerRows = workerPickerRow + 1;
-inline constexpr std::array settingKeys{SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1, SDL_SCANCODE_2,
-                                        SDL_SCANCODE_3,      SDL_SCANCODE_4, SDL_SCANCODE_5,
-                                        SDL_SCANCODE_F6,     SDL_SCANCODE_F7, SDL_SCANCODE_6};
+inline constexpr std::array settingKeys{
+    SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1,  SDL_SCANCODE_2,  SDL_SCANCODE_3, SDL_SCANCODE_4,
+    SDL_SCANCODE_5,      SDL_SCANCODE_F6, SDL_SCANCODE_F7, SDL_SCANCODE_6,
+    SDL_SCANCODE_7,      SDL_SCANCODE_8, SDL_SCANCODE_9,  SDL_SCANCODE_0, SDL_SCANCODE_F11,
+    SDL_SCANCODE_I, SDL_SCANCODE_F2, SDL_SCANCODE_F8, SDL_SCANCODE_DELETE};
+static_assert(settingKeys.size() == settingRows);
 
 inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
                         TerrainQuality quality = TerrainQuality::standard, std::size_t workerChoice = 0,
                         int focused = -1) {
     auto ui = make_world_ui();
-    menu_panel(ui, layout, "Choose a world", "Birch");
+    menu_panel(ui, layout, "Choose a world", "");
+    draw_status_hud(ui, static_cast<float>(renderer.width()), BIRCH_HUD_VERSION);
     const int hovered = menu_hover(layout, renderer);
     for (std::size_t i = 0; i < realmModes.size(); ++i)
         menu_row(ui, layout, static_cast<int>(i), mode_name(realmModes[i]), std::to_string(i + 1),
@@ -151,7 +161,7 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
              "CPU cores for terrain builds", hovered == workerPickerRow ||
                  focused == workerPickerRow);
     menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(pickerRows) * realmStep + 8,
-              "1-4 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
+              "1-5 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
@@ -159,12 +169,15 @@ inline void draw_loading(Renderer &renderer, std::string_view title, std::string
     auto ui = make_world_ui();
     const auto layout = menu_layout(renderer, 1, settingsStep);
     menu_panel(ui, layout, title, "Loading world");
+    draw_status_hud(ui, static_cast<float>(renderer.width()), status_title(title, BIRCH_HUD_VERSION));
     menu_row(ui, layout, 0, status);
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
-inline std::optional<WorldMode> choose_mode(Renderer &renderer, TerrainQuality &quality,
-                                            std::size_t &workerChoice) {
+inline std::optional<WorldMode> choose_mode(Renderer &renderer, PreferencesStore &preferences,
+                                            WorldGamepad &gamepad) {
+    auto &quality = preferences.current.quality;
+    auto &workerChoice = preferences.current.workerChoice;
     constexpr int rows = pickerRows;
     int focused = 0;
     while (true) {
@@ -173,6 +186,7 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer, TerrainQuality &
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT)
                 return {};
+            gamepad.translate(e, true);
             int index = -1;
             if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT)
                 index = menu_hit(layout, renderer, e.button.x, e.button.y);
@@ -184,7 +198,7 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer, TerrainQuality &
                     index = qualityPickerRow;
                 if (key == SDL_SCANCODE_W)
                     index = workerPickerRow;
-                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_4)
+                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_5)
                     index = key - SDL_SCANCODE_1;
                 if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB)
                     focused = (focused + rows +
@@ -196,6 +210,7 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer, TerrainQuality &
                 if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER)
                     index = focused;
             }
+            const auto before = preferences.current;
             if (index == qualityPickerRow) {
                 quality = static_cast<TerrainQuality>((quality_index(quality) + 1) %
                                                       terrainQualityNames.size());
@@ -209,8 +224,10 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer, TerrainQuality &
             } else if (index >= 0 && index < qualityPickerRow) {
                 return realmModes[static_cast<std::size_t>(index)];
             }
+            if (index == qualityPickerRow || index == workerPickerRow)
+                preferences.persist_changes(before);
         }
-        draw_picker(renderer, layout, quality, focused);
+        draw_picker(renderer, layout, quality, workerChoice, focused);
         SDL_Delay(16);
     }
 }
@@ -224,7 +241,8 @@ enum class EditField { none, resolution, renderDistance, fov };
 inline constexpr std::array resolutions{
     WorldSettings::Size{1280, 720}, WorldSettings::Size{1600, 900}, WorldSettings::Size{1920, 1080},
     WorldSettings::Size{2560, 1440}, WorldSettings::Size{3840, 2160}};
-inline constexpr std::array viewDistances{24, 48, 96, 450, 1024, 2048, WorldSettings::maxRenderDistance};
+inline constexpr std::array viewDistances{24,   48,   96,   450,
+                                          1024, 2048, 4096, WorldSettings::maxRenderDistance};
 inline constexpr std::array viewFovs{65, 78, 90, 100};
 
 inline std::string size_label(int w, int h) {
@@ -254,6 +272,8 @@ inline int choices(int row) {
         return static_cast<int>(viewFovs.size()) + 1;
     case 8:
         return static_cast<int>(hazeNames.size());
+    case antialiasingRow:
+        return static_cast<int>(antialiasingChoices.size());
     default:
         return 0;
     }
@@ -275,6 +295,9 @@ inline int chosen(int row, const Renderer &renderer, const WorldSettings &settin
             viewDistances.begin());
     if (row == 8)
         return static_cast<int>(settings.haze);
+    if (row == antialiasingRow)
+        return static_cast<int>(std::ranges::find(antialiasingChoices, settings.antialiasing) -
+                                antialiasingChoices.begin());
     return static_cast<int>(std::find(viewFovs.begin(), viewFovs.end(), static_cast<int>(fov)) -
                             viewFovs.begin());
 }
@@ -291,6 +314,8 @@ inline std::string choice_label(int row, int item) {
         return i == viewDistances.size() ? "Custom..." : std::to_string(viewDistances[i]) + " m";
     case 8:
         return std::string(hazeNames[i]);
+    case antialiasingRow:
+        return i == 0 ? "Off" : i == 1 ? "2x MSAA" : "4x MSAA";
     default:
         return i == viewFovs.size() ? "Custom..." : std::to_string(viewFovs[i]) + " deg";
     }
@@ -301,6 +326,7 @@ class SettingEditor {
     EditField field{};
     DropdownCursor dropdown;
     int focus = 0;
+    std::optional<int> returnChoice;
     bool mouseNavigation = false;
     std::string input, message;
 
@@ -334,6 +360,7 @@ class SettingEditor {
                 message = SDL_GetError();
                 return;
             }
+            settings.window = *size;
         } else if (field == EditField::renderDistance) {
             const auto metres = WorldSettings::parseRenderDistance(input);
             if (!metres) {
@@ -360,7 +387,9 @@ class SettingEditor {
         case 2:
             if (i == resolutions.size())
                 begin(window, EditField::resolution);
-            else if (!SDL_SetWindowSize(window, resolutions[i].width, resolutions[i].height))
+            else if (SDL_SetWindowSize(window, resolutions[i].width, resolutions[i].height))
+                settings.window = resolutions[i];
+            else
                 message = SDL_GetError();
             break;
         case 3:
@@ -381,6 +410,9 @@ class SettingEditor {
         case 8:
             settings.haze = i;
             break;
+        case antialiasingRow:
+            settings.antialiasing = antialiasingChoices[i];
+            break;
         }
     }
 };
@@ -392,6 +424,7 @@ inline MenuLayout settings_layout(const Renderer &renderer) {
 struct PauseInput {
     bool consumed = false;
     SDL_Scancode action = SDL_SCANCODE_UNKNOWN;
+    bool returnToPicker = false;
 };
 
 inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
@@ -406,6 +439,27 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
     const auto key = pressed ? event.key.scancode : SDL_SCANCODE_UNKNOWN;
     const bool confirm =
         key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER || key == SDL_SCANCODE_SPACE;
+    if (state.returnChoice) {
+        if (click) {
+            const int row = menu_hit(menu_layout(renderer, 2, settingsStep), renderer,
+                                     event.button.x, event.button.y);
+            if (row >= 0) {
+                state.returnChoice.reset();
+                return {true, SDL_SCANCODE_UNKNOWN, row == 1};
+            }
+        } else if (pressed && !event.key.repeat) {
+            if (confirm || key == SDL_SCANCODE_Y) {
+                const bool leave = key == SDL_SCANCODE_Y || *state.returnChoice == 1;
+                state.returnChoice.reset();
+                return {true, SDL_SCANCODE_UNKNOWN, leave};
+            }
+            if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_N)
+                state.returnChoice.reset();
+            else if (key == SDL_SCANCODE_TAB || key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN)
+                *state.returnChoice = 1 - *state.returnChoice;
+        }
+        return {true};
+    }
     if (state.field != EditField::none) {
         if (event.type == SDL_EVENT_TEXT_INPUT) {
             const std::string_view text(event.text.text);
@@ -479,10 +533,22 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
 }
 
 inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::string &title,
-                          const WorldSettings &settings, const SettingEditor &editor, float fov,
-                          bool recording, unsigned markers) {
+                          std::string_view worldDate, const WorldSettings &settings,
+                          const SettingEditor &editor, float fov, bool recording, unsigned markers) {
+    if (editor.returnChoice) {
+        const auto confirm = menu_layout(renderer, 2, settingsStep);
+        const int hovered = menu_hover(confirm, renderer);
+        const int focus = hovered >= 0 && editor.mouseNavigation ? hovered : *editor.returnChoice;
+        menu_panel(ui, confirm, "Return to Main Menu?", "Progress in this world will be lost.");
+        menu_row(ui, confirm, 0, "No, stay here", "N", {}, {}, focus == 0);
+        menu_row(ui, confirm, 1, "Yes, leave world", "Y", {}, {}, focus == 1);
+        return;
+    }
     const auto menu = settings_layout(renderer);
     menu_panel(ui, menu, "Paused", title);
+    constexpr float dateSize = 2.F;
+    const auto dateX = MenuLayout::panelWidth - 22.F - ui.text_width(worldDate, dateSize);
+    menu_text(ui, menu, dateX, 24.F, worldDate, dateSize, menuAccent);
     const int hovered = menu_hover(menu, renderer);
     auto row = [&](int index, std::string_view label, std::string_view key, std::string value = {},
                    bool select = false) {
@@ -511,6 +577,23 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     row(6, recording ? "Stop and save trace" : "Record trace", "F6");
     row(7, "Mark trace", "F7", std::to_string(markers));
     row(8, "Haze", "6", std::string(hazeNames[settings.haze]), true);
+    row(9, "Day/night cycle", "7", settings.dayNight ? "On" : "Off");
+    const auto volume = [](float value) {
+        return std::to_string(static_cast<int>(std::lround(value * 100.F))) + "%";
+    };
+    row(10, "Master volume", "8", volume(settings.sound.master));
+    row(11, "Effects volume", "9", volume(settings.sound.effects));
+    row(12, "Ambience volume", "0", volume(settings.sound.ambience));
+    row(13, "Audio output", "F11", settings.sound.mono ? "Mono" : "Stereo");
+    row(14, "Invert vertical look", "I", settings.invertY ? "On" : "Off");
+    const auto aa = chosen(antialiasingRow, renderer, settings, fov);
+    const auto actual = renderer.antialias_samples();
+    auto aaLabel = choice_label(antialiasingRow, aa);
+    if (actual != (aa == 0 ? 1 : aa == 1 ? 2 : 4))
+        aaLabel += actual == 1 ? " (off active)" : " (" + std::to_string(actual) + "x active)";
+    row(antialiasingRow, "Anti-aliasing", "F2", std::move(aaLabel), true);
+    row(16, "Return to Main Menu", "F8");
+    row(17, "Reset preferences", "Del");
 
     std::string hint = title == mode_name(WorldMode::mini)
                            ? "Mini stays four columns"

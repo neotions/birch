@@ -4,6 +4,8 @@
 
 namespace birch::app {
 
+inline constexpr float statusHudHeight = 34.F;
+
 // One geometry model for drawing and hit testing. Use drawable pixels here;
 // mouse coordinates are converted from SDL window units at the call site.
 struct MenuLayout {
@@ -13,9 +15,12 @@ struct MenuLayout {
 
     MenuLayout(float width, float height, int count, float rowStep)
         : scale(std::max(.1F, std::min({1.2F, (width - 24.F) / panelWidth,
-                                        (height - 24.F) / (header + count * rowStep + footer)}))),
+                                        (height - statusHudHeight - 24.F) /
+                                            (header + count * rowStep + footer)}))),
           x((width - panelWidth * scale) * .5F),
-          y((height - (header + count * rowStep + footer) * scale) * .5F), step(rowStep),
+          y(statusHudHeight +
+            (height - statusHudHeight - (header + count * rowStep + footer) * scale) * .5F),
+          step(rowStep),
           rows(count) {}
 
     float width() const {
