@@ -349,8 +349,9 @@ TEST(AudioMixer, OfflineBaseline) {
             constexpr std::array steps{SoundCue::wood, SoundCue::gravel, SoundCue::grass, SoundCue::wet};
             EXPECT_TRUE(mix.enqueue({1, world.tick, 0, {}, steps[(block / 120) % steps.size()]}));
         }
-        if (block == 870)
+        if (block == 870) {
             EXPECT_TRUE(mix.enqueue({1, world.tick, 1, {7, 0, 3}, SoundCue::loon}));
+        }
         const auto begin = std::chrono::steady_clock::now();
         mix.render(pcm);
         const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(
