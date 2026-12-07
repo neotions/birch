@@ -1,0 +1,114 @@
+name: Birch builds and alpha releases
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Cancel obsolete PR checks, never supersede a different main push.
+  group: birch-build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Windows Release, runner: windows-2022, preset: windows-release, target: windows-x86_64, extension: zip}
+          - {name: Linux Release, runner: ubuntu-24.04, preset: release, target: linux-x86_64, extension: tar.gz}
+    env:
+      SOURCE_DATE_EPOCH: '1790899200'
+    defaults:
+      run:
+        working-directory: source tree
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          path: source tree
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential gcc-13 g++-13 pkg-config \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxfixes-dev libxrender-dev libxss-dev libxtst-dev \
+            libvulkan-dev glslang-tools
+          echo 'CC=gcc-13' >> "$GITHUB_ENV"
+          echo 'CXX=g++-13' >> "$GITHUB_ENV"
+          # Existing GCC diagnostics stay visible; other warnings remain errors.
+          # Remove these exceptions as the Linux warning backlog is resolved.
+          echo 'CXXFLAGS=-Wno-error=conversion -Wno-error=extra -Wno-error=shadow -Wno-error=subobject-linkage' >> "$GITHUB_ENV"
+      - name: Bootstrap hash-verified tools and dependencies
+        run: python scripts/bootstrap.py
+      - name: Build, run CTest, and verify the extracted package
+        run: python scripts/package.py --preset ${{ matrix.preset }}
+      - name: Save verified release assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: birch-${{ matrix.target }}
+          path: |
+            source tree/build/package/birch-*-${{ matrix.target }}.${{ matrix.extension }}
+            source tree/build/package/birch-*-${{ matrix.target }}.${{ matrix.extension }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    name: Publish paired alpha prerelease
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: birch-*
+          merge-multiple: true
+          path: dist
+      - name: Verify both archives and publish for this exact commit
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          windows=(birch-*-windows-x86_64.zip)
+          linux=(birch-*-linux-x86_64.tar.gz)
+          files=(*)
+          [[ ${#windows[@]} -eq 1 && ${#linux[@]} -eq 1 && ${#files[@]} -eq 4 ]]
+          version=${windows[0]#birch-}
+          version=${version%-windows-x86_64.zip}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          [[ "${linux[0]}" == "birch-$version-linux-x86_64.tar.gz" ]]
+          for archive in "${windows[0]}" "${linux[0]}"; do
+            [[ "$(sha256sum -- "$archive")" == "$(cat -- "$archive.sha256")" ]]
+          done
+          tag="alpha-$GITHUB_SHA"
+          if existing=$(gh release view "$tag" --json isDraft,isPrerelease,assets); then
+            names=$(printf '%s\n' "${files[@]}" | jq -R . | jq -s sort)
+            jq -e --argjson names "$names" \
+              '.isDraft == false and .isPrerelease == true and ([.assets[].name] | sort) == $names' \
+              <<< "$existing" >/dev/null
+            echo "Prerelease already published: $tag"
+            exit 0
+          fi
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Birch $version Alpha (${GITHUB_SHA:0:12})" \
+            --notes "Automated alpha for commit $GITHUB_SHA. Both packages passed native CTest and extracted archive verification. Physical GPU play and other Linux distributions are not certified."
