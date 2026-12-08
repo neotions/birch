@@ -1,11 +1,15 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "../app/held_shovel_visual.hpp"
 #include "../app/player_panels.hpp"
 #include "../app/terrain_tool_input.hpp"
 
 #include <gtest/gtest.h>
+#include <chrono>
+#include <thread>
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 using namespace birch::app;
 
 constexpr TerrainToolPointerContext gameplay{true,true,true,false,false,false};
@@ -105,6 +109,143 @@ TEST(TerrainToolInput, DeadToolCanStillEmitPlaceForItsLastPayload) {
     ASSERT_TRUE(request);
     EXPECT_EQ(request->action,TerrainToolAction::place);
     EXPECT_EQ(request->item,toolId);
+}
+
+TEST(FlashlightInput, PicksUpARealItemAndOnlyUsesItFromItsSelectedSlot) {
+    DemoWorldPlay play(WorldMode::laboratory);
+    ASSERT_TRUE(birch_demo::place_flashlight(play, birch_demo::labFlashlightPickup, birch_demo::labFlashlightId));
+    const auto *layout = play.definition().laboratory_lighting();
+    ASSERT_TRUE(layout);
+    play.teleport(layout->viewer);
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+    do {
+        play.pump();
+        if (play.ready())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < limit);
+    ASSERT_TRUE(play.ready());
+    EXPECT_FALSE(birch_demo::flashlight_use(play));
+    EXPECT_TRUE(world_action_slots(play)[labFlashlightSlot].name.empty());
+    const auto figures = play.figures();
+    const auto placed = std::ranges::find(figures, "Flashlight", &WorldFigure::name);
+    ASSERT_NE(placed, figures.end());
+    const auto owner = placed->entity;
+    const auto aim = (placed->bounds.min + placed->bounds.max) * .5F - play.eye();
+    const auto hovered = play.hover(play.eye(), aim);
+    ASSERT_TRUE(hovered && owner);
+    ASSERT_EQ(hovered->entity, owner);
+    play.tick({}, aim);
+    play.pump();
+    ASSERT_TRUE(birch_demo::flashlight_use(play));
+    EXPECT_EQ(birch_demo::flashlight_use(play)->item, *owner);
+    EXPECT_FALSE(birch_demo::flashlight_on(play));
+    EXPECT_TRUE(std::ranges::none_of(play.figures(), [](const WorldFigure &f) { return f.name == "Flashlight"; }));
+
+    const auto slots = world_action_slots(play);
+    EXPECT_EQ(slots[labFlashlightSlot].name, "Flashlight");
+    ui::ActionBar bar;
+    const PlayerClickContext gameplayClick{PlayerPanel::closed, false, false, {}, {800,500}, {}, 80.F,
+                                           true, true, {-1.F,0.F,.1F}};
+    const auto left = button(SDL_BUTTON_LEFT);
+    EXPECT_FALSE(player_click_action(left, gameplayClick, bar, play).item);
+    EXPECT_FALSE(world_action_for_key(bar, slots, SDL_SCANCODE_6, {}));
+    EXPECT_EQ(bar.selected_slot(), labFlashlightSlot);
+    const auto right = player_click_action(button(SDL_BUTTON_RIGHT), gameplayClick, bar, play);
+    EXPECT_FALSE(right.item);
+    EXPECT_TRUE(right.contextualUse);
+    ASSERT_TRUE(play.set_equipped_world_item(*owner));
+    const auto emptyAim = Vec3{0.F, 1.F, .01F};
+    play.tick({}, emptyAim); // An ordinary world interaction is not an item action.
+    EXPECT_FALSE(birch_demo::flashlight_on(play));
+    play.tick({}, right.contextualUse ? std::optional{emptyAim} : std::nullopt, {}, {},
+              WorldInteractionFallback::equipped_secondary);
+    ASSERT_TRUE(birch_demo::flashlight_on(play));
+    EXPECT_EQ(std::ranges::count_if(play.last_tick_facts(), [](const GameplayFact &fact) {
+        const auto *event = std::get_if<ItemUsed>(&fact);
+        return event && event->action == WorldItemAction::secondary;
+    }), 1);
+    play.tick({}, emptyAim, {}, {}, WorldInteractionFallback::equipped_secondary);
+    EXPECT_FALSE(birch_demo::flashlight_on(play));
+    auto paused = gameplayClick;
+    paused.paused = true;
+    EXPECT_FALSE(player_click_action(left, paused, bar, play).item);
+    const auto click = player_click_action(left, gameplayClick, bar, play).item;
+    ASSERT_TRUE(click);
+    EXPECT_EQ(click->item, *owner);
+    play.tick({}, {}, click);
+    ASSERT_TRUE(birch_demo::flashlight_on(play));
+    const auto beam = play.world_spotlight(play.eye(), gameplayClick.aim);
+    ASSERT_TRUE(beam);
+    EXPECT_NEAR(lengthSquared(beam->direction), 1.F, .00001F);
+    EXPECT_NEAR(beam->direction.z, .0995F, .0001F);
+    EXPECT_FALSE(play.world_spotlight(play.eye(), {}));
+    EXPECT_TRUE(std::ranges::any_of(play.last_tick_facts(), [&](const GameplayFact &fact) {
+        const auto *used = std::get_if<ItemUsed>(&fact);
+        return used && used->definition == "lab_flashlight" && used->item == *owner;
+    }));
+    play.tick({}, {}, player_click_action(left, gameplayClick, bar, play).item);
+    EXPECT_FALSE(birch_demo::flashlight_on(play));
+    EXPECT_FALSE(play.world_spotlight(play.eye(), gameplayClick.aim));
+    EXPECT_EQ(birch_demo::flashlight_use(play)->item, *owner); // Not consumed.
+
+    const auto charge = [&] {
+        return play.world_item_attributes(*owner)->base<ItemScalar>(birch_demo::flashlightCharge)->raw;
+    };
+    const auto before = charge();
+    const auto duplicate = play.spawn_world_item(birch_demo::labFlashlightId, birch_demo::labFlashlightPickup);
+    ASSERT_TRUE(duplicate);
+    play.pump();
+    const auto secondAim = birch_demo::labFlashlightPickup - play.eye();
+    const auto secondTarget = play.hover(play.eye(), secondAim);
+    ASSERT_TRUE(secondTarget);
+    ASSERT_EQ(secondTarget->entity, duplicate);
+    play.tick({}, secondAim, {}, {}, WorldInteractionFallback::equipped_secondary);
+    EXPECT_FALSE(birch_demo::flashlight_on(play)); // The real pickup wins over the equipped action.
+    ASSERT_TRUE(play.override_world_item(*owner, birch_demo::flashlightTint, Vec3{.4F, .6F, .8F}, 2));
+    play.tick({}, {}, click);
+    ASSERT_TRUE(play.world_spotlight(play.eye(), emptyAim));
+    EXPECT_EQ(play.world_spotlight(play.eye(), emptyAim)->light.color, (Vec3{.4F, .6F, .8F}));
+    play.tick({}); // The half-open override expires before this tick's published snapshot.
+    ASSERT_TRUE(play.world_spotlight(play.eye(), emptyAim));
+    EXPECT_EQ(play.world_spotlight(play.eye(), emptyAim)->light.color, (Vec3{1.50F, 1.43F, 1.25F}));
+    for (int n = 2; n < 120; ++n)
+        play.tick({});
+    ASSERT_TRUE(play.world_spotlight(play.eye(), emptyAim));
+    EXPECT_EQ(play.world_spotlight(play.eye(), emptyAim)->light.color, (Vec3{1.50F, 1.43F, 1.25F}));
+    EXPECT_EQ(charge(), before - 100);
+    EXPECT_EQ(play.world_item_attributes(*duplicate)->base<ItemScalar>(birch_demo::flashlightCharge)->raw, 20000);
+    ASSERT_TRUE(play.set_equipped_world_item({}));
+    EXPECT_FALSE(birch_demo::flashlight_on(play));
+    const auto stowed = charge();
+    for (int n = 0; n < 120; ++n)
+        play.tick({});
+    EXPECT_EQ(charge(), stowed);
+    ASSERT_TRUE(play.set_equipped_world_item(*owner));
+    ASSERT_TRUE(play.override_world_item(*owner, birch_demo::flashlightRate, ItemScalar{10000}, 260));
+    unsigned depletions = 0;
+    for (int n = 0; n < 250; ++n) {
+        play.tick({}, {}, n == 0 ? click : std::nullopt);
+        depletions += static_cast<unsigned>(std::ranges::count_if(play.last_tick_facts(), [&](const GameplayFact &fact) {
+            const auto *event = std::get_if<ItemResourceDepleted>(&fact);
+            return event && event->item == *owner && event->resource == birch_demo::flashlightCharge;
+        }));
+    }
+    EXPECT_EQ(charge(), 0);
+    EXPECT_EQ(depletions, 1U);
+    EXPECT_FALSE(play.world_spotlight(play.eye(), emptyAim));
+    play.tick({}, {}, click); // Empty batteries reject, rather than emit a successful ItemUsed.
+    EXPECT_FALSE(std::ranges::any_of(play.last_tick_facts(), [](const auto &fact) {
+        return std::holds_alternative<ItemUsed>(fact);
+    }));
+    ASSERT_TRUE(play.destroy_world_item(*duplicate));
+    EXPECT_EQ(play.world_item_attributes(*duplicate), nullptr);
+    const auto replacement = play.spawn_world_item(birch_demo::labFlashlightId, birch_demo::labFlashlightPickup);
+    ASSERT_TRUE(replacement);
+    EXPECT_EQ(duplicate->index, replacement->index);
+    EXPECT_NE(duplicate->generation, replacement->generation);
+    EXPECT_FALSE(play.set_equipped_world_item(*duplicate));
+    EXPECT_FALSE(play.override_world_item(*duplicate, birch_demo::flashlightTint, Vec3{1,1,1}, 2));
 }
 
 TEST(TerrainToolVisual, HeldGeometryClearsTheReticleAndHonorsTheCarriedMaterial) {

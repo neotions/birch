@@ -16,13 +16,16 @@ struct AttributeRange {
     float initial{100};
 };
 
-enum class Attribute : std::uint8_t { health, move, jump, breath, count };
+enum class Attribute : std::uint8_t { health, move, jump, breath, wet, count };
 
 struct EffectDefinition {
     std::string id, name;
     Attribute attribute{};
     float multiplier{1.F};
     std::uint32_t durationTicks{};
+    // A nonzero period selects fixed-tick base-attribute deltas, not a replacement multiplier.
+    float periodicDelta{};
+    std::uint32_t periodTicks{};
 };
 
 struct EffectStatus {
@@ -38,6 +41,7 @@ struct PlayerItem {
     float moveMultiplier{1};
     std::uint32_t durationTicks{};
     std::optional<TerrainToolDefinition> terrainTool{};
+    std::string cureEffect{}; // Exact effect ID; empty means this item does not cancel an effect.
 };
 
 struct PlayerContent {

@@ -1,5 +1,7 @@
 # Cross-platform tooling status
 
+> Historical platform results below are scoped to their stated dates and fixtures. For local 0.5.6, public release state and remaining host checks, use the [evidence index](DOCS_INDEX.md#evidence-levels).
+
 Windows x64 is the primary development/runtime target. macOS Apple silicon and
 Intel are secondary.
 
@@ -46,7 +48,7 @@ four pending jobs.
 
 The sections below record the earlier cross-platform tooling and test matrix.
 
-## Implemented
+## Earlier tooling baseline
 
 - Pinned, SHA256-verified CMake/Ninja/clang-format wheels for Windows x64, macOS
   arm64/x64 and Linux x64; Python bootstrap needs no privileged symlinks
@@ -63,8 +65,14 @@ The sections below record the earlier cross-platform tooling and test matrix.
   uniform/vertex-layout assertions and a shared pixel-based renderer regression
 - Windows ZIP/CMD/PowerShell, macOS tar.gz/.command and Linux tar.gz/.sh packages;
   extracted-archive checksum and unrelated-directory execution checks
-- Windows Release/Debug, macOS arm64/Intel Release and Linux Release/sanitizer CI;
-  checkout directories contain spaces, and workflow has no publication step
+
+
+## Current GitHub Actions workflow
+
+The [main alpha workflow](../.github/workflows/main-alpha.yml) builds Windows
+x64 Release and Ubuntu Linux x64 Release for main and pull requests. A push to
+main can publish a paired prerelease only after both package jobs pass. macOS,
+Debug, sanitizers, and physical-GPU acceptance are outside this workflow.
 
 ## Actually executed on this Linux host
 
@@ -101,8 +109,8 @@ contracts. They are not native Windows/macOS execution.
 | Target | Build/CPU/package | Native GPU and window/input |
 | --- | --- | --- |
 | Windows x64 / MSVC 2022 | Release build and CTest passed. Debug and clean-machine packaging pending. | Release Vulkan checks passed. Hands-on control checks pending. |
-| macOS Apple silicon / AppleClang Release | CI configured, not run | Metal device/display needed; not run |
-| macOS Intel / AppleClang Release | CI configured, not run | Metal device/display needed; not run |
+| macOS Apple silicon / AppleClang Release | Not in current CI; not run | Metal device/display needed; not run |
+| macOS Intel / AppleClang Release | Not in current CI; not run | Metal device/display needed; not run |
 | Linux x64 / GCC | Passed on this Debian host; Ubuntu CI not run | Lavapipe passed; physical GPU/second host not run |
 
 The earlier Linux verification host had no Windows SDK/MSVC or macOS/Xcode runner. Once the source repository is available to native CI, run this exact source

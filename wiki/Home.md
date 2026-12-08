@@ -1,13 +1,18 @@
-# Birch developer wiki
+# Birch developer handbook
 
-Birch is a C++20 voxel engine. The World launcher opens a mode picker. Choose **Peaceful Realm** for the authored crossroads, **XTREME Mode** for amplified terrain, or **Mini** for the four spawn columns. Fabric has its own launcher and timed movement course.
+Birch is a native C++20 voxel engine for building worlds that can be explored,
+changed and simulated. **Birch Demo** exercises the same engine across seven
+picker choices; **Fabric** is a separate movement course.
 
-- [Playtesting](Playtesting.md) covers setup, controls, settings and CSV traces.
-- [World generation and streaming](World-generation-and-streaming.md) explains how the modes share an engine and what XTREME measures.
+| Start here | What it answers |
+| --- | --- |
+| [Playtesting](Playtesting.md) | Where is the executable, what are the controls, how do I trace a hitch? |
+| [Architecture and philosophy](Architecture-and-philosophy.md) | What belongs to the engine, game and native host? |
+| [World generation and streaming](World-generation-and-streaming.md) | Where does terrain come from, and how does it become playable? |
+| [Research and open questions](Research-next.md) | Which ideas are measured, in use, or still proposals? |
+| [Versioned evidence](../docs/DOCS_INDEX.md) | What was built, what was tested, and what is public? |
 
-- [Architecture and philosophy](Architecture-and-philosophy.md) records project boundaries and the visual direction.
-- [PR #7 review and wiki audit](Review-7-and-wiki-audit.md) separates verified findings from PR-reported tests.
-- [Engine research priorities](Research-next.md) covers coverage, water, time, weather, attributes and sharpening.
-- [Predictive streaming](Predictive-streaming.md) records prefetch and game-supplied hints without committing to an API.
-
-These pages live in the main repository so their changes can be reviewed alongside the code. The handoff tracks the current milestone and acceptance criteria. [Project direction](../docs/PROJECT_DIRECTION.md)
+The versioned pages live in the repository as `wiki/`. They are reviewed
+alongside the source; they are not the separate GitHub Wiki publication.
+See the [project summary](../docs/PROJECT_DIRECTION.md) and the
+[0.5.6.1 review summary](../docs/RELEASE_0_5_6_1.md#independent-review) for the local preview.

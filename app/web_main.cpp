@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "world_figures.hpp"
 #include "birch/distant_terrain.hpp"
 #include "world_hud.hpp"
@@ -10,6 +11,7 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 
 // The browser consumes the same packed vertices as the SDL renderer. Views into
 // Wasm memory live only until the import returns; WebGL copies them on upload.
@@ -89,7 +91,7 @@ struct Session {
     explicit Session(WorldMode mode) : mini(mode == WorldMode::mini), play(mode, &visuals) {}
     bool mini;
     WebVisuals visuals;
-    WorldPlay play;
+    DemoWorldPlay play;
     DrawList figures;
     CloudLayer cloudLayer;
     std::vector<DrawVertex> cloudVertices;

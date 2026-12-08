@@ -3,6 +3,8 @@
 #include "birch/render_settings.hpp"
 #include "birch/world.hpp"
 #include "birch/weather.hpp"
+#include "birch/lighting.hpp"
+#include <optional>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -19,9 +21,12 @@ struct CameraView {
     float far_distance = 450;
     float haze_scale = 1;
     Atmosphere atmosphere{};
+    std::optional<LightingVolume> lighting{};
+    std::optional<SpotLight> spotlight{};
+    std::optional<PointLight> movingLight{};
 };
 struct DrawList {
-    enum class TextStyle { legacy, modern, nunito = modern };
+    enum class TextStyle { legacy, modern, personal, nunito = modern };
     std::vector<DrawVertex> vertices;
     TextStyle text_style = TextStyle::legacy;
     float text_width(std::string_view text, float scale) const noexcept;
@@ -30,12 +35,24 @@ struct DrawList {
     void rect(float x, float y, float w, float h, Color color);
     void text(float x, float y, const std::string &text, float scale, Color color);
 };
+// Optional workstation font, configured once before constructing a renderer.
+bool load_local_ui_font(const std::filesystem::path &file, const std::wstring &family);
+
+// CPU wall time spent in renderer API calls, not GPU execution timestamps.
+struct RenderFrameTiming {
+    double terrain_upload_ms{}, terrain_fence_wait_ms{};
+    double swapchain_wait_ms{}, frame_fence_wait_ms{}, submit_ms{};
+    std::size_t terrain_upload_bytes{};
+};
+
 class Renderer {
   public:
     Renderer(const std::string &title, const std::filesystem::path &shader_path, int width = 1440,
              int height = 900, bool weather = false,
              Antialiasing antialiasing = Antialiasing::msaa4);
     ~Renderer();
+    // Register tiles in layer order (first entry is layer 1). Call before drawing.
+    void set_voxel_texture_files(std::span<const std::filesystem::path> files);
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
     SDL_Window *window() const noexcept;
@@ -66,7 +83,12 @@ class Renderer {
     void draw(const CameraView &, const DrawList &scene, const DrawList &ui,
               std::span<const DrawVertex> translucent = {},
               std::span<const DrawVertex> clouds = {},
-              std::span<const DrawVertex> foreground = {});
+              std::span<const DrawVertex> foreground = {},
+              // Back-to-front transparent geometry known to be behind transparent terrain.
+              std::span<const DrawVertex> behindTransparentTerrain = {});
+    // Reset once per app frame. Off means no profiling clocks in renderer hot paths.
+    void begin_frame_timing(bool enabled) noexcept;
+    [[nodiscard]] RenderFrameTiming frame_timing() const noexcept;
     void capture(const std::filesystem::path &file);
     int width() const noexcept;
     int height() const noexcept;

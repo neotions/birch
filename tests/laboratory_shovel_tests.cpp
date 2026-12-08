@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "birch/world_play.hpp"
 #include "birch/terrain_tool.hpp"
 
@@ -7,6 +8,7 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 using namespace std::chrono_literals;
 
 Vec3 world(float x, float y, float z) {
@@ -41,9 +43,9 @@ TEST(LaboratoryShovel, LiveJoltEditsCarryRealMaterialAndRefuseAPlayerInTheDestin
     PlayerItem shovel{"shovel","Shovel"};
     shovel.terrainTool.emplace(TerrainToolDefinition{20, 3.5F, {"world:earth"}});
     content.items.push_back(std::move(shovel));
-    auto config=WorldPlay::default_config(WorldMode::laboratory);
+    auto config=birch_demo::demo_streaming_config(WorldMode::laboratory);
     config.worker_delay=std::chrono::milliseconds(10);
-    WorldPlay play(WorldMode::laboratory,nullptr,config,std::move(content));
+    DemoWorldPlay play(WorldMode::laboratory,nullptr,config,std::move(content));
     ASSERT_TRUE(await_player(play));
 
     const auto spawns=play.definition().item_placements();
@@ -146,7 +148,7 @@ TEST(LaboratoryShovel, LushCaveClearanceOpensOnlyWhenTheAimedDirtBlockIsLifted) 
     PlayerItem shovel{"shovel", "Shovel"};
     shovel.terrainTool.emplace(TerrainToolDefinition{20, 3.5F, {"world:earth"}});
     content.items.push_back(std::move(shovel));
-    WorldPlay play(WorldMode::laboratory, nullptr, WorldPlay::default_config(WorldMode::laboratory),
+    DemoWorldPlay play(WorldMode::laboratory, nullptr, birch_demo::demo_streaming_config(WorldMode::laboratory),
                    std::move(content));
 
     constexpr CellCoord blocker{68, 17, 42}, neighbor{68, 18, 42}, destination{68, 12, 54};
@@ -225,7 +227,7 @@ TEST(LaboratoryShovel, VisibleBirchLeavesCannotBackPlacementButStoneCan) {
     shovel.terrainTool.emplace(TerrainToolDefinition{
         20, 3.5F, {"world:ground", "world:path", "world:earth"}});
     content.items.push_back(std::move(shovel));
-    WorldPlay play(WorldMode::mini, nullptr, WorldPlay::default_config(WorldMode::mini),
+    DemoWorldPlay play(WorldMode::mini, nullptr, birch_demo::demo_streaming_config(WorldMode::mini),
                    std::move(content));
 
     // Stand under the authored Cove birch, but outside the solid trunk.

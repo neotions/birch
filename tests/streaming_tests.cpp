@@ -42,7 +42,14 @@ void demandCounts() {
           "retention ring prevents churn");
 
     ChunkStreamer boundary(bounds);
+    check(!boundary.prefetch_window(), "no debug window before an observer");
     (void)boundary.moveObserver({0, 0, 0});
+    const auto cornerWindow = boundary.prefetch_window();
+    check(cornerWindow && cornerWindow->min == ColumnCoord{0, 0} &&
+          cornerWindow->max == ColumnCoord{5, 5}, "debug window clips at world corner");
+    const auto diagonalWindow = diagonal.prefetch_window();
+    check(diagonalWindow && diagonalWindow->min == ColumnCoord{4, 4} &&
+          diagonalWindow->max == ColumnCoord{13, 13}, "debug window follows observer on backtrack");
     check(fill(boundary) == 25, "prefetch clips to half-open world bounds");
     constexpr WorldBounds signedBounds{{-128, 0, -128}, {64, 128, 64}};
     ChunkStreamer signedWorld(signedBounds, {0, 0, 0});

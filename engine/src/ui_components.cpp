@@ -1,6 +1,8 @@
 #include "birch/ui_components.hpp"
+#include "birch/animation.hpp"
 #include "birch/ui_style.hpp"
 
+#include <cstdio>
 #include <stdexcept>
 
 namespace birch::ui {
@@ -17,7 +19,7 @@ struct Rect {
 };
 
 Rect bag_card(Viewport view) {
-    const float width = std::max(0.F, std::min(view.width - 32.F, 372.F));
+    const float width = std::max(0.F, std::min(view.width - 32.F, 416.F));
     const float height = std::min(224.F, view.height - 12.F);
     return {(view.width - width) * .5F, (view.height - height) * .5F +
             std::min(8.F, (view.height - height) * .5F), width, height};
@@ -25,7 +27,7 @@ Rect bag_card(Viewport view) {
 
 Rect bag_row(Rect card) {
     const float scale = card.h / 224.F;
-    return {card.x + 20.F, card.y + 89.F * scale, card.w - 40.F, 46.F * scale};
+    return {card.x + 20.F, card.y + 89.F * scale, card.w - 40.F, 55.F * scale};
 }
 
 Rect bag_button(Rect card) {
@@ -51,6 +53,251 @@ void fitted(DrawList &draw, float x, float y, float width, std::string_view valu
 }
 
 } // namespace
+
+void ActionPrompt::draw(DrawList &draw, Viewport viewport, std::string_view target,
+                        std::string_view verb, std::string_view key, std::string_view disabled) const {
+    if (target.empty() || viewport.width < 130.F || viewport.height < 135.F)
+        return;
+    const auto old = draw.text_style;
+    draw.text_style = style.face;
+    const auto s = std::clamp(viewport.height / 800.F, .70F, 1.55F) *
+                   std::clamp(style.scale, .85F, 1.40F);
+    const auto w = std::min(viewport.width - 22.F, 232.F * s);
+    const auto h = 64.F * s;
+    const auto x = (viewport.width - w) * .5F;
+    const auto y = std::min(viewport.height - h - 8.F, viewport.height * .5F + 30.F * s);
+    hud_rounded_fill(draw, x, y + 2.F*s, w, h, 8.F*s, ui_neutral(.0F,.36F));
+    hud_rounded_fill(draw, x, y, w, h, 8.F*s, style.surface);
+    fitted(draw, x+13.F*s, y+8.F*s, w-26.F*s, target, 2.05F*s, style.supportingText);
+    if (!disabled.empty()) {
+        fitted(draw, x+13.F*s, y+34.F*s, w-26.F*s, disabled, 2.35F*s, style.text);
+    } else {
+        const auto keyWidth = std::clamp(draw.text_width(key, 2.16F*s) + 15.F*s, 29.F*s, w*.38F);
+        if (!key.empty()) {
+            hud_rounded_fill(draw, x+13.F*s, y+31.F*s, keyWidth, 25.F*s, 4.F*s, style.keySurface);
+            const auto glyphWidth = draw.text_width(key, 2.16F*s);
+            fitted(draw, x+13.F*s+std::max(3.F*s,(keyWidth-glyphWidth)*.5F),
+                   y+34.F*s, keyWidth-6.F*s, key, 2.16F*s, style.text);
+        }
+        const auto verbX = x + (key.empty() ? 13.F*s : 23.F*s+keyWidth);
+        fitted(draw, verbX, y+33.F*s, x+w-13.F*s-verbX, verb, 2.55F*s, style.text);
+    }
+    draw.text_style = old;
+}
+
+float HitMarker::opacity(std::uint64_t tick, std::optional<std::uint64_t> confirmed) const noexcept {
+    if (!confirmed || *confirmed > tick)
+        return 0.F;
+    const auto age = tick - *confirmed;
+    if (age < holdTicks)
+        return 1.F;
+    if (age - holdTicks >= fadeTicks)
+        return 0.F;
+    return 1.F - static_cast<float>(age - holdTicks) / static_cast<float>(fadeTicks);
+}
+
+void HitMarker::draw(DrawList &draw, Viewport viewport, float opacity) const {
+    if (!(opacity > 0.F) || viewport.width < 30.F || viewport.height < 30.F)
+        return;
+    const Vec3 center{viewport.width*.5F, viewport.height*.5F, 0.F};
+    const float scale = std::clamp(viewport.height / 800.F, .85F, 2.F);
+    const auto strokes = [&](float halfStroke, Color color) {
+        for (const float x : {-1.F, 1.F}) {
+            for (const float y : {-1.F, 1.F}) {
+                const Vec3 dir{x, y, 0.F};
+                const Vec3 a = center + dir*(5.F*scale), b = center + dir*(11.F*scale);
+                const Vec3 edge{y*halfStroke*scale, -x*halfStroke*scale, 0.F};
+                for (const auto point : {a+edge,b+edge,b-edge,a+edge,b-edge,a-edge})
+                    draw.vertices.push_back({point, {0.F,0.F,1.F}, color});
+            }
+        }
+    };
+    strokes(1.95F, {.075F,.062F,.068F,.82F*opacity});
+    auto fill = ink;
+    fill.a *= opacity;
+    strokes(.94F, fill);
+}
+
+std::optional<Vec3> project_world_anchor(const CameraView &camera, Viewport viewport,
+                                         Vec3 anchor) noexcept {
+    if (!finite(anchor) || !(viewport.width > 0.F && viewport.height > 0.F) ||
+        !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
+        !(camera.fov_deg > 0.F && camera.fov_deg < 180.F))
+        return {};
+    // Match the perspective and +Y-up basis used for the rendered frame.
+    const auto forward = normalized(camera.target - camera.eye);
+    const auto right = normalized(cross(Vec3{0.F, 1.F, 0.F}, forward));
+    const auto delta = anchor - camera.eye;
+    const auto depth = dot(forward, delta);
+    if (right == Vec3{} || !(depth >= .07F && depth <= camera.far_distance))
+        return {};
+    const float pixelsPerMetre = .5F * viewport.height /
+        (depth * std::tan(camera.fov_deg * .00872664626F));
+    const Vec3 point{viewport.width * .5F + dot(right, delta) * pixelsPerMetre,
+                     viewport.height * .5F - dot(cross(forward, right), delta) * pixelsPerMetre,
+                     depth};
+    if (!finite(point) || point.x < 0.F || point.x > viewport.width ||
+        point.y < 0.F || point.y > viewport.height)
+        return {};
+    return point;
+}
+
+std::optional<float> EntityBar::fraction(float current, float minimum, float maximum) noexcept {
+    if (!std::isfinite(current) || !std::isfinite(minimum) || !std::isfinite(maximum) ||
+        maximum <= minimum)
+        return {};
+    // Subtract in double: two finite float endpoints can have a span larger than FLT_MAX.
+    const double fraction = (static_cast<double>(current) - minimum) /
+                            (static_cast<double>(maximum) - minimum);
+    return static_cast<float>(std::clamp(fraction, 0.0, 1.0));
+}
+
+namespace {
+
+bool full_bar_in_view(Viewport viewport, Rect bounds) {
+    return std::isfinite(viewport.width) && std::isfinite(viewport.height) &&
+           bounds.x >= 2.F && bounds.y >= 2.F &&
+           bounds.x + bounds.w <= viewport.width - 2.F &&
+           bounds.y + bounds.h <= viewport.height - 2.F;
+}
+
+void compact_bar(DrawList &draw, Rect bounds, float fraction, Color fill, float border) {
+    draw.rect(bounds.x, bounds.y, bounds.w, bounds.h, {.05F, .04F, .06F, .92F});
+    const auto width = (bounds.w - 2.F * border) * fraction;
+    if (width > 0.F)
+        draw.rect(bounds.x + border, bounds.y + border, width, bounds.h - 2.F * border, fill);
+}
+
+void compact_caption(DrawList &draw, Rect bar, float scale, std::string_view caption) {
+    if (caption.empty())
+        return;
+    const float textWidth = draw.text_width(caption, 1.F);
+    if (!(textWidth > 0.F))
+        return;
+    const float t = std::min(1.18F * scale, bar.w / textWidth);
+    const float x = bar.x + (bar.w - textWidth * t) * .5F;
+    const float y = bar.y - 13.F * scale;
+    draw.text(x + scale, y + scale, std::string(caption), t, {.05F, .04F, .06F, .91F});
+    draw.text(x, y, std::string(caption), t, ink);
+}
+
+} // namespace
+
+void EntityBar::draw(DrawList &draw, Viewport viewport, const EntityBarView &view) const {
+    const auto level = fraction(view.current, view.minimum, view.maximum);
+    if (!level || !finite(view.anchor))
+        return;
+    const float scale = std::clamp(viewport.height / 800.F, .80F, 1.6F);
+    const Rect bar{view.anchor.x - 39.F * scale, view.anchor.y - 11.F * scale,
+                   78.F * scale, 7.F * scale};
+    const float labelHeight = view.caption.empty() ? 0.F : 13.F * scale;
+    const float numberHeight = view.showValue ? 14.F * scale : 0.F;
+    if (!full_bar_in_view(viewport, {bar.x, bar.y - labelHeight, bar.w, bar.h + labelHeight + numberHeight}))
+        return;
+    compact_bar(draw, bar, *level, fill, scale);
+    compact_caption(draw, bar, scale, view.caption);
+    if (view.showValue) {
+        char label[32]{};
+        std::snprintf(label, sizeof(label), "%.0f / %.0f", std::ceil(double(view.current)),
+                      std::ceil(double(view.maximum)));
+        const auto size = 1.58F * scale;
+        const auto x = bar.x + (bar.w - draw.text_width(label, size)) * .5F;
+        const auto y = bar.y + bar.h + 2.F*scale;
+        draw.text(x+scale,y+scale,label,size,{.04F,.04F,.04F,.98F});
+        draw.text(x,y,label,size,ink);
+    }
+}
+
+std::optional<FloatingNumberFrame> FloatingNumber::sample(float elapsed) noexcept {
+    if (!(elapsed >= 0.F && elapsed < duration))
+        return {};
+    constexpr AnimationTrack<float> rise{0.F, 24.F, AnimationCurve::smooth};
+    constexpr AnimationTrack<float> entry{.91F, 1.F, AnimationCurve::smooth};
+    constexpr AnimationTrack<float> fade{1.F, 0.F, AnimationCurve::smooth};
+    constexpr float fadeStart = .20F;
+    return FloatingNumberFrame{rise.sample(elapsed / duration), entry.sample(elapsed / .11F),
+                               fade.sample((elapsed - fadeStart) / (duration - fadeStart))};
+}
+
+void FloatingNumber::draw(DrawList &draw, Viewport viewport, Vec3 anchor, float value,
+                          float elapsed) const {
+    const auto frame = sample(elapsed);
+    if (!frame || !finite(anchor) || !std::isfinite(value) ||
+        !std::isfinite(viewport.width) || !std::isfinite(viewport.height))
+        return;
+    char label[24]{};
+    // General format preserves fractional damage without adding .0 to whole values.
+    std::snprintf(label, sizeof(label), "%.5g", static_cast<double>(value));
+    const float uiScale = std::clamp(viewport.height / 800.F, .8F, 1.65F);
+    const auto old = draw.text_style;
+    draw.text_style = face;
+    const float font = textScale * frame->scale * uiScale;
+    const float width = draw.text_width(label, font);
+    const float x = anchor.x - width * .5F;
+    const float y = anchor.y - (frame->rise + 8.F) * uiScale;
+    if (!full_bar_in_view(viewport, {x, y, width + uiScale, 24.F * uiScale})) {
+        draw.text_style = old;
+        return;
+    }
+    auto fill = ink;
+    fill.a *= frame->opacity;
+    auto stroke = outline;
+    stroke.a *= frame->opacity;
+    for (const Vec3 delta : {Vec3{-1,0,0}, Vec3{1,0,0}, Vec3{0,-1,0}, Vec3{0,1,0}})
+        draw.text(x + delta.x*uiScale, y + delta.y*uiScale, label, font, stroke);
+    draw.text(x, y, label, font, fill);
+    draw.text_style = old;
+}
+
+std::optional<float> CastBar::progress(std::uint64_t tick, float subTick, std::uint64_t started,
+                                       std::uint64_t completes) noexcept {
+    if (completes <= started || tick < started || tick >= completes || !std::isfinite(subTick))
+        return {};
+    const double elapsed = static_cast<double>(tick - started) + std::clamp(subTick, 0.F, 1.F);
+    return static_cast<float>(elapsed / static_cast<double>(completes - started));
+}
+
+void CastBar::draw(DrawList &draw, Viewport viewport, std::optional<float> progress,
+                   std::string_view caption, std::optional<float> secondsRemaining) const {
+    if (!progress || !std::isfinite(*progress))
+        return;
+    const float s = std::clamp(viewport.height / 800.F, .75F, 1.6F);
+    const Rect bar{viewport.width*.5F-106.F*s, viewport.height*.64F, 212.F*s, 19.F*s};
+    if (!full_bar_in_view(viewport, {bar.x-2.F*s, bar.y-2.F*s, bar.w+4.F*s, bar.h+4.F*s}))
+        return;
+    const auto old = draw.text_style;
+    draw.text_style = face;
+    const Color edge{.47F,.35F,.20F,1.F};
+    draw.rect(bar.x-2.F*s, bar.y-2.F*s, bar.w+4.F*s, bar.h+4.F*s, surface);
+    draw.rect(bar.x, bar.y, bar.w, bar.h, edge);
+    draw.rect(bar.x+s, bar.y+s, bar.w-2.F*s, bar.h-2.F*s, {.10F,.064F,.036F,.96F});
+    const float width = (bar.w-4.F*s) * std::clamp(*progress, 0.F, 1.F);
+    if (width > 0.F) {
+        draw.rect(bar.x+2.F*s, bar.y+2.F*s, width, bar.h-4.F*s, fill);
+        draw.rect(bar.x+2.F*s, bar.y+2.F*s, width, 3.F*s, {1.F,.74F,.29F,.92F});
+        const auto shine = std::min(width, 1.6F*s);
+        draw.rect(bar.x+2.F*s+width-shine, bar.y+2.F*s, shine, bar.h-4.F*s,
+                  {1.F,.85F,.52F,.96F});
+    }
+    char time[24]{};
+    if (secondsRemaining && std::isfinite(*secondsRemaining))
+        std::snprintf(time, sizeof(time), "%.1f s",
+                      static_cast<double>(std::clamp(*secondsRemaining,.06F,999.F)));
+    const float textY = bar.y+1.F*s;
+    const auto text = [&](float x, const std::string &label, float size) {
+        draw.text(x+s, textY+s, label, size, {.08F,.035F,.018F,1.F});
+        draw.text(x, textY, label, size, {1.F,.96F,.84F,1.F});
+    };
+    const float timeWidth = draw.text_width(time,1.64F*s);
+    if (*time)
+        text(bar.x+bar.w-7.F*s-timeWidth,time,1.64F*s);
+    if (!caption.empty()) {
+        const auto scale = std::min(1.92F*s,
+            (bar.w-20.F*s-timeWidth)/std::max(1.F,draw.text_width(caption,1.F)));
+        text(bar.x+7.F*s,std::string(caption),scale);
+    }
+    draw.text_style = old;
+}
 
 std::optional<ActivateAction> BagPanel::activate(const BagView &view, Press press) const {
     if (!press.focused || press.repeat || !view.item || !view.item->action)
@@ -86,12 +333,12 @@ void BagPanel::draw(DrawList &draw, Viewport viewport, const BagView &view, std:
     const bool hovered = pointer && view.item && view.item->action && row.contains(*pointer);
     draw.rect(row.x, row.y, row.w, row.h, hovered ? panelAction : panelInset);
     if (view.item) {
-        fitted(draw, x + 10.F, y(96.F), w - 20.F, view.item->name, 1.82F * scale);
-        fitted(draw, x + 10.F, y(117.F), w - 20.F, view.item->detail, 1.32F * scale, muted);
+        fitted(draw, x + 10.F, y(94.F), w - 20.F, view.item->name, 2.04F * scale);
+        fitted(draw, x + 10.F, y(113.F), w - 20.F, view.item->detail, 1.62F * scale, muted);
         if (view.item->action) {
             const auto button = bag_button(card);
             draw.rect(button.x, button.y, button.w, button.h, panelAction);
-            fitted(draw, x + 10.F, y(155.F), w - 20.F, view.useHint, 1.55F * scale);
+            fitted(draw, x + 10.F, y(153.F), w - 20.F, view.useHint, 1.86F * scale);
         }
     } else {
         fitted(draw, x + 10.F, y(97.F), w - 20.F, "Empty", 1.82F * scale);
@@ -226,8 +473,9 @@ void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSl
             hud_rounded_fill(draw, left - 1.F, layout.y - 1.F, layout.w + 2.F, layout.h + 2.F,
                              4.F, ui_neutral(.82F, .9F));
         hud_rounded_fill(draw, left, layout.y, layout.w, layout.h, 3.F, slot.action ? panelAction : panelInset);
-        fitted(draw, left + 4.F, layout.y + 4.F, layout.w - 8.F, slot.keyLabel, 1.15F, muted);
-        fitted(draw, left + 4.F, layout.y + 21.F, layout.w - 8.F, slot.name, 1.35F);
+        fitted(draw, left + 6.F, layout.y + 3.F, layout.w - 12.F, slot.keyLabel, 1.70F,
+               i == selected_ ? ink : ui_neutral(.74F,1.F));
+        fitted(draw, left + 6.F, layout.y + 21.F, layout.w - 12.F, slot.name, 1.62F);
     }
 }
 

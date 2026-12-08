@@ -58,7 +58,7 @@ std::int64_t MapTileRequest::cell_z(int row) const {
 
 TerrainViews::TerrainViews(const WorldDefinition &definition)
     : TerrainViews(definition.bounds(),
-                   definition.laboratory() ? ExteriorCoverage::baseTerrainWaterAndShell
+                   definition.includes_exterior_shell() ? ExteriorCoverage::baseTerrainWaterAndShell
                                            : ExteriorCoverage::baseTerrainAndWater,
                    &definition,
                    [](const void *p, CellCoord cell) {

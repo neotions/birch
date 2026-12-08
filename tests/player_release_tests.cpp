@@ -1,15 +1,20 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "../app/preferences.hpp"
 #include "../app/player_panels.hpp"
 #include "../app/world_map.hpp"
 #include "../app/world_gamepad.hpp"
+#include "../app/world_hud.hpp"
 #include "birch/script.hpp"
 #include "birch/world_play.hpp"
+#include "birch/world_gameplay_rules.hpp"
 #include <sqlite3.h>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <limits>
 #include <thread>
 
 using namespace birch;
+using namespace birch_demo;
 using namespace birch::app;
 
 namespace {
@@ -139,7 +144,7 @@ TEST(ReleasePreferences, LeavesAnUnreadableOrFutureDatabaseIntact) {
 }
 
 TEST(LaboratoryRelease, BasinBuildsTranslucentLiquidFaces) {
-    const WorldDefinition lab(WorldMode::laboratory);
+    const DemoWorldDefinition lab(WorldMode::laboratory);
     bool hasSurface = false;
     for (const auto column : {ColumnCoord{1, 0}, ColumnCoord{1, 1}}) {
         const auto built = build_column(lab, column);
@@ -158,7 +163,7 @@ TEST(LaboratoryRelease, BasinBuildsTranslucentLiquidFaces) {
 }
 
 TEST(LaboratoryRelease, GroundedJumpAndDryExitUseTheSharedMotor) {
-    WorldPlay play(WorldMode::laboratory);
+    DemoWorldPlay play(WorldMode::laboratory);
     ASSERT_TRUE(ready(play));
     EXPECT_EQ(play.definition().laboratory_room(play.position()), "Central hall");
     play.teleport(play.definition().landmarks()[0].position);
@@ -183,7 +188,7 @@ TEST(LaboratoryRelease, GroundedJumpAndDryExitUseTheSharedMotor) {
 }
 
 TEST(LaboratoryRelease, SafeDiveDrowningSurfacingAndZeroHealth) {
-    WorldPlay play(WorldMode::laboratory);
+    DemoWorldPlay play(WorldMode::laboratory);
     play.teleport(play.definition().landmarks()[1].position);
     ASSERT_TRUE(ready(play));
     ASSERT_TRUE(move_until(play, {{0, 0, 1}}, [&] { return play.position().z >= 16.F; }));
@@ -231,7 +236,7 @@ TEST(LaboratoryRelease, SafeDiveDrowningSurfacingAndZeroHealth) {
 }
 
 TEST(LaboratoryRelease, BirchPondSharesBreathAndKeepsDamageAfterSurfacing) {
-    WorldPlay play;
+    DemoWorldPlay play;
     const auto shore = play.definition().landmarks()[3].position;
     play.teleport(shore);
     ASSERT_TRUE(ready(play));
@@ -263,7 +268,7 @@ TEST(PlayerContentRelease, UsesTwoLuaDefinitionsThroughTheEntityAndTickPath) {
     EXPECT_EQ(tool->durationTicks, 0U);
     auto authoredFixture = content;
     authoredFixture.health.initial = 56;
-    WorldPlay play(WorldMode::laboratory, nullptr, WorldPlay::default_config(WorldMode::laboratory),
+    DemoWorldPlay play(WorldMode::laboratory, nullptr, birch_demo::demo_streaming_config(WorldMode::laboratory),
                    authoredFixture);
     ASSERT_TRUE(ready(play));
     play.teleport({24.F, 4.F, 8.55F});
@@ -280,14 +285,20 @@ TEST(PlayerContentRelease, UsesTwoLuaDefinitionsThroughTheEntityAndTickPath) {
         ASSERT_TRUE(aim);
         EXPECT_EQ(aim->entity, id);
         EXPECT_EQ(aim->detail, "F / X to pick up");
+        EXPECT_EQ(aim->pickup, PickupAvailability::ready);
         play.tick({}, target - play.eye());
-        EXPECT_FALSE(play.entities().alive(id));
+        // A pickup transfers the existing entity; consumption ends its lifetime.
+        EXPECT_TRUE(play.entities().alive(id));
+        EXPECT_FALSE(std::ranges::any_of(play.figures(), [id](const WorldFigure &v) { return v.entity == id; }));
+        ASSERT_TRUE(play.held_item_use());
+        EXPECT_EQ(play.held_item_use()->item, id);
         EXPECT_EQ(play.held_item(), item.name);
         ASSERT_NE(play.held_item_definition(), nullptr);
         EXPECT_EQ(play.held_item_definition()->id, item.id);
         EXPECT_FLOAT_EQ(play.held_item_definition()->restoreHealth, item.restoreHealth);
         play.tick({}, {}, play.held_item_use());
         EXPECT_TRUE(play.held_item().empty());
+        EXPECT_FALSE(play.entities().alive(id));
         const auto effects = play.player_effects();
         ASSERT_EQ(effects.size(), item.durationTicks ? 1u : 0u);
         if (item.durationTicks) {
@@ -312,7 +323,7 @@ TEST(PlayerContentRelease, UsesTwoLuaDefinitionsThroughTheEntityAndTickPath) {
         }
     }
     EXPECT_FLOAT_EQ(play.health(), 94);
-    WorldPlay fresh(WorldMode::laboratory, nullptr, WorldPlay::default_config(WorldMode::laboratory), content);
+    DemoWorldPlay fresh(WorldMode::laboratory, nullptr, birch_demo::demo_streaming_config(WorldMode::laboratory), content);
     EXPECT_FLOAT_EQ(fresh.health(), 100);
     EXPECT_TRUE(fresh.held_item().empty());
 }
@@ -372,7 +383,7 @@ TEST(LaboratoryBuffs, StrongestWinsAndSuppressedTimerNeverRestarts) {
 }
 
 TEST(LaboratoryBuffs, HallAndPhysicalPadsSupportEntryReentryAndReset) {
-    WorldPlay play(WorldMode::laboratory, nullptr, WorldPlay::default_config(WorldMode::laboratory),
+    DemoWorldPlay play(WorldMode::laboratory, nullptr, birch_demo::demo_streaming_config(WorldMode::laboratory),
                    authored());
     ASSERT_TRUE(ready(play));
     EXPECT_EQ(play.definition().laboratory_room(play.position()), "Central hall");
@@ -415,7 +426,7 @@ TEST(LaboratoryBuffs, HallAndPhysicalPadsSupportEntryReentryAndReset) {
 }
 
 TEST(LaboratoryBuffs, LeapChangesMotorTakeoffForPlayerAndVisibleActor) {
-    WorldPlay play(WorldMode::laboratory, nullptr, WorldPlay::default_config(WorldMode::laboratory),
+    DemoWorldPlay play(WorldMode::laboratory, nullptr, birch_demo::demo_streaming_config(WorldMode::laboratory),
                    authored());
     const auto pad = play.definition().laboratory_stations()[0].position;
     const Vec3 start{pad.x, pad.y, 14.1F};
@@ -468,7 +479,7 @@ TEST(LaboratoryBuffs, LeapChangesMotorTakeoffForPlayerAndVisibleActor) {
 }
 
 TEST(LaboratoryBuffs, AirReserveExtendsRealDiveAndClampsAtExpiration) {
-    WorldPlay play(WorldMode::laboratory, nullptr, WorldPlay::default_config(WorldMode::laboratory),
+    DemoWorldPlay play(WorldMode::laboratory, nullptr, birch_demo::demo_streaming_config(WorldMode::laboratory),
                    authored());
     const auto pad = play.definition().laboratory_stations()[2].position;
     play.teleport(pad);
@@ -507,6 +518,19 @@ TEST(LaboratoryBuffs, AirReserveExtendsRealDiveAndClampsAtExpiration) {
     EXPECT_FLOAT_EQ(play.health(), 100);
 }
 
+TEST(PlayerUiRelease, VitalsButtonsHaveEqualWidthsAndUseTheActualPanelTargets) {
+    const auto buttons = vitals_buttons({}, 1280.F);
+    auto center = [](const auto &button) { return Vec3{button.x + button.w / 2.F, button.y + 5.F, 0.F}; };
+    EXPECT_GT(buttons[0].x, 1000.F);
+    EXPECT_EQ(buttons[0].w, buttons[1].w);
+    EXPECT_EQ(buttons[0].y, buttons[1].y);
+    EXPECT_EQ(vitals_panel_at(PlayerPanel::closed, {}, 1280.F, center(buttons[0])), PlayerPanel::map);
+    EXPECT_EQ(vitals_panel_at(PlayerPanel::map, {}, 1280.F, center(buttons[1])), PlayerPanel::bag);
+    EXPECT_EQ(vitals_panel_at(PlayerPanel::bag, {}, 1280.F, center(buttons[1])), PlayerPanel::closed);
+    EXPECT_FALSE(vitals_panel_at(PlayerPanel::closed, {false, false, true}, 1280.F, center(buttons[0])));
+    EXPECT_FALSE(vitals_panel_at(PlayerPanel::closed, {}, 640.F, center(buttons[0])));
+}
+
 TEST(PlayerUiRelease, PanelKeysAndBagUseDoNotBypassSessionActions) {
     const ui::ActionId id{42};
     const ui::BagView empty{}, filled{{}, ui::BagItemView{"Berry", "", id}, {}, {}, {}};
@@ -535,6 +559,170 @@ TEST(PlayerUiRelease, PanelKeysAndBagUseDoNotBypassSessionActions) {
     }
     EXPECT_FALSE(panel.click({640, 360}, filled, {160, 150, 0}, ui::PointerButton::primary));
     EXPECT_FALSE(panel.activate(empty));
+}
+
+TEST(PlayerUiRelease, HitMarkerHoldsFadesAndStopsDrawing) {
+    const ui::HitMarker marker;
+    EXPECT_EQ(marker.opacity(100, {}), 0.F);
+    EXPECT_EQ(marker.opacity(99, 100), 0.F);
+    EXPECT_EQ(marker.opacity(100, 100), 1.F);
+    EXPECT_EQ(marker.opacity(104, 100), 1.F);
+    EXPECT_GT(marker.opacity(110, 100), 0.F);
+    EXPECT_LT(marker.opacity(110, 100), 1.F);
+    EXPECT_EQ(marker.opacity(118, 100), 0.F);
+    DrawList draw;
+    marker.draw(draw, {1280.F, 800.F}, 0.F);
+    EXPECT_TRUE(draw.vertices.empty());
+    marker.draw(draw, {1280.F, 800.F}, 1.F);
+    EXPECT_EQ(draw.vertices.size(), 48U);
+}
+
+TEST(PlayerUiRelease, ActionPromptFitsAndKeepsCallerFont) {
+    DrawList draw;
+    draw.text_style = DrawList::TextStyle::legacy;
+    const ui::ActionPrompt prompt{ui::ActionPromptStyle{.scale=1.25F}};
+    constexpr ui::Viewport view{320.F,240.F};
+    prompt.draw(draw, view, "A very long item name that has to fit", "Pick up", "X");
+    EXPECT_FALSE(draw.vertices.empty());
+    EXPECT_EQ(draw.text_style, DrawList::TextStyle::legacy);
+    EXPECT_TRUE(std::ranges::all_of(draw.vertices, [](const DrawVertex &v) {
+        return v.position.x >= 0.F && v.position.x <= view.width &&
+               v.position.y >= 0.F && v.position.y <= view.height;
+    }));
+    const auto availableVertices = draw.vertices.size();
+    draw.vertices.clear();
+    prompt.draw(draw, view, "Shovel", "Pick up", "F", "Hands full");
+    EXPECT_FALSE(draw.vertices.empty());
+    EXPECT_LT(draw.vertices.size(), availableVertices);
+    EXPECT_EQ(draw.text_style, DrawList::TextStyle::legacy);
+}
+
+TEST(PlayerUiRelease, FloatingNumberEntersRisesAndFadesThenStopsDrawing) {
+    constexpr ui::Viewport viewport{1280.F, 800.F};
+    constexpr Vec3 anchor{640.F, 400.F, 4.F};
+    const ui::FloatingNumber popup;
+    const auto start = popup.sample(0.F);
+    const auto middle = popup.sample(.14F);
+    const auto end = popup.sample(.50F);
+    ASSERT_TRUE(start);
+    ASSERT_TRUE(middle);
+    ASSERT_TRUE(end);
+    EXPECT_LT(start->scale, middle->scale);
+    EXPECT_LT(start->rise, middle->rise);
+    EXPECT_LT(middle->rise, end->rise);
+    EXPECT_LT(end->opacity, middle->opacity);
+    EXPECT_FALSE(popup.sample(-.01F));
+    EXPECT_FALSE(popup.sample(popup.duration));
+    EXPECT_FALSE(popup.sample(std::numeric_limits<float>::quiet_NaN()));
+
+    DrawList draw;
+    popup.draw(draw, viewport, anchor, 9.F, middle->rise / 100.F);
+    ASSERT_FALSE(draw.vertices.empty());
+    EXPECT_TRUE(std::ranges::any_of(draw.vertices, [&](const DrawVertex &v) {
+        return v.color.r == popup.ink.r && v.color.g == popup.ink.g && v.color.b == popup.ink.b;
+    }));
+    draw.vertices.clear();
+    popup.draw(draw, viewport, anchor, 9.F, popup.duration);
+    popup.draw(draw, viewport, {-3.F, 400.F, 3.F}, 9.F, 0.F);
+    popup.draw(draw, viewport, anchor, std::numeric_limits<float>::infinity(), 0.F);
+    EXPECT_TRUE(draw.vertices.empty());
+}
+
+TEST(PlayerUiRelease, DamageNumbersUseOnlyConfirmedAndAppliedLocalHealthLoss) {
+    EntityRegistry entities;
+    const auto player = entities.spawn({});
+    const auto other = entities.spawn({});
+    const auto target = entities.spawn({});
+    ASSERT_TRUE(entities.attachHealth(target, {0.F, 50.F, 20.F}));
+    ASSERT_TRUE(entities.attachHealth(player, {0.F, 100.F, 100.F}));
+    ASSERT_TRUE(entities.attachAttribute(target, Attribute::wet, {0.F, 1.F, 0.F}));
+    ASSERT_TRUE(entities.changeAttribute(target, Attribute::health, -1.F)); // environmental damage
+    ASSERT_TRUE(entities.applyHit(other, player, Attribute::health, -3.F)); // incoming
+    ASSERT_TRUE(entities.applyHit(player, target, Attribute::wet, 1.F)); // non-health
+    ASSERT_TRUE(entities.applyHit(player, target, Attribute::health, 2.F)); // heal
+    ASSERT_TRUE(entities.applyHit(player, target, Attribute::health, -.5F));
+    ASSERT_TRUE(entities.applyHit(player, target, Attribute::health, -99.F));
+    EXPECT_FALSE(entities.applyHit(player, target, Attribute::health, -2.F)); // already zero
+    std::vector<GameplayFact> facts;
+    entities.drainFacts(facts);
+    std::vector<float> shown;
+    for (std::size_t i = 0; i < facts.size(); ++i)
+        if (const auto damage = local_confirmed_damage(facts, i, player)) {
+            EXPECT_EQ(damage->target, target);
+            shown.push_back(damage->amount);
+        }
+    EXPECT_EQ(shown, (std::vector{.5F, 20.5F}));
+}
+
+TEST(PlayerUiRelease, WorldAnchorUsesDrawablePerspectiveAndRejectsInvisiblePoints) {
+    const CameraView camera{{10.F, 2.F, 3.F}, {10.F, 2.F, 4.F}, 90.F, 20.F};
+    constexpr ui::Viewport viewport{640.F, 480.F};
+    const auto center = ui::project_world_anchor(camera, viewport, {10.F, 2.F, 13.F});
+    ASSERT_TRUE(center);
+    EXPECT_EQ(*center, (Vec3{320.F, 240.F, 10.F}));
+    const auto offset = ui::project_world_anchor(camera, viewport, {15.F, 7.F, 13.F});
+    ASSERT_TRUE(offset);
+    EXPECT_NEAR(offset->x, 440.F, .001F);
+    EXPECT_NEAR(offset->y, 120.F, .001F);
+    EXPECT_FALSE(ui::project_world_anchor(camera, viewport, {10.F, 2.F, 2.F}));
+    EXPECT_FALSE(ui::project_world_anchor(camera, viewport, {10.F, 2.F, 24.F}));
+    EXPECT_FALSE(ui::project_world_anchor(camera, viewport, {50.F, 2.F, 13.F}));
+}
+
+TEST(PlayerUiRelease, EntityBarClampsSignedBoundsAndDrawsOneCompactMeter) {
+    EXPECT_EQ(ui::EntityBar::fraction(15.F, -10.F, 40.F), .5F);
+    EXPECT_EQ(ui::EntityBar::fraction(-12.F, -10.F, 40.F), 0.F);
+    EXPECT_EQ(ui::EntityBar::fraction(55.F, -10.F, 40.F), 1.F);
+    EXPECT_FALSE(ui::EntityBar::fraction(1.F, 1.F, 1.F));
+    EXPECT_FALSE(ui::EntityBar::fraction(std::numeric_limits<float>::quiet_NaN(), 0.F, 100.F));
+
+    const ui::EntityBar bar;
+    DrawList draw;
+    bar.draw(draw, {800.F, 800.F}, {{400.F, 200.F, 3.F}, {}, 15.F, -10.F, 40.F});
+    ASSERT_EQ(draw.vertices.size(), 12u);
+    EXPECT_EQ(draw.vertices[6].color, bar.fill);
+    EXPECT_FLOAT_EQ(draw.vertices[7].position.x - draw.vertices[6].position.x, 38.F);
+    const auto count = draw.vertices.size();
+    bar.draw(draw, {800.F, 800.F}, {{2.F, 200.F, 3.F}, {}, 15.F, -10.F, 40.F});
+    EXPECT_EQ(draw.vertices.size(), count);
+}
+
+TEST(PlayerUiRelease, EntityBarUsesAuthoredAttributeBoundsNotInitialValue) {
+    EntityRegistry attributes;
+    const auto target = attributes.spawn({{1.F, 2.F, 3.F}});
+    ASSERT_TRUE(attributes.attachHealth(target, {10.F, 84.F, 68.F}));
+    attributes.changeHealth(target, -21.F);
+    const auto range = attributes.attributeRange(target, Attribute::health);
+    ASSERT_TRUE(range);
+    EXPECT_EQ(range->minimum, 10.F);
+    EXPECT_EQ(range->maximum, 84.F);
+    EXPECT_EQ(attributes.health(target), 47.F);
+    EXPECT_FALSE(attributes.attributeRange(target, Attribute::wet));
+    attributes.destroy(target);
+    EXPECT_FALSE(attributes.attributeRange(target, Attribute::health));
+}
+
+TEST(PlayerUiRelease, CastBarTracksHalfOpenSimulationIntervalWithoutAbsoluteTickRounding) {
+    EXPECT_FALSE(ui::CastBar::progress(39, 0.F, 40, 60));
+    EXPECT_EQ(ui::CastBar::progress(40, 0.F, 40, 60), 0.F);
+    EXPECT_EQ(ui::CastBar::progress(49, .5F, 40, 60), .475F);
+    EXPECT_FALSE(ui::CastBar::progress(60, 0.F, 40, 60));
+    EXPECT_FALSE(ui::CastBar::progress(60, 0.F, 60, 60));
+    constexpr auto maxTick = std::numeric_limits<std::uint64_t>::max();
+    EXPECT_EQ(ui::CastBar::progress(maxTick - 5, 0.F, maxTick - 10, maxTick), .5F);
+
+    DrawList draw;
+    const ui::CastBar bar;
+    bar.draw(draw, {800.F, 800.F}, ui::CastBar::progress(50, 0.F, 40, 60));
+    ASSERT_EQ(draw.vertices.size(), 36u);
+    EXPECT_EQ(draw.vertices[18].color, bar.fill);
+    EXPECT_FLOAT_EQ(draw.vertices[19].position.x - draw.vertices[18].position.x, 104.F);
+    draw.vertices.clear();
+    bar.draw(draw, {800.F, 800.F}, .5F, "Arc Bolt", .09F);
+    EXPECT_GT(draw.vertices.size(), 36u);
+    draw.vertices.clear();
+    bar.draw(draw, {800.F, 800.F}, ui::CastBar::progress(60, 0.F, 40, 60));
+    EXPECT_TRUE(draw.vertices.empty());
 }
 
 TEST(PlayerUiRelease, ActionBarSupportsConfiguredSlotsAndHostFocus) {
@@ -608,7 +796,7 @@ TEST(PlayerUiRelease, MapUsesWorldBoundsAndDirection) {
 }
 
 TEST(PlayerUiRelease, LaboratorySampleShowsBasinAndJumpLaneWithoutTheRoof) {
-    const WorldDefinition laboratory(WorldMode::laboratory);
+    const DemoWorldDefinition laboratory(WorldMode::laboratory);
     WorldMap map;
     map.sample(laboratory, laboratory.bounds(), laboratory.spawn());
     ASSERT_EQ(map.region().cells, 4 * kColumnWidth);
@@ -790,10 +978,109 @@ TEST(GameplayEvents, EffectLifecycleFollowsTheClockAndKeepsSuppressedDeadlines) 
     EXPECT_TRUE(facts.empty());
 }
 
+TEST(PeriodicEffects, RefreshPreservesCadenceAndExpiryAppliesFinalPulseOnce) {
+    EntityRegistry entities;
+    const auto actor = entities.spawn({});
+    ASSERT_TRUE(entities.attachHealth(actor, {}));
+    const EffectDefinition periodic{"sample.sting", "Sting", Attribute::health, 1.F, 12, -2.F, 3};
+    ASSERT_TRUE(entities.applyEffect(actor, periodic, 2));
+    EXPECT_EQ(entities.health(actor), 100.F);
+    for (std::uint64_t tick = 3; tick <= 8; ++tick)
+        ASSERT_TRUE(entities.applyEffect(actor, periodic, tick));
+    ASSERT_TRUE(entities.applyEffect(actor, periodic, 8)); // Same-tick contact cannot pulse twice.
+    EXPECT_EQ(entities.health(actor), 96.F);
+    const auto status = entities.effects(actor, 8);
+    ASSERT_EQ(status.size(), 1U);
+    EXPECT_TRUE(status.front().active);
+    EXPECT_EQ(status.front().remaining, 12U);
+
+    std::vector<GameplayFact> facts;
+    entities.drainFacts(facts);
+    entities.advanceEffects(20); // Catch up through 11, 14, 17 and 20 in order.
+    EXPECT_EQ(entities.health(actor), 88.F);
+    EXPECT_TRUE(entities.effects(actor, 20).empty());
+    entities.drainFacts(facts);
+    ASSERT_EQ(facts.size(), 5U);
+    for (std::size_t pulse = 0; pulse < 4; ++pulse) {
+        const auto *changed = std::get_if<AttributeChanged>(&facts[pulse]);
+        ASSERT_NE(changed, nullptr);
+        EXPECT_EQ(changed->entity, actor);
+        EXPECT_EQ(changed->attribute, Attribute::health);
+        EXPECT_FLOAT_EQ(changed->after, 94.F - 2.F * static_cast<float>(pulse));
+    }
+    const auto *expired = std::get_if<EffectChanged>(&facts.back());
+    ASSERT_NE(expired, nullptr);
+    EXPECT_EQ(expired->change, EffectChange::expired);
+    EXPECT_EQ(expired->tick, 20U);
+    EXPECT_TRUE(expired->active);
+    entities.advanceEffects(100);
+    EXPECT_EQ(entities.health(actor), 88.F);
+    entities.drainFacts(facts);
+    EXPECT_TRUE(facts.empty());
+}
+
+TEST(PeriodicEffects, ItemCancelsOnlyNamedEffectAndDoesNotRestoreLostHealth) {
+    EntityRegistry entities;
+    const auto actor = entities.spawn({});
+    ASSERT_TRUE(entities.attachHealth(actor, {}));
+    ASSERT_TRUE(entities.attachAttribute(actor, Attribute::move, {1, 1, 1}));
+    ASSERT_TRUE(entities.applyEffect(actor, {"move", "Pace", Attribute::move, 1.5F, 12}, 0));
+    ASSERT_TRUE(entities.applyEffect(actor, {"sample.sting", "Sting", Attribute::health, 1.F, 6, -2.F, 2}, 0));
+    ASSERT_TRUE(entities.applyEffect(actor, {"sample.sting.other", "Other", Attribute::health, 1.F, 8, -3.F, 4}, 0));
+    const PlayerItem cure{"cure", "Cure", 0.F, 1.F, 0, {}, "sample.sting"};
+
+    entities.advanceEffects(3);
+    ASSERT_EQ(entities.health(actor), 98.F);
+    EXPECT_FALSE(entities.removeEffect(actor, "sample"));
+    EXPECT_TRUE(apply_world_item(entities, actor, cure, 4));
+    EXPECT_EQ(entities.health(actor), 98.F); // A cure is not a heal.
+    EXPECT_EQ(entities.effects(actor, 4).size(), 2U);
+    EXPECT_FALSE(apply_world_item(entities, actor, cure, 4)); // Do not spend a cure-only item.
+    entities.advanceEffects(4);
+    EXPECT_EQ(entities.health(actor), 95.F); // The other effect was due; the cured one was not.
+    EXPECT_EQ(entities.attribute(actor, Attribute::move, 4), 1.5F);
+
+    ASSERT_TRUE(entities.destroy(actor));
+    const auto next = entities.spawn({});
+    EXPECT_EQ(next.index, actor.index);
+    ASSERT_TRUE(entities.attachHealth(next, {}));
+    entities.advanceEffects(100);
+    EXPECT_EQ(entities.health(next), 100.F);
+}
+
+TEST(PeriodicEffects, LuaCanAuthorAHealthEffectAndACureWithoutAHeal) {
+    DisposableDatabase file{test_file("periodic-effect").replace_extension(".lua")};
+    const auto write = [&](std::string_view effectFields) {
+        std::ofstream stream(file.path);
+        stream << R"(return {
+            player_health = { minimum = 0, maximum = 100, initial = 100 },
+            items = { { id = "cure", name = "Cure", cure_effect = "sample.sting" } },
+            effects = { { id = "sample.sting", name = "Sting", attribute = "health", duration_seconds = 12, )"
+               << effectFields << "} } }";
+        return static_cast<bool>(stream);
+    };
+    ASSERT_TRUE(write("periodic_delta = -2, period_ticks = 60"));
+    const auto content = load_player_content(file.path);
+    ASSERT_EQ(content.effects.size(), 1U);
+    EXPECT_EQ(content.effects[0].attribute, Attribute::health);
+    EXPECT_EQ(content.effects[0].periodTicks, 60U);
+    EXPECT_EQ(content.effects[0].periodicDelta, -2.F);
+    EXPECT_EQ(content.effects[0].durationTicks, 12U * kWorldTicksPerSecond);
+    ASSERT_EQ(content.items.size(), 1U);
+    EXPECT_EQ(content.items[0].cureEffect, "sample.sting");
+    EXPECT_EQ(content.items[0].restoreHealth, 0.F);
+    for (const auto bad : {"periodic_delta = -2", "periodic_delta = -2, period_ticks = 0",
+                           "periodic_delta = 0, period_ticks = 60", "periodic_delta = -2, period_ticks = 60.5",
+                           "periodic_delta = -2, period_ticks = 60, multiplier = 2"}) {
+        ASSERT_TRUE(write(bad));
+        EXPECT_THROW(load_player_content(file.path), ScriptError) << bad;
+    }
+}
+
 TEST(GameplayEvents, LaboratoryLeverTogglesBothEntitiesOncePerAcceptedPress) {
-    EXPECT_FALSE(WorldDefinition(WorldMode::mini).laboratory_lever());
-    EXPECT_FALSE(WorldDefinition(WorldMode::peaceful).laboratory_lever());
-    WorldPlay play(WorldMode::laboratory);
+    EXPECT_FALSE(DemoWorldDefinition(WorldMode::mini).laboratory_lever());
+    EXPECT_FALSE(DemoWorldDefinition(WorldMode::peaceful).laboratory_lever());
+    DemoWorldPlay play(WorldMode::laboratory);
     ASSERT_TRUE(ready(play));
     const auto controls = play.definition().laboratory_lever();
     ASSERT_TRUE(controls);
@@ -856,7 +1143,7 @@ TEST(GameplayEvents, SharedItemCapabilityIsIndependentOfWorldAndPlayerUi) {
         SCOPED_TRACE(static_cast<int>(mode));
         auto content = authored();
         content.health.initial = 50.F;
-        WorldPlay play(mode, nullptr, WorldPlay::default_config(mode), content);
+        DemoWorldPlay play(mode, nullptr, birch_demo::demo_streaming_config(mode), content);
         ASSERT_TRUE(ready(play));
         EntityHandle pickup;
         if (mode == WorldMode::laboratory) {
@@ -938,7 +1225,7 @@ TEST(GameplayEvents, SharedItemCapabilityIsIndependentOfWorldAndPlayerUi) {
 
 
 TEST(LaboratoryEnvironment, InteractMovesTheRenderedSolidAndRejectsAnOccupiedDoorway) {
-    WorldPlay play(WorldMode::laboratory);
+    DemoWorldPlay play(WorldMode::laboratory);
     ASSERT_TRUE(ready(play));
     const auto fixture = play.definition().laboratory_partition();
     ASSERT_TRUE(fixture);
@@ -995,7 +1282,7 @@ TEST(LaboratoryEnvironment, InteractMovesTheRenderedSolidAndRejectsAnOccupiedDoo
 
 TEST(PlayerUiRelease, NativeMouseDownUsesTheBagRowOrSelectedItemOnce) {
     const auto mode = WorldMode::laboratory;
-    WorldPlay play(mode, nullptr, WorldPlay::default_config(mode), authored());
+    DemoWorldPlay play(mode, nullptr, birch_demo::demo_streaming_config(mode), authored());
     ASSERT_TRUE(ready(play));
     ui::ActionBar bar;
     PlayerClickContext context{PlayerPanel::bag, false, false, {}, {640, 360}, {160, 180, 0}, 80.F};
@@ -1065,3 +1352,21 @@ TEST(PlayerUiRelease, NativeMouseDownUsesTheBagRowOrSelectedItemOnce) {
     context.visible.actionBar = false;
     commit_once(player_click_action(event, context, bar, play));
 }
+
+#ifdef _WIN32
+TEST(PrivateHudFont, OptionalWorkstationFontProducesMonoHudWithoutChangingPublicLetters) {
+    const auto local = std::filesystem::path(BIRCH_BINARY_DIR) / "personal-font/BerkeleyMono-Regular.ttf";
+    if (!std::filesystem::exists(local))
+        GTEST_SKIP() << "No optional private HUD font installed on this workstation";
+    DrawList modern, personal;
+    modern.text_style = DrawList::TextStyle::modern;
+    personal.text_style = DrawList::TextStyle::personal;
+    const auto publicBefore = modern.text_width("iiii WWWW", 2.F);
+    ASSERT_LT(personal.text_width("iiii", 2.F), personal.text_width("WWWW", 2.F));
+    ASSERT_TRUE(load_local_ui_font(local, L"Berkeley Mono"));
+    EXPECT_FLOAT_EQ(personal.text_width("iiii", 2.F), personal.text_width("WWWW", 2.F));
+    EXPECT_FLOAT_EQ(modern.text_width("iiii WWWW", 2.F), publicBefore);
+    personal.text(0.F, 0.F, "Health98", 2.F, {1.F, 1.F, 1.F, 1.F});
+    EXPECT_EQ(personal.vertices.size(), 8U * 6U);
+}
+#endif

@@ -18,3 +18,13 @@ compile_commands.json
 *~
 
 # Shipped .spv files are intentionally tracked alongside shader source.
+
+# Local review and legacy checkout state; preserve it outside published Git history.
+/.pi/
+/.dot-worktrees/
+/.night-graphics/
+/audit.md
+/docs/AUDIT_THREAD.md
+/docs/AUDIT_EVIDENCE_0_5_6_1.md
+/docs/AUDIT_HANDOFF_0_5_6_1.md
+/docs/CODEBASE_AUDIT_REPORT.md

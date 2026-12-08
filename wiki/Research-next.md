@@ -1,6 +1,25 @@
-# Birch research notes: next engine work
+# Birch research: evidence and open work
 
-Review baseline: PR #7 at `9ef6bb8`. These are research recommendations, not shipped features.
+- **Performance now:** maintain frame-stage traces and remove synchronous
+  minimap refresh stalls before tuning upload queues. [Windows evidence and audit](../docs/RELEASE_0_5_6_1.md#independent-review)
+- **World/storage:** [World research](../docs/BIRCH_WORLD_RESEARCH.md) compares
+  candidate layouts; the native demo now uses versioned packs, but that does
+  not settle future durable writes or interchange.
+- **Network next:** 0.6 is research, not a playable feature. Start with
+  server ownership, two clients, a single seat and a stale command from a
+  prior ride. [Current direction](../docs/PROJECT_DIRECTION.md#what-to-improve-next)
+- **Other experiments:** [predictive streaming](Predictive-streaming.md),
+  [movement slide](../docs/BIRCH_MOVEMENT_SLIDE_RESEARCH.md),
+  [mob AI research](../docs/BIRCH_0_5_3_MOB_AI_RESEARCH.md) and the
+  [frame manuscript](../docs/ANATOMY_OF_A_BIRCH_FRAME.md). Conclusions apply
+  to their test workloads, not all builds.
+
+## Archive: early engine research notes
+
+The notes below preserve the original tradeoffs, dimensions and unimplemented
+proposals. Some features discussed as future work (water, weather, attributes)
+later entered native play; refer to the [release index](../docs/DOCS_INDEX.md).
+Do not use old distances or feature labels as the current contract.
 
 ## 1. Chunk appearance and handoff
 

@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_worlds.hpp"
 #include "birch/terrain_views.hpp"
 #include "birch/world_scene.hpp"
 
@@ -7,9 +8,10 @@
 
 namespace birch {
 namespace {
+using namespace birch_demo;
 
 TEST(TerrainViewsTest, LaboratoryBasinHasSeparateNavigationRoofAndExactReads) {
-    const WorldDefinition lab{WorldMode::laboratory};
+    const DemoWorldDefinition lab{WorldMode::laboratory};
     const TerrainViews terrain{lab};
     std::array<CartographicSample, 1> tile{};
     terrain.map_tile(CartographicLayer::navigation, {90, 54, 1, 1, 1, 1}, tile);
@@ -39,7 +41,7 @@ TEST(TerrainViewsTest, LaboratoryBasinHasSeparateNavigationRoofAndExactReads) {
 }
 
 TEST(TerrainViewsTest, OutdoorNavigationTilePreservesSamplePositionsAndAuthoredColor) {
-    const WorldDefinition peaceful{WorldMode::peaceful};
+    const DemoWorldDefinition peaceful{WorldMode::peaceful};
     const TerrainViews terrain{peaceful};
     const MapTileRequest request{kWorldSceneCenter - 28, kWorldSceneCenter + 97, 53, 69, 7, 5};
     std::array<CartographicSample, 35> tile{};

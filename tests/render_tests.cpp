@@ -1,3 +1,9 @@
+#include "../app/projectile_visual.hpp"
+#include "../app/dangerous_item_visual.hpp"
+#include "../app/mountain_vista_zipline_visual.hpp"
+#include "../app/mountain_vista_plane_input.hpp"
+#include "../app/mountain_vista_plane_visual.hpp"
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "../app/world_figures.hpp"
 #include "../app/world_route.hpp"
 #include "../app/world_settings.hpp"
@@ -25,6 +31,7 @@ void terrain_visual_stage_contract(Renderer &renderer, const std::filesystem::pa
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
 
 void require(bool pass, const std::string &message) {
@@ -134,7 +141,7 @@ void status_hud_contract(Renderer &renderer, const std::filesystem::path &output
 }
 
 void cat_eye_contract(Renderer &renderer, const std::filesystem::path &output) {
-    const WorldDefinition mini(WorldMode::mini);
+    const DemoWorldDefinition mini(WorldMode::mini);
     const auto cats = mini.residents();
     require(cats.size() == 2, "Mini's render fixture uses both authored cats");
     for (const auto &cat : cats) {
@@ -296,7 +303,7 @@ void wait_for_scene(WorldPlay &play) {
 
 void cove_surface_contract(Renderer &renderer, const std::filesystem::path &output) {
     WorldRenderFixture sink(renderer);
-    WorldPlay play(WorldMode::mini, &sink);
+    DemoWorldPlay play(WorldMode::mini, &sink);
     wait_for_scene(play);
 
     constexpr float offset = static_cast<float>(kWorldSceneCenter - 2048);
@@ -357,7 +364,7 @@ void atmosphere_contract(Renderer &renderer, const std::filesystem::path &output
     std::vector<DrawVertex> cloudVertices;
     const auto landscape = [&](WorldMode mode, bool pond) {
         WorldRenderFixture sink(renderer);
-        WorldPlay play(mode, &sink);
+        DemoWorldPlay play(mode, &sink);
         const TerrainViews terrain{play.definition()};
         const auto feet = play.definition().landmarks()[pond ? 3 : 0].position;
         play.teleport(feet);
@@ -398,11 +405,21 @@ void atmosphere_contract(Renderer &renderer, const std::filesystem::path &output
 
 void vista_deck_contract(Renderer &renderer, const std::filesystem::path &output) {
     WorldRenderFixture sink(renderer);
-    auto config = WorldPlay::default_config(WorldMode::mountainVista);
+    auto config = birch_demo::demo_streaming_config(WorldMode::mountainVista);
     config.radii.prefetch = app::terrainDetailRadii[0];
-    config.radii.retain = config.radii.prefetch + 1;
+    config.radii.retain = config.radii.prefetch + 2;
     config.spawn_visual_radius = config.radii.prefetch;
-    WorldPlay play(WorldMode::mountainVista, &sink, config);
+    // Match the lowest native graphics preset rather than the provider-only
+    // fallback. This fixture renders the same dense detail window as the game.
+    constexpr std::size_t MiB = 1024U * 1024U;
+    config.gpu_bytes = 512U * MiB;
+    config.resident_bytes = 640U * MiB;
+    config.upload_bytes = 2U * MiB;
+    DemoWorldPlay play(WorldMode::mountainVista, &sink, config);
+    VistaZipline zipline(play);
+    VistaPlane plane(play);
+    app::VistaPlanePresentation planeArt;
+    app::VistaPlanePilot planePilot;
     const TerrainViews terrain{play.definition()};
     wait_for_scene(play);
     for (int i = 0; i < 20; ++i)
@@ -413,21 +430,24 @@ void vista_deck_contract(Renderer &renderer, const std::filesystem::path &output
 
     CloudLayer clouds;
     std::vector<DrawVertex> cloudVertices;
-    const auto view = [&](const char *name, Vec3 direction) {
-        const auto eye = play.eye();
+    const auto view = [&](const char *name, Vec3 direction,std::optional<Vec3> chase = {}) {
+        const auto eye = chase.value_or(play.eye());
         constexpr int distance = app::WorldSettings::defaultRenderDistance;
         constexpr float fov = 78.F;
         for (int i = 0; i < 200; ++i)
             sink.distant.update(terrain, eye, distance);
         DrawList scene;
         app::draw_figures(scene, play.figures());
+        app::draw_vista_zipline(scene,zipline);
+        DrawList prop;
+        planeArt.draw(scene,prop,plane.pose());
         const auto bridges = sink.distant.detail_bridges(terrain);
         scene.vertices.insert(scene.vertices.end(), bridges.begin(), bridges.end());
         cloudVertices.clear();
         clouds.append(cloudVertices, eye, direction, distance, fov,
                       static_cast<float>(renderer.width()) / static_cast<float>(renderer.height()));
         renderer.draw({eye, eye + direction, fov, static_cast<float>(distance), app::hazeScale[0]},
-                      scene, {}, {}, cloudVertices);
+                      scene, {}, {}, cloudVertices, {}, prop.vertices);
         renderer.capture(output / name);
     };
     view("vista-deck-north.bmp", {0, 0, -1});
@@ -447,11 +467,82 @@ void vista_deck_contract(Renderer &renderer, const std::filesystem::path &output
         play.tick({});
     view("vista-deck-from-trail.bmp",
          play.definition().spawn() + Vec3{0, .6F, 0} - play.eye());
+
+    play.teleport(VistaZipline::board_pose()-Vec3{3.F,0.F,0.F});
+    wait_for_scene(play);
+    view("vista-ravine-crossing.bmp",{1.F,-.08F,0.F});
+
+    const auto parked = plane.pose();
+    play.teleport(parked.position + parked.right*3.45F + parked.forward*3.9F - Vec3{0.F,.69F,0.F});
+    wait_for_scene(play);
+    view("vista-prop-plane-runway.bmp",parked.position+Vec3{0.F,.15F,0.F}-play.eye());
+
+    play.teleport(parked.position+parked.right*1.70F-Vec3{0.F,.72F,0.F});
+    wait_for_scene(play);
+    const auto boardingAim = normalized(parked.position+Vec3{0.F,.46F,0.F}-play.eye());
+    require(plane.interact(play,play.eye(),boardingAim) && plane.riding(play),
+            "native preview boards through the game's normal plane interaction");
+    for (int i = 0; i < 685; ++i) {
+        play.pump();
+        const auto input = planePilot.controls(plane.pose().heading, true, 0.F);
+        plane.step(play, input);
+        play.tick({});
+        planeArt.update(true,false,plane.pose().throttle,kWorldFixedStep,input.roll,input.pitch);
+        if (i % 8 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto flying = plane.pose();
+    require(!flying.grounded && flying.position.y > parked.position.y+1.0F,
+            "native preview lifts off holding only W, not teleport");
+    const auto chase = planeArt.camera(play,flying);
+    view("vista-prop-plane-airborne.bmp",chase.aim,chase.eye);
+    planePilot.mouse(265.F, 26.F, flying.heading, true, false);
+    planeArt.orbit_mouse(265.F, 26.F, false);
+    for (int i = 0; i < 45; ++i)
+        planeArt.update(true,true,flying.throttle,kWorldFixedStep);
+    const auto orbit = planeArt.camera(play,flying);
+    require(length(orbit.eye-chase.eye)>1.F && plane.pose().position == flying.position,
+            "RMB orbit changes the camera without moving the aircraft");
+    view("vista-prop-plane-orbit.bmp",orbit.aim,orbit.eye);
+
+    planePilot.mouse(115.F, -42.F, flying.heading, false, false);
+    for (int i = 0; i < 76; ++i) {
+        play.pump();
+        const auto input = planePilot.controls(plane.pose().heading, true, 0.F);
+        plane.step(play, input);
+        play.tick({});
+        planeArt.update(true,false,plane.pose().throttle,kWorldFixedStep,input.roll,input.pitch);
+        if (i % 8 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto steered = plane.pose();
+    require(!steered.grounded && dot(steered.forward, flying.right) > .12F &&
+            steered.forward.y > flying.forward.y + .035F,
+            "native preview turns and pitches by mouse with no roll key");
+    const auto steeringView = planeArt.camera(play,steered);
+    view("vista-prop-plane-mouse-aim.bmp",steeringView.aim,steeringView.eye);
+
+    for (int i = 0; i < 127; ++i) {
+        play.pump();
+        const auto input = planePilot.controls(plane.pose().heading, true, .72F);
+        plane.step(play, input);
+        play.tick({});
+        planeArt.update(true,false,plane.pose().throttle,kWorldFixedStep,input.roll,input.pitch);
+        if (i % 8 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto banked = plane.pose();
+    require(!banked.grounded && banked.right.y < -.24F && dot(banked.forward, steered.right) > .14F,
+            "native preview rolls independently of mouse steering");
+    std::cout << "Vista native terrain peak_gpu_bytes=" << play.terrain().stats().peak_gpu_bytes
+              << " peak_resident_bytes=" << play.terrain().stats().peak_resident_bytes << '\n';
+    const auto turnView = planeArt.camera(play,banked);
+    view("vista-prop-plane-banking.bmp",turnView.aim,turnView.eye);
 }
 
 void perch_contract(Renderer &renderer, const std::filesystem::path &output) {
     WorldRenderFixture sink(renderer);
-    WorldPlay play(WorldMode::peaceful, &sink);
+    DemoWorldPlay play(WorldMode::peaceful, &sink);
     play.teleport(play.definition().landmarks()[3].position);
     wait_for_scene(play);
     for (int tick = 0; tick < 320; ++tick)
@@ -515,6 +606,7 @@ void antialias_contract(const std::filesystem::path &shaders,
     };
     const int medium = supports(SDL_GPU_SAMPLECOUNT_2) ? 2 : 1;
     const int automatic = supports(SDL_GPU_SAMPLECOUNT_4) ? 4 : medium;
+    const int high = supports(SDL_GPU_SAMPLECOUNT_8) ? 8 : automatic;
     device.reset();
     SDL_Quit();
 
@@ -547,7 +639,7 @@ void antialias_contract(const std::filesystem::path &shaders,
     offscreen(); // The probe's SDL_Quit clears hints.
     require(SDL_SetHintWithPriority(hint, "auto", SDL_HINT_OVERRIDE), "could not clear external MSAA override");
     Renderer renderer("Birch multisample regression", shaders, width, height);
-    require(renderer.antialias_samples() == automatic, "default selects highest supported scene sample count");
+    require(renderer.antialias_samples() == automatic, "default selects up to 4x without opting in to 8x");
     Surface baseline(nullptr, SDL_DestroySurface);
     const auto check = [&](Antialiasing mode, const char *setting, int expected) {
         renderer.set_antialiasing(mode);
@@ -579,7 +671,7 @@ void antialias_contract(const std::filesystem::path &shaders,
                     }
                 }
             require((expected == 1 ? hit[1] == 0 : hit[1] > 8) &&
-                        (expected == 4 ? std::min(hit[0], hit[2]) > 8 : hit[0] + hit[2] == 0),
+                        (expected >= 4 ? std::min(hit[0], hit[2]) > 8 : hit[0] + hit[2] == 0),
                     std::string(region.name) + " diagonal did not resolve at " +
                         std::to_string(expected) + " samples (quarter/half/three-quarter pixels " +
                         std::to_string(hit[0]) + "/" + std::to_string(hit[1]) + "/" +
@@ -601,6 +693,7 @@ void antialias_contract(const std::filesystem::path &shaders,
     check(Antialiasing::off, "0", 1);
     check(Antialiasing::msaa2, "2", medium);
     check(Antialiasing::msaa4, "4", automatic);
+    check(Antialiasing::msaa8, "8", high);
     check(Antialiasing::off, "0-return", 1);
     std::cout << "PASS: " << driver << " capability selection, world and foreground MSAA, "
               << "and byte-identical single-sampled HUD\n";
@@ -632,7 +725,7 @@ class GpuDistantTerrain final : public DistantTerrainSink {
 };
 
 void distant_seam_contract(Renderer &renderer, const std::filesystem::path &output) {
-    const WorldDefinition world(WorldMode::xtreme);
+    const DemoWorldDefinition world(WorldMode::xtreme);
     const TerrainViews terrain{world};
     const auto observer = world.spawn();
     constexpr int patchCells = kDistantPatchSide * kColumnWidth;
@@ -681,19 +774,164 @@ void distant_seam_contract(Renderer &renderer, const std::filesystem::path &outp
     require(!sink.contains(west) && !sink.contains(east), "evicted both seam patches");
     check(observer, "return");
 }
+void voxel_texture_contract(const std::filesystem::path &shaders, const std::filesystem::path &output) {
+    require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
+            "could not select offscreen for voxel texture fixture");
+    Renderer renderer("Birch voxel texture regression", shaders, 256, 192, true);
+    DrawList face;
+    quad(face, {}, 1.2F, .38F, {.67F, .48F, .29F, 1.F}, false);
+    for (auto &v : face.vertices)
+        v.normal = encode_voxel_face(v.normal, 1, 1.F);
+    const ColumnCoord column{0, 0};
+    renderer.begin_terrain_column(column, face.vertices.size());
+    renderer.upload_terrain_section(column, face.vertices, {0,0,1.2F}, .5F);
+    renderer.publish_terrain_column(column);
+    const CameraView camera{{0,0,0}, {0,0,1}, 62.F};
+    const auto draw = [&](const char *filename) {
+        renderer.draw(camera, {}, {});
+        return capture(renderer, output / filename);
+    };
+    const auto flat = draw("voxel-texture-flat.bmp");
+    const auto texture = shaders.parent_path().parent_path() / "games/birch_demo/textures/dirt.png";
+    require(std::filesystem::is_regular_file(texture), "authored dirt texture present");
+    const std::array files{texture};
+    renderer.set_voxel_texture_files(files);
+    const auto patterned = draw("voxel-texture-dirt.bmp");
+    const std::array missing{output / "intentionally-absent-voxel-texture.png"};
+    renderer.set_voxel_texture_files(missing);
+    const auto fallback = draw("voxel-texture-missing.bmp");
+    unsigned changed = 0;
+    int maxDelta = 0;
+
+    for (int y = 75; y < 118; ++y)
+        for (int x = 102; x < 154; ++x) {
+            const auto plain = pixel(flat.get(), x, y);
+            const auto textured = pixel(patterned.get(), x, y);
+            require(plain == pixel(fallback.get(), x, y), "missing PNG keeps flat fallback pixels");
+            const int delta = std::max({std::abs(plain[0] - textured[0]), std::abs(plain[1] - textured[1]), std::abs(plain[2] - textured[2])});
+            changed += delta > 3;
+            maxDelta = std::max(maxDelta, delta);
+        }
+    require(changed > 25 && changed < 400, "the dirt overlay leaves most of the face smooth");
+    require(maxDelta <= 25, "dirt specks stay close to the material color");
+    std::cout << "PASS: voxel PNG detail and pixel-exact fallback, " << changed << " pixels changed by more than 3 levels; max delta " << maxDelta << "\n";
+}
+void spotlight_contract(const std::filesystem::path &shaders, const std::filesystem::path &output) {
+    require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
+            "could not select the offscreen test driver");
+    Renderer renderer("Birch spotlight regression", shaders, 256, 192, true);
+    DrawList scene;
+    quad(scene, {}, 6.F, 8.F, {.60F, .62F, .66F, 1.F}, false);
+    CameraView camera{{0,0,0}, {0,0,1}, 90.F};
+    camera.lighting = LightingVolume{{{-9.F,-9.F,1.F},{9.F,9.F,9.F}}, .07F, {}};
+    const auto sample = [&](const char *name) {
+        renderer.draw(camera, scene, {});
+        const auto frame = capture(renderer, output / name);
+        return std::array{pixel(frame.get(), renderer.width()/2, renderer.height()/2),
+                          pixel(frame.get(), renderer.width()/2 + renderer.height()/5, renderer.height()/2)};
+    };
+    const auto off = sample("spot-off.bmp");
+    camera.spotlight = SpotLight{{{0.F,0.F,0.F}, 15.F, {1.50F,1.43F,1.25F}},
+                                 {0.F,0.F,1.F}, .947F, .982F};
+    const auto centered = sample("spot-centered.bmp");
+    require(centered[0][0] > off[0][0] + 35, "spotlight brightens the selected surface");
+    require(centered[1] == off[1], "spotlight does not change a surface outside the cone");
+    camera.spotlight->direction = { .37139067F,0.F,.92847669F};
+    const auto aimed = sample("spot-aimed.bmp");
+    require(aimed[1][0] > off[1][0] + 35 && aimed[0] == off[0], "aim moves light to the new surface");
+    camera.spotlight.reset();
+    require(sample("spot-off-again.bmp") == off, "turning off the spotlight restores ambient exactly");
+    camera.lighting.reset(); // The moving point must not require a world-specific volume.
+    const auto plain = sample("moving-point-off.bmp");
+    camera.movingLight = PointLight{{0.F, 0.F, 5.F}, 2.1F, {1.7F, .11F, .1F}};
+    const auto firstPoint = sample("moving-point-center.bmp");
+    require(firstPoint[0][0] > plain[0][0] + 30 && firstPoint[1] == plain[1],
+            "moving point illuminates nearby terrain without changing the rest of the frame");
+    camera.movingLight->position.x = 2.4F;
+    const auto secondPoint = sample("moving-point-right.bmp");
+    require(secondPoint[0] == plain[0] && secondPoint[1][0] > plain[1][0] + 30,
+            "point light can move independently of any spotlight or volume");
+    camera.movingLight.reset();
+    require(sample("moving-point-expired.bmp") == plain, "expiring the point removes its light");
+
+    // The real game bolt must be bright without its point light, show a halo
+    // outside the voxel body, and never shine through a foreground wall.
+    camera.lighting = LightingVolume{{{-9.F,-9.F,1.F},{9.F,9.F,9.F}},.025F,{}};
+    const auto renderBolt = [&](const DrawList &terrain, bool bolt, const char *name) {
+        auto dynamic = terrain;
+        DrawList halo;
+        if (bolt)
+            birch::app::draw_world_projectile(dynamic,halo,{0.F,0.F,3.F},
+                                              {.74F,.42F,1.F,1.F},{});
+        renderer.draw(camera,dynamic,{}, {}, {}, {}, halo.vertices);
+        const auto frame = capture(renderer, output/name);
+        return std::array{pixel(frame.get(),renderer.width()/2,renderer.height()/2),
+                          pixel(frame.get(),renderer.width()/2+6,renderer.height()/2)};
+    };
+    const auto dark = renderBolt(scene,false,"bolt-dark-background.bmp");
+    const auto lit = renderBolt(scene,true,"bolt-emissive-no-light.bmp");
+    require(lit[0][2] > 230 && lit[0][2] > dark[0][2]+100,"the bolt emits independently of world lighting");
+    require(lit[1][2] > dark[1][2]+12 && lit[1][2] < lit[0][2],"the colored halo feathers beyond the core");
+    quad(scene,{},2.F,.8F,{.45F,.49F,.54F,1.F},false);
+    require(renderBolt(scene,false,"bolt-wall-base.bmp") == renderBolt(scene,true,"bolt-occluded.bmp"),
+            "opaque terrain occludes both the emissive core and the halo");
+
+    // Exercise the actual game model and foreground renderer during the draw.
+    DrawList bowRest,bowDrawn,scratch;
+    using birch_demo::DangerousItem;
+    using birch_demo::dangerous_item_detail::hand_frame;
+    birch::app::draw_held_dangerous_item(bowRest,scratch,256.F,192.F,90.F,
+        {DangerousItem::bow,{},hand_frame(DangerousItem::bow,1.F)});
+    birch::app::draw_held_dangerous_item(bowDrawn,scratch,256.F,192.F,90.F,
+        {DangerousItem::bow,{},hand_frame(DangerousItem::bow,.45F),0.F,1.F,true});
+    require(!bowRest.vertices.empty() && bowDrawn.vertices.size() > bowRest.vertices.size(),
+            "the drawn bow adds the visible nocked arrow");
+    renderer.draw(camera,scene,{}, {}, {}, bowDrawn.vertices);
+    (void)capture(renderer,output/"bow-drawn.bmp");
+
+    DrawList arrow;
+    const Vec3 tip{0.F,0.F,3.F};
+    const auto flight = normalized(Vec3{.3F,-.4F,1.F});
+    birch::app::draw_world_arrow(arrow,tip,flight,{.85F,.73F,.54F,1.F});
+    require(!arrow.vertices.empty(),"arrow has visible flight geometry");
+    require(std::ranges::all_of(arrow.vertices,[&](const auto &v) {
+        const auto behind = dot(v.position-tip,flight);
+        return behind <= .0001F && behind > -.50F && v.normal != kEmissiveWorldNormal;
+    }),"arrow trails its collision point along flight direction and is not emissive");
+}
 } // namespace
 
 int main(int argc, char **argv) {
     const bool terrainOnly = argc == 4 && std::string_view(argv[3]) == "--terrain-replacement";
     const bool antialiasOnly = argc == 4 && std::string_view(argv[3]) == "--antialiasing";
-    if (argc != 3 && !terrainOnly && !antialiasOnly) {
-        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY [--terrain-replacement|--antialiasing]\n";
+    const bool lightingOnly = argc == 4 && std::string_view(argv[3]) == "--lighting";
+    const bool textureOnly = argc == 4 && std::string_view(argv[3]) == "--voxel-textures";
+    const bool vistaOnly = argc == 4 && std::string_view(argv[3]) == "--vista";
+    if (argc != 3 && !terrainOnly && !antialiasOnly && !lightingOnly && !textureOnly && !vistaOnly) {
+        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY [--terrain-replacement|--antialiasing|--lighting|--voxel-textures|--vista]\n";
         return 2;
     }
     try {
         const auto output = path_from_utf8(argv[2]);
         std::filesystem::create_directories(output);
         const auto shaders = path_from_utf8(argv[1]);
+        if (vistaOnly) {
+            require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,"offscreen",SDL_HINT_OVERRIDE),
+                    "could not select offscreen Mountain Vista renderer");
+            Renderer renderer("Birch Mountain Vista regression",shaders,960,600,true);
+            vista_deck_contract(renderer,output);
+            std::cout << "PASS: Mountain Vista spawn, trails, and ravine renders\n";
+            return 0;
+        }
+        if (textureOnly) {
+            voxel_texture_contract(shaders, output);
+            return 0;
+        }
+        if (lightingOnly) {
+            spotlight_contract(shaders, output);
+            std::cout << "PASS: spotlight orientation, cone boundary and off-state restoration\n";
+            return 0;
+        }
         if (antialiasOnly) {
             antialias_contract(shaders, output);
             return 0;

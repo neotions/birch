@@ -205,6 +205,31 @@ void ceiling_and_camera() {
     near(hit->position.x, 3, 0.001F, "native ray reports surface");
     near(hit->normal.x, -1, 0.001F, "native ray reports outward normal");
 }
+void sphere_sweep_reports_blocking_geometry() {
+    PhysicsWorld world;
+    floor(world);
+    const auto ground = world.sweep_sphere({0,1,.7F}, {0,-1,.7F}, .25F);
+    require(ground.has_value(), "sphere sweeps against a voxel collider");
+    near(ground->fraction, .375F, .002F, "fraction measures center travel");
+    near(ground->position.y, 0, .002F, "hit point lies on collider surface");
+    require(ground->normal.y > .99F, "support reports an upward outward normal");
+
+    require(world.set_section_mesh(box({2,0,-2}, {3,3,2}, {1,0,0})),
+            "wall fixture is separate from the floor collider");
+    const auto sweep = world.sweep_sphere({0,.249F,.7F}, {4,.249F,.7F}, .25F);
+    require(sweep && sweep->normal.x < -.99F,
+            "a shallow starting support contact does not mask a later wall hit");
+    near(sweep->fraction, .4375F, .002F, "wall stops the leading edge of the sphere");
+    require(!world.sweep_sphere({0,.249F,.7F}, {0,1,.7F}, .25F),
+            "a shallow starting support contact allows separation");
+    const auto inward = world.sweep_sphere({0,.249F,.7F}, {0,-1,.7F}, .25F);
+    require(inward && inward->fraction <= 1.e-5F && inward->normal.y > .99F,
+            "a shallow starting support contact blocks motion farther into the floor");
+    const auto overlap = world.sweep_sphere({0,.22F,.7F}, {0,1,.7F}, .25F);
+    require(overlap && overlap->fraction <= 1.e-5F,
+            "a deeper starting overlap is not suppressed by the approach filter");
+}
+
 void coyote_and_revision() {
     PhysicsWorld world;
     auto ledge = box({-8, -1, -8}, {0, 0, 8});
@@ -344,6 +369,7 @@ int main() {
         oblique_world_step();
         slope_limits();
         ceiling_and_camera();
+        sphere_sweep_reports_blocking_geometry();
         coyote_and_revision();
         voxel_collision_materials_and_edits();
         repeatability_and_invalid_values();

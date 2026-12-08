@@ -20,6 +20,32 @@ import package
 
 
 class ToolingTests(unittest.TestCase):
+    def test_package_keeps_local_notes_out_of_archive_and_provenance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            staged = root / "staged"
+            private = "docs/local-audit-fixture.md"
+            untracked = "engine/untracked-fixture.cpp"
+            for name in (*package.PUBLIC_DOCS, private, untracked, "engine/example.cpp"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name, encoding="utf-8")
+            tracked = ("\\0".join([*sorted(package.PUBLIC_DOCS), private, "engine/example.cpp"]) + "\\0").encode()
+            with patch.object(package.subprocess, "check_output", return_value=tracked):
+                provenance = package.source_manifest(root)
+            self.assertIn("engine/example.cpp", provenance)
+            self.assertNotIn(untracked, provenance)
+            self.assertNotIn(private, provenance)
+            package.stage_public_docs(staged, root)
+            (staged / "SOURCE-MANIFEST.json").write_text(json.dumps(provenance), encoding="utf-8")
+            archive = root / "staged.zip"
+            package.archive_package(staged, archive, 0)
+            with zipfile.ZipFile(archive) as zipped:
+                self.assertNotIn(f"staged/{private}", zipped.namelist())
+                manifest = zipped.read("staged/SOURCE-MANIFEST.json").decode()
+                self.assertNotIn(private, manifest)
+                self.assertNotIn(package.digest(root / private), manifest)
+
     def test_platform_keys(self):
         for system, machine, expected in [("Windows", "AMD64", "windows-x86_64"), ("Windows", "x64", "windows-x86_64"), ("Darwin", "arm64", "macos-arm64"), ("Darwin", "x86_64", "macos-x86_64"), ("Linux", "aarch64", "linux-arm64")]:
             self.assertEqual(devtools.platform_key(system, machine), expected)

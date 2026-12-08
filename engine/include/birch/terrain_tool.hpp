@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace birch {
 
@@ -63,15 +64,15 @@ struct TerrainToolWear {
 // available only after lift commit and stays held until placement commits.
 class TerrainToolInstance {
   public:
-    explicit TerrainToolInstance(ItemAttributes attributes, TerrainToolWear wear) noexcept
-        : attributes_(attributes), wear_(wear) {}
+    explicit TerrainToolInstance(ItemInstanceAttributes attributes, TerrainToolWear wear) noexcept
+        : attributes_(std::move(attributes)), wear_(wear) {}
 
     TerrainToolInstance(const TerrainToolInstance &) = delete;
     TerrainToolInstance &operator=(const TerrainToolInstance &) = delete;
     TerrainToolInstance(TerrainToolInstance &&) = delete;
     TerrainToolInstance &operator=(TerrainToolInstance &&) = delete;
 
-    [[nodiscard]] const ItemAttributes &attributes() const noexcept { return attributes_; }
+    [[nodiscard]] const ItemInstanceAttributes &attributes() const noexcept { return attributes_; }
     [[nodiscard]] std::optional<MaterialId> carried() const noexcept { return carried_; }
     [[nodiscard]] TerrainToolStatus status() const noexcept { return status_; }
     [[nodiscard]] std::optional<CellCoord> target() const noexcept;
@@ -93,7 +94,7 @@ class TerrainToolInstance {
         MaterialId material;
         std::uint32_t waitingSteps{};
     };
-    ItemAttributes attributes_;
+    ItemInstanceAttributes attributes_;
     TerrainToolWear wear_;
     std::optional<MaterialId> carried_;
     const void *carriedFrom_{}; // Palette IDs are mount-local.

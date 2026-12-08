@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_worlds.hpp"
 #include "../engine/src/terrain_column_input.hpp"
 
 #include <gtest/gtest.h>
@@ -7,6 +8,7 @@
 // two columns exercises the exact same mesh/collider compiler as all demos.
 namespace {
 using namespace birch;
+using namespace birch_demo;
 constexpr WorldBounds domain{{0, 0, 0}, {128, 128, 64}};
 constexpr CellCoord left{63, 17, 11}, right{64, 17, 11}, sentinel{66, 17, 11};
 CellRead bridge(CellCoord p) {

@@ -1,14 +1,17 @@
 #pragma once
 
 #include "player_panels.hpp"
+#include "../games/birch_demo/lab_burst.hpp"
+#include "../games/birch_demo/lab_night_shade.hpp"
 
 #include <chrono>
 #include <thread>
 
 namespace birch::app {
 
-inline constexpr std::array<std::string_view, 10> laboratoryShots{
+inline constexpr std::array<std::string_view, 14> laboratoryShots{
     "hall", "leap", "breath", "dive", "overlap", "map", "bag", "jump-lane", "basin", "shovel",
+    "burst-wall", "burst-opening", "night-shade", "pickup",
 };
 
 struct LaboratoryShot {
@@ -44,6 +47,31 @@ inline LaboratoryShot stage_laboratory_shot(WorldPlay &play, std::string_view sh
         return result->position;
     };
 
+    if (shot == "burst-wall" || shot == "burst-opening") {
+        namespace burst = birch_demo::lab_burst;
+        visit(burst::pos(108.5F, burst::floorY, burst::centerZ + .5F));
+        if (shot == "burst-opening") {
+            const auto aim = burst::burstPosition + Vec3{0, .15F, 0} - play.eye();
+            const auto target = play.hover(play.eye(), aim);
+            if (!target || target->name != burst::burstLabel)
+                throw std::runtime_error("Could not aim at the real voxel burst control");
+            const auto original = play.terrain().terrain_revision();
+            play.tick({}, aim);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            while (play.terrain().terrain_revision() == original && std::chrono::steady_clock::now() < until) {
+                play.pump();
+                play.tick({});
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (play.terrain().terrain_revision() != original + 1)
+                throw std::runtime_error("Voxel burst did not publish its open wall");
+        }
+        return {-1.5708F, .11F};
+    }
+    if (shot == "night-shade") {
+        visit(birch_demo::lab_night_shade::viewer);
+        return {-1.5707963F, .03F};
+    }
     if (shot == "hall")
         return {-.06F, .08F};
     if (shot == "map")
@@ -115,6 +143,12 @@ inline LaboratoryShot stage_laboratory_shot(WorldPlay &play, std::string_view sh
         throw std::runtime_error("No visible item for the Laboratory bag screenshot");
     const auto target = (item->bounds.min + item->bounds.max) * .5F;
     const auto aim = target - play.eye();
+    if (shot == "pickup") {
+        const auto hover = play.hover(play.eye(), aim);
+        if (!hover || hover->pickup != PickupAvailability::ready)
+            throw std::runtime_error("Could not aim at a real pickup for the prompt screenshot");
+        return {std::atan2(aim.x, aim.z), -std::atan2(aim.y, std::hypot(aim.x, aim.z))};
+    }
     play.tick({}, aim);
     if (!play.held_item_definition())
         throw std::runtime_error("Could not pick up item for the Laboratory bag screenshot");

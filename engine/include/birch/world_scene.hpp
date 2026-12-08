@@ -3,33 +3,15 @@
 #include "birch/scene_terrain_control.hpp"
 
 #include "birch/chunk_streamer.hpp"
+#include "birch/lighting.hpp"
 
+#include <functional>
+#include <memory>
 #include <optional>
 
 namespace birch {
 
 inline constexpr float kWorldVoxelSize = 1.0F / 3.0F;
-inline constexpr int kWorldSceneExtent = 8192;
-inline constexpr int kWorldSceneHeight = 256;
-inline constexpr int kWorldSceneCenter = kWorldSceneExtent / 2;
-inline constexpr WorldBounds kWorldSceneBounds{
-    {0, 0, 0}, {kWorldSceneExtent, kWorldSceneHeight, kWorldSceneExtent}};
-inline constexpr WorldBounds kXtremeBounds{{0, 0, 0}, {65536, 512, 65536}};
-inline constexpr WorldBounds kMountainVistaBounds{{0, 0, 0}, {4096, 1024, 4096}};
-inline constexpr WorldBounds kLaboratoryBounds{{0, 0, 0}, {4 * kColumnWidth, 64, 4 * kColumnWidth}};
-enum class WorldMode { peaceful, mini, xtreme, mountainVista, laboratory };
-inline constexpr ColumnCoord kMiniColumn{kWorldSceneCenter / kColumnWidth,
-                                         kWorldSceneCenter / kColumnWidth};
-inline constexpr int kPondSurface = 32;
-inline constexpr int kPondMaxDepth = 30;
-
-constexpr WorldBounds scene_bounds(bool mini) noexcept {
-    return mini ? WorldBounds{{kWorldSceneCenter, 0, kWorldSceneCenter},
-                              {kWorldSceneCenter + 2 * kColumnWidth, kWorldSceneHeight,
-                               kWorldSceneCenter + 2 * kColumnWidth}}
-                : kWorldSceneBounds;
-}
-
 struct SceneObject {
     std::string_view name;
     Aabb bounds;
@@ -82,6 +64,12 @@ struct LabLeverPlacement {
     Vec3 lever, lamp;
 };
 
+struct LabLightingPlacement {
+    LightingVolume volume;
+    std::array<Vec3, 2> switches;
+    Vec3 viewer;
+};
+
 struct LabPartitionPlacement {
     Aabb closed;
     Vec3 raisedMinimum;
@@ -131,64 +119,171 @@ struct DistantSurface {
     Color color;
 };
 
-// Owns only immutable authoring data. Generation is a pure function of absolute
-// coordinates, including when Mini displays a clipped window of the same scene.
+struct SceneBiome {
+    std::string_view id, name;
+};
+
+inline constexpr std::size_t kMaxAuthoredPlantsPerColumn = 256;
+
+struct SceneColumnSample {
+    int top{}; // Exclusive non-air bound for a vertical ray.
+    std::optional<ScenePlant> plant{}; // Only the entity rooted on this ray, not overhangs.
+};
+
+class TerrainDeltaSnapshot;
+struct BuiltColumn;
+
+// Immutable source record for one XZ ray. Cartographic views are independent
+// of exact occupancy (e.g. navigation looks under an opaque roof).
+struct ScenePackRay {
+    int top{};
+    int ground{};
+    DistantSurface navigation{};
+    DistantSurface exterior{};
+    Color tint{};
+};
+
+using SceneTintAt = std::function<Color(CellCoord, MaterialId)>;
+
+// Native authoring boundary. Providers are immutable, safe to call concurrently,
+// and keep their referenced names, models and routes alive for the mount lifetime.
+// The scene compiler calls sample_column once per (x,z), including its halo.
+// Cells start cleared to air; only [0, top) is consumed. The unedited exact and
+// bulk samples must agree. Navigation and exterior are separate, lossy views.
+class WorldSceneProvider {
+  public:
+    virtual ~WorldSceneProvider() = default;
+    // One optional fast path per column. Use the shared compiler for revisions,
+    // halo, collision and mesh budgets; a simple source can use sample_column.
+    [[nodiscard]] virtual BuiltColumn compile_column(ColumnCoord column, std::size_t byteLimit,
+                                                      const TerrainDeltaSnapshot &edits) const;
+    // The authoring path may sample the ray and its art metadata together.
+    // Sparse boundary fallback needs only geometry and tint, not map views.
+    [[nodiscard]] virtual ScenePackRay pack_ray(std::int64_t x, std::int64_t z,
+        std::span<MaterialId> cells, std::vector<ScenePlant> &roots, bool includeViews) const;
+    [[nodiscard]] virtual int packed_sample_height() const noexcept {
+        return static_cast<int>(bounds().max.y);
+    }
+    [[nodiscard]] virtual std::size_t packed_root_capacity(ColumnCoord) const noexcept {
+        return plant_capacity();
+    }
+    [[nodiscard]] virtual Color packed_material_tint(MaterialId id, Color) const {
+        return materials()[id].color;
+    }
+    virtual void filter_packed_plants(std::vector<ScenePlant> &,
+                                      const TerrainDeltaSnapshot &) const {}
+    virtual void decorate_packed_section(SectionMesh &, std::span<const ScenePlant>,
+                                         const SceneTintAt &, std::size_t) const {}
+    [[nodiscard]] virtual bool has_test_fixtures() const noexcept { return false; }
+    [[nodiscard]] virtual bool includes_exterior_shell() const noexcept { return false; }
+    [[nodiscard]] virtual bool has_garden() const noexcept { return false; }
+    [[nodiscard]] virtual std::optional<LiquidSource> liquid_source() const noexcept { return {}; }
+    [[nodiscard]] virtual LiquidSpace liquid_space(CellCoord) const noexcept { return LiquidSpace::blocked; }
+    [[nodiscard]] virtual int pond_depth(std::int64_t, std::int64_t) const noexcept { return 0; }
+    [[nodiscard]] virtual const std::array<std::array<Vec3, 6>, 2> & plant_positions() const noexcept;
+    [[nodiscard]] virtual std::span<const SceneResident> pond_life() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const CellCoord> saddle_route() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const LabStation> laboratory_stations() const noexcept { return {}; }
+    [[nodiscard]] virtual std::optional<LabLeverPlacement> laboratory_lever() const noexcept { return {}; }
+    [[nodiscard]] virtual const LabLightingPlacement * laboratory_lighting() const noexcept { return nullptr; }
+    [[nodiscard]] virtual std::optional<LabPartitionPlacement> laboratory_partition() const noexcept { return {}; }
+    [[nodiscard]] virtual std::optional<LabDemonstrator> laboratory_demonstrator() const noexcept { return {}; }
+    [[nodiscard]] virtual std::optional<SceneTerrainControl> laboratory_terrain_control() const noexcept { return {}; }
+    [[nodiscard]] virtual std::string_view laboratory_room(Vec3) const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const CellCoord> mountain_return() const noexcept { return {}; }
+    [[nodiscard]] virtual std::size_t plant_capacity() const noexcept { return kMaxAuthoredPlantsPerColumn; }
+    [[nodiscard]] virtual WorldBounds bounds() const noexcept = 0;
+    [[nodiscard]] virtual SceneBiome biome() const noexcept = 0;
+    [[nodiscard]] virtual const MaterialRegistry &materials() const noexcept = 0;
+    [[nodiscard]] virtual Vec3 spawn() const noexcept = 0;
+    [[nodiscard]] virtual SceneColumnSample sample_column(std::int64_t x, std::int64_t z,
+                                                          std::span<MaterialId> cells) const = 0;
+    [[nodiscard]] virtual MaterialId material(CellCoord cell) const = 0;
+    [[nodiscard]] virtual DistantSurface navigation_surface(std::int64_t x,
+                                                            std::int64_t z) const = 0;
+    [[nodiscard]] virtual DistantSurface exterior_surface(std::int64_t x,
+                                                          std::int64_t z) const {
+        return navigation_surface(x, z);
+    }
+    [[nodiscard]] virtual int ground_height(std::int64_t x, std::int64_t z) const {
+        return navigation_surface(x, z).height;
+    }
+    [[nodiscard]] virtual MaterialId deep_material() const noexcept { return 0; }
+    [[nodiscard]] virtual TerrainPresentation terrain_presentation() const noexcept;
+    [[nodiscard]] virtual bool show_weather_hud() const noexcept { return true; }
+    [[nodiscard]] virtual std::optional<float> fixed_solar_hour() const noexcept { return {}; }
+    [[nodiscard]] virtual AtmosphereLighting atmosphere_lighting() const noexcept { return {}; }
+    [[nodiscard]] virtual std::optional<CellCoord> plant_owner(CellCoord, MaterialId) const {
+        return {};
+    }
+    [[nodiscard]] virtual SoundCue step_sound(MaterialId) const noexcept { return SoundCue::none; }
+    [[nodiscard]] virtual std::span<const SoundSource> shore_sounds() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const SceneObject> objects() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const SceneSign> signs() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const SceneNpc> npcs() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const SceneResident> residents() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const SceneLandmark> landmarks() const noexcept { return {}; }
+    [[nodiscard]] virtual std::span<const SceneItemPlacement> item_placements() const noexcept {
+        return {};
+    }
+};
+
+// A mount retains its immutable source for the lifetime of every terrain job.
 class WorldDefinition {
   public:
-    explicit WorldDefinition(WorldMode mode = WorldMode::peaceful);
-    [[nodiscard]] bool amplified() const noexcept {
-        return !heights_.empty();
+    explicit WorldDefinition(std::shared_ptr<const WorldSceneProvider> provider);
+    [[nodiscard]] std::shared_ptr<const WorldSceneProvider> shared_provider() const noexcept {
+        return provider_;
     }
-    [[nodiscard]] bool mountain_vista() const noexcept {
-        return mode_ == WorldMode::mountainVista;
-    }
-    [[nodiscard]] bool laboratory() const noexcept { return mode_ == WorldMode::laboratory; }
-    [[nodiscard]] bool has_garden() const noexcept {
-        return mode_ == WorldMode::peaceful || mode_ == WorldMode::mini;
-    }
-    [[nodiscard]] WorldBounds bounds() const noexcept {
-        if (laboratory()) return kLaboratoryBounds;
-        return amplified() ? kXtremeBounds
-                           : mountain_vista() ? kMountainVistaBounds : kWorldSceneBounds;
-    }
-    [[nodiscard]] TerrainPresentation terrain_presentation() const noexcept;
+    [[nodiscard]] const WorldSceneProvider *authored_provider() const noexcept { return provider_.get(); }
+    [[nodiscard]] std::optional<SceneBiome> biome() const noexcept { return provider_->biome(); }
+    [[nodiscard]] WorldBounds bounds() const noexcept { return provider_->bounds(); }
+    [[nodiscard]] const MaterialRegistry &materials() const noexcept { return provider_->materials(); }
+    [[nodiscard]] Vec3 spawn() const noexcept { return provider_->spawn(); }
     [[nodiscard]] int ground_height(std::int64_t x, std::int64_t z) const;
     [[nodiscard]] DistantSurface navigation_surface(std::int64_t x, std::int64_t z) const;
     [[nodiscard]] DistantSurface exterior_surface(std::int64_t x, std::int64_t z) const;
-    [[nodiscard]] bool has_inlet() const noexcept { return mode_ == WorldMode::peaceful; }
-    [[nodiscard]] std::optional<LiquidSource> liquid_source() const noexcept;
-    [[nodiscard]] SoundCue step_sound(MaterialId material) const noexcept;
-    [[nodiscard]] std::span<const SoundSource> shore_sounds() const noexcept;
-    [[nodiscard]] LiquidSpace liquid_space(CellCoord cell) const noexcept;
-    [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept;
     [[nodiscard]] MaterialId material(CellCoord cell) const;
-    [[nodiscard]] std::optional<CellCoord> plant_owner(CellCoord cell, MaterialId material) const;
-    [[nodiscard]] const MaterialRegistry &materials() const noexcept {
-        return materials_;
-    }
-    [[nodiscard]] Vec3 spawn() const noexcept;
-    [[nodiscard]] const std::array<std::array<Vec3, 6>, 2> &plant_positions() const noexcept;
-    [[nodiscard]] std::span<const SceneObject> objects() const noexcept;
-    [[nodiscard]] std::span<const SceneSign> signs() const noexcept;
-    [[nodiscard]] std::span<const SceneNpc> npcs() const noexcept;
-    [[nodiscard]] std::span<const SceneResident> residents() const noexcept;
-    [[nodiscard]] std::span<const SceneResident> pond_life() const noexcept;
-    [[nodiscard]] std::span<const CellCoord> saddle_route() const noexcept;
-    [[nodiscard]] std::span<const SceneLandmark> landmarks() const noexcept;
-    [[nodiscard]] std::span<const SceneItemPlacement> item_placements() const noexcept;
-    [[nodiscard]] std::span<const LabStation> laboratory_stations() const noexcept;
-    [[nodiscard]] std::optional<LabLeverPlacement> laboratory_lever() const noexcept;
-    [[nodiscard]] std::optional<LabPartitionPlacement> laboratory_partition() const noexcept;
-    [[nodiscard]] std::optional<LabDemonstrator> laboratory_demonstrator() const noexcept;
-    [[nodiscard]] std::optional<SceneTerrainControl> laboratory_terrain_control() const noexcept;
-    [[nodiscard]] std::string_view laboratory_room(Vec3 feet) const noexcept;
-    [[nodiscard]] std::span<const CellCoord> mountain_return() const noexcept;
+    [[nodiscard]] std::optional<CellCoord> plant_owner(CellCoord cell, MaterialId id) const;
+
+    [[nodiscard]] bool show_weather_hud() const noexcept { return provider_->show_weather_hud(); }
+    [[nodiscard]] std::optional<float> fixed_solar_hour() const noexcept { return provider_->fixed_solar_hour(); }
+    [[nodiscard]] AtmosphereLighting atmosphere_lighting() const noexcept { return provider_->atmosphere_lighting(); }
+    [[nodiscard]] TerrainPresentation terrain_presentation() const noexcept { return provider_->terrain_presentation(); }
+    [[nodiscard]] bool has_test_fixtures() const noexcept { return provider_->has_test_fixtures(); }
+    [[nodiscard]] bool includes_exterior_shell() const noexcept { return provider_->includes_exterior_shell(); }
+    [[nodiscard]] bool has_garden() const noexcept { return provider_->has_garden(); }
+    [[nodiscard]] std::optional<LiquidSource> liquid_source() const noexcept { return provider_->liquid_source(); }
+    [[nodiscard]] SoundCue step_sound(MaterialId id) const noexcept { return provider_->step_sound(id); }
+    [[nodiscard]] std::span<const SoundSource> shore_sounds() const noexcept { return provider_->shore_sounds(); }
+    [[nodiscard]] LiquidSpace liquid_space(CellCoord cell) const noexcept { return provider_->liquid_space(cell); }
+    [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept { return provider_->pond_depth(x, z); }
+    [[nodiscard]] const std::array<std::array<Vec3, 6>, 2> & plant_positions() const noexcept { return provider_->plant_positions(); }
+    [[nodiscard]] std::span<const SceneObject> objects() const noexcept { return provider_->objects(); }
+    [[nodiscard]] std::span<const SceneSign> signs() const noexcept { return provider_->signs(); }
+    [[nodiscard]] std::span<const SceneNpc> npcs() const noexcept { return provider_->npcs(); }
+    [[nodiscard]] std::span<const SceneResident> residents() const noexcept { return provider_->residents(); }
+    [[nodiscard]] std::span<const SceneResident> pond_life() const noexcept { return provider_->pond_life(); }
+    [[nodiscard]] std::span<const CellCoord> saddle_route() const noexcept { return provider_->saddle_route(); }
+    [[nodiscard]] std::span<const SceneLandmark> landmarks() const noexcept { return provider_->landmarks(); }
+    [[nodiscard]] std::span<const SceneItemPlacement> item_placements() const noexcept { return provider_->item_placements(); }
+    [[nodiscard]] std::span<const LabStation> laboratory_stations() const noexcept { return provider_->laboratory_stations(); }
+    [[nodiscard]] std::optional<LabLeverPlacement> laboratory_lever() const noexcept { return provider_->laboratory_lever(); }
+    [[nodiscard]] const LabLightingPlacement * laboratory_lighting() const noexcept { return provider_->laboratory_lighting(); }
+    [[nodiscard]] std::optional<LabPartitionPlacement> laboratory_partition() const noexcept { return provider_->laboratory_partition(); }
+    [[nodiscard]] std::optional<LabDemonstrator> laboratory_demonstrator() const noexcept { return provider_->laboratory_demonstrator(); }
+    [[nodiscard]] std::optional<SceneTerrainControl> laboratory_terrain_control() const noexcept { return provider_->laboratory_terrain_control(); }
+    [[nodiscard]] std::string_view laboratory_room(Vec3 feet) const noexcept { return provider_->laboratory_room(feet); }
+    [[nodiscard]] std::span<const CellCoord> mountain_return() const noexcept { return provider_->mountain_return(); }
+    [[nodiscard]] std::size_t plant_capacity() const noexcept { return provider_->plant_capacity(); }
 
   private:
-    // The immutable control heights define the entire amplified surface before workers start.
-    WorldMode mode_;
-    std::vector<std::uint16_t> heights_;
-    MaterialRegistry materials_;
+    std::shared_ptr<const WorldSceneProvider> provider_;
+};
+
+struct ColumnSourceTiming {
+    double pin_ms{}, read_ms{}, decode_ms{};
+    std::size_t encoded_bytes{}, cache_hits{}, cache_misses{};
 };
 
 struct BuiltColumn {
@@ -197,6 +292,7 @@ struct BuiltColumn {
     std::vector<SectionMesh> sections;
     std::vector<ScenePlant> plants;
     double sample_ms{}, mesh_ms{};
+    ColumnSourceTiming source_timing{};
     [[nodiscard]] std::size_t storage_bytes() const noexcept;
     [[nodiscard]] MaterialId material_at(CellCoord cell) const noexcept;
 };

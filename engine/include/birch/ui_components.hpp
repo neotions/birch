@@ -26,7 +26,76 @@ struct Press {
 
 enum class PointerButton { primary, secondary };
 
+struct ActionPromptStyle {
+    DrawList::TextStyle face = DrawList::TextStyle::modern;
+    Color surface{.045F,.045F,.045F,.94F}, text{.97F,.97F,.97F,1.F};
+    Color supportingText{.77F,.77F,.77F,1.F}, keySurface{.24F,.24F,.24F,1.F};
+    float scale = 1.F;
+};
+
 struct Viewport { float width, height; };
+
+// Presentation only. The caller supplies an already-resolved input glyph,
+// target, verb, or a disabled reason. The prompt never dispatches an action.
+struct ActionPrompt {
+    ActionPromptStyle style{};
+    void draw(DrawList &draw, Viewport viewport, std::string_view target,
+              std::string_view verb, std::string_view key, std::string_view disabled = {}) const;
+};
+
+// Defaults match a 120 Hz simulation. Games can tune the style independently
+// of what their gameplay rules consider a hit.
+struct HitMarker {
+    unsigned holdTicks = 5, fadeTicks = 13;
+    Color ink{1.F, .97F, .91F, 1.F};
+    [[nodiscard]] float opacity(std::uint64_t tick, std::optional<std::uint64_t> confirmed) const noexcept;
+    void draw(DrawList &draw, Viewport viewport, float opacity) const;
+};
+// Projects a world anchor into drawable pixels; z is camera depth in metres.
+// This only clips to the camera. Visibility/occlusion stays with the caller.
+[[nodiscard]] std::optional<Vec3> project_world_anchor(const CameraView &camera,
+                                                         Viewport viewport, Vec3 anchor) noexcept;
+
+struct EntityBarView {
+    Vec3 anchor; // Projected entity anchor in drawable pixels.
+    std::string_view caption;
+    float current, minimum, maximum;
+    bool showValue{};
+};
+
+// Screen-space presentation only: a game chooses which entities and stats to show.
+struct EntityBar {
+    Color fill{.92F, .38F, .37F, 1.F};
+    [[nodiscard]] static std::optional<float> fraction(float current, float minimum,
+                                                       float maximum) noexcept;
+    void draw(DrawList &draw, Viewport viewport, const EntityBarView &view) const;
+};
+
+struct FloatingNumberFrame {
+    float rise, scale, opacity;
+};
+
+// Screen-space transient; the caller owns when, where, and which value to show.
+struct FloatingNumber {
+    static constexpr float duration = .60F;
+    Color ink{.94F, .49F, .44F, 1.F}, outline{.07F, .035F, .035F, .96F};
+    float textScale = 2.80F;
+    DrawList::TextStyle face = DrawList::TextStyle::modern;
+    [[nodiscard]] static std::optional<FloatingNumberFrame> sample(float elapsed) noexcept;
+    void draw(DrawList &draw, Viewport viewport, Vec3 anchor, float value, float elapsed) const;
+};
+
+struct CastBar {
+    Color fill{.79F, .59F, .34F, 1.F}, surface{.055F, .05F, .045F, .94F};
+    DrawList::TextStyle face = DrawList::TextStyle::modern;
+    // Cast intervals are half-open; rendering between ticks never commits the action.
+    [[nodiscard]] static std::optional<float> progress(std::uint64_t tick, float subTick,
+                                                       std::uint64_t started,
+                                                       std::uint64_t completes) noexcept;
+    void draw(DrawList &draw, Viewport viewport, std::optional<float> progress,
+              std::string_view caption = {}, std::optional<float> secondsRemaining = {}) const;
+};
+
 struct MeterView {
     std::string_view label, amount;
     float current, maximum;

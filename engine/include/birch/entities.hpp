@@ -1,6 +1,7 @@
 #pragma once
 
 #include "birch/math.hpp"
+#include "birch/objectives.hpp"
 #include "birch/player_content.hpp"
 #include <algorithm>
 #include <array>
@@ -44,13 +45,36 @@ struct EffectChanged {
     bool active;
 };
 
+// Gameplay has resolved the contact and applied a real change to this target.
+struct EntityHitConfirmed {
+    EntityHandle actor, target;
+    Attribute attribute;
+};
+
 struct EntityInteracted {
     EntityHandle actor, target;
 };
 
+enum class WorldItemAction : std::uint8_t { primary, secondary };
+
+struct ItemAim {
+    Vec3 origin, direction;
+};
 struct ItemUsed {
     EntityHandle actor, item;
     std::string definition;
+    WorldItemAction action = WorldItemAction::primary;
+    // The accepted action's simulation pose, before the motor moves this tick.
+    std::optional<ItemAim> aim{};
+};
+
+struct WorldItemPickedUp {
+    EntityHandle actor, item;
+};
+
+struct ItemResourceDepleted {
+    EntityHandle actor, item;
+    ItemAttributeId resource;
 };
 
 struct SolidMoved {
@@ -58,7 +82,7 @@ struct SolidMoved {
     Aabb before, after;
 };
 
-using GameplayFact = std::variant<AttributeChanged, EffectChanged, EntityInteracted, ItemUsed, SolidMoved>;
+using GameplayFact = std::variant<AttributeChanged, EffectChanged, EntityInteracted, ItemUsed, WorldItemPickedUp, ItemResourceDepleted, SolidMoved, ObjectiveChanged, EntityHitConfirmed>;
 
 struct NearbyResult {
     std::vector<EntityHandle> entities;
@@ -145,38 +169,85 @@ class EntityRegistry {
         const auto *effect = winner(it->second, key, now);
         return value->base * (effect ? effect->definition.multiplier : 1.F);
     }
-    void changeAttribute(EntityHandle h, Attribute key, float delta) {
+    // The authored bounds stay fixed when effects alter the effective value.
+    std::optional<AttributeRange> attributeRange(EntityHandle h, Attribute key) const {
+        const auto it = attributes_.find(h);
+        if (it == attributes_.end() || key >= Attribute::count)
+            return {};
+        if (const auto &value = it->second.values[static_cast<std::size_t>(key)])
+            return value->range;
+        return {};
+    }
+    bool changeAttribute(EntityHandle h, Attribute key, float delta) {
         const auto it = attributes_.find(h);
         if (it == attributes_.end() || key >= Attribute::count || !std::isfinite(delta))
-            return;
+            return false;
         if (auto &value = it->second.values[static_cast<std::size_t>(key)]) {
             const float next = std::clamp(value->base + delta, value->range.minimum, value->range.maximum);
             if (next != value->base) {
                 facts_.emplace_back(AttributeChanged{h, key, value->base, next});
                 value->base = next;
+                return true;
             }
         }
+        return false;
+    }
+
+    // Call only after the game has resolved a hit. Misses, walls, stale targets,
+    // and effects clamped to their current value never confirm anything.
+    bool applyHit(EntityHandle actor, EntityHandle target, Attribute stat, float delta) {
+        if (!alive(actor) || actor == target || !changeAttribute(target, stat, delta))
+            return false;
+        facts_.emplace_back(EntityHitConfirmed{actor, target, stat});
+        return true;
     }
     bool attachHealth(EntityHandle h, AttributeRange range) { return attachAttribute(h, Attribute::health, range); }
     std::optional<float> health(EntityHandle h) const { return attribute(h, Attribute::health); }
     void changeHealth(EntityHandle h, float delta) { changeAttribute(h, Attribute::health, delta); }
 
     bool applyEffect(EntityHandle h, const EffectDefinition &definition, std::uint64_t now) {
-        if (now < effectTick_ || definition.attribute == Attribute::health ||
-            !attribute(h, definition.attribute, now) || definition.id.empty() || definition.name.empty() ||
-            !std::isfinite(definition.multiplier) || definition.multiplier < .25F || definition.multiplier > 4.F ||
+        const bool periodic = definition.periodTicks != 0;
+        if (now < effectTick_ || !attribute(h, definition.attribute, now) ||
+            definition.id.empty() || definition.name.empty() || !std::isfinite(definition.multiplier) ||
             definition.durationTicks == 0 || now > std::numeric_limits<std::uint64_t>::max() - definition.durationTicks)
+            return false;
+        if (periodic ? (definition.multiplier != 1.F || !std::isfinite(definition.periodicDelta) ||
+                        definition.periodicDelta == 0.F || definition.periodTicks > definition.durationTicks)
+                     : (definition.periodicDelta != 0.F || definition.attribute == Attribute::health ||
+                        definition.multiplier < .25F || definition.multiplier > 4.F))
             return false;
 
         advanceEffects(now);
         auto &state = attributes_.at(h);
         auto &entries = state.effects;
         const auto same = std::ranges::find_if(entries, [&](const auto &effect) {
-            return effect.definition.id == definition.id && effect.definition.attribute == definition.attribute;
+            return effect.definition.id == definition.id;
         });
         const bool refresh = same != entries.end();
-        if (!refresh && entries.size() == 8)
+        if ((!refresh && entries.size() == 8) ||
+            (refresh && (same->definition.attribute != definition.attribute ||
+                         same->definition.periodTicks != definition.periodTicks ||
+                         same->definition.periodicDelta != definition.periodicDelta)))
             return false;
+
+        if (periodic) {
+            const auto end = now + definition.durationTicks;
+            if (refresh && end <= same->end)
+                return true;
+            unscheduleEffects(h, state);
+            if (refresh) {
+                // Preserve the existing pulse phase; frequent exposure cannot defer damage.
+                same->end = end;
+                same->definition = definition;
+            } else {
+                entries.push_back({definition, end, now + definition.periodTicks});
+            }
+            scheduleEffects(h, state);
+            effectFact(h, now, refresh ? *same : entries.back(),
+                       refresh ? EffectChange::refreshed : EffectChange::applied, true);
+            return true;
+        }
+
         const auto *previous = winner(state, definition.attribute, now);
         const std::string oldId = previous ? previous->definition.id : std::string{};
         const auto index = static_cast<std::size_t>(same - entries.begin());
@@ -212,9 +283,19 @@ class EntityRegistry {
             const auto [deadline, h] = *effectDeadlines_.begin();
             effectDeadlines_.erase(effectDeadlines_.begin());
             auto &state = attributes_.at(h);
+            // A pulse on the expiration tick takes effect before lifecycle facts.
+            for (auto &effect : state.effects) {
+                if (effect.nextPulse != deadline)
+                    continue;
+                changeAttribute(h, effect.definition.attribute, effect.definition.periodicDelta);
+                const auto period = effect.definition.periodTicks;
+                effect.nextPulse = deadline <= std::numeric_limits<std::uint64_t>::max() - period
+                    ? deadline + period : 0;
+            }
             for (const auto &effect : state.effects)
                 if (effect.end == deadline)
                     effectFact(h, deadline, effect, EffectChange::expired,
+                               effect.definition.periodTicks != 0 ||
                                &effect == winner(state, effect.definition.attribute, deadline - 1));
             for (const auto &effect : state.effects)
                 if (effect.end > deadline && &effect == winner(state, effect.definition.attribute, deadline)) {
@@ -228,11 +309,37 @@ class EntityRegistry {
         effectTick_ = now;
     }
 
+    // Applies at the current effect clock. Unprocessed pulses are removed with the effect.
+    bool removeEffect(EntityHandle h, std::string_view id) {
+        const auto it = attributes_.find(h);
+        if (it == attributes_.end())
+            return false;
+        auto &state = it->second;
+        const auto effect = std::ranges::find_if(state.effects, [id](const auto &entry) {
+            return entry.definition.id == id;
+        });
+        if (effect == state.effects.end())
+            return false;
+
+        const Attribute key = effect->definition.attribute;
+        const bool periodic = effect->definition.periodTicks != 0;
+        const bool active = periodic || &*effect == winner(state, key, effectTick_);
+        effectFact(h, effectTick_, *effect, EffectChange::cleared, active);
+        unscheduleEffects(h, state);
+        state.effects.erase(effect);
+        scheduleEffects(h, state);
+        if (active && !periodic)
+            if (const auto *next = winner(state, key, effectTick_))
+                effectFact(h, effectTick_, *next, EffectChange::resumed, true);
+        return true;
+    }
+
     void clearEffects(EntityHandle h) {
         if (const auto it = attributes_.find(h); it != attributes_.end()) {
             auto &state = it->second;
             for (const auto &effect : state.effects)
                 effectFact(h, effectTick_, effect, EffectChange::cleared,
+                           effect.definition.periodTicks != 0 ||
                            &effect == winner(state, effect.definition.attribute, effectTick_));
             unscheduleEffects(h, state);
             state.effects.clear();
@@ -246,9 +353,25 @@ class EntityRegistry {
         return true;
     }
 
-    void recordItemUsed(EntityHandle actor, EntityHandle item, std::string_view definition) {
+    void recordItemUsed(EntityHandle actor, EntityHandle item, std::string_view definition,
+                        WorldItemAction action = WorldItemAction::primary,
+                        std::optional<ItemAim> aim = {}) {
         if (alive(actor))
-            facts_.emplace_back(ItemUsed{actor, item, std::string(definition)});
+            facts_.emplace_back(ItemUsed{actor, item, std::string(definition), action, aim});
+    }
+
+    void recordObjectiveChanged(const ObjectiveChanged &fact) {
+        facts_.emplace_back(fact);
+    }
+
+    void recordWorldItemPickedUp(EntityHandle actor, EntityHandle item) {
+        if (alive(actor) && alive(item))
+            facts_.emplace_back(WorldItemPickedUp{actor, item});
+    }
+
+    void recordItemResourceDepleted(EntityHandle actor, EntityHandle item, ItemAttributeId resource) {
+        if (alive(actor) && alive(item))
+            facts_.emplace_back(ItemResourceDepleted{actor, item, resource});
     }
 
     void recordSolidMoved(EntityHandle entity, EntityHandle actor, Aabb before, Aabb after) {
@@ -262,7 +385,7 @@ class EntityRegistry {
         output.clear();
         facts_.swap(output);
     }
-    // Names are borrowed until an effect is added, the entity is reset, or it is destroyed.
+    // Names are borrowed until this entity's effects change or the entity is destroyed.
     std::vector<EffectStatus> effects(EntityHandle h, std::uint64_t now) const {
         std::vector<EffectStatus> statuses;
         const auto it = attributes_.find(h);
@@ -273,7 +396,8 @@ class EntityRegistry {
                 const auto &definition = effect.definition;
                 statuses.push_back({definition.name, definition.attribute, effect.end - now,
                                     definition.durationTicks,
-                                    &effect == winner(it->second, definition.attribute, now)});
+                                    definition.periodTicks != 0 ||
+                                        &effect == winner(it->second, definition.attribute, now)});
             }
         return statuses;
     }
@@ -381,16 +505,23 @@ class EntityRegistry {
     std::size_t capacity_, size_{};
     std::vector<Slot> slots_;
     struct AttributeValue { AttributeRange range; float base; };
-    struct TimedEffect { EffectDefinition definition; std::uint64_t end; };
+    struct TimedEffect {
+        EffectDefinition definition;
+        std::uint64_t end;
+        std::uint64_t nextPulse{}; // Zero means none; a pulse beyond end can matter after a refresh.
+        std::uint64_t deadline() const {
+            return nextPulse != 0 ? std::min(end, nextPulse) : end;
+        }
+    };
     struct AttributeState {
         std::array<std::optional<AttributeValue>, static_cast<std::size_t>(Attribute::count)> values{};
         std::vector<TimedEffect> effects;
     };
-    // An attribute is a replacement group. Suppressed durations keep counting.
+    // An attribute's multipliers form a replacement group. Periodic deltas run independently.
     static const TimedEffect *winner(const AttributeState &state, Attribute key, std::uint64_t now) {
         const TimedEffect *active = nullptr;
         for (const auto &effect : state.effects)
-            if (effect.end > now && effect.definition.attribute == key &&
+            if (effect.end > now && effect.definition.periodTicks == 0 && effect.definition.attribute == key &&
                 (!active || effect.definition.multiplier > active->definition.multiplier))
                 active = &effect;
         return active;
@@ -402,11 +533,13 @@ class EntityRegistry {
     }
     void unscheduleEffects(EntityHandle h, const AttributeState &state) {
         if (!state.effects.empty())
-            effectDeadlines_.erase({std::ranges::min_element(state.effects, {}, &TimedEffect::end)->end, h});
+            effectDeadlines_.erase({
+                std::ranges::min_element(state.effects, {}, &TimedEffect::deadline)->deadline(), h});
     }
     void scheduleEffects(EntityHandle h, const AttributeState &state) {
         if (!state.effects.empty())
-            effectDeadlines_.emplace(std::ranges::min_element(state.effects, {}, &TimedEffect::end)->end, h);
+            effectDeadlines_.emplace(
+                std::ranges::min_element(state.effects, {}, &TimedEffect::deadline)->deadline(), h);
     }
 
     std::map<EntityHandle, AttributeState> attributes_;

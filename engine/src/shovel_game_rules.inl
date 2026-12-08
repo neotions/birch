@@ -37,7 +37,8 @@ std::optional<TerrainToolView> WorldPlay::equipped_terrain_tool() const noexcept
     if (!terrainTool_) return std::nullopt;
     const auto &equipped = *terrainTool_;
     const auto &item = content_.items[equipped.definition];
-    const auto *condition = equipped.tool.attributes().get(birchItemDurability);
+    const auto condition = equipped.tool.attributes().scalar_range(birchItemDurability);
+    if (!condition) return {};
     return TerrainToolView{equipped.handle, item.name,
         static_cast<unsigned>(condition->current), static_cast<unsigned>(condition->maximum),
         equipped.tool.carried(), equipped.feedback};
@@ -52,13 +53,13 @@ bool WorldPlay::equip_terrain_tool(const ItemPickup &item) {
             return !id || !definition_.materials()[*id].solid;
         }))
         throw std::invalid_argument("Terrain tool requires an authored solid material");
-    ItemAttributes attributes;
     const auto max = static_cast<std::int32_t>(definition->durability);
-    if (!attributes.define(birchItemDurability, {0, max, max}))
-        throw std::logic_error("Invalid Birch terrain tool attribute definition");
+    auto attributes = ItemInstanceAttributes(ItemAttributeSchema::create({
+        ItemAttributeSpec::scalar(birchItemDurability, "birch_demo:durability", {0, max, max}, 0, true),
+    }));
     // This is a holdable item with a live entity, not a destroyed food pickup
     // or an action-bar flag. Its transform follows the current character.
-    terrainTool_.emplace(item.handle, item.definition, attributes);
+    terrainTool_.emplace(item.handle, item.definition, std::move(attributes));
     entities_.setPosition(item.handle, position());
     return true;
 }

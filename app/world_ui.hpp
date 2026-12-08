@@ -20,17 +20,19 @@ inline std::string status_title(std::string_view realm, std::string_view version
 
 inline void draw_status_hud(DrawList &ui, float width, std::string_view title,
                             std::string_view fps = {}, std::string_view coordinates = {}) {
+    const auto oldStyle = ui.text_style;
+    ui.text_style = DrawList::TextStyle::modern;
     std::string readouts{fps};
     if (!coordinates.empty()) {
         if (!readouts.empty())
             readouts += "  |  ";
         readouts += coordinates;
     }
-    constexpr float margin = 14.F, y = 14.F, requestedScale = 1.45F;
+    constexpr float margin = 14.F, y = 13.F, requestedScale = 1.72F;
     const auto textWidth = ui.text_width(title, requestedScale) +
                            ui.text_width(readouts, requestedScale);
     const auto available = std::max(1.F, width - 3.F * margin);
-    const auto scale = requestedScale * std::min(1.F, available / textWidth);
+    const auto scale = requestedScale * std::min(1.F, available / std::max(1.F, textWidth));
     const auto chip = [&](float x, std::string_view text) {
         ui.rect(x - 5.F, y - 4.F, ui.text_width(text, scale) + 10.F, 8.F * scale + 8.F,
                 panelBackground);
@@ -39,6 +41,7 @@ inline void draw_status_hud(DrawList &ui, float width, std::string_view title,
     chip(margin, title);
     if (!readouts.empty())
         chip(width - margin - ui.text_width(readouts, scale), readouts);
+    ui.text_style = oldStyle;
 }
 
 } // namespace birch::app

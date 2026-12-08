@@ -24,6 +24,14 @@ from devtools import (ROOT, PRESETS, build_manifest, cache_values, configuration
 
 OUTPUT = ROOT / "build/package"
 MARKER = ".birch-generated-package"
+PUBLIC_DOCS = frozenset({
+    "docs/PROJECT_DIRECTION.md",
+    "docs/RELEASE_0_5_6.md",
+    "docs/RELEASE_0_5_6_1.md",
+    "docs/THIRD_PARTY_NOTICES.md",
+})
+SOURCE_ROOTS = {"app", "engine", "games", "scripts", "tests", "cmake", ".github", "third_party"}
+SOURCE_ENTRY_POINTS = {"CMakeLists.txt", "CMakePresets.json", "README.md", "LICENSE", ".clang-format", ".gitignore"}
 
 
 def digest(path: Path) -> str:
@@ -44,12 +52,31 @@ def capture(command: list[str], *, optional: bool = False) -> str:
         raise
 
 
-def source_manifest() -> dict[str, str]:
-    paths = [ROOT / name for name in ("CMakeLists.txt", "CMakePresets.json", "README.md", "LICENSE", ".clang-format", ".gitignore")]
-    for name in ("app", "engine", "games", "docs", "scripts", "tests", "cmake", ".github", "third_party/licenses"):
-        paths.extend(p for p in (ROOT / name).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-    paths.extend(ROOT / "third_party" / name for name in ("README.md", "dependencies.lock.json"))
-    return {p.relative_to(ROOT).as_posix(): digest(p) for p in sorted(set(paths)) if p.is_file()}
+def source_manifest(root: Path = ROOT) -> dict[str, str]:
+    # A working checkout can contain private notes. Only Git-tracked source,
+    # and explicitly approved docs, participate in public provenance.
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+    result = {}
+    for name in sorted(set(tracked.decode("utf-8").split("\\0")) - {""}):
+        relative = Path(name)
+        path = root / relative
+        if (name in SOURCE_ENTRY_POINTS or name in PUBLIC_DOCS or relative.parts[0] in SOURCE_ROOTS) and path.is_file() and not path.is_symlink():
+            result[name] = digest(path)
+    return result
+
+
+def stage_public_docs(package: Path, root: Path = ROOT) -> None:
+    for name in sorted(PUBLIC_DOCS):
+        target = package / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / name, target)
+
+
+def source_is_modified(root: Path = ROOT) -> bool:
+    # Do not distribute path names from the creator's working tree.
+    return bool(subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=no"], cwd=root
+    ).strip())
 
 
 def write_launcher(package: Path, system: str) -> Path:
@@ -77,7 +104,7 @@ def verify_package(package: Path, system: str, version: str) -> None:
         ).strip()
         if version_output != f"Birch {version}-alpha | world playtest":
             raise RuntimeError(f"Packaged World Playtest has unexpected version: {version_output!r}")
-        for relative in ("engine/assets/world_items.lua", "engine/assets/loon.wav", "engine/shaders/scene_weather.frag.spv"):
+        for relative in ("engine/assets/world_items.lua", "engine/assets/loon.wav", "games/birch_demo/audio/hit-confirm.wav", "games/birch_demo/audio/wand-release.wav", "engine/shaders/scene_world_lighting.frag.spv"):
             if not (package / relative).is_file():
                 raise RuntimeError(f"Packaged World Playtest asset missing: {relative}")
         run([str(launcher), "--validate", "--json"], cwd=Path(elsewhere))
@@ -177,14 +204,22 @@ def main() -> int:
         raise RuntimeError("SOURCE_DATE_EPOCH must be in 0..4294967295")
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=OUTPUT) as temporary:
         package = Path(temporary) / name
+        run([cmake, "--build", str(build), "--config", "Release", "--target", "birch_world_packs", "--parallel", "2"])
         run([cmake, "--install", str(build), "--config", "Release", "--prefix", str(package)])
         binary_name = "fabric.exe" if system == "Windows" else "fabric"
-        for required in (binary_name, "games/fabric/game.yaml", "games/fabric/scripts/game.lua", "engine/shaders/scene.vert.spv", "engine/shaders/scene.frag.spv", "engine/shaders/scene.metal"):
+        for required in (binary_name, "games/fabric/game.yaml", "games/fabric/scripts/game.lua", "engine/shaders/scene.vert.spv", "engine/shaders/scene.frag.spv", "engine/shaders/scene_world_lighting.frag.spv", "engine/shaders/scene.metal"):
             if not (package / required).is_file():
                 raise RuntimeError(f"Install incomplete: {required}")
+        for world_name in ("peaceful", "mini", "xtreme", "mountain-vista", "laboratory", "hazardous",
+                           "hazardous-medium", "hazardous-light", "dangerous"):
+            if not (package / "world-packs" / f"{world_name}.birchpack").is_file():
+                raise RuntimeError(f"Install incomplete: missing packed world {world_name}")
+        for tile in ("dirt.png", "bark.png", "stone.png", "grotto.png", "deck.png"):
+            if not (package / "games/birch_demo/textures" / tile).is_file():
+                raise RuntimeError(f"Install incomplete: missing voxel texture {tile}")
         if (package / "birch-development-root.txt").exists():
             raise RuntimeError("Development-only asset pointer must not be installed")
-        shutil.copytree(ROOT / "docs", package / "docs", dirs_exist_ok=True)
+        stage_public_docs(package)
         shutil.copy2(ROOT / "third_party/dependencies.lock.json", package / "third_party/dependencies.lock.json")
         shutil.copy2(ROOT / "third_party/README.md", package / "third_party/README.md")
         write_launcher(package, system)
@@ -202,12 +237,13 @@ def main() -> int:
             "engine_version": match[1], "game_api_version": 1, "content_schema_version": 1,
             "target": target, "package_timestamp_utc": datetime.fromtimestamp(epoch, timezone.utc).isoformat(),
             "source_date_epoch": epoch, "host": platform.platform(), "machine": platform.machine(),
-            "build": build_info, "build_type": "Release", "cmake": capture([cmake, "--version"]),
+            "build": {key: build_info[key] for key in ("platform", "processor", "compilerId", "compilerVersion", "configuration", "msvcRuntime", "osxDeploymentTarget") if key in build_info},
+            "build_type": "Release", "cmake": capture([cmake, "--version"]),
             "compiler_flags": {k: v for k, v in cache.items() if k in ("CMAKE_CXX_FLAGS", "CMAKE_CXX_FLAGS_RELEASE", "CMAKE_C_FLAGS", "CMAKE_C_FLAGS_RELEASE", "CMAKE_EXE_LINKER_FLAGS", "BIRCH_SANITIZE")},
             "dependency_lock_sha256": digest(ROOT / "third_party/dependencies.lock.json"),
             "dependencies": lock["sources"], "pinned_build_tools": lock["python_tools"],
             "git_commit": capture(["git", "rev-parse", "HEAD"], optional=True),
-            "git_worktree_status": capture(["git", "status", "--porcelain"], optional=True),
+            "git_tracked_source_modified": source_is_modified(),
             "source_manifest_sha256": digest(package / "SOURCE-MANIFEST.json"),
             "binary_sha256": digest(package / binary_name),
             "world_binary_sha256": digest(package / ("world_playtest.exe" if system == "Windows" else "world_playtest")),

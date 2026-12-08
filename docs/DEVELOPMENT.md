@@ -7,19 +7,33 @@ for the Windows MSVC Release and LLVM-MinGW playtests and remaining platform che
 
 ## Birch World and Mini
 
-World and Mini use the same C++20 scene and simulation on Windows and in the
-browser. Peaceful Realm spans 4,096 × 4,096 × 128 voxels at
-one-third metre per voxel. XTREME spans 65,536 × 65,536 × 512. Mini loads the four 64 × 64 crossroads columns, including the Cove house, birch, signpost and twelve garden plants.
-Fabric has its own executable and YAML/Lua content. Three Roads is the earlier
-Babylon reference. [Project direction](PROJECT_DIRECTION.md)
+Birch Demo is the native `world_playtest` executable. Fabric is the separate
+YAML/Lua course. The experimental browser adapter is not the current native
+game release. See [Architecture](ARCHITECTURE.md) before adding a system.
 
-| Where to make a change | Implementation |
+After bootstrap, build in the existing canonical Windows tree:
+
+```powershell
+py -3 scripts/native_env.py -- cmake --preset windows-release
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target world_playtest
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target birch_world_packs
+py -3 scripts/run.py --world
+```
+
+Build packs on a fresh checkout or when their authored input/revision changes,
+not for a text-only edit. Packing all worlds can take appreciable time.
+The canonical executable and adjacent `world-packs/` directory are both under
+`build/windows-release/Release/`. Match the binary to its packs. Do not create
+worktrees or date-stamped runtime folders in the normal Windows workflow.
+If Birch is still running, stop before replacement; do not kill a live user
+session without permission.
+
+| Work | Start with |
 | --- | --- |
-| Terrain, routes and landmarks | `engine/src/world_scene.cpp` authors the plaza at Y32, Birchwood at Y70, Alderfen at Y22, Cairnwatch at Y86 and peaks reaching Y113. A spur reaches the shore of Birch Pond, which covers 14 columns and reaches 30 voxels deep. |
-| Column residency and movement | `chunk_streamer.cpp` selects columns for collision, prefetch and retention. Native Standard uses radii 1/4/6 with up to four CPU workers. It publishes the full detail window before spawn, and draws a finer version of nearby terrain beyond the detail window. The launcher keeps the far clip independently adjustable up to 8,192 m. The engine thread stages mesh uploads and installs Jolt colliders between ticks. Movement waits for collision-ready terrain. The shared fixed step switches between walking, wading and swimming using the resident liquid voxels. |
-| Crops and watering | `kWorldCrop` in `engine/include/birch/world_play.hpp` defines one shared row. Dry and watered plants earn 1 and 3 units per simulation tick respectively, with 1,200 units per stage and a maximum stage of 8. `GardenPlot` settles elapsed growth before changing moisture for the selected six-plant half. This also lets an evicted plot catch up to the same tick as a continuously loaded plot. |
-| Actors and targeting | `engine/src/world_play.cpp` owns the 120 Hz simulation, NPC handles, patrol/wait/notice behaviour and hover queries. Aim at a plant, NPC, structure or sign blade for its label. Press F on a plant to water its half of the plot. |
-| Cards and HUD | `web/game.css` styles the browser menu, FPS, hover and recording cards. Use neutral translucent charcoal with equal RGB channels for Birch UI backdrops, including menu cards, map and bag frames, HUD chips, and action surfaces. Keep color in world/map content and meaningful indicators such as health and breath fills. Native UI shares its panel colors in `app/world_ui.hpp`; the browser uses neutral CSS panel colors in `web/game.css`. |
+| Authored terrain and world rules | [Birch Demo](../games/birch_demo) and the pack registration in [world_packs.hpp](../games/birch_demo/world_packs.hpp) |
+| Column selection and lifetimes | [Stream policy](../engine/src/chunk_streamer.cpp) and [owner-thread runtime](../engine/src/column_runtime.cpp) |
+| Run-loop, trace and controls | [Native host](../app/world_main.cpp), [WorldTrace](../app/world_trace.hpp) and [playtest guide](NATIVE_WORLD_PLAYTEST.md) |
+| Shared UI | [Engine components](../engine/include/birch/ui_components.hpp) and [style](../engine/include/birch/ui_style.hpp) |
 
 ### Built-in UI components
 
@@ -73,34 +87,16 @@ py -3 scripts/run.py --build-dir build/windows-world-release --world
 
 ### Build and publish the browser demo
 
-With Emscripten 4.0.23 active, configure with
-`emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release`, then run
-`cmake --build build/web --target birch_world_web`. This builds `birch.wasm`
-and `birch.js` and copies the browser assets. The web adapter uses WebGL 2 for
-presentation and the native C++ terrain workers, Jolt motor, garden and hover
-logic. Its trace controls use the same CSV format. Stopping a recording downloads
-it, and the pause menu provides a download button.
-
-The private Sites deployment serves World at `/` and Mini at `/?mini`. Its
-Worker serves the Wasm MIME type and isolation headers required for the two
-terrain threads. The browser guide covers local serving and rebuilding the
-deployment bundle with its license notices. [Browser build guide](WEB_WORLD.md) · [Birch Demo](https://birch-demo.neotions.chatgpt.site/)
+[Web adapter notes](WEB_WORLD.md) document a separate experimental target and
+historical hosting. Do not publish or promise native parity from that path
+without first reproducing the desired source revision.
 
 ### Verification and open review items
 
-The December 2 Windows LLVM-MinGW run passed all 12 CTest suites and the Vulkan
-pixel checks on an RTX 4060 Laptop GPU. The headless garden test compares exact
-growth units and stages for all twelve plants after eviction. The Vulkan tour
-reached all four landmarks. Frame pacing missed the 16.7 ms goal. Measured p95
-was 117.7 ms idle, 137.6 ms on the first garden walk and 99.3 ms on the repeat.
-The WebAssembly module passed static validation, the packaged assets were checked
-against the build, and the private Site was deployed. The subsequent MSVC Release check and browser CSV download are recorded in the platform guide. Hands-on movement and browser frame pacing remain open. [Windows measurements](CROSS_PLATFORM.md) · [Test coverage](TESTING.md)
-
-The code review identified six open issues that affect how to interpret playtests.
-
-- **Replay timing and coverage** — the native loop drops elapsed time above 100 ms per frame, reducing simulated travel per wall-clock second during slow frames. The repeat walk also inherits the first walk's eviction and return flags.
-- **Streaming recovery** — a worker exception can leave a column ticket outstanding. A GPU publication exception can leave an empty resident record that later appears collision-ready.
-- **Hover and figure updates** — figure bounds and plant visuals refresh before the frame's simulation ticks. Landmark hover uses bounding boxes, so grass under the birch canopy can receive the tree label.
+Start with [tested versus untested claims](DOCS_INDEX.md#evidence-levels)
+and [current audit questions](RELEASE_0_5_6_1.md#independent-review). Historical replay
+figures, old bugs and platform runs remain in [Cross-platform](CROSS_PLATFORM.md)
+and corresponding release records; they do not certify this local build.
 
 ## 1. Install the host compiler and Python
 
@@ -269,8 +265,7 @@ in CI when its toolchain is installed, with an explicit warning otherwise.
 
 ## 6. Package locally
 
-`package.py` packages Fabric in a platform-named folder and ZIP on Windows or tar.gz on
-macOS/Linux. It tests the build, installed launcher, extracted archive, checksums
+`package.py` packages Fabric and Birch Demo together in a platform-named folder and ZIP on Windows or tar.gz on macOS/Linux. It tests the build, installed launcher, extracted archive, checksums
 and relocated asset lookup. It never uploads or publishes. Use `--replace` only
 to replace its previously marked output. See [PACKAGING.md](PACKAGING.md).
 

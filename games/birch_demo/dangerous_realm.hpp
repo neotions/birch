@@ -1,0 +1,60 @@
+#pragma once
+
+#include "dangerous_giant_behavior.hpp"
+#include "birch/hit_query.hpp"
+#include "birch/world_play.hpp"
+
+#include <memory>
+
+namespace birch_demo {
+
+inline constexpr birch::WorldBounds kDangerousRealmBounds{{0, 0, 0}, {256, 96, 256}};
+inline constexpr birch::Vec3 kDangerousSpawn =
+    birch::Vec3{128.5F, 44.F, 128.5F} * birch::kWorldVoxelSize;
+
+[[nodiscard]] std::shared_ptr<const birch::WorldSceneProvider> dangerous_realm();
+
+// Render only. Fixed realm fixtures and an optional local cast light share the
+// engine's existing two point-light slots; no fixture occupies the spot slot.
+[[nodiscard]] birch::LightingVolume dangerous_lighting(
+    birch::Vec3 eye, std::optional<birch::PointLight> held = {}) noexcept;
+
+struct DangerousPart {
+    birch::Vec3 center, size;
+    birch::Color color;
+    float yaw{};
+};
+
+class DangerousEncounters {
+  public:
+    explicit DangerousEncounters(birch::WorldPlay &);
+    void step(birch::WorldPlay &);
+    [[nodiscard]] std::span<const birch::HitBox> hit_boxes(const birch::WorldPlay &) const noexcept;
+    [[nodiscard]] std::vector<DangerousPart> sample(const birch::WorldPlay &,
+                                                     float renderAlpha = 1.F) const;
+
+    [[nodiscard]] std::optional<birch::PointLight> cast_light(const birch::WorldPlay &, birch::Vec3 eye,
+                                                              float renderAlpha = 1.F) const;
+    [[nodiscard]] std::string_view name(birch::EntityHandle) const noexcept;
+    [[nodiscard]] unsigned page_count() const noexcept;
+    [[nodiscard]] birch::ObjectiveHandle page_objective() const noexcept;
+
+  private:
+    struct PageQuest;
+    struct Actor {
+        birch::EntityHandle body;
+        std::optional<birch::EntityHandle> swarm;
+        birch::GrowthTick readyAt{}, auraReadyAt{};
+        std::optional<birch::GrowthTick> strikeAt;
+        birch::Vec3 lockedAim{};
+        dangerous_dungeon::GiantBehavior giant;
+        float previousYaw{}, yaw{};
+    };
+    std::array<Actor, 17> actors_{};
+    std::array<birch::EntityHandle, 12> drifters_{};
+    std::array<float, 12> scatter_{};
+    mutable std::array<birch::HitBox, std::tuple_size_v<decltype(actors_)> * 2U> targetBoxes_{};
+    std::shared_ptr<PageQuest> pages_;
+};
+
+} // namespace birch_demo

@@ -49,6 +49,35 @@ void WorldPlay::commit_terrain_control() {
     refresh_figures();
 }
 
+TerrainEditStatus WorldPlay::submit_terrain_edit(std::span<const VoxelEdit> edits,
+    std::function<void(TerrainEditStatus)> terminal) {
+    if (submittedTerrainEdit_) return TerrainEditStatus::busy;
+    if (!terminal) return TerrainEditStatus::invalid;
+    const auto result = terrain_.begin_receipted_terrain_edit(edits);
+    if (result == TerrainEditStatus::preparing || result == TerrainEditStatus::ready)
+        submittedTerrainEdit_.emplace(SubmittedTerrainEdit{terrain_.terrain_edit_ticket(), std::move(terminal)});
+    return result;
+}
+
+void WorldPlay::advance_submitted_terrain_edit() {
+    if (!submittedTerrainEdit_) return;
+    const auto ticket = submittedTerrainEdit_->ticket;
+    auto result = terrain_.terrain_edit_status(ticket);
+    if (result == TerrainEditStatus::ready) {
+        std::vector<Aabb> occupied;
+        capture_terrain_occupancy(occupied);
+        result = terrain_.commit_terrain_edit(ticket, occupied);
+    }
+    if (result == TerrainEditStatus::preparing || result == TerrainEditStatus::ready) return;
+    auto terminal = std::move(submittedTerrainEdit_->terminal);
+    submittedTerrainEdit_.reset();
+    if (result == TerrainEditStatus::committed) {
+        reconcile_edited_roots(terrain_.last_terrain_edit_columns());
+        refresh_figures();
+    }
+    terminal(result);
+}
+
 void WorldPlay::capture_terrain_occupancy(std::vector<Aabb> &occupied) const {
     // Sample immediately before the fixed motor step. CharacterVirtual positions
     // and the separately mounted partition are not static terrain cells.

@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_worlds.hpp"
 #include "birch/distant_terrain.hpp"
 #include "birch/world_scene.hpp"
 
@@ -7,6 +8,7 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 
 struct PatchRecorder final : DistantTerrainSink {
     std::map<ColumnCoord, std::vector<DistantDrawRange>> active;
@@ -81,7 +83,7 @@ void settle(const TerrainViews &terrain, DistantTerrain &range, PatchRecorder &s
 }
 
 TEST(DistantTerrain, KeepsTheFootprintUntilDetailPublishesAndRestoresItOnRemoval) {
-    const WorldDefinition world;
+    const DemoWorldDefinition world;
     const TerrainViews terrain{world};
     PatchRecorder sink;
     DistantTerrain range(sink);
@@ -109,7 +111,7 @@ TEST(DistantTerrain, KeepsTheFootprintUntilDetailPublishesAndRestoresItOnRemoval
 }
 
 TEST(DistantTerrain, SessionDestructionRetiresEveryUploadedPatch) {
-    const WorldDefinition world;
+    const DemoWorldDefinition world;
     const TerrainViews terrain{world};
     PatchRecorder sink;
     {
@@ -123,7 +125,7 @@ TEST(DistantTerrain, SessionDestructionRetiresEveryUploadedPatch) {
 }
 
 TEST(DistantTerrain, HigherRangePublishesGeometryBeyondOldCap) {
-    const WorldDefinition world(WorldMode::xtreme);
+    const DemoWorldDefinition world(WorldMode::xtreme);
     const TerrainViews terrain{world};
     PatchRecorder sink;
     DistantTerrain range(sink);
@@ -144,7 +146,7 @@ TEST(DistantTerrain, HigherRangePublishesGeometryBeyondOldCap) {
 }
 
 TEST(DistantTerrain, ExpansionAndContractionHaveBoundedWork) {
-    const WorldDefinition world;
+    const DemoWorldDefinition world;
     const TerrainViews terrain{world};
     PatchRecorder sink;
     DistantTerrain range(sink);
@@ -171,7 +173,7 @@ TEST(DistantTerrain, ExpansionAndContractionHaveBoundedWork) {
 }
 
 TEST(DistantTerrain, FinePatchEdgesMatchAlphaAtMixedResolution) {
-    const WorldDefinition world;
+    const DemoWorldDefinition world;
     const TerrainViews terrain{world};
     const auto eye = world.spawn();
     const auto center = containing_patch(eye);
@@ -217,7 +219,7 @@ TEST(DistantTerrain, FinePatchEdgesMatchAlphaAtMixedResolution) {
 }
 
 TEST(DistantTerrain, SteppedRiserIsGatedByBothColumnsAndRestoredAfterEviction) {
-    const WorldDefinition world(WorldMode::xtreme);
+    const DemoWorldDefinition world(WorldMode::xtreme);
     const TerrainViews terrain{world};
     const auto eye = world.spawn();
     PatchRecorder sink;
@@ -279,7 +281,7 @@ TEST(DistantTerrain, SteppedRiserIsGatedByBothColumnsAndRestoredAfterEviction) {
 }
 
 TEST(DistantTerrain, MovingRefinedRingDoesNotGrowThePayloadBudget) {
-    const WorldDefinition world;
+    const DemoWorldDefinition world;
     const TerrainViews terrain{world};
     const auto start = world.spawn();
     PatchRecorder sink;
@@ -309,7 +311,7 @@ TEST(DistantTerrain, MovingRefinedRingDoesNotGrowThePayloadBudget) {
 }
 
 TEST(DistantTerrain, DetailedEdgeBridgeFollowsPublishedOwnershipAcrossPatchBoundary) {
-    const WorldDefinition world;
+    const DemoWorldDefinition world;
     const TerrainViews terrain{world};
     const auto eye = world.landmarks()[2].position;
     const auto patch = containing_patch(eye);
@@ -344,7 +346,7 @@ TEST(DistantTerrain, DetailedEdgeBridgeFollowsPublishedOwnershipAcrossPatchBound
 }
 
 TEST(DistantTerrain, ThePondUsesWaterSurfaceNotBedElevation) {
-    const WorldDefinition world;
+    const DemoWorldDefinition world;
     const TerrainViews terrain{world};
     const auto offset = kWorldSceneCenter - 2048;
     const auto x = 2002 + offset, z = 2207 + offset;
@@ -355,7 +357,7 @@ TEST(DistantTerrain, ThePondUsesWaterSurfaceNotBedElevation) {
 }
 
 TEST(DistantTerrain, LaboratoryRoofIsExteriorAndThePartialPatchStopsAtTheAssetEdge) {
-    const WorldDefinition lab{WorldMode::laboratory};
+    const DemoWorldDefinition lab{WorldMode::laboratory};
     const TerrainViews terrain{lab};
     PatchRecorder sink;
     sink.stockOnly = false;

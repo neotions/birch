@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "birch/column_runtime.hpp"
 #include "birch/content.hpp"
 #include "birch/world_play.hpp"
@@ -13,6 +14,7 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 using namespace std::chrono_literals;
 
 void check(bool condition, const char *message) {
@@ -69,9 +71,9 @@ struct FakeVisuals : ColumnVisuals {
 
 void laboratory_packs_all_visual_columns() {
     FakeVisuals visuals;
-    auto config = WorldPlay::default_config(WorldMode::laboratory);
+    auto config = birch_demo::demo_streaming_config(WorldMode::laboratory);
     config.spawn_visual_radius = config.radii.prefetch;
-    WorldPlay play(WorldMode::laboratory, &visuals, config);
+    DemoWorldPlay play(WorldMode::laboratory, &visuals, config);
     std::set<ColumnCoord> checked;
     for (const auto &spot : play.definition().landmarks()) {
         play.teleport(spot.position);
@@ -103,7 +105,7 @@ ColumnRuntimeConfig test_config() {
 }
 
 void stale_and_retry() {
-    WorldDefinition definition;
+    DemoWorldDefinition definition;
     PhysicsWorld physics;
     FakeVisuals visuals;
     constexpr CellCoord spawn{kWorldSceneCenter + 16, 33, kWorldSceneCenter + 16},
@@ -150,7 +152,7 @@ void stale_and_retry() {
 }
 
 void spawn_waits_for_visual_ring() {
-    const WorldDefinition definition(WorldMode::mini);
+    const DemoWorldDefinition definition(WorldMode::mini);
     PhysicsWorld physics;
     FakeVisuals visuals;
     auto config = test_config();
@@ -168,7 +170,7 @@ void spawn_waits_for_visual_ring() {
 }
 
 void inlet_survives_streaming_and_replays() {
-    const WorldDefinition definition;
+    const DemoWorldDefinition definition;
     const auto source = definition.liquid_source();
     check(source && definition.material(source->cell) == MaterialId{0},
           "inlet begins at a source over a dry authored bed");
@@ -252,7 +254,7 @@ CellCoord water_cell(Vec3 point) {
 }
 
 void creek_mesh_and_flecks_follow_wet_terrain() {
-    const WorldDefinition definition;
+    const DemoWorldDefinition definition;
     PhysicsWorld physics;
     FakeVisuals visuals;
     auto config = test_config();
@@ -350,7 +352,7 @@ void creek_mesh_and_flecks_follow_wet_terrain() {
     check(followedHorizontal && acceleratedOnDrop && fadedAtOutlet,
           "flecks must travel downstream, speed up on drops and slow and fade into the pond");
 
-    const WorldDefinition still(WorldMode::mini);
+    const DemoWorldDefinition still(WorldMode::mini);
     ColumnRuntime stillRuntime(still, still.bounds(), physics, nullptr, test_config());
     now.clear();
     stillRuntime.append_liquid_flecks(now, 2.0);

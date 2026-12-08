@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "../app/world_route.hpp"
 #include "birch/garden.hpp"
 #include "birch/world_scene.hpp"
@@ -7,6 +8,7 @@
 #include <set>
 #include <thread>
 using namespace birch;
+using namespace birch_demo;
 namespace {
 constexpr int kAuthorOffset = kWorldSceneCenter - 2048;
 constexpr int kLastCell = kWorldSceneExtent - 1;
@@ -24,7 +26,7 @@ bool wait_for_world(WorldPlay &play) {
 } // namespace
 
 TEST(BirchPond, WalksWadesSwimsDivesAndWalksOutAtBothBanks) {
-    WorldPlay play;
+    DemoWorldPlay play;
     const auto start = play.definition().landmarks()[3].position;
     play.teleport(start);
     ASSERT_TRUE(wait_for_world(play));
@@ -78,7 +80,7 @@ TEST(BirchPond, WalksWadesSwimsDivesAndWalksOutAtBothBanks) {
 }
 
 TEST(BirchPond, LoonDivesAndResurfacesOnBothLegs) {
-    WorldPlay play;
+    DemoWorldPlay play;
     play.teleport(play.definition().landmarks()[3].position);
     ASSERT_TRUE(wait_for_world(play));
     constexpr float surface = kPondSurface * kWorldVoxelSize;
@@ -111,8 +113,8 @@ TEST(BirchPond, LoonDivesAndResurfacesOnBothLegs) {
 }
 
 TEST(BirchPond, InletLeavesCrossroadsAndPondApproachDry) {
-    const WorldDefinition world;
-    const WorldDefinition mini(WorldMode::mini);
+    const DemoWorldDefinition world;
+    const DemoWorldDefinition mini(WorldMode::mini);
     ASSERT_TRUE(world.liquid_source());
     EXPECT_FALSE(mini.liquid_source());
     const auto spawn = world.spawn() / kWorldVoxelSize;
@@ -135,12 +137,12 @@ TEST(BirchPond, InletLeavesCrossroadsAndPondApproachDry) {
 }
 
 TEST(BirchPond, ResidentLifeKeepsHandlesAndUsesAuthoredHabitat) {
-    WorldPlay play;
+    DemoWorldPlay play;
     const auto shore = play.definition().landmarks()[3].position;
     play.teleport(shore);
     ASSERT_TRUE(wait_for_world(play));
     for (const auto mode : {WorldMode::mini, WorldMode::xtreme, WorldMode::mountainVista})
-        EXPECT_TRUE(WorldDefinition(mode).pond_life().empty());
+        EXPECT_TRUE(DemoWorldDefinition(mode).pond_life().empty());
     for (const auto &resident : play.definition().pond_life()) {
         const auto homeDepth = play.definition().pond_depth(resident.home.x, resident.home.z);
         if (resident.name == "Lily pad" || resident.name == "Loon" || resident.name == "Yellow perch")
@@ -206,7 +208,7 @@ TEST(CoveCats, MiniAndPeacefulShareInspectableCatsWithSafeWalkAndIdleLoops) {
     constexpr std::array eyes{Color{1.F, .45F, .075F, 1.F}, Color{.44F, .88F, .19F, 1.F}};
     for (const auto mode : {WorldMode::mini, WorldMode::peaceful}) {
         SCOPED_TRACE(static_cast<int>(mode));
-        WorldPlay play(mode);
+        DemoWorldPlay play(mode);
         ASSERT_TRUE(wait_for_world(play));
         const auto &world = play.definition();
         const auto spawn = world.spawn();
@@ -282,13 +284,13 @@ TEST(CoveCats, MiniAndPeacefulShareInspectableCatsWithSafeWalkAndIdleLoops) {
             EXPECT_TRUE(walked[i] && rested[i] && striding[i] && returned[i]) << names[i];
     }
     for (const auto mode : {WorldMode::xtreme, WorldMode::mountainVista})
-        EXPECT_TRUE(WorldDefinition(mode).residents().empty());
+        EXPECT_TRUE(DemoWorldDefinition(mode).residents().empty());
 }
 
 TEST(CoveHouse, BothRealmsHaveTransparentSolidWindowPanes) {
     const CellCoord pane{2057 + kAuthorOffset, 37, 2065 + kAuthorOffset};
     for (const auto mode : {WorldMode::mini, WorldMode::peaceful}) {
-        const WorldDefinition world(mode);
+        const DemoWorldDefinition world(mode);
         const auto glass = world.materials().find("world:glass");
         ASSERT_TRUE(glass);
         const auto &material = world.materials()[*glass];
@@ -316,11 +318,11 @@ TEST(CoveHouse, BothRealmsHaveTransparentSolidWindowPanes) {
 }
 
 TEST(CoveGrass, RootedTuftsUseSparseSubcellsWithoutChangingTerrain) {
-    WorldPlay mini(WorldMode::mini);
+    DemoWorldPlay mini(WorldMode::mini);
     ASSERT_TRUE(wait_for_world(mini));
     const auto &world = mini.definition();
     const auto column = build_column(world, kMiniColumn);
-    const auto peaceful = build_column(WorldDefinition{}, kMiniColumn);
+    const auto peaceful = build_column(DemoWorldDefinition{}, kMiniColumn);
     const auto plazaTufts = [](const BuiltColumn &built) {
         std::vector<CellCoord> roots;
         for (const auto &plant : built.plants)
@@ -414,7 +416,7 @@ TEST(CoveGrass, TuftOwnersFollowBatchedVisualThroughEvictionAndReload) {
         std::size_t announced{}, uploaded{}, publications{};
     } visuals;
 
-    WorldPlay play(WorldMode::peaceful, &visuals);
+    DemoWorldPlay play(WorldMode::peaceful, &visuals);
     ASSERT_TRUE(wait_for_world(play));
     ASSERT_TRUE(visuals.visible);
     EXPECT_EQ(visuals.publications, 1U);
@@ -480,7 +482,7 @@ TEST(CoveGrass, TuftOwnersFollowBatchedVisualThroughEvictionAndReload) {
 }
 
 TEST(BirchPond, YellowPerchStaysSubmergedAndInspectableOverBothLegs) {
-    WorldPlay play;
+    DemoWorldPlay play;
     play.teleport(play.definition().landmarks()[3].position);
     ASSERT_TRUE(wait_for_world(play));
     const auto find = [&]() -> const WorldFigure * {
@@ -523,7 +525,7 @@ TEST(BirchPond, YellowPerchStaysSubmergedAndInspectableOverBothLegs) {
 
 TEST(WorldMovement, SlowsTheNormalWalkAndRetainsFullSprint) {
     for (const bool sprint : {false, true}) {
-        WorldPlay play(WorldMode::mini);
+        DemoWorldPlay play(WorldMode::mini);
         ASSERT_TRUE(wait_for_world(play));
         for (int t = 0; t < 48; ++t)
             play.tick({{1.F, 0.F, 0.F}, false, sprint});
@@ -560,7 +562,7 @@ TEST(WorldWeather, CalendarStartsAtEightAndRollsDaysAndYearsWithoutWallTime) {
     EXPECT_LE(late.day, kWorldDaysPerYear);
     EXPECT_LT(late.hour, 24U);
 
-    WorldPlay play(WorldMode::mini);
+    DemoWorldPlay play(WorldMode::mini);
     ASSERT_TRUE(wait_for_world(play));
     for (int step = 0; step < 9; ++step)
         play.pump();
@@ -569,7 +571,7 @@ TEST(WorldWeather, CalendarStartsAtEightAndRollsDaysAndYearsWithoutWallTime) {
         play.tick({});
     EXPECT_EQ(play.calendar().minute, 1U);
     EXPECT_GT(play.calendar().solarHour, 8.F);
-    WorldPlay fresh(WorldMode::mini);
+    DemoWorldPlay fresh(WorldMode::mini);
     EXPECT_EQ(fresh.calendar().solarHour, 8.F);
 }
 
@@ -625,7 +627,7 @@ TEST(WorldWeather, CloudMeshesUseTwoAlignedScalesAndStableBoundedPlacements) {
 
 TEST(WorldSession, ANewMiniSessionResetsPositionAndEveryGardenPlant) {
     {
-        WorldPlay mini(WorldMode::mini);
+        DemoWorldPlay mini(WorldMode::mini);
         ASSERT_TRUE(wait_for_world(mini));
         const auto spawn = mini.position();
         app::WorldRoute route(app::garden_route(mini.definition(), true, true));
@@ -639,7 +641,7 @@ TEST(WorldSession, ANewMiniSessionResetsPositionAndEveryGardenPlant) {
             mini.tick({});
         ASSERT_GT(mini.garden().growthUnits(0, 0), mini.garden().growthUnits(1, 0));
     }
-    WorldPlay mini(WorldMode::mini);
+    DemoWorldPlay mini(WorldMode::mini);
     ASSERT_TRUE(wait_for_world(mini));
     EXPECT_EQ(mini.position(), mini.definition().spawn());
     EXPECT_EQ(mini.time(), 0u);
@@ -659,7 +661,7 @@ TEST(WorldBoundary, FourMiniColumnsAndLastFullColumn) {
     EXPECT_TRUE(kWorldSceneBounds.contains({kLastCell, 255, kLastCell}));
     EXPECT_FALSE(kWorldSceneBounds.contains({kWorldSceneExtent, 0, 0}));
     EXPECT_FALSE(kWorldSceneBounds.contains({kWorldSceneCenter, 256, kWorldSceneCenter}));
-    WorldDefinition world;
+    DemoWorldDefinition world;
     const CellCoord edge{kLastCell, 5, kLastCell};
     EXPECT_EQ(build_column(world, columnOf(edge)).material_at(edge), world.material(edge));
 }
@@ -689,7 +691,7 @@ TEST(GardenReturn, EvictionPreservesEveryFixedPointGrowthValue) {
 }
 
 TEST(StarterRidge, WalksUpEmberRoadAndDownTheSouthernApproach) {
-    WorldPlay play;
+    DemoWorldPlay play;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
         play.pump();
@@ -729,7 +731,7 @@ TEST(StarterRidge, WalksUpEmberRoadAndDownTheSouthernApproach) {
 }
 
 TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
-    WorldDefinition world;
+    DemoWorldDefinition world;
     // Average absolute rise over eight cells in both directions across
     // 64-cell patches. Broad bands permit local detail and seed tuning.
     auto relief = [&](int west, int north) {
@@ -765,7 +767,7 @@ TEST(BiomeRelief, OffRoadPatchesHaveDistinctSlopes) {
 }
 
 TEST(BiomeTraversal, ForestFenPondAndSpruceApproachesRemainWalkable) {
-    WorldPlay play;
+    DemoWorldPlay play;
     const auto spawn = play.definition().spawn() / kWorldVoxelSize;
     EXPECT_LT(std::hypot(spawn.x - kWorldSceneCenter, spawn.z - kWorldSceneCenter), kColumnWidth);
     for (const auto index : {0u, 1u, 3u, 4u}) {
@@ -794,7 +796,7 @@ TEST(BiomeTraversal, ForestFenPondAndSpruceApproachesRemainWalkable) {
 }
 
 TEST(WorldBoundary, FourCornerColumnsBuildAndStream) {
-    WorldDefinition definition;
+    DemoWorldDefinition definition;
     for (const int x : {0, kLastColumn})
         for (const int z : {0, kLastColumn}) {
             const ColumnCoord column{x, z};
@@ -823,7 +825,7 @@ TEST(WorldBoundary, FourCornerColumnsBuildAndStream) {
 }
 
 TEST(BiomeTraversal, SaddleReturnsFromBirchwoodViaFen) {
-    WorldPlay play;
+    DemoWorldPlay play;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
         play.pump();
@@ -862,7 +864,7 @@ TEST(BiomeTraversal, SaddleReturnsFromBirchwoodViaFen) {
 }
 
 TEST(WorldBoundary, MotorSpawnsOnFarGroundAndReturnsToCrossroads) {
-    WorldPlay play;
+    DemoWorldPlay play;
     auto settle = [&] {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
         while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
@@ -920,7 +922,7 @@ TEST(WorldBoundary, MotorSpawnsOnFarGroundAndReturnsToCrossroads) {
 }
 
 TEST(WorldLife, WildPlantsAreBoundedAndSeparateFromGarden) {
-    WorldDefinition world, second;
+    DemoWorldDefinition world, second;
     const auto &materials = world.materials();
     std::set<std::string> species;
     std::set<CellCoord> roots;
@@ -968,7 +970,7 @@ TEST(WorldLife, WildPlantsAreBoundedAndSeparateFromGarden) {
 }
 
 TEST(WorldLife, FiveNewStructuresHaveSolidFootprints) {
-    WorldDefinition world;
+    DemoWorldDefinition world;
     ASSERT_EQ(world.objects().size(), 10u);
     for (const auto &object : world.objects().subspan(5)) {
         const auto point = (object.bounds.min + object.bounds.max) * .5F;
@@ -983,12 +985,12 @@ TEST(WorldLife, FiveNewStructuresHaveSolidFootprints) {
 }
 
 TEST(WorldBoundary, XtremeUsesTheSameStreamAtFullHeightAndExtent) {
-    WorldPlay play(WorldMode::xtreme);
+    DemoWorldPlay play(WorldMode::xtreme);
     const auto &world = play.definition();
     ASSERT_TRUE(world.bounds().contains({65535, 511, 65535}));
     ASSERT_FALSE(world.bounds().contains({65536, 0, 65535}));
     ASSERT_TRUE(world.npcs().empty());
-    const WorldDefinition second(WorldMode::xtreme);
+    const DemoWorldDefinition second(WorldMode::xtreme);
     int high = 0, low = 512;
     for (int z = 32000; z <= 33024; z += 256)
         for (int x = 32000; x <= 33024; x += 256) {

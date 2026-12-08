@@ -1,6 +1,9 @@
 #pragma once
 
+#include "../games/birch_demo/demo_worlds.hpp"
+
 #include "terrain_tool_input.hpp"
+#include "../games/birch_demo/flashlight_item.hpp"
 #include "world_hud.hpp"
 #include "birch/ui_components.hpp"
 #include "world_ui.hpp"
@@ -8,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 namespace birch::app {
+using birch_demo::WorldMode;
 
 enum class PlayerPanel { closed, map, bag };
 struct PlayerUiVisibility { bool map = true, bag = true, actionBar = true; };
@@ -57,6 +61,14 @@ inline PlayerPanelAction player_panel_action(PlayerPanel active, SDL_Scancode ke
 }
 
 inline constexpr std::size_t worldHeldItemSlot = 0;
+inline constexpr std::size_t firstLabCombatSlot = 2;
+inline constexpr std::size_t labFlashlightSlot = firstLabCombatSlot + kLabCombatNames.size();
+inline std::optional<LabCombatItem> selected_lab_combat(const WorldPlay &play, std::size_t slot) {
+    if (!play.has_lab_combat() || slot < firstLabCombatSlot ||
+        slot >= firstLabCombatSlot + kLabCombatNames.size())
+        return {};
+    return static_cast<LabCombatItem>(slot - firstLabCombatSlot);
+}
 
 inline constexpr std::array worldSlotKeys{
     SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5,
@@ -71,6 +83,11 @@ inline std::array<ui::ActionSlotView, worldSlotKeys.size()> world_action_slots(c
     slots[worldHeldItemSlot].name = play.held_item();
     slots[worldHeldItemSlot].action = item_action(play);
     show_terrain_tool_slot(slots, play.equipped_terrain_tool());
+    if (birch_demo::flashlight_use(play))
+        slots[labFlashlightSlot].name = "Flashlight";
+    if (play.has_lab_combat())
+        for (std::size_t i = 0; i < kLabCombatNames.size(); ++i)
+            slots[firstLabCombatSlot + i].name = kLabCombatNames[i];
     return slots;
 }
 
@@ -81,6 +98,42 @@ inline std::optional<ui::ActivateAction> world_action_for_key(ui::ActionBar &bar
         return {};
     const auto slot = static_cast<std::size_t>(binding - worldSlotKeys.begin());
     return bar.activate(slots, slot, press);
+}
+
+inline constexpr float vitalsX = 14.F, vitalsY = 41.F, vitalsWidth = 208.F;
+inline constexpr float vitalsHeight = 43.F, vitalsGap = 6.F, vitalsButtonHeight = 33.F;
+
+inline bool show_breath_card(const WorldPlay &play) {
+    return !play.player_dead() &&
+        (play.breath_submerged() || play.breath_capacity_ticks() != kWorldBreathTicks);
+}
+
+struct VitalsButton {
+    PlayerPanel panel;
+    ui::UiIcon icon;
+    std::string_view label;
+    float x, y, w;
+    [[nodiscard]] bool contains(Vec3 point) const {
+        return point.x >= x && point.x < x + w && point.y >= y && point.y < y + vitalsButtonHeight;
+    }
+};
+
+inline std::array<VitalsButton, 2> vitals_buttons(PlayerUiVisibility visible, float viewportWidth) {
+    const auto half = (vitalsWidth - vitalsGap) * .5F;
+    const auto x = std::max(vitalsX, viewportWidth - vitalsX - vitalsWidth);
+    constexpr auto y = vitalsY;
+    return {{{PlayerPanel::map, ui::UiIcon::map, "Map (m)", x, y,
+              visible.map ? (visible.bag ? half : vitalsWidth) : 0.F},
+             {PlayerPanel::bag, ui::UiIcon::bag, "Bag (b)", x + (visible.map ? half + vitalsGap : 0.F), y,
+              visible.bag ? (visible.map ? half : vitalsWidth) : 0.F}}};
+}
+
+inline std::optional<PlayerPanel> vitals_panel_at(PlayerPanel active, PlayerUiVisibility visible,
+                                                 float viewportWidth, Vec3 pixel) {
+    for (const auto &button : vitals_buttons(visible, viewportWidth))
+        if (button.contains(pixel))
+            return button.panel == active ? PlayerPanel::closed : button.panel;
+    return {};
 }
 
 struct PlayerClickContext {
@@ -98,6 +151,7 @@ struct PlayerClickAction {
     PlayerPanel panel;
     std::optional<ItemUseRequest> item{};
     std::optional<TerrainToolRequest> tool{};
+    bool contextualUse{};
 };
 
 inline PlayerClickAction player_click_action(const SDL_Event &event, const PlayerClickContext &context,
@@ -105,6 +159,11 @@ inline PlayerClickAction player_click_action(const SDL_Event &event, const Playe
     if (context.paused || !play.ready() || event.type != SDL_EVENT_MOUSE_BUTTON_DOWN)
         return {context.panel};
     const auto button = event.button.button;
+    if (button == SDL_BUTTON_LEFT && context.focused &&
+        (context.barPointer || !context.captured || context.panel != PlayerPanel::closed)) {
+        if (const auto panel = vitals_panel_at(context.panel, context.visible, context.viewport.width, context.pixel))
+            return {*panel};
+    }
     if (context.panel == PlayerPanel::bag && context.visible.bag &&
         (button == SDL_BUTTON_LEFT || button == SDL_BUTTON_RIGHT)) {
         const auto pointerButton = button == SDL_BUTTON_LEFT ? ui::PointerButton::primary :
@@ -128,6 +187,14 @@ inline PlayerClickAction player_click_action(const SDL_Event &event, const Playe
             bar.selected_slot(), play.equipped_terrain_tool(), context.aim);
         return {context.panel, {}, tool};
     }
+    if (context.visible.actionBar && button == SDL_BUTTON_LEFT && context.focused && context.captured)
+        if (const auto combat = selected_lab_combat(play, bar.selected_slot()))
+            return {context.panel, play.lab_combat_use(*combat, context.aim)};
+    if (button == SDL_BUTTON_RIGHT && context.focused && context.captured)
+        return {context.panel, {}, {}, true};
+    if (context.visible.actionBar && bar.selected_slot() == labFlashlightSlot &&
+        button == SDL_BUTTON_LEFT && context.focused && context.captured)
+        return {context.panel, birch_demo::flashlight_use(play)};
     // The captured mouse uses the food slot even if there is no HUD.
     if (button == SDL_BUTTON_LEFT && context.focused && context.captured &&
         (!context.visible.actionBar || bar.selected_slot() == worldHeldItemSlot))
@@ -148,28 +215,27 @@ inline void draw_health_bar(DrawList &ui, float x, float y, float width, const W
                    label, current, maximum, {.81F, .38F, .32F, 1.F});
 }
 
-inline void draw_player_vitals(DrawList &ui, float width, const WorldPlay &play,
-                               PlayerUiVisibility visible = {},
-                               const std::optional<TerrainToolView> &tool = {}) {
+inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPlay &play, PlayerUiVisibility visible,
+                               const std::optional<TerrainToolView> &tool, PlayerPanel active,
+                               std::optional<Vec3> pointer = {}, bool showItemBattery = false) {
     const auto effects = play.player_effects();
-    const auto item = play.held_item();
-    const auto breathCapacity = play.breath_capacity_ticks();
-    const bool breath = !play.player_dead() && (play.breath_submerged() || breathCapacity != kWorldBreathTicks);
-    constexpr float inner = 160.F, margin = 14.F;
-    const float x = width - inner - margin - 8.F;
-    float y = 49.F;
-    const bool resetHint = play.player_dead() && play.definition().laboratory();
-    hud_card(ui, x - 9.F, y - 7.F, inner + 18.F,
-             54.F + 31.F * static_cast<float>(effects.size() + (breath ? 1U : 0U)) +
-                 (item.empty() ? 0.F : 18.F) + (resetHint ? 18.F : 0.F) + (tool ? 49.F : 0.F));
-    draw_health_bar(ui, x, y, inner, play);
+    constexpr float inset = 9.F, inner = vitalsWidth - 2.F * inset, x = vitalsX + inset;
+    float y = vitalsY;
+    const auto oldStyle = ui.text_style;
+    ui.text_style = DrawList::TextStyle::modern;
+    const auto card = [&] {
+        hud_card(ui, vitalsX, y, vitalsWidth, vitalsHeight);
+        const float labelY = y + 7.F;
+        y += vitalsHeight + vitalsGap;
+        return labelY;
+    };
+    draw_health_bar(ui, x, card(), inner, play);
     const auto timer = [&](std::string_view title, GrowthTick current, GrowthTick total, Color color) {
-        y += 31.F;
-        draw_value_bar(ui, x, y, inner, title, seconds_label(current) + "/" + seconds_label(total) + "s",
+        draw_value_bar(ui, x, card(), inner, title, seconds_label(current) + "/" + seconds_label(total) + "s",
                        static_cast<float>(current), static_cast<float>(total), color);
     };
-    if (breath)
-        timer("Breath", play.breath_ticks(), breathCapacity, {.36F, .74F, .86F, 1.F});
+    if (show_breath_card(play))
+        timer("Breath", play.breath_ticks(), play.breath_capacity_ticks(), {.36F, .74F, .86F, 1.F});
     for (const auto &effect : effects) {
         const bool overlap = std::ranges::count(effects, effect.attribute, &EffectStatus::attribute) > 1;
         const auto name = overlap ? std::string(effect.name) + (effect.active ? " active" : " waiting")
@@ -178,43 +244,65 @@ inline void draw_player_vitals(DrawList &ui, float width, const WorldPlay &play,
               effect.active ? Color{.90F, .71F, .33F, 1.F} : ui_neutral(.50F, 1.F));
     }
     if (tool) {
-        y += 31.F;
         const auto amount = std::to_string(tool->durability) + "/" + std::to_string(tool->maxDurability);
-        draw_value_bar(ui, x, y, inner, "Shovel durability", amount, static_cast<float>(tool->durability),
+        draw_value_bar(ui, x, card(), inner, "Shovel durability", amount, static_cast<float>(tool->durability),
                        static_cast<float>(tool->maxDurability), {.53F, .68F, .83F, 1.F});
-        y += 18.F;
-        ui.text(x, y + 13.F, std::string(terrain_tool_caption(*tool)), 1.27F, ui_neutral(.83F, 1.F));
     }
-    if (!item.empty()) {
-        const auto caption = std::string(item) + (play.player_dead() ? "" : "  |  Q");
-        const auto scale = std::min(1.35F, inner / ui.text_width(caption, 1.F));
-        y += 18.F;
-        ui.text(x, y + 13.F, caption, scale, {.88F, .93F, .86F, 1.F});
+    if (showItemBattery)
+        if (const auto use = birch_demo::flashlight_use(play))
+            if (const auto *attrs = play.world_item_attributes(use->item))
+                if (const auto state = attrs->scalar_range(birch_demo::flashlightCharge)) {
+                    const auto tenths = (state->current + 50) / 100;
+                    const auto label = std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) +
+                                       "/" + std::to_string(state->maximum / 1000);
+                    draw_value_bar(ui, x, card(), inner, "Battery", label,
+                                   static_cast<float>(state->current), static_cast<float>(state->maximum),
+                                   {.83F, .68F, .39F, 1.F});
+                }
+    for (const auto &button : vitals_buttons(visible, viewportWidth)) {
+        if (button.w <= 0.F)
+            continue;
+        hud_card(ui, button.x, button.y, button.w, vitalsButtonHeight);
+        if (active == button.panel || (pointer && button.contains(*pointer)))
+            hud_rounded_fill(ui, button.x + 1.F, button.y + 1.F, button.w - 2.F, vitalsButtonHeight - 2.F,
+                             6.F, ui_neutral(.38F, .38F));
+        ui::draw_icon(ui, button.icon, button.x + 9.F, button.y + 7.F, 16.F);
+        ui.text(button.x + 31.F, button.y + 10.F, std::string(button.label), 1.3F, ui_neutral(.93F, 1.F));
     }
-    if (resetHint) {
-        y += 18.F;
-        ui.text(x, y + 13.F, "R Reset lab test", 1.27F, {.88F, .93F, .86F, 1.F});
+    if (play.player_dead() && play.definition().has_test_fixtures()) {
+        const float top = y;
+        hud_card(ui, vitalsX, top, vitalsWidth, vitalsButtonHeight);
+        ui.text(x, top + 10.F, "R Reset lab test", 1.27F, ui_neutral(.90F, 1.F));
     }
-    const auto panels = visible.map && visible.bag ? "M Map    B Bag" :
-                        visible.map ? "M Map" : visible.bag ? "B Bag" : "";
-    ui.text(x, y + 31.F, panels, 1.27F, {.72F, .83F, .78F, 1.F});
+    ui.text_style = oldStyle;
 }
 
 inline void draw_bag(DrawList &draw, float width, float height, const WorldPlay &play,
-                     std::optional<Vec3> pointer = {}) {
+                     std::optional<Vec3> pointer = {}, bool gamepadInput = false) {
     const auto amount = std::to_string(static_cast<int>(std::ceil(play.health()))) + "/" +
                         std::to_string(static_cast<int>(std::ceil(play.maximum_health())));
     ui::BagView view{{ui::MeterView{play.player_dead() ? "Dead" : "Health", amount, play.health(),
                                       play.maximum_health(), {.81F, .38F, .32F, 1.F}}},
                      {}, play.player_dead() ? "" : "Press F on an item to pick it up.",
-                     "Use item  |  Click / Enter / Q / A", "B / Esc to close"};
+                     gamepadInput ? "Use item  [A]" : "Use item  [Enter]",
+                     gamepadInput ? "[B] Close" : "[Esc] Close"};
     std::string detail;
     if (const auto *item = play.held_item_definition()) {
-        detail = "Restore up to " + std::to_string(std::lround(item->restoreHealth)) + " health";
+        const auto append = [&](std::string line) {
+            if (!detail.empty())
+                detail += "\n";
+            detail += line;
+        };
+        if (item->restoreHealth > 0.F)
+            append("Restore up to " + std::to_string(std::lround(item->restoreHealth)) + " health");
+        if (!item->cureEffect.empty()) {
+            const auto effect = play.effect_display_name(item->cureEffect);
+            append(effect.empty() ? "Removes a status effect" : "Cures " + std::string(effect));
+        }
         if (item->durationTicks > 0) {
             const auto percent = std::lround((item->moveMultiplier - 1.F) * 100.F);
-            detail += "  |  Speed " + std::string(percent >= 0 ? "+" : "") +
-                      std::to_string(percent) + "% for " + seconds_label(item->durationTicks) + "s";
+            append("Speed " + std::string(percent >= 0 ? "+" : "") +
+                   std::to_string(percent) + "% for " + seconds_label(item->durationTicks) + "s");
         }
         view.item = ui::BagItemView{item->name, detail, item_action(play)};
     }

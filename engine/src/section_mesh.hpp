@@ -171,7 +171,8 @@ MeshFailure mesh_section(SectionMesh &mesh, SectionCoord section, std::uint64_t 
                             // lets non-liquid alpha surfaces bypass the shared water highlight.
                             const auto normal = !material.liquid && material.translucent()
                                                     ? kFaceNormals[face] * .5F : kFaceNormals[face];
-                            mesh.vertices.push_back({world - mesh.origin, normal, shaded, id});
+                            mesh.vertices.push_back({world - mesh.origin, normal, shaded, id,
+                                                     static_cast<std::uint8_t>(light * 255.F + .5F)});
                         }
                         if (collide) {
                             const auto local = Vec3{static_cast<float>(x) + corner.x,

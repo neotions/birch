@@ -95,7 +95,9 @@ WorldCalendar world_calendar(std::uint64_t elapsedTicks) noexcept {
             static_cast<float>(inDay) / static_cast<float>(kWorldTicksPerHour)};
 }
 
-Atmosphere sample_atmosphere(float hour, float weight) noexcept {
+Atmosphere sample_atmosphere(float hour, float weight, AtmosphereLighting lighting) noexcept {
+    if (!lighting.valid())
+        lighting = {};
     const float phase = (hour - 6.F) * (std::numbers::pi_v<float> / 12.F);
     const float rise = std::sin(phase);
     const Vec3 sun = normalize({std::cos(phase), .87F * rise, -.42F * rise});
@@ -107,10 +109,10 @@ Atmosphere sample_atmosphere(float hour, float weight) noexcept {
                                ramp(.035F, .6F, sun.y));
     return {
         rgba(sun, std::clamp(weight, 0.F, 1.F)),
-        rgba(lerp(linear({.105F, .151F, .25F}), linear({.67F, .82F, .88F}), day), warm),
-        rgba(lerp(linear({.039F, .061F, .13F}), linear({.20F, .46F, .73F}), day), twilight),
-        rgba(sunlight * (.42F * key), ramp(-.014F, .038F, sun.y)),
-        rgba(lerp(linear({.27F, .34F, .51F}), linear({.82F, .87F, .94F}), day), day)
+        rgba(lerp(linear({.105F, .151F, .25F}), linear({.67F, .82F, .88F}), day) * lighting.skyGain, warm),
+        rgba(lerp(linear({.039F, .061F, .13F}), linear({.20F, .46F, .73F}), day) * lighting.skyGain, twilight),
+        rgba(sunlight * (.42F * key) * lighting.keyGain, ramp(-.014F, .038F, sun.y)),
+        rgba(lerp(linear({.27F, .34F, .51F}), linear({.82F, .87F, .94F}), day) * lighting.ambientGain, day)
     };
 }
 

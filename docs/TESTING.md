@@ -7,6 +7,15 @@ scenario, not a claim that the engine is production-ready or the game is fun.
 See [CROSS_PLATFORM.md](CROSS_PLATFORM.md) for the actual host/test matrix.
 Use `py -3` in place of `python3` on Windows; the default preset follows the host.
 
+## Current review pointers
+
+Run the subset appropriate to the claim. The 0.5.6 Windows player/UX run
+covered 48 selected cases; it is not a fresh claim about all CTest cases or
+all platforms. For map/streaming frame analysis use the native
+[Vista benchmark](RELEASE_0_5_5_0.md#f3-and-stage-timings) and keep screenshots,
+offscreen performance and interactive results distinct. See the
+[0.5.6.1 review summary](RELEASE_0_5_6_1.md#independent-review) for reproducibility checks.
+
 ## Automated gates
 
 ```sh
@@ -15,7 +24,9 @@ python3 scripts/check.py --preset sanitize
 python3 scripts/check.py --gpu
 ```
 
-The default CTest run includes the following CPU suites:
+The following are representative CPU suites, not the full inventory. List the
+current Windows Release cases with `ctest --test-dir build/windows-release -C
+Release -N`.
 
 | Test | What it exercises |
 | --- | --- |

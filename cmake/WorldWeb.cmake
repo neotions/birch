@@ -1,9 +1,9 @@
 # Configure with emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release
 # and build with cmake --build build/web --target birch_world_web.
 add_executable(birch_world_web app/web_main.cpp engine/src/draw_box.cpp)
-target_link_libraries(birch_world_web PRIVATE birch_world_play)
+target_link_libraries(birch_world_web PRIVATE birch_demo_worlds birch_world_play)
 birch_target_options(birch_world_web)
-foreach(target birch_world birch_physics birch_world_play birch_world_web)
+foreach(target birch_world birch_physics birch_world_play birch_demo_worlds birch_world_web)
   target_compile_options(${target} PRIVATE -fexceptions)
 endforeach()
 set_target_properties(birch_world_web PROPERTIES OUTPUT_NAME birch SUFFIX ".js")

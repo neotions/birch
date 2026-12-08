@@ -1,6 +1,7 @@
 #pragma once
 
 #include "birch/player_content.hpp"
+#include "birch/behavior.hpp"
 #include "birch/content.hpp"
 #include <memory>
 #include <stdexcept>
@@ -10,6 +11,7 @@
 namespace birch {
 
 PlayerContent load_player_content(const std::filesystem::path &source);
+GazeBehaviorDefinition load_gaze_behavior(const std::filesystem::path &source);
 
 struct RunState {
     bool started = false, finished = false, valid = true;

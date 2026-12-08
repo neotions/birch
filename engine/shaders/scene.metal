@@ -5,7 +5,7 @@ using namespace metal;
 // at runtime on macOS. DrawVertex uses the pipeline's packed vertex descriptor.
 struct VertexInput {
     float3 position [[attribute(0)]];
-    float3 normal [[attribute(1)]];
+    float4 normal [[attribute(1)]];
     float4 color [[attribute(2)]];
 };
 
@@ -23,6 +23,7 @@ struct VertexOutput {
     float viewDistance [[user(locn2)]];
     float3 normal [[user(locn3)]];
     float3 toEye [[user(locn4)]];
+    uint voxelLayer [[user(locn5), flat]];
 };
 
 vertex VertexOutput birch_vertex(VertexInput in [[stage_in]],
@@ -31,7 +32,8 @@ vertex VertexOutput birch_vertex(VertexInput in [[stage_in]],
     out.position = frame.vp * float4(in.position, 1.0);
     out.color = in.color;
     out.world = in.position;
-    out.normal = in.normal;
+    out.normal = in.normal.xyz;
+    out.voxelLayer = uint(max(0.0, round(-in.normal.w * 127.0)));
     out.toEye = frame.eye.xyz - in.position;
     out.viewDistance = frame.params.x > 0.5 ? -frame.params.x : distance(in.position, frame.eye.xyz) * frame.params.y;
     if (frame.params.x == 1.0 && in.normal.z < -1.5) {
@@ -70,7 +72,18 @@ float3 sky(float3 ray) {
 
 struct Atmosphere {
     float4 sun, horizon, zenith, key, ambient;
+    float4 volumeMin, volumeMax, light0Pos, light0Color, light1Pos, light1Color;
+    float4 spotPosition, spotAxis, spotColor;
+    float4 movingPosition, movingColor;
 };
+
+float3 pointDiffuse(float3 position, float3 normal, float4 light, float3 tint) {
+    if (light.w <= 0.0) return float3(0.0);
+    float3 delta = light.xyz - position;
+    float d2 = dot(delta, delta);
+    float falloff = clamp(1.0 - d2 / (light.w * light.w), 0.0, 1.0);
+    return tint * falloff * falloff * max(0.0, dot(normal, delta * rsqrt(max(d2, 0.0001))));
+}
 
 float3 displayColor(float3 linearColor) { return sqrt(max(float3(0.0), linearColor)); }
 
@@ -132,7 +145,7 @@ float4 water(float2 p, float3 toEye, float4 tint, Atmosphere at) {
 }
 
 float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
-                  Atmosphere at) {
+                  texture2d_array<float> voxelTiles, sampler voxelSampler, Atmosphere at) {
     if (in.viewDistance < -3.5) { return shadeCloud(in, at); }
     if (in.viewDistance < -2.5) {
         return float4(in.color.rgb, in.color.a * uiAtlas.sample(uiSampler, in.normal.xy).r);
@@ -142,7 +155,11 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
     float fog = clamp(1.0 - exp(-pow(in.viewDistance * 0.0075, 1.55)), 0.0, 0.88);
     const float3 fogTint = at.sun.a > 0.0
         ? mix(horizon, atmosphereColor(normalize(-in.toEye), false, at), at.sun.a) : horizon;
-    if (in.color.a < 1.0 && in.normal.y > 0.9) {
+    if (in.normal.z < -1.5) {
+        return float4(mix(in.color.rgb, fogTint, fog), in.color.a);
+    }
+    // Match the GLSL cutoff: opaque interpolants can round below one.
+    if (in.color.a < 0.998 && in.normal.y > 0.9) {
         float4 surface = water(in.world.xz, in.toEye, in.color, at);
         return float4(mix(surface.rgb, fogTint, fog), surface.a);
     }
@@ -158,6 +175,13 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
         direct = float3(0.0);
     }
     float3 base = in.color.rgb;
+    if (in.voxelLayer > 0u && in.voxelLayer < voxelTiles.get_array_size()) {
+        float2 uv = (abs(n.y) > .5 ? in.world.xz : abs(n.x) > .5 ? in.world.zy : in.world.xy) * 3.0;
+        float4 texel = voxelTiles.sample(voxelSampler, uv, in.voxelLayer);
+        float3 srgb = select(texel.rgb * 12.92, 1.055 * pow(max(texel.rgb, float3(0.0)), float3(1.0 / 2.4)) - .055,
+                             texel.rgb > float3(.0031308));
+        base = mix(base, srgb * length(in.normal), texel.a);
+    }
     float green = smoothstep(0.018, 0.12, base.g - max(base.r, base.b)) * max(n.y, 0.0);
     if (green > 0.0) {
         float variation = broadNoise(in.world.xz * 0.23);
@@ -165,17 +189,38 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
     }
     float grey = dot(base, float3(0.2126, 0.7152, 0.0722));
     base = clamp(mix(float3(grey), base, 1.10), 0.0, 1.0);
-    return float4(mix(base * (ambient + direct), fogTint, fog), in.color.a);
+    float3 lit = base * (ambient + direct);
+    if (at.volumeMin.w > 0.0 && all(in.world >= at.volumeMin.xyz) && all(in.world <= at.volumeMax.xyz)) {
+        float3 light = float3(at.volumeMax.w) + pointDiffuse(in.world, n, at.light0Pos, at.light0Color.rgb) +
+                       pointDiffuse(in.world, n, at.light1Pos, at.light1Color.rgb);
+        lit = displayColor(base * base * light);
+    }
+    if (at.movingPosition.w > 0.0) {
+        float3 extra = pointDiffuse(in.world, n, at.movingPosition, at.movingColor.rgb);
+        lit = displayColor(lit * lit + base * base * extra);
+    }
+    if (at.spotPosition.w > 0.0) {
+        float3 beam = in.world - at.spotPosition.xyz;
+        float facing = dot(beam * rsqrt(max(dot(beam, beam), 0.0001)), at.spotAxis.xyz);
+        float3 extra = pointDiffuse(in.world, n, at.spotPosition, at.spotColor.rgb) *
+                       smoothstep(at.spotAxis.w, at.spotColor.w, facing);
+        lit = displayColor(lit * lit + base * base * extra);
+    }
+    return float4(mix(lit, fogTint, fog), in.color.a);
 }
 
 fragment float4 birch_fragment(VertexOutput in [[stage_in]], texture2d<float> uiAtlas [[texture(0)]],
-                               sampler uiSampler [[sampler(0)]]) [[color(0)]] {
-    return shadeScene(in, uiAtlas, uiSampler, Atmosphere{});
+                               sampler uiSampler [[sampler(0)]],
+                               texture2d_array<float> voxelTiles [[texture(1)]],
+                               sampler voxelSampler [[sampler(1)]]) [[color(0)]] {
+    return shadeScene(in, uiAtlas, uiSampler, voxelTiles, voxelSampler, Atmosphere{});
 }
 
 fragment float4 birch_weather_fragment(VertexOutput in [[stage_in]],
                                        texture2d<float> uiAtlas [[texture(0)]],
                                        sampler uiSampler [[sampler(0)]],
+                                       texture2d_array<float> voxelTiles [[texture(1)]],
+                                       sampler voxelSampler [[sampler(1)]],
                                        constant Atmosphere &at [[buffer(0)]]) [[color(0)]] {
-    return shadeScene(in, uiAtlas, uiSampler, at);
+    return shadeScene(in, uiAtlas, uiSampler, voxelTiles, voxelSampler, at);
 }

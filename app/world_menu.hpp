@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../games/birch_demo/demo_worlds.hpp"
+
 #include "birch/render.hpp"
 #include "birch/world_scene.hpp"
 #include "menu_layout.hpp"
@@ -12,6 +14,7 @@
 #include <optional>
 
 namespace birch::app {
+using birch_demo::WorldMode;
 inline std::string_view mode_name(WorldMode mode) {
     switch (mode) {
     case WorldMode::xtreme:
@@ -120,17 +123,25 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
     }
 }
 
-inline constexpr std::array realmModes{WorldMode::peaceful, WorldMode::xtreme, WorldMode::mini,
-                                       WorldMode::mountainVista, WorldMode::laboratory};
-inline constexpr std::array<std::string_view, realmModes.size()> realmDetails{
-    "Woods, paths and the crossroads", "Amplified terrain to explore",
-    "The Cove house and its garden", "A mountain deck above a trail into the valley",
-    "A jump lane and a swimmable test basin"};
+struct DemoWorldChoice {
+    std::optional<WorldMode> legacyMode;
+    std::string_view title, detail;
+    bool dangerous{};
+};
+inline constexpr std::array realmModes{
+    DemoWorldChoice{WorldMode::peaceful, "Peaceful Realm", "Woods, paths and the crossroads"},
+    DemoWorldChoice{WorldMode::xtreme, "XTREME Mode", "Amplified terrain to explore"},
+    DemoWorldChoice{WorldMode::mini, "Mini", "The Cove house and its garden"},
+    DemoWorldChoice{WorldMode::mountainVista, "Mountain Vista", "A deck above a trail into the valley"},
+    DemoWorldChoice{WorldMode::laboratory, "The Laboratory", "A suite of engine test chambers"},
+    DemoWorldChoice{std::nullopt, "Hazardous Realm", "A Peruvian rainforest at night"},
+    DemoWorldChoice{std::nullopt, "Dangerous Realm", "Lights in a cavern full of shadows", true},
+};
 inline constexpr float realmStep = 54.F, settingsStep = 36.F;
 inline constexpr int settingRows = 18;
 inline constexpr int antialiasingRow = 15;
 inline constexpr std::array antialiasingChoices{Antialiasing::off, Antialiasing::msaa2,
-                                               Antialiasing::msaa4};
+                                               Antialiasing::msaa4, Antialiasing::msaa8};
 inline constexpr int qualityPickerRow = static_cast<int>(realmModes.size());
 inline constexpr int workerPickerRow = qualityPickerRow + 1;
 inline constexpr int pickerRows = workerPickerRow + 1;
@@ -149,8 +160,8 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
     draw_status_hud(ui, static_cast<float>(renderer.width()), BIRCH_HUD_VERSION);
     const int hovered = menu_hover(layout, renderer);
     for (std::size_t i = 0; i < realmModes.size(); ++i)
-        menu_row(ui, layout, static_cast<int>(i), mode_name(realmModes[i]), std::to_string(i + 1),
-                 {}, realmDetails[i],
+        menu_row(ui, layout, static_cast<int>(i), realmModes[i].title, std::to_string(i + 1),
+                 {}, realmModes[i].detail,
                  hovered == static_cast<int>(i) || focused == static_cast<int>(i), i == 0);
     menu_row(ui, layout, qualityPickerRow, "Terrain quality", "Q",
              std::string(terrainQualityNames[quality_index(quality)]),
@@ -161,7 +172,7 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
              "CPU cores for terrain builds", hovered == workerPickerRow ||
                  focused == workerPickerRow);
     menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(pickerRows) * realmStep + 8,
-              "1-5 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
+              "1-7 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
@@ -174,7 +185,7 @@ inline void draw_loading(Renderer &renderer, std::string_view title, std::string
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
-inline std::optional<WorldMode> choose_mode(Renderer &renderer, PreferencesStore &preferences,
+inline std::optional<DemoWorldChoice> choose_mode(Renderer &renderer, PreferencesStore &preferences,
                                             WorldGamepad &gamepad) {
     auto &quality = preferences.current.quality;
     auto &workerChoice = preferences.current.workerChoice;
@@ -198,7 +209,7 @@ inline std::optional<WorldMode> choose_mode(Renderer &renderer, PreferencesStore
                     index = qualityPickerRow;
                 if (key == SDL_SCANCODE_W)
                     index = workerPickerRow;
-                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_5)
+                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_7)
                     index = key - SDL_SCANCODE_1;
                 if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB)
                     focused = (focused + rows +
@@ -315,7 +326,7 @@ inline std::string choice_label(int row, int item) {
     case 8:
         return std::string(hazeNames[i]);
     case antialiasingRow:
-        return i == 0 ? "Off" : i == 1 ? "2x MSAA" : "4x MSAA";
+        return i == 0 ? "Off" : i == 1 ? "2x MSAA" : i == 2 ? "4x MSAA" : "8x MSAA";
     default:
         return i == viewFovs.size() ? "Custom..." : std::to_string(viewFovs[i]) + " deg";
     }
@@ -589,7 +600,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     const auto aa = chosen(antialiasingRow, renderer, settings, fov);
     const auto actual = renderer.antialias_samples();
     auto aaLabel = choice_label(antialiasingRow, aa);
-    if (actual != (aa == 0 ? 1 : aa == 1 ? 2 : 4))
+    if (actual != (1 << aa))
         aaLabel += actual == 1 ? " (off active)" : " (" + std::to_string(actual) + "x active)";
     row(antialiasingRow, "Anti-aliasing", "F2", std::move(aaLabel), true);
     row(16, "Return to Main Menu", "F8");

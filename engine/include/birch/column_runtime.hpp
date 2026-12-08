@@ -62,6 +62,12 @@ struct ColumnRuntimeStats {
     std::size_t liquid_cells{}, liquid_frontier{}, liquid_visits{}, liquid_remeshes{};
     bool liquid_reached_receiver{};
     double last_commit_ms{}, max_commit_ms{}, build_ms{}, sample_ms{}, mesh_ms{}, packing_ms{};
+    ColumnSourceTiming packed_source_total{};
+    std::size_t accepted_results{};
+};
+
+struct ColumnQueueSnapshot {
+    std::size_t queued{}, working{}, done{}, staged{};
 };
 
 // Owned and driven between fixed simulation ticks. The definition, physics world
@@ -112,7 +118,10 @@ class ColumnRuntime {
     [[nodiscard]] std::optional<MaterialId> resident_material(CellCoord cell) const;
     [[nodiscard]] float liquid_depth(Vec3 position) const;
     [[nodiscard]] RayQuery visible_ray(Vec3 origin, Vec3 direction, float max_distance) const;
+    [[nodiscard]] RayQuery solid_ray(Vec3 origin, Vec3 direction, float max_distance) const;
     [[nodiscard]] ColumnRuntimeStats stats() const;
+    [[nodiscard]] ColumnQueueSnapshot queue_snapshot() const;
+    [[nodiscard]] std::optional<ColumnWindow> prefetch_window() const noexcept;
 
   private:
     struct Impl;

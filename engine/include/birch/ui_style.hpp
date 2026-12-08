@@ -25,16 +25,40 @@ inline float bounded_fraction(float current, float maximum) {
     return std::clamp(current / maximum, 0.F, 1.F);
 }
 
+// Value hierarchy can be reused by games without adopting a demo's palette.
+struct ValueStyle {
+    DrawList::TextStyle face = DrawList::TextStyle::modern;
+    Color label{.79F,.79F,.79F,1.F}, value{.97F,.97F,.97F,1.F}, unit{.73F,.73F,.73F,1.F};
+    float label_scale{1.46F}, value_scale{2.16F}, unit_scale{1.42F};
+};
+
 inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::string_view label,
-                           std::string_view amount, float current, float maximum, Color fill) {
-    constexpr Color text{.93F, .96F, .91F, 1.F};
-    constexpr float textScale = 1.35F;
-    ui.text(x, y, std::string(label), textScale, text);
-    ui.text(x + width - ui.text_width(amount, textScale), y, std::string(amount), textScale, text);
-    ui.rect(x, y + 15.F, width, 7.F, panelInset);
-    const auto filled = (width - 2.F) * bounded_fraction(current, maximum);
+                           std::string_view amount, float current, float maximum, Color fill,
+                           ValueStyle style = {}) {
+    if (width <= 4.F) return;
+    const auto previous = ui.text_style;
+    ui.text_style = style.face;
+    const auto divider = amount.find('/');
+    const auto primary = amount.substr(0, divider);
+    const auto unit = divider == std::string_view::npos ? std::string{} :
+        " / " + std::string(amount.substr(divider + 1));
+    const auto maxAmount = width * .60F;
+    const auto digits = std::max(1.F, ui.text_width(primary, style.value_scale) +
+                                      ui.text_width(unit, style.unit_scale));
+    const auto fit = std::min(1.F, maxAmount / digits);
+    const auto keyScale = fit * style.value_scale, unitScale = fit * style.unit_scale;
+    const auto unitWidth = ui.text_width(unit, unitScale);
+    const auto numberX = x + width - unitWidth - ui.text_width(primary, keyScale);
+    const auto labelScale = std::min(style.label_scale,
+        std::max(1.F, numberX - x - 5.F) / std::max(1.F, ui.text_width(label, 1.F)));
+    ui.text(x, y + 4.F, std::string(label), labelScale, style.label);
+    ui.text(numberX, y, std::string(primary), keyScale, style.value);
+    ui.text(x + width - unitWidth, y + 4.F, unit, unitScale, style.unit);
+    ui.rect(x, y + 21.F, width, 5.F, panelInset);
+    const auto filled = width * bounded_fraction(current, maximum);
     if (filled > 0.F)
-        ui.rect(x + 1.F, y + 16.F, filled, 5.F, fill);
+        ui.rect(x, y + 21.F, filled, 5.F, fill);
+    ui.text_style = previous;
 }
 
 // Small fixed-size rounded polygons in the existing native UI pass. Browser

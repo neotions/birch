@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "../app/world_route.hpp"
 #include "../app/world_trace.hpp"
 #include "birch/world_play.hpp"
@@ -9,6 +10,7 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 using namespace std::chrono_literals;
 
 void check(bool condition, std::string_view message) {
@@ -25,10 +27,150 @@ void wait_for_spawn(WorldPlay &play) {
     check(play.ready(), "World spawned on collision-ready terrain");
 }
 
+class ActorStepRoom final : public WorldSceneProvider {
+  public:
+    [[nodiscard]] WorldBounds bounds() const noexcept override { return {{0,0,0},{256,32,64}}; }
+    [[nodiscard]] SceneBiome biome() const noexcept override { return {"actor-step", "Actor Step"}; }
+    [[nodiscard]] const MaterialRegistry &materials() const noexcept override { return materials_; }
+    [[nodiscard]] Vec3 spawn() const noexcept override { return {5.F,.34F,5.F}; }
+    [[nodiscard]] std::size_t plant_capacity() const noexcept override { return 0; }
+    [[nodiscard]] SceneColumnSample sample_column(std::int64_t x, std::int64_t z,
+                                                  std::span<MaterialId> cells) const override {
+        if (!bounds().contains({x,0,z}))
+            return {};
+        const auto top = x == 25 ? 9 : x == 34 ? 0 : 1;
+        std::fill_n(cells.begin(),top,solid_);
+        return {.top=top};
+    }
+    [[nodiscard]] MaterialId material(CellCoord cell) const override {
+        if (!bounds().contains(cell) || cell.x == 34)
+            return 0;
+        return cell.y == 0 || (cell.x == 25 && cell.y < 9) ? solid_ : 0;
+    }
+    [[nodiscard]] DistantSurface navigation_surface(std::int64_t, std::int64_t) const override {
+        return {1,{.3F,.25F,.25F,1.F}};
+    }
+  private:
+    MaterialRegistry materials_;
+    MaterialId solid_ = materials_.add({"test:actor-step", {.3F,.25F,.25F,1.F}});
+};
+
+void mount_rides_use_the_real_player_and_reject_blocked_exits() {
+    WorldPlay play{WorldDefinition{std::make_shared<ActorStepRoom>()}};
+    wait_for_spawn(play);
+    const auto player = play.player_handle();
+    const auto health = play.health();
+    const auto before = play.position();
+    constexpr Vec3 firstSeat{6.4F,1.F,5.F};
+    constexpr Vec3 firstCarrier = firstSeat+Vec3{0.F,2.F,0.F};
+    const auto carrier = play.spawn_passive_entity(firstCarrier);
+    check(carrier.has_value(),"visual mount has a separate entity");
+    check(!play.try_mount(player,before) && !play.try_mount(*carrier,{17.F,1.F,5.F}),
+          "self-mount and out-of-reach seats are rejected");
+    check(play.try_mount(*carrier,firstSeat) && play.mounted_on() == carrier,
+          "board an unoccupied mount without replacing the player");
+    check(!play.try_reset_unoccupied_mount(*carrier,firstCarrier),
+          "an occupied mount cannot be reset from under its rider");
+    check(play.player_handle() == player && play.health() == health &&
+          play.entities().get(player)->position == firstSeat,
+          "boarding keeps player identity and state at the authoritative seat");
+    const auto tick = play.time();
+    play.tick({.direction={1.F,0.F,0.F},.jump_pressed=true,.sprint=true});
+    check(play.position() == firstSeat && play.time() == tick+1U,
+          "movement input and gravity are muted while mounted without stopping simulation");
+    constexpr Vec3 side{.22F,0.F,0.F};
+    check(play.try_step_mount(*carrier,firstCarrier+side),"open swept ride step moves");
+    check(!play.try_step_mount(*carrier,firstCarrier+side*2.F) &&
+          !play.try_step_mount(*carrier,firstCarrier+Vec3{11.F,0.F,0.F}),
+          "the same fixed tick cannot commit a second mount move");
+    check(play.position() == firstSeat+side &&
+          play.entities().get(*carrier)->position == firstCarrier+side,
+          "accepted motion advances both entity poses");
+    play.tick({});
+    const Vec3 poseCarrier = firstCarrier + side + Vec3{.125F,.125F,0.F};
+    const Vec3 poseFeet = firstSeat + side + Vec3{.09375F,.125F,.125F};
+    check(!play.try_step_mount_pose(*carrier,poseCarrier,poseFeet+Vec3{0.F,.60F,0.F}) &&
+          play.position() == firstSeat+side &&
+          play.entities().get(*carrier)->position == firstCarrier+side,
+          "an oversized seat step changes neither entity nor consumes the tick");
+    check(play.try_step_mount_pose(*carrier,poseCarrier,poseFeet) &&
+          play.position() == poseFeet && play.entities().get(player)->position == poseFeet &&
+          play.entities().get(*carrier)->position == poseCarrier,
+          "an accepted pose places the rider at the new explicit seat");
+    play.tick({});
+    constexpr Vec3 forward{0.F,0.F,.125F};
+    check(play.try_step_mount(*carrier,poseCarrier+forward) &&
+          length(play.position()-(poseFeet+forward)) < 1.e-5F,
+          "translation-only motion preserves the updated seat offset");
+
+    check(!play.try_dismount(*carrier,{7.F,2.F,5.F}) && play.mounted_on() == carrier,
+          "unsupported exit cannot detach or displace the rider");
+    const Vec3 exit{6.7F,kWorldVoxelSize+.02F,5.F};
+    check(play.try_dismount(*carrier,exit) && !play.mounted_on() && play.position() == exit,
+          "a supported, clear exit restores the on-foot motor");
+
+    constexpr Vec3 wallSeat{7.9F,.4F,5.F};
+    const Vec3 wallCarrier = wallSeat+Vec3{0.F,2.F,0.F};
+    check(play.try_reset_unoccupied_mount(*carrier,wallCarrier) &&
+          play.try_mount(*carrier,wallSeat),"empty carrier can serve a second ride");
+    const Vec3 beyondWall{9.1F,kWorldVoxelSize+.02F,5.F};
+    constexpr Vec3 wallMotion{.35F,0.F,0.F};
+    check(!play.try_step_mount_pose(*carrier,wallCarrier+wallMotion,wallSeat+wallMotion) &&
+          !play.try_dismount(*carrier,beyondWall) && play.position() == wallSeat &&
+          play.entities().get(*carrier)->position == wallCarrier,
+          "a live wall blocks both a mounted motion and a supported exit beyond it");
+    play.return_to_spawn();
+    check(!play.mounted_on(),"reset drops mounted state");
+    wait_for_spawn(play);
+    check(play.player_handle() == player && play.health() == health,
+          "reset preserves player identity and attributes");
+    check(play.try_reset_unoccupied_mount(*carrier,firstCarrier) &&
+          play.try_mount(*carrier,firstSeat),"reset rider can board again");
+    check(play.change_entity_health(player,-health),"mounted player still receives damage");
+    play.tick({});
+    check(play.player_dead() && !play.mounted_on() && play.player_handle() == player,
+          "ordinary death clears the ride and retains player identity");
+}
+
+void grounded_actor_steps_are_transactional() {
+    WorldPlay play{WorldDefinition{std::make_shared<ActorStepRoom>()}};
+    wait_for_spawn(play);
+    constexpr Vec3 step{.06F,0.F,0.F};
+    constexpr auto feet = kWorldVoxelSize;
+    constexpr float radius = .22F, height = 1.8F;
+    const auto spawn = [&](Vec3 where) {
+        const auto actor = play.spawn_mortal_entity(where,{0.F,10.F,10.F});
+        check(actor.has_value(),"step test actor can spawn");
+        return *actor;
+    };
+    const auto clear = spawn({6.5F,feet,5.F});
+    const auto before = play.entities().get(clear)->position;
+    check(play.try_grounded_actor_step(clear,step,radius,height),"open grounded sweep moves");
+    check(play.entities().get(clear)->position == before+step,"accepted entity pose matches the step");
+    const auto after = play.entities().get(clear)->position;
+    check(!play.try_grounded_actor_step(clear,{.1F,0.F,0.F},radius,height) &&
+          !play.try_grounded_actor_step(clear,{0.F,.01F,0.F},radius,height) &&
+          play.entities().get(clear)->position == after,"invalid motion cannot move the actor");
+
+    for (const auto obstacle : {25,34}) {
+        const auto roleFeet = Vec3{static_cast<float>(obstacle)*kWorldVoxelSize-.25F,feet,5.F};
+        const auto actor = spawn(roleFeet);
+        check(!play.try_grounded_actor_step(actor,step,radius,height) &&
+                  play.entities().get(actor)->position == roleFeet,
+              obstacle == 25 ? "wall blocks actor sweep" : "missing support blocks actor sweep");
+    }
+    const auto distantFeet = Vec3{225.5F*kWorldVoxelSize,feet,5.F};
+    const auto distant = spawn(distantFeet);
+    check(!play.terrain().collision_ready({3,0}) &&
+          !play.try_grounded_actor_step(distant,step,radius,height) &&
+          play.entities().get(distant)->position == distantFeet,
+          "a distant unloaded actor cannot walk into unknown cells");
+}
+
 constexpr int kAuthorOffset = kWorldSceneCenter - 2048;
 
 void column_contract() {
-    WorldDefinition definition;
+    DemoWorldDefinition definition;
     const auto west = build_column(definition, {kMiniColumn.x - 1, kMiniColumn.z});
     const auto mini = build_column(definition, kMiniColumn);
     const auto repeated = build_column(definition, kMiniColumn);
@@ -130,7 +272,7 @@ void column_contract() {
 }
 
 void column_envelope() {
-    WorldDefinition definition;
+    DemoWorldDefinition definition;
     // Sample every height on a grid through the outer cliffs, pond and
     // authored feature boxes. material() remains the per-voxel reference.
     constexpr std::array columns{ColumnCoord{0, 0},
@@ -163,7 +305,7 @@ void column_envelope() {
 }
 
 void mini_replay() {
-    WorldPlay mini(true);
+    DemoWorldPlay mini(true);
     wait_for_spawn(mini);
     check(mini.terrain().stats().resident_columns == 4 && mini.plot_visible(),
           "Mini presents the complete four spawn columns");
@@ -210,7 +352,7 @@ void mini_replay() {
 }
 
 void uphill_walking_pace() {
-    WorldPlay play;
+    DemoWorldPlay play;
     // The straight Ember Ridge road rises one voxel every four cells here.
     constexpr int x = 2103 + kAuthorOffset, z = 2070 + kAuthorOffset;
     const auto start = app::road_feet({x, play.definition().ground_height(x, z), z});
@@ -240,7 +382,7 @@ void uphill_walking_pace() {
 }
 
 void garden_replay() {
-    WorldPlay play;
+    DemoWorldPlay play;
     wait_for_spawn(play);
     const std::vector<EntityHandle> handles(play.npc_handles().begin(), play.npc_handles().end());
     app::WorldRoute route(app::garden_route(play.definition(), false, true));
@@ -312,6 +454,8 @@ void garden_replay() {
 
 int main() {
     try {
+        mount_rides_use_the_real_player_and_reject_blocked_exits();
+        grounded_actor_steps_are_transactional();
         column_contract();
         column_envelope();
         mini_replay();

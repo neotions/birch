@@ -305,6 +305,51 @@ std::optional<PhysicsRayHit> PhysicsWorld::raycast(Vec3 start, Vec3 delta) const
     return PhysicsRayHit{start + delta * result.mFraction, birch_vec(normal), result.mFraction};
 }
 
+std::optional<PhysicsRayHit> PhysicsWorld::sweep_sphere(Vec3 from, Vec3 to, float radius) const {
+    check_position(from);
+    check_position(to);
+    if (!std::isfinite(radius) || radius < .01F || radius > 32.F)
+        throw std::invalid_argument("sweep sphere radius must be in [0.01, 32] meters");
+    const auto delta = jolt(to - from);
+    if (delta.LengthSq() < 1.e-12F)
+        return std::nullopt;
+
+    struct BlockingHit final : JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> {
+        explicit BlockingHit(JPH::Vec3 travel) : motion(travel) {}
+
+        void AddHit(const JPH::ShapeCastResult &hit) override {
+            // A shallow contact at the start permits sliding or moving away,
+            // but still search for a blocking contact farther along the sweep.
+            if (hit.mFraction <= 1.e-5F && hit.mPenetrationDepth <= .005F &&
+                hit.mPenetrationAxis.Dot(motion) <= 0.F)
+                return;
+            JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector>::AddHit(hit);
+        }
+
+        JPH::Vec3 motion;
+    } collector(delta);
+
+    const JPH::SphereShape sphere(radius);
+    JPH::ShapeCastSettings settings;
+    settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+    settings.mReturnDeepestPoint = true;
+    // Supply the movement hint so an inactive edge cannot flip a separating
+    // contact into an inward one merely because this cast sees a back face.
+    settings.mActiveEdgeMovementDirection = delta;
+    const auto origin = jolt_position(from);
+    const JPH::RShapeCast cast(&sphere, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(origin), delta);
+    impl_->system.GetNarrowPhaseQuery().CastShape(
+        cast, settings, origin, collector, {}, JPH::SpecifiedObjectLayerFilter(terrain_layer));
+    if (!collector.HadHit())
+        return std::nullopt;
+
+    const auto &hit = collector.mHit;
+    // Jolt returns the axis from the casting shape toward the collider.
+    const auto normal = (-hit.mPenetrationAxis).NormalizedOr(-delta.Normalized());
+    return PhysicsRayHit{from + birch_vec(hit.mContactPointOn2), birch_vec(normal),
+                         std::clamp(hit.mFraction, 0.F, 1.F)};
+}
+
 Vec3 PhysicsWorld::camera_sweep(Vec3 pivot, Vec3 desired, float radius) const {
     check_position(pivot);
     check_position(desired);
@@ -408,6 +453,32 @@ bool CharacterMotor::teleport(Vec3 feet) {
     impl_->refresh();
     impl_->coyote_remaining = impl_->on_ground ? impl_->config.coyote_time : 0.0F;
     return true;
+}
+bool CharacterMotor::carry_to(Vec3 feet) {
+    check_position(feet);
+    const auto start = position();
+    const auto delta = jolt(feet-start);
+    if (delta.LengthSq() > 1.e-10F) {
+        auto &m = *impl_;
+        const auto *shape = m.character->GetShape();
+        const auto com = jolt_position(start) + shape->GetCenterOfMass() +
+                         JPH::Vec3(0, m.character->GetCharacterPadding(), 0);
+        const JPH::RShapeCast cast(shape, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(com), delta);
+        JPH::ShapeCastSettings settings;
+        settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+        settings.mReturnDeepestPoint = true;
+        JPH::AllHitCollisionCollector<JPH::CastShapeCollector> hits;
+        m.world.system.GetNarrowPhaseQuery().CastShape(cast, settings, jolt_position(start), hits);
+        for (const auto &hit : hits.mHits) {
+            // Jolt reports shape-1 to shape-2 axes. Resting contact at the
+            // beginning is harmless if the capsule is not moving into it.
+            if (hit.mFraction <= 1.e-5F && hit.mPenetrationDepth <= .005F &&
+                hit.mPenetrationAxis.Dot(delta) <= 0.F)
+                continue;
+            return false;
+        }
+    }
+    return teleport(feet);
 }
 void CharacterMotor::add_impulse(Vec3 delta_velocity) {
     if (!finite3(delta_velocity) || jolt(delta_velocity).LengthSq() > 10000.0F)

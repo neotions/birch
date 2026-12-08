@@ -1,12 +1,20 @@
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "birch/render.hpp"
 #include "birch/distant_terrain.hpp"
 #include "../assets/menu_font_atlas.hpp"
 #include "birch/chunk_streamer.hpp"
 #include "birch/path.hpp"
 #include <SDL3/SDL.h>
+#include "voxel_texture_assets.inl"
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -18,6 +26,24 @@
 #include <unordered_map>
 namespace birch {
 namespace {
+// Nested waits are tracked separately from their parent's total.
+class RenderTimer {
+  public:
+    explicit RenderTimer(double *out) noexcept : out_(out) {
+        if (out_)
+            start_ = Clock::now();
+    }
+    ~RenderTimer() {
+        if (out_)
+            *out_ += std::chrono::duration<double, std::milli>(Clock::now() - start_).count();
+    }
+    RenderTimer(const RenderTimer &) = delete;
+    RenderTimer &operator=(const RenderTimer &) = delete;
+  private:
+    using Clock = std::chrono::steady_clock;
+    double *out_;
+    Clock::time_point start_{};
+};
 constexpr float pi = 3.14159265358979323846F;
 
 Antialiasing initial_antialiasing(Antialiasing mode) {
@@ -26,6 +52,7 @@ Antialiasing initial_antialiasing(Antialiasing mode) {
         if (std::strcmp(hint, "0") == 0) return Antialiasing::off;
         if (std::strcmp(hint, "2") == 0) return Antialiasing::msaa2;
         if (std::strcmp(hint, "4") == 0) return Antialiasing::msaa4;
+        if (std::strcmp(hint, "8") == 0) return Antialiasing::msaa8;
     }
     return mode;
 }
@@ -39,7 +66,9 @@ SDL_GPUSampleCount scene_sample_count(SDL_GPUDevice *gpu, Antialiasing mode) {
     };
     // Color, depth and every pipeline in a scene pass must agree. Some Vulkan
     // devices support 4x but not 2x; test the preferred count independently.
-    if (mode == Antialiasing::msaa4 && supported(SDL_GPU_SAMPLECOUNT_4))
+    if (mode == Antialiasing::msaa8 && supported(SDL_GPU_SAMPLECOUNT_8))
+        return SDL_GPU_SAMPLECOUNT_8;
+    if (mode >= Antialiasing::msaa4 && supported(SDL_GPU_SAMPLECOUNT_4))
         return SDL_GPU_SAMPLECOUNT_4;
     return supported(SDL_GPU_SAMPLECOUNT_2) ? SDL_GPU_SAMPLECOUNT_2 : SDL_GPU_SAMPLECOUNT_1;
 }
@@ -61,8 +90,12 @@ TerrainVertex pack_terrain_vertex(const DrawVertex &vertex) {
     };
     const auto alpha = vertex.color.a < 1.F ? std::min<std::uint8_t>(color(vertex.color.a), 254)
                                            : std::uint8_t{255};
-    return {vertex.position, {normal(vertex.normal.x), normal(vertex.normal.y),
-                              normal(vertex.normal.z), 0},
+    const float encoded = length(vertex.normal);
+    const int layer = encoded >= 3.F ? static_cast<int>(std::floor(encoded)) - 2 : 0;
+    const auto direction = layer > 0 ?
+        vertex.normal * (2.F * (encoded - std::floor(encoded)) / encoded) : vertex.normal;
+    return {vertex.position, {normal(direction.x), normal(direction.y), normal(direction.z),
+                              static_cast<std::int8_t>(-std::clamp(layer, 0, 127))},
             {color(vertex.color.r), color(vertex.color.g), color(vertex.color.b), alpha}};
 }
 using Matrix = std::array<float, 16>;
@@ -76,6 +109,15 @@ static_assert(sizeof(FrameUniforms) == 96);
 static_assert(offsetof(FrameUniforms, eye) == 64);
 static_assert(offsetof(FrameUniforms, params) == 80);
 static_assert(sizeof(Atmosphere) == 80);
+struct alignas(16) SceneFragmentUniforms {
+    Atmosphere atmosphere;
+    std::array<float, 4> volumeMin{}, volumeMax{}, light0Pos{}, light0Color{}, light1Pos{}, light1Color{};
+    std::array<float, 4> spotPosition{}, spotAxis{}, spotColor{};
+    std::array<float, 4> movingPosition{}, movingColor{};
+};
+static_assert(sizeof(SceneFragmentUniforms) == 256);
+static_assert(offsetof(SceneFragmentUniforms, movingPosition) == 224);
+static_assert(offsetof(SceneFragmentUniforms, volumeMin) == 80);
 static_assert(sizeof(DrawVertex) == 40);
 static_assert(offsetof(DrawVertex, normal) == 12);
 static_assert(offsetof(DrawVertex, color) == 24);
@@ -98,7 +140,7 @@ constexpr ShaderBackend nativeBackend{"metal",       SDL_GPU_SHADERFORMAT_MSL, "
 // allow SDL to select D3D12, for which Birch does not ship shader artifacts.
 constexpr ShaderBackend nativeBackend{
     "vulkan", SDL_GPU_SHADERFORMAT_SPIRV, "scene.vert.spv", "scene.frag.spv", "main", "main",
-    "scene_weather.frag.spv", "main"};
+    "scene_world_lighting.frag.spv", "main"};
 #endif
 Matrix multiply(const Matrix &a, const Matrix &b) {
     Matrix c{};
@@ -129,13 +171,13 @@ Matrix viewProjection(const CameraView &c, float aspect) {
                       -dot(u, c.eye),
                       -dot(f, c.eye),
                       1};
-    const float s = 1 / std::tan(c.fov_deg * pi / 360), near = .07F, far = c.far_distance;
+    const float s = 1 / std::tan(c.fov_deg * pi / 360), nearPlane = .07F, farPlane = c.far_distance;
     Matrix p{};
     p[0] = s / aspect;
     p[5] = s;
-    p[10] = far / (far - near);
+    p[10] = farPlane / (farPlane - nearPlane);
     p[11] = 1;
-    p[14] = -near * far / (far - near);
+    p[14] = -nearPlane * farPlane / (farPlane - nearPlane);
     return multiply(p, v);
 }
 Vec3 skyRay(const CameraView &camera, float aspect, float x, float y) {
@@ -233,12 +275,101 @@ constexpr float menuFontScale(float scale) {
     return scale * (8.0F / menu_font::pixels);
 }
 
-const menu_font::Glyph *uiGlyph(unsigned char ch) {
+constexpr int personalAtlasRows = 256;
+struct LocalFontAtlas {
+    std::array<menu_font::Glyph, 95> glyphs{};
+    std::array<std::uint8_t, menu_font::width * personalAtlasRows> coverage{};
+};
+std::unique_ptr<const LocalFontAtlas> localFont;
+
+const menu_font::Glyph *uiGlyph(unsigned char ch, DrawList::TextStyle style) {
     if ((ch & 0xc0) == 0x80)
         return nullptr; // A UTF-8 character outside the native atlas gets one '?'.
-    return &menu_font::glyphs[(ch >= 32 && ch <= 126 ? ch : '?') - 32];
+    const auto index = (ch >= 32 && ch <= 126 ? ch : '?') - 32;
+    const bool local = localFont && (style == DrawList::TextStyle::personal ||
+                                    (ch >= '0' && ch <= '9'));
+    return local ? &localFont->glyphs[static_cast<std::size_t>(index)] : &menu_font::glyphs[index];
 }
 } // namespace
+
+bool load_local_ui_font(const std::filesystem::path &file, const std::wstring &family) {
+#ifdef _WIN32
+    if (localFont)
+        return true;
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    const auto length = in.tellg();
+    if (length <= 0 || length > 2 * 1024 * 1024)
+        return false;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+    if (!in.seekg(0).read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(length)))
+        return false;
+    struct FontResources {
+        HANDLE resource{};
+        HDC dc{};
+        HFONT font{};
+        HGDIOBJ old{};
+        ~FontResources() {
+            if (dc && old && old != HGDI_ERROR) SelectObject(dc, old);
+            if (font) DeleteObject(font);
+            if (dc) DeleteDC(dc);
+            if (resource) RemoveFontMemResourceEx(resource);
+        }
+    } gdi;
+    DWORD fonts{};
+    gdi.resource = AddFontMemResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, &fonts);
+    if (!gdi.resource || fonts != 1)
+        return false;
+    gdi.dc = CreateCompatibleDC(nullptr);
+    gdi.font = CreateFontW(-menu_font::pixels, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                          OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH, family.c_str());
+    if (!gdi.dc || !gdi.font)
+        return false;
+    gdi.old = SelectObject(gdi.dc, gdi.font);
+    wchar_t face[LF_FACESIZE]{};
+    if (!gdi.old || gdi.old == HGDI_ERROR || GetTextFaceW(gdi.dc, LF_FACESIZE, face) <= 0 || family != face)
+        return false;
+    auto atlas = std::make_unique<LocalFontAtlas>();
+    MAT2 transform{};
+    transform.eM11.value = transform.eM22.value = 1;
+    int x = 2, y = 2, row = 0;
+    for (UINT ch = 32; ch <= 126; ++ch) {
+        GLYPHMETRICS metrics{};
+        const auto size = GetGlyphOutlineW(gdi.dc, ch, GGO_GRAY8_BITMAP, &metrics, 0, nullptr, &transform);
+        if (size == GDI_ERROR || size > 8192 || metrics.gmBlackBoxX > 64 || metrics.gmBlackBoxY > 64 ||
+            metrics.gmptGlyphOrigin.x < -64 || metrics.gmptGlyphOrigin.x > 64 ||
+            metrics.gmptGlyphOrigin.y < -64 || metrics.gmptGlyphOrigin.y > 64 || metrics.gmCellIncX <= 0)
+            return false;
+        const int w = static_cast<int>(metrics.gmBlackBoxX), h = static_cast<int>(metrics.gmBlackBoxY);
+        if (x + w + 2 > menu_font::width) { x = 2; y += row + 4; row = 0; }
+        if (y + h + 2 > personalAtlasRows)
+            return false;
+        if (size && w && h) {
+            std::vector<std::uint8_t> bitmap(size);
+            const auto stride = (w + 3) & ~3;
+            if (static_cast<std::size_t>(stride * h) > bitmap.size() ||
+                GetGlyphOutlineW(gdi.dc, ch, GGO_GRAY8_BITMAP, &metrics, size, bitmap.data(), &transform) == GDI_ERROR)
+                return false;
+            for (int j = 0; j < h; ++j)
+                for (int i = 0; i < w; ++i)
+                    atlas->coverage[static_cast<std::size_t>((y+j)*menu_font::width+x+i)] =
+                        static_cast<std::uint8_t>(std::min(255, static_cast<int>(bitmap[static_cast<std::size_t>(j*stride+i)])*4));
+        }
+        atlas->glyphs[ch - 32] = {static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y + menu_font::height),
+                                 static_cast<std::uint16_t>(w), static_cast<std::uint16_t>(h),
+                                 static_cast<std::int8_t>(metrics.gmptGlyphOrigin.x),
+                                 static_cast<std::int8_t>(-metrics.gmptGlyphOrigin.y),
+                                 static_cast<float>(metrics.gmCellIncX)};
+        x += w + 4;
+        row = std::max(row, h);
+    }
+    localFont = std::move(atlas);
+    return true;
+#else
+    (void)file;
+    (void)family;
+    return false;
+#endif
+}
 
 float DrawList::text_width(std::string_view text, float scale) const noexcept {
     float line = 0, widest = 0;
@@ -249,7 +380,7 @@ float DrawList::text_width(std::string_view text, float scale) const noexcept {
             line = 0;
         } else if (text_style == TextStyle::legacy) {
             line += 6 * scale;
-        } else if (const auto *g = uiGlyph(ch)) {
+        } else if (const auto *g = uiGlyph(ch, text_style)) {
             line += g->advance * menuFontScale(scale);
         }
     }
@@ -257,11 +388,12 @@ float DrawList::text_width(std::string_view text, float scale) const noexcept {
 }
 
 void DrawList::text(float x, float y, const std::string &t, float scale, Color c) {
-    if (text_style == TextStyle::modern) {
+    if (text_style != TextStyle::legacy) {
         const float px = menuFontScale(scale);
         const float origin = x;
         float baseline = y + 29 * px;
-        constexpr auto u = 1.0F / menu_font::width, v = 1.0F / menu_font::height;
+        constexpr auto u = 1.0F / menu_font::width;
+        const auto v = 1.0F / static_cast<float>(menu_font::height + (localFont ? personalAtlasRows : 0));
         for (const char byte : t) {
             const auto ch = static_cast<unsigned char>(byte);
             if (ch == '\n') {
@@ -269,7 +401,7 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
                 baseline += 40 * px;
                 continue;
             }
-            const auto *g = uiGlyph(ch);
+            const auto *g = uiGlyph(ch, text_style);
             if (!g)
                 continue;
             if (g->width && g->height) {
@@ -307,6 +439,11 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
     }
 }
 struct Renderer::Impl {
+    RenderFrameTiming measured{};
+    bool timing_enabled{};
+    [[nodiscard]] double *measure(double RenderFrameTiming::*field) noexcept {
+        return timing_enabled ? &(measured.*field) : nullptr;
+    }
     SDL_Window *window = nullptr;
     SDL_GPUDevice *gpu = nullptr;
     SDL_GPUShader *vertexShader = nullptr, *fragmentShader = nullptr;
@@ -329,6 +466,8 @@ struct Renderer::Impl {
     SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
     SDL_GPUTexture *fontCoverage = nullptr;
     SDL_GPUSampler *fontSampler = nullptr;
+    SDL_GPUTexture *voxelTexture = nullptr;
+    SDL_GPUSampler *voxelSampler = nullptr;
     int w = 0, h = 0;
     Uint32 terrainCount = 0, capacity = 0;
     std::array<SDL_GPUFence *, 2> offscreenFrames{};
@@ -387,6 +526,10 @@ struct Renderer::Impl {
                 if (upload.buffer)
                     SDL_ReleaseGPUTransferBuffer(gpu, upload.buffer);
             }
+            if (voxelTexture)
+                SDL_ReleaseGPUTexture(gpu, voxelTexture);
+            if (voxelSampler)
+                SDL_ReleaseGPUSampler(gpu, voxelSampler);
             if (fontSampler)
                 SDL_ReleaseGPUSampler(gpu, fontSampler);
             if (fontCoverage)
@@ -435,21 +578,22 @@ struct Renderer::Impl {
         s.format = nativeBackend.format;
         s.stage = stage;
         s.num_uniform_buffers = stage == SDL_GPU_SHADERSTAGE_VERTEX || weatherFragment ? 1 : 0;
-        s.num_samplers = stage == SDL_GPU_SHADERSTAGE_FRAGMENT ? 1 : 0;
+        s.num_samplers = stage == SDL_GPU_SHADERSTAGE_FRAGMENT ? 2 : 0;
         auto *out = SDL_CreateGPUShader(gpu, &s);
         if (!out)
             fail("shader creation");
         return out;
     }
     void load_font_atlas() {
-        constexpr Uint32 width = menu_font::width, height = menu_font::height;
+        constexpr Uint32 width = menu_font::width;
+        const Uint32 height = menu_font::height + (localFont ? personalAtlasRows : 0);
         constexpr auto decodedSize = [] {
             std::size_t count = 0;
             for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2)
                 count += menu_font::coverage[j];
             return count;
         }();
-        static_assert(decodedSize == width * height);
+        static_assert(decodedSize == width * menu_font::height);
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
@@ -487,6 +631,8 @@ struct Renderer::Impl {
             std::fill_n(dst, menu_font::coverage[j], menu_font::coverage[j + 1]);
             dst += menu_font::coverage[j];
         }
+        if (localFont)
+            std::copy(localFont->coverage.begin(), localFont->coverage.end(), dst);
         SDL_UnmapGPUTransferBuffer(gpu, atlasTransfer.get());
 
         auto *cmd = SDL_AcquireGPUCommandBuffer(gpu);
@@ -512,8 +658,8 @@ struct Renderer::Impl {
     }
 
     void bind_atlas(SDL_GPURenderPass *pass) const {
-        const SDL_GPUTextureSamplerBinding binding{fontCoverage, fontSampler};
-        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        const SDL_GPUTextureSamplerBinding bindings[]{{fontCoverage, fontSampler}, {voxelTexture, voxelSampler}};
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
     }
 
     enum class Pass { world, translucent, sky, foreground, ui };
@@ -522,7 +668,9 @@ struct Renderer::Impl {
         SDL_GPUVertexBufferDescription vb{0, sizeof(DrawVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
         SDL_GPUVertexAttribute attrs[] = {
             {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(DrawVertex, position)},
-            {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(DrawVertex, normal)},
+            // For unpacked draws the fourth float is color.r (>= 0), never a
+            // negative voxel-layer tag. Packed terrain explicitly supplies it.
+            {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(DrawVertex, normal)},
             {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(DrawVertex, color)}};
         if (packedTerrain) {
             vb.pitch = sizeof(TerrainVertex);
@@ -664,8 +812,10 @@ struct Renderer::Impl {
                         std::span<const DrawVertex> vertices, bool packedTerrain = false) {
         const auto size = static_cast<Uint32>(vertices.size() *
             (packedTerrain ? sizeof(TerrainVertex) : sizeof(DrawVertex)));
+        const RenderTimer upload{measure(&RenderFrameTiming::terrain_upload_ms)};
         auto &staging = terrainUploads[nextTerrainUpload];
         if (staging.fence) {
+            const RenderTimer wait{measure(&RenderFrameTiming::terrain_fence_wait_ms)};
             if (!SDL_WaitForGPUFences(gpu, true, &staging.fence, 1))
                 fail("terrain transfer wait");
             SDL_ReleaseGPUFence(gpu, staging.fence);
@@ -710,6 +860,8 @@ struct Renderer::Impl {
         if (!staging.fence)
             fail("terrain upload");
         nextTerrainUpload = (nextTerrainUpload + 1) % terrainUploads.size();
+        if (timing_enabled)
+            measured.terrain_upload_bytes += size;
     }
 };
 Renderer::Renderer(const std::string &title, const std::filesystem::path &shaders, int width,
@@ -744,9 +896,31 @@ Renderer::Renderer(const std::string &title, const std::filesystem::path &shader
         weather ? nativeBackend.weatherEntry : nativeBackend.fragmentEntry, weather);
     i.uiPipeline = i.pipeline(Impl::Pass::ui, SDL_GPU_SAMPLECOUNT_1);
     i.load_font_atlas();
+    SDL_GPUSamplerCreateInfo tiles{};
+    tiles.mag_filter = SDL_GPU_FILTER_NEAREST;
+    tiles.min_filter = SDL_GPU_FILTER_LINEAR;
+    tiles.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    tiles.address_mode_u = tiles.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    tiles.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    tiles.max_lod = 4.F;
+    i.voxelSampler = SDL_CreateGPUSampler(i.gpu, &tiles);
+    if (!i.voxelSampler)
+        fail("voxel texture sampler");
+    set_voxel_texture_files({});
     i.configure_scene(width, height, scene_sample_count(i.gpu, initial_antialiasing(antialiasing)));
 }
 Renderer::~Renderer() = default;
+void Renderer::set_voxel_texture_files(std::span<const std::filesystem::path> files) {
+    if (files.size() > 127)
+        throw std::invalid_argument("too many voxel texture layers");
+    auto &i = *impl_;
+    auto *replacement = load_voxel_texture_array(i.gpu, files);
+    if (!replacement)
+        fail("voxel texture upload");
+    if (i.voxelTexture)
+        SDL_ReleaseGPUTexture(i.gpu, i.voxelTexture);
+    i.voxelTexture = replacement;
+}
 SDL_Window *Renderer::window() const noexcept {
     return impl_->window;
 }
@@ -767,6 +941,8 @@ void Renderer::set_antialiasing(Antialiasing mode) {
 }
 int Renderer::antialias_samples() const noexcept {
     switch (impl_->samples) {
+    case SDL_GPU_SAMPLECOUNT_8:
+        return 8;
     case SDL_GPU_SAMPLECOUNT_4:
         return 4;
     case SDL_GPU_SAMPLECOUNT_2:
@@ -853,14 +1029,24 @@ void Renderer::remove_distant_patch(ColumnCoord first) noexcept {
 std::size_t Renderer::streamed_terrain_bytes() const noexcept {
     return impl_->streamedBytes;
 }
+void Renderer::begin_frame_timing(bool enabled) noexcept {
+    impl_->timing_enabled = enabled;
+    if (enabled)
+        impl_->measured = {};
+}
+RenderFrameTiming Renderer::frame_timing() const noexcept {
+    return impl_->timing_enabled ? impl_->measured : RenderFrameTiming{};
+}
 void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawList &ui,
                     std::span<const DrawVertex> translucent,
                     std::span<const DrawVertex> clouds,
-                    std::span<const DrawVertex> foreground) {
+                    std::span<const DrawVertex> foreground,
+                    std::span<const DrawVertex> behindTransparentTerrain) {
     auto &i = *impl_;
     if (!i.weather)
         clouds = {};
-    const auto translucentStart = scene.vertices.size() + 6;
+    const auto behindTerrainStart = scene.vertices.size() + 6;
+    const auto translucentStart = behindTerrainStart + behindTransparentTerrain.size();
     const auto cloudStart = translucentStart + translucent.size();
     const auto foregroundStart = cloudStart + clouds.size();
     const auto uiStart = foregroundStart + foreground.size();
@@ -874,10 +1060,16 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_GPUTexture *swap = nullptr;
     Uint32 sw = Uint32(i.w), sh = Uint32(i.h);
     if (i.window) {
-        if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, i.window, &swap, &sw, &sh))
-            fail("swapchain acquisition");
+        {
+            const RenderTimer wait{i.measure(&RenderFrameTiming::swapchain_wait_ms)};
+            if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, i.window, &swap, &sw, &sh))
+                fail("swapchain acquisition");
+        }
         if (!swap) {
-            SDL_SubmitGPUCommandBuffer(cmd);
+            {
+                const RenderTimer submit{i.measure(&RenderFrameTiming::submit_ms)};
+                SDL_SubmitGPUCommandBuffer(cmd);
+            }
             SDL_Delay(10); // Minimized windows must not busy-spin.
             return;
         }
@@ -899,6 +1091,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             dst[j] = {corners[corner], rays[corner], {}};
         }
         std::copy(scene.vertices.begin(), scene.vertices.end(), dst + 6);
+        std::copy(behindTransparentTerrain.begin(), behindTransparentTerrain.end(), dst + behindTerrainStart);
         std::copy(translucent.begin(), translucent.end(), dst + translucentStart);
         std::copy(clouds.begin(), clouds.end(), dst + cloudStart);
         std::copy(foreground.begin(), foreground.end(), dst + foregroundStart);
@@ -936,8 +1129,37 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     uniform.vp = ortho(float(sw), float(sh));
     uniform.params[0] = 2; // Sky rays are in the normal attribute of the fullscreen quad.
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
-    if (i.weather)
-        SDL_PushGPUFragmentUniformData(cmd, 0, &camera.atmosphere, sizeof(Atmosphere));
+    if (i.weather) {
+        SceneFragmentUniforms fragment{camera.atmosphere};
+        if (camera.lighting) {
+            const auto &v = *camera.lighting;
+            const auto pos = [](const PointLight &light) {
+                return std::array{light.position.x, light.position.y, light.position.z, light.radius};
+            };
+            const auto tint = [](const PointLight &light) {
+                return std::array{light.color.x, light.color.y, light.color.z, 0.F};
+            };
+            fragment.volumeMin = {v.bounds.min.x, v.bounds.min.y, v.bounds.min.z, 1.F};
+            fragment.volumeMax = {v.bounds.max.x, v.bounds.max.y, v.bounds.max.z, v.ambient};
+            fragment.light0Pos = pos(v.lights[0]);
+            fragment.light0Color = tint(v.lights[0]);
+            fragment.light1Pos = pos(v.lights[1]);
+            fragment.light1Color = tint(v.lights[1]);
+        }
+        if (camera.spotlight) {
+            const auto &spot = *camera.spotlight;
+            const auto &light = spot.light;
+            fragment.spotPosition = {light.position.x, light.position.y, light.position.z, light.radius};
+            fragment.spotAxis = {spot.direction.x, spot.direction.y, spot.direction.z, spot.outerCos};
+            fragment.spotColor = {light.color.x, light.color.y, light.color.z, spot.innerCos};
+        }
+        if (camera.movingLight) {
+            const auto &light = *camera.movingLight;
+            fragment.movingPosition = {light.position.x, light.position.y, light.position.z, light.radius};
+            fragment.movingColor = {light.color.x, light.color.y, light.color.z, 0.F};
+        }
+        SDL_PushGPUFragmentUniformData(cmd, 0, &fragment, sizeof(fragment));
+    }
     SDL_BindGPUGraphicsPipeline(pass, i.skyPipeline);
     i.bind_atlas(pass);
     SDL_GPUBufferBinding background{i.dynamic, 0};
@@ -993,6 +1215,11 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
     if (!scene.vertices.empty())
         SDL_DrawGPUPrimitives(pass, Uint32(scene.vertices.size()), 1, 6, 0);
+    if (!behindTransparentTerrain.empty()) {
+        SDL_BindGPUGraphicsPipeline(pass, i.translucentPipeline);
+        i.bind_atlas(pass);
+        SDL_DrawGPUPrimitives(pass, Uint32(behindTransparentTerrain.size()), 1, Uint32(behindTerrainStart), 0);
+    }
     // Draw the connected water surface after the bed, banks and wildlife so
     // it blends with the scene behind it and respects foreground depth.
     SDL_BindGPUGraphicsPipeline(pass, i.terrainWaterPipeline);
@@ -1050,6 +1277,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_BlitGPUTexture(cmd, &blit);
     }
     if (i.window) {
+        const RenderTimer submit{i.measure(&RenderFrameTiming::submit_ms)};
         if (!SDL_SubmitGPUCommandBuffer(cmd))
             fail("frame submission");
     } else {
@@ -1057,11 +1285,15 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         // Bound cycling of color/depth and dynamic buffers on a slow GPU.
         auto &oldest = i.offscreenFrames[i.nextFrame];
         if (oldest) {
+            const RenderTimer wait{i.measure(&RenderFrameTiming::frame_fence_wait_ms)};
             if (!SDL_WaitForGPUFences(i.gpu, true, &oldest, 1))
                 fail("offscreen frame wait");
             SDL_ReleaseGPUFence(i.gpu, oldest);
         }
-        oldest = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        {
+            const RenderTimer submit{i.measure(&RenderFrameTiming::submit_ms)};
+            oldest = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        }
         if (!oldest)
             fail("offscreen frame submission");
         i.nextFrame = (i.nextFrame + 1) % i.offscreenFrames.size();

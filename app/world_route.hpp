@@ -1,12 +1,15 @@
 #pragma once
 
+#include "../games/birch_demo/demo_worlds.hpp"
+
 #include "birch/world_play.hpp"
 #include <ranges>
 
 namespace birch::app {
 
-inline constexpr float kVistaDeckYaw = .26F;
-inline constexpr float kVistaDeckPitch = .055F;
+// The same high deck now opens across the mountain meadow.
+inline constexpr float kVistaDeckYaw = 2.98F;
+inline constexpr float kVistaDeckPitch = -.065F;
 
 struct WorldRouteStop {
     Vec3 feet;
@@ -57,7 +60,7 @@ inline std::vector<WorldRouteStop> garden_route(const WorldDefinition &world, bo
 inline std::vector<WorldRouteStop> landmark_route(const WorldDefinition &world) {
     std::vector<WorldRouteStop> stops;
     const auto landmarks = world.landmarks();
-    if (world.mountain_vista()) {
+    if (birch_demo::is_vista(world)) {
         const auto &saddle = landmarks[0];
         const auto &summit = landmarks[1];
         const auto &trailhead = landmarks[2];

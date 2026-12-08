@@ -7,20 +7,18 @@ manifest for a different OS, because it executes the result as part of acceptanc
 
 ## Outputs
 
-| Host | Output beneath build/package | Launcher |
-| --- | --- | --- |
-| Windows x64 | birch-0.0.1-fabric-windows-x86_64.zip and folder | run-fabric.cmd (also run-fabric.ps1) |
-| Apple silicon Mac | birch-0.0.1-fabric-macos-arm64.tar.gz and folder | run-fabric.command |
-| Intel Mac | birch-0.0.1-fabric-macos-x86_64.tar.gz and folder | run-fabric.command |
-| Linux x64 | birch-0.0.1-fabric-linux-x86_64.tar.gz and folder | run-fabric.sh |
+Output is under `build/package`: `birch-<version>-<target>.zip` on Windows
+or `.tar.gz` on Linux/macOS, plus the unpacked folder and an archive SHA-256
+sidecar. The version comes from CMake (not the documentation milestone).
+The local packaging script supplies both `world_playtest` and `fabric`.
+Start Birch Demo directly with `world_playtest.exe` on Windows; `run-fabric.cmd`
+(and the PowerShell/POSIX variants) starts only Fabric.
 
-Packages contain the executable, `games/fabric`, SPIR-V and Metal shader assets,
-documentation, five dependency licenses, lock, build metadata, source manifest and
-SHA256SUMS. Python is required to build/package, not to play the packaged game.
-Windows launchers locate `fabric.exe`; POSIX launchers locate `fabric` and preserve
-arguments and spaces. Windows `.cmd` uses normal cmd.exe quoting rules; invoke
-`fabric.exe` directly or the PowerShell launcher for arguments containing shell
-metacharacters. macOS `.command` can be opened from Finder or Terminal.
+Packages keep the verified shader and game assets, nine world packs,
+a small allowlist of public documentation, dependency notices and source/build manifests together.
+Python is a build dependency, not a play dependency. This documents the
+packager's intended output; it is not a claim that a current archive exists
+on [GitHub Releases](https://github.com/neotions/birch/releases).
 
 The script configures/builds Release, reruns CTest, installs to a temporary staging
 directory, checks required assets and absence of the development asset pointer,
@@ -60,14 +58,17 @@ A later explicit `--game` argument may select a different trusted package.
 
 ## Evidence and checksums
 
-`BUILD-METADATA.json` records the native CMake-generated compiler ID/version/path,
-generator, configuration, architecture, static-runtime policy, dependency pins,
-source/binary hashes, Git identity when available and verification scope. It also
+`BUILD-METADATA.json` records the native compiler ID/version,
+configuration, architecture, static-runtime policy, dependency pins,
+source/binary hashes, Git identity and a tracked-edits flag without file paths,
+and verification scope. It also
 captures `ldd`, `otool -L` or `dumpbin /dependents` when available; absence is marked
 unavailable and does not prove absence of dynamic dependencies. SDL may load
 platform components at runtime, so those reports are not complete GPU inventories.
 
-`SOURCE-MANIFEST.json` hashes authored files; it is provenance, not source code.
+`SOURCE-MANIFEST.json` hashes tracked source and explicitly approved documentation; it is provenance,
+not source code. Run the packager from a Git checkout. Local audit notes are
+excluded from the archive, manifest and status metadata.
 Keep the corresponding lean source archive separately. Archive `.sha256` and
 package `SHA256SUMS` detect accidental changes against trusted values; they are not
 signatures. Python packaging verifies them without relying on `sha256sum`.

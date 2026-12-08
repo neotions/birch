@@ -53,6 +53,7 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
         if (integer == 0) p.settings.antialiasing = Antialiasing::off;
         else if (integer == 2) p.settings.antialiasing = Antialiasing::msaa2;
         else if (integer == 4) p.settings.antialiasing = Antialiasing::msaa4;
+        else if (integer == 8) p.settings.antialiasing = Antialiasing::msaa8;
     } else if (key == "day_night") asFlag(p.settings.dayNight);
     else if (key == "invert_y") asFlag(p.settings.invertY);
     else if (key == "mono") asFlag(p.settings.sound.mono);
@@ -86,7 +87,8 @@ PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
     const auto number = [](auto value) { return std::to_string(value); };
     const auto percent = [](float value) { return std::to_string(std::lround(value * 100.F)); };
     const auto samples = s.antialiasing == Antialiasing::off ? 0
-                       : s.antialiasing == Antialiasing::msaa2 ? 2 : 4;
+                       : s.antialiasing == Antialiasing::msaa2 ? 2
+                       : s.antialiasing == Antialiasing::msaa4 ? 4 : 8;
     return {{"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)}, {"day_night", number(s.dayNight)},
             {"invert_y", number(s.invertY)}, {"mono", number(s.sound.mono)},
             {"master_percent", percent(s.sound.master)}, {"effects_percent", percent(s.sound.effects)},

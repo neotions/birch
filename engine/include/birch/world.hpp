@@ -14,6 +14,8 @@
 namespace birch {
 
 using MaterialId = std::uint16_t;
+using VoxelTextureLayer = std::uint8_t;
+inline constexpr VoxelTextureLayer kMaxVoxelTextureLayer = 127;
 inline constexpr int kChunkSize = 32;
 inline constexpr int kSectionSize = 16;
 inline constexpr std::size_t kChunkVolume = 32U * 32U * 32U;
@@ -24,6 +26,7 @@ struct Material {
     bool solid{true};
     bool visible{true};
     bool liquid{false};
+    VoxelTextureLayer textureLayer{}; // Visual only. Zero selects the flat material color.
     [[nodiscard]] constexpr bool translucent() const noexcept { return liquid || color.a < 1.F; }
 };
 
@@ -33,6 +36,7 @@ class MaterialRegistry {
     MaterialRegistry();                // ID 0 is reserved for birch:air.
     MaterialId add(Material material); // Throws on duplicate/invalid definitions.
     const Material &material(MaterialId id) const;
+    void set_texture(MaterialId id, VoxelTextureLayer layer);
     const Material &operator[](MaterialId id) const {
         return material(id);
     }
@@ -104,6 +108,7 @@ struct Vertex {
     Vec3 normal;
     Color color;
     MaterialId material{};
+    std::uint8_t ambientShade{255}; // Visual only; fits existing alignment padding.
 };
 struct SectionMesh {
     SectionCoord section;
@@ -170,6 +175,8 @@ enum class QueryStatus { complete, missingWorld, invalid };
 struct RayQuery {
     QueryStatus status{QueryStatus::complete};
     std::optional<RayHit> hit;
+    std::optional<float> firstUnproved{}; // Distance at first missing/outside cell.
+    bool outsideWorld{};
 };
 
 // Single-owner-thread world. No SDL, Lua, renderer, or physics dependencies.

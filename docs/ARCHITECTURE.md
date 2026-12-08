@@ -1,145 +1,48 @@
-# Birch 0.0.1 architecture and boundaries
+# Birch engine contracts
 
-Birch begins with a finite native movement game that can be built, inspected and
-changed through files. The larger architectural direction is a small reusable
-engine vocabulary with bounded native operations, validated content and gameplay
-rules outside the engine. This document describes the implemented slice; future
-ideas are labeled explicitly.
+This is orientation for the Windows 0.5.6-alpha checkout, not a frozen SDK
+or proof that the demo host is already a fully general embedding surface.
+The [initial Fabric architecture](ARCHITECTURE_0_0_1.md) is a historical record.
 
-## Ownership and module boundaries
-
-| Module | Owns | Does not own |
+| Boundary | Engine | Demo or host |
 | --- | --- | --- |
-| `birch_world` | Materials, sparse voxel truth, bounded edits, section geometry | SDL, Jolt, Lua, persistence or streaming |
-| `birch_content` | Typed YAML loading, diagnostics and value-only Lua bridge | Rendering or physical body lifetime |
-| `birch_physics` | Jolt world, section colliders, capsule motor, probes | Camera presentation or gameplay score |
-| `birch_render` | SDL window/GPU lifetime, meshes, shaders, scene/UI draw | Authoritative collision or game rules |
-| `app/main.cpp` | Fabric session, input, fixed ticks, camera/HUD integration | A general ECS or editor framework |
-| `games/fabric` | Content, timer, ordered gates, pickups, score and respawn rules | Raw native world/physics pointers |
+| World identity and source | [World](../engine/include/birch/world.hpp) supplies sparse cells and guarded edits. [WorldDefinition](../engine/include/birch/world_scene.hpp) is the authored provider contract, not live session state. [WorldPlay](../engine/include/birch/world_play.hpp) owns the running simulation. | [Demo recipes](../games/birch_demo/world_catalog.hpp), pack selection, spawn, authored terrain, materials, flora, fauna and game rules. |
+| Terrain and views | [Column policy](../engine/include/birch/chunk_streamer.hpp) decides demand and tickets. [Column runtime](../engine/include/birch/column_runtime.hpp) schedules CPU builds and owns publication and collision readiness. [TerrainViews](../engine/include/birch/terrain_views.hpp) separates exact occupancy, navigation/cartography and exterior views. | Select the provider and presentation settings. Navigation may show a basin floor where exterior sees a roof; neither view replaces collision or exact voxel reads. |
+| Entity and gameplay | [Entity registry and facts](../engine/include/birch/entities.hpp), [item definitions](../engine/include/birch/world_items.hpp), [behavior](../engine/include/birch/behavior.hpp), [objectives](../engine/include/birch/objectives.hpp), mount/movement and effect execution. | Names, abilities, triggers, outcomes, loot and authored attack patterns. Use validated requests; UI actions and visuals are not authoritative state. |
+| Presentation | [Renderer](../engine/include/birch/render.hpp), [shared UI components](../engine/include/birch/ui_components.hpp), [animation](../engine/include/birch/animation.hpp), [audio](../engine/include/birch/audio.hpp). | Camera, input mapping, appearance, authored sounds, UI style and data views. The playable demo uses SDL3 GPU and Jolt in the native stack, not a second game-specific engine. |
 
-The six public conceptual families are identity/state, space/world,
-motion/contact, actions/changes, time/scheduling and presentation. They are a
-vocabulary for keeping boundaries coherent, not six inheritance hierarchies or a
-large ECS. The initial C++ headers expose only useful narrow pieces of that
-vocabulary. The Lua API is narrower still: six checked callbacks for this game's
-run lifecycle. It does not yet bind arbitrary entities, world edits, projectiles,
-abilities or a general scheduling service.
+## A frame and its terrain work
 
-## World state is separate from work size
+The host gathers input. CPU workers sample or decode columns, generate meshes
+and stage the results independently of the fixed simulation. The owner thread
+collects only current results, budgets GPU uploads and collider publication,
+then the 120 Hz world uses ready terrain for movement and applies game facts.
+The host builds presentation geometry and submits commands through SDL3 GPU.
+Graphical settings do not redefine authoritative terrain. The trace measures
+host wall phases, CPU time and renderer API waits; it is not direct GPU
+execution or display timing. See the [repeatable benchmark](RELEASE_0_5_5_0.md#vista-benchmark-protocol).
 
-- Storage chunks address `32 × 32 × 32` cells by signed integer coordinates
-- A uniform chunk stores one material ID with no dense cell array; a mixed chunk
-  uses a contiguous `uint16_t` array (65,536 cell-storage bytes)
-- Empty locations in Fabric's finite fully resident world are known air. The native
-  sparse mode can explicitly report unloaded cells. Outside-world is a third state
-- Rendering and collision use `16³` sections, with section-local geometry and a
-  world-space origin. Neighbor occupancy participates in boundary face generation
-- Material solidity and visibility are separate native properties. Collision
-  surfaces are derived from solidity, independently of visual material faces
+The [pack reader](../engine/include/birch/packed_world.hpp) mounts immutable
+`BIRCHWP1` base data over the game definition. A recipe revision is distinct
+from pack format version and game release version. Complete packs require their
+declared occupancy; Mini keeps an inherited footprint and XTREME intentionally
+uses deterministic authored data outside its baked area. Unavailable data is
+not an instruction to treat the world as air. Session edits and entity state
+are not durable multiplayer or save data.
 
-Negative coordinates use floor division and positive local remainders. Native
-reads expose status; convenience occupancy helpers treat missing/outside cells as
-air, so a caller needing a closed loading boundary must use the status-aware API.
-Queries never implicitly load or generate neighbors. The finite authored map
-loader is more restrictive than the underlying native coordinate domain.
+## Design rules worth defending
 
-### Edit contract
+- Give game objects identity and capabilities; do not make plants purely
+  renderer decorations. Streaming allocation, simulation frequency and mesh
+  batching are not entity identity.
+- Parallelize bounded, immutable work on CPU first. Keep storage, scheduling,
+  gameplay and presentation separate, and measure before changing budgets.
+- Let games declare rules and tuning; keep hot loops and state ownership in
+  native code. Fabric's Lua callbacks are its existing contract, not a claim
+  that Birch Demo's complete engine API is bound to Lua.
+- Believe evidence, not the name of a subsystem. The native host still
+  composes game-side systems, packs still use authored definitions, and
+  synchronous minimap refresh is a measured hazard. Verify these boundaries
+  rather than claiming perfect separation.
 
-`World::edit` accepts a bounded batch of cell/material writes, with optional
-expected-old-material guards. It validates the entire batch, prepares replacement
-storage and affected section meshes, then commits the new world revision. Failure
-returns a typed error without publishing partial voxel truth. Duplicate cell
-writes have ordered last-write semantics. A no-op does not bump the revision.
-
-Default budgets cover edit cell count, distinct chunks, rebuilt sections, resident
-chunks, and both transaction/resident visual and collision vertices. See
-`WorldLimits` in `engine/include/birch/world.hpp` for authoritative numeric defaults.
-These are synchronous finite operations on one owner thread. They are not a job
-queue, streaming system, infinite world or an asynchronous transaction ticket API.
-
-A successful edit invalidates prior mesh references. Consumers must adopt the
-matching revision. Jolt section replacement rejects stale revisions. Tests cover
-voxel-to-physics replacement, material solidity and removed colliders. The
-application currently builds a whole session on load/reload; it does not expose
-interactive terrain editing through Lua or claim a cross-subsystem async commit.
-
-## Identity, proximity and triggers
-
-The native `EntityRegistry` uses slot-plus-generation handles, bounded capacity,
-and spatial buckets separate from voxel chunks. A stale handle is rejected after
-despawn/reuse. A nearby query has result, examined-entity and bucket limits and
-reports invalid/incomplete results explicitly. It queries entity centers with
-inclusive spherical boundaries, filters tags, and returns stable sorted handles.
-
-`SphereTrigger` reports discrete enter/exit membership, including the next update
-after spawn, teleport or despawn. Optional hysteresis suppresses boundary chatter.
-An incomplete query does not invent exits. It is not swept pass-through detection.
-These reusable native helpers are tested independently; Fabric's authored gate
-and pickup checks currently operate directly on its small bounded content lists.
-
-## Motion and presentation
-
-Jolt owns physical contact. The player is a capsule motor with explicit dimensions,
-grounded acceleration/braking, air acceleration, gravity and collision-safe
-teleport. Jump speed derives from configured gravity and jump height. Coyote time
-and input buffering are movement rules with finite windows; they do not permit
-unlimited midair jumps. Steps, slope limits, wall/ceiling response and section seams
-have dedicated regression cases.
-
-Y is up, authoring distance is meters, and player/spawn/checkpoint poses describe
-feet position. Fabric schema 1 fixes a one-meter voxel and a 120 Hz simulation tick.
-Rendering has its own cadence. Long frame gaps do not trigger unlimited simulation
-catch-up; the run becomes practice when continuity is lost.
-
-First-person and follow modes share the same body and velocity. Follow camera uses
-native sphere sweeps for obstruction. Orbit is inspection, leaves the player's
-physical body in place, stops gameplay ticking and invalidates the timed run.
-Switching view is not permission to turn the physical player into a flying camera.
-
-## Content and Lua trust
-
-YAML is parsed and validated into typed structures before a session is published.
-Schema version 1 and game API version 1 are independent of engine version 0.0.1.
-Unknown/duplicate keys, unsupported tags/aliases, non-finite values, escaping paths,
-broken references and blocked spawn definitions produce diagnostics. No save
-format version exists because persistence is not implemented.
-
-Lua owns the timer, gate order, restart/respawn rules, score and run snapshot. The
-bridge passes copied values, validates outputs, and exposes no raw engine pointers.
-An allocation budget and instruction hook reduce accidental runaway scripts. The
-restricted libraries are **not a hostile-mod security boundary**. Trusted local
-packages are the only current supported trust model.
-
-F5 creates and validates a complete replacement. Success resets the session;
-rejected content retains the current session with an error. No arbitrary closure
-migration or native-code hot reload is promised. Exact callback definitions are
-in [the Fabric contract](../games/fabric/README.md).
-
-## Renderer and assets
-
-Rendering uses SDL3 GPU Vulkan (Windows/Linux) or Metal (macOS), shipped SPIR-V/MSL shaders, depth-tested voxel
-triangles and a small original raster-font HUD. Geometry, colors and decorative
-scene elements are original project content. There is no external model, texture,
-font or sound-asset dependency. Some course presentation remains in the host
-executable; not every visual element is currently data-driven.
-
-Vulkan and Metal shader paths are supplied; only Linux Vulkan has been executed
-in the current validation record. SDL's wider API does not
-make the game automatically supported on Metal or Direct3D. There is no current
-asset importer/cache pipeline, skeletal animation or audio system.
-
-## Next architectural increments, not current features
-
-1. Measure movement feel and performance on named target hardware; conduct real
-   human course playtests and fix concrete regressions
-2. Add an explicit game-facing bounded world-edit capability, with matching visible
-   and collidable revision adoption
-3. Earn asynchronous work, streaming and persistence with stale-result, memory,
-   queue and interrupted-write tests
-4. Prove reuse with a small second game and scheduled living-world example
-5. Add projectile/NPC helpers only when their movement/query/ownership contracts
-   are clear and covered by tests
-
-Networking, save migration, ecology, broad mod isolation, a graphical editor,
-controller/remapping support and cross-platform distribution remain future work.
-Seeded/repeatable scenarios do not imply deterministic simulation across hardware.
+The [review brief](RELEASE_0_5_6_1.md#independent-review) gives concrete paths and counterexamples.

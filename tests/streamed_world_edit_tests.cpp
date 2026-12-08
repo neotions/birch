@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "birch/column_runtime.hpp"
 #include "birch/content.hpp"
 #include "birch/world_play.hpp"
@@ -10,6 +11,7 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 using namespace std::chrono_literals;
 constexpr WorldBounds strip{{0,0,0},{128,64,64}};
 constexpr CellCoord leftCell{63,12,24}, rightCell{64,12,24}, sentinel{66,11,24};
@@ -18,7 +20,7 @@ constexpr Vec3 meters(double x,double y,double z) {
             static_cast<float>(z)*kWorldVoxelSize};
 }
 ColumnRuntimeConfig config_for_edits(StreamRadii radii, std::size_t slots, std::chrono::milliseconds delay=0ms) {
-    auto c = WorldPlay::default_config(WorldMode::laboratory);
+    auto c = birch_demo::demo_streaming_config(WorldMode::laboratory);
     c.radii = radii;
     c.spawn_visual_radius = 0;
     c.workers = 1;
@@ -46,7 +48,7 @@ float floor_below(PhysicsWorld &physics,int x) {
 }
 
 TEST(StreamedTerrainEdit, OccupancyIsLiveAndOldSupportingFloorSurvivesPreparation) {
-    WorldDefinition d(WorldMode::laboratory);
+    DemoWorldDefinition d(WorldMode::laboratory);
     PhysicsWorld physics;
     ColumnRuntime r(d,strip,physics,nullptr,config_for_edits({1,1,1},2,15ms));
     r.update_observer(leftCell);
@@ -100,7 +102,7 @@ TEST(StreamedTerrainEdit, OccupancyIsLiveAndOldSupportingFloorSurvivesPreparatio
 }
 
 TEST(StreamedTerrainEdit, UnloadedNeighborRetainsItsProceduralInteriorAcrossEditAndRejoin) {
-    WorldDefinition d(WorldMode::laboratory);
+    DemoWorldDefinition d(WorldMode::laboratory);
     PhysicsWorld physics;
     const auto solid = d.material(sentinel);
     ASSERT_NE(solid,0);
@@ -138,7 +140,7 @@ TEST(StreamedTerrainEdit, UnloadedNeighborRetainsItsProceduralInteriorAcrossEdit
 }
 
 TEST(StreamedTerrainEdit, DelayedNeighborDependsOnEditedHaloEvenWhenItsOwnCellsNeverChanged) {
-    WorldDefinition d(WorldMode::laboratory);
+    DemoWorldDefinition d(WorldMode::laboratory);
     PhysicsWorld physics;
     // Load only LEFT. Move the observer to RIGHT while retaining LEFT, then pump
     // exactly once. Dispatch runs last, so RIGHT is guaranteed to be in flight
@@ -169,7 +171,7 @@ TEST(StreamedTerrainEdit, DelayedNeighborDependsOnEditedHaloEvenWhenItsOwnCellsN
 }
 
 TEST(StreamedTerrainEdit, EmptyColliderCannotBeResurrectedByAnOlderNonemptyCompletion) {
-    WorldDefinition d(WorldMode::laboratory);
+    DemoWorldDefinition d(WorldMode::laboratory);
     PhysicsWorld physics;
     auto config=config_for_edits({0,0,1},2);
     config.collider_changes=1;
@@ -253,7 +255,7 @@ TEST(StreamedTerrainEdit, EmptyColliderCannotBeResurrectedByAnOlderNonemptyCompl
     EXPECT_TRUE(walker.teleport(meters(64.5,49.2,24.5)));
 }
 TEST(StreamedTerrainEdit, EditReceiptCannotCommitOrCancelAnotherBatchOrMount) {
-    WorldDefinition d(WorldMode::laboratory);
+    DemoWorldDefinition d(WorldMode::laboratory);
     PhysicsWorld physics;
     ColumnRuntime r(d,strip,physics,nullptr,config_for_edits({1,1,1},2));
     r.update_observer(leftCell);

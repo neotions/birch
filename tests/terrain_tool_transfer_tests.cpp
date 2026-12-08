@@ -11,10 +11,11 @@ constexpr ItemAttributeId wear{1};
 constexpr MaterialId earth{8};
 constexpr CellCoord west{63,12,24}, east{64,12,24}, untouched{66,12,24};
 
-ItemAttributes fresh() {
-    ItemAttributes values;
-    EXPECT_TRUE(values.define(wear, {0,20,20}));
-    return values;
+ItemInstanceAttributes fresh() {
+    static const auto schema = ItemAttributeSchema::create({
+        ItemAttributeSpec::scalar(wear, "test:durability", {0, 20, 20}, 0, true),
+    });
+    return ItemInstanceAttributes(schema);
 }
 
 // Deterministic owner-thread receipts for state-machine cases. Native Jolt,
@@ -66,7 +67,7 @@ class Terrain final : public TerrainToolWorld {
         phase = TerrainEditStatus::stale;
     }
 };
-auto left(TerrainToolInstance &t) { return t.attributes().get(wear)->current; }
+auto left(TerrainToolInstance &t) { return t.attributes().scalar_range(wear)->current; }
 
 TEST(TerrainToolTransfer, LastWearMovesTheExactCellAndTheCarriedBlockCanStillBePlaced) {
     Terrain world;

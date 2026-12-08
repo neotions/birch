@@ -12,6 +12,17 @@ constexpr LabPartitionPlacement kLabPartition{
      cell_corner({kPartitionX + 1, 23, kPartitionSouth})},
     cell_corner({kPartitionX, kLabFloor, kPartitionNorth}) + Vec3{0, 2.15F, 0},
     {Vec3{32.9F, 4.95F, 35.86F}, Vec3{31.47F, 4.95F, 35.86F}}};
+constexpr int kLightWest = 78, kLightNorth = 133, kLightSouth = 158;
+constexpr bool lighting_footprint(std::int64_t x, std::int64_t z) {
+    return x >= kLightWest && x < kLabWestWall && z >= kLightNorth && z < kLightSouth;
+}
+constexpr LabLightingPlacement kLabLighting{
+    LightingVolume{{{26.F, 3.99F, 44.33F}, {36.67F, 11.35F, 52.67F}}, .07F,
+      {PointLight{{31.8F, 6.5F, 46.05F}, 7.4F, {1.85F, .89F, .39F}},
+       PointLight{{31.8F, 6.5F, 50.9F}, 7.4F, {.47F, 1.00F, 1.85F}}}},
+    {Vec3{34.6F, 5.01F, 46.72F}, Vec3{34.6F, 5.01F, 49.15F}},
+    {36.02F, 4.04F, 47.94F},
+};
 constexpr float kLabLeverWall = kLabEastWall * kWorldVoxelSize - .04F;
 constexpr LabLeverPlacement kLabLever{{kLabLeverWall, 5.F, 8.80F}, {kLabLeverWall, 5.F, 9.72F}};
 static_assert(kLabShell.max.x <= kLaboratoryBounds.max.x &&
@@ -30,6 +41,9 @@ constexpr std::array kLabLandmarks{
     SceneLandmark{"Laboratory", "Reset", absolute_feet_at({126, kLabFloor, 93}), {}},
     SceneLandmark{"Laboratory", "Environment", absolute_feet_at({104, kLabFloor, 103}), {}},
     SceneLandmark{"Laboratory", "Terrain seam", kLabTerrainControl.controlFeet, {}},
+    SceneLandmark{"Laboratory", "Hit Lane", {34.65F, 4.03F, 35.96F}, {}},
+    SceneLandmark{"Laboratory", "Combat Room", {36.05F, 4.03F, 39.2F}, {}},
+    SceneLandmark{"Laboratory", "Lighting Chamber", kLabLighting.viewer, {}},
     kLabShovelMark,
 };
 
@@ -70,6 +84,7 @@ constexpr std::array kLabSigns{
     SceneSign{{"Stride", lab_pad_plate(kLabPads[3].position)}, "Longer speed boost"},
     SceneSign{{"Surge", lab_pad_plate(kLabPads[4].position)}, "Stronger speed boost"},
     SceneSign{{"Reset", lab_pad_plate(kLabPads[5].position)}, "Clears buffs and restores health and air"},
+    SceneSign{{"Lighting Chamber", lab_plate(kLabWestWall, 149)}, "Warm and cool point lights"},
     kLabCaveSign,
 };
 
@@ -79,7 +94,7 @@ constexpr bool environment_footprint(std::int64_t x, std::int64_t z) {
 
 bool lab_inside(CellCoord p) {
     return kLabShell.contains(p) &&
-           (p.x >= kLabWestWall || p.z < 88 || environment_footprint(p.x, p.z));
+           (p.x >= kLabWestWall || p.z < 88 || environment_footprint(p.x, p.z) || lighting_footprint(p.x, p.z));
 }
 
 bool breath_basin(std::int64_t x, std::int64_t z) {
@@ -127,7 +142,20 @@ MaterialId lab_voxel(CellCoord p) {
                        z == kLabShell.min.z || z == kLabShell.max.z - 1 ||
                        (x < kLabWestWall && z == 87);
     const bool environmentDoor = z >= 99 && z < 109 && y < 23;
-    const bool west = x == kLabWestWall && !environmentDoor && !(z >= 19 && z < 40 && y < 23);
+    const bool lightingDoor = z >= 141 && z < 149 && y < 23;
+    const bool west = x == kLabWestWall && !environmentDoor && !lightingDoor && !(z >= 19 && z < 40 && y < 23);
+    if (lighting_footprint(x, z)) {
+        if (x == kLightWest || z == kLightNorth || z == kLightSouth - 1)
+            return y == 18 ? labTile : labPanel;
+        if (y == kLabFloor - 1)
+            return x == 106 ? labMark : labFloor;
+        const bool sample = (z >= 137 && z < 141) || (z >= 144 && z < 148) || (z >= 151 && z < 155);
+        // Three identical stepped samples reveal tint, falloff and surface orientation.
+        if (sample && x >= 87 && x < 92 && y >= kLabFloor && y < kLabFloor + 4)
+            return y == kLabFloor ? labTile : labPanel;
+        if (sample && x >= 92 && x < 94 && y == kLabFloor)
+            return labPanel;
+    }
     const bool environmentWall = environment && (x == kEnvironmentWest || z == kEnvironmentSouth - 1 ||
         (x == kPartitionX && !(z >= kPartitionNorth && z < kPartitionSouth && y < 23)));
     const bool leapDoor = z >= 35 && z < 49;
@@ -142,6 +170,10 @@ MaterialId lab_voxel(CellCoord p) {
         }
         return y == 17 || y == 18 ? labMark : labPanel;
     }
+    // A tiled backstop for the three practice dummies; circulation stays
+    // open on both sides of the short wall.
+    if (x == 97 && z >= 111 && z <= 123 && y >= kLabFloor && y < 21)
+        return y == 20 ? labMark : labPanel;
     const auto floor = lab_floor(x, z);
     if (y < floor - 1)
         return stone;

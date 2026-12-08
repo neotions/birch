@@ -68,6 +68,15 @@ void WorldSoundFacts::movement(std::uint64_t tick, Vec3 feet, Vec3 travel, bool 
 
 bool WorldSoundFacts::call_due(std::uint64_t tick) const { return tryCall_ || tick >= callAt_; }
 
+void WorldSoundFacts::item_action(std::uint64_t tick, Vec3 position, SoundCue cue) {
+    if (cue != SoundCue::none && cue < SoundCue::count)
+        emit(tick, cue, SoundCue::none, position, 1.F);
+}
+
+void WorldSoundFacts::hit_confirm(std::uint64_t tick, Vec3 position) {
+    emit(tick, SoundCue::hitConfirm, SoundCue::none, position, 1.F);
+}
+
 void WorldSoundFacts::call(std::uint64_t tick, std::uint64_t source, Vec3 position) {
     emit(tick, SoundCue::loon, SoundCue::none, position, 1.F, source);
     callAt_ = tick + 7800 + (tick * 17U + source) % 3600;

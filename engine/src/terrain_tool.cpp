@@ -1,5 +1,7 @@
 #include "birch/terrain_tool.hpp"
 
+#include <type_traits>
+
 namespace birch {
 namespace {
 
@@ -76,7 +78,8 @@ TerrainToolStatus TerrainToolInstance::advance(TerrainToolWorld &world, bool eli
         return status_ = TerrainToolStatus::timedOut;
     }
 
-    // Prepare the trivially assignable item state *before* asking for the
+    static_assert(std::is_nothrow_copy_assignable_v<ItemInstanceAttributes>);
+    // Prepare the nothrow-assignable item state *before* asking for the
     // irreversible world publication. No callbacks/reads of item state may
     // interleave this owner's terrain commit and assignment.
     auto after = attributes_;

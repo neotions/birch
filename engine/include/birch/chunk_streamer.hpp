@@ -15,6 +15,11 @@ constexpr ColumnCoord columnOf(CellCoord cell) {
     return {floorDiv(cell.x, kColumnWidth), floorDiv(cell.z, kColumnWidth)};
 }
 
+struct ColumnWindow {
+    // Half-open column coordinates. This is demand, not guaranteed residency.
+    ColumnCoord min, max;
+};
+
 struct StreamRadii {
     int ready = 2, prefetch = 4, retain = 5;
 };
@@ -39,6 +44,7 @@ class ChunkStreamer {
     void abandon(ChunkRequest request);
     [[nodiscard]] bool resident(ColumnCoord column) const;
     [[nodiscard]] std::size_t pendingCount() const;
+    [[nodiscard]] std::optional<ColumnWindow> prefetch_window() const noexcept;
 
   private:
     struct Entry {

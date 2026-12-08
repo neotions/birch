@@ -79,7 +79,10 @@ ColumnResult build(const WorldDefinition &definition, ChunkRequest request, std:
                 const auto append = [&](std::size_t triangle) {
                     for (std::size_t i = triangle; i < triangle + 3; ++i) {
                         const auto &v = section.vertices.at(section.indices[i]);
-                        result.vertices.push_back({v.position + section.origin, v.normal, v.color});
+                        const auto layer = definition.materials()[v.material].textureLayer;
+                        result.vertices.push_back({v.position + section.origin,
+                            encode_voxel_face(v.normal, layer, static_cast<float>(v.ambientShade) / 255.F),
+                            v.color});
                     }
                 };
                 // Each voxel face uses one opacity. Keep triangles with the
@@ -183,6 +186,18 @@ class ColumnWorkers {
         return std::nullopt;
     }
 
+    ColumnQueueSnapshot queue_snapshot() const {
+        std::lock_guard lock(mutex_);
+        ColumnQueueSnapshot snapshot;
+        for (const auto &slot : slots_)
+            switch (slot.state) {
+            case State::queued: ++snapshot.queued; break;
+            case State::working: ++snapshot.working; break;
+            case State::done: ++snapshot.done; break;
+            case State::free: break;
+            }
+        return snapshot;
+    }
     std::size_t count() const {
         std::lock_guard lock(mutex_);
         return static_cast<std::size_t>(
@@ -455,6 +470,22 @@ struct ColumnRuntime::Impl {
         }
     }
 
+    void record_build(const ColumnResult &result) {
+        ++stats.accepted_results;
+        stats.sample_ms += result.column.sample_ms;
+        stats.mesh_ms += result.column.mesh_ms;
+        stats.packing_ms += result.packing_ms;
+        stats.build_ms = stats.sample_ms + stats.mesh_ms + stats.packing_ms;
+        const auto &source = result.column.source_timing;
+        auto &total = stats.packed_source_total;
+        total.pin_ms += source.pin_ms;
+        total.read_ms += source.read_ms;
+        total.decode_ms += source.decode_ms;
+        total.cache_hits += source.cache_hits;
+        total.cache_misses += source.cache_misses;
+        total.encoded_bytes += source.encoded_bytes;
+    }
+
     void collect() {
         while (auto ready = workers.take_result()) {
             if (ready->replacement) { receive_edit(std::move(*ready)); continue; }
@@ -465,10 +496,7 @@ struct ColumnRuntime::Impl {
             }
             if (ready->error)
                 std::rethrow_exception(ready->error);
-            stats.sample_ms += ready->column.sample_ms;
-            stats.mesh_ms += ready->column.mesh_ms;
-            stats.packing_ms += ready->packing_ms;
-            stats.build_ms = stats.sample_ms + stats.mesh_ms + stats.packing_ms;
+            record_build(*ready);
             staging.push_back({std::move(*ready)});
         }
     }
@@ -810,6 +838,30 @@ RayQuery ColumnRuntime::visible_ray(Vec3 origin, Vec3 direction, float max_dista
             const auto &material = impl_->definition.materials()[id];
             return material.visible && !material.liquid;
         });
+}
+
+RayQuery ColumnRuntime::solid_ray(Vec3 origin, Vec3 direction, float max_distance) const {
+    if (!finite(origin) || !finite(direction) || !std::isfinite(max_distance) ||
+        max_distance < 0.F || max_distance > 32.F ||
+        std::abs(origin.x) > 100000.F || std::abs(origin.y) > 4096.F ||
+        std::abs(origin.z) > 100000.F)
+        return {QueryStatus::invalid, {}};
+    const CellCoord initial{static_cast<std::int64_t>(std::floor(origin.x / kWorldVoxelSize)),
+                            static_cast<std::int64_t>(std::floor(origin.y / kWorldVoxelSize)),
+                            static_cast<std::int64_t>(std::floor(origin.z / kWorldVoxelSize))};
+    return detail::ray_cells(origin, direction, max_distance, kWorldVoxelSize, initial,
+                             [this](CellCoord cell) { return read_terrain(cell); },
+                             [this](MaterialId id) { return impl_->definition.materials()[id].solid; });
+}
+
+std::optional<ColumnWindow> ColumnRuntime::prefetch_window() const noexcept {
+    return impl_->policy.prefetch_window();
+}
+
+ColumnQueueSnapshot ColumnRuntime::queue_snapshot() const {
+    auto result = impl_->workers.queue_snapshot();
+    result.staged = impl_->staging.size();
+    return result;
 }
 
 ColumnRuntimeStats ColumnRuntime::stats() const {

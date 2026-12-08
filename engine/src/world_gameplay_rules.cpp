@@ -48,8 +48,10 @@ bool apply_world_item(EntityRegistry &entities, EntityHandle actor, const Player
     if (item.durationTicks != 0 &&
         !entities.applyEffect(actor, {item.id, item.name, Attribute::move, item.moveMultiplier, item.durationTicks}, tick))
         return false;
+    const bool cured = !item.cureEffect.empty() && entities.removeEffect(actor, item.cureEffect);
     entities.changeHealth(actor, item.restoreHealth);
-    return true;
+    // Do not consume a cure-only item when its named effect is absent.
+    return cured || item.cureEffect.empty() || item.restoreHealth > 0.F || item.durationTicks != 0;
 }
 
 } // namespace birch

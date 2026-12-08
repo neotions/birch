@@ -1,5 +1,7 @@
 # PR #7 review and wiki audit
 
+> Historical PR review; not a current defect inventory. See [0.5.6.1 review summary](../docs/RELEASE_0_5_6_1.md#independent-review).
+
 Scope: static source review of [PR #7](https://github.com/neotions/birch/pull/7) at `9ef6bb89d91c62fa073ff2eb0dfbd960edab3e2f`, compared with `ec353ca58d1237ed71796ad5cf8322d91ba746da`. The PR reports 25 passing Windows Release tests and native/Wasm checks. No hosted Actions result or combined commit status was visible at review time. This is not a substitute for a fresh Windows run.
 
 ## Findings

@@ -1,73 +1,61 @@
 # Native World playtest
 
-Windows x64 is the primary play target. Build `world_playtest` with the
-`windows-release` preset and use the same launcher for the realm picker. Select Peaceful Realm, XTREME Mode, Mini, Mountain Vista, or The Laboratory.
+Windows x64 is the primary play target. Run
+`build/windows-release/Release/world_playtest.exe` for the picker, or launch
+using `py -3 scripts/run.py --world -- --mountain-vista`. For setup and fresh
+world packs see [Development](DEVELOPMENT.md#birch-world-and-mini).
 
-```powershell
-py -3 scripts/run.py --world
-py -3 scripts/run.py --world --mini
-```
-
-XTREME uses a fixed amplified terrain definition spanning 65,536 × 65,536 × 512 voxels. For a direct launch pass `--xtreme` or `--peaceful`. [Developer wiki](../wiki/Home.md)
-
-Mini shows the full World's four spawn-area columns at the same scale. It includes the
-Cove house, crossroads sign, birch, and farm plot. The full world has the three
-original road destinations, a spur to Birch Pond, and the high Spruce Basin road. Use `--build-dir` when
-launching an explicitly configured CMake build tree.
-
-The realm picker has short descriptions and uses the 1-5 shortcuts. Escape dims the
-scene behind a translucent settings card; native uses the existing UI pass with no
-blur pass, while the browser uses a small backdrop blur where supported. Mouse and
-keyboard use the same native rows; the darkened world remains visible behind them.
-
-For visual review, the same native draw paths can save either screen without an
-interactive window: use
-`world_playtest --capture-menu picker --capture picker.bmp` or
-`world_playtest --mini --capture-menu pause --capture pause.bmp`.
-Use `--capture-menu confirm` for the return confirmation and
-`--capture-pond shore`, `underwater`, `creek`, or `loon-dive` for the water views.
-Use `--mini --capture-resident Echo --capture echo.bmp` to frame a spawn-area resident.
-Use SDL's offscreen driver on a machine with a supported GPU backend.
+| World | Launch flag | What to try |
+| --- | --- | --- |
+| Peaceful Realm | `--peaceful` | Crossroads, pond and creek, plants and resident animals |
+| XTREME Mode | `--xtreme` | Large deterministic terrain outside the baked spawn area |
+| Mini | `--mini` | Four playable crossroads columns, inherited terrain around the boundary |
+| Mountain Vista | `--mountain-vista` | Elevated deck, meadow runway, one-seat plane, ridge and zipline |
+| The Laboratory | `--laboratory` | Controlled movement, attribute, item, lighting and terrain test chambers |
+| Hazardous Realm | `--hazardous` | Dense nocturnal rainforest, environmental hazards and the flashlight |
+| Dangerous Realm | `--dangerous` | Cavern encounters, wand, items and the page objective |
 
 | Control | Action |
 | --- | --- |
-| W, A, S, D and mouse | Walk and look |
-| Space | Jump on land. Hold to ascend while swimming. |
-| C | Hold to dive while swimming. Release to float back toward the surface. |
-| Crosshair | Read the name of a plant, actor, item, or landmark. Sign blades show destinations. |
-| F / west face button | Interact with the target, such as watering a plot, picking up a berry, or flipping a lever |
-| Q / right shoulder | Use the held item |
-| Left-click during play | Use the selected Action Bar item |
-| Mouse wheel | Select an Action Bar slot |
-| Left Alt + left-click a slot | Use that slot's item |
-| Left- or right-click an item in the Bag | Use the item's default action |
-| M / controller View or Back | Toggle the north-up map |
-| B / controller north face button | Toggle the bag |
-| R | Return to the realm spawn once its collision is ready |
-| [ and ] | Adjust field of view |
-| F3 | Show frame-time diagnostics |
-| F6 | Start or stop a CSV play trace |
-| F7 | Add a reference marker to the active trace |
-| Escape | Pause and release the mouse, or resume |
+| W/A/S/D, mouse | Move and look; hold Shift to sprint |
+| Space / C | Jump; in water, hold Space to rise or C to dive |
+| F / west face button | Pick up or interact with the aimed target |
+| Left-click, right-click | Primary or contextual/secondary action, as supported by the item |
+| Number keys or mouse wheel | Select a hotbar slot; hold Left Alt to use the hotbar pointer |
+| M / B | Map / Bag where enabled |
+| Esc, then F8 | Pause, then return to the picker with confirmation; re-entry begins fresh |
+| F3, then F4 | Diagnostics, then toggle the sky outline of the prefetch window |
+| F6 / F7 | Start or save trace / add a marker |
 
-F6 saves to `artifacts/world-traces`. The HUD and console show the filename.
-Open the CSV to find F7 markers and see the player position, camera, hovered
-entity, garden state, and streaming measurements at those moments. To select a
-filename at launch, pass `--trace PATH` to World. An existing file is preserved.
+The actionable pickup prompt uses a keyboard or controller key hint and only
+appears on a valid target. The cyan outline is new-detail demand, not resident
+terrain, collision or the far clip. Graphics quality controls detail radius;
+view distance is independent. Adjust world-specific settings from the pause menu.
+The Windows alpha diagnostics console supports C to copy errors when shown.
 
-Hold either Shift key to sprint. Escape pauses and dims the scene. While paused,
-click the settings rows or use their displayed shortcuts. Press 2 to enter
-a custom WIDTHxHEIGHT and 5 to type a vertical FOV. Enter applies the edit.
-The F6 and F7 rows start, save and mark CSV traces. Use **Return to Main Menu**
-or F8 to leave the world. Choose **No** or press Escape to stay. Choose **Yes**
-to save an active trace and reopen the world picker in the same window. Entering
-a world starts again at its original spawn with fresh session state. Preferences
-stay across realms and restarts. The native picker and pause menu support D-pad
-navigation, the south face button to confirm, and the east face button to go back.
-The left and right sticks move and look. Start pauses and resumes.
+### Mountain Vista flight
 
-See [the Laboratory buff rooms](RELEASE_0_4_2.md) for the expanded Lab and reset pad.
-The [0.4 playtest notes](RELEASE_0_4_0.md#040-alpha-playtest) cover drowning, consumables, and profile location.
+From the deck, follow the meadow toward the airfield. Aim at the parked plane
+and press **F** to board. Hold **W** to power up, steer with the **mouse**, roll
+with **A/D**, and hold **right-click** to orbit without steering. Release W to
+glide, or to brake once on the runway. F dismounts only at a safe stop.
+Use the [automated flight benchmark](RELEASE_0_5_5_0.md#f3-and-stage-timings)
+rather than repeatedly flying a manual route for performance comparisons.
+
+### Traces and visual checks
+
+F6 writes to the development assets' `artifacts/world-traces/`; the HUD and
+console show the filename. To choose a fresh file explicitly, pass
+`--trace PATH`. F7 adds numbered markers. In the full trace, a row timestamp
+follows frame work; the gap between rows includes the previous row's write
+and pacing. Legacy `frame_ms` uses a different checkpoint. See
+[trace fields and interpretation](RELEASE_0_5_5_0.md#f3-and-stage-timings).
+A terrain upload byte count is not total VRAM and CPU submission is not display time.
+
+For an isolated native visual check pass `--laboratory --capture-lab pickup
+--capture pickup.bmp`, or use `--capture-lab bag` for the actual inventory card.
+Use `--capture-menu picker --capture picker.bmp` to inspect the picker.
+See [Verification](TESTING.md) for tests versus hands-on evidence.
 
 ## Birch Pond
 

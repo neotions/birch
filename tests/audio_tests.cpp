@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "birch/audio.hpp"
 #include "birch/world_play.hpp"
 
@@ -6,11 +7,13 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <thread>
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 const std::filesystem::path assets = std::filesystem::path(BIRCH_SOURCE_DIR) / "engine/assets";
 
 bool settle(WorldPlay &world) {
@@ -79,6 +82,51 @@ TEST(AudioFacts, MatchesWalkSprintAndWadeCadence) {
     check(5.6F, false, 2.30F);
     check(10.15F, false, 3.30F);
     check(4.62F, true, 1.78F);
+}
+
+TEST(AudioMixer, HitConfirmationIsCenteredDryAndUsesEffectsLevel) {
+    const auto clip = assets.parent_path().parent_path() / "games/birch_demo/audio/hit-confirm.wav";
+    const auto render = [&](bool submerged, bool paused, float effects) {
+        AudioMixer mix(assets, {}, clip);
+        mix.publish({.session = 1, .tick = 6, .submerged = submerged, .paused = paused},
+                    {.master = 1.F, .effects = effects, .ambience = 0.F});
+        // Let the normal master-volume ramp settle before the transient.
+        std::array<float, 8192> pcm{};
+        mix.render(pcm);
+        ASSERT_TRUE(mix.enqueue({1, 6, 0, {100.F, 0.F, 0.F}, SoundCue::hitConfirm}));
+        mix.render(pcm);
+        if (paused || effects == 0.F) {
+            EXPECT_EQ(peak(pcm), 0.F);
+        } else {
+            EXPECT_EQ(mix.diagnostics().mixedEvents, 1U);
+            EXPECT_EQ(mix.diagnostics().lastMixedCue, SoundCue::hitConfirm);
+            EXPECT_GT(peak(pcm), .25F);
+            EXPECT_LT(peak(pcm), .8F);
+            for (std::size_t i = 0; i < pcm.size(); i += 2)
+                EXPECT_FLOAT_EQ(pcm[i], pcm[i+1]);
+        }
+    };
+    render(false, false, 1.F);
+    render(true, false, 1.F);
+    render(false, true, 1.F);
+    render(false, false, 0.F);
+}
+
+TEST(AudioMixer, RegisteredItemActionAssetPlaysOnlyItsSlot) {
+    const auto path = assets.parent_path().parent_path() / "games/birch_demo/audio/wand-release.wav";
+    const std::array clips{AudioActionAsset{SoundCue::gameAction1, path}};
+    AudioMixer mixer(assets, {}, {}, clips);
+    mixer.publish({.session = 1, .tick = 6}, {.master = 1.F, .effects = 1.F, .ambience = 0.F});
+    std::array<float, 8192> pcm{};
+    mixer.render(pcm);
+    ASSERT_TRUE(mixer.enqueue({1, 6, 0, {}, SoundCue::gameAction2}));
+    mixer.render(pcm);
+    EXPECT_EQ(peak(pcm), 0.F);
+    ASSERT_TRUE(mixer.enqueue({1, 6, 0, {}, SoundCue::gameAction1}));
+    mixer.render(pcm);
+    EXPECT_EQ(mixer.diagnostics().mixedEvents, 1U);
+    EXPECT_EQ(mixer.diagnostics().lastMixedCue, SoundCue::gameAction1);
+    EXPECT_GT(peak(pcm), .19F);
 }
 
 TEST(AudioMixer, PansActualPcmAndKeepsUiDry) {
@@ -158,7 +206,7 @@ TEST(AudioWorld, SameJoltReplayWithOutputDisabledUnavailableAndMixing) {
     EXPECT_FALSE(open_audio_device(mix));
     std::array<float, 800> pcm{};
     for (auto mode : {WorldMode::mini, WorldMode::peaceful}) {
-        WorldPlay silent(mode), unavailable(mode), mixed(mode);
+        DemoWorldPlay silent(mode), unavailable(mode), mixed(mode);
         unavailable.enable_sound(1);
         mixed.enable_sound(2);
         for (auto *world : {&silent, &unavailable, &mixed}) {
@@ -200,7 +248,7 @@ TEST(AudioWorld, SameJoltReplayWithOutputDisabledUnavailableAndMixing) {
 }
 
 TEST(AudioWorld, FlowShoreAndTheActualSurfacedLoon) {
-    WorldPlay play(WorldMode::peaceful);
+    DemoWorldPlay play(WorldMode::peaceful);
     play.enable_sound(9);
     play.teleport(play.definition().landmarks()[3].position);
     ASSERT_TRUE(settle(play));
@@ -248,12 +296,12 @@ TEST(AudioWorld, FlowShoreAndTheActualSurfacedLoon) {
     while (auto event = play.sound_facts()->pop())
         splashes += event->cue == SoundCue::splash;
     EXPECT_EQ(splashes, 1U);
-    const WorldDefinition mini(WorldMode::mini);
+    const DemoWorldDefinition mini(WorldMode::mini);
     EXPECT_TRUE(mini.shore_sounds().empty());
 }
 
 TEST(AudioMixer, DirtSoftensTheScratchWithoutMutingContact) {
-    const WorldDefinition world(WorldMode::peaceful);
+    const DemoWorldDefinition world(WorldMode::peaceful);
     const auto path = world.materials().find("world:path");
     const auto ground = world.materials().find("world:ground");
     const auto stone = world.materials().find("world:stone");
@@ -309,6 +357,64 @@ TEST(AudioMixer, CreekIsLocalAndLeavesQuietGaps) {
     EXPECT_GT(drop.second, .012F);
     EXPECT_EQ(observe(SoundCue::creek, 8.F).second, 0.F);
     EXPECT_EQ(observe(SoundCue::drop, 6.F).second, 0.F);
+}
+
+TEST(AudioMixer, GameLoopsReuseSpatialAmbienceAndStopAtSessionExit) {
+    // A small constant clip makes the test independent of game asset authoring.
+    AudioMixer mixer(assets, {{1, 20.F, std::vector<float>(96, .4F)}});
+    SoundSnapshot snapshot{};
+    snapshot.session = 27;
+    snapshot.sources[0] = {81, {4, 0, 0}, SoundCue::none, .5F, 1};
+    snapshot.count = 1;
+    mixer.publish(snapshot, {});
+    std::array<float, 2 * 8192> pcm{};
+    mixer.render(pcm);
+    const auto right = pcm.back();
+    const auto left = pcm[pcm.size() - 2];
+    EXPECT_GT(right, .035F);
+    EXPECT_GT(right, left * 3.F);
+    EXPECT_EQ(mixer.diagnostics().mixedVoices, 1U);
+    EXPECT_EQ(mixer.diagnostics().mixedEvents, 0U);
+    EXPECT_EQ(mixer.diagnostics().clipping, 0U);
+
+    // Match the standard ambience control, including attenuation in menus.
+    snapshot.paused = true;
+    mixer.publish(snapshot, {});
+    mixer.render(pcm);
+    EXPECT_NEAR(pcm.back(), right * .27F, .0003F);
+    snapshot.session = 0;
+    mixer.publish(snapshot, {});
+    mixer.render(pcm);
+    mixer.render(pcm);
+    EXPECT_EQ(peak(pcm), 0.F);
+    EXPECT_EQ(mixer.diagnostics().mixedVoices, 0U);
+}
+
+TEST(AudioMixer, GameLoopIDsAndPCMHaveFixedBounds) {
+    AudioMixer standard(assets);
+    AudioMixer mixer(assets, {
+        {1, 24.F, std::vector<float>(96, .1F)},
+        {1, 24.F, std::vector<float>(120, .3F)}, // duplicate; first wins
+        {2, 24.F, {0.F, std::numeric_limits<float>::quiet_NaN()}},
+        {3, 0.F, {0.F, 1.F}},
+        {4, 24.F, std::vector<float>(kAudioLoopMaxFrames + 1, 0.F)},
+        {5, 24.F, {0.F, 1.F}},
+    });
+    EXPECT_EQ(mixer.decoded_bytes() - standard.decoded_bytes(), 96 * sizeof(float));
+    SoundSnapshot snapshot{};
+    snapshot.session = 11;
+    snapshot.sources[0] = {1, {28, 0, 0}, SoundCue::none, .5F, 1}; // valid but beyond the clip's range
+    snapshot.sources[1] = {2, {}, SoundCue::none, .5F, 2};
+    snapshot.sources[2] = {3, {}, SoundCue::none, .5F, 3};
+    snapshot.sources[3] = {4, {}, SoundCue::none, .5F, 4};
+    snapshot.sources[4] = {5, {}, SoundCue::none, .5F, 5};
+    snapshot.sources[5] = {6, {}, SoundCue::creek, .5F, 1}; // ambiguous selector
+    snapshot.count = 6;
+    mixer.publish(snapshot, {});
+    std::array<float, 512> pcm{};
+    mixer.render(pcm);
+    EXPECT_EQ(peak(pcm), 0.F);
+    EXPECT_EQ(mixer.diagnostics().mixedVoices, 0U);
 }
 
 TEST(AudioMixer, OfflineBaseline) {

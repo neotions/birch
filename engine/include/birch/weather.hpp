@@ -1,6 +1,7 @@
 #pragma once
 
 #include "birch/draw_vertex.hpp"
+#include "birch/lighting.hpp"
 
 #include <array>
 #include <cstdint>
@@ -25,7 +26,8 @@ struct WorldCalendar {
 struct Atmosphere {
     std::array<float, 4> sun{}, horizon{}, zenith{}, key{}, ambient{};
 };
-[[nodiscard]] Atmosphere sample_atmosphere(float solarHour, float cycleWeight) noexcept;
+[[nodiscard]] Atmosphere sample_atmosphere(float solarHour, float cycleWeight,
+                                           AtmosphereLighting lighting = {}) noexcept;
 
 enum class CloudType { cumulus, stratus, cirrus };
 inline constexpr int kWeatherTile = 640;

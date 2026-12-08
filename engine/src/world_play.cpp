@@ -111,56 +111,37 @@ std::optional<float> intersect(Aabb box, Vec3 start, Vec3 direction, float far) 
     }
     return near;
 }
+// A retention square cannot contain more columns than the mounted window.
+std::size_t scene_entity_capacity(const WorldDefinition &definition, WorldBounds bounds, int retain) {
+    const auto lower = columnOf(bounds.min);
+    const auto upper = columnOf({bounds.max.x - 1, 0, bounds.max.z - 1});
+    const auto span = static_cast<std::int64_t>(retain) * 2 + 1;
+    const auto x = std::min(span, upper.x - lower.x + 1);
+    const auto z = std::min(span, upper.z - lower.z + 1);
+    const auto grass = definition.has_garden()
+        ? (2 * kGrassColumnRadius + 1) * (2 * kGrassColumnRadius + 1) * kMaxGrassTuftsPerColumn
+        : 0U;
+    return 64U + static_cast<std::size_t>(x * z) * definition.plant_capacity() +
+           grass + definition.residents().size();
+}
 } // namespace
 
-ColumnRuntimeConfig WorldPlay::default_config(WorldMode mode) {
-    ColumnRuntimeConfig config;
-    if (mode == WorldMode::laboratory) {
-        // The roof, floor and walls put several full surfaces in the same column.
-        // The worker must hold both the indexed mesh and its packed draw vertices.
-        config.column_bytes = 24U * 1024U * 1024U;
-        config.resident_bytes = 192U * 1024U * 1024U;
-        config.gpu_bytes = 160U * 1024U * 1024U;
-    }
-    if (mode == WorldMode::xtreme || mode == WorldMode::mountainVista) {
-        // A taller column can expose more faces in the same footprint.
-        // Keep the same workers, residency radii and per-frame upload/collider caps.
-        config.column_bytes = 24U * 1024U * 1024U;
-        config.resident_bytes = 384U * 1024U * 1024U;
-        config.gpu_bytes = 256U * 1024U * 1024U;
-    }
-    return config;
-}
-
-WorldPlay::WorldPlay(bool mini, ColumnVisuals *visuals, ColumnRuntimeConfig config)
-    : WorldPlay(mini ? WorldMode::mini : WorldMode::peaceful, visuals, config) {}
-
-WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals)
-    : WorldPlay(mode, visuals, default_config(mode)) {}
-
-WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig config,
-                     PlayerContent content)
-    : definition_(mode),
-      terrain_(definition_, mode == WorldMode::mini ? scene_bounds(true) : definition_.bounds(),
+WorldPlay::WorldPlay(WorldDefinition definition, ColumnVisuals *visuals, ColumnRuntimeConfig config,
+                     PlayerContent content, std::optional<WorldBounds> window)
+    : definition_(std::move(definition)),
+      terrain_(definition_, window.value_or(definition_.bounds()),
                physics_, visuals, config),
       pendingSpawn_(definition_.spawn()),
-      // The terrain policy already validated the radius. Bound slots by the same
-      // retention window rather than the total number of plants in the world.
-      entities_((definition_.amplified() || definition_.laboratory())
-                    ? 64U
-                    : 64U +
-                          static_cast<std::size_t>((2 * config.radii.retain + 1) *
-                                                   (2 * config.radii.retain + 1)) *
-                              kMaxPlantsPerColumn +
-                          (definition_.has_garden()
-                               ? (2 * kGrassColumnRadius + 1) * (2 * kGrassColumnRadius + 1) *
-                                     kMaxGrassTuftsPerColumn
-                               : 0U) +
-                          definition_.residents().size()),
+      // terrain_ already validated the radius and mounted bounds.
+      entities_(scene_entity_capacity(definition_, window.value_or(definition_.bounds()),
+                                      config.radii.retain)),
       content_(std::move(content)), residentFigures_(definition_.residents().size()) {
-    figures_.reserve(definition_.npcs().size() + residentFigures_.size() + 12);
+    const auto residents = definition_.residents();
+    for (std::size_t i = 0; i < residents.size(); ++i)
+        residentsByHome_[columnOf(residents[i].home)].push_back(i);
+    figures_.reserve(definition_.npcs().size() + (definition_.has_test_fixtures() ? 32U : 12U));
     register_world_death_rule(gameplayRules_);
-    const auto playerTags = kWorldMortalTag | (definition_.laboratory() ? labParticipant : 0U);
+    const auto playerTags = kWorldMortalTag | (definition_.has_test_fixtures() ? labParticipant : 0U);
     player_ = entities_.spawn({*pendingSpawn_, playerTags});
     if (!entities_.attachHealth(player_, content_.health))
         throw std::invalid_argument("Invalid player health attributes");
@@ -203,6 +184,11 @@ WorldPlay::WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig
                     toggle_laboratory_partition(actor);
                 });
         });
+    }
+    if (definition_.has_test_fixtures()) {
+        install_lab_hits();
+        install_lab_combat();
+        install_laboratory_lighting();
     }
     if (const auto station = definition_.laboratory_terrain_control())
         install_terrain_control(*station);
@@ -255,6 +241,7 @@ bool WorldPlay::grounded() const {
 }
 
 void WorldPlay::teleport(Vec3 feet) {
+    clear_mount();
     if (sound_)
         sound_->reset_contact();
     terrain_.update_observer(cell_at(feet));
@@ -267,11 +254,130 @@ void WorldPlay::teleport(Vec3 feet) {
 
 void WorldPlay::return_to_spawn() {
     if (player_dead()) {
-        if (!definition_.laboratory())
+        if (!definition_.has_test_fixtures())
             return;
         resetLaboratoryOnArrival_ = true;
     }
     teleport(definition_.spawn());
+}
+
+namespace {
+constexpr float mountTransferReach = 3.25F;
+constexpr float mountMaxStep = .50F;
+}
+
+bool WorldPlay::valid_mount_position(Vec3 position) const noexcept {
+    constexpr float limit = 100000.F; // PhysicsWorld's local-space limit.
+    return finite(position) && std::abs(position.x) <= limit && std::abs(position.y) <= limit &&
+           std::abs(position.z) <= limit && definition_.bounds().contains(cell_at(position));
+}
+
+std::optional<EntityHandle> WorldPlay::mounted_on() const noexcept {
+    if (!mounted_ || player_dead() || entity_dead(mounted_->carrier) ||
+        !entities_.alive(mounted_->carrier))
+        return {};
+    return mounted_->carrier;
+}
+
+void WorldPlay::clear_mount() noexcept {
+    if (!mounted_)
+        return;
+    mounted_.reset();
+    camera_ = {};
+    if (sound_)
+        sound_->reset_contact();
+}
+
+bool WorldPlay::move_mounted_rider(Vec3 feet) {
+    const auto cfg = world_motor_config();
+    if (!valid_mount_position(feet) ||
+        !valid_mount_position(feet+Vec3{0.F,cfg.standing_height,0.F}) ||
+        !terrain_.allows_motion(position(),feet,cfg.radius+.02F) ||
+        !motor_->carry_to(feet))
+        return false;
+    if (!entities_.setPosition(player_,feet))
+        throw std::logic_error("World rider lost its simulation handle");
+    if (terrainTool_)
+        entities_.setPosition(terrainTool_->handle,feet);
+    terrain_.update_observer(cell_at(feet));
+    update_water_movement(feet);
+    update_camera_immersion();
+    return true;
+}
+
+bool WorldPlay::try_mount(EntityHandle carrier, Vec3 riderFeet) {
+    const auto *entity = entities_.get(carrier);
+    if (!ready() || mounted_ || player_dead() || !entity || carrier == player_ ||
+        entity_dead(carrier) || !valid_mount_position(entity->position) ||
+        !valid_mount_position(riderFeet) ||
+        lengthSquared(riderFeet-position()) > mountTransferReach*mountTransferReach ||
+        lengthSquared(riderFeet-entity->position) > mountTransferReach*mountTransferReach)
+        return false;
+    const auto offset = riderFeet-entity->position;
+    if (!move_mounted_rider(riderFeet))
+        return false;
+    mounted_ = MountedState{carrier,offset,{}};
+    knownMounts_.insert(carrier);
+    pendingItemCast_.reset();
+    camera_ = {};
+    update_camera_immersion();
+    if (sound_)
+        sound_->reset_contact();
+    return true;
+}
+
+bool WorldPlay::try_step_mount(EntityHandle carrier, Vec3 carrierPosition) {
+    if (mounted_on() != carrier)
+        return false;
+    return try_step_mount_pose(carrier, carrierPosition, carrierPosition + mounted_->feetOffset);
+}
+
+bool WorldPlay::try_step_mount_pose(EntityHandle carrier, Vec3 carrierPosition, Vec3 riderFeet) {
+    if (!ready() || mounted_on() != carrier || mounted_->lastStep == tick_ ||
+        !valid_mount_position(carrierPosition) || !valid_mount_position(riderFeet))
+        return false;
+    const auto *entity = entities_.get(carrier);
+    if (lengthSquared(carrierPosition - entity->position) > mountMaxStep * mountMaxStep ||
+        lengthSquared(riderFeet - position()) > mountMaxStep * mountMaxStep ||
+        lengthSquared(riderFeet - carrierPosition) > mountTransferReach * mountTransferReach ||
+        !move_mounted_rider(riderFeet))
+        return false;
+    if (!entities_.setPosition(carrier, carrierPosition))
+        throw std::logic_error("World mount lost its simulation handle");
+    mounted_->feetOffset = riderFeet - carrierPosition;
+    mounted_->lastStep = tick_;
+    return true;
+}
+
+std::optional<PhysicsRayHit> WorldPlay::swept_mount_sphere(Vec3 from, Vec3 to, float radius) const {
+    return physics_.sweep_sphere(from, to, radius);
+}
+
+std::optional<PhysicsRayHit> WorldPlay::mount_ground_ray(Vec3 start, Vec3 delta) const {
+    return physics_.raycast(start, delta);
+}
+
+Vec3 WorldPlay::mount_camera_sweep(Vec3 pivot, Vec3 desired, float radius) const {
+    return physics_.camera_sweep(pivot, desired, radius);
+}
+
+bool WorldPlay::try_dismount(EntityHandle carrier, Vec3 exitFeet) {
+    if (!ready() || mounted_on() != carrier || !valid_mount_position(exitFeet) ||
+        lengthSquared(exitFeet-position()) > mountTransferReach*mountTransferReach ||
+        !terrain_.allows_motion(exitFeet,exitFeet,world_motor_config().radius+.02F))
+        return false;
+    const auto support = physics_.raycast(exitFeet+Vec3{0.F,.10F,0.F},{0.F,-.25F,0.F});
+    if (!support || support->normal.y < .65F || support->position.y > exitFeet.y+.025F ||
+        !move_mounted_rider(exitFeet))
+        return false;
+    clear_mount();
+    return true;
+}
+
+bool WorldPlay::try_reset_unoccupied_mount(EntityHandle carrier, Vec3 carrierPosition) {
+    return ready() && (!mounted_ || mounted_->carrier != carrier) && knownMounts_.contains(carrier) &&
+           !entities_.health(carrier) && valid_mount_position(carrierPosition) &&
+           entities_.setPosition(carrier,carrierPosition);
 }
 
 bool WorldPlay::entity_dead(EntityHandle entity) const noexcept {
@@ -311,6 +417,13 @@ MotorMedium WorldPlay::actor_medium(EntityHandle actor) const {
     medium.move_multiplier = entities_.attribute(actor, Attribute::move, tick_).value_or(1.F);
     medium.jump_height_multiplier = entities_.attribute(actor, Attribute::jump, tick_).value_or(1.F);
     return medium;
+}
+
+bool WorldPlay::apply_player_effect(std::string_view effectId) {
+    if (!ready() || player_dead())
+        return false;
+    const auto effect = std::ranges::find(content_.effects, effectId, &EffectDefinition::id);
+    return effect != content_.effects.end() && entities_.applyEffect(player_, *effect, tick_);
 }
 
 void WorldPlay::update_laboratory() {
@@ -370,6 +483,15 @@ void WorldPlay::toggle_laboratory_partition(EntityHandle actor) {
 }
 
 void WorldPlay::reset_laboratory_player() {
+    reset_lab_combat();
+    if (labHits_) {
+        if (labHits_->active)
+            entities_.destroy(labHits_->active->entity);
+        labHits_->active.reset();
+        labHits_->last.reset();
+        labHits_->litUntil.fill(0);
+        labHits_->feedbackUntil = 0;
+    }
     entities_.clearEffects(player_);
     entities_.changeHealth(player_, content_.health.maximum);
     entities_.setTags(player_, entities_.get(player_)->tags & ~kWorldDeadTag);
@@ -383,6 +505,16 @@ void WorldPlay::resolve_gameplay_facts() {
     entities_.drainFacts(tickFacts_);
     if (!tickFacts_.empty())
         latestEvent_ = WorldEventSnapshot{tick_, tickFacts_.back()};
+    // Several targets may be affected in one simulation tick. Keep their
+    // individual gameplay facts, but use one local marker and sound pulse.
+    if (std::ranges::any_of(tickFacts_, [this](const GameplayFact &fact) {
+            const auto *hit = std::get_if<EntityHitConfirmed>(&fact);
+            return hit && hit->actor == player_;
+        })) {
+        lastPlayerHitTick_ = tick_;
+        if (sound_)
+            sound_->hit_confirm(tick_, eye());
+    }
     gameplayRules_.dispatch(entities_, tickFacts_, gameplayCommands_);
     for (const auto &command : gameplayCommands_)
         command(entities_);
@@ -434,6 +566,11 @@ std::optional<EntityHandle> WorldPlay::place_item(std::string_view id, Vec3 posi
     return handle;
 }
 
+std::string_view WorldPlay::effect_display_name(std::string_view id) const noexcept {
+    const auto found = std::ranges::find(content_.effects, id, &EffectDefinition::id);
+    return found == content_.effects.end() ? std::string_view{} : std::string_view{found->name};
+}
+
 const PlayerItem *WorldPlay::held_item_definition() const noexcept {
     return heldItem_ ? &content_.items[heldItem_->definition] : nullptr;
 }
@@ -444,12 +581,14 @@ std::string_view WorldPlay::held_item() const {
 }
 
 std::optional<ItemUseRequest> WorldPlay::held_item_use() const noexcept {
-    if (!heldItem_ || player_dead())
+    if (!heldItem_ || player_dead() || !entities_.alive(heldItem_->handle))
         return {};
     return ItemUseRequest{heldItem_->handle};
 }
 
 void WorldPlay::use_held_item(ItemUseRequest request) {
+    if (use_world_item(request) || use_lab_combat(request))
+        return;
     const auto current = held_item_use();
     if (!current || current->item != request.item)
         return;
@@ -457,40 +596,57 @@ void WorldPlay::use_held_item(ItemUseRequest request) {
     if (!apply_world_item(entities_, player_, item, tick_))
         return;
     heldItem_.reset();
-    entities_.recordItemUsed(player_, request.item, item.id);
+    entities_.recordItemUsed(player_, request.item, item.id, request.action);
+    // Successful consumption retires the entity. The fact is historical.
+    entities_.destroy(request.item);
 }
 
 void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<ItemUseRequest> item,
-                     std::optional<TerrainToolRequest> tool) {
+                     std::optional<TerrainToolRequest> tool, WorldInteractionFallback fallback) {
     if (!ready())
         return;
     if (std::exchange(resetLaboratoryOnArrival_, false))
         reset_laboratory_player();
     const bool dead = player_dead();
-    if (dead) {
+    if (mounted_ && !mounted_on())
+        clear_mount();
+    const bool riding = mounted_.has_value();
+    if (dead || riding) {
         input = {};
         use.reset();
+        item.reset();
+        tool.reset();
     }
     if (item && !dead)
         use_held_item(*item);
+    bool interacted = false;
+    std::optional<EntityHandle> hitButton;
     if (use) {
         const auto target = hover(eye(), *use);
         if (target && target->entity) {
             const auto handle = *target->entity;
-            if ((labLever_ && handle == labLever_->lever) ||
+            if (is_lab_reset(handle) ||
+                (labHits_ && std::ranges::find(labHits_->buttons, handle) != labHits_->buttons.end()))
+                hitButton = handle;
+            const bool device = is_lighting_switch(handle) || (labLever_ && handle == labLever_->lever) ||
                 (partition_ && std::ranges::find(partition_->switches, handle) != partition_->switches.end()) ||
-                (terrainControl_ && handle == terrainControl_->handle))
+                (terrainControl_ && handle == terrainControl_->handle) || interactionProps_.contains(handle);
+            const bool picked = take_world_item(handle);
+            if (picked || device)
                 entities_.recordInteraction(player_, handle);
+            interacted = picked || device || hitButton.has_value();
         }
         if (target && target->entity) {
             const auto pickup = std::ranges::find(pickups_, *target->entity, &ItemPickup::handle);
             if (pickup != pickups_.end()) {
+                interacted = true;
                 const auto handle = pickup->handle;
                 bool acquired = false;
                 if (content_.items[pickup->definition].terrainTool) {
                     acquired = equip_terrain_tool(*pickup);
-                } else if (!heldItem_ && entities_.destroy(handle)) {
+                } else if (!heldItem_ && entities_.alive(handle)) {
                     heldItem_ = *pickup;
+                    entities_.setPosition(handle, position());
                     acquired = true;
                 }
                 if (acquired) {
@@ -500,15 +656,23 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
             }
         }
         if (target && target->gardenHalf && !watered_[*target->gardenHalf]) {
+            interacted = true;
             const auto half = *target->gardenHalf;
             garden_.setWatered(half, true, tick_);
             watered_[half] = true;
             refresh_garden();
         }
     }
+    if (use && !item && !interacted && equippedWorldItem_ &&
+        fallback == WorldInteractionFallback::equipped_secondary)
+        (void)use_world_item({*equippedWorldItem_, use, WorldItemAction::secondary});
+    advance_equipped_world_item();
     commit_terrain_control();
+    advance_submitted_terrain_edit();
     advance_terrain_tool();
     if (tool && !dead) request_terrain_tool(*tool);
+    if (hitButton && (is_lab_reset(*hitButton) || start_lab_hit(*hitButton)))
+        entities_.recordInteraction(player_, *hitButton);
     if ((tick_ + 1) % 12 == 0)
         terrain_.advance_liquid();
     const auto previous = position();
@@ -529,23 +693,33 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
     } else if (waterMovement_ == WaterMovement::wading) {
         medium.speed_scale = .66F;
     }
-    motor_->fixed_step(input, kWorldFixedStep, terrain_.movement_guard(), medium);
+    if (!riding)
+        motor_->fixed_step(input, kWorldFixedStep, terrain_.movement_guard(), medium);
     const auto current = position();
     const auto travel = current - previous;
     if (!entities_.setPosition(player_, current))
         throw std::logic_error("World player lost its simulation handle");
     if (terrainTool_)
         entities_.setPosition(terrainTool_->handle, current);
-    camera_.advance(travel, wasGrounded, grounded(), input, motor_->velocity().y, kWorldFixedStep);
+    if (!riding)
+        camera_.advance(travel, wasGrounded, grounded(), input, motor_->velocity().y, kWorldFixedStep);
     update_water_movement(current);
     update_camera_immersion();
     update_laboratory();
+    step_lab_hits();
+    step_lab_combat();
+    step_game_projectiles();
     if (!dead)
         update_breath(current);
     terrain_.update_observer(cell_at(current));
     ++tick_;
+    expire_world_item_overrides();
+    advance_item_cast();
     resolve_gameplay_facts();
-    if (sound_ && !dead)
+    behaviors_.advance(tick_, [this](EntityHandle handle) { return !entity_dead(handle); });
+    if (mounted_ && !mounted_on())
+        clear_mount();
+    if (sound_ && !dead && !riding)
         record_sound_contact(current, travel, wasGrounded, wasWet, preVelocity);
     if (plotVisible_ && tick_ % 12 == 0)
         refresh_garden();
@@ -600,7 +774,7 @@ const WorldPlant *WorldPlay::plant_at_root(CellCoord root) const {
 }
 
 void WorldPlay::sync_plant_entities() {
-    if (definition_.amplified())
+    if (definition_.plant_capacity() == 0)
         return;
     const auto revision = terrain_.plant_revision();
     if (revision == plantRevision_)
@@ -679,16 +853,27 @@ WorldPlay::ResidentPose WorldPlay::resident_pose(const SceneResident &item) cons
 
 void WorldPlay::refresh_resident_figures() {
     const auto definitions = definition_.residents();
-    for (std::size_t i = 0; i < definitions.size(); ++i) {
-        const auto &item = definitions[i];
-        auto &handle = residentFigures_[i];
-        if (!terrain_.resident(columnOf(item.home))) {
+    if (definitions.empty())
+        return;
+    nextResidents_.clear();
+    for (const auto column : terrain_.resident_columns()) {
+        const auto group = residentsByHome_.find(column);
+        if (group != residentsByHome_.end())
+            nextResidents_.insert(nextResidents_.end(), group->second.begin(), group->second.end());
+    }
+    std::ranges::sort(nextResidents_); // Preserve deterministic authored draw order.
+    for (const auto i : activeResidents_) {
+        if (!std::ranges::binary_search(nextResidents_, i)) {
+            auto &handle = residentFigures_[i];
             if (handle) {
                 entities_.destroy(*handle);
                 handle.reset();
             }
-            continue;
         }
+    }
+    for (const auto i : nextResidents_) {
+        const auto &item = definitions[i];
+        auto &handle = residentFigures_[i];
         const auto [point, facing, stride] = resident_pose(item);
         if (!handle)
             handle = entities_.spawn({point, item.plant ? kWorldPlantTag : 0});
@@ -706,11 +891,22 @@ void WorldPlay::refresh_resident_figures() {
                             item.model,
                             stride});
     }
+    activeResidents_.swap(nextResidents_);
 }
 
 void WorldPlay::refresh_figures() {
     figures_.clear();
     refresh_resident_figures();
+    append_lab_hit_figures();
+    append_lab_combat_figures();
+    append_lighting_fixtures();
+    append_world_item_figures();
+    for (const auto &[handle, prop] : interactionProps_) {
+        const auto *entity = entities_.get(handle);
+        if (entity && terrain_.resident(columnOf(cell_at(entity->position))))
+            figures_.push_back({prop.bounds, prop.color, prop.name, 0, {}, handle,
+                                {}, Animal::human, {}, 0.F, false, true});
+    }
     if (labLever_) {
         const auto fixture = [&](EntityHandle id, std::string_view name, float radius,
                                  std::span<const SceneBox> off, std::span<const SceneBox> on) {
@@ -832,6 +1028,8 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
         if (const auto hit = intersect(partition_->solid->bounds(), eye, aim, obstruction))
             nearest = *hit;
     for (const auto &figure : figures_) {
+        if (figure.name.empty())
+            continue;
         const auto distance = intersect(figure.bounds, eye, aim, nearest);
         if (!distance)
             continue;
@@ -843,10 +1041,19 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
         if (result && *distance >= nearest)
             continue;
         nearest = *distance;
-        std::string detail;
+        std::string detail = figure.entity ? lab_combat_detail(*figure.entity) : std::string{};
+        if (labHits_ && figure.entity && std::ranges::find(labHits_->buttons, *figure.entity) != labHits_->buttons.end())
+            detail = labHits_->active ? "Marker in flight" : "F / X to send";
+        auto pickup = PickupAvailability::none;
+        if (figure.entity && world_item_pickup(*figure.entity) && !player_dead())
+            pickup = PickupAvailability::ready;
+        if (figure.entity && is_lighting_switch(*figure.entity))
+            detail = lighting_switch_detail(*figure.entity);
         if (figure.pickup && !player_dead())
-            detail = (figure.terrainToolPickup ? terrainTool_.has_value() : heldItem_.has_value())
-                         ? "Hands full" : "F / X to pick up";
+            pickup = (figure.terrainToolPickup ? terrainTool_.has_value() : heldItem_.has_value())
+                         ? PickupAvailability::hands_full : PickupAvailability::ready;
+        if (pickup != PickupAvailability::none)
+            detail = pickup == PickupAvailability::ready ? "F / X to pick up" : "Hands full";
         if (labLever_ && (figure.entity == labLever_->lever || figure.entity == labLever_->lamp)) {
             detail = world_device_on(*entities_.get(*figure.entity)) ? "On" : "Off";
             if (figure.entity == labLever_->lever && !player_dead())
@@ -862,6 +1069,11 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
         }
         if (terrainControl_ && figure.entity == terrainControl_->handle)
             detail = terrain_control_hint();
+        if (figure.entity) {
+            const auto prop = interactionProps_.find(*figure.entity);
+            if (prop != interactionProps_.end())
+                detail = prop->second.hint ? prop->second.hint() : "F / X to interact";
+        }
         if (labActor_ && figure.entity == labActor_)
             detail = entity_dead(*labActor_) ? "Dead" :
                          entities_.attribute(*labActor_, Attribute::jump, tick_).value_or(1.F) > 1.F
@@ -873,7 +1085,7 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
             else if (!player_dead())
                 detail += kWorldWaterHint;
         }
-        result = WorldAim{figure.name, std::move(detail), figure.gardenHalf, figure.entity};
+        result = WorldAim{figure.name, std::move(detail), figure.gardenHalf, figure.entity, true, pickup};
     }
     if (result || !ray.hit)
         return result;
@@ -889,6 +1101,122 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
         if (objects_[i] && contains_hit(objects[i].bounds, ray.hit->point))
             return WorldAim{objects[i].name, {}, {}, objects_[i]};
     return std::nullopt;
+}
+
+std::optional<EntityHandle> WorldPlay::spawn_passive_entity(Vec3 position) {
+    const auto bounds = definition_.bounds();
+    const auto metres = [](CellCoord cell) {
+        return Vec3{static_cast<float>(cell.x), static_cast<float>(cell.y), static_cast<float>(cell.z)} *
+               kWorldVoxelSize;
+    };
+    const auto low = metres(bounds.min);
+    const auto high = metres(bounds.max);
+    if (!finite(position) || position.x < low.x || position.x >= high.x ||
+        position.y < low.y || position.y >= high.y || position.z < low.z || position.z >= high.z)
+        return {};
+    return entities_.spawn({position});
+}
+
+std::optional<EntityHandle> WorldPlay::spawn_mortal_entity(Vec3 position, AttributeRange health) {
+    if (health.minimum != 0.F || !std::isfinite(health.maximum) || !std::isfinite(health.initial) ||
+        health.initial <= 0.F || health.initial > health.maximum)
+        return {};
+    const auto actor = spawn_passive_entity(position);
+    if (!actor)
+        return {};
+    if (!entities_.attachHealth(*actor, health)) {
+        entities_.destroy(*actor);
+        return {};
+    }
+    entities_.setTags(*actor, kWorldMortalTag);
+    return actor;
+}
+
+bool WorldPlay::change_entity_health(EntityHandle actor, float delta) {
+    if (!ready() || entity_dead(actor) || !std::isfinite(delta) || delta == 0.F)
+        return false;
+    const auto before = entities_.health(actor);
+    if (!before || *before <= 0.F)
+        return false;
+    entities_.changeHealth(actor, delta);
+    return entities_.health(actor) != before;
+}
+bool WorldPlay::try_grounded_actor_step(EntityHandle actor, Vec3 delta, float radius, float height) {
+    constexpr float epsilon = 1e-4F;
+    constexpr float maxStep = kWorldVoxelSize*.25F;
+    const auto *entity = entities_.get(actor);
+    if (!ready() || !entity || actor == player_ || labActor_ == actor ||
+        entities_.health(actor).value_or(0.F) <= 0.F || !finite(delta) || delta.y != 0.F ||
+        lengthSquared(delta) > maxStep*maxStep || !std::isfinite(radius) || !std::isfinite(height) ||
+        radius < .05F || radius > 2.5F || height < .10F || height > 6.F)
+        return false;
+    const auto from = entity->position;
+    const auto to = from+delta;
+    const auto supportPlane = std::round(from.y/kWorldVoxelSize)*kWorldVoxelSize;
+    if (std::abs(from.y-supportPlane) > epsilon)
+        return false;
+    const Aabb sweep{{std::min(from.x,to.x)-radius,supportPlane,std::min(from.z,to.z)-radius},
+                     {std::max(from.x,to.x)+radius,supportPlane+height,std::max(from.z,to.z)+radius}};
+    const auto intersects = [](Aabb a, Aabb b) {
+        return a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y &&
+               a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
+    };
+    const auto cfg = world_motor_config();
+    // A player may already overlap a visual-only actor (e.g. after a reset).
+    // Let such an actor move away, not deeper into the overlap.
+    const auto player = at_feet(position(),cfg.radius,cfg.standing_height);
+    const auto before = at_feet(from,radius,height);
+    if ((!player_dead() && intersects(sweep,player) &&
+         (!intersects(before,player) || lengthSquared(to-position()) <= lengthSquared(from-position()))) ||
+        (labMotor_ && intersects(sweep,at_feet(labMotor_->position(),cfg.radius,cfg.standing_height))) ||
+        (partition_ && intersects(sweep,partition_->solid->bounds())))
+        return false;
+    // Half-open voxel occupancy: resting on an exactly touching voxel face
+    // is valid, but unknown/outside cells never count as air or support.
+    const Vec3 inset{epsilon,epsilon,epsilon};
+    const auto lo = cell_at(sweep.min+inset);
+    const auto hi = cell_at(sweep.max-inset);
+    const auto colLo = columnOf(lo), colHi = columnOf(hi);
+    for (auto z = colLo.z; z <= colHi.z; ++z)
+        for (auto x = colLo.x; x <= colHi.x; ++x)
+            if (!terrain_.collision_ready({x,z}))
+                return false;
+
+    const auto isSolid = [&](CellCoord cell) -> std::optional<bool> {
+        const auto read = terrain_.read_terrain(cell);
+        if (read.status != CellStatus::resident)
+            return {};
+        return definition_.materials()[read.material].solid;
+    };
+    for (auto z = lo.z; z <= hi.z; ++z) {
+        for (auto x = lo.x; x <= hi.x; ++x) {
+            if (!isSolid({x,lo.y-1,z}).value_or(false))
+                return false;
+            for (auto y = lo.y; y <= hi.y; ++y)
+                if (isSolid({x,y,z}).value_or(true))
+                    return false;
+        }
+    }
+    return entities_.setPosition(actor,to);
+}
+
+std::optional<EntityHandle> WorldPlay::add_interaction_prop(
+    WorldInteractionProp prop, std::function<void(EntityHandle)> use) {
+    if (prop.name.empty() || !prop.bounds.valid() || !use)
+        return {};
+    const auto center = prop.bounds.min + (prop.bounds.max - prop.bounds.min) * .5F;
+    if (!finite(center) || !definition_.bounds().contains(cell_at(center)))
+        return {};
+    const auto handle = entities_.spawn({center});
+    interactionProps_.emplace(handle, std::move(prop));
+    gameplayRules_.onInteraction([this, handle, use = std::move(use)]
+        (const EntityRegistry &, const EntityInteracted &fact, GameplayRules::Commands &commands) {
+            if (fact.target == handle)
+                commands.emplace_back([this, use, actor = fact.actor](EntityRegistry &) {
+                    if (entities_.alive(actor) && !entity_dead(actor)) use(actor);
+                });
+        });
+    return handle;
 }
 
 #include "world_terrain_controls.inl"

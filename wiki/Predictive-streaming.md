@@ -1,5 +1,7 @@
 # Predictive chunk streaming
 
+> Proposed policy. Fixed square prefetch remains the current baseline; use [current streaming behavior](World-generation-and-streaming.md) to orient first.
+
 This is an open design, not runtime behavior. The starting proposal was recorded in [the December design note](https://github.com/neotions/birch/blob/e59f1860a4b61669918a127326fe0716f3997d9c/docs/NATIVE_WORLD_DESIGN.md#follow-up-experiment-predictive-chunk-streaming).
 
 

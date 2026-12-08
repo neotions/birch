@@ -1,5 +1,7 @@
 # Birch native chunk streaming
 
+> Design history and experiments, not a current configuration reference. See the [engine contracts](ARCHITECTURE.md) and [playtest guide](NATIVE_WORLD_PLAYTEST.md).
+
 ## Decision
 
 Build the production chunk streamer in **native Birch**, with fixed-size chunks, deterministic generation and a small, bounded worker queue. The Babylon demo is a lightweight playtest for scale, movement, biome transitions and sign interactions. Carry over useful fixtures and lessons rather than building a second engine. First prove streaming in a small native scene, then turn on the full **1,024 × 1,024 × 128** voxel world without changing voxel or player scale.

@@ -11,7 +11,7 @@
 namespace birch {
 
 enum class SoundCue : std::uint8_t {
-    none, wood, gravel, grass, wet, landing, splash, creek, drop, shore, loon, ui, dirt, count
+    none, wood, gravel, grass, wet, landing, splash, creek, drop, shore, loon, ui, dirt, hitConfirm, gameAction1, gameAction2, gameAction3, count
 };
 
 struct SoundEvent {
@@ -23,11 +23,15 @@ struct SoundEvent {
     float strength{1.F};
 };
 
+// Game-registered ambient clip. Zero selects the existing built-in cue path.
+using SoundLoopId = std::uint8_t;
+
 struct SoundSource {
     std::uint64_t key{};
     Vec3 position{};
     SoundCue cue{};
     float strength{};
+    SoundLoopId loop{}; // If set, cue must be none.
 };
 
 inline constexpr std::size_t kWorldSoundSources = 12;
@@ -49,6 +53,8 @@ class WorldSoundFacts {
     void movement(std::uint64_t tick, Vec3 feet, Vec3 travel, bool grounded, bool wasGrounded,
                   bool wasWet, bool wet, bool swimming, float preVelocity,
                   SoundCue support);
+    void hit_confirm(std::uint64_t tick, Vec3 position);
+    void item_action(std::uint64_t tick, Vec3 position, SoundCue cue);
     void call(std::uint64_t tick, std::uint64_t source, Vec3 position);
     [[nodiscard]] bool call_due(std::uint64_t tick) const;
     void request_call() { tryCall_ = true; }

@@ -37,6 +37,11 @@ class PhysicsWorld {
     [[nodiscard]] std::size_t section_count() const;
     [[nodiscard]] std::size_t section_bytes() const noexcept;
     [[nodiscard]] std::optional<PhysicsRayHit> raycast(Vec3 start, Vec3 delta) const;
+    // Closest blocking contact with a loaded solid collider. The result gives
+    // the surface point, outward normal, and fraction of the center's travel.
+    // Radius is in [0.01, 32] m. This checks surfaces, not streaming readiness
+    // or whether a starting sphere is entirely inside a solid voxel volume.
+    [[nodiscard]] std::optional<PhysicsRayHit> sweep_sphere(Vec3 from, Vec3 to, float radius) const;
     // Sphere sweep includes camera clearance; desired/pivot are world positions.
     [[nodiscard]] Vec3 camera_sweep(Vec3 pivot, Vec3 desired, float radius = 0.22F) const;
 
@@ -102,6 +107,9 @@ class CharacterMotor {
                     MotorMovementGuard guard = {}, MotorMedium medium = {});
     // Collision-safe reset: leaves all state unchanged if destination is blocked.
     [[nodiscard]] bool teleport(Vec3 feet);
+    // Move the character shape directly, without gravity or input. Rejects
+    // a blocked sweep and preserves the starting pose on failure.
+    [[nodiscard]] bool carry_to(Vec3 feet);
     void add_impulse(Vec3 delta_velocity);
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] Vec3 velocity() const;

@@ -1,15 +1,21 @@
 #pragma once
 
+#include "birch/behavior.hpp"
+
 #include "birch/column_runtime.hpp"
 #include "birch/garden.hpp"
+#include "birch/laboratory_hits.hpp"
 #include "birch/terrain_tool.hpp"
 #include "birch/world_camera_motion.hpp"
 #include "birch/world_gameplay_rules.hpp"
 #include "birch/world_scene.hpp"
+#include "birch/world_items.hpp"
 #include "birch/weather.hpp"
 
+#include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace birch {
@@ -20,6 +26,30 @@ inline constexpr GrowthCoefficients kWorldCrop{1, 3, 1200, 8};
 inline constexpr std::uint64_t kWorldPlantTag = 1U;
 inline constexpr GrowthTick kWorldBreathTicks = kWorldTicksPerSecond * 10;
 
+struct ItemCastSnapshot {
+    EntityHandle item;
+    GrowthTick started{}, completes{};
+    std::string_view label{}; // Borrowed until the equipped item changes.
+};
+
+struct GameProjectile {
+    EntityHandle actor;
+    Vec3 position, velocity, acceleration{};
+    float lifetime{};
+    Color color{1.F, 1.F, 1.F, 1.F};
+    std::optional<PointLight> light; // Position is ignored; the projectile owns it.
+    std::uint32_t visualTag{}; // Opaque game-authored presentation identifier.
+};
+struct GameProjectileView {
+    EntityHandle entity;
+    Vec3 position;
+    Color color;
+    Vec3 velocity{};
+    std::uint32_t visualTag{};
+};
+using ProjectileTargets = std::function<std::span<const HitBox>()>;
+using ProjectileImpact = std::function<void(const PointHit &, EntityRegistry &)>;
+
 enum class WaterMovement { dry, wading, swimming };
 
 struct WorldPlant {
@@ -29,16 +59,32 @@ struct WorldPlant {
 
 inline constexpr std::string_view kWorldWaterHint = "  F to water";
 
+enum class PickupAvailability { none, ready, hands_full };
+
 struct WorldAim {
     std::string_view name;
     std::string detail;
     std::optional<std::size_t> gardenHalf;
     std::optional<EntityHandle> entity;
     bool showPrompt = true;
+    PickupAvailability pickup = PickupAvailability::none;
 };
 
+// A mount-owned target for ordinary F / controller interaction. It does not
+// become a collider; an authored terrain or physics prop can provide support.
+struct WorldInteractionProp {
+    std::string_view name;  // Author-owned, valid for the mount lifetime.
+    Aabb bounds;
+    Color color;
+    std::function<std::string()> hint; // Read-only presentation.
+};
+
+enum class WorldInteractionFallback { none, equipped_secondary };
+
 struct ItemUseRequest {
-    EntityHandle item; // Session-local identity of the original pickup.
+    EntityHandle item; // Session-local item instance.
+    std::optional<Vec3> aim{};
+    WorldItemAction action = WorldItemAction::primary;
 };
 
 struct WorldEventSnapshot {
@@ -70,23 +116,108 @@ struct WorldFigure {
 // sample the current figures, but never advances or stores their simulation.
 class WorldPlay {
   public:
-    explicit WorldPlay(bool mini = false, ColumnVisuals *visuals = nullptr,
-                       ColumnRuntimeConfig config = {});
-    explicit WorldPlay(WorldMode mode, ColumnVisuals *visuals = nullptr);
-    static ColumnRuntimeConfig default_config(WorldMode mode);
-    WorldPlay(WorldMode mode, ColumnVisuals *visuals, ColumnRuntimeConfig config,
-              PlayerContent content = {});
+    explicit WorldPlay(WorldDefinition definition, ColumnVisuals *visuals = nullptr,
+                       ColumnRuntimeConfig config = {}, PlayerContent content = {},
+                       std::optional<WorldBounds> window = {});
+    // Demo/game rules submit an authored effect to the normal fixed-tick registry.
+    bool apply_player_effect(std::string_view effectId);
+    // Mutation by game rules on the owner thread. Accepted mutations queue a
+    // fact for the next frozen dispatch batch; reads see the committed state.
+    [[nodiscard]] std::optional<ObjectiveHandle> create_objective(std::string_view title,
+        ObjectiveState state = ObjectiveState::active, const std::optional<ObjectiveMarker> &marker = {});
+    bool set_objective_state(ObjectiveHandle, ObjectiveState);
+    bool set_objective_marker(ObjectiveHandle, const std::optional<ObjectiveMarker> &);
+    bool remove_objective(ObjectiveHandle);
+    [[nodiscard]] const ObjectiveStore &objectives() const noexcept { return objectives_; }
+    void on_objective_changed(GameplayRules::Handler<ObjectiveChanged> handler) {
+        gameplayRules_.onObjectiveChanged(std::move(handler));
+    }
+    void on_solid_moved(GameplayRules::Handler<SolidMoved> handler) {
+        gameplayRules_.onSolidMoved(std::move(handler));
+    }
+    void on_world_item_picked_up(GameplayRules::Handler<WorldItemPickedUp> handler) {
+        gameplayRules_.onWorldItemPickedUp(std::move(handler));
+    }
+    void on_item_used(GameplayRules::Handler<ItemUsed> handler) {
+        gameplayRules_.onItemUsed(std::move(handler));
+    }
+    // An identity for game-authored entities with no engine-owned behavior, collider, or visual.
+    [[nodiscard]] std::optional<EntityHandle> spawn_passive_entity(Vec3 position);
+    // Gameplay chooses which actors are mortal and their initial health. Health
+    // changes use the normal deferred threshold events and cannot revive an actor.
+    [[nodiscard]] std::optional<EntityHandle> spawn_mortal_entity(Vec3 position, AttributeRange health);
+    [[nodiscard]] bool change_entity_health(EntityHandle actor, float delta);
+    // A short planar step for a game-authored actor without a physics motor.
+    // Requires a level voxel surface, ready terrain and clearance over the
+    // whole sweep. Not a character motor: no stairs, gravity or impulses.
+    bool try_grounded_actor_step(EntityHandle actor, Vec3 planarDelta, float radius, float height);
+    bool attach_behavior(EntityHandle actor, std::optional<EntityHandle> observed, std::uint32_t interval,
+                         BehaviorRuntime::Policy policy, Vec3 initialFacing) {
+        return behaviors_.attach(actor, observed, interval, std::move(policy), initialFacing);
+    }
+    bool configure_aggro(EntityHandle actor, AggroProfile profile, BehaviorRuntime::TargetFilter filter = {}) {
+        return behaviors_.configure_aggro(actor, profile, std::move(filter));
+    }
+    [[nodiscard]] std::optional<AggroProfile> aggro_profile(EntityHandle actor) const noexcept {
+        return behaviors_.aggro_profile(actor);
+    }
+    [[nodiscard]] std::optional<EntityHandle> aggro_target(EntityHandle actor) const noexcept {
+        const auto target = behaviors_.aggro_target(actor);
+        return target && !entity_dead(actor) && !entity_dead(*target) ? target : std::nullopt;
+    }
+    [[nodiscard]] std::optional<Vec3> behavior_facing(EntityHandle actor) const noexcept {
+        return behaviors_.facing(actor);
+    }
+    [[nodiscard]] std::optional<EntityHandle> add_interaction_prop(WorldInteractionProp,
+        std::function<void(EntityHandle actor)>);
+    // Start an ordinary atomic edit. Immediate status has no terminal callback.
+    // If accepted asynchronously, report once after collision/terrain adoption
+    // (or on a rejected commit) before the next fixed motor step.
+    [[nodiscard]] TerrainEditStatus submit_terrain_edit(std::span<const VoxelEdit>,
+        std::function<void(TerrainEditStatus)> terminal);
     [[nodiscard]] bool entity_dead(EntityHandle entity) const noexcept;
     [[nodiscard]] bool player_dead() const noexcept { return entity_dead(player_); }
+    [[nodiscard]] std::optional<GrowthTick> last_player_hit_tick() const noexcept { return lastPlayerHitTick_; }
     [[nodiscard]] std::span<const GameplayFact> last_tick_facts() const noexcept { return tickFacts_; }
     [[nodiscard]] const std::optional<WorldEventSnapshot> &latest_event() const noexcept { return latestEvent_; }
     [[nodiscard]] std::optional<WorldLeverSnapshot> lever_snapshot() const noexcept;
+    [[nodiscard]] std::optional<WorldLeverLink> lever_link() const noexcept { return labLever_; }
+    [[nodiscard]] std::optional<LabHitSnapshot> lab_hit_snapshot() const noexcept;
+    [[nodiscard]] std::optional<ItemUseRequest> lab_combat_use(LabCombatItem, Vec3 aim) const noexcept;
+    [[nodiscard]] std::optional<LabDummySnapshot> lab_dummy(std::size_t index) const;
+    [[nodiscard]] bool lab_blue_cell(CellCoord cell) const;
+    [[nodiscard]] bool has_lab_combat() const noexcept { return labCombat_.has_value(); }
+    [[nodiscard]] std::optional<LightingVolume> lighting_volume() const;
+    // Register immutable game definitions, then spawn/inspect live item entities.
+    bool register_world_item(WorldItemDefinition);
+    [[nodiscard]] std::optional<EntityHandle> spawn_world_item(std::string_view id, Vec3);
+    bool destroy_world_item(EntityHandle);
+    [[nodiscard]] bool owns_world_item(EntityHandle) const noexcept;
+    [[nodiscard]] std::optional<ItemUseRequest> world_item_request(std::string_view id) const noexcept;
+    [[nodiscard]] bool world_item_repeats_primary(EntityHandle) const noexcept;
+    // Borrowed view: inspect on the owner thread; do not retain across mutation.
+    [[nodiscard]] const ItemInstanceAttributes *world_item_attributes(EntityHandle) const noexcept;
+    [[nodiscard]] std::optional<std::uint64_t> override_world_item(EntityHandle, ItemAttributeId,
+        ItemAttributeValue, GrowthTick duration, int priority = 0);
+    bool set_equipped_world_item(std::optional<EntityHandle>);
+    [[nodiscard]] std::optional<EntityHandle> equipped_world_item() const noexcept { return equippedWorldItem_; }
+    [[nodiscard]] std::optional<SpotLight> world_spotlight(Vec3 eye, Vec3 forward,
+        std::optional<LightAttachmentPose> presentation = {}) const noexcept;
+    [[nodiscard]] std::optional<ItemCastSnapshot> item_cast() const noexcept;
+    // Runs in fixed-step world time. Game callbacks supply eligible hit regions
+    // and effects; projectiles and their lights expire together in the engine.
+    [[nodiscard]] std::optional<EntityHandle> launch_projectile(GameProjectile spec,
+        ProjectileTargets targets = {}, ProjectileImpact impact = {});
+    [[nodiscard]] std::vector<GameProjectileView> game_projectiles() const;
+    [[nodiscard]] std::optional<PointLight> projectile_light(Vec3 observer) const noexcept;
+    [[nodiscard]] LightEmitters &light_emitters() noexcept { return lightEmitters_; }
     [[nodiscard]] float health() const { return entities_.health(player_).value(); }
     [[nodiscard]] float maximum_health() const { return content_.health.maximum; }
     [[nodiscard]] bool breath_submerged() const noexcept { return breathSubmerged_; }
     [[nodiscard]] GrowthTick breath_ticks() const;
     [[nodiscard]] GrowthTick breath_capacity_ticks() const;
     [[nodiscard]] const PlayerItem *held_item_definition() const noexcept;
+    [[nodiscard]] std::string_view effect_display_name(std::string_view id) const noexcept;
     [[nodiscard]] std::string_view held_item() const;
     [[nodiscard]] std::optional<ItemUseRequest> held_item_use() const noexcept;
     [[nodiscard]] std::optional<EntityHandle> place_item(std::string_view id, Vec3 position);
@@ -96,9 +227,31 @@ class WorldPlay {
     void pump();
     [[nodiscard]] std::optional<TerrainToolView> equipped_terrain_tool() const noexcept;
     void tick(MotorInput input, std::optional<Vec3> use = {}, std::optional<ItemUseRequest> item = {},
-              std::optional<TerrainToolRequest> tool = {});
+              std::optional<TerrainToolRequest> tool = {},
+              WorldInteractionFallback fallback = WorldInteractionFallback::none);
     void teleport(Vec3 feet);
     void return_to_spawn();
+
+    // A session-local seat on a separate game-owned entity. The game owns
+    // steering, carrier shape, and seat placement.
+    [[nodiscard]] bool try_mount(EntityHandle carrier, Vec3 riderFeet);
+    // Preserve the current world-space offset for translation-only carriers.
+    [[nodiscard]] bool try_step_mount(EntityHandle carrier, Vec3 carrierPosition);
+    // Advance both poses once per fixed tick, at most 0.50 m each. Callers
+    // validate carrier clearance; Birch checks the rider's streamed capsule
+    // path and commits both entity positions only if that path is clear.
+    [[nodiscard]] bool try_step_mount_pose(EntityHandle carrier, Vec3 carrierPosition,
+                                           Vec3 riderFeet);
+    [[nodiscard]] bool try_dismount(EntityHandle carrier, Vec3 exitFeet);
+    // Loaded solid geometry only. A miss cannot distinguish air from a
+    // missing collider; the controller owns carrier/probe streaming checks.
+    [[nodiscard]] std::optional<PhysicsRayHit> swept_mount_sphere(Vec3 from, Vec3 to,
+                                                                 float radius) const;
+    [[nodiscard]] std::optional<PhysicsRayHit> mount_ground_ray(Vec3 start, Vec3 delta) const;
+    [[nodiscard]] Vec3 mount_camera_sweep(Vec3 pivot, Vec3 desired, float radius = .22F) const;
+    // Reset an empty, non-mortal carrier previously ridden in this session.
+    [[nodiscard]] bool try_reset_unoccupied_mount(EntityHandle carrier, Vec3 carrierPosition);
+    [[nodiscard]] std::optional<EntityHandle> mounted_on() const noexcept;
     void enable_sound(std::uint64_t session) {
         sound_.emplace(session);
         terrain_.enable_flow_sounds();
@@ -134,6 +287,9 @@ class WorldPlay {
   private:
     void refresh_garden();
     void refresh_figures();
+    [[nodiscard]] bool valid_mount_position(Vec3 position) const noexcept;
+    [[nodiscard]] bool move_mounted_rider(Vec3 feet);
+    void clear_mount() noexcept;
     struct ResidentPose { Vec3 point, facing; float stride; };
     [[nodiscard]] ResidentPose resident_pose(const SceneResident &item) const;
     void refresh_resident_figures();
@@ -165,14 +321,25 @@ class WorldPlay {
     std::unique_ptr<CharacterMotor> motor_;
     std::optional<Vec3> pendingSpawn_;
     EntityRegistry entities_;
+    BehaviorRuntime behaviors_{entities_};
+    ObjectiveStore objectives_;
+    LightEmitters lightEmitters_{entities_};
     GameplayRules gameplayRules_;
     std::vector<GameplayFact> tickFacts_;
+    std::optional<GrowthTick> lastPlayerHitTick_;
     std::optional<WorldEventSnapshot> latestEvent_;
     GameplayRules::Commands gameplayCommands_;
     std::array<std::array<EntityHandle, 6>, 2> crops_{};
     std::map<ColumnCoord, std::vector<WorldPlant>> wild_;
     std::size_t plantRevision_{};
     EntityHandle player_;
+    struct MountedState {
+        EntityHandle carrier;
+        Vec3 feetOffset;
+        std::optional<GrowthTick> lastStep;
+    };
+    std::optional<MountedState> mounted_;
+    std::set<EntityHandle> knownMounts_;
     PlayerContent content_;
     struct ItemPickup { EntityHandle handle; std::size_t definition; };
     std::vector<ItemPickup> pickups_;
@@ -185,8 +352,8 @@ class WorldPlay {
         TerrainToolStatus feedback{};
         Vec3 pendingWitness{};
         std::optional<CellCoord> pendingBacking;
-        EquippedTerrainTool(EntityHandle h, std::size_t d, ItemAttributes attrs) noexcept
-            : handle(h), definition(d), tool(attrs, {birchItemDurability, 1}) {}
+        EquippedTerrainTool(EntityHandle h, std::size_t d, ItemInstanceAttributes attrs) noexcept
+            : handle(h), definition(d), tool(std::move(attrs), {birchItemDurability, 1}) {}
     };
     std::optional<EquippedTerrainTool> terrainTool_;
     struct StationTrigger {
@@ -196,6 +363,47 @@ class WorldPlay {
     };
     std::vector<StationTrigger> labStations_;
     std::optional<WorldLeverLink> labLever_;
+    std::optional<std::array<WorldLeverLink, 2>> lightingSwitches_;
+    struct LiveWorldItem {
+        explicit LiveWorldItem(const WorldItemDefinition &authored)
+            : definition(authored), values(authored.schema) {}
+        const WorldItemDefinition &definition;
+        ItemInstanceAttributes values;
+        ItemDrainAccumulator drain{kWorldTicksPerSecond};
+        std::optional<EntityHandle> owner;
+    };
+    std::map<std::string, WorldItemDefinition, std::less<>> worldItemDefinitions_;
+    struct PendingItemCast {
+        ItemCastSnapshot timing;
+        ItemUseRequest request;
+    };
+    std::optional<PendingItemCast> pendingItemCast_;
+    bool commit_world_item(ItemUseRequest);
+    void advance_item_cast();
+    struct LiveProjectile {
+        EntityHandle handle;
+        GameProjectile spec;
+        ProjectileTargets targets;
+        ProjectileImpact impact;
+    };
+    static constexpr std::size_t projectileCapacity = 64;
+    std::map<EntityHandle, LiveProjectile> projectiles_;
+    void step_game_projectiles();
+    std::map<EntityHandle, LiveWorldItem> worldItems_;
+    std::set<EntityHandle> worldItemOverrides_;
+    std::optional<EntityHandle> equippedWorldItem_;
+    [[nodiscard]] bool world_item_pickup(EntityHandle) const noexcept;
+    bool take_world_item(EntityHandle);
+    bool use_world_item(ItemUseRequest);
+    void expire_world_item_overrides();
+    void advance_equipped_world_item();
+    [[nodiscard]] SpotEmitter projected_item_light(const LiveWorldItem &) const noexcept;
+    void sync_world_item_light(EntityHandle, const LiveWorldItem &);
+    void append_world_item_figures();
+    void install_laboratory_lighting();
+    [[nodiscard]] std::string lighting_switch_detail(EntityHandle) const;
+    void append_lighting_fixtures();
+    bool is_lighting_switch(EntityHandle) const;
     struct LabPartition {
         EntityHandle panel;
         std::array<EntityHandle, 2> switches;
@@ -203,6 +411,50 @@ class WorldPlay {
         std::unique_ptr<SolidBox> solid;
     };
     std::optional<LabPartition> partition_;
+    struct LabTravel {
+        EntityHandle entity;
+        Vec3 position;
+        float remaining;
+        std::uint64_t action;
+    };
+    struct LabHitLane {
+        std::array<EntityHandle, 2> buttons, plates;
+        std::array<GrowthTick, 2> litUntil{};
+        std::optional<LabTravel> active;
+        std::optional<LabHitSnapshot> last;
+        std::uint64_t sequence{};
+        GrowthTick feedbackUntil{};
+    };
+    std::optional<LabHitLane> labHits_;
+    void install_lab_hits();
+    bool start_lab_hit(EntityHandle button);
+    PointHit cast_lab_hit(Vec3 start, Vec3 end, HitTime time, EntityHandle marker, float intervalFraction = 1.F) const;
+    void finish_lab_hit(PointHit, std::uint64_t action, bool traveling);
+    void step_lab_hits();
+    void append_lab_hit_figures();
+    struct LabProjectile {
+        EntityHandle entity;
+        LabCombatItem item;
+        Vec3 position, velocity;
+        float timeLeft;
+        std::uint64_t action;
+    };
+    struct LabCombatRoom {
+        std::array<EntityHandle, 3> items, dummies, buttons;
+        std::optional<LabProjectile> active;
+        std::vector<RayHit> blueCells;
+    };
+    std::optional<LabCombatRoom> labCombat_;
+    void install_lab_combat();
+    void reset_lab_combat();
+    bool reset_lab_dummy(EntityHandle button);
+    bool is_lab_reset(EntityHandle entity) const;
+    std::string lab_combat_detail(EntityHandle entity) const;
+    bool use_lab_combat(ItemUseRequest request);
+    void step_lab_combat();
+    PointHit cast_lab_combat(Vec3 start, Vec3 end, HitTime, EntityHandle marker = {}) const;
+    void finish_lab_combat(PointHit, LabCombatItem, std::uint64_t action);
+    void append_lab_combat_figures();
     struct TerrainControlState {
         SceneTerrainControl source;
         EntityHandle handle;
@@ -212,6 +464,13 @@ class WorldPlay {
         std::uint64_t ticket{};
     };
     std::optional<TerrainControlState> terrainControl_;
+    std::map<EntityHandle, WorldInteractionProp> interactionProps_;
+    struct SubmittedTerrainEdit {
+        std::uint64_t ticket;
+        std::function<void(TerrainEditStatus)> terminal;
+    };
+    std::optional<SubmittedTerrainEdit> submittedTerrainEdit_;
+    void advance_submitted_terrain_edit();
     bool resetLaboratoryOnArrival_{};
     std::optional<EntityHandle> labActor_;
     std::unique_ptr<CharacterMotor> labMotor_;
@@ -225,6 +484,8 @@ class WorldPlay {
     std::array<bool, 2> watered_{};
     std::vector<WorldFigure> figures_;
     std::vector<std::optional<EntityHandle>> residentFigures_;
+    std::map<ColumnCoord, std::vector<std::size_t>> residentsByHome_;
+    std::vector<std::size_t> activeResidents_, nextResidents_;
     GrowthTick tick_{};
     bool plotVisible_{};
     WorldCameraMotion camera_;

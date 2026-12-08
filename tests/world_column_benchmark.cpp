@@ -1,3 +1,4 @@
+#include "../games/birch_demo/demo_worlds.hpp"
 #include "birch/world_scene.hpp"
 #include <bit>
 #include <chrono>
@@ -6,6 +7,7 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 std::uint64_t digest = 14695981039346656037ULL;
 void hash(std::uint64_t value) {
     digest = (digest ^ value) * 1099511628211ULL;
@@ -22,7 +24,7 @@ void vector(Vec3 v) {
 
 int main(int argc, char **argv) {
     const bool verify = argc == 2 && std::string_view(argv[1]) == "verify";
-    WorldDefinition w;
+    DemoWorldDefinition w;
     // Time only the builder; the optional parity pass also reads every voxel
     // and hashes ordered mesh data. Compare builds with the same compiler.
     double sample = 0, mesh = 0;

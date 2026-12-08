@@ -6,13 +6,14 @@
 #include <cmath>
 #include <fstream>
 #include <numbers>
+#include <utility>
 
 namespace birch {
 namespace {
 constexpr auto tau = 2.F * std::numbers::pi_v<float>;
 constexpr std::size_t ambienceVoices = kWorldSoundSources;
 constexpr std::array names{"none", "wood", "gravel", "grass", "wet", "landing", "splash",
-                           "creek", "drop", "shore", "loon", "ui", "dirt"};
+                           "creek", "drop", "shore", "loon", "ui", "dirt", "hit-confirm"};
 
 std::size_t index(SoundCue cue) { return static_cast<std::size_t>(cue); }
 
@@ -179,7 +180,21 @@ StereoGain audio_spatial_gains(Vec3 listener, Vec3 forward, Vec3 source, float r
     return {gain * std::sqrt(.5F - .42F * pan), gain * std::sqrt(.5F + .42F * pan)};
 }
 
-AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory) {
+AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory,
+                       std::vector<AudioLoopAsset> loops,
+                       const std::filesystem::path &hitConfirmation,
+                       std::span<const AudioActionAsset> actions) {
+    for (auto &loop : loops) {
+        if (!loop.id || loop.id > loops_.size() || !std::isfinite(loop.range) ||
+            loop.range <= 0.F || loop.pcm.size() < 2 || loop.pcm.size() > kAudioLoopMaxFrames)
+            continue;
+        auto &slot = loops_[loop.id - 1U];
+        if (slot.id || !std::all_of(loop.pcm.begin(), loop.pcm.end(), [](float sample) {
+                return std::isfinite(sample) && std::abs(sample) <= 1.F;
+            }))
+            continue;
+        slot = std::move(loop);
+    }
     for (const auto &def : contacts) {
         auto &bank = clips_[index(def.cue)];
         bank.count = def.cue == SoundCue::ui ? 1U : 8U;
@@ -194,6 +209,20 @@ AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory) {
     auto &loon = clips_[index(SoundCue::loon)];
     loon.clips.front() = read_mono_wav(assetDirectory / "loon.wav");
     loon.count = loon.clips.front().empty() ? 0U : 1U;
+    if (!hitConfirmation.empty()) {
+        auto &hit = clips_[index(SoundCue::hitConfirm)];
+        hit.clips.front() = read_mono_wav(hitConfirmation);
+        hit.count = hit.clips.front().empty() ? 0U : 1U;
+    }
+    for (const auto &action : actions) {
+        if (action.slot < SoundCue::gameAction1 || action.slot > SoundCue::gameAction3)
+            continue;
+        auto &clip = clips_[index(action.slot)];
+        if (clip.count == 0) {
+            clip.clips.front() = read_mono_wav(action.wav);
+            clip.count = clip.clips.front().empty() ? 0U : 1U;
+        }
+    }
 }
 
 bool AudioMixer::has_loon() const noexcept { return clips_[index(SoundCue::loon)].count != 0; }
@@ -203,6 +232,8 @@ std::size_t AudioMixer::decoded_bytes() const noexcept {
     for (const auto &bank : clips_)
         for (const auto &data : bank.clips)
             sum += data.size() * sizeof(float);
+    for (const auto &loop : loops_)
+        sum += loop.pcm.size() * sizeof(float);
     return sum;
 }
 
@@ -224,25 +255,35 @@ bool AudioMixer::enqueue(const SoundEvent &event) noexcept {
     return true;
 }
 
-const std::vector<float> &AudioMixer::clip(const Voice &voice) const noexcept {
-    return clips_[index(voice.cue)].clips[voice.variant];
-}
-
 void AudioMixer::set_loop(const SoundSource &source, const SoundSnapshot &world) noexcept {
-    if (source.cue != SoundCue::shore && source.cue != SoundCue::creek && source.cue != SoundCue::drop)
-        return;
-    const float range = source.cue == SoundCue::drop ? 5.5F
-                        : source.cue == SoundCue::creek ? 7.5F : 24.F;
+    const std::vector<float> *pcm = nullptr;
+    float range = 0.F;
+    if (source.loop) {
+        if (source.cue != SoundCue::none || source.loop > loops_.size() ||
+            !std::isfinite(source.strength) || source.strength <= 0.F || source.strength > 1.F)
+            return;
+        const auto &loop = loops_[source.loop - 1U];
+        if (!loop.id)
+            return;
+        pcm = &loop.pcm;
+        range = loop.range;
+    } else {
+        if (source.cue != SoundCue::shore && source.cue != SoundCue::creek && source.cue != SoundCue::drop)
+            return;
+        pcm = &clips_[index(source.cue)].clips.front();
+        range = source.cue == SoundCue::drop ? 5.5F
+                : source.cue == SoundCue::creek ? 7.5F : 24.F;
+    }
     const auto gain = audio_spatial_gains(world.listener, world.forward, source.position, range);
     const float scale = source.strength * current_.levels.ambience * (world.paused ? .27F : 1.F);
     if (gain.left + gain.right < .002F)
         return;
     const auto end = voices_.begin() + ambienceVoices;
     auto voice = std::find_if(voices_.begin(), end, [&](const auto &v) {
-        return v.cue == source.cue && v.key == source.key && v.session == world.session;
+        return v.pcm == pcm && v.key == source.key && v.session == world.session;
     });
     if (voice == end) {
-        voice = std::find_if(voices_.begin(), end, [](const auto &v) { return v.cue == SoundCue::none; });
+        voice = std::find_if(voices_.begin(), end, [](const auto &v) { return v.pcm == nullptr; });
         if (voice == end) {
             ++voiceDrops_;
             return;
@@ -251,8 +292,9 @@ void AudioMixer::set_loop(const SoundSource &source, const SoundSnapshot &world)
         voice->session = world.session;
         voice->key = source.key;
         voice->cue = source.cue;
+        voice->pcm = pcm;
         voice->looping = true;
-        voice->cursor = (frameClock_ + static_cast<std::size_t>(source.key) * 7963U) % clip(*voice).size();
+        voice->cursor = (frameClock_ + static_cast<std::size_t>(source.key) * 7963U) % pcm->size();
     }
     voice->targetLeft = gain.left * scale;
     voice->targetRight = gain.right * scale;
@@ -279,7 +321,7 @@ void AudioMixer::accept_controls() noexcept {
     set_ambience(current_.world);
     for (std::size_t i = ambienceVoices; i < voices_.size(); ++i) {
         auto &voice = voices_[i];
-        if (voice.cue != SoundCue::none && voice.session == current_.world.session)
+        if (voice.pcm && voice.session == current_.world.session)
             update_effect(voice);
     }
 }
@@ -317,21 +359,26 @@ void AudioMixer::play(const SoundEvent &event) noexcept {
         return;
     const bool local = cue != SoundCue::loon;
     if (!local && std::any_of(voices_.begin(), voices_.end(), [&](const auto &voice) {
-            return voice.cue == cue && voice.session == event.session;
+            return voice.pcm && voice.cue == cue && voice.session == event.session;
         }))
         return;
     if (!local && lengthSquared(current_.world.listener - event.position) > 68.F * 68.F)
         return;
     const auto slot = std::find_if(voices_.begin() + ambienceVoices, voices_.end(),
-                                   [](const auto &v) { return v.cue == SoundCue::none; });
+                                   [](const auto &v) { return v.pcm == nullptr; });
     if (slot == voices_.end()) {
         ++voiceDrops_;
         return;
     }
     const auto variant = static_cast<std::uint8_t>((event.tick + event.order + event.tick / 7U) % bank.count);
-    *slot = {.cue = cue, .variant = variant, .session = event.session, .key = event.source,
+    *slot = {.cue = cue, .pcm = &bank.clips[variant], .session = event.session, .key = event.source,
              .origin = event.position, .strength = event.strength};
     update_effect(*slot);
+    if (cue == SoundCue::hitConfirm) {
+        // Its authored attack already has a tiny fade-in; don't round it off twice.
+        slot->left = slot->targetLeft;
+        slot->right = slot->targetRight;
+    }
     lastMixedCue_.store(static_cast<std::uint32_t>(cue), std::memory_order_relaxed);
     lastVariant_.store(variant, std::memory_order_relaxed);
     ++mixedEvents_;
@@ -350,7 +397,7 @@ void AudioMixer::render(std::span<float> pcm) noexcept {
     read_.store(read, std::memory_order_release);
 
     const auto active = std::count_if(voices_.begin(), voices_.end(),
-                                      [](const auto &v) { return v.cue != SoundCue::none; });
+                                      [](const auto &v) { return v.pcm != nullptr; });
     mixedVoices_.store(static_cast<std::uint32_t>(active), std::memory_order_relaxed);
     std::uint32_t clipped = 0;
     constexpr float ramp = .00083F;
@@ -358,23 +405,23 @@ void AudioMixer::render(std::span<float> pcm) noexcept {
     for (std::size_t i = 0; i < frames; ++i) {
         StereoGain world{}, dry{};
         for (auto &voice : voices_) {
-            if (voice.cue == SoundCue::none)
+            if (!voice.pcm)
                 continue;
-            const auto &samples = clip(voice);
+            const auto &samples = *voice.pcm;
             voice.left += (voice.targetLeft - voice.left) * (voice.looping ? ramp : .008F);
             voice.right += (voice.targetRight - voice.right) * (voice.looping ? ramp : .008F);
-            auto &out = voice.cue == SoundCue::ui ? dry : world;
+            auto &out = (voice.cue == SoundCue::ui || voice.cue == SoundCue::hitConfirm) ? dry : world;
             const float s = samples[voice.cursor++];
             out.left += s * voice.left;
             out.right += s * voice.right;
             if (voice.cursor == samples.size()) {
                 voice.cursor = 0;
                 if (!voice.looping)
-                    voice.cue = SoundCue::none;
+                    voice.pcm = nullptr;
             }
             if (voice.targetLeft == 0.F && voice.targetRight == 0.F &&
                 voice.left + voice.right < .00025F)
-                voice.cue = SoundCue::none;
+                voice.pcm = nullptr;
         }
         wet_ += (wetTarget_ - wet_) * .00030F;
         master_ += (current_.levels.master - master_) * ramp;

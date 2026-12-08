@@ -1,3 +1,6 @@
+#include "../games/birch_demo/demo_world_play.hpp"
+#include "../games/birch_demo/mountain_vista_zipline_layout.hpp"
+#include "../games/birch_demo/mountain_vista_airfield_layout.hpp"
 #include "../app/world_route.hpp"
 #include "birch/terrain_views.hpp"
 #include "birch/world_scene.hpp"
@@ -9,9 +12,10 @@
 
 namespace {
 using namespace birch;
+using namespace birch_demo;
 
 TEST(MountainVista, HasItsOwnFiniteBoundsAndSharedTerrainSamples) {
-    const WorldDefinition vista(WorldMode::mountainVista), peaceful, mini(WorldMode::mini),
+    const DemoWorldDefinition vista(WorldMode::mountainVista), peaceful, mini(WorldMode::mini),
         xtreme(WorldMode::xtreme);
     const TerrainViews terrain{vista};
     EXPECT_EQ(vista.bounds().max, (CellCoord{4096, 1024, 4096}));
@@ -22,8 +26,8 @@ TEST(MountainVista, HasItsOwnFiniteBoundsAndSharedTerrainSamples) {
     EXPECT_TRUE(mini.has_garden());
     EXPECT_FALSE(xtreme.has_garden());
     EXPECT_FALSE(vista.has_garden());
-    EXPECT_FALSE(vista.amplified());
-    ASSERT_EQ(vista.landmarks().size(), 3U);
+    EXPECT_FALSE(birch_demo::is_xtreme(vista));
+    ASSERT_EQ(vista.landmarks().size(), 7U);
     const auto ascent = vista.landmarks()[1].waypoints;
     const auto descent = vista.mountain_return();
     ASSERT_GT(ascent.size(), 2U);
@@ -46,27 +50,166 @@ TEST(MountainVista, HasItsOwnFiniteBoundsAndSharedTerrainSamples) {
         }
 }
 
+TEST(MountainVista, MeadowCabinAndAirfieldHaveWalkableGradeAndClearRunway) {
+    const DemoWorldDefinition vista(WorldMode::mountainVista);
+    const auto solid = [&](CellCoord cell) { return vista.materials()[vista.material(cell)].solid; };
+    const auto name = [&](CellCoord cell) { return vista.materials()[vista.material(cell)].name; };
+    EXPECT_EQ(vista.landmarks()[3].name,"Meadow Cabin");
+    EXPECT_EQ(vista.landmarks()[4].name,"Meadow Runway");
+    EXPECT_EQ(vista.landmarks()[5].name,"Ravine Crossing");
+    // A person can enter through the front and stand fully under the gable.
+    for (int z = 2643; z >= 2619; --z)
+        for (int dy = 0; dy <= 5; ++dy)
+            EXPECT_FALSE(solid({2158,294+dy,z})) << z << ' ' << dy;
+    EXPECT_EQ(name({2158,293,2619}),"world:floorboard");
+    EXPECT_EQ(name({2135,299,2621}),"world:glass");
+    EXPECT_EQ(name({2158,314,2620}),"world:roof");
+    const auto lo = vista_airfield::runwayMin, hi = vista_airfield::runwayMax;
+    EXPECT_GT(static_cast<float>(hi.z-lo.z) * kWorldVoxelSize, 120.F);
+    // Ground is flat across the full graded runway. Verify beyond the old strip.
+    for (auto z = lo.z; z < hi.z; z += 3)
+        for (auto x = lo.x; x < hi.x; x += 3) {
+            EXPECT_EQ(vista.ground_height(x,z),294);
+            EXPECT_TRUE(solid({x,293,z}));
+            for (int y = 294; y < 308; ++y)
+                EXPECT_FALSE(solid({x,y,z})) << x << ' ' << y << ' ' << z;
+        }
+    EXPECT_EQ(name({2254,293,lo.z+4}),"world:vista-scree");
+    EXPECT_EQ(name({2246,293,2496}),"world:vista-trail");
+    EXPECT_EQ(name({2218,293,2496}),"world:ground");
+}
+
+TEST(MountainVista, SouthDepartureHasClearTerrainForAGentleClimb) {
+    const DemoWorldDefinition vista(WorldMode::mountainVista);
+    const auto park = vista_airfield::parkingFeet;
+    const auto threshold = vista_airfield::runwayMax.z;
+    EXPECT_NEAR(vista_airfield::parkingHeading, std::numbers::pi_v<float>, .001F);
+    for (auto z = threshold; z <= park.z + 540; z += 6) {
+        const auto width = std::min<std::int64_t>(60, 10 + (z - threshold) / 4);
+        const auto y = park.y + 16 + (z - threshold) / 14; // 5.3m at the runway lip, ~6% climb.
+        for (auto x = park.x - width; x <= park.x + width; x += 3) {
+            EXPECT_LT(vista.ground_height(x,z), y - 4) << x << ',' << z;
+            for (auto dy = -2; dy <= 3; ++dy) {
+                const auto m = vista.material({x,y+dy,z});
+                EXPECT_FALSE(vista.materials()[m].solid) << x << ',' << (y+dy) << ',' << z;
+            }
+        }
+    }
+    EXPECT_LT(vista.ground_height(park.x,threshold+105), park.y-30);
+}
+
+TEST(MountainVista, HighlandsHaveWetAndDryHabitatsAndStreamableWildlife) {
+    const DemoWorldDefinition vista(WorldMode::mountainVista);
+    const auto at = [&](CellCoord p) { return vista.materials()[vista.material(p)]; };
+    const TerrainViews terrain{vista};
+    constexpr CellCoord tarn{2250,107,3410};
+    EXPECT_LT(vista.ground_height(tarn.x,tarn.z), 83);
+    EXPECT_GT(vista.pond_depth(tarn.x,tarn.z), 24);
+    EXPECT_TRUE(at({tarn.x,tarn.y-1,tarn.z}).liquid);
+    EXPECT_FALSE(at(tarn).liquid);
+    EXPECT_EQ(terrain.exterior(tarn.x,tarn.z).height, tarn.y);
+    EXPECT_EQ(vista.navigation_surface(tarn.x,tarn.z).height, tarn.y);
+    ASSERT_GE(vista.residents().size(), 100U);
+    std::set<std::string_view> species;
+    for (const auto &resident : vista.residents()) {
+        species.insert(resident.name);
+        EXPECT_TRUE(vista.bounds().contains(resident.home));
+        EXPECT_TRUE(vista.bounds().contains(resident.destination));
+        EXPECT_FALSE(resident.model.empty());
+        EXPECT_FALSE(at(resident.home).solid);
+        if (resident.name == "Brook trout") {
+            EXPECT_TRUE(at(resident.home).liquid);
+            EXPECT_TRUE(at(resident.destination).liquid);
+        }
+    }
+    for (const auto name : {"White-tailed deer","Red squirrel","Snowshoe hare","Spruce grouse",
+                            "Common raven","Brook trout","Moose"})
+        EXPECT_TRUE(species.contains(name)) << name;
+    RecordProperty("wildlife_authored", static_cast<int>(vista.residents().size()));
+
+    // Twelve separated columns sample the cool forest slope, hardwood valley
+    // and rocky alpine transition. All representations share the exact root.
+    std::set<std::string_view> flora;
+    std::size_t roots = 0, peak = 0;
+    for (const auto p : {CellCoord{1700,0,3170},CellCoord{1850,0,3400},CellCoord{1920,0,3550},
+             CellCoord{2090,0,3200},CellCoord{2010,0,3560},CellCoord{2460,0,3320},
+             CellCoord{2540,0,3540},CellCoord{1880,0,2700},CellCoord{2110,0,2950},
+             CellCoord{1720,0,2850},CellCoord{2680,0,2850},CellCoord{2860,0,2950}}) {
+        const auto key = columnOf(p);
+        const auto chunk = build_column(vista,key,24U * 1024U * 1024U);
+        EXPECT_LE(chunk.plants.size(),vista.plant_capacity());
+        roots += chunk.plants.size();
+        peak = std::max(peak,chunk.plants.size());
+        for (const auto &plant : chunk.plants) {
+            flora.insert(plant.name);
+            EXPECT_EQ(columnOf(plant.root), key);
+            const auto material = chunk.material_at(plant.root);
+            EXPECT_EQ(vista.plant_owner(plant.root,material),plant.root);
+        }
+    }
+    EXPECT_GT(roots,300U);
+    EXPECT_GE(flora.size(),6U);
+    EXPECT_TRUE(flora.contains("Spruce tree"));
+    EXPECT_TRUE(flora.contains("Yellow birch"));
+    RecordProperty("sampled_flora_roots",static_cast<int>(roots));
+    RecordProperty("sampled_peak_roots_per_column",static_cast<int>(peak));
+}
+TEST(MountainVista, RavineReallyDropsBetweenTheCablePlatforms) {
+    using namespace vista_zipline;
+    const DemoWorldDefinition vista(WorldMode::mountainVista);
+    const auto solid = [&](CellCoord cell) { return vista.materials()[vista.material(cell)].solid; };
+    for (const auto feet : {boardingFeet,exitFeet}) {
+        EXPECT_EQ(vista.ground_height(feet.x,feet.z),feet.y);
+        EXPECT_TRUE(solid({feet.x,feet.y-1,feet.z}));
+        for (int y = 0; y <= 6; ++y)
+            EXPECT_FALSE(solid({feet.x,feet.y+y,feet.z}));
+    }
+    const auto displacement = world_position(landingAnchor)-world_position(launchAnchor);
+    EXPECT_NEAR(length(displacement),83.6F,.15F);
+    EXPECT_GT(displacement.x,80.F);
+    EXPECT_GT(-displacement.y,12.F);
+    const auto center = (launchAnchor.x+landingAnchor.x)/2;
+    EXPECT_LT(vista.ground_height(center,launchAnchor.z),landingAnchor.y-88);
+    for (auto x = launchAnchor.x+1; x < landingAnchor.x; ++x) {
+        const auto t = static_cast<float>(x-launchAnchor.x) /
+                       static_cast<float>(landingAnchor.x-launchAnchor.x);
+        const auto y = static_cast<int>(std::floor(std::lerp(static_cast<float>(launchAnchor.y),
+            static_cast<float>(landingAnchor.y),t)-8.F-12.F*t*(1.F-t)));
+        for (int dz = -1; dz <= 1; ++dz)
+            EXPECT_FALSE(solid({x,y,launchAnchor.z+dz})) << x << ' ' << y;
+    }
+    const auto &returnTrail = vista.landmarks()[6];
+    ASSERT_EQ(returnTrail.name,"East Cliff Trail");
+    ASSERT_GT(returnTrail.waypoints.size(),4U);
+    for (const auto p : returnTrail.waypoints) {
+        EXPECT_EQ(vista.ground_height(p.x,p.z),p.y);
+        EXPECT_FALSE(solid(p));
+    }
+}
+
 TEST(MountainVista, RootsOwnPlantsAndSummitHasNoTrees) {
-    const WorldDefinition vista(WorldMode::mountainVista);
+    const DemoWorldDefinition vista(WorldMode::mountainVista);
     const auto ascent = vista.landmarks()[1].waypoints;
     const auto start = columnOf(ascent.front());
+    const auto columnBudget = demo_streaming_config(WorldMode::mountainVista).column_bytes;
     std::set<CellCoord> roots;
-    bool foundSpruce = false, foundFlower = false;
+    bool foundTree = false, foundFlower = false;
     for (const auto offset : {ColumnCoord{0, 0}, ColumnCoord{-1, 0}, ColumnCoord{0, -1}}) {
         const auto key = ColumnCoord{start.x + offset.x, start.z + offset.z};
         const auto chunk = build_column(vista, key, 24U * 1024U * 1024U);
-        EXPECT_LT(chunk.storage_bytes(), 8U * 1024U * 1024U);
+        EXPECT_LT(chunk.storage_bytes(), columnBudget);
         for (const auto &plant : chunk.plants) {
             EXPECT_EQ(columnOf(plant.root), key);
             EXPECT_TRUE(roots.insert(plant.root).second);
             const auto material = chunk.material_at(plant.root);
             EXPECT_EQ(vista.material(plant.root), material);
             EXPECT_EQ(vista.plant_owner(plant.root, material), plant.root);
-            foundSpruce |= plant.name == "Spruce tree";
-            foundFlower |= plant.name == "Heather";
+            foundTree |= plant.name == "Spruce tree" || plant.name == "Yellow birch";
+            foundFlower |= plant.name == "Wood fern" || plant.name == "Fireweed" ||
+                           plant.name == "Wood sorrel";
         }
     }
-    EXPECT_TRUE(foundSpruce);
+    EXPECT_TRUE(foundTree);
     EXPECT_TRUE(foundFlower);
     const auto summit = build_column(vista, columnOf(ascent.back()), 24U * 1024U * 1024U);
     EXPECT_LT(summit.storage_bytes(), 8U * 1024U * 1024U);
@@ -78,7 +221,7 @@ TEST(MountainVista, RootsOwnPlantsAndSummitHasNoTrees) {
 }
 
 TEST(MountainVista, JoltCharacterDescendsAndToursTheGraniteHighlands) {
-    WorldPlay play(WorldMode::mountainVista);
+    DemoWorldPlay play(WorldMode::mountainVista);
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
     while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
         play.pump();
@@ -104,6 +247,27 @@ TEST(MountainVista, JoltCharacterDescendsAndToursTheGraniteHighlands) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         } else
             stale = 0;
+        if (stale == 160U) {
+            const auto data = play.terrain().stats();
+            const auto position = play.position();
+            const auto target = route.target();
+            auto direction = target - position;
+            direction.y = 0.F;
+            direction = normalized(direction);
+            std::cerr << "Vista route awaiting " << route.stop() << ": ";
+            for (int i = -4; i <= 12; ++i) {
+                const auto q = (position + direction * (static_cast<float>(i) * kWorldVoxelSize))
+                               / kWorldVoxelSize;
+                const auto x = std::int64_t{static_cast<int>(std::floor(q.x))};
+                const auto z = std::int64_t{static_cast<int>(std::floor(q.z))};
+                std::cerr << " [" << x << ',' << z << ":"
+                          << play.definition().ground_height(x,z) << "/"
+                          << play.terrain().collision_ready(columnOf({x,0,z})) << ']';
+            }
+            std::cerr << " target " << target.x << ',' << target.y << ',' << target.z
+                      << " stalls=" << data.collision_stalls << " pending=" << data.pending_jobs
+                      << " cpu=" << data.resident_bytes << std::endl;
+        }
         ASSERT_LT(stale, 2800U) << "stop " << route.stop() << " position " << play.position().x
                                 << ',' << play.position().y << ',' << play.position().z;
     }
@@ -118,7 +282,7 @@ TEST(MountainVista, JoltCharacterDescendsAndToursTheGraniteHighlands) {
 }
 
 TEST(MountainVista, DeckHasARealHorizonInEveryCompassSector) {
-    const WorldDefinition vista(WorldMode::mountainVista);
+    const DemoWorldDefinition vista(WorldMode::mountainVista);
     const auto eye = (vista.spawn() + kWorldEyeOffset) / kWorldVoxelSize;
     const auto rise = [&](float angle, int distance) {
         const auto x = std::lround(eye.x + std::sin(angle) * static_cast<float>(distance));
@@ -139,7 +303,7 @@ TEST(MountainVista, DeckHasARealHorizonInEveryCompassSector) {
 }
 
 TEST(MountainVista, DeckSpawnsGroundedAndRailStopsTheMotor) {
-    WorldPlay play(WorldMode::mountainVista);
+    DemoWorldPlay play(WorldMode::mountainVista);
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
         play.pump();
@@ -168,8 +332,37 @@ TEST(MountainVista, DeckSpawnsGroundedAndRailStopsTheMotor) {
     EXPECT_NEAR(play.position().y, home.y, .03F);
 }
 
+TEST(MountainVista, WalksFromDeckThroughCabinDoorAndOntoTheRunway) {
+    DemoWorldPlay play(WorldMode::mountainVista);
+    const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(25);
+    while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
+        play.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(play.ready());
+    std::vector<app::WorldRouteStop> stops;
+    const std::array<CellCoord,8> route{{{2220,294,2711},{2220,294,2690},{2212,294,2670},
+        {2158,294,2642},{2158,294,2620},{2158,294,2642},{2202,294,2657},{2247,294,2657}}};
+    for (const auto p : route)
+        stops.push_back({app::road_feet(p),{},p == route[4] ? "Cabin interior" : ""});
+    app::WorldRoute walk(std::move(stops));
+    while (!walk.finished() && std::chrono::steady_clock::now() < deadline) {
+        const auto before = play.position();
+        play.pump();
+        for (int i = 0; i < 6 && !walk.finished(); ++i)
+            walk.step(play);
+        if (lengthSquared(play.position()-before) < .000001F)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(walk.finished()) << "stop " << walk.stop() << ", feet " << play.position().x << ' '
+                                 << play.position().y << ' ' << play.position().z;
+    ASSERT_EQ(walk.visited().size(),1U);
+    EXPECT_EQ(walk.visited().front(),"Cabin interior");
+    EXPECT_LT(length(play.position()-app::road_feet(route.back())),.45F);
+}
+
 TEST(MountainVista, RegularWalkUsesTheDeckGapAndReturnsFromTheValley) {
-    WorldPlay play(WorldMode::mountainVista);
+    DemoWorldPlay play(WorldMode::mountainVista);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
         play.pump();

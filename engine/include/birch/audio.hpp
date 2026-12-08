@@ -13,6 +13,19 @@ namespace birch {
 inline constexpr unsigned kAudioRate = 48000;
 inline constexpr unsigned kAudioChannels = 2;
 inline constexpr unsigned kAudioVoices = 32;
+inline constexpr std::size_t kAudioLoopAssets = 4;
+inline constexpr std::size_t kAudioLoopMaxFrames = 12U * kAudioRate;
+
+struct AudioLoopAsset {
+    SoundLoopId id{}; // 1..kAudioLoopAssets; zero is reserved for built-in cues.
+    float range{};
+    std::vector<float> pcm; // Seamless mono kAudioRate; normalized finite samples.
+};
+
+struct AudioActionAsset {
+    SoundCue slot;
+    std::filesystem::path wav;
+};
 
 struct AudioLevels {
     float master{.75F}, effects{.75F}, ambience{.75F};
@@ -39,7 +52,12 @@ struct StereoGain {
 // consumer. The PCM consumer can be a device callback or an offline test.
 class AudioMixer {
   public:
-    explicit AudioMixer(const std::filesystem::path &assetDirectory);
+    // Game-owned loop PCM is validated and moved before the callback starts.
+    // Invalid clips and duplicate IDs are ignored (first valid entry wins).
+    explicit AudioMixer(const std::filesystem::path &assetDirectory,
+                        std::vector<AudioLoopAsset> loops = {},
+                        const std::filesystem::path &hitConfirmation = {},
+                        std::span<const AudioActionAsset> actions = {});
     void publish(const SoundSnapshot &snapshot, AudioLevels levels) noexcept;
     bool enqueue(const SoundEvent &event) noexcept;
     void render(std::span<float> interleavedStereo) noexcept;
@@ -51,7 +69,7 @@ class AudioMixer {
     struct Control { SoundSnapshot world; AudioLevels levels; };
     struct Voice {
         SoundCue cue{};
-        std::uint8_t variant{};
+        const std::vector<float> *pcm{};
         std::uint64_t session{}, key{};
         std::size_t cursor{};
         float left{}, right{}, targetLeft{}, targetRight{};
@@ -65,7 +83,6 @@ class AudioMixer {
     void set_ambience(const SoundSnapshot &world) noexcept;
     void update_effect(Voice &voice) noexcept;
     void set_loop(const SoundSource &source, const SoundSnapshot &world) noexcept;
-    [[nodiscard]] const std::vector<float> &clip(const Voice &voice) const noexcept;
 
     std::array<Control, 3> controlSlots_{};
     std::atomic<unsigned> exchange_{1};
@@ -73,6 +90,7 @@ class AudioMixer {
     std::array<SoundEvent, 128> events_{};
     std::atomic<std::uint32_t> read_{}, write_{};
     std::array<ClipBank, static_cast<std::size_t>(SoundCue::count)> clips_{};
+    std::array<AudioLoopAsset, kAudioLoopAssets> loops_{};
     std::array<Voice, kAudioVoices> voices_{};
     Control current_{};
     StereoGain submergedMemory_{};

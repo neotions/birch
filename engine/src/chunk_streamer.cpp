@@ -1,5 +1,6 @@
 #include "birch/chunk_streamer.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <limits>
 #include <tuple>
@@ -33,6 +34,14 @@ const ChunkStreamer::Entry *ChunkStreamer::find(ColumnCoord c) const {
     return it == entries_.end() ? nullptr : &*it;
 }
 
+std::optional<ColumnWindow> ChunkStreamer::prefetch_window() const noexcept {
+    if (!observer_) return std::nullopt;
+    const auto r = radii_.prefetch;
+    return ColumnWindow{
+        {std::max(min_.x, observer_->x - r), std::max(min_.z, observer_->z - r)},
+        {std::min(max_.x, observer_->x + r) + 1, std::min(max_.z, observer_->z + r) + 1}};
+}
+
 std::vector<ColumnCoord> ChunkStreamer::moveObserver(CellCoord cell) {
     const ColumnCoord next = columnOf(cell);
     if (!valid(next))
@@ -50,10 +59,11 @@ std::vector<ColumnCoord> ChunkStreamer::moveObserver(CellCoord cell) {
             retired.push_back(entry.column);
         return d > ((entry.resident || entry.ticket != 0) ? radii_.retain : radii_.prefetch);
     });
-    for (auto z = next.z - radii_.prefetch; z <= next.z + radii_.prefetch; ++z)
-        for (auto x = next.x - radii_.prefetch; x <= next.x + radii_.prefetch; ++x) {
+    const auto window = *prefetch_window();
+    for (auto z = window.min.z; z < window.max.z; ++z)
+        for (auto x = window.min.x; x < window.max.x; ++x) {
             const ColumnCoord wanted{x, z};
-            if (valid(wanted) && !find(wanted))
+            if (!find(wanted))
                 entries_.push_back({wanted});
         }
     std::sort(retired.begin(), retired.end());

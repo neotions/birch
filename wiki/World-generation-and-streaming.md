@@ -1,17 +1,25 @@
 # World generation and streaming
 
-Peaceful Realm spans 8,192 × 8,192 × 256 voxels. Its authored roads lead from the crossroads to Birchwood, Alderfen, Ember Ridge and Spruce Basin. Mini uses the same terrain definition at the same one-third-metre scale. Both use a simulation clock for NPCs and the garden, so leaving the area preserves plant growth and actor identity.
+The game supplies a world definition. Native Birch Demo mounts a
+`.birchpack` for each picker choice above that definition. The pack represents
+an immutable terrain baseline, not a serialized game or a save file. Complete
+packs reject missing required data. Mini and XTREME are intentionally sparse:
+Mini constrains playable bounds; XTREME uses its deterministic recipe beyond
+the baked area. [Pack recipes](../games/birch_demo/world_packs.hpp)
 
-XTREME spans 65,536 × 65,536 × 512 voxels (about 21.85 km on each side). Selecting the mode generates a fixed-seed 257 × 257 grid of control heights for the entire map. Each 256-cell interval smoothly interpolates the neighboring heights. The complete grid occupies about 129 KiB. It stays immutable throughout the session. Reopening the mode reproduces the same terrain. The test workload is terrain, with its own central spawn.
+One column spans 64 by 64 horizontal voxel cells (about 21.33 m per side).
+The scheduler follows a column-aligned observer and separates urgent collision
+demand, prefetch demand and retention. Worker outputs are ticketed; the owner
+thread incrementally installs graphics and physics resources. Eviction frees
+resident resources, not entity identity or authored world data. Don't infer
+how much detail is ready from the render-distance slider.
 
-```mermaid
-flowchart LR
-    D[World definition] --> W[CPU column workers]
-    P[Player position] --> S[Residency policy]
-    S --> W
-    W --> E[Engine thread]
-    E --> G[GPU meshes]
-    E --> J[Jolt collision]
-```
+Terrain has different consumers. A navigation map, the outside silhouette,
+and a ray or physics query have different fidelity and ownership contracts.
+For example, a Lab roof can belong in the outside silhouette without hiding
+the basin on a navigation map. [Terrain views](../engine/include/birch/terrain_views.hpp)
+and the [current architecture](../docs/ARCHITECTURE.md) describe the split.
 
-All modes stream 64 × 64 columns through the same worker queue. XTREME reserves up to 24 MiB per pending column, with ceilings of 384 MiB for resident CPU payloads and 256 MiB for GPU payloads. Worker count, radii and per-frame upload caps match Peaceful Realm. Eviction releases local voxel, mesh and collider data. Returning to an area rebuilds those resources from the original terrain definition. A trace measures loading and presenting nearby columns. [Historical native design](../docs/NATIVE_WORLD_DESIGN.md) uses early prototype dimensions. [Current playtest guide](../docs/NATIVE_WORLD_PLAYTEST.md) records current settings and evidence. [Coverage and future work](Research-next.md#1-chunk-appearance-and-handoff).
+For candidate format and scheduling changes, see
+[World research](../docs/BIRCH_WORLD_RESEARCH.md) and
+[predictive streaming](Predictive-streaming.md). These are proposals, not settings.

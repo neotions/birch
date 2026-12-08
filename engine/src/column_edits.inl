@@ -143,10 +143,7 @@ void receive_edit(ColumnResult result) {
                 catch (const std::exception &) { cancel_edit(TerrainEditStatus::failed); }
                 return;
             }
-            stats.sample_ms += result.column.sample_ms;
-            stats.mesh_ms += result.column.mesh_ms;
-            stats.packing_ms += result.packing_ms;
-            stats.build_ms = stats.sample_ms + stats.mesh_ms + stats.packing_ms;
+            record_build(result);
             p.built.emplace(StagedColumn{std::move(result)});
             return;
         }

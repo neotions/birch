@@ -1,45 +1,56 @@
-# Birch project direction and handoff
+# Birch: project summary and direction
 
-The current milestone is [Birch 0.4.4.1-alpha](RELEASE_0_4_4.md), with built-in player UI and the Laboratory Environment room.
+**Birch is an engine for building living voxel worlds.** The goal is to make
+worlds people want to explore, while making it possible for a game developer to
+add a working item, animal, objective or vehicle without changing the engine.
+A pond where a loon disappears beneath the surface and a mountain airfield
+where taking off reveals whole valleys are tests of that idea, not just scenery.
+The same core should eventually support distinct games, including a small
+multiplayer world and a dedicated flying game, without forking terrain or physics.
 
-## The engine and its demos
+Birch owns reusable mechanics: stable entity identity, terrain queries and
+column streaming, movement and collision, events, attributes, inventory
+capabilities, rendering, audio, and reusable UI. Games define what those
+things mean. The engine can apply an attribute effect or respond to a mount
+command; a game decides what a berry cures or how a plane handles. Simulation
+hot paths remain native; game-authored rules and coefficients can be data.
+The renderer must not become the authoritative source of terrain or gameplay
+state.
 
-Birch is the native engine. Fabric: The Tideline is its existing timed movement-course demo, not the engine itself. Native C++20 remains the choice: SDL3 GPU (Vulkan on Windows/Linux, Metal on macOS), Jolt physics, YAML data, Lua game rules. Windows x64 comes first. Keep hot loops and resource ownership in the engine rather than Lua. Use RAII, explicit ownership and tests for stale results rather than rewriting in Rust.
+## Where we are
 
-Three Roads is the separate Babylon browser reference for movement, scale, color and interaction. Native Mini opens the same four spawn-area columns as the full World, with the Cove house, birch, signpost, and garden. Keep the controls plain, with a visible FPS readout and optional diagnostics. Preserve believable eye and tree height, walk and jump, and adjustable FOV. The [WebAssembly build](WEB_WORLD.md) compiles the current World and Mini simulation, including Jolt and the column workers, with a WebGL 2 presentation.
+The local Windows **0.5.6-alpha** showcase runs packed demo worlds, the Lab's
+mechanics, Dangerous Realm combat and Mountain Vista's single-seat plane.
+The HUD pass improved pickup actions and gameplay number readability while
+keeping the familiar bars. Native F6 traces now cover the frame and its
+streaming work; an automated flight can collect the same measurements without
+requiring a person to fly it. [0.5.6 HUD](RELEASE_0_5_6.md) ·
+[Vista and the flight benchmark](RELEASE_0_5_5_0.md)
 
-## Native World target
+**0.5.6.1 is a documentation milestone only.** It does not change the version
+printed by the binary, the code, or the packs. The local preview, the public
+branch, and actually published archives are distinct. See the
+[release record](RELEASE_0_5_6_1.md) for the observed state.
 
-Peaceful Realm spans 8,192 x 8,192 x 256 voxels, at one-third meter per voxel. The signposted crossroads, house, birch and garden stay at its center. Roads connect Birchwood, Alderfen, Ember Ridge and the new Spruce Basin. Birch Pond has a wading shelf, a 30-voxel-deep basin and two walk-out banks. NPCs use patrol, wait and notice roles; preserve the humanoid silhouettes. Wild plants belong out in the terrain, not in the crop simulation. Keep the clear voxel look, subtly blended color, legible paths and smooth traversal. See the [expansion notes](WORLD_EXPANSION.md) for the design and test boundary.
+## What to improve next
 
+1. **Frame pacing.** A repeatable Windows flight exposed synchronous minimap
+   sampling: about 150 ms of a 168 ms hitch. Hiding the minimap via F3 on the
+   same scripted route left a 44 ms worst frame in that comparison. Keep the
+   minimap and move terrain-summary work off the hot path. The independent
+   review also isolated distant-terrain seam work on the same route (up to
+   57 ms in the recorded offscreen runs). Rerun the route for both changes.
+   Track terrain upload fence waits and byte accounting separately.
+2. **Engine/game boundary and world lifecycle.** Make each engine capability
+   provable without demo-specific logic. Audit the native host, map and pack
+   adapters, and measure provider I/O, frame pacing and save/recovery before
+   promising the packed format as a stable interchange or save format.
+3. **0.6 networking.** Research and design only. First prove two clients can
+   agree on one authoritative seat transition and reject input left over
+   from a previous ride. Preserve room for John to write that state
+   transition. Broader multiplayer is not shipped.
+4. **Distribution and portability.** Prove a clean package, native Linux/macOS
+   runs, and public docs corresponding to the same source revision. The older
+   web adapter is not proof that the exact current native game runs in Wasm.
 
-## Game-world identity
-
-Everything in Birch's game world is an entity. A plant is not a decorative voxel
-or a renderer-only instance. The worker emits one stable root identity per plant;
-the owning column supplies short-lived registry handles as it streams. Tree and
-wildflower voxels are the visual (and, for trunks, collision) representation of
-those entities, not independent plants. Garden crops retain handles and batched
-growth when their terrain is unloaded. Identity does not require a per-frame
-tick, an individual GPU draw, or an object permanently loaded into RAM.
-
-## Playtest modes
-
-The launcher opens a realm picker. Peaceful Realm is the authored World. Mini clips it to the four spawn columns. XTREME Mode generates a separate, fixed-seed surface spanning 65,536 × 65,536 × 512 voxels. Its terrain definition is fixed at load time and supplies columns to the same workers. Escape opens custom resolution, FOV and CSV trace controls. [Developer wiki](../wiki/Home.md)
-
-## What is in this branch
-
-The `world_playtest` launcher uses a deterministic CPU column builder and bounded workers. The engine thread adopts GPU geometry and Jolt colliders incrementally. The garden advances on the simulation clock independently of terrain residency. A headless test uses the live builder, streamer, motor, and garden to exercise eviction and catch-up. See [the native playtest](NATIVE_WORLD_PLAYTEST.md) for launch and verification commands.
-
-## Read in this order
-
-1. [Native World design](NATIVE_WORLD_DESIGN.md): engine responsibilities, simulation programming philosophy, graphics settings, frame pacing and acceptance gates.
-2. [Crossroads and garden](CROSSROADS_GARDEN.md): first rendered milestone and coefficient-table proof of concept.
-3. [Native fixture](NATIVE_WORLD_PLAYTEST.md): source map and test commands.
-4. [Terrain noise experiments](TERRAIN_NOISE.md): results, caveats and next research question.
-
-## Next change
-
-Future expansion should add separately designed areas. Keep the current starter routes and their distances intact. The outer terrain can be trimmed independently.
-
-Keep using the Windows replays to isolate frame-time spikes by stage. Tune the measured bottleneck before adding LOD or more workers. The Windows MSVC Release preset now has a local verification record. Keep the Debug and hands-on Windows checks open. [Platform verification](CROSS_PLATFORM.md)
+Start with [Architecture](ARCHITECTURE.md), then the [evidence index](DOCS_INDEX.md).

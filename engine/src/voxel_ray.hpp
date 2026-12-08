@@ -43,7 +43,7 @@ RayQuery ray_cells(Vec3 origin, Vec3 direction, float maxDistance, float voxelSi
     for (std::size_t iteration = 0; iteration < 100000; ++iteration) {
         const auto sample = read(cell);
         if (sample.status != CellStatus::resident)
-            return {QueryStatus::missingWorld, {}};
+            return {QueryStatus::missingWorld, {}, static_cast<float>(distance), sample.status == CellStatus::outsideWorld};
         if (blocks(sample.material)) {
             const float t = static_cast<float>(distance);
             return {QueryStatus::complete,

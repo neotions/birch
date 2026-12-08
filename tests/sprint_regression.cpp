@@ -1,7 +1,9 @@
+#include "../games/birch_demo/demo_world_play.hpp"
 #include "birch/content.hpp"
 #include "birch/physics.hpp"
 #include <gtest/gtest.h>
 using namespace birch;
+using namespace birch_demo;
 TEST(Sprint, FasterGroundTravelStillStopsAtUnreadyBoundary) {
     World world;
     std::vector<VoxelEdit> floor;
@@ -47,7 +49,7 @@ TEST(WorldSettings, BoundedIndependentChoices) {
 #include "../app/world_route.hpp"
 #include <thread>
 TEST(Sprint, StreamedGardenRoundTrip) {
-    WorldPlay play;
+    DemoWorldPlay play;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!play.ready() && std::chrono::steady_clock::now() < deadline) {
         play.pump();

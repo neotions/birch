@@ -1,0 +1,398 @@
+#include "birch/world_play.hpp"
+
+#include <algorithm>
+#include <limits>
+
+namespace birch {
+
+bool WorldPlay::register_world_item(WorldItemDefinition definition) {
+    if (definition.id.empty() || definition.name.empty() || !definition.schema ||
+        !definition.action || !finite(definition.heldOriginOffset) ||
+        !finite(definition.pickupHalf) || definition.pickupHalf.x <= 0.F ||
+        definition.pickupHalf.y <= 0.F || definition.pickupHalf.z <= 0.F ||
+        (definition.light && !definition.emitter))
+        return false;
+    auto id = definition.id;
+    return worldItemDefinitions_.try_emplace(std::move(id), std::move(definition)).second;
+}
+
+std::optional<EntityHandle> WorldPlay::spawn_world_item(std::string_view id, Vec3 position) {
+    const auto definition = worldItemDefinitions_.find(id);
+    if (definition == worldItemDefinitions_.end() || !finite(position) ||
+        std::abs(position.x) > 100000.F || std::abs(position.y) > 100000.F ||
+        std::abs(position.z) > 100000.F)
+        return {};
+    const auto bounds = definition_.bounds();
+    const auto inside = [](float coordinate, std::int64_t lo, std::int64_t hi) {
+        return coordinate >= static_cast<float>(lo) * kWorldVoxelSize &&
+               coordinate < static_cast<float>(hi) * kWorldVoxelSize;
+    };
+    if (!inside(position.x, bounds.min.x, bounds.max.x) ||
+        !inside(position.y, bounds.min.y, bounds.max.y) ||
+        !inside(position.z, bounds.min.z, bounds.max.z))
+        return {};
+    const auto handle = entities_.spawn({position});
+    try {
+        auto &item = worldItems_.try_emplace(handle, definition->second).first->second;
+        if (definition->second.emitter && !lightEmitters_.attach(handle, projected_item_light(item))) {
+            worldItems_.erase(handle);
+            entities_.destroy(handle);
+            return {};
+        }
+    } catch (...) {
+        worldItems_.erase(handle);
+        (void)lightEmitters_.remove(handle);
+        entities_.destroy(handle);
+        throw;
+    }
+    return handle;
+}
+
+bool WorldPlay::destroy_world_item(EntityHandle handle) {
+    if (!worldItems_.contains(handle))
+        return false;
+    if (equippedWorldItem_ == handle) {
+        pendingItemCast_.reset();
+        equippedWorldItem_.reset();
+    }
+    worldItemOverrides_.erase(handle);
+    (void)lightEmitters_.remove(handle);
+    worldItems_.erase(handle);
+    std::erase_if(figures_, [handle](const auto &figure) { return figure.entity == handle; });
+    return entities_.destroy(handle);
+}
+
+std::optional<std::uint64_t> WorldPlay::override_world_item(EntityHandle handle, ItemAttributeId attribute,
+                                                           ItemAttributeValue value, GrowthTick duration,
+                                                           int priority) {
+    const auto item = worldItems_.find(handle);
+    if (item == worldItems_.end() || !entities_.alive(handle))
+        return {};
+    (void)item->second.values.advance(tick_);
+    // Insert before committing the override so a failed allocation cannot
+    // leave a live override without its expiry job.
+    const auto [at, inserted] = worldItemOverrides_.insert(handle);
+    const auto token = item->second.values.add_override(attribute, value, tick_, duration, priority);
+    if (!token && inserted)
+        worldItemOverrides_.erase(at);
+    if (token)
+        sync_world_item_light(handle, item->second);
+    return token;
+}
+
+const ItemInstanceAttributes *WorldPlay::world_item_attributes(EntityHandle handle) const noexcept {
+    if (terrainTool_ && terrainTool_->handle == handle && entities_.alive(handle))
+        return &terrainTool_->tool.attributes();
+    const auto item = worldItems_.find(handle);
+    return item != worldItems_.end() && entities_.alive(handle) ? &item->second.values : nullptr;
+}
+
+std::optional<ItemUseRequest> WorldPlay::world_item_request(std::string_view id) const noexcept {
+    if (player_dead())
+        return {};
+    for (const auto &[handle, item] : worldItems_)
+        if (item.definition.id == id && item.owner == player_ && entities_.alive(handle))
+            return ItemUseRequest{handle};
+    return {};
+}
+
+bool WorldPlay::world_item_repeats_primary(EntityHandle handle) const noexcept {
+    const auto found = worldItems_.find(handle);
+    return found != worldItems_.end() && found->second.definition.repeatPrimary &&
+           found->second.owner == player_ && entities_.alive(handle) && !player_dead();
+}
+
+bool WorldPlay::owns_world_item(EntityHandle handle) const noexcept {
+    const auto found = worldItems_.find(handle);
+    return found != worldItems_.end() && found->second.owner == player_ && entities_.alive(handle);
+}
+
+bool WorldPlay::world_item_pickup(EntityHandle handle) const noexcept {
+    const auto item = worldItems_.find(handle);
+    return item != worldItems_.end() && !item->second.owner && entities_.alive(handle);
+}
+
+bool WorldPlay::take_world_item(EntityHandle handle) {
+    if (!world_item_pickup(handle))
+        return false;
+    auto &item = worldItems_.at(handle);
+    item.owner = player_;
+    entities_.setPosition(handle, position());
+    entities_.recordWorldItemPickedUp(player_, handle);
+    sync_world_item_light(handle, item);
+    std::erase_if(figures_, [handle](const auto &figure) { return figure.entity == handle; });
+    return true;
+}
+
+bool WorldPlay::set_equipped_world_item(std::optional<EntityHandle> handle) {
+    if (handle) {
+        const auto item = worldItems_.find(*handle);
+        if (item == worldItems_.end() || item->second.owner != player_ ||
+            !entities_.alive(*handle) || player_dead())
+            return false;
+    }
+    if (handle == equippedWorldItem_)
+        return true;
+    pendingItemCast_.reset();
+    const auto old = equippedWorldItem_;
+    equippedWorldItem_ = handle;
+    if (old)
+        if (auto at = worldItems_.find(*old); at != worldItems_.end()) {
+            if (at->second.definition.stow)
+                at->second.definition.stow(at->second.values);
+            sync_world_item_light(*old, at->second);
+        }
+    if (handle)
+        sync_world_item_light(*handle, worldItems_.at(*handle));
+    return true;
+}
+
+std::optional<ItemCastSnapshot> WorldPlay::item_cast() const noexcept {
+    return pendingItemCast_ && !player_dead() ? std::optional{pendingItemCast_->timing} : std::nullopt;
+}
+
+void WorldPlay::advance_item_cast() {
+    if (!pendingItemCast_)
+        return;
+    if (player_dead()) {
+        pendingItemCast_.reset();
+        return;
+    }
+    if (tick_ >= pendingItemCast_->timing.completes) {
+        const auto request = pendingItemCast_->request;
+        pendingItemCast_.reset();
+        (void)commit_world_item(request);
+    }
+}
+
+bool WorldPlay::use_world_item(ItemUseRequest request) {
+    if (pendingItemCast_ || !equippedWorldItem_ || request.item != *equippedWorldItem_ ||
+        !entities_.alive(request.item) || player_dead())
+        return false;
+    const auto &item = worldItems_.at(request.item);
+    if (item.definition.castTicks == 0)
+        return commit_world_item(request);
+    if (item.owner != player_ ||
+        (request.action != WorldItemAction::primary && request.action != WorldItemAction::secondary) ||
+        (request.aim ? normalized(*request.aim) == Vec3{} : item.definition.requiresAim))
+        return false;
+    if (item.definition.castTicks > std::numeric_limits<GrowthTick>::max() - tick_)
+        return false;
+    // Probe the rule on a disposable copy; no resource or cooldown is
+    // committed until the cast completes. Recheck at commit.
+    auto staged = item.values;
+    (void)staged.advance(tick_);
+    if (!item.definition.action(staged, request.action))
+        return false;
+    const auto &label = item.definition.castLabel.empty() ? item.definition.name : item.definition.castLabel;
+    pendingItemCast_ = PendingItemCast{{request.item, tick_, tick_ + item.definition.castTicks, label}, request};
+    return true;
+}
+
+bool WorldPlay::commit_world_item(ItemUseRequest request) {
+    if ((request.action != WorldItemAction::primary && request.action != WorldItemAction::secondary) ||
+        !equippedWorldItem_ || request.item != *equippedWorldItem_ ||
+        !entities_.alive(request.item) || player_dead())
+        return false;
+    auto &item = worldItems_.at(request.item);
+    if (item.owner != player_)
+        return false;
+    std::optional<ItemAim> aim;
+    if (request.aim) {
+        const auto direction = normalized(*request.aim);
+        if (direction == Vec3{})
+            return false;
+        aim = ItemAim{eye(), direction};
+    } else if (item.definition.requiresAim) {
+        return false;
+    }
+    auto staged = item.values;
+    (void)staged.advance(tick_);
+    if (!item.definition.action(staged, request.action))
+        return false;
+    if (staged.has_overrides())
+        worldItemOverrides_.insert(request.item);
+    item.values = std::move(staged);
+    sync_world_item_light(request.item, item);
+    entities_.recordItemUsed(player_, request.item, item.definition.id, request.action, aim);
+    if (sound_ && request.action == WorldItemAction::primary)
+        sound_->item_action(tick_, eye(), item.definition.primaryUseSound);
+    return true;
+}
+
+void WorldPlay::expire_world_item_overrides() {
+    for (auto it = worldItemOverrides_.begin(); it != worldItemOverrides_.end();) {
+        const auto handle = *it;
+        auto &item = worldItems_.at(handle);
+        if (const auto next = item.values.next_override_transition(); next && *next > tick_) {
+            ++it;
+            continue;
+        }
+        (void)item.values.advance(tick_);
+        sync_world_item_light(handle, item);
+        if (!item.values.has_overrides())
+            it = worldItemOverrides_.erase(it);
+        else
+            ++it;
+    }
+}
+
+void WorldPlay::advance_equipped_world_item() {
+    if (!equippedWorldItem_)
+        return;
+    if (player_dead()) {
+        (void)set_equipped_world_item({});
+        return;
+    }
+    const auto handle = *equippedWorldItem_;
+    auto &item = worldItems_.at(handle);
+    if (item.definition.tick) {
+        (void)item.values.advance(tick_);
+        if (const auto exhausted = item.definition.tick(item.values, item.drain))
+            entities_.recordItemResourceDepleted(player_, handle, *exhausted);
+        sync_world_item_light(handle, item);
+    }
+}
+
+SpotEmitter WorldPlay::projected_item_light(const LiveWorldItem &item) const noexcept {
+    auto emitter = *item.definition.emitter;
+    if (item.definition.light)
+        emitter = item.definition.light(item.values, emitter);
+    return emitter;
+}
+
+void WorldPlay::sync_world_item_light(EntityHandle handle, const LiveWorldItem &item) {
+    if (!item.definition.emitter)
+        return;
+    auto emitter = projected_item_light(item);
+    if (item.owner && equippedWorldItem_ != handle)
+        emitter.enabled = false;
+    if (!lightEmitters_.update(handle, emitter))
+        (void)lightEmitters_.set_enabled(handle, false);
+}
+
+std::optional<SpotLight> WorldPlay::world_spotlight(Vec3 eye, Vec3 forward,
+    std::optional<LightAttachmentPose> presentation) const noexcept {
+    if (equippedWorldItem_) {
+        const auto &item = worldItems_.at(*equippedWorldItem_);
+        if (player_dead()) {
+            const std::array hidden{LightAttachmentPose{*equippedWorldItem_, eye, forward,
+                {0.F, 1.F, 0.F}, 0.F}};
+            return lightEmitters_.select(hidden);
+        }
+        if (presentation && presentation->owner == *equippedWorldItem_)
+            return lightEmitters_.select(std::span{&*presentation, 1U});
+        const std::array pose{LightAttachmentPose{*equippedWorldItem_,
+            eye + item.definition.heldOriginOffset, forward}};
+        return lightEmitters_.select(pose);
+    }
+    return lightEmitters_.select();
+}
+
+void WorldPlay::append_world_item_figures() {
+    for (const auto &[handle, item] : worldItems_)
+        if (!item.owner)
+            if (const auto *entity = entities_.get(handle)) {
+                const auto p = entity->position;
+                const auto half = item.definition.pickupHalf;
+                const CellCoord cell{static_cast<std::int64_t>(std::floor(p.x / kWorldVoxelSize)),
+                                     static_cast<std::int64_t>(std::floor(p.y / kWorldVoxelSize)),
+                                     static_cast<std::int64_t>(std::floor(p.z / kWorldVoxelSize))};
+                if (terrain_.resident(columnOf(cell)))
+                    figures_.push_back({{p - half, p + half}, item.definition.pickupColor, item.definition.name,
+                                        0, {}, handle, {}, Animal::human, {}, 0.F, false, true});
+            }
+}
+
+std::optional<EntityHandle> WorldPlay::launch_projectile(GameProjectile spec,
+    ProjectileTargets targets, ProjectileImpact impact) {
+    if (projectiles_.size() >= projectileCapacity || !entities_.alive(spec.actor) ||
+        !finite(spec.position) || !finite(spec.velocity) || !finite(spec.acceleration) ||
+        lengthSquared(spec.velocity) > 1.e6F || lengthSquared(spec.acceleration) > 1.e6F ||
+        !std::isfinite(spec.lifetime) || spec.lifetime <= 0.F || spec.lifetime > 30.F)
+        return {};
+    if (const auto &light = spec.light;
+        light && (!std::isnormal(light->radius * light->radius) || light->radius <= 0.F ||
+                  !finite(light->color) || light->color.x < 0.F || light->color.y < 0.F || light->color.z < 0.F))
+        return {};
+    try {
+        const auto handle = entities_.spawn({spec.position});
+        try {
+            projectiles_.emplace(handle, LiveProjectile{handle, spec, std::move(targets), std::move(impact)});
+        } catch (...) {
+            entities_.destroy(handle);
+            throw;
+        }
+        return handle;
+    } catch (const std::length_error &) {
+        return {};
+    }
+}
+
+std::vector<GameProjectileView> WorldPlay::game_projectiles() const {
+    std::vector<GameProjectileView> result;
+    result.reserve(projectiles_.size());
+    for (const auto &[handle, shot] : projectiles_)
+        if (const auto *entity = entities_.get(handle))
+            result.push_back({handle, entity->position, shot.spec.color,shot.spec.velocity,shot.spec.visualTag});
+    return result;
+}
+
+std::optional<PointLight> WorldPlay::projectile_light(Vec3 observer) const noexcept {
+    // Renderer has one dynamic point slot. Prefer the nearest live emitter;
+    // the map orders full handles so equal-distance selection is stable.
+    auto nearest = std::numeric_limits<float>::infinity();
+    std::optional<PointLight> result;
+    for (const auto &[handle, shot] : projectiles_)
+        if (const auto *entity = entities_.get(handle); entity && shot.spec.light) {
+            const auto distance = lengthSquared(observer - entity->position);
+            if (distance < nearest) {
+                nearest = distance;
+                result = shot.spec.light;
+                result->position = entity->position;
+            }
+        }
+    return result;
+}
+
+void WorldPlay::step_game_projectiles() {
+    // Apply effects only after sweeping the cohort. Effect code may launch
+    // another projectile, which must begin moving on the next fixed tick.
+    struct Finished { PointHit hit; ProjectileImpact impact; };
+    std::array<std::optional<Finished>, projectileCapacity> finished{};
+    std::size_t count = 0;
+    for (auto it = projectiles_.begin(); it != projectiles_.end();) {
+        auto &shot = it->second;
+        if (!entities_.alive(shot.handle)) {
+            it = projectiles_.erase(it);
+            continue;
+        }
+        auto &spec = shot.spec;
+        const auto dt = std::min(spec.lifetime, kWorldFixedStep);
+        const auto delta = spec.velocity * dt + spec.acceleration * (.5F * dt * dt);
+        const auto endpoint = spec.position + delta;
+        PointHit hit{HitStatus::clear, 1.F, endpoint};
+        if (lengthSquared(delta) > 1.e-12F) {
+            const auto surface = terrain_.solid_ray(spec.position, delta, length(delta));
+            const auto boxes = shot.targets ? shot.targets() : std::span<const HitBox>{};
+            const std::array exclude{spec.actor, shot.handle};
+            hit = cast_point(spec.position, endpoint, HitTime::interval, surface, boxes, exclude);
+        }
+        spec.lifetime -= dt;
+        if (hit.status != HitStatus::clear || spec.lifetime <= 0.F) {
+            if (shot.impact)
+                finished[count++].emplace(Finished{hit, std::move(shot.impact)});
+            entities_.destroy(shot.handle);
+            it = projectiles_.erase(it);
+        } else {
+            spec.position = endpoint;
+            spec.velocity = spec.velocity + spec.acceleration * dt;
+            (void)entities_.setPosition(shot.handle, spec.position);
+            ++it;
+        }
+    }
+    for (std::size_t n = 0; n < count; ++n)
+        finished[n]->impact(finished[n]->hit, entities_);
+}
+
+} // namespace birch

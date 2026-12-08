@@ -23,6 +23,9 @@ MaterialRegistry::MaterialRegistry() {
     materials_.push_back({"birch:air", {0, 0, 0, 0}, false, false});
 }
 MaterialId MaterialRegistry::add(Material material) {
+    if (material.textureLayer > kMaxVoxelTextureLayer ||
+        (material.textureLayer && (!material.visible || material.translucent())))
+        throw std::invalid_argument("invalid voxel material texture layer");
     if (material.name.empty() || material.name.size() > 128 || !validColor(material.color))
         throw std::invalid_argument("invalid material name or color");
     if (find(material.name))
@@ -32,6 +35,14 @@ MaterialId MaterialRegistry::add(Material material) {
     const auto id = static_cast<MaterialId>(materials_.size());
     materials_.push_back(std::move(material));
     return id;
+}
+void MaterialRegistry::set_texture(MaterialId id, VoxelTextureLayer layer) {
+    if (!valid(id))
+        throw std::out_of_range("unknown material ID");
+    auto &entry = materials_[id];
+    if (layer > kMaxVoxelTextureLayer || (layer && (!entry.visible || entry.translucent())))
+        throw std::invalid_argument("invalid voxel material texture layer");
+    entry.textureLayer = layer;
 }
 const Material &MaterialRegistry::material(MaterialId id) const {
     if (!valid(id))

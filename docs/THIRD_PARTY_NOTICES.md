@@ -14,6 +14,7 @@ The executable includes these statically linked or header-only components:
 | SQLite (native preferences) | 3.54.1 | Public domain | [SQLite copyright and dedication](https://www.sqlite.org/copyright.html) |
 | miniaudio (native World audio only) | 0.11.23 | MIT No Attribution | `third_party/licenses/miniaudio.txt` |
 | SDL3 | 3.2.28 | zlib | `third_party/licenses/SDL3.txt` |
+| stb_image (native voxel PNG decoding only) | 2.34, [1da9ade](https://github.com/nothings/stb/tree/1da9ade1e66195252114f5da497f244704a6c58d) | MIT | `third_party/licenses/stb_image.txt` |
 | Jolt Physics | 5.3.0 | MIT | `third_party/licenses/Jolt.txt` |
 | Lua | 5.4.8 | MIT | `third_party/licenses/Lua.txt` |
 | sol2 | 3.5.0 | MIT | `third_party/licenses/sol2.txt` |

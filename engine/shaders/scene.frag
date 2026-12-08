@@ -7,6 +7,8 @@ layout(location=4) in vec3 vToEye;
 layout(location=0) out vec4 outColor;
 #ifndef BIRCH_WEBGL
 layout(set=2,binding=0) uniform sampler2D uiAtlas;
+layout(set=2,binding=1) uniform sampler2DArray voxelTiles;
+layout(location=5) flat in int vVoxelLayer;
 #endif
 
 #ifdef BIRCH_ATMOSPHERE
@@ -15,8 +17,21 @@ uniform vec4 atSun, atHorizon, atZenith, atKey, atAmbient;
 #else
 layout(set=3,binding=0) uniform Atmosphere {
     vec4 atSun, atHorizon, atZenith, atKey, atAmbient;
+    vec4 volumeMin, volumeMax, light0Pos, light0Color, light1Pos, light1Color;
+    vec4 spotPosition, spotAxis, spotColor;
+    vec4 movingPosition, movingColor;
 };
 #endif
+#endif
+
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+vec3 pointDiffuse(vec3 normal, vec4 light, vec3 tint) {
+    if (light.w <= 0.0) return vec3(0.0);
+    vec3 delta = light.xyz - vWorld;
+    float d2 = dot(delta, delta);
+    float falloff = clamp(1.0 - d2 / (light.w * light.w), 0.0, 1.0);
+    return tint * falloff * falloff * max(0.0, dot(normal, delta * inversesqrt(max(d2, 0.0001))));
+}
 #endif
 
 const vec3 horizon = vec3(0.66, 0.82, 0.83);
@@ -138,8 +153,15 @@ void main() {
 #ifdef BIRCH_ATMOSPHERE
     atmosphericFog = fogColor(normalize(-vToEye), atSun.a);
 #endif
+    if (vNormal.z < -1.5) {
+        // Dynamic emissive triangles are still occluded by world depth.
+        outColor = vec4(mix(vColor.rgb, atmosphericFog, fog), vColor.a);
+        return;
+    }
     // Upward-facing translucent terrain is the liquid surface.
-    if (vColor.a < 1.0 && vNormal.y > 0.9) {
+    // Leave room for interpolation error on opaque triangles. Packed liquid
+    // alpha is at most 254/255, below this cutoff.
+    if (vColor.a < 0.998 && vNormal.y > 0.9) {
         vec4 surface = water(vWorld.xz, vToEye, vColor);
         outColor = vec4(mix(surface.rgb, atmosphericFog, fog), surface.a);
         return;
@@ -151,6 +173,17 @@ void main() {
     vec3 ambient = mix(vec3(0.65, 0.69, 0.76), vec3(0.78, 0.81, 0.83), openness);
     vec3 direct = vec3(0.25, 0.21, 0.15) * sunlight;
     vec3 base = vColor.rgb;
+#ifndef BIRCH_WEBGL
+    if (vVoxelLayer > 0 && vVoxelLayer < textureSize(voxelTiles, 0).z) {
+        // World-aligned projection: one tile per one-third-metre terrain cell.
+        // The sampler wraps UVs directly, preserving derivatives across tile seams.
+        vec2 uv = (abs(n.y) > .5 ? vWorld.xz : abs(n.x) > .5 ? vWorld.zy : vWorld.xy) * 3.0;
+        vec4 texel = texture(voxelTiles, vec3(uv, float(vVoxelLayer)));
+        vec3 srgb = mix(texel.rgb * 12.92, 1.055 * pow(max(texel.rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,
+                        greaterThan(texel.rgb, vec3(.0031308)));
+        base = mix(base, srgb * length(vNormal), texel.a);
+    }
+#endif
 #ifdef BIRCH_ATMOSPHERE
     if (atSun.a > 0.0) {
         vec3 local = atAmbient.rgb * mix(0.57, 1.0, openness) +
@@ -169,5 +202,26 @@ void main() {
     float grey = dot(base, vec3(0.2126, 0.7152, 0.0722));
     base = clamp(mix(vec3(grey), base, 1.10), 0.0, 1.0);
     vec3 lit = base * (ambient + direct);
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+    if (volumeMin.w > 0.0 && all(greaterThanEqual(vWorld, volumeMin.xyz)) &&
+        all(lessThanEqual(vWorld, volumeMax.xyz))) {
+        vec3 light = vec3(volumeMax.w) + pointDiffuse(n, light0Pos, light0Color.rgb) +
+                     pointDiffuse(n, light1Pos, light1Color.rgb);
+        lit = displayColor(base * base * light);
+    }
+#endif
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+    if (movingPosition.w > 0.0) {
+        vec3 extra = pointDiffuse(n, movingPosition, movingColor.rgb);
+        lit = displayColor(lit * lit + base * base * extra);
+    }
+    if (spotPosition.w > 0.0) {
+        vec3 beam = vWorld - spotPosition.xyz;
+        float facing = dot(beam * inversesqrt(max(dot(beam, beam), 0.0001)), spotAxis.xyz);
+        vec3 extra = pointDiffuse(n, spotPosition, spotColor.rgb) *
+                     smoothstep(spotAxis.w, spotColor.w, facing);
+        lit = displayColor(lit * lit + base * base * extra);
+    }
+#endif
     outColor = vec4(mix(lit, atmosphericFog, fog), vColor.a);
 }

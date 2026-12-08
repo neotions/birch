@@ -5,8 +5,15 @@
 #include "held_shovel_visual.hpp"
 
 namespace birch::app {
-inline void draw_figures(DrawList &scene, std::span<const WorldFigure> figures) {
+struct DefaultFigureDraw {
+    bool operator()(DrawList &, const WorldFigure &) const noexcept { return false; }
+};
+
+template<class Override = DefaultFigureDraw>
+inline void draw_figures(DrawList &scene, std::span<const WorldFigure> figures, Override draw = {}) {
     for (const auto &figure : figures) {
+        if (draw(scene, figure))
+            continue;
         const auto size = figure.bounds.max - figure.bounds.min;
         const auto center = figure.bounds.min + size * .5F;
 

@@ -1,8 +1,12 @@
 # Birch World in a browser
 
-Play the private [Birch World demo](https://birch-demo.neotions.chatgpt.site/) or open [Mini](https://birch-demo.neotions.chatgpt.site/?mini).
-
-The browser build links the same C++ world definition, column workers, section meshes, Jolt motor, garden, NPCs, and hover queries as the Windows build. The browser supplies the animation loop, mouse capture, keyboard input, WebGL 2 presentation, and CSV downloads. The actor geometry, lighting shader, and trace format are shared with the desktop launcher.
+**Experimental adapter; no 0.5.6 native parity claim.** The WebAssembly target
+links portable native world, physics and simulation code and draws through
+WebGL 2 in its own host. It is not the same SDL GPU executable, native picker,
+packed-world catalog, HUD, or complete trace schema. A separate attempt to
+bring the exact native demo to the browser was paused rather than rewriting
+the engine. The instructions below preserve the earlier adapter and hosting
+workflow, not fresh deployment or compatibility evidence.
 
 ## Build and serve
 
