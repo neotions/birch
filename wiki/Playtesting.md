@@ -1,11 +1,12 @@
 # Playtesting
 
-Windows Release has one normal executable:
+Windows Release keeps a stable folder for both native games. For Birch Demo open
 `build/windows-release/Release/world_playtest.exe`. Start in the picker or use
 `py -3 scripts/run.py --world -- --mountain-vista`. From a fresh checkout,
 [build the game and world packs](../docs/DEVELOPMENT.md#birch-world-and-mini).
 The [native playtest guide](../docs/NATIVE_WORLD_PLAYTEST.md) lists all worlds,
-controls, and capture commands.
+controls, and capture commands. For the standalone RPG, open
+`build/windows-release/Release/dangerous_cavern.exe` and see the [Cavern guide](../games/dangerous_cavern/README.md).
 
 ## Settings and recording
 

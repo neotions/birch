@@ -1,18 +1,21 @@
 #pragma once
 
+#include "birch/world_play.hpp"
 #include "birch/render.hpp"
 
+#include <algorithm>
 #include <array>
+#include <limits>
 
 namespace birch::app {
 
 inline void draw_world_projectile(DrawList &opaque, DrawList &translucent, Vec3 center,
-                                  Color tint, Vec3 eye) {
-    if (!finite(center))
+                                  Color tint, Vec3 eye, float gain = 1.F) {
+    if (!finite(center) || !(gain > 0.F))
         return;
-    constexpr Vec3 size{.15F, .15F, .15F};
-    const Color core{std::lerp(tint.r, 1.F, .86F), std::lerp(tint.g, 1.F, .86F),
-                     std::lerp(tint.b, 1.F, .86F), 1.F};
+    const auto size = Vec3{.15F, .15F, .15F} * gain;
+    const Color core{std::lerp(tint.r, 1.F, .86F * gain), std::lerp(tint.g, 1.F, .86F * gain),
+                     std::lerp(tint.b, 1.F, .86F * gain), 1.F};
     const auto first = opaque.vertices.size();
     opaque.box(center-size*.5F,size,core);
     for (auto i = first; i < opaque.vertices.size(); ++i)
@@ -32,7 +35,8 @@ inline void draw_world_projectile(DrawList &opaque, DrawList &translucent, Vec3 
         {0.F,1.F,0.F},{-diagonal,diagonal,0.F},{-1.F,0.F,0.F},
         {-diagonal,-diagonal,0.F},{0.F,-1.F,0.F},{diagonal,-diagonal,0.F}}};
     const auto vertex = [&](Vec3 d, float radius, Color c) {
-        return DrawVertex{center+(right*d.x+up*d.y)*radius,kEmissiveWorldNormal,c};
+        c.a *= gain;
+        return DrawVertex{center+(right*d.x+up*d.y)*(radius*gain),kEmissiveWorldNormal,c};
     };
     const Color inner{std::lerp(tint.r,1.F,.35F),std::lerp(tint.g,1.F,.35F),
                       std::lerp(tint.b,1.F,.35F),.53F};
@@ -72,5 +76,30 @@ inline void draw_world_arrow(DrawList &scene, Vec3 center, Vec3 velocity, Color 
         v.normal = orient(v.normal);
     }
 }
+
+struct ProjectileVisualFrame {
+    Vec3 eye;
+    std::optional<PointLight> light{};
+    float nearestSquared = std::numeric_limits<float>::infinity();
+
+    void draw(DrawList &opaque, DrawList &translucent, const GameProjectileView &shot, bool arrow) {
+        if (arrow)
+            draw_world_arrow(opaque, shot.position, shot.velocity, shot.color);
+        const auto distanceSquared = lengthSquared(eye - shot.position);
+        // A bolt may be spawned at the eye after physics has stepped. At
+        // that distance its normal-sized core would straddle the near plane.
+        // Reveal core, corona and light together from one position snapshot;
+        // do not delay the projectile simulation or move its collision origin.
+        const float t = std::clamp((std::sqrt(distanceSquared) - .30F) / .75F, 0.F, 1.F);
+        const float gain = arrow ? 1.F : t*t*(3.F - 2.F*t);
+        if (!arrow)
+            draw_world_projectile(opaque, translucent, shot.position, shot.color, eye, gain);
+        if (gain > 0.F && shot.light && distanceSquared < nearestSquared) {
+            nearestSquared = distanceSquared;
+            light = shot.light;
+            light->color = light->color * gain;
+        }
+    }
+};
 
 } // namespace birch::app

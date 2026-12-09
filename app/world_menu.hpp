@@ -127,6 +127,7 @@ struct DemoWorldChoice {
     std::optional<WorldMode> legacyMode;
     std::string_view title, detail;
     bool dangerous{};
+    bool tideglass{};
 };
 inline constexpr std::array realmModes{
     DemoWorldChoice{WorldMode::peaceful, "Peaceful Realm", "Woods, paths and the crossroads"},
@@ -136,6 +137,7 @@ inline constexpr std::array realmModes{
     DemoWorldChoice{WorldMode::laboratory, "The Laboratory", "A suite of engine test chambers"},
     DemoWorldChoice{std::nullopt, "Hazardous Realm", "A Peruvian rainforest at night"},
     DemoWorldChoice{std::nullopt, "Dangerous Realm", "Lights in a cavern full of shadows", true},
+    DemoWorldChoice{std::nullopt, "Tideglass Atoll", "Lagoon, sea arch, lighthouse and glider", false, true},
 };
 inline constexpr float realmStep = 54.F, settingsStep = 36.F;
 inline constexpr int settingRows = 18;
@@ -172,7 +174,7 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
              "CPU cores for terrain builds", hovered == workerPickerRow ||
                  focused == workerPickerRow);
     menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(pickerRows) * realmStep + 8,
-              "1-7 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
+              "1-8 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
@@ -209,7 +211,7 @@ inline std::optional<DemoWorldChoice> choose_mode(Renderer &renderer, Preference
                     index = qualityPickerRow;
                 if (key == SDL_SCANCODE_W)
                     index = workerPickerRow;
-                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_7)
+                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_8)
                     index = key - SDL_SCANCODE_1;
                 if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB)
                     focused = (focused + rows +
@@ -545,12 +547,14 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
 
 inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::string &title,
                           std::string_view worldDate, const WorldSettings &settings,
-                          const SettingEditor &editor, float fov, bool recording, unsigned markers) {
+                          const SettingEditor &editor, float fov, bool recording, unsigned markers,
+                          bool standalone = false) {
     if (editor.returnChoice) {
         const auto confirm = menu_layout(renderer, 2, settingsStep);
         const int hovered = menu_hover(confirm, renderer);
         const int focus = hovered >= 0 && editor.mouseNavigation ? hovered : *editor.returnChoice;
-        menu_panel(ui, confirm, "Return to Main Menu?", "Progress in this world will be lost.");
+        menu_panel(ui, confirm, standalone ? "Quit Dangerous Cavern?" : "Return to Main Menu?",
+                   "Progress in this world will be lost.");
         menu_row(ui, confirm, 0, "No, stay here", "N", {}, {}, focus == 0);
         menu_row(ui, confirm, 1, "Yes, leave world", "Y", {}, {}, focus == 1);
         return;
@@ -603,7 +607,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     if (actual != (1 << aa))
         aaLabel += actual == 1 ? " (off active)" : " (" + std::to_string(actual) + "x active)";
     row(antialiasingRow, "Anti-aliasing", "F2", std::move(aaLabel), true);
-    row(16, "Return to Main Menu", "F8");
+    row(16, standalone ? "Quit game" : "Return to Main Menu", "F8");
     row(17, "Reset preferences", "Del");
 
     std::string hint = title == mode_name(WorldMode::mini)

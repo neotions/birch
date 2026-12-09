@@ -100,7 +100,8 @@ PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
             {"resolution", number(p.settings.window.width) + "x" + number(p.settings.window.height)}};
 }
 
-PreferencesStore::PreferencesStore(const std::filesystem::path &database) {
+PreferencesStore::PreferencesStore(const std::filesystem::path &database, WorldPreferences defaults)
+    : current(defaults), defaults_(defaults) {
     if (database.empty())
         return;
     try {
@@ -183,7 +184,7 @@ void PreferencesStore::persist_changes(const WorldPreferences &before) {
 }
 
 void PreferencesStore::reset() {
-    current = {};
+    current = defaults_;
     write(encode(current));
 }
 } // namespace birch::app

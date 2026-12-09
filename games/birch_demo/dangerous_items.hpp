@@ -44,9 +44,11 @@ inline constexpr std::optional<DangerousItem> dangerous_item_named(std::string_v
 
 namespace dangerous_item_detail {
 inline constexpr ItemAttributeId cooling{0}, lit{1}, serving{2};
-inline constexpr GrowthTick wandCastTicks = 22; // About 183 ms at 120 Hz.
-inline constexpr float wandBaseDamage = 9.F;
-inline constexpr float wandBoltSpeed = 22.F;
+inline constexpr GrowthTick wandCastTicks = 40; // 333.3 ms at 120 Hz.
+inline constexpr GrowthTick wandGlowFadeTicks = 24; // 200 ms of afterglow.
+inline constexpr float wandBaseDamage = 12.F;
+inline constexpr HitProcs attackProcs{.critical = {1500}}; // Demo policy: 15%.
+inline constexpr float wandBoltSpeed = 27.5F;
 inline constexpr float bowArrowSpeed = 19.F;
 inline constexpr GrowthTick bowDrawTicks = 48; // 400 ms on the fixed simulation clock.
 inline constexpr std::uint32_t arrowVisual = 1U; // Demo presentation tag, not an engine projectile type.
@@ -100,9 +102,10 @@ inline WorldItemDefinition definition(DangerousItem kind) {
         def.requiresAim = true;
         def.castLabel = "Draw Bow";
         def.castTicks = bowDrawTicks;
-        def.repeatPrimary = true;
-        def.action = [](ItemInstanceAttributes &values, WorldItemAction) noexcept {
-            return !values.effective<bool>(cooling).value_or(true) &&
+        def.releasePrimary = true;
+        def.action = [](ItemInstanceAttributes &values, WorldItemAction action) noexcept {
+            return action == WorldItemAction::primary &&
+                   !values.effective<bool>(cooling).value_or(true) &&
                    values.add_override(cooling,true,values.tick(),43).has_value();
         };
         break;
@@ -303,7 +306,7 @@ class DangerousItems {
                                          const PointHit &impact, EntityRegistry &entities) {
                                 if (impact.status == HitStatus::target && impact.entity &&
                                     entities.health(*impact.entity).value_or(0.F) > 0.F)
-                                    entities.applyHit(actor, *impact.entity, Attribute::health, -damageAmount);
+                                    entities.applyHit(actor, *impact.entity, Attribute::health, -damageAmount, attackProcs);
                             });
                     }
                     break;
@@ -311,7 +314,7 @@ class DangerousItems {
                     if (hit.status == HitStatus::target && hit.entity &&
                         write.health(*hit.entity).value_or(0.F) > 0.F && !play.entity_dead(*hit.entity))
                         write.applyHit(event.actor, *hit.entity, Attribute::health,
-                                       -36.F * amount);
+                                       -36.F * amount, dangerous_item_detail::attackProcs);
                     break;
                 case DangerousItem::healingPotion:
                     if (play.destroy_world_item(event.item))
@@ -370,7 +373,8 @@ class DangerousItems {
         flame_.advance(seconds);
     }
 
-    [[nodiscard]] std::optional<DangerousHeldPose> held(const WorldPlay &play, std::size_t selectedSlot) const noexcept {
+    [[nodiscard]] std::optional<DangerousHeldPose> held(const WorldPlay &play, std::size_t selectedSlot,
+                                                       float subTick = 0.F) const noexcept {
         const auto kind = at_slot(selectedSlot);
         if (!kind || play.player_dead())
             return {};
@@ -386,10 +390,12 @@ class DangerousItems {
         float phase = useClip ? static_cast<float>(seconds_ / duration) : 1.F;
         const auto cast = play.item_cast();
         const bool winding = *kind == DangerousItem::wand && active && cast && cast->item == active->item;
+        const auto wandCharge = winding
+            ? (static_cast<float>(play.time() - cast->started) + std::clamp(subTick, 0.F, 1.F)) /
+                  static_cast<float>(cast->completes - cast->started)
+            : 0.F;
         if (winding) {
-            const float t = static_cast<float>(play.time() - cast->started) /
-                            static_cast<float>(cast->completes - cast->started);
-            phase = .23F * std::clamp(t, 0.F, 1.F);
+            phase = .23F * std::clamp(wandCharge, 0.F, 1.F);
         } else if (*kind == DangerousItem::wand && useClip) {
             phase = .23F + .77F * phase;
         }
@@ -435,8 +441,14 @@ class DangerousItems {
             const auto t = flame_.phase() * turn;
             glow = torchGain_.phase() * (.91F + .05F * std::sin(t) + .035F * std::sin(t * 3.F));
             hand.angles.z += .013F * glow * std::sin(t);
-        } else if (*kind == DangerousItem::wand && (winding || useClip)) {
-            glow = std::sin(phase * std::numbers::pi_v<float>);
+        } else if (winding) {
+            glow = AnimationTrack<float>{0.F, 1.F, AnimationCurve::smooth}.sample(wandCharge);
+        } else if (*kind == DangerousItem::wand && active && last && last->handle == active->item) {
+            // The successful ItemUsed event anchors the afterglow to the same
+            // tick that launched the bolt, independently of the hand clip.
+            const float age = static_cast<float>(play.time() - last->tick) + std::clamp(subTick, 0.F, 1.F);
+            glow = AnimationTrack<float>{1.F, 0.F, AnimationCurve::smooth}.sample(
+                age / static_cast<float>(dangerous_item_detail::wandGlowFadeTicks));
         }
         return DangerousHeldPose{*kind, active ? active->item : last->handle, hand, glow,bowDraw,bowNocked};
     }

@@ -252,35 +252,65 @@ struct DangerousEncounters::PageQuest {
     }
 };
 
+void DangerousEncounters::add_actor(WorldPlay &play, const dd::EnemySpec &enemy) {
+    if (actorCount_ == actors_.size())
+        throw std::logic_error("Too many authored combat actors");
+    const auto kind = enemy.kind;
+    const auto &spec = dd::profile(kind);
+    const auto body = play.spawn_mortal_entity(enemy.feet, {0.F, spec.health, spec.health});
+    if (!body)
+        throw std::logic_error("Invalid Dangerous Realm actor");
+    auto &actor = actors_[actorCount_++];
+    actor.body = *body;
+    actor.kind = kind;
+    actor.home = enemy.feet;
+    actor.previousYaw = actor.yaw = enemy.yaw;
+    if (dd::caster(kind)) {
+        actor.swarm = play.spawn_passive_entity(enemy.feet + Vec3{0.F, 1.17F, 0.F});
+        if (!actor.swarm)
+            throw std::logic_error("Invalid Shade swarm placement");
+    }
+    const auto idle = Vec3{std::cos(actor.yaw),0.F,std::sin(actor.yaw)};
+    if (!play.attach_behavior(*body, play.player_handle(), 4U,
+            [idle](const BehaviorObservation &v) -> std::optional<FaceIntent> {
+                return FaceIntent{v.targetPosition ? *v.targetPosition-v.position : idle};
+            }, idle) ||
+        !play.configure_aggro(*body, {spec.notice,spec.lose,spec.leash,spec.noticeHold},
+            [&play, aimHeight = kind == dd::Mob::giant ? 1.5F : dd::shell(kind) ? .60F : 1.2F]
+            (const BehaviorObservation &view) {
+                return view.targetPosition && clear_line(play, view.position+Vec3{0.F,aimHeight,0.F},
+                                                        *view.targetPosition+Vec3{0.F,1.F,0.F});
+            }))
+        throw std::logic_error("Invalid Dangerous Realm aggro definition");
+}
+
+DangerousEncounters::DangerousEncounters(WorldPlay &play, std::span<const Vec3> nightShadeHomes) {
+    set_standalone_actors(play, nightShadeHomes);
+}
+
+void DangerousEncounters::set_standalone_actors(WorldPlay &play, std::span<const Vec3> homes,
+                                               std::optional<Vec3> highwayman) {
+    if (pages_)
+        return; // Never retire quest guards, chests or arena actors through this path.
+    for (std::size_t i = 0; i < actorCount_; ++i) {
+        auto &actor = actors_[i];
+        if (actor.swarm)
+            (void)play.despawn_game_actor(*actor.swarm);
+        (void)play.despawn_game_actor(actor.body);
+        actor = {};
+    }
+    actorCount_ = 0;
+    for (const auto feet : homes)
+        add_actor(play, {dd::Mob::shade, feet});
+    if (highwayman)
+        add_actor(play, {dd::Mob::highwayman, *highwayman});
+}
+
 DangerousEncounters::DangerousEncounters(WorldPlay &play) : pages_(std::make_shared<PageQuest>()) {
     static_assert(std::tuple_size_v<decltype(actors_)> == dd::enemies.size());
-    for (std::size_t i = 0; i < actors_.size(); ++i) {
-        const auto &enemy = dd::enemies[i];
-        const auto kind = enemy.kind;
-        const auto &spec = dd::profile(kind);
-        const auto body = play.spawn_mortal_entity(enemy.feet, {0.F, spec.health, spec.health});
-        if (!body)
-            throw std::logic_error("Invalid Dangerous Realm actor");
-        auto &actor = actors_[i];
-        actor.body = pages_->guards[i] = *body;
-        actor.previousYaw = actor.yaw = enemy.yaw;
-        if (dd::caster(kind)) {
-            actor.swarm = play.spawn_passive_entity(enemy.feet + Vec3{0.F, 1.17F, 0.F});
-            if (!actor.swarm)
-                throw std::logic_error("Invalid Shade swarm placement");
-        }
-        const auto idle = Vec3{std::cos(actor.yaw),0.F,std::sin(actor.yaw)};
-        if (!play.attach_behavior(*body, play.player_handle(), 4U,
-                [idle](const BehaviorObservation &v) -> std::optional<FaceIntent> {
-                    return FaceIntent{v.targetPosition ? *v.targetPosition-v.position : idle};
-                }, idle) ||
-            !play.configure_aggro(*body, {spec.notice,spec.lose,spec.leash,spec.noticeHold},
-                [&play, aimHeight = kind == dd::Mob::giant ? 1.5F : dd::shell(kind) ? .60F : 1.2F]
-                (const BehaviorObservation &view) {
-                    return view.targetPosition && clear_line(play, view.position+Vec3{0.F,aimHeight,0.F},
-                                                            *view.targetPosition+Vec3{0.F,1.F,0.F});
-                }))
-            throw std::logic_error("Invalid Dangerous Realm aggro definition");
+    for (std::size_t i = 0; i < dd::enemies.size(); ++i) {
+        add_actor(play, dd::enemies[i]);
+        pages_->guards[i] = actors_[i].body;
     }
     const auto ledger = play.spawn_passive_entity(play.definition().spawn() + Vec3{-1.16F,0.F,2.55F});
     if (!ledger)
@@ -327,17 +357,17 @@ DangerousEncounters::DangerousEncounters(WorldPlay &play) : pages_(std::make_sha
 }
 
 std::string_view DangerousEncounters::name(EntityHandle handle) const noexcept {
-    for (std::size_t i = 0; i < actors_.size(); ++i)
+    for (std::size_t i = 0; i < actorCount_; ++i)
         if (actors_[i].body == handle)
-            return dd::profile(dd::enemies[i].kind).name;
+            return dd::profile(actors_[i].kind).name;
     return {};
 }
 
 unsigned DangerousEncounters::page_count() const noexcept {
-    return static_cast<unsigned>(std::popcount(pages_->collected));
+    return static_cast<unsigned>(std::popcount(pages_ ? pages_->collected : std::uint8_t{}));
 }
 
-ObjectiveHandle DangerousEncounters::page_objective() const noexcept { return pages_->objective; }
+ObjectiveHandle DangerousEncounters::page_objective() const noexcept { return pages_ ? pages_->objective : ObjectiveHandle{}; }
 
 void DangerousEncounters::step(WorldPlay &play) {
     if (!play.ready())
@@ -345,39 +375,40 @@ void DangerousEncounters::step(WorldPlay &play) {
     const auto now = play.time();
     const auto feet = play.position(), torso = feet+Vec3{0.F,1.F,0.F};
     // The ambient flight groups scatter away from a close player, then settle.
-    for (std::size_t i = 0; i < drifters_.size(); ++i) {
+    for (std::size_t i = 0; pages_ && i < drifters_.size(); ++i) {
         const auto anchor = kFlightAnchors[i / 3U] * kWorldVoxelSize;
         const auto target = lengthSquared(torso-anchor) < 12.F ? 1.F : 0.F;
         scatter_[i] += std::clamp(target-scatter_[i], -.006F, .022F);
     }
     // The void is part of this game's world, not an engine-wide respawn rule.
-    if (feet.y < 3.F*kWorldVoxelSize && !play.player_dead()) {
+    if (pages_ && feet.y < 3.F*kWorldVoxelSize && !play.player_dead()) {
         for (auto &actor : actors_)
             actor.strikeAt.reset();
         play.return_to_spawn();
         return;
     }
-    for (std::size_t i = 0; i < actors_.size(); ++i) {
+    for (std::size_t i = 0; i < actorCount_; ++i) {
         auto &actor = actors_[i];
-        const auto kind = dd::enemies[i].kind;
+        const auto kind = actor.kind;
         const auto &spec = dd::profile(kind);
         const auto *body = play.entities().get(actor.body);
         actor.previousYaw = actor.yaw;
         if (!body || !alive(play,actor.body))
             continue;
         const bool giant = kind == dd::Mob::giant;
+        const bool highwayman = kind == dd::Mob::highwayman;
         const bool engaged = play.aggro_target(actor.body).has_value();
         auto facing = play.behavior_facing(actor.body);
         bool giantCanWindup = true;
-        if (giant) {
-            const auto intent = actor.giant.step(play,actor.body,dd::enemies[i].feet,engaged,
-                                                actor.strikeAt.has_value());
+        if (giant || highwayman) {
+            const auto intent = actor.giant.step(play,actor.body,actor.home,engaged,
+                                                actor.strikeAt.has_value(),highwayman);
             giantCanWindup = intent.canWindup;
             if (intent.facing)
                 facing = intent.facing;
             body = play.entities().get(actor.body);
         }
-        if ((spec.bolt || giant) && actor.strikeAt && now <= *actor.strikeAt)
+        if ((spec.bolt || giant || highwayman) && actor.strikeAt && now <= *actor.strikeAt)
             facing = actor.lockedAim - body->position;
         if (facing) {
             const float goal = std::atan2(facing->z,facing->x);
@@ -454,11 +485,38 @@ void DangerousEncounters::step(WorldPlay &play) {
     }
 }
 
+namespace {
+void draw_highwayman(std::vector<DangerousPart> &out, Vec3 feet, float yaw, float strike, float stride) {
+    // Facing is local +X. The raised arm and steel silhouette telegraph
+    // the swing in torchlight without an emissive shader or extra light.
+    constexpr Color cloak{.22F,.18F,.15F,1.F}, scarf{.47F,.21F,.16F,1.F};
+    constexpr Color boots{.14F,.115F,.095F,1.F}, face{.54F,.39F,.29F,1.F};
+    constexpr Color iron{.58F,.57F,.54F,1.F};
+    const auto part = [&](Vec3 p, Vec3 size, Color c) { body_part(out,feet,yaw,p,size,c); };
+    part({-.09F,1.08F,0.F},{.41F,.60F,.53F},cloak);
+    part({-.24F,.86F,0.F},{.14F,.86F,.56F},cloak);
+    part({.01F,1.56F,0.F},{.36F,.37F,.38F},face);
+    part({-.08F,1.68F,0.F},{.44F,.32F,.45F},cloak);
+    part({.113F,1.49F,0.F},{.17F,.16F,.39F},scarf);
+    part({.04F,.85F,0.F},{.41F,.08F,.52F},boots);
+    for (const float side : {-1.F,1.F}) {
+        part({stride*.15F*side,.42F,side*.135F},{.21F,.83F,.23F},boots);
+        part({.105F+stride*.15F*side,.11F,side*.135F},{.39F,.20F,.24F},boots);
+    }
+    part({-.02F,1.10F,-.33F},{.19F,.48F,.19F},cloak);
+    const auto arm = Vec3{.10F+.26F*strike,1.08F+.49F*strike,.34F};
+    part(arm,{.30F,.33F,.17F},cloak);
+    part(arm+Vec3{.18F,.04F,.015F},{.15F,.14F,.14F},face);
+    part(arm+Vec3{.30F,.065F,.015F},{.07F,.08F,.25F},boots);
+    part(arm+Vec3{.52F,.065F,.015F},{.39F,.05F,.10F},iron);
+}
+} // namespace
+
 std::span<const HitBox> DangerousEncounters::hit_boxes(const WorldPlay &play) const noexcept {
     std::size_t count = 0;
-    for (std::size_t i = 0; i < actors_.size(); ++i) {
+    for (std::size_t i = 0; i < actorCount_; ++i) {
         const auto &actor = actors_[i];
-        const auto kind = dd::enemies[i].kind;
+        const auto kind = actor.kind;
         const auto *body = play.entities().get(actor.body);
         if (!body || !alive(play,actor.body))
             continue;
@@ -481,9 +539,9 @@ std::optional<PointLight> DangerousEncounters::cast_light(const WorldPlay &play,
                                                           float renderAlpha) const {
     std::optional<PointLight> closest;
     float best = 8.F*8.F;
-    for (std::size_t i = 0; i < actors_.size(); ++i) {
+    for (std::size_t i = 0; i < actorCount_; ++i) {
         const auto &actor = actors_[i];
-        const auto kind = dd::enemies[i].kind;
+        const auto kind = actor.kind;
         const auto &spec = dd::profile(kind);
         if (!spec.bolt || !actor.strikeAt || !alive(play,actor.body))
             continue;
@@ -512,9 +570,9 @@ std::vector<DangerousPart> DangerousEncounters::sample(const WorldPlay &play, fl
     result.reserve(actors_.size()*20U + drifters_.size()*3U + 80U);
     const auto now = play.time();
     const auto seconds = seconds_at(now,renderAlpha);
-    for (std::size_t i = 0; i < actors_.size(); ++i) {
+    for (std::size_t i = 0; i < actorCount_; ++i) {
         const auto &actor = actors_[i];
-        const auto kind = dd::enemies[i].kind;
+        const auto kind = actor.kind;
         const auto *body = play.entities().get(actor.body);
         if (!body || !alive(play,actor.body))
             continue;
@@ -528,6 +586,9 @@ std::vector<DangerousPart> DangerousEncounters::sample(const WorldPlay &play, fl
         else if (kind == dd::Mob::giant)
             draw_giant(result,actor.giant.render_feet(body->position,renderAlpha),yaw,seconds,strike,
                        actor.giant.stride(renderAlpha));
+        else if (kind == dd::Mob::highwayman)
+            draw_highwayman(result,actor.giant.render_feet(body->position,renderAlpha),yaw,strike,
+                            actor.giant.stride(renderAlpha));
         else
             dd::draw_enemy(result,body_part,kind,body->position,yaw,seconds,strike);
         if (const auto *swarm = actor.swarm ? play.entities().get(*actor.swarm) : nullptr) {
@@ -543,6 +604,8 @@ std::vector<DangerousPart> DangerousEncounters::sample(const WorldPlay &play, fl
             }
         }
     }
+    if (!pages_)
+        return result;
     for (std::size_t i = 0; i < dd::reliquaries.size(); ++i) {
         const auto feet = dd::reliquaries[i].feet;
         constexpr Color wood{.36F,.22F,.145F,1.F}, trim{.53F,.37F,.195F,1.F};

@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -106,12 +108,27 @@ class WorldMap {
     void refresh(const TerrainViews &terrain, WorldBounds playableBounds, Vec3 feet,
                  std::int64_t localCells, std::span<const SceneLandmark> landmarks) {
         const auto next = map_region(playableBounds, feet, localCells);
-        const auto movement = std::max(std::abs(next.x - region_.x), std::abs(next.z - region_.z));
-        const auto limit = std::max<std::int64_t>(1, next.cells / 8);
-        const auto player = region_.fraction(feet);
-        const bool outside = player.x < 0.F || player.x > 1.F || player.y < 0.F || player.y > 1.F;
-        if (next.cells != region_.cells || movement >= limit || (outside && movement != 0))
+        if (needs_refresh(next, feet))
             sample_region(terrain, next, landmarks);
+    }
+
+    // Session-owned cache: the immutable terrain source must outlive this map.
+    // Only one tile is in flight. Keep showing the last complete tile while
+    // its replacement loads; never wait for packed column I/O on the HUD path.
+    void refresh_background(TerrainViews terrain, WorldBounds playableBounds, Vec3 feet,
+                            std::int64_t localCells, std::span<const SceneLandmark> landmarks) {
+        const auto next = map_region(playableBounds, feet, localCells);
+        if (pending_.valid()) {
+            if (pending_.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+                return;
+            const auto sampled = pending_.get();
+            // A teleport can make a completed job irrelevant. Leave the
+            // published snapshot intact and immediately request the new area.
+            if (sampled.region.cells == next.cells && covers(sampled.region, feet))
+                publish(sampled, landmarks);
+        }
+        if (next.cells > 0 && needs_refresh(next, feet))
+            pending_ = std::async(std::launch::async, [terrain, next] { return read_tile(terrain, next); });
     }
 
     [[nodiscard]] MapRegion region() const { return region_; }
@@ -228,16 +245,43 @@ class WorldMap {
     }
 
   private:
-    void sample_region(const TerrainViews &terrain, MapRegion region, std::span<const SceneLandmark> landmarks) {
-        region_ = region;
-        markers_.clear();
-        if (region.cells <= 0)
-            return;
+    struct SampledRegion {
+        MapRegion region;
         std::array<CartographicSample, tiles * tiles> samples;
-        terrain.map_tile(CartographicLayer::navigation,
-                         {region.x, region.z, region.cells, region.cells, tiles, tiles}, samples);
+    };
+
+    static bool covers(MapRegion region, Vec3 feet) {
+        const auto point = region.fraction(feet);
+        return region.cells > 0 && finite_map_point(point) &&
+               point.x >= 0.F && point.x <= 1.F && point.y >= 0.F && point.y <= 1.F;
+    }
+
+    bool needs_refresh(MapRegion next, Vec3 feet) const {
+        const auto movement = std::max(std::abs(next.x - region_.x), std::abs(next.z - region_.z));
+        const auto limit = std::max<std::int64_t>(1, next.cells / 8);
+        return next.cells != region_.cells || movement >= limit ||
+               (!covers(region_, feet) && movement != 0);
+    }
+
+    static SampledRegion read_tile(const TerrainViews &terrain, MapRegion region) {
+        SampledRegion result{region, {}};
+        if (region.cells > 0)
+            terrain.map_tile(CartographicLayer::navigation,
+                             {region.x, region.z, region.cells, region.cells, tiles, tiles}, result.samples);
+        return result;
+    }
+
+    void sample_region(const TerrainViews &terrain, MapRegion region, std::span<const SceneLandmark> landmarks) {
+        publish(read_tile(terrain, region), landmarks);
+    }
+
+    void publish(const SampledRegion &result, std::span<const SceneLandmark> landmarks) {
+        region_ = result.region;
+        markers_.clear();
+        if (region_.cells <= 0)
+            return;
         for (std::size_t i = 0; i < terrain_.size(); ++i)
-            terrain_[i] = {static_cast<float>(samples[i].height), samples[i].color};
+            terrain_[i] = {static_cast<float>(result.samples[i].height), result.samples[i].color};
         for (const auto &marker : landmarks)
             markers_.push_back({region_.fraction(marker.position), marker.name,
                 marker.biome == "Laboratory" ? chamber_icon(marker.name) : std::nullopt});
@@ -252,6 +296,9 @@ class WorldMap {
     std::array<ui::MapTile, tiles * tiles> terrain_{};
     std::vector<ui::MapMarker> markers_;
     std::vector<ui::MapMarker> visibleMarkers_;
+    // Destroying the session joins the single in-flight read before the
+    // caller can release its terrain source.
+    std::future<SampledRegion> pending_;
 };
 
 } // namespace birch::app

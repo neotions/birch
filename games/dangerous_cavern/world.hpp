@@ -1,0 +1,31 @@
+#pragma once
+
+#include "birch/world_scene.hpp"
+
+#include <array>
+#include <span>
+
+namespace dangerous_cavern {
+
+// Cell dimensions are column/chunk aligned. At 1/3 m per cell, this
+// is a 960 m square and 49.4% of Mountain Vista's horizontal area.
+inline constexpr birch::WorldBounds world_bounds{{0, 0, 0}, {2880, 576, 2880}};
+
+[[nodiscard]] std::shared_ptr<const birch::WorldSceneProvider> world();
+[[nodiscard]] birch::WorldBounds playable_bounds() noexcept;
+[[nodiscard]] birch::Vec3 cave_entrance() noexcept;
+[[nodiscard]] birch::Vec3 shade_spawn() noexcept;
+[[nodiscard]] std::array<birch::Vec3, 3> night_shade_homes();
+[[nodiscard]] birch::Vec3 highwayman_home();
+[[nodiscard]] birch::AtmosphereLighting atmosphere_lighting(float solarHour) noexcept;
+[[nodiscard]] birch::Vec3 loadout_origin() noexcept;
+// These authored itineraries support route validation; the hidden branch
+// and cave are deliberately not map landmarks.
+[[nodiscard]] std::span<const birch::Vec3> trail_waypoints() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> cave_waypoints() noexcept;
+[[nodiscard]] birch::Vec3 ridge_lookout() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> ridge_waypoints() noexcept;
+[[nodiscard]] std::optional<birch::LightingVolume> cave_lighting(
+    birch::Vec3 eye, std::optional<birch::PointLight> cast = {}) noexcept;
+
+} // namespace dangerous_cavern

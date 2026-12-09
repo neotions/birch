@@ -17,7 +17,7 @@ constexpr Vec3 metres(float x, float y, float z) noexcept {
     return Vec3{x, y, z} * kWorldVoxelSize;
 }
 
-enum class Mob { shade, giant, lanternShade, glassback, sporeBell, prismShade, cinderback };
+enum class Mob { shade, giant, lanternShade, glassback, sporeBell, prismShade, cinderback, highwayman };
 
 struct BoltStyle {
     float speed, lifetime, radius;
@@ -45,6 +45,7 @@ inline constexpr std::array enemyProfiles{
     EnemyProfile{"Prism Shade", 42.F, 9.5F,11.5F,13.F,28U, 8.3F,0.F,9.F,77U,146U,
                  BoltStyle{8.F,1.12F,3.2F,{.42F,.94F,1.F,1.F},{.36F,1.32F,2.12F}}},
     EnemyProfile{"Cinderback", 68.F, 5.F,6.F,7.F,42U, 2.15F,.55F,16.F,103U,166U},
+    EnemyProfile{"Highwayman", 50.F, 8.F,11.F,10.F,36U, 1.9F,.56F,11.F,52U,115U},
 };
 
 [[nodiscard]] constexpr const EnemyProfile &profile(Mob kind) noexcept {
@@ -159,6 +160,8 @@ inline ModelBody model_body(Mob mob, float seconds) noexcept {
         return {{0.F,.42F,0.F}, {1.09F,.82F,1.09F}};
     case Mob::sporeBell:
         return {{0.F,.77F,0.F}, {.87F,1.51F,.87F}};
+    case Mob::highwayman:
+        return {{0.F,.94F,0.F}, {.56F,1.88F,.56F}};
     default:
         return {};
     }

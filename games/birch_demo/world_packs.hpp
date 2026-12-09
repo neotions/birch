@@ -3,6 +3,7 @@
 #include "world_catalog.hpp"
 #include "dangerous_realm.hpp"
 #include "hazardous_realm.hpp"
+#include "tideglass_atoll.hpp"
 #include "birch/packed_world.hpp"
 
 #include <algorithm>
@@ -18,7 +19,7 @@ namespace birch_demo {
 struct DemoPackRecipe {
     std::string_view name;
     WorldMode mode = WorldMode::peaceful;
-    bool hazardous{}, dangerous{};
+    bool hazardous{}, dangerous{}, tideglass{};
     RainforestDensity density = RainforestDensity::dense;
 };
 inline constexpr std::array demoPackRecipes{
@@ -28,20 +29,24 @@ inline constexpr std::array demoPackRecipes{
     DemoPackRecipe{"mountain-vista", WorldMode::mountainVista},
     DemoPackRecipe{"laboratory", WorldMode::laboratory},
     DemoPackRecipe{"hazardous", WorldMode::peaceful, true},
-    DemoPackRecipe{"hazardous-medium", WorldMode::peaceful, true, false, RainforestDensity::medium},
-    DemoPackRecipe{"hazardous-light", WorldMode::peaceful, true, false, RainforestDensity::light},
+    DemoPackRecipe{"hazardous-medium", WorldMode::peaceful, true, false, false, RainforestDensity::medium},
+    DemoPackRecipe{"hazardous-light", WorldMode::peaceful, true, false, false, RainforestDensity::light},
     DemoPackRecipe{"dangerous", WorldMode::peaceful, false, true},
+    DemoPackRecipe{"tideglass-atoll", WorldMode::peaceful, false, false, true},
 };
 
 // Change this when authored packed data or its material dictionary changes.
 // Stable gameplay rules, names and callbacks are registered by this game.
 inline constexpr std::uint64_t demo_pack_revision(const DemoPackRecipe &recipe) noexcept {
+    if (recipe.tideglass)
+        return 0x00050603;
     if (recipe.dangerous)
         return 0x00050204;
     return recipe.mode == WorldMode::mountainVista ? 0x00050500 : 0x00050000;
 }
 
 inline WorldMount authored_mount(const DemoPackRecipe &recipe) {
+    if (recipe.tideglass) return {WorldDefinition{tideglass_atoll()}};
     if (recipe.dangerous) return {WorldDefinition{dangerous_realm()}};
     if (recipe.hazardous) return {WorldDefinition{hazardous_realm(recipe.density)}};
     return mount_world(recipe.mode);
@@ -50,7 +55,7 @@ inline WorldMount authored_mount(const DemoPackRecipe &recipe) {
 inline PackedCoverage demo_pack_coverage(const DemoPackRecipe &recipe) {
     // XTREME intentionally uses its deterministic recipe outside the baked seed
     // area. Mini preserves its inherited exterior halo but clips collision travel.
-    return !recipe.hazardous && !recipe.dangerous &&
+    return !recipe.hazardous && !recipe.dangerous && !recipe.tideglass &&
         (recipe.mode == WorldMode::xtreme || recipe.mode == WorldMode::mini)
         ? PackedCoverage::sparse : PackedCoverage::complete;
 }
@@ -124,10 +129,13 @@ inline void verify_demo_world_pack(const std::filesystem::path &directory, std::
 }
 
 inline WorldMount load_demo_world_pack(const std::filesystem::path &directory, WorldMode mode,
-                                       bool hazardous, bool dangerous, RainforestDensity density) {
+                                       bool hazardous, bool dangerous, RainforestDensity density,
+                                       bool tideglass = false) {
     const auto recipe = std::ranges::find_if(demoPackRecipes, [&](const DemoPackRecipe &candidate) {
         return candidate.hazardous == hazardous && candidate.dangerous == dangerous &&
-               (hazardous ? candidate.density == density : dangerous || candidate.mode == mode);
+               candidate.tideglass == tideglass &&
+               (hazardous ? candidate.density == density
+                          : dangerous || tideglass || candidate.mode == mode);
     });
     if (recipe == demoPackRecipes.end()) throw std::logic_error("No packed world recipe for this choice");
     auto mount = authored_mount(*recipe);

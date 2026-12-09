@@ -29,8 +29,9 @@ struct WorldItemDefinition {
     Color pickupColor{.60F, .55F, .40F, 1.F};
     bool requiresAim{}; // Reject missing/invalid aim before the item action mutates state.
     std::string castLabel{}; // Optional display name; falls back to the item name.
-    GrowthTick castTicks{}; // Zero commits immediately. Stowing or dying interrupts a cast.
+    GrowthTick castTicks{}; // Windup ticks. A timed cast is interrupted by stowing or death.
     SoundCue primaryUseSound = SoundCue::none; // Cue on a successful primary commit, not on input.
+    bool releasePrimary{}; // Primary: press starts, release at/after castTicks commits; early release cancels.
     bool repeatPrimary{}; // Opt in only when action rules already enforce a cadence.
 };
 

@@ -21,7 +21,7 @@ struct WorldPreferences {
 // an accepted UI event are written, so command-line overrides stay transient.
 class PreferencesStore {
   public:
-    explicit PreferencesStore(const std::filesystem::path &database);
+    explicit PreferencesStore(const std::filesystem::path &database, WorldPreferences defaults = {});
     ~PreferencesStore();
     PreferencesStore(const PreferencesStore &) = delete;
     PreferencesStore &operator=(const PreferencesStore &) = delete;
@@ -36,6 +36,7 @@ class PreferencesStore {
     static Values encode(const WorldPreferences &value);
     void write(const Values &values);
     void fail(std::string reason);
+    const WorldPreferences defaults_;
     sqlite3 *db_{};
     std::string error_;
 };

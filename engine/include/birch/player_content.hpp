@@ -16,7 +16,7 @@ struct AttributeRange {
     float initial{100};
 };
 
-enum class Attribute : std::uint8_t { health, move, jump, breath, wet, count };
+enum class Attribute : std::uint8_t { health, move, jump, breath, wet, experience, count };
 
 struct EffectDefinition {
     std::string id, name;
@@ -48,6 +48,8 @@ struct PlayerContent {
     AttributeRange health;
     std::vector<PlayerItem> items;
     std::vector<EffectDefinition> effects;
+    // Optional game-defined range; games own rewards and level thresholds.
+    std::optional<AttributeRange> experience{};
 };
 
 } // namespace birch

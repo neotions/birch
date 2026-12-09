@@ -104,7 +104,7 @@ def verify_package(package: Path, system: str, version: str) -> None:
         ).strip()
         if version_output != f"Birch {version}-alpha | world playtest":
             raise RuntimeError(f"Packaged World Playtest has unexpected version: {version_output!r}")
-        for relative in ("engine/assets/world_items.lua", "engine/assets/loon.wav", "games/birch_demo/audio/hit-confirm.wav", "games/birch_demo/audio/wand-release.wav", "engine/shaders/scene_world_lighting.frag.spv"):
+        for relative in ("engine/assets/world_items.lua", "engine/assets/loon.wav", "games/birch_demo/audio/hit-confirm.wav", "games/birch_demo/audio/hit-critical.wav", "games/birch_demo/audio/wand-release.wav", "engine/shaders/scene_world_lighting.frag.spv"):
             if not (package / relative).is_file():
                 raise RuntimeError(f"Packaged World Playtest asset missing: {relative}")
         run([str(launcher), "--validate", "--json"], cwd=Path(elsewhere))
@@ -211,7 +211,7 @@ def main() -> int:
             if not (package / required).is_file():
                 raise RuntimeError(f"Install incomplete: {required}")
         for world_name in ("peaceful", "mini", "xtreme", "mountain-vista", "laboratory", "hazardous",
-                           "hazardous-medium", "hazardous-light", "dangerous"):
+                           "hazardous-medium", "hazardous-light", "dangerous", "tideglass-atoll"):
             if not (package / "world-packs" / f"{world_name}.birchpack").is_file():
                 raise RuntimeError(f"Install incomplete: missing packed world {world_name}")
         for tile in ("dirt.png", "bark.png", "stone.png", "grotto.png", "deck.png"):

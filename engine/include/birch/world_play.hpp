@@ -30,6 +30,7 @@ struct ItemCastSnapshot {
     EntityHandle item;
     GrowthTick started{}, completes{};
     std::string_view label{}; // Borrowed until the equipped item changes.
+    bool awaiting_release{}; // completes is the earliest valid release tick for this action.
 };
 
 struct GameProjectile {
@@ -46,6 +47,7 @@ struct GameProjectileView {
     Color color;
     Vec3 velocity{};
     std::uint32_t visualTag{};
+    std::optional<PointLight> light{}; // Already located at this snapshot position.
 };
 using ProjectileTargets = std::function<std::span<const HitBox>()>;
 using ProjectileImpact = std::function<void(const PointHit &, EntityRegistry &)>;
@@ -81,10 +83,13 @@ struct WorldInteractionProp {
 
 enum class WorldInteractionFallback { none, equipped_secondary };
 
+enum class ItemInputPhase { activate, press, release };
+
 struct ItemUseRequest {
     EntityHandle item; // Session-local item instance.
     std::optional<Vec3> aim{};
     WorldItemAction action = WorldItemAction::primary;
+    ItemInputPhase phase = ItemInputPhase::activate;
 };
 
 struct WorldEventSnapshot {
@@ -138,6 +143,10 @@ class WorldPlay {
     void on_world_item_picked_up(GameplayRules::Handler<WorldItemPickedUp> handler) {
         gameplayRules_.onWorldItemPickedUp(std::move(handler));
     }
+    void on_hit_confirmed(GameplayRules::Handler<EntityHitConfirmed> handler) {
+        gameplayRules_.onHitConfirmed(std::move(handler));
+    }
+    [[nodiscard]] bool grant_player_experience(float amount);
     void on_item_used(GameplayRules::Handler<ItemUsed> handler) {
         gameplayRules_.onItemUsed(std::move(handler));
     }
@@ -146,6 +155,9 @@ class WorldPlay {
     // Gameplay chooses which actors are mortal and their initial health. Health
     // changes use the normal deferred threshold events and cannot revive an actor.
     [[nodiscard]] std::optional<EntityHandle> spawn_mortal_entity(Vec3 position, AttributeRange health);
+    // Retires a game-spawned actor without reporting a kill. Core actors, items,
+    // projectiles and registered mounts keep their own lifetime contracts.
+    [[nodiscard]] bool despawn_game_actor(EntityHandle actor);
     [[nodiscard]] bool change_entity_health(EntityHandle actor, float delta);
     // A short planar step for a game-authored actor without a physics motor.
     // Requires a level voxel surface, ready terrain and clearance over the
@@ -178,6 +190,7 @@ class WorldPlay {
     [[nodiscard]] bool entity_dead(EntityHandle entity) const noexcept;
     [[nodiscard]] bool player_dead() const noexcept { return entity_dead(player_); }
     [[nodiscard]] std::optional<GrowthTick> last_player_hit_tick() const noexcept { return lastPlayerHitTick_; }
+    [[nodiscard]] HitProc last_player_hit_proc() const noexcept { return lastPlayerHitProc_; }
     [[nodiscard]] std::span<const GameplayFact> last_tick_facts() const noexcept { return tickFacts_; }
     [[nodiscard]] const std::optional<WorldEventSnapshot> &latest_event() const noexcept { return latestEvent_; }
     [[nodiscard]] std::optional<WorldLeverSnapshot> lever_snapshot() const noexcept;
@@ -194,6 +207,8 @@ class WorldPlay {
     bool destroy_world_item(EntityHandle);
     [[nodiscard]] bool owns_world_item(EntityHandle) const noexcept;
     [[nodiscard]] std::optional<ItemUseRequest> world_item_request(std::string_view id) const noexcept;
+    [[nodiscard]] bool world_item_releases_primary(EntityHandle) const noexcept;
+    void cancel_item_release() noexcept; // Lost capture, paused, or changed input context.
     [[nodiscard]] bool world_item_repeats_primary(EntityHandle) const noexcept;
     // Borrowed view: inspect on the owner thread; do not retain across mutation.
     [[nodiscard]] const ItemInstanceAttributes *world_item_attributes(EntityHandle) const noexcept;
@@ -321,12 +336,14 @@ class WorldPlay {
     std::unique_ptr<CharacterMotor> motor_;
     std::optional<Vec3> pendingSpawn_;
     EntityRegistry entities_;
+    std::set<EntityHandle> gameActors_;
     BehaviorRuntime behaviors_{entities_};
     ObjectiveStore objectives_;
     LightEmitters lightEmitters_{entities_};
     GameplayRules gameplayRules_;
     std::vector<GameplayFact> tickFacts_;
     std::optional<GrowthTick> lastPlayerHitTick_;
+    HitProc lastPlayerHitProc_{};
     std::optional<WorldEventSnapshot> latestEvent_;
     GameplayRules::Commands gameplayCommands_;
     std::array<std::array<EntityHandle, 6>, 2> crops_{};

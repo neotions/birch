@@ -19,7 +19,10 @@ class GiantBehavior {
     };
 
     [[nodiscard]] Intent step(birch::WorldPlay &play, birch::EntityHandle actor,
-                              birch::Vec3 home, bool engaged, bool committed) {
+                              birch::Vec3 home, bool engaged, bool committed, bool human = false) {
+        const float bodyRadius = human ? .29F : radius;
+        const float bodyHeight = human ? 1.85F : height;
+        const float stopDistance = human ? 1.60F : setDistance;
         using namespace birch;
         const auto *body = play.entities().get(actor);
         if (!body)
@@ -30,7 +33,7 @@ class GiantBehavior {
         previousWeight_ = weight_;
         const auto settle = [&] { weight_ = std::max(0.F,weight_-.12F); };
         const auto move = [&](Vec3 delta) {
-            if (!play.try_grounded_actor_step(actor,delta,radius,height))
+            if (!play.try_grounded_actor_step(actor,delta,bodyRadius,bodyHeight))
                 return false;
             // Position and stride are advanced only after the live step
             // commits. A blocked foot never produces a treadmill walk.
@@ -67,10 +70,10 @@ class GiantBehavior {
         const auto target = play.position() - current;
         const Vec3 toward{target.x,0.F,target.z};
         const auto distance2 = lengthSquared(toward);
-        if (std::abs(target.y) > 1.2F || distance2 <= setDistance*setDistance ||
+        if (std::abs(target.y) > 1.2F || distance2 <= stopDistance*stopDistance ||
             breadcrumb_.size() >= chaseStepBudget) {
             settle();
-            return {toward,distance2 <= setDistance*setDistance && std::abs(target.y) <= 1.2F};
+            return {toward,distance2 <= stopDistance*stopDistance && std::abs(target.y) <= 1.2F};
         }
 
         const auto forward = normalized(toward);
@@ -80,7 +83,7 @@ class GiantBehavior {
         for (const float side : {0.F,bias,-bias}) {
             const auto direction = side == 0.F ? forward :
                 (forward*.70710678F + Vec3{-forward.z,0.F,forward.x}*(side*.70710678F));
-            const auto speed = std::lerp(1.25F,2.40F,weight_);
+            const auto speed = human ? std::lerp(1.45F,2.65F,weight_) : std::lerp(1.25F,2.40F,weight_);
             const auto delta = direction*(speed*kWorldFixedStep);
             if (lengthSquared(current+delta-home) > roamRadius*roamRadius)
                 continue;

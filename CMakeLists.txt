@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${CMAKE_CURRENT_LIST_DIR}/cmake/AppleDeployment.cmake")
-project(birch VERSION 0.5.6 LANGUAGES C CXX)
+project(birch VERSION 0.5.8.1 LANGUAGES C CXX)
 set(BIRCH_RELEASE_VERSION "${PROJECT_VERSION}-alpha")
 set(BIRCH_HUD_VERSION "Birch ${PROJECT_VERSION} Alpha")
 set(CMAKE_CXX_STANDARD 20)
@@ -48,7 +48,9 @@ endif()
 include(cmake/NativeAudio.cmake)
 include(cmake/NativePreferences.cmake)
 add_library(birch_demo_realms games/birch_demo/hazardous_realm.cpp
-  games/birch_demo/dangerous_realm.cpp)
+  games/birch_demo/dangerous_realm.cpp
+  games/birch_demo/tideglass_atoll.cpp
+  games/birch_demo/tideglass_atoll_play.cpp)
 target_link_libraries(birch_demo_realms PUBLIC birch_demo_worlds birch_world_play)
 birch_target_options(birch_demo_realms)
 add_executable(world_playtest app/world_main.cpp games/birch_demo/audio/hazardous_audio.cpp)
@@ -61,6 +63,28 @@ if(WIN32 AND BIRCH_RELEASE_VERSION MATCHES "-alpha$")
   target_link_libraries(world_playtest PRIVATE shell32 user32)
 endif()
 target_link_libraries(world_playtest PRIVATE birch_demo_realms birch_render birch_audio_device birch_preferences birch_content)
+# Dangerous Cavern owns its world and release. The native host is shared; the
+# standalone target cannot enter the Birch Demo picker or mount a demo world.
+if(NOT EMSCRIPTEN)
+  set(BIRCH_CAVERN_VERSION "0.0.2")
+  add_library(birch_cavern_world games/dangerous_cavern/world.cpp)
+  target_link_libraries(birch_cavern_world PUBLIC birch_world)
+  birch_target_options(birch_cavern_world)
+  add_executable(dangerous_cavern app/world_main.cpp games/birch_demo/audio/hazardous_audio.cpp)
+  target_link_libraries(dangerous_cavern PRIVATE birch_cavern_world birch_demo_realms birch_render
+    birch_audio_device birch_preferences birch_content)
+  target_compile_definitions(dangerous_cavern PRIVATE BIRCH_CAVERN_VERSION="${BIRCH_CAVERN_VERSION}"
+    BIRCH_VERSION="${BIRCH_RELEASE_VERSION}" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}")
+  if(WIN32 AND BIRCH_RELEASE_VERSION MATCHES "-alpha$")
+    target_sources(dangerous_cavern PRIVATE app/alpha_console.cpp)
+    target_compile_definitions(dangerous_cavern PRIVATE BIRCH_ALPHA_CONSOLE)
+    target_link_libraries(dangerous_cavern PRIVATE shell32 user32)
+  endif()
+  add_executable(birch_pack_cavern EXCLUDE_FROM_ALL games/dangerous_cavern/pack_main.cpp)
+  target_link_libraries(birch_pack_cavern PRIVATE birch_cavern_world)
+  birch_target_options(dangerous_cavern)
+  birch_target_options(birch_pack_cavern)
+endif()
 add_executable(fabric app/main.cpp)
 target_link_libraries(fabric PRIVATE birch_content birch_physics birch_render)
 target_compile_definitions(fabric PRIVATE BIRCH_VERSION="${BIRCH_RELEASE_VERSION}"
@@ -96,11 +120,21 @@ list(APPEND BIRCH_SHADERS "${weather_shader}")
 add_custom_target(birch_shaders DEPENDS ${BIRCH_SHADERS})
 add_dependencies(fabric birch_shaders)
 add_dependencies(world_playtest birch_shaders)
+if(TARGET dangerous_cavern)
+  set(cavern_pack "$<TARGET_FILE_DIR:dangerous_cavern>/world-packs/dangerous-cavern.birchpack")
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp"
+    COMMAND birch_pack_cavern bake "${cavern_pack}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp"
+    DEPENDS birch_pack_cavern
+    COMMENT "Baking Dangerous Cavern's packed world" VERBATIM)
+  add_custom_target(dangerous_cavern_pack DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp")
+  add_dependencies(dangerous_cavern birch_shaders dangerous_cavern_pack)
+endif()
 
 # Bake with exactly the same recipes and binary format as the native demo.
 # Keep this explicit so an ordinary code edit does not force a whole-world bake.
 set(birch_world_pack_files)
-foreach(world peaceful mini xtreme mountain-vista laboratory hazardous hazardous-medium hazardous-light dangerous)
+foreach(world peaceful mini xtreme mountain-vista laboratory hazardous hazardous-medium hazardous-light dangerous tideglass-atoll)
   list(APPEND birch_world_pack_files "${CMAKE_CURRENT_BINARY_DIR}/world-pack-${world}-$<CONFIG>.stamp")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/world-pack-${world}-$<CONFIG>.stamp"
     COMMAND birch_pack_worlds bake "$<TARGET_FILE_DIR:birch_pack_worlds>/world-packs" "${world}"
@@ -167,6 +201,17 @@ if(BUILD_TESTING)
   birch_regression(packed_world_tests)
   birch_regression(dangerous_realm_tests)
   target_link_libraries(dangerous_realm_tests PRIVATE birch_demo_realms)
+  if(TARGET dangerous_cavern)
+    add_executable(dangerous_cavern_tests tests/dangerous_cavern_tests.cpp)
+    target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_demo_realms GTest::gtest_main)
+    target_compile_definitions(dangerous_cavern_tests PRIVATE BIRCH_CAVERN_TEST_PACK="${cavern_pack}")
+    add_dependencies(dangerous_cavern_tests dangerous_cavern_pack)
+    birch_target_options(dangerous_cavern_tests)
+    gtest_discover_tests(dangerous_cavern_tests)
+  endif()
+  birch_regression(tideglass_atoll_tests)
+  target_link_libraries(tideglass_atoll_tests PRIVATE birch_demo_realms)
+  birch_target_options(tideglass_atoll_tests)
   birch_regression(hazardous_realm_tests)
   target_sources(hazardous_realm_tests PRIVATE tests/berry_objective_tests.cpp)
   target_link_libraries(hazardous_realm_tests PRIVATE birch_demo_realms)
@@ -206,7 +251,7 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_BINARY_DIR}/render-captures/$<CONFIG>" --lighting)
     add_test(NAME render_antialiasing COMMAND render_tests "${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders"
       "${CMAKE_CURRENT_BINARY_DIR}/render-captures/$<CONFIG>" --antialiasing)
-    set_tests_properties(render terrain_visual_stage render_antialiasing PROPERTIES LABELS "gpu")
+    set_tests_properties(render terrain_visual_stage render_lighting render_antialiasing PROPERTIES LABELS "gpu")
   endif()
   add_executable(course_tests tests/course_tests.cpp)
   target_link_libraries(course_tests PRIVATE birch_content birch_physics)
@@ -228,9 +273,9 @@ endforeach()
 include(cmake/BuildMetadata.cmake)
 install(TARGETS fabric world_playtest RUNTIME DESTINATION .)
 install(DIRECTORY "$<TARGET_FILE_DIR:world_playtest>/world-packs" DESTINATION .
-  FILES_MATCHING PATTERN "*.birchpack")
+  FILES_MATCHING PATTERN "*.birchpack" PATTERN "dangerous-cavern.birchpack" EXCLUDE)
 install(DIRECTORY games/fabric DESTINATION games)
-install(FILES games/birch_demo/audio/hit-confirm.wav games/birch_demo/audio/wand-release.wav DESTINATION games/birch_demo/audio)
+install(FILES games/birch_demo/audio/hit-confirm.wav games/birch_demo/audio/hit-critical.wav games/birch_demo/audio/wand-release.wav DESTINATION games/birch_demo/audio)
 install(DIRECTORY games/birch_demo/textures DESTINATION games/birch_demo FILES_MATCHING PATTERN "*.png")
 install(FILES games/birch_demo/hazardous_content.lua games/birch_demo/night_shade_behavior.lua DESTINATION games/birch_demo)
 install(FILES engine/assets/loon.wav engine/assets/AUDIO_SOURCES.md engine/assets/world_items.lua DESTINATION engine/assets)
@@ -238,3 +283,21 @@ install(FILES ${BIRCH_SHADERS} engine/shaders/scene.metal DESTINATION engine/sha
 install(FILES README.md LICENSE DESTINATION . OPTIONAL)
 install(DIRECTORY third_party/licenses DESTINATION third_party)
 install(FILES docs/THIRD_PARTY_NOTICES.md DESTINATION .)
+
+if(TARGET dangerous_cavern)
+  install(TARGETS dangerous_cavern RUNTIME DESTINATION . COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(FILES "${cavern_pack}" DESTINATION world-packs COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(FILES ${BIRCH_SHADERS} engine/shaders/scene.metal DESTINATION engine/shaders
+    COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(FILES engine/assets/loon.wav engine/assets/AUDIO_SOURCES.md engine/assets/world_items.lua
+    DESTINATION engine/assets COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(FILES games/birch_demo/audio/hit-confirm.wav games/birch_demo/audio/hit-critical.wav
+    games/birch_demo/audio/wand-release.wav games/birch_demo/audio/README.md
+    DESTINATION games/birch_demo/audio COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(DIRECTORY games/birch_demo/textures DESTINATION games/birch_demo
+    COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
+  install(FILES games/dangerous_cavern/README.md games/dangerous_cavern/WORLD_DESIGN.md LICENSE docs/THIRD_PARTY_NOTICES.md
+    DESTINATION . COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(DIRECTORY third_party/licenses DESTINATION third_party
+    COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+endif()

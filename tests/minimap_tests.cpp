@@ -2,6 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <semaphore>
+#include <thread>
+
 namespace birch::app {
 namespace {
 
@@ -66,6 +70,50 @@ TEST(WorldMapObjectives, FullAndLocalViewsShareNavigationCacheButNotStaleObjecti
     EXPECT_EQ(source.reads, 1);
     map.refresh(terrain, terrain.bounds(), at_cells(550, 512), 256, landmarks);
     EXPECT_EQ(source.reads, 2);
+}
+
+TEST(WorldMapObjectives, PendingPackedReadKeepsOldMapAndDiscardsWrongAreaAfterTeleport) {
+    struct GatedMapSource : CountingMapSource {
+        mutable std::atomic<int> requests{0};
+        mutable std::binary_semaphore firstReplacementStarted{0}, releaseFirstReplacement{0};
+
+        void map_tile(CartographicLayer, const MapTileRequest &request,
+                      std::span<CartographicSample> out) const {
+            if (requests.fetch_add(1) == 1) {
+                firstReplacementStarted.release();
+                (void)releaseFirstReplacement.try_acquire_for(std::chrono::seconds{5});
+            }
+            std::ranges::fill(out, CartographicSample{
+                static_cast<int>(request.x), {.28F, .34F, .23F, 1.F}});
+        }
+    } source;
+    const auto terrain = TerrainViews::from_source(source);
+    const auto start = at_cells(128, 128);
+    const auto moved = at_cells(320, 128);
+    const auto teleported = at_cells(900, 128);
+    WorldMap map;
+    map.refresh(terrain, terrain.bounds(), start, 256, {});
+    map.refresh_background(terrain, terrain.bounds(), moved, 256, {});
+    const bool started = source.firstReplacementStarted.try_acquire_for(std::chrono::seconds{2});
+    // No fatal assertion while the worker owns the gate: release it even if
+    // an expectation fails so the test cannot strand a session on teardown.
+    EXPECT_TRUE(started);
+    map.refresh_background(terrain, terrain.bounds(), teleported, 256, {});
+    EXPECT_EQ(map.region().x, 0);
+    EXPECT_EQ(map.tile(0, 0).elevation, 0.F);
+    EXPECT_EQ(source.requests.load(), 2);
+    source.releaseFirstReplacement.release();
+
+    const auto expected = map_region(terrain.bounds(), teleported, 256);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (map.region().x != expected.x && std::chrono::steady_clock::now() < deadline) {
+        map.refresh_background(terrain, terrain.bounds(), teleported, 256, {});
+        EXPECT_TRUE(map.region().x == 0 || map.region().x == expected.x);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    EXPECT_EQ(map.region().x, expected.x);
+    EXPECT_EQ(map.tile(0, 0).elevation, static_cast<float>(expected.x));
+    EXPECT_EQ(source.requests.load(), 3);
 }
 
 TEST(WorldMapObjectives, EdgeProjectionPreservesBearing) {

@@ -1,6 +1,6 @@
 # Birch engine contracts
 
-This is orientation for the Windows 0.5.6-alpha checkout, not a frozen SDK
+This is orientation for the Windows-first native alpha, not a frozen SDK
 or proof that the demo host is already a fully general embedding surface.
 The [initial Fabric architecture](ARCHITECTURE_0_0_1.md) is a historical record.
 
@@ -10,6 +10,16 @@ The [initial Fabric architecture](ARCHITECTURE_0_0_1.md) is a historical record.
 | Terrain and views | [Column policy](../engine/include/birch/chunk_streamer.hpp) decides demand and tickets. [Column runtime](../engine/include/birch/column_runtime.hpp) schedules CPU builds and owns publication and collision readiness. [TerrainViews](../engine/include/birch/terrain_views.hpp) separates exact occupancy, navigation/cartography and exterior views. | Select the provider and presentation settings. Navigation may show a basin floor where exterior sees a roof; neither view replaces collision or exact voxel reads. |
 | Entity and gameplay | [Entity registry and facts](../engine/include/birch/entities.hpp), [item definitions](../engine/include/birch/world_items.hpp), [behavior](../engine/include/birch/behavior.hpp), [objectives](../engine/include/birch/objectives.hpp), mount/movement and effect execution. | Names, abilities, triggers, outcomes, loot and authored attack patterns. Use validated requests; UI actions and visuals are not authoritative state. |
 | Presentation | [Renderer](../engine/include/birch/render.hpp), [shared UI components](../engine/include/birch/ui_components.hpp), [animation](../engine/include/birch/animation.hpp), [audio](../engine/include/birch/audio.hpp). | Camera, input mapping, appearance, authored sounds, UI style and data views. The playable demo uses SDL3 GPU and Jolt in the native stack, not a second game-specific engine. |
+
+## Session time, actor lifetime, and progression
+
+[WorldClock](../engine/include/birch/weather.hpp) rebases the day and hour without
+rewinding the fixed simulation. [WorldPlay](../engine/include/birch/world_play.hpp)
+validates game-owned actor despawn without treating it as a kill. Cavern chooses
+which clock hours populate the woods, and awards XP through deferred gameplay
+commands in response to confirmed, applied damage. The experience total belongs
+to the player entity; the shared XP bar only renders a game-supplied level band.
+See the [0.5.8.1 release record](RELEASE_0_5_8_1.md) for the demonstrated paths.
 
 ## A frame and its terrain work
 
@@ -30,6 +40,47 @@ uses deterministic authored data outside its baked area. Unavailable data is
 not an instruction to treat the world as air. Session edits and entity state
 are not durable multiplayer or save data.
 
+## From world pack to playable terrain
+
+```mermaid
+sequenceDiagram
+    participant Game as Demo world definition
+    participant Owner as Session owner thread
+    participant Worker as Terrain worker
+    participant View as Renderer and physics
+    Game->>Owner: Mount authored definition and packed base
+    Owner->>Worker: Queue a column build with a ticket
+    Worker->>Worker: Decode or sample and prepare column data
+    Worker-->>Owner: Return CPU result and ticket
+    alt Ticket is current
+        Owner->>View: Publish within visual and collision budgets
+    else Ticket is superseded
+        Owner->>Owner: Discard the stale result
+    end
+```
+
+The diagram shows ownership, not a requirement that these steps happen in one
+frame. Workers produce CPU results; the session owns publication. A column
+ready for drawing does not by itself imply that collision is ready.
+
+## One world, three terrain queries
+
+```mermaid
+flowchart LR
+    World["World data provider"] --> Exact["Exact voxel occupancy"]
+    World --> Nav["Navigation surface"]
+    World --> Shell["Exterior surface"]
+    Exact --> Rules["Collision and edit validation"]
+    Nav --> Map["Map and minimap"]
+    Shell --> LOD["Distant terrain and seams"]
+```
+
+A roof and the floor below it can share the same X/Z coordinate. The minimap
+may show the floor while distant terrain shows the roof. Neither answer
+replaces an exact occupancy query. In the current Phase 1 preview, the map
+requests one navigation tile at a time off the frame thread and keeps the
+previous completed tile while a replacement is sampled.
+
 ## Design rules worth defending
 
 - Give game objects identity and capabilities; do not make plants purely
@@ -42,7 +93,7 @@ are not durable multiplayer or save data.
   that Birch Demo's complete engine API is bound to Lua.
 - Believe evidence, not the name of a subsystem. The native host still
   composes game-side systems, packs still use authored definitions, and
-  synchronous minimap refresh is a measured hazard. Verify these boundaries
-  rather than claiming perfect separation.
+  distant-terrain seam work can still stall a frame. See the
+  [Phase 1 timing record](RELEASE_0_5_7.md) for what has and hasn't improved.
 
 The [review brief](RELEASE_0_5_6_1.md#independent-review) gives concrete paths and counterexamples.

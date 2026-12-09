@@ -84,12 +84,12 @@ class LiquidFlow {
     void append_flecks(std::vector<DrawVertex> &out, double seconds, Resident resident) const {
         if (fleckPath_.empty() || !std::isfinite(seconds) || seconds < 0)
             return;
-        constexpr Color pale{.70F, .82F, .71F, .64F};
+        constexpr Color pale{.82F, .91F, .83F, .86F};
         // Flecks use diffuse lighting on the existing translucent pass.
         constexpr Vec3 normal{0, .82F, -.57F};
         constexpr std::size_t maxFlecks = 24;
         const float duration = fleckPath_.back().end;
-        const auto count = std::min(maxFlecks, static_cast<std::size_t>(std::ceil(duration / 1.7F)));
+        const auto count = std::min(maxFlecks, static_cast<std::size_t>(std::ceil(duration / 1.05F)));
         for (std::size_t i = 0; i < count; ++i) {
             const double delay = duration * static_cast<double>(i) / static_cast<double>(count);
             const float phase = static_cast<float>(std::fmod(seconds + delay, duration));
@@ -112,8 +112,10 @@ class LiquidFlow {
             tint.a *= std::min({1.F, phase / .45F, (duration - phase) / .90F});
             const auto heading = span.x != 0.F || span.z != 0.F
                                      ? normalized(Vec3{span.x, 0, span.z}) : Vec3{0, 0, 1};
-            const auto tip = heading * (.045F + .006F * static_cast<float>(i % 3));
-            const auto side = Vec3{heading.z, 0, -heading.x} * .023F;
+            // Short, low-contrast dashes read as a current at standing height;
+            // keep them within one wet voxel's width at bends and drops.
+            const auto tip = heading * (.084F + .009F * static_cast<float>(i % 3));
+            const auto side = Vec3{heading.z, 0, -heading.x} * .040F;
             const std::array corners{center - tip, center + side, center + tip, center - side};
             for (const auto index : kTriangleCorners)
                 out.push_back({corners[index], normal, tint});

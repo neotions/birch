@@ -112,6 +112,31 @@ TEST(AudioMixer, HitConfirmationIsCenteredDryAndUsesEffectsLevel) {
     render(false, false, 0.F);
 }
 
+TEST(AudioMixer, CriticalConfirmationIsDistinctDryAndModestlyLouder) {
+    const auto root = assets.parent_path().parent_path() / "games/birch_demo/audio";
+    const auto render = [&](SoundCue cue, bool submerged, bool configured) {
+        AudioMixer mix(assets, {}, root / "hit-confirm.wav", {},
+                       configured ? root / "hit-critical.wav" : std::filesystem::path{});
+        mix.publish({.session = 1, .tick = 6, .submerged = submerged},
+                    {.master = 1.F, .effects = 1.F, .ambience = 0.F});
+        std::array<float, 8192> pcm{};
+        mix.render(pcm);
+        EXPECT_TRUE(mix.enqueue({1, 6, 0, {100.F, 0.F, 0.F}, cue}));
+        mix.render(pcm);
+        EXPECT_EQ(mix.diagnostics().mixedEvents, 1U);
+        EXPECT_EQ(mix.diagnostics().lastMixedCue, configured ? cue : SoundCue::hitConfirm);
+        return pcm;
+    };
+    const auto normal = render(SoundCue::hitConfirm, false, true);
+    const auto critical = render(SoundCue::hitCritical, false, true);
+    EXPECT_EQ(critical, render(SoundCue::hitCritical, true, true));
+    EXPECT_EQ(normal, render(SoundCue::hitCritical, false, false));
+    EXPECT_GT(peak(critical), peak(normal) * 1.10F);
+    EXPECT_LT(peak(critical), peak(normal) * 1.24F);
+    for (std::size_t i = 0; i < critical.size(); i += 2)
+        EXPECT_FLOAT_EQ(critical[i], critical[i+1]);
+}
+
 TEST(AudioMixer, RegisteredItemActionAssetPlaysOnlyItsSlot) {
     const auto path = assets.parent_path().parent_path() / "games/birch_demo/audio/wand-release.wav";
     const std::array clips{AudioActionAsset{SoundCue::gameAction1, path}};

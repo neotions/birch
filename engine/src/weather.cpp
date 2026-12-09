@@ -85,14 +85,35 @@ bool filled(CloudType type, const CloudProfile &p, unsigned variant, int x, int 
 }
 } // namespace
 
-WorldCalendar world_calendar(std::uint64_t elapsedTicks) noexcept {
-    const auto afterMidnight = elapsedTicks % kWorldTicksPerDay + spawnHour * kWorldTicksPerHour;
-    const auto days = elapsedTicks / kWorldTicksPerDay + afterMidnight / kWorldTicksPerDay;
+namespace {
+WorldCalendar calendar_from_epoch(std::uint64_t elapsedTicks, std::uint64_t day, unsigned hour) noexcept {
+    const auto afterMidnight = elapsedTicks % kWorldTicksPerDay + hour * kWorldTicksPerHour;
+    const auto days = day + elapsedTicks / kWorldTicksPerDay + afterMidnight / kWorldTicksPerDay;
     const auto inDay = afterMidnight % kWorldTicksPerDay;
     return {1 + days / kWorldDaysPerYear, 1 + static_cast<unsigned>(days % kWorldDaysPerYear),
             static_cast<unsigned>(inDay / kWorldTicksPerHour),
             static_cast<unsigned>(inDay % kWorldTicksPerHour / (kWorldTicksPerHour / 60U)),
             static_cast<float>(inDay) / static_cast<float>(kWorldTicksPerHour)};
+}
+
+} // namespace
+
+WorldCalendar world_calendar(std::uint64_t elapsedTicks) noexcept {
+    return calendar_from_epoch(elapsedTicks, 0, spawnHour);
+}
+
+WorldCalendar WorldClock::calendar(std::uint64_t simulationTicks) const noexcept {
+    return calendar_from_epoch(simulationTicks - simulationEpoch_, dayEpoch_, hourEpoch_);
+}
+
+bool WorldClock::set_hour(std::uint64_t simulationTicks, unsigned hour) noexcept {
+    if (hour >= 24 || simulationTicks < simulationEpoch_)
+        return false;
+    const auto current = calendar(simulationTicks);
+    dayEpoch_ = (current.year - 1) * kWorldDaysPerYear + current.day - 1;
+    hourEpoch_ = hour;
+    simulationEpoch_ = simulationTicks;
+    return true;
 }
 
 Atmosphere sample_atmosphere(float hour, float weight, AtmosphereLighting lighting) noexcept {

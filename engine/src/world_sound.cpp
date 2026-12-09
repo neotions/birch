@@ -73,8 +73,8 @@ void WorldSoundFacts::item_action(std::uint64_t tick, Vec3 position, SoundCue cu
         emit(tick, cue, SoundCue::none, position, 1.F);
 }
 
-void WorldSoundFacts::hit_confirm(std::uint64_t tick, Vec3 position) {
-    emit(tick, SoundCue::hitConfirm, SoundCue::none, position, 1.F);
+void WorldSoundFacts::hit_confirm(std::uint64_t tick, Vec3 position, bool critical) {
+    emit(tick, critical ? SoundCue::hitCritical : SoundCue::hitConfirm, SoundCue::none, position, 1.F);
 }
 
 void WorldSoundFacts::call(std::uint64_t tick, std::uint64_t source, Vec3 position) {

@@ -47,9 +47,9 @@ struct ActionPrompt {
 // of what their gameplay rules consider a hit.
 struct HitMarker {
     unsigned holdTicks = 5, fadeTicks = 13;
-    Color ink{1.F, .97F, .91F, 1.F};
+    Color ink{.97F, .99F, .98F, 1.F}, emphasizedInk{1.F, .79F, .52F, 1.F};
     [[nodiscard]] float opacity(std::uint64_t tick, std::optional<std::uint64_t> confirmed) const noexcept;
-    void draw(DrawList &draw, Viewport viewport, float opacity) const;
+    void draw(DrawList &draw, Viewport viewport, float opacity, bool emphasized = false) const;
 };
 // Projects a world anchor into drawable pixels; z is camera depth in metres.
 // This only clips to the camera. Visibility/occlusion stays with the caller.
@@ -168,6 +168,18 @@ class ActionBar {
 
   private:
     std::size_t count_, selected_{};
+};
+
+struct ExperienceBarView {
+    float current, minimum, next;
+    unsigned level;
+};
+
+struct ExperienceBar {
+    Color fill{.68F,.57F,.83F,1.F};
+    // Presentation only: the game supplies total XP and its current level band.
+    void draw_below(DrawList &, Viewport, const ActionBar &, float bottomInset,
+                    const ExperienceBarView &) const;
 };
 
 } // namespace birch::ui

@@ -1,56 +1,66 @@
 # Birch
 
-Birch is a Windows-first C++20 voxel game engine. It is built to make worlds
-that can be explored, changed and simulated, not just rendered. The engine runs
-the reusable systems; games own their worlds, rules and presentation.
+**Birch is a native C++20 engine for living voxel worlds.** Watch a loon dive beneath a pond, take a prop plane over a mountain ridge, or move a block and see collision change with it. Those are all things you can try in Birch Demo, and they exercise the same engine.
 
-**Birch Demo** is the native showcase. Its world picker opens Peaceful Realm,
-Mini, XTREME Mode, Mountain Vista, The Laboratory, Hazardous Realm and Dangerous
-Realm in the same executable. **Fabric: The Tideline** is a separate timed
-movement course with YAML content and Lua rules. **Three Roads** is an earlier
-Babylon browser reference. The [experimental WebAssembly target](docs/WEB_WORLD.md)
-shares portable C++ with native play, not the entire current demo.
+![A prop plane banking over a forested valley in Mountain Vista](docs/images/mountain-vista-flight.png)
 
-## Start here
+*Mountain Vista, captured in the native demo.*
 
-- [Developer handbook](wiki/Home.md) for architecture, controls and research.
-- [Project summary and direction](docs/PROJECT_DIRECTION.md) for what exists,
-  what we want to prove and what remains open.
-- [Release and evidence index](docs/DOCS_INDEX.md) for tested versions and
-  historical notes. For public downloads, check [GitHub Releases](https://github.com/neotions/birch/releases);
-  a local Windows build is not a public release.
+## Play the demo
 
-## Build and play on Windows
+**Have a Windows ZIP?** Extract the whole folder and open `world_playtest.exe`. Keep the assets and world packs beside it. You need 64-bit Windows and a Vulkan-capable graphics driver, but you don't need Python, Visual Studio, or the source tree.
 
-Install Python 3.12+ and Visual Studio 2022 or Build Tools with **Desktop
-development with C++** and a Windows SDK. From the existing checkout:
+[GitHub Releases](https://github.com/neotions/birch/releases) lists published builds. It may be behind the source or local alpha; a world described here may not be in an older ZIP.
+
+| Start here | Try this |
+| --- | --- |
+| **Peaceful Realm** | Follow the creek to the pond and watch for the loon. |
+| **Mountain Vista** | Take off from the meadow or cross the ravine by zipline. |
+| **The Laboratory** | Try terrain edits, lighting, and the mechanics in isolation. |
+| **Hazardous Realm** | Explore a dense rainforest at night. Bring a flashlight. |
+| **Dangerous Realm** | Follow the cave route and fight through the encounters. |
+
+Mini and XTREME Mode give the same engine two very different terrain workloads. Tideglass Atoll is an experimental world in the current local alpha.
+
+**Dangerous Cavern** is the first standalone RPG built on Birch. Explore Birch Brook and the woods beyond, or bring a torch and test the nighttime encounters. It has a separate executable and preferences, not another picker entry. [Dangerous Cavern 0.0.2](games/dangerous_cavern/README.md) · [Birch 0.5.8.1 release record](docs/RELEASE_0_5_8_1.md).
+
+**Controls:** WASD and mouse to move and look, Space to jump, F to interact, M for map, B for bag, Esc to pause. In Mountain Vista, press F to board the plane, hold W for takeoff, steer with the mouse, and roll with A/D. [Full controls and tracing](docs/NATIVE_WORLD_PLAYTEST.md).
+
+## How Birch works
+
+The game decides what's in a world and what it means. The engine makes it work: a game defines what a berry cures or how a plane handles; Birch validates item use, applies effects, and runs movement and collision. Plants, animals, items, and players have entity identities even when the renderer draws them in batches.
+
+```mermaid
+flowchart LR
+    Game["Game: worlds, rules, tuning"] --> Engine["Birch: reusable systems"]
+    Input["Player input"] --> Engine
+    Engine --> State["Live world and entity state"]
+    State --> View["Rendering, audio, and UI"]
+```
+
+[Engine architecture](docs/ARCHITECTURE.md) follows a frame and shows how terrain moves from a world pack into the running game.
+
+## Build from source on Windows
+
+Install Python 3.12+ and Visual Studio 2022 or Build Tools with **Desktop development with C++** and a Windows SDK. From the repository root:
 
 ```powershell
 py -3 scripts/bootstrap.py
-py -3 scripts/check.py --preset windows-release
+py -3 scripts/native_env.py -- cmake --preset windows-release
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target world_playtest
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target birch_world_packs
 py -3 scripts/run.py --world
 ```
 
-The installed development executable is
-`build/windows-release/Release/world_playtest.exe`. Keep its adjacent packs
-and assets in place. On a fresh checkout, explicitly build the world packs
-before opening native worlds; see [Development](docs/DEVELOPMENT.md#birch-world-and-mini)
-for the command and what it costs. Use the [native playtest guide](docs/NATIVE_WORLD_PLAYTEST.md)
-for controls and F6 capture. No new worktree or alternate Release path is needed.
+The executable is `build/windows-release/Release/world_playtest.exe`. Bake packs on the first build and after changes to authored pack data; they don't need to be rebuilt for every code edit. [Development and tests](docs/DEVELOPMENT.md) · [Packaging](docs/PACKAGING.md) · [Platform verification](docs/CROSS_PLATFORM.md).
 
-Use `py -3 scripts/run.py` without `--world` to open Fabric.
-[Native packaging](docs/PACKAGING.md) and [platform verification](docs/CROSS_PLATFORM.md)
-distinguish build, package and native graphics tests.
+## Project status
 
-## Source map
+Birch is in alpha, with Windows as the primary play target. Multiplayer is not shipped. The [WebAssembly experiment](docs/WEB_WORLD.md) is a separate target, not the current native demo in a browser. **Fabric: The Tideline** is a separate timed movement course in the repository, with YAML content and Lua rules.
 
-| Location | Responsibility |
-| --- | --- |
-| [engine/include/birch](engine/include/birch) and [engine/src](engine/src) | World and entity contracts, physics, streaming, simulation, rendering and shared components |
-| [games/birch_demo](games/birch_demo) | World definitions, placements, item and encounter rules, pack recipes |
-| [app](app) | Native executable, input, presentation and instrumentation; remaining integration debt is documented |
-| [games/fabric](games/fabric) | Separate authored movement course and its Lua rules |
-| [tests](tests), [scripts](scripts), [docs](docs/DOCS_INDEX.md) | Regression tests, repeatable tooling and versioned evidence |
+- [Project direction](docs/PROJECT_DIRECTION.md): what Birch is trying to prove and what's next.
+- [Architecture](docs/ARCHITECTURE.md): engine contracts, data flow, and ownership.
+- [Release and evidence index](docs/DOCS_INDEX.md): tested builds, benchmarks, and research.
+- [Source](engine/include/birch): engine interfaces; [Birch Demo](games/birch_demo): worlds and rules.
 
-The code and original game content are not licensed as open source. See
-[LICENSE](LICENSE) and [third-party notices](docs/THIRD_PARTY_NOTICES.md).
+[License](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md). The original code and game content are not licensed as open source.

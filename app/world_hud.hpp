@@ -39,7 +39,7 @@ inline std::string hud_gameplay_event(const WorldPlay &play) {
                       press->actor.index, press->actor.generation,
                       press->target.index, press->target.generation);
     } else if (const auto *attr = std::get_if<AttributeChanged>(&last->fact)) {
-        constexpr const char *names[]{"Health", "Move", "Jump", "Breath", "Wet"};
+        constexpr const char *names[]{"Health", "Move", "Jump", "Breath", "Wet", "Experience"};
         static_assert(std::size(names) == static_cast<std::size_t>(Attribute::count));
         std::snprintf(text, sizeof(text), "Tick %llu | %s %u:%u %.3g -> %.3g", tick,
                       names[static_cast<unsigned>(attr->attribute)], attr->entity.index, attr->entity.generation,
@@ -55,8 +55,9 @@ inline std::string hud_gameplay_event(const WorldPlay &play) {
                       used->action == WorldItemAction::secondary ? "Secondary" : "Used",
                       used->definition.c_str(), used->actor.index, used->actor.generation);
     } else if (const auto *hit = std::get_if<EntityHitConfirmed>(&last->fact)) {
-        std::snprintf(text, sizeof(text), "Tick %llu | Hit %u:%u -> %u:%u", tick,
-                      hit->actor.index, hit->actor.generation, hit->target.index, hit->target.generation);
+        std::snprintf(text, sizeof(text), "Tick %llu | %s %u:%u -> %u:%u (%+.3g)", tick,
+                      hit->proc == HitProc::critical ? "Crit" : "Hit", hit->actor.index, hit->actor.generation, hit->target.index, hit->target.generation,
+                      static_cast<double>(hit->appliedDelta));
     } else if (const auto *depleted = std::get_if<ItemResourceDepleted>(&last->fact)) {
         std::snprintf(text, sizeof(text), "Tick %llu | Item %u:%u resource %u depleted", tick,
                       depleted->item.index, depleted->item.generation,
@@ -118,24 +119,20 @@ inline std::string hud_lever_state(const WorldPlay &play) {
 struct ConfirmedDamage {
     EntityHandle target;
     float amount;
+    HitProc proc;
 };
 
 [[nodiscard]] inline std::optional<ConfirmedDamage>
 local_confirmed_damage(std::span<const GameplayFact> facts, std::size_t i, EntityHandle player) noexcept {
-    if (i == 0 || i >= facts.size())
+    if (i >= facts.size())
         return {};
     const auto *hit = std::get_if<EntityHitConfirmed>(&facts[i]);
     if (!hit || hit->actor != player || hit->attribute != Attribute::health)
         return {};
-    // EntityRegistry::applyHit emits the clamped attribute change immediately
-    // before its confirmation. Do not infer damage from raw health changes.
-    const auto *change = std::get_if<AttributeChanged>(&facts[i - 1]);
-    if (!change || change->entity != hit->target || change->attribute != Attribute::health)
-        return {};
-    const auto amount = change->before - change->after;
+    const auto amount = -hit->appliedDelta;
     if (!(amount > 0.F) || !std::isfinite(amount))
         return {};
-    return ConfirmedDamage{hit->target, amount};
+    return ConfirmedDamage{hit->target, amount, hit->proc};
 }
 
 class CombatNumbers {
@@ -146,7 +143,7 @@ class CombatNumbers {
             return;
         observed_ = tick;
         const auto facts = play.last_tick_facts();
-        for (std::size_t i = 1; i < facts.size(); ++i) {
+        for (std::size_t i = 0; i < facts.size(); ++i) {
             const auto damage = local_confirmed_damage(facts, i, play.player_handle());
             if (!damage)
                 continue;
@@ -155,7 +152,7 @@ class CombatNumbers {
                 continue;
             const auto anchor = entity->position + Vec3{0.F, 1.2F, 0.F};
             auto &note = notes_[next_];
-            note = Popup{anchor, tick, damage->amount, (next_ % 2U == 0U ? 1.F : -1.F)};
+            note = Popup{anchor, tick, damage->amount, (next_ % 2U == 0U ? 1.F : -1.F), damage->proc};
             next_ = (next_ + 1U) % notes_.size();
         }
     }
@@ -181,7 +178,12 @@ class CombatNumbers {
             if (ray.status != QueryStatus::complete || ray.hit || ray.outsideWorld)
                 continue;
             pixel->x += note->side * 15.F * std::clamp(viewport.height / 800.F, .8F, 1.65F);
-            ui::FloatingNumber{}.draw(draw, viewport, *pixel, note->amount, elapsed);
+            ui::FloatingNumber style;
+            if (note->proc == HitProc::critical) {
+                style.textScale *= 1.32F;
+                style.ink = {1.F, .72F, .54F, 1.F};
+            }
+            style.draw(draw, viewport, *pixel, note->amount, elapsed);
         }
     }
 
@@ -190,6 +192,7 @@ class CombatNumbers {
         Vec3 anchor;
         GrowthTick tick;
         float amount, side;
+        HitProc proc;
     };
     std::array<std::optional<Popup>, 16> notes_{};
     std::size_t next_{};

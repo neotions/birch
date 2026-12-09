@@ -575,6 +575,12 @@ TEST(PlayerUiRelease, HitMarkerHoldsFadesAndStopsDrawing) {
     EXPECT_TRUE(draw.vertices.empty());
     marker.draw(draw, {1280.F, 800.F}, 1.F);
     EXPECT_EQ(draw.vertices.size(), 48U);
+    DrawList critical;
+    marker.draw(critical, {1280.F, 800.F}, 1.F, true);
+    EXPECT_EQ(critical.vertices.size(), 96U);
+    EXPECT_TRUE(std::ranges::all_of(critical.vertices, [](const DrawVertex &v) {
+        return std::abs(v.position.x - 640.F) < 16.F && std::abs(v.position.y - 400.F) < 16.F;
+    }));
 }
 
 TEST(PlayerUiRelease, ActionPromptFitsAndKeepsCallerFont) {
@@ -652,6 +658,67 @@ TEST(PlayerUiRelease, DamageNumbersUseOnlyConfirmedAndAppliedLocalHealthLoss) {
             shown.push_back(damage->amount);
         }
     EXPECT_EQ(shown, (std::vector{.5F, 20.5F}));
+}
+
+TEST(PlayerUiRelease, CriticalProcScalesOnlyDamageAndReportsClampedLoss) {
+    constexpr HitProcs always{.critical = {HitProcChance::certain}};
+    EntityRegistry entities;
+    const auto attacker = entities.spawn({});
+    const auto target = entities.spawn({});
+    ASSERT_TRUE(entities.attachHealth(target, {0.F, 40.F, 25.F}));
+    ASSERT_TRUE(entities.attachAttribute(target, Attribute::wet, {0.F, 1.F, 0.F}));
+    ASSERT_TRUE(entities.applyHit(attacker, target, Attribute::health, -12.F, always));
+    EXPECT_EQ(entities.health(target), 7.F);
+    ASSERT_TRUE(entities.applyHit(attacker, target, Attribute::health, -12.F, always));
+    EXPECT_FALSE(entities.applyHit(attacker, target, Attribute::health, -12.F, always));
+    ASSERT_TRUE(entities.applyHit(attacker, target, Attribute::health, 5.F, always));
+    ASSERT_TRUE(entities.applyHit(attacker, target, Attribute::wet, 1.F, always));
+    EXPECT_FALSE(entities.applyHit(attacker, target, Attribute::health, -1.F, {{10001}}));
+    std::vector<GameplayFact> facts;
+    entities.drainFacts(facts);
+    ASSERT_EQ(facts.size(), 8U);
+    EXPECT_EQ(std::get<EntityHitConfirmed>(facts[1]).proc, HitProc::critical);
+    EXPECT_EQ(std::get<EntityHitConfirmed>(facts[3]).proc, HitProc::critical);
+    EXPECT_EQ(std::get<EntityHitConfirmed>(facts[5]).proc, HitProc::none);
+    EXPECT_EQ(std::get<EntityHitConfirmed>(facts[7]).proc, HitProc::none);
+    EXPECT_EQ(std::get<EntityHitConfirmed>(facts[5]).appliedDelta, 5.F);
+    const auto primary = local_confirmed_damage(facts, 1, attacker);
+    const auto killing = local_confirmed_damage(facts, 3, attacker);
+    ASSERT_TRUE(primary && killing);
+    EXPECT_EQ(primary->amount, 18.F);
+    EXPECT_EQ(killing->amount, 7.F);
+    EXPECT_EQ(killing->proc, HitProc::critical);
+}
+
+TEST(PlayerUiRelease, HitProcSequenceIsRepeatableAndRejectedHitsDoNotAdvanceIt) {
+    const auto outcomes = [](bool addRejected) {
+        EntityRegistry entities(8, 42);
+        const auto actor = entities.spawn({});
+        const auto target = entities.spawn({});
+        const auto dead = entities.spawn({});
+        EXPECT_TRUE(entities.attachHealth(target, {0.F, 10000.F, 10000.F}));
+        EXPECT_TRUE(entities.attachHealth(dead, {0.F, 100.F, 0.F}));
+        constexpr HitProcs odds{.critical = {1500}};
+        std::vector<GameplayFact> facts;
+        std::vector<HitProc> result;
+        for (int i = 0; i < 2048; ++i) {
+            if (addRejected) {
+                EXPECT_FALSE(entities.applyHit(actor, {}, Attribute::health, -1.F, odds));
+                EXPECT_FALSE(entities.applyHit(actor, dead, Attribute::health, -1.F, odds));
+            }
+            EXPECT_TRUE(entities.applyHit(actor, target, Attribute::health, -1.F, odds));
+            entities.drainFacts(facts);
+            result.push_back(std::get<EntityHitConfirmed>(facts.back()).proc);
+        }
+        return result;
+    };
+    const auto sequence = outcomes(false);
+    EXPECT_EQ(sequence, outcomes(true));
+    const auto criticalCount = std::ranges::count(sequence, HitProc::critical);
+    EXPECT_GT(criticalCount, 260);
+    EXPECT_LT(criticalCount, 360);
+    EXPECT_FALSE(HitProcChance{}.succeeds(0));
+    EXPECT_TRUE(HitProcChance{10000}.succeeds(UINT32_MAX));
 }
 
 TEST(PlayerUiRelease, WorldAnchorUsesDrawablePerspectiveAndRejectsInvisiblePoints) {

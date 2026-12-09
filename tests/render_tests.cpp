@@ -868,7 +868,37 @@ void spotlight_contract(const std::filesystem::path &shaders, const std::filesys
         return std::array{pixel(frame.get(),renderer.width()/2,renderer.height()/2),
                           pixel(frame.get(),renderer.width()/2+6,renderer.height()/2)};
     };
+    const auto renderLaunch = [&](Vec3 position, const char *name) {
+        auto dynamic = scene;
+        DrawList halo;
+        birch::app::ProjectileVisualFrame frame{camera.eye};
+        constexpr Vec3 fullColor{1.55F,.48F,2.6F};
+        frame.draw(dynamic, halo,
+                   {{}, position, {.74F,.42F,1.F,1.F}, {0.F,0.F,27.5F}, 0U,
+                    PointLight{position,4.1F,fullColor}}, false);
+        if (position.z <= .30F) {
+            require(dynamic.vertices.size() == scene.vertices.size() && halo.vertices.empty() && !frame.light,
+                    "eye and first-step snapshots send no bolt geometry, halo or light");
+        } else {
+            require(dynamic.vertices.size() > scene.vertices.size() && !halo.vertices.empty() && frame.light,
+                    "the bolt and all luminous layers enter the same frame");
+            require(frame.light->position == position, "the point light follows the submitted bolt");
+            require(position.z < 1.F ? frame.light->color.z < fullColor.z * .5F
+                                    : frame.light->color == fullColor,
+                    "the point light ramps safely, then reaches its authored strength");
+        }
+        auto view = camera;
+        view.movingLight = frame.light;
+        renderer.draw(view,dynamic,{}, {}, {}, {}, halo.vertices);
+        auto image = capture(renderer,output/name);
+        return pixel(image.get(),renderer.width()/2,renderer.height()/2);
+    };
     const auto dark = renderBolt(scene,false,"bolt-dark-background.bmp");
+    require(renderLaunch({}, "bolt-on-cast-tick.bmp") == dark[0] &&
+            renderLaunch({0.F,0.F,27.5F/120.F}, "bolt-first-motion-tick.bmp") == dark[0],
+            "the two eye-near snapshots render like the scene without a bolt");
+    (void)renderLaunch({0.F,0.F,2.F*27.5F/120.F}, "bolt-first-visible-tick.bmp");
+    (void)renderLaunch({0.F,0.F,1.1F}, "bolt-full-glow.bmp");
     const auto lit = renderBolt(scene,true,"bolt-emissive-no-light.bmp");
     require(lit[0][2] > 230 && lit[0][2] > dark[0][2]+100,"the bolt emits independently of world lighting");
     require(lit[1][2] > dark[1][2]+12 && lit[1][2] < lit[0][2],"the colored halo feathers beyond the core");

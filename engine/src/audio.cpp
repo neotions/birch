@@ -183,7 +183,8 @@ StereoGain audio_spatial_gains(Vec3 listener, Vec3 forward, Vec3 source, float r
 AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory,
                        std::vector<AudioLoopAsset> loops,
                        const std::filesystem::path &hitConfirmation,
-                       std::span<const AudioActionAsset> actions) {
+                       std::span<const AudioActionAsset> actions,
+                       const std::filesystem::path &criticalConfirmation) {
     for (auto &loop : loops) {
         if (!loop.id || loop.id > loops_.size() || !std::isfinite(loop.range) ||
             loop.range <= 0.F || loop.pcm.size() < 2 || loop.pcm.size() > kAudioLoopMaxFrames)
@@ -213,6 +214,11 @@ AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory,
         auto &hit = clips_[index(SoundCue::hitConfirm)];
         hit.clips.front() = read_mono_wav(hitConfirmation);
         hit.count = hit.clips.front().empty() ? 0U : 1U;
+    }
+    if (!criticalConfirmation.empty()) {
+        auto &crit = clips_[index(SoundCue::hitCritical)];
+        crit.clips.front() = read_mono_wav(criticalConfirmation);
+        crit.count = crit.clips.front().empty() ? 0U : 1U;
     }
     for (const auto &action : actions) {
         if (action.slot < SoundCue::gameAction1 || action.slot > SoundCue::gameAction3)
@@ -354,6 +360,8 @@ void AudioMixer::play(const SoundEvent &event) noexcept {
     auto cue = event.cue;
     if (cue == SoundCue::landing && event.surface == SoundCue::wet)
         cue = SoundCue::splash;
+    if (cue == SoundCue::hitCritical && !clips_[index(cue)].count)
+        cue = SoundCue::hitConfirm;
     const auto &bank = clips_[index(cue)];
     if (!bank.count)
         return;
@@ -374,7 +382,7 @@ void AudioMixer::play(const SoundEvent &event) noexcept {
     *slot = {.cue = cue, .pcm = &bank.clips[variant], .session = event.session, .key = event.source,
              .origin = event.position, .strength = event.strength};
     update_effect(*slot);
-    if (cue == SoundCue::hitConfirm) {
+    if (cue == SoundCue::hitConfirm || cue == SoundCue::hitCritical) {
         // Its authored attack already has a tiny fade-in; don't round it off twice.
         slot->left = slot->targetLeft;
         slot->right = slot->targetRight;
@@ -410,7 +418,8 @@ void AudioMixer::render(std::span<float> pcm) noexcept {
             const auto &samples = *voice.pcm;
             voice.left += (voice.targetLeft - voice.left) * (voice.looping ? ramp : .008F);
             voice.right += (voice.targetRight - voice.right) * (voice.looping ? ramp : .008F);
-            auto &out = (voice.cue == SoundCue::ui || voice.cue == SoundCue::hitConfirm) ? dry : world;
+            auto &out = (voice.cue == SoundCue::ui || voice.cue == SoundCue::hitConfirm ||
+                         voice.cue == SoundCue::hitCritical) ? dry : world;
             const float s = samples[voice.cursor++];
             out.left += s * voice.left;
             out.right += s * voice.right;

@@ -26,12 +26,19 @@ world packs see [Development](DEVELOPMENT.md#birch-world-and-mini).
 | Esc, then F8 | Pause, then return to the picker with confirmation; re-entry begins fresh |
 | F3, then F4 | Diagnostics, then toggle the sky outline of the prefetch window |
 | F6 / F7 | Start or save trace / add a marker |
+| Backtick/tilde | Open the in-game console: `time set day` (08:00) or `time set night` (22:00) in worlds without fixed time |
 
 The actionable pickup prompt uses a keyboard or controller key hint and only
 appears on a valid target. The cyan outline is new-detail demand, not resident
 terrain, collision or the far clip. Graphics quality controls detail radius;
 view distance is independent. Adjust world-specific settings from the pause menu.
 The Windows alpha diagnostics console supports C to copy errors when shown.
+
+### Dangerous Cavern
+
+[Dangerous Cavern](../games/dangerous_cavern/README.md) is a separate game, not a Birch Demo picker entry. Open
+`build/windows-release/Release/dangerous_cavern.exe` to start in Birch Brook.
+It shares the native controls and time console, but has its own pack and settings.
 
 ### Mountain Vista flight
 

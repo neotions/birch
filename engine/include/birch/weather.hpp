@@ -22,6 +22,18 @@ struct WorldCalendar {
 
 [[nodiscard]] WorldCalendar world_calendar(std::uint64_t elapsedTicks) noexcept;
 
+// Session clock for lighting and calendar UI. Setting an hour never changes
+// the simulation tick or replays scheduled gameplay. Call with monotonic ticks.
+class WorldClock {
+  public:
+    [[nodiscard]] WorldCalendar calendar(std::uint64_t simulationTicks) const noexcept;
+    [[nodiscard]] bool set_hour(std::uint64_t simulationTicks, unsigned hour) noexcept;
+
+  private:
+    std::uint64_t simulationEpoch_{}, dayEpoch_{};
+    unsigned hourEpoch_{8};
+};
+
 // Five std140 float4s. Colors are linear; the final channel carries a weight.
 struct Atmosphere {
     std::array<float, 4> sun{}, horizon{}, zenith{}, key{}, ambient{};

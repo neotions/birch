@@ -65,7 +65,7 @@ struct WorldSettings {
     }
     Antialiasing antialiasing = Antialiasing::msaa4;
     bool showFps{true};
-    bool dayNight = false;
+    bool dayNight = true;
     bool invertY{};
     AudioLevels sound;
     Size window{1280, 800};

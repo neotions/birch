@@ -147,6 +147,8 @@ WorldPlay::WorldPlay(WorldDefinition definition, ColumnVisuals *visuals, ColumnR
         throw std::invalid_argument("Invalid player health attributes");
     entities_.attachAttribute(player_, Attribute::move, multiplierAttribute);
     entities_.attachAttribute(player_, Attribute::jump, multiplierAttribute);
+    if (content_.experience && !entities_.attachAttribute(player_, Attribute::experience, *content_.experience))
+        throw std::invalid_argument("Invalid player experience attribute");
     constexpr auto baseBreath = static_cast<float>(kWorldBreathTicks);
     entities_.attachAttribute(player_, Attribute::breath, {baseBreath, baseBreath, baseBreath});
     if (const auto actor = definition_.laboratory_demonstrator()) {
@@ -507,13 +509,23 @@ void WorldPlay::resolve_gameplay_facts() {
         latestEvent_ = WorldEventSnapshot{tick_, tickFacts_.back()};
     // Several targets may be affected in one simulation tick. Keep their
     // individual gameplay facts, but use one local marker and sound pulse.
-    if (std::ranges::any_of(tickFacts_, [this](const GameplayFact &fact) {
-            const auto *hit = std::get_if<EntityHitConfirmed>(&fact);
-            return hit && hit->actor == player_;
-        })) {
+    bool confirmed = false;
+    HitProc proc = HitProc::none;
+    for (const auto &fact : tickFacts_) {
+        const auto *hit = std::get_if<EntityHitConfirmed>(&fact);
+        if (!hit || hit->actor != player_)
+            continue;
+        confirmed = true;
+        if (hit->proc == HitProc::critical) {
+            proc = hit->proc;
+            break;
+        }
+    }
+    if (confirmed) {
         lastPlayerHitTick_ = tick_;
+        lastPlayerHitProc_ = proc;
         if (sound_)
-            sound_->hit_confirm(tick_, eye());
+            sound_->hit_confirm(tick_, eye(), proc == HitProc::critical);
     }
     gameplayRules_.dispatch(entities_, tickFacts_, gameplayCommands_);
     for (const auto &command : gameplayCommands_)
@@ -587,7 +599,7 @@ std::optional<ItemUseRequest> WorldPlay::held_item_use() const noexcept {
 }
 
 void WorldPlay::use_held_item(ItemUseRequest request) {
-    if (use_world_item(request) || use_lab_combat(request))
+    if (use_world_item(request) || request.phase == ItemInputPhase::release || use_lab_combat(request))
         return;
     const auto current = held_item_use();
     if (!current || current->item != request.item)
@@ -1114,7 +1126,9 @@ std::optional<EntityHandle> WorldPlay::spawn_passive_entity(Vec3 position) {
     if (!finite(position) || position.x < low.x || position.x >= high.x ||
         position.y < low.y || position.y >= high.y || position.z < low.z || position.z >= high.z)
         return {};
-    return entities_.spawn({position});
+    const auto actor = entities_.spawn({position});
+    gameActors_.insert(actor);
+    return actor;
 }
 
 std::optional<EntityHandle> WorldPlay::spawn_mortal_entity(Vec3 position, AttributeRange health) {
@@ -1125,11 +1139,24 @@ std::optional<EntityHandle> WorldPlay::spawn_mortal_entity(Vec3 position, Attrib
     if (!actor)
         return {};
     if (!entities_.attachHealth(*actor, health)) {
-        entities_.destroy(*actor);
+        (void)despawn_game_actor(*actor);
         return {};
     }
     entities_.setTags(*actor, kWorldMortalTag);
     return actor;
+}
+
+bool WorldPlay::despawn_game_actor(EntityHandle actor) {
+    if (knownMounts_.contains(actor) || gameActors_.erase(actor) == 0)
+        return false;
+    // Behavior lookup rejects stale generations immediately; the scheduler
+    // retires the entry on its next pass.
+    return entities_.destroy(actor);
+}
+
+bool WorldPlay::grant_player_experience(float amount) {
+    return std::isfinite(amount) && amount > 0.F &&
+           entities_.changeAttribute(player_, Attribute::experience, amount);
 }
 
 bool WorldPlay::change_entity_health(EntityHandle actor, float delta) {

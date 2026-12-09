@@ -45,10 +45,29 @@ struct EffectChanged {
     bool active;
 };
 
+// Chances are in basis points (100 = 1%); 0 is off and 10,000 is guaranteed.
+struct HitProcChance {
+    std::uint16_t basisPoints{};
+    static constexpr std::uint16_t certain = 10'000;
+    [[nodiscard]] constexpr bool valid() const noexcept { return basisPoints <= certain; }
+    [[nodiscard]] constexpr bool succeeds(std::uint32_t roll) const noexcept {
+        return valid() && static_cast<std::uint64_t>(roll) * certain <
+                          (static_cast<std::uint64_t>(basisPoints) << 32U);
+    }
+};
+
+enum class HitProc : std::uint8_t { none, critical };
+struct HitProcs {
+    HitProcChance critical{};
+    static constexpr float criticalMultiplier = 1.5F;
+};
+
 // Gameplay has resolved the contact and applied a real change to this target.
 struct EntityHitConfirmed {
     EntityHandle actor, target;
     Attribute attribute;
+    float appliedDelta{}; // Actual base-attribute change, after clamping.
+    HitProc proc{};
 };
 
 struct EntityInteracted {
@@ -96,7 +115,8 @@ struct NearbyResult {
 // Single simulation-owner thread; pointers from get() expire on spawn/destroy.
 class EntityRegistry {
   public:
-    explicit EntityRegistry(std::size_t capacity = 4096) : capacity_(capacity) {
+    explicit EntityRegistry(std::size_t capacity = 4096, std::uint64_t hitSeed = 0)
+        : capacity_(capacity), hitRandomState_(hitSeed) {
         if (!capacity || capacity > 65536)
             throw std::invalid_argument("entity capacity must be in [1,65536]");
         slots_.reserve(capacity);
@@ -195,10 +215,36 @@ class EntityRegistry {
 
     // Call only after the game has resolved a hit. Misses, walls, stale targets,
     // and effects clamped to their current value never confirm anything.
-    bool applyHit(EntityHandle actor, EntityHandle target, Attribute stat, float delta) {
-        if (!alive(actor) || actor == target || !changeAttribute(target, stat, delta))
+    bool applyHit(EntityHandle actor, EntityHandle target, Attribute stat, float delta,
+                  HitProcs procs = {}) {
+        if (!alive(actor) || actor == target || !std::isfinite(delta) || !procs.critical.valid())
             return false;
-        facts_.emplace_back(EntityHitConfirmed{actor, target, stat});
+
+        HitProc proc = HitProc::none;
+        const auto odds = procs.critical.basisPoints;
+        const bool eligible = stat == Attribute::health && delta < 0.F && odds > 0;
+        const bool random = eligible && odds < HitProcChance::certain;
+        // SplitMix64, dedicated to hit procs. Commit the next state only when
+        // the hit actually changes the target, not for stale or clamped hits.
+        const auto nextState = hitRandomState_ + 0x9e3779b97f4a7c15ULL;
+        if (eligible) {
+            auto mixed = nextState;
+            mixed = (mixed ^ (mixed >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+            mixed = (mixed ^ (mixed >> 27U)) * 0x94d049bb133111ebULL;
+            mixed ^= mixed >> 31U;
+            if (!random || procs.critical.succeeds(static_cast<std::uint32_t>(mixed >> 32U))) {
+                proc = HitProc::critical;
+                delta = static_cast<float>(std::max(static_cast<double>(delta) * HitProcs::criticalMultiplier,
+                    -static_cast<double>(std::numeric_limits<float>::max())));
+            }
+        }
+        if (!changeAttribute(target, stat, delta))
+            return false;
+        if (random)
+            hitRandomState_ = nextState;
+        const auto &change = std::get<AttributeChanged>(facts_.back());
+        const float applied = change.after - change.before;
+        facts_.emplace_back(EntityHitConfirmed{actor, target, stat, applied, proc});
         return true;
     }
     bool attachHealth(EntityHandle h, AttributeRange range) { return attachAttribute(h, Attribute::health, range); }
@@ -503,6 +549,7 @@ class EntityRegistry {
             buckets_.erase(it);
     }
     std::size_t capacity_, size_{};
+    std::uint64_t hitRandomState_{};
     std::vector<Slot> slots_;
     struct AttributeValue { AttributeRange range; float base; };
     struct TimedEffect {

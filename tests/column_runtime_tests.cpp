@@ -332,6 +332,8 @@ void creek_mesh_and_flecks_follow_wet_terrain() {
         runtime.append_liquid_flecks(now, time);
         runtime.append_liquid_flecks(later, time + .025);
         check(!now.empty() && now.size() <= 24 * 6 && now.size() % 6 == 0, "bounded creek flecks");
+        check(length(now[2].position - now[0].position) >= .16F,
+              "the current streak should read from standing height");
         for (const auto &vertex : now)
             check(runtime.liquid_depth(vertex.position) > 0.F, "creek fleck escaped onto dry land");
         if (now.size() != later.size())

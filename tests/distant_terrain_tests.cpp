@@ -397,6 +397,56 @@ struct ElevatedPlot {
     ExteriorSample exterior(std::int64_t, std::int64_t) const { return {6, {}}; }
 };
 
+TEST(DistantTerrain, RebuildsOnlyNewExactEdgesAndKeepsCurrentCoarseOwnership) {
+    struct CountingPlot : ElevatedPlot {
+        mutable std::size_t exteriorReads{};
+        WorldBounds bounds() const { return {{0, 0, 0}, {4096, 128, 4096}}; }
+        ExteriorSample exterior(std::int64_t x, std::int64_t z) const {
+            ++exteriorReads;
+            return {16 + static_cast<int>((x % 31 + z % 29) / 2), {.4F, .5F, .3F, 1.F}};
+        }
+    } plot;
+    const auto terrain = TerrainViews::from_source(plot);
+    PatchRecorder sink;
+    sink.stockOnly = false;
+    DistantTerrain range(sink, DistantLod::fine);
+    constexpr ColumnCoord left{19, 19}, right{20, 19};
+    const Vec3 eye{(19 * kColumnWidth + 4) * kWorldVoxelSize, 10.F,
+                   (19 * kColumnWidth + 4) * kWorldVoxelSize};
+    const auto patch = containing_patch(eye);
+    settle(terrain, range, sink, eye, 1800);
+    ASSERT_EQ(sink.counts.at(patch), fineVertices);
+
+    const auto rebuild = [&](std::size_t expectedReads) {
+        const auto before = plot.exteriorReads;
+        const auto mesh = range.detail_bridges(terrain);
+        EXPECT_EQ(plot.exteriorReads - before, expectedReads);
+        const auto x = right.x * kColumnWidth;
+        const auto z = right.z * kColumnWidth;
+        return std::count_if(mesh.begin(), mesh.end(), [&](const auto &vertex) {
+            return voxel(vertex.position.x) == x && voxel(vertex.position.z) > z &&
+                   voxel(vertex.position.z) < z + kColumnWidth;
+        });
+    };
+
+    range.detail_published(left);
+    EXPECT_GT(rebuild(4 * kColumnWidth), 0);
+    range.detail_published(right);
+    EXPECT_EQ(rebuild(3 * kColumnWidth), 0); // No wall between two detailed columns.
+    range.detail_removed(right);
+    EXPECT_GT(rebuild(0), 0); // Restore the edge without rereading immutable terrain.
+
+    const auto shifted = eye + Vec3{2 * patchCells * kWorldVoxelSize, 0, 0};
+    settle(terrain, range, sink, shifted, 1800);
+    ASSERT_EQ(sink.counts.at(patch), kDistantColumnsPerPatch * kDistantColumnVertices);
+    EXPECT_GT(rebuild(0), 0); // Same patch key, new coarse representation.
+
+    range.detail_removed(left);
+    EXPECT_TRUE(range.detail_bridges(terrain).empty());
+    range.detail_published(left);
+    EXPECT_GT(rebuild(4 * kColumnWidth), 0); // Eviction releases all four profiles.
+}
+
 TEST(DistantTerrain, AlternateProviderRendersSignedAssetWithClippedPartialColumns) {
     const ElevatedPlot plot;
     const auto terrain = TerrainViews::from_source(plot);

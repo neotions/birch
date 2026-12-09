@@ -1,4 +1,5 @@
 #include "../app/menu_layout.hpp"
+#include "../app/world_console.hpp"
 #include "../app/world_settings.hpp"
 #include <array>
 #include <gtest/gtest.h>
@@ -21,8 +22,68 @@ TEST(WorldMenu, AcceptsWholeRenderDistancesOnlyWithinClipRange) {
         EXPECT_FALSE(WorldSettings::parseRenderDistance(distance)) << distance;
 }
 
-TEST(WorldMenu, DayNightCycleStartsOff) {
-    EXPECT_FALSE(WorldSettings{}.dayNight);
+TEST(WorldMenu, DayNightCycleStartsOn) {
+    EXPECT_TRUE(WorldSettings{}.dayNight);
+}
+
+TEST(WorldMenu, TimeConsoleShiftsOnlyTheClockAndResumesFromMorning) {
+    using namespace birch;
+    app::WorldConsole console;
+    WorldClock clock;
+    const auto night = 14 * kWorldTicksPerHour + 123;
+    EXPECT_EQ(clock.calendar(night).hour, 22u);
+    console.type("time set day");
+    console.submit(clock, night, false);
+    EXPECT_EQ(clock.calendar(night).hour, 8u);
+    EXPECT_EQ(clock.calendar(night).minute, 0u);
+    EXPECT_EQ(clock.calendar(night + kWorldTicksPerHour).hour, 9u);
+    const auto next = night + 18 * kWorldTicksPerHour;
+    EXPECT_EQ(clock.calendar(next).day, 2u);
+    console.type(" time set day ");
+    console.submit(clock, next, false);
+    EXPECT_EQ(clock.calendar(next).day, 2u);
+    EXPECT_EQ(clock.calendar(next).hour, 8u);
+}
+
+TEST(WorldMenu, TimeConsoleJumpsToNightAndKeepsTheCycleRunning) {
+    using namespace birch;
+    app::WorldConsole console;
+    WorldClock clock;
+    console.type("time set night");
+    console.submit(clock, 250U, true);
+    EXPECT_EQ(clock.calendar(250U).hour, 8u);
+    console.type("time set night");
+    console.submit(clock, 250U, false);
+    EXPECT_EQ(clock.calendar(250U).hour, 22u);
+    EXPECT_EQ(clock.calendar(250U).day, 1u);
+    EXPECT_EQ(clock.calendar(250U + 2 * kWorldTicksPerHour).day, 2u);
+    EXPECT_EQ(clock.calendar(250U + 2 * kWorldTicksPerHour).hour, 0u);
+}
+
+TEST(WorldMenu, WorldClockCanSetMidnightOnDayOneWithoutUnderflow) {
+    birch::WorldClock clock;
+    ASSERT_TRUE(clock.set_hour(0, 0));
+    EXPECT_EQ(clock.calendar(0).hour, 0u);
+    EXPECT_EQ(clock.calendar(0).day, 1u);
+    EXPECT_EQ(clock.calendar(birch::kWorldTicksPerDay).day, 2u);
+    EXPECT_FALSE(clock.set_hour(0, 24));
+}
+
+TEST(WorldMenu, TimeConsoleRejectsOtherCommandsAndRespectsWorldLocks) {
+    using namespace birch;
+    app::WorldConsole console;
+    WorldClock clock;
+    const auto night = 14 * kWorldTicksPerHour;
+    for (const auto command : {"time set noon", "time set day now", "/time set day"}) {
+        console.type(command);
+        console.submit(clock, night, false);
+        EXPECT_EQ(clock.calendar(night).hour, 22u);
+        EXPECT_TRUE(console.feedback().starts_with("Unknown"));
+    }
+    console.type("time set day");
+    console.submit(clock, night, true);
+    EXPECT_EQ(clock.calendar(night).hour, 22u);
+    EXPECT_EQ(console.feedback(), "Time is locked in this world.");
 }
 
 TEST(WorldMenu, WorkerPresetsUseAvailableLogicalCoresAndLeaveHeadroom) {

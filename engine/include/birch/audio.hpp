@@ -57,7 +57,8 @@ class AudioMixer {
     explicit AudioMixer(const std::filesystem::path &assetDirectory,
                         std::vector<AudioLoopAsset> loops = {},
                         const std::filesystem::path &hitConfirmation = {},
-                        std::span<const AudioActionAsset> actions = {});
+                        std::span<const AudioActionAsset> actions = {},
+                        const std::filesystem::path &criticalConfirmation = {});
     void publish(const SoundSnapshot &snapshot, AudioLevels levels) noexcept;
     bool enqueue(const SoundEvent &event) noexcept;
     void render(std::span<float> interleavedStereo) noexcept;

@@ -31,6 +31,8 @@ struct TraceFrameTiming {
     double events_ms{}, first_pump_ms{}, setup_ms{}, simulation_ms{}, audio_ms{}, bookkeeping_ms{};
     double scene_ms{}, entities_ms{}, hover_ms{}, hud_ms{}, tail_ms{}, previous_pace_ms{};
     double mount_step_ms{}, world_tick_ms{}, map_ms{};
+    double distant_patch_ms{}, distant_bridge_ms{};
+    std::string_view mode_override{}; // Known CSV-safe ID supplied by the native host.
     TraceThreadSample thread{};
     ColumnQueueSnapshot queue{};
     unsigned events{}, ticks{}, pumps{};
@@ -86,7 +88,8 @@ class WorldTrace {
                  "qpc,qpc_hz,pid,tid,main_thread_cycles_total,main_thread_cpu_100ns_total,"
                  "queue_queued,queue_working,queue_done,queue_staged,worker_accepted_total,"
                  "worker_pin_total_ms,worker_read_total_ms,worker_decode_total_ms,"
-                 "worker_pack_bytes_total,worker_cache_hits_total,worker_cache_misses_total\n"
+                 "worker_pack_bytes_total,worker_cache_hits_total,worker_cache_misses_total,"
+                 "distant_patch_ms,distant_bridge_ms\n"
               << std::fixed << std::setprecision(3);
     }
 
@@ -107,10 +110,10 @@ class WorldTrace {
         const auto p = play.position();
         file_ << (marker ? "mark" : "frame") << ',' << (marker ? ++markers_ : 0) << ',' << elapsed
               << ',' << frame << ',' << play.time() << ','
-              << (birch_demo::is_xtreme(play.definition())        ? "xtreme"
+              << (!timing.mode_override.empty() ? timing.mode_override
+                  : birch_demo::is_xtreme(play.definition()) ? "xtreme"
                   : birch_demo::is_vista(play.definition()) ? "mountain_vista"
-                  : mini                              ? "mini"
-                                                      : "world")
+                  : mini ? "mini" : "world")
               << ',' << play.ready() << ',' << play.grounded() << ',' << p.x << ',' << p.y << ','
               << p.z << ',' << aim.x << ',' << aim.y << ',' << aim.z << ',' << fov << ',' << ms
               << ',' << stats.last_commit_ms << ',' << stats.resident_columns << ','
@@ -148,7 +151,8 @@ class WorldTrace {
               << ',' << timing.queue.staged << ',' << stats.accepted_results
               << ',' << stats.packed_source_total.pin_ms << ',' << stats.packed_source_total.read_ms
               << ',' << stats.packed_source_total.decode_ms << ',' << stats.packed_source_total.encoded_bytes
-              << ',' << stats.packed_source_total.cache_hits << ',' << stats.packed_source_total.cache_misses << '\n';
+              << ',' << stats.packed_source_total.cache_hits << ',' << stats.packed_source_total.cache_misses
+              << ',' << timing.distant_patch_ms << ',' << timing.distant_bridge_ms << '\n';
         if (marker)
             file_.flush();
         if (!file_) {

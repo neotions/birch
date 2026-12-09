@@ -100,10 +100,12 @@ live hitch is gone. Leave F3 off for a clean interactive timing comparison.
 ## Windows validation
 
 The native Vulkan executable loaded the packed deck at 4× MSAA at all three
-quality settings. These figures are terrain counters at the deck, not total
-VRAM or a complete route benchmark.
+quality settings. These are terrain budget charges at the deck, not native
+GPU allocations or a complete route benchmark. This counter charges 40 bytes
+per CPU DrawVertex; the native terrain vertex payload uses 20 bytes per vertex.
+Neither figure includes staging, textures, or driver overhead.
 
-| Preset | Detail radius | Detail columns | Detail GPU bytes |
+| Preset | Detail radius | Detail columns | Detail budget charge (bytes) |
 | --- | ---: | ---: | ---: |
 | Standard | 4 | 81 | 296,132,400 |
 | High | 8 | 289 | 1,149,298,800 |

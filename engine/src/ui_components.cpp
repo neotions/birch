@@ -96,26 +96,34 @@ float HitMarker::opacity(std::uint64_t tick, std::optional<std::uint64_t> confir
     return 1.F - static_cast<float>(age - holdTicks) / static_cast<float>(fadeTicks);
 }
 
-void HitMarker::draw(DrawList &draw, Viewport viewport, float opacity) const {
-    if (!(opacity > 0.F) || viewport.width < 30.F || viewport.height < 30.F)
+void HitMarker::draw(DrawList &draw, Viewport viewport, float opacity, bool emphasized) const {
+    if (!(opacity > 0.F) || !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
+        viewport.width < 30.F || viewport.height < 30.F)
         return;
-    const Vec3 center{viewport.width*.5F, viewport.height*.5F, 0.F};
+    const Vec3 center{viewport.width * .5F, viewport.height * .5F, 0.F};
     const float scale = std::clamp(viewport.height / 800.F, .85F, 2.F);
-    const auto strokes = [&](float halfStroke, Color color) {
+    auto fill = emphasized ? emphasizedInk : ink;
+    fill.a *= opacity;
+    const auto strokes = [&](float outline, Color color) {
+        const auto quad = [&](Vec3 a, Vec3 b, Vec3 edgeA, Vec3 edgeB) {
+            for (const auto point : {a+edgeA, b+edgeB, b-edgeB, a+edgeA, b-edgeB, a-edgeA})
+                draw.vertices.push_back({center + point * scale, {0.F, 0.F, 1.F}, color});
+        };
         for (const float x : {-1.F, 1.F}) {
             for (const float y : {-1.F, 1.F}) {
-                const Vec3 dir{x, y, 0.F};
-                const Vec3 a = center + dir*(5.F*scale), b = center + dir*(11.F*scale);
-                const Vec3 edge{y*halfStroke*scale, -x*halfStroke*scale, 0.F};
-                for (const auto point : {a+edge,b+edge,b-edge,a+edge,b-edge,a-edge})
-                    draw.vertices.push_back({point, {0.F,0.F,1.F}, color});
+                const Vec3 axis{x, y, 0.F};
+                const Vec3 across{y, -x, 0.F};
+                const auto tip = axis * (emphasized ? 12.F : 9.F);
+                quad(axis * (4.5F-outline), tip + axis * outline,
+                     across * ((emphasized ? .85F : .63F)+outline), across * (.32F+outline));
+                if (emphasized) // End caps distinguish a crit even without color.
+                    quad(tip-across * (1.75F+outline), tip+across * (1.75F+outline),
+                         axis * (.55F+outline), axis * (.55F+outline));
             }
         }
     };
-    strokes(1.95F, {.075F,.062F,.068F,.82F*opacity});
-    auto fill = ink;
-    fill.a *= opacity;
-    strokes(.94F, fill);
+    strokes(.55F, {.05F, .045F, .04F, .78F * opacity});
+    strokes(0.F, fill);
 }
 
 std::optional<Vec3> project_world_anchor(const CameraView &camera, Viewport viewport,
@@ -477,6 +485,28 @@ void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSl
                i == selected_ ? ink : ui_neutral(.74F,1.F));
         fitted(draw, left + 6.F, layout.y + 21.F, layout.w - 12.F, slot.name, 1.62F);
     }
+}
+
+void ExperienceBar::draw_below(DrawList &draw, Viewport viewport, const ActionBar &bar,
+                               float bottomInset, const ExperienceBarView &experience) const {
+    const auto layout = action_bar_layout(viewport, bar.slot_count(), bottomInset);
+    const float y = layout.y + layout.h + barBorder + 3.F;
+    const auto ratio = EntityBar::fraction(experience.current, experience.minimum, experience.next);
+    if (layout.w == 0.F || !ratio || y + 28.F > viewport.height)
+        return;
+    const auto count = static_cast<float>(bar.slot_count());
+    const float width = layout.w * count + barGap * (count - 1.F);
+    hud_card(draw, layout.x - barBorder, y, width + 2.F * barBorder, 28.F);
+    draw.rect(layout.x, y + 4.F, width, 4.F, ui_neutral(.29F, .92F));
+    if (*ratio > 0.F)
+        draw.rect(layout.x, y + 4.F, width * *ratio, 4.F, fill);
+    char label[100]{};
+    std::snprintf(label, sizeof(label), "LEVEL %u   |   %.0f / %.0f XP", experience.level,
+                  static_cast<double>(experience.current), static_cast<double>(experience.next));
+    const auto previous = draw.text_style;
+    draw.text_style = DrawList::TextStyle::modern;
+    fitted(draw, layout.x+5.F, y+11.F, width-10.F, label, 1.55F);
+    draw.text_style = previous;
 }
 
 } // namespace birch::ui

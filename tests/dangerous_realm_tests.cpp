@@ -597,7 +597,7 @@ TEST(DangerousRealm, SwordUsesLiveAimWhenTheBladeCrossesTheReticle) {
     EXPECT_TRUE(play.last_player_hit_tick());
 }
 
-TEST(DangerousRealm, BowDrawsThenFiresAnUnlitArrowThroughTheSharedHitPipeline) {
+TEST(DangerousRealm, BowRequiresReleaseAndFiresAnUnlitArrowThroughTheSharedHitPipeline) {
     using namespace dangerous_item_detail;
     ColumnRuntimeConfig config;
     config.column_bytes = 48U * 1024U * 1024U;
@@ -623,6 +623,22 @@ TEST(DangerousRealm, BowDrawsThenFiresAnUnlitArrowThroughTheSharedHitPipeline) {
     ASSERT_TRUE(play.set_equipped_world_item(use->item));
     auto shot = *use;
     shot.aim = ahead;
+    play.tick({}, {}, shot); // Discrete activation (e.g. a hotbar click) cannot draw.
+    EXPECT_FALSE(play.item_cast());
+    play.tick({}, {}, ItemUseRequest{shot.item, ahead, WorldItemAction::secondary});
+    EXPECT_FALSE(play.item_cast()); // Contextual interact cannot bypass the draw.
+    birch::app::HeldPrimaryClick click;
+    shot.phase = ItemInputPhase::press;
+    click.press(play, shot);
+    play.tick({}, {}, shot);
+    const auto early = click.release(ahead);
+    ASSERT_TRUE(early);
+    play.tick({}, {}, early);
+    EXPECT_FALSE(play.item_cast());
+    EXPECT_TRUE(play.game_projectiles().empty());
+    play.tick({}, {}, early); // An unmatched release cannot fire.
+    EXPECT_TRUE(play.game_projectiles().empty());
+
     play.tick({}, {}, shot);
     for (GrowthTick t = 1; t < 24; ++t)
         play.tick({});
@@ -638,19 +654,34 @@ TEST(DangerousRealm, BowDrawsThenFiresAnUnlitArrowThroughTheSharedHitPipeline) {
 
     ASSERT_TRUE(play.set_equipped_world_item(use->item));
     const auto begin = play.time();
+    shot.aim = Vec3{1.F,0.F,0.F}; // The arrow must use the later release aim.
+    click.press(play, shot);
     play.tick({}, {}, shot);
-    for (GrowthTick t = 1; t < bowDrawTicks-1; ++t)
+    for (GrowthTick t = 1; t < bowDrawTicks + 75; ++t) {
+        EXPECT_FALSE(click.repeat(play, ahead));
         play.tick({});
+    }
     ASSERT_TRUE(play.item_cast());
     EXPECT_EQ(play.item_cast()->completes,begin+bowDrawTicks);
     EXPECT_TRUE(play.game_projectiles().empty());
-    play.tick({});
+    EXPECT_GT(items.held(play,slot)->bowDraw,.99F);
+
+    play.cancel_item_release(); // Focus/capture loss must not act like release.
+    play.tick({}, {}, click.release(ahead));
+    EXPECT_TRUE(play.game_projectiles().empty());
+    click.press(play, shot);
+    play.tick({}, {}, shot);
+    for (GrowthTick t = 1; t < bowDrawTicks; ++t)
+        play.tick({});
+    const auto released = click.release(ahead);
+    ASSERT_TRUE(released);
+    play.tick({}, {}, released);
     ASSERT_EQ(play.game_projectiles().size(),1U);
     EXPECT_FALSE(items.held(play,slot)->bowNocked);
     EXPECT_EQ(play.game_projectiles().front().visualTag,arrowVisual);
     EXPECT_FLOAT_EQ(play.game_projectiles().front().velocity.z,19.F);
     EXPECT_FALSE(play.projectile_light(play.eye()));
-    play.tick({});
+    play.tick({}, {}, released); // Duplicate release must not spawn a second shot.
     ASSERT_EQ(play.game_projectiles().size(),1U);
     EXPECT_LT(play.game_projectiles().front().velocity.y,0.F);
     for (int i = 0; i < 50; ++i)
@@ -659,7 +690,7 @@ TEST(DangerousRealm, BowDrawsThenFiresAnUnlitArrowThroughTheSharedHitPipeline) {
     EXPECT_TRUE(play.last_player_hit_tick());
 }
 
-TEST(DangerousRealm, WandHasInterruptibleCastThenAWeakerLitProjectile) {
+TEST(DangerousRealm, WandHasInterruptibleCastThenATunedLitProjectile) {
     WorldDefinition world{dangerous_realm()};
     EXPECT_FALSE(world.show_weather_hud());
     ColumnRuntimeConfig config;
@@ -698,30 +729,47 @@ TEST(DangerousRealm, WandHasInterruptibleCastThenAWeakerLitProjectile) {
     EXPECT_TRUE(play.game_projectiles().empty());
     EXPECT_FALSE(play.projectile_light(play.eye()));
     ASSERT_TRUE(play.set_equipped_world_item({}));
-    for (int i = 0; i < 24; ++i) play.tick({});
+    for (GrowthTick i = 0; i <= dangerous_item_detail::wandCastTicks; ++i) play.tick({});
     EXPECT_EQ(drainReleases(), 0) << "Cancelled casts are silent";
     EXPECT_TRUE(play.game_projectiles().empty());
     EXPECT_EQ(play.entities().health(*target), 100.F);
 
     ASSERT_TRUE(play.set_equipped_world_item(owned->item));
     const auto started = play.time();
+    const auto glow = [&](float subTick = 0.F) {
+        return items.held(play, firstDangerousItemSlot, subTick).value().glow;
+    };
+    EXPECT_FLOAT_EQ(glow(), 0.F);
     play.tick({}, {}, request);
-    for (GrowthTick i = 1; i < dangerous_item_detail::wandCastTicks - 1; ++i) play.tick({});
+    for (GrowthTick i = 1; i < dangerous_item_detail::wandCastTicks / 2; ++i) play.tick({});
+    EXPECT_NEAR(glow(), .5F, .001F);
+    EXPECT_GT(glow(.5F), glow()); // Adjacent renders need not wait for another simulation tick.
+    for (GrowthTick i = dangerous_item_detail::wandCastTicks / 2;
+         i < dangerous_item_detail::wandCastTicks - 1; ++i) play.tick({});
+    EXPECT_GT(glow(), .98F);
     ASSERT_TRUE(play.item_cast());
-    EXPECT_EQ(play.item_cast()->completes, started + dangerous_item_detail::wandCastTicks);
+    EXPECT_EQ(play.item_cast()->completes, started + 40);
     EXPECT_TRUE(play.game_projectiles().empty());
     play.tick({});
     EXPECT_FALSE(play.item_cast());
     ASSERT_EQ(play.game_projectiles().size(), 1U);
     EXPECT_EQ(drainReleases(), 1) << "A use cue starts on the release tick";
+    EXPECT_FLOAT_EQ(glow(), 1.F); // No dip or jump as the windup hands off to the release.
     const auto first = play.game_projectiles().front().position;
-    EXPECT_FLOAT_EQ(play.game_projectiles().front().velocity.z,22.F);
+    EXPECT_FLOAT_EQ(play.game_projectiles().front().velocity.z,27.5F);
     play.tick({});
     ASSERT_TRUE(play.projectile_light(play.eye()));
     EXPECT_GT(play.projectile_light(play.eye())->position.z, first.z);
     EXPECT_EQ(play.entities().health(*target), 100.F);
+    EXPECT_LT(glow(), 1.F);
+    EXPECT_GT(glow(), .9F);
+    for (GrowthTick i = 1; i < dangerous_item_detail::wandGlowFadeTicks / 2; ++i) play.tick({});
+    EXPECT_NEAR(glow(), .5F, .001F);
+    for (GrowthTick i = dangerous_item_detail::wandGlowFadeTicks / 2;
+         i < dangerous_item_detail::wandGlowFadeTicks; ++i) play.tick({});
+    EXPECT_FLOAT_EQ(glow(), 0.F);
     for (int i = 0; i < 40; ++i) play.tick({});
-    EXPECT_EQ(play.entities().health(*target), 91.F);
+    EXPECT_EQ(play.entities().health(*target), 88.F);
     EXPECT_TRUE(play.last_player_hit_tick());
     EXPECT_TRUE(play.game_projectiles().empty());
     EXPECT_FALSE(play.projectile_light(play.eye()));
@@ -730,7 +778,7 @@ TEST(DangerousRealm, WandHasInterruptibleCastThenAWeakerLitProjectile) {
     for (int i = 0; i < 65; ++i) play.tick({});
     play.tick({}, {}, ItemUseRequest{owned->item, Vec3{0.F, -1.F, 0.F}});
     for (int i = 0; i < 75; ++i) play.tick({});
-    EXPECT_EQ(play.entities().health(*target), 91.F);
+    EXPECT_EQ(play.entities().health(*target), 88.F);
     EXPECT_EQ(play.last_player_hit_tick(), confirmed);
     EXPECT_EQ(drainReleases(), 1) << "A missed shot still makes a release cue";
     EXPECT_FALSE(play.projectile_light(play.eye()));
@@ -740,19 +788,31 @@ TEST(DangerousRealm, WandHasInterruptibleCastThenAWeakerLitProjectile) {
     birch::app::HeldPrimaryClick click;
     click.press(play, request);
     int casts = 0;
-    for (int i = 0; i < 125; ++i) {
+    int normalHits = 0, criticalHits = 0;
+    const auto drainHitFeedback = [&] {
+        while (const auto cue = play.sound_facts()->pop()) {
+            normalHits += cue->cue == SoundCue::hitConfirm;
+            criticalHits += cue->cue == SoundCue::hitCritical;
+        }
+    };
+    for (int i = 0; i < 165; ++i) {
         play.tick({}, {}, click.repeat(play, forward));
+        drainHitFeedback();
         for (const auto &fact : play.last_tick_facts())
             if (const auto *used = std::get_if<ItemUsed>(&fact); used && used->item == owned->item)
                 ++casts;
     }
-    EXPECT_EQ(casts, 2); // 22-tick cast plus 58-tick cooldown, never frame rate.
+    EXPECT_EQ(casts, 2); // 40-tick cast plus 58-tick cooldown, never frame rate.
     click.clear();
     for (int i = 0; i < 100; ++i) {
         EXPECT_FALSE(click.repeat(play, forward));
         play.tick({}, {}, click.repeat(play, forward));
     }
-    EXPECT_EQ(play.entities().health(*target), 73.F);
+    drainHitFeedback();
+    EXPECT_EQ(normalHits, 1);
+    EXPECT_EQ(criticalHits, 1);
+    EXPECT_EQ(play.last_player_hit_proc(), HitProc::critical);
+    EXPECT_EQ(play.entities().health(*target), 58.F); // 88 - 12 - 18; the miss consumed no roll.
     click.press(play, request);
     ASSERT_TRUE(play.set_equipped_world_item({}));
     EXPECT_FALSE(click.repeat(play, forward));

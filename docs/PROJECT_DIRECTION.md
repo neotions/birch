@@ -19,7 +19,12 @@ state.
 
 ## Where we are
 
-The local Windows **0.5.6-alpha** showcase runs packed demo worlds, the Lab's
+The current [local Windows release](RELEASE_0_5_8_1.md) is **Birch 0.5.8.1** and
+its first standalone game, **Dangerous Cavern 0.0.2**. Cavern shares terrain,
+items, combat and UI with Birch without becoming a world in the demo picker.
+Session XP and time commands are in place; saved characters, quests, and multiplayer are not.
+
+The earlier Windows **0.5.6-alpha** showcase demonstrated packed demo worlds, the Lab's
 mechanics, Dangerous Realm combat and Mountain Vista's single-seat plane.
 The HUD pass improved pickup actions and gameplay number readability while
 keeping the familiar bars. Native F6 traces now cover the frame and its

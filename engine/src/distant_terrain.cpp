@@ -398,6 +398,8 @@ void DistantTerrain::detail_published(ColumnCoord key) {
 
 void DistantTerrain::detail_removed(ColumnCoord key) {
     if (detailed_.erase(key)) {
+        for (int direction = 0; direction < static_cast<int>(sides.size()); ++direction)
+            detail_profiles_.erase({key, direction});
         bridges_dirty_ = true;
         refresh_ranges(patch_origin(key));
     }
@@ -431,6 +433,19 @@ std::span<const DrawVertex> DistantTerrain::detail_bridges(const TerrainViews &t
             const auto z0 = coarse.z * kColumnWidth + (face == 3 ? kColumnWidth : 0);
             const bool alongZ = face < 2;
             const Vec3 across{static_cast<float>(reverse.x), 0, static_cast<float>(reverse.z)};
+            const auto edgeKey = std::pair{detail, direction};
+            auto profile = detail_profiles_.find(edgeKey);
+            if (profile == detail_profiles_.end()) {
+                EdgeProfile samples{};
+                for (int i = 0; i < kColumnWidth; ++i) {
+                    const auto x = x0 + (alongZ ? 0 : i) + std::min<std::int64_t>(0, reverse.x);
+                    const auto z = z0 + (alongZ ? i : 0) + std::min<std::int64_t>(0, reverse.z);
+                    if (bounds.contains({x, bounds.min.y, z}))
+                        samples[static_cast<std::size_t>(i)] = terrain.exterior(x, z);
+                }
+                // Insert only after the complete edge has been sampled.
+                profile = detail_profiles_.emplace(edgeKey, std::move(samples)).first;
+            }
             for (int i = 0; i < kColumnWidth; ++i) {
                 const auto x = x0 + (alongZ ? 0 : i);
                 const auto z = z0 + (alongZ ? i : 0);
@@ -438,7 +453,9 @@ std::span<const DrawVertex> DistantTerrain::detail_bridges(const TerrainViews &t
                 const auto sz = z + std::min<std::int64_t>(0, reverse.z);
                 if (!bounds.contains({sx, bounds.min.y, sz}))
                     continue;
-                const auto precise = terrain.exterior(sx, sz);
+                // Join the immutable exact side against the current patch's
+                // actual rendered endpoints, even after a same-key LOD change.
+                const auto &precise = profile->second[static_cast<std::size_t>(i)];
                 const float height = static_cast<float>(precise.height) * kWorldVoxelSize;
                 const auto endpoint = [&](int i1, float y) {
                     return SurfaceVertex{{static_cast<float>(x + (alongZ ? 0 : i1)) * kWorldVoxelSize,

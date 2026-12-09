@@ -7,6 +7,7 @@
 #include <memory>
 
 namespace birch_demo {
+namespace dangerous_dungeon { enum class Mob; struct EnemySpec; }
 
 inline constexpr birch::WorldBounds kDangerousRealmBounds{{0, 0, 0}, {256, 96, 256}};
 inline constexpr birch::Vec3 kDangerousSpawn =
@@ -28,7 +29,11 @@ struct DangerousPart {
 class DangerousEncounters {
   public:
     explicit DangerousEncounters(birch::WorldPlay &);
+    // Reuse the Night Shade encounter without the original map, props or quest.
+    DangerousEncounters(birch::WorldPlay &, std::span<const birch::Vec3> nightShadeHomes);
     void step(birch::WorldPlay &);
+    void set_standalone_actors(birch::WorldPlay &, std::span<const birch::Vec3> shades,
+                           std::optional<birch::Vec3> highwayman = {});
     [[nodiscard]] std::span<const birch::HitBox> hit_boxes(const birch::WorldPlay &) const noexcept;
     [[nodiscard]] std::vector<DangerousPart> sample(const birch::WorldPlay &,
                                                      float renderAlpha = 1.F) const;
@@ -41,8 +46,11 @@ class DangerousEncounters {
 
   private:
     struct PageQuest;
+    void add_actor(birch::WorldPlay &, const dangerous_dungeon::EnemySpec &);
     struct Actor {
         birch::EntityHandle body;
+        dangerous_dungeon::Mob kind{};
+        birch::Vec3 home{};
         std::optional<birch::EntityHandle> swarm;
         birch::GrowthTick readyAt{}, auraReadyAt{};
         std::optional<birch::GrowthTick> strikeAt;
@@ -51,6 +59,7 @@ class DangerousEncounters {
         float previousYaw{}, yaw{};
     };
     std::array<Actor, 17> actors_{};
+    std::size_t actorCount_{};
     std::array<birch::EntityHandle, 12> drifters_{};
     std::array<float, 12> scatter_{};
     mutable std::array<birch::HitBox, std::tuple_size_v<decltype(actors_)> * 2U> targetBoxes_{};

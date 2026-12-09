@@ -5,6 +5,7 @@
 | Need | Canonical entry |
 | --- | --- |
 | Brief project summary, principles, priorities | [Project direction](PROJECT_DIRECTION.md) |
+| Engineering philosophy, coding and evidence standards | [Engineering standards](ENGINEERING_STANDARDS.md) |
 | What owns world data, entities, logic and rendering | [Architecture](ARCHITECTURE.md) |
 | How to build, run, or package | [Development](DEVELOPMENT.md), [native playtest](NATIVE_WORLD_PLAYTEST.md), [packaging](PACKAGING.md) |
 | What was actually tested | [Testing](TESTING.md), [platform records](CROSS_PLATFORM.md), release notes below |
@@ -23,15 +24,18 @@
 - **Proposal / open:** researched design or unresolved defect; needs new
   implementation or evidence before it is called complete.
 
-Current milestone: [0.5.6.1 documentation only](RELEASE_0_5_6_1.md).
-Local executable: [0.5.6-alpha HUD](RELEASE_0_5_6.md). Public state is recorded
-separately in the milestone and [GitHub Releases](https://github.com/neotions/birch/releases).
+Current local Windows builds: [Birch 0.5.8.1 and Dangerous Cavern 0.0.2](RELEASE_0_5_8_1.md).
+Local executables and verification do not imply publication. See [GitHub Releases](https://github.com/neotions/birch/releases) for published archives.
 
 ## Release notes
 Entries record their own scope; the list is not a claim of public tags or archives.
 
 | Note | Record |
 | --- | --- |
+| [0.5.8.1](RELEASE_0_5_8_1.md) | Standalone Cavern, native time console and XP, Peaceful Realm water |
+| [0.5.7.2](RELEASE_0_5_7_2.md) | Hit proc resolution and critical feedback |
+| [0.5.7.1](RELEASE_0_5_7_1.md) | Audit remediation, round two and re-review checklist |
+| [0.5.7](RELEASE_0_5_7.md) | Audit remediation, Phase 1 and matched minimap benchmark |
 | [0.5.6.1](RELEASE_0_5_6_1.md) | Birch 0.5.6.1: documentation only |
 | [0.5.6](RELEASE_0_5_6.md) | Birch 0.5.6 Alpha: Gameplay HUD readability |
 | [0.5.5.0](RELEASE_0_5_5_0.md) | Birch 0.5.5.0 Alpha: Mountain Vista |

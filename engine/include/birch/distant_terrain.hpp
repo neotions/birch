@@ -7,6 +7,7 @@
 #include <array>
 #include <map>
 #include <set>
+#include <utility>
 
 namespace birch {
 
@@ -94,6 +95,10 @@ class DistantTerrain {
     std::size_t next_{};
     std::map<ColumnCoord, Patch> patches_;
     std::set<ColumnCoord> detailed_;
+    // Immutable exact edge samples belong to one mounted provider and one
+    // resident detail column. Coarse patch endpoints are never cached here.
+    using EdgeProfile = std::array<ExteriorSample, kColumnWidth>;
+    std::map<std::pair<ColumnCoord, int>, EdgeProfile> detail_profiles_;
     std::vector<DrawVertex> bridges_;
     bool bridges_dirty_{true};
 };

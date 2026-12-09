@@ -10,7 +10,8 @@ bool WorldPlay::register_world_item(WorldItemDefinition definition) {
         !definition.action || !finite(definition.heldOriginOffset) ||
         !finite(definition.pickupHalf) || definition.pickupHalf.x <= 0.F ||
         definition.pickupHalf.y <= 0.F || definition.pickupHalf.z <= 0.F ||
-        (definition.light && !definition.emitter))
+        (definition.light && !definition.emitter) ||
+        (definition.releasePrimary && definition.repeatPrimary))
         return false;
     auto id = definition.id;
     return worldItemDefinitions_.try_emplace(std::move(id), std::move(definition)).second;
@@ -96,6 +97,16 @@ std::optional<ItemUseRequest> WorldPlay::world_item_request(std::string_view id)
     return {};
 }
 
+bool WorldPlay::world_item_releases_primary(EntityHandle handle) const noexcept {
+    const auto found = worldItems_.find(handle);
+    return found != worldItems_.end() && found->second.definition.releasePrimary && owns_world_item(handle);
+}
+
+void WorldPlay::cancel_item_release() noexcept {
+    if (pendingItemCast_ && pendingItemCast_->timing.awaiting_release)
+        pendingItemCast_.reset();
+}
+
 bool WorldPlay::world_item_repeats_primary(EntityHandle handle) const noexcept {
     const auto found = worldItems_.find(handle);
     return found != worldItems_.end() && found->second.definition.repeatPrimary &&
@@ -158,7 +169,7 @@ void WorldPlay::advance_item_cast() {
         pendingItemCast_.reset();
         return;
     }
-    if (tick_ >= pendingItemCast_->timing.completes) {
+    if (!pendingItemCast_->timing.awaiting_release && tick_ >= pendingItemCast_->timing.completes) {
         const auto request = pendingItemCast_->request;
         pendingItemCast_.reset();
         (void)commit_world_item(request);
@@ -166,11 +177,26 @@ void WorldPlay::advance_item_cast() {
 }
 
 bool WorldPlay::use_world_item(ItemUseRequest request) {
+    if (request.phase == ItemInputPhase::release) {
+        if (!pendingItemCast_ || !pendingItemCast_->timing.awaiting_release ||
+            pendingItemCast_->request.item != request.item ||
+            request.action != WorldItemAction::primary)
+            return false;
+        const auto ready = tick_ >= pendingItemCast_->timing.completes;
+        pendingItemCast_.reset();
+        // A release uses the current aim, not the aim at the start of the draw.
+        if (ready)
+            (void)commit_world_item(request);
+        return true;
+    }
     if (pendingItemCast_ || !equippedWorldItem_ || request.item != *equippedWorldItem_ ||
         !entities_.alive(request.item) || player_dead())
         return false;
     const auto &item = worldItems_.at(request.item);
-    if (item.definition.castTicks == 0)
+    const bool waitForRelease = item.definition.releasePrimary && request.action == WorldItemAction::primary;
+    if (waitForRelease && request.phase != ItemInputPhase::press)
+        return false;
+    if (!waitForRelease && item.definition.castTicks == 0)
         return commit_world_item(request);
     if (item.owner != player_ ||
         (request.action != WorldItemAction::primary && request.action != WorldItemAction::secondary) ||
@@ -185,7 +211,7 @@ bool WorldPlay::use_world_item(ItemUseRequest request) {
     if (!item.definition.action(staged, request.action))
         return false;
     const auto &label = item.definition.castLabel.empty() ? item.definition.name : item.definition.castLabel;
-    pendingItemCast_ = PendingItemCast{{request.item, tick_, tick_ + item.definition.castTicks, label}, request};
+    pendingItemCast_ = PendingItemCast{{request.item, tick_, tick_ + item.definition.castTicks, label, waitForRelease}, request};
     return true;
 }
 
@@ -333,8 +359,13 @@ std::vector<GameProjectileView> WorldPlay::game_projectiles() const {
     std::vector<GameProjectileView> result;
     result.reserve(projectiles_.size());
     for (const auto &[handle, shot] : projectiles_)
-        if (const auto *entity = entities_.get(handle))
-            result.push_back({handle, entity->position, shot.spec.color,shot.spec.velocity,shot.spec.visualTag});
+        if (const auto *entity = entities_.get(handle)) {
+            auto light = shot.spec.light;
+            if (light)
+                light->position = entity->position;
+            result.push_back({handle, entity->position, shot.spec.color, shot.spec.velocity,
+                              shot.spec.visualTag, light});
+        }
     return result;
 }
 
