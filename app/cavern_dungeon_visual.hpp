@@ -93,7 +93,15 @@ inline bool draw_dungeon_chest(DrawList &scene, const WorldFigure &figure,
     scene.box({0,0,0},{.778F,.11F,.565F},wood);
     scene.box({.124F,0,-.009F},{.058F,.12F,.583F},edge);
     scene.box({.633F,0,-.009F},{.058F,.12F,.583F},edge);
-    scene.box({.318F,.026F,-.024F},{.14F,.105F,.035F},bronze);
+    const bool unlocked=dungeon.chest_ready(room);
+    const auto metalBegin=scene.vertices.size();
+    scene.box({.318F,.026F,-.024F},{.14F,.105F,.035F},
+              unlocked ? Color{1.F,.69F,.24F,1.F} : bronze);
+    if (unlocked) {
+        // Show the reward on the chest itself, even in a dark room.
+        for (const float x:{.13F,.59F})
+            scene.box({x,.075F,-.015F},{.065F,.034F,.026F},{.94F,.54F,.16F,1.F});
+    }
     const auto frame=[a=std::sin(angle), b=std::cos(angle)](Vec3 v) {
         return Vec3{v.x,b*v.y-a*(v.z-.565F),a*v.y+b*(v.z-.565F)};
     };
@@ -103,6 +111,9 @@ inline bool draw_dungeon_chest(DrawList &scene, const WorldFigure &figure,
         v.normal={n.x,std::cos(angle)*n.y-std::sin(angle)*n.z,
                      std::sin(angle)*n.y+std::cos(angle)*n.z};
     }
+    if (unlocked)
+        for (auto &v:std::span{scene.vertices}.subspan(metalBegin))
+            v.normal=kEmissiveWorldNormal;
     return true;
 }
 

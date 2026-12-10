@@ -32,15 +32,27 @@ class DungeonInteractions {
             {.32F,.26F,.19F,1.F}, [this] { return jammed_ ? "Wedge caught in the cable" : "Pulley freed"; },
             [this] { jammed_ = false; });
         add("Winch", dungeon::winch + Vec3{0.F,.72F,0.F}, {.32F,.28F,.25F},
-            {.38F,.28F,.19F,1.F}, [this] { return tensioned_ ? "Cable tensioned" : "Cable slack"; },
+            {.38F,.28F,.19F,1.F}, [this] {
+                if (jammed_) return "Free the jammed pulley first";
+                return tensioned_ ? "Cable tensioned" : "F to tension";
+            },
             [this] { if (!jammed_) tensioned_ = true; });
         add("Zipline grip", position + Vec3{0.F,1.45F,0.F}, {.19F,.16F,.19F},
-            {.52F,.36F,.22F,1.F}, [this] { return tensioned_ ? "" : "Cable slack"; },
-            [this] {
-                const auto board = dungeon::ziplineStart + Vec3{0.F,.27F,0.F};
-                if (tensioned_ && !riding_ && lengthSquared(play_.position()-board)<2.5F &&
-                    play_.try_mount(trolley_, board)) {
-                    feet_ = board;
+            {.52F,.36F,.22F,1.F}, [this, position] {
+                if (jammed_) return "Free the jammed pulley";
+                if (!tensioned_) return "Tension the winch";
+                if (riding_) return "In use";
+                if (!in_boarding_reach(position)) return "Step closer";
+                return boardBlocked_ ? "Boarding path blocked" : "F to ride";
+            },
+            [this, position] {
+                if (!tensioned_ || riding_ || !in_boarding_reach(position))
+                    return;
+                // The engine still validates the full sweep and destination;
+                // this interaction range does not let a rider cross geometry.
+                boardBlocked_ = !play_.try_mount(trolley_, position);
+                if (!boardBlocked_) {
+                    feet_ = position;
                     riding_ = true;
                 }
             });
@@ -49,7 +61,7 @@ class DungeonInteractions {
                 {.31F,.22F,.14F,1.F}, [this,i] {
                     const auto &chest = *rewards_.chest(i);
                     if (!encounters_.cleared(play_,i)) return std::string{"Sealed"};
-                    if (!chest.opened) return std::string{"Unlocked"};
+                    if (chest_ready(i)) return std::string{"Unlocked"};
                     return rewards_.key_count() != 0 && !chest.claimed && chest.weapon
                         ? std::string{"Weapon inside"} : std::string{"Empty"};
                 }, [this,i] { open_chest(i); });
@@ -87,9 +99,18 @@ class DungeonInteractions {
     [[nodiscard]] bool tensioned() const noexcept { return tensioned_; }
     [[nodiscard]] birch::Vec3 trolley_position() const noexcept { return feet_; }
     [[nodiscard]] float chest_phase(std::size_t room) const noexcept { return lids_[room].phase(); }
+    [[nodiscard]] bool chest_ready(std::size_t room) const noexcept {
+        const auto *chest = rewards_.chest(room);
+        return chest && !chest->opened && encounters_.cleared(play_, room);
+    }
     [[nodiscard]] unsigned keys() const { return static_cast<unsigned>(rewards_.key_count()); }
 
   private:
+    [[nodiscard]] bool in_boarding_reach(birch::Vec3 board) const noexcept {
+        constexpr float deckReachMetres = 3.F;
+        return lengthSquared(play_.position()-board) <= deckReachMetres*deckReachMetres;
+    }
+
     void add(std::string_view label, birch::Vec3 center, birch::Vec3 half, birch::Color color,
              std::function<std::string()> hint, std::function<void()> action) {
         if (!play_.add_interaction_prop({label,{center-half,center+half},color,std::move(hint)},
@@ -124,7 +145,7 @@ class DungeonInteractions {
         birch::AnimationPlayback{24},birch::AnimationPlayback{24}};
     birch::EntityHandle trolley_{};
     birch::Vec3 feet_{};
-    bool jammed_{true}, tensioned_{}, riding_{}, portalPending_{}, portalOpen_{};
+    bool jammed_{true}, tensioned_{}, riding_{}, boardBlocked_{}, portalPending_{}, portalOpen_{};
 };
 
 } // namespace dangerous_cavern

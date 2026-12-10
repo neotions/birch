@@ -89,11 +89,21 @@ TEST(CavernLayout, PhysicalPuzzleAndMainRouteLeadToFourKeyDoorAndEmptyChamber) {
     const auto jam=dungeon::jammedPulley+Vec3{0.F,.55F,0.F};
     const auto grip=dungeon::ziplineStart+Vec3{0.F,1.72F,0.F};
     ASSERT_TRUE(walk(play,dungeon::at(82,62,85)));
+    const auto hint = [&](Vec3 target) {
+        const auto aim = play.hover(play.eye(), target-play.eye());
+        return aim ? aim->detail : std::string{};
+    };
+    EXPECT_EQ(hint(grip), "Free the jammed pulley");
     ASSERT_TRUE(use(play,winch,"Winch"));
     EXPECT_FALSE(interactions.tensioned());
     ASSERT_TRUE(use(play,jam,"Jammed pulley"));
+    EXPECT_EQ(hint(grip), "Tension the winch");
     ASSERT_TRUE(use(play,winch,"Winch"));
     ASSERT_TRUE(interactions.tensioned());
+    ASSERT_TRUE(walk(play,dungeon::at(76,62,85)));
+    const auto board = dungeon::ziplineStart+Vec3{0.F,.27F,0.F};
+    ASSERT_GT(lengthSquared(play.position()-board), 2.5F);
+    EXPECT_EQ(hint(grip), "F to ride");
     ASSERT_TRUE(use(play,grip,"Zipline grip"));
     ASSERT_TRUE(play.mounted_on());
     for (int i=0;i<850&&play.mounted_on();++i) {
@@ -136,9 +146,18 @@ TEST(CavernLayout, PhysicalPuzzleAndMainRouteLeadToFourKeyDoorAndEmptyChamber) {
         const auto chest=dungeon::rooms[room].chest+Vec3{0.F,.37F,0.F};
         ASSERT_TRUE(use(play,chest,"Key chest"));
         EXPECT_EQ(interactions.keys(),room);
-        for (auto mob:encounters.guards(room)) ASSERT_TRUE(play.change_entity_health(mob,-1000.F));
+        EXPECT_FALSE(interactions.chest_ready(room));
+        const auto guards=encounters.guards(room);
+        ASSERT_FALSE(guards.empty());
+        for (auto mob:guards.first(guards.size()-1))
+            ASSERT_TRUE(play.change_entity_health(mob,-1000.F));
         play.tick({});
+        EXPECT_FALSE(interactions.chest_ready(room));
+        ASSERT_TRUE(play.change_entity_health(guards.back(),-1000.F));
+        play.tick({});
+        EXPECT_TRUE(interactions.chest_ready(room));
         ASSERT_TRUE(use(play,chest,"Key chest"));
+        EXPECT_FALSE(interactions.chest_ready(room));
         EXPECT_EQ(interactions.keys(),room+1);
         ASSERT_TRUE(use(play,chest,"Key chest"));
         EXPECT_EQ(interactions.keys(),room+1);
