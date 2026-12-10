@@ -1,6 +1,6 @@
 #include "world.hpp"
 
-#include "../birch_demo/voxel_textures.hpp"
+#include "voxel_textures.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,8 @@ constexpr WorldBounds valleyBounds{{640, 0, 448}, {2240, height, 2368}};
 constexpr int creekLevel = 111;
 constexpr int bridgeDeck = 114;
 constexpr int caveX = 1868, caveZ = 1558, caveFloor = 237;
-constexpr int rackX=1390, rackZ=889, rackTop=118;
+constexpr int hearthFloor = 116;
+constexpr int starterShelfTop = hearthFloor + 3;
 constexpr Vec3 metres(float x, float y, float z) noexcept {
     return Vec3{x, y, z} * kWorldVoxelSize;
 }
@@ -71,6 +72,16 @@ constexpr auto publicRoute=joined(approach,outlook);
 constexpr auto publicCells=as_cells(publicRoute);
 constexpr auto trailMetres=as_metres(as_cells(joined(approach,discovery)));
 constexpr auto caveMetres=as_metres(as_cells(interiorPath));
+constexpr Vec3 hearthSpawn = position({1372,hearthFloor,868});
+constexpr std::array hearthExit{
+    position({1374,hearthFloor,868}), position({1379,hearthFloor,868}),
+    position({1384,115,868}), position({1400,115,868})
+};
+// Distributed across individual work surfaces. The middle aisle is always clear.
+constexpr std::array<CellCoord, starterItemCount> hearthDisplays{{
+    {1360,starterShelfTop,861}, {1366,starterShelfTop,861}, {1372,starterShelfTop,861},
+    {1360,starterShelfTop,875}, {1366,starterShelfTop,875}, {1372,starterShelfTop,875}
+}};
 
 constexpr std::array ridgePath{
     Waypoint{1390,115,844}, Waypoint{1376,115,844}, Waypoint{1310,116,825}, Waypoint{1210,124,793},
@@ -249,7 +260,7 @@ Grade terrain_at(int x,int z) noexcept {
     y+=relief*(.77F+.29F*noise(fx*.0037F,fz*.0037F+37.F));
     y+=.13F*relief*(noise(fx*.012F-5.F,fz*.012F+19.F)-.5F);
 
-    // Town retains its level thresholds and rack, but its green, northbank
+    // Town retains its level thresholds, but its green, northbank
     // cottages and cultivated edges each settle into a separate leveled bench.
     const auto green=smooth(1.F-sqr((fx-1382.F)/166.F)-sqr((fz-872.F)/103.F));
     const auto northbank=smooth(1.F-sqr((fx-1390.F)/128.F)-sqr((fz-969.F)/72.F));
@@ -336,7 +347,7 @@ Grade terrain_at(int x,int z) noexcept {
 
 struct Palette {
     MaterialRegistry registry;
-    MaterialId rock, ridge, granite, loam, grass, deepGrass, moss, silt, gravel, lane;
+    MaterialId rock, ridge, granite, wetGranite, loam, grass, deepGrass, moss, silt, gravel, lane;
     MaterialId plank, beam, plaster, shingles, slate, brick, window, water, barley, bloom;
     MaterialId birchBark, darkBark, mapleLeaves, birchLeaves, beechLeaves, hemlockLeaves, fern, hobblebush;
     Palette() {
@@ -347,16 +358,17 @@ struct Palette {
         rock=add("bedrock",{.37F,.385F,.385F,1.F},VoxelTexture::stone);
         ridge=add("high-ridge",{.50F,.515F,.54F,1.F});
         granite=add("granite",{.44F,.46F,.47F,1.F},VoxelTexture::stone);
+        wetGranite=add("damp-granite",{.385F,.405F,.411F,1.F},CavernTexture::dampStone);
         loam=add("leaf-litter",{.33F,.265F,.17F,1.F},VoxelTexture::dirt);
-        grass=add("sunny-sod",{.445F,.58F,.285F,1.F});
-        deepGrass=add("woodland-sod",{.285F,.435F,.247F,1.F});
-        moss=add("moss",{.245F,.38F,.235F,1.F});
+        grass=add("sunny-sod",{.445F,.58F,.285F,1.F},CavernTexture::meadowStipple);
+        deepGrass=add("woodland-sod",{.285F,.435F,.247F,1.F},CavernTexture::forestStipple);
+        moss=add("moss",{.245F,.38F,.235F,1.F},CavernTexture::forestStipple);
         silt=add("creek-bed",{.31F,.33F,.27F,1.F},VoxelTexture::stone);
         gravel=add("gravel",{.58F,.49F,.37F,1.F},VoxelTexture::dirt);
         lane=add("packed-earth",{.52F,.395F,.249F,1.F},VoxelTexture::dirt);
         plank=add("oak-plank",{.53F,.341F,.184F,1.F},VoxelTexture::deck);
         beam=add("smoked-beam",{.23F,.139F,.084F,1.F},VoxelTexture::bark);
-        plaster=add("limewash",{.89F,.817F,.65F,1.F});
+        plaster=add("limewash",{.89F,.817F,.65F,1.F},CavernTexture::limewash);
         shingles=add("warm-shingles",{.43F,.204F,.136F,1.F},VoxelTexture::deck);
         slate=add("blue-slate",{.28F,.338F,.371F,1.F},VoxelTexture::stone);
         brick=add("kiln-brick",{.51F,.322F,.25F,1.F},VoxelTexture::stone);
@@ -385,7 +397,7 @@ struct House {
     std::string_view name;
 };
 constexpr std::array houses{
-    House{1352,1377,856,880,116,127,Door::east,false,"The Birch Hearth"},
+    House{1352,1377,856,880,hearthFloor,127,Door::east,false,"The Birch Hearth"},
     House{1421,1448,851,872,117,126,Door::west,true,"Carpenter's House"},
     House{1428,1452,894,914,117,133,Door::west,false,"Birch Brook Mill"},
     House{1328,1348,862,882,116,123,Door::south,true,"Riverside Workshop"},
@@ -393,7 +405,7 @@ constexpr std::array houses{
     House{1424,1444,956,974,117,124,Door::west,false,"Bridgekeeper's Cottage"}
 };
 constexpr bool yard_path(int x,int z) noexcept {
-    return rect(x,z,1392,1408,818,905) || rect(x,z,1369,1428,846,857) ||
+    return rect(x,z,1377,1400,866,870) || rect(x,z,1392,1408,818,905) || rect(x,z,1369,1428,846,857) ||
         rect(x,z,1316,1390,848,853) || rect(x,z,1316,1322,848,888) ||
         rect(x,z,1316,1337,886,891) || rect(x,z,1330,1337,887,949) ||
         rect(x,z,1332,1372,942,948) || rect(x,z,1367,1374,941,961) ||
@@ -444,7 +456,7 @@ void draw_house(Ray &ray,const Palette &p,const House &h,int x,int z,int ground)
     if (wall) {
         ray.set(h.floor,h.eave-1,frame?p.beam:p.plaster);
         ray.set(h.eave-1,h.eave,p.beam);
-        if (z==h.z0||z==h.z1) ray.set(h.eave,eaveHeight,frame?p.beam:p.plaster);
+        ray.set(h.eave,eaveHeight,frame?p.beam:p.plaster);
         const bool door=(h.door==Door::east&&x==h.x1&&std::abs(z-midZ)<=2) ||
             (h.door==Door::west&&x==h.x0&&std::abs(z-midZ)<=2) ||
             (h.door==Door::north&&z==h.z1&&std::abs(x-midX)<=2) ||
@@ -686,7 +698,9 @@ void town_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) noexcept 
     // Low walls and work surfaces terminate views without boxing in the town.
     if (rect(x,z,1350,1374,887,890))
         ray.set(g.y,g.y+2,p.granite);
-    if (rect(x,z,1378,1383,868,875) || rect(x,z,1430,1436,884,887))
+    if (rect(x,z,1378,1380,866,870))
+        ray.set(g.y,hearthFloor,p.granite);
+    if (rect(x,z,1378,1383,871,875) || rect(x,z,1430,1436,884,887))
         ray.set(g.y,g.y+2,p.plank);
     if (rect(x,z,1340,1362,891,891) || rect(x,z,1340,1362,905,905) ||
         rect(x,z,1340,1340,891,905))
@@ -702,11 +716,25 @@ void town_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) noexcept 
                 ray.set(y,y+1,p.beam);
         }
     }
-    // Armorer's outdoor bench leaves a full side aisle clear of the main lane.
-    if (rect(x,z,rackX-6,rackX+7,rackZ-1,rackZ+1)) {
-        ray.set(rackTop-1,rackTop,p.plank);
-        if ((x==rackX-6||x==rackX+7)&&z!=rackZ)
-            ray.set(g.y,rackTop-1,p.beam);
+    // A worn textile runner leads from the doorway to the keeper.
+    if (rect(x,z,1359,1375,866,870))
+        ray.set(hearthFloor-1,hearthFloor,(z==866||z==870) ? p.slate : p.brick);
+    if (rect(x,z,1358,1374,860,876)) {
+        for (std::size_t i = 0; i < hearthDisplays.size(); ++i) {
+            const auto &display = hearthDisplays[i];
+            if (!rect(x,z,static_cast<int>(display.x)-1,static_cast<int>(display.x)+1,
+                       static_cast<int>(display.z)-1,static_cast<int>(display.z)+1))
+                continue;
+            ray.set(hearthFloor,starterShelfTop-1,i==3 ? p.granite : p.beam);
+            ray.set(starterShelfTop-1,starterShelfTop,i==1||i==4 ? p.slate : p.plank);
+        }
+    }
+    // Books along the far wall, not in the footpath or on a pickup stand.
+    if (rect(x,z,1353,1354,863,873)) {
+        ray.set(hearthFloor,hearthFloor+3,p.plank);
+        if (z%4!=0)
+            ray.set(hearthFloor+3,hearthFloor+5,z%3==0 ? p.brick : p.slate);
+        ray.set(hearthFloor+5,hearthFloor+6,p.beam);
     }
     // A stone well marks the hearth green, outside the through lane.
     const int around=(x-1383)*(x-1383)+(z-852)*(z-852);
@@ -765,6 +793,84 @@ constexpr std::array barleyModel{
     SceneBox{{.005F,.36F,-.064F},{.059F,.11F,.054F},{.77F,.62F,.29F,1.F}}
 };
 
+// Accent residents use sub-voxel shapes without turning every herb into a
+// new terrain material. A few grouped individuals read better from the
+// trail than another uniform carpet of ground cover.
+constexpr Color jewelLeaf{.27F,.46F,.24F,1.F}, jewelGold{.92F,.57F,.20F,1.F};
+constexpr std::array jewelweedModel{
+    SceneBox{{0,.275F,0},{.026F,.55F,.027F},jewelLeaf},
+    SceneBox{{-.086F,.22F,.011F},{.184F,.033F,.087F},jewelLeaf},
+    SceneBox{{.097F,.37F,-.015F},{.196F,.037F,.093F},jewelLeaf},
+    SceneBox{{-.064F,.467F,0},{.15F,.032F,.062F},gardenGreen},
+    SceneBox{{.041F,.515F,.041F},{.112F,.052F,.066F},jewelGold},
+    SceneBox{{.089F,.476F,.045F},{.049F,.060F,.047F},{.83F,.38F,.12F,1.F}},
+    SceneBox{{-.036F,.450F,.065F},{.058F,.058F,.048F},jewelGold}
+};
+constexpr Color berryLeaf{.30F,.45F,.245F,1.F}, berryBract{.87F,.875F,.77F,1.F};
+constexpr std::array bunchberryModel{
+    SceneBox{{0,.10F,0},{.024F,.20F,.024F},gardenGreen},
+    SceneBox{{0,.115F,0},{.32F,.030F,.095F},berryLeaf},
+    SceneBox{{0,.116F,0},{.090F,.030F,.31F},berryLeaf},
+    SceneBox{{0,.213F,0},{.132F,.032F,.055F},berryBract},
+    SceneBox{{0,.215F,0},{.052F,.033F,.124F},berryBract},
+    SceneBox{{0,.235F,0},{.036F,.024F,.035F},{.55F,.53F,.28F,1.F}}
+};
+
+constexpr Color squirrelRed{.58F,.29F,.14F,1.F}, squirrelTail{.41F,.215F,.13F,1.F};
+constexpr std::array squirrelModel{
+    SceneBox{{0,.155F,0},{.19F,.213F,.34F},squirrelRed},
+    SceneBox{{0,.09F,.032F},{.145F,.116F,.235F},cream},
+    SceneBox{{0,.224F,.184F},{.157F,.146F,.148F},squirrelRed},
+    SceneBox{{0,.192F,.269F},{.091F,.063F,.077F},squirrelTail},
+    SceneBox{{-.059F,.307F,.157F},{.042F,.071F,.041F},squirrelRed},
+    SceneBox{{.059F,.307F,.157F},{.042F,.071F,.041F},squirrelRed},
+    SceneBox{{-.075F,.239F,.225F},{.024F,.028F,.026F},dark},
+    SceneBox{{.075F,.239F,.225F},{.024F,.028F,.026F},dark},
+    SceneBox{{0,.18F,-.198F},{.17F,.177F,.123F},squirrelTail},
+    SceneBox{{0,.296F,-.266F},{.149F,.21F,.136F},squirrelRed},
+    SceneBox{{0,.413F,-.293F},{.106F,.095F,.117F},squirrelTail},
+    SceneBox{{-.071F,.048F,-.097F},{.062F,.093F,.104F},squirrelTail,1},
+    SceneBox{{.071F,.048F,-.097F},{.062F,.093F,.104F},squirrelTail,-1},
+    SceneBox{{-.058F,.05F,.12F},{.046F,.091F,.074F},squirrelRed,-1},
+    SceneBox{{.058F,.05F,.12F},{.046F,.091F,.074F},squirrelRed,1}
+};
+
+constexpr Color grouseGray{.44F,.40F,.34F,1.F}, grouseBar{.31F,.27F,.24F,1.F};
+constexpr std::array grouseModel{
+    SceneBox{{0,.194F,0},{.23F,.253F,.43F},grouseGray},
+    SceneBox{{0,.164F,.113F},{.169F,.142F,.224F},cream},
+    SceneBox{{0,.285F,.174F},{.162F,.166F,.154F},grouseBar},
+    SceneBox{{0,.362F,.202F},{.131F,.107F,.135F},grouseGray},
+    SceneBox{{0,.432F,.175F},{.081F,.064F,.080F},grouseBar},
+    SceneBox{{0,.338F,.291F},{.048F,.038F,.072F},dark},
+    SceneBox{{-.057F,.373F,.255F},{.025F,.029F,.025F},dark},
+    SceneBox{{.057F,.373F,.255F},{.025F,.029F,.025F},dark},
+    SceneBox{{0,.223F,-.215F},{.182F,.075F,.188F},grouseGray},
+    SceneBox{{0,.263F,-.282F},{.255F,.063F,.109F},grouseBar},
+    SceneBox{{0,.293F,-.313F},{.241F,.020F,.065F},grouseGray},
+    SceneBox{{-.108F,.202F,-.052F},{.038F,.105F,.251F},grouseBar},
+    SceneBox{{.108F,.202F,-.052F},{.038F,.105F,.251F},grouseBar},
+    SceneBox{{-.063F,.051F,.043F},{.031F,.110F,.066F},dark,1},
+    SceneBox{{.063F,.051F,.043F},{.031F,.110F,.066F},dark,-1}
+};
+
+struct HabitatPoint { int x,z; };
+constexpr std::array brookJewelweed{
+    HabitatPoint{1413,939},HabitatPoint{1415,940},HabitatPoint{1416,938},
+    HabitatPoint{1422,945},HabitatPoint{1423,947},
+    HabitatPoint{1544,1179},HabitatPoint{1545,1180},HabitatPoint{1547,1180},
+    HabitatPoint{1538,1216},HabitatPoint{1539,1217},
+    HabitatPoint{1571,1262},HabitatPoint{1570,1263},HabitatPoint{1569,1265}
+};
+constexpr std::array woodsBunchberry{
+    HabitatPoint{1395,991},HabitatPoint{1397,992},HabitatPoint{1398,994},
+    HabitatPoint{1425,1018},HabitatPoint{1424,1020},HabitatPoint{1427,1021},
+    HabitatPoint{1464,1067},HabitatPoint{1464,1069},HabitatPoint{1466,1069},
+    HabitatPoint{1631,1315},HabitatPoint{1632,1318},HabitatPoint{1634,1318},
+    HabitatPoint{1680,1446},HabitatPoint{1681,1447},HabitatPoint{1682,1448},
+    HabitatPoint{1833,1560},HabitatPoint{1834,1562},HabitatPoint{1836,1564}
+};
+
 class BrookScene final : public WorldSceneProvider {
   public:
     BrookScene() {
@@ -774,7 +880,8 @@ class BrookScene final : public WorldSceneProvider {
         };
         npc("Iona, miller",1416,903,SceneRole::patrol);
         npc("Alden, carpenter",1414,862,SceneRole::notice);
-        npc("Mara, innkeeper",1381,868,SceneRole::notice);
+        npc("Mara, innkeeper",1386,874,SceneRole::notice);
+        people_.push_back({starterMentorName,position({1359,hearthFloor,868}),SceneRole::notice});
         npc("Wren, gardener",1349,887,SceneRole::patrol);
         npc("Elin, bridgekeeper",1416,949,SceneRole::wait);
         const auto planting=[&](std::string_view name,std::span<const SceneBox> model,int x,int z,float h) {
@@ -793,6 +900,18 @@ class BrookScene final : public WorldSceneProvider {
                 Waypoint{1377,0,950},Waypoint{1378,0,952},Waypoint{1380,0,951},
                 Waypoint{1411,0,935},Waypoint{1412,0,937},Waypoint{1414,0,937}})
             planting("Wood aster",asterModel,x,z,.34F);
+
+        const auto plantingAccent=[&](const auto &points,std::string_view name,
+                                      std::span<const SceneBox> model,float radius,float h) {
+            for (const auto [x,z]:points) {
+                const auto g=terrain_at(x,z);
+                if (clear_root(x,z,g) && !yard_path(x,z) && !material({x,g.y,z}))
+                    creatures_.push_back({.name=name,.home={x,g.y,z},.radius=radius,
+                                          .height=h,.model=model,.plant=true});
+            }
+        };
+        plantingAccent(brookJewelweed,"Spotted jewelweed",jewelweedModel,.24F,.55F);
+        plantingAccent(woodsBunchberry,"Bunchberry",bunchberryModel,.17F,.25F);
 
         const auto wildlife=[&](std::string_view name,std::span<const SceneBox> model,
             int x,int z,int destX,int destZ,float radius,float h,float hop) {
@@ -828,6 +947,52 @@ class BrookScene final : public WorldSceneProvider {
                 else wildlife("Snowshoe hare",hareModel,x,z,nx,nz,.17F,.50F,.28F);
             }
         }
+        const auto forestResident=[&](std::string_view name,std::span<const SceneBox> body,
+                                      HabitatPoint a,HabitatPoint b,float radius,float h,
+                                      unsigned travel,unsigned pause,float hop,unsigned stride) {
+            const auto ground=[&](HabitatPoint p) { return terrain_at(p.x,p.z).y; };
+            const auto ay=ground(a), by=ground(b);
+            const CellCoord home{a.x,ay,a.z}, end{b.x,by,b.z};
+            // The simple resident API interpolates a short leg inside its
+            // home column. Keep the full body clear of terrain along that
+            // line (rather than asking the generic engine for a pathfinder).
+            const auto steps=std::max(std::abs(b.x-a.x),std::abs(b.z-a.z))*2;
+            if (steps==0 || columnOf(home)!=columnOf(end)) return;
+            for (int i=0;i<=steps;++i) {
+                const auto t=static_cast<float>(i)/static_cast<float>(steps);
+                const auto x=std::lerp(static_cast<float>(a.x)+.5F,static_cast<float>(b.x)+.5F,t);
+                const auto z=std::lerp(static_cast<float>(a.z)+.5F,static_cast<float>(b.z)+.5F,t);
+                const auto y=std::lerp(static_cast<float>(ay),static_cast<float>(by),t);
+                const auto spread=radius/kWorldVoxelSize;
+                for (const auto ox:{-spread,spread})
+                    for (const auto oz:{-spread,spread}) {
+                        const auto gx=static_cast<int>(std::floor(x+ox)),gz=static_cast<int>(std::floor(z+oz));
+                        const auto g=terrain_at(gx,gz);
+                        if (!clear_root(gx,gz,g) || yard_path(gx,gz) ||
+                            std::abs(y-static_cast<float>(g.y))>1.F ||
+                            p_.registry[material({gx,g.y,gz})].solid ||
+                            p_.registry[material({gx,g.y+1,gz})].solid)
+                            return;
+                    }
+            }
+            creatures_.push_back({.name=name,.home=home,.destination=end,.radius=radius,.height=h,
+                                  .model=body,.travelTicks=travel,.pauseTicks=pause,.hopHeight=hop,
+                                  .strideTicks=stride});
+        };
+        // The squirrel bounds a few steps and pauses. The grouse walks low
+        // through the shaded fringe with a short tail silhouette above it.
+        forestResident("American red squirrel",squirrelModel,{1411,946},{1418,943},
+                       .37F,.47F,190,116,.20F,24);
+        forestResident("American red squirrel",squirrelModel,{1465,1064},{1466,1070},
+                       .37F,.47F,199,162,.24F,26);
+        forestResident("American red squirrel",squirrelModel,{1631,1314},{1634,1321},
+                       .37F,.47F,208,137,.24F,23);
+        forestResident("Ruffed grouse",grouseModel,{1426,1016},{1429,1022},
+                       .36F,.47F,305,91,.03F,51);
+        forestResident("Ruffed grouse",grouseModel,{1681,1447},{1684,1452},
+                       .36F,.47F,330,210,.035F,47);
+        forestResident("Ruffed grouse",grouseModel,{1830,1559},{1833,1565},
+                       .36F,.47F,295,185,.035F,49);
         const auto sign=[&](std::string_view name,std::string_view direction,int x,int z) {
             const auto base=position({x,terrain_at(x,z).y,z});
             signs_.push_back({{name,{base+Vec3{-.50F,.73F,-.08F},
@@ -854,7 +1019,7 @@ class BrookScene final : public WorldSceneProvider {
     WorldBounds bounds() const noexcept override { return world_bounds; }
     SceneBiome biome() const noexcept override { return {"birch-brook","Birch Brook"}; }
     const MaterialRegistry &materials() const noexcept override { return p_.registry; }
-    Vec3 spawn() const noexcept override { return trailMetres.front(); }
+    Vec3 spawn() const noexcept override { return hearthSpawn; }
     MaterialId deep_material() const noexcept override { return p_.rock; }
     std::size_t plant_capacity() const noexcept override { return 120; }
     bool show_weather_hud() const noexcept override { return false; }
@@ -929,7 +1094,8 @@ class BrookScene final : public WorldSceneProvider {
     }
     SoundCue step_sound(MaterialId id) const noexcept override {
         if (id==p_.plank || id==p_.beam || id==p_.birchBark || id==p_.darkBark) return SoundCue::wood;
-        if (id==p_.granite || id==p_.gravel || id==p_.silt || id==p_.rock || id==p_.ridge) return SoundCue::gravel;
+        if (id==p_.granite || id==p_.wetGranite || id==p_.gravel || id==p_.silt ||
+            id==p_.rock || id==p_.ridge) return SoundCue::gravel;
         if (id==p_.water) return SoundCue::wet;
         return id==p_.lane||id==p_.loam?SoundCue::dirt:SoundCue::grass;
     }
@@ -981,7 +1147,7 @@ class BrookScene final : public WorldSceneProvider {
         if (shoulder)
             skin=g.trail&&g.y<=walk_y(x,z,g)+1?p_.moss:
                 noise(static_cast<float>(x)*.072F,static_cast<float>(z)*.054F)>.61F?
-                p_.granite:p_.rock;
+                p_.wetGranite:p_.rock;
         const auto bottom=std::max(0,g.y-3);
         // Uniform bedrock and a two-run skin keep background rays compact.
         ray.set(0,bottom,p_.rock);
@@ -1097,7 +1263,13 @@ birch::AtmosphereLighting atmosphere_lighting(float hour) noexcept {
             std::lerp(1.F,.16F,nightWeight)};
 }
 std::span<const birch::Vec3> cave_waypoints() noexcept { return caveMetres; }
-birch::Vec3 loadout_origin() noexcept { return position({rackX,rackTop,rackZ})+Vec3{0.F,.27F,0.F}; }
+std::array<birch::Vec3, starterItemCount> starter_item_positions() noexcept {
+    std::array<birch::Vec3, starterItemCount> positions{};
+    for (std::size_t i = 0; i < positions.size(); ++i)
+        positions[i] = position(hearthDisplays[i]) + Vec3{0.F,.27F,0.F};
+    return positions;
+}
+std::span<const birch::Vec3> starter_exit_waypoints() noexcept { return hearthExit; }
 std::span<const birch::Vec3> trail_waypoints() noexcept { return trailMetres; }
 birch::Vec3 ridge_lookout() noexcept { return ridgeMetres.back(); }
 std::span<const birch::Vec3> ridge_waypoints() noexcept { return ridgeMetres; }

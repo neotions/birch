@@ -137,7 +137,11 @@ TEST(WorldMapObjectives, MinimapArrowLooksNorthAndFitsAboveHotbarAtSmallSize) {
     WorldMap map;
     map.refresh(terrain, terrain.bounds(), feet, 1024, {});
     DrawList draw;
-    map.draw_minimap(draw, {400, 300}, feet, {0, 0, -1});
+    draw.text_style = DrawList::TextStyle::modern;
+    const auto bottom = map.draw_minimap(draw, {400, 300}, feet, {0, 0, -1});
+    ASSERT_TRUE(bottom);
+    EXPECT_FLOAT_EQ(*bottom, 204.F);
+    EXPECT_TRUE(std::ranges::none_of(draw.vertices, [](const auto &vertex) { return vertex.normal.z == -2.F; }));
     ASSERT_GE(draw.vertices.size(), 16u * 16u * 6u);
     for (const auto &vertex : draw.vertices) {
         EXPECT_GT(vertex.position.x, 222.F); // right of health/attribute cards

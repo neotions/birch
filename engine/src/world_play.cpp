@@ -258,9 +258,17 @@ void WorldPlay::return_to_spawn() {
     if (player_dead()) {
         if (!definition_.has_test_fixtures())
             return;
-        resetLaboratoryOnArrival_ = true;
+        arrivalRecovery_ = ArrivalRecovery::laboratory;
     }
     teleport(definition_.spawn());
+}
+
+bool WorldPlay::request_player_respawn(Vec3 feet) {
+    if (!ready() || playerTransferredOut_ || !player_dead() || !valid_mount_position(feet))
+        return false;
+    teleport(feet);
+    arrivalRecovery_ = ArrivalRecovery::player;
+    return true;
 }
 
 namespace {
@@ -494,6 +502,10 @@ void WorldPlay::reset_laboratory_player() {
         labHits_->litUntil.fill(0);
         labHits_->feedbackUntil = 0;
     }
+    restore_player_vitals();
+}
+
+void WorldPlay::restore_player_vitals() {
     entities_.clearEffects(player_);
     entities_.changeHealth(player_, content_.health.maximum);
     entities_.setTags(player_, entities_.get(player_)->tags & ~kWorldDeadTag);
@@ -599,7 +611,8 @@ std::optional<ItemUseRequest> WorldPlay::held_item_use() const noexcept {
 }
 
 void WorldPlay::use_held_item(ItemUseRequest request) {
-    if (use_world_item(request) || request.phase == ItemInputPhase::release || use_lab_combat(request))
+    if (use_world_item(request) || request.slot != EquipmentSlot::main_hand ||
+        request.phase == ItemInputPhase::release || use_lab_combat(request))
         return;
     const auto current = held_item_use();
     if (!current || current->item != request.item)
@@ -613,12 +626,22 @@ void WorldPlay::use_held_item(ItemUseRequest request) {
     entities_.destroy(request.item);
 }
 
+bool WorldPlay::apply_entity_hit(EntityHandle actor, EntityHandle target, Attribute attribute,
+                                 float delta, HitProcs procs) {
+    return !entity_dead(actor) && !entity_dead(target) &&
+           entities_.applyHit(actor, target, attribute, delta, procs);
+}
+
 void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<ItemUseRequest> item,
-                     std::optional<TerrainToolRequest> tool, WorldInteractionFallback fallback) {
-    if (!ready())
+                     std::optional<TerrainToolRequest> tool, WorldInteractionFallback fallback,
+                     std::optional<AbilityRequest> ability) {
+    if (!ready() || playerTransferredOut_)
         return;
-    if (std::exchange(resetLaboratoryOnArrival_, false))
-        reset_laboratory_player();
+    switch (std::exchange(arrivalRecovery_, ArrivalRecovery::none)) {
+    case ArrivalRecovery::laboratory: reset_laboratory_player(); break;
+    case ArrivalRecovery::player: restore_player_vitals(); break;
+    case ArrivalRecovery::none: break;
+    }
     const bool dead = player_dead();
     if (mounted_ && !mounted_on())
         clear_mount();
@@ -629,6 +652,10 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
         item.reset();
         tool.reset();
     }
+    // Instant ability commits precede weapon input for deterministic ordering.
+    // Both effects still wait for the same frozen gameplay batch.
+    if (ability && ability->actor == player_ && !dead && !riding && health() > 0.F)
+        (void)entities_.commitAbility(player_, ability->id, tick_ + 1);
     if (item && !dead)
         use_held_item(*item);
     bool interacted = false;
@@ -675,10 +702,10 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
             refresh_garden();
         }
     }
-    if (use && !item && !interacted && equippedWorldItem_ &&
-        fallback == WorldInteractionFallback::equipped_secondary)
-        (void)use_world_item({*equippedWorldItem_, use, WorldItemAction::secondary});
-    advance_equipped_world_item();
+    if (use && !item && !interacted && fallback == WorldInteractionFallback::equipped_secondary)
+        if (const auto equipped = equipped_world_item())
+            (void)use_world_item({*equipped, use, WorldItemAction::secondary});
+    advance_equipped_world_items();
     commit_terrain_control();
     advance_submitted_terrain_edit();
     advance_terrain_tool();

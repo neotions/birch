@@ -2,6 +2,8 @@
 
 #include "birch/ui_style.hpp"
 
+#include <iostream>
+
 namespace birch::app {
 
 using ui::bounded_fraction;
@@ -14,20 +16,36 @@ using ui::panelBorder;
 using ui::panelInset;
 using ui::ui_neutral;
 
+// Personal assets are opt-in on development builds, never discovered by packages.
+inline void load_development_hud_font(const std::filesystem::path &root) {
+    if (load_local_ui_font(root / "build/windows-release/personal-font/BerkeleyMono-Regular.ttf",
+                           L"Berkeley Mono") ||
+        load_local_ui_font_atlas(root / "build/personal-font/BerkeleyMono-Regular.bfnt"))
+        std::cout << "Personal HUD font: Berkeley Mono\n";
+}
+
 inline std::string status_title(std::string_view realm, std::string_view version) {
     return realm.empty() ? std::string{version} : std::string{realm} + " | " + std::string{version};
 }
 
-inline void draw_status_hud(DrawList &ui, float width, std::string_view title,
-                            std::string_view fps = {}, std::string_view coordinates = {}) {
-    const auto oldStyle = ui.text_style;
-    ui.text_style = DrawList::TextStyle::modern;
-    std::string readouts{fps};
-    if (!coordinates.empty()) {
+inline std::string status_readouts(std::string_view fps, std::string_view coordinates, std::string_view clock) {
+    std::string readouts;
+    for (const auto part : {fps, coordinates, clock}) {
+        if (part.empty())
+            continue;
         if (!readouts.empty())
             readouts += "  |  ";
-        readouts += coordinates;
+        readouts += part;
     }
+    return readouts;
+}
+
+inline void draw_status_hud(DrawList &ui, float width, std::string_view title,
+                            std::string_view fps = {}, std::string_view coordinates = {},
+                            std::string_view clock = {}) {
+    const auto oldStyle = ui.text_style;
+    ui.text_style = DrawList::TextStyle::personal;
+    const auto readouts = status_readouts(fps, coordinates, clock);
     constexpr float margin = 14.F, y = 13.F, requestedScale = 1.72F;
     const auto textWidth = ui.text_width(title, requestedScale) +
                            ui.text_width(readouts, requestedScale);

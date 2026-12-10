@@ -4,6 +4,32 @@
 #include <limits>
 
 namespace birch {
+namespace {
+
+constexpr auto allEquipmentSlots = (1U << static_cast<unsigned>(EquipmentSlot::count)) - 1U;
+
+struct ActionTiming {
+    std::string_view label;
+    GrowthTick ticks;
+    bool requiresAim;
+};
+
+ActionTiming action_timing(const WorldItemDefinition &definition, WorldItemAction action) noexcept {
+    if (action == WorldItemAction::secondary && definition.secondaryAction) {
+        const auto &alternate = *definition.secondaryAction;
+        return {alternate.label.empty() ? definition.name : alternate.label,
+                alternate.castTicks, alternate.requiresAim};
+    }
+    return {definition.castLabel.empty() ? definition.name : definition.castLabel,
+            definition.castTicks, definition.requiresAim};
+}
+
+bool valid_action(WorldItemAction action) noexcept {
+    return action == WorldItemAction::primary || action == WorldItemAction::secondary;
+}
+
+} // namespace
+
 
 bool WorldPlay::register_world_item(WorldItemDefinition definition) {
     if (definition.id.empty() || definition.name.empty() || !definition.schema ||
@@ -11,7 +37,8 @@ bool WorldPlay::register_world_item(WorldItemDefinition definition) {
         !finite(definition.pickupHalf) || definition.pickupHalf.x <= 0.F ||
         definition.pickupHalf.y <= 0.F || definition.pickupHalf.z <= 0.F ||
         (definition.light && !definition.emitter) ||
-        (definition.releasePrimary && definition.repeatPrimary))
+        (definition.releasePrimary && definition.repeatPrimary) ||
+        (definition.equipmentSlots & ~allEquipmentSlots) != 0U)
         return false;
     auto id = definition.id;
     return worldItemDefinitions_.try_emplace(std::move(id), std::move(definition)).second;
@@ -49,13 +76,39 @@ std::optional<EntityHandle> WorldPlay::spawn_world_item(std::string_view id, Vec
     return handle;
 }
 
+std::optional<EntityHandle> WorldPlay::grant_world_item(std::string_view id) {
+    if (!ready() || playerTransferredOut_ || player_dead() || (entities_.free_.empty() && entities_.slots_.size() >= entities_.capacity_))
+        return {};
+    const auto handle = spawn_world_item(id, position());
+    if (handle) {
+        auto &item = worldItems_.at(*handle);
+        item.owner = player_;
+        sync_world_item_light(*handle, item);
+    }
+    return handle;
+}
+
+std::string_view WorldPlay::world_item_id(EntityHandle handle) const noexcept {
+    const auto item = worldItems_.find(handle);
+    return item != worldItems_.end() && entities_.alive(handle) ? item->second.definition.id : std::string_view{};
+}
+
+std::vector<OwnedWorldItem> WorldPlay::owned_world_items() const {
+    std::vector<OwnedWorldItem> result;
+    for (const auto &[handle, item] : worldItems_)
+        if (item.owner == player_ && entities_.alive(handle))
+            result.push_back({handle, item.definition.id});
+    return result;
+}
+
 bool WorldPlay::destroy_world_item(EntityHandle handle) {
     if (!worldItems_.contains(handle))
         return false;
-    if (equippedWorldItem_ == handle) {
+    for (auto &slot : equippedWorldItems_)
+        if (slot == handle)
+            slot.reset();
+    if (pendingItemCast_ && pendingItemCast_->request.item == handle)
         pendingItemCast_.reset();
-        equippedWorldItem_.reset();
-    }
     worldItemOverrides_.erase(handle);
     (void)lightEmitters_.remove(handle);
     worldItems_.erase(handle);
@@ -135,18 +188,34 @@ bool WorldPlay::take_world_item(EntityHandle handle) {
     return true;
 }
 
-bool WorldPlay::set_equipped_world_item(std::optional<EntityHandle> handle) {
+std::optional<EntityHandle> WorldPlay::equipped_world_item(EquipmentSlot slot) const noexcept {
+    if (!equipment_slot_bit(slot) || player_dead() || !entities_.alive(player_))
+        return {};
+    const auto handle = equippedWorldItems_[static_cast<std::size_t>(slot)];
+    return handle && owns_world_item(*handle) ? handle : std::nullopt;
+}
+
+bool WorldPlay::set_equipped_world_item(EquipmentSlot slot, std::optional<EntityHandle> handle) {
+    const auto bit = equipment_slot_bit(slot);
+    if (!bit)
+        return false;
+    auto &current = equippedWorldItems_[static_cast<std::size_t>(slot)];
     if (handle) {
         const auto item = worldItems_.find(*handle);
         if (item == worldItems_.end() || item->second.owner != player_ ||
-            !entities_.alive(*handle) || player_dead())
+            !entities_.alive(*handle) || !entities_.alive(player_) || player_dead() ||
+            (item->second.definition.equipmentSlots & bit) == 0)
+            return false;
+        // The caller must explicitly stow before moving an instance between
+        // slots. A failed request never changes equipment or a live cast.
+        if (handle != current && std::ranges::find(equippedWorldItems_, handle) != equippedWorldItems_.end())
             return false;
     }
-    if (handle == equippedWorldItem_)
+    if (handle == current)
         return true;
-    pendingItemCast_.reset();
-    const auto old = equippedWorldItem_;
-    equippedWorldItem_ = handle;
+    if (pendingItemCast_ && pendingItemCast_->request.slot == slot)
+        pendingItemCast_.reset();
+    const auto old = std::exchange(current, handle);
     if (old)
         if (auto at = worldItems_.find(*old); at != worldItems_.end()) {
             if (at->second.definition.stow)
@@ -159,13 +228,15 @@ bool WorldPlay::set_equipped_world_item(std::optional<EntityHandle> handle) {
 }
 
 std::optional<ItemCastSnapshot> WorldPlay::item_cast() const noexcept {
-    return pendingItemCast_ && !player_dead() ? std::optional{pendingItemCast_->timing} : std::nullopt;
+    return pendingItemCast_ &&
+            pendingItemCast_->request.item == equipped_world_item(pendingItemCast_->request.slot)
+        ? std::optional{pendingItemCast_->timing} : std::nullopt;
 }
 
 void WorldPlay::advance_item_cast() {
     if (!pendingItemCast_)
         return;
-    if (player_dead()) {
+    if (pendingItemCast_->request.item != equipped_world_item(pendingItemCast_->request.slot)) {
         pendingItemCast_.reset();
         return;
     }
@@ -180,6 +251,7 @@ bool WorldPlay::use_world_item(ItemUseRequest request) {
     if (request.phase == ItemInputPhase::release) {
         if (!pendingItemCast_ || !pendingItemCast_->timing.awaiting_release ||
             pendingItemCast_->request.item != request.item ||
+            pendingItemCast_->request.slot != request.slot ||
             request.action != WorldItemAction::primary)
             return false;
         const auto ready = tick_ >= pendingItemCast_->timing.completes;
@@ -189,20 +261,19 @@ bool WorldPlay::use_world_item(ItemUseRequest request) {
             (void)commit_world_item(request);
         return true;
     }
-    if (pendingItemCast_ || !equippedWorldItem_ || request.item != *equippedWorldItem_ ||
-        !entities_.alive(request.item) || player_dead())
+    if (pendingItemCast_ || !valid_action(request.action) ||
+        request.item != equipped_world_item(request.slot))
         return false;
     const auto &item = worldItems_.at(request.item);
+    const auto timing = action_timing(item.definition, request.action);
     const bool waitForRelease = item.definition.releasePrimary && request.action == WorldItemAction::primary;
     if (waitForRelease && request.phase != ItemInputPhase::press)
         return false;
-    if (!waitForRelease && item.definition.castTicks == 0)
+    if (!waitForRelease && timing.ticks == 0)
         return commit_world_item(request);
-    if (item.owner != player_ ||
-        (request.action != WorldItemAction::primary && request.action != WorldItemAction::secondary) ||
-        (request.aim ? normalized(*request.aim) == Vec3{} : item.definition.requiresAim))
+    if (request.aim ? normalized(*request.aim) == Vec3{} : timing.requiresAim)
         return false;
-    if (item.definition.castTicks > std::numeric_limits<GrowthTick>::max() - tick_)
+    if (timing.ticks > std::numeric_limits<GrowthTick>::max() - tick_)
         return false;
     // Probe the rule on a disposable copy; no resource or cooldown is
     // committed until the cast completes. Recheck at commit.
@@ -210,26 +281,22 @@ bool WorldPlay::use_world_item(ItemUseRequest request) {
     (void)staged.advance(tick_);
     if (!item.definition.action(staged, request.action))
         return false;
-    const auto &label = item.definition.castLabel.empty() ? item.definition.name : item.definition.castLabel;
-    pendingItemCast_ = PendingItemCast{{request.item, tick_, tick_ + item.definition.castTicks, label, waitForRelease}, request};
+    pendingItemCast_ = PendingItemCast{{request.item, tick_, tick_ + timing.ticks,
+        timing.label, waitForRelease, request.action, request.slot}, request};
     return true;
 }
 
 bool WorldPlay::commit_world_item(ItemUseRequest request) {
-    if ((request.action != WorldItemAction::primary && request.action != WorldItemAction::secondary) ||
-        !equippedWorldItem_ || request.item != *equippedWorldItem_ ||
-        !entities_.alive(request.item) || player_dead())
+    if (!valid_action(request.action) || request.item != equipped_world_item(request.slot))
         return false;
     auto &item = worldItems_.at(request.item);
-    if (item.owner != player_)
-        return false;
     std::optional<ItemAim> aim;
     if (request.aim) {
         const auto direction = normalized(*request.aim);
         if (direction == Vec3{})
             return false;
         aim = ItemAim{eye(), direction};
-    } else if (item.definition.requiresAim) {
+    } else if (action_timing(item.definition, request.action).requiresAim) {
         return false;
     }
     auto staged = item.values;
@@ -263,20 +330,25 @@ void WorldPlay::expire_world_item_overrides() {
     }
 }
 
-void WorldPlay::advance_equipped_world_item() {
-    if (!equippedWorldItem_)
-        return;
-    if (player_dead()) {
-        (void)set_equipped_world_item({});
-        return;
-    }
-    const auto handle = *equippedWorldItem_;
-    auto &item = worldItems_.at(handle);
-    if (item.definition.tick) {
-        (void)item.values.advance(tick_);
-        if (const auto exhausted = item.definition.tick(item.values, item.drain))
-            entities_.recordItemResourceDepleted(player_, handle, *exhausted);
-        sync_world_item_light(handle, item);
+void WorldPlay::advance_equipped_world_items() {
+    for (std::size_t index = 0; index < equippedWorldItems_.size(); ++index) {
+        if (!equippedWorldItems_[index])
+            continue;
+        const auto slot = static_cast<EquipmentSlot>(index);
+        const auto handle = equipped_world_item(slot);
+        if (!handle) {
+            // The raw slot can outlive an externally retired entity until
+            // this tick, but read and activation paths reject it immediately.
+            (void)set_equipped_world_item(slot, {});
+            continue;
+        }
+        auto &item = worldItems_.at(*handle);
+        if (item.definition.tick) {
+            (void)item.values.advance(tick_);
+            if (const auto exhausted = item.definition.tick(item.values, item.drain))
+                entities_.recordItemResourceDepleted(player_, *handle, *exhausted);
+            sync_world_item_light(*handle, item);
+        }
     }
 }
 
@@ -291,7 +363,7 @@ void WorldPlay::sync_world_item_light(EntityHandle handle, const LiveWorldItem &
     if (!item.definition.emitter)
         return;
     auto emitter = projected_item_light(item);
-    if (item.owner && equippedWorldItem_ != handle)
+    if (item.owner && std::ranges::find(equippedWorldItems_, std::optional{handle}) == equippedWorldItems_.end())
         emitter.enabled = false;
     if (!lightEmitters_.update(handle, emitter))
         (void)lightEmitters_.set_enabled(handle, false);
@@ -299,20 +371,24 @@ void WorldPlay::sync_world_item_light(EntityHandle handle, const LiveWorldItem &
 
 std::optional<SpotLight> WorldPlay::world_spotlight(Vec3 eye, Vec3 forward,
     std::optional<LightAttachmentPose> presentation) const noexcept {
-    if (equippedWorldItem_) {
-        const auto &item = worldItems_.at(*equippedWorldItem_);
-        if (player_dead()) {
-            const std::array hidden{LightAttachmentPose{*equippedWorldItem_, eye, forward,
-                {0.F, 1.F, 0.F}, 0.F}};
-            return lightEmitters_.select(hidden);
-        }
-        if (presentation && presentation->owner == *equippedWorldItem_)
-            return lightEmitters_.select(std::span{&*presentation, 1U});
-        const std::array pose{LightAttachmentPose{*equippedWorldItem_,
-            eye + item.definition.heldOriginOffset, forward}};
-        return lightEmitters_.select(pose);
+    std::array<LightAttachmentPose, equipmentSlotCount> poses{};
+    std::size_t count = 0;
+    for (std::size_t index = 0; index < equippedWorldItems_.size(); ++index) {
+        const auto handle = equippedWorldItems_[index];
+        if (!handle)
+            continue;
+        const auto item = worldItems_.find(*handle);
+        if (item == worldItems_.end() || !item->second.definition.emitter)
+            continue;
+        if (equipped_world_item(static_cast<EquipmentSlot>(index)) != handle)
+            poses[count++] = LightAttachmentPose{*handle, eye, forward, {0.F, 1.F, 0.F}, 0.F};
+        else if (presentation && presentation->owner == *handle)
+            poses[count++] = *presentation;
+        else
+            poses[count++] = LightAttachmentPose{*handle,
+                eye + item->second.definition.heldOriginOffset, forward};
     }
-    return lightEmitters_.select();
+    return lightEmitters_.select(std::span{poses}.first(count));
 }
 
 void WorldPlay::append_world_item_figures() {

@@ -1,6 +1,6 @@
 # Birch type shortlist
 
-> Archived type exploration. See [0.5.6 HUD readability](RELEASE_0_5_6.md) for the current decision: proportional gameplay text and optional Berkeley Mono for diagnostics.
+> Archived type exploration. See [0.5.6 HUD readability](RELEASE_0_5_6.md) for the original readability pass, and [0.5.8.3](RELEASE_0_5_8_3.md) for current type roles.
 
 The current readable fallback stays until a face is picked. These five can be redistributed with Birch on Windows, macOS, Linux and the web under SIL OFL 1.1; preserve the upstream copyright and license with any shipped files. Check reserved font names before modifying a font, especially IBM Plex. Do not fetch fonts from the game at runtime. Package the chosen source and license, then generate a native atlas and serve a local WOFF2 on web.
 

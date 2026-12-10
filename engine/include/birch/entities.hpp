@@ -70,6 +70,46 @@ struct EntityHitConfirmed {
     HitProc proc{};
 };
 
+// Authored IDs are independent of item instances and action-bar positions.
+struct AbilityId {
+    std::uint32_t value{}; // Zero is reserved for an unbound action.
+    friend constexpr auto operator<=>(AbilityId, AbilityId) = default;
+};
+struct AbilityResourceId {
+    std::uint32_t value{};
+    friend constexpr auto operator<=>(AbilityResourceId, AbilityResourceId) = default;
+};
+struct AbilityResource {
+    std::uint32_t current{}, maximum{};
+};
+struct AbilityCost {
+    AbilityResourceId resource;
+    std::uint32_t amount{};
+};
+class EntityRegistry;
+struct AbilityDefinition {
+    AbilityId id;
+    std::uint32_t cooldownTicks{};
+    std::optional<AbilityCost> cost{};
+    // Optional pure game gate; it neither spends resources nor produces facts.
+    bool (*eligible)(const EntityRegistry &, EntityHandle){};
+};
+struct AbilityStatus {
+    std::uint64_t remainingTicks{};
+};
+struct AbilityRequest {
+    EntityHandle actor;
+    AbilityId id;
+};
+struct AbilityCommitted {
+    EntityHandle actor;
+    AbilityId id;
+    std::uint64_t tick;
+};
+struct HitAbsorbed {
+    EntityHandle actor, target;
+};
+
 struct EntityInteracted {
     EntityHandle actor, target;
 };
@@ -101,7 +141,9 @@ struct SolidMoved {
     Aabb before, after;
 };
 
-using GameplayFact = std::variant<AttributeChanged, EffectChanged, EntityInteracted, ItemUsed, WorldItemPickedUp, ItemResourceDepleted, SolidMoved, ObjectiveChanged, EntityHitConfirmed>;
+using GameplayFact = std::variant<AttributeChanged, EffectChanged, EntityInteracted, ItemUsed,
+    WorldItemPickedUp, ItemResourceDepleted, SolidMoved, ObjectiveChanged, EntityHitConfirmed,
+    AbilityCommitted, HitAbsorbed>;
 
 struct NearbyResult {
     std::vector<EntityHandle> entities;
@@ -151,6 +193,8 @@ class EntityRegistry {
             unscheduleEffects(handle, it->second);
             attributes_.erase(it);
         }
+        abilityGrants_.erase(handle);
+        abilityResources_.erase(handle);
         --size_;
         // Retire exhausted slots permanently rather than resurrect an old handle.
         if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {
@@ -213,13 +257,26 @@ class EntityRegistry {
         return false;
     }
 
-    // Call only after the game has resolved a hit. Misses, walls, stale targets,
-    // and effects clamped to their current value never confirm anything.
+    // Call only after the game has resolved a hit. Returns true for an attribute
+    // change or an absorbed contact. Absorption emits HitAbsorbed, never a damage
+    // confirmation. Misses, stale targets and clamped changes produce neither.
     bool applyHit(EntityHandle actor, EntityHandle target, Attribute stat, float delta,
                   HitProcs procs = {}) {
         if (!alive(actor) || actor == target || !std::isfinite(delta) || !procs.critical.valid())
             return false;
 
+        if (stat == Attribute::health && delta < 0.F) {
+            const auto it = attributes_.find(target);
+            if (it != attributes_.end() && it->second.hitAbsorbUntil > effectTick_) {
+                const auto &health = it->second.values[static_cast<std::size_t>(Attribute::health)];
+                if (health && health->base > health->range.minimum) {
+                    // Check before proc sampling; blocked hits do not consume RNG or award damage credit.
+                    facts_.emplace_back(HitAbsorbed{actor, target});
+                    it->second.hitAbsorbUntil = 0;
+                    return true;
+                }
+            }
+        }
         HitProc proc = HitProc::none;
         const auto odds = procs.critical.basisPoints;
         const bool eligible = stat == Attribute::health && delta < 0.F && odds > 0;
@@ -250,6 +307,29 @@ class EntityRegistry {
     bool attachHealth(EntityHandle h, AttributeRange range) { return attachAttribute(h, Attribute::health, range); }
     std::optional<float> health(EntityHandle h) const { return attribute(h, Attribute::health); }
     void changeHealth(EntityHandle h, float delta) { changeAttribute(h, Attribute::health, delta); }
+
+    // A single non-stacking charge. Time is the same owner clock as effects;
+    // direct attribute changes (e.g. drowning and periodic pulses) aren't hits.
+    bool grant_hit_absorb(EntityHandle h, std::uint32_t durationTicks) {
+        if (!durationTicks || effectTick_ > std::numeric_limits<std::uint64_t>::max() - durationTicks)
+            return false;
+        const auto it = attributes_.find(h);
+        if (it == attributes_.end())
+            return false;
+        const auto &health = it->second.values[static_cast<std::size_t>(Attribute::health)];
+        if (!health || health->base <= health->range.minimum || it->second.hitAbsorbUntil > effectTick_)
+            return false;
+        it->second.hitAbsorbUntil = effectTick_ + durationTicks;
+        return true;
+    }
+
+    [[nodiscard]] std::uint64_t hit_absorb_remaining(EntityHandle h) const noexcept {
+        const auto it = attributes_.find(h);
+        if (it == attributes_.end() || it->second.hitAbsorbUntil <= effectTick_)
+            return 0;
+        const auto &health = it->second.values[static_cast<std::size_t>(Attribute::health)];
+        return health && health->base > health->range.minimum ? it->second.hitAbsorbUntil - effectTick_ : 0;
+    }
 
     bool applyEffect(EntityHandle h, const EffectDefinition &definition, std::uint64_t now) {
         const bool periodic = definition.periodTicks != 0;
@@ -389,6 +469,7 @@ class EntityRegistry {
                            &effect == winner(state, effect.definition.attribute, effectTick_));
             unscheduleEffects(h, state);
             state.effects.clear();
+            state.hitAbsorbUntil = 0;
         }
     }
 
@@ -524,6 +605,97 @@ class EntityRegistry {
     }
 
   private:
+    // Grants are keyed by complete generational identity. Only the trusted
+    // world owner commits a request, on its fixed simulation clock.
+    friend class WorldPlay;
+    struct AbilityGrant {
+        AbilityId id;
+        std::uint64_t readyAt{};
+    };
+    static constexpr std::size_t maxAbilities = 256, maxGrantsPerEntity = 16, maxResourcesPerEntity = 8;
+    using AbilityPools = std::map<AbilityResourceId, AbilityResource>;
+    bool attachAbilityResource(EntityHandle h, AbilityResourceId id, AbilityResource resource) {
+        if (!alive(h) || !id.value || !resource.maximum || resource.current > resource.maximum)
+            return false;
+        auto &pools = abilityResources_[h];
+        return pools.size() < maxResourcesPerEntity && pools.emplace(id, resource).second;
+    }
+    const AbilityResource *findAbilityResource(EntityHandle h, AbilityResourceId id) const noexcept {
+        const auto it = abilityResources_.find(h);
+        if (it == abilityResources_.end())
+            return nullptr;
+        const auto pool = it->second.find(id);
+        return pool == it->second.end() ? nullptr : &pool->second;
+    }
+    AbilityResource *findAbilityResource(EntityHandle h, AbilityResourceId id) noexcept {
+        return const_cast<AbilityResource *>(std::as_const(*this).findAbilityResource(h, id));
+    }
+    bool restoreAbilityResource(EntityHandle h, AbilityResourceId id, std::uint32_t amount) noexcept {
+        auto *pool = findAbilityResource(h, id);
+        if (!pool)
+            return false;
+        pool->current += std::min(amount, pool->maximum - pool->current);
+        return true;
+    }
+    bool registerAbility(AbilityDefinition definition) {
+        if (definition.cost && (!definition.cost->resource.value || !definition.cost->amount))
+            return false;
+        return definition.id.value && abilityDefinitions_.size() < maxAbilities &&
+               abilityDefinitions_.emplace(definition.id, definition).second;
+    }
+    bool grantAbility(EntityHandle h, AbilityId id) {
+        if (!alive(h) || !abilityDefinitions_.contains(id))
+            return false;
+        auto &grants = abilityGrants_[h];
+        if (grants.size() >= maxGrantsPerEntity ||
+            std::ranges::find(grants, id, &AbilityGrant::id) != grants.end())
+            return false;
+        grants.push_back({id});
+        return true;
+    }
+    bool revokeAbility(EntityHandle h, AbilityId id) {
+        const auto it = abilityGrants_.find(h);
+        if (it == abilityGrants_.end())
+            return false;
+        const bool removed = std::erase_if(it->second, [id](const auto &grant) { return grant.id == id; }) != 0;
+        if (it->second.empty())
+            abilityGrants_.erase(it);
+        return removed;
+    }
+    [[nodiscard]] std::optional<AbilityStatus> abilityStatus(EntityHandle h, AbilityId id,
+                                                             std::uint64_t tick) const noexcept {
+        const auto it = abilityGrants_.find(h);
+        if (it == abilityGrants_.end())
+            return {};
+        const auto grant = std::ranges::find(it->second, id, &AbilityGrant::id);
+        return grant == it->second.end() ? std::nullopt
+            : std::optional{AbilityStatus{grant->readyAt > tick ? grant->readyAt - tick : 0}};
+    }
+    bool commitAbility(EntityHandle h, AbilityId id, std::uint64_t tick) {
+        const auto playerGrants = abilityGrants_.find(h);
+        if (playerGrants == abilityGrants_.end())
+            return false;
+        const auto grant = std::ranges::find(playerGrants->second, id, &AbilityGrant::id);
+        if (grant == playerGrants->second.end() || tick < grant->readyAt)
+            return false;
+        const auto &definition = abilityDefinitions_.at(id);
+        if (tick > std::numeric_limits<std::uint64_t>::max() - definition.cooldownTicks ||
+            (definition.eligible && !definition.eligible(*this, h)))
+            return false;
+        auto *pool = definition.cost
+            ? findAbilityResource(h, definition.cost->resource)
+            : nullptr;
+        if (definition.cost && (!pool || pool->current < definition.cost->amount))
+            return false;
+        // Publish only accepted activations. Listeners observe spent points
+        // and the new cooldown in the frozen dispatch batch, not pending work.
+        facts_.emplace_back(AbilityCommitted{h, id, tick});
+        if (pool)
+            pool->current -= definition.cost->amount;
+        grant->readyAt = tick + definition.cooldownTicks;
+        return true;
+    }
+
     struct Slot {
         std::optional<Entity> entity;
         std::uint32_t generation{1};
@@ -563,6 +735,7 @@ class EntityRegistry {
     struct AttributeState {
         std::array<std::optional<AttributeValue>, static_cast<std::size_t>(Attribute::count)> values{};
         std::vector<TimedEffect> effects;
+        std::uint64_t hitAbsorbUntil{};
     };
     // An attribute's multipliers form a replacement group. Periodic deltas run independently.
     static const TimedEffect *winner(const AttributeState &state, Attribute key, std::uint64_t now) {
@@ -590,6 +763,9 @@ class EntityRegistry {
     }
 
     std::map<EntityHandle, AttributeState> attributes_;
+    std::map<AbilityId, AbilityDefinition> abilityDefinitions_;
+    std::map<EntityHandle, AbilityPools> abilityResources_;
+    std::map<EntityHandle, std::vector<AbilityGrant>> abilityGrants_;
     std::set<std::pair<std::uint64_t, EntityHandle>> effectDeadlines_;
     std::uint64_t effectTick_{};
     std::vector<GameplayFact> facts_;

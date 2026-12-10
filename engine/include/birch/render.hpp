@@ -4,6 +4,7 @@
 #include "birch/world.hpp"
 #include "birch/weather.hpp"
 #include "birch/lighting.hpp"
+#include <cstdint>
 #include <optional>
 #include <filesystem>
 #include <memory>
@@ -37,6 +38,8 @@ struct DrawList {
 };
 // Optional workstation font, configured once before constructing a renderer.
 bool load_local_ui_font(const std::filesystem::path &file, const std::wstring &family);
+// Optional pre-rasterized private face for development hosts without Windows GDI.
+bool load_local_ui_font_atlas(const std::filesystem::path &file);
 
 // CPU wall time spent in renderer API calls, not GPU execution timestamps.
 struct RenderFrameTiming {
@@ -51,12 +54,18 @@ class Renderer {
              int height = 900, bool weather = false,
              Antialiasing antialiasing = Antialiasing::msaa4);
     ~Renderer();
-    // Register tiles in layer order (first entry is layer 1). Call before drawing.
+    // Register tiles in texture-array order (first entry is texture layer 1). Call before drawing.
     void set_voxel_texture_files(std::span<const std::filesystem::path> files);
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
     SDL_Window *window() const noexcept;
     void set_world(const World &world);
+    // Owner-thread selection for streamed columns, distant patches, and drawing.
+    // Layer zero is the default and also shows legacy set_world geometry.
+    // Switching does not allocate or evict terrain. The owning ColumnVisuals
+    // must select its layer for cleanup as well as for upload.
+    void set_terrain_layer(std::uint32_t layer) noexcept;
+    [[nodiscard]] std::uint32_t terrain_layer() const noexcept;
     // Owner-thread terrain adoption. Work stays invisible until all sections
     // upload and the column is published. Removal also cancels staged work.
     void begin_terrain_column(ColumnCoord column, std::size_t vertexCount);
@@ -76,7 +85,7 @@ class Renderer {
     void upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices, Aabb bounds);
     void set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges);
     void remove_distant_patch(ColumnCoord first) noexcept;
-    // Staged and published vertex buffer payload. SDL manages in-flight copies.
+    // Staged and published streamed payload across all layers. SDL manages in-flight copies.
     std::size_t streamed_terrain_bytes() const noexcept;
     // Foreground is screen-space scene geometry (e.g. held objects), in pixels.
     // It ignores world depth, but is resolved with the world before the HUD is drawn.

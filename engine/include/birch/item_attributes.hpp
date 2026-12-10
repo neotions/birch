@@ -436,6 +436,44 @@ class ItemInstanceAttributes {
     }
 
   private:
+    friend class WorldPlay;
+    // Translate absolute override deadlines between two independent simulation
+    // clocks while retaining order, values, and the original fractional drain.
+    [[nodiscard]] std::optional<ItemInstanceAttributes> copy_at(
+        std::shared_ptr<const ItemAttributeSchema> target,
+        ItemAttributeTick sourceTick, ItemAttributeTick targetTick) const noexcept {
+        if (!target || sourceTick < tick_ || target->entries().size() != schema_->entries().size())
+            return {};
+        // Compare contracts, not schema pointer identity: separate worlds are
+        // allowed to independently register the same authored catalog.
+        for (std::size_t i = 0; i < schema_->entries().size(); ++i) {
+            const auto &a = schema_->entries()[i];
+            const auto &b = target->entries()[i];
+            if (a.id != b.id || a.key != b.key || a.decimalPlaces != b.decimalPlaces ||
+                a.spendable != b.spendable || a.unit != b.unit ||
+                a.scalarRange.minimum != b.scalarRange.minimum ||
+                a.scalarRange.maximum != b.scalarRange.maximum ||
+                a.vectorBounds.has_value() != b.vectorBounds.has_value() ||
+                (a.vectorBounds && (a.vectorBounds->min != b.vectorBounds->min ||
+                                    a.vectorBounds->max != b.vectorBounds->max)) ||
+                !b.accepts(values_[i]))
+                return {};
+        }
+        auto result = *this;
+        result.schema_ = std::move(target);
+        (void)result.advance(sourceTick);
+        for (std::size_t i = 0; i < result.overrideCount_; ++i) {
+            auto &entry = result.overrides_[i];
+            const auto remaining = entry.end - sourceTick;
+            if (remaining > std::numeric_limits<ItemAttributeTick>::max() - targetTick)
+                return {};
+            entry.start = targetTick + (entry.start > sourceTick ? entry.start - sourceTick : 0U);
+            entry.end = targetTick + remaining;
+        }
+        result.tick_ = targetTick;
+        return result;
+    }
+
     struct Override {
         std::size_t index{};
         ItemAttributeValue value;

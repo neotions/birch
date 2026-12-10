@@ -1,4 +1,5 @@
 #include "birch/chunk_streamer.hpp"
+#include "birch/distant_terrain.hpp"
 #include "birch/path.hpp"
 #include "birch/render.hpp"
 
@@ -111,5 +112,64 @@ void terrain_visual_stage_contract(Renderer &renderer, const std::filesystem::pa
     }
     check(rejected && renderer.streamed_terrain_bytes() == baselineBytes,
           "replacement of a retired column must not recreate it");
+
+
+    // Separate worlds can own the same key at the same time. Exercise actual
+    // draw selection and staged-edit cleanup, not just the map's lookup.
+    const auto previousLayer = renderer.terrain_layer();
+    constexpr std::uint32_t outdoors = 17, cave = 18;
+    const auto solidBlue = triangle(4.F, {0, 0, 1, 1});
+    const auto upload = [&](std::span<const DrawVertex> vertices) {
+        renderer.begin_terrain_column(key, vertices.size());
+        renderer.upload_terrain_section(key, vertices, {0, 0, 4}, 2.F);
+        renderer.publish_terrain_column(key);
+    };
+    renderer.set_terrain_layer(outdoors);
+    upload(old);
+    renderer.set_terrain_layer(cave);
+    check(renderer.triangles() == 0, "a new instance drew geometry from the old world");
+    upload(solidBlue);
+    check(renderer.streamed_terrain_bytes() == baselineBytes + 2 * one &&
+              renderer.triangles() == 1,
+          "same-key buffers did not survive in two instances");
+    const auto blue = center_color(renderer, output / "terrain-instance-cave.bmp");
+    check(blue[2] > blue[0] + 100 && blue[2] > blue[1] + 100,
+          "cave drew outdoors terrain with the same key");
+    renderer.set_terrain_layer(outdoors);
+    check(center_color(renderer, output / "terrain-instance-outdoors.bmp") == red,
+          "returning outside did not reactivate its existing buffers");
+    renderer.begin_terrain_replacement(key, bed.size());
+    renderer.upload_terrain_replacement_section(key, bed, {0, 0, 4}, 2.F);
+    renderer.set_terrain_layer(cave);
+    renderer.publish_terrain_replacement(key);
+    renderer.remove_terrain_column(key);
+    check(renderer.streamed_terrain_bytes() == baselineBytes + 2 * one &&
+              renderer.triangles() == 0, "cave retirement discarded another instance's edit");
+    renderer.set_terrain_layer(outdoors);
+    renderer.publish_terrain_replacement(key);
+    check(renderer.streamed_terrain_bytes() == baselineBytes + one,
+          "outdoors replacement did not survive the instance switch");
+    const auto green = center_color(renderer, output / "terrain-instance-replaced.bmp");
+    check(green[1] > green[0] + 100 && green[1] > green[2] + 100,
+          "outdoors edit did not become visible after the switch");
+    renderer.remove_terrain_column(key);
+
+    const std::array ranges{DistantDrawRange{0, 3}};
+    constexpr Aabb bounds{{-2.F, -2.F, 3.99F}, {2.F, 2.F, 4.01F}};
+    renderer.upload_distant_patch(key, old, bounds);
+    renderer.set_distant_ranges(key, ranges);
+    renderer.set_terrain_layer(cave);
+    renderer.upload_distant_patch(key, solidBlue, bounds);
+    renderer.set_distant_ranges(key, ranges);
+    check(center_color(renderer, output / "terrain-instance-cave-distant.bmp") == blue,
+          "cave drew the other instance's distant patch");
+    renderer.remove_distant_patch(key);
+    renderer.set_terrain_layer(outdoors);
+    check(center_color(renderer, output / "terrain-instance-outdoors-distant.bmp") == red,
+          "cave teardown retired the other instance's distant patch");
+    renderer.remove_distant_patch(key);
+    renderer.set_terrain_layer(previousLayer);
+    check(renderer.streamed_terrain_bytes() == baselineBytes &&
+              renderer.triangles() == baselineTriangles, "instance cleanup leaked a terrain buffer");
 }
 } // namespace birch::test

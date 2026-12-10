@@ -437,18 +437,35 @@ ActionBar::ActionBar(std::size_t count) : count_(count) {
         throw std::invalid_argument("Action bar slot count must be between 1 and 16");
 }
 
-void ActionBar::move_selection(int step, Press press) {
-    if (!press.focused || press.repeat)
+void ActionBar::move_selection(int step, Press press, std::span<const ActionSlotView> slots) {
+    if (!press.focused || press.repeat || step == 0)
         return;
     const auto count = static_cast<int>(count_);
-    selected_ = static_cast<std::size_t>((static_cast<int>(selected_) + step % count + count) % count);
+    const int distance = step % count;
+    if (distance == 0)
+        return;
+    const int direction = distance > 0 ? 1 : -1;
+    int remaining = std::abs(distance);
+    auto index = static_cast<int>(selected_);
+    // Wheel selection never executes an invoke-only action.
+    const auto maxHops = count * remaining;
+    for (int hops = 0; hops < maxHops && remaining > 0;) {
+        index = (index + direction + count) % count;
+        const auto slot = static_cast<std::size_t>(index);
+        if (slot >= slots.size() || !slots[slot].invokeOnly) {
+            selected_ = slot;
+            --remaining;
+        }
+        ++hops;
+    }
 }
 
 std::optional<ActivateAction> ActionBar::activate(std::span<const ActionSlotView> slots,
                                                  std::size_t slot, Press press) {
     if (!press.focused || press.repeat || slot >= count_)
         return {};
-    selected_ = slot;
+    if (slot >= slots.size() || !slots[slot].invokeOnly)
+        selected_ = slot;
     if (slot >= slots.size() || !slots[slot].action)
         return {};
     return ActivateAction{*slots[slot].action};
@@ -481,10 +498,164 @@ void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSl
             hud_rounded_fill(draw, left - 1.F, layout.y - 1.F, layout.w + 2.F, layout.h + 2.F,
                              4.F, ui_neutral(.82F, .9F));
         hud_rounded_fill(draw, left, layout.y, layout.w, layout.h, 3.F, slot.action ? panelAction : panelInset);
+        if (slot.cooldownRemaining && std::isfinite(*slot.cooldownRemaining))
+            draw.rect(left + 3.F, layout.y + layout.h - 3.F,
+                (layout.w - 6.F) * std::clamp(*slot.cooldownRemaining, 0.F, 1.F), 2.F, ui_neutral(.70F, .75F));
+        if (slot.active)
+            draw.rect(left + layout.w - 10.F, layout.y + 7.F, 4.F, 4.F, {.77F,.66F,.92F,1.F});
         fitted(draw, left + 6.F, layout.y + 3.F, layout.w - 12.F, slot.keyLabel, 1.70F,
                i == selected_ ? ink : ui_neutral(.74F,1.F));
         fitted(draw, left + 6.F, layout.y + 21.F, layout.w - 12.F, slot.name, 1.62F);
     }
+}
+
+void HeldItemPanel::draw(DrawList &draw, Viewport viewport, HeldItemPanelArea area,
+                         std::string_view itemName, std::span<const HeldItemStat> rows) const {
+    if (itemName.empty() || rows.empty() || !std::isfinite(area.bottomLimit) ||
+        !std::isfinite(area.width) || area.width < 120.F)
+        return;
+    constexpr float pad = 11.F, header = 30.F, line = 20.F, extraMeter = 8.F;
+    rows = rows.first(std::min(rows.size(), maxRows));
+    std::array<std::optional<float>, maxRows> meters{};
+    float height = header + pad + line * static_cast<float>(rows.size());
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (const auto range = rows[i].range) {
+            meters[i] = EntityBar::fraction(range->current, range->minimum, range->maximum);
+            if (meters[i])
+                height += extraMeter;
+        }
+    }
+    const Rect card{viewport.width - area.rightInset - area.width, area.top, area.width, height};
+    if (!full_bar_in_view(viewport, card) || card.y + card.h > area.bottomLimit)
+        return;
+
+    const auto previous = draw.text_style;
+    draw.text_style = face;
+    hud_card(draw, card.x, card.y, card.w, card.h);
+    const float x = card.x + pad, content = card.w - 2.F * pad;
+    fitted(draw, x, card.y + 9.F, content, itemName, 2.05F, title);
+    draw.rect(x, card.y + 25.F, content, 1.F, panelBorder);
+    float y = card.y + header;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto &row = rows[i];
+        constexpr float columnGap = 7.F;
+        const float valueWidth = draw.text_width(row.value, 1.74F);
+        const float reserved = std::min(valueWidth, content * .58F);
+        fitted(draw, x, y + 2.F, content - reserved - columnGap, row.label, 1.57F, label);
+        fitted(draw, x + content - reserved, y + 1.F, reserved, row.value, 1.74F, value);
+        if (const auto fraction = meters[i]) {
+            draw.rect(x, y + 19.F, content, 4.F, panelInset);
+            if (*fraction > 0.F)
+                draw.rect(x, y + 19.F, content * *fraction, 4.F, meter);
+            y += extraMeter;
+        }
+        y += line;
+    }
+    draw.text_style = previous;
+}
+
+std::optional<Vec3> AbilityBadge::beside_action_bar(Viewport viewport, const ActionBar &bar,
+                                                     float bottomInset) noexcept {
+    if (!std::isfinite(viewport.width) || !std::isfinite(viewport.height) || !std::isfinite(bottomInset))
+        return {};
+    const auto layout = action_bar_layout(viewport, bar.slot_count(), bottomInset);
+    if (layout.w <= 0.F)
+        return {};
+    const auto count = static_cast<float>(bar.slot_count());
+    const auto right = layout.x + layout.w * count + barGap * (count - 1.F) + barBorder;
+    constexpr float gap = 8.F;
+    const Vec3 beside{right + gap, layout.y + (layout.h - height) * .5F, 0.F};
+    if (full_bar_in_view(viewport, {beside.x, beside.y, width, height}))
+        return beside;
+    // The full hotbar spans compact viewports. Dock above its outside edge
+    // instead of covering a slot or shrinking the shortcut into unreadability.
+    const Vec3 above{std::clamp(right - width, 2.F, std::max(2.F, viewport.width-width-2.F)),
+                     layout.y - barBorder - gap - height, 0.F};
+    if (full_bar_in_view(viewport, {above.x, above.y, width, height}))
+        return above;
+    return {};
+}
+
+bool AbilityBadge::contains(Viewport viewport, std::optional<Vec3> origin, Vec3 pointer) noexcept {
+    if (!origin || !finite(*origin) || !finite(pointer))
+        return false;
+    const Rect bounds{origin->x, origin->y, width, height};
+    return full_bar_in_view(viewport, bounds) && bounds.contains(pointer);
+}
+
+void AbilityBadge::draw(DrawList &draw, Viewport viewport, std::optional<Vec3> origin,
+                        const AbilityBadgeView &view, std::optional<Vec3> pointer) const {
+    if (!origin || !finite(*origin) || view.name.empty() || view.keyLabel.empty())
+        return;
+    const Rect bounds{origin->x, origin->y, width, height};
+    if (!full_bar_in_view(viewport, bounds))
+        return;
+    const bool hovered = pointer && contains(viewport, origin, *pointer);
+    const auto old = draw.text_style;
+    draw.text_style = face;
+    if (view.active || hovered)
+        hud_rounded_fill(draw, bounds.x - 1.F, bounds.y - 1.F, width + 2.F, height + 2.F, 7.F,
+                         view.active ? activeInk : ui_neutral(.77F, .88F));
+    hud_card(draw, bounds.x, bounds.y, width, height);
+    draw_icon(draw, view.icon, bounds.x + 11.F, bounds.y + 5.F, 24.F);
+    if (view.insufficientResource && !view.active)
+        draw.rect(bounds.x + 10.F, bounds.y + 4.F, 26.F, 26.F, ui_neutral(.08F, .58F));
+    if (view.cooldownRemaining && std::isfinite(*view.cooldownRemaining)) {
+        const float progress = std::clamp(*view.cooldownRemaining, 0.F, 1.F);
+        if (progress > 0.F) {
+            draw.rect(bounds.x + 6.F, bounds.y + 32.F, width - 12.F, 2.F, panelInset);
+            draw.rect(bounds.x + 6.F, bounds.y + 32.F, (width - 12.F) * progress, 2.F,
+                      view.active ? activeInk : ui_neutral(.69F, .90F));
+        }
+    }
+    const auto keyWidth = std::max(1.F, draw.text_width(view.keyLabel, 1.F));
+    const float keyScale = std::min(1.62F, (width - 10.F) / keyWidth);
+    fitted(draw, bounds.x + (width - keyWidth * keyScale) * .5F, bounds.y + 36.F,
+           width - 10.F, view.keyLabel, keyScale, ui_neutral(.91F, 1.F));
+
+    if (hovered && viewport.width >= 130.F) {
+        constexpr float margin = 8.F, pad = 11.F, lineHeight = 18.F, bodyScale = 1.63F;
+        const float cardWidth = std::min(258.F, viewport.width - 2.F * margin);
+        const float textWidth = cardWidth - 2.F * pad;
+        std::array<std::string_view, 4> lines{};
+        std::size_t count = 0;
+        auto text = view.detail;
+        // Descriptions wrap at word boundaries; the card is bounded even
+        // when authored text cannot fit. Its title is always drawn first.
+        while (!text.empty() && count < lines.size()) {
+            const auto first = text.find_first_not_of(" \t\n");
+            if (first == std::string_view::npos)
+                break;
+            text.remove_prefix(first);
+            std::size_t end = 0;
+            auto next = text.find_first_of(" \n");
+            while (next != std::string_view::npos && text[next] != '\n' &&
+                   draw.text_width(text.substr(0, next), bodyScale) <= textWidth) {
+                end = next;
+                next = text.find_first_of(" \n", next + 1);
+            }
+            if (next == std::string_view::npos && draw.text_width(text, bodyScale) <= textWidth)
+                end = text.size();
+            if (end == 0)
+                end = text.find_first_of(" \n"); // A single long word may be fitted.
+            lines[count++] = text.substr(0, end);
+            text.remove_prefix(std::min(end, text.size()));
+        }
+        const float cardHeight = 32.F + lineHeight * static_cast<float>(count);
+        const float cardX = std::clamp(bounds.x + width * .5F - cardWidth * .5F,
+                                       margin, viewport.width - margin - cardWidth);
+        const float above = bounds.y - margin - cardHeight;
+        const float below = bounds.y + height + margin;
+        const float cardY = above >= margin ? above : below;
+        if (cardY + cardHeight <= viewport.height - margin) {
+            hud_card(draw, cardX, cardY, cardWidth, cardHeight);
+            fitted(draw, cardX + pad, cardY + 7.F, textWidth, view.name, 2.02F, ui_neutral(.97F, 1.F));
+            for (std::size_t line = 0; line < count; ++line)
+                fitted(draw, cardX + pad, cardY + 29.F + lineHeight * static_cast<float>(line),
+                       textWidth, lines[line], bodyScale, ui_neutral(.83F, 1.F));
+        }
+    }
+    draw.text_style = old;
 }
 
 void ExperienceBar::draw_below(DrawList &draw, Viewport viewport, const ActionBar &bar,

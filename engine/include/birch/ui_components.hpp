@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace birch::ui {
 
@@ -96,10 +97,38 @@ struct CastBar {
               std::string_view caption = {}, std::optional<float> secondsRemaining = {}) const;
 };
 
+// A read-only snapshot for the same HUD cards used by native status effects.
+struct TimedStatusView {
+    std::string_view name;
+    std::uint64_t remaining{}, duration{};
+    Color fill{.69F,.56F,.89F,1.F};
+};
+
 struct MeterView {
     std::string_view label, amount;
     float current, maximum;
     Color fill;
+};
+
+// Games choose which attributes to expose and format their values and units.
+struct HeldItemRange { float current, minimum, maximum; };
+struct HeldItemStat {
+    std::string_view label;
+    std::string value;
+    std::optional<HeldItemRange> range{};
+};
+struct HeldItemPanelArea {
+    float rightInset, top, width, bottomLimit;
+};
+struct HeldItemPanel {
+    static constexpr std::size_t maxRows = 4;
+    DrawList::TextStyle face = DrawList::TextStyle::modern;
+    Color title{.97F,.97F,.97F,1.F}, label{.81F,.81F,.81F,1.F}, value{.97F,.97F,.97F,1.F};
+    Color meter{.68F,.57F,.83F,1.F};
+    // Read-only HUD. The host passes no item when nothing is equipped. The
+    // component never queries inventory or stores references across frames.
+    void draw(DrawList &, Viewport, HeldItemPanelArea, std::string_view itemName,
+              std::span<const HeldItemStat>) const;
 };
 
 struct BagItemView {
@@ -148,6 +177,10 @@ class MapPanel {
 struct ActionSlotView {
     std::string_view keyLabel, name;
     std::optional<ActionId> action;
+    bool invokeOnly{}; // Dispatch without changing the held/selected slot.
+    bool active{};
+    std::optional<float> cooldownRemaining{}; // Normalized, presentation only.
+    bool insufficientResource{};
 };
 
 class ActionBar {
@@ -157,7 +190,7 @@ class ActionBar {
     explicit ActionBar(std::size_t count = defaultSlots);
     [[nodiscard]] std::size_t slot_count() const noexcept { return count_; }
     [[nodiscard]] std::size_t selected_slot() const noexcept { return selected_; }
-    void move_selection(int step, Press press = {});
+    void move_selection(int step, Press press = {}, std::span<const ActionSlotView> slots = {});
     [[nodiscard]] std::optional<ActivateAction> click(Viewport viewport, std::span<const ActionSlotView> slots,
                                                        Vec3 pointer, float bottomInset = 14.F, Press press = {});
     void draw(DrawList &draw, Viewport viewport, std::span<const ActionSlotView> slots,
@@ -168,6 +201,27 @@ class ActionBar {
 
   private:
     std::size_t count_, selected_{};
+};
+
+struct AbilityBadgeView {
+    UiIcon icon;
+    std::string_view keyLabel, name, detail;
+    bool active{};
+    std::optional<float> cooldownRemaining{}; // Normalized, presentation only.
+    bool insufficientResource{};
+};
+
+// A standalone shortcut display; never occupies a hotbar slot or dispatches
+// gameplay. Pass a screen-space pointer only while UI hover is enabled.
+struct AbilityBadge {
+    static constexpr float width = 46.F, height = 53.F;
+    Color activeInk{.82F,.73F,.98F,1.F};
+    DrawList::TextStyle face = DrawList::TextStyle::modern;
+    [[nodiscard]] static std::optional<Vec3> beside_action_bar(Viewport, const ActionBar &,
+                                                               float bottomInset = 14.F) noexcept;
+    [[nodiscard]] static bool contains(Viewport, std::optional<Vec3> origin, Vec3 pointer) noexcept;
+    void draw(DrawList &, Viewport, std::optional<Vec3> origin, const AbilityBadgeView &,
+              std::optional<Vec3> pointer = {}) const;
 };
 
 struct ExperienceBarView {

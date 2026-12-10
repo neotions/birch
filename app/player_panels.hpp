@@ -118,14 +118,29 @@ struct VitalsButton {
     }
 };
 
+inline constexpr float vitalsButtonInset = 9.F, vitalsButtonIcon = 16.F, vitalsButtonIconGap = 6.F;
+inline constexpr float vitalsButtonTextX = vitalsButtonInset + vitalsButtonIcon + vitalsButtonIconGap;
+inline constexpr float vitalsButtonScale = 1.3F;
+
 inline std::array<VitalsButton, 2> vitals_buttons(PlayerUiVisibility visible, float viewportWidth) {
-    const auto half = (vitalsWidth - vitalsGap) * .5F;
-    const auto x = std::max(vitalsX, viewportWidth - vitalsX - vitalsWidth);
-    constexpr auto y = vitalsY;
-    return {{{PlayerPanel::map, ui::UiIcon::map, "Map (m)", x, y,
-              visible.map ? (visible.bag ? half : vitalsWidth) : 0.F},
-             {PlayerPanel::bag, ui::UiIcon::bag, "Bag (b)", x + (visible.map ? half + vitalsGap : 0.F), y,
-              visible.bag ? (visible.map ? half : vitalsWidth) : 0.F}}};
+    DrawList measure;
+    measure.text_style = DrawList::TextStyle::modern;
+    std::array<VitalsButton, 2> buttons{{
+        {PlayerPanel::map, ui::UiIcon::map, "Map (m)", 0.F, vitalsY, 0.F},
+        {PlayerPanel::bag, ui::UiIcon::bag, "Bag (b)", 0.F, vitalsY, 0.F},
+    }};
+    const std::array enabled{visible.map, visible.bag};
+    float right = viewportWidth - vitalsX;
+    // Draw and hit-test use the same intrinsic widths and right alignment.
+    for (std::size_t i = buttons.size(); i-- > 0;) {
+        if (!enabled[i])
+            continue;
+        auto &button = buttons[i];
+        button.w = vitalsButtonTextX + measure.text_width(button.label, vitalsButtonScale) + vitalsButtonInset;
+        button.x = right - button.w;
+        right = button.x - vitalsGap;
+    }
+    return buttons;
 }
 
 inline std::optional<PlayerPanel> vitals_panel_at(PlayerPanel active, PlayerUiVisibility visible,
@@ -215,9 +230,17 @@ inline void draw_health_bar(DrawList &ui, float x, float y, float width, const W
                    label, current, maximum, {.81F, .38F, .32F, 1.F});
 }
 
+struct ResourceMeter {
+    std::string_view label;
+    AbilityResource pool;
+    Color fill;
+};
+
 inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPlay &play, PlayerUiVisibility visible,
                                const std::optional<TerrainToolView> &tool, PlayerPanel active,
-                               std::optional<Vec3> pointer = {}, bool showItemBattery = false) {
+                               std::optional<Vec3> pointer = {}, bool showItemBattery = false,
+                               std::span<const ui::TimedStatusView> activeStatuses = {},
+                               std::optional<ResourceMeter> resource = {}) {
     const auto effects = play.player_effects();
     constexpr float inset = 9.F, inner = vitalsWidth - 2.F * inset, x = vitalsX + inset;
     float y = vitalsY;
@@ -230,10 +253,19 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
         return labelY;
     };
     draw_health_bar(ui, x, card(), inner, play);
+    if (resource) {
+        const auto [current, maximum] = resource->pool;
+        const auto value = std::to_string(current) + "/" + std::to_string(maximum);
+        draw_value_bar(ui, x, card(), inner, resource->label, value, static_cast<float>(current),
+                       static_cast<float>(maximum), resource->fill);
+    }
     const auto timer = [&](std::string_view title, GrowthTick current, GrowthTick total, Color color) {
         draw_value_bar(ui, x, card(), inner, title, seconds_label(current) + "/" + seconds_label(total) + "s",
                        static_cast<float>(current), static_cast<float>(total), color);
     };
+    for (const auto &status : activeStatuses)
+        if (!status.name.empty() && status.remaining > 0 && status.duration > 0)
+            timer(status.name, std::min(status.remaining, status.duration), status.duration, status.fill);
     if (show_breath_card(play))
         timer("Breath", play.breath_ticks(), play.breath_capacity_ticks(), {.36F, .74F, .86F, 1.F});
     for (const auto &effect : effects) {
@@ -266,8 +298,8 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
         if (active == button.panel || (pointer && button.contains(*pointer)))
             hud_rounded_fill(ui, button.x + 1.F, button.y + 1.F, button.w - 2.F, vitalsButtonHeight - 2.F,
                              6.F, ui_neutral(.38F, .38F));
-        ui::draw_icon(ui, button.icon, button.x + 9.F, button.y + 7.F, 16.F);
-        ui.text(button.x + 31.F, button.y + 10.F, std::string(button.label), 1.3F, ui_neutral(.93F, 1.F));
+        ui::draw_icon(ui, button.icon, button.x + vitalsButtonInset, button.y + 7.F, vitalsButtonIcon);
+        ui.text(button.x + vitalsButtonTextX, button.y + 10.F, std::string(button.label), vitalsButtonScale, ui_neutral(.93F, 1.F));
     }
     if (play.player_dead() && play.definition().has_test_fixtures()) {
         const float top = y;

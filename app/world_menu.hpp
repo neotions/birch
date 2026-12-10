@@ -140,7 +140,8 @@ inline constexpr std::array realmModes{
     DemoWorldChoice{std::nullopt, "Tideglass Atoll", "Lagoon, sea arch, lighthouse and glider", false, true},
 };
 inline constexpr float realmStep = 54.F, settingsStep = 36.F;
-inline constexpr int settingRows = 18;
+inline constexpr int settingRows = 20;
+inline constexpr int showCoordinatesRow = 16, showGameTimeRow = 17;
 inline constexpr int antialiasingRow = 15;
 inline constexpr std::array antialiasingChoices{Antialiasing::off, Antialiasing::msaa2,
                                                Antialiasing::msaa4, Antialiasing::msaa8};
@@ -151,7 +152,8 @@ inline constexpr std::array settingKeys{
     SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1,  SDL_SCANCODE_2,  SDL_SCANCODE_3, SDL_SCANCODE_4,
     SDL_SCANCODE_5,      SDL_SCANCODE_F6, SDL_SCANCODE_F7, SDL_SCANCODE_6,
     SDL_SCANCODE_7,      SDL_SCANCODE_8, SDL_SCANCODE_9,  SDL_SCANCODE_0, SDL_SCANCODE_F11,
-    SDL_SCANCODE_I, SDL_SCANCODE_F2, SDL_SCANCODE_F8, SDL_SCANCODE_DELETE};
+    SDL_SCANCODE_I, SDL_SCANCODE_F2, SDL_SCANCODE_C, SDL_SCANCODE_T,
+    SDL_SCANCODE_F8, SDL_SCANCODE_DELETE};
 static_assert(settingKeys.size() == settingRows);
 
 inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
@@ -561,9 +563,11 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     }
     const auto menu = settings_layout(renderer);
     menu_panel(ui, menu, "Paused", title);
-    constexpr float dateSize = 2.F;
-    const auto dateX = MenuLayout::panelWidth - 22.F - ui.text_width(worldDate, dateSize);
-    menu_text(ui, menu, dateX, 24.F, worldDate, dateSize, menuAccent);
+    if (settings.showGameTime) {
+        constexpr float dateSize = 2.F;
+        const auto dateX = MenuLayout::panelWidth - 22.F - ui.text_width(worldDate, dateSize);
+        menu_text(ui, menu, dateX, 24.F, worldDate, dateSize, menuAccent);
+    }
     const int hovered = menu_hover(menu, renderer);
     auto row = [&](int index, std::string_view label, std::string_view key, std::string value = {},
                    bool select = false) {
@@ -607,8 +611,10 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     if (actual != (1 << aa))
         aaLabel += actual == 1 ? " (off active)" : " (" + std::to_string(actual) + "x active)";
     row(antialiasingRow, "Anti-aliasing", "F2", std::move(aaLabel), true);
-    row(16, standalone ? "Quit game" : "Return to Main Menu", "F8");
-    row(17, "Reset preferences", "Del");
+    row(showCoordinatesRow, "Show Coordinates", "C", settings.showCoordinates ? "On" : "Off");
+    row(showGameTimeRow, "Show Game Time", "T", settings.showGameTime ? "On" : "Off");
+    row(18, standalone ? "Quit game" : "Return to Main Menu", "F8");
+    row(19, "Reset preferences", "Del");
 
     std::string hint = title == mode_name(WorldMode::mini)
                            ? "Mini stays four columns"

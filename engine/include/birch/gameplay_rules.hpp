@@ -40,6 +40,16 @@ class GameplayRules {
             throw std::invalid_argument("Missing hit confirmation handler");
         hitConfirmed_.push_back(std::move(handler));
     }
+    void onAbilityCommitted(Handler<AbilityCommitted> handler) {
+        if (!handler)
+            throw std::invalid_argument("Missing ability-committed handler");
+        abilities_.push_back(std::move(handler));
+    }
+    void onHitAbsorbed(Handler<HitAbsorbed> handler) {
+        if (!handler)
+            throw std::invalid_argument("Missing hit-absorbed handler");
+        hitAbsorbed_.push_back(std::move(handler));
+    }
     void onItemUsed(Handler<ItemUsed> handler) {
         if (!handler)
             throw std::invalid_argument("Missing item-used handler");
@@ -110,6 +120,15 @@ class GameplayRules {
         for (const auto &handler : hitConfirmed_)
             handler(entities, event, commands);
     }
+    void collect(const EntityRegistry &entities, const AbilityCommitted &event, Commands &commands) const {
+        if (entities.alive(event.actor))
+            for (const auto &handler : abilities_)
+                handler(entities, event, commands);
+    }
+    void collect(const EntityRegistry &entities, const HitAbsorbed &event, Commands &commands) const {
+        for (const auto &handler : hitAbsorbed_)
+            handler(entities, event, commands);
+    }
     void collect(const EntityRegistry &entities, const ItemUsed &event, Commands &commands) const {
         if (entities.alive(event.actor))
             for (const auto &handler : itemUsed_)
@@ -140,6 +159,8 @@ class GameplayRules {
     std::vector<Handler<EntityInteracted>> interactions_;
     std::vector<Handler<ItemUsed>> itemUsed_;
     std::vector<Handler<EntityHitConfirmed>> hitConfirmed_;
+    std::vector<Handler<AbilityCommitted>> abilities_;
+    std::vector<Handler<HitAbsorbed>> hitAbsorbed_;
     std::vector<Handler<ObjectiveChanged>> objectiveChanged_;
     std::vector<Handler<WorldItemPickedUp>> worldItemPickedUp_;
     std::vector<Handler<ItemResourceDepleted>> itemDepleted_;

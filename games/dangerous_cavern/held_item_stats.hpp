@@ -1,0 +1,93 @@
+#pragma once
+
+#include "../birch_demo/dangerous_items.hpp"
+#include "birch/ui_components.hpp"
+
+#include <cstdio>
+
+namespace dangerous_cavern {
+
+struct HeldItemStats {
+    std::string_view name;
+    std::array<birch::ui::HeldItemStat, 3> rows{};
+    std::size_t count{};
+
+    [[nodiscard]] std::span<const birch::ui::HeldItemStat> view() const noexcept {
+        return std::span{rows}.first(count);
+    }
+};
+
+// Cavern decides what is meaningful to show. The engine still owns equipment
+// and live attributes; a consumed potion's finishing animation is not a held item.
+[[nodiscard]] inline std::optional<HeldItemStats>
+held_item_stats(const birch::WorldPlay &play, const birch_demo::DangerousItems &items,
+                std::size_t selectedSlot, float swordDamageScale = 1.F) {
+    using namespace birch_demo;
+    using namespace birch_demo::dangerous_item_detail;
+    const auto kind = items.slot_kind(selectedSlot);
+    const auto owned = items.request_for_slot(play, selectedSlot);
+    if (!kind || !owned || play.player_dead() || owned->item != play.equipped_world_item())
+        return {};
+    const auto *attributes = play.world_item_attributes(owned->item);
+    if (!attributes)
+        return {};
+
+    HeldItemStats stats{items.slot_name(selectedSlot)};
+    const auto variant = items.slot_variant(selectedSlot);
+    const auto add = [&](std::string_view label, std::string value,
+                         std::optional<birch::ui::HeldItemRange> range = {}) {
+        stats.rows.at(stats.count++) = {label, std::move(value), range};
+    };
+    const auto number = [&add](std::string_view label, double value, const char *unit, int decimals = 0) {
+        char out[32]{};
+        std::snprintf(out, sizeof(out), "%.*f%s", decimals, value, unit);
+        add(label, out);
+    };
+    const auto damage = [&](float base) {
+        number("Damage", base * (variant ? variant->damageScale : 1.F) * (items.damage_boost_seconds(play) > 0.F ? damageBoostMultiplier : 1.F), "");
+    };
+    const auto cast = [&](std::string_view label, birch::GrowthTick ticks) {
+        number(label, 1000.0 * static_cast<double>(ticks) / birch::kWorldTicksPerSecond, " ms");
+    };
+    switch (*kind) {
+    case DangerousItem::wand:
+        damage(wandBaseDamage);
+        cast("Cast time", wandCastTicks);
+        if (variant && variant->onDamage)
+            add("On hit", "25% freeze / 2 s");
+        else
+            number("Range", wandBoltRange * (variant ? variant->rangeScale : 1.F), " m");
+        break;
+    case DangerousItem::bow:
+        damage(bowBaseDamage);
+        cast("Draw time", bowDrawTicks);
+        if (variant)
+            number("Range", wandBoltRange * variant->rangeScale, " m");
+        break;
+    case DangerousItem::sword:
+        damage(swordBaseDamage * swordDamageScale);
+        number("Reach", swordReach * (variant ? variant->rangeScale : 1.F), " m", 2);
+        break;
+    case DangerousItem::torch:
+        add("Flame", attributes->effective<bool>(lit).value_or(false) ? "Lit" : "Unlit");
+        number("Light radius", torchRadius, " m");
+        break;
+    case DangerousItem::healingPotion:
+    case DangerousItem::damagePotion:
+        if (*kind == DangerousItem::healingPotion) {
+            number("Restores", potionHealing, " HP");
+        } else {
+            number("Damage bonus", 100.0 * (damageBoostMultiplier - 1.0), "%");
+            number("Duration", static_cast<double>(damageBoostSeconds), " s");
+        }
+        if (const auto servings = attributes->scalar_range(serving)) {
+            add("Servings", std::to_string(servings->current) + " / " + std::to_string(servings->maximum),
+                birch::ui::HeldItemRange{static_cast<float>(servings->current),
+                    static_cast<float>(servings->minimum), static_cast<float>(servings->maximum)});
+        }
+        break;
+    }
+    return stats;
+}
+
+} // namespace dangerous_cavern

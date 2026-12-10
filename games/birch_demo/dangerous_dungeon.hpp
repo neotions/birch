@@ -69,6 +69,8 @@ struct EnemySpec {
     Mob kind;
     Vec3 feet;
     float yaw = -1.26F;
+    bool superior{};
+    float intensity = 1.F;
 };
 // Individually authored stations in deck order. There is no "all mobs in
 // world" gate; group ranges below reference exactly these occupants.

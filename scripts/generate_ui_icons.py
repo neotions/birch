@@ -8,26 +8,28 @@ import re
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ICONS = ("map", "backpack", "arrow-up", "waves", "layers-2")
+ICONS = ("map", "backpack", "arrow-up", "waves", "layers-2", "shield", "flame", "sword")
 ASSETS = ROOT / "engine/assets/ui/lucide"
 OUTPUT = ROOT / "engine/src/lucide_paths.inl"
 TOKEN = re.compile(r"[A-Za-z]|[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
 ARITY = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "A": 7, "Z": 0}
 
 
-def circle_arc(start, end, radius, sweep):
-    """These assets only use small, unrotated circular arcs."""
+def circle_arc(start, end, radius, large, sweep):
+    """These assets only use unrotated circular arcs."""
     delta = end - start
     chord = abs(delta)
     if chord == 0:
         return
     radius = max(chord / 2, radius)
     direction = 1 if sweep else -1
-    center = (start + end) / 2 + direction * 1j * (delta / chord) * math.sqrt(
+    center_side = -direction if large else direction
+    center = (start + end) / 2 + center_side * 1j * (delta / chord) * math.sqrt(
         radius * radius - chord * chord / 4
     )
     angle = math.atan2((start - center).imag, (start - center).real)
-    turn = direction * 2 * math.asin(min(1, chord / (2 * radius)))
+    minor_angle = 2 * math.asin(min(1, chord / (2 * radius)))
+    turn = direction * (math.tau - minor_angle if large else minor_angle)
     for index in range(1, 6):
         at = angle + turn * index / 6
         yield center + radius * complex(math.cos(at), math.sin(at))
@@ -79,14 +81,30 @@ def path_segments(source):
             )
         else:
             radius, ry, rotation, large, sweep, x, y = values
-            if radius != ry or radius <= 0 or rotation or large or sweep not in (0, 1):
+            if radius != ry or radius <= 0 or rotation or large not in (0, 1) or sweep not in (0, 1):
                 raise ValueError("Unsupported arc in pinned SVG")
-            points = circle_arc(current, origin + complex(x, y), radius, bool(sweep))
+            points = circle_arc(current, origin + complex(x, y), radius, bool(large), bool(sweep))
 
         for point in points:
             if abs(point - current) > 1e-6:
                 yield current, point
             current = point
+
+
+def element_segments(element, ns):
+    attributes = element.attrib
+    if element.tag == ns + "path" and set(attributes) == {"d"}:
+        return path_segments(attributes["d"])
+    if element.tag == ns + "polyline" and set(attributes) == {"points"}:
+        coords = [float(value) for value in re.split(r"[\s,]+", attributes["points"].strip())]
+        if len(coords) < 4 or len(coords) % 2:
+            raise ValueError("Incomplete SVG polyline")
+        points = [complex(x, y) for x, y in zip(coords[::2], coords[1::2])]
+        return zip(points, points[1:])
+    if element.tag == ns + "line" and set(attributes) == {"x1", "y1", "x2", "y2"}:
+        return ((complex(float(attributes["x1"]), float(attributes["y1"])),
+                 complex(float(attributes["x2"]), float(attributes["y2"]))),)
+    raise ValueError(f"Unsupported SVG element: {element.tag}")
 
 
 def bake():
@@ -98,10 +116,8 @@ def bake():
         if svg.tag != ns + "svg" or svg.get("viewBox") != "0 0 24 24" or svg.get("stroke-width") != "2":
             raise ValueError(f"Unexpected Lucide SVG geometry: {name}")
         lines.append("inline constexpr IconSegment " + name.replace("-", "_") + "[] = {")
-        for path in svg:
-            if path.tag != ns + "path" or set(path.attrib) != {"d"}:
-                raise ValueError(f"Unsupported SVG element in {name}")
-            for start, end in path_segments(path.attrib["d"]):
+        for element in svg:
+            for start, end in element_segments(element, ns):
                 values = (start.real, start.imag, end.real, end.imag)
                 if not all(math.isfinite(n) and 1 <= n <= 23 for n in values):
                     raise ValueError(f"Icon stroke exceeds viewBox: {name}")

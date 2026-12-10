@@ -27,7 +27,7 @@ inline void award_combat_experience(birch::WorldPlay &play,
 
 inline constexpr std::string_view packName = "dangerous-cavern.birchpack";
 // Bump when authored cells, materials or terrain views change.
-inline constexpr std::uint64_t packRevision = 0x00000005U;
+inline constexpr std::uint64_t packRevision = 0x00000007U;
 
 inline birch::WorldDefinition load(const std::filesystem::path &path) {
     return birch::mount_world_pack(path, birch::WorldDefinition{world()},

@@ -29,11 +29,11 @@ inline constexpr std::array sword{
     Part{{0,-.026F,0},{.080F,.040F,.062F},brass},
     Part{{0,.045F,0},{.050F,.125F,.050F},linen},
     Part{{0,.116F,0},{.21F,.042F,.065F},brass},
-    Part{{0,.335F,0},{.096F,.42F,.035F},iron},
-    Part{{-.052F,.32F,0},{.014F,.38F,.027F},edge},
-    Part{{.052F,.32F,0},{.014F,.38F,.027F},edge},
-    Part{{0,.566F,0},{.065F,.047F,.032F},edge},
-    Part{{0,.598F,0},{.039F,.027F,.021F},edge},
+    Part{{0,.335F,0},{.096F,.42F,.035F},iron,{.80F,.52F,.26F,1.F}},
+    Part{{-.052F,.32F,0},{.014F,.38F,.027F},edge,{1.F,.89F,.63F,1.F}},
+    Part{{.052F,.32F,0},{.014F,.38F,.027F},edge,{1.F,.89F,.63F,1.F}},
+    Part{{0,.566F,0},{.065F,.047F,.032F},edge,{1.F,.89F,.63F,1.F}},
+    Part{{0,.598F,0},{.039F,.027F,.021F},edge,{1.F,.89F,.63F,1.F}},
 };
 inline constexpr Color coolGlass{.41F,.62F,.59F,1.F}, lightGlass{.72F,.89F,.81F,1.F},
                        green{.25F,.86F,.43F,1.F}, cork{.70F,.52F,.35F,1.F},
@@ -96,7 +96,8 @@ inline Color color(const Part &part, float glow) noexcept {
 
 inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
                                     float width, float height, float fov,
-                                    const birch_demo::DangerousHeldPose &pose) {
+                                    const birch_demo::DangerousHeldPose &pose,
+                                    float powerStrikeGlow = 0.F) {
     using namespace dangerous_item_visual;
     if (!(width > 0.F && height > 0.F && fov > 0.F && fov < 180.F))
         return;
@@ -106,14 +107,32 @@ inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
     };
     scratch.vertices.clear();
     const auto model = parts(pose.kind);
+    // Held geometry already uses the unlit foreground pass. Animate blade color
+    // without adding scene light, changing the blade silhouette, or washing the HUD.
+    const float glow = pose.kind == DangerousItem::sword
+        ? std::clamp(powerStrikeGlow, 0.F, 1.F) : pose.glow;
     for (std::size_t n = 0; n < model.size(); ++n) {
-        const auto &part = model[n];
+        auto part = model[n];
+        if (pose.accent && ((pose.kind == DangerousItem::wand && n >= 2U) ||
+                            (pose.kind == DangerousItem::sword && n >= 3U) ||
+                            (pose.kind == DangerousItem::bow && n >= 3U))) {
+            const auto accent = *pose.accent;
+            const auto tone = .50F + .07F * static_cast<float>(n % 5U);
+            part.cold = {accent.r * tone, accent.g * tone, accent.b * tone, 1.F};
+            part.hot = {std::lerp(accent.r,1.F,.5F), std::lerp(accent.g,1.F,.5F),
+                        std::lerp(accent.b,1.F,.5F),1.F};
+        }
         if (pose.kind == DangerousItem::torch && n >= 4 && pose.glow < .03F)
             continue;
         auto size = part.size;
+        if (pose.accent && pose.kind == DangerousItem::sword && n >= 3U) {
+            // A broad cleaver profile maintains the base sword's contact height.
+            size.x *= 1.28F;
+            part.center.x *= 1.28F;
+        }
         if (pose.kind == DangerousItem::torch && n >= 4)
             size = size * (.78F + .24F * pose.glow);
-        scratch.box(part.center - size * .5F, size, color(part, pose.glow));
+        scratch.box(part.center - size * .5F, size, color(part, glow));
     }
     if (pose.kind == DangerousItem::bow) {
         constexpr Color string{.83F,.74F,.57F,1.F};

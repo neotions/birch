@@ -157,33 +157,20 @@ class WorldMap {
         return make_view(player, facing, visibleMarkers_);
     }
 
-    void draw_minimap(DrawList &draw, ui::Viewport viewport, Vec3 feet, Vec3 facing,
-                      std::span<const WorldMapObjective> objectives = {}, std::string_view location = {}) const {
-        constexpr float margin = 14.F, top = 80.F, pad = 6.F, header = 20.F;
+    std::optional<float> draw_minimap(DrawList &draw, ui::Viewport viewport, Vec3 feet, Vec3 facing,
+                      std::span<const WorldMapObjective> objectives = {}) const {
+        constexpr float margin = 14.F, top = 80.F, pad = 6.F;
         // Keep clear of the left vitals column, the right Map/Bag controls and
         // the bottom action bar, rather than squeezing labels into tiny views.
         const auto side = std::min({154.F, viewport.width - 254.F, viewport.height - 188.F});
         const auto player = region_.fraction(feet);
         if (region_.cells <= 0 || side < 88.F || !std::isfinite(viewport.width) ||
             !std::isfinite(viewport.height) || !finite_map_point(player))
-            return;
+            return {};
 
         const float x = viewport.width - margin - pad - side;
-        constexpr float y = top + header;
-        ui::hud_card(draw, x - pad, top, side + 2.F * pad, side + header + pad);
-        constexpr auto text = ui::ui_neutral(.90F, 1.F);
-        const auto savedStyle = draw.text_style;
-        draw.text_style = DrawList::TextStyle::modern;
-        draw.text(x, top + 6.F, "Local map", 1.1F, text);
-        draw.text(x + side - draw.text_width("N ^", 1.1F), top + 6.F, "N ^", 1.1F, text);
-        if (!location.empty()) {
-            const auto label = std::string(location);
-            const auto labelY = top + header + side + pad + 5.F;
-            const auto labelScale = std::min(1.10F, 1.10F * side / std::max(1.F, draw.text_width(label, 1.10F)));
-            ui::hud_card(draw, x - pad, labelY, side + 2.F * pad, 19.F);
-            draw.text(x + (side - draw.text_width(label, labelScale)) * .5F, labelY + 5.F, label, labelScale, text);
-        }
-        draw.text_style = savedStyle;
+        constexpr float y = top + pad;
+        ui::hud_card(draw, x - pad, top, side + 2.F * pad, side + 2.F * pad);
 
         // Crop the already-sampled terrain at a local zoom. Drawing is bounded
         // at 16x16 quads regardless of world size and never calls the provider.
@@ -242,6 +229,8 @@ class WorldMap {
         triangle(border[0], border[1], border[2], contrast);
         const auto arrow = map_arrow(point, facing, 6.F);
         triangle(arrow[0], arrow[1], arrow[2], {.99F, .84F, .39F, 1.F});
+        // The host can dock another card without duplicating minimap sizing.
+        return top + side + 2.F * pad;
     }
 
   private:

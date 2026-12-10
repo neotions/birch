@@ -45,33 +45,35 @@ void append_column_section(Backend &gpu, Payload &staged, std::span<const DrawVe
 
 void Renderer::begin_terrain_column(ColumnCoord key, std::size_t vertexCount) {
     auto & i = *impl_;
-    if (i.columns.contains(key))
+    if (const auto *layer = i.active_terrain_layer(); layer && layer->columns.contains(key))
         throw std::logic_error("streamed terrain column already exists");
     Impl::TerrainColumn column(i.gpu);
     allocate_column_payload(i, column, vertexCount);
-    i.columns.emplace(key, std::move(column));
+    i.terrainLayers[i.selectedTerrainLayer].columns.emplace(key, std::move(column));
     i.streamedBytes += terrain_payload_bytes(vertexCount);
 }
 
 void Renderer::upload_terrain_section(ColumnCoord key, std::span<const DrawVertex> vertices,
                                       Vec3 center, float halfSize) {
     auto & i = *impl_;
-    append_column_section(i, i.columns.at(key), vertices, center, halfSize);
+    append_column_section(i, i.terrainLayers.at(i.selectedTerrainLayer).columns.at(key), vertices, center, halfSize);
 }
 
 void Renderer::publish_terrain_column(ColumnCoord key) {
     auto & i = *impl_;
-    auto & column = i.columns.at(key);
+    auto &layer = i.terrainLayers.at(i.selectedTerrainLayer);
+    auto &column = layer.columns.at(key);
     if (column.published || column.uploaded != column.vertexCount)
         throw std::logic_error("streamed terrain column has invalid publication state");
     column.published = true;
-    i.publishedVertices += column.vertexCount;
+    layer.publishedVertices += column.vertexCount;
 }
 
 void Renderer::begin_terrain_replacement(ColumnCoord key, std::size_t vertexCount) {
     auto & i = *impl_;
-    const auto it = i.columns.find(key);
-    if (it == i.columns.end() || !it->second.published || it->second.replacement)
+    auto &layer = i.terrainLayers.at(i.selectedTerrainLayer);
+    const auto it = layer.columns.find(key);
+    if (it == layer.columns.end() || !it->second.published || it->second.replacement)
         throw std::logic_error("replacement needs a published column with no staged edit");
     // Never insert this payload into the draw traversal. The old ranges and
     // buffer stay live while the owner's upload budget spans multiple frames.
@@ -84,7 +86,7 @@ void Renderer::begin_terrain_replacement(ColumnCoord key, std::size_t vertexCoun
 void Renderer::upload_terrain_replacement_section(ColumnCoord key, std::span<const DrawVertex> vertices,
                                                   Vec3 center, float halfSize) {
     auto & i = *impl_;
-    auto & candidate = i.columns.at(key).replacement;
+    auto & candidate = i.terrainLayers.at(i.selectedTerrainLayer).columns.at(key).replacement;
     if (!candidate)
         throw std::logic_error("terrain replacement was not staged");
     append_column_section(i, *candidate, vertices, center, halfSize);
@@ -92,8 +94,11 @@ void Renderer::upload_terrain_replacement_section(ColumnCoord key, std::span<con
 
 void Renderer::publish_terrain_replacement(ColumnCoord key) noexcept {
     auto & i = *impl_;
-    const auto it = i.columns.find(key);
-    if (it == i.columns.end())
+    auto *layer = i.active_terrain_layer();
+    if (!layer)
+        return;
+    const auto it = layer->columns.find(key);
+    if (it == layer->columns.end())
         return;
     auto & column = it->second;
     if (!column.replacement || column.replacement->uploaded != column.replacement->vertexCount)
@@ -106,14 +111,17 @@ void Renderer::publish_terrain_replacement(ColumnCoord key) noexcept {
     static_assert(std::is_nothrow_move_assignable_v<Impl::TerrainPayload>);
     static_cast<Impl::TerrainPayload &>(column) = std::move(*column.replacement);
     column.replacement.reset();
-    i.publishedVertices = i.publishedVertices - oldCount + column.vertexCount;
+    layer->publishedVertices = layer->publishedVertices - oldCount + column.vertexCount;
     i.streamedBytes -= terrain_payload_bytes(oldCount);
 }
 
 void Renderer::cancel_terrain_replacement(ColumnCoord key) noexcept {
     auto & i = *impl_;
-    const auto it = i.columns.find(key);
-    if (it == i.columns.end() || !it->second.replacement)
+    auto *layer = i.active_terrain_layer();
+    if (!layer)
+        return;
+    const auto it = layer->columns.find(key);
+    if (it == layer->columns.end() || !it->second.replacement)
         return;
     i.streamedBytes -= terrain_payload_bytes(it->second.replacement->vertexCount);
     it->second.replacement.reset();
@@ -121,14 +129,18 @@ void Renderer::cancel_terrain_replacement(ColumnCoord key) noexcept {
 
 void Renderer::remove_terrain_column(ColumnCoord key) noexcept {
     auto & i = *impl_;
-    const auto it = i.columns.find(key);
-    if (it == i.columns.end())
+    auto *layer = i.active_terrain_layer();
+    if (!layer)
+        return;
+    const auto it = layer->columns.find(key);
+    if (it == layer->columns.end())
         return;
     auto & column = it->second;
     if (column.replacement)
         i.streamedBytes -= terrain_payload_bytes(column.replacement->vertexCount);
     i.streamedBytes -= terrain_payload_bytes(column.vertexCount);
     if (column.published)
-        i.publishedVertices -= column.vertexCount;
-    i.columns.erase(it);
+        layer->publishedVertices -= column.vertexCount;
+    layer->columns.erase(it);
+    i.prune_terrain_layer();
 }

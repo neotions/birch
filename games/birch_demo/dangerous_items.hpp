@@ -9,6 +9,7 @@
 #include <memory>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
 
 namespace birch_demo {
 using namespace birch;
@@ -46,7 +47,9 @@ namespace dangerous_item_detail {
 inline constexpr ItemAttributeId cooling{0}, lit{1}, serving{2};
 inline constexpr GrowthTick wandCastTicks = 40; // 333.3 ms at 120 Hz.
 inline constexpr GrowthTick wandGlowFadeTicks = 24; // 200 ms of afterglow.
-inline constexpr float wandBaseDamage = 12.F;
+inline constexpr float wandBaseDamage = 12.F, bowBaseDamage = 18.F, swordBaseDamage = 36.F;
+inline constexpr float potionHealing = 42.F, damageBoostMultiplier = 1.5F, torchRadius = 12.F;
+inline constexpr GrowthTick damageBoostSeconds = 12;
 inline constexpr HitProcs attackProcs{.critical = {1500}}; // Demo policy: 15%.
 inline constexpr float wandBoltSpeed = 27.5F;
 inline constexpr float bowArrowSpeed = 19.F;
@@ -55,6 +58,9 @@ inline constexpr std::uint32_t arrowVisual = 1U; // Demo presentation tag, not a
 inline constexpr float wandBoltRange = 30.F;
 inline constexpr GrowthTick swordWindupTicks = 14;
 inline constexpr GrowthTick swordCycleTicks = 74;
+inline constexpr GrowthTick heavySwordWindup = 38;
+inline constexpr GrowthTick heavySwordCycle = 108;
+inline constexpr HitProcs heavySwordProcs{.critical = {4000}};
 inline constexpr float swordReach = 3.05F;
 inline constexpr Vec3 swordContactLocal{0.F,.46F,0.F}; // Upper third of the blade.
 inline constexpr float swordImpactPhase = static_cast<float>(
@@ -65,10 +71,14 @@ inline constexpr bool single_serving(DangerousItem kind) noexcept {
     return kind == DangerousItem::healingPotion || kind == DangerousItem::damagePotion;
 }
 
-inline WorldItemDefinition definition(DangerousItem kind) {
+inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons = false) {
     using Att = ItemAttributeSpec;
     static const auto weapon = ItemAttributeSchema::create({
         Att::boolean(cooling, "birch_demo:action_recovery", false),
+    });
+    static const auto lightWand = ItemAttributeSchema::create({
+        Att::boolean(cooling, "birch_demo:action_recovery", false),
+        Att::boolean(lit, "cavern:wand_light", false),
     });
     static const auto torch = ItemAttributeSchema::create({
         Att::boolean(lit, "birch_demo:torch_lit", false),
@@ -80,6 +90,7 @@ inline WorldItemDefinition definition(DangerousItem kind) {
     WorldItemDefinition def{
         .id = std::string(spec.id), .name = std::string(spec.name),
         .schema = weapon,
+        .emitter = {},
         .pickupHalf = {.24F, .27F, .15F},
         .pickupColor = spec.color,
     };
@@ -97,6 +108,23 @@ inline WorldItemDefinition definition(DangerousItem kind) {
             return !values.effective<bool>(cooling).value_or(true) &&
                    values.add_override(cooling, true, values.tick(), 58).has_value();
         };
+        if (alternateWeapons) {
+            def.schema = lightWand;
+            def.secondaryAction = ItemSecondaryAction{"Wandlight", 0, false};
+            def.emitter = SpotEmitter{.radius = 14.F, .color = {1.15F, .80F, 1.92F},
+                                      .outerCos = -1.F, .innerCos = -.56F, .priority = 10};
+            def.light = [](const ItemInstanceAttributes &values, SpotEmitter emitter) noexcept {
+                emitter.enabled = values.effective<bool>(lit).value_or(false);
+                return emitter;
+            };
+            def.stow = [](ItemInstanceAttributes &values) noexcept { (void)values.set(lit, false); };
+            def.action = [](ItemInstanceAttributes &values, WorldItemAction action) noexcept {
+                if (action == WorldItemAction::secondary)
+                    return values.set(lit, !values.base<bool>(lit).value_or(false));
+                return !values.effective<bool>(cooling).value_or(true) &&
+                       values.add_override(cooling, true, values.tick(), 58).has_value();
+            };
+        }
         break;
     case DangerousItem::bow:
         def.requiresAim = true;
@@ -119,6 +147,15 @@ inline WorldItemDefinition definition(DangerousItem kind) {
                    values.add_override(cooling, true, values.tick(),
                                        swordCycleTicks - swordWindupTicks).has_value();
         };
+        if (alternateWeapons) {
+            def.secondaryAction = ItemSecondaryAction{"Heavy Swing", heavySwordWindup, true};
+            def.action = [](ItemInstanceAttributes &values, WorldItemAction action) noexcept {
+                const auto recovery = action == WorldItemAction::secondary
+                    ? heavySwordCycle-heavySwordWindup : swordCycleTicks-swordWindupTicks;
+                return !values.effective<bool>(cooling).value_or(true) &&
+                       values.add_override(cooling, true, values.tick(), recovery).has_value();
+            };
+        }
         break;
     case DangerousItem::healingPotion:
     case DangerousItem::damagePotion:
@@ -134,7 +171,7 @@ inline WorldItemDefinition definition(DangerousItem kind) {
         def.stow = [](ItemInstanceAttributes &values) noexcept { (void)values.set(lit, false); };
         // The current held-light slot is a spotlight. An almost-undirected
         // cone falls off only behind the hand, making a pool, not a beam.
-        def.emitter = SpotEmitter{.radius = 12.F, .color = {2.26F, 1.28F, .55F},
+        def.emitter = SpotEmitter{.radius = torchRadius, .color = {2.26F, 1.28F, .55F},
                                   .outerCos = -1.F, .innerCos = -.76F, .priority = 10};
         def.light = [](const ItemInstanceAttributes &values, SpotEmitter emitter) noexcept {
             emitter.enabled = values.effective<bool>(lit).value_or(false);
@@ -218,6 +255,19 @@ inline Vec3 rotate(Vec3 p, Vec3 angles) noexcept {
 }
 } // namespace dangerous_item_detail
 
+// An opt-in game alias keeps the action timing, mesh and interaction rules
+// of its base item. Definitions and per-hit behavior remain game-owned.
+struct DangerousWeaponVariant {
+    DangerousItem base;
+    std::size_t slot;
+    std::string_view id, name, castLabel;
+    Color accent;
+    float damageScale{1.F};
+    std::optional<PointLight> boltLight{};
+    void (*onDamage)(EntityRegistry &, EntityHandle, GrowthTick, std::uint64_t){};
+    float speedScale{1.F}, rangeScale{1.F};
+};
+
 struct DangerousHeldPose {
     DangerousItem kind;
     EntityHandle handle;
@@ -225,18 +275,20 @@ struct DangerousHeldPose {
     float glow{};
     float bowDraw{};
     bool bowNocked{};
+    float lampGain{};
+    std::optional<Color> accent{};
     [[nodiscard]] Vec3 transform(Vec3 local) const noexcept {
         return hand.position + dangerous_item_detail::rotate(local, hand.angles);
     }
     [[nodiscard]] std::optional<LightAttachmentPose> light(Vec3 eye, Vec3 aim) const noexcept {
-        if (kind != DangerousItem::torch)
+        if (kind != DangerousItem::torch && kind != DangerousItem::wand)
             return {};
         const auto f = normalized(aim);
         auto r = normalized(cross(Vec3{0.F, 1.F, 0.F}, f));
         if (r == Vec3{}) r = {1.F, 0.F, 0.F};
         const auto u = cross(f, r);
         const auto tip = transform({0.F, .46F, 0.F});
-        return LightAttachmentPose{handle, eye + r * tip.x + u * tip.y + f * tip.z, f, u, glow};
+        return LightAttachmentPose{handle, eye + r * tip.x + u * tip.y + f * tip.z, f, u, kind == DangerousItem::wand ? lampGain : glow};
     }
 };
 
@@ -246,17 +298,45 @@ class DangerousItems {
     // game owns the eligible hit regions; presentation never registers one.
     using Targets = std::function<std::span<const HitBox>()>;
 
+    using Placements = std::array<Vec3, dangerousItemSpecs.size()>;
+    struct AttackModifier {
+        float damageScale = 1.F;
+        std::optional<EffectDefinition> onHit{};
+        std::optional<PointLight> projectileLight{};
+        std::optional<Color> projectileColor{};
+        std::optional<HitProcs> swordProcs{};
+        std::function<void()> afterSwordDamage{};
+    };
+    using ModifyAttack = std::function<AttackModifier(DangerousItem)>;
+
     explicit DangerousItems(WorldPlay &play, Vec3 pickupOrigin, Targets targets = {})
-        : state_(std::make_shared<State>()) {
+        : DangerousItems(play, row_placements(pickupOrigin), std::move(targets)) {}
+
+    explicit DangerousItems(WorldPlay &play, const Placements &placements, Targets targets = {},
+                            ModifyAttack modify = {}, bool alternateWeapons = false,
+                            std::span<const DangerousWeaponVariant> variants = {}, bool placeStarter = true)
+        : state_(std::make_shared<State>()), variants_(variants.begin(), variants.end()) {
+        for (const auto &variant : variants_) {
+            if (at_slot(variant.slot) || variant.slot >= 10 || variant.id.empty())
+                throw std::logic_error("Invalid weapon variant slot");
+            auto definition = dangerous_item_detail::definition(variant.base, alternateWeapons);
+            definition.id = variant.id;
+            definition.name = variant.name;
+            definition.castLabel = variant.castLabel;
+            definition.pickupColor = variant.accent;
+            if (variant.boltLight && definition.emitter)
+                definition.emitter->color = variant.boltLight->color;
+            if (!play.register_world_item(std::move(definition)))
+                throw std::logic_error("Could not register weapon variant");
+        }
         for (std::size_t n = 0; n < dangerousItemSpecs.size(); ++n) {
             const auto &spec = dangerousItemSpecs[n];
-            const Vec3 offset{(static_cast<float>(n) - 2.F) * .70F, 0.F, 0.F};
-            if (!play.register_world_item(dangerous_item_detail::definition(static_cast<DangerousItem>(n))) ||
-                !play.spawn_world_item(spec.id, pickupOrigin + offset))
+            if (!play.register_world_item(dangerous_item_detail::definition(static_cast<DangerousItem>(n), alternateWeapons)) ||
+                (placeStarter && !play.spawn_world_item(spec.id, placements[n])))
                 throw std::logic_error("Could not install Dangerous Realm starter items");
         }
         const std::weak_ptr<State> weak = state_;
-        play.on_item_used([weak, &play, targets = std::move(targets)](
+        play.on_item_used([weak, &play, targets = std::move(targets), modify = std::move(modify), alternateWeapons, variants = variants_](
                             const EntityRegistry &, const ItemUsed &event, GameplayRules::Commands &out) {
             if (event.actor != play.player_handle() || play.player_dead())
                 return;
@@ -264,10 +344,17 @@ class DangerousItems {
             if (!state)
                 return;
             const auto it = std::ranges::find(dangerousItemSpecs, event.definition, &DangerousItemSpec::id);
-            if (it == dangerousItemSpecs.end())
+            const auto variantIt = std::ranges::find(variants, event.definition, &DangerousWeaponVariant::id);
+            const auto variant = variantIt == variants.end() ? std::optional<DangerousWeaponVariant>{}
+                                                            : std::optional{*variantIt};
+            if (it == dangerousItemSpecs.end() && !variant)
                 return;
-            const auto kind = static_cast<DangerousItem>(it - dangerousItemSpecs.begin());
-            const auto amount = play.time() < state->boostUntil ? 1.5F : 1.F;
+            const auto kind = variant ? variant->base : static_cast<DangerousItem>(it - dangerousItemSpecs.begin());
+            if (alternateWeapons && kind == DangerousItem::wand &&
+                event.action == WorldItemAction::secondary)
+                return; // Wandlight is a state change, not an attack/animation restart.
+            const auto amount = play.time() < state->boostUntil
+                ? dangerous_item_detail::damageBoostMultiplier : 1.F;
             PointHit hit;
             if (kind == DangerousItem::sword) {
                 if (!event.aim)
@@ -276,15 +363,21 @@ class DangerousItems {
                 // The engine supplies the commit origin and gates the action.
                 const auto origin = event.aim->origin;
                 const auto direction = state->swordAim.value_or(event.aim->direction);
-                constexpr float reach = dangerous_item_detail::swordReach;
+                const float reach = dangerous_item_detail::swordReach * (variant ? variant->rangeScale : 1.F);
                 const auto terrain = play.terrain().solid_ray(origin, direction, reach);
                 const auto boxes = targets ? targets() : std::span<const HitBox>{};
                 const std::array exclude{event.actor};
                 hit = cast_point(origin, origin + direction * reach, HitTime::snapshot,
                                  terrain, boxes, exclude);
             }
-            out.emplace_back([state, &play, event, kind, amount, hit, targets](EntityRegistry &write) {
-                state->last = Commit{kind, event.item, play.time()};
+            out.emplace_back([state, &play, event, kind, amount, hit, targets, modify, alternateWeapons, variant](EntityRegistry &write) {
+                // Ability and item commits share the same ordered fact batch.
+                // Consume an armed attack here, not while collecting commands.
+                const auto bonus = modify ? modify(kind) : AttackModifier{};
+                const auto damageScale = amount * bonus.damageScale * (variant ? variant->damageScale : 1.F);
+                const bool heavy = alternateWeapons && kind == DangerousItem::sword &&
+                    event.action == WorldItemAction::secondary;
+                state->last = Commit{kind, event.item, play.time(), heavy};
                 ++state->serial;
                 switch (kind) {
                 case DangerousItem::bow:
@@ -293,36 +386,59 @@ class DangerousItems {
                         using namespace dangerous_item_detail;
                         const auto &aim = *event.aim;
                         const bool arrow = kind == DangerousItem::bow;
-                        const auto speed = arrow ? bowArrowSpeed : wandBoltSpeed;
-                        const std::optional<PointLight> light = arrow ? std::nullopt :
+                        const auto speed = (arrow ? bowArrowSpeed : wandBoltSpeed) * (variant ? variant->speedScale : 1.F);
+                        const auto range = wandBoltRange * (variant ? variant->rangeScale : 1.F);
+                        const std::optional<PointLight> light = arrow ? bonus.projectileLight :
+                            variant && variant->boltLight ? variant->boltLight :
                             std::optional{PointLight{{},4.1F,{1.55F,.48F,2.6F}}};
+                        const Color bolt = arrow ? bonus.projectileColor.value_or(
+                            variant ? variant->accent : Color{.85F,.73F,.54F,1.F}) :
+                            variant ? variant->accent : Color{.74F,.42F,1.F,1.F};
                         (void)play.launch_projectile({.actor = event.actor, .position = aim.origin,
                             .velocity = aim.direction * speed,
                             .acceleration = arrow ? Vec3{0.F,-2.8F,0.F} : Vec3{},
-                            .lifetime = wandBoltRange / speed,
-                            .color = arrow ? Color{.85F,.73F,.54F,1.F} : Color{.74F,.42F,1.F,1.F},
+                            .lifetime = range / speed,
+                            .color = bolt,
                             .light = light,.visualTag = arrow ? arrowVisual : 0U},
-                            targets, [actor = event.actor, damageAmount = (arrow ? 18.F : wandBaseDamage) * amount](
+                            targets, [actor = event.actor, &play, effect = bonus.onHit, variant, state,
+                                      damageAmount = (arrow ? bowBaseDamage : wandBaseDamage) * damageScale](
                                          const PointHit &impact, EntityRegistry &entities) {
-                                if (impact.status == HitStatus::target && impact.entity &&
-                                    entities.health(*impact.entity).value_or(0.F) > 0.F)
-                                    entities.applyHit(actor, *impact.entity, Attribute::health, -damageAmount, attackProcs);
+                                if (impact.status != HitStatus::target || !impact.entity)
+                                    return;
+                                const auto before = entities.health(*impact.entity);
+                                if (!before || *before <= 0.F ||
+                                    !entities.applyHit(actor, *impact.entity, Attribute::health, -damageAmount, attackProcs))
+                                    return;
+                                const auto after = entities.health(*impact.entity).value_or(0.F);
+                                // Absorbed contact does not light the target on fire.
+                                if (after > 0.F && after < *before) {
+                                    if (effect)
+                                        (void)entities.applyEffect(*impact.entity, *effect, play.time());
+                                    if (variant && variant->onDamage)
+                                        variant->onDamage(entities, *impact.entity, play.time(), ++state->variantHitSerial);
+                                }
                             });
                     }
                     break;
                 case DangerousItem::sword:
-                    if (hit.status == HitStatus::target && hit.entity &&
-                        write.health(*hit.entity).value_or(0.F) > 0.F && !play.entity_dead(*hit.entity))
-                        write.applyHit(event.actor, *hit.entity, Attribute::health,
-                                       -36.F * amount, dangerous_item_detail::attackProcs);
+                    if (hit.status == HitStatus::target && hit.entity && !play.entity_dead(*hit.entity)) {
+                        const auto before = write.health(*hit.entity).value_or(0.F);
+                        if (before > 0.F &&
+                            write.applyHit(event.actor, *hit.entity, Attribute::health,
+                                -dangerous_item_detail::swordBaseDamage * damageScale,
+                                bonus.swordProcs.value_or(heavy ? dangerous_item_detail::heavySwordProcs
+                                                              : dangerous_item_detail::attackProcs)) &&
+                            write.health(*hit.entity).value_or(before) < before && bonus.afterSwordDamage)
+                            bonus.afterSwordDamage();
+                    }
                     break;
                 case DangerousItem::healingPotion:
                     if (play.destroy_world_item(event.item))
-                        write.changeHealth(event.actor, 42.F);
+                        write.changeHealth(event.actor, dangerous_item_detail::potionHealing);
                     break;
                 case DangerousItem::damagePotion:
                     if (play.destroy_world_item(event.item))
-                        state->boostUntil = play.time() + 12U * kWorldTicksPerSecond;
+                        state->boostUntil = play.time() + dangerous_item_detail::damageBoostSeconds * kWorldTicksPerSecond;
                     break;
                 case DangerousItem::torch: break;
                 }
@@ -339,6 +455,27 @@ class DangerousItems {
     [[nodiscard]] static std::optional<ItemUseRequest> request(const WorldPlay &play, std::size_t slot) noexcept {
         const auto kind = at_slot(slot);
         return kind ? play.world_item_request(dangerous_item_spec(*kind).id) : std::nullopt;
+    }
+
+    [[nodiscard]] const DangerousWeaponVariant *slot_variant(std::size_t slot) const noexcept {
+        const auto found = std::ranges::find(variants_, slot, &DangerousWeaponVariant::slot);
+        return found == variants_.end() ? nullptr : &*found;
+    }
+    [[nodiscard]] std::optional<DangerousItem> slot_kind(std::size_t slot) const noexcept {
+        if (const auto variant = slot_variant(slot))
+            return variant->base;
+        return at_slot(slot);
+    }
+    [[nodiscard]] std::string_view slot_name(std::size_t slot) const noexcept {
+        if (const auto variant = slot_variant(slot))
+            return variant->name;
+        const auto kind = at_slot(slot);
+        return kind ? dangerous_item_spec(*kind).name : std::string_view{};
+    }
+    [[nodiscard]] std::optional<ItemUseRequest> request_for_slot(const WorldPlay &play, std::size_t slot) const noexcept {
+        if (const auto variant = slot_variant(slot))
+            return play.world_item_request(variant->id);
+        return request(play, slot);
     }
 
     [[nodiscard]] float damage_boost_seconds(const WorldPlay &play) const noexcept {
@@ -362,6 +499,20 @@ class DangerousItems {
             seen_ = state_->serial;
             seconds_ = 0.0;
         }
+        auto wand = play.world_item_request(dangerous_item_spec(DangerousItem::wand).id);
+        for (const auto &variant : variants_) {
+            if (variant.base != DangerousItem::wand)
+                continue;
+            if (const auto active = play.world_item_request(variant.id); active && active->item == play.equipped_world_item())
+                wand = active;
+        }
+        if (!wand || wand->item != play.equipped_world_item() || play.player_dead()) {
+            wandLight_.reset();
+        } else {
+            const auto *attrs = play.world_item_attributes(wand->item);
+            wandLight_.retarget(attrs && attrs->effective<bool>(dangerous_item_detail::lit).value_or(false));
+            wandLight_.advance(seconds);
+        }
         const auto torch = play.world_item_request(dangerous_item_spec(DangerousItem::torch).id);
         if (play.player_dead() || !torch || torch->item != play.equipped_world_item()) {
             torchGain_.reset();
@@ -375,13 +526,14 @@ class DangerousItems {
 
     [[nodiscard]] std::optional<DangerousHeldPose> held(const WorldPlay &play, std::size_t selectedSlot,
                                                        float subTick = 0.F) const noexcept {
-        const auto kind = at_slot(selectedSlot);
+        const auto kind = slot_kind(selectedSlot);
         if (!kind || play.player_dead())
             return {};
-        const auto active = request(play, selectedSlot);
+        const auto active = request_for_slot(play, selectedSlot);
         const auto &last = state_->last;
         const auto duration = dangerous_item_spec(*kind).seconds;
-        const bool useClip = last && last->kind == *kind && seconds_ < duration;
+        const bool useClip = last && last->kind == *kind && seconds_ < duration &&
+            (!active || last->handle == active->item);
         // A consumed potion leaves no owned entity. Its final hand motion may
         // finish in the selected slot, but cannot submit another action.
         const bool finishingDrink = useClip && dangerous_item_detail::single_serving(*kind) && !active;
@@ -404,12 +556,15 @@ class DangerousItems {
             // damage, regardless of how often the app draws the held item.
             if (active && cast && cast->item == active->item) {
                 phase = dangerous_item_detail::swordImpactPhase *
-                    (static_cast<float>(play.time() - cast->started) /
+                    ((static_cast<float>(play.time() - cast->started) + subTick) /
                      static_cast<float>(cast->completes - cast->started));
             } else if (active && last && last->kind == *kind && last->handle == active->item) {
-                const auto elapsedTicks = dangerous_item_detail::swordWindupTicks + play.time() - last->tick;
-                phase = static_cast<float>(static_cast<double>(elapsedTicks) /
-                                          (kWorldTicksPerSecond * duration));
+                const auto recovery = last->heavy ? dangerous_item_detail::heavySwordCycle -
+                    dangerous_item_detail::heavySwordWindup : dangerous_item_detail::swordCycleTicks -
+                    dangerous_item_detail::swordWindupTicks;
+                phase = std::lerp(dangerous_item_detail::swordImpactPhase, 1.F,
+                    std::clamp((static_cast<float>(play.time()-last->tick) + subTick) /
+                        static_cast<float>(recovery), 0.F, 1.F));
             } else {
                 phase = 1.F;
             }
@@ -450,25 +605,37 @@ class DangerousItems {
             glow = AnimationTrack<float>{1.F, 0.F, AnimationCurve::smooth}.sample(
                 age / static_cast<float>(dangerous_item_detail::wandGlowFadeTicks));
         }
-        return DangerousHeldPose{*kind, active ? active->item : last->handle, hand, glow,bowDraw,bowNocked};
+        const float lamp = *kind == DangerousItem::wand ? wandLight_.phase() : 0.F;
+        return DangerousHeldPose{*kind, active ? active->item : last->handle, hand,
+            std::max(glow, lamp*.84F), bowDraw, bowNocked, lamp,
+            slot_variant(selectedSlot) ? std::optional{slot_variant(selectedSlot)->accent} : std::nullopt};
     }
 
   private:
+    [[nodiscard]] static Placements row_placements(Vec3 origin) noexcept {
+        Placements result{};
+        for (std::size_t n = 0; n < result.size(); ++n)
+            result[n] = origin + Vec3{(static_cast<float>(n) - 2.F) * .70F, 0.F, 0.F};
+        return result;
+    }
+
     struct Commit {
         DangerousItem kind;
         EntityHandle handle;
         GrowthTick tick{};
+        bool heavy{};
     };
     struct State {
-        std::uint64_t serial{};
+        std::uint64_t serial{}, variantHitSerial{};
         GrowthTick boostUntil{};
         std::optional<Commit> last;
         std::optional<Vec3> swordAim;
     };
     std::shared_ptr<State> state_;
+    std::vector<DangerousWeaponVariant> variants_;
     std::uint64_t seen_{};
     double seconds_{2.0};
-    AnimationPlayback torchGain_{24.0};
+    AnimationPlayback torchGain_{24.0}, wandLight_{20.0};
     AnimationLoop flame_{.67};
 };
 

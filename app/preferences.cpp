@@ -49,6 +49,8 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
             value = static_cast<float>(integer) / 100.F;
     };
     if (key == "fps_display") asFlag(p.settings.showFps);
+    else if (key == "coordinates_display") asFlag(p.settings.showCoordinates);
+    else if (key == "game_time_display") asFlag(p.settings.showGameTime);
     else if (key == "anti_aliasing") {
         if (integer == 0) p.settings.antialiasing = Antialiasing::off;
         else if (integer == 2) p.settings.antialiasing = Antialiasing::msaa2;
@@ -89,7 +91,9 @@ PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
     const auto samples = s.antialiasing == Antialiasing::off ? 0
                        : s.antialiasing == Antialiasing::msaa2 ? 2
                        : s.antialiasing == Antialiasing::msaa4 ? 4 : 8;
-    return {{"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)}, {"day_night", number(s.dayNight)},
+    return {{"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)},
+            {"coordinates_display", number(s.showCoordinates)}, {"game_time_display", number(s.showGameTime)},
+            {"day_night", number(s.dayNight)},
             {"invert_y", number(s.invertY)}, {"mono", number(s.sound.mono)},
             {"master_percent", percent(s.sound.master)}, {"effects_percent", percent(s.sound.effects)},
             {"ambience_percent", percent(s.sound.ambience)}, {"fov_degrees", number(std::lround(p.fov))},

@@ -64,7 +64,7 @@ struct WorldSettings {
         return metres;
     }
     Antialiasing antialiasing = Antialiasing::msaa4;
-    bool showFps{true};
+    bool showFps{true}, showCoordinates{true}, showGameTime{true};
     bool dayNight = true;
     bool invertY{};
     AudioLevels sound;

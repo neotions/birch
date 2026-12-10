@@ -292,6 +292,41 @@ const menu_font::Glyph *uiGlyph(unsigned char ch, DrawList::TextStyle style) {
 }
 } // namespace
 
+bool load_local_ui_font_atlas(const std::filesystem::path &file) {
+    if (localFont)
+        return true;
+    auto atlas = std::make_unique<LocalFontAtlas>();
+    constexpr std::string_view magic = "BIRCHPF1"; // scripts/generate_ui_font.py --private
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    constexpr std::size_t glyphBytes = 9;
+    if (!in || in.tellg() != static_cast<std::streamoff>(
+            magic.size() + glyphBytes * atlas->glyphs.size() + atlas->coverage.size()))
+        return false;
+    std::array<char, magic.size()> header{};
+    if (!in.seekg(0).read(header.data(), static_cast<std::streamsize>(header.size())) ||
+        !std::equal(header.begin(), header.end(), magic.begin()))
+        return false;
+    for (auto &glyph : atlas->glyphs) {
+        std::array<std::uint8_t, glyphBytes> row{};
+        if (!in.read(reinterpret_cast<char *>(row.data()), static_cast<std::streamsize>(row.size())))
+            return false;
+        const auto x = static_cast<std::uint16_t>(row[0] | (unsigned{row[1]} << 8));
+        const auto y = static_cast<std::uint16_t>(row[2] | (unsigned{row[3]} << 8));
+        const auto w = row[4], h = row[5];
+        if (x < 2 || y < 2 || x + w + 2 > menu_font::width || y + h + 2 > personalAtlasRows ||
+            w > 64 || h > 64 || row[6] > 128 || row[7] > 128 || !row[8] || row[8] > 64)
+            return false;
+        glyph = {x, static_cast<std::uint16_t>(y + menu_font::height), w, h,
+                 static_cast<std::int8_t>(static_cast<int>(row[6]) - 64),
+                 static_cast<std::int8_t>(static_cast<int>(row[7]) - 64), static_cast<float>(row[8])};
+    }
+    if (!in.read(reinterpret_cast<char *>(atlas->coverage.data()),
+                 static_cast<std::streamsize>(atlas->coverage.size())))
+        return false;
+    localFont = std::move(atlas);
+    return true;
+}
+
 bool load_local_ui_font(const std::filesystem::path &file, const std::wstring &family) {
 #ifdef _WIN32
     if (localFont)
@@ -388,12 +423,28 @@ float DrawList::text_width(std::string_view text, float scale) const noexcept {
 }
 
 void DrawList::text(float x, float y, const std::string &t, float scale, Color c) {
+    const auto draw_atlas_glyph = [&](const menu_font::Glyph &g, float baseline, float px) {
+        if (!g.width || !g.height)
+            return;
+        constexpr auto u = 1.0F / menu_font::width;
+        const auto v = 1.0F / static_cast<float>(menu_font::height + (localFont ? personalAtlasRows : 0));
+        // The extra texel lets the UI pass sample coverage without changing
+        // draw order. The -2 tag selects the glyph atlas in the unlit pass.
+        const float l = x + float(g.left - 1) * px;
+        const float a = baseline + float(g.top - 1) * px;
+        const float r = l + float(g.width + 2) * px;
+        const float b = a + float(g.height + 2) * px;
+        const float u0 = float(g.x - 1) * u, u1 = float(g.x + g.width + 1) * u;
+        const float v0 = float(g.y - 1) * v, v1 = float(g.y + g.height + 1) * v;
+        const Vec3 position[] = {{l, a, 0}, {r, a, 0}, {r, b, 0}, {l, b, 0}};
+        const Vec3 uv[] = {{u0, v0, -2}, {u1, v0, -2}, {u1, v1, -2}, {u0, v1, -2}};
+        for (int i : {0, 1, 2, 0, 2, 3})
+            vertices.push_back({position[i], uv[i], c});
+    };
     if (text_style != TextStyle::legacy) {
         const float px = menuFontScale(scale);
         const float origin = x;
         float baseline = y + 29 * px;
-        constexpr auto u = 1.0F / menu_font::width;
-        const auto v = 1.0F / static_cast<float>(menu_font::height + (localFont ? personalAtlasRows : 0));
         for (const char byte : t) {
             const auto ch = static_cast<unsigned char>(byte);
             if (ch == '\n') {
@@ -404,21 +455,7 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
             const auto *g = uiGlyph(ch, text_style);
             if (!g)
                 continue;
-            if (g->width && g->height) {
-                // Draw a single quad, including one transparent texel at each
-                // edge; the UI pass samples coverage without changing its order.
-                const float l = x + float(g->left - 1) * px;
-                const float a = baseline + float(g->top - 1) * px;
-                const float r = l + float(g->width + 2) * px;
-                const float b = a + float(g->height + 2) * px;
-                const float u0 = float(g->x - 1) * u, u1 = float(g->x + g->width + 1) * u;
-                const float v0 = float(g->y - 1) * v, v1 = float(g->y + g->height + 1) * v;
-                const Vec3 position[] = {{l, a, 0}, {r, a, 0}, {r, b, 0}, {l, b, 0}};
-                // In the unlit 2D pass only: normal.xy is UV, -2 is the atlas tag.
-                const Vec3 uv[] = {{u0, v0, -2}, {u1, v0, -2}, {u1, v1, -2}, {u0, v1, -2}};
-                for (int i : {0, 1, 2, 0, 2, 3})
-                    vertices.push_back({position[i], uv[i], c});
-            }
+            draw_atlas_glyph(*g, baseline, px);
             x += g->advance * px;
         }
         return;
@@ -428,6 +465,13 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
         if (ch == '\n') {
             y += 9 * scale;
             x = origin;
+            continue;
+        }
+        if (localFont && ch >= '0' && ch <= '9') {
+            // Retain the old six-pixel cell and baseline for legacy labels.
+            const float px = menuFontScale(scale);
+            draw_atlas_glyph(*uiGlyph(static_cast<unsigned char>(ch), text_style), y + 29 * px, px);
+            x += 6 * scale;
             continue;
         }
         auto g = glyph(ch);
@@ -503,14 +547,27 @@ struct Renderer::Impl {
         std::array<DistantDrawRange, kDistantMaxDrawRanges> ranges{};
         std::size_t rangeCount{};
     };
-    std::map<ColumnCoord, TerrainColumn> columns;
-    std::map<ColumnCoord, DistantPatch> distant;
-    std::size_t streamedBytes = 0, publishedVertices = 0;
+    struct TerrainLayer {
+        std::map<ColumnCoord, TerrainColumn> columns;
+        std::map<ColumnCoord, DistantPatch> distant;
+        std::size_t publishedVertices{};
+    };
+    std::map<std::uint32_t, TerrainLayer> terrainLayers;
+    std::uint32_t selectedTerrainLayer{};
+    std::size_t streamedBytes{};
+    [[nodiscard]] TerrainLayer *active_terrain_layer() noexcept {
+        const auto it = terrainLayers.find(selectedTerrainLayer);
+        return it == terrainLayers.end() ? nullptr : &it->second;
+    }
+    void prune_terrain_layer() noexcept {
+        if (const auto *active = active_terrain_layer();
+            active && active->columns.empty() && active->distant.empty())
+            terrainLayers.erase(selectedTerrainLayer);
+    }
     ~Impl() {
         if (gpu) {
             SDL_WaitForGPUIdle(gpu);
-            columns.clear();
-            distant.clear();
+            terrainLayers.clear();
             for (auto *fence : offscreenFrames)
                 if (fence)
                     SDL_ReleaseGPUFence(gpu, fence);
@@ -931,7 +988,9 @@ int Renderer::height() const noexcept {
     return impl_->h;
 }
 std::size_t Renderer::triangles() const noexcept {
-    return (impl_->terrainCount + impl_->publishedVertices) / 3;
+    const auto *layer = impl_->active_terrain_layer();
+    const auto legacy = terrain_layer() == 0 ? impl_->terrainCount : 0U;
+    return (legacy + (layer ? layer->publishedVertices : 0U)) / 3;
 }
 void Renderer::set_antialiasing(Antialiasing mode) {
     auto &i = *impl_;
@@ -996,6 +1055,13 @@ void Renderer::set_world(const World &world) {
     i.ranges.swap(ranges);
     i.terrainCount = Uint32(vertices.size());
 }
+void Renderer::set_terrain_layer(std::uint32_t layer) noexcept {
+    impl_->selectedTerrainLayer = layer;
+}
+std::uint32_t Renderer::terrain_layer() const noexcept {
+    return impl_->selectedTerrainLayer;
+}
+
 #include "terrain_visual_stage.inl"
 void Renderer::upload_distant_patch(ColumnCoord first, std::span<const DrawVertex> vertices,
                                     Aabb bounds) {
@@ -1014,17 +1080,20 @@ void Renderer::upload_distant_patch(ColumnCoord first, std::span<const DrawVerte
     i.upload_terrain(patch.buffer.get(), 0, vertices, true);
     // Only replace the resident record after submitting the new buffer.
     // SDL keeps the old buffer alive while any earlier frame uses it.
-    i.distant.insert_or_assign(first, std::move(patch));
+    i.terrainLayers[i.selectedTerrainLayer].distant.insert_or_assign(first, std::move(patch));
 }
 void Renderer::set_distant_ranges(ColumnCoord first, std::span<const DistantDrawRange> ranges) {
-    auto &patch = impl_->distant.at(first);
+    auto &patch = impl_->terrainLayers.at(terrain_layer()).distant.at(first);
     if (ranges.size() > patch.ranges.size())
         throw std::invalid_argument("too many distant draws for patch");
     std::copy(ranges.begin(), ranges.end(), patch.ranges.begin());
     patch.rangeCount = ranges.size();
 }
 void Renderer::remove_distant_patch(ColumnCoord first) noexcept {
-    impl_->distant.erase(first);
+    if (auto *layer = impl_->active_terrain_layer()) {
+        layer->distant.erase(first);
+        impl_->prune_terrain_layer();
+    }
 }
 std::size_t Renderer::streamed_terrain_bytes() const noexcept {
     return impl_->streamedBytes;
@@ -1194,22 +1263,25 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             }
         }
     };
-    for (const auto &[key, patch] : i.distant) {
-        if (!patch.rangeCount || !intersects(frustum, patch.center, patch.half))
-            continue;
-        const SDL_GPUBufferBinding binding{patch.buffer.get(), 0};
-        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-        for (std::size_t index = 0; index < patch.rangeCount; ++index) {
-            const auto range = patch.ranges[index];
-            SDL_DrawGPUPrimitives(pass, range.count, 1, range.first, 0);
+    const auto *terrainLayer = i.active_terrain_layer();
+    if (terrainLayer) {
+        for (const auto &[key, patch] : terrainLayer->distant) {
+            if (!patch.rangeCount || !intersects(frustum, patch.center, patch.half))
+                continue;
+            const SDL_GPUBufferBinding binding{patch.buffer.get(), 0};
+            SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+            for (std::size_t index = 0; index < patch.rangeCount; ++index) {
+                const auto range = patch.ranges[index];
+                SDL_DrawGPUPrimitives(pass, range.count, 1, range.first, 0);
+            }
         }
+        for (const auto &entry : terrainLayer->columns)
+            if (entry.second.published && entry.second.buffer)
+                drawTerrain(entry.second.buffer.get(), entry.second.ranges);
     }
-    for (const auto &entry : i.columns)
-        if (entry.second.published && entry.second.buffer)
-            drawTerrain(entry.second.buffer.get(), entry.second.ranges);
     SDL_BindGPUGraphicsPipeline(pass, i.worldPipeline);
     i.bind_atlas(pass);
-    if (i.terrain)
+    if (i.terrain && i.selectedTerrainLayer == 0)
         drawTerrain(i.terrain, i.ranges);
     SDL_GPUBufferBinding dyn{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
@@ -1224,9 +1296,10 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     // it blends with the scene behind it and respects foreground depth.
     SDL_BindGPUGraphicsPipeline(pass, i.terrainWaterPipeline);
     i.bind_atlas(pass);
-    for (const auto &entry : i.columns)
-        if (entry.second.published && entry.second.buffer)
-            drawTerrain(entry.second.buffer.get(), entry.second.translucent);
+    if (terrainLayer)
+        for (const auto &entry : terrainLayer->columns)
+            if (entry.second.published && entry.second.buffer)
+                drawTerrain(entry.second.buffer.get(), entry.second.translucent);
     if (!translucent.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, i.translucentPipeline);
         i.bind_atlas(pass);

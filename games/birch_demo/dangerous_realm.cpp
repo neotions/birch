@@ -20,6 +20,27 @@ constexpr std::uint32_t kFollowThrough = 40, kShadeRearm = 90;
 namespace dd = dangerous_dungeon;
 constexpr float kShadeFaceHeight = 1.74F;
 
+dd::EnemyProfile encounter_profile(dd::Mob kind, float intensity, bool superior) noexcept {
+    auto spec = dd::profile(kind);
+    if (intensity == 1.F && !superior)
+        return spec;
+    spec.health *= intensity * (superior ? 1.38F : 1.F);
+    spec.damage *= (0.5F + intensity * 0.5F) * (superior ? 1.19F : 1.F);
+    if (superior) {
+        spec.recovery = spec.recovery * 4U / 5U;
+        spec.leash += 1.F;
+    }
+    return spec;
+}
+
+std::string_view superior_name(dd::Mob kind) noexcept {
+    constexpr std::array<std::string_view, 8> names{
+        "Superior Night Shade", "Superior Cave Giant", "Superior Lantern Shade",
+        "Superior Glassback", "Superior Spore Bell", "Superior Prism Shade",
+        "Superior Cinderback", "Superior Highwayman"};
+    return names[static_cast<std::size_t>(kind)];
+}
+
 constexpr Vec3 metres(float x, float y, float z) noexcept {
     return Vec3{x, y, z} * kWorldVoxelSize;
 }
@@ -252,11 +273,15 @@ struct DangerousEncounters::PageQuest {
     }
 };
 
-void DangerousEncounters::add_actor(WorldPlay &play, const dd::EnemySpec &enemy) {
+EntityHandle DangerousEncounters::add_actor(WorldPlay &play, const dd::EnemySpec &enemy) {
     if (actorCount_ == actors_.size())
         throw std::logic_error("Too many authored combat actors");
     const auto kind = enemy.kind;
-    const auto &spec = dd::profile(kind);
+    if (static_cast<std::size_t>(kind) >= dd::enemyProfiles.size() ||
+        !std::isfinite(enemy.yaw) || !std::isfinite(enemy.intensity) ||
+        enemy.intensity < .5F || enemy.intensity > 2.F)
+        throw std::logic_error("Invalid combat actor tuning");
+    const auto spec = encounter_profile(kind, enemy.intensity, enemy.superior);
     const auto body = play.spawn_mortal_entity(enemy.feet, {0.F, spec.health, spec.health});
     if (!body)
         throw std::logic_error("Invalid Dangerous Realm actor");
@@ -264,6 +289,8 @@ void DangerousEncounters::add_actor(WorldPlay &play, const dd::EnemySpec &enemy)
     actor.body = *body;
     actor.kind = kind;
     actor.home = enemy.feet;
+    actor.intensity = enemy.intensity;
+    actor.superior = enemy.superior;
     actor.previousYaw = actor.yaw = enemy.yaw;
     if (dd::caster(kind)) {
         actor.swarm = play.spawn_passive_entity(enemy.feet + Vec3{0.F, 1.17F, 0.F});
@@ -282,6 +309,20 @@ void DangerousEncounters::add_actor(WorldPlay &play, const dd::EnemySpec &enemy)
                                                         *view.targetPosition+Vec3{0.F,1.F,0.F});
             }))
         throw std::logic_error("Invalid Dangerous Realm aggro definition");
+    return *body;
+}
+
+std::vector<EntityHandle> DangerousEncounters::add_room(WorldPlay &play,
+                                                       std::span<const dd::EnemySpec> members) {
+    if (pages_ || (!authoredRooms_ && actorCount_ != 0) || members.empty() ||
+        members.size() > actors_.size() - actorCount_)
+        throw std::logic_error("Invalid authored room roster");
+    authoredRooms_ = true;
+    std::vector<EntityHandle> handles;
+    handles.reserve(members.size());
+    for (const auto &member : members)
+        handles.push_back(add_actor(play, member));
+    return handles;
 }
 
 DangerousEncounters::DangerousEncounters(WorldPlay &play, std::span<const Vec3> nightShadeHomes) {
@@ -290,8 +331,8 @@ DangerousEncounters::DangerousEncounters(WorldPlay &play, std::span<const Vec3> 
 
 void DangerousEncounters::set_standalone_actors(WorldPlay &play, std::span<const Vec3> homes,
                                                std::optional<Vec3> highwayman) {
-    if (pages_)
-        return; // Never retire quest guards, chests or arena actors through this path.
+    if (pages_ || authoredRooms_)
+        return; // Night sync must never retire authored encounter guards.
     for (std::size_t i = 0; i < actorCount_; ++i) {
         auto &actor = actors_[i];
         if (actor.swarm)
@@ -307,7 +348,7 @@ void DangerousEncounters::set_standalone_actors(WorldPlay &play, std::span<const
 }
 
 DangerousEncounters::DangerousEncounters(WorldPlay &play) : pages_(std::make_shared<PageQuest>()) {
-    static_assert(std::tuple_size_v<decltype(actors_)> == dd::enemies.size());
+    static_assert(std::tuple_size_v<decltype(actors_)> >= dd::enemies.size());
     for (std::size_t i = 0; i < dd::enemies.size(); ++i) {
         add_actor(play, dd::enemies[i]);
         pages_->guards[i] = actors_[i].body;
@@ -359,7 +400,7 @@ DangerousEncounters::DangerousEncounters(WorldPlay &play) : pages_(std::make_sha
 std::string_view DangerousEncounters::name(EntityHandle handle) const noexcept {
     for (std::size_t i = 0; i < actorCount_; ++i)
         if (actors_[i].body == handle)
-            return dd::profile(actors_[i].kind).name;
+            return actors_[i].superior ? superior_name(actors_[i].kind) : dd::profile(actors_[i].kind).name;
     return {};
 }
 
@@ -390,11 +431,23 @@ void DangerousEncounters::step(WorldPlay &play) {
     for (std::size_t i = 0; i < actorCount_; ++i) {
         auto &actor = actors_[i];
         const auto kind = actor.kind;
-        const auto &spec = dd::profile(kind);
+        const auto spec = encounter_profile(kind, actor.intensity, actor.superior);
         const auto *body = play.entities().get(actor.body);
         actor.previousYaw = actor.yaw;
         if (!body || !alive(play,actor.body))
             continue;
+        const bool inhibited = actionInhibited_ && actionInhibited_(play, actor.body);
+        if (inhibited) {
+            if (!actor.inhibited)
+                actor.inhibitedAt = now;
+            actor.inhibited = true;
+            // A frozen guard loses a pending attack, not the projectile from
+            // a previous release. A short thaw window restores its telegraph.
+            actor.strikeAt.reset();
+            actor.readyAt = std::max(actor.readyAt, now + 18U);
+            continue;
+        }
+        actor.inhibited = false;
         const bool giant = kind == dd::Mob::giant;
         const bool highwayman = kind == dd::Mob::highwayman;
         const bool engaged = play.aggro_target(actor.body).has_value();
@@ -458,7 +511,7 @@ void DangerousEncounters::step(WorldPlay &play) {
                         });
                 } else if (!spec.bolt && engaged && inReach && dot(forward,towards) >= spec.arc &&
                            clear_line(play,origin,torso)) {
-                    static_cast<void>(play.change_entity_health(play.player_handle(), -spec.damage));
+                    (void)play.apply_entity_hit(actor.body, play.player_handle(), Attribute::health, -spec.damage);
                 }
             }
             if (actor.strikeAt && now >= *actor.strikeAt + kFollowThrough)
@@ -480,7 +533,7 @@ void DangerousEncounters::step(WorldPlay &play) {
         if (swarm && std::abs(delta.y) < 1.F &&
             delta.x*delta.x + delta.z*delta.z <= dd::auraRadius*dd::auraRadius &&
             clear_line(play,swarm->position,torso) &&
-            play.change_entity_health(play.player_handle(),-dd::auraDamage))
+            play.apply_entity_hit(actor.body, play.player_handle(), Attribute::health, -dd::auraDamage * (actor.superior ? 1.19F : 1.F)))
             actor.auraReadyAt = now+kShadeRearm;
     }
 }
@@ -543,7 +596,7 @@ std::optional<PointLight> DangerousEncounters::cast_light(const WorldPlay &play,
         const auto &actor = actors_[i];
         const auto kind = actor.kind;
         const auto &spec = dd::profile(kind);
-        if (!spec.bolt || !actor.strikeAt || !alive(play,actor.body))
+        if (!spec.bolt || !actor.strikeAt || actor.inhibited || !alive(play,actor.body))
             continue;
         const auto *body = play.entities().get(actor.body);
         if (!body)
@@ -581,26 +634,52 @@ std::vector<DangerousPart> DangerousEncounters::sample(const WorldPlay &play, fl
         const auto strike = charge_at(actor.strikeAt,now,renderAlpha,
                                       spec.windup+(spec.bolt ? 7U*static_cast<unsigned>(i%3U) : 0U));
         const auto phase = static_cast<float>(i)*1.43F;
+        const auto animationSeconds = actor.inhibited ? seconds_at(actor.inhibitedAt) : seconds;
+        const auto first = result.size();
         if (dd::shade(kind))
-            draw_shade(result,body->position,yaw,seconds,phase,strike);
+            draw_shade(result,body->position,yaw,animationSeconds,phase,strike);
         else if (kind == dd::Mob::giant)
-            draw_giant(result,actor.giant.render_feet(body->position,renderAlpha),yaw,seconds,strike,
-                       actor.giant.stride(renderAlpha));
+            draw_giant(result,actor.inhibited ? body->position : actor.giant.render_feet(body->position,renderAlpha),
+                       yaw,animationSeconds,strike,actor.inhibited ? 0.F : actor.giant.stride(renderAlpha));
         else if (kind == dd::Mob::highwayman)
             draw_highwayman(result,actor.giant.render_feet(body->position,renderAlpha),yaw,strike,
                             actor.giant.stride(renderAlpha));
         else
-            dd::draw_enemy(result,body_part,kind,body->position,yaw,seconds,strike);
+            dd::draw_enemy(result,body_part,kind,body->position,yaw,animationSeconds,strike);
+        if (actor.superior) {
+            // Ridge plates distinguish the grade even before an attack or bar.
+            // Position follows the model's silhouette, not a HUD overlay.
+            const auto p = body->position;
+            const bool large = kind == dd::Mob::giant;
+            const float top = large ? 2.87F : dd::shade(kind)
+                ? 1.95F + .13F*std::sin(animationSeconds*kTau/2.8F+phase)
+                : dd::model_body(kind,animationSeconds).offset.y + .52F;
+            constexpr Color ochre{.83F,.56F,.28F,1.F}, copper{.40F,.22F,.13F,1.F};
+            for (float side : {-1.F,1.F}) {
+                body_part(result,p,yaw,{-.08F,top-.07F,side*(large ? .46F : .23F)},
+                          large ? Vec3{.28F,.27F,.27F} : Vec3{.12F,.19F,.13F},copper);
+                body_part(result,p,yaw,{-.10F,top+.075F,side*(large ? .49F : .245F)},
+                          large ? Vec3{.20F,.25F,.17F} : Vec3{.085F,.15F,.085F},ochre);
+            }
+        }
         if (const auto *swarm = actor.swarm ? play.entities().get(*actor.swarm) : nullptr) {
             const auto tint = spec.bolt->color;
-            const auto parts = shade_swarm(swarm->position,seconds,phase,tint);
+            const auto parts = shade_swarm(swarm->position,animationSeconds,phase,tint);
             result.insert(result.end(),parts.begin(),parts.end());
-            if (play.aggro_target(actor.body)) {
+            if (!actor.inhibited && play.aggro_target(actor.body)) {
                 const auto remaining = actor.auraReadyAt > now ? actor.auraReadyAt-now : 0U;
                 // Brief flash on contact, then a dim boundary during rearm.
                 const auto glow = remaining == 0U ? .62F :
                     std::clamp((static_cast<float>(remaining)-66.F)/24.F,0.F,1.F);
                 draw_aura(result,body->position,tint,glow);
+            }
+        }
+        if (actor.inhibited) {
+            for (auto part = first; part < result.size(); ++part) {
+                auto &color = result[part].color;
+                color.r = std::lerp(color.r,.28F,.45F);
+                color.g = std::lerp(color.g,.66F,.45F);
+                color.b = std::lerp(color.b,.89F,.45F);
             }
         }
     }

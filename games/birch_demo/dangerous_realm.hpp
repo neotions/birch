@@ -4,6 +4,7 @@
 #include "birch/hit_query.hpp"
 #include "birch/world_play.hpp"
 
+#include <functional>
 #include <memory>
 
 namespace birch_demo {
@@ -32,6 +33,14 @@ class DangerousEncounters {
     // Reuse the Night Shade encounter without the original map, props or quest.
     DangerousEncounters(birch::WorldPlay &, std::span<const birch::Vec3> nightShadeHomes);
     void step(birch::WorldPlay &);
+    // Opt-in authored combat (no Realm quest, ambient fliers or night sync).
+    // Return the exact guard identities for the caller's own encounter gates.
+    [[nodiscard]] std::vector<birch::EntityHandle> add_room(
+        birch::WorldPlay &, std::span<const dangerous_dungeon::EnemySpec>);
+    void set_action_inhibited(
+        std::function<bool(const birch::WorldPlay &, birch::EntityHandle)> predicate) {
+        actionInhibited_ = std::move(predicate);
+    }
     void set_standalone_actors(birch::WorldPlay &, std::span<const birch::Vec3> shades,
                            std::optional<birch::Vec3> highwayman = {});
     [[nodiscard]] std::span<const birch::HitBox> hit_boxes(const birch::WorldPlay &) const noexcept;
@@ -46,7 +55,7 @@ class DangerousEncounters {
 
   private:
     struct PageQuest;
-    void add_actor(birch::WorldPlay &, const dangerous_dungeon::EnemySpec &);
+    birch::EntityHandle add_actor(birch::WorldPlay &, const dangerous_dungeon::EnemySpec &);
     struct Actor {
         birch::EntityHandle body;
         dangerous_dungeon::Mob kind{};
@@ -57,13 +66,19 @@ class DangerousEncounters {
         birch::Vec3 lockedAim{};
         dangerous_dungeon::GiantBehavior giant;
         float previousYaw{}, yaw{};
+        float intensity = 1.F;
+        bool superior{};
+        bool inhibited{};
+        birch::GrowthTick inhibitedAt{};
     };
-    std::array<Actor, 17> actors_{};
+    std::array<Actor, 32> actors_{};
     std::size_t actorCount_{};
     std::array<birch::EntityHandle, 12> drifters_{};
     std::array<float, 12> scatter_{};
     mutable std::array<birch::HitBox, std::tuple_size_v<decltype(actors_)> * 2U> targetBoxes_{};
     std::shared_ptr<PageQuest> pages_;
+    bool authoredRooms_{};
+    std::function<bool(const birch::WorldPlay &, birch::EntityHandle)> actionInhibited_;
 };
 
 } // namespace birch_demo

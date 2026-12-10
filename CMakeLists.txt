@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${CMAKE_CURRENT_LIST_DIR}/cmake/AppleDeployment.cmake")
-project(birch VERSION 0.5.8.1 LANGUAGES C CXX)
+project(birch VERSION 0.5.8.4 LANGUAGES C CXX)
 set(BIRCH_RELEASE_VERSION "${PROJECT_VERSION}-alpha")
 set(BIRCH_HUD_VERSION "Birch ${PROJECT_VERSION} Alpha")
 set(CMAKE_CXX_STANDARD 20)
@@ -19,7 +19,7 @@ add_library(birch_world engine/src/world.cpp engine/src/chunk_streamer.cpp engin
 target_include_directories(birch_world PUBLIC engine/include)
 add_library(birch_physics engine/src/physics.cpp)
 target_link_libraries(birch_physics PUBLIC birch_world PRIVATE Jolt::Jolt)
-add_library(birch_world_play engine/src/column_runtime.cpp engine/src/world_play.cpp engine/src/world_items.cpp engine/src/world_objectives.cpp
+add_library(birch_world_play engine/src/column_runtime.cpp engine/src/world_play.cpp engine/src/world_items.cpp engine/src/world_transfer.cpp engine/src/world_objectives.cpp
   engine/src/world_gameplay_rules.cpp engine/src/world_sound.cpp engine/src/terrain_tool.cpp engine/src/laboratory_hits.cpp engine/src/laboratory_combat.cpp engine/src/laboratory_lighting.cpp)
 target_link_libraries(birch_world_play PUBLIC birch_physics)
 foreach(target birch_world birch_physics birch_world_play)
@@ -66,13 +66,13 @@ target_link_libraries(world_playtest PRIVATE birch_demo_realms birch_render birc
 # Dangerous Cavern owns its world and release. The native host is shared; the
 # standalone target cannot enter the Birch Demo picker or mount a demo world.
 if(NOT EMSCRIPTEN)
-  set(BIRCH_CAVERN_VERSION "0.0.2")
+  set(BIRCH_CAVERN_VERSION "0.0.5")
   add_library(birch_cavern_world games/dangerous_cavern/world.cpp)
   target_link_libraries(birch_cavern_world PUBLIC birch_world)
   birch_target_options(birch_cavern_world)
   add_executable(dangerous_cavern app/world_main.cpp games/birch_demo/audio/hazardous_audio.cpp)
   target_link_libraries(dangerous_cavern PRIVATE birch_cavern_world birch_demo_realms birch_render
-    birch_audio_device birch_preferences birch_content)
+    birch_audio_device birch_preferences birch_save birch_content)
   target_compile_definitions(dangerous_cavern PRIVATE BIRCH_CAVERN_VERSION="${BIRCH_CAVERN_VERSION}"
     BIRCH_VERSION="${BIRCH_RELEASE_VERSION}" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}")
   if(WIN32 AND BIRCH_RELEASE_VERSION MATCHES "-alpha$")
@@ -82,6 +82,9 @@ if(NOT EMSCRIPTEN)
   endif()
   add_executable(birch_pack_cavern EXCLUDE_FROM_ALL games/dangerous_cavern/pack_main.cpp)
   target_link_libraries(birch_pack_cavern PRIVATE birch_cavern_world)
+  add_executable(birch_pack_dungeon EXCLUDE_FROM_ALL games/dangerous_cavern/pack_dungeon_main.cpp)
+  target_link_libraries(birch_pack_dungeon PRIVATE birch_cavern_world)
+  birch_target_options(birch_pack_dungeon)
   birch_target_options(dangerous_cavern)
   birch_target_options(birch_pack_cavern)
 endif()
@@ -128,7 +131,14 @@ if(TARGET dangerous_cavern)
     DEPENDS birch_pack_cavern
     COMMENT "Baking Dangerous Cavern's packed world" VERBATIM)
   add_custom_target(dangerous_cavern_pack DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp")
-  add_dependencies(dangerous_cavern birch_shaders dangerous_cavern_pack)
+  set(cavern_dungeon_pack "$<TARGET_FILE_DIR:dangerous_cavern>/world-packs/cavern-dungeon.birchpack")
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp"
+    COMMAND birch_pack_dungeon "${cavern_dungeon_pack}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp"
+    DEPENDS birch_pack_dungeon
+    COMMENT "Baking the Cavern dungeon instance" VERBATIM)
+  add_custom_target(cavern_dungeon_pack DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp")
+  add_dependencies(dangerous_cavern birch_shaders dangerous_cavern_pack cavern_dungeon_pack)
 endif()
 
 # Bake with exactly the same recipes and binary format as the native demo.
@@ -186,6 +196,9 @@ if(BUILD_TESTING)
   birch_regression(streamed_world_edit_tests)
   birch_regression(terrain_lab_interaction_tests)
   birch_regression(item_attribute_tests)
+  birch_regression(ability_tests)
+  birch_regression(equipment_tests)
+  birch_regression(world_transfer_tests)
   birch_regression(terrain_tool_transfer_tests)
   birch_regression(laboratory_shovel_tests)
   birch_regression(hit_query_tests)
@@ -202,8 +215,8 @@ if(BUILD_TESTING)
   birch_regression(dangerous_realm_tests)
   target_link_libraries(dangerous_realm_tests PRIVATE birch_demo_realms)
   if(TARGET dangerous_cavern)
-    add_executable(dangerous_cavern_tests tests/dangerous_cavern_tests.cpp)
-    target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_demo_realms GTest::gtest_main)
+    add_executable(dangerous_cavern_tests tests/dangerous_cavern_tests.cpp tests/cavern_encounter_tests.cpp tests/cavern_dungeon_reward_tests.cpp tests/cavern_layout_tests.cpp)
+    target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_demo_realms birch_save GTest::gtest_main)
     target_compile_definitions(dangerous_cavern_tests PRIVATE BIRCH_CAVERN_TEST_PACK="${cavern_pack}")
     add_dependencies(dangerous_cavern_tests dangerous_cavern_pack)
     birch_target_options(dangerous_cavern_tests)
@@ -223,6 +236,10 @@ if(BUILD_TESTING)
   target_compile_definitions(player_release_tests PRIVATE BIRCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     BIRCH_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
   birch_target_options(player_release_tests)
+  add_executable(save_slot_tests tests/save_slot_tests.cpp)
+  target_link_libraries(save_slot_tests PRIVATE birch_save birch_sqlite GTest::gtest_main)
+  birch_target_options(save_slot_tests)
+  gtest_discover_tests(save_slot_tests)
   birch_regression(distant_terrain_tests)
   birch_regression(mountain_vista_tests)
   birch_regression(mountain_vista_zipline_tests)
@@ -286,7 +303,7 @@ install(FILES docs/THIRD_PARTY_NOTICES.md DESTINATION .)
 
 if(TARGET dangerous_cavern)
   install(TARGETS dangerous_cavern RUNTIME DESTINATION . COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
-  install(FILES "${cavern_pack}" DESTINATION world-packs COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(FILES "${cavern_pack}" "${cavern_dungeon_pack}" DESTINATION world-packs COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   install(FILES ${BIRCH_SHADERS} engine/shaders/scene.metal DESTINATION engine/shaders
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   install(FILES engine/assets/loon.wav engine/assets/AUDIO_SOURCES.md engine/assets/world_items.lua
@@ -295,6 +312,8 @@ if(TARGET dangerous_cavern)
     games/birch_demo/audio/wand-release.wav games/birch_demo/audio/README.md
     DESTINATION games/birch_demo/audio COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   install(DIRECTORY games/birch_demo/textures DESTINATION games/birch_demo
+    COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
+  install(DIRECTORY games/dangerous_cavern/textures DESTINATION games/dangerous_cavern
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
   install(FILES games/dangerous_cavern/README.md games/dangerous_cavern/WORLD_DESIGN.md LICENSE docs/THIRD_PARTY_NOTICES.md
     DESTINATION . COMPONENT DangerousCavern EXCLUDE_FROM_ALL)

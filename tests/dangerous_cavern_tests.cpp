@@ -1,4 +1,9 @@
 #include "../games/dangerous_cavern/launch.hpp"
+#include "../games/dangerous_cavern/character_save.hpp"
+#include "../games/dangerous_cavern/held_item_stats.hpp"
+#include "../games/dangerous_cavern/disciplines.hpp"
+#include "../games/dangerous_cavern/shield.hpp"
+#include "../games/dangerous_cavern/voxel_textures.hpp"
 #include "../app/world_console.hpp"
 #include "../games/birch_demo/dangerous_items.hpp"
 #include "../games/birch_demo/dangerous_realm.hpp"
@@ -64,7 +69,8 @@ TEST(DangerousCavern, WorldHasHalfVistaAreaAndAnAuthoredWalkingRoute) {
         metres += length(route[i]-route[i-1]);
     EXPECT_GT(metres, 270.F);
     EXPECT_LT(metres, 410.F);
-    EXPECT_LT(length(route.front()-source->spawn()), 3.F);
+    EXPECT_LT(length(route.front()-dangerous_cavern::starter_exit_waypoints().back()), 8.F);
+    EXPECT_GT(length(route.front()-source->spawn()), 8.F);
     EXPECT_LT(length(route.back()-dangerous_cavern::cave_entrance()), 3.F);
     // Near-field vegetation is not counted as part of the panoramic skyline.
     const auto origin = source->spawn() / kWorldVoxelSize;
@@ -83,6 +89,38 @@ TEST(DangerousCavern, WorldHasHalfVistaAreaAndAnAuthoredWalkingRoute) {
             horizon = std::max(horizon, (top-origin.y)/static_cast<float>(distance));
         }
         EXPECT_GT(horizon, .065F) << "Missing the distant skyline in this direction";
+    }
+}
+
+TEST(DangerousCavern, StarterHouseHasSixSeparateIndoorPickupsAndAnInspectableMentor) {
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
+                   dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    const auto initial = play.position() / kWorldVoxelSize;
+    EXPECT_GT(initial.x, 1352.F);
+    EXPECT_LT(initial.x, 1377.F);
+    EXPECT_GT(initial.z, 856.F);
+    EXPECT_LT(initial.z, 880.F);
+    const auto mentor = std::ranges::find(play.figures(), dangerous_cavern::starterMentorName,
+                                         &WorldFigure::name);
+    ASSERT_NE(mentor, play.figures().end());
+    ASSERT_TRUE(mentor->entity);
+    EXPECT_TRUE(play.entities().alive(*mentor->entity));
+
+    const birch_demo::DangerousItems::Placements displays = dangerous_cavern::starter_item_positions();
+    const birch_demo::DangerousItems items{play, displays};
+    for (std::size_t i = 0; i < displays.size(); ++i) {
+        const auto &entry = birch_demo::dangerousItemSpecs[i];
+        const auto p = displays[i];
+        const auto z = p.z + (i < 3 ? 1.4F : -1.4F);
+        play.teleport({p.x, 116.F*kWorldVoxelSize, z});
+        ASSERT_TRUE(settle(play));
+        const auto aim = p - play.eye();
+        const auto focus = play.hover(play.eye(), aim);
+        ASSERT_TRUE(focus) << entry.name;
+        EXPECT_EQ(focus->name, entry.name);
+        play.tick({}, aim);
+        EXPECT_TRUE(play.world_item_request(entry.id));
     }
 }
 
@@ -233,9 +271,11 @@ TEST(DangerousCavern, DarkForestNeedsABeamAndTheStarterTorchProvidesOne) {
     WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
                    dangerous_cavern::playable_bounds()};
     ASSERT_TRUE(settle(play));
-    const auto rack = dangerous_cavern::loadout_origin();
-    const birch_demo::DangerousItems items{play, rack};
-    const auto torch = rack + Vec3{.70F,0.F,0.F};
+    const auto displays = dangerous_cavern::starter_item_positions();
+    const birch_demo::DangerousItems items{play, displays};
+    constexpr auto slot = birch_demo::firstDangerousItemSlot + static_cast<std::size_t>(birch_demo::DangerousItem::torch);
+    EXPECT_FALSE(dangerous_cavern::held_item_stats(play, items, slot));
+    const auto torch = displays[static_cast<std::size_t>(birch_demo::DangerousItem::torch)];
     play.teleport(Vec3{torch.x,116.F*kWorldVoxelSize,torch.z-1.4F});
     ASSERT_TRUE(settle(play));
     const auto aim = torch - play.eye();
@@ -247,10 +287,19 @@ TEST(DangerousCavern, DarkForestNeedsABeamAndTheStarterTorchProvidesOne) {
     ASSERT_TRUE(owned);
     ASSERT_TRUE(play.set_equipped_world_item(owned->item));
     EXPECT_FALSE(play.world_spotlight(play.eye(), {0,0,1}));
+    const auto unlit = dangerous_cavern::held_item_stats(play, items, slot);
+    ASSERT_TRUE(unlit);
+    ASSERT_EQ(unlit->view().size(), 2U);
+    EXPECT_EQ(unlit->view()[0].value, "Unlit");
     play.tick({}, {}, ItemUseRequest{owned->item});
     const auto beam = play.world_spotlight(play.eye(), {0,0,1});
     ASSERT_TRUE(beam);
     EXPECT_GE(beam->light.radius, 10.F);
+    const auto lit = dangerous_cavern::held_item_stats(play, items, slot);
+    ASSERT_TRUE(lit);
+    EXPECT_EQ(lit->view()[0].value, "Lit");
+    EXPECT_TRUE(play.set_equipped_world_item({}));
+    EXPECT_FALSE(dangerous_cavern::held_item_stats(play, items, slot));
 }
 
 TEST(DangerousCavern, PackWalksFromTownIntoCaveAndReusesCombatWithoutTheDemoQuest) {
@@ -269,7 +318,8 @@ TEST(DangerousCavern, PackWalksFromTownIntoCaveAndReusesCombatWithoutTheDemoQues
         dangerous_cavern::award_combat_experience(play, mobs, hit, out);
     });
     EXPECT_EQ(play.entities().attribute(play.player_handle(), Attribute::experience), 0.F);
-    birch_demo::DangerousItems items{play, dangerous_cavern::loadout_origin(),
+    const auto displays = dangerous_cavern::starter_item_positions();
+    birch_demo::DangerousItems items{play, displays,
                                     [&] { return mobs.hit_boxes(play); }};
     EXPECT_TRUE(play.objectives().snapshot().empty());
     const auto boxes = mobs.hit_boxes(play);
@@ -290,21 +340,18 @@ TEST(DangerousCavern, PackWalksFromTownIntoCaveAndReusesCombatWithoutTheDemoQues
             << play.position().z;
         EXPECT_NEAR(play.position().y, waypoint.y, 1.F);
     };
-    const auto floor = [&](int x, int z) {
-        return Vec3{static_cast<float>(x)+.5F, static_cast<float>(play.definition().ground_height(x,z)),
-                    static_cast<float>(z)+.5F} * kWorldVoxelSize;
-    };
-    ASSERT_NO_FATAL_FAILURE(walk(floor(1400,884)));
-    ASSERT_NO_FATAL_FAILURE(walk(floor(1386,885)));
+    const auto wand = displays[static_cast<std::size_t>(birch_demo::DangerousItem::wand)];
+    ASSERT_NO_FATAL_FAILURE(walk({wand.x, 116.F*kWorldVoxelSize, wand.z+1.5F}));
     play.pump();
-    const auto wand = dangerous_cavern::loadout_origin()+Vec3{-1.4F,0.F,0.F};
     const auto aim = wand-play.eye();
     const auto pickup = play.hover(play.eye(), aim);
     ASSERT_TRUE(pickup);
     EXPECT_EQ(pickup->name, "Wand");
     play.tick({}, aim);
     ASSERT_TRUE(play.world_item_request("danger_wand"));
-    ASSERT_NO_FATAL_FAILURE(walk(floor(1400,884)));
+    ASSERT_NO_FATAL_FAILURE(walk({wand.x, 116.F*kWorldVoxelSize, 868.5F*kWorldVoxelSize}));
+    for (const auto at : dangerous_cavern::starter_exit_waypoints())
+        ASSERT_NO_FATAL_FAILURE(walk(at));
     for (const auto at : dangerous_cavern::trail_waypoints().subspan(1))
         ASSERT_NO_FATAL_FAILURE(walk(at));
     // Continue down the first passage, to the same Shade shown in-game.
@@ -317,14 +364,39 @@ TEST(DangerousCavern, PackWalksFromTownIntoCaveAndReusesCombatWithoutTheDemoQues
     const auto priorHealth = play.entities().health(handle);
     ASSERT_TRUE(priorHealth);
     ASSERT_TRUE(play.set_equipped_world_item(owned->item));
+    const auto wandStats = dangerous_cavern::held_item_stats(play, items, birch_demo::firstDangerousItemSlot);
+    ASSERT_TRUE(wandStats);
+    ASSERT_EQ(wandStats->view().size(), 3U);
+    EXPECT_EQ(wandStats->view()[0].value, "12");
+    EXPECT_EQ(wandStats->view()[1].value, "333 ms");
     play.tick({}, {}, ItemUseRequest{owned->item, shade+Vec3{0.F,1.15F,0.F}-play.eye()});
     for (int i=0; i<125; ++i) {
         play.pump();
         play.tick({});
     }
     EXPECT_EQ(play.entities().health(handle), *priorHealth-birch_demo::dangerous_item_detail::wandBaseDamage);
-    EXPECT_EQ(play.entities().attribute(play.player_handle(), Attribute::experience),
-              birch_demo::dangerous_item_detail::wandBaseDamage);
+    const auto earned = play.entities().attribute(play.player_handle(), Attribute::experience);
+    ASSERT_EQ(earned, birch_demo::dangerous_item_detail::wandBaseDamage);
+    struct TempSave {
+        std::filesystem::path dir;
+        ~TempSave() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
+    };
+    const auto unique = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+    const TempSave fixture{std::filesystem::temp_directory_path() /
+                           ("birch-combat-save-" + std::to_string(unique))};
+    const auto saveFile = fixture.dir / "character.sqlite3";
+    {
+        dangerous_cavern::CharacterSave quitSave{saveFile};
+        ASSERT_EQ(quitSave.save(*earned), SaveSlotStatus::ok);
+    }
+    const dangerous_cavern::CharacterSave reopened{saveFile};
+    PlayerContent restored;
+    restored.experience = reopened.experience();
+    WorldPlay fresh{dangerous_cavern::load(file), nullptr, tuning(), restored,
+                    dangerous_cavern::playable_bounds()};
+    EXPECT_EQ(fresh.entities().attribute(fresh.player_handle(), Attribute::experience), earned);
+    EXPECT_FALSE(fresh.world_item_request("danger_wand"));
+    EXPECT_EQ(fresh.calendar().hour, 8u);
     EXPECT_FALSE(play.grant_player_experience(-1.F));
     EXPECT_TRUE(play.grant_player_experience(71.F));
     EXPECT_EQ(play.entities().attribute(play.player_handle(), Attribute::experience), dangerous_cavern::levelTwoXp);
@@ -332,11 +404,220 @@ TEST(DangerousCavern, PackWalksFromTownIntoCaveAndReusesCombatWithoutTheDemoQues
     EXPECT_TRUE(play.objectives().snapshot().empty());
 }
 
+TEST(DangerousCavern, StartingChoicePersistsWithoutChangingXpAndCannotBeOverwritten) {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("birch-discipline-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".db");
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code ignored; std::filesystem::remove(path, ignored); }
+    } cleanup{path};
+    const dangerous_cavern::DisciplineSlot first{path}, stale{path};
+    EXPECT_FALSE(first.choice());
+    EXPECT_TRUE(first.select(dangerous_cavern::Discipline::magic));
+    EXPECT_FALSE(stale.select(dangerous_cavern::Discipline::ranged));
+    EXPECT_EQ(dangerous_cavern::DisciplineSlot{path}.choice(), dangerous_cavern::Discipline::magic);
+}
+
+TEST(DangerousCavern, FluxWardAbsorbsOneHitThenAllowsTheNext) {
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
+                   dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    using dangerous_cavern::Discipline;
+    dangerous_cavern::DisciplineActions discipline(play, Discipline::magic);
+    const auto enemy = play.spawn_mortal_entity(play.position()+Vec3{-1.F,0,0}, {0.F,50.F,50.F});
+    ASSERT_TRUE(enemy);
+    play.tick({}, {}, {}, {}, WorldInteractionFallback::none, discipline.request());
+    EXPECT_TRUE(discipline.armed());
+    ASSERT_TRUE(discipline.resource());
+    EXPECT_EQ(discipline.resource()->current, dangerous_cavern::resourceCap - discipline.spec().cost);
+    EXPECT_EQ(discipline.spec().resourceName, "Mana");
+    EXPECT_TRUE(discipline.cooldown_fraction());
+    EXPECT_EQ(discipline.timers()[0].remaining, dangerous_cavern::wardDuration);
+    EXPECT_GT(discipline.ward_pulse(.5F).gain, 0.F);
+    for (unsigned i = 0; i < dangerous_cavern::second; ++i)
+        play.tick({});
+    EXPECT_EQ(discipline.timers()[0].remaining, dangerous_cavern::wardDuration - dangerous_cavern::second);
+    const auto before = play.health();
+    EXPECT_TRUE(play.apply_entity_hit(*enemy,play.player_handle(),Attribute::health,-7.F));
+    EXPECT_EQ(play.health(), before);
+    EXPECT_FALSE(discipline.armed());
+    EXPECT_EQ(discipline.timers()[0].remaining, 0U);
+    EXPECT_TRUE(discipline.cooldown_fraction()); // The buff is gone; its hotbar cooldown is not.
+    EXPECT_TRUE(play.apply_entity_hit(*enemy,play.player_handle(),Attribute::health,-7.F));
+    EXPECT_EQ(play.health(), before-7.F);
+}
+
+TEST(DangerousCavern, WandLightIsIndependentOfThePrimaryCast) {
+    using namespace birch_demo;
+    using namespace dangerous_item_detail;
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
+                   dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    const auto positions = dangerous_cavern::starter_item_positions();
+    const DangerousItems items(play,positions,{}, {},true);
+    const auto wand = positions[static_cast<std::size_t>(DangerousItem::wand)];
+    play.teleport({wand.x,play.position().y,wand.z+1.15F});
+    ASSERT_TRUE(settle(play));
+    const auto aim = wand-play.eye();
+    play.tick({},aim);
+    const auto owned = play.world_item_request(dangerous_item_spec(DangerousItem::wand).id);
+    ASSERT_TRUE(owned);
+    ASSERT_TRUE(play.set_equipped_world_item(owned->item));
+    const auto *attrs = play.world_item_attributes(owned->item);
+    ASSERT_TRUE(attrs);
+    EXPECT_FALSE(attrs->effective<bool>(lit).value());
+    play.tick({}, {}, ItemUseRequest{owned->item,{},WorldItemAction::secondary});
+    EXPECT_TRUE(attrs->effective<bool>(lit).value());
+    EXPECT_FALSE(play.item_cast());
+    EXPECT_TRUE(play.game_projectiles().empty());
+    EXPECT_TRUE(play.world_spotlight(play.eye(),{0,0,1}));
+    play.tick({}, {}, ItemUseRequest{owned->item,Vec3{0,0,1}});
+    ASSERT_TRUE(play.item_cast());
+    EXPECT_EQ(play.item_cast()->completes-play.item_cast()->started,wandCastTicks);
+    ASSERT_TRUE(play.set_equipped_world_item({}));
+    EXPECT_FALSE(attrs->effective<bool>(lit).value());
+    EXPECT_FALSE(play.item_cast());
+}
+
+TEST(DangerousCavern, ShieldEquipsInTheOffHandAndBlocksOneHit) {
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
+                   dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    const dangerous_cavern::StarterShield shield(play);
+    const auto point = shield.pickup_position();
+    play.teleport({point.x,play.position().y,point.z+1.15F});
+    ASSERT_TRUE(settle(play));
+    play.tick({},point-play.eye());
+    ASSERT_TRUE(shield.equipped(play));
+    ASSERT_FALSE(play.equipped_world_item());
+    play.tick({}, {}, shield.request());
+    ASSERT_TRUE(shield.raised(play));
+    const auto enemy = play.spawn_mortal_entity(play.position()+Vec3{1.F,0.F,0.F},{0.F,50.F,50.F});
+    ASSERT_TRUE(enemy);
+    const float before = play.health();
+    ASSERT_TRUE(play.apply_entity_hit(*enemy,play.player_handle(),Attribute::health,-8.F));
+    EXPECT_EQ(play.health(),before);
+    EXPECT_FALSE(shield.raised(play));
+    ASSERT_TRUE(play.apply_entity_hit(*enemy,play.player_handle(),Attribute::health,-8.F));
+    EXPECT_EQ(play.health(),before-8.F);
+    ASSERT_TRUE(shield.toggle(play));
+    EXPECT_FALSE(shield.equipped(play));
+    ASSERT_TRUE(shield.toggle(play));
+    EXPECT_TRUE(shield.equipped(play));
+}
+
+TEST(DangerousCavern, FlamingArrowAndKeenStrikeUseTheOrdinaryWeapons) {
+    using dangerous_cavern::Discipline;
+    using namespace birch_demo;
+    for (const auto path : {Discipline::ranged, Discipline::melee}) {
+        SCOPED_TRACE(static_cast<unsigned>(path));
+        WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
+                       dangerous_cavern::playable_bounds()};
+        ASSERT_TRUE(settle(play));
+        const auto origin = play.position();
+        const auto enemyPosition = origin+Vec3{-2.1F,0.F,0.F};
+        const auto target = play.spawn_mortal_entity(enemyPosition,{0.F,200.F,200.F});
+        ASSERT_TRUE(target);
+        const std::array boxes{HitBox{*target,0,{enemyPosition+Vec3{-.28F,.05F,-.28F},
+                                                enemyPosition+Vec3{.28F,1.80F,.28F}}}};
+        const auto placements = dangerous_cavern::starter_item_positions();
+        dangerous_cavern::DisciplineActions discipline(play,path);
+        const DangerousItems items(play,placements,[&] { return std::span<const HitBox>{boxes}; },
+            [&](DangerousItem kind) { return discipline.next_attack(kind); },true);
+        const auto kind = path == Discipline::ranged ? DangerousItem::bow : DangerousItem::sword;
+        const auto weapon = placements[static_cast<std::size_t>(kind)];
+        play.teleport({weapon.x, origin.y, weapon.z + (path == Discipline::ranged ? -1.4F : 1.4F)});
+        ASSERT_TRUE(settle(play));
+        const auto pickupAim = weapon - play.eye();
+        const auto focus = play.hover(play.eye(),pickupAim);
+        ASSERT_TRUE(focus);
+        ASSERT_EQ(focus->name,dangerous_item_spec(kind).name);
+        play.tick({},pickupAim);
+        const auto owned = play.world_item_request(dangerous_item_spec(kind).id);
+        ASSERT_TRUE(owned);
+        ASSERT_TRUE(play.set_equipped_world_item(owned->item));
+        play.teleport(origin);
+        ASSERT_TRUE(settle(play));
+        play.tick({}, {}, {}, {}, WorldInteractionFallback::none, discipline.request());
+        ASSERT_TRUE(discipline.armed());
+        ASSERT_TRUE(discipline.resource());
+        EXPECT_EQ(discipline.resource()->current, dangerous_cavern::resourceCap - discipline.spec().cost);
+        EXPECT_EQ(discipline.spec().resourceName, path == Discipline::melee ? "Stamina" : "Focus");
+        const Vec3 aim = enemyPosition+Vec3{0.F,1.4F,0.F}-play.eye();
+        if (path == Discipline::ranged) {
+            play.tick({}, {}, ItemUseRequest{owned->item,aim,WorldItemAction::primary,ItemInputPhase::press});
+            for (int i = 0; i < 51; ++i) play.tick({});
+            play.tick({}, {}, ItemUseRequest{owned->item,aim,WorldItemAction::primary,ItemInputPhase::release});
+            for (int i = 0; i < 27; ++i) play.tick({});
+            const auto afterImpact = play.entities().health(*target);
+            ASSERT_TRUE(afterImpact);
+            EXPECT_TRUE(*afterImpact == 182.F || *afterImpact == 173.F) << *afterImpact;
+            for (unsigned i = 0; i < 3U*dangerous_cavern::second; ++i) play.tick({});
+            EXPECT_EQ(play.entities().health(*target),*afterImpact-9.F);
+        } else {
+            play.tick({}, {}, ItemUseRequest{owned->item,Vec3{0.F,1.F,0.F}});
+            for (unsigned i = 0; i < dangerous_item_detail::swordCycleTicks + 1; ++i) play.tick({});
+            EXPECT_TRUE(discipline.armed()); // The miss did not spend the crit.
+            play.tick({}, {}, ItemUseRequest{owned->item,aim,WorldItemAction::secondary});
+            ASSERT_TRUE(play.item_cast());
+            EXPECT_EQ(play.item_cast()->completes-play.item_cast()->started,
+                      dangerous_item_detail::heavySwordWindup);
+            for (unsigned i = 0; i < dangerous_item_detail::heavySwordWindup+1; ++i) play.tick({});
+            const auto after = play.entities().health(*target);
+            ASSERT_TRUE(after);
+            EXPECT_FLOAT_EQ(*after,146.F);
+        }
+        EXPECT_FALSE(discipline.armed());
+    }
+}
+
+TEST(DangerousCavern, PackedValleyCarriesDetailLayersAndNamedResidents) {
+    using namespace dangerous_cavern;
+    const auto world = load(test_pack());
+    const auto &materials = world.materials();
+    const std::array expected{
+        std::pair{"cavern:sunny-sod", meadowStipple}, std::pair{"cavern:woodland-sod", forestStipple},
+        std::pair{"cavern:limewash", limewash}, std::pair{"cavern:damp-granite", dampStone}
+    };
+    for (const auto &[name,layer] : expected) {
+        const auto material = materials.find(name);
+        ASSERT_TRUE(material) << name;
+        EXPECT_EQ(materials[*material].textureLayer,layer);
+    }
+
+    const std::array<std::string_view,4> names{"Spotted jewelweed","Bunchberry","American red squirrel","Ruffed grouse"};
+    std::array<unsigned,names.size()> seen{};
+    for (const auto &resident : world.residents()) {
+        const auto found = std::ranges::find(names,resident.name);
+        if (found == names.end())
+            continue;
+        const auto index = static_cast<std::size_t>(found - names.begin());
+        ++seen[index];
+        EXPECT_FALSE(resident.model.empty()) << resident.name;
+        EXPECT_EQ(resident.plant,index<2);
+        if (index>=2) {
+            EXPECT_NE(resident.home,resident.destination);
+            EXPECT_EQ(columnOf(resident.home),columnOf(resident.destination));
+            EXPECT_GT(resident.travelTicks,0U);
+        }
+    }
+    EXPECT_GE(seen[0],6U);
+    EXPECT_GE(seen[1],6U);
+    EXPECT_GT(seen[2],0U);
+    EXPECT_GT(seen[3],0U);
+}
+
 TEST(DangerousCavern, CharacterCanHikeToTheEdgeLookout) {
     WorldPlay play{dangerous_cavern::load(test_pack()),
                    nullptr, tuning(), {}, dangerous_cavern::playable_bounds()};
     ASSERT_TRUE(settle(play));
-    for (const auto at : dangerous_cavern::ridge_waypoints()) {
+    std::vector<Vec3> route;
+    const auto exit = dangerous_cavern::starter_exit_waypoints();
+    route.insert(route.end(), exit.begin(), exit.end());
+    route.push_back(dangerous_cavern::trail_waypoints().front());
+    const auto ridge = dangerous_cavern::ridge_waypoints();
+    route.insert(route.end(), ridge.begin(), ridge.end());
+    for (const auto at : route) {
         const auto delta = [&] { auto v = at-play.position(); v.y = 0.F; return v; };
         for (int i = 0; i < 8500 && lengthSquared(delta()) > .34F*.34F; ++i) {
             play.pump();

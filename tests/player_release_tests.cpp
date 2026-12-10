@@ -1,5 +1,6 @@
 #include "../games/birch_demo/demo_world_play.hpp"
 #include "../app/preferences.hpp"
+#include "../app/choice_form_screen.hpp"
 #include "../app/player_panels.hpp"
 #include "../app/world_map.hpp"
 #include "../app/world_gamepad.hpp"
@@ -70,6 +71,8 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         app.current.settings.invertY = true;
         app.current.settings.dayNight = true;
         app.current.settings.showFps = false;
+        app.current.settings.showCoordinates = false;
+        app.current.settings.showGameTime = false;
         app.current.settings.antialiasing = birch::Antialiasing::msaa2;
         app.current.settings.target = 2;
         app.current.settings.renderDistance = 327;
@@ -92,6 +95,8 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         EXPECT_FLOAT_EQ(prefs.fov, 84);
         EXPECT_TRUE(prefs.settings.invertY && prefs.settings.dayNight);
         EXPECT_FALSE(prefs.settings.showFps);
+        EXPECT_FALSE(prefs.settings.showCoordinates);
+        EXPECT_FALSE(prefs.settings.showGameTime);
         EXPECT_EQ(prefs.settings.antialiasing, birch::Antialiasing::msaa2);
         EXPECT_EQ(WorldSettings::targets.at(prefs.settings.target), 60);
         EXPECT_EQ(prefs.settings.renderDistance, 327);
@@ -106,6 +111,9 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
     PreferencesStore reset(database.path);
     EXPECT_FLOAT_EQ(reset.current.fov, 78);
     EXPECT_FALSE(reset.current.settings.invertY);
+    EXPECT_TRUE(reset.current.settings.showFps);
+    EXPECT_TRUE(reset.current.settings.showCoordinates);
+    EXPECT_TRUE(reset.current.settings.showGameTime);
     EXPECT_EQ(reset.current.settings.antialiasing, birch::Antialiasing::msaa4);
     EXPECT_EQ(reset.current.settings.renderDistance, WorldSettings{}.renderDistance);
 }
@@ -518,11 +526,31 @@ TEST(LaboratoryBuffs, AirReserveExtendsRealDiveAndClampsAtExpiration) {
     EXPECT_FLOAT_EQ(play.health(), 100);
 }
 
-TEST(PlayerUiRelease, VitalsButtonsHaveEqualWidthsAndUseTheActualPanelTargets) {
+TEST(PlayerUiRelease, StatusReadoutsHandleEveryCombinationWithoutStraySeparators) {
+    EXPECT_EQ(status_readouts("FPS", "XYZ", "Time"), "FPS  |  XYZ  |  Time");
+    EXPECT_EQ(status_readouts("FPS", {}, "Time"), "FPS  |  Time");
+    EXPECT_EQ(status_readouts({}, "XYZ", "Time"), "XYZ  |  Time");
+    EXPECT_EQ(status_readouts("FPS", "XYZ", {}), "FPS  |  XYZ");
+    EXPECT_EQ(status_readouts("FPS", {}, {}), "FPS");
+    EXPECT_EQ(status_readouts({}, "XYZ", {}), "XYZ");
+    EXPECT_EQ(status_readouts({}, {}, "Time"), "Time");
+    EXPECT_TRUE(status_readouts({}, {}, {}).empty());
+}
+
+TEST(PlayerUiRelease, VitalsButtonsFitTheirLabelsAndUseTheActualPanelTargets) {
     const auto buttons = vitals_buttons({}, 1280.F);
     auto center = [](const auto &button) { return Vec3{button.x + button.w / 2.F, button.y + 5.F, 0.F}; };
     EXPECT_GT(buttons[0].x, 1000.F);
-    EXPECT_EQ(buttons[0].w, buttons[1].w);
+    DrawList measure;
+    measure.text_style = DrawList::TextStyle::modern;
+    for (const auto &button : buttons)
+        EXPECT_FLOAT_EQ(button.w, vitalsButtonTextX + measure.text_width(button.label, vitalsButtonScale) +
+                        vitalsButtonInset);
+    const auto bagOnly = vitals_buttons({false, true, true}, 1280.F);
+    EXPECT_FLOAT_EQ(bagOnly[1].w, buttons[1].w);
+    EXPECT_FLOAT_EQ(bagOnly[1].x, buttons[1].x);
+    EXPECT_FALSE(vitals_panel_at(PlayerPanel::closed, {}, 1280.F,
+        {buttons[0].x + buttons[0].w + vitalsGap * .5F, buttons[0].y + 5.F, 0.F}));
     EXPECT_EQ(buttons[0].y, buttons[1].y);
     EXPECT_EQ(vitals_panel_at(PlayerPanel::closed, {}, 1280.F, center(buttons[0])), PlayerPanel::map);
     EXPECT_EQ(vitals_panel_at(PlayerPanel::map, {}, 1280.F, center(buttons[1])), PlayerPanel::bag);
@@ -591,7 +619,7 @@ TEST(PlayerUiRelease, ActionPromptFitsAndKeepsCallerFont) {
     prompt.draw(draw, view, "A very long item name that has to fit", "Pick up", "X");
     EXPECT_FALSE(draw.vertices.empty());
     EXPECT_EQ(draw.text_style, DrawList::TextStyle::legacy);
-    EXPECT_TRUE(std::ranges::all_of(draw.vertices, [](const DrawVertex &v) {
+    EXPECT_TRUE(std::ranges::all_of(draw.vertices, [view](const DrawVertex &v) {
         return v.position.x >= 0.F && v.position.x <= view.width &&
                v.position.y >= 0.F && v.position.y <= view.height;
     }));
@@ -843,6 +871,152 @@ TEST(PlayerUiRelease, ActionBarSupportsConfiguredSlotsAndHostFocus) {
     }
 }
 
+TEST(PlayerUiRelease, HeldItemPanelStaysInItsDockAndHidesWithoutStats) {
+    const ui::Viewport viewport{960.F, 600.F};
+    const ui::HeldItemPanelArea area{14.F, 268.F, 166.F, 500.F};
+    const std::array rows{
+        ui::HeldItemStat{"Charge remaining", "7 / 20 cells", ui::HeldItemRange{7.F, 0.F, 20.F}},
+        ui::HeldItemStat{"Recharge interval", "1250 milliseconds"},
+    };
+    DrawList draw;
+    const auto previous = draw.text_style;
+    const ui::HeldItemPanel panel;
+    panel.draw(draw, viewport, area, "", rows);
+    panel.draw(draw, viewport, area, "Fixture", {});
+    panel.draw(draw, viewport, {14.F, 268.F, 166.F, 288.F}, "Fixture", rows);
+    EXPECT_TRUE(draw.vertices.empty());
+    panel.draw(draw, viewport, area, "Fixture with a long title", rows);
+    ASSERT_FALSE(draw.vertices.empty());
+    EXPECT_EQ(draw.text_style, previous);
+    for (const auto &vertex : draw.vertices) {
+        EXPECT_GE(vertex.position.x, 779.F);
+        EXPECT_LE(vertex.position.x, 947.F);
+        EXPECT_GE(vertex.position.y, 267.F);
+        EXPECT_LE(vertex.position.y, 360.F);
+    }
+}
+
+TEST(PlayerUiRelease, AbilityBadgeDetailsAreHoverOnlyAndStayInView) {
+    const ui::Viewport viewport{960.F, 600.F};
+    const ui::ActionBar hotbar;
+    const auto origin = ui::AbilityBadge::beside_action_bar(viewport, hotbar, 48.F);
+    ASSERT_TRUE(origin);
+    const ui::AbilityBadge badge;
+    const ui::AbilityBadgeView view{ui::UiIcon::shield, "(R)", "Flux Ward",
+        "Instantly ward the next hit. The ward expires after four seconds.", true, .5F};
+    DrawList badgeOnly, outside, hovered;
+    badge.draw(badgeOnly, viewport, origin, view);
+    badge.draw(outside, viewport, origin, view, *origin - Vec3{1.F, 1.F, 0.F});
+    badge.draw(hovered, viewport, origin, view, *origin + Vec3{5.F, 5.F, 0.F});
+    ASSERT_FALSE(badgeOnly.vertices.empty());
+    EXPECT_EQ(outside.vertices.size(), badgeOnly.vertices.size());
+    EXPECT_GT(hovered.vertices.size(), badgeOnly.vertices.size() + 120U);
+    EXPECT_EQ(hovered.text_style, DrawList::TextStyle::legacy);
+    EXPECT_EQ(hotbar.slot_count(), 10U);
+    EXPECT_EQ(hotbar.selected_slot(), 0U);
+    for (const auto &vertex : hovered.vertices) {
+        EXPECT_GE(vertex.position.x, 0.F);
+        EXPECT_LE(vertex.position.x, viewport.width);
+        EXPECT_GE(vertex.position.y, 0.F);
+        EXPECT_LE(vertex.position.y, viewport.height);
+    }
+}
+
+TEST(PlayerUiRelease, AbilityBadgeDocksOutsideEvenAFullWidthHotbar) {
+    const ui::ActionBar hotbar;
+    const auto wide = ui::AbilityBadge::beside_action_bar({960.F,600.F}, hotbar, 48.F);
+    const auto compact = ui::AbilityBadge::beside_action_bar({480.F,600.F}, hotbar, 48.F);
+    ASSERT_TRUE(wide);
+    ASSERT_TRUE(compact);
+    EXPECT_GT(wide->x, 870.F);
+    EXPECT_LT(compact->y + ui::AbilityBadge::height, wide->y);
+    EXPECT_TRUE(ui::AbilityBadge::contains({480.F,600.F}, compact, *compact));
+    EXPECT_FALSE(ui::AbilityBadge::contains({480.F,600.F}, compact,
+                                           *compact + Vec3{ui::AbilityBadge::width, 1.F, 0.F}));
+    EXPECT_FALSE(ui::AbilityBadge::beside_action_bar({65.F,32.F}, hotbar));
+}
+
+TEST(PlayerUiRelease, ChoiceFormNeedsASelectionAndReturnsTheStableConfirmedId) {
+    constexpr std::array options{
+        ui::ChoiceOption{{52}, "First", "The first option"},
+        ui::ChoiceOption{{7}, "Second", "The second option"},
+        ui::ChoiceOption{{19}, "Third", "The third option"},
+    };
+    ui::ChoiceForm form({"Choose a starter", "Choose once before entry", options});
+    ASSERT_TRUE(form.valid());
+    form.activate(options.size() + 1U);
+    EXPECT_EQ(form.status(), ui::ChoiceFormStatus::choosing);
+    EXPECT_FALSE(form.result());
+
+    birch::app::handle_form_key(form, SDL_SCANCODE_DOWN, SDL_KMOD_NONE);
+    birch::app::handle_form_key(form, SDL_SCANCODE_RETURN, SDL_KMOD_NONE);
+    EXPECT_EQ(form.selection(), 1U);
+    EXPECT_FALSE(form.result());
+    birch::app::handle_form_key(form, SDL_SCANCODE_3, SDL_KMOD_NONE);
+    EXPECT_EQ(form.selection(), 2U);
+    EXPECT_FALSE(form.result());
+    birch::app::handle_form_key(form, SDL_SCANCODE_RETURN, SDL_KMOD_NONE);
+    ASSERT_TRUE(form.result());
+    EXPECT_EQ(*form.result(), (ui::ChoiceId{19}));
+    form.cancel();
+    form.pick(0);
+    EXPECT_EQ(form.result(), (ui::ChoiceId{19}));
+}
+
+TEST(PlayerUiRelease, ChoiceFormGeometryUsesVisibleControlsAndCancelDoesNotCommit) {
+    constexpr std::array options{
+        ui::ChoiceOption{{8}, "An option", "A longer description fits the drawable area"},
+        ui::ChoiceOption{{9}, "Another option", "Another description"},
+    };
+    ui::ChoiceForm form({"Choose one", "A reusable form", options});
+    ASSERT_TRUE(form.valid());
+    const auto geometry = form.layout(640.F, 360.F);
+    const auto center = [&geometry](std::size_t index) {
+        const auto rect = geometry.control(index);
+        return geometry.hit(rect.x + .5F * rect.width, rect.y + .5F * rect.height);
+    };
+    ASSERT_EQ(center(0), 0U);
+    ASSERT_EQ(center(1), 1U);
+    ASSERT_EQ(center(2), 2U);
+    ASSERT_EQ(center(3), 3U);
+    EXPECT_FALSE(geometry.hit(0.F, 0.F));
+    const auto first = geometry.control(0);
+    EXPECT_FALSE(geometry.hit(first.x + 5.F, first.y + first.height + geometry.scale()));
+
+    birch::DrawList draw;
+    draw.text_style = birch::DrawList::TextStyle::legacy;
+    form.activate(*center(0));
+    form.draw(draw, geometry);
+    EXPECT_EQ(draw.text_style, birch::DrawList::TextStyle::legacy);
+    ASSERT_FALSE(draw.vertices.empty());
+    for (const auto &vertex : draw.vertices) {
+        EXPECT_GE(vertex.position.x, 0.F);
+        EXPECT_LT(vertex.position.x, 640.F);
+        EXPECT_GE(vertex.position.y, 0.F);
+        EXPECT_LT(vertex.position.y, 360.F);
+    }
+    form.activate(*center(2));
+    EXPECT_EQ(form.status(), ui::ChoiceFormStatus::cancelled);
+    form.activate(*center(3));
+    EXPECT_FALSE(form.result());
+}
+
+TEST(PlayerUiRelease, ChoiceFormRejectsMissingChoicesAndDuplicateIdentities) {
+    constexpr std::array options{
+        ui::ChoiceOption{{3}, "First", ""},
+        ui::ChoiceOption{{3}, "Duplicate", ""},
+    };
+    EXPECT_FALSE(ui::ChoiceForm({"Choose one", "", options}).valid());
+    EXPECT_FALSE(ui::ChoiceForm({"Choose one", "", {}}).valid());
+    ui::ChoiceForm form({"Choose one", "", std::span(options).first(1)});
+    ASSERT_TRUE(form.valid());
+    EXPECT_FALSE(form.layout(1.F, 1.F).hit(0.F, 0.F));
+    birch::app::handle_form_key(form, SDL_SCANCODE_2, SDL_KMOD_NONE);
+    EXPECT_FALSE(form.selection());
+    birch::app::handle_form_key(form, SDL_SCANCODE_ESCAPE, SDL_KMOD_NONE);
+    EXPECT_EQ(form.status(), ui::ChoiceFormStatus::cancelled);
+}
+
 TEST(PlayerUiRelease, MapUsesWorldBoundsAndDirection) {
     const auto bounds = scene_bounds(true);
     const auto min = Vec3{static_cast<float>(bounds.min.x) * kWorldVoxelSize, 0,
@@ -882,7 +1056,8 @@ TEST(PlayerUiRelease, LucideIconsEmitBoundedOffWhiteDrawGeometry) {
     EXPECT_EQ(chamber_icon("Breath"), UiIcon::breath);
     EXPECT_EQ(chamber_icon("Overlap"), UiIcon::overlap);
     EXPECT_FALSE(chamber_icon("Central hall"));
-    for (const auto icon : {UiIcon::map, UiIcon::bag, UiIcon::leap, UiIcon::breath, UiIcon::overlap}) {
+    for (const auto icon : {UiIcon::map, UiIcon::bag, UiIcon::leap, UiIcon::breath, UiIcon::overlap,
+                            UiIcon::shield, UiIcon::flame, UiIcon::sword}) {
         DrawList ui;
         draw_icon(ui, icon, 14.F, 28.F, 24.F);
         ASSERT_FALSE(ui.vertices.empty());
@@ -1420,6 +1595,30 @@ TEST(PlayerUiRelease, NativeMouseDownUsesTheBagRowOrSelectedItemOnce) {
     commit_once(player_click_action(event, context, bar, play));
 }
 
+TEST(PrivateHudAtlas, RejectsTruncatedFile) {
+    DisposableDatabase file{test_file("truncated-atlas")};
+    std::ofstream(file.path, std::ios::binary) << "BIRCHPF1";
+    EXPECT_FALSE(load_local_ui_font_atlas(file.path));
+}
+
+TEST(PrivateHudAtlas, LicensedFaceChangesDigitsAndStatusWithoutReplacingModernLetters) {
+    const auto source = std::filesystem::path(BIRCH_SOURCE_DIR) / "build/personal-font/BerkeleyMono-Regular.bfnt";
+    if (!std::filesystem::exists(source))
+        GTEST_SKIP() << "No optional private HUD atlas installed on this workstation";
+    DrawList modern, personal;
+    modern.text_style = DrawList::TextStyle::modern;
+    personal.text_style = DrawList::TextStyle::personal;
+    const auto modernLetters = modern.text_width("iiii WW", 2.F);
+    ASSERT_TRUE(load_local_ui_font_atlas(source));
+    EXPECT_FLOAT_EQ(modern.text_width("iiii WW", 2.F), modernLetters);
+    EXPECT_FLOAT_EQ(personal.text_width("iiii", 2.F), personal.text_width("WWWW", 2.F));
+    modern.text(0, 0, "0", 2.F, {1, 1, 1, 1});
+    personal.text(0, 0, "0", 2.F, {1, 1, 1, 1});
+    ASSERT_EQ(modern.vertices.size(), 6U);
+    ASSERT_EQ(personal.vertices.size(), 6U);
+    EXPECT_EQ(modern.vertices[0].normal, personal.vertices[0].normal);
+}
+
 #ifdef _WIN32
 TEST(PrivateHudFont, OptionalWorkstationFontProducesMonoHudWithoutChangingPublicLetters) {
     const auto local = std::filesystem::path(BIRCH_BINARY_DIR) / "personal-font/BerkeleyMono-Regular.ttf";
@@ -1435,5 +1634,10 @@ TEST(PrivateHudFont, OptionalWorkstationFontProducesMonoHudWithoutChangingPublic
     EXPECT_FLOAT_EQ(modern.text_width("iiii WWWW", 2.F), publicBefore);
     personal.text(0.F, 0.F, "Health98", 2.F, {1.F, 1.F, 1.F, 1.F});
     EXPECT_EQ(personal.vertices.size(), 8U * 6U);
+    DrawList legacy;
+    legacy.text(0.F, 0.F, "123", 2.F, {1.F, 1.F, 1.F, 1.F});
+    ASSERT_EQ(legacy.vertices.size(), 3U * 6U);
+    EXPECT_TRUE(std::ranges::all_of(legacy.vertices, [](const auto &vertex) { return vertex.normal.z == -2.F; }));
+    EXPECT_FLOAT_EQ(legacy.text_width("123", 2.F), 36.F);
 }
 #endif

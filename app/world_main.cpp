@@ -11,6 +11,17 @@
 #include "../games/birch_demo/dangerous_walkthrough.hpp"
 #ifdef BIRCH_CAVERN_VERSION
 #include "../games/dangerous_cavern/launch.hpp"
+#include "../games/dangerous_cavern/dungeon_interactions.hpp"
+#include "../games/dangerous_cavern/dungeon_items.hpp"
+#include "../games/dangerous_cavern/character_save.hpp"
+#include "../games/dangerous_cavern/held_item_stats.hpp"
+#include "../games/dangerous_cavern/starter_house.hpp"
+#include "../games/dangerous_cavern/disciplines.hpp"
+#include "../games/dangerous_cavern/flux_ward_visual.hpp"
+#include "../games/dangerous_cavern/shield_visual.hpp"
+#include "../games/dangerous_cavern/voxel_textures.hpp"
+#include "choice_form_screen.hpp"
+#include "cavern_dungeon_visual.hpp"
 #endif
 #include "../games/birch_demo/hazard_soundscape.hpp"
 #include "walkthrough_audio.hpp"
@@ -22,6 +33,9 @@
 #include "birch/render.hpp"
 #include "birch/world_play.hpp"
 #include "world_figures.hpp"
+#include "world_session_task.hpp"
+#include "instance_loading.hpp"
+#include <random>
 #include "animated_demo_visuals.hpp"
 #include "lab_night_shade_visual.hpp"
 #include "dangerous_item_visual.hpp"
@@ -121,8 +135,9 @@ Options parse(int argc, char *argv[]) {
             if (options.cavernPreview != "mouth" && options.cavernPreview != "woods" &&
                 options.cavernPreview != "interior" && options.cavernPreview != "town" &&
                 options.cavernPreview != "ridge" && options.cavernPreview != "brook" &&
-                options.cavernPreview != "valley" && options.cavernPreview != "woods-night")
-                throw std::invalid_argument("Choose cavern preview: town, brook, woods, valley, mouth, interior, or ridge");
+                options.cavernPreview != "valley" && options.cavernPreview != "woods-night" &&
+                options.cavernPreview != "dungeon")
+                throw std::invalid_argument("Choose cavern preview: town, brook, woods, valley, mouth, interior, ridge, or dungeon");
             continue;
         }
 #endif
@@ -662,12 +677,22 @@ ColumnRuntimeConfig terrain_config(WorldMode mode, app::TerrainQuality quality) 
     return config;
 }
 
-enum class SessionResult { closed, returnToPicker, replayIncomplete };
+enum class SessionResult { closed, returnToPicker, replayIncomplete, saveFailed };
+
+struct TravelSession {
+    std::uint32_t layer;
+    std::string_view destination;
+    bool travelRequested{};
+    std::string_view failure;
+    bool seedTestKit{};
+    std::optional<std::size_t> arrivalSlot{};
+};
 
 struct StandaloneSession {
     struct Shot { Vec3 feet; float yaw, pitch; std::optional<unsigned> solarHour; };
     std::string_view title, version;
-    Vec3 loadoutOrigin;
+    birch_demo::DangerousItems::Placements starterItems;
+    float spawnYaw, spawnPitch;
     std::function<std::optional<LightingVolume>(Vec3, std::optional<PointLight>)> lighting;
     std::optional<Shot> shot;
     std::function<AtmosphereLighting(float)> atmosphere;
@@ -675,6 +700,12 @@ struct StandaloneSession {
     std::function<birch::ui::ExperienceBarView(float)> experience;
     std::function<void(WorldPlay &, const birch_demo::DangerousEncounters &,
                        const EntityHitConfirmed &, GameplayRules::Commands &)> combatExperience;
+    std::function<bool(float)> saveExperience{};
+#ifdef BIRCH_CAVERN_VERSION
+    std::optional<dangerous_cavern::Discipline> discipline{};
+    bool dungeon{};
+    bool dungeonTest{};
+#endif
 };
 
 void print_audio_stats(const AudioMixer &mix) {
@@ -702,13 +733,13 @@ void print_audio_stats(const AudioMixer &mix) {
 }
 
 
-SessionResult run_world_session(const Options &options, Renderer &renderer,
+app::WorldSessionTask<SessionResult> run_world_session(const Options &options, Renderer &renderer,
                                 const std::filesystem::path &shaders, const std::filesystem::path &assets,
                                 WorldMode mode,
                                 app::PreferencesStore &preferences, app::WorldGamepad &gamepad,
                                 const PlayerContent &content, AudioMixer *audio, std::uint64_t session,
                                 WorldMount mount, bool hazardous, bool dangerous, bool tideglass = false,
-                                const StandaloneSession *standalone = nullptr) {
+                                const StandaloneSession *standalone = nullptr, TravelSession *travel = nullptr) {
     const bool capturePause = !options.captureMenu.empty();
     const bool capturePond = !options.capturePond.empty();
     const bool captureResident = !options.captureResident.empty();
@@ -730,7 +761,10 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
         const auto caption = standalone ? statusTitle : "Birch " BIRCH_VERSION " - " + title;
         SDL_SetWindowTitle(window, caption.c_str());
     }
-    app::draw_loading(renderer, title, "Preparing terrain");
+    if (travel)
+        app::draw_instance_loading(renderer, travel->destination);
+    else
+        app::draw_loading(renderer, title, "Preparing terrain");
     const auto distantLod = options.distantLod.value_or(DistantLod::fine);
     TerrainVisuals visuals(renderer, distantLod);
     const auto quality = preferences.current.quality;
@@ -785,10 +819,46 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                                   GameplayRules::Commands &out) {
             standalone->combatExperience(play, *encounters, hit, out);
         });
+    const auto itemTargets = [&] { return encounters->hit_boxes(play); };
+    DangerousItems::ModifyAttack modifyAttack;
+#ifdef BIRCH_CAVERN_VERSION
+    std::optional<dangerous_cavern::DisciplineActions> disciplineActions;
+    AnimationPlayback powerStrikeBlade{24.0}, shieldLift{18.0};
+    std::optional<dangerous_cavern::StarterShield> starterShield;
+    if (standalone)
+        starterShield.emplace(play, !standalone->dungeon && !standalone->dungeonTest);
+    if (standalone && standalone->discipline) {
+        disciplineActions.emplace(play, *standalone->discipline);
+        modifyAttack = [&](DangerousItem kind) { return disciplineActions->next_attack(kind); };
+    }
+#endif
+#ifdef BIRCH_CAVERN_VERSION
+    std::optional<dangerous_cavern::DungeonEncounters> dungeonEncounters;
+    std::optional<dangerous_cavern::DungeonInteractions> dungeonRuntime;
+    if (standalone) {
+        using namespace dangerous_cavern;
+        dangerousItems.emplace(play, standalone->starterItems, itemTargets, std::move(modifyAttack),
+                               true, dungeonWeaponVariants, !standalone->dungeon && !standalone->dungeonTest);
+        encounters->set_action_inhibited(frozen);
+        if (standalone->dungeonTest && disciplineActions)
+            install_dev_ability_items(play, *disciplineActions);
+        if (standalone->dungeon) {
+            dungeonEncounters.emplace(play,*encounters);
+            const auto seed = (std::uint64_t{std::random_device{}()} << 32U) ^ std::random_device{}();
+            dungeonRuntime.emplace(play,*dungeonEncounters,seed,[travel]{ travel->travelRequested=true; });
+        } else if (travel) {
+            const auto door = cave_waypoints().back() + Vec3{0.F,1.23F,0.F};
+            const Vec3 half{.32F,.31F,.32F};
+            if (!play.add_interaction_prop({"Enter the cavern", {door-half,door+half},
+                {.35F,.29F,.20F,1.F},{}}, [&play,travel](EntityHandle actor) {
+                    if (actor == play.player_handle()) travel->travelRequested=true;
+                }))
+                throw std::logic_error("Missing Dangerous Cavern entrance");
+        }
+    } else
+#endif
     if (encounters)
-        dangerousItems.emplace(play, standalone ? standalone->loadoutOrigin :
-                               play.definition().spawn() + Vec3{0.F, .48F, 1.85F},
-                               [&] { return encounters->hit_boxes(play); });
+        dangerousItems.emplace(play, play.definition().spawn() + Vec3{0.F, .48F, 1.85F}, itemTargets);
     std::optional<birch_demo::lab_night_shade::Exhibit> nightShade;
     if (!demoAuthored && mode == WorldMode::laboratory)
         nightShade.emplace(play, load_gaze_behavior(assets / "games/birch_demo/night_shade_behavior.lua"));
@@ -851,6 +921,10 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
     bool running = true, paused = capturePause, diagnostics = options.diagnostics, jump = false,
          use = false, returnToPicker = false;
     std::optional<ItemUseRequest> useHeld;
+    std::optional<AbilityRequest> useAbility;
+#ifdef BIRCH_CAVERN_VERSION
+    std::optional<ItemUseRequest> devItem;
+#endif
     app::HeldPrimaryClick heldClick;
     std::optional<ItemUseRequest> releaseHeld;
     const auto cancelHeld = [&] {
@@ -862,13 +936,20 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
     };
     std::optional<TerrainToolRequest> useTool;
     birch::ui::ActionBar actionBar;
+    const auto selectArrivalItem = [&] {
+        if (travel && travel->arrivalSlot) {
+            actionBar.move_selection(static_cast<int>(*travel->arrivalSlot) -
+                                     static_cast<int>(actionBar.selected_slot()));
+            travel->arrivalSlot.reset();
+        }
+    };
     const auto worldSlots = [&] {
         auto slots = app::world_action_slots(play);
         if (dangerousItems) {
             for (std::size_t slot = 0; slot < slots.size(); ++slot) {
-                const auto kind = dangerousItems->at_slot(slot);
-                if (kind && dangerousItems->request(play, slot)) {
-                    slots[slot].name = birch_demo::dangerous_item_spec(*kind).name;
+                const auto kind = dangerousItems->slot_kind(slot);
+                if (kind && dangerousItems->request_for_slot(play, slot)) {
+                    slots[slot].name = dangerousItems->slot_name(slot);
                     // Selecting a held item must not drink it or spend an attack.
                     slots[slot].action.reset();
                 }
@@ -879,6 +960,10 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
             slots[birch_demo::kTideglassTorchSlot].action.reset();
         }
         return slots;
+    };
+    const auto activateAction = [&](birch::ui::ActivateAction action, Vec3 aim) {
+        useHeld = app::item_request(action);
+        useHeld->aim = aim;
     };
     constexpr float actionBarBottom = 48.F;
     bool barPointer = false;
@@ -902,8 +987,8 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
         yaw = pitch = 0.F;
     }
     if (standalone) {
-        yaw = -.16F;
-        pitch = 0.F;
+        yaw = standalone->spawnYaw;
+        pitch = standalone->spawnPitch;
         if (const auto &shot = standalone->shot) {
             play.teleport(shot->feet);
             yaw = shot->yaw;
@@ -1039,6 +1124,7 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
     const auto traceMs = [](Clock::time_point start) {
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     };
+    bool firstTravelReady = true;
     while (running) {
         const auto traceFrameStart = (trace.active() || diagnostics) ? Clock::now() : Clock::time_point{};
         auto phaseStart = traceFrameStart;
@@ -1085,6 +1171,7 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                 barPointer = false;
                 jump = use = false;
                 useHeld.reset();
+                useAbility.reset();
                 useTool.reset();
                 if (SDL_StartTextInput(renderer.window())) {
                     console.open = true;
@@ -1107,6 +1194,7 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                 barPointer = false;
                 jump = use = false;
                 useHeld.reset();
+                useAbility.reset();
                 useTool.reset();
                 SDL_SetWindowRelativeMouseMode(renderer.window(), false);
             }
@@ -1125,13 +1213,20 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                 if (playerPanel == app::PlayerPanel::closed && playerUi.actionBar &&
                     event.type == SDL_EVENT_MOUSE_WHEEL) {
                     const float wheel = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
-                    actionBar.move_selection(wheel < 0.F ? 1 : wheel > 0.F ? -1 : 0);
+                    actionBar.move_selection(wheel < 0.F ? 1 : wheel > 0.F ? -1 : 0, {}, worldSlots());
                     cancelHeld();
                     continue;
                 }
                 auto panelKey = SDL_SCANCODE_UNKNOWN;
                 if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
                     panelKey = event.key.scancode;
+#ifdef BIRCH_CAVERN_VERSION
+                if (playerPanel == app::PlayerPanel::bag && panelKey == SDL_SCANCODE_G && starterShield &&
+                    starterShield->owned(play)) {
+                    (void)starterShield->toggle(play);
+                    continue;
+                }
+#endif
                 const auto next = app::player_panel_action(playerPanel, panelKey, app::bag_input_view(play), playerUi);
                 auto nextPanel = next.panel;
                 auto item = next.action ? std::optional{app::item_request(*next.action)} : std::nullopt;
@@ -1155,16 +1250,37 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                         }
                         continue;
                     }
+#ifdef BIRCH_CAVERN_VERSION
+                    if (standalone && dangerousItems && playerPanel == app::PlayerPanel::closed &&
+                        event.button.button == SDL_BUTTON_RIGHT && !barPointer && focused && captured) {
+                        const auto slot = actionBar.selected_slot();
+                        const auto kind = dangerousItems->slot_kind(slot);
+                        if (auto request = dangerousItems->request_for_slot(play,slot); request && kind) {
+                            if (*kind == DangerousItem::wand || *kind == DangerousItem::sword) {
+                                if (*kind == DangerousItem::sword && starterShield && starterShield->equipped(play))
+                                    useHeld = starterShield->request(play);
+                                else {
+                                    request->action = WorldItemAction::secondary;
+                                    request->aim = cameraAim();
+                                    useHeld = request;
+                                }
+                                continue;
+                            }
+                            if (*kind == DangerousItem::bow)
+                                continue; // No alternate bow action, and never releases it.
+                        }
+                    }
+#endif
                     if (dangerousItems && !paused && playerPanel == app::PlayerPanel::closed &&
                         event.button.button == SDL_BUTTON_LEFT) {
                         if (barPointer) {
-                            if (auto activated = actionBar.click(viewport, worldSlots(), pixel, actionBarBottom)) {
-                                useHeld = app::item_request(*activated);
-                                useHeld->aim = cameraAim();
+                            if (auto activated = actionBar.click(viewport, worldSlots(), pixel, actionBarBottom,
+                                                                 {focused,false})) {
+                                activateAction(*activated, cameraAim());
                                 continue;
                             }
                         } else if (focused && captured) {
-                            if (auto request = dangerousItems->request(play, actionBar.selected_slot())) {
+                            if (auto request = dangerousItems->request_for_slot(play, actionBar.selected_slot())) {
                                 request->aim = cameraAim();
                                 if (play.world_item_releases_primary(request->item))
                                     request->phase = ItemInputPhase::press;
@@ -1212,15 +1328,22 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                 if (playerPanel != app::PlayerPanel::closed)
                     continue;
                 if (event.type == SDL_EVENT_KEY_DOWN) {
+#ifdef BIRCH_CAVERN_VERSION
+                    if (standalone && standalone->dungeonTest && !event.key.repeat &&
+                        (event.key.mod & SDL_KMOD_SHIFT) &&
+                        event.key.scancode >= SDL_SCANCODE_1 && event.key.scancode <= SDL_SCANCODE_3) {
+                        const auto index = static_cast<std::size_t>(event.key.scancode - SDL_SCANCODE_1);
+                        devItem = play.world_item_request(dangerous_cavern::devAbilityIds[index]);
+                        continue;
+                    }
+#endif
                     const auto previousSlot = actionBar.selected_slot();
                     const auto command = app::world_action_for_key(actionBar, worldSlots(),
                         event.key.scancode, {true, event.key.repeat}, playerUi);
                     if (previousSlot != actionBar.selected_slot())
                         cancelHeld();
-                    if (command) {
-                        useHeld = app::item_request(*command);
-                        useHeld->aim = cameraAim();
-                    }
+                    if (command)
+                        activateAction(*command, cameraAim());
                 }
             }
             if (event.type == SDL_EVENT_MOUSE_MOTION && !paused && !barPointer &&
@@ -1267,12 +1390,21 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                     barPointer = false;
                     jump = use = false;
                     useHeld.reset();
+                    useAbility.reset();
                     useTool.reset();
                     SDL_SetWindowRelativeMouseMode(renderer.window(), !paused);
                     break;
                 case SDL_SCANCODE_1:
                     if (paused)
                         settings.showFps = !settings.showFps;
+                    break;
+                case SDL_SCANCODE_C:
+                    if (paused)
+                        settings.showCoordinates = !settings.showCoordinates;
+                    break;
+                case SDL_SCANCODE_T:
+                    if (paused)
+                        settings.showGameTime = !settings.showGameTime;
                     break;
                 case SDL_SCANCODE_2:
                     if (paused)
@@ -1415,6 +1547,21 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                     fov = std::min(100.0F, fov + 3);
                     break;
                 case SDL_SCANCODE_R:
+#ifdef BIRCH_CAVERN_VERSION
+                    if (standalone && !paused && play.player_dead()) {
+                        if (play.request_player_respawn(play.definition().spawn())) {
+                            yaw=standalone->spawnYaw;
+                            pitch=standalone->spawnPitch;
+                        }
+                        break;
+                    }
+                    if (disciplineActions) {
+                        if (!paused && play.ready() && !play.player_dead() && !barPointer &&
+                            (SDL_GetWindowFlags(renderer.window()) & SDL_WINDOW_INPUT_FOCUS) != 0)
+                            useAbility = disciplineActions->request();
+                        break;
+                    }
+#endif
                     play.return_to_spawn();
                     break;
                 default:
@@ -1467,6 +1614,27 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
         };
         pumpTerrain();
         finishPhase(frameTiming.first_pump_ms);
+        if (travel && play.ready() && firstTravelReady) {
+            firstTravelReady = false;
+#ifdef BIRCH_CAVERN_VERSION
+            if (travel->seedTestKit) {
+                using namespace dangerous_cavern;
+                const auto grant = [&play](std::string_view id) {
+                    const auto handle = play.grant_world_item(id);
+                    if (!handle) throw std::logic_error("Dungeon Test inventory could not be initialized");
+                    return *handle;
+                };
+                for (const auto &spec : birch_demo::dangerousItemSpecs) (void)grant(spec.id);
+                for (const auto id : dungeonWeaponIds) (void)grant(id);
+                for (const auto id : devAbilityIds) (void)grant(id);
+                (void)play.set_equipped_world_item(EquipmentSlot::off_hand,grant(StarterShield::id));
+                actionBar.move_selection(2);
+            }
+#endif
+            co_yield app::SessionYield{app::SessionStop::ready, &play};
+            selectArrivalItem();
+            previous=Clock::now();
+        }
         if (pendingLabShot && play.ready()) {
             const auto shot = app::stage_laboratory_shot(play, options.captureLab);
             yaw = shot.yaw;
@@ -1518,6 +1686,12 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
             samples.push_back(ms);
         syncStandAlone(); // Also reconcile immediately after a console clock edit.
         const bool playing = !console.open && !paused && playerPanel == app::PlayerPanel::closed;
+        if (!playing)
+            useAbility.reset();
+#ifdef BIRCH_CAVERN_VERSION
+        if (disciplineActions)
+            disciplineActions->reset_on_death();
+#endif
         if (playing && !scripted && !captureScene && !barPointer) {
             const float look = static_cast<float>(std::min(elapsed, .1)) * 2.25F;
             yaw += gamepad.axis(SDL_GAMEPAD_AXIS_RIGHTX) * look;
@@ -1644,7 +1818,7 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                        ? tideglassPlay->torch_request(play)
                        : std::nullopt)
                 : dangerousItems
-                ? dangerousItems->request(play, actionBar.selected_slot())
+                ? dangerousItems->request_for_slot(play, actionBar.selected_slot())
                 : playerUi.actionBar && actionBar.selected_slot() == app::labFlashlightSlot
                     ? birch_demo::flashlight_use(play) : std::nullopt;
             (void)play.set_equipped_world_item(equipped ? std::optional{equipped->item} : std::nullopt);
@@ -1663,6 +1837,18 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                         itemRequest = std::exchange(releaseHeld, std::nullopt);
                     if (!itemRequest && capturedHold)
                         itemRequest = heldClick.repeat(play, aim);
+#ifdef BIRCH_CAVERN_VERSION
+                    if (devItem && play.owns_world_item(devItem->item)) {
+                        const auto held = play.equipped_world_item();
+                        (void)play.set_equipped_world_item(devItem->item);
+                        play.tick({}, {}, std::exchange(devItem, std::nullopt));
+                        (void)play.set_equipped_world_item(held);
+                        accumulator -= kWorldFixedStep;
+                        continue;
+                    }
+                    if (dungeonRuntime)
+                        dungeonRuntime->step();
+#endif
                     if (dangerousItems)
                         dangerousItems->set_sword_aim(aim);
                     if (vistaZipline)
@@ -1708,9 +1894,21 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                               std::exchange(use, false) ? std::optional<Vec3>{aim} : std::nullopt,
                               itemRequest,
                               std::exchange(useTool, std::nullopt),
-                              WorldInteractionFallback::equipped_secondary);
+                              [&] {
+                                  if (standalone && dangerousItems)
+                                      if (const auto kind = dangerousItems->slot_kind(actionBar.selected_slot()); kind &&
+                                          (*kind == DangerousItem::wand || *kind == DangerousItem::sword ||
+                                           *kind == DangerousItem::bow))
+                                          return WorldInteractionFallback::none;
+                                  return WorldInteractionFallback::equipped_secondary;
+                              }(),
+                              std::exchange(useAbility, std::nullopt));
                     if (measureFrame) frameTiming.world_tick_ms += traceMs(tickScope);
                 }
+#ifdef BIRCH_CAVERN_VERSION
+                if (disciplineActions)
+                    disciplineActions->recover_points();
+#endif
                 combatNumbers.observe(play);
                 syncStandAlone();
                 if (encounters)
@@ -1723,12 +1921,31 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                         berryObjective->update(play);
                 }
                 accumulator -= kWorldFixedStep;
+                if (travel && travel->travelRequested)
+                    break;
             }
         } else {
             cancelHeld();
             accumulator = 0;
         }
         finishPhase(frameTiming.simulation_ms);
+        if (travel && std::exchange(travel->travelRequested, false)) {
+            cancelHeld();
+            use = jump = false;
+            useHeld.reset();
+            useAbility.reset();
+            accumulator = 0;
+            travel->arrivalSlot=actionBar.selected_slot();
+            co_yield app::SessionYield{app::SessionStop::travel, &play};
+            selectArrivalItem();
+            // A suspended instance does not accrue catch-up simulation ticks.
+            previous=Clock::now();
+            if (auto *window=renderer.window()) {
+                const auto caption=std::string(travel->destination)+" | "+statusTitle;
+                SDL_SetWindowTitle(window,caption.c_str());
+            }
+            continue;
+        }
         if (audio && play.ready()) {
             auto sound = play.sound_snapshot(aim, !playing);
             if (hazardSound)
@@ -1823,8 +2040,26 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
             dangerousItems->update(play, animationSeconds);
         const auto dangerHeld = dangerousItems ? dangerousItems->held(play, actionBar.selected_slot(),
             static_cast<float>(accumulator / kWorldFixedStep)) : std::nullopt;
+        float swordGlow = 0.F;
+#ifdef BIRCH_CAVERN_VERSION
+        if (disciplineActions) {
+            powerStrikeBlade.retarget(disciplineActions->sword_damage_scale() > 1.F);
+            powerStrikeBlade.advance(animationSeconds);
+            swordGlow = powerStrikeBlade.phase();
+        }
+#endif
         if (dangerHeld && playing && !barPointer)
-            app::draw_held_dangerous_item(foreground, flashlightScratch, width, height, fov, *dangerHeld);
+            app::draw_held_dangerous_item(foreground, flashlightScratch, width, height, fov, *dangerHeld,
+                                          swordGlow);
+#ifdef BIRCH_CAVERN_VERSION
+        if (starterShield) {
+            shieldLift.retarget(starterShield->raised(play));
+            shieldLift.advance(animationSeconds);
+            if (dangerHeld && dangerHeld->kind == DangerousItem::sword &&
+                starterShield->equipped(play) && playing && !barPointer)
+                dangerous_cavern::draw_held_shield(foreground,width,height,shieldLift.phase());
+        }
+#endif
         if (tideglassPlay && tideglassPlay->owns_torch(play) &&
             play.equipped_world_item() == tideglassPlay->torch_handle() && playing && !barPointer &&
             !tideglassPlay->glider().riding(play))
@@ -1851,6 +2086,15 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
         app::draw_figures(scene, figures, [&](DrawList &target, const WorldFigure &figure) {
             if (dangerousItems && app::draw_dangerous_item_pickup(target, figure))
                 return true;
+#ifdef BIRCH_CAVERN_VERSION
+            if (standalone && app::draw_cavern_threshold(target,figure))
+                return true;
+            if (dungeonRuntime && app::draw_dungeon_chest(target,figure,*dungeonRuntime))
+                return true;
+            if (standalone && (dangerous_cavern::draw_starter_mentor(target, figure) ||
+                               dangerous_cavern::draw_shield_pickup(target,figure)))
+                return true;
+#endif
             return lever && app::draw_animated_lab_fixture(target, figure, *lever, animations);
         });
         finishPhase(frameTiming.entities_ms);
@@ -1860,6 +2104,9 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
         play.terrain().append_liquid_vertices(flowingWater);
         play.terrain().append_liquid_flecks(flowingWater, play.time() * double{kWorldFixedStep});
         auto eye = captureEye.value_or(play.eye());
+#ifdef BIRCH_CAVERN_VERSION
+        if (dungeonRuntime) app::draw_dungeon_fixtures(scene,*dungeonRuntime,eye);
+#endif
         behindTransparentTerrain.vertices.clear();
         const auto worldRenderAlpha = static_cast<float>(std::clamp(accumulator / kWorldFixedStep, 0.0, 1.0));
         const bool planeRiding = (vistaPlane && vistaPlane->riding(play)) ||
@@ -1911,6 +2158,14 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
             const bool arrow = dangerousItems && projectile.visualTag == birch_demo::dangerous_item_detail::arrowVisual;
             projectileFrame.draw(scene, behindTransparentTerrain, projectile, arrow);
         }
+#ifdef BIRCH_CAVERN_VERSION
+        if (disciplineActions && encounters && playing) {
+            const auto wardLight = dangerous_cavern::draw_flux_ward(behindTransparentTerrain, play.position(),
+                disciplineActions->ward_pulse(worldRenderAlpha));
+            if (!projectileFrame.light)
+                projectileFrame.light = wardLight;
+        }
+#endif
         const auto beam = play.world_spotlight(eye, aim,
             dangerHeld ? dangerHeld->light(eye, aim)
                        : flashlight ? std::optional{flashlight->world(eye, aim)} : std::nullopt);
@@ -1981,6 +2236,29 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                 float atX{}, atY{};
                 SDL_GetMouseState(&atX, &atY);
                 app::draw_bag(ui, width, height, play, app::drawable_pointer(renderer, atX, atY), lastInputGamepad);
+#ifdef BIRCH_CAVERN_VERSION
+                if (standalone && standalone->dungeonTest) {
+                    const auto oldStyle=ui.text_style;
+                    ui.text_style=DrawList::TextStyle::modern;
+                    constexpr std::array slots{"Shift+1  Flaming Arrow Kit","Shift+2  Flux Ward Kit",
+                                              "Shift+3  Keen Strike Kit"};
+                    const auto x=std::max(14.F,width*.5F-150.F), y=std::max(100.F,height*.5F+164.F);
+                    app::hud_card(ui,x,y,std::min(300.F,width-28.F),78.F);
+                    for (std::size_t i=0;i<slots.size();++i)
+                        ui.text(x+13.F,y+9.F+21.F*static_cast<float>(i),slots[i],1.4F,{.91F,.92F,.94F,1.F});
+                    ui.text_style=oldStyle;
+                }
+                if (starterShield && starterShield->owned(play)) {
+                    const float bx = std::max(14.F,width*.5F-205.F), by = height*.5F+126.F;
+                    const auto oldStyle = ui.text_style;
+                    ui.text_style = DrawList::TextStyle::modern;
+                    app::hud_card(ui,bx,by,std::min(410.F,width-28.F),31.F);
+                    ui.text(bx+12.F,by+7.F,starterShield->equipped(play)
+                        ? "Off hand: Wooden Shield   (G) Unequip"
+                        : "Off hand: Empty   (G) Equip Wooden Shield",1.42F,{.91F,.92F,.94F,1.F});
+                    ui.text_style = oldStyle;
+                }
+#endif
             }
         } else if (!console.open) {
             constexpr Color crosshair{.97F, .98F, .94F, 1};
@@ -2032,6 +2310,12 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
                             showStreamingWindow, trace.active(), planeRiding, primaryDisplay);
             ui.text_style = face;
         }
+#ifdef BIRCH_CAVERN_VERSION
+        if (standalone && play.ready() && play.player_dead() && !paused)
+            panel(ui,width*.5F-74.F,height*.36F,"R to return to spawn",1.65F);
+#endif
+        if (travel && !travel->failure.empty() && play.ready())
+            panel(ui, width*.5F-135.F, height-130.F, std::string(travel->failure), 1.5F);
         if (trace.active())
             panel(ui, 14, height - 30, "REC  F7 marker " + std::to_string(trace.markers()), 1.5F);
         else if (!traceStatus.empty())
@@ -2048,18 +2332,36 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
         if (settings.showFps && !options.hazardTextureTour && !recordDanger)
             std::snprintf(fpsLabel, sizeof(fpsLabel), "%.0f FPS", static_cast<double>(fps));
         std::string coordinates;
-        if (play.ready()) {
+        if (play.ready() && settings.showCoordinates)
             coordinates = app::hud_coordinates(options.hazardTextureTour && textureTour.camera()
                 ? *textureTour.camera() - kWorldEyeOffset : play.position());
-            if (play.definition().show_weather_hud())
-                coordinates += "  |  " + worldDate;
-        }
-        app::draw_status_hud(ui, width, statusTitle, fpsLabel, coordinates);
+        // The clock is a player readout, not a weather effect or simulation toggle.
+        const auto clockLabel = play.ready() && settings.showGameTime ? std::string_view{worldDate} : std::string_view{};
+        app::draw_status_hud(ui, width, statusTitle, fpsLabel, coordinates, clockLabel);
         if (tideglassPlay && play.ready() && playing && !paused)
             app::draw_tideglass_beacon_hud(ui, width, *tideglassPlay);
         if (play.ready() && playing && playerUi.actionBar) {
             const birch::ui::Viewport viewport{width,height};
             actionBar.draw(ui, viewport, worldSlots(), actionBarBottom);
+#ifdef BIRCH_CAVERN_VERSION
+            if (disciplineActions && !diagnostics && !play.player_dead()) {
+                std::optional<Vec3> pointer;
+                if (barPointer) {
+                    float x{}, y{};
+                    SDL_GetMouseState(&x,&y);
+                    pointer = app::drawable_pointer(renderer,x,y);
+                }
+                const auto discipline = disciplineActions->discipline();
+                const auto icon = discipline == dangerous_cavern::Discipline::magic ? birch::ui::UiIcon::shield :
+                    discipline == dangerous_cavern::Discipline::ranged ? birch::ui::UiIcon::flame : birch::ui::UiIcon::sword;
+                const auto resource = disciplineActions->resource();
+                birch::ui::AbilityBadge{}.draw(ui,viewport,
+                    birch::ui::AbilityBadge::beside_action_bar(viewport,actionBar,actionBarBottom),
+                    {icon,"(R)",disciplineActions->ability_name(),disciplineActions->ability_detail(),
+                     disciplineActions->armed(),disciplineActions->cooldown_fraction(),
+                     !resource || resource->current < disciplineActions->spec().cost},pointer);
+            }
+#endif
             if (standalone && standalone->experience)
                 if (const auto xp = play.entities().attribute(play.player_handle(), Attribute::experience, play.time()))
                     birch::ui::ExperienceBar{}.draw_below(ui, viewport, actionBar, actionBarBottom,
@@ -2075,12 +2377,34 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
             const auto hudTool = !play.player_dead() && playerUi.actionBar &&
                                actionBar.selected_slot() == app::worldTerrainToolSlot
                                ? play.equipped_terrain_tool() : std::nullopt;
+            std::array<birch::ui::TimedStatusView,3> activeStatuses{};
+            std::optional<app::ResourceMeter> resourceMeter;
+#ifdef BIRCH_CAVERN_VERSION
+            if (disciplineActions) {
+                activeStatuses = disciplineActions->timers();
+                if (const auto resource = disciplineActions->resource())
+                    resourceMeter = app::ResourceMeter{disciplineActions->spec().resourceName, *resource,
+                                                        disciplineActions->spec().resourceInk};
+            }
+#endif
             app::draw_player_vitals(ui, width, play, playerUi, hudTool, playerPanel, pointer,
-                                  flashlight.has_value() && !barPointer);
+                                  flashlight.has_value() && !barPointer, activeStatuses, resourceMeter);
         }
+        std::optional<float> minimapBottom;
         if (showMinimap)
-            playerMap.draw_minimap(ui, {width, height}, play.position(), mapFacing, mapObjectives,
-                                   play.definition().laboratory_room(play.position()));
+            minimapBottom = playerMap.draw_minimap(ui, {width, height}, play.position(), mapFacing,
+                mapObjectives);
+#ifdef BIRCH_CAVERN_VERSION
+        if (standalone && dangerousItems && play.ready() && playing && !paused && !diagnostics &&
+            !console.open && !barPointer && playerPanel == app::PlayerPanel::closed && playerUi.actionBar) {
+            const auto swordDamageScale = disciplineActions ? disciplineActions->sword_damage_scale() : 1.F;
+            if (const auto heldStats = dangerous_cavern::held_item_stats(play, *dangerousItems,
+                                                    actionBar.selected_slot(), swordDamageScale))
+                birch::ui::HeldItemPanel{}.draw(ui, {width, height},
+                    {14.F, minimapBottom ? *minimapBottom + 8.F : 80.F, 166.F, height - 98.F},
+                    heldStats->name, heldStats->view());
+        }
+#endif
         if (play.ready() && playing && !diagnostics && tracked) {
             const std::string titleLine = tracked->state == ObjectiveState::completed
                 ? "Complete: " + tracked->title : tracked->title;
@@ -2107,17 +2431,24 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
             ui.text_style = oldStyle;
         }
         finishPhase(frameTiming.hud_ms);
-        if (!play.ready())
-            app::draw_loading(renderer, title,
-                              "Loading spawn columns   " + std::to_string(stats.resident_columns) +
-                                  " ready");
-        else {
+        if (!play.ready()) {
+            if (travel)
+                app::draw_instance_loading(renderer,travel->destination);
+            else
+                app::draw_loading(renderer, title, "Loading spawn columns   " +
+                                  std::to_string(stats.resident_columns) + " ready");
+        } else {
             const float targetWeight = fixedSolarHour || settings.dayNight ? 1.F : 0.F;
             const float blendStep = static_cast<float>(std::min(elapsed, .10) * 1.8);
             cycleWeight += std::clamp(targetWeight - cycleWeight, -blendStep, blendStep);
             cloudVertices.clear();
             const auto distance = static_cast<float>(settings.renderDistance);
-            cloudLayer.append(cloudVertices, eye, aim, distance, fov, width / std::max(1.F, height));
+            bool showClouds=true;
+#ifdef BIRCH_CAVERN_VERSION
+            showClouds=!standalone || !standalone->dungeon;
+#endif
+            if (showClouds)
+                cloudLayer.append(cloudVertices, eye, aim, distance, fov, width / std::max(1.F, height));
             const auto atmosphere = sample_atmosphere(calendar.solarHour, cycleWeight,
                 standalone && standalone->atmosphere ? standalone->atmosphere(calendar.solarHour)
                                                      : play.definition().atmosphere_lighting());
@@ -2298,9 +2629,16 @@ SessionResult run_world_session(const Options &options, Renderer &renderer,
               << " garden_returned=" << returned << '\n';
     if (audio)
         audio->publish({}, settings.sound);
-    if (returnToPicker)
-        return SessionResult::returnToPicker;
-    return scripted && pass != Pass::done ? SessionResult::replayIncomplete : SessionResult::closed;
+    if (returnToPicker && !standalone)
+        co_return SessionResult::returnToPicker;
+    // Commit only after a normal gameplay exit. Loading and preview sessions
+    // never replace the player's slot.
+    if (standalone && standalone->saveExperience && play.time() > 0) {
+        const auto xp = play.entities().attribute(play.player_handle(), Attribute::experience, play.time());
+        if (!xp || !standalone->saveExperience(*xp))
+            co_return SessionResult::saveFailed;
+    }
+    co_return scripted && pass != Pass::done ? SessionResult::replayIncomplete : SessionResult::closed;
 }
 
 int play_world(Options options) {
@@ -2354,10 +2692,8 @@ int play_world(Options options) {
     if (options.haze) selected.settings.haze = *options.haze;
     if (options.streamWorkers) selected.workerChoice = static_cast<std::size_t>(*options.streamWorkers);
     if (options.audioMono) selected.settings.sound.mono = true;
-    // No personal assets are discovered from packaged binaries, even if copied alongside them.
-    if (paths.development && load_local_ui_font(
-            paths.assets / "build/windows-release/personal-font/BerkeleyMono-Regular.ttf", L"Berkeley Mono"))
-        std::cout << "Personal HUD font: Berkeley Mono\n";
+    if (paths.development)
+        app::load_development_hud_font(paths.assets);
     const bool offscreenTour = options.hazardTextureTour || !options.dangerRecording.empty();
     if (offscreenTour || options.frames || options.vistaFlightBenchmark)
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
@@ -2365,7 +2701,11 @@ int play_world(Options options) {
                       !options.dangerRecording.empty() ? 1280 : offscreenTour ? 960 : selected.settings.window.width,
                       !options.dangerRecording.empty() ? 720 : offscreenTour ? 600 : selected.settings.window.height,
                       true, selected.settings.antialiasing);
+#ifdef BIRCH_CAVERN_VERSION
+    renderer.set_voxel_texture_files(dangerous_cavern::voxel_texture_files(paths.assets));
+#else
     renderer.set_voxel_texture_files(birch_demo::voxel_texture_files(paths.assets));
+#endif
     // Capture tests draw the same native menus as the interactive entry point.
     if (options.captureMenu == "picker") {
         app::draw_picker(renderer, app::menu_layout(renderer, app::pickerRows, app::realmStep),
@@ -2410,7 +2750,8 @@ int play_world(Options options) {
 #ifdef BIRCH_CAVERN_VERSION
     const dangerous_cavern::Session cavern;
     StandaloneSession game{"Dangerous Cavern", BIRCH_CAVERN_VERSION,
-        dangerous_cavern::loadout_origin(), dangerous_cavern::cave_lighting, {},
+        dangerous_cavern::starter_item_positions(), dangerous_cavern::starterYaw, dangerous_cavern::starterPitch,
+        dangerous_cavern::cave_lighting, {},
         dangerous_cavern::atmosphere_lighting,
         [night = dangerous_cavern::Session::NightActors{}](WorldPlay &play,
             birch_demo::DangerousEncounters &encounters, const WorldCalendar &time, bool cycleEnabled) mutable {
@@ -2421,16 +2762,142 @@ int play_world(Options options) {
         }, dangerous_cavern::award_combat_experience};
     if (const auto shot = cavern.preview(options.cavernPreview))
         game.shot = StandaloneSession::Shot{shot->feet, shot->yaw, shot->pitch, shot->solarHour};
-    WorldMount mount{dangerous_cavern::load(paths.packs / dangerous_cavern::packName),
-                     dangerous_cavern::playable_bounds()};
     auto cavernContent = content;
     cavernContent.experience = dangerous_cavern::experienceRange;
-    const auto result = run_world_session(options, renderer, shaders, paths.assets, WorldMode::peaceful,
-        preferences, gamepad, cavernContent, audio.get(), ++audioSession,
-        std::move(mount), false, false, false, &game);
+    std::optional<dangerous_cavern::CharacterSave> character;
+    bool testMode=false;
+    if (!options.frames && options.capture.empty()) {
+        constexpr std::array modes{
+            birch::ui::ChoiceOption{{0}, "Play", "Begin in Birch Brook."},
+            birch::ui::ChoiceOption{{1}, "Dungeon Test", "Enter the dungeon with every weapon and ability kit."}
+        };
+        SDL_SetWindowTitle(renderer.window(), "Dangerous Cavern");
+        const auto mode = app::choose_form(renderer,gamepad,{"Dangerous Cavern","",modes,"Continue","Quit"});
+        if (!mode) return 0;
+        testMode = mode->value==1;
+    }
+    game.dungeonTest=testMode;
+    if (!profile.empty() && !testMode) {
+        character.emplace(profile / "character.sqlite3");
+        cavernContent.experience = character->experience();
+        const auto status = character->status();
+        if (status != SaveSlotStatus::ok && status != SaveSlotStatus::missing)
+            throw std::runtime_error("Dangerous Cavern: the character save could not be loaded. "
+                                     "It was not changed. Use a different --profile to start separately.");
+        if (!options.frames && options.capture.empty()) {
+            game.saveExperience = [&](float xp) {
+                if (character->save(xp) == SaveSlotStatus::ok)
+                    return true;
+                std::cerr << "Dangerous Cavern: could not update the character save; the previous save was kept.\n";
+                return false;
+            };
+        }
+    }
+    // Render-only callers do not open a form or save progress.
+    if (!options.frames && options.capture.empty()) {
+        std::optional<dangerous_cavern::DisciplineSlot> savedDiscipline;
+        if (!profile.empty() && !testMode) {
+            savedDiscipline.emplace(profile / "discipline.sqlite3");
+            game.discipline = savedDiscipline->choice();
+            if (!game.discipline && savedDiscipline->read.status != SaveSlotStatus::missing)
+                throw std::runtime_error("Dangerous Cavern: the starting discipline could not be read. It was not changed.");
+        }
+        if (!game.discipline) {
+            SDL_SetWindowTitle(renderer.window(), "Dangerous Cavern");
+            const auto choice = app::choose_form(renderer, gamepad,
+                {"Choose a starting discipline", "Choose your first ability. Equipment is never locked.",
+                 dangerous_cavern::disciplineChoices, testMode ? "Enter the cavern" : "Enter Birch Brook", "Cancel"});
+            if (!choice)
+                return 0;
+            game.discipline = static_cast<dangerous_cavern::Discipline>(choice->value);
+            if (savedDiscipline && !savedDiscipline->select(*game.discipline))
+                throw std::runtime_error("Dangerous Cavern: could not save your starting discipline.");
+        }
+    }
+    using namespace dangerous_cavern;
+    auto cave = game;
+    cave.dungeon=true;
+    cave.shot.reset();
+    cave.spawnYaw=dungeon::spawnYaw;
+    cave.spawnPitch=0.F;
+    cave.lighting=dungeon::lighting;
+    cave.encounters={};
+    cave.atmosphere={};
+    std::array travel{
+        TravelSession{0,"Birch Brook",false,{},false},
+        TravelSession{1,"Dangerous Cavern",false,{},testMode}
+    };
+    // Each run owns its actors, edits and clock. Only the player travels.
+    // Keep the source suspended until the destination can actually receive it.
+    std::array<std::optional<app::WorldSessionTask<SessionResult>>,2> runs;
+    const bool interactive=!options.frames && options.capture.empty();
+    if (!interactive && options.cavernPreview=="dungeon") {
+        cave.discipline=Discipline::magic;
+        travel[1].seedTestKit=true;
+    }
+    std::size_t active=testMode || options.cavernPreview=="dungeon" ? 1U : 0U;
+    const auto mountSession = [&](std::size_t slot) {
+        auto spec=slot ? WorldMount{dungeon::load_pack(paths.packs / dungeon::packName),dungeon::bounds} :
+            WorldMount{dangerous_cavern::load(paths.packs / dangerous_cavern::packName),
+                       dangerous_cavern::playable_bounds()};
+        runs[slot].emplace(run_world_session(options, renderer, shaders, paths.assets, WorldMode::peaceful,
+            preferences, gamepad, cavernContent, audio.get(), ++audioSession,
+            std::move(spec), false, false, false, slot ? &cave : &game, &travel[slot]));
+    };
+    const auto select = [&](std::size_t slot) { renderer.set_terrain_layer(travel[slot].layer); };
+    select(active);
+    mountSession(active);
+    SessionResult result{};
+    for (;;) {
+        select(active);
+        auto &current=*runs[active];
+        current.resume();
+        if (current.done()) { result=current.result(); break; }
+        if (current.yielded().stop!=app::SessionStop::travel)
+            continue;
+        const auto next=1U-active;
+        if (audio) audio->publish({},selected.settings.sound);
+        select(next);
+        app::draw_instance_loading(renderer,travel[next].destination);
+        const bool cold=!runs[next];
+        try {
+            if (cold) {
+                // Only the initial test session grants its kit.
+                travel[next].seedTestKit=false;
+                if (next==0 && testMode) {
+                    const auto route=cave_waypoints();
+                    const auto feet=route[route.size()-2];
+                    const auto toward=route.back()-feet;
+                    game.shot=StandaloneSession::Shot{feet,std::atan2(toward.x,toward.z),0.F,{}};
+                }
+                mountSession(next);
+                runs[next]->resume();
+                if (runs[next]->done()) { result=runs[next]->result(); break; }
+            }
+            auto *source=current.yielded().world;
+            auto *destination=runs[next]->yielded().world;
+            if (source->transfer_player_to(*destination)==PlayerTransferResult::success) {
+                travel[active].failure={};
+                travel[next].arrivalSlot=std::exchange(travel[active].arrivalSlot,std::nullopt);
+                active=next;
+                continue;
+            }
+            std::cerr << "Birch: instance transfer refused for " << travel[next].destination << '\n';
+        } catch (const std::exception &e) {
+            std::cerr << "Birch: could not prepare instance: " << e.what() << '\n';
+        }
+        if (cold) runs[next].reset();
+        travel[active].failure="Could not enter destination";
+    }
+    // Tear down each suspended terrain sink against its own renderer layer.
+    for (std::size_t n=0;n<runs.size();++n) {
+        select(n);
+        runs[n].reset();
+    }
+    renderer.set_terrain_layer(0);
     if (audio && options.audioStats)
         print_audio_stats(*audio);
-    return result == SessionResult::replayIncomplete ? 1 : 0;
+    return result == SessionResult::replayIncomplete || result == SessionResult::saveFailed ? 1 : 0;
 #else
     auto mode = options.mode.value_or(WorldMode::peaceful);
     auto hazardous = options.hazardous;
@@ -2457,9 +2924,11 @@ int play_world(Options options) {
             ? std::optional{load_player_content(paths.assets / "games/birch_demo/hazardous_content.lua")}
             : std::nullopt;
         auto mount = load_demo_world_pack(paths.packs, mode, hazardous, dangerous, options.hazardDensity, tideglass);
-        const auto result = run_world_session(options, renderer, shaders, paths.assets, mode, preferences, gamepad,
+        auto run = run_world_session(options, renderer, shaders, paths.assets, mode, preferences, gamepad,
             hazardContent ? *hazardContent : content, audio.get(), ++audioSession,
             std::move(mount), hazardous, dangerous, tideglass);
+        run.resume();
+        const auto result = run.result();
         if (audio && options.audioStats)
             print_audio_stats(*audio);
         if (result != SessionResult::returnToPicker)
@@ -2492,7 +2961,7 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
 #ifdef BIRCH_CAVERN_VERSION
             std::cout << "dangerous_cavern [--profile DIRECTORY] [--audio-off] "
-                         "[--frames N --capture FILE --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge]\n";
+                         "[--frames N --capture FILE --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon]\n";
 #else
             std::cout
                 << "world_playtest [--peaceful | --mini | --xtreme | --mountain-vista | --laboratory | --hazardous | --dangerous] [--replay | "

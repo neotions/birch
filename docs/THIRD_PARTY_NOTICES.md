@@ -22,8 +22,8 @@ The executable includes these statically linked or header-only components:
 
 ## World UI icons
 
-The native map, bag and Laboratory use `map`, `backpack`, `arrow-up`, `waves`
-and `layers-2` from [Lucide 0.468.0 at f12b0de](https://github.com/lucide-icons/lucide/tree/f12b0de177fbc2a6795e99be065887e72b237123/icons).
+The native map, bag, Laboratory and ability badge use `map`, `backpack`,
+`arrow-up`, `waves`, `layers-2`, `shield`, `flame` and `sword` from [Lucide 0.468.0 at f12b0de](https://github.com/lucide-icons/lucide/tree/f12b0de177fbc2a6795e99be065887e72b237123/icons).
 The unmodified SVGs are under `engine/assets/ui/lucide`. Keep the [Lucide ISC notice](../third_party/licenses/lucide.txt)
 and the [Feather MIT notice](../third_party/licenses/feather.txt) when redistributing them or their derived geometry.
 Run `python scripts/generate_ui_icons.py` to regenerate the checked-in native geometry.

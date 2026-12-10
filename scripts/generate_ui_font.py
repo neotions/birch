@@ -2,6 +2,8 @@
 """Build the native Atkinson Hyperlegible Next coverage atlas. Run with Pillow==11.3.0."""
 from hashlib import sha256
 from pathlib import Path
+import struct
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -20,6 +22,12 @@ def generate():
     axes = font.get_variation_axes()
     values = [500 if axis["name"] == b"Weight" else axis["default"] for axis in axes]
     font.set_variation_by_axes(values)
+    atlas, glyphs, height = rasterize(font)
+    coverage = atlas.crop((0, 0, WIDTH, height)).tobytes()
+    write_bundled_header(glyphs, height, coverage)
+
+
+def rasterize(font):
     atlas = Image.new("L", (WIDTH, 256))
     draw = ImageDraw.Draw(atlas)
     x, y, row_height = 2, 2, 0
@@ -36,7 +44,12 @@ def generate():
         x += width + 4
         row_height = max(row_height, height)
     height = y + row_height + 2
-    coverage = bytes(atlas.crop((0, 0, WIDTH, height)).getdata())
+    if height > atlas.height:
+        raise ValueError("Font exceeds fixed atlas bounds")
+    return atlas, glyphs, height
+
+
+def write_bundled_header(glyphs, height, coverage):
     pairs = []
     i = 0
     while i < len(coverage):
@@ -64,5 +77,27 @@ def generate():
     OUTPUT.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
+def generate_private(source):
+    font = ImageFont.truetype(source, PIXELS, layout_engine=ImageFont.Layout.BASIC)
+    if font.getname() != ("Berkeley Mono", "Regular"):
+        raise ValueError(f"Expected Berkeley Mono Regular, got {font.getname()!r}")
+    atlas, glyphs, _ = rasterize(font)
+    rows = bytearray()
+    for x, y, width, height, left, top, advance in glyphs:
+        if not (0 <= width <= 64 and 0 <= height <= 64 and -64 <= left <= 64 and
+                -64 <= top <= 64 and 0 < round(advance) <= 64):
+            raise ValueError("Unexpected private glyph metrics")
+        rows += struct.pack("<HHBBBBB", x, y, width, height, left + 64, top + 64, round(advance))
+    # A private artifact of the user's licensed face, never a source asset.
+    path = ROOT / "build/personal-font/BerkeleyMono-Regular.bfnt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"BIRCHPF1" + rows + atlas.tobytes())
+
+
 if __name__ == "__main__":
-    generate()
+    if len(sys.argv) == 3 and sys.argv[1] == "--private":
+        generate_private(Path(sys.argv[2]))
+    elif len(sys.argv) == 1:
+        generate()
+    else:
+        raise SystemExit("usage: generate_ui_font.py [--private BERKELEY_MONO_REGULAR_TTF]")

@@ -4,7 +4,7 @@
 
 namespace birch::ui {
 
-enum class UiIcon { map, bag, leap, breath, overlap };
+enum class UiIcon { map, bag, leap, breath, overlap, shield, flame, sword };
 void draw_icon(DrawList &ui, UiIcon icon, float x, float y, float size);
 
 } // namespace birch::ui

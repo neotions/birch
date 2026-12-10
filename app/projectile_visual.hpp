@@ -91,9 +91,10 @@ struct ProjectileVisualFrame {
         // Reveal core, corona and light together from one position snapshot;
         // do not delay the projectile simulation or move its collision origin.
         const float t = std::clamp((std::sqrt(distanceSquared) - .30F) / .75F, 0.F, 1.F);
-        const float gain = arrow ? 1.F : t*t*(3.F - 2.F*t);
-        if (!arrow)
-            draw_world_projectile(opaque, translucent, shot.position, shot.color, eye, gain);
+        const float gain = t*t*(3.F - 2.F*t);
+        if (!arrow || shot.light)
+            draw_world_projectile(opaque, translucent, shot.position, shot.color, eye,
+                                  arrow ? .65F*gain : gain);
         if (gain > 0.F && shot.light && distanceSquared < nearestSquared) {
             nearestSquared = distanceSquared;
             light = shot.light;

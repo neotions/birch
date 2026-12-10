@@ -15,6 +15,9 @@ inline std::span<const IconSegment> strokes(UiIcon icon) {
     case UiIcon::leap: return arrow_up;
     case UiIcon::breath: return waves;
     case UiIcon::overlap: return layers_2;
+    case UiIcon::shield: return shield;
+    case UiIcon::flame: return flame;
+    case UiIcon::sword: return sword;
     }
     return {};
 }

@@ -24,7 +24,8 @@
 - **Proposal / open:** researched design or unresolved defect; needs new
   implementation or evidence before it is called complete.
 
-Current local Windows builds: [Birch 0.5.8.1 and Dangerous Cavern 0.0.2](RELEASE_0_5_8_1.md).
+Current source milestone: [Birch 0.5.8.3](RELEASE_0_5_8_3.md).
+Last verified local Windows builds: [Birch 0.5.8.1 and Dangerous Cavern 0.0.2](RELEASE_0_5_8_1.md).
 Local executables and verification do not imply publication. See [GitHub Releases](https://github.com/neotions/birch/releases) for published archives.
 
 ## Release notes
@@ -32,6 +33,8 @@ Entries record their own scope; the list is not a claim of public tags or archiv
 
 | Note | Record |
 | --- | --- |
+| [0.5.8.3](RELEASE_0_5_8_3.md) | Equipment slots, secondary action timing and standalone ability badge |
+| [0.5.8.2](RELEASE_0_5_8_2.md) | Local save-slot primitive; Cavern XP on restart |
 | [0.5.8.1](RELEASE_0_5_8_1.md) | Standalone Cavern, native time console and XP, Peaceful Realm water |
 | [0.5.7.2](RELEASE_0_5_7_2.md) | Hit proc resolution and critical feedback |
 | [0.5.7.1](RELEASE_0_5_7_1.md) | Audit remediation, round two and re-review checklist |
@@ -93,3 +96,5 @@ Update active commands and contracts with the behavior they explain. Add dated
 evidence to the release note, not to evergreen headings. Archive old claims
 rather than silently rewriting measurements. Link to the canonical page
 instead of making another copy in the wiki.
+
+- [Birch 0.5.8.4 / Dangerous Cavern 0.0.5](RELEASE_0_5_8_4.md)

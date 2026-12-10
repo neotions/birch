@@ -1,7 +1,7 @@
-# Dangerous Cavern 0.0.2
+# Dangerous Cavern 0.0.5
 
-Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.5.8.1.
-It launches one continuous world and has its own preferences. The Birch Demo picker
+Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.5.8.4.
+It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
 
 ## First playable world
@@ -15,18 +15,44 @@ The 960 m square terrain occupies 49.4% of Mountain Vista's horizontal area. The
 playable window ends inside the surrounding ridges, which use Birch's distant terrain
 path. The baked world contains the actual voxel occupancy, not a painted sky backdrop.
 
-The town and approach are the first pass. There are no quests, portal or boss yet.
-The existing Night Shade, potions and weapons are reused without tuning changes. A
+The town and uphill cave approach lead to a four-key dungeon. There are no quests or boss yet.
+The existing Night Shade, potions and base weapon attacks are reused. A
 future wand progression will use common, uncommon, rare, epic and legendary tiers;
-no tier progression is implemented in 0.0.2. The starting purple wand is unchanged.
+no tier progression is implemented yet. The starting purple wand is unchanged.
 
 The village runs a full day/night cycle. Press the backtick/tilde key to open
 Birch’s console. `time set day` jumps to 08:00 and `time set night` jumps to 22:00. Neither resets the world.
 
-Bring a torch from the starter rack if you leave town after dark. Night Shades
+Bring a torch or light your wand before leaving town after dark. Night Shades
 and a highwayman appear beyond the village at 19:00 and leave at 06:00, or
 immediately if you set the clock to day. Each point of damage you actually deal
 awards one XP. Level 2 starts at 83 XP; there are no later levels yet.
+
+## Dungeon
+
+Choose **Play** for Birch Brook or **Dungeon Test** to start directly in the cavern
+with every weapon. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
+Flaming Arrow, Flux Ward, and Keen Strike items respectively. **R** still uses
+the chosen class normally. Test inventory and XP are never saved into Play.
+
+Use the pulley and winch to tension the gorge zipline. Take the maintenance
+stairs on the far side to walk back. Four rooms each hold a guarded key chest;
+the sealed fifth room is empty. Returning to town preserves the current run
+until you quit. The Ice Wand is only in Test until the boss is added.
+
+## Character save
+
+One local character slot saves XP on a normal quit and restores it at the next
+launch. The world always starts fresh: you return to Birch Brook at 08:00 and
+inventory, health, enemies, and world changes are not saved. Dungeon progress resets on quit. There is no autosave timer or save-anywhere command yet.
+
+The save database is separate from preferences. Development runs keep both
+under `build/dangerous-cavern-profile/`; packaged builds use the platform's
+per-user game directory. `--profile DIRECTORY` selects a different profile.
+Finite preview/capture runs never update the save. If the save is unreadable,
+Cavern stops rather than silently starting over. Its diagnostics point to
+`--profile` for starting separately, and the existing file is untouched.
+
 
 ### Ecology references
 
@@ -44,9 +70,47 @@ These are habitat cues, not a reproduction of a real place.
     cmake --build --preset windows-release --target dangerous_cavern
 
 Open `build/windows-release/Release/dangerous_cavern.exe`. The build bakes the game
-pack into the same Release directory's `world-packs`; it does not rebuild the original
+packs into the same Release directory's `world-packs`; it does not rebuild the original
 demo executable. A separate CMake install component named `DangerousCavern` is available
 for copying the game's runtime and required assets without Birch Demo worlds.
 
 For authored-camera screenshots on the normal renderer, run with
-`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge`.
+`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon`.
+
+### Starting discipline and Birch Hearth
+
+Before the world starts, choose Ranged, Magic, or Melee. This grants one starting
+ability, not an equipment restriction. The choice is saved once to the Cavern
+profile separately from XP, so an older XP-only profile can choose without
+losing progress. The gear stays in the same house for every choice.
+
+Press **R** to use the chosen class ability. Its icon sits beside the action
+bar, not in a slot. Hold **Left Alt** to show the pointer and hover on the icon
+for details. The active timer appears below Health, separate from cooldown.
+
+- Ranged: **Flaming Arrow** primes the next bow release. A damaging impact
+  adds three burn pulses of 3 damage, one second apart. Bow right-click is
+  unbound; left-click still draws and only release fires.
+- Magic: **Flux Ward** instantly arms a four-second, one-hit ward with a brief
+  violet pulse. Right-click a held wand to toggle Wandlight. Stowing the wand
+  extinguishes it; Arc Bolt retains its normal cast and damage. Flux is the
+  flow of magic, not a separate school.
+- Melee: **Keen Strike** makes the next damaging sword hit within seven
+  seconds a guaranteed 1.5× critical. A miss or absorbed hit does not spend it.
+  The blade glows while armed. Without a shield, right-click winds up a slower
+  swing (317 ms, 40% crit versus the normal 15%). With a shield and sword out,
+  right-click raises a brief one-hit block instead.
+
+The wooden shield is beside the sword at Birch Hearth. Pick it up to equip in
+the off hand. In the bag (**B**), press **G** to unequip or equip it again.
+Flux Sight is no longer part of the starter set. Ranged zipline remains
+deferred. XP credits confirmed attack damage, not later burn ticks.
+
+### Valley detail pass (0.0.4)
+
+The existing valley gets sparse texture on meadow grass, woodland floor,
+plaster and damp stone. These are Cavern-only tiles layered over the existing
+material colors. Spotted jewelweed grows near water, bunchberry along wooded
+trail edges, and red squirrels and ruffed grouse move through nearby cover.
+They use the same addressable resident entities as the existing wildlife.
+Town, bridge, trail and cave layout stay the same.

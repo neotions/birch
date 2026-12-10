@@ -18,7 +18,12 @@ inline constexpr birch::WorldBounds world_bounds{{0, 0, 0}, {2880, 576, 2880}};
 [[nodiscard]] std::array<birch::Vec3, 3> night_shade_homes();
 [[nodiscard]] birch::Vec3 highwayman_home();
 [[nodiscard]] birch::AtmosphereLighting atmosphere_lighting(float solarHour) noexcept;
-[[nodiscard]] birch::Vec3 loadout_origin() noexcept;
+inline constexpr std::string_view starterMentorName = "Eamon, keeper of Birch Hearth";
+inline constexpr float starterYaw = -1.57079633F, starterPitch = .06F;
+inline constexpr std::size_t starterItemCount = 6;
+// Wand, healing potion, sword, torch, damage potion, bow, in item catalog order.
+[[nodiscard]] std::array<birch::Vec3, starterItemCount> starter_item_positions() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> starter_exit_waypoints() noexcept;
 // These authored itineraries support route validation; the hidden branch
 // and cave are deliberately not map landmarks.
 [[nodiscard]] std::span<const birch::Vec3> trail_waypoints() noexcept;

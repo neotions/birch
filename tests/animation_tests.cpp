@@ -90,24 +90,24 @@ TEST(DangerousItems, ChamberUsesWitnessedAimObeysWallsAndConsumesPotionsOnce) {
     const auto witness = play.eye();
     wand.aim = (exposed - witness) * 2.F;
     play.tick({}, {}, wand);
+    ASSERT_TRUE(play.item_cast());
+    for (unsigned i = 0; i < dangerous_item_detail::wandCastTicks; ++i)
+        play.tick({});
     ASSERT_TRUE(fact && fact->aim);
-    EXPECT_EQ(fact->aim->origin, witness);
+    EXPECT_LT(length(fact->aim->origin-witness), 1.e-4F);
     EXPECT_EQ(fact->aim->direction, normalized(*wand.aim));
-    EXPECT_FLOAT_EQ(play.entities().health(*one).value(), 76.F);
+    for (int i = 0; i < 22; ++i) play.tick({});
+    const auto firstImpact = play.entities().health(*one).value();
+    EXPECT_TRUE(firstImpact == 88.F || firstImpact == 82.F);
     fact.reset();
     play.tick({}, {}, wand); // held trigger immediately after a legitimate use
     EXPECT_FALSE(fact);
-    EXPECT_FLOAT_EQ(play.entities().health(*one).value(), 76.F);
-    items.update(play, .0);
-    ASSERT_TRUE(items.cast(play));
-    EXPECT_TRUE(items.cast(play)->hit);
+    EXPECT_FALSE(play.item_cast());
     for (int i = 0; i < 60; ++i) play.tick({});
     wand.aim = occluded - play.eye();
     play.tick({}, {}, wand);
+    for (int i = 0; i < 85; ++i) play.tick({});
     EXPECT_FLOAT_EQ(play.entities().health(*two).value(), 100.F);
-    items.update(play, .0);
-    ASSERT_TRUE(items.cast(play));
-    EXPECT_FALSE(items.cast(play)->hit);
 
     const auto boost = DangerousItems::request(play, damageSlot).value();
     ASSERT_TRUE(play.set_equipped_world_item(boost.item));
@@ -122,7 +122,9 @@ TEST(DangerousItems, ChamberUsesWitnessedAimObeysWallsAndConsumesPotionsOnce) {
     ASSERT_TRUE(play.set_equipped_world_item(sword.item));
     sword.aim = exposed - play.eye();
     play.tick({}, {}, sword);
-    EXPECT_FLOAT_EQ(play.entities().health(*one).value(), 22.F); // 76 - (36 * 1.5)
+    for (unsigned i=0; i<dangerous_item_detail::swordWindupTicks; ++i) play.tick({});
+    const auto swordDamage = firstImpact - play.entities().health(*one).value();
+    EXPECT_TRUE(swordDamage == 54.F || swordDamage == 81.F);
 
     ASSERT_TRUE(play.change_entity_health(play.player_handle(), -60.F));
     const auto heal = DangerousItems::request(play, healSlot).value();

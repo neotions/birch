@@ -46,12 +46,14 @@ struct Options {
     bool validate = false, json = false, headless = false, smoke = false;
     int ticks = 600, frames = 240, camera = 1;
 };
-std::filesystem::path defaultAsset(const std::string &part) {
+std::filesystem::path defaultAsset(const std::string &part, bool *development = nullptr) {
     // SDL returns UTF-8 even on Windows. The build-only marker points straight
     // at editable source assets; installed packages deliberately omit it.
     const auto *base = SDL_GetBasePath();
     auto root = base ? path_from_utf8(base) : std::filesystem::current_path();
     std::ifstream marker(root / "birch-development-root.txt", std::ios::binary);
+    if (development)
+        *development = static_cast<bool>(marker);
     if (marker) {
         std::string source;
         std::getline(marker, source);
@@ -283,7 +285,11 @@ int main(int argc, char **argv) {
                       << ",\"vertices\":" << s->world.vertexCount() << "}\n";
             return 0;
         }
-        Renderer renderer("fabric / birch " BIRCH_VERSION, defaultAsset("engine/shaders"));
+        bool development = false;
+        const auto assets = defaultAsset("", &development);
+        if (development)
+            app::load_development_hud_font(assets);
+        Renderer renderer("fabric / birch " BIRCH_VERSION, assets / "engine/shaders");
         renderer.set_world(s->world);
         float yaw = s->config.spawn_yaw, pitch = .12F, orbitYaw = -.65F, orbitPitch = .55F,
               orbitDistance = 24;
