@@ -66,7 +66,7 @@ target_link_libraries(world_playtest PRIVATE birch_demo_realms birch_render birc
 # Dangerous Cavern owns its world and release. The native host is shared; the
 # standalone target cannot enter the Birch Demo picker or mount a demo world.
 if(NOT EMSCRIPTEN)
-  set(BIRCH_CAVERN_VERSION "0.0.5.1")
+  set(BIRCH_CAVERN_VERSION "0.0.5.2")
   add_library(birch_cavern_world games/dangerous_cavern/world.cpp)
   target_link_libraries(birch_cavern_world PUBLIC birch_world)
   birch_target_options(birch_cavern_world)

@@ -20,6 +20,50 @@ inline void dungeon_beam(DrawList &scene, Vec3 a, Vec3 b, float width, Color tin
     }
 }
 
+// Each hand control has its own silhouette; the rest of each prop
+// sits off the walking line, visually anchored to the boarding deck.
+inline bool draw_zipline_control(DrawList &scene, const WorldFigure &figure,
+                                 const dangerous_cavern::DungeonInteractions &state) {
+    using namespace dangerous_cavern;
+    const bool pulley=figure.name=="Jammed pulley";
+    if (!pulley && figure.name!="Winch") return false;
+    const Vec3 base=pulley?dungeon::jammedPulley:dungeon::winch;
+    const Vec3 wheel=pulley?dungeon::pulleyHandle:dungeon::winchHandle;
+    constexpr Color iron{.24F,.31F,.36F,1.F}, edge{.66F,.72F,.74F,1.F};
+    constexpr Color brass{.77F,.48F,.19F,1.F}, red{1.F,.29F,.14F,1.F},
+        gold{1.F,.68F,.24F,1.F}, green{.31F,.82F,.56F,1.F};
+    scene.box(base+Vec3{-.28F,0,-.30F},{.56F,.12F,.60F},iron);
+    for (float z:{-.22F,.22F})
+        dungeon_beam(scene,base+Vec3{.10F,.08F,z},wheel+Vec3{.10F,-.20F,z*.70F},.11F,iron);
+    const float radius=pulley?.34F:.27F;
+    const std::array<Vec3,8> ring{{{0,1,0},{0,.707F,.707F},{0,0,1},{0,-.707F,.707F},
+                                  {0,-1,0},{0,-.707F,-.707F},{0,0,-1},{0,.707F,-.707F}}};
+    if (pulley) {
+        for (std::size_t i=0;i<ring.size();++i)
+            dungeon_beam(scene,wheel+ring[i]*radius,wheel+ring[(i+1)%ring.size()]*radius,.092F,brass);
+        for (const auto spoke:{ring[0],ring[2],ring[4],ring[6]})
+            dungeon_beam(scene,wheel,wheel+spoke*(radius-.036F),.07F,edge);
+    } else {
+        for (float z:{-.19F,0.F,.19F})
+            dungeon_beam(scene,wheel+Vec3{0,-.16F,z},wheel+Vec3{0,.16F,z},.28F,z==0.F?edge:iron);
+        const auto hub=wheel+Vec3{-.20F,0,0};
+        const Vec3 tip=hub+(state.tensioned()?Vec3{0,-.26F,.12F}:Vec3{0,.28F,.19F});
+        dungeon_beam(scene,hub,tip,.09F,brass);
+        dungeon_beam(scene,tip,tip+Vec3{-.22F,0,0},.115F,brass);
+    }
+    const auto lamp=scene.vertices.size();
+    // Readable in darkness. Orange wedge is physically removed; the lower
+    // crank gets an amber beacon next, then both show green.
+    const auto lampColor=pulley?(state.jammed()?red:green):
+        (state.tensioned()?green:(state.jammed()?Color{.27F,.25F,.21F,1.F}:gold));
+    scene.box(wheel+Vec3{-.17F,.39F,-.105F},{.14F,.14F,.21F},lampColor);
+    if (pulley && state.jammed())
+        scene.box(wheel+Vec3{-.12F,.14F,.22F},{.22F,.26F,.105F},red);
+    for (auto &v:std::span{scene.vertices}.subspan(lamp))
+        v.normal=kEmissiveWorldNormal;
+    return true;
+}
+
 inline void draw_dungeon_fixtures(DrawList &scene, const dangerous_cavern::DungeonInteractions &dungeon,
                                   Vec3 eye) {
     using namespace dangerous_cavern;

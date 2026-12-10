@@ -28,7 +28,10 @@ constexpr Vec3 at(int x,int y,int z) noexcept {
 inline constexpr Vec3 spawn=at(15,68,85), exit=at(10,68,85);
 inline constexpr float spawnYaw=1.57079633F;
 inline constexpr Vec3 ziplineStart=at(85,62,85), ziplineEnd=at(127,56,85);
-inline constexpr Vec3 jammedPulley=at(82,68,91), winch=at(80,64,81);
+// Both controls flank the main approach, on the supported boarding deck.
+inline constexpr Vec3 jammedPulley=at(83,62,88), winch=at(84,62,81);
+inline constexpr Vec3 pulleyHandle=jammedPulley+Vec3{0.F,1.17F,0.F};
+inline constexpr Vec3 winchHandle=winch+Vec3{0.F,1.05F,0.F};
 inline constexpr Aabb portalDoor{{274*birch::kWorldVoxelSize,64*birch::kWorldVoxelSize,99*birch::kWorldVoxelSize},
                                 {275*birch::kWorldVoxelSize,73*birch::kWorldVoxelSize,108*birch::kWorldVoxelSize}};
 inline constexpr Aabb roomFive{at(278,60,84),at(315,105,122)};

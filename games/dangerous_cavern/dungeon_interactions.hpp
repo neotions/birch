@@ -28,10 +28,10 @@ class DungeonInteractions {
         feet_ = position;
         add("Return to Birch Brook", dungeon::exit + Vec3{0.F,1.25F,0.F}, {.27F,.22F,.38F},
             {.28F,.37F,.33F,1.F}, [] { return std::string{}; }, std::move(leave));
-        add("Jammed pulley", dungeon::jammedPulley + Vec3{0.F,.55F,0.F}, {.30F,.24F,.20F},
-            {.32F,.26F,.19F,1.F}, [this] { return jammed_ ? "Wedge caught in the cable" : "Pulley freed"; },
+        add("Jammed pulley", dungeon::pulleyHandle, {.36F,.37F,.39F},
+            {.32F,.26F,.19F,1.F}, [this] { return jammed_ ? "F to pull the wedge" : "Pulley freed"; },
             [this] { jammed_ = false; });
-        add("Winch", dungeon::winch + Vec3{0.F,.72F,0.F}, {.32F,.28F,.25F},
+        add("Winch", dungeon::winchHandle, {.36F,.38F,.39F},
             {.38F,.28F,.19F,1.F}, [this] {
                 if (jammed_) return "Free the jammed pulley first";
                 return tensioned_ ? "Cable tensioned" : "F to tension";
@@ -96,6 +96,7 @@ class DungeonInteractions {
             (void)play_.try_dismount(trolley_, dungeon::ziplineEnd + Vec3{0.F,.06F,0.F});
     }
 
+    [[nodiscard]] bool jammed() const noexcept { return jammed_; }
     [[nodiscard]] bool tensioned() const noexcept { return tensioned_; }
     [[nodiscard]] birch::Vec3 trolley_position() const noexcept { return feet_; }
     [[nodiscard]] float chest_phase(std::size_t room) const noexcept { return lids_[room].phase(); }

@@ -85,8 +85,8 @@ TEST(CavernLayout, PhysicalPuzzleAndMainRouteLeadToFourKeyDoorAndEmptyChamber) {
     DungeonInteractions interactions(play,encounters,871,[]{});
     ASSERT_TRUE(wait_for_spawn(play));
     ASSERT_TRUE(route(play,outbound));
-    const auto winch=dungeon::winch+Vec3{0.F,.72F,0.F};
-    const auto jam=dungeon::jammedPulley+Vec3{0.F,.55F,0.F};
+    const auto winch=dungeon::winchHandle;
+    const auto jam=dungeon::pulleyHandle;
     const auto grip=dungeon::ziplineStart+Vec3{0.F,1.72F,0.F};
     ASSERT_TRUE(walk(play,dungeon::at(82,62,85)));
     const auto hint = [&](Vec3 target) {
@@ -96,7 +96,10 @@ TEST(CavernLayout, PhysicalPuzzleAndMainRouteLeadToFourKeyDoorAndEmptyChamber) {
     EXPECT_EQ(hint(grip), "Free the jammed pulley");
     ASSERT_TRUE(use(play,winch,"Winch"));
     EXPECT_FALSE(interactions.tensioned());
+    EXPECT_EQ(hint(jam), "F to pull the wedge");
     ASSERT_TRUE(use(play,jam,"Jammed pulley"));
+    EXPECT_EQ(hint(jam), "Pulley freed");
+    EXPECT_EQ(hint(winch), "F to tension");
     EXPECT_EQ(hint(grip), "Tension the winch");
     ASSERT_TRUE(use(play,winch,"Winch"));
     ASSERT_TRUE(interactions.tensioned());

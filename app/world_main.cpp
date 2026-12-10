@@ -136,8 +136,8 @@ Options parse(int argc, char *argv[]) {
                 options.cavernPreview != "interior" && options.cavernPreview != "town" &&
                 options.cavernPreview != "ridge" && options.cavernPreview != "brook" &&
                 options.cavernPreview != "valley" && options.cavernPreview != "woods-night" &&
-                options.cavernPreview != "dungeon")
-                throw std::invalid_argument("Choose cavern preview: town, brook, woods, valley, mouth, interior, ridge, or dungeon");
+                options.cavernPreview != "dungeon" && options.cavernPreview != "zipline")
+                throw std::invalid_argument("Choose cavern preview: town, brook, woods, valley, mouth, interior, ridge, dungeon, or zipline");
             continue;
         }
 #endif
@@ -2089,7 +2089,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
 #ifdef BIRCH_CAVERN_VERSION
             if (standalone && app::draw_cavern_threshold(target,figure))
                 return true;
-            if (dungeonRuntime && app::draw_dungeon_chest(target,figure,*dungeonRuntime))
+            if (dungeonRuntime && (app::draw_zipline_control(target,figure,*dungeonRuntime) ||
+                                   app::draw_dungeon_chest(target,figure,*dungeonRuntime)))
                 return true;
             if (standalone && (dangerous_cavern::draw_starter_mentor(target, figure) ||
                                dangerous_cavern::draw_shield_pickup(target,figure)))
@@ -2833,9 +2834,13 @@ int play_world(Options options) {
     const bool interactive=!options.frames && options.capture.empty();
     if (!interactive && options.cavernPreview=="dungeon") {
         cave.discipline=Discipline::magic;
+        cave.dungeonTest=true;
         travel[1].seedTestKit=true;
     }
-    std::size_t active=testMode || options.cavernPreview=="dungeon" ? 1U : 0U;
+    if (!interactive && options.cavernPreview=="zipline")
+        cave.shot=StandaloneSession::Shot{dungeon::at(75,62,85),dungeon::spawnYaw,.12F,{}};
+    std::size_t active=testMode || options.cavernPreview=="dungeon" ||
+                       options.cavernPreview=="zipline" ? 1U : 0U;
     const auto mountSession = [&](std::size_t slot) {
         auto spec=slot ? WorldMount{dungeon::load_pack(paths.packs / dungeon::packName),dungeon::bounds} :
             WorldMount{dangerous_cavern::load(paths.packs / dangerous_cavern::packName),
@@ -2961,7 +2966,7 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
 #ifdef BIRCH_CAVERN_VERSION
             std::cout << "dangerous_cavern [--profile DIRECTORY] [--audio-off] "
-                         "[--frames N --capture FILE --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon]\n";
+                         "[--frames N --capture FILE --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon|zipline]\n";
 #else
             std::cout
                 << "world_playtest [--peaceful | --mini | --xtreme | --mountain-vista | --laboratory | --hazardous | --dangerous] [--replay | "
