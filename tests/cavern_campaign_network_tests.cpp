@@ -1,5 +1,7 @@
 #include "../games/dangerous_cavern/campaign_host.hpp"
 #include "../games/dangerous_cavern/campaign_client.hpp"
+#include "../games/dangerous_cavern/campaign_held_item.hpp"
+#include "../games/dangerous_cavern/campaign_interpolation.hpp"
 #include "../games/dangerous_cavern/campaign_protocol.hpp"
 #include "../games/dangerous_cavern/opening_study.hpp"
 #include "../games/dangerous_cavern/world.hpp"
@@ -54,8 +56,16 @@ class Client {
         }
     }
 
+    // Held motion; Drive sends it as one InputFrame per host tick, like the game client.
     bool move(Motion motion) {
-        return socket.enqueue_actor_input({grant->controlGeneration, visit, ++sequence, encode(motion)});
+        held = motion;
+        return grant.has_value();
+    }
+
+    bool send_input() {
+        if (!grant || !own.actor) return true;
+        const std::array frame{InputFrame::from(++sequence, held, false, false)};
+        return socket.enqueue_actor_input({grant->controlGeneration, visit, sequence, encode_inputs(frame)});
     }
 
     GameCommandEnvelope request(Intent intent) {
@@ -73,6 +83,7 @@ class Client {
     PublicView shared;
     OwnerView own;
     std::map<CommandRequestId, GameCommandReceipt> receipts;
+    Motion held{};
     std::uint32_t sequence{};
     std::uint64_t nextId{1};
 };
@@ -120,6 +131,9 @@ class Drive {
         for (unsigned n = 0; n < count; ++n) {
             a.poll();
             b.poll();
+            if (!a.send_input() || !b.send_input()) ADD_FAILURE() << "Could not queue movement input";
+            a.socket.pump_io();
+            b.socket.pump_io();
             if (host_) {
                 host_->step();
             } else {
@@ -322,12 +336,262 @@ TEST(CavernCampaignClient, StopsOnFocusLossAndResumesTheSameActor) {
 }
 
 TEST(CavernCampaignWire, RejectsOutOfRangeAndTrailingIntent) {
-    EXPECT_FALSE(decode_motion(encode(Motion{.forward = 1.01F})));
-    EXPECT_FALSE(decode_motion(encode(Motion{.aim = {.yaw = 4.F}})));
+    const std::array frames{InputFrame::from(7, {.aim = {1.F, .2F}, .forward = 1.01F, .right = -.5F}, true, false),
+                            InputFrame::from(8, {.aim = {1.F, .2F}, .sprint = true}, false, true)};
+    const auto batch = decode_inputs(encode_inputs(frames));
+    ASSERT_TRUE(batch);
+    ASSERT_EQ(batch->size(), 2U);
+    EXPECT_EQ((*batch)[0].sequence, 7U);
+    EXPECT_EQ((*batch)[0].forward, 127); // Quantized and clamped before the client predicts with it.
+    EXPECT_EQ((*batch)[0].right, -64);
+    EXPECT_TRUE((*batch)[0].jump && !(*batch)[0].slide);
+    EXPECT_EQ((*batch)[1].sequence, 8U);
+    EXPECT_TRUE((*batch)[1].sprint && (*batch)[1].slide);
+    EXPECT_FALSE(decode_inputs(encode_inputs(std::array{InputFrame{1, {.yaw = 4.F}}})));
+    EXPECT_FALSE(decode_inputs(encode_inputs(std::array{InputFrame{0}})));
+    auto trailing = encode_inputs(frames);
+    trailing.push_back(std::byte{0});
+    EXPECT_FALSE(decode_inputs(trailing));
+    std::array<InputFrame, wire::maxInputBatch + 1> tooMany{};
+    for (std::uint32_t i = 0; i < tooMany.size(); ++i) tooMany[i].sequence = i + 1;
+    auto oversized = encode_inputs(tooMany);
+    EXPECT_LE(oversized.size(), kMaxCommandPayloadBytes); // The encoder caps a batch.
+    EXPECT_EQ(decode_inputs(oversized)->size(), wire::maxInputBatch);
     EXPECT_FALSE(decode_intent(encode(Intent{Action::choose_discipline, {}, 4})));
     auto payload = encode(Intent{Action::interact});
     payload.push_back(std::byte{1});
     EXPECT_FALSE(decode_intent(payload));
+}
+
+namespace held_item {
+using birch_demo::DangerousItem;
+constexpr auto wand = static_cast<std::uint8_t>(DangerousItem::wand);
+constexpr auto potion = static_cast<std::uint8_t>(DangerousItem::healingPotion);
+constexpr std::uint64_t snapshotTick = 1000;
+
+OwnerView wand_charge(std::uint32_t elapsed) {
+    OwnerView owner{.actor = 7, .health = 1.F, .maximumHealth = 1.F};
+    owner.castLabel = "Arc Bolt";
+    owner.castElapsed = elapsed;
+    owner.castDuration = static_cast<std::uint32_t>(birch_demo::dangerous_item_detail::wandCastTicks);
+    owner.held = {.kind = wand, .owned = true, .inHand = true, .castOnHeld = true};
+    return owner;
+}
+
+bool same_hand(const birch_demo::DangerousHeldPose &pose, float phase) {
+    const auto expected = birch_demo::dangerous_item_detail::hand_frame(pose.kind, phase);
+    return length(pose.hand.position - expected.position) < 1e-5F && length(pose.hand.angles - expected.angles) < 1e-5F;
+}
+
+std::optional<birch_demo::DangerousHeldPose> pose(const HeldActionPresentation &presentation, const OwnerView &owner,
+                                                 double presentTick) {
+    const auto clock = presentation.clock(owner, snapshotTick, presentTick);
+    return clock ? birch_demo::held_item_pose(*clock) : std::nullopt;
+}
+} // namespace held_item
+
+TEST(CavernCampaignWire, OwnerViewCarriesHeldTimingAndRejectsBadValues) {
+    auto owner = held_item::wand_charge(12);
+    owner.held.lastUse = HeldActionView::Use{held_item::potion, 30, false, true};
+    const auto decoded = decode_owner(encode(owner));
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->castElapsed, 12U);
+    EXPECT_EQ(decoded->castDuration, 40U);
+    EXPECT_TRUE(decoded->held.castOnHeld && decoded->held.inHand && decoded->held.owned);
+    ASSERT_TRUE(decoded->held.lastUse);
+    EXPECT_EQ(decoded->held.lastUse->kind, held_item::potion);
+    EXPECT_EQ(decoded->held.lastUse->age, 30U);
+
+    auto trailing = encode(owner);
+    trailing.push_back(std::byte{0});
+    EXPECT_FALSE(decode_owner(trailing));
+    auto previous = encode(owner);
+    previous[1] = std::byte{0x02}; // The v2 owner marker, 0x43440202.
+    EXPECT_FALSE(decode_owner(previous));
+    auto overrun = owner;
+    overrun.castElapsed = 41;
+    EXPECT_FALSE(decode_owner(encode(overrun)));
+    overrun.castAwaitingRelease = true; // A drawn bow may be held past full draw.
+    EXPECT_TRUE(decode_owner(encode(overrun)));
+    auto unknown = owner;
+    unknown.held.kind = wire::heldKindCount;
+    EXPECT_FALSE(decode_owner(encode(unknown)));
+    auto stale = owner;
+    stale.held.lastUse->age = wire::maxUseAgeTicks + 1;
+    EXPECT_FALSE(decode_owner(encode(stale)));
+}
+
+TEST(CavernCampaignPresentation, ClockAdvancesBetweenSnapshotsWithoutRunningAheadOrBack) {
+    PresentationClock clock;
+    EXPECT_DOUBLE_EQ(clock.advance(100, 0.0, true), 100.0);
+    EXPECT_DOUBLE_EQ(clock.advance(100, .025, false), 103.0);
+    EXPECT_DOUBLE_EQ(clock.advance(100, 5.0, false), 100.0 + PresentationClock::maxLeadTicks);
+    // A snapshot that lands earlier than predicted holds the pose instead of rewinding it.
+    EXPECT_DOUBLE_EQ(clock.advance(106, 0.0, false), 112.0);
+    EXPECT_DOUBLE_EQ(clock.advance(106, .1, false), 118.0);
+    EXPECT_DOUBLE_EQ(clock.advance(50, 0.0, true), 50.0);
+}
+
+// The retired path posed the hand from castFraction, which only changed when
+// a snapshot arrived and swept the full gesture during the charge.
+TEST(CavernCampaignPresentation, WandChargeMovesEveryFrameAndStaysInItsWindup) {
+    using namespace held_item;
+    const auto owner = wand_charge(6);
+    HeldActionPresentation presentation;
+    presentation.observe(owner, snapshotTick, snapshotTick, true);
+    std::optional<birch_demo::DangerousHeldPose> previous;
+    for (int frame = 0; frame <= 6 * 12; ++frame) { // Six ticks between snapshots, sampled twelve times per tick.
+        const double at = static_cast<double>(snapshotTick) + frame / 12.0;
+        const auto current = pose(presentation, owner, at);
+        ASSERT_TRUE(current);
+        const float charge = static_cast<float>((6.0 + frame / 12.0) / 40.0);
+        EXPECT_TRUE(same_hand(*current, .23F * charge)) << "frame " << frame;
+        if (previous)
+            EXPECT_GT(length(current->hand.position - previous->hand.position), 0.F) << "frame " << frame;
+        previous = current;
+    }
+    const auto full = pose(presentation, wand_charge(40), static_cast<double>(snapshotTick) + 5.0);
+    ASSERT_TRUE(full);
+    EXPECT_TRUE(same_hand(*full, .23F));
+    EXPECT_FALSE(same_hand(*full, .44F)); // The release thrust belongs after the host commits.
+    EXPECT_FALSE(same_hand(*full, 1.F));
+}
+
+TEST(CavernCampaignPresentation, WandReleaseStartsWhenTheCommitIsSeen) {
+    using namespace held_item;
+    OwnerView owner{.actor = 7, .health = 1.F, .maximumHealth = 1.F};
+    owner.held = {.kind = wand, .owned = true, .inHand = true, .lastUse = HeldActionView::Use{wand, 5, false, true}};
+    const auto seen = static_cast<double>(snapshotTick) + .5;
+    HeldActionPresentation presentation;
+    presentation.observe(owner, snapshotTick, seen, false);
+    const auto release = [&](double seconds) {
+        return pose(presentation, owner, seen + seconds * static_cast<double>(kWorldTicksPerSecond));
+    };
+    const auto duration = birch_demo::dangerous_item_spec(DangerousItem::wand).seconds;
+    ASSERT_TRUE(release(0.0));
+    EXPECT_TRUE(same_hand(*release(0.0), .23F));
+    EXPECT_TRUE(same_hand(*release(duration * .5), .23F + .77F * .5F));
+    EXPECT_TRUE(same_hand(*release(duration + .01), 1.F));
+    EXPECT_GT(release(0.0)->glow, release(.1)->glow);
+
+    HeldActionPresentation resumed;
+    resumed.observe(owner, snapshotTick, seen, true); // An older use isn't replayed after a resume.
+    EXPECT_TRUE(same_hand(*pose(resumed, owner, seen), .23F + .77F * static_cast<float>(5.5 / 120.0 / duration)));
+}
+
+TEST(CavernCampaignPresentation, ASpentPotionFinishesItsDrink) {
+    using namespace held_item;
+    OwnerView owner{.actor = 7, .health = 1.F, .maximumHealth = 1.F};
+    owner.held = {.kind = potion, .lastUse = HeldActionView::Use{potion, 0, false, true}};
+    HeldActionPresentation presentation;
+    presentation.observe(owner, snapshotTick, static_cast<double>(snapshotTick), false);
+    const auto duration = birch_demo::dangerous_item_spec(DangerousItem::healingPotion).seconds;
+    const auto at = [&](double seconds) {
+        return pose(presentation, owner, static_cast<double>(snapshotTick) + seconds * kWorldTicksPerSecond);
+    };
+    EXPECT_TRUE(at(duration * .5));
+    EXPECT_FALSE(at(duration + .01));
+    owner.held.lastUse.reset();
+    presentation.observe(owner, snapshotTick, static_cast<double>(snapshotTick), false);
+    EXPECT_FALSE(pose(presentation, owner, static_cast<double>(snapshotTick)));
+}
+
+// Solo and the co-op client derive every ability display from AbilityView, so
+// the view surviving the wire intact is what keeps the two modes identical.
+TEST(CavernCampaignWire, AbilityViewSurvivesTheWireAndDrivesTheSharedDisplayMaths) {
+    auto owner = held_item::wand_charge(0);
+    owner.discipline = static_cast<std::uint8_t>(Discipline::magic);
+    owner.ability.discipline = Discipline::magic;
+    owner.ability.active = {0, 300, 0};
+    owner.ability.cooldownRemaining = 900;
+    owner.ability.wardAge = 20;
+    const auto decoded = decode_owner(encode(owner));
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->ability, owner.ability);
+    for (const double elapsed : {0.0, 12.5, 400.0}) {
+        EXPECT_EQ(ability_armed(decoded->ability, elapsed), ability_armed(owner.ability, elapsed));
+        EXPECT_EQ(ability_cooldown_fraction(decoded->ability, elapsed), ability_cooldown_fraction(owner.ability, elapsed));
+        const auto a = ability_timers(decoded->ability, elapsed), b = ability_timers(owner.ability, elapsed);
+        for (std::size_t i = 0; i < a.size(); ++i) EXPECT_EQ(a[i].remaining, b[i].remaining);
+    }
+    EXPECT_TRUE(ability_armed(owner.ability));
+    EXPECT_FALSE(ability_armed(owner.ability, 300.0)); // It runs out as presentation time passes.
+    EXPECT_NEAR(*ability_cooldown_fraction(owner.ability), 900.F / 1440.F, 1e-5F);
+    EXPECT_GT(ability_ward_pulse(owner.ability, 0.F).gain, 0.F);
+    EXPECT_EQ(ability_ward_pulse({}, 5.F).gain, 0.F);
+    auto stale = owner;
+    stale.ability.cooldownRemaining = wire::maxAbilityTicks + 1;
+    EXPECT_FALSE(decode_owner(encode(stale)));
+}
+
+TEST(CavernCampaignWire, WandImpactsAreBoundedAndRejectStaleEvents) {
+    PublicView view;
+    for (std::uint32_t n = 0; n < 6; ++n)
+        view.impacts.push_back({n, {1.F, 2.F, 3.F}, {0.F, 0.F, 1.F}, {.5F, .4F, 1.F, 1.F}});
+    const auto decoded = decode_public(encode(view));
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->impacts.size(), wire::maxImpacts); // Cosmetic events are capped, not unbounded.
+    EXPECT_EQ(decoded->impacts.front().point, (Vec3{1.F, 2.F, 3.F}));
+    view.impacts = {{wire::maxImpactAgeTicks + 1, {}, {}, {}}};
+    EXPECT_FALSE(decode_public(encode(view)));
+}
+
+namespace interpolation {
+PublicView view(std::uint64_t tick, float x) {
+    PublicView result;
+    result.tick = tick;
+    result.players.push_back({1, {x, 0.F, 0.F}, {}, "A", true, 2, "danger_wand"});
+    return result;
+}
+} // namespace interpolation
+
+// Other players are drawn between the two snapshots around a point slightly in
+// the past. Motion is then continuous whatever the arrival jitter; a respawn or
+// teleport must not be drawn as a glide across the map.
+TEST(CavernCampaignPresentation, RemoteActorsInterpolateAndSnapOnTeleport) {
+    SnapshotHistory history;
+    // 2 m in 6 ticks (50 ms) is a fast sprint; anything beyond 4 m is a teleport.
+    history.push(interpolation::view(100, 0.F));
+    history.push(interpolation::view(106, 2.F));
+    history.push(interpolation::view(90, -50.F)); // Older than the newest: ignored.
+    EXPECT_NEAR(history.sample(103.0).players[0].feet.x, 1.F, 1e-5F);
+    EXPECT_NEAR(history.sample(101.5).players[0].feet.x, .5F, 1e-5F);
+    EXPECT_NEAR(history.sample(100.0).players[0].feet.x, 0.F, 1e-5F);
+    EXPECT_NEAR(history.sample(500.0).players[0].feet.x, 2.F, 1e-5F); // Holds; never extrapolates a remote.
+    history.push(interpolation::view(112, 200.F));
+    EXPECT_NEAR(history.sample(109.0).players[0].feet.x, 200.F, 1e-5F); // Teleport snaps.
+}
+
+// A bolt or arrow is drawn on the exact path the host integrates, so it moves
+// smoothly between snapshots instead of jumping the ~1.4 m a bolt covers per update.
+TEST(CavernCampaignPresentation, ProjectilesFollowTheHostsIntegrationAndEndWhenGone) {
+    ProjectileView arrow{9, {1.F, 2.F, 3.F}, {19.F, 4.F, 0.F}, {}, 1, {}, {0.F, -2.8F, 0.F}, 7};
+    auto hostPosition = arrow.position;
+    auto hostVelocity = arrow.velocity;
+    constexpr float dt = kWorldFixedStep;
+    for (int tick = 1; tick <= 60; ++tick) {
+        // The same per-tick step WorldPlay applies to a launched projectile.
+        hostPosition = hostPosition + hostVelocity * dt + arrow.acceleration * (.5F * dt * dt);
+        hostVelocity = hostVelocity + arrow.acceleration * dt;
+        const auto drawn = interpolation_detail::ballistic(arrow, tick * double{dt});
+        EXPECT_LT(length(drawn.position - hostPosition), 1e-3F) << "tick " << tick;
+    }
+    PublicView earlier = interpolation::view(100, 0.F), later = interpolation::view(106, 0.F);
+    earlier.projectiles = {arrow, ProjectileView{10, {}, {1.F, 0.F, 0.F}, {}, 0, {}, {}, 0}};
+    // Six ticks later the host has moved shot 9 on; shot 10 is gone (it hit something or expired).
+    later.projectiles = {interpolation_detail::ballistic(arrow, 6.0 * double{dt})};
+    SnapshotHistory history;
+    history.push(earlier);
+    history.push(later);
+    const auto others = history.projectiles(103.0, 103.0, 99); // Viewer 99 owns neither.
+    ASSERT_EQ(others.size(), 1U);
+    EXPECT_EQ(others[0].id, 9U);
+    // The viewer's own shot is drawn at present time, others' at the delayed time,
+    // so a shooter sees their bolt leave the wand without the remote delay:
+    // three ticks further along at 19 m/s is about half a metre.
+    const auto own = history.projectiles(106.0, 103.0, 7);
+    ASSERT_EQ(own.size(), 1U);
+    EXPECT_GT(own[0].position.x, others[0].position.x + .3F);
 }
 
 TEST(CavernCampaignWire, AllNineModelsSurviveAFullDescentProjection) {
@@ -354,6 +618,37 @@ TEST(CavernCampaignWire, AllNineModelsSurviveAFullDescentProjection) {
         EXPECT_EQ(decoded->enemies[n].pose.model, models[n]);
 }
 
+// R, end to end on the host. It is its own short test rather than a step in the
+// long two-player walk below: that walk is a closed-loop controller on a narrow
+// route and its outcome changes with the exact tick it starts on, so adding even
+// a few ticks of unrelated work to it changes whether it passes.
+TEST(CavernCampaign, RCommitsOnTheHostSpendsManaAndArmsOnlyTheCaster) {
+    Drive game;
+    ASSERT_TRUE(game.start());
+    auto &a = game.a;
+    auto &b = game.b;
+    ASSERT_TRUE(game.action(a, Action::choose_discipline, {}, 2)); // Mage: Flux Ward, 35 of 100 Mana.
+    ASSERT_TRUE(game.action(b, Action::choose_discipline, {}, 2));
+    ASSERT_TRUE(game.until([&] { return a.shared.players.size() == 2 && b.shared.players.size() == 2; }, 120));
+    EXPECT_FALSE(ability_armed(a.own.ability));
+    EXPECT_EQ(a.own.resourceCurrent, 100U);
+
+    ASSERT_TRUE(game.action(a, Action::ability));
+    ASSERT_TRUE(game.until([&] { return ability_armed(a.own.ability); }, 60));
+    EXPECT_LE(a.own.resourceCurrent, 70U);
+    EXPECT_TRUE(a.own.ability.wardAge);
+    EXPECT_GT(a.own.ability.cooldownRemaining, 0U);
+    // Only the caster's view changes; the other player's ability and mana don't.
+    EXPECT_FALSE(ability_armed(b.own.ability));
+    EXPECT_EQ(b.own.resourceCurrent, 100U);
+
+    // Negative case: pressing R again while the ward is up is refused and costs nothing.
+    const auto mana = a.own.resourceCurrent;
+    EXPECT_FALSE(game.action(a, Action::ability));
+    game.step(6);
+    EXPECT_GE(a.own.resourceCurrent, mana);
+}
+
 TEST(CavernCampaign, TwoSocketsUseTheAuthoredDescentAndKeepItsProgress) {
     Drive game;
     ASSERT_TRUE(game.start());
@@ -365,6 +660,9 @@ TEST(CavernCampaign, TwoSocketsUseTheAuthoredDescentAndKeepItsProgress) {
     ASSERT_TRUE(game.action(b, Action::choose_discipline, {}, 2));
     ASSERT_TRUE(game.until([&] { return a.shared.players.size() == 2 && b.shared.players.size() == 2; }, 120));
     EXPECT_EQ(a.own.items, std::vector<std::string>{"danger_wand"});
+    EXPECT_EQ(a.own.held.kind, held_item::wand);
+    EXPECT_TRUE(a.own.held.owned && a.own.held.inHand);
+    EXPECT_EQ(a.own.castDuration, 0U);
     EXPECT_EQ(a.own.experience, 0.F);
     EXPECT_EQ(b.own.experience, 0.F);
     EXPECT_FALSE(game.action(a, Action::choose_discipline, {}, 3));
@@ -429,6 +727,11 @@ TEST(CavernCampaign, TwoSocketsUseTheAuthoredDescentAndKeepItsProgress) {
             (void)game.action(a, Action::attack, aimed(point - a.own.eye));
             (void)game.action(b, Action::attack, aimed(point - b.own.eye));
             game.step(62);
+            if (room == 0 && cast == 0) {
+                // The host publishes the committed wand use with its age.
+                EXPECT_TRUE(a.own.held.lastUse && a.own.held.lastUse->kind == held_item::wand &&
+                            a.own.held.lastUse->matchesHeld);
+            }
         }
         report();
         return a.shared.rooms[room].guardsRemaining == 0;

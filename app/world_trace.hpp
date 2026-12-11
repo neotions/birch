@@ -98,7 +98,8 @@ class WorldTrace {
                  "distant_patch_ms,distant_bridge_ms,input_forward,input_right,look_dx,look_dy,"
                  "primary_down,primary_up,last_primary_down_ms,pose_sample_ms,snapshot_count,"
                  "presented_host_tick,snapshot_poll_ms,snapshot_age_ms,ack_motion,peer_id,"
-                 "peer_x,peer_y,peer_z,peer_yaw,held_kind,hand_x,hand_y,hand_z,hand_pitch,hand_yaw,hand_roll\n"
+                 "peer_x,peer_y,peer_z,peer_yaw,held_kind,hand_x,hand_y,hand_z,hand_pitch,hand_yaw,hand_roll,"
+                 "prediction_corrections,unacked_inputs\n"
               << std::fixed << std::setprecision(3);
     }
 
@@ -174,7 +175,8 @@ class WorldTrace {
               << ',' << peer.actor << ',' << peer.feet.x << ',' << peer.feet.y << ',' << peer.feet.z << ',' << peer.yaw
               << ',' << timing.held_kind << ',' << timing.hand_position.x << ',' << timing.hand_position.y
               << ',' << timing.hand_position.z << ',' << timing.hand_angles.x << ',' << timing.hand_angles.y
-              << ',' << timing.hand_angles.z << '\n';
+              << ',' << timing.hand_angles.z << ',' << timing.replica.corrections << ','
+              << timing.replica.unacked << '\n';
         if (marker)
             file_.flush();
         if (!file_) {

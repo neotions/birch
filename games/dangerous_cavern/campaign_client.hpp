@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace dangerous_cavern::campaign {
 
@@ -42,7 +43,21 @@ class Client {
     // Call false on loss of focus, leaving the scene, or entry into a menu.
     // True permits fresh input until the next focus loss, transfer or resume.
     void set_controls(bool enabled);
+    // Held movement for the fixed-tick input stream; ignored and neutral while
+    // controls are off.
     void set_motion(Motion motion);
+    // One-shot edges carried by the next generated input frame.
+    void request_jump();
+    void request_slide();
+    // Generates and sends one InputFrame per elapsed 120 Hz tick while playing.
+    // poll() calls it too; call it after this frame's input to avoid a frame
+    // of latency.
+    void pump_inputs(Clock::time_point now = Clock::now());
+    // Frames generated since the last call, for a local predictor to apply
+    // in the same order the host will.
+    [[nodiscard]] std::vector<InputFrame> take_inputs();
+    // Fraction of the next input tick already elapsed, in [0, 1).
+    [[nodiscard]] double input_phase() const noexcept;
     [[nodiscard]] std::optional<birch::net::CommandRequestId> send(Intent);
     // Focused bags/action bars may select equipment while locomotion is
     // suppressed. Callers must still check window focus.

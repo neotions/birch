@@ -51,11 +51,20 @@ struct GameProjectileView {
     Vec3 velocity{};
     std::uint32_t visualTag{};
     std::optional<PointLight> light{}; // Already located at this snapshot position.
+    Vec3 acceleration{}; // Constant: position(t) = position + velocity*t + acceleration*t*t/2.
+    EntityHandle actor{}; // The launching actor.
 };
 using ProjectileTargets = std::function<std::span<const HitBox>()>;
 using ProjectileImpact = std::function<void(const PointHit &, EntityRegistry &)>;
 
 enum class WaterMovement { dry, wading, swimming };
+
+// A game actor's complete movement state: its motor plus the water-movement
+// hysteresis that selects the motor medium on the next fixed step.
+struct ActorMotion {
+    MotorState motor;
+    WaterMovement water{WaterMovement::dry};
+};
 
 struct WorldPlant {
     ScenePlant definition;
@@ -262,6 +271,11 @@ class WorldPlay {
     // Advances one game-owned actor on this world's terrain at the world fixed rate.
     // Returns no pose if the actor or its collision footprint is unavailable.
     [[nodiscard]] std::optional<Vec3> step_actor_motor(EntityHandle actor, MotorInput input);
+    // Sample and collision-checked restore of a game actor's movement. A
+    // client view uses them to replay its own unacknowledged input on top of
+    // an authoritative sample; the authority never takes them from a client.
+    [[nodiscard]] std::optional<ActorMotion> actor_motion(EntityHandle actor) const;
+    [[nodiscard]] bool restore_actor_motion(EntityHandle actor, const ActorMotion &motion);
     // Retires a game-spawned actor without reporting a kill. Core actors, items,
     // projectiles and registered mounts keep their own lifetime contracts.
     [[nodiscard]] bool despawn_game_actor(EntityHandle actor);

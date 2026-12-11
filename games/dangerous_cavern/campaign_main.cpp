@@ -1,5 +1,6 @@
 #include "campaign_host.hpp"
 #include "../shared/identity/identity_provider.hpp"
+#include "birch/net_tick_pacer.hpp"
 #include "birch/path.hpp"
 #include "birch/weather.hpp"
 
@@ -81,16 +82,12 @@ int main(int argc, char **argv) {
         const auto uri = birch::identity::encode_opaque_invite({"127.0.0.1", host.port(), invite.token});
         std::cout << "Dangerous Cavern campaign host listening=127.0.0.1:" << host.port()
                   << " invite=" << uri << std::endl;
-        constexpr auto period = std::chrono::duration_cast<Clock::duration>(
-            std::chrono::duration<double>{1.0 / birch::kWorldTicksPerSecond});
-        auto next = Clock::now();
+        birch::net::HostTickPacer pacer(static_cast<std::uint32_t>(birch::kWorldTicksPerSecond));
+        if (!pacer.high_resolution())
+            std::cerr << "Dangerous Cavern campaign host: high-resolution timer unavailable; tick pacing may be uneven\n";
         for (std::uint64_t tick = 0; !ticks || tick < ticks; ++tick) {
             host.step();
-            next += period;
-            const auto now = Clock::now();
-            if (now > next + period * 4)
-                next = now;
-            std::this_thread::sleep_until(next);
+            pacer.wait();
         }
         const auto metrics = host.metrics();
         std::cout << "ticks=" << metrics.ticksProcessed << " connected_peers=" << host.connected_peers()

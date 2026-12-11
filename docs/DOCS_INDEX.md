@@ -33,6 +33,7 @@ Entries record their own scope; the list is not a claim of public tags or archiv
 
 | Note | Record |
 | --- | --- |
+| [0.6.2](RELEASE_0_6_2.md) | Cavern 0.3.1: one presentation for solo and co-op, client prediction and interpolation |
 | [0.5.8.3](RELEASE_0_5_8_3.md) | Equipment slots, secondary action timing and standalone ability badge |
 | [0.5.8.2](RELEASE_0_5_8_2.md) | Local save-slot primitive; Cavern XP on restart |
 | [0.5.8.1](RELEASE_0_5_8_1.md) | Standalone Cavern, native time console and XP, Peaceful Realm water |
@@ -85,7 +86,7 @@ Entries record their own scope; the list is not a claim of public tags or archiv
 - **Gameplay and presentation:** [hit queries](BIRCH_HIT_QUERIES_RESEARCH.md),
   [item attribute proposal](BIRCH_ITEM_ATTRIBUTES_RESEARCH.md), [movement slide](BIRCH_MOVEMENT_SLIDE_RESEARCH.md),
   [voxel burst research](BIRCH_VOXEL_BLAST_RESEARCH.md), [mob AI](BIRCH_0_5_3_MOB_AI_RESEARCH.md),
-  [sound proposal](RELEASE_0_3_4_PROPOSAL.md), [lighting](LIGHTING.md),
+  [sound proposal](RELEASE_0_3_4_PROPOSAL.md), [Descent boss proposal](DANGEROUS_CAVERN_BOSS_PROPOSAL.md), [lighting](LIGHTING.md),
   [voxel textures](VOXEL_TEXTURES.md), [type shortlist](BIRCH_TYPOGRAPHY.md).
 - **History and portability:** [0.0.1 architecture](ARCHITECTURE_0_0_1.md),
   [0.0.1 verification](VERIFICATION.md), [earlier docs audit](DOCUMENTATION_AUDIT.md),

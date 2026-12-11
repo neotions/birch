@@ -109,6 +109,13 @@ class StandaloneReplica {
     virtual void move(float yaw, float pitch, float forward, float right, float vertical,
                       bool sprint, bool primaryHeld) = 0;
     virtual void act(ReplicaAction action, float yaw, float pitch, std::size_t slot = 0) = 0;
+    // Called once per frame after this frame's input has been submitted. A
+    // replica that predicts its own movement returns the camera eye to present;
+    // nothing keeps the polled eye.
+    [[nodiscard]] virtual std::optional<Vec3> predict(WorldPlay &, double seconds) {
+        (void)seconds;
+        return {};
+    }
     virtual void describe_slots(std::span<ui::ActionSlotView>) const = 0;
     virtual void draw_bag(DrawList &, float width, float height, std::optional<Vec3> pointer) const = 0;
     [[nodiscard]] virtual std::optional<birch_demo::DangerousHeldPose> held() const = 0;
@@ -249,7 +256,8 @@ class StandaloneGameAdapter {
         return baseFov;
     }
 
-    [[nodiscard]] virtual float update_sword_glow(double animationSeconds) {
+    [[nodiscard]] virtual float update_sword_glow(const WorldPlay &play, double animationSeconds) {
+        (void)play;
         (void)animationSeconds;
         return 0.F;
     }

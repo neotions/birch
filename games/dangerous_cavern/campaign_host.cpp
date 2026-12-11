@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
+#include <limits>
 #include <map>
 #include <random>
 #include <stdexcept>
@@ -29,10 +31,23 @@ using birch_demo::DangerousItems;
 
 constexpr VisitId initialVisit{static_cast<std::uint64_t>(Area::brook), 1};
 constexpr GrowthTick motionTimeout = kWorldTicksPerSecond / 4;
+// Movement is input-driven: each client InputFrame is one motor step, applied
+// in order exactly as the client predicted it. The budget refills one step per
+// tick, so a client can catch up after jitter but never outrun real time.
+constexpr std::uint32_t inputBurst = 6;
+// About 200 ms. Anything older is dropped; the client then corrects.
+constexpr std::size_t maxQueuedInputs = 24;
 constexpr GrowthTick travelTimeout = 15 * kWorldTicksPerSecond;
-constexpr GrowthTick poseInterval = kWorldTicksPerSecond / 20;
+// Clients render remote actors between buffered poses. At 60 Hz the buffer
+// can stay short (tens of ms) instead of the ~100 ms 20 Hz would need.
+constexpr GrowthTick poseInterval = kWorldTicksPerSecond / 60;
 constexpr Aim brookAim{starterYaw, starterPitch};
 constexpr Aim descentAim{1.51F, 0.F};
+static_assert(birch_demo::dangerousItemSpecs.size() == wire::heldKindCount);
+
+[[nodiscard]] std::uint32_t wire_ticks(GrowthTick ticks, std::uint32_t limit) noexcept {
+    return static_cast<std::uint32_t>(std::min<GrowthTick>(ticks, limit));
+}
 
 ColumnRuntimeConfig terrain_config() {
     ColumnRuntimeConfig cfg;
@@ -60,6 +75,13 @@ std::uint64_t entity_id(EntityHandle entity) {
     return (static_cast<std::uint64_t>(entity.generation) << 32U) | entity.index;
 }
 
+// A wand bolt contact, kept briefly so every player's client can show it.
+struct ImpactRecord {
+    GrowthTick tick{};
+    Vec3 point{}, incoming{};
+    Color tint{};
+};
+
 struct Zone {
     WorldPlay world;
     birch_demo::DangerousEncounters shades;
@@ -72,6 +94,7 @@ struct Zone {
     std::optional<DangerousItems> items;
     std::map<EntityHandle, DisciplineActions> disciplines;
     std::vector<HitBox> boxes;
+    std::vector<ImpactRecord> impacts;
     std::vector<EntityHandle> active;
     WorldClock clock;
     Session::NightActors night;
@@ -95,7 +118,13 @@ struct Zone {
         const auto positions = starter_item_positions();
         items.emplace(world, positions, [this] { return hit_boxes(); },
                       DangerousItems::ModifyAttack{}, true, dungeonWeaponVariants, false,
-                      DangerousItems::WandContact{}, DisciplineActions::wand_cast_policy_for_actors(),
+                      [this](const PointHit &hit, Vec3 incoming, Color tint, GrowthTick tick) {
+                          // The same contact rule the solo game's WandImpacts applies.
+                          if ((hit.status != HitStatus::target && hit.status != HitStatus::blocked) || !finite(hit.point))
+                              return;
+                          impacts.push_back({tick, hit.point, incoming, tint});
+                      },
+                      DisciplineActions::wand_cast_policy_for_actors(),
                       std::move(actorCombat));
         if (!underground) place_starter_supplies(world, positions);
     }
@@ -135,6 +164,9 @@ struct Zone {
             troll->synchronize(world, time, true);
         }
         world.tick({});
+        std::erase_if(impacts, [&](const ImpactRecord &impact) {
+            return world.time() - impact.tick > wire::maxImpactAgeTicks;
+        });
         if (descent) {
             descent->post_tick();
         } else {
@@ -157,7 +189,9 @@ struct Guest {
     Discipline discipline{Discipline::magic};
     std::size_t selectedSlot{};
     Motion motion{brookAim};
-    std::uint32_t motionSequence{};
+    std::deque<InputFrame> inputs;
+    std::uint32_t queuedInput{}, appliedInput{};
+    std::uint32_t inputBudget{inputBurst};
     GrowthTick moveTick{};
     std::uint64_t generation{1};
     bool connected{true};
@@ -298,6 +332,7 @@ struct LocalHost::Impl {
 
     void stop_input(Guest &guest) {
         guest.motion = Motion{guest.motion.aim};
+        guest.inputs.clear();
         guest.motionLive = false;
         guest.jump = guest.slide = false;
         if (guest.body) zone(guest.area).world.cancel_item_release(*guest.body);
@@ -307,7 +342,9 @@ struct LocalHost::Impl {
         if (guest.connected != connected || guest.generation != generation) {
             stop_input(guest);
             if (guest.body) zone(guest.area).world.cancel_item_cast(*guest.body);
-            guest.motionSequence = 0;
+            // A new controller numbers its input from one again.
+            guest.queuedInput = guest.appliedInput = 0;
+            guest.inputBudget = inputBurst;
             guest.travelRequested.reset();
             guest.respawnRequested = false;
         }
@@ -316,15 +353,26 @@ struct LocalHost::Impl {
     }
 
     void receive_motion(SessionId session, std::uint32_t sequence, std::span<const std::byte> payload) {
-        const auto motion = decode_motion(payload);
+        const auto frames = decode_inputs(payload);
         const auto found = guests.find(session);
         const auto generation = scheduler.session_control_generation(session);
-        if (!motion || found == guests.end() || !generation) return;
+        if (!frames || frames->back().sequence != sequence || found == guests.end() || !generation) return;
         auto &guest = found->second;
         update_controller(guest, true, *generation);
-        if (!guest.body || guest.travelRequested) return;
-        guest.motion = *motion;
-        guest.motionSequence = sequence;
+        // A batch can overlap one already received (the client resends nothing, but
+        // the transport can reorder); each frame is applied at most once, in order.
+        for (const auto &frame : *frames) {
+            if (frame.sequence <= guest.queuedInput) continue;
+            guest.queuedInput = frame.sequence;
+            if (!guest.body || guest.travelRequested) {
+                // Not applied. Acknowledge it so the client corrects to the
+                // unmoved authoritative pose instead of replaying it forever.
+                guest.appliedInput = frame.sequence;
+                continue;
+            }
+            guest.inputs.push_back(frame);
+        }
+        while (guest.inputs.size() > maxQueuedInputs) guest.inputs.pop_front();
         guest.moveTick = scheduler.simulation_tick();
         guest.motionLive = true;
     }
@@ -383,7 +431,11 @@ struct LocalHost::Impl {
             return {world.use_ability(local.disciplines.at(actor).request()) ? committed : rejected_actor_ineligible};
         case Action::jump: guest.jump = true; return {committed};
         case Action::slide: guest.slide = true; return {committed};
-        case Action::cancel: stop_input(guest); return {committed};
+        case Action::cancel:
+            // Focus loss cancels a held draw; the input stream itself continues
+            // with neutral frames, so the queue is kept.
+            world.cancel_item_release(actor);
+            return {committed};
         case Action::choose_discipline: break;
         }
         return {rejected_invalid_payload};
@@ -492,13 +544,33 @@ struct LocalHost::Impl {
                 local.active.push_back(*guest.body);
             }
             if (guest.motionLive && tick > guest.moveTick + motionTimeout) stop_input(guest);
-            const auto &motion = guest.motion;
-            const auto direction = motion.aim.motion(motion.forward, motion.right);
-            const MotorInput input{direction, std::exchange(guest.jump, false), motion.sprint,
-                                   motion.vertical, motion.aim.forward().y * motion.forward,
-                                   std::exchange(guest.slide, false)};
-            local.items->set_sword_aim(*guest.body, motion.aim.forward());
-            (void)local.world.step_actor_motor(*guest.body, input);
+            // One step of budget per host tick. It caps catch-up after a late packet so
+            // a client can never move faster than real time by batching input.
+            guest.inputBudget = std::min(guest.inputBudget + 1U, inputBurst);
+            bool stepped = false;
+            while (!guest.inputs.empty() && guest.inputBudget > 0) {
+                const auto frame = guest.inputs.front();
+                guest.inputs.pop_front();
+                --guest.inputBudget;
+                guest.motion = frame.motion();
+                auto input = motor_input(frame);
+                // Older jump/slide commands still land on the next step.
+                input.jump_pressed = input.jump_pressed || std::exchange(guest.jump, false);
+                input.slide_pressed = input.slide_pressed || std::exchange(guest.slide, false);
+                local.items->set_sword_aim(*guest.body, frame.aim.forward());
+                (void)local.world.step_actor_motor(*guest.body, input);
+                guest.appliedInput = frame.sequence;
+                stepped = true;
+            }
+            // With no input stream (menu open, disconnected) the actor still has to
+            // obey gravity and water, so it steps once on neutral input.
+            if (!stepped && !guest.motionLive) {
+                // No input stream: keep gravity and water running on neutral input.
+                const MotorInput idle{{}, std::exchange(guest.jump, false), false, 0.F, 0.F,
+                                      std::exchange(guest.slide, false)};
+                local.items->set_sword_aim(*guest.body, guest.motion.aim.forward());
+                (void)local.world.step_actor_motor(*guest.body, idle);
+            }
         }
         brook.step();
         cavern.step();
@@ -577,10 +649,16 @@ struct LocalHost::Impl {
                     addEnemy(box.entity, outsideRoom);
             }
         }
-        OwnerView owned{.actor = self.id, .motionSequence = self.motionSequence};
+        OwnerView owned{.actor = self.id, .inputAck = self.appliedInput};
         if (self.body) {
             const auto actor = *self.body;
             owned.eye = world.actor_eye(actor).value_or(Vec3{});
+            if (const auto motion = world.actor_motion(actor)) {
+                const auto &motor = motion->motor;
+                owned.motion = MotionView{motor.feet, motor.velocity, motor.slide_remaining,
+                    motor.coyote_remaining, motor.buffer_remaining, motor.lowered, motor.slide_armed,
+                    motor.grounded, static_cast<std::uint8_t>(motion->water)};
+            }
             owned.health = world.entity_health(actor).value_or(0.F);
             owned.experience = world.entities().attribute(actor, Attribute::experience, world.time()).value_or(0.F);
             owned.discipline = static_cast<std::uint8_t>(self.discipline);
@@ -611,13 +689,33 @@ struct LocalHost::Impl {
                     owned.focusPickup = focus->pickup == PickupAvailability::ready;
                 }
             }
+            // The same selected-slot facts solo uses to pose the hand. The
+            // client advances them between snapshots; it decides nothing.
+            const auto selectedKind = local.items->slot_kind(self.selectedSlot);
+            const auto selected = local.items->request_for_slot(world, actor, self.selectedSlot);
+            owned.held.kind = selectedKind ? static_cast<std::uint8_t>(*selectedKind) : wire::noHeldKind;
+            owned.held.owned = selected.has_value();
+            owned.held.inHand = selected && world.equipped_world_item(actor, EquipmentSlot::main_hand) == selected->item;
+            if (selected) {
+                const auto *attributes = world.world_item_attributes(selected->item);
+                owned.held.lit = attributes &&
+                    attributes->effective<bool>(birch_demo::dangerous_item_detail::lit).value_or(false);
+            }
             if (const auto cast = world.item_cast(actor)) {
                 owned.castLabel = cast->label;
                 owned.castAwaitingRelease = cast->awaiting_release;
-                const auto elapsed = static_cast<float>(world.time() - cast->started);
-                const auto duration = static_cast<float>(std::max<GrowthTick>(1, cast->completes - cast->started));
-                owned.castFraction = std::clamp(elapsed / duration, 0.F, 1.F);
+                owned.castDuration = wire_ticks(std::max<GrowthTick>(1, cast->completes - cast->started),
+                                                wire::maxCastTicks);
+                owned.castElapsed = wire_ticks(world.time() - cast->started, cast->awaiting_release
+                    ? std::numeric_limits<std::uint32_t>::max() : owned.castDuration);
+                owned.held.castOnHeld = selected && cast->item == selected->item;
             }
+            if (const auto use = local.items->last_use(actor);
+                use && world.time() - use->tick <= wire::maxUseAgeTicks)
+                owned.held.lastUse = HeldActionView::Use{static_cast<std::uint8_t>(use->kind),
+                    static_cast<std::uint32_t>(world.time() - use->tick), use->heavy,
+                    !selected || use->handle == selected->item};
+            owned.ability = local.disciplines.at(actor).view();
             if (const auto resource = local.disciplines.at(actor).resource()) {
                 owned.resourceCurrent = resource->current;
                 owned.resourceMaximum = resource->maximum;
@@ -635,14 +733,22 @@ struct LocalHost::Impl {
             if (shared.pickups.size() == wire::maxPickups) break;
             shared.pickups.push_back({entity_id(pickup.handle), std::string(pickup.id), pickup.position});
         }
+        for (auto it = local.impacts.rbegin(); it != local.impacts.rend() && shared.impacts.size() < wire::maxImpacts; ++it)
+            shared.impacts.push_back({static_cast<std::uint32_t>(world.time() - it->tick), it->point,
+                                      it->incoming, it->tint});
         auto projectiles = world.game_projectiles();
         std::ranges::stable_sort(projectiles, {}, [&](const auto &projectile) {
             return lengthSquared(projectile.position - owned.eye);
         });
         for (const auto &projectile : projectiles) {
             if (shared.projectiles.size() == wire::maxProjectiles) break;
+            const auto owner = std::ranges::find_if(guests, [&](const auto &entry) {
+                return entry.second.area == self.area && entry.second.body == projectile.actor;
+            });
             shared.projectiles.push_back({entity_id(projectile.entity), projectile.position, projectile.velocity,
-                                          projectile.color, projectile.visualTag, projectile.light});
+                                          projectile.color, projectile.visualTag, projectile.light,
+                                          projectile.acceleration,
+                                          owner == guests.end() ? 0U : owner->second.id});
         }
         return {scheduler.snapshot_revision(), scheduler.session_visit(session).value_or(initialVisit),
                 encode(shared), encode(owned)};

@@ -48,6 +48,8 @@ namespace dangerous_item_detail {
 inline constexpr ItemAttributeId cooling{0}, lit{1}, serving{2};
 inline constexpr GrowthTick wandCastTicks = 40; // 333.3 ms at 120 Hz.
 inline constexpr GrowthTick wandGlowFadeTicks = 24; // 200 ms of afterglow.
+// Cooldown after a committed use, from the commit tick.
+inline constexpr GrowthTick wandRecoveryTicks = 58, bowRecoveryTicks = 43;
 inline constexpr float wandBaseDamage = 12.F, bowBaseDamage = 18.F, swordBaseDamage = 36.F;
 inline constexpr float potionHealing = 42.F, damageBoostMultiplier = 1.5F, torchRadius = 12.F;
 inline constexpr GrowthTick damageBoostSeconds = 12;
@@ -107,7 +109,7 @@ inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons 
         def.repeatPrimary = true;
         def.action = [](ItemInstanceAttributes &values, WorldItemAction) noexcept {
             return !values.effective<bool>(cooling).value_or(true) &&
-                   values.add_override(cooling, true, values.tick(), 58).has_value();
+                   values.add_override(cooling, true, values.tick(), wandRecoveryTicks).has_value();
         };
         if (alternateWeapons) {
             def.schema = lightWand;
@@ -123,7 +125,7 @@ inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons 
                 if (action == WorldItemAction::secondary)
                     return values.set(lit, !values.base<bool>(lit).value_or(false));
                 return !values.effective<bool>(cooling).value_or(true) &&
-                       values.add_override(cooling, true, values.tick(), 58).has_value();
+                       values.add_override(cooling, true, values.tick(), wandRecoveryTicks).has_value();
             };
         }
         break;
@@ -135,7 +137,7 @@ inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons 
         def.action = [](ItemInstanceAttributes &values, WorldItemAction action) noexcept {
             return action == WorldItemAction::primary &&
                    !values.effective<bool>(cooling).value_or(true) &&
-                   values.add_override(cooling,true,values.tick(),43).has_value();
+                   values.add_override(cooling,true,values.tick(),bowRecoveryTicks).has_value();
         };
         break;
     case DangerousItem::sword:
@@ -294,8 +296,123 @@ struct DangerousHeldPose {
     }
 };
 
+// Fixed-clock facts about the selected item, independent of where they were
+// sampled. A local simulation reads them from its own WorldPlay; a remote
+// presentation rebuilds them from replicated ages. Times are whole fixed
+// ticks; subTick is the fraction of the next tick at presentation.
+struct HeldItemClock {
+    struct Cast {
+        GrowthTick elapsed{}, duration{}; // A pending cast of the selected, owned item.
+    };
+    struct Use {
+        DangerousItem kind{};
+        GrowthTick age{};
+        bool heavy{};
+        bool matchesHeld{}; // Same item as the selected one, or none is owned (a spent potion).
+    };
+    DangerousItem kind{};
+    bool owned{}, inHand{};
+    std::optional<Cast> cast;
+    std::optional<Use> lastUse;
+    float subTick{};
+    double clipSeconds{2.0}; // Presentation seconds since lastUse began its one-shot clip.
+    float torchGain{}, flamePhase{}, lampGain{};
+    EntityHandle handle{};
+    std::optional<Color> accent;
+};
+
+// One hand pose for every caller, so remote presentation can't drift from
+// solo timing: wand charge stays in its windup, release follows the commit,
+// and sword/bow phases follow the same fixed clock that resolves them.
+[[nodiscard]] inline std::optional<DangerousHeldPose> held_item_pose(const HeldItemClock &clock) noexcept {
+    using namespace dangerous_item_detail;
+    const auto kind = clock.kind;
+    const auto &use = clock.lastUse;
+    const auto duration = dangerous_item_spec(kind).seconds;
+    const bool useClip = use && use->kind == kind && clock.clipSeconds < duration && use->matchesHeld;
+    // A consumed potion leaves no owned entity. Its final hand motion may
+    // finish in the selected slot, but cannot submit another action.
+    const bool finishingDrink = useClip && single_serving(kind) && !clock.owned;
+    if (!finishingDrink && !clock.inHand)
+        return {};
+    const auto &cast = clock.cast;
+    const auto castTicks = [&](float sub) {
+        return (static_cast<float>(cast->elapsed) + sub) / static_cast<float>(cast->duration);
+    };
+    const float subTick = std::clamp(clock.subTick, 0.F, 1.F);
+    float phase = useClip ? static_cast<float>(clock.clipSeconds / duration) : 1.F;
+    const bool winding = kind == DangerousItem::wand && cast;
+    const auto wandCharge = winding ? castTicks(subTick) : 0.F;
+    if (winding) {
+        phase = .23F * std::clamp(wandCharge, 0.F, 1.F);
+    } else if (kind == DangerousItem::wand && useClip) {
+        phase = .23F + .77F * phase;
+    }
+    if (kind == DangerousItem::sword) {
+        // Both halves are timed by the same fixed clock that commits
+        // damage, regardless of how often the app draws the held item.
+        if (cast) {
+            phase = swordImpactPhase * castTicks(clock.subTick);
+        } else if (clock.owned && use && use->kind == kind && use->matchesHeld) {
+            const auto recovery = use->heavy ? heavySwordCycle - heavySwordWindup
+                                             : swordCycleTicks - swordWindupTicks;
+            phase = std::lerp(swordImpactPhase, 1.F,
+                std::clamp((static_cast<float>(use->age) + clock.subTick) / static_cast<float>(recovery), 0.F, 1.F));
+        } else {
+            phase = 1.F;
+        }
+    }
+    float bowDraw = 0.F;
+    const bool bowNocked = kind == DangerousItem::bow && cast;
+    if (kind == DangerousItem::bow) {
+        if (cast) {
+            const float t = castTicks(0.F);
+            phase = .45F * std::clamp(t,0.F,1.F);
+            bowDraw = AnimationTrack<float>{0.F,1.F,AnimationCurve::smooth}.sample(t);
+        } else if (clock.owned && useClip) {
+            phase = .45F+.55F*phase;
+            bowDraw = AnimationTrack<float>{1.F,0.F,AnimationCurve::smooth}.sample(
+                static_cast<float>(clock.clipSeconds/.075));
+        }
+    }
+    auto hand = hand_frame(kind, phase);
+    if (finishingDrink)
+        hand.position.y -= AnimationTrack<float>{0.F, .64F, AnimationCurve::smooth}
+            .sample((phase - .68F) / .32F);
+    float glow = 0.F;
+    if (kind == DangerousItem::torch) {
+        // A quick repeat reverses the hand movement in progress instead
+        // of snapping to the start of another one-shot clip.
+        hand = hand_frame(kind, .66F * clock.torchGain);
+        constexpr float turn = 2.F * std::numbers::pi_v<float>;
+        const auto t = clock.flamePhase * turn;
+        glow = clock.torchGain * (.91F + .05F * std::sin(t) + .035F * std::sin(t * 3.F));
+        hand.angles.z += .013F * glow * std::sin(t);
+    } else if (winding) {
+        glow = AnimationTrack<float>{0.F, 1.F, AnimationCurve::smooth}.sample(wandCharge);
+    } else if (kind == DangerousItem::wand && clock.owned && use && use->matchesHeld) {
+        // The successful ItemUsed event anchors the afterglow to the same
+        // tick that launched the bolt, independently of the hand clip.
+        const float age = static_cast<float>(use->age) + subTick;
+        glow = AnimationTrack<float>{1.F, 0.F, AnimationCurve::smooth}.sample(
+            age / static_cast<float>(wandGlowFadeTicks));
+    }
+    const float lamp = kind == DangerousItem::wand ? clock.lampGain : 0.F;
+    return DangerousHeldPose{kind, clock.handle, hand, std::max(glow, lamp*.84F), bowDraw, bowNocked, lamp,
+                             clock.accent};
+}
+
 class DangerousItems {
   public:
+    // The latest committed use by one actor. Presentation-only callers read
+    // it; the simulation remains its only writer.
+    struct Commit {
+        DangerousItem kind;
+        EntityHandle handle;
+        GrowthTick tick{};
+        bool heavy{};
+    };
+
     // The borrowed span is queried immediately on the simulation thread. The
     // game owns the eligible hit regions; presentation never registers one.
     using Targets = std::function<std::span<const HitBox>()>;
@@ -607,84 +724,26 @@ class DangerousItems {
             return {};
         const auto active = request_for_slot(play, selectedSlot);
         const auto &last = state_->last;
-        const auto duration = dangerous_item_spec(*kind).seconds;
-        const bool useClip = last && last->kind == *kind && seconds_ < duration &&
-            (!active || last->handle == active->item);
-        // A consumed potion leaves no owned entity. Its final hand motion may
-        // finish in the selected slot, but cannot submit another action.
-        const bool finishingDrink = useClip && dangerous_item_detail::single_serving(*kind) && !active;
-        if (!finishingDrink && (!active || active->item != play.equipped_world_item()))
-            return {};
-        float phase = useClip ? static_cast<float>(seconds_ / duration) : 1.F;
-        const auto cast = play.item_cast();
-        const bool winding = *kind == DangerousItem::wand && active && cast && cast->item == active->item;
-        const auto wandCharge = winding
-            ? (static_cast<float>(play.time() - cast->started) + std::clamp(subTick, 0.F, 1.F)) /
-                  static_cast<float>(cast->completes - cast->started)
-            : 0.F;
-        if (winding) {
-            phase = .23F * std::clamp(wandCharge, 0.F, 1.F);
-        } else if (*kind == DangerousItem::wand && useClip) {
-            phase = .23F + .77F * phase;
-        }
-        if (*kind == DangerousItem::sword) {
-            // Both halves are timed by the same fixed clock that commits
-            // damage, regardless of how often the app draws the held item.
-            if (active && cast && cast->item == active->item) {
-                phase = dangerous_item_detail::swordImpactPhase *
-                    ((static_cast<float>(play.time() - cast->started) + subTick) /
-                     static_cast<float>(cast->completes - cast->started));
-            } else if (active && last && last->kind == *kind && last->handle == active->item) {
-                const auto recovery = last->heavy ? dangerous_item_detail::heavySwordCycle -
-                    dangerous_item_detail::heavySwordWindup : dangerous_item_detail::swordCycleTicks -
-                    dangerous_item_detail::swordWindupTicks;
-                phase = std::lerp(dangerous_item_detail::swordImpactPhase, 1.F,
-                    std::clamp((static_cast<float>(play.time()-last->tick) + subTick) /
-                        static_cast<float>(recovery), 0.F, 1.F));
-            } else {
-                phase = 1.F;
-            }
-        }
-        float bowDraw = 0.F;
-        const bool bowNocked = *kind == DangerousItem::bow && active && cast && cast->item == active->item;
-        if (*kind == DangerousItem::bow) {
-            if (active && cast && cast->item == active->item) {
-                const float t = static_cast<float>(play.time()-cast->started) /
-                                static_cast<float>(cast->completes-cast->started);
-                phase = .45F * std::clamp(t,0.F,1.F);
-                bowDraw = AnimationTrack<float>{0.F,1.F,AnimationCurve::smooth}.sample(t);
-            } else if (active && useClip && last->handle == active->item) {
-                phase = .45F+.55F*phase;
-                bowDraw = AnimationTrack<float>{1.F,0.F,AnimationCurve::smooth}.sample(
-                    static_cast<float>(seconds_/.075));
-            }
-        }
-        auto hand = dangerous_item_detail::hand_frame(*kind, phase);
-        if (finishingDrink)
-            hand.position.y -= AnimationTrack<float>{0.F, .64F, AnimationCurve::smooth}
-                .sample((phase - .68F) / .32F);
-        float glow = 0.F;
-        if (*kind == DangerousItem::torch) {
-            // A quick repeat reverses the hand movement in progress instead
-            // of snapping to the start of another one-shot clip.
-            hand = dangerous_item_detail::hand_frame(*kind, .66F * torchGain_.phase());
-            constexpr float turn = 2.F * std::numbers::pi_v<float>;
-            const auto t = flame_.phase() * turn;
-            glow = torchGain_.phase() * (.91F + .05F * std::sin(t) + .035F * std::sin(t * 3.F));
-            hand.angles.z += .013F * glow * std::sin(t);
-        } else if (winding) {
-            glow = AnimationTrack<float>{0.F, 1.F, AnimationCurve::smooth}.sample(wandCharge);
-        } else if (*kind == DangerousItem::wand && active && last && last->handle == active->item) {
-            // The successful ItemUsed event anchors the afterglow to the same
-            // tick that launched the bolt, independently of the hand clip.
-            const float age = static_cast<float>(play.time() - last->tick) + std::clamp(subTick, 0.F, 1.F);
-            glow = AnimationTrack<float>{1.F, 0.F, AnimationCurve::smooth}.sample(
-                age / static_cast<float>(dangerous_item_detail::wandGlowFadeTicks));
-        }
-        const float lamp = *kind == DangerousItem::wand ? wandLight_.phase() : 0.F;
-        return DangerousHeldPose{*kind, active ? active->item : last->handle, hand,
-            std::max(glow, lamp*.84F), bowDraw, bowNocked, lamp,
-            slot_variant(selectedSlot) ? std::optional{slot_variant(selectedSlot)->accent} : std::nullopt};
+        HeldItemClock clock{.kind = *kind, .owned = active.has_value(),
+            .inHand = active && active->item == play.equipped_world_item(), .subTick = subTick,
+            .clipSeconds = seconds_, .torchGain = torchGain_.phase(), .flamePhase = flame_.phase(),
+            .lampGain = wandLight_.phase(),
+            .handle = active ? active->item : last ? last->handle : EntityHandle{},
+            .accent = slot_variant(selectedSlot) ? std::optional{slot_variant(selectedSlot)->accent}
+                                                 : std::nullopt};
+        if (const auto cast = play.item_cast(); active && cast && cast->item == active->item)
+            clock.cast = HeldItemClock::Cast{play.time() - cast->started, cast->completes - cast->started};
+        if (last)
+            clock.lastUse = HeldItemClock::Use{last->kind, play.time() - last->tick, last->heavy,
+                                               !active || last->handle == active->item};
+        return held_item_pose(clock);
+    }
+
+    [[nodiscard]] std::optional<Commit> last_use(EntityHandle actor) const noexcept {
+        if (actor == localActor_)
+            return state_->last;
+        const auto found = remoteStates_->actors.find(actor);
+        return found == remoteStates_->actors.end() || !found->second ? std::nullopt : found->second->last;
     }
 
   private:
@@ -695,12 +754,6 @@ class DangerousItems {
         return result;
     }
 
-    struct Commit {
-        DangerousItem kind;
-        EntityHandle handle;
-        GrowthTick tick{};
-        bool heavy{};
-    };
     struct State {
         std::uint64_t serial{}, variantHitSerial{};
         GrowthTick boostUntil{};

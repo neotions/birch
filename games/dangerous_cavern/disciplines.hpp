@@ -5,8 +5,11 @@
 #include "birch/save_slot.hpp"
 #include "birch/ui_components.hpp"
 
+#include <algorithm>
+#include <array>
 #include <map>
 #include <memory>
+#include <optional>
 
 namespace dangerous_cavern {
 
@@ -86,6 +89,66 @@ inline constexpr auto manaRegenInterval = second / manaPerSecond;
     return {.critical = {static_cast<std::uint16_t>(std::min<std::uint32_t>(scaled, birch::HitProcChance::certain))}};
 }
 inline constexpr std::uint32_t wardDuration = 4U*second, primeDuration = 7U*second;
+
+struct WardPulse { float phase, gain; };
+
+// Everything a display needs about one actor's class ability, as plain data.
+// Solo reads it from the live world; the co-op host sends it to the client.
+// Both then derive every number they show through the functions below, so the
+// two modes cannot disagree about what the badge, timers or ward look like.
+// Times are fixed ticks at the moment the view was taken.
+struct AbilityView {
+    Discipline discipline{Discipline::magic};
+    std::array<std::uint32_t, 3> active{}; // Remaining ticks, indexed by Discipline - 1.
+    std::uint32_t cooldownRemaining{};
+    std::optional<std::uint32_t> wardAge; // Ticks since the Flux Ward pulse began.
+    bool wardOnBlock{};
+
+    friend bool operator==(const AbilityView &, const AbilityView &) = default;
+};
+
+// 'elapsed' is ticks since the view was taken: zero for live solo state, the
+// time since the newest snapshot for a client that renders between updates.
+[[nodiscard]] inline std::uint64_t ability_remaining(std::uint64_t ticks, double elapsed) noexcept {
+    return static_cast<std::uint64_t>(std::max(0.0, static_cast<double>(ticks) - elapsed));
+}
+[[nodiscard]] inline bool ability_armed(const AbilityView &view, double elapsed = 0.0) noexcept {
+    return ability_remaining(view.active[static_cast<std::size_t>(view.discipline) - 1U], elapsed) > 0;
+}
+[[nodiscard]] inline std::optional<float> ability_cooldown_fraction(const AbilityView &view,
+                                                                    double elapsed = 0.0) noexcept {
+    const auto remaining = ability_remaining(view.cooldownRemaining, elapsed);
+    if (!remaining)
+        return {};
+    return static_cast<float>(remaining) /
+           static_cast<float>(discipline_spec(view.discipline).cooldown);
+}
+[[nodiscard]] inline std::array<birch::ui::TimedStatusView, 3> ability_timers(const AbilityView &view,
+                                                                              double elapsed = 0.0) noexcept {
+    std::array<birch::ui::TimedStatusView, 3> result{};
+    const auto status = [&](const DisciplineSpec &ability) -> birch::ui::TimedStatusView {
+        return {ability.ability,
+                ability_remaining(view.active[static_cast<std::size_t>(ability.id) - 1U], elapsed),
+                ability.id == Discipline::magic ? wardDuration : primeDuration, ability.resourceInk};
+    };
+    result[0] = status(discipline_spec(view.discipline));
+    std::size_t i = 1;
+    for (const auto &ability : disciplineSpecs)
+        if (ability.id != view.discipline)
+            result[i++] = status(ability);
+    return result;
+}
+// extraTicks is the part of a tick (solo) or the ticks since the view (client).
+[[nodiscard]] inline WardPulse ability_ward_pulse(const AbilityView &view, float extraTicks) noexcept {
+    if (!view.wardAge)
+        return {};
+    const float elapsed = static_cast<float>(*view.wardAge) + std::max(0.F, extraTicks);
+    const float duration = view.wardOnBlock ? 40.F : 72.F;
+    const float phase = std::clamp(elapsed / duration, 0.F, 1.F);
+    const birch::AnimationTrack<float> fade{0.F, 1.F, birch::AnimationCurve::smooth};
+    return {phase, fade.sample(phase / .21F) * fade.sample((1.F - phase) / .79F) *
+                       (view.wardOnBlock ? .78F : 1.F)};
+}
 
 class DisciplineActions {
     struct State {
@@ -268,10 +331,7 @@ class DisciplineActions {
         }
     }
     [[nodiscard]] std::optional<float> cooldown_fraction() const noexcept {
-        const auto current = play_.ability_status(actor_, id());
-        if (!current || !current->remainingTicks)
-            return {};
-        return static_cast<float>(current->remainingTicks) / static_cast<float>(spec_.cooldown);
+        return ability_cooldown_fraction(view());
     }
     [[nodiscard]] birch::GrowthTick active_remaining() const noexcept {
         if (play_.entity_dead(actor_))
@@ -280,28 +340,26 @@ class DisciplineActions {
     }
     [[nodiscard]] bool armed() const noexcept { return active_remaining() > 0; }
     [[nodiscard]] std::array<birch::ui::TimedStatusView,3> timers() const noexcept {
-        std::array<birch::ui::TimedStatusView,3> result{};
-        const auto view = [this](const DisciplineSpec &ability) -> birch::ui::TimedStatusView {
-            return {ability.ability, active_remaining(ability.id),
-                ability.id == Discipline::magic ? wardDuration : primeDuration, ability.resourceInk};
-        };
-        result[0] = view(spec_);
-        std::size_t i = 1;
-        for (const auto &ability : disciplineSpecs)
-            if (ability.id != spec_.id)
-                result[i++] = view(ability);
-        return result;
+        return ability_timers(view());
     }
-    struct WardPulse { float phase, gain; };
+    using WardPulse = dangerous_cavern::WardPulse;
     [[nodiscard]] WardPulse ward_pulse(float alpha) const noexcept {
-        if (play_.entity_dead(actor_) || !state_->wardPulse || play_.time() < *state_->wardPulse)
-            return {};
-        const auto elapsed = static_cast<float>(play_.time() - *state_->wardPulse) + std::clamp(alpha,0.F,1.F);
-        const float duration = state_->wardPulseOnBlock ? 40.F : 72.F;
-        const float phase = std::clamp(elapsed/duration,0.F,1.F);
-        const birch::AnimationTrack<float> fade{0.F,1.F,birch::AnimationCurve::smooth};
-        return {phase, fade.sample(phase/.21F) * fade.sample((1.F-phase)/.79F) *
-            (state_->wardPulseOnBlock ? .78F : 1.F)};
+        return ability_ward_pulse(view(), std::clamp(alpha, 0.F, 1.F));
+    }
+    // The live state a display (or the co-op host) reads.
+    [[nodiscard]] AbilityView view() const noexcept {
+        AbilityView result;
+        result.discipline = spec_.id;
+        for (const auto &ability : disciplineSpecs)
+            result.active[static_cast<std::size_t>(ability.id) - 1U] =
+                static_cast<std::uint32_t>(std::min<birch::GrowthTick>(active_remaining(ability.id), 0xFFFFFFFFU));
+        if (const auto status = play_.ability_status(actor_, id()))
+            result.cooldownRemaining = static_cast<std::uint32_t>(std::min<std::uint64_t>(status->remainingTicks, 0xFFFFFFFFU));
+        if (!play_.entity_dead(actor_) && state_->wardPulse && play_.time() >= *state_->wardPulse) {
+            result.wardAge = static_cast<std::uint32_t>(play_.time() - *state_->wardPulse);
+            result.wardOnBlock = state_->wardPulseOnBlock;
+        }
+        return result;
     }
     [[nodiscard]] float sword_damage_scale() const noexcept {
         return active_remaining(Discipline::melee) ? birch::HitProcs::criticalMultiplier : 1.F;

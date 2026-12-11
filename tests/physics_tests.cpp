@@ -1,8 +1,10 @@
 #include "birch/content.hpp"
 #include "birch/physics.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <vector>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -414,6 +416,55 @@ void repeatability_and_invalid_values() {
     }
     require(rejected, "unbounded timestep is rejected");
 }
+// Client prediction depends on this: restore an authoritative sample, replay
+// the same inputs, and land exactly where the uninterrupted motor did.
+void restore_replays_identically() {
+    PhysicsWorld world;
+    floor(world);
+    world.set_section_mesh(box({20, 0, -16}, {22, 3, 16}, {0, 0, 1}));
+    CharacterMotor motor(world, {}, {0.F, 0.F, 0.F}, SlideConfig{});
+    const MotorInput sprint{.direction = {1.F, 0.F, .2F}, .sprint = true};
+    std::vector<MotorInput> inputs;
+    for (int i = 0; i < 90; ++i) {
+        auto input = sprint;
+        input.slide_pressed = i == 55;
+        input.jump_pressed = i == 70;
+        inputs.push_back(input);
+    }
+    advance(motor, 30, sprint);
+    const auto sample = motor.state();
+    std::vector<MotorState> expected;
+    for (const auto &input : inputs) {
+        motor.fixed_step(input);
+        expected.push_back(motor.state());
+    }
+    require(std::ranges::any_of(expected, &MotorState::lowered), "replay fixture includes a slide");
+    require(std::ranges::any_of(expected, [](const MotorState &s) { return !s.grounded; }),
+            "replay fixture includes a jump");
+    require(motor.restore(sample), "authoritative sample restores");
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        motor.fixed_step(inputs[i]);
+        const auto actual = motor.state();
+        near(length(actual.feet - expected[i].feet), 0.F, 1e-5F, "replayed feet, step " + std::to_string(i));
+        near(length(actual.velocity - expected[i].velocity), 0.F, 1e-5F,
+             "replayed velocity, step " + std::to_string(i));
+        require(actual.lowered == expected[i].lowered && actual.grounded == expected[i].grounded &&
+                    actual.slide_armed == expected[i].slide_armed,
+                "replayed flags, step " + std::to_string(i));
+    }
+    const auto before = motor.state();
+    auto blocked = before;
+    blocked.feet = {21.F, 1.F, 0.F};
+    require(!motor.restore(blocked), "restore rejects a pose inside a wall");
+    auto invalid = before;
+    invalid.velocity.x = std::numeric_limits<float>::infinity();
+    require(!motor.restore(invalid), "restore rejects non-finite velocity");
+    require(length(motor.position() - before.feet) < 1e-6F, "rejected restore leaves the motor unchanged");
+    CharacterMotor upright(world, {}, {0.F, 0.F, 4.F});
+    auto lowered = upright.state();
+    lowered.lowered = true;
+    require(!upright.restore(lowered), "a motor without a slide cannot restore a lowered pose");
+}
 } // namespace
 
 int main() {
@@ -429,6 +480,7 @@ int main() {
         voxel_collision_materials_and_edits();
         repeatability_and_invalid_values();
         shared_slide();
+        restore_replays_identically();
         std::cout << "physics tests passed: floor, acceleration, braking, jump, buffer, coyote, "
                      "seam, wall, step, slopes, ceiling, teleport, camera, revision, voxel "
                      "solidity/edit integration, render cadence\n";

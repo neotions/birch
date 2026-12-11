@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${CMAKE_CURRENT_LIST_DIR}/cmake/AppleDeployment.cmake")
-project(birch VERSION 0.6.0 LANGUAGES C CXX)
+project(birch VERSION 0.6.2 LANGUAGES C CXX)
 set(BIRCH_RELEASE_VERSION "${PROJECT_VERSION}")
 set(BIRCH_HUD_VERSION "Birch ${PROJECT_VERSION}")
 set(CMAKE_CXX_STANDARD 20)
@@ -22,7 +22,8 @@ target_link_libraries(birch_physics PUBLIC birch_world PRIVATE Jolt::Jolt)
 add_library(birch_world_play engine/src/column_runtime.cpp engine/src/world_play.cpp engine/src/world_items.cpp engine/src/world_transfer.cpp engine/src/world_objectives.cpp
   engine/src/world_gameplay_rules.cpp engine/src/world_sound.cpp engine/src/terrain_tool.cpp engine/src/laboratory_hits.cpp engine/src/laboratory_combat.cpp engine/src/laboratory_lighting.cpp)
 target_link_libraries(birch_world_play PUBLIC birch_physics)
-add_library(birch_net engine/src/net_authority.cpp engine/src/net_wire.cpp engine/src/net_session.cpp engine/src/net_loopback.cpp)
+add_library(birch_net engine/src/net_authority.cpp engine/src/net_wire.cpp engine/src/net_session.cpp engine/src/net_loopback.cpp
+  engine/src/net_tick_pacer.cpp)
 target_link_libraries(birch_net PUBLIC birch_world_play)
 if(WIN32)
   target_link_libraries(birch_net PRIVATE ws2_32)
@@ -85,7 +86,7 @@ target_link_libraries(world_playtest PRIVATE birch_world_host)
 # Dangerous Cavern owns its world, composition, entry point, and release. The native
 # host is shared; Birch Demo has no dependency on Cavern.
 if(NOT EMSCRIPTEN)
-  set(BIRCH_CAVERN_VERSION "0.2.0")
+  set(BIRCH_CAVERN_VERSION "0.3.1")
   add_library(birch_cavern_world games/dangerous_cavern/world.cpp)
   target_link_libraries(birch_cavern_world PUBLIC birch_world)
   birch_target_options(birch_cavern_world)
@@ -353,6 +354,9 @@ if(BUILD_TESTING)
   add_test(NAME course COMMAND course_tests)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   if(TARGET birch_cavern_campaign_client)
+    # Solo and co-op must share one presentation; see scripts/check_cavern_presentation.py.
+    add_test(NAME cavern_presentation_unity
+      COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_cavern_presentation.py")
     add_test(NAME cavern_campaign_bootstrap
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/cavern_campaign_bootstrap.py"
         $<TARGET_FILE:dangerous_cavern>)

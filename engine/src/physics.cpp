@@ -533,6 +533,50 @@ bool CharacterMotor::carry_to(Vec3 feet) {
     }
     return teleport(feet);
 }
+// state()/restore() exist so a *remote view* can predict its own actor: restore an
+// authoritative sample, replay the inputs the authority hasn't acknowledged, and
+// land where the authority will. They carry only what fixed_step reads or writes,
+// so replay is exact. They are a capability, not a rule: the authority never takes
+// state from a client, and nothing here knows what game is calling.
+MotorState CharacterMotor::state() const {
+    const auto &m = *impl_;
+    return {position(), velocity(), m.slide_remaining, m.coyote_remaining, m.buffer_remaining,
+            m.low, m.slide_armed, m.on_ground};
+}
+bool CharacterMotor::restore(const MotorState &s) {
+    auto &m = *impl_;
+    const auto finite = [](float value, float limit) { return std::isfinite(value) && value >= 0.F && value <= limit; };
+    const auto inRange = [](Vec3 v) {
+        return finite3(v) && std::abs(v.x) <= position_limit && std::abs(v.y) <= position_limit &&
+               std::abs(v.z) <= position_limit;
+    };
+    if (!inRange(s.feet) || !finite3(s.velocity) || jolt(s.velocity).LengthSq() > 10000.0F ||
+        !finite(s.slide_remaining, 2.F) || !finite(s.coyote_remaining, 1.F) ||
+        !finite(s.buffer_remaining, 1.F) || (s.lowered && !m.slide))
+        return false;
+    // Check the destination before touching anything: a sample must never be able
+    // to place the capsule inside terrain, and a rejected restore leaves the motor
+    // exactly as it was.
+    const auto *shape = s.lowered ? m.low_shape.GetPtr() : m.tall_shape.GetPtr();
+    if (!m.clearance(s.feet, shape, s.lowered ? m.slide->height : m.config.standing_height))
+        return false;
+    if (m.low != s.lowered) {
+        // Clearance was checked above, so the refit cannot authorize penetration.
+        m.character->SetShape(shape, std::numeric_limits<float>::max(),
+                              m.world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
+                              m.world.system.GetDefaultLayerFilter(character_layer), {}, {}, m.world.allocator);
+        m.low = s.lowered;
+    }
+    m.character->SetPosition(jolt_position(s.feet));
+    m.character->SetLinearVelocity(jolt(s.velocity));
+    m.refresh();
+    m.slide_remaining = s.slide_remaining;
+    m.coyote_remaining = s.coyote_remaining;
+    m.buffer_remaining = s.buffer_remaining;
+    m.slide_armed = s.slide_armed;
+    m.on_ground = s.grounded;
+    return true;
+}
 void CharacterMotor::add_impulse(Vec3 delta_velocity) {
     if (!finite3(delta_velocity) || jolt(delta_velocity).LengthSq() > 10000.0F)
         throw std::invalid_argument(

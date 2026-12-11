@@ -3,6 +3,8 @@
 #include "combat_policy.hpp"
 #include "descent_runtime.hpp"
 #include "descent_visual.hpp"
+#include "ability_presentation.hpp"
+#include "cavern_presentation.hpp"
 #include "disciplines.hpp"
 #include "dungeon_air.hpp"
 #include "dungeon_encounter_visual.hpp"
@@ -102,7 +104,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             play, config_.starterItems, itemTargets, std::move(modifyAttack), true,
             dungeonWeaponVariants, false,
             [this](const PointHit &hit, Vec3 dir, Color color, GrowthTick tick) {
-                wandImpacts_.observe(hit, dir, color, tick);
+                presentation_.observe_wand_contact(hit, dir, color, tick);
             },
             disciplineActions_ ? disciplineActions_->wand_cast_policy()
                                : DangerousItems::WandCastPolicy{});
@@ -195,14 +197,15 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             woodTroll_->synchronize(play, calendar, dayNight);
     }
 
+    // --- Presentation ---------------------------------------------------------
+    // Everything from here to draw_bag_overlays is a one-line hand-off to
+    // CavernPresentation, which the co-op client also calls. Solo and co-op are one
+    // game, so what the player sees and hears is decided in that one class and
+    // never here. Add a presentation feature there, not in this file.
     Uint8 primary_mouse_button(const birch::app::WorldSettings &settings,
                                const birch_demo::DangerousItems *items,
                                std::size_t selectedSlot) const override {
-        if (settings.cavernWarriorLeftHanded && disciplineActions_ && items &&
-            disciplineActions_->discipline() == Discipline::melee &&
-            items->slot_kind(selectedSlot) == birch_demo::DangerousItem::sword)
-            return SDL_BUTTON_RIGHT;
-        return SDL_BUTTON_LEFT;
+        return presentation_.primary_mouse_button(settings, cavern_view(nullptr, items, selectedSlot));
     }
 
     bool on_panel_key(birch::WorldPlay &play, birch::app::PlayerPanel panel, SDL_Scancode key) override {
@@ -335,8 +338,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
 
     void on_audio_update(const birch::WorldPlay &play, const birch::AudioLevels &sound,
                          double elapsed) override {
-        if (config_.soundtrack && play.ready())
-            config_.soundtrack->update(play.position(), config_.dungeon, sound, elapsed);
+        presentation_.on_audio_update(cavern_view(&play), sound, elapsed);
     }
 
     float update_aim_fov(const birch::WorldPlay &play, const birch_demo::DangerousItems *items,
@@ -344,39 +346,21 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
                          bool barPointer, bool consoleOpen, birch::app::PlayerPanel panel,
                          bool relativeMouse, bool rightMouseDown,
                          double animationSeconds, float baseFov) override {
-        const bool aimBow = playing && !paused && !barPointer && !consoleOpen && !play.player_dead() &&
-            panel == birch::app::PlayerPanel::closed && disciplineActions_ && items &&
-            disciplineActions_->discipline() == Discipline::ranged &&
-            items->slot_kind(selectedSlot) == birch_demo::DangerousItem::bow &&
-            items->request_for_slot(play, selectedSlot).has_value() &&
-            relativeMouse && rightMouseDown;
-        if (paused)
-            rangerAim_.reset();
-        rangerAim_.retarget(aimBow);
-        rangerAim_.advance(animationSeconds);
-        return std::lerp(baseFov, baseFov * .68F, rangerAim_.phase());
+        return presentation_.update_aim_fov(cavern_view(&play, items, selectedSlot), playing, paused, barPointer,
+                                            consoleOpen, panel, relativeMouse, rightMouseDown, animationSeconds,
+                                            baseFov);
     }
 
-    float update_sword_glow(double animationSeconds) override {
-        if (disciplineActions_) {
-            powerStrikeBlade_.retarget(disciplineActions_->sword_damage_scale() > 1.F);
-            powerStrikeBlade_.advance(animationSeconds);
-            return powerStrikeBlade_.phase();
-        }
-        return 0.F;
+    float update_sword_glow(const birch::WorldPlay &play, double animationSeconds) override {
+        return presentation_.update_sword_glow(cavern_view(&play), animationSeconds);
     }
 
     void draw_offhand_held(birch::DrawList &foreground, const birch::WorldPlay &play,
                            const std::optional<birch_demo::DangerousHeldPose> &dangerHeld,
                            float width, float height, bool playing, bool barPointer,
                            double animationSeconds) override {
-        if (starterShield_) {
-            shieldLift_.retarget(starterShield_->raised(play));
-            shieldLift_.advance(animationSeconds);
-            if (dangerHeld && dangerHeld->kind == birch_demo::DangerousItem::sword &&
-                starterShield_->equipped(play) && playing && !barPointer)
-                draw_held_shield(foreground, width, height, shieldLift_.phase());
-        }
+        presentation_.draw_offhand_held(cavern_view(&play), foreground, dangerHeld, width, height, playing,
+                                        barPointer, animationSeconds);
     }
 
     bool draw_figure_override(birch::DrawList &target, const birch::WorldFigure &figure) override {
@@ -432,15 +416,10 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         if (config_.openingStudy || config_.cavernDescent)
             opening::draw_landmarks(scene, behindTransparent, eye, timeSec, play.terrain(),
                                     play.definition().liquid_source()->material);
-        const auto impactLight = wandImpacts_.draw(scene, behindTransparent, eye, play.time(), alpha);
-        if (impactLight && !projectileLight)
-            projectileLight = impactLight;
-        if (disciplineActions_) {
-            const auto wardLight = draw_flux_ward(behindTransparent, play.position(),
-                                                  disciplineActions_->ward_pulse(alpha));
-            if (!projectileLight)
-                projectileLight = wardLight;
-        }
+        // alpha is the fraction of the next fixed tick that has elapsed; it rides
+        // in the view's tick clock so effects advance between simulation ticks.
+        presentation_.draw_effects(cavern_view(&play, nullptr, 0, alpha), scene, behindTransparent, eye,
+                                   projectileLight);
     }
 
     void draw_hud_pre_panels(birch::DrawList &ui, const birch::WorldPlay &play, float width, float height,
@@ -490,42 +469,20 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
 
     void draw_death_overlay(birch::DrawList &ui, const birch::WorldPlay &play,
                             float width, float height, bool paused) const override {
-        if (play.ready() && play.player_dead() && !paused) {
-            const std::string label = "R to return to spawn";
-            const float w = ui.text_width(label, 1.65F) + 20.F;
-            birch::app::hud_card(ui, width * .5F - 74.F, height * .36F, w, 28.F);
-            ui.text(width * .5F - 74.F + 10.F, height * .36F + 6.F, label, 1.65F,
-                    birch::ui::ui_neutral(.94F, 1.F));
-        }
+        presentation_.draw_death_overlay(cavern_view(&play), ui, width, height, paused);
     }
 
     void draw_ability_badge(birch::DrawList &ui, const birch::ui::Viewport &viewport,
                             const birch::ui::ActionBar &actionBar, float actionBarBottom,
                             const birch::WorldPlay &play, bool diagnostics, bool,
                             const std::optional<birch::Vec3> &pointer) const override {
-        if (!disciplineActions_ || diagnostics || play.player_dead())
-            return;
-        const auto discipline = disciplineActions_->discipline();
-        const auto icon = discipline == Discipline::magic ? birch::ui::UiIcon::shield
-                        : discipline == Discipline::ranged ? birch::ui::UiIcon::flame
-                                                           : birch::ui::UiIcon::sword;
-        const auto resource = disciplineActions_->resource();
-        birch::ui::AbilityBadge{}.draw(
-            ui, viewport, birch::ui::AbilityBadge::beside_action_bar(viewport, actionBar, actionBarBottom),
-            {icon, "(R)", disciplineActions_->ability_name(), disciplineActions_->ability_detail(),
-             disciplineActions_->armed(), disciplineActions_->cooldown_fraction(),
-             !resource || resource->current < disciplineActions_->spec().cost},
-            pointer);
+        presentation_.draw_ability_badge(cavern_view(&play), ui, viewport, actionBar, actionBarBottom,
+                                         diagnostics, pointer);
     }
 
     void populate_player_vitals(std::array<birch::ui::TimedStatusView, 3> &activeStatuses,
                                 std::optional<birch::app::ResourceMeter> &resourceMeter) const override {
-        if (!disciplineActions_)
-            return;
-        activeStatuses = disciplineActions_->timers();
-        if (const auto resource = disciplineActions_->resource())
-            resourceMeter = birch::app::ResourceMeter{disciplineActions_->spec().resourceName, *resource,
-                                                      disciplineActions_->spec().resourceInk};
+        presentation_.populate_player_vitals(cavern_view(nullptr), activeStatuses, resourceMeter);
     }
 
     void draw_held_item_panel(birch::DrawList &ui, const birch::WorldPlay &play,
@@ -540,7 +497,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
                 stats->name, stats->view());
     }
 
-    bool show_clouds() const noexcept override { return !config_.dungeon; }
+    bool show_clouds() const noexcept override { return presentation_.show_clouds(); }
 
     bool should_stop_for_capture(const birch::WorldPlay &play) override {
         if (!damageCaptured_)
@@ -562,17 +519,36 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         return dungeonEncounters_ ? &*dungeonEncounters_ : nullptr;
     }
 
+    // What the live game tells the shared presentation. Co-op builds the same
+    // CavernView from the host's snapshot. 'play' is null where a hook has no
+    // world; those hooks read only fields that need none.
+    [[nodiscard]] CavernView cavern_view(const birch::WorldPlay *play,
+                                         const birch_demo::DangerousItems *items = nullptr,
+                                         std::size_t selectedSlot = 0, float alpha = 0.F) const {
+        const bool ready = play && play->ready();
+        return CavernView{
+            .dead = ready && play->player_dead(),
+            .feet = ready ? std::optional{play->position()} : std::nullopt,
+            .ability = disciplineActions_ ? std::optional{disciplineActions_->view()} : std::nullopt,
+            .resource = disciplineActions_ ? disciplineActions_->resource() : std::nullopt,
+            .abilityElapsedTicks = 0.0,
+            .presentTick = play ? static_cast<double>(play->time()) + alpha : 0.0,
+            .selectedKind = items ? items->slot_kind(selectedSlot) : std::nullopt,
+            .selectedOwned = play && items && items->request_for_slot(*play, selectedSlot).has_value(),
+            .shieldEquipped = play && starterShield_ && starterShield_->equipped(*play),
+            .shieldRaised = play && starterShield_ && starterShield_->raised(*play),
+            .pauseHint = std::nullopt,
+        };
+    }
+
     CavernInstanceConfig config_;
+    CavernPresentation presentation_{config_.dungeon, config_.soundtrack};
     CombatHitPolicy combatHitPolicy_{};
     std::optional<DungeonEncounters> dungeonEncounters_;
     std::optional<TrainingGround> daytimeTraining_;
     std::optional<WoodTroll> woodTroll_;
     std::vector<birch::HitBox> overworldTargets_;
     std::optional<DisciplineActions> disciplineActions_;
-    birch::AnimationPlayback powerStrikeBlade_{24.0};
-    birch::AnimationPlayback shieldLift_{18.0};
-    birch::AnimationPlayback rangerAim_{24.0};
-    WandImpacts wandImpacts_{};
     std::optional<StarterShield> starterShield_;
     std::optional<DungeonInteractions> dungeonRuntime_;
     std::optional<descent::DescentRuntime> descentRuntime_;

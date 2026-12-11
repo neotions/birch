@@ -1,6 +1,6 @@
-# Dangerous Cavern 0.2.0
+# Dangerous Cavern 0.3.1
 
-Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.0.
+Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.2.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
 
@@ -36,6 +36,22 @@ world progress live in memory until the host stops.
 
 Both hosting paths bind to `127.0.0.1`. This build supports clients on the
 same PC, not LAN or internet play.
+
+## Solo and co-op are one game
+
+Co-op is the solo game with a second player, not a second game. The rules (combat,
+items, abilities, XP) run once per world, in solo inside the session and in co-op on
+the host. What the player sees and hears is drawn once, by `CavernPresentation`
+(`cavern_presentation.hpp`), from a plain `CavernView` that each mode fills in:
+solo from the live game, co-op from the host's snapshot.
+
+- Add a visual, sound or HUD feature to `CavernPresentation`, never to
+  `session_runtime.hpp` or `campaign_presentation.cpp`. Both of those only translate
+  their source into a `CavernView` and hand off.
+- Add a field to `CavernView` and both modes must set it, or the build fails.
+- `python scripts/check_cavern_presentation.py` (CTest `cavern_presentation_unity`)
+  fails if a hook is implemented in both modes without being a hand-off. Its `OPEN`
+  list is the work still owed, with reasons; see [Birch 0.6.2](../../docs/RELEASE_0_6_2.md).
 
 ## First playable world
 

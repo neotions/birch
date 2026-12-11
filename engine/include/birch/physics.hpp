@@ -111,6 +111,16 @@ struct SlideConfig {
     float low_walk_speed = .64F; // Multiplier on normal walking.
 };
 
+// The complete state that fixed_step reads and writes. Restoring a sample and
+// replaying the same inputs on the same collision reproduces the same result,
+// which lets a remote view predict its own actor and correct it from an
+// authoritative sample.
+struct MotorState {
+    Vec3 feet{}, velocity{};
+    float slide_remaining{}, coyote_remaining{}, buffer_remaining{};
+    bool lowered{}, slide_armed{true}, grounded{};
+};
+
 class CharacterMotor {
   public:
     // Position is at the capsule's feet. Throws for invalid config/blocked spawn.
@@ -128,6 +138,11 @@ class CharacterMotor {
     // a blocked sweep and preserves the starting pose on failure.
     [[nodiscard]] bool carry_to(Vec3 feet);
     void add_impulse(Vec3 delta_velocity);
+    [[nodiscard]] MotorState state() const;
+    // Collision-checked restore of a sampled state. Leaves the motor unchanged
+    // and returns false for invalid values, a lowered pose without a slide
+    // config, or a pose blocked by loaded collision.
+    [[nodiscard]] bool restore(const MotorState &state);
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] Vec3 velocity() const;
     [[nodiscard]] bool grounded() const;

@@ -1341,6 +1341,32 @@ std::optional<Vec3> WorldPlay::step_actor_motor(EntityHandle actor, MotorInput i
     return feet;
 }
 
+// Movement sample and restore for a game actor. Water movement is included
+// because its hysteresis picks the motor medium on the next step, so replay is
+// only exact if it is restored with the motor. Both are no-ops for an actor this
+// world doesn't own, and restore refuses a dead or mounted actor.
+std::optional<ActorMotion> WorldPlay::actor_motion(EntityHandle actor) const {
+    const auto motor = actorMotors_.find(actor);
+    if (motor == actorMotors_.end() || !gameActors_.contains(actor))
+        return {};
+    const auto water = actorWaterMovement_.find(actor);
+    return ActorMotion{motor->second->state(),
+                       water == actorWaterMovement_.end() ? WaterMovement::dry : water->second};
+}
+
+bool WorldPlay::restore_actor_motion(EntityHandle actor, const ActorMotion &motion) {
+    if (!ready() || entity_dead(actor) || mounted_on(actor) ||
+        (motion.water != WaterMovement::dry && motion.water != WaterMovement::wading &&
+         motion.water != WaterMovement::swimming))
+        return false;
+    auto *motor = actor_motor(actor);
+    if (!motor || !motor->restore(motion.motor))
+        return false;
+    actorWaterMovement_[actor] = motion.water;
+    entities_.setPosition(actor, motion.motor.feet);
+    return true;
+}
+
 CharacterMotor *WorldPlay::actor_motor(EntityHandle actor) {
     auto motor = actorMotors_.find(actor);
     if (motor == actorMotors_.end()) {

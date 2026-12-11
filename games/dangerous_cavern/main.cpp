@@ -50,7 +50,7 @@ using namespace birch;
 bool play_campaign_menu(const app::HostOptions &options, Renderer &renderer, const app::WorldPaths &paths,
                         app::PreferencesStore &preferences, app::WorldGamepad &gamepad,
                         const PlayerContent &content, AudioMixer *audio, std::uint64_t &audioSession,
-                        dangerous_cavern::campaign::Lobby &lobby) {
+                        dangerous_cavern::campaign::Lobby &lobby, dangerous_cavern::Soundtrack *soundtrack) {
     using namespace dangerous_cavern;
     using namespace dangerous_cavern::campaign;
     constexpr std::string_view version = BIRCH_CAVERN_VERSION;
@@ -144,7 +144,8 @@ bool play_campaign_menu(const app::HostOptions &options, Renderer &renderer, con
         const auto result = run_campaign_client(options, renderer, paths, preferences, gamepad, lobby.client(),
                                                  content, audio, audioSession,
                                                  selection.action == LobbyAction::hostLocal ? lobby.local_invite()
-                                                                                           : std::string_view{});
+                                                                                           : std::string_view{},
+                                                 soundtrack);
         lobby.cancel();
         if (result.closeWindow)
             return false;
@@ -294,7 +295,8 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview) {
 #ifdef _WIN32
             if (*mode == TitleChoice::coop) {
                 if (!play_campaign_menu(options, renderer, paths, preferences, gamepad, cavernContent,
-                                        audio.get(), audioSession, campaignLobby))
+                                        audio.get(), audioSession, campaignLobby,
+                                        soundtrack ? &*soundtrack : nullptr))
                     return 0;
                 continue;
             }

@@ -1,15 +1,19 @@
 #pragma once
 
 #include "../shared/dangerous/encounter_visual_pose.hpp"
+#include "disciplines.hpp"
 #include "birch/lighting.hpp"
 #include "birch/math.hpp"
 #include "birch/net_wire.hpp"
+#include "birch/physics.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -51,6 +55,34 @@ struct Motion {
     float vertical{};
     bool sprint{};
 };
+
+// One fixed-tick movement sample. The host applies each in order as one motor
+// step; the client quantizes axes before predicting with the same frame, so
+// both step the motor with identical input.
+struct InputFrame {
+    std::uint32_t sequence{};
+    Aim aim{};
+    std::int8_t forward{}, right{}, vertical{};
+    bool sprint{}, jump{}, slide{};
+
+    [[nodiscard]] static std::int8_t quantize(float axis) noexcept {
+        return std::isfinite(axis) ? static_cast<std::int8_t>(std::lround(std::clamp(axis, -1.F, 1.F) * 127.F)) : 0;
+    }
+    [[nodiscard]] static InputFrame from(std::uint32_t sequence, const Motion &motion, bool jump, bool slide) noexcept {
+        return {sequence, motion.aim, quantize(motion.forward), quantize(motion.right), quantize(motion.vertical),
+                motion.sprint, jump, slide};
+    }
+    [[nodiscard]] Motion motion() const noexcept {
+        return {aim, forward / 127.F, right / 127.F, vertical / 127.F, sprint};
+    }
+};
+
+// The single conversion both host and client use to step the motor.
+[[nodiscard]] inline birch::MotorInput motor_input(const InputFrame &frame) noexcept {
+    const auto motion = frame.motion();
+    return {motion.aim.motion(motion.forward, motion.right), frame.jump, motion.sprint, motion.vertical,
+            motion.aim.forward().y * motion.forward, frame.slide};
+}
 
 enum class Action : std::uint8_t {
     interact, attack, release, secondary, select_slot, ability, jump, slide, cancel, choose_discipline, toggle_shield
@@ -97,6 +129,16 @@ struct ProjectileView {
     birch::Color color{};
     std::uint32_t visualTag{};
     std::optional<birch::PointLight> light;
+    birch::Vec3 acceleration{}; // Lets clients evaluate the host's exact ballistic path between snapshots.
+    std::uint64_t owner{};      // Launching player's actor ID; zero for anyone else.
+};
+
+// One wand bolt contact, for every player in the area. Age is in ticks at the
+// snapshot; the client replays it through the same WandImpacts the solo game draws.
+struct ImpactView {
+    std::uint32_t age{};
+    birch::Vec3 point{}, incoming{};
+    birch::Color tint{};
 };
 
 struct RoomView {
@@ -120,6 +162,29 @@ struct PublicView {
     birch::Vec3 trolleyPosition{};
     std::vector<PickupView> pickups;
     std::vector<ProjectileView> projectiles;
+    std::vector<ImpactView> impacts;
+};
+
+// Fixed-clock facts for the owner's selected item. Ages and elapsed ticks
+// are measured at the snapshot tick so the client never mixes host clocks.
+struct HeldActionView {
+    struct Use {
+        std::uint8_t kind{};
+        std::uint32_t age{};
+        bool heavy{}, matchesHeld{};
+    };
+    std::uint8_t kind{}; // birch_demo::DangerousItem of the selected slot, or noHeldKind.
+    bool owned{}, inHand{}, lit{}, castOnHeld{};
+    std::optional<Use> lastUse;
+};
+
+// The owner's authoritative movement after the host's last applied input.
+// Mirrors birch::ActorMotion without making the wire depend on WorldPlay.
+struct MotionView {
+    birch::Vec3 feet{}, velocity{};
+    float slideRemaining{}, coyoteRemaining{}, bufferRemaining{};
+    bool lowered{}, slideArmed{}, grounded{};
+    std::uint8_t water{}; // birch::WaterMovement
 };
 
 struct OwnerView {
@@ -127,7 +192,7 @@ struct OwnerView {
     birch::Vec3 eye{};
     float health{};
     float experience{};
-    std::uint32_t motionSequence{};
+    std::uint32_t inputAck{}; // Sequence of the last InputFrame the host applied.
     std::vector<std::string> items;
     std::uint8_t discipline{}, selectedSlot{};
     float maximumHealth{};
@@ -136,25 +201,36 @@ struct OwnerView {
     std::optional<birch::SpotLight> heldSpot;
     std::string focusName, focusDetail, castLabel;
     bool focusPickup{}, castAwaitingRelease{};
-    float castFraction{};
+    std::uint32_t castElapsed{}, castDuration{}; // Ticks at the snapshot; zero duration means no cast.
+    HeldActionView held{};
     std::uint32_t resourceCurrent{}, resourceMaximum{};
     std::uint64_t lastHitTick{}, lastHurtTick{};
     birch::Vec3 lastHitPoint{};
     float lastHitDamage{}, lastHurtDamage{};
     bool hitCritical{};
+    std::optional<MotionView> motion; // Absent while the actor has no motor.
+    AbilityView ability{};            // Class ability state; discipline matches the field above.
 };
 
 namespace wire {
 // Each payload has its own marker so older clients cannot attach a partial
 // or differently interpreted baseline to a current control grant.
-inline constexpr std::uint32_t publicViewV2 = 0x43440201;
-inline constexpr std::uint32_t ownerViewV2 = 0x43440202;
-inline constexpr std::uint32_t motionV1 = 0x43440103;
+inline constexpr std::uint32_t publicViewV4 = 0x43440401;
+inline constexpr std::uint32_t ownerViewV5 = 0x43440502;
+inline constexpr std::uint32_t inputsV2 = 0x43440203;
+// Fits the transport's 256-byte input payload: 9 header + 16 x 12 bytes.
+inline constexpr std::size_t maxInputBatch = 16;
 inline constexpr std::uint32_t intentV1 = 0x43440104;
-inline constexpr std::size_t maxEnemies = 16;
+inline constexpr std::size_t maxEnemies = 16, maxImpacts = 4;
+inline constexpr std::uint32_t maxImpactAgeTicks = 40, maxAbilityTicks = 120U * 120U;
 inline constexpr std::size_t maxItems = 32;
 inline constexpr std::size_t maxPickups = 15, maxProjectiles = 16;
 inline constexpr std::size_t payloadBytes = 4096;
+// Matches birch_demo::dangerousItemSpecs; the host checks it at compile time.
+inline constexpr std::uint8_t heldKindCount = 6, noHeldKind = 255;
+// Older uses no longer change any pose; the host omits them.
+inline constexpr std::uint32_t maxUseAgeTicks = 4U * 120U;
+inline constexpr std::uint32_t maxCastTicks = 60U * 120U;
 
 struct Writer {
     std::vector<std::byte> bytes;
@@ -278,24 +354,48 @@ inline std::optional<EnemyPose> pose(Reader &in) {
 }
 } // namespace wire
 
-inline std::vector<std::byte> encode(const Motion &motion) {
+// Frames must be consecutive; the batch carries only the first sequence.
+inline std::vector<std::byte> encode_inputs(std::span<const InputFrame> frames) {
     wire::Writer out;
-    out.u32(wire::motionV1);
-    out.aim(motion.aim);
-    out.f32(motion.forward);
-    out.f32(motion.right);
-    out.f32(motion.vertical);
-    out.u8(motion.sprint);
+    out.u32(wire::inputsV2);
+    out.u32(frames.empty() ? 0U : frames.front().sequence);
+    out.u8(static_cast<std::uint8_t>(std::min(frames.size(), wire::maxInputBatch)));
+    for (const auto &frame : frames.first(std::min(frames.size(), wire::maxInputBatch))) {
+        out.aim(frame.aim);
+        out.u8(static_cast<std::uint8_t>(frame.forward));
+        out.u8(static_cast<std::uint8_t>(frame.right));
+        out.u8(static_cast<std::uint8_t>(frame.vertical));
+        out.u8(static_cast<std::uint8_t>((frame.sprint ? 1 : 0) | (frame.jump ? 2 : 0) | (frame.slide ? 4 : 0)));
+    }
     return std::move(out.bytes);
 }
 
-inline std::optional<Motion> decode_motion(std::span<const std::byte> bytes) {
+inline std::optional<std::vector<InputFrame>> decode_inputs(std::span<const std::byte> bytes) {
     wire::Reader in(bytes);
-    if (in.u32() != wire::motionV1) return {};
-    Motion value{in.aim(), in.f32(), in.f32(), in.f32(), in.flag()};
-    if (!in.done() || std::abs(value.forward) > 1.F || std::abs(value.right) > 1.F ||
-        std::abs(value.vertical) > 1.F) return {};
-    return value;
+    if (in.u32() != wire::inputsV2) return {};
+    const auto first = in.u32();
+    const auto count = in.u8();
+    if (first == 0 || count == 0 || count > wire::maxInputBatch ||
+        first > std::numeric_limits<std::uint32_t>::max() - (count - 1U))
+        return {};
+    std::vector<InputFrame> frames;
+    frames.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        InputFrame frame{first + i, in.aim()};
+        const auto axis = [&](std::int8_t &value) {
+            value = static_cast<std::int8_t>(in.u8());
+            return value != std::numeric_limits<std::int8_t>::min();
+        };
+        if (!axis(frame.forward) || !axis(frame.right) || !axis(frame.vertical)) return {};
+        const auto flags = in.u8();
+        if (flags > 7) return {};
+        frame.sprint = (flags & 1) != 0;
+        frame.jump = (flags & 2) != 0;
+        frame.slide = (flags & 4) != 0;
+        frames.push_back(frame);
+    }
+    if (!in.done()) return {};
+    return frames;
 }
 
 inline std::vector<std::byte> encode(const Intent &intent) {
@@ -325,7 +425,7 @@ inline std::optional<Intent> decode_intent(std::span<const std::byte> bytes) {
 
 inline std::vector<std::byte> encode(const PublicView &view) {
     wire::Writer out;
-    out.u32(wire::publicViewV2);
+    out.u32(wire::publicViewV4);
     out.u8(static_cast<std::uint8_t>(view.area));
     out.u64(view.tick);
     out.u8(static_cast<std::uint8_t>(view.players.size()));
@@ -383,6 +483,8 @@ inline std::vector<std::byte> encode(const PublicView &view) {
         sample.vec(projectile.velocity);
         sample.color(projectile.color);
         sample.u32(projectile.visualTag);
+        sample.vec(projectile.acceleration);
+        sample.u64(projectile.owner);
         sample.u8(projectile.light.has_value());
         if (projectile.light) {
             sample.vec(projectile.light->position);
@@ -394,12 +496,27 @@ inline std::vector<std::byte> encode(const PublicView &view) {
         ++sent;
     }
     out.bytes[countAt] = static_cast<std::byte>(sent);
+    // Cosmetic and last: a full payload drops impacts before anything that matters.
+    const auto impactsAt = out.bytes.size();
+    out.u8(0);
+    std::uint8_t impacts{};
+    for (const auto &impact : view.impacts) {
+        wire::Writer sample;
+        sample.u32(impact.age);
+        sample.vec(impact.point);
+        sample.vec(impact.incoming);
+        sample.color(impact.tint);
+        if (impacts >= wire::maxImpacts || out.bytes.size() + sample.bytes.size() > wire::payloadBytes) break;
+        out.bytes.insert(out.bytes.end(), sample.bytes.begin(), sample.bytes.end());
+        ++impacts;
+    }
+    out.bytes[impactsAt] = static_cast<std::byte>(impacts);
     return std::move(out.bytes);
 }
 
 inline std::optional<PublicView> decode_public(std::span<const std::byte> bytes) {
     wire::Reader in(bytes);
-    if (in.u32() != wire::publicViewV2) return {};
+    if (in.u32() != wire::publicViewV4) return {};
     PublicView view;
     view.area = static_cast<Area>(in.u8());
     view.tick = in.u64();
@@ -446,12 +563,22 @@ inline std::optional<PublicView> decode_public(std::span<const std::byte> bytes)
     if (projectiles > wire::maxProjectiles) return {};
     for (unsigned i = 0; i < projectiles; ++i) {
         ProjectileView projectile{in.u64(), in.vec(), in.vec(), in.color(), in.u32(), {}};
+        projectile.acceleration = in.vec();
+        projectile.owner = in.u64();
+        if (lengthSquared(projectile.acceleration) > 1.e6F) return {};
         if (in.flag()) {
             projectile.light = birch::PointLight{in.vec(), in.f32(), in.vec()};
             if (projectile.light->radius <= 0.F) return {};
         }
         if (!projectile.id) return {};
         view.projectiles.push_back(projectile);
+    }
+    const auto impacts = in.u8();
+    if (impacts > wire::maxImpacts) return {};
+    for (unsigned i = 0; i < impacts; ++i) {
+        ImpactView impact{in.u32(), in.vec(), in.vec(), in.color()};
+        if (impact.age > wire::maxImpactAgeTicks) return {};
+        view.impacts.push_back(impact);
     }
     if (!in.done() || view.keys > roomCount || view.solarHour < 0.F || view.solarHour > 24.F ||
         view.wheelPhase < 0.F || view.wheelPhase > 1.F) return {};
@@ -460,12 +587,12 @@ inline std::optional<PublicView> decode_public(std::span<const std::byte> bytes)
 
 inline std::vector<std::byte> encode(const OwnerView &view) {
     wire::Writer out;
-    out.u32(wire::ownerViewV2);
+    out.u32(wire::ownerViewV5);
     out.u64(view.actor);
     out.vec(view.eye);
     out.f32(view.health);
     out.f32(view.experience);
-    out.u32(view.motionSequence);
+    out.u32(view.inputAck);
     out.u8(static_cast<std::uint8_t>(view.items.size()));
     for (const auto &item : view.items) out.string(item, 48);
     out.u8(view.discipline);
@@ -491,7 +618,20 @@ inline std::vector<std::byte> encode(const OwnerView &view) {
     out.string(view.castLabel);
     out.u8(view.focusPickup);
     out.u8(view.castAwaitingRelease);
-    out.f32(view.castFraction);
+    out.u32(view.castElapsed);
+    out.u32(view.castDuration);
+    out.u8(view.held.kind);
+    out.u8(view.held.owned);
+    out.u8(view.held.inHand);
+    out.u8(view.held.lit);
+    out.u8(view.held.castOnHeld);
+    out.u8(view.held.lastUse.has_value());
+    if (view.held.lastUse) {
+        out.u8(view.held.lastUse->kind);
+        out.u32(view.held.lastUse->age);
+        out.u8(view.held.lastUse->heavy);
+        out.u8(view.held.lastUse->matchesHeld);
+    }
     out.u32(view.resourceCurrent);
     out.u32(view.resourceMaximum);
     out.u64(view.lastHitTick);
@@ -500,12 +640,31 @@ inline std::vector<std::byte> encode(const OwnerView &view) {
     out.f32(view.lastHitDamage);
     out.f32(view.lastHurtDamage);
     out.u8(view.hitCritical);
+    out.u8(view.motion.has_value());
+    if (view.motion) {
+        const auto &motion = *view.motion;
+        out.vec(motion.feet);
+        out.vec(motion.velocity);
+        out.f32(motion.slideRemaining);
+        out.f32(motion.coyoteRemaining);
+        out.f32(motion.bufferRemaining);
+        out.u8(static_cast<std::uint8_t>((motion.lowered ? 1 : 0) | (motion.slideArmed ? 2 : 0) |
+                                         (motion.grounded ? 4 : 0)));
+        out.u8(motion.water);
+    }
+    for (const auto remaining : view.ability.active) out.u32(remaining);
+    out.u32(view.ability.cooldownRemaining);
+    out.u8(view.ability.wardAge.has_value());
+    if (view.ability.wardAge) {
+        out.u32(*view.ability.wardAge);
+        out.u8(view.ability.wardOnBlock);
+    }
     return std::move(out.bytes);
 }
 
 inline std::optional<OwnerView> decode_owner(std::span<const std::byte> bytes) {
     wire::Reader in(bytes);
-    if (in.u32() != wire::ownerViewV2) return {};
+    if (in.u32() != wire::ownerViewV5) return {};
     OwnerView view{in.u64(), in.vec(), in.f32(), in.f32(), in.u32(), {}};
     const auto count = in.u8();
     if (view.actor == 0 || view.health < 0.F || view.experience < 0.F || count > wire::maxItems) return {};
@@ -529,7 +688,18 @@ inline std::optional<OwnerView> decode_owner(std::span<const std::byte> bytes) {
     view.castLabel = in.string();
     view.focusPickup = in.flag();
     view.castAwaitingRelease = in.flag();
-    view.castFraction = in.f32();
+    view.castElapsed = in.u32();
+    view.castDuration = in.u32();
+    view.held.kind = in.u8();
+    view.held.owned = in.flag();
+    view.held.inHand = in.flag();
+    view.held.lit = in.flag();
+    view.held.castOnHeld = in.flag();
+    if (in.flag()) {
+        view.held.lastUse = HeldActionView::Use{in.u8(), in.u32(), in.flag(), in.flag()};
+        if (view.held.lastUse->kind >= wire::heldKindCount || view.held.lastUse->age > wire::maxUseAgeTicks)
+            return {};
+    }
     view.resourceCurrent = in.u32();
     view.resourceMaximum = in.u32();
     view.lastHitTick = in.u64();
@@ -538,9 +708,37 @@ inline std::optional<OwnerView> decode_owner(std::span<const std::byte> bytes) {
     view.lastHitDamage = in.f32();
     view.lastHurtDamage = in.f32();
     view.hitCritical = in.flag();
+    if (in.flag()) {
+        MotionView motion{in.vec(), in.vec(), in.f32(), in.f32(), in.f32()};
+        const auto flags = in.u8();
+        motion.lowered = (flags & 1) != 0;
+        motion.slideArmed = (flags & 2) != 0;
+        motion.grounded = (flags & 4) != 0;
+        motion.water = in.u8();
+        const auto bounded = [](float value, float limit) { return value >= 0.F && value <= limit; };
+        if (flags > 7 || motion.water > 2 || !bounded(motion.slideRemaining, 2.F) ||
+            !bounded(motion.coyoteRemaining, 1.F) || !bounded(motion.bufferRemaining, 1.F))
+            return {};
+        view.motion = motion;
+    }
+    if (view.discipline >= 1 && view.discipline <= 3)
+        view.ability.discipline = static_cast<Discipline>(view.discipline);
+    for (auto &remaining : view.ability.active) remaining = in.u32();
+    view.ability.cooldownRemaining = in.u32();
+    if (in.flag()) {
+        view.ability.wardAge = in.u32();
+        view.ability.wardOnBlock = in.flag();
+    }
+    const auto abilityTicks = [](std::uint32_t ticks) { return ticks <= wire::maxAbilityTicks; };
+    if (!std::ranges::all_of(view.ability.active, abilityTicks) || !abilityTicks(view.ability.cooldownRemaining) ||
+        (view.ability.wardAge && !abilityTicks(*view.ability.wardAge)))
+        return {};
     if (!in.done() || view.discipline > 3 || view.selectedSlot >= 10 || view.maximumHealth < view.health ||
         view.lastHitDamage < 0.F || view.lastHurtDamage < 0.F || view.resourceCurrent > view.resourceMaximum ||
-        view.castFraction < 0.F || view.castFraction > 1.F) return {};
+        (view.held.kind >= wire::heldKindCount && view.held.kind != wire::noHeldKind) ||
+        view.castDuration > wire::maxCastTicks ||
+        (view.castDuration == 0 && (view.castElapsed != 0 || view.held.castOnHeld)) ||
+        (view.castElapsed > view.castDuration && !view.castAwaitingRelease)) return {};
     return view;
 }
 

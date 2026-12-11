@@ -14,6 +14,10 @@ struct ReplicaTrace {
     std::uint64_t receivedCount{}, presentedTick{};
     std::chrono::steady_clock::time_point received{};
     std::uint32_t acknowledgedMotion{};
+    // Local movement prediction: lifetime corrections from host samples and
+    // inputs the host hasn't applied yet. Zero for a replica that doesn't predict.
+    std::uint64_t corrections{};
+    std::uint32_t unacked{};
     struct Body {
         std::uint64_t actor{};
         Vec3 feet{};

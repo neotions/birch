@@ -609,7 +609,7 @@ std::vector<GameProjectileView> WorldPlay::game_projectiles() const {
             if (light)
                 light->position = entity->position;
             result.push_back({handle, entity->position, shot.spec.color, shot.spec.velocity,
-                              shot.spec.visualTag, light});
+                              shot.spec.visualTag, light, shot.spec.acceleration, shot.spec.actor});
         }
     return result;
 }

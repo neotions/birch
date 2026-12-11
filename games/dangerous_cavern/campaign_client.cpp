@@ -1,8 +1,12 @@
 #include "campaign_client.hpp"
 #include "../shared/identity/identity_provider.hpp"
 
+#include "birch/weather.hpp"
+
 #include <algorithm>
 #include <deque>
+#include <span>
+#include <vector>
 #include <limits>
 #include <stdexcept>
 
@@ -15,7 +19,10 @@ constexpr auto joinTimeout = 4s;
 constexpr auto snapshotTimeout = 3s;
 constexpr auto reconnectTimeout = 4500ms;
 constexpr auto reconnectDelay = 150ms;
-constexpr auto motionPeriod = 16ms;
+// After a stall, generate at most 100 ms of catch-up input.
+constexpr double maxInputCatchUpTicks = 12.0;
+// Generated frames retained for a local predictor that hasn't drained them.
+constexpr std::size_t maxProducedInputs = 240;
 constexpr auto maxRetained = kDefaultReceiptCachePerPeer / 2;
 constexpr std::size_t maxPending = 8;
 
@@ -53,12 +60,23 @@ struct Client::Impl {
     std::optional<GameCommandReceipt> latest;
     ClientPhase phase{ClientPhase::idle};
     std::string error;
-    Clock::time_point now{}, deadline{}, lastSnapshot{}, nextAttempt{}, nextMotion{};
+    Clock::time_point now{}, deadline{}, lastSnapshot{}, nextAttempt{}, lastInput{};
     Motion motion{};
-    std::uint32_t motionSequence{};
+    std::uint32_t inputSequence{};
+    double inputCarry{};
+    std::deque<InputFrame> produced;
     std::uint64_t snapshotsReceived{};
     std::uint64_t nextRequest{1};
-    bool controls{}, cancelPending{}, awaitingBaseline{};
+    bool controls{}, cancelPending{}, awaitingBaseline{}, jumpEdge{}, slideEdge{};
+
+    void restart_inputs() {
+        // A new controller grant numbers its input from one again.
+        inputSequence = 0;
+        inputCarry = 0.0;
+        lastInput = {};
+        produced.clear();
+        jumpEdge = slideEdge = false;
+    }
 
     void reset() {
         socket.disconnect();
@@ -71,12 +89,11 @@ struct Client::Impl {
         requests.clear();
         nextRequest = 1;
         motion = {};
-        motionSequence = 0;
+        restart_inputs();
         snapshotsReceived = 0;
         lastSnapshot = {};
         controls = cancelPending = awaitingBaseline = false;
         now = Clock::now();
-        nextMotion = now;
     }
 
     void fail(std::string_view message) {
@@ -113,6 +130,7 @@ struct Client::Impl {
         phase = ClientPhase::reconnecting;
         controls = cancelPending = awaitingBaseline = false;
         motion = Motion{motion.aim};
+        jumpEdge = slideEdge = false;
         nextAttempt = now + reconnectDelay;
         deadline = now + reconnectTimeout;
         latest.reset();
@@ -147,7 +165,7 @@ struct Client::Impl {
         }
         grant = fresh;
         awaitingBaseline = true;
-        motionSequence = 0;
+        restart_inputs();
     }
 
     void receive_snapshot(const WireFrame &frame) {
@@ -176,6 +194,7 @@ struct Client::Impl {
         if (!awaitingBaseline && snapshot && packet->visit != snapshot->visit) {
             controls = cancelPending = false;
             motion = Motion{motion.aim};
+            jumpEdge = slideEdge = false;
         }
         snapshot = Snapshot{packet->visit, packet->revision, std::move(*shared), std::move(*owned)};
         awaitingBaseline = false;
@@ -233,18 +252,47 @@ struct Client::Impl {
         for (auto &request : requests)
             if (request.resend && socket.enqueue_command(request.envelope)) request.resend = false;
         if (cancelPending && send({Action::cancel, motion.aim}, true)) cancelPending = false;
-        if ((controls || cancelPending) && phase == ClientPhase::playing && now >= nextMotion) {
-            if (motionSequence == std::numeric_limits<std::uint32_t>::max()) {
+        pump_inputs(now);
+        socket.pump_io();
+    }
+
+    // One InputFrame per elapsed fixed tick while playing, neutral while
+    // controls are off, so the host steps gravity and water exactly as a
+    // local predictor does. Sent in order; also retained for that predictor.
+    void pump_inputs(Clock::time_point time) {
+        if (phase != ClientPhase::playing || !grant || !snapshot || !socket.is_connected()) {
+            lastInput = {};
+            inputCarry = 0.0;
+            return;
+        }
+        if (lastInput == Clock::time_point{}) lastInput = time;
+        if (time > lastInput) {
+            inputCarry += std::chrono::duration<double>(time - lastInput).count() *
+                          static_cast<double>(birch::kWorldTicksPerSecond);
+            lastInput = time;
+        }
+        inputCarry = std::min(inputCarry, maxInputCatchUpTicks);
+        std::vector<InputFrame> batch;
+        while (inputCarry >= 1.0) {
+            inputCarry -= 1.0;
+            if (inputSequence == std::numeric_limits<std::uint32_t>::max()) {
                 (void)reconnect();
                 return;
             }
-            const auto proposed = motionSequence + 1;
-            if (socket.pending_tx_bytes() < kMaxWireFrameBytes &&
-                socket.enqueue_actor_input({grant->controlGeneration, snapshot->visit, proposed, encode(motion)})) {
-                motionSequence = proposed;
-                nextMotion = now + motionPeriod;
-            }
+            const auto held = controls ? motion : Motion{motion.aim};
+            batch.push_back(InputFrame::from(++inputSequence, held, std::exchange(jumpEdge, false),
+                                             std::exchange(slideEdge, false)));
         }
+        if (batch.empty()) return;
+        for (std::size_t first = 0; first < batch.size(); first += wire::maxInputBatch) {
+            const auto chunk = std::span{batch}.subspan(first, std::min(wire::maxInputBatch, batch.size() - first));
+            // A chunk the socket refuses is never applied; the host's ack then
+            // moves past it and the predictor corrects to the host pose.
+            (void)socket.enqueue_actor_input({grant->controlGeneration, snapshot->visit, chunk.back().sequence,
+                                              encode_inputs(chunk)});
+        }
+        produced.insert(produced.end(), batch.begin(), batch.end());
+        while (produced.size() > maxProducedInputs) produced.pop_front();
         socket.pump_io();
     }
 
@@ -254,9 +302,9 @@ struct Client::Impl {
         controls = enabled;
         if (!controls) {
             motion = Motion{motion.aim};
+            jumpEdge = slideEdge = false;
             cancelPending = true;
         }
-        nextMotion = now;
     }
 
     std::optional<CommandRequestId> send(Intent intent, bool allowWithoutMovement = false) {
@@ -312,6 +360,18 @@ void Client::set_motion(Motion motion) {
         std::isfinite(motion.right) && std::abs(motion.right) <= 1.F &&
         std::isfinite(motion.vertical) && std::abs(motion.vertical) <= 1.F)
         impl_->motion = motion;
+}
+void Client::request_jump() { if (impl_->controls) impl_->jumpEdge = true; }
+void Client::request_slide() { if (impl_->controls) impl_->slideEdge = true; }
+void Client::pump_inputs(Clock::time_point now) {
+    impl_->now = std::max(impl_->now, now);
+    impl_->pump_inputs(now);
+}
+double Client::input_phase() const noexcept { return std::clamp(impl_->inputCarry, 0.0, 1.0); }
+std::vector<InputFrame> Client::take_inputs() {
+    std::vector<InputFrame> frames(impl_->produced.begin(), impl_->produced.end());
+    impl_->produced.clear();
+    return frames;
 }
 std::optional<CommandRequestId> Client::send(Intent intent) { return impl_->send(intent); }
 std::optional<CommandRequestId> Client::send_ui(Intent intent) {

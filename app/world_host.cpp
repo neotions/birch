@@ -1689,6 +1689,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             jump = slidePressed = use = false;
             useHeld.reset();
             useAbility.reset();
+            if (const auto predicted = replica->predict(play, elapsed))
+                replicaFrame.eye = *predicted;
         } else if (options.vistaFlightBenchmark && play.ready()) {
             // Use the same seat, motor, stream observer, world tick, camera and
             // renderer as live flight. Only setup and input are scripted.
@@ -2033,7 +2035,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         const auto dangerHeld = replica ? replica->held() :
             dangerousItems ? dangerousItems->held(play, actionBar.selected_slot(),
             static_cast<float>(accumulator / kWorldFixedStep)) : std::nullopt;
-        const float swordGlow = adapter ? adapter->update_sword_glow(animationSeconds) : 0.F;
+        const float swordGlow = adapter ? adapter->update_sword_glow(play, animationSeconds) : 0.F;
         if (dangerHeld && playing && !barPointer)
             app::draw_held_dangerous_item(foreground, flashlightScratch, width, height, fov, *dangerHeld,
                                           swordGlow, standalone != nullptr);

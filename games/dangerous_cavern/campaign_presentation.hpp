@@ -2,6 +2,10 @@
 
 #include "../../app/world_host.hpp"
 
+namespace dangerous_cavern {
+class Soundtrack;
+}
+
 namespace dangerous_cavern::campaign {
 
 class Client;
@@ -14,7 +18,7 @@ struct ClientWindowResult {
 ClientWindowResult run_campaign_client(const birch::app::HostOptions &, birch::Renderer &,
     const birch::app::WorldPaths &, birch::app::PreferencesStore &, birch::app::WorldGamepad &,
     Client &, const birch::PlayerContent &, birch::AudioMixer *, std::uint64_t &audioSession,
-    std::string_view localInvite = {});
+    std::string_view localInvite = {}, Soundtrack *soundtrack = nullptr);
 
 std::optional<std::string> verify_campaign_presentation(
     Client &, const birch::app::WorldPaths &, const birch::PlayerContent &);

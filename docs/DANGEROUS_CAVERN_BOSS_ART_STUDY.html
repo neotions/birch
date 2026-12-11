@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the water left behind — Dangerous Cavern art study</title>
+<style>
+  :root{color-scheme:dark;--paper:#eae4d6;--muted:#bfb5a4;--ground:#191916;--rule:#514c40;--accent:#e2ab77;--mono:ui-monospace,Consolas,monospace}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--paper);font:16px/1.55 system-ui,sans-serif}
+  main{max-width:1200px;margin:auto;padding:0 clamp(16px,4vw,48px)}
+  a{color:var(--accent);text-underline-offset:.22em}
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+  p{margin:.6em 0 0}
+  .mast,.meta{display:flex;justify-content:space-between;align-items:baseline;gap:.65rem 1.5rem;flex-wrap:wrap}
+  .mast{padding:1.25rem 0;border-bottom:1px solid var(--rule)}
+  .label,.mast,.meta{font:.75rem/1.5 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--muted)}
+  .accent{color:var(--accent)}
+  header{padding:clamp(28px,5vw,62px) 0 clamp(22px,3vw,38px)}
+  h1,h2,h3{font-family:Georgia,serif;font-weight:normal;margin:0;line-height:1.04}
+  h1{font-size:clamp(2.55rem,6.4vw,5.5rem);letter-spacing:-.045em;margin-top:.5rem}
+  h2{font-size:clamp(2rem,4vw,3.5rem);letter-spacing:-.035em}
+  h3{font-size:clamp(1.6rem,3vw,2.45rem);letter-spacing:-.025em}
+  .deck{max-width:64ch;color:var(--muted);font-size:clamp(1rem,2vw,1.15rem)}
+  figure{margin:0;min-width:0}
+  svg{display:block;width:100%;height:auto;background:#101210}
+  .hero,.option svg,.beats{border:1px solid var(--rule)}
+  .hero figcaption{padding:.6rem .85rem;background:#22211c}
+  .pitch{display:grid;grid-template-columns:1fr 1fr;gap:1.1rem 2rem;margin:1.8rem 0}
+  .pitch h2{margin-top:.4rem}
+  .pitch p,.copy p,.phase p,footer{color:var(--muted)}
+  .palette{display:flex;flex-wrap:wrap;gap:.5rem 1.1rem;list-style:none;margin:1rem 0 0;padding:0;color:var(--muted);font:.75rem/1.5 var(--mono)}
+  .palette li{display:flex;gap:.45rem;align-items:center}
+  .palette i{width:.95rem;height:.95rem;border:1px solid #807668;background:var(--swatch)}
+  .beats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0;padding:0;list-style:none;background:#22211c}
+  .phase + .phase{border-left:1px solid var(--rule)}
+  .phase div{padding:.85rem 1rem 1rem}
+  .phase p{font-size:.9rem}
+  .section-head{border-top:1px solid var(--rule);padding-top:1.15rem;margin:3.25rem 0 1.15rem}
+  .section-head h2{margin-top:.4rem}
+  .options{display:grid;grid-template-columns:1fr 1fr;gap:1.25rem}
+  .copy{padding:.85rem 0 0}
+  .copy h3{margin-top:.35rem}
+  .copy p{max-width:57ch}
+  footer{border-top:1px solid var(--rule);margin:2.5rem 0 0;padding:1rem 0 1.75rem;font-size:.875rem}
+  @media(max-width:650px){
+    .pitch,.beats,.options{grid-template-columns:1fr}
+    .phase + .phase{border-left:0;border-top:1px solid var(--rule)}
+    .hero svg{height:clamp(200px,65vw,340px)}
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav class="mast" aria-label="Related design material">
+    <span>Dangerous Cavern / The Descent</span>
+    <a href="DANGEROUS_CAVERN_BOSS_CONCEPT.html">Fight diagrams &amp; HUD mock ↗</a>
+  </nav>
+  <header>
+    <div class="label accent">Art direction study / unbuilt concepts</div>
+    <h1>What the water left behind</h1>
+    <p class="deck">Three things could wake behind the seal. In each sketch, the chamber is quiet until you realize what’s in it.</p>
+  </header>
+
+  <figure class="hero">
+    <svg viewBox="0 0 1120 532" preserveAspectRatio="xMidYMid slice" role="img" aria-labelledby="weir-title weir-desc">
+      <title id="weir-title">The Walking Weir, seen from the chamber entrance</title>
+      <desc id="weir-desc">A low stone floodgate walks on two short feet. Its hollow throat is dark and its timber paddle projects to the left. An explorer with a lantern stands near the foreground drain. A pale, square portal stands behind the boss to the right.</desc>
+      <defs>
+        <linearGradient id="weir-room" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#191c1b"/><stop offset="1" stop-color="#434438"/></linearGradient>
+        <radialGradient id="weir-floor" cx=".58" cy=".04" r=".9" gradientTransform="translate(0 .018) scale(1 .55)"><stop stop-color="#676356"/><stop offset=".7" stop-color="#33332c"/><stop offset="1" stop-color="#191c1b"/></radialGradient>
+        <linearGradient id="weir-slab" x2=".9" y2="1"><stop stop-color="#b5aa88"/><stop offset=".35" stop-color="#8b8167"/><stop offset="1" stop-color="#514c40"/></linearGradient>
+        <linearGradient id="weir-wood" x2=".85" y2="1"><stop stop-color="#b58b62"/><stop offset=".45" stop-color="#7d5d43"/><stop offset="1" stop-color="#4a3a30"/></linearGradient>
+        <radialGradient id="weir-lamp"><stop stop-color="#ffbc72" stop-opacity=".48"/><stop offset="1" stop-color="#ffbc72" stop-opacity="0"/></radialGradient>
+        <radialGradient id="weir-edge" cx=".52" cy=".55" r=".69"><stop offset=".51" stop-color="#101210" stop-opacity="0"/><stop offset="1" stop-color="#101210" stop-opacity=".78"/></radialGradient>
+        <pattern id="weir-fleck" width="87" height="79" patternUnits="userSpaceOnUse">
+          <path d="M5 18h5v2H5zM38 39h8v1h-8zM63 9h3v2h-3zM25 67h4v3h-4zM72 62h9v2h-9zM11 48h2v3h-2z" fill="#e1d0a9" opacity=".14"/>
+          <path d="M17 9h5v2h-5zM73 31h4v3h-4zM56 52h4v2h-4zM65 74h6v2h-6zM38 26h2v2h-2zM14 77h2v2h-2z" fill="#181714" opacity=".26"/>
+        </pattern>
+        <clipPath id="weir-body"><path d="M432 181 628 161 676 185 684 234 659 244 649 337 621 351 620 374 570 380 553 363 516 367 510 387 457 390 433 376 434 347 411 329 413 252 405 225 414 197Z"/></clipPath>
+      </defs>
+      <!-- Long horizontal strata and occluding jambs frame the entrance view. -->
+      <path fill="url(#weir-room)" d="M0 0h1120v532H0z"/>
+      <path fill="#383c36" d="M161 110h172V94h238v24h176v-14h187l29 106-219 4v-10H572v-16H403v22H265v18H153z"/>
+      <path fill="#47483d" d="M124 229h128v-16h149v-22h162v22h172v14h228v75H786v20H578v-12H380v19H240v37H117z"/>
+      <path fill="#535346" d="M111 300h157v-22h115v-16h137v16h206v13h256v39H796v12H448v9H290v23H120z"/>
+      <path fill="#292c28" d="M218 116h29v81h-15v79h-23v-87h9zm706 15h37v97h17v112h-35v-67h-19zM281 246h17v41h-17zm276-17h25v26h-25z"/>
+      <path fill="url(#weir-floor)" d="m0 418 231-56 159-12 222-9 185 4 205 34 118 31v122H0Z"/>
+      <path fill="none" stroke="#8e8870" stroke-opacity=".42" d="m85 430 187-10 51-18 106-4m149-27 130 1 70 16 144 8M141 483l207-20 62-24 112-6m286-13 66 18 142 15M838 482l119 17 96 4M283 529l122-29 69-2"/>
+      <path fill="url(#weir-fleck)" opacity=".56" d="M0 0h1120v532H0z"/>
+      <!-- Rear portal: intact square outline, unlit, no boss decoration. -->
+      <path fill="#292c2a" d="m732 341 3-131 21-8 8-25 127 3 27 22 3 143-44 9-13-122-79-5-9 113z"/>
+      <path fill="#79796c" d="m734 214 21-3 4-22 119 2 24 23v137l-31 2-1-122-106-4-5 118-29-1z"/>
+      <path fill="#9e9b89" d="m734 214 21-3 4-22 119 2 24 23-32 17-106-4-5 118-29-1z" opacity=".63"/>
+      <path fill="#302f2a" d="m767 228 103 3 1 116-108-3z"/>
+      <path fill="#5c5b4f" d="m717 346 206 4 18 15-241-5z"/>
+      <!-- Counterweight, two shoes, and the gate body. Keep the throat black. -->
+      <path fill="#1d201c" opacity=".74" d="m301 391 77-17 93-6 201 1 58 20-44 19-219 11-135-10z"/>
+      <path fill="#36362f" d="m505 167 7-51 50-10 73 24-5 42-51 32z"/>
+      <path fill="#82775c" d="m513 118 50-12 73 24-58 15z"/>
+      <path fill="#5b5547" d="m512 118 66 27 1 45-74-22z"/>
+      <path fill="#ae9b74" d="m515 121 50-11 20 7-51 12z"/>
+      <path fill="#36332b" d="M432 181 628 161 676 185 684 234 659 244 649 337 621 351 620 374 570 380 553 363 516 367 510 387 457 390 433 376 434 347 411 329 413 252 405 225 414 197Z"/>
+      <path fill="url(#weir-slab)" d="m432 181 196-20 48 24-200 33-70 7 8-28z"/>
+      <path fill="#c5b691" d="m434 183 192-19 17 7-203 23-20 14 2-9z"/>
+      <path fill="url(#weir-slab)" d="m405 225 67-9 15 14-10 36-2 62-19 28 1 25-23-6v-28l-23-17 2-78zm71-8 199-32 9 49-25 10-10 93-28 14-1 23-50 6-13-15 4-30 20-12 5-71-83 11-14 22-14-12 12-43z"/>
+      <path fill="#211f1b" d="m504 263 82-11-5 71-24 17-78 3-4-15 2-51z"/>
+      <path fill="#403a30" d="m571 265 15-13-5 71-24 17-78 3 8-12 80-8z"/>
+      <path fill="#564f42" d="m477 327 16 7 63-2-4 23-36 12-6 20-53 3v-34z"/>
+      <path fill="#a89a7b" d="m448 350 28-11 22 6-40 19zm131-2 41-12 19 3-21 12-38 6z"/>
+      <path fill="#63594a" d="m498 232 47-8-4 11-34 6-10 16-9 3zm112-17 44-9-4 11-25 7-5 41-10 5zm-26 84 20-7 30-2-3 10-31 5-16 12z"/>
+      <path fill="#d4c5a3" d="m425 206 34-8-6 9-22 4-7 18-8 1zm82 15 84-15 23 3-33 10-40 6-32 10-11-2zm125 24 14-4-6 32-7 7 2-18-5-4zm-32 64 21-5-4 9-15 5-5 12-8 1z"/>
+      <path fill="url(#weir-fleck)" clip-path="url(#weir-body)" d="M402 162h285v233H402z"/>
+      <!-- One broad sacrificial paddle and iron banding, not symmetrical arms. -->
+      <path fill="#3c342a" d="m492 260 8 21-37 34-37-2-97 52-63-29-9-54 168-45 40-5z"/>
+      <path fill="url(#weir-wood)" d="m265 279 160-42 40-5 27 28-39 23-30-4-149 45z"/>
+      <path fill="#c09a6b" d="m270 278 155-41 40-5 9 9-44 10-158 44z"/>
+      <path fill="#6b523e" d="m274 324 149-45 30 4 10 32-37-2-97 52-63-29z"/>
+      <path fill="none" stroke="#392f28" stroke-width="3" d="m270 309 156-45 33-5m-163 85 130-46m-86 57 82-39m-54-36 51-15"/>
+      <path fill="#494845" d="m294 270 15-6 21 46-2 53-13-3-5-43zm98-25 13-4 25 38 8 35-16 7-7-38z"/>
+      <path fill="#a49b89" d="m295 271 8-4 21 43-4 12-8-4zm98-26 6-2 23 38-1 8-7-7z"/>
+      <path fill="#d8ccb0" d="m347 281 35-10 5 10-36 10z"/>
+      <path fill="#b98b60" d="m448 253 16-6 12 6 1 13-21 8-10-8z"/>
+      <path fill="#302e27" d="m455 256 9-3 7 4v6l-11 5-5-4z"/>
+      <!-- Foreground grate and small explorer are scale cues, not HUD markers. -->
+      <path fill="#211f1b" d="m502 438 132-3 53 35-159 7-39-23z"/>
+      <path fill="none" stroke="#797360" stroke-width="3" d="m502 438 132-3 53 35-159 7-39-23z"/>
+      <path fill="none" stroke="#565548" stroke-width="6" d="m509 441 40 32m-20-33 41 32m-20-33 43 32m-22-33 44 32m-24-33 46 32m-24-33 47 32"/>
+      <path fill="#746b55" d="m416 415 58-9 70-1-39 8-52 7zm220-20 58-4 72 10-63-3z" opacity=".55"/>
+      <path fill="url(#weir-lamp)" d="M689 344h250v177H689z"/>
+      <path fill="#191914" d="m808 463 38-10 29 4-16 11-63 7z" opacity=".75"/>
+      <path fill="#252724" d="m813 467 3-31-3-24-7-7 2-18 13-8 2-14 8-5 13 5 5 10-2 10 8 7 3 27-8 14 3 27-10 6-8-5-4-25-4 28-6 5z"/>
+      <path fill="#d3b58c" d="m811 389 12-8 13-1 16 13-6 9-15-11-13 15-9-1zm11-12 3-12 7-5 10 4-6 5-6 10z"/>
+      <path fill="#685244" d="m815 406 12-12 13 11 4 30-26 3z"/>
+      <path fill="#2d2c26" d="m800 405 10-6 5 6-4 17-8 1-1 11-7 1-2-15z"/>
+      <path fill="#f7c47c" stroke="#713e29" stroke-width="2" d="M788 428h12v14h-12z"/>
+      <path fill="#fff0b4" d="M792 430h4v10h-4z"/>
+      <path fill="#242724" d="M0 0h1120v73h-66v16H910V75H757V60H603v19H419v16H270v24h-99v112h-33v135H92v55H48v111H0zm1120 73v459h-42v-73h-33v-47h-24v-83h-23V179h-30V89z"/>
+      <path fill="#171a18" d="M0 0h1120v30h-111v18H830V31H606v18H422v10H279v18H140v42H91v245H66v69H41v99H0zm1120 31v501h-21v-104h-31V295h-20V153h-19V49z"/>
+      <path fill="url(#weir-edge)" d="M0 0h1120v532H0z"/>
+    </svg>
+    <figcaption class="meta"><span>01 / The Walking Weir</span><span>Entrance view · composition and scale study</span></figcaption>
+  </figure>
+
+  <section aria-labelledby="weir-heading">
+    <div class="pitch">
+      <div>
+        <div class="label accent">01 / Industrial archaeology · recommended</div>
+        <h2 id="weir-heading">The Walking Weir</h2>
+        <p>From the doorway it looks like a floodgate someone bricked in. Then a stone foot scrapes across the floor and the whole gate turns toward you. No face, no shoulders, no gauge eye: its silhouette is an empty throat and one overlong timber paddle.</p>
+      </div>
+      <div>
+        <div class="label">Materials &amp; light</div>
+        <p>Use the room’s stone for its body, soaked oak for the moving paddle, and lime deposits where the water used to reach. Let the lantern pick out pale edges. Keep the portal dark and squared off so the Weir’s tilted profile doesn’t get lost against it.</p>
+        <ul class="palette" aria-label="Walking Weir material palette">
+          <li><i style="--swatch:#555448" aria-hidden="true"></i>Wet shale</li>
+          <li><i style="--swatch:#c5b691" aria-hidden="true"></i>Lime crust</li>
+          <li><i style="--swatch:#927055" aria-hidden="true"></i>Soaked oak</li>
+          <li><i style="--swatch:#ffbc72" aria-hidden="true"></i>Lantern</li>
+        </ul>
+      </div>
+    </div>
+    <ol class="beats" aria-label="Walking Weir pose studies">
+      <li class="phase">
+        <svg viewBox="0 0 330 119" aria-hidden="true">
+          <path fill="#282824" d="M0 81h330v38H0z"/>
+          <path fill="#615d4e" d="m107 41 93-7 25 10-3 45-24 11-20-5v-22l-28 3-1 20-33 3-12-12z"/>
+          <path fill="#aba187" d="m107 41 93-7 25 10-95 13z"/>
+          <path fill="#898068" d="m150 33 43-5 14 6-41 6z"/>
+          <path fill="#806248" d="m67 68 82-14 9 9-88 20z"/>
+          <path fill="#cbc09e" d="m83 67 30-6 2 5-30 6z"/>
+          <path fill="#3a3930" d="m239 101 32-5 17 6-35 5z"/>
+        </svg>
+        <div><b class="label accent">At rest</b><p>Keep the paddle low. The dark opening should read as an actual hole, not a painted face.</p></div>
+      </li>
+      <li class="phase">
+        <svg viewBox="0 0 330 119" aria-hidden="true">
+          <path fill="#282824" d="M0 81h330v38H0z"/>
+          <path fill="#615d4e" d="m113 52 85-19 25 7 5 43-24 13-20-3-2-24-27 8 1 22-33 3-12-13z"/>
+          <path fill="#aba187" d="m113 52 85-19 25 7-98 24z"/>
+          <path fill="#898068" d="m149 35 37-13 16 9-40 12z"/>
+          <path fill="#a87f56" d="m75 20 15-4 63 44-10 13-67-40z"/>
+          <path fill="#e5d4af" d="m84 25 29 17-6 8-28-16z"/>
+          <path d="M60 89h22m-14 7h12" fill="none" stroke="#73604d" stroke-width="2"/>
+          <path fill="#3a3930" d="m239 101 32-5 17 6-35 5z"/>
+        </svg>
+        <div><b class="label accent">Sweep tell</b><p>Lift the paddle clear of the body and hold it there. The pale edge stays readable even without a colored warning.</p></div>
+      </li>
+      <li class="phase">
+        <svg viewBox="0 0 330 119" aria-hidden="true">
+          <path fill="#282824" d="M0 81h330v38H0z"/>
+          <path fill="#444d49" d="M22 101h56l25-8h123l22-4h66v15h-57l-34 10H60z"/>
+          <path fill="#615d4e" d="m105 37 89-9 26 11 3 40-22 12-20-3-1-24-32 4-1 24-30 4-12-12z"/>
+          <path fill="#aba187" d="m105 37 89-9 26 11-95 16z"/>
+          <path fill="#898068" d="m148 30 18-14 31 5-16 14z"/>
+          <path fill="#806248" d="m66 82 70-34 11 10-65 36z"/>
+          <path fill="#cbc09e" d="m81 77 28-15 3 6-27 16z"/>
+          <path fill="#9ba69c" d="m157 67 12-2-2 17-9 10-2 11h-12l1-8 10-14zm77 30 24-2 8 3-25 3zm-112 7 47-3 12 3-27 4h-34z"/>
+          <path fill="#313631" d="m239 101 32-5 17 6-35 5z"/>
+        </svg>
+        <div><b class="label accent">After the breach</b><p>Water spills through the same dark throat and catches the lantern along the floor. Keep the drain legible through the reflections.</p></div>
+      </li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="other-heading">
+    <div class="section-head">
+      <div class="label">If the room should feel less industrial</div>
+      <h2 id="other-heading">Two different reads</h2>
+    </div>
+    <div class="options">
+      <figure class="option">
+        <svg viewBox="0 0 520 284" role="img" aria-labelledby="salt-title salt-desc">
+          <title id="salt-title">The Salt Reliquary</title>
+          <desc id="salt-desc">A pale, tall shrine of stacked mineral slabs. Its front splits into stone shutters around an unlit hollow. A small explorer stands to its left.</desc>
+          <defs>
+            <linearGradient id="salt-room" x2="0" y2="1"><stop stop-color="#272c32"/><stop offset="1" stop-color="#4a4e52"/></linearGradient>
+            <linearGradient id="salt-front" x2="1" y2="1"><stop stop-color="#e3d9c7"/><stop offset="1" stop-color="#928a83"/></linearGradient>
+          </defs>
+          <path fill="url(#salt-room)" d="M0 0h520v284H0z"/>
+          <path fill="#535762" d="M130 185V79h29V56h35V43h136v18h32v24h27v112z"/>
+          <path fill="#333940" d="M151 187V99h27V77h42V61h84v16h39v22h27v92z"/>
+          <path fill="#424248" d="m0 225 163-35h207l150 38v56H0z"/>
+          <path fill="#a9a09d" opacity=".34" d="m177 220 182-3 36 8-233 7zm-14 27 47-2-23 6-55 5zm65 12 143-8 86 10-209 5z"/>
+          <path fill="#24262a" d="m151 233 47-22 108-4 55 17-50 16-109 6z"/>
+          <path fill="#888080" d="m196 183 124-4 32 29-13 26-143 2-36-23z"/>
+          <path fill="url(#salt-front)" d="m196 183 124-4 32 29-153 10-39-5z"/>
+          <path fill="#484650" d="m202 73 96-8 23 118-54 23-66-22z"/>
+          <path fill="#24242a" d="m241 88 44-2 11 23-7 63-40 13-17-51z"/>
+          <path fill="url(#salt-front)" d="m200 58 98-10 20 19-106 14-30-9zm-18 14 30 9 29 38-19 19-5 64-26-12-13-44-13-27zm136-5 20 49-11 27 3 43-34 12-6-56 11-22-16-34z"/>
+          <path fill="#a39a95" d="m200 58 15-17 62-10 21 17-46 14zM195 137l27 1-5 64-24-15zM306 142l21 1 3 43-34 12z"/>
+          <path fill="#e7dfcd" d="m203 61 51-7 10-9-44 4zm-22 45 16 16 17 2-11-12zm1 42 10 28 2-13-6-13zm134-17 9-17-4-10-11 18zm-15 45 23-7v7l-23 9z"/>
+          <path fill="#c8b9a7" d="M210 88h4v11h-4zm5 5h4v10h-4zm5 6h4v11h-4zm5 7h4v10h-4zm79-34h5v12h-5zm6 10h5v11h-5z"/>
+          <path fill="#15191d" d="M0 0h520v25h-51v24h-43v67h-27V61h-31V38h-33V25H181v14h-44v26h-31v83H79v75H43v61H0zm520 26v258h-17v-51h-35v-76h-42v-41h31V75h29V44z"/>
+          <path fill="#232327" d="m118 242 2-22-4-13 8-8 1-8 8-2 6 4v7l7 6-1 14 4 20-7 3-9-19-3 17z"/>
+          <path fill="#bd9b75" d="m124 199 2-8 7-2 6 4-6 2zm-7 5 8-4 3 4-8 10-9 1v-4z"/>
+          <path fill="#f1bd7c" d="M104 214h8v10h-8z"/>
+        </svg>
+        <figcaption class="copy">
+          <div class="label accent">02 / Folk horror</div>
+          <h3>The Salt Reliquary</h3>
+          <p>A procession shrine left below the seal. Chalk-white shutters split around an empty interior; notch marks and salt crust suggest it’s been opened before. Here the seal was built to keep something in, not just hold back water.</p>
+          <p><strong>Watch for:</strong> pale slabs merging into the rear portal. The opening pose needs to read in silhouette.</p>
+        </figcaption>
+      </figure>
+      <figure class="option">
+        <svg viewBox="0 0 520 284" role="img" aria-labelledby="root-title root-desc">
+          <title id="root-title">The Floodroot</title>
+          <desc id="root-desc">A crooked root mass straddles the wet floor on three wide-set limbs. A square fragment of iron gate is caught in the middle. An explorer stands to the right.</desc>
+          <defs>
+            <linearGradient id="root-room" x2="0" y2="1"><stop stop-color="#222820"/><stop offset="1" stop-color="#60604a"/></linearGradient>
+            <linearGradient id="root-bark" x2=".9" y2="1"><stop stop-color="#a48d5b"/><stop offset="1" stop-color="#554635"/></linearGradient>
+          </defs>
+          <path fill="url(#root-room)" d="M0 0h520v284H0z"/>
+          <path fill="#4d5142" d="M137 42h37v26h49v17h102V69h50V49h35v158H124V112h13z"/>
+          <path fill="#6d7059" d="M169 100h49v21h44v-13h75V88h37v113l-60 12-111-8-34-25z"/>
+          <path fill="#393e35" d="m0 229 152-42 183 5 185 34v58H0z"/>
+          <path fill="#747765" d="m116 224 34-4 63 2-87 6zm177-16 56 2 35 7-83-4zm-76 41 119-10 91 13-147-3-54 4zM52 267l91-8 40 5-77 6z" opacity=".68"/>
+          <path fill="#222722" d="m88 239 98-18 54-41 66-1 106 55-27 10-90-22-88 17z"/>
+          <path fill="#3d342a" d="m91 237 42-33 25-55 11-52 50-28 7-29 22-3-5 37 18 13 52 8 31 27 13 25 30 29 13 46-27 17-20-8-31-48-42-20-21 26-6 28-28 16-27-9 25-62-32 8-26 42-56 30z"/>
+          <path fill="url(#root-bark)" d="m104 228 41-33 22-52 12-47 48-26 18-32 10 14-8 30 13 10 55 3 29 27 13 25 30 29 11 47-19-2-29-50-38-22-39 12-26 29-15 30-14-3 22-60-49 8-34 46-48 24z"/>
+          <path fill="#b09e6e" d="m178 96 48-26-5 12-27 19-11 32-14 10zm-17 57 19-10-18 53-17 10zm111-55 43-3 29 27-16-5-30-14zm83 52 30 26 9 23-10-5-19-26z"/>
+          <path fill="#665840" d="m209 136 21-29 25-9-16 26-7 23-16 11zM290 132l22-12 18 7 16 23-29-11zm-49 44 23-13-8 17-15 10z"/>
+          <path fill="#a7a279" d="m187 108 20-15 21-5-8 9-20 12-5 17-12 2zm114 1 12-4 12 13-18 2-9-4zm40 42 21 12 4 14-11-6z"/>
+          <path fill="#373b36" stroke="#8a8071" stroke-width="4" d="m232 114 63-11 13 44-65 19z"/>
+          <path fill="none" stroke="#8a8071" stroke-width="3" d="m247 112 12 49m3-51 13 47m3-51 13 46m-53-20 62-14m-59 30 63-16"/>
+          <path fill="#8c7550" d="m270 101 16-3-10 19-28 32-7 15-11 5 10-27z"/>
+          <path fill="#302b22" d="M150 154l16-43 13-25-2 19-11 34zm201 48 20 26-12 4-13-16z"/>
+          <path fill="#171d18" d="M0 0h520v36h-38v23h-35v31h-43V68h-14V45h-40V30H180v16h-44v31h-34v67H79v38H53v102H0zm520 36v248h-27v-70h-23v-49h-17v-48h-17V90h30V62h21V36z"/>
+          <path fill="#232724" d="m408 254 4-28-5-16 7-6 1-10 9-3 10 5v8l7 8-3 14 4 24-9 6-7-26-5 24z"/>
+          <path fill="#d0b490" d="m415 204 2-10 7-3 8 4-8 3-2 7zm-8 6 7-5 5 5-8 9-12 1-1-5z"/>
+          <path fill="#f3c48a" d="M392 221h8v10h-8z"/>
+        </svg>
+        <figcaption class="copy">
+          <div class="label accent">03 / Cave ecology</div>
+          <h3>The Floodroot</h3>
+          <p>Roots have swallowed a discarded gate. When they uncoil, a piece of iron still hangs in the tangle. Green stains and exposed pale wood make it feel like something that grew around the waterworks rather than something built to run them.</p>
+          <p><strong>Watch for:</strong> reading as another Wood Troll. Keep the stance low and spread wide, with no head or fists.</p>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <footer>
+    Art study only. The drawings aren’t game captures or a chamber layout. The <a href="DANGEROUS_CAVERN_BOSS_PROPOSAL.md">boss proposal</a> still owns the encounter draft. Before committing to a direction, check the silhouette and sweep pose from the actual entrance at in-game light levels, then check that the portal and drain remain easy to pick out during the fight.
+  </footer>
+</main>
+</body>
+</html>
