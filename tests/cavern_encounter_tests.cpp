@@ -134,7 +134,7 @@ TEST_P(LightningShadeTest, GroundStrikeCommitsOnceAndCanBeDodged) {
     unsigned tells=0;
     const auto countTells=[&] {
         while (const auto event=play.sound_facts()->pop())
-            if (event->cue==SoundCue::gameAction8) {
+            if (event->gameCue==encounter_cue_id(EncounterSound::lightning)) {
                 EXPECT_LT(length(event->position-play.entities().get(caster)->position),2.F);
                 ++tells;
             }
@@ -323,8 +323,8 @@ TEST_P(SeamCrabAttack, LockedSweepResolvesOnceAndCanBeSidestepped) {
     unsigned tells=0,impacts=0;
     const auto drain=[&] {
         while (const auto event=play.sound_facts()->pop()) {
-            if (event->cue==SoundCue::gameAction5) ++tells;
-            if (event->cue==SoundCue::gameAction4) ++impacts;
+            if (event->gameCue==encounter_cue_id(EncounterSound::burrower)) ++tells;
+            if (event->gameCue==encounter_cue_id(EncounterSound::heavy)) ++impacts;
         }
     };
     drain();

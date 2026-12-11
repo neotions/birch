@@ -15,6 +15,7 @@ inline constexpr unsigned kAudioChannels = 2;
 inline constexpr unsigned kAudioVoices = 32;
 inline constexpr std::size_t kAudioLoopAssets = 4;
 inline constexpr std::size_t kAudioLoopMaxFrames = 12U * kAudioRate;
+inline constexpr std::size_t kMaxGameSoundCues = 32;
 
 struct AudioLoopAsset {
     SoundLoopId id{}; // 1..kAudioLoopAssets; zero is reserved for built-in cues.
@@ -28,6 +29,13 @@ struct AudioActionAsset {
     float range{}; // Positive metres enables spatial playback; zero stays centered.
 };
 
+struct GameSoundAsset {
+    GameSoundId id{}; // 1..kMaxGameSoundCues; zero is reserved for stock cues.
+    std::filesystem::path wav;
+    float range{}; // Positive metres enables spatial playback; zero stays centered.
+    float gain{1.F};
+};
+
 struct AudioLevels {
     float master{.75F}, effects{.75F}, ambience{.75F};
     bool mono{};
@@ -38,6 +46,7 @@ struct AudioDiagnostics {
     std::uint32_t queueDrops{}, staleEvents{}, voiceDrops{}, mixedVoices{}, maxEventAgeTicks{};
     std::uint32_t worstMicros{}, mixedEvents{};
     SoundCue lastMixedCue{};
+    GameSoundId lastMixedGameCue{};
     std::uint32_t lastVariant{};
     std::array<std::uint32_t, 101> deadlineHistogram{}; // Percent of block elapsed, 100 is overflow.
 };
@@ -59,7 +68,8 @@ class AudioMixer {
                         std::vector<AudioLoopAsset> loops = {},
                         const std::filesystem::path &hitConfirmation = {},
                         std::span<const AudioActionAsset> actions = {},
-                        const std::filesystem::path &criticalConfirmation = {});
+                        const std::filesystem::path &criticalConfirmation = {},
+                        std::span<const GameSoundAsset> gameCues = {});
     void publish(const SoundSnapshot &snapshot, AudioLevels levels) noexcept;
     bool enqueue(const SoundEvent &event) noexcept;
     void render(std::span<float> interleavedStereo) noexcept;
@@ -71,6 +81,7 @@ class AudioMixer {
     struct Control { SoundSnapshot world; AudioLevels levels; };
     struct Voice {
         SoundCue cue{};
+        GameSoundId gameCue{};
         const std::vector<float> *pcm{};
         std::uint64_t session{}, key{};
         std::size_t cursor{};
@@ -80,6 +91,7 @@ class AudioMixer {
         float strength{};
     };
     struct ClipBank { std::array<std::vector<float>, 8> clips; std::size_t count{}; };
+    struct GameCueSlot { std::vector<float> pcm; float range{}; float gain{1.F}; };
     void accept_controls() noexcept;
     void play(const SoundEvent &event) noexcept;
     void set_ambience(const SoundSnapshot &world) noexcept;
@@ -93,6 +105,7 @@ class AudioMixer {
     std::atomic<std::uint32_t> read_{}, write_{};
     std::array<ClipBank, static_cast<std::size_t>(SoundCue::count)> clips_{};
     std::array<float, static_cast<std::size_t>(SoundCue::count)> actionRanges_{};
+    std::array<GameCueSlot, kMaxGameSoundCues> gameCues_{};
     std::array<AudioLoopAsset, kAudioLoopAssets> loops_{};
     std::array<Voice, kAudioVoices> voices_{};
     Control current_{};
@@ -102,7 +115,7 @@ class AudioMixer {
     std::atomic<std::uint32_t> callbacks_{}, minFrames_{}, maxFrames_{}, worstMicros_{};
     std::atomic<std::uint32_t> deadlineMisses_{}, clipping_{}, queueDrops_{}, staleEvents_{};
     std::atomic<std::uint32_t> voiceDrops_{}, mixedVoices_{}, maxEventAgeTicks_{};
-    std::atomic<std::uint32_t> mixedEvents_{}, lastMixedCue_{}, lastVariant_{};
+    std::atomic<std::uint32_t> mixedEvents_{}, lastMixedCue_{}, lastMixedGameCue_{}, lastVariant_{};
     std::array<std::atomic<std::uint32_t>, 101> deadlineHistogram_{};
 };
 

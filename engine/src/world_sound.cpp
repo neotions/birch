@@ -6,7 +6,7 @@
 namespace birch {
 
 void WorldSoundFacts::emit(std::uint64_t tick, SoundCue cue, SoundCue surface, Vec3 at,
-                           float strength, std::uint64_t source) {
+                           float strength, std::uint64_t source, GameSoundId gameCue) {
     if (lastTick_ != tick) {
         order_ = 0;
         lastTick_ = tick;
@@ -16,7 +16,7 @@ void WorldSoundFacts::emit(std::uint64_t tick, SoundCue cue, SoundCue surface, V
         return;
     }
     events_[(read_ + size_++) % events_.size()] =
-        {session_, tick, source, at, cue, surface, order_++, strength};
+        {session_, tick, source, at, cue, surface, order_++, strength, gameCue};
 }
 
 std::optional<SoundEvent> WorldSoundFacts::pop() {
@@ -71,6 +71,11 @@ bool WorldSoundFacts::call_due(std::uint64_t tick) const { return tryCall_ || ti
 void WorldSoundFacts::item_action(std::uint64_t tick, Vec3 position, SoundCue cue) {
     if (cue != SoundCue::none && cue < SoundCue::count)
         emit(tick, cue, SoundCue::none, position, 1.F);
+}
+
+void WorldSoundFacts::game_cue(std::uint64_t tick, Vec3 position, GameSoundId id, float strength) {
+    if (id != 0 && std::isfinite(strength) && strength > 0.F)
+        emit(tick, SoundCue::none, SoundCue::none, position, strength, 0, id);
 }
 
 void WorldSoundFacts::hit_confirm(std::uint64_t tick, Vec3 position, bool critical) {

@@ -85,39 +85,73 @@ TEST(AudioFacts, MatchesWalkSprintAndWadeCadence) {
 }
 
 
-TEST(AudioMixer, ExtendedGameActionsCanBePositionalWithoutChangingCenteredActions) {
+TEST(AudioMixer, RegisteredGameCuesSupportPositionalCenteredGainAndUnregisteredSafety) {
     const auto clip = assets.parent_path().parent_path() / "games/dangerous_cavern/audio/enemy-lightning.wav";
     const std::array actions{
         AudioActionAsset{SoundCue::gameAction1, clip},
-        AudioActionAsset{SoundCue::gameAction8, clip, 24.F},
-        AudioActionAsset{SoundCue::gameAction9, clip},
     };
-    const auto render = [&](SoundCue cue, Vec3 position, float effects) {
-        AudioMixer mixer(assets, {}, {}, actions);
-        mixer.publish({.session=1, .tick=6}, {.master=1.F,.effects=effects,.ambience=0.F});
-        std::array<float,8192> pcm{};
+    constexpr GameSoundId kPositional = 5;
+    constexpr GameSoundId kCenteredHurt = 6;
+    constexpr GameSoundId kHalfGain = 7;
+    constexpr GameSoundId kUnregistered = 12;
+    constexpr GameSoundId kOverflow = static_cast<GameSoundId>(kMaxGameSoundCues + 4U);
+    const std::array gameCues{
+        GameSoundAsset{kPositional, clip, 24.F, 1.F},
+        GameSoundAsset{kCenteredHurt, clip, 0.F, 1.F},
+        GameSoundAsset{kHalfGain, clip, 0.F, .5F},
+        GameSoundAsset{0U, clip, 0.F, 1.F},         // Reserved ID ignored.
+        GameSoundAsset{kOverflow, clip, 0.F, 1.F},  // Overflow ID ignored.
+    };
+    const auto renderStock = [&](SoundCue cue, Vec3 position, float effects) {
+        AudioMixer mixer(assets, {}, {}, actions, {}, gameCues);
+        mixer.publish({.session = 1, .tick = 6}, {.master = 1.F, .effects = effects, .ambience = 0.F});
+        std::array<float, 8192> pcm{};
         mixer.render(pcm);
-        EXPECT_TRUE(mixer.enqueue({1,6,0,position,cue}));
+        EXPECT_TRUE(mixer.enqueue({1, 6, 0, position, cue}));
         mixer.render(pcm);
-        EXPECT_EQ(mixer.diagnostics().lastMixedCue,cue);
-        std::array<float,2> stereo{};
-        for (std::size_t i=0;i<pcm.size();++i)
-            stereo[i%2]=std::max(stereo[i%2],std::abs(pcm[i]));
+        EXPECT_EQ(mixer.diagnostics().lastMixedCue, cue);
+        std::array<float, 2> stereo{};
+        for (std::size_t i = 0; i < pcm.size(); ++i)
+            stereo[i % 2] = std::max(stereo[i % 2], std::abs(pcm[i]));
         return stereo;
     };
-    const auto right = render(SoundCue::gameAction8,{5.F,0,0},1.F);
-    const auto left = render(SoundCue::gameAction8,{-5.F,0,0},1.F);
-    EXPECT_GT(right[1],.08F);
-    EXPECT_GT(right[1],right[0]*2.F);
-    EXPECT_NEAR(right[0],left[1],.00001F);
-    EXPECT_NEAR(right[1],left[0],.00001F);
-    EXPECT_FLOAT_EQ(render(SoundCue::gameAction8,{25.F,0,0},1.F)[1],0.F);
-    EXPECT_FLOAT_EQ(render(SoundCue::gameAction8,{5.F,0,0},0.F)[1],0.F);
-    const auto old = render(SoundCue::gameAction1,{100.F,0,0},1.F);
-    const auto hurt = render(SoundCue::gameAction9,{100.F,0,0},1.F);
-    EXPECT_EQ(old,hurt);
-    EXPECT_GT(hurt[0],.08F);
-    EXPECT_FLOAT_EQ(hurt[0],hurt[1]);
+    const auto renderGame = [&](GameSoundId id, Vec3 position, float effects, bool expectMixed = true) {
+        AudioMixer mixer(assets, {}, {}, actions, {}, gameCues);
+        mixer.publish({.session = 1, .tick = 6}, {.master = 1.F, .effects = effects, .ambience = 0.F});
+        std::array<float, 8192> pcm{};
+        mixer.render(pcm);
+        EXPECT_TRUE(mixer.enqueue({1, 6, 0, position, SoundCue::none, SoundCue::none, 0, 1.F, id}));
+        mixer.render(pcm);
+        if (expectMixed)
+            EXPECT_EQ(mixer.diagnostics().lastMixedGameCue, id);
+        else
+            EXPECT_EQ(mixer.diagnostics().mixedEvents, 0U);
+        std::array<float, 2> stereo{};
+        for (std::size_t i = 0; i < pcm.size(); ++i)
+            stereo[i % 2] = std::max(stereo[i % 2], std::abs(pcm[i]));
+        return stereo;
+    };
+    const auto right = renderGame(kPositional, {5.F, 0, 0}, 1.F);
+    const auto left = renderGame(kPositional, {-5.F, 0, 0}, 1.F);
+    EXPECT_GT(right[1], .08F);
+    EXPECT_GT(right[1], right[0] * 2.F);
+    EXPECT_NEAR(right[0], left[1], .00001F);
+    EXPECT_NEAR(right[1], left[0], .00001F);
+    EXPECT_FLOAT_EQ(renderGame(kPositional, {25.F, 0, 0}, 1.F)[1], 0.F);
+    EXPECT_FLOAT_EQ(renderGame(kPositional, {5.F, 0, 0}, 0.F)[1], 0.F);
+    const auto stock = renderStock(SoundCue::gameAction1, {100.F, 0, 0}, 1.F);
+    const auto hurt = renderGame(kCenteredHurt, {100.F, 0, 0}, 1.F);
+    EXPECT_EQ(stock, hurt);
+    EXPECT_GT(hurt[0], .08F);
+    EXPECT_FLOAT_EQ(hurt[0], hurt[1]);
+    const auto half = renderGame(kHalfGain, {100.F, 0, 0}, 1.F);
+    EXPECT_NEAR(half[0], hurt[0] * .5F, .001F);
+    const auto unregistered = renderGame(kUnregistered, {0, 0, 0}, 1.F, false);
+    EXPECT_FLOAT_EQ(unregistered[0], 0.F);
+    EXPECT_FLOAT_EQ(unregistered[1], 0.F);
+    const auto overflow = renderGame(kOverflow, {0, 0, 0}, 1.F, false);
+    EXPECT_FLOAT_EQ(overflow[0], 0.F);
+    EXPECT_FLOAT_EQ(overflow[1], 0.F);
 }
 
 TEST(AudioMixer, HitConfirmationIsCenteredDryAndUsesEffectsLevel) {

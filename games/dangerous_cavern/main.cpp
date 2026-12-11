@@ -117,17 +117,13 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview) {
         const std::array actionSounds{
             AudioActionAsset{SoundCue::gameAction1, wandAudio / "wand-flux.wav"},
             AudioActionAsset{SoundCue::gameAction2, wandAudio / "wand-ice.wav"},
-            AudioActionAsset{SoundCue::gameAction3, wandAudio / "wand-fire.wav"},
-            AudioActionAsset{SoundCue::gameAction4, wandAudio / "enemy-giant.wav", 22.F},
-            AudioActionAsset{SoundCue::gameAction5, wandAudio / "enemy-burrower.wav", 22.F},
-            AudioActionAsset{SoundCue::gameAction6, wandAudio / "enemy-spore.wav", 22.F},
-            AudioActionAsset{SoundCue::gameAction7, wandAudio / "enemy-shade.wav", 22.F},
-            AudioActionAsset{SoundCue::gameAction8, wandAudio / "enemy-lightning.wav", 22.F},
-            AudioActionAsset{SoundCue::gameAction9, wandAudio / "player-hurt.wav"}};
+            AudioActionAsset{SoundCue::gameAction3, wandAudio / "wand-fire.wav"}};
+        const auto encounterSounds = dangerous_cavern::encounter_audio_assets(wandAudio);
         audio = std::make_unique<AudioMixer>(paths.assets / "engine/assets", birch_demo::hazardous_audio_loops(),
                                              paths.assets / "games/birch_demo/audio/hit-confirm.wav",
                                              actionSounds,
-                                             paths.assets / "games/birch_demo/audio/hit-critical.wav");
+                                             paths.assets / "games/birch_demo/audio/hit-critical.wav",
+                                             encounterSounds);
         device = open_audio_device(*audio);
         if (!device) {
             std::cerr << "Birch audio: playback device unavailable; continuing silently.\n";

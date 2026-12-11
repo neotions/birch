@@ -14,9 +14,7 @@ constexpr auto tau = 2.F * std::numbers::pi_v<float>;
 constexpr std::size_t ambienceVoices = kWorldSoundSources;
 constexpr std::array names{"none", "wood", "gravel", "grass", "wet", "landing", "splash",
                            "creek", "drop", "shore", "loon", "ui", "dirt", "hit-confirm",
-                           "game-action-1", "game-action-2", "game-action-3", "hit-critical",
-                           "game-action-4", "game-action-5", "game-action-6",
-                           "game-action-7", "game-action-8", "game-action-9"};
+                           "game-action-1", "game-action-2", "game-action-3", "hit-critical"};
 static_assert(names.size() == static_cast<std::size_t>(SoundCue::count));
 
 std::size_t index(SoundCue cue) { return static_cast<std::size_t>(cue); }
@@ -188,7 +186,8 @@ AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory,
                        std::vector<AudioLoopAsset> loops,
                        const std::filesystem::path &hitConfirmation,
                        std::span<const AudioActionAsset> actions,
-                       const std::filesystem::path &criticalConfirmation) {
+                       const std::filesystem::path &criticalConfirmation,
+                       std::span<const GameSoundAsset> gameCues) {
     for (auto &loop : loops) {
         if (!loop.id || loop.id > loops_.size() || !std::isfinite(loop.range) ||
             loop.range <= 0.F || loop.pcm.size() < 2 || loop.pcm.size() > kAudioLoopMaxFrames)
@@ -225,8 +224,7 @@ AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory,
         crit.count = crit.clips.front().empty() ? 0U : 1U;
     }
     for (const auto &action : actions) {
-        if (!((action.slot >= SoundCue::gameAction1 && action.slot <= SoundCue::gameAction3) ||
-              (action.slot >= SoundCue::gameAction4 && action.slot <= SoundCue::gameAction9)) ||
+        if (!(action.slot >= SoundCue::gameAction1 && action.slot <= SoundCue::gameAction3) ||
             !std::isfinite(action.range) || action.range < 0.F)
             continue;
         auto &clip = clips_[index(action.slot)];
@@ -235,6 +233,21 @@ AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory,
             clip.count = clip.clips.front().empty() ? 0U : 1U;
             if (clip.count)
                 actionRanges_[index(action.slot)] = action.range;
+        }
+    }
+    // Bounded, immutable startup registration of typed game one-shot cues.
+    for (const auto &cue : gameCues) {
+        if (cue.id == 0 || cue.id > kMaxGameSoundCues ||
+            !std::isfinite(cue.range) || cue.range < 0.F ||
+            !std::isfinite(cue.gain) || cue.gain <= 0.F)
+            continue;
+        auto &slot = gameCues_[cue.id - 1U];
+        if (slot.pcm.empty()) {
+            slot.pcm = read_mono_wav(cue.wav);
+            if (!slot.pcm.empty()) {
+                slot.range = cue.range;
+                slot.gain = cue.gain;
+            }
         }
     }
 }
@@ -246,6 +259,8 @@ std::size_t AudioMixer::decoded_bytes() const noexcept {
     for (const auto &bank : clips_)
         for (const auto &data : bank.clips)
             sum += data.size() * sizeof(float);
+    for (const auto &cue : gameCues_)
+        sum += cue.pcm.size() * sizeof(float);
     for (const auto &loop : loops_)
         sum += loop.pcm.size() * sizeof(float);
     return sum;
@@ -341,24 +356,56 @@ void AudioMixer::accept_controls() noexcept {
 }
 
 void AudioMixer::update_effect(Voice &voice) noexcept {
-    const bool ui = voice.cue == SoundCue::ui;
-    const float range = voice.cue == SoundCue::loon ? 68.F : actionRanges_[index(voice.cue)];
+    const bool ui = voice.gameCue == 0 && voice.cue == SoundCue::ui;
+    float range = 0.F;
+    float cueGain = 1.F;
+    if (voice.gameCue != 0 && voice.gameCue <= kMaxGameSoundCues) {
+        range = gameCues_[voice.gameCue - 1U].range;
+        cueGain = gameCues_[voice.gameCue - 1U].gain;
+    } else {
+        range = voice.cue == SoundCue::loon ? 68.F : actionRanges_[index(voice.cue)];
+    }
     const auto pan = range > 0.F
                          ? audio_spatial_gains(current_.world.listener, current_.world.forward,
                                                voice.origin, range)
                          : StereoGain{.707F, .707F};
-    const float gain = voice.strength * (ui ? .45F : current_.levels.effects) *
+    const float gain = voice.strength * cueGain * (ui ? .45F : current_.levels.effects) *
                        (current_.world.paused && !ui ? .30F : 1.F);
     voice.targetLeft = pan.left * gain;
     voice.targetRight = pan.right * gain;
 }
 
 void AudioMixer::play(const SoundEvent &event) noexcept {
-    const bool ui = event.cue == SoundCue::ui;
+    const bool ui = event.gameCue == 0 && event.cue == SoundCue::ui;
     if (!event.session || event.session != current_.world.session ||
         (current_.world.tick > event.tick && current_.world.tick - event.tick > 24) ||
         (current_.world.paused && !ui)) {
         ++staleEvents_;
+        return;
+    }
+    if (event.gameCue != 0) {
+        if (event.gameCue > kMaxGameSoundCues)
+            return;
+        const auto &registered = gameCues_[event.gameCue - 1U];
+        if (registered.pcm.empty())
+            return;
+        const auto age = current_.world.tick > event.tick ? current_.world.tick - event.tick : 0;
+        maxEventAgeTicks_.store(std::max(maxEventAgeTicks_.load(std::memory_order_relaxed),
+                                         static_cast<std::uint32_t>(age)), std::memory_order_relaxed);
+        const auto slot = std::find_if(voices_.begin() + ambienceVoices, voices_.end(),
+                                       [](const auto &v) { return v.pcm == nullptr; });
+        if (slot == voices_.end()) {
+            ++voiceDrops_;
+            return;
+        }
+        *slot = {.cue = SoundCue::none, .gameCue = event.gameCue, .pcm = &registered.pcm,
+                 .session = event.session, .key = event.source, .origin = event.position,
+                 .strength = event.strength};
+        update_effect(*slot);
+        lastMixedCue_.store(static_cast<std::uint32_t>(SoundCue::none), std::memory_order_relaxed);
+        lastMixedGameCue_.store(event.gameCue, std::memory_order_relaxed);
+        lastVariant_.store(0U, std::memory_order_relaxed);
+        ++mixedEvents_;
         return;
     }
     if (event.cue == SoundCue::none || index(event.cue) >= clips_.size())
@@ -397,6 +444,7 @@ void AudioMixer::play(const SoundEvent &event) noexcept {
         slot->right = slot->targetRight;
     }
     lastMixedCue_.store(static_cast<std::uint32_t>(cue), std::memory_order_relaxed);
+    lastMixedGameCue_.store(0U, std::memory_order_relaxed);
     lastVariant_.store(variant, std::memory_order_relaxed);
     ++mixedEvents_;
 }
@@ -474,6 +522,7 @@ AudioDiagnostics AudioMixer::diagnostics() const noexcept {
                          clipping_.load(), queueDrops_.load(), staleEvents_.load(), voiceDrops_.load(),
                          mixedVoices_.load(), maxEventAgeTicks_.load(), worstMicros_.load(),
                          mixedEvents_.load(), static_cast<SoundCue>(lastMixedCue_.load()),
+                         static_cast<GameSoundId>(lastMixedGameCue_.load()),
                          lastVariant_.load()};
     for (std::size_t i = 0; i < out.deadlineHistogram.size(); ++i)
         out.deadlineHistogram[i] = deadlineHistogram_[i].load(std::memory_order_relaxed);
