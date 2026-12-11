@@ -3,8 +3,9 @@
 #include "dungeon_world.hpp"
 #include "launch.hpp"
 #include "opening_study.hpp"
-#include "coop_session.hpp"
 #include "session_runtime.hpp"
+#include "coop_client.hpp"
+#include "coop_session.hpp"
 #include "../shared/identity/discord_oauth.hpp"
 #include "soundtrack.hpp"
 #include "title_menu.hpp"
@@ -43,7 +44,9 @@
 namespace {
 using namespace birch;
 
-int play_cavern(app::HostOptions options, std::string_view cavernPreview) {
+int play_cavern(app::HostOptions options, std::string_view cavernPreview,
+                std::string_view coopPlayInvite = {}, std::string_view coopPlayerName = "Adventurer",
+                std::filesystem::path selfExe = {}) {
     const auto paths = app::resolve_world_paths();
     const auto shaders = paths.assets / "engine/shaders";
     const bool scripted = options.replay || options.tour || options.frames ||
@@ -172,12 +175,75 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview) {
     cavernContent.experience = experienceRange;
     std::optional<CharacterSave> character;
     bool testMode = false;
+#ifdef _WIN32
+    if (!coopPlayInvite.empty()) {
+        SDL_SetWindowTitle(renderer.window(), "Dangerous Cavern Co-op");
+        CoopClientLaunch launch;
+        launch.inviteUri = std::string(coopPlayInvite);
+        launch.displayName = std::string(coopPlayerName);
+        launch.gameVersion = BIRCH_CAVERN_VERSION;
+        launch.maxFrames = options.frames;
+        launch.capturePath = options.capture;
+        const auto res = run_coop_client(renderer, launch);
+        if (!res.returnError.empty()) {
+            std::cerr << "Dangerous Cavern Co-op: " << res.returnError << "\n";
+            return 1;
+        }
+        return 0;
+    }
+#endif
     if (!openingWalk && !options.frames && options.capture.empty()) {
         SDL_SetWindowTitle(renderer.window(), "Dangerous Cavern");
-        const auto mode = choose_title(renderer, gamepad, BIRCH_CAVERN_VERSION);
-        if (!mode || *mode == TitleChoice::exit)
-            return 0;
-        testMode = *mode == TitleChoice::dungeonTest;
+#ifdef _WIN32
+        LocalCoopHostProcess localHost;
+        std::string localHostInvite;
+#endif
+        for (;;) {
+            const auto mode = choose_title(renderer, gamepad, BIRCH_CAVERN_VERSION);
+            if (!mode || *mode == TitleChoice::exit)
+                return 0;
+#ifdef _WIN32
+            if (*mode == TitleChoice::coop) {
+                std::string coopError;
+                for (;;) {
+                    const auto sub = choose_coop_menu(renderer, gamepad, BIRCH_CAVERN_VERSION, coopError);
+                    coopError.clear();
+                    if (sub.action == CoopMenuResult::Action::cancel)
+                        break;
+                    CoopClientLaunch launch;
+                    launch.gameVersion = BIRCH_CAVERN_VERSION;
+                    if (sub.action == CoopMenuResult::Action::hostLocal) {
+                        if (!localHost.running()) {
+                            draw_coop_status_screen(renderer, "Starting local host...",
+                                                    "Preparing Birch Brook and Wren's Shelf...", "Please wait",
+                                                    BIRCH_CAVERN_VERSION);
+                            if (!localHost.start(selfExe, localHostInvite, coopError))
+                                continue;
+                            SDL_SetClipboardText(localHostInvite.c_str());
+                            std::cout << "Local Co-op Invite: " << localHostInvite << std::endl;
+                        }
+                        launch.inviteUri = localHostInvite;
+                        launch.displayName = "Host";
+                        launch.ownsLocalHost = true;
+                    } else {
+                        launch.inviteUri = sub.inviteUri;
+                        launch.displayName = "Guest";
+                        launch.ownsLocalHost = localHost.running() && (sub.inviteUri == localHostInvite);
+                    }
+                    const auto exit = run_coop_client(renderer, launch);
+                    if (exit.stopLocalHost) {
+                        localHost.stop();
+                        localHostInvite.clear();
+                    }
+                    if (!exit.returnError.empty())
+                        coopError = exit.returnError;
+                }
+                continue;
+            }
+#endif
+            testMode = *mode == TitleChoice::dungeonTest;
+            break;
+        }
     }
 
     CavernInstanceConfig overworldCfg;
@@ -477,8 +543,18 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         std::string_view cavernPreview;
+        std::string_view coopPlayInvite;
+        std::string_view coopPlayerName = "Adventurer";
         auto options = birch::app::parse_host_options(
             argc, argv, false, [&](int &i, int count, char *args[]) -> bool {
+                if (std::string_view(args[i]) == "--coop-play" && i + 1 < count) {
+                    coopPlayInvite = args[++i];
+                    return true;
+                }
+                if (std::string_view(args[i]) == "--player-name" && i + 1 < count) {
+                    coopPlayerName = args[++i];
+                    return true;
+                }
                 if (std::string_view(args[i]) == "--cavern-preview" && i + 1 < count) {
                     cavernPreview = args[++i];
                     if (cavernPreview != "mouth" && cavernPreview != "woods" &&
@@ -497,7 +573,8 @@ int main(int argc, char *argv[]) {
                 }
                 return false;
             });
-        return play_cavern(std::move(options), cavernPreview);
+        return play_cavern(std::move(options), cavernPreview, coopPlayInvite, coopPlayerName,
+                           argc > 0 && argv[0] ? std::filesystem::path(argv[0]) : std::filesystem::path{});
     } catch (const std::exception &error) {
         std::cerr << "World: " << error.what() << '\n';
         return 1;

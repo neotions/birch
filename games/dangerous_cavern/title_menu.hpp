@@ -12,8 +12,15 @@
 
 namespace dangerous_cavern {
 
-enum class TitleChoice { play, dungeonTest, exit };
-inline constexpr std::array titleChoices{TitleChoice::play, TitleChoice::dungeonTest, TitleChoice::exit};
+enum class TitleChoice { play, coop, dungeonTest, exit };
+inline constexpr std::array titleChoices{TitleChoice::play, TitleChoice::coop, TitleChoice::dungeonTest,
+                                         TitleChoice::exit};
+
+struct CoopMenuResult {
+    enum class Action { cancel, hostLocal, joinInvite };
+    Action action{Action::cancel};
+    std::string inviteUri{};
+};
 
 // Focus, hit regions and art share one responsive layout. SDL pointer input
 // uses logical window coordinates; the native UI uses drawable pixels.
@@ -180,7 +187,7 @@ inline void draw_title(birch::Renderer &renderer, const TitleLayout &layout, std
     ui.rect(x,y-9.F*s,39.F*s,2.F*s,brass);
     ui.text(x,y+5.F*s,"Dangerous",4.0F*s,{.76F,.78F,.83F,1.F});
     ui.text(x,y+48.F*s,"Cavern",6.9F*s,ink);
-    constexpr std::array labels{"Play","Dungeon Test","Exit"};
+    constexpr std::array labels{"Play","Co-op","Dungeon Test","Exit"};
     for(std::size_t i=0;i<titleChoices.size();++i) {
         const auto r=layout.row(i);
         const bool focus=i==cursor;
@@ -206,7 +213,7 @@ inline void draw_title(birch::Renderer &renderer, const TitleLayout &layout, std
 [[nodiscard]] inline std::optional<TitleChoice> title_key(
     std::size_t &cursor, SDL_Scancode key, SDL_Keymod modifiers) noexcept {
     if (key == SDL_SCANCODE_ESCAPE) return TitleChoice::exit;
-    if (key == SDL_SCANCODE_1 || key == SDL_SCANCODE_2)
+    if (key == SDL_SCANCODE_1 || key == SDL_SCANCODE_2 || key == SDL_SCANCODE_3)
         return titleChoices[static_cast<std::size_t>(key - SDL_SCANCODE_1)];
     if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER || key == SDL_SCANCODE_SPACE)
         return titleChoices[cursor];
@@ -250,6 +257,159 @@ inline std::optional<TitleChoice> choose_title(birch::Renderer &renderer, birch:
                 if (const auto row=hit(event.button.x,event.button.y)) return titleChoices[*row];
         }
         draw_title(renderer,layout,cursor,gameVersion);
+        SDL_Delay(16);
+    }
+}
+
+inline void draw_coop_status_screen(birch::Renderer &renderer, std::string_view heading,
+                                    std::string_view detail, std::string_view hint,
+                                    std::string_view gameVersion) {
+    using namespace birch;
+    using namespace birch::ui;
+    const TitleLayout layout{static_cast<float>(renderer.width()), static_cast<float>(renderer.height())};
+    DrawList ui;
+    title_art::Backdrop(ui, layout.width, layout.height).paint();
+    ui.text_style = DrawList::TextStyle::modern;
+    const auto [width, height, s, x, y] = layout;
+    constexpr Color ink{.95F, .94F, .91F, 1.F}, quiet{.71F, .75F, .80F, 1.F}, brass{.91F, .72F, .47F, 1.F};
+    ui.rect(x, y - 9.F * s, 39.F * s, 2.F * s, brass);
+    ui.text(x, y + 5.F * s, "Dangerous Cavern Co-op", 3.2F * s, {.76F, .78F, .83F, 1.F});
+    ui.text(x, y + 56.F * s, std::string(heading), 4.6F * s, ink);
+    if (!detail.empty())
+        ui.text(x, y + 122.F * s, std::string(detail), 1.9F * s, quiet);
+    if (!hint.empty())
+        ui.text(x, y + 164.F * s, std::string(hint), 1.65F * s, brass);
+    ui.text_style = DrawList::TextStyle::personal;
+    ui.text(x, height - 29.F * s, std::string(gameVersion), 1.33F * s, {.62F, .65F, .69F, .90F});
+    renderer.draw({{0, 0, 0}, {0, 0, 1}, 78.F, 48.F}, {}, ui);
+}
+
+inline CoopMenuResult choose_coop_menu(birch::Renderer &renderer, birch::app::WorldGamepad &gamepad,
+                                       std::string_view gameVersion, std::string_view errorBanner = {}) {
+    using namespace birch;
+    using namespace birch::ui;
+    auto *const window = renderer.window();
+    if (!window) return {};
+    const auto windowId = SDL_GetWindowID(window);
+    std::size_t cursor = 0;
+    bool enteringInvite = false;
+    std::string inviteText;
+    std::string errorText(errorBanner);
+    constexpr std::array<std::string_view, 3> items{"Host Local", "Join Invite", "Back"};
+
+    for (;;) {
+        const TitleLayout layout{static_cast<float>(renderer.width()), static_cast<float>(renderer.height())};
+        const auto [width, height, s, x, y] = layout;
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT ||
+                (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == windowId)) {
+                if (enteringInvite) SDL_StopTextInput(window);
+                return {CoopMenuResult::Action::cancel, {}};
+            }
+            if (enteringInvite) {
+                if (event.type == SDL_EVENT_TEXT_INPUT && event.text.text) {
+                    if (inviteText.size() < 160)
+                        inviteText += event.text.text;
+                } else if (event.type == SDL_EVENT_KEY_DOWN &&
+                           (event.key.windowID == windowId || event.key.windowID == 0U)) {
+                    const auto sc = event.key.scancode;
+                    if (sc == SDL_SCANCODE_ESCAPE) {
+                        enteringInvite = false;
+                        SDL_StopTextInput(window);
+                    } else if (sc == SDL_SCANCODE_BACKSPACE && !inviteText.empty()) {
+                        inviteText.pop_back();
+                    } else if (sc == SDL_SCANCODE_V && (event.key.mod & SDL_KMOD_CTRL) != 0) {
+                        if (char *clip = SDL_GetClipboardText()) {
+                            inviteText += clip;
+                            SDL_free(clip);
+                            while (!inviteText.empty() &&
+                                   (inviteText.back() == '\r' || inviteText.back() == '\n' || inviteText.back() == ' '))
+                                inviteText.pop_back();
+                        }
+                    } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) {
+                        SDL_StopTextInput(window);
+                        if (!inviteText.empty())
+                            return {CoopMenuResult::Action::joinInvite, inviteText};
+                        errorText = "Paste or type a birch-invite:// URI first.";
+                        enteringInvite = false;
+                    }
+                }
+                continue;
+            }
+            gamepad.translate(event, true);
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+                (event.key.windowID == windowId || event.key.windowID == 0U)) {
+                const auto sc = event.key.scancode;
+                if (sc == SDL_SCANCODE_ESCAPE)
+                    return {CoopMenuResult::Action::cancel, {}};
+                if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_LEFT)
+                    cursor = (cursor + items.size() - 1U) % items.size();
+                else if (sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_RIGHT || sc == SDL_SCANCODE_TAB)
+                    cursor = (cursor + 1U) % items.size();
+                else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER || sc == SDL_SCANCODE_SPACE) {
+                    if (cursor == 0U) return {CoopMenuResult::Action::hostLocal, {}};
+                    if (cursor == 1U) {
+                        enteringInvite = true;
+                        errorText.clear();
+                        SDL_StartTextInput(window);
+                    } else {
+                        return {CoopMenuResult::Action::cancel, {}};
+                    }
+                }
+            }
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.windowID == windowId &&
+                event.button.button == SDL_BUTTON_LEFT) {
+                int w{}, h{};
+                if (SDL_GetWindowSize(window, &w, &h) && w > 0 && h > 0) {
+                    const float mx = event.button.x * width / static_cast<float>(w);
+                    const float my = event.button.y * height / static_cast<float>(h);
+                    for (std::size_t i = 0; i < items.size(); ++i) {
+                        if (layout.row(i).contains(mx, my)) {
+                            if (i == 0U) return {CoopMenuResult::Action::hostLocal, {}};
+                            if (i == 1U) {
+                                enteringInvite = true;
+                                errorText.clear();
+                                SDL_StartTextInput(window);
+                            } else {
+                                return {CoopMenuResult::Action::cancel, {}};
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        DrawList ui;
+        title_art::Backdrop(ui, width, height).paint();
+        ui.text_style = DrawList::TextStyle::modern;
+        constexpr Color ink{.95F, .94F, .91F, 1.F}, quiet{.71F, .75F, .80F, 1.F}, brass{.91F, .72F, .47F, 1.F};
+        ui.rect(x, y - 9.F * s, 39.F * s, 2.F * s, brass);
+        ui.text(x, y + 5.F * s, "Dangerous Cavern", 3.4F * s, {.76F, .78F, .83F, 1.F});
+        ui.text(x, y + 48.F * s, "Co-op", 6.2F * s, ink);
+        if (!errorText.empty())
+            ui.text(x, y + 118.F * s, errorText, 1.65F * s, {.96F, .44F, .38F, 1.F});
+        if (enteringInvite) {
+            ui.text(x, y + 150.F * s, "Invite URI (Ctrl+V to paste, Enter to join, Esc to cancel):", 1.75F * s, brass);
+            hud_rounded_fill(ui, x, y + 186.F * s, 540.F * s, 44.F * s, 7.F * s, brass);
+            hud_rounded_fill(ui, x + s, y + 187.F * s, 538.F * s, 42.F * s, 6.F * s, ui_neutral(.12F, .92F));
+            ui.text(x + 14.F * s, y + 199.F * s, inviteText.empty() ? "birch-invite://v1/127.0.0.1:..." : inviteText,
+                    1.65F * s, inviteText.empty() ? quiet : ink);
+        } else {
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const auto r = layout.row(i);
+                const bool focus = i == cursor;
+                const auto outline = focus ? brass : ui_neutral(.54F, .39F);
+                const auto fill = i == 0U ? ui_neutral(.25F, .92F) : ui_neutral(.11F, .79F);
+                hud_rounded_fill(ui, r.x, r.y, r.width, r.height, 7.F * s, outline);
+                hud_rounded_fill(ui, r.x + s, r.y + s, r.width - 2.F * s, r.height - 2.F * s, 6.F * s, fill);
+                if (focus) ui.rect(r.x + 11.F * s, r.y + 11.F * s, 2.F * s, r.height - 22.F * s, brass);
+                ui.text(r.x + 22.F * s, r.y + 13.F * s, std::string(items[i]), 1.96F * s, focus || i == 0U ? ink : quiet);
+            }
+        }
+        ui.text_style = DrawList::TextStyle::personal;
+        ui.text(x, height - 29.F * s, std::string(gameVersion), 1.33F * s, {.62F, .65F, .69F, .90F});
+        renderer.draw({{0, 0, 0}, {0, 0, 1}, 78.F, 48.F}, {}, ui);
         SDL_Delay(16);
     }
 }
