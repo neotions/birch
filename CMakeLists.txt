@@ -53,7 +53,12 @@ add_library(birch_demo_realms games/birch_demo/hazardous_realm.cpp
   games/birch_demo/tideglass_atoll_play.cpp)
 target_link_libraries(birch_demo_realms PUBLIC birch_demo_worlds birch_world_play)
 birch_target_options(birch_demo_realms)
-add_executable(world_playtest app/world_main.cpp games/birch_demo/audio/hazardous_audio.cpp)
+add_library(birch_world_host STATIC app/world_host.cpp games/birch_demo/audio/hazardous_audio.cpp)
+target_link_libraries(birch_world_host PUBLIC birch_demo_realms birch_render birch_audio_device birch_preferences birch_content)
+target_compile_definitions(birch_world_host PRIVATE BIRCH_VERSION="${BIRCH_RELEASE_VERSION}"
+  BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}")
+birch_target_options(birch_world_host)
+add_executable(world_playtest app/world_main.cpp)
 add_executable(birch_pack_worlds EXCLUDE_FROM_ALL games/birch_demo/pack_main.cpp)
 target_link_libraries(birch_pack_worlds PRIVATE birch_demo_realms)
 birch_target_options(birch_pack_worlds)
@@ -62,17 +67,16 @@ if(WIN32 AND BIRCH_RELEASE_VERSION MATCHES "-alpha$")
   target_compile_definitions(world_playtest PRIVATE BIRCH_ALPHA_CONSOLE)
   target_link_libraries(world_playtest PRIVATE shell32 user32)
 endif()
-target_link_libraries(world_playtest PRIVATE birch_demo_realms birch_render birch_audio_device birch_preferences birch_content)
-# Dangerous Cavern owns its world and release. The native host is shared; the
-# standalone target cannot enter the Birch Demo picker or mount a demo world.
+target_link_libraries(world_playtest PRIVATE birch_world_host)
+# Dangerous Cavern owns its world, composition, entry point, and release. The native
+# host is shared; Birch Demo has no dependency on Cavern.
 if(NOT EMSCRIPTEN)
   set(BIRCH_CAVERN_VERSION "0.1.1")
   add_library(birch_cavern_world games/dangerous_cavern/world.cpp)
   target_link_libraries(birch_cavern_world PUBLIC birch_world)
   birch_target_options(birch_cavern_world)
-  add_executable(dangerous_cavern app/world_main.cpp games/birch_demo/audio/hazardous_audio.cpp)
-  target_link_libraries(dangerous_cavern PRIVATE birch_cavern_world birch_demo_realms birch_render
-    birch_audio_device birch_preferences birch_save birch_content)
+  add_executable(dangerous_cavern games/dangerous_cavern/main.cpp)
+  target_link_libraries(dangerous_cavern PRIVATE birch_cavern_world birch_world_host birch_save)
   target_compile_definitions(dangerous_cavern PRIVATE BIRCH_CAVERN_VERSION="${BIRCH_CAVERN_VERSION}"
     BIRCH_VERSION="${BIRCH_RELEASE_VERSION}" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}")
   if(WIN32 AND BIRCH_RELEASE_VERSION MATCHES "-alpha$")

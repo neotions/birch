@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../games/dangerous_cavern/dungeon_interactions.hpp"
+#include "dungeon_interactions.hpp"
 #include "birch/render.hpp"
 
 namespace birch::app {

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "cavern_dungeon_visual.hpp"
-#include "../games/dangerous_cavern/opening_study_visual.hpp"
-#include "../games/dangerous_cavern/descent_interactions.hpp"
+#include "dungeon_visual.hpp"
+#include "opening_study_visual.hpp"
+#include "descent_interactions.hpp"
 
 namespace birch::app {
 inline bool draw_descent_prop(DrawList &scene,const WorldFigure &figure,
