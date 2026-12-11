@@ -2,7 +2,7 @@
 add_executable(bittitan EXCLUDE_FROM_ALL main.cpp arena.cpp game.cpp visuals.cpp game_checks.cpp capture.cpp sound.cpp)
 set_target_properties(bittitan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_definitions(bittitan PRIVATE BITTITAN_VERSION="0.5.0" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}" BIRCH_VERSION="${BIRCH_RELEASE_VERSION}")
-target_link_libraries(bittitan PRIVATE birch_physics birch_render birch_audio_device birch_preferences birch_sqlite)
+target_link_libraries(bittitan PRIVATE birch_physics birch_render birch_audio_device birch_preferences birch_sqlite birch_net birch_identity)
 birch_target_options(bittitan)
 
 # Keep run-from-anywhere assets next to this game's executable, in its own folder.

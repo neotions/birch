@@ -3,7 +3,9 @@
 #include "birch/path.hpp"
 #include "capture.hpp"
 #include "game.hpp"
+#include "pilot_coop.hpp"
 #include "pause.hpp"
+#include "../shared/identity/discord_oauth.hpp"
 #include "record_store.hpp"
 #include "sound.hpp"
 #include "traversal_checks.hpp"
@@ -1068,6 +1070,13 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && option == "--engine-version") {
             std::cout << "Birch " BIRCH_VERSION "\n";
+            return 0;
+        }
+        if (argc == 2 && option == "--identity-status") {
+            birch::identity::DiscordOAuthProvider discord;
+            birch::identity::GuestIdentityProvider guest("Pilot");
+            std::cout << "BitTitan " BITTITAN_VERSION " | identity="
+                      << (discord.configured() ? "discord+guest" : "guest") << "\n";
             return 0;
         }
         const bool record = argc == 3 && option == "--record";
