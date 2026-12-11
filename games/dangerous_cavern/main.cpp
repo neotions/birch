@@ -3,7 +3,9 @@
 #include "dungeon_world.hpp"
 #include "launch.hpp"
 #include "opening_study.hpp"
+#include "coop_session.hpp"
 #include "session_runtime.hpp"
+#include "../shared/identity/discord_oauth.hpp"
 #include "soundtrack.hpp"
 #include "title_menu.hpp"
 #include "voxel_textures.hpp"
@@ -386,6 +388,13 @@ int main(int argc, char *argv[]) {
 #endif
         if (argc == 2 && std::string_view(argv[1]) == "--version") {
             std::cout << "Dangerous Cavern " BIRCH_CAVERN_VERSION " | Birch " BIRCH_VERSION "\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--identity-status") {
+            birch::identity::DiscordOAuthProvider discord;
+            birch::identity::GuestIdentityProvider guest("Adventurer");
+            std::cout << "Dangerous Cavern " BIRCH_CAVERN_VERSION " | identity="
+                      << (discord.configured() ? "discord+guest" : "guest") << "\n";
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
