@@ -210,6 +210,23 @@ WorldPlay::WorldPlay(WorldDefinition definition, ColumnVisuals *visuals, ColumnR
     terrain_.update_observer(cell_at(*pendingSpawn_));
 }
 
+void WorldPlay::stream_actor_positions(std::span<const Vec3> feet) {
+    std::array<ColumnCoord,ChunkStreamer::maxAdditionalObservers> columns;
+    if (feet.size() > columns.size()) throw std::invalid_argument("too many streaming actors");
+    std::size_t count = 0;
+    for (auto pos : feet) {
+        if (!finite(pos) || !definition_.bounds().contains(cell_at(pos))) continue;
+        columns[count++] = columnOf(cell_at(pos));
+    }
+    terrain_.set_additional_observers(std::span{columns}.first(count));
+}
+
+void WorldPlay::pump_view(Vec3 observer) {
+    if (ready() && finite(observer) && definition_.bounds().contains(cell_at(observer)))
+        terrain_.update_observer(cell_at(observer));
+    pump();
+}
+
 void WorldPlay::pump() {
     terrain_.pump();
     sync_plant_entities();
@@ -1187,9 +1204,30 @@ std::optional<EntityHandle> WorldPlay::spawn_mortal_entity(Vec3 position, Attrib
     return actor;
 }
 
+std::optional<Vec3> WorldPlay::step_actor_motor(EntityHandle actor, MotorInput input) {
+    const auto *entity = entities_.get(actor);
+    if (!ready() || !entity || !gameActors_.contains(actor) || entity_dead(actor) ||
+        !finite(input.direction) || !terrain_.allows_motion(entity->position,entity->position,world_motor_config().radius+.02F))
+        return {};
+    auto motor = actorMotors_.find(actor);
+    if (motor == actorMotors_.end()) {
+        try {
+            motor = actorMotors_.emplace(actor, std::make_unique<CharacterMotor>(
+                physics_, world_motor_config(), entity->position, slideConfig_)).first;
+        } catch (const std::invalid_argument &) {
+            return {}; // Occupied spawn; never advance a pose through solid terrain.
+        }
+    }
+    motor->second->fixed_step(input, kWorldFixedStep, terrain_.movement_guard(), actor_medium(actor));
+    const Vec3 feet = motor->second->position();
+    entities_.setPosition(actor, feet);
+    return feet;
+}
+
 bool WorldPlay::despawn_game_actor(EntityHandle actor) {
     if (knownMounts_.contains(actor) || gameActors_.erase(actor) == 0)
         return false;
+    actorMotors_.erase(actor);
     // Behavior lookup rejects stale generations immediately; the scheduler
     // retires the entry on its next pass.
     return entities_.destroy(actor);

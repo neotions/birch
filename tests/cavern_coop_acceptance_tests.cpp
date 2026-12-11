@@ -122,26 +122,74 @@ int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerInde
         return 17;
     const auto oldVisit = visit;
     visit = wrensSnap->first.visit;
+    std::uint32_t inputSeq = 3;
+    auto ownFeet = [&](const CavernPublicProjection &pub) {
+        const auto it = std::ranges::find(pub.actors, grant->actorId, &CavernPublicActor::actorId);
+        if (it == pub.actors.end()) throw std::runtime_error("missing local actor");
+        return it->position;
+    };
+    birch::Vec3 feet = ownFeet(wrensSnap->first);
+    const auto guardian = wrensSnap->first.guardianPos;
+    const auto chest = wrensSnap->first.chestPos;
+    const auto attack = [&](CoopWeaponKind weapon, bool reverse = false) {
+        const auto d = guardian + birch::Vec3{0,1.15F,0} - (feet + birch::kWorldEyeOffset);
+        return encode_attack_intent(weapon, std::atan2(d.x, -d.z) + (reverse ? 3.14159F : 0.F),
+                                    std::atan2(d.y, std::hypot(d.x,d.z)));
+    };
+    auto approach = [&](birch::Vec3 dest) {
+        const auto until = Clock::now() + std::chrono::seconds(3);
+        while (Clock::now() < until) {
+            const auto state = wait_snapshot(client, 200);
+            if (!state) continue;
+            feet = ownFeet(state->first);
+            const auto d = dest - feet;
+            const bool arrived = std::hypot(d.x,d.z) <= 1.45F;
+            if (!client.set_nonblocking(true) || !client.enqueue_actor_input({gen,visit,++inputSeq,
+                    encode_cavern_move_input({arrived ? 0.F : 1.F, 0.F, std::atan2(d.x,-d.z),0.F,false})})) return false;
+            client.pump_io();
+            if (!client.set_nonblocking(false)) return false;
+            if (arrived) return true;
+        }
+        std::cerr << "approach timeout at " << feet.x << ',' << feet.y << ',' << feet.z << " destination " << dest.x << ',' << dest.z << '\n';
+        return false;
+    };
+    const auto waitPublic = [&](auto pred) {
+        const auto until = Clock::now() + std::chrono::seconds(3);
+        while (Clock::now() < until) if (auto s = wait_snapshot(client,200); s && pred(s->first)) return true;
+        return false;
+    };
 
+    auto approachChest = [&] {
+        return approach(dungeon::aqueductRoute[0]) && approach(dungeon::aqueductRoute[1]) && approach(chest);
+    };
     if (peerIndex == 0) {
         // Alice: verify stale-visit attack is rejected over the wire!
         if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{3}, gen,
-                                  oldVisit, encode_attack_intent(CoopWeaponKind::cleaver)}))
+                                  oldVisit, attack(CoopWeaponKind::cleaver)}))
             return 20;
         const auto stale = wait_receipt(client);
         if (!stale || stale->status != CommandStatus::rejected_wrong_visit)
             return 21;
 
+        auto rejected = [&](CoopCommand cmd, unsigned id, std::vector<std::byte> payload) {
+            if (!client.send_command({static_cast<std::uint16_t>(cmd), CommandRequestId{id},gen,visit,payload})) return false;
+            const auto r = wait_receipt(client);
+            return r && r->status == CommandStatus::rejected_out_of_range;
+        };
+        if (!rejected(CoopCommand::attack_guardian, 91, attack(CoopWeaponKind::cleaver)) ||
+            !rejected(CoopCommand::open_chest, 92, encode_chest_payload(0))) return 61;
+        if (!approach(guardian)) return 62;
+        if (!rejected(CoopCommand::attack_guardian, 93, attack(CoopWeaponKind::cleaver,true))) return 63;
         // Alice deals authoritative cleaver swing (35.0 confirmed XP).
         if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{4}, gen,
-                                  visit, encode_attack_intent(CoopWeaponKind::cleaver)}))
+                                  visit, attack(CoopWeaponKind::cleaver)}))
             return 22;
         const auto hitA = wait_receipt(client);
         if (!hitA || hitA->status != CommandStatus::committed)
             return 23;
 
         // Wait for Bob's killing blow + room clear, then open chest & try claiming with FULL bag (cap=0)!
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (!approachChest() || !waitPublic([](const auto &s){return !s.guardianAlive;})) return 64;
         if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::open_chest), CommandRequestId{5}, gen, visit,
                                   encode_chest_payload(0)}))
             return 24;
@@ -179,16 +227,15 @@ int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerInde
     }
 
     // Bob: wait slightly so Alice swings first, then deal authoritative ember_wand (40 -> clamped to 25 XP!).
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (!waitPublic([](const auto &s){return s.guardianHp < 60.F;})) return 66;
     if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{3}, gen, visit,
-                              encode_attack_intent(CoopWeaponKind::ember_wand)}))
+                              attack(CoopWeaponKind::ember_wand)}))
         return 40;
     const auto hitB = wait_receipt(client);
     if (!hitB || hitB->status != CommandStatus::committed)
         return 41;
 
-    // Wait for Alice's chest open + full-bag reject, then claim bonus (host drops first reply!).
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (!approachChest() || !waitPublic([](const auto &s){return s.chestOpened;})) return 65;
     if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), CommandRequestId{4}, gen,
                               visit, encode_chest_payload(0)}))
         return 42;
@@ -381,7 +428,9 @@ int main(int argc, char **argv) {
                                        encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, false})});
         (void)nbA.enqueue_actor_input({gA->controlGeneration + 99, gA->visit, 4,
                                        encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, false})});
-        pumpBoth(10);
+        // Released intent brakes through the same physical motor as single player;
+        // check for continued drift after braking, before the 60-tick timeout.
+        pumpBoth(30);
         birch::Vec3 posNeutralStart{};
         for (const auto &a : snapA->actors)
             if (a.actorId == gA->actorId) posNeutralStart = a.position;
@@ -393,6 +442,14 @@ int main(int argc, char **argv) {
             std::cerr << "FAIL: menuOpen/stale-input neutralization failed\n";
             return 1;
         }
+        const auto jump = encode_cavern_move_input({0.F, 0.F, 0.F, 0.F, false, true});
+        if (!nbA.enqueue_actor_input({gA->controlGeneration, gA->visit, 5, jump})) return 1;
+        pumpBoth(16);
+        const auto jumper = std::ranges::find(snapA->actors, gA->actorId, &CavernPublicActor::actorId);
+        if (jumper == snapA->actors.end() || jumper->position.y < posNeutralEnd.y + .15F) {
+            std::cerr << "FAIL: replicated actor did not jump from terrain\n";
+            return 1;
+        }
         std::cout << "[Non-Blocking Client + Movement/Coalescing] PASS | dz=" << (posMoved.z - posBefore.z)
                   << " menu_drift=" << std::abs(posNeutralEnd.z - posNeutralStart.z) << '\n';
     }
@@ -400,8 +457,9 @@ int main(int argc, char **argv) {
     // Real two-process Windows loopback Dangerous Cavern 0.2.0 Package C acceptance suite!
     birch_demo::DemoWorldPlay brookWorld(birch_demo::WorldMode::mini, nullptr,
                                          birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));
-    birch_demo::DemoWorldPlay wrensWorld(birch_demo::WorldMode::mini, nullptr,
-                                         birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));
+    auto shelfCfg = birch_demo::demo_streaming_config(birch_demo::WorldMode::mountainVista);
+    shelfCfg.radii = {3, 3, 4};
+    birch::WorldPlay wrensWorld(birch::WorldDefinition{dungeon::scene()}, nullptr, shelfCfg);
     await_ready(brookWorld);
     await_ready(wrensWorld);
 
@@ -449,7 +507,8 @@ int main(int argc, char **argv) {
             server.drop_next_receipt_for(*sidB);
             droppedBobClaim = true;
         }
-        server.pump_and_step([&](birch::GrowthTick) { coop.step_worlds(); });
+        server.pump_and_step([&](birch::GrowthTick) { coop.step_worlds(); }, true,
+                             coop.scheduler().simulation_tick() % 6U == 0);
         if (WaitForSingleObject(c0.proc, 0) == WAIT_OBJECT_0 &&
             WaitForSingleObject(c1.proc, 0) == WAIT_OBJECT_0)
             break;

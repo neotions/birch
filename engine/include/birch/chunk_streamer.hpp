@@ -35,7 +35,10 @@ struct ChunkRequest {
 class ChunkStreamer {
   public:
     explicit ChunkStreamer(WorldBounds bounds, StreamRadii radii = {});
-    [[nodiscard]] std::vector<ColumnCoord> moveObserver(CellCoord cell);
+    static constexpr std::size_t maxAdditionalObservers = 4;
+    [[nodiscard]] std::vector<ColumnCoord> moveObserver(CellCoord cell, std::span<const ColumnCoord> additional = {});
+    [[nodiscard]] std::int64_t distance(ColumnCoord column) const;
+    [[nodiscard]] std::int64_t squared_distance(ColumnCoord column) const;
     [[nodiscard]] std::optional<ChunkRequest> takeRequest(std::span<const ColumnCoord> held = {});
     // Initial-load and replacement generations share one local ticket space.
     [[nodiscard]] std::uint64_t reserveTicket();
@@ -53,12 +56,12 @@ class ChunkStreamer {
         bool resident{};
     };
     [[nodiscard]] bool valid(ColumnCoord column) const;
-    [[nodiscard]] std::int64_t distance(ColumnCoord column) const;
     [[nodiscard]] const Entry *find(ColumnCoord column) const;
 
     ColumnCoord min_, max_;
     StreamRadii radii_;
     std::optional<ColumnCoord> observer_;
+    std::vector<ColumnCoord> additional_;
     std::vector<Entry> entries_;
     std::uint64_t nextTicket_ = 1;
 };

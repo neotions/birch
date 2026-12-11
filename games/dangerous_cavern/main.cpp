@@ -184,7 +184,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         launch.gameVersion = BIRCH_CAVERN_VERSION;
         launch.maxFrames = options.frames;
         launch.capturePath = options.capture;
-        const auto res = run_coop_client(renderer, launch);
+        const auto res = run_coop_client(renderer, launch, paths.packs);
         if (!res.returnError.empty()) {
             std::cerr << "Dangerous Cavern Co-op: " << res.returnError << "\n";
             return 1;
@@ -230,7 +230,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                         launch.displayName = "Guest";
                         launch.ownsLocalHost = localHost.running() && (sub.inviteUri == localHostInvite);
                     }
-                    const auto exit = run_coop_client(renderer, launch);
+                    const auto exit = run_coop_client(renderer, launch, paths.packs);
                     if (exit.stopLocalHost) {
                         localHost.stop();
                         localHostInvite.clear();
@@ -470,9 +470,10 @@ int main(int argc, char *argv[]) {
             const auto reqPort = static_cast<std::uint16_t>(std::stoi(argv[2]));
             const int maxTicks = argc >= 4 ? std::stoi(argv[3]) : 360;
             auto cfg = birch_demo::demo_streaming_config(birch_demo::WorldMode::mountainVista);
-            cfg.radii = {1, 1, 2};
-            birch::WorldPlay brook(birch::WorldDefinition{dangerous_cavern::world()}, nullptr, cfg);
-            birch::WorldPlay wrens(birch::WorldDefinition{dangerous_cavern::dungeon::scene()}, nullptr, cfg);
+            cfg.radii = {2, 3, 4};
+            const auto packs = app::resolve_world_paths().packs;
+            birch::WorldPlay brook(dangerous_cavern::load(packs / dangerous_cavern::packName), nullptr, cfg);
+            birch::WorldPlay wrens(dangerous_cavern::dungeon::load_pack(packs / dangerous_cavern::dungeon::packName), nullptr, cfg);
             const auto waitReady = [](birch::WorldPlay &w) {
                 const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(15);
                 while (!w.ready() && std::chrono::steady_clock::now() < dl) {
@@ -482,7 +483,9 @@ int main(int argc, char *argv[]) {
             };
             waitReady(brook);
             waitReady(wrens);
-            dangerous_cavern::CavernCoopSession coop(brook, &wrens, 7);
+            const auto path = dangerous_cavern::starter_exit_waypoints();
+            const dangerous_cavern::CavernCoopSession::PartySpawns spawns{path[2], path[3]};
+            dangerous_cavern::CavernCoopSession coop(brook, &wrens, 7, 60.F, {}, spawns);
             const auto inv = coop.issue_party_invite(4, 720000);
             birch::net::SessionLoopbackServer server(
                 coop.scheduler(),

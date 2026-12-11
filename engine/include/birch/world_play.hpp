@@ -252,6 +252,9 @@ class WorldPlay {
     // Gameplay chooses which actors are mortal and their initial health. Health
     // changes use the normal deferred threshold events and cannot revive an actor.
     [[nodiscard]] std::optional<EntityHandle> spawn_mortal_entity(Vec3 position, AttributeRange health);
+    // Advances one game-owned actor on this world's terrain at the world fixed rate.
+    // Returns no pose if the actor or its collision footprint is unavailable.
+    [[nodiscard]] std::optional<Vec3> step_actor_motor(EntityHandle actor, MotorInput input);
     // Retires a game-spawned actor without reporting a kill. Core actors, items,
     // projectiles and registered mounts keep their own lifetime contracts.
     [[nodiscard]] bool despawn_game_actor(EntityHandle actor);
@@ -374,6 +377,9 @@ class WorldPlay {
     [[nodiscard]] std::optional<EntityHandle> lab_actor_handle() const noexcept { return labActor_; }
     [[nodiscard]] std::vector<EffectStatus> player_effects() const { return entities_.effects(player_, tick_); }
     void pump();
+    // Stream immutable scenery for a replicated camera without advancing gameplay.
+    void pump_view(Vec3 observer);
+    void stream_actor_positions(std::span<const Vec3> feet);
     [[nodiscard]] std::optional<TerrainToolView> equipped_terrain_tool() const noexcept;
     void tick(MotorInput input, std::optional<Vec3> use = {}, std::optional<ItemUseRequest> item = {},
               std::optional<TerrainToolRequest> tool = {},
@@ -479,6 +485,7 @@ class WorldPlay {
     std::optional<Vec3> pendingSpawn_;
     EntityRegistry entities_;
     std::set<EntityHandle> gameActors_;
+    std::map<EntityHandle, std::unique_ptr<CharacterMotor>> actorMotors_;
     BehaviorRuntime behaviors_{entities_};
     ObjectiveStore objectives_;
     LightEmitters lightEmitters_{entities_};

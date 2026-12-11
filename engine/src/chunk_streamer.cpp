@@ -25,7 +25,17 @@ bool ChunkStreamer::valid(ColumnCoord c) const {
 }
 
 std::int64_t ChunkStreamer::distance(ColumnCoord c) const {
-    return std::max(std::abs(c.x - observer_->x), std::abs(c.z - observer_->z));
+    auto metric = [&](ColumnCoord o) { return std::max(std::abs(c.x-o.x),std::abs(c.z-o.z)); };
+    auto d = metric(observer_.value());
+    for (auto o : additional_) d = std::min(d,metric(o));
+    return d;
+}
+
+std::int64_t ChunkStreamer::squared_distance(ColumnCoord c) const {
+    auto metric = [&](ColumnCoord o) { auto x=c.x-o.x, z=c.z-o.z; return x*x+z*z; };
+    auto d = metric(observer_.value());
+    for (auto o : additional_) d = std::min(d,metric(o));
+    return d;
 }
 
 const ChunkStreamer::Entry *ChunkStreamer::find(ColumnCoord c) const {
@@ -42,13 +52,15 @@ std::optional<ColumnWindow> ChunkStreamer::prefetch_window() const noexcept {
         {std::min(max_.x, observer_->x + r) + 1, std::min(max_.z, observer_->z + r) + 1}};
 }
 
-std::vector<ColumnCoord> ChunkStreamer::moveObserver(CellCoord cell) {
+std::vector<ColumnCoord> ChunkStreamer::moveObserver(CellCoord cell, std::span<const ColumnCoord> additional) {
     const ColumnCoord next = columnOf(cell);
     if (!valid(next))
         throw std::out_of_range("chunk observer is outside world columns");
-    if (observer_ == next)
-        return {};
+    if (additional.size() > maxAdditionalObservers || std::ranges::any_of(additional, [&](auto c){return !valid(c);}))
+        throw std::invalid_argument("invalid additional stream observers");
+    if (observer_ == next && std::ranges::equal(additional,additional_)) return {};
     observer_ = next;
+    additional_.assign(additional.begin(),additional.end());
     std::vector<ColumnCoord> retired;
     retired.reserve(entries_.size());
     std::erase_if(entries_, [&](const Entry &entry) {
@@ -66,6 +78,12 @@ std::vector<ColumnCoord> ChunkStreamer::moveObserver(CellCoord cell) {
             if (!find(wanted))
                 entries_.push_back({wanted});
         }
+    for (const auto o : additional_) {
+        const auto r = radii_.prefetch;
+        for (auto z = std::max(min_.z,o.z-r); z <= std::min(max_.z,o.z+r); ++z)
+            for (auto x = std::max(min_.x,o.x-r); x <= std::min(max_.x,o.x+r); ++x)
+                if (!find({x,z})) entries_.push_back({{x,z}});
+    }
     std::sort(retired.begin(), retired.end());
     return retired;
 }
@@ -79,8 +97,7 @@ std::uint64_t ChunkStreamer::reserveTicket() {
 std::optional<ChunkRequest> ChunkStreamer::takeRequest(std::span<const ColumnCoord> held) {
     Entry *best = nullptr;
     const auto order = [&](const Entry &e) {
-        const auto dx = e.column.x - observer_->x, dz = e.column.z - observer_->z;
-        return std::tuple{distance(e.column) > radii_.ready, dx * dx + dz * dz, e.column};
+        return std::tuple{distance(e.column) > radii_.ready, squared_distance(e.column), e.column};
     };
     for (auto &e : entries_)
         if (!e.resident && e.ticket == 0 && !std::binary_search(held.begin(), held.end(), e.column) &&

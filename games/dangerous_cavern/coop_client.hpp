@@ -1,6 +1,16 @@
 #pragma once
 
 #include "coop_session.hpp"
+#include "launch.hpp"
+#include "dungeon_world.hpp"
+#include "../../app/terrain_visuals.hpp"
+#include "../../app/world_figures.hpp"
+#include "../../app/lab_night_shade_visual.hpp"
+#include "../../app/dangerous_item_visual.hpp"
+#include "../../app/player_panels.hpp"
+#include "dungeon_visual.hpp"
+#include "progression.hpp"
+#include "birch/weather.hpp"
 #include "title_menu.hpp"
 #include "birch/net_loopback.hpp"
 #include "birch/render.hpp"
@@ -142,60 +152,26 @@ struct CoopClientExit {
 
 namespace coop_client_detail {
 
-inline void add_box(birch::DrawList &world, birch::Vec3 center, birch::Vec3 half, birch::Color color) {
-    using birch::Vec3;
-    const Vec3 mn{center.x - half.x, center.y - half.y, center.z - half.z};
-    const Vec3 mx{center.x + half.x, center.y + half.y, center.z + half.z};
-    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 n, float shade) {
-        const birch::Color col{color.r * shade, color.g * shade, color.b * shade, color.a};
-        world.vertices.push_back({a, n, col});
-        world.vertices.push_back({b, n, col});
-        world.vertices.push_back({c, n, col});
-        world.vertices.push_back({a, n, col});
-        world.vertices.push_back({c, n, col});
-        world.vertices.push_back({d, n, col});
-    };
-    quad({mn.x, mx.y, mn.z}, {mx.x, mx.y, mn.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}, {0, 1, 0}, 1.0F);
-    quad({mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}, {0, 0, 1}, .86F);
-    quad({mx.x, mn.y, mn.z}, {mn.x, mn.y, mn.z}, {mn.x, mx.y, mn.z}, {mx.x, mx.y, mn.z}, {0, 0, -1}, .74F);
-    quad({mx.x, mn.y, mx.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mx.x, mx.y, mx.z}, {1, 0, 0}, .80F);
-    quad({mn.x, mn.y, mn.z}, {mn.x, mn.y, mx.z}, {mn.x, mx.y, mx.z}, {mn.x, mx.y, mn.z}, {-1, 0, 0}, .70F);
-}
+struct MountedView {
+    CoopZone zone;
+    birch::app::TerrainVisuals visuals;
+    birch::WorldPlay play;
+    birch::TerrainViews terrain;
 
-inline void build_zone_geometry(birch::DrawList &world, CoopZone zone, birch::Vec3 origin) {
-    if (zone == CoopZone::birch_brook) {
-        // Birch Brook clearing: mossy meadow ground, brook ribbon, wooden bridge & birch trunks.
-        add_box(world, {origin.x, origin.y - 0.25F, origin.z}, {24.F, 0.25F, 24.F}, {.22F, .34F, .21F, 1.F});
-        add_box(world, {origin.x + 8.F, origin.y - 0.20F, origin.z}, {2.6F, 0.22F, 24.F}, {.14F, .31F, .42F, 1.F});
-        add_box(world, {origin.x + 8.F, origin.y + 0.05F, origin.z - 4.F}, {3.2F, 0.12F, 1.8F}, {.42F, .31F, .22F, 1.F});
-        for (float x : {-10.F, -6.F, 4.F, 13.F})
-            for (float z : {-10.F, -3.F, 7.F}) {
-                add_box(world, {origin.x + x, origin.y + 2.2F, origin.z + z}, {.22F, 2.2F, .22F}, {.82F, .81F, .78F, 1.F});
-                add_box(world, {origin.x + x, origin.y + 4.8F, origin.z + z}, {1.3F, 1.2F, 1.3F}, {.20F, .38F, .22F, 1.F});
-            }
-        // Wren's Shelf portal arch beacon (press T to travel).
-        add_box(world, {origin.x, origin.y + 1.8F, origin.z - 9.F}, {1.6F, 1.8F, 0.45F}, {.26F, .30F, .38F, 1.F});
-        add_box(world, {origin.x, origin.y + 1.6F, origin.z - 9.F}, {1.0F, 1.4F, 0.50F}, {.34F, .68F, .88F, 1.F});
-    } else {
-        // Wren's Shelf dungeon room: slate stone floor, carved stone pillars, return arch.
-        add_box(world, {origin.x, origin.y - 0.25F, origin.z}, {20.F, 0.25F, 20.F}, {.20F, .22F, .26F, 1.F});
-        add_box(world, {origin.x, origin.y + 3.0F, origin.z - 14.F}, {20.F, 3.2F, 0.6F}, {.16F, .18F, .22F, 1.F});
-        add_box(world, {origin.x - 14.F, origin.y + 3.0F, origin.z}, {0.6F, 3.2F, 20.F}, {.17F, .19F, .23F, 1.F});
-        add_box(world, {origin.x + 14.F, origin.y + 3.0F, origin.z}, {0.6F, 3.2F, 20.F}, {.17F, .19F, .23F, 1.F});
-        for (float x : {-7.F, 7.F})
-            for (float z : {-8.F, 2.F})
-                add_box(world, {origin.x + x, origin.y + 2.6F, origin.z + z}, {.65F, 2.6F, .65F}, {.25F, .27F, .31F, 1.F});
-        // Return portal beacon to Birch Brook.
-        add_box(world, {origin.x, origin.y + 1.6F, origin.z + 9.F}, {1.1F, 1.5F, 0.4F}, {.38F, .78F, .56F, 1.F});
-    }
-}
+    MountedView(birch::Renderer &renderer, CoopZone dest, const std::filesystem::path &packs)
+        : zone(dest), visuals(renderer, birch::DistantLod::fine),
+          play(dest == CoopZone::birch_brook ? load(packs / packName) : dungeon::load_pack(packs / dungeon::packName),
+               &visuals, birch_demo::demo_streaming_config(birch_demo::WorldMode::mountainVista)),
+          terrain(play.definition()) {}
+};
 
 } // namespace coop_client_detail
 
 #ifdef _WIN32
 // Interactive Dangerous Cavern 0.2.0 co-op client runtime driven by host snapshots
 // over non-blocking SessionLoopbackClient. Never simulates a second authoritative world.
-inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClientLaunch &launch) {
+inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClientLaunch &launch,
+                                     const std::filesystem::path &packs) {
     using namespace birch;
     using namespace birch::net;
     using namespace birch::ui;
@@ -210,6 +186,13 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
 
     enum class Phase { connecting, loading, inGame, reconnecting };
     Phase phase = Phase::connecting;
+    std::optional<coop_client_detail::MountedView> view;
+    birch::ui::ActionBar weaponBar{3};
+    const std::array weaponSlots{ActionSlotView{"1","Cleaver",ActionId{1}}, ActionSlotView{"2","Ember Wand",ActionId{2}},
+                                 ActionSlotView{"3","Longbow",ActionId{3}}};
+    constexpr std::array weapons{CoopWeaponKind::cleaver,CoopWeaponKind::ember_wand,CoopWeaponKind::longbow};
+    constexpr std::array heldKinds{birch_demo::DangerousItem::sword,birch_demo::DangerousItem::wand,birch_demo::DangerousItem::bow};
+    Clock::time_point lastSwing{};
     SessionLoopbackClient client;
     std::optional<ControlGrant> grant;
     std::optional<CavernPublicProjection> pubSnap;
@@ -321,8 +304,10 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                         }
                     }
                 } else {
-                    if (sc == SDL_SCANCODE_SPACE) wantAttack = true;
-                    else if (sc == SDL_SCANCODE_F) wantInteract = true;
+                    // Space is sampled as jump intent alongside the movement keys below.
+                    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_3)
+                        (void)weaponBar.activate(weaponSlots, static_cast<std::size_t>(sc-SDL_SCANCODE_1));
+                    if (sc == SDL_SCANCODE_F) wantInteract = true;
                     else if (sc == SDL_SCANCODE_T) wantTravel = true;
                 }
             }
@@ -354,6 +339,7 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                         pub->visit = wire->visit;
                         // On visit/zone transition, discard previous-zone interpolated actors & transient effects!
                         if (pubSnap && pubSnap->visit != pub->visit) {
+                            initializedYaw = false;
                             interpActorPos.clear();
                             feedbackBanner.clear();
                         }
@@ -392,6 +378,10 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                             else if (r->detail == "party_traveled") showFeedback("Party traveled");
                             else if (r->detail == "travel_vote_recorded") showFeedback("Travel vote ready (waiting on partner)");
                             else if (!r->detail.empty()) showFeedback("Received: " + r->detail);
+                        } else if (r->detail == "miss") {
+                            showFeedback("Miss");
+                        } else if (r->detail == "step_closer") {
+                            showFeedback("Move closer to the chest");
                         } else if (r->detail == "bag_full") {
                             showFeedback("Bag full - bonus remains in chest");
                         }
@@ -439,9 +429,11 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                 grant->controlGeneration,
                 grant->visit,
                 ++inputSeq,
-                encode_cavern_move_input({fwd, rgt, localYaw, localPitch, neutralize}),
+                encode_cavern_move_input({fwd, rgt, localYaw, localPitch, neutralize,
+                                          !neutralize && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_SPACE]}),
             });
 
+            if (wantAttack) lastSwing = Clock::now();
             if (wantAttack && pubSnap->zone == CoopZone::wrens_shelf && pubSnap->guardianAlive) {
                 const auto rid = nextReqId++;
                 pendingCmdSentAt[rid] = Clock::now();
@@ -450,7 +442,7 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                     CommandRequestId{rid},
                     grant->controlGeneration,
                     grant->visit,
-                    encode_attack_intent(CoopWeaponKind::cleaver),
+                    encode_attack_intent(weapons[weaponBar.selected_slot()], localYaw, localPitch),
                 });
             }
             if (wantInteract && pubSnap->zone == CoopZone::wrens_shelf && pubSnap->roomClear) {
@@ -515,40 +507,53 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
         }
 
         DrawList world;
-        // Anchor zone geometry to the fixed host-replicated zoneOrigin (NOT selfPos!).
-        coop_client_detail::build_zone_geometry(world, pubSnap->zone, pubSnap->zoneOrigin);
+        if (!view || view->zone != pubSnap->zone)
+            view.emplace(renderer, pubSnap->zone, packs);
+        view->play.pump_view(selfPos);
+        if (!view->play.ready()) {
+            draw_coop_status_screen(renderer, "Loading terrain", pubSnap->zone == CoopZone::birch_brook ? "Birch Brook" : "Wren's Shelf", "", launch.gameVersion);
+            SDL_Delay(4);
+            continue;
+        }
+        const bool outdoors = pubSnap->zone == CoopZone::birch_brook;
+        if (outdoors) {
+            view->visuals.distant.update(view->terrain, selfPos, 320);
+            const auto bridges = view->visuals.distant.detail_bridges(view->terrain);
+            world.vertices.insert(world.vertices.end(), bridges.begin(), bridges.end());
+        }
+        birch::app::draw_figures(world, view->play.figures());
 
         // Render remote player figure(s) distinctly so both windows clearly see each other!
         for (const auto &a : pubSnap->actors) {
             if (a.actorId == grant->actorId) continue;
             const Vec3 rp = interpActorPos.contains(a.actorId) ? interpActorPos.at(a.actorId) : a.position;
-            coop_client_detail::add_box(world, {rp.x, rp.y + 0.72F, rp.z}, {0.32F, 0.72F, 0.24F},
-                                        {.24F, .64F, .88F, 1.F});
-            coop_client_detail::add_box(world, {rp.x, rp.y + 1.66F, rp.z}, {0.22F, 0.22F, 0.22F},
-                                        {.94F, .84F, .72F, 1.F});
+            WorldFigure player{{rp - Vec3{.24F,0,.24F}, rp + Vec3{.24F,1.65F,.24F}},
+                               {.24F,.64F,.88F,1.F}, a.displayName};
+            player.facing = {std::sin(a.yaw), 0, -std::cos(a.yaw)};
+            birch::app::draw_figures(world, std::span{&player, 1U});
         }
 
-        // Render host-owned Guardian & shared Chest in Wren's Shelf.
+        DrawList shade;
+        // Draw the same Shade and chest models as single-player; no local encounter simulation.
         if (pubSnap->zone == CoopZone::wrens_shelf) {
             if (pubSnap->guardianAlive) {
                 const Vec3 gp = pubSnap->guardianPos;
-                coop_client_detail::add_box(world, {gp.x, gp.y + 1.15F, gp.z}, {0.65F, 1.15F, 0.55F},
-                                            {.76F, .22F, .18F, 1.F});
-                coop_client_detail::add_box(world, {gp.x, gp.y + 2.55F, gp.z}, {0.34F, 0.32F, 0.34F},
-                                            {.92F, .56F, .22F, 1.F});
+                std::vector<birch_demo::DangerousPart> parts;
+                birch_demo::append_shade_figure(parts,gp,-1.4F,static_cast<float>(SDL_GetTicks() * .001),0,0);
+                birch::app::draw_animated_voxel_parts(shade,parts,selfPos + kWorldEyeOffset,true);
             }
             const Vec3 cp = pubSnap->chestPos;
-            const Color chestCol = pubSnap->chestClaimed  ? Color{.38F, .38F, .42F, 1.F}
-                                   : pubSnap->chestOpened ? Color{.96F, .82F, .30F, 1.F}
-                                                          : Color{.68F, .46F, .20F, 1.F};
-            coop_client_detail::add_box(world, {cp.x, cp.y + 0.42F, cp.z}, {0.55F, 0.42F, 0.40F}, chestCol);
+            birch::app::draw_chest_model(world,cp-Vec3{.40F,0,.29F},pubSnap->chestOpened ? 1.F : 0.F,
+                                        pubSnap->roomClear && !pubSnap->chestOpened);
         }
 
         // First-person camera from authoritative actor position + immediate local look.
         const Vec3 eye = selfPos + Vec3{0.F, 1.65F, 0.F};
         const Vec3 forward{std::sin(localYaw) * std::cos(localPitch), std::sin(localPitch),
                            -std::cos(localYaw) * std::cos(localPitch)};
-        const CameraView cam{eye, eye + forward, 74.F, 120.F};
+        const CameraView cam{eye, eye + forward, 74.F, 320.F, 1.F,
+            sample_atmosphere(10.F, 1.F, outdoors ? atmosphere_lighting(10.F) : view->play.definition().atmosphere_lighting()),
+            outdoors ? cave_lighting(eye) : dungeon::lighting(eye)};
 
         // Owner-only HUD + public zone/party/chest prompts.
         const float w = static_cast<float>(renderer.width());
@@ -580,14 +585,11 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
 
         // Bottom-left owner-only HUD (HP, XP, Bag).
         hud_rounded_fill(ui, 16.F, h - 86.F, 440.F, 70.F, 7.F, ui_neutral(.10F, .84F));
-        ui.text(28.F, h - 74.F,
-                "HP: " + std::to_string(static_cast<int>(privSnap->hp)) + "/" +
-                    std::to_string(static_cast<int>(privSnap->maxHp)) +
-                    "  |  XP: " + std::to_string(static_cast<int>(privSnap->xp)) +
-                    "  |  Bag: " + std::to_string(privSnap->bagCount) + "/" +
-                    std::to_string(privSnap->bagCapacity),
-                1.65F, ink);
-        ui.text(28.F, h - 44.F, "WASD Move | LMB/Space Attack | F Chest | T Travel | Esc Menu", 1.32F, quiet);
+        birch::app::draw_health_bar(ui,28.F,h-76.F,200.F,privSnap->hp,privSnap->maxHp,privSnap->hp<=0.F);
+        ui.text(247.F,h-74.F,"Bag: " + std::to_string(privSnap->bagCount) + "/" + std::to_string(privSnap->bagCapacity),1.65F,ink);
+        weaponBar.draw(ui,{w,h},weaponSlots,48.F);
+        ExperienceBar{}.draw_below(ui,{w,h},weaponBar,48.F,progression(privSnap->xp));
+        ui.text(28.F, h - 44.F, "WASD Move | Space Jump | LMB Attack | F Chest | T Travel | Esc Menu", 1.32F, quiet);
 
         // Center crosshair + contextual F prompt + deduplicated feedback banner.
         ui.rect(w * .5F - 6.F, h * .5F - 1.F, 12.F, 2.F, ink);
@@ -611,7 +613,16 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
             }
         }
 
-        renderer.draw(cam, world, ui);
+        std::vector<DrawVertex> water;
+        view->play.terrain().append_liquid_vertices(water, SDL_GetTicks() * .001);
+        DrawList foreground, scratch;
+        const auto kind = heldKinds[weaponBar.selected_slot()];
+        const auto phaseTime = std::chrono::duration<float>(Clock::now()-lastSwing).count()/.42F;
+        const auto hand = birch_demo::dangerous_item_detail::hand_frame(kind, phaseTime <= 1.F ? phaseTime : 0.F);
+        birch_demo::DangerousHeldPose pose{kind,{},hand};
+        if (kind == birch_demo::DangerousItem::sword) pose.accent = Color{.65F,.54F,.40F,1.F};
+        birch::app::draw_held_dangerous_item(foreground,scratch,w,h,cam.fov_deg,pose);
+        renderer.draw(cam, world, ui, water, {}, foreground.vertices, shade.vertices);
         ++renderedFrames;
         if (launch.maxFrames > 0 && renderedFrames >= launch.maxFrames) {
             if (!launch.capturePath.empty())

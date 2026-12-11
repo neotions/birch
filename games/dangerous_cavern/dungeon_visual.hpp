@@ -107,15 +107,7 @@ inline bool draw_cavern_threshold(DrawList &scene, const WorldFigure &figure) {
     return true;
 }
 
-inline bool draw_dungeon_chest(DrawList &scene, const WorldFigure &figure,
-                               const dangerous_cavern::DungeonInteractions &dungeon) {
-    using namespace dangerous_cavern;
-    if (figure.name!="Key chest") return false;
-    const Vec3 p=figure.bounds.min;
-    std::size_t room=0;
-    for (; room<dungeon::rooms.size();++room)
-        if (lengthSquared(p-dungeon::rooms[room].chest)<.4F) break;
-    if (room==dungeon::rooms.size()) return false;
+inline void draw_chest_model(DrawList &scene, Vec3 p, float lidPhase, bool unlocked) {
     const auto wood=Color{.44F,.29F,.17F,1.F}, edge=Color{.19F,.17F,.15F,1.F};
     const auto bronze=Color{.65F,.49F,.245F,1.F};
     scene.box(p+Vec3{.035F,.012F,.035F},{.73F,.275F,.51F},wood);
@@ -123,12 +115,11 @@ inline bool draw_dungeon_chest(DrawList &scene, const WorldFigure &figure,
     scene.box(p+Vec3{.015F,.267F,.015F},{.77F,.046F,.55F},edge);
     for (const float offset:{.125F,.635F})
         scene.box(p+Vec3{offset,.05F,0},{.048F,.26F,.59F},edge);
-    const float angle=dungeon.chest_phase(room)*1.29F;
+    const float angle=lidPhase*1.29F;
     const auto first=scene.vertices.size();
     scene.box({0,0,0},{.778F,.11F,.565F},wood);
     scene.box({.124F,0,-.009F},{.058F,.12F,.583F},edge);
     scene.box({.633F,0,-.009F},{.058F,.12F,.583F},edge);
-    const bool unlocked=dungeon.chest_ready(room);
     const auto metalBegin=scene.vertices.size();
     scene.box({.318F,.026F,-.024F},{.14F,.105F,.035F},
               unlocked ? Color{1.F,.69F,.24F,1.F} : bronze);
@@ -149,6 +140,18 @@ inline bool draw_dungeon_chest(DrawList &scene, const WorldFigure &figure,
     if (unlocked)
         for (auto &v:std::span{scene.vertices}.subspan(metalBegin))
             v.normal=kEmissiveWorldNormal;
+}
+
+inline bool draw_dungeon_chest(DrawList &scene, const WorldFigure &figure,
+                               const dangerous_cavern::DungeonInteractions &dungeon) {
+    using namespace dangerous_cavern;
+    if (figure.name!="Key chest") return false;
+    const Vec3 p=figure.bounds.min;
+    std::size_t room=0;
+    for (; room<dungeon::rooms.size();++room)
+        if (lengthSquared(p-dungeon::rooms[room].chest)<.4F) break;
+    if (room==dungeon::rooms.size()) return false;
+    draw_chest_model(scene,p,dungeon.chest_phase(room),dungeon.chest_ready(room));
     return true;
 }
 

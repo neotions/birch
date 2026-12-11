@@ -91,6 +91,8 @@ class ColumnRuntime {
     ColumnRuntime &operator=(const ColumnRuntime &) = delete;
 
     void update_observer(CellCoord cell);
+    // Additional actor demand shares the existing job, byte, and collider budgets.
+    void set_additional_observers(std::span<const ColumnCoord> columns);
     void pump();
     // Static resident terrain only, separately from dynamic bodies and liquid.
     [[nodiscard]] CellRead read_terrain(CellCoord cell) const noexcept;

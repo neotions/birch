@@ -168,6 +168,11 @@ void draw_aura(std::vector<DangerousPart> &out, Vec3 feet, Color tint, float glo
 }
 } // namespace
 
+void append_shade_figure(std::vector<DangerousPart> &out, Vec3 feet, float yaw, float seconds,
+                         float phase, float charge) {
+    draw_shade(out, feet, yaw, seconds, phase, charge);
+}
+
 struct DangerousEncounters::PageQuest {
     ObjectiveHandle objective{};
     EntityHandle hubLedger;
@@ -555,7 +560,7 @@ std::span<const HitBox> DangerousEncounters::hit_boxes(const WorldPlay &play) co
             targetBoxes_[count++] = {actor.body,0,centered(p+Vec3{0.F,1.F,0.F},{1.38F,1.98F,1.38F})};
             targetBoxes_[count++] = {actor.body,1,centered(p+Vec3{0.F,2.37F,0.F},{1.56F,1.02F,1.56F})};
         } else if (dd::shade(kind)) {
-            targetBoxes_[count++] = {actor.body,0,centered(p+Vec3{0.F,1.15F,0.F},{.56F,1.53F,.56F})};
+            targetBoxes_[count++] = shade_hit_box(actor.body,p);
         } else {
             const auto part = dd::model_body(kind, seconds_at(play.time()));
             const auto span = std::max(part.size.x, part.size.z);
@@ -614,7 +619,7 @@ std::vector<DangerousPart> DangerousEncounters::sample(const WorldPlay &play, fl
         const auto animationSeconds = actor.inhibited ? seconds_at(actor.inhibitedAt) : seconds;
         const auto first = result.size();
         if (dd::shade(kind))
-            draw_shade(result,body->position,yaw,animationSeconds,phase,strike);
+            append_shade_figure(result,body->position,yaw,animationSeconds,phase,strike);
         else if (kind == dd::Mob::giant)
             draw_giant(result,actor.inhibited ? body->position : actor.giant.render_feet(body->position,renderAlpha),
                        yaw,animationSeconds,strike,actor.inhibited ? 0.F : actor.giant.stride(renderAlpha));

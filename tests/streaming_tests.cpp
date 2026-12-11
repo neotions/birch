@@ -33,6 +33,14 @@ void demandCounts() {
     check(fill(axis) == 81, "initial resident columns");
     check(axis.moveObserver({576, 24, 512}).empty() && fill(axis) == 9, "cardinal adds nine");
 
+    ChunkStreamer party(bounds, {0,1,1});
+    const std::array companions{ColumnCoord{2,2}, ColumnCoord{2,2}};
+    (void)party.moveObserver(crossroads, companions);
+    check(fill(party) == 18 && party.resident({2,2}) && party.resident(gardenColumn),
+          "separated actors request both neighborhoods, never the corridor between them");
+    check(party.moveObserver(crossroads).size() == 9 && !party.resident({2,2}),
+          "detaching the companion retires only that neighborhood");
+
     ChunkStreamer diagonal(bounds);
     (void)diagonal.moveObserver(crossroads);
     check(fill(diagonal) == 81, "initial diagonal square");

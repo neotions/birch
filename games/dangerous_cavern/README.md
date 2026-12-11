@@ -1,8 +1,16 @@
-# Dangerous Cavern 0.1.1
+# Dangerous Cavern 0.2.0
 
 Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.0.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
+
+## Play the local co-op route (Windows)
+
+In `dangerous_cavern.exe`, choose **Co-op → Host Local**. In a second copy choose **Co-op → Join Invite**, paste the invite and press Enter. If you need the invite again, use **Esc → Copy Invite URI** in the host player's window. Both guests start on the lane outside the Birch Hearth. Play uses the same packed voxel terrain, terrain renderer and collision motor as solo; the host owns movement, combat receipts and rewards.
+
+Move with WASD, look with the mouse and jump with Space. Both players press **T** to travel to Wren's Shelf. Use **1–3** to select a weapon and aim at the Shade before pressing the left mouse button. After the room clears, approach the key chest and press **F** to open it, then **F** again to claim its bonus. Vote with **T** to return. Esc opens a local menu without pausing your partner.
+
+This route is one shared encounter, not the full single-player campaign. Its Shade stays at its encounter position, ranged attacks resolve on aim rather than simulating a projectile, and guests don't write loot to solo characters. Use **Play** for the solo campaign.
 
 ## First playable world
 

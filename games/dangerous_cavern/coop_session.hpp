@@ -1,5 +1,8 @@
 #pragma once
 
+#include "dungeon_world.hpp"
+#include "../shared/dangerous/dangerous_encounters.hpp"
+
 #include "birch/net_loopback.hpp"
 #include "birch/net_session.hpp"
 #include "birch/world_play.hpp"
@@ -41,6 +44,7 @@ enum class CoopCommand : std::uint16_t {
 // Client sends ONLY an attack intent (weapon choice), NEVER a damage number!
 struct AttackIntentPayload {
     CoopWeaponKind weapon{CoopWeaponKind::cleaver};
+    float yaw{}, pitch{};
 };
 
 struct ChestPayload {
@@ -58,6 +62,7 @@ struct CavernMoveInputPayload {
     float yaw{};
     float pitch{};
     bool menuOpen{};
+    bool jumpHeld{};
 };
 
 namespace coop_wire {
@@ -122,14 +127,19 @@ inline std::optional<std::string> get_str(std::span<const std::byte> b, std::siz
 
 } // namespace coop_wire
 
-[[nodiscard]] inline std::vector<std::byte> encode_attack_intent(CoopWeaponKind w) {
-    return {static_cast<std::byte>(static_cast<std::uint8_t>(w))};
+[[nodiscard]] inline std::vector<std::byte> encode_attack_intent(CoopWeaponKind w, float yaw, float pitch) {
+    std::vector<std::byte> out{static_cast<std::byte>(w)};
+    coop_wire::put_f32(out, yaw);
+    coop_wire::put_f32(out, pitch);
+    return out;
 }
 [[nodiscard]] inline std::optional<AttackIntentPayload> decode_attack_intent(std::span<const std::byte> bytes) {
-    if (bytes.size() != 1) return std::nullopt;
+    if (bytes.size() != 9) return std::nullopt;
     const auto raw = std::to_integer<std::uint8_t>(bytes[0]);
-    if (raw < 1 || raw > 3) return std::nullopt;
-    return AttackIntentPayload{static_cast<CoopWeaponKind>(raw)};
+    std::size_t off = 1;
+    const auto yaw = coop_wire::get_f32(bytes, off), pitch = coop_wire::get_f32(bytes, off);
+    if (raw < 1 || raw > 3 || !yaw || !pitch || std::abs(*pitch) > 1.57F) return std::nullopt;
+    return AttackIntentPayload{static_cast<CoopWeaponKind>(raw), *yaw, *pitch};
 }
 
 [[nodiscard]] inline std::vector<std::byte> encode_chest_payload(std::uint8_t room) {
@@ -159,7 +169,7 @@ inline std::optional<std::string> get_str(std::span<const std::byte> b, std::siz
     coop_wire::put_f32(out, std::clamp(m.right, -1.F, 1.F));
     coop_wire::put_f32(out, m.yaw);
     coop_wire::put_f32(out, std::clamp(m.pitch, -1.4F, 1.4F));
-    out.push_back(static_cast<std::byte>(m.menuOpen ? 1U : 0U));
+    out.push_back(static_cast<std::byte>((m.menuOpen ? 1U : 0U) | (m.jumpHeld ? 2U : 0U)));
     return out;
 }
 
@@ -170,9 +180,10 @@ inline std::optional<std::string> get_str(std::span<const std::byte> b, std::siz
     const auto rgt = coop_wire::get_f32(b, off);
     const auto yaw = coop_wire::get_f32(b, off);
     const auto pit = coop_wire::get_f32(b, off);
-    if (!fwd || !rgt || !yaw || !pit) return std::nullopt;
+    const auto flags = std::to_integer<unsigned>(b[16]);
+    if (!fwd || !rgt || !yaw || !pit || flags > 3U) return std::nullopt;
     return CavernMoveInputPayload{std::clamp(*fwd, -1.F, 1.F), std::clamp(*rgt, -1.F, 1.F), *yaw,
-                                  std::clamp(*pit, -1.4F, 1.4F), std::to_integer<std::uint8_t>(b[16]) != 0};
+                                  std::clamp(*pit, -1.4F, 1.4F), (flags & 1U) != 0, (flags & 2U) != 0};
 }
 
 // Public actor pose replicated to all peers in the active zone (ZERO private bag/XP).
@@ -332,17 +343,19 @@ struct CavernPrivateProjection {
 // WorldPlay::apply_entity_hit + on_hit_confirmed overkill-clamped XP, and REAL DungeonRewards.
 class CavernCoopSession {
   public:
-    static constexpr float kActorMoveSpeed = 5.2F;
+    using PartySpawns = std::array<birch::Vec3, 2>;
+    static constexpr auto guardianFeet = dungeon::at(54,91,101);
+    static constexpr auto chestFeet = dungeon::rooms.front().chest;
     static constexpr birch::GrowthTick kInputTimeoutTicks = 60; // 0.5s at 120 Hz -> neutralize held input.
 
     CavernCoopSession(birch::WorldPlay &birchBrookWorld, birch::WorldPlay *wrensShelfWorld,
                       std::uint64_t rewardSeed, float guardianMaxHp = 60.F,
-                      birch::net::SchedulerConfig cfg = {})
+                      birch::net::SchedulerConfig cfg = {}, std::optional<PartySpawns> brookSpawns = {})
         : scheduler_(birch::net::VisitId{static_cast<std::uint64_t>(CoopZone::birch_brook), 1}, cfg),
           birchBrook_(birchBrookWorld),
           wrensShelf_(wrensShelfWorld),
           rewards_(rewardSeed),
-          guardianMaxHp_(guardianMaxHp) {
+          guardianMaxHp_(guardianMaxHp), brookSpawns_(brookSpawns) {
         if (wrensShelf_)
             attach_wrens_shelf(*wrensShelf_);
         register_rules();
@@ -373,10 +386,13 @@ class CavernCoopSession {
             st.displayName = displayName;
             st.bagCapacity = bagCapacity;
             const float xOff = (actorId == 1) ? -2.2F : 2.2F;
-            st.brookPos = birchBrook_.position() + birch::Vec3{xOff, 0.F, 1.5F};
-            st.wrensPos = (wrensShelf_ ? wrensShelf_->position() : birchBrook_.position()) +
-                          birch::Vec3{xOff, 0.F, 1.5F};
-            st.yaw = (actorId == 1) ? 0.85F : -0.85F; // Face each other across the clearing & toward portal.
+            st.brookPos = brookSpawns_ ? (*brookSpawns_)[(actorId - 1U) % 2U]
+                                       : birchBrook_.position() + birch::Vec3{xOff, 0.F, 1.5F};
+            st.wrensPos = shelf_spawn(actorId);
+            const auto facing = brookSpawns_ ? (*brookSpawns_)[actorId % 2U] - st.brookPos
+                                              : birch::Vec3{-xOff, 0.F, 0.F};
+            const auto aim = zone_ == CoopZone::birch_brook ? facing : guardianFeet - st.wrensPos;
+            st.yaw = std::atan2(aim.x, -aim.z);
             st.lastInputTick = scheduler_.simulation_tick();
             if (birchBrook_.ready())
                 st.brookHandle = birchBrook_.spawn_mortal_entity(st.brookPos, {0.F, 100.F, 100.F});
@@ -405,6 +421,8 @@ class CavernCoopSession {
         a.menuOpen = parsed->menuOpen;
         a.yaw = parsed->yaw;
         a.pitch = parsed->pitch;
+        a.jumpPressed |= parsed->jumpHeld && !a.jumpHeld;
+        a.jumpHeld = parsed->jumpHeld;
         // Neutralize movement immediately when menu is open or actor is dead.
         if (a.menuOpen || a.hp <= 0.F) {
             a.inputForward = 0.F;
@@ -416,6 +434,20 @@ class CavernCoopSession {
     }
 
     void step_worlds() {
+        const bool inBrook = zone_ == CoopZone::birch_brook;
+        std::array<birch::Vec3,birch::ChunkStreamer::maxAdditionalObservers> observers;
+        std::size_t count = 0;
+        for (const auto &[_,a] : actors_) {
+            if (scheduler_.session_lifecycle(a.session) == birch::net::SessionLifecycle::connected && count < observers.size())
+                observers[count++] = inBrook ? a.brookPos : a.wrensPos;
+        }
+        auto positions = std::span{observers}.first(count);
+        birchBrook_.stream_actor_positions(inBrook ? positions : positions.first(0));
+        birchBrook_.pump();
+        if (wrensShelf_) {
+            wrensShelf_->stream_actor_positions(inBrook ? positions.first(0) : positions);
+            wrensShelf_->pump();
+        }
         const auto nowTick = scheduler_.simulation_tick();
         for (auto &[_, a] : actors_) {
             const auto lc = scheduler_.session_lifecycle(a.session);
@@ -423,24 +455,22 @@ class CavernCoopSession {
             if (!active || (nowTick > a.lastInputTick + kInputTimeoutTicks)) {
                 a.inputForward = 0.F;
                 a.inputRight = 0.F;
-                continue;
+                a.jumpPressed = false;
+                a.jumpHeld = false;
             }
             const float sinY = std::sin(a.yaw);
             const float cosY = std::cos(a.yaw);
             // Match Birch's camera forward = {sin(yaw), 0, -cos(yaw)}, right = {cos(yaw), 0, sin(yaw)}.
             float dx = sinY * a.inputForward + cosY * a.inputRight;
             float dz = -cosY * a.inputForward + sinY * a.inputRight;
-            const float len = std::sqrt(dx * dx + dz * dz);
-            if (len > 1.e-4F) {
-                if (len > 1.F) { dx /= len; dz /= len; }
-                const float step = kActorMoveSpeed * birch::kWorldFixedStep;
-                birch::Vec3 &pos = (zone_ == CoopZone::birch_brook) ? a.brookPos : a.wrensPos;
-                const birch::Vec3 origin = (zone_ == CoopZone::birch_brook)
-                                               ? birchBrook_.position()
-                                               : (wrensShelf_ ? wrensShelf_->position() : birchBrook_.position());
-                pos.x = std::clamp(pos.x + dx * step, origin.x - 18.F, origin.x + 18.F);
-                pos.z = std::clamp(pos.z + dz * step, origin.z - 18.F, origin.z + 18.F);
+            const bool brook = zone_ == CoopZone::birch_brook;
+            auto *world = brook ? &birchBrook_ : wrensShelf_;
+            const auto handle = brook ? a.brookHandle : a.wrensHandle;
+            if (world && handle) {
+                if (auto feet = world->step_actor_motor(*handle, {{dx, 0.F, dz}, a.jumpPressed}))
+                    (brook ? a.brookPos : a.wrensPos) = *feet;
             }
+            a.jumpPressed = false;
         }
         if (birchBrook_.ready())
             birchBrook_.tick({});
@@ -462,11 +492,11 @@ class CavernCoopSession {
             scheduler_.visit(),
             zone_,
             activeOrigin,
-            wrensOrigin + birch::Vec3{0.F, 0.F, -5.5F},
+            guardianFeet,
             hp,
             guardianMaxHp_,
             hp > 0.F,
-            wrensOrigin + birch::Vec3{3.5F, 0.F, -5.5F},
+            chestFeet,
             ch && ch->clear,
             ch && ch->opened,
             ch && ch->claimed,
@@ -520,6 +550,7 @@ class CavernCoopSession {
         float inputForward{0.F};
         float inputRight{0.F};
         bool menuOpen{false};
+        bool jumpHeld{}, jumpPressed{};
         std::uint32_t lastAckedInputSeq{0};
         birch::GrowthTick lastInputTick{0};
         float hp{100.F};
@@ -528,6 +559,10 @@ class CavernCoopSession {
         std::vector<std::string> bagItems{};
         std::optional<CoopZone> travelVote{};
     };
+
+    static birch::Vec3 shelf_spawn(std::uint64_t id) noexcept {
+        return dungeon::spawn + birch::Vec3{0,0,(id % 2U) ? -.65F : .65F};
+    }
 
     static float authoritative_weapon_damage(CoopWeaponKind w) noexcept {
         switch (w) {
@@ -550,11 +585,10 @@ class CavernCoopSession {
         wrensAttached_ = &wrens;
         if (wrens.ready()) {
             guardianHandle_ = wrens.spawn_mortal_entity(
-                wrens.position() + birch::Vec3{0.F, 0.F, -5.5F}, {0.F, guardianMaxHp_, guardianMaxHp_});
+                guardianFeet, {0.F, guardianMaxHp_, guardianMaxHp_});
             for (auto &[aid, a] : actors_) {
                 if (!a.wrensHandle) {
-                    const float xOff = (aid == 1) ? -1.4F : 1.4F;
-                    a.wrensPos = wrens.position() + birch::Vec3{xOff, 0.F, 0.F};
+                    a.wrensPos = shelf_spawn(aid);
                     a.wrensHandle = wrens.spawn_mortal_entity(a.wrensPos, {0.F, 100.F, 100.F});
                     if (a.wrensHandle)
                         wrensHandleToActor_[*a.wrensHandle] = aid;
@@ -574,6 +608,28 @@ class CavernCoopSession {
         });
     }
 
+    bool aimed_hit(const ActorState &a, const AttackIntentPayload &p) const {
+        const auto *entity = wrensShelf_->entities().get(*guardianHandle_);
+        if (!entity) return false;
+        const auto eye = a.wrensPos + birch::kWorldEyeOffset;
+        const birch::Vec3 dir{std::sin(p.yaw)*std::cos(p.pitch), std::sin(p.pitch), -std::cos(p.yaw)*std::cos(p.pitch)};
+        const auto box = birch_demo::shade_hit_box(*guardianHandle_, entity->position);
+        const float reach = p.weapon == CoopWeaponKind::cleaver ? 2.4F : 18.F;
+        const auto hit = birch::cast_point(eye, eye + dir*reach, birch::HitTime::snapshot,
+            wrensShelf_->terrain().solid_ray(eye, dir, reach), std::span{&box, 1U});
+        return hit.entity == guardianHandle_;
+    }
+
+    bool within_chest_reach(const ActorState &a, std::uint8_t room) const {
+        if (!wrensShelf_ || room != 0) return false;
+        const auto eye = a.wrensPos + birch::kWorldEyeOffset;
+        const auto delta = chestFeet + birch::Vec3{0,.42F,0} - eye;
+        const float dist = length(delta);
+        if (dist <= 0.F || dist > 3.F) return false;
+        const auto ray = wrensShelf_->terrain().solid_ray(eye, delta / dist, dist);
+        return ray.status == birch::QueryStatus::complete && !ray.hit;
+    }
+
     void register_rules() {
         using namespace birch::net;
 
@@ -589,6 +645,8 @@ class CavernCoopSession {
                     !guardianHandle_ || !it->second.wrensHandle || guardian_hp() <= 0.F)
                     return {CommandStatus::rejected_target_missing, 0, "no_live_guardian",
                             ProjectionAudience::omitted};
+                if (!aimed_hit(it->second, p))
+                    return {CommandStatus::rejected_out_of_range, 0, "miss", ProjectionAudience::owner_private};
                 const float dmg = authoritative_weapon_damage(p.weapon);
                 if (!wrensShelf_->apply_entity_hit(*it->second.wrensHandle, *guardianHandle_,
                                                    birch::Attribute::health, -dmg))
@@ -604,6 +662,8 @@ class CavernCoopSession {
                 if (it == actors_.end() || it->second.hp <= 0.F || zone_ != CoopZone::wrens_shelf)
                     return {CommandStatus::rejected_actor_ineligible, p.room, "ineligible",
                             ProjectionAudience::omitted};
+                if (!within_chest_reach(it->second, p.room))
+                    return {CommandStatus::rejected_out_of_range, p.room, "step_closer", ProjectionAudience::owner_private};
                 if (!rewards_.open(p.room))
                     return {CommandStatus::rejected_already_owned, p.room, "chest_not_openable",
                             ProjectionAudience::omitted};
@@ -619,6 +679,8 @@ class CavernCoopSession {
                 if (it == actors_.end() || it->second.hp <= 0.F || zone_ != CoopZone::wrens_shelf)
                     return {CommandStatus::rejected_actor_ineligible, p.room, "ineligible",
                             ProjectionAudience::omitted};
+                if (!within_chest_reach(it->second, p.room))
+                    return {CommandStatus::rejected_out_of_range, p.room, "step_closer", ProjectionAudience::owner_private};
                 const auto *ch = rewards_.chest(p.room);
                 if (!ch || !ch->opened || !ch->weapon)
                     return {CommandStatus::rejected_target_missing, p.room, "no_bonus_available",
@@ -668,6 +730,7 @@ class CavernCoopSession {
 
                 for (auto &[_, a] : actors_) {
                     a.travelVote.reset();
+                    a.jumpHeld = a.jumpPressed = false;
                     a.inputForward = 0.F;
                     a.inputRight = 0.F;
                 }
@@ -680,6 +743,12 @@ class CavernCoopSession {
                             "destination_not_ready", ProjectionAudience::omitted};
 
                 zone_ = p.destination;
+                if (zone_ == CoopZone::wrens_shelf)
+                    for (auto &[_, a] : actors_) {
+                        const auto aim = guardianFeet - a.wrensPos;
+                        a.yaw = std::atan2(aim.x, -aim.z);
+                        a.pitch = 0.F;
+                    }
                 const VisitId nextVisit{static_cast<std::uint64_t>(zone_), scheduler_.visit().incarnation + 1};
                 scheduler_.set_visit(nextVisit);
                 for (const auto &[_, a] : actors_) {
@@ -700,6 +769,7 @@ class CavernCoopSession {
     DungeonRewards rewards_;
     CoopZone zone_{CoopZone::birch_brook};
     float guardianMaxHp_{60.F};
+    std::optional<PartySpawns> brookSpawns_;
     std::uint64_t nextActorId_{1};
     std::map<std::uint64_t, ActorState> actors_{};
     std::map<birch::EntityHandle, std::uint64_t> wrensHandleToActor_{};

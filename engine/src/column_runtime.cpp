@@ -314,6 +314,7 @@ struct ColumnRuntime::Impl {
     ColumnWorkers workers;
     detail::LiquidFlow liquid;
     std::optional<ColumnCoord> observer;
+    std::vector<ColumnCoord> additional;
     std::map<ColumnCoord, ResidentColumn> columns;
     std::vector<StagedColumn> staging;
     ColumnRuntimeStats stats;
@@ -360,13 +361,11 @@ struct ColumnRuntime::Impl {
     }
 
     bool near(ColumnCoord column) const {
-        return std::max(std::abs(column.x - observer->x), std::abs(column.z - observer->z)) <=
-               config.radii.ready;
+        return policy.distance(column) <= config.radii.ready;
     }
 
     auto priority(ColumnCoord column) const {
-        const auto dx = column.x - observer->x, dz = column.z - observer->z;
-        return std::tuple{!near(column), dx * dx + dz * dz, column};
+        return std::tuple{!near(column), policy.squared_distance(column), column};
     }
 
     bool has_retirement_pending() const {
@@ -389,7 +388,12 @@ struct ColumnRuntime::Impl {
         const auto next = columnOf(cell);
         if (observer == next)
             return;
-        for (const auto key : policy.moveObserver(cell)) {
+        update_demand(cell);
+        observer = next;
+    }
+
+    void update_demand(CellCoord cell) {
+        for (const auto key : policy.moveObserver(cell, additional)) {
             if (blocks_ordinary(key)) cancel_edit(TerrainEditStatus::stale);
             auto &column = columns.at(key);
             column.retiring = true;
@@ -398,7 +402,6 @@ struct ColumnRuntime::Impl {
             --stats.resident_columns;
             ++stats.retired_columns;
         }
-        observer = next;
         workers.drop_stale_queue(policy);
     }
 
@@ -640,6 +643,16 @@ ColumnRuntime::ColumnRuntime(const WorldDefinition &definition, WorldBounds boun
                              ColumnRuntimeConfig config)
     : impl_(std::make_unique<Impl>(definition, bounds, physics, visuals, config)) {}
 ColumnRuntime::~ColumnRuntime() = default;
+
+void ColumnRuntime::set_additional_observers(std::span<const ColumnCoord> columns) {
+    auto &p = *impl_;
+    if (columns.size() > ChunkStreamer::maxAdditionalObservers ||
+        std::ranges::any_of(columns, [&](auto c){ return !p.valid(c); }))
+        throw std::invalid_argument("invalid actor streaming columns");
+    if (std::ranges::equal(p.additional,columns)) return;
+    p.additional.assign(columns.begin(),columns.end());
+    if (p.observer) p.update_demand({p.observer->x*kColumnWidth,0,p.observer->z*kColumnWidth});
+}
 
 void ColumnRuntime::update_observer(CellCoord cell) {
     impl_->update_observer(cell);

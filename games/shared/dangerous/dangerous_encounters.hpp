@@ -24,6 +24,14 @@ struct DangerousPart {
     float yaw{};
 };
 
+inline birch::HitBox shade_hit_box(birch::EntityHandle actor, birch::Vec3 feet) {
+    const auto center = feet + birch::Vec3{0.F,1.15F,0.F};
+    constexpr birch::Vec3 half{.28F,.765F,.28F};
+    return {actor,0,{center-half,center+half}};
+}
+void append_shade_figure(std::vector<DangerousPart> &, birch::Vec3 feet, float yaw, float seconds,
+                         float phase, float charge);
+
 // The game owning the player may observe a proved miss of an actual attack.
 // A streaming abort and a nearby actor idling are not attack outcomes.
 using AttackAvoided = std::function<void()>;

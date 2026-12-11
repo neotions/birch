@@ -221,13 +221,15 @@ inline std::string seconds_label(GrowthTick ticks) {
     return std::to_string((ticks + kWorldTicksPerSecond - 1) / kWorldTicksPerSecond);
 }
 
-inline void draw_health_bar(DrawList &ui, float x, float y, float width, const WorldPlay &play) {
-    const auto current = play.health();
-    const auto maximum = play.maximum_health();
+inline void draw_health_bar(DrawList &ui, float x, float y, float width, float current, float maximum, bool dead) {
     const auto label = std::to_string(static_cast<int>(std::ceil(current))) + "/" +
                        std::to_string(static_cast<int>(std::ceil(maximum)));
-    draw_value_bar(ui, x, y, width, play.player_dead() ? "Dead" : "Health",
+    draw_value_bar(ui, x, y, width, dead ? "Dead" : "Health",
                    label, current, maximum, {.81F, .38F, .32F, 1.F});
+}
+
+inline void draw_health_bar(DrawList &ui, float x, float y, float width, const WorldPlay &play) {
+    draw_health_bar(ui, x, y, width, play.health(), play.maximum_health(), play.player_dead());
 }
 
 struct ResourceMeter {
