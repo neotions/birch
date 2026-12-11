@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <iostream>
 
-namespace kilnfall {
+namespace bittitan {
 using birch::SoundCue;
 Sound::Sound(const std::filesystem::path &assets, bool playback)
     : mixer_(assets, {}, assets / "confirm.wav",
@@ -81,4 +81,4 @@ bool Sound::check() {
     std::cout << "PASS four bundled audio cues decoded and mixed offline\n";
     return true;
 }
-} // namespace kilnfall
+} // namespace bittitan

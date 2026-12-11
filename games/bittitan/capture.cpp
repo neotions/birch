@@ -14,7 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 
-namespace kilnfall {
+namespace bittitan {
 namespace {
 void require(bool condition, std::string message) {
     if (!condition)
@@ -206,7 +206,7 @@ void capture_run(birch::Renderer &renderer, Arena &arena, const std::filesystem:
     Captures capture{renderer, out};
     Game game(arena);
     // Same camera and terrain submission on both sides of each tile comparison.
-    const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "kilnfall-foundry-assets";
+    const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets";
     for (bool training : {false, true}) {
         if (training)
             game.start_gauntlet();
@@ -399,4 +399,4 @@ void record_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::
     require(bool(audio), "audio write failed");
     std::cout << "PASS " << image << " offscreen frames with native stereo mix\n";
 }
-} // namespace kilnfall
+} // namespace bittitan

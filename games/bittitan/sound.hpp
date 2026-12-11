@@ -2,7 +2,7 @@
 
 #include "birch/audio.hpp"
 
-namespace kilnfall {
+namespace bittitan {
 class Game;
 
 class Sound {
@@ -23,4 +23,4 @@ class Sound {
     birch::AudioMixer mixer_;
     std::unique_ptr<birch::AudioDevice> device_;
 };
-} // namespace kilnfall
+} // namespace bittitan

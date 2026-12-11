@@ -1,7 +1,7 @@
 #pragma once
 #include "birch/entities.hpp"
 #include <array>
-namespace kilnfall::course {
+namespace bittitan::course {
 inline constexpr float origin = 600.F;
 constexpr birch::Vec3 point(float x, float y, float z) {
     return {origin + x, y, z};
@@ -29,4 +29,4 @@ struct Score {
         return raw + (count - hits) * penaltyTicks;
     }
 };
-} // namespace kilnfall::course
+} // namespace bittitan::course

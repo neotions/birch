@@ -7,7 +7,7 @@
 #include <cmath>
 #include <numbers>
 
-namespace kilnfall {
+namespace bittitan {
 namespace {
 using enum ShotKind;
 constexpr Color ice{.23F, .94F, 1.F, 1.F};
@@ -1060,4 +1060,4 @@ void Game::step(const Input &input) {
     player_.impact.advance(stepSeconds);
     entities_.drainFacts(facts_);
 }
-} // namespace kilnfall
+} // namespace bittitan

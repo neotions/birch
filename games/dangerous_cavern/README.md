@@ -1,6 +1,6 @@
 # Dangerous Cavern 0.1.1
 
-Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.5.8.5-alpha.
+Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.0.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
 

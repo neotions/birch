@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <iostream>
 #include <sqlite3.h>
-namespace kilnfall {
+namespace bittitan {
 // Keep only the quickest adjusted finish, including concurrent game sessions.
 class CourseRecord {
     sqlite3 *db_{};
@@ -50,4 +50,4 @@ class CourseRecord {
         return ok;
     }
 };
-} // namespace kilnfall
+} // namespace bittitan

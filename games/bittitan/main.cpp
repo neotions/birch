@@ -17,7 +17,7 @@
 #include <iostream>
 #include <stdexcept>
 
-namespace kilnfall {
+namespace bittitan {
 namespace {
 using Key = SDL_Scancode;
 
@@ -204,7 +204,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     Arena arena;
     upload_arena(renderer, arena);
     Game game(arena);
-    Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "kilnfall-foundry-assets", false);
+    Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
     Controls keys;
     for (auto key :
          {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V, SDL_SCANCODE_Q,
@@ -529,7 +529,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         for (int j = 0; j < 40; ++j)
             tick();
         const auto before = game.camera();
-        Sound mix(birch::path_from_utf8(SDL_GetBasePath()) / "kilnfall-foundry-assets", false);
+        Sound mix(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
         std::vector<float> pcm;
         auto collect = [&] {
             mix.step(game);
@@ -1040,7 +1040,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     : "",
                 settings.showGameTime ? std::to_string(game.tick() / 60) + " s" : "");
             if (!read.empty())
-                stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "Kilnfall", read);
+                stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "BitTitan", read);
         }
         present(renderer, game, camera, scene, translucent, ui, foreground);
         if (const int cap = stock::WorldSettings::targets[prefs.current.settings.target]) {
@@ -1052,10 +1052,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     }
 }
 } // namespace
-} // namespace kilnfall
+} // namespace bittitan
 
 int main(int argc, char **argv) {
-    using namespace kilnfall;
+    using namespace bittitan;
     try {
         const std::string_view option = argc > 1 ? argv[1] : "";
         const bool courseFilm = argc == 3 && option == "--record-gauntlet";
@@ -1063,7 +1063,7 @@ int main(int argc, char **argv) {
         const bool playtest = courseFilm || small || (argc == 3 && option == "--playtest");
         const bool check = playtest || (argc == 2 && option == "--check");
         if (argc == 2 && option == "--version") {
-            std::cout << "Kilnfall " KILNFALL_VERSION "\n";
+            std::cout << "BitTitan " BITTITAN_VERSION "\n";
             return 0;
         }
         if (argc == 2 && option == "--engine-version") {
@@ -1074,7 +1074,7 @@ int main(int argc, char **argv) {
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || record || sweep);
         if (argc != 1 && !capture && !check) {
-            std::cerr << "kilnfall [--check | --playtest DIR | --playtest-small DIR | --capture "
+            std::cerr << "bittitan [--check | --playtest DIR | --playtest-small DIR | --capture "
                          "DIR | --sweep DIR | "
                          "--record DIR | --record-gauntlet DIR | --version | --engine-version]\n";
             return 2;
@@ -1082,13 +1082,13 @@ int main(int argc, char **argv) {
         if ((capture || check) &&
             !SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE))
             throw std::runtime_error("Could not select offscreen video");
-        const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "kilnfall-foundry-assets";
+        const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets";
         const auto checkout = assets.parent_path().parent_path().parent_path().parent_path();
-        if (!small && std::filesystem::is_regular_file(checkout / "games/kilnfall/CMakeLists.txt"))
+        if (!small && std::filesystem::is_regular_file(checkout / "games/bittitan/CMakeLists.txt"))
             stock::load_development_hud_font(checkout);
         std::filesystem::path database;
         if (!capture && !check) {
-            char *dir = SDL_GetPrefPath("Birch", "Kilnfall");
+            char *dir = SDL_GetPrefPath("Birch", "BitTitan");
             if (dir) {
                 database = birch::path_from_utf8(dir) / "preferences.sqlite";
                 SDL_free(dir);
@@ -1096,7 +1096,7 @@ int main(int argc, char **argv) {
         }
         stock::PreferencesStore prefs(database, defaults());
         auto size = prefs.current.settings.window;
-        birch::Renderer renderer("Kilnfall", assets,
+        birch::Renderer renderer("BitTitan", assets,
                                  small                    ? 800
                                  : sweep                  ? 768
                                  : (record || courseFilm) ? 960
@@ -1130,7 +1130,7 @@ int main(int argc, char **argv) {
         }
         return 0;
     } catch (const std::exception &error) {
-        std::cerr << "Kilnfall: " << error.what() << '\n';
+        std::cerr << "BitTitan: " << error.what() << '\n';
         return 1;
     }
 }

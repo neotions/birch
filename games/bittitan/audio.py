@@ -1,4 +1,4 @@
-"""Render Kilnfall's original one-shots as mono PCM for Birch's action slots."""
+"""Render BitTitan's original one-shots as mono PCM for Birch's action slots."""
 import math
 from pathlib import Path
 import random

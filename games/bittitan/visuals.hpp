@@ -2,7 +2,7 @@
 
 #include "birch/render.hpp"
 
-namespace kilnfall {
+namespace bittitan {
 
 class Game;
 
@@ -15,4 +15,4 @@ void draw_game(const Game &game, birch::CameraView &camera, birch::DrawList &sce
 void present(birch::Renderer &renderer, const Game &game, birch::CameraView camera,
              birch::DrawList &scene, birch::DrawList &alpha, const birch::DrawList &ui,
              birch::DrawList &foreground, bool reverseTerrain = false);
-} // namespace kilnfall
+} // namespace bittitan

@@ -3,7 +3,7 @@
 #include <array>
 #include <vector>
 
-namespace kilnfall {
+namespace bittitan {
 // The authored boxes still define physics. Bake only the exposed parts of their
 // faces, using the later material where two visible faces share a plane.
 struct SurfaceBox {
@@ -145,4 +145,4 @@ inline void emit_surfaces(birch::DrawList &mesh, const std::vector<SurfaceBox> &
             }
     }
 }
-} // namespace kilnfall
+} // namespace bittitan

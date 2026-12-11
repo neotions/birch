@@ -9,7 +9,7 @@
 #include <numbers>
 #include <stdexcept>
 
-namespace kilnfall {
+namespace bittitan {
 namespace {
 void require(bool pass, const char *message) {
     if (!pass)
@@ -310,4 +310,4 @@ bool run_game_checks() {
     verify_restart(jet);
     return true;
 }
-} // namespace kilnfall
+} // namespace bittitan

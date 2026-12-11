@@ -8,7 +8,7 @@
 #include <limits>
 #include <numbers>
 
-namespace kilnfall {
+namespace bittitan {
 namespace {
 using birch::Aabb;
 using birch::Color;
@@ -677,4 +677,4 @@ Vec3 Arena::next_waypoint(Vec3 from, Vec3 to) const {
     return navigation_->waypoint(from, to);
 }
 
-} // namespace kilnfall
+} // namespace bittitan

@@ -12,7 +12,7 @@
 #include <memory>
 #include <string_view>
 
-namespace kilnfall {
+namespace bittitan {
 using birch::Color;
 using birch::Vec3;
 class Arena;
@@ -233,4 +233,4 @@ class Game {
 };
 
 bool run_game_checks();
-} // namespace kilnfall
+} // namespace bittitan

@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace kilnfall {
+namespace bittitan {
 namespace {
 using birch::DrawList;
 using birch::DrawVertex;
@@ -1070,4 +1070,4 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
     if (roll != 0.F || game.gauntlet() || reverseTerrain)
         renderer.set_terrain_layer(0);
 }
-} // namespace kilnfall
+} // namespace bittitan

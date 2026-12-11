@@ -1,4 +1,4 @@
-"""Record clean gameplay with Kilnfall's windowless GPU path and native mixer."""
+"""Record clean gameplay with BitTitan's windowless GPU path and native mixer."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -13,7 +13,7 @@ def main():
     parser.add_argument("--gauntlet", action="store_true")
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="kilnfall-", dir=args.output.parent) as directory:
+    with tempfile.TemporaryDirectory(prefix="bittitan-", dir=args.output.parent) as directory:
         take = Path(directory)
         subprocess.run([args.game.resolve(), "--record-gauntlet" if args.gauntlet else "--record", take], check=True)
         subprocess.run([

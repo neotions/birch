@@ -2,7 +2,7 @@
 #include "../../app/world_menu.hpp"
 #include "game.hpp"
 #include "sound.hpp"
-namespace kilnfall {
+namespace bittitan {
 namespace stock = birch::app;
 enum class Screen { play, pause, settings, deploy };
 inline stock::WorldPreferences defaults() {
@@ -39,7 +39,7 @@ class PauseMenu {
                                                              "Reset preferences"};
     static constexpr std::array<std::string_view, 5> pauseLabels{
         "Resume current run", "Settings", "Sunspire assault", "Pilot\x27s Gauntlet",
-        "Quit Kilnfall"};
+        "Quit BitTitan"};
     static constexpr int count = static_cast<int>(rows.size());
     int focus{};
     stock::SettingEditor editor;
@@ -258,7 +258,7 @@ class PauseMenu {
                                        settings ? 32.F : 45.F);
         ui.rect(0, 0, static_cast<float>(r.width()), static_cast<float>(r.height()),
                 {.04F, .06F, .08F, .63F});
-        stock::menu_panel(ui, menu, settings ? "Settings" : "Paused", settings ? "Kilnfall" : "");
+        stock::menu_panel(ui, menu, settings ? "Settings" : "Paused", settings ? "BitTitan" : "");
         for (int i = 0; i < menu.rows; ++i) {
             auto label = settings ? labels[i] : pauseLabels[i];
             std::string v = settings ? value(rows[i], p, r) : "";
@@ -291,4 +291,4 @@ inline void apply_view_settings(Game &game, Sound &sound, const stock::WorldPref
     game.cycleDay = p.settings.dayNight;
     sound.levels = p.settings.sound;
 }
-} // namespace kilnfall
+} // namespace bittitan

@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-namespace kilnfall {
+namespace bittitan {
 
 class Arena {
   public:
@@ -54,4 +54,4 @@ class Arena {
     std::array<float, 2> lifts_{};
 };
 
-} // namespace kilnfall
+} // namespace bittitan

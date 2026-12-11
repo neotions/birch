@@ -3,7 +3,7 @@
 #include <SDL3/SDL.h>
 #include <iostream>
 #include <stdexcept>
-namespace kilnfall {
+namespace bittitan {
 // Each sample starts at staging via normal retry. Approach the first shear wall directly
 // and reach the opposite wall by kicking across the open shaft.
 template <class SendKey, class Tap, class Tick>
@@ -187,4 +187,4 @@ void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick) {
         }
     fresh();
 }
-} // namespace kilnfall
+} // namespace bittitan

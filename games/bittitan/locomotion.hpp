@@ -2,7 +2,7 @@
 #include "birch/animation.hpp"
 #include <array>
 
-namespace kilnfall {
+namespace bittitan {
 // Contact positions are world-space. Only one diagonal pair swings at a time;
 // stationary feet stay on the deck as the hip translates and the turret turns.
 struct WalkerPose {
@@ -60,4 +60,4 @@ struct WalkerPose {
         return contact;
     }
 };
-} // namespace kilnfall
+} // namespace bittitan
