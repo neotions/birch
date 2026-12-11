@@ -207,7 +207,7 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
     float localPitch = 0.02F;
     bool escMenuOpen = false;
     std::size_t escCursor = 0;
-    bool windowFocused = true;
+    bool windowFocused = !window || SDL_GetKeyboardFocus() == window;
     std::string feedbackBanner;
     Clock::time_point feedbackUntil{};
     Clock::time_point phaseStarted = Clock::now();
@@ -232,9 +232,9 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
     int renderedFrames = 0;
     bool relativeMouse = false;
     auto setMouseGrab = [&](bool grab) {
+        grab = grab && windowFocused;
         if (window && launch.maxFrames == 0 && relativeMouse != grab) {
-            SDL_SetWindowRelativeMouseMode(window, grab);
-            relativeMouse = grab;
+            if (SDL_SetWindowRelativeMouseMode(window, grab)) relativeMouse = grab;
         }
     };
 
@@ -248,6 +248,7 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
         bool wantAttack = false;
         bool wantInteract = false;
         bool wantTravel = false;
+        bool captureVisibleFrame = false;
 
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -262,6 +263,7 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                 setMouseGrab(false);
             } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_GAINED && ev.window.windowID == windowId) {
                 windowFocused = true;
+                setMouseGrab(phase == Phase::inGame && !escMenuOpen);
             } else if (ev.type == SDL_EVENT_MOUSE_MOTION && phase == Phase::inGame && !escMenuOpen && relativeMouse) {
                 localYaw += ev.motion.xrel * 0.0024F;
                 localPitch = std::clamp(localPitch - ev.motion.yrel * 0.0022F, -1.2F, 1.2F);
@@ -307,6 +309,7 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                     // Space is sampled as jump intent alongside the movement keys below.
                     if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_3)
                         (void)weaponBar.activate(weaponSlots, static_cast<std::size_t>(sc-SDL_SCANCODE_1));
+                    if (sc == SDL_SCANCODE_F12 && windowFocused && !launch.capturePath.empty()) captureVisibleFrame = true;
                     if (sc == SDL_SCANCODE_F) wantInteract = true;
                     else if (sc == SDL_SCANCODE_T) wantTravel = true;
                 }
@@ -624,6 +627,13 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
         birch::app::draw_held_dangerous_item(foreground,scratch,w,h,cam.fov_deg,pose);
         renderer.draw(cam, world, ui, water, {}, foreground.vertices, shade.vertices);
         ++renderedFrames;
+        if (captureVisibleFrame) {
+            renderer.capture(launch.capturePath);
+            std::cout << "[Desktop capture] actor=" << grant->actorId << " party=" << pubSnap->actors.size()
+                      << " frame=" << renderedFrames << " feet=" << selfPos.x << ',' << selfPos.y << ',' << selfPos.z
+                      << " yaw=" << localYaw << " pitch=" << localPitch
+                      << " relative_mouse=" << SDL_GetWindowRelativeMouseMode(window) << std::endl;
+        }
         if (launch.maxFrames > 0 && renderedFrames >= launch.maxFrames) {
             if (!launch.capturePath.empty())
                 renderer.capture(launch.capturePath);
