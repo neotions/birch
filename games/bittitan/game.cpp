@@ -169,6 +169,7 @@ void Game::restart(Chassis chassis) {
     pilot_ = entities_.spawn({player_.feet});
     entities_.attachAttribute(pilot_, birch::Attribute::health, {0.F, spec.armor, spec.armor});
     defenders_.clear();
+    coopPilots_.clear();
     projectiles_.clear();
     tracers_.clear();
     bursts_.clear();
@@ -1060,4 +1061,135 @@ void Game::step(const Input &input) {
     player_.impact.advance(stepSeconds);
     entities_.drainFacts(facts_);
 }
+
+void Game::keep_single_defender_for_coop() {
+    while (defenders_.size() > 1) {
+        entities_.destroy(defenders_.back().id);
+        defenders_.pop_back();
+    }
+}
+
+bool Game::spawn_coop_pilot(std::uint64_t actorId, Vec3 spawnFeet) {
+    if (coopPilots_.contains(actorId))
+        return false;
+    const Frame &spec = frame(Chassis::pilot);
+    birch::MotorConfig cfg{};
+    cfg.radius = spec.radius;
+    cfg.standing_height = spec.height;
+    cfg.max_speed = spec.speed;
+    cfg.jump_height = spec.jump;
+    cfg.ground_acceleration = 38.F;
+    cfg.air_acceleration = 19.F;
+    cfg.braking = 36.F;
+    cfg.gravity = 29.F;
+    cfg.step_height = .45F;
+    const auto slide = birch::SlideConfig{.height = 1.02F, .entry_speed = .68F, .drag = 8.5F, .duration = .71F};
+    CoopPilotState p;
+    p.actorId = actorId;
+    p.motor = std::make_unique<birch::CharacterMotor>(arena_.physics(), cfg, spawnFeet, slide);
+    p.feet = p.motor->position();
+    p.entity = entities_.spawn({p.feet});
+    entities_.attachAttribute(p.entity, birch::Attribute::health, {0.F, spec.armor, spec.armor});
+    p.ammo = pilot_gun(0).magazine; // Real AR magazine (28 rounds).
+    coopPilots_.emplace(actorId, std::move(p));
+    return true;
+}
+
+bool Game::set_coop_pilot_input(std::uint64_t actorId, float forward, float right, float yaw, float pitch,
+                                bool menuOpen) {
+    const auto it = coopPilots_.find(actorId);
+    if (it == coopPilots_.end() || !it->second.alive)
+        return false;
+    auto &p = it->second;
+    p.menuOpen = menuOpen;
+    p.yaw = yaw;
+    p.pitch = pitch;
+    p.inputForward = menuOpen ? 0.F : std::clamp(forward, -1.F, 1.F);
+    p.inputRight = menuOpen ? 0.F : std::clamp(right, -1.F, 1.F);
+    return true;
+}
+
+CoopShotOutcome Game::fire_coop_pilot_ar(std::uint64_t actorId, Vec3 aimDir) {
+    const auto it = coopPilots_.find(actorId);
+    if (it == coopPilots_.end() || !it->second.alive || it->second.menuOpen)
+        return CoopShotOutcome::rejected;
+    auto &p = it->second;
+    const auto &ar = pilot_gun(0); // Real BitTitan AR spec: 28 rounds, 7-tick cooldown, 14 dmg.
+    if (p.ammo <= 0 || p.fireCooldown > 0 || p.reloadTicks > 0)
+        return CoopShotOutcome::rejected;
+    const float lenSq = aimDir.x * aimDir.x + aimDir.y * aimDir.y + aimDir.z * aimDir.z;
+    if (!std::isfinite(lenSq) || lenSq < 1.e-6F)
+        return CoopShotOutcome::rejected;
+    const Vec3 dir = aimDir / std::sqrt(lenSq);
+
+    // Authoritative AR commit: spend 1 round, set real cooldown, advance gameplay recoil once.
+    --p.ammo;
+    p.fireCooldown = ar.shot.cooldownTicks;
+    p.recoilPitch += .018F;
+
+    const Vec3 eye = raised(p.feet, frame(Chassis::pilot).height * .84F);
+    const auto hit = trace(eye, eye + dir * 120.F, /*targetPlayer=*/false, 0.F);
+    if (hit.status == birch::HitStatus::blocked)
+        return CoopShotOutcome::hit_cover;
+    if (hit.status == birch::HitStatus::target) {
+        for (auto &d : defenders_) {
+            if (d.id == hit.entity) {
+                const bool wasAlive = d.health > 0.F;
+                damage(d, ar.shot.damage);
+                const bool aliveAfter =
+                    std::ranges::any_of(defenders_, [&](const Defender &u) { return u.id == hit.entity && u.health > 0.F; });
+                return (wasAlive && !aliveAfter) ? CoopShotOutcome::defender_defeated
+                                                 : CoopShotOutcome::hit_defender;
+            }
+        }
+    }
+    return CoopShotOutcome::miss;
+}
+
+bool Game::reload_coop_pilot_ar(std::uint64_t actorId) {
+    const auto it = coopPilots_.find(actorId);
+    if (it == coopPilots_.end() || !it->second.alive || it->second.menuOpen)
+        return false;
+    auto &p = it->second;
+    const auto &ar = pilot_gun(0);
+    if (p.reloadTicks > 0 || p.ammo >= ar.magazine)
+        return false;
+    p.reloadTicks = ar.reload;
+    return true;
+}
+
+void Game::step_coop_60hz() {
+    ++tick_;
+    for (auto &[_, p] : coopPilots_) {
+        if (!p.alive || !p.motor)
+            continue;
+        Vec3 direction{};
+        if (!p.menuOpen) {
+            const Vec3 fwd = horizontal(look(p.yaw, 0.F));
+            const Vec3 right = screen_right(p.yaw);
+            direction = fwd * p.inputForward + right * p.inputRight;
+        }
+        p.motor->fixed_step({.direction = direction}, stepSeconds, {});
+        p.feet = p.motor->position();
+        entities_.setPosition(p.entity, p.feet);
+        if (p.fireCooldown > 0)
+            --p.fireCooldown;
+        if (p.reloadTicks > 0) {
+            --p.reloadTicks;
+            if (p.reloadTicks == 0)
+                p.ammo = pilot_gun(0).magazine;
+        }
+    }
+    update_projectiles();
+}
+
+const CoopPilotState *Game::coop_pilot(std::uint64_t actorId) const noexcept {
+    const auto it = coopPilots_.find(actorId);
+    return it != coopPilots_.end() ? &it->second : nullptr;
+}
+
+const Defender *Game::primary_defender() const noexcept {
+    return defenders_.empty() ? nullptr : &defenders_.front();
+}
+
 } // namespace bittitan

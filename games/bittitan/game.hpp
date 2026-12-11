@@ -9,6 +9,8 @@
 #include "locomotion.hpp"
 
 #include <array>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <string_view>
 
@@ -129,6 +131,30 @@ struct TickSounds {
     bool primary{}, ability{}, blast{}, hit{}, hurt{}, incoming{}, reload{}, advance{}, footfall{};
     Vec3 hostilePort{};
 };
+
+enum class CoopShotOutcome : std::uint8_t {
+    rejected = 0,
+    hit_cover = 1,
+    hit_defender = 2,
+    defender_defeated = 3,
+    miss = 4,
+};
+
+// Per-pilot state split cleanly from match-owned arena/defenders/projectiles/phase.
+struct CoopPilotState {
+    std::uint64_t actorId{};
+    birch::EntityHandle entity{};
+    std::unique_ptr<birch::CharacterMotor> motor{};
+    Vec3 feet{};
+    float yaw{}, pitch{};
+    float inputForward{}, inputRight{};
+    bool menuOpen{};
+    bool alive{true};
+    int ammo{28};
+    int fireCooldown{};
+    int reloadTicks{};
+    float recoilPitch{};
+};
 class Game {
   public:
     explicit Game(Arena &arena, Chassis chassis = Chassis::medium);
@@ -193,6 +219,18 @@ class Game {
         return tick_;
     }
 
+    // Authoritative 60 Hz multi-pilot co-op API backed by the real Sunspire arena,
+    // real CharacterMotor per pilot, real AR weapon specs, and real defenders_.
+    void keep_single_defender_for_coop();
+    bool spawn_coop_pilot(std::uint64_t actorId, Vec3 spawnFeet);
+    bool set_coop_pilot_input(std::uint64_t actorId, float forward, float right, float yaw, float pitch,
+                              bool menuOpen);
+    [[nodiscard]] CoopShotOutcome fire_coop_pilot_ar(std::uint64_t actorId, Vec3 aimDir);
+    bool reload_coop_pilot_ar(std::uint64_t actorId);
+    void step_coop_60hz();
+    [[nodiscard]] const CoopPilotState *coop_pilot(std::uint64_t actorId) const noexcept;
+    [[nodiscard]] const Defender *primary_defender() const noexcept;
+
   private:
     void deploy_defenders();
     void update_defenders();
@@ -222,6 +260,7 @@ class Game {
     birch::EntityHandle pilot_;
     std::unique_ptr<birch::CharacterMotor> motor_;
     Player player_;
+    std::map<std::uint64_t, CoopPilotState> coopPilots_;
     std::vector<Defender> defenders_;
     std::vector<Projectile> projectiles_;
     std::vector<Tracer> tracers_;

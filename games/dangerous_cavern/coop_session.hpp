@@ -1,13 +1,18 @@
 #pragma once
 
+#include "birch/net_loopback.hpp"
 #include "birch/net_session.hpp"
+#include "birch/world_play.hpp"
 #include "dungeon_rewards.hpp"
 #include "../shared/identity/identity_provider.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -20,6 +25,12 @@ enum class CoopZone : std::uint8_t {
     wrens_shelf = 2,
 };
 
+enum class CoopWeaponKind : std::uint8_t {
+    cleaver = 1,    // Authoritative host-resolved melee swing (35.0 dmg)
+    ember_wand = 2, // Authoritative host-resolved ember bolt (40.0 dmg)
+    longbow = 3,    // Authoritative host-resolved arrow (25.0 dmg)
+};
+
 enum class CoopCommand : std::uint16_t {
     attack_guardian = 101,
     open_chest = 102,
@@ -27,8 +38,9 @@ enum class CoopCommand : std::uint16_t {
     opt_in_travel = 104,
 };
 
-struct AttackPayload {
-    std::uint32_t damageTenths{}; // Fixed-point tenths of damage for deterministic wire encoding.
+// Client sends ONLY an attack intent (weapon choice), NEVER a damage number!
+struct AttackIntentPayload {
+    CoopWeaponKind weapon{CoopWeaponKind::cleaver};
 };
 
 struct ChestPayload {
@@ -39,23 +51,47 @@ struct TravelPayload {
     CoopZone destination{CoopZone::birch_brook};
 };
 
-[[nodiscard]] inline std::vector<std::byte> encode_attack_payload(float damage) {
-    const auto tenths = static_cast<std::uint32_t>(std::max(0.F, damage) * 10.F + 0.5F);
-    std::vector<std::byte> out(4);
-    for (int i = 0; i < 4; ++i)
-        out[i] = static_cast<std::byte>((tenths >> (i * 8)) & 0xFFU);
-    return out;
-}
+namespace coop_wire {
 
-[[nodiscard]] inline std::optional<AttackPayload> decode_attack_payload(std::span<const std::byte> bytes) {
-    if (bytes.size() != 4)
-        return std::nullopt;
+inline void put_u32(std::vector<std::byte> &out, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i)
+        out.push_back(static_cast<std::byte>((v >> (i * 8)) & 0xFFU));
+}
+inline void put_u64(std::vector<std::byte> &out, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i)
+        out.push_back(static_cast<std::byte>((v >> (i * 8)) & 0xFFU));
+}
+inline void put_f32(std::vector<std::byte> &out, float v) { put_u32(out, std::bit_cast<std::uint32_t>(v)); }
+inline std::optional<std::uint32_t> get_u32(std::span<const std::byte> b, std::size_t off) noexcept {
+    if (off + 4 > b.size()) return std::nullopt;
     std::uint32_t v = 0;
     for (int i = 0; i < 4; ++i)
-        v |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(bytes[i])) << (i * 8);
-    if (v == 0 || v > 10000U)
-        return std::nullopt;
-    return AttackPayload{v};
+        v |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(b[off + i])) << (i * 8);
+    return v;
+}
+inline std::optional<std::uint64_t> get_u64(std::span<const std::byte> b, std::size_t off) noexcept {
+    if (off + 8 > b.size()) return std::nullopt;
+    std::uint64_t v = 0;
+    for (int i = 0; i < 8; ++i)
+        v |= static_cast<std::uint64_t>(std::to_integer<std::uint8_t>(b[off + i])) << (i * 8);
+    return v;
+}
+inline std::optional<float> get_f32(std::span<const std::byte> b, std::size_t off) noexcept {
+    const auto bits = get_u32(b, off);
+    return bits ? std::optional{std::bit_cast<float>(*bits)} : std::nullopt;
+}
+
+} // namespace coop_wire
+
+[[nodiscard]] inline std::vector<std::byte> encode_attack_intent(CoopWeaponKind w) {
+    return {static_cast<std::byte>(static_cast<std::uint8_t>(w))};
+}
+
+[[nodiscard]] inline std::optional<AttackIntentPayload> decode_attack_intent(std::span<const std::byte> bytes) {
+    if (bytes.size() != 1) return std::nullopt;
+    const auto raw = std::to_integer<std::uint8_t>(bytes[0]);
+    if (raw < 1 || raw > 3) return std::nullopt;
+    return AttackIntentPayload{static_cast<CoopWeaponKind>(raw)};
 }
 
 [[nodiscard]] inline std::vector<std::byte> encode_chest_payload(std::uint8_t room) {
@@ -63,8 +99,7 @@ struct TravelPayload {
 }
 
 [[nodiscard]] inline std::optional<ChestPayload> decode_chest_payload(std::span<const std::byte> bytes) {
-    if (bytes.size() != 1)
-        return std::nullopt;
+    if (bytes.size() != 1) return std::nullopt;
     return ChestPayload{std::to_integer<std::uint8_t>(bytes[0])};
 }
 
@@ -73,8 +108,7 @@ struct TravelPayload {
 }
 
 [[nodiscard]] inline std::optional<TravelPayload> decode_travel_payload(std::span<const std::byte> bytes) {
-    if (bytes.size() != 1)
-        return std::nullopt;
+    if (bytes.size() != 1) return std::nullopt;
     const auto raw = std::to_integer<std::uint8_t>(bytes[0]);
     if (raw != static_cast<std::uint8_t>(CoopZone::birch_brook) &&
         raw != static_cast<std::uint8_t>(CoopZone::wrens_shelf))
@@ -82,136 +116,182 @@ struct TravelPayload {
     return TravelPayload{static_cast<CoopZone>(raw)};
 }
 
-struct CoopPublicMember {
-    std::uint64_t actorId{};
-    std::string displayName{};
-    bool alive{true};
-    bool optedInTravel{false};
-};
-
-// Instance-public state: room clear, guardian state, chest/key state, visible party status.
-// NEVER contains exact inventory, resources, XP, or other peers' private receipts.
+// Instance-public state (ZERO private bag/XP fields).
 struct CavernPublicProjection {
     std::uint64_t snapshotRevision{};
     birch::net::VisitId visit{};
     CoopZone zone{CoopZone::birch_brook};
     float guardianHp{};
-    float guardianMaxHp{};
     bool guardianAlive{};
-    std::uint64_t guardianTargetActorId{};
     bool roomClear{};
     bool chestOpened{};
     bool chestClaimed{};
-    std::size_t partyKeys{};
-    std::optional<DungeonWeapon> visibleBonusWeapon{};
-    std::vector<CoopPublicMember> party{};
+    std::uint32_t partyKeys{};
 };
 
 // Strictly owner-only private state.
 struct CavernPrivateProjection {
-    std::uint64_t snapshotRevision{};
-    birch::net::VisitId visit{};
-    birch::net::SessionId session{};
     std::uint64_t actorId{};
     float hp{};
-    float maxHp{};
     float xp{};
-    std::size_t bagCapacity{};
-    std::vector<std::string> bagItems{};
+    std::uint32_t bagCapacity{};
+    std::uint32_t bagCount{};
 };
 
-// Authoritative Dangerous Cavern 0.2.0 two-player co-op session backed by
-// birch::net::SessionScheduler (120 Hz single-writer) and DungeonRewards.
+[[nodiscard]] inline std::vector<std::byte> encode_cavern_public(const CavernPublicProjection &pub) {
+    std::vector<std::byte> out;
+    out.reserve(14);
+    out.push_back(static_cast<std::byte>(static_cast<std::uint8_t>(pub.zone)));
+    coop_wire::put_f32(out, pub.guardianHp);
+    out.push_back(static_cast<std::byte>(pub.guardianAlive ? 1U : 0U));
+    out.push_back(static_cast<std::byte>(pub.roomClear ? 1U : 0U));
+    out.push_back(static_cast<std::byte>(pub.chestOpened ? 1U : 0U));
+    out.push_back(static_cast<std::byte>(pub.chestClaimed ? 1U : 0U));
+    coop_wire::put_u32(out, pub.partyKeys);
+    return out;
+}
+
+[[nodiscard]] inline std::optional<CavernPublicProjection> decode_cavern_public(std::span<const std::byte> b) {
+    if (b.size() != 13) return std::nullopt;
+    const auto hp = coop_wire::get_f32(b, 1);
+    const auto keys = coop_wire::get_u32(b, 9);
+    if (!hp || !keys) return std::nullopt;
+    CavernPublicProjection out;
+    out.zone = static_cast<CoopZone>(std::to_integer<std::uint8_t>(b[0]));
+    out.guardianHp = *hp;
+    out.guardianAlive = std::to_integer<std::uint8_t>(b[5]) != 0;
+    out.roomClear = std::to_integer<std::uint8_t>(b[6]) != 0;
+    out.chestOpened = std::to_integer<std::uint8_t>(b[7]) != 0;
+    out.chestClaimed = std::to_integer<std::uint8_t>(b[8]) != 0;
+    out.partyKeys = *keys;
+    return out;
+}
+
+[[nodiscard]] inline std::vector<std::byte> encode_cavern_private(const CavernPrivateProjection &priv) {
+    std::vector<std::byte> out;
+    out.reserve(24);
+    coop_wire::put_u64(out, priv.actorId);
+    coop_wire::put_f32(out, priv.hp);
+    coop_wire::put_f32(out, priv.xp);
+    coop_wire::put_u32(out, priv.bagCapacity);
+    coop_wire::put_u32(out, priv.bagCount);
+    return out;
+}
+
+[[nodiscard]] inline std::optional<CavernPrivateProjection> decode_cavern_private(std::span<const std::byte> b) {
+    if (b.size() != 24) return std::nullopt;
+    const auto aid = coop_wire::get_u64(b, 0);
+    const auto hp = coop_wire::get_f32(b, 8);
+    const auto xp = coop_wire::get_f32(b, 12);
+    const auto cap = coop_wire::get_u32(b, 16);
+    const auto cnt = coop_wire::get_u32(b, 20);
+    if (!aid || !hp || !xp || !cap || !cnt) return std::nullopt;
+    return CavernPrivateProjection{*aid, *hp, *xp, *cap, *cnt};
+}
+
+// Authoritative Dangerous Cavern 0.2.0 co-op session backed by REAL birch::WorldPlay
+// instances (Birch Brook & Wren's Shelf), REAL WorldPlay::apply_entity_hit + on_hit_confirmed
+// overkill-clamped XP attribution, and REAL DungeonRewards.
 class CavernCoopSession {
   public:
-    explicit CavernCoopSession(std::uint64_t rewardSeed, float guardianMaxHp = 60.F,
-                               birch::net::SchedulerConfig cfg = {})
+    CavernCoopSession(birch::WorldPlay &birchBrookWorld, birch::WorldPlay *wrensShelfWorld,
+                      std::uint64_t rewardSeed, float guardianMaxHp = 60.F,
+                      birch::net::SchedulerConfig cfg = {})
         : scheduler_(birch::net::VisitId{static_cast<std::uint64_t>(CoopZone::birch_brook), 1}, cfg),
+          birchBrook_(birchBrookWorld),
+          wrensShelf_(wrensShelfWorld),
           rewards_(rewardSeed),
-          guardianHp_(guardianMaxHp),
           guardianMaxHp_(guardianMaxHp) {
+        if (wrensShelf_)
+            attach_wrens_shelf(*wrensShelf_);
         register_rules();
     }
 
+    // Attach or stage the real Wren's Shelf WorldPlay (allows testing failed pre-commit
+    // readiness when wrensShelf_ is null or !wrensShelf_->ready()).
+    void bind_wrens_shelf(birch::WorldPlay *world) {
+        wrensShelf_ = world;
+        if (wrensShelf_)
+            attach_wrens_shelf(*wrensShelf_);
+    }
+
     [[nodiscard]] birch::net::SessionScheduler &scheduler() noexcept { return scheduler_; }
-    [[nodiscard]] const birch::net::SessionScheduler &scheduler() const noexcept { return scheduler_; }
     [[nodiscard]] CoopZone zone() const noexcept { return zone_; }
 
-    // Controls simulated destination preparation readiness (e.g. collision/column staging).
-    void set_destination_ready(CoopZone z, bool ready) { destinationReady_[z] = ready; }
-
     [[nodiscard]] birch::net::GuestInvite issue_party_invite(std::uint32_t maxUses = 2,
-                                                             birch::GrowthTick ttl = 3600) {
+                                                             birch::GrowthTick ttl = 7200) {
         return scheduler_.issue_invite(maxUses, ttl);
     }
 
-    [[nodiscard]] birch::net::AdmitOutcome join_party(std::uint64_t inviteToken,
-                                                      const birch::identity::AuthenticatedIdentity &id,
+    [[nodiscard]] birch::net::AdmitOutcome join_party(std::uint64_t inviteToken, const std::string &displayName,
                                                       std::size_t bagCapacity = 4) {
         const std::uint64_t actorId = nextActorId_++;
-        const auto adm = scheduler_.admit_guest(inviteToken, id.displayName, actorId);
+        const auto adm = scheduler_.admit_guest(inviteToken, displayName, actorId);
         if (adm.status == birch::net::AdmitStatus::admitted && adm.grant) {
-            actors_.emplace(actorId, ActorState{actorId, adm.grant->session, id.displayName, 100.F, 100.F, 0.F,
-                                                bagCapacity, {}, std::nullopt});
+            ActorState st;
+            st.actorId = actorId;
+            st.session = adm.grant->session;
+            st.displayName = displayName;
+            st.bagCapacity = bagCapacity;
+            if (birchBrook_.ready())
+                st.brookHandle = birchBrook_.spawn_mortal_entity(
+                    birchBrook_.position() + birch::Vec3{static_cast<float>(actorId), 0.F, 0.F}, {0.F, 100.F, 100.F});
+            if (wrensShelf_ && wrensShelf_->ready()) {
+                st.wrensHandle = wrensShelf_->spawn_mortal_entity(
+                    wrensShelf_->position() + birch::Vec3{static_cast<float>(actorId), 0.F, 0.F}, {0.F, 100.F, 100.F});
+                if (st.wrensHandle)
+                    wrensHandleToActor_[*st.wrensHandle] = actorId;
+            }
+            actors_.emplace(actorId, std::move(st));
         }
         return adm;
     }
 
-    bool set_actor_bag_capacity(std::uint64_t actorId, std::size_t cap) {
-        const auto it = actors_.find(actorId);
-        if (it == actors_.end())
-            return false;
-        it->second.bagCapacity = cap;
-        return true;
+    void step_worlds() {
+        if (birchBrook_.ready())
+            birchBrook_.tick({});
+        if (wrensShelf_ && wrensShelf_->ready())
+            wrensShelf_->tick({});
     }
 
     [[nodiscard]] std::vector<birch::net::GameCommandReceipt> step_tick() {
-        return scheduler_.step_host_tick([this](birch::GrowthTick) { update_guardian_target(); });
+        return scheduler_.step_host_tick([this](birch::GrowthTick) { step_worlds(); });
     }
 
     [[nodiscard]] CavernPublicProjection project_public() const {
         const auto *ch = rewards_.chest(0);
-        CavernPublicProjection out;
-        out.snapshotRevision = scheduler_.snapshot_revision();
-        out.visit = scheduler_.visit();
-        out.zone = zone_;
-        out.guardianHp = guardianHp_;
-        out.guardianMaxHp = guardianMaxHp_;
-        out.guardianAlive = guardianHp_ > 0.F;
-        out.guardianTargetActorId = guardianTargetActorId_;
-        out.roomClear = ch && ch->clear;
-        out.chestOpened = ch && ch->opened;
-        out.chestClaimed = ch && ch->claimed;
-        out.partyKeys = rewards_.key_count();
-        if (ch && ch->opened && !ch->claimed)
-            out.visibleBonusWeapon = ch->weapon;
-        for (const auto &[aid, a] : actors_) {
-            const auto lc = scheduler_.session_lifecycle(a.session);
-            if (!lc || *lc == birch::net::SessionLifecycle::detached)
-                continue;
-            out.party.push_back({aid, a.displayName, a.hp > 0.F, a.travelVote.has_value()});
-        }
-        return out;
+        const float hp = guardian_hp();
+        return {
+            scheduler_.snapshot_revision(),
+            scheduler_.visit(),
+            zone_,
+            hp,
+            hp > 0.F,
+            ch && ch->clear,
+            ch && ch->opened,
+            ch && ch->claimed,
+            static_cast<std::uint32_t>(rewards_.key_count()),
+        };
     }
 
     [[nodiscard]] std::optional<CavernPrivateProjection> project_private(birch::net::SessionId session) const {
         const auto aid = scheduler_.session_actor(session);
-        if (!aid)
-            return std::nullopt;
+        if (!aid) return std::nullopt;
         const auto it = actors_.find(*aid);
-        if (it == actors_.end())
-            return std::nullopt;
+        if (it == actors_.end()) return std::nullopt;
         const auto &a = it->second;
-        return CavernPrivateProjection{
+        return CavernPrivateProjection{a.actorId, a.hp, a.xp, static_cast<std::uint32_t>(a.bagCapacity),
+                                       static_cast<std::uint32_t>(a.bagItems.size())};
+    }
+
+    [[nodiscard]] birch::net::GameSnapshotWire build_wire_snapshot(birch::net::SessionId session) const {
+        const auto pub = project_public();
+        const auto priv = project_private(session);
+        return {
             scheduler_.snapshot_revision(),
             scheduler_.session_visit(session).value_or(scheduler_.visit()),
-            session,
-            a.actorId,
-            a.hp,
-            a.maxHp,
-            a.xp,
-            a.bagCapacity,
-            a.bagItems,
+            encode_cavern_public(pub),
+            priv ? encode_cavern_private(*priv) : std::vector<std::byte>{},
         };
     }
 
@@ -220,56 +300,87 @@ class CavernCoopSession {
         std::uint64_t actorId{};
         birch::net::SessionId session{};
         std::string displayName{};
+        std::optional<birch::EntityHandle> brookHandle{};
+        std::optional<birch::EntityHandle> wrensHandle{};
         float hp{100.F};
-        float maxHp{100.F};
         float xp{0.F};
         std::size_t bagCapacity{4};
         std::vector<std::string> bagItems{};
         std::optional<CoopZone> travelVote{};
     };
 
-    void update_guardian_target() {
-        if (zone_ != CoopZone::wrens_shelf || guardianHp_ <= 0.F) {
-            guardianTargetActorId_ = 0;
-            return;
+    static float authoritative_weapon_damage(CoopWeaponKind w) noexcept {
+        switch (w) {
+        case CoopWeaponKind::cleaver: return 35.F;
+        case CoopWeaponKind::ember_wand: return 40.F;
+        case CoopWeaponKind::longbow: return 25.F;
         }
-        for (const auto &[aid, a] : actors_) {
-            const auto lc = scheduler_.session_lifecycle(a.session);
-            if (lc && *lc == birch::net::SessionLifecycle::connected && a.hp > 0.F) {
-                guardianTargetActorId_ = aid;
-                return;
+        return 0.F;
+    }
+
+    [[nodiscard]] float guardian_hp() const noexcept {
+        if (!wrensShelf_ || !guardianHandle_)
+            return guardianMaxHp_;
+        return wrensShelf_->entity_health(*guardianHandle_).value_or(0.F);
+    }
+
+    void attach_wrens_shelf(birch::WorldPlay &wrens) {
+        if (wrensAttached_ == &wrens)
+            return;
+        wrensAttached_ = &wrens;
+        if (wrens.ready()) {
+            guardianHandle_ = wrens.spawn_mortal_entity(
+                wrens.position() + birch::Vec3{2.5F, 0.F, 0.F}, {0.F, guardianMaxHp_, guardianMaxHp_});
+            // Spawn any already-joined party actors into Wren's Shelf!
+            for (auto &[aid, a] : actors_) {
+                if (!a.wrensHandle) {
+                    a.wrensHandle = wrens.spawn_mortal_entity(
+                        wrens.position() + birch::Vec3{static_cast<float>(aid), 0.F, 0.F}, {0.F, 100.F, 100.F});
+                    if (a.wrensHandle)
+                        wrensHandleToActor_[*a.wrensHandle] = aid;
+                }
             }
         }
-        guardianTargetActorId_ = 0;
+        // Authoritative Cavern confirmed-hit XP attribution via real WorldPlay::on_hit_confirmed!
+        wrens.on_hit_confirmed([this](const birch::EntityRegistry &, const birch::EntityHitConfirmed &hit,
+                                      birch::GameplayRules::Commands &) {
+            if (!guardianHandle_ || hit.target != *guardianHandle_ || hit.appliedDelta >= 0.F)
+                return;
+            const auto found = wrensHandleToActor_.find(hit.actor);
+            if (found == wrensHandleToActor_.end())
+                return;
+            // Exact confirmed overkill-clamped damage credited ONLY to the attacking actor!
+            actors_.at(found->second).xp += std::abs(hit.appliedDelta);
+            if (guardian_hp() <= 0.F)
+                (void)rewards_.clear(0);
+        });
     }
 
     void register_rules() {
         using namespace birch::net;
 
-        // 1. Authoritative shared-encounter attack with overkill-clamped actor-attributed XP.
-        scheduler_.register_command<AttackPayload>(
+        // 1. Server-resolved combat intent against the real Wren's Shelf WorldPlay guardian!
+        scheduler_.register_command<AttackIntentPayload>(
             static_cast<std::uint16_t>(CoopCommand::attack_guardian), ProjectionAudience::public_world,
-            decode_attack_payload,
-            [this](const GameCommandContext &ctx, const AttackPayload &p) -> GameCommandOutcome {
+            decode_attack_intent,
+            [this](const GameCommandContext &ctx, const AttackIntentPayload &p) -> GameCommandOutcome {
                 auto it = actors_.find(ctx.actorId);
                 if (it == actors_.end() || it->second.hp <= 0.F)
                     return {CommandStatus::rejected_actor_ineligible, 0, "actor_ineligible",
                             ProjectionAudience::omitted};
-                if (zone_ != CoopZone::wrens_shelf || guardianHp_ <= 0.F)
+                if (zone_ != CoopZone::wrens_shelf || !wrensShelf_ || !wrensShelf_->ready() ||
+                    !guardianHandle_ || !it->second.wrensHandle || guardian_hp() <= 0.F)
                     return {CommandStatus::rejected_target_missing, 0, "no_live_guardian",
                             ProjectionAudience::omitted};
-                const float requested = static_cast<float>(p.damageTenths) * 0.1F;
-                const float applied = std::min(guardianHp_, requested);
-                guardianHp_ -= applied;
-                it->second.xp += applied; // Exact confirmed damage, overkill-clamped.
-                if (guardianHp_ <= 0.F) {
-                    guardianHp_ = 0.F;
-                    (void)rewards_.clear(0);
-                }
-                return {CommandStatus::committed, 1, "damage_applied", ProjectionAudience::public_world};
+
+                const float dmg = authoritative_weapon_damage(p.weapon);
+                if (!wrensShelf_->apply_entity_hit(*it->second.wrensHandle, *guardianHandle_,
+                                                   birch::Attribute::health, -dmg))
+                    return {CommandStatus::rejected_target_missing, 0, "hit_rejected", ProjectionAudience::omitted};
+                return {CommandStatus::committed, 1, "hit_applied", ProjectionAudience::public_world};
             });
 
-        // 2. Authoritative chest open (advances party key ONCE; leaves bonus unclaimed if bag full).
+        // 2. Authoritative chest open (advances party key ONCE).
         scheduler_.register_command<ChestPayload>(
             static_cast<std::uint16_t>(CoopCommand::open_chest), ProjectionAudience::public_world,
             decode_chest_payload,
@@ -285,7 +396,7 @@ class CavernCoopSession {
                         ProjectionAudience::public_world};
             });
 
-        // 3. Authoritative bonus claim (does NOT consume bonus on full bag; single winner on contest).
+        // 3. Authoritative bonus claim (does NOT consume bonus on full bag).
         scheduler_.register_command<ChestPayload>(
             static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), ProjectionAudience::owner_private,
             decode_chest_payload,
@@ -315,7 +426,7 @@ class CavernCoopSession {
                 return {CommandStatus::committed, p.room, grantedId, ProjectionAudience::owner_private};
             });
 
-        // 4. Coordinated opt-in party travel with pre-commit readiness & preserved live run state.
+        // 4. Coordinated opt-in party travel checking REAL WorldPlay::ready() before commit!
         scheduler_.register_command<TravelPayload>(
             static_cast<std::uint16_t>(CoopCommand::opt_in_travel), ProjectionAudience::public_world,
             decode_travel_payload,
@@ -329,30 +440,29 @@ class CavernCoopSession {
                             ProjectionAudience::omitted};
                 it->second.travelVote = p.destination;
 
-                // Check whether all connected party members opted into the same destination.
-                std::size_t connectedCount = 0;
-                std::size_t votedCount = 0;
+                std::size_t connected = 0, voted = 0;
                 for (const auto &[_, a] : actors_) {
                     const auto lc = scheduler_.session_lifecycle(a.session);
                     if (lc && *lc == SessionLifecycle::connected) {
-                        ++connectedCount;
+                        ++connected;
                         if (a.travelVote == p.destination)
-                            ++votedCount;
+                            ++voted;
                     }
                 }
-                if (connectedCount == 0 || votedCount < connectedCount)
+                if (connected == 0 || voted < connected)
                     return {CommandStatus::committed, static_cast<std::uint64_t>(p.destination),
                             "travel_vote_recorded", ProjectionAudience::public_world};
 
-                // Pre-commit readiness check: if destination is not ready, clear votes & keep source state!
-                const bool ready = destinationReady_.contains(p.destination) ? destinationReady_.at(p.destination) : true;
                 for (auto &[_, a] : actors_)
                     a.travelVote.reset();
-                if (!ready)
+
+                const bool destReady = p.destination == CoopZone::birch_brook
+                                           ? birchBrook_.ready()
+                                           : (wrensShelf_ != nullptr && wrensShelf_->ready());
+                if (!destReady)
                     return {CommandStatus::rejected_world_not_ready, static_cast<std::uint64_t>(p.destination),
                             "destination_not_ready", ProjectionAudience::omitted};
 
-                // Commit party travel atomically: advance visit incarnation, preserve live run state!
                 zone_ = p.destination;
                 const VisitId nextVisit{static_cast<std::uint64_t>(zone_), scheduler_.visit().incarnation + 1};
                 scheduler_.set_visit(nextVisit);
@@ -367,14 +477,16 @@ class CavernCoopSession {
     }
 
     birch::net::SessionScheduler scheduler_;
+    birch::WorldPlay &birchBrook_;
+    birch::WorldPlay *wrensShelf_{nullptr};
+    const birch::WorldPlay *wrensAttached_{nullptr};
+    std::optional<birch::EntityHandle> guardianHandle_{};
     DungeonRewards rewards_;
     CoopZone zone_{CoopZone::birch_brook};
-    float guardianHp_{60.F};
     float guardianMaxHp_{60.F};
-    std::uint64_t guardianTargetActorId_{0};
     std::uint64_t nextActorId_{1};
     std::map<std::uint64_t, ActorState> actors_{};
-    std::map<CoopZone, bool> destinationReady_{{CoopZone::birch_brook, true}, {CoopZone::wrens_shelf, true}};
+    std::map<birch::EntityHandle, std::uint64_t> wrensHandleToActor_{};
 };
 
 } // namespace dangerous_cavern

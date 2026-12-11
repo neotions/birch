@@ -285,6 +285,9 @@ class WorldPlay {
     [[nodiscard]] TerrainEditStatus submit_terrain_edit(std::span<const VoxelEdit>,
         std::function<void(TerrainEditStatus)> terminal);
     [[nodiscard]] bool entity_alive(EntityHandle entity) const noexcept { return entities_.alive(entity); }
+    [[nodiscard]] std::optional<float> entity_health(EntityHandle entity) const noexcept {
+        return entities_.health(entity);
+    }
     [[nodiscard]] bool entity_dead(EntityHandle entity) const noexcept;
     [[nodiscard]] bool player_dead() const noexcept { return entity_dead(player_); }
     [[nodiscard]] std::optional<GrowthTick> last_player_hit_tick() const noexcept { return lastPlayerHitTick_; }

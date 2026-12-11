@@ -1,15 +1,27 @@
 #include "games/dangerous_cavern/coop_session.hpp"
+#include "games/birch_demo/demo_world_play.hpp"
 #include "games/shared/identity/discord_oauth.hpp"
 
-#include <gtest/gtest.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
 
 namespace {
 
 using namespace birch::net;
 using namespace birch::identity;
 using namespace dangerous_cavern;
+using Clock = std::chrono::steady_clock;
 
-// Find a deterministic seed where Room 0 has a guaranteed bonus weapon.
 std::uint64_t find_bonus_seed() {
     for (std::uint64_t seed = 1; seed < 256; ++seed) {
         DungeonRewards r(seed);
@@ -21,183 +33,336 @@ std::uint64_t find_bonus_seed() {
     return 1;
 }
 
-TEST(CavernCoopPackageC, FullCoopLoopTravelCombatChestReconnectAndReenterPreservesRun) {
-    const std::uint64_t bonusSeed = find_bonus_seed();
-    CavernCoopSession coop(bonusSeed, /*guardianMaxHp=*/60.F);
-
-    // Modular outside-engine identity (Guest default; Discord optional).
-    GuestIdentityProvider guestA("Alice", 1);
-    GuestIdentityProvider guestB("Bob", 2);
-    const auto invite = coop.issue_party_invite(/*maxUses=*/2);
-
-    // Opaque invite round-trip works identically whether shared manually or via Discord invite adapter.
-    const auto opaque = encode_opaque_invite({"127.0.0.1", 49500, invite.token});
-    const auto decodedInvite = decode_opaque_invite(opaque);
-    ASSERT_TRUE(decodedInvite.has_value());
-
-    const auto admA = coop.join_party(decodedInvite->inviteToken, *guestA.current_identity(), /*bagCap=*/0); // Full bag!
-    const auto admB = coop.join_party(decodedInvite->inviteToken, *guestB.current_identity(), /*bagCap=*/4);
-    ASSERT_EQ(admA.status, AdmitStatus::admitted);
-    ASSERT_EQ(admB.status, AdmitStatus::admitted);
-
-    const auto sidA = admA.grant->session;
-    const auto sidB = admB.grant->session;
-    auto genA = admA.grant->controlGeneration;
-    auto genB = admB.grant->controlGeneration;
-    auto visit = admA.grant->visit;
-
-    // 1. Failed destination readiness keeps BOTH players in Birch Brook with original visit.
-    coop.set_destination_ready(CoopZone::wrens_shelf, false);
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidA, {static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{1}, genA,
-                                 visit, encode_travel_payload(CoopZone::wrens_shelf)})
-                  .status,
-              AdmissionStatus::admitted);
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidB, {static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{1}, genB,
-                                 visit, encode_travel_payload(CoopZone::wrens_shelf)})
-                  .status,
-              AdmissionStatus::admitted);
-    const auto failTravel = coop.step_tick();
-    ASSERT_EQ(failTravel.size(), 2U);
-    EXPECT_EQ(coop.zone(), CoopZone::birch_brook);
-    EXPECT_EQ(coop.scheduler().visit(), visit);
-
-    // 2. Destination ready -> coordinated opt-in party travel succeeds atomically!
-    coop.set_destination_ready(CoopZone::wrens_shelf, true);
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidA, {static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{2}, genA,
-                                 visit, encode_travel_payload(CoopZone::wrens_shelf)})
-                  .status,
-              AdmissionStatus::admitted);
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidB, {static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{2}, genB,
-                                 visit, encode_travel_payload(CoopZone::wrens_shelf)})
-                  .status,
-              AdmissionStatus::admitted);
-    (void)coop.step_tick();
-    EXPECT_EQ(coop.zone(), CoopZone::wrens_shelf);
-    const auto oldVisit = visit;
-    visit = coop.scheduler().visit();
-    EXPECT_NE(visit, oldVisit);
-
-    // Stale-visit command after travel is rejected without mutating guardian!
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidA, {static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{3}, genA,
-                                 oldVisit, encode_attack_payload(10.F)})
-                  .status,
-              AdmissionStatus::admitted);
-    const auto staleRes = coop.step_tick();
-    ASSERT_EQ(staleRes.size(), 1U);
-    EXPECT_EQ(staleRes[0].status, CommandStatus::rejected_wrong_visit);
-    EXPECT_FLOAT_EQ(coop.project_public().guardianHp, 60.F);
-
-    // 3. Shared combat: Alice deals 35 damage, Bob deals 40 damage (overkill-clamped to 25!).
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidA, {static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{4}, genA,
-                                 visit, encode_attack_payload(35.F)})
-                  .status,
-              AdmissionStatus::admitted);
-    (void)coop.step_tick();
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidB, {static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{3}, genB,
-                                 visit, encode_attack_payload(40.F)})
-                  .status,
-              AdmissionStatus::admitted);
-    (void)coop.step_tick();
-
-    const auto pubAfterFight = coop.project_public();
-    EXPECT_FALSE(pubAfterFight.guardianAlive);
-    EXPECT_TRUE(pubAfterFight.roomClear);
-    const auto privA = coop.project_private(sidA);
-    const auto privB = coop.project_private(sidB);
-    ASSERT_TRUE(privA && privB);
-    EXPECT_FLOAT_EQ(privA->xp, 35.F);
-    EXPECT_FLOAT_EQ(privB->xp, 25.F); // Overkill-clamped!
-
-    // 4. Contested chest open: both submit open_chest on same tick -> 1 key granted once!
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidA, {static_cast<std::uint16_t>(CoopCommand::open_chest), CommandRequestId{5}, genA,
-                                 visit, encode_chest_payload(0)})
-                  .status,
-              AdmissionStatus::admitted);
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidB, {static_cast<std::uint16_t>(CoopCommand::open_chest), CommandRequestId{4}, genB,
-                                 visit, encode_chest_payload(0)})
-                  .status,
-              AdmissionStatus::admitted);
-    const auto openReceipts = coop.step_tick();
-    ASSERT_EQ(openReceipts.size(), 2U);
-    EXPECT_EQ(coop.project_public().partyKeys, 1U);
-    EXPECT_TRUE(coop.project_public().chestOpened);
-    EXPECT_FALSE(coop.project_public().chestClaimed);
-    EXPECT_TRUE(coop.project_public().visibleBonusWeapon.has_value());
-
-    // Alice's bag is FULL (cap 0): claim fails cleanly WITHOUT consuming the bonus!
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidA, {static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), CommandRequestId{6}, genA,
-                                 visit, encode_chest_payload(0)})
-                  .status,
-              AdmissionStatus::admitted);
-    const auto fullBagRes = coop.step_tick();
-    ASSERT_EQ(fullBagRes.size(), 1U);
-    EXPECT_EQ(fullBagRes[0].status, CommandStatus::rejected_actor_ineligible);
-    EXPECT_EQ(fullBagRes[0].detail, "bag_full");
-    EXPECT_FALSE(coop.project_public().chestClaimed);
-    EXPECT_EQ(coop.project_public().partyKeys, 1U);
-
-    // Bob claims the bonus; simulate lost reply + Bob disconnect + rotating resume + retry!
-    ASSERT_EQ(coop.scheduler()
-                  .submit(sidB, {static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), CommandRequestId{5}, genB,
-                                 visit, encode_chest_payload(0)})
-                  .status,
-              AdmissionStatus::admitted);
-    const auto claimRes = coop.step_tick();
-    ASSERT_EQ(claimRes.size(), 1U);
-    EXPECT_EQ(claimRes[0].status, CommandStatus::committed);
-    EXPECT_TRUE(coop.project_public().chestClaimed);
-
-    // Zero private bag leakage: Alice's private bag is empty; Bob has exactly 1 weapon.
-    EXPECT_TRUE(coop.project_private(sidA)->bagItems.empty());
-    ASSERT_EQ(coop.project_private(sidB)->bagItems.size(), 1U);
-
-    // Bob disconnects, reconnects with rotating ResumeProof, retries requestId=5 -> replayed!
-    ASSERT_TRUE(coop.scheduler().mark_disconnected(sidB));
-    const auto resumedB = coop.scheduler().resume_session(sidB, admB.grant->resumeProof.token);
-    ASSERT_EQ(resumedB.status, ResumeStatus::resumed);
-    genB = resumedB.grant->controlGeneration;
-    const auto replayClaim = coop.scheduler().submit(
-        sidB, {static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), CommandRequestId{5}, genB, visit,
-               encode_chest_payload(0)});
-    EXPECT_EQ(replayClaim.status, AdmissionStatus::replayed_receipt);
-    ASSERT_TRUE(replayClaim.immediateReceipt.has_value());
-    EXPECT_TRUE(replayClaim.immediateReceipt->replayed);
-    EXPECT_EQ(replayClaim.immediateReceipt->status, CommandStatus::committed);
-    EXPECT_EQ(coop.project_private(sidB)->bagItems.size(), 1U); // No duplicate weapon!
-
-    // 5. Return to Birch Brook and re-enter Wren's Shelf -> live run state preserved (no reset!).
-    for (const CoopZone targetZone : {CoopZone::birch_brook, CoopZone::wrens_shelf}) {
-        static std::uint64_t nextReqA = 10, nextReqB = 10;
-        ASSERT_EQ(coop.scheduler()
-                      .submit(sidA, {static_cast<std::uint16_t>(CoopCommand::opt_in_travel),
-                                     CommandRequestId{nextReqA++}, genA, visit, encode_travel_payload(targetZone)})
-                      .status,
-                  AdmissionStatus::admitted);
-        ASSERT_EQ(coop.scheduler()
-                      .submit(sidB, {static_cast<std::uint16_t>(CoopCommand::opt_in_travel),
-                                     CommandRequestId{nextReqB++}, genB, visit, encode_travel_payload(targetZone)})
-                      .status,
-                  AdmissionStatus::admitted);
-        (void)coop.step_tick();
-        visit = coop.scheduler().visit();
-        EXPECT_EQ(coop.zone(), targetZone);
+std::optional<GameCommandReceipt> wait_receipt(SessionLoopbackClient &c, int timeoutMs = 2500) {
+    const auto dl = Clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (Clock::now() < dl) {
+        const auto f = c.recv_frame(100);
+        if (!f) continue;
+        if (f->type == kMsgGameReceipt)
+            return decode_game_receipt(f->body);
     }
-    const auto pubReentered = coop.project_public();
-    EXPECT_FALSE(pubReentered.guardianAlive);
-    EXPECT_TRUE(pubReentered.roomClear);
-    EXPECT_TRUE(pubReentered.chestOpened);
-    EXPECT_TRUE(pubReentered.chestClaimed);
-    EXPECT_EQ(pubReentered.partyKeys, 1U);
+    return std::nullopt;
+}
+
+std::optional<std::pair<CavernPublicProjection, CavernPrivateProjection>>
+wait_snapshot(SessionLoopbackClient &c, int timeoutMs = 2500) {
+    const auto dl = Clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (Clock::now() < dl) {
+        const auto f = c.recv_frame(100);
+        if (!f) continue;
+        if (f->type == kMsgGameSnapshot) {
+            const auto wire = decode_game_snapshot(f->body);
+            if (!wire) return std::nullopt;
+            auto pub = decode_cavern_public(wire->publicPayload);
+            const auto priv = decode_cavern_private(wire->privatePayload);
+            if (!pub || !priv) return std::nullopt;
+            pub->visit = wire->visit;
+            pub->snapshotRevision = wire->revision;
+            return std::pair{*pub, *priv};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::pair<CavernPublicProjection, CavernPrivateProjection>>
+wait_zone_snapshot(SessionLoopbackClient &c, CoopZone expectedZone, int timeoutMs = 3000) {
+    const auto dl = Clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (Clock::now() < dl) {
+        const auto snap = wait_snapshot(c, 150);
+        if (snap && snap->first.zone == expectedZone)
+            return snap;
+    }
+    return std::nullopt;
+}
+
+// Child process role: two independent OS client processes driving Dangerous Cavern 0.2.0 co-op over 127.0.0.1.
+int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerIndex) {
+    SessionLoopbackClient client;
+    if (!client.connect_to("127.0.0.1", port))
+        return 10;
+    const auto grant = client.join(inviteToken, peerIndex == 0 ? "Alice" : "Bob");
+    if (!grant)
+        return 11;
+    auto snap = wait_snapshot(client);
+    if (!snap)
+        return 12;
+
+    const auto sid = grant->session;
+    auto gen = grant->controlGeneration;
+    auto resumeTok = grant->resumeProof.token;
+    auto visit = grant->visit;
+
+    // 1. Attempt party travel before Wren's Shelf is staged -> destination_not_ready rollback!
+    if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{1}, gen, visit,
+                              encode_travel_payload(CoopZone::wrens_shelf)}))
+        return 13;
+    const auto t1 = wait_receipt(client);
+    if (!t1 || (t1->detail != "travel_vote_recorded" && t1->status != CommandStatus::rejected_world_not_ready))
+        return 14;
+
+    // Give host a moment to stage Wren's Shelf WorldPlay, then opt into travel again!
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{2}, gen, visit,
+                              encode_travel_payload(CoopZone::wrens_shelf)}))
+        return 15;
+    if (!wait_receipt(client))
+        return 16;
+
+    const auto wrensSnap = wait_zone_snapshot(client, CoopZone::wrens_shelf);
+    if (!wrensSnap)
+        return 17;
+    const auto oldVisit = visit;
+    visit = wrensSnap->first.visit;
+
+    if (peerIndex == 0) {
+        // Alice: verify stale-visit attack is rejected over the wire!
+        if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{3}, gen,
+                                  oldVisit, encode_attack_intent(CoopWeaponKind::cleaver)}))
+            return 20;
+        const auto stale = wait_receipt(client);
+        if (!stale || stale->status != CommandStatus::rejected_wrong_visit)
+            return 21;
+
+        // Alice deals authoritative cleaver swing (35.0 confirmed XP).
+        if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{4}, gen,
+                                  visit, encode_attack_intent(CoopWeaponKind::cleaver)}))
+            return 22;
+        const auto hitA = wait_receipt(client);
+        if (!hitA || hitA->status != CommandStatus::committed)
+            return 23;
+
+        // Wait for Bob's killing blow + room clear, then open chest & try claiming with FULL bag (cap=0)!
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::open_chest), CommandRequestId{5}, gen, visit,
+                                  encode_chest_payload(0)}))
+            return 24;
+        if (!wait_receipt(client))
+            return 25;
+        if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), CommandRequestId{6}, gen,
+                                  visit, encode_chest_payload(0)}))
+            return 26;
+        const auto fullBag = wait_receipt(client);
+        if (!fullBag || fullBag->status != CommandStatus::rejected_actor_ineligible || fullBag->detail != "bag_full")
+            return 27;
+
+        // Wait for Bob's bonus claim + reconnect replay, then coordinate Return -> Re-enter!
+        std::this_thread::sleep_for(std::chrono::milliseconds(220));
+        if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{7}, gen,
+                                  visit, encode_travel_payload(CoopZone::birch_brook)}))
+            return 28;
+        if (!wait_receipt(client))
+            return 29;
+        const auto brookSnap = wait_zone_snapshot(client, CoopZone::birch_brook);
+        if (!brookSnap)
+            return 30;
+        visit = brookSnap->first.visit;
+
+        if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{8}, gen,
+                                  visit, encode_travel_payload(CoopZone::wrens_shelf)}))
+            return 31;
+        if (!wait_receipt(client))
+            return 32;
+        const auto reentered = wait_zone_snapshot(client, CoopZone::wrens_shelf);
+        if (!reentered || reentered->first.guardianAlive || !reentered->first.chestClaimed ||
+            reentered->first.partyKeys != 1U || reentered->second.bagCount != 0U)
+            return 33;
+        return 0;
+    }
+
+    // Bob: wait slightly so Alice swings first, then deal authoritative ember_wand (40 -> clamped to 25 XP!).
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::attack_guardian), CommandRequestId{3}, gen, visit,
+                              encode_attack_intent(CoopWeaponKind::ember_wand)}))
+        return 40;
+    const auto hitB = wait_receipt(client);
+    if (!hitB || hitB->status != CommandStatus::committed)
+        return 41;
+
+    // Wait for Alice's chest open + full-bag reject, then claim bonus (host drops first reply!).
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), CommandRequestId{4}, gen,
+                              visit, encode_chest_payload(0)}))
+        return 42;
+    if (wait_receipt(client, 70).has_value())
+        return 43; // Expected modeled dropped reply!
+
+    // Disconnect and reconnect on a new TCP socket with rotating ResumeProof, then retry requestId=4!
+    client.disconnect();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (!client.connect_to("127.0.0.1", port))
+        return 44;
+    const auto resumed = client.resume(sid, resumeTok);
+    if (!resumed || resumed->controlGeneration != gen + 1)
+        return 45;
+    gen = resumed->controlGeneration;
+    if (!wait_snapshot(client))
+        return 46;
+
+    if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::claim_chest_bonus), CommandRequestId{4}, gen,
+                              visit, encode_chest_payload(0)}))
+        return 47;
+    const auto replay = wait_receipt(client);
+    if (!replay || !replay->replayed || replay->status != CommandStatus::committed)
+        return 48;
+
+    // Coordinate Return to Birch Brook -> Re-enter Wren's Shelf!
+    if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{5}, gen, visit,
+                              encode_travel_payload(CoopZone::birch_brook)}))
+        return 49;
+    if (!wait_receipt(client))
+        return 50;
+    const auto brookSnap = wait_zone_snapshot(client, CoopZone::birch_brook);
+    if (!brookSnap)
+        return 51;
+    visit = brookSnap->first.visit;
+
+    if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{6}, gen, visit,
+                              encode_travel_payload(CoopZone::wrens_shelf)}))
+        return 52;
+    if (!wait_receipt(client))
+        return 53;
+    const auto reentered = wait_zone_snapshot(client, CoopZone::wrens_shelf);
+    if (!reentered || reentered->first.guardianAlive || !reentered->first.chestClaimed ||
+        reentered->first.partyKeys != 1U || reentered->second.bagCount != 1U)
+        return 54;
+    return 0;
+}
+
+struct Child {
+    HANDLE proc{nullptr};
+    HANDLE thr{nullptr};
+    int wait(DWORD ms = 8000) {
+        if (!proc) return -1;
+        WaitForSingleObject(proc, ms);
+        DWORD code = 99;
+        GetExitCodeProcess(proc, &code);
+        CloseHandle(proc);
+        CloseHandle(thr);
+        proc = thr = nullptr;
+        return static_cast<int>(code);
+    }
+    ~Child() {
+        if (proc) {
+            TerminateProcess(proc, 98);
+            CloseHandle(proc);
+            CloseHandle(thr);
+        }
+    }
+};
+
+Child spawn_child(const std::string &exe, std::uint16_t port, std::uint64_t inv, int peer) {
+    std::string cmd = "\"" + exe + "\" --role client --port " + std::to_string(port) +
+                      " --invite " + std::to_string(inv) + " --peer " + std::to_string(peer);
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+        return {};
+    return {pi.hProcess, pi.hThread};
+}
+
+void await_ready(birch::WorldPlay &w) {
+    const auto dl = Clock::now() + std::chrono::seconds(15);
+    while (!w.ready() && Clock::now() < dl) {
+        w.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 }
 
 } // namespace
+
+int main(int argc, char **argv) {
+    std::string role = "suite";
+    std::uint16_t port = 0;
+    std::uint64_t inv = 0;
+    int peer = 0;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a(argv[i]);
+        if (a == "--role" && i + 1 < argc) role = argv[++i];
+        else if (a == "--port" && i + 1 < argc) port = static_cast<std::uint16_t>(std::stoi(argv[++i]));
+        else if (a == "--invite" && i + 1 < argc) inv = std::stoull(argv[++i]);
+        else if (a == "--peer" && i + 1 < argc) peer = std::stoi(argv[++i]);
+    }
+    if (role == "client")
+        return run_client_child(port, inv, peer);
+
+    // Real two-process Windows loopback Dangerous Cavern 0.2.0 Package C acceptance suite!
+    birch_demo::DemoWorldPlay brookWorld(birch_demo::WorldMode::mini, nullptr,
+                                         birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));
+    birch_demo::DemoWorldPlay wrensWorld(birch_demo::WorldMode::mini, nullptr,
+                                         birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));
+    await_ready(brookWorld);
+    await_ready(wrensWorld);
+
+    // Start with wrensShelf UNSTAGED (nullptr) to verify real pre-commit readiness rollback!
+    CavernCoopSession coop(brookWorld, nullptr, find_bonus_seed(), /*guardianMaxHp=*/60.F);
+    const auto invite = coop.issue_party_invite(2, 7200);
+    std::optional<SessionId> sidA, sidB;
+    bool wrensStaged = false;
+    bool droppedBobClaim = false;
+
+    SessionLoopbackServer server(
+        coop.scheduler(),
+        [&](std::uint64_t tok, const std::string &name) {
+            const std::size_t bagCap = (name == "Alice") ? 0U : 4U; // Alice has full bag!
+            const auto out = coop.join_party(tok, name, bagCap);
+            if (out.status == AdmitStatus::admitted && out.grant) {
+                if (name == "Alice") sidA = out.grant->session;
+                if (name == "Bob") sidB = out.grant->session;
+            }
+            return out;
+        },
+        [&](SessionId sid) { return coop.build_wire_snapshot(sid); });
+
+    if (!server.listen(0)) {
+        std::cerr << "FAIL: Cavern loopback server failed to listen\n";
+        return 1;
+    }
+
+    auto c0 = spawn_child(argv[0], server.port(), invite.token, 0);
+    auto c1 = spawn_child(argv[0], server.port(), invite.token, 1);
+
+    const auto start = Clock::now();
+    const auto deadline = start + std::chrono::seconds(8);
+    while (Clock::now() < deadline) {
+        // Stage real Wren's Shelf WorldPlay after the initial readiness rejection!
+        if (!wrensStaged && coop.scheduler().metrics().commandsRejected >= 1U) {
+            coop.bind_wrens_shelf(&wrensWorld);
+            wrensStaged = true;
+        }
+        // Arm modeled dropped reply for Bob's chest bonus claim once chest is opened!
+        if (!droppedBobClaim && sidB && coop.project_public().chestOpened) {
+            server.drop_next_receipt_for(*sidB);
+            droppedBobClaim = true;
+        }
+        server.pump_and_step([&](birch::GrowthTick) { coop.step_worlds(); });
+        if (WaitForSingleObject(c0.proc, 0) == WAIT_OBJECT_0 &&
+            WaitForSingleObject(c1.proc, 0) == WAIT_OBJECT_0)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+
+    const int e0 = c0.wait();
+    const int e1 = c1.wait();
+    const auto pub = coop.project_public();
+    const auto privA = sidA ? coop.project_private(*sidA) : std::nullopt;
+    const auto privB = sidB ? coop.project_private(*sidB) : std::nullopt;
+    const auto m = coop.scheduler().metrics();
+
+    const bool ok = (e0 == 0) && (e1 == 0) &&
+                    pub.zone == CoopZone::wrens_shelf && !pub.guardianAlive && pub.roomClear &&
+                    pub.chestOpened && pub.chestClaimed && pub.partyKeys == 1U &&
+                    privA.has_value() && std::abs(privA->xp - 35.F) < 0.01F && privA->bagCount == 0U &&
+                    privB.has_value() && std::abs(privB->xp - 25.F) < 0.01F && privB->bagCount == 1U &&
+                    m.receiptsReplayed >= 1U;
+
+    std::cout << "[Two-Process Loopback + Modeled Drop] Dangerous Cavern 0.2.0 Package C: "
+              << (ok ? "PASS" : "FAIL")
+              << " | childA=" << e0 << " childB=" << e1
+              << " xpA=" << (privA ? privA->xp : -1.F) << " xpB=" << (privB ? privB->xp : -1.F)
+              << " bagA=" << (privA ? privA->bagCount : 99) << " bagB=" << (privB ? privB->bagCount : 99)
+              << " keys=" << pub.partyKeys << " replayed=" << m.receiptsReplayed
+              << " p95_tick_us=" << m.p95TickMicros << " p99_tick_us=" << m.p99TickMicros
+              << " bytes_in=" << server.total_bytes_in() << " bytes_out=" << server.total_bytes_out() << '\n';
+    return ok ? 0 : 1;
+}

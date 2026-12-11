@@ -1,0 +1,119 @@
+#pragma once
+
+#include "birch/net_session.hpp"
+#include "birch/net_wire.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace birch::net {
+
+// Extended wire message types for Package B/C/D SessionScheduler loopback transport.
+inline constexpr WireMessageType kMsgGuestJoin = static_cast<WireMessageType>(10);
+inline constexpr WireMessageType kMsgGuestResume = static_cast<WireMessageType>(11);
+inline constexpr WireMessageType kMsgControlGrant = static_cast<WireMessageType>(12);
+inline constexpr WireMessageType kMsgSessionReject = static_cast<WireMessageType>(13);
+inline constexpr WireMessageType kMsgGameCommand = static_cast<WireMessageType>(14);
+inline constexpr WireMessageType kMsgGameReceipt = static_cast<WireMessageType>(15);
+inline constexpr WireMessageType kMsgGameSnapshot = static_cast<WireMessageType>(16);
+
+struct GuestJoinWire {
+    std::uint64_t inviteToken{};
+    std::string displayName{};
+};
+
+struct GuestResumeWire {
+    SessionId session{};
+    std::uint64_t resumeToken{};
+};
+
+struct GameSnapshotWire {
+    std::uint64_t revision{};
+    VisitId visit{};
+    std::vector<std::byte> publicPayload{};
+    std::vector<std::byte> privatePayload{};
+};
+
+[[nodiscard]] std::vector<std::byte> encode_guest_join(const GuestJoinWire &msg);
+[[nodiscard]] std::optional<GuestJoinWire> decode_guest_join(std::span<const std::byte> body);
+
+[[nodiscard]] std::vector<std::byte> encode_guest_resume(const GuestResumeWire &msg);
+[[nodiscard]] std::optional<GuestResumeWire> decode_guest_resume(std::span<const std::byte> body);
+
+[[nodiscard]] std::vector<std::byte> encode_control_grant(const ControlGrant &grant);
+[[nodiscard]] std::optional<ControlGrant> decode_control_grant(std::span<const std::byte> body);
+
+[[nodiscard]] std::vector<std::byte> encode_game_command(const GameCommandEnvelope &env);
+[[nodiscard]] std::optional<GameCommandEnvelope> decode_game_command(std::span<const std::byte> body);
+
+[[nodiscard]] std::vector<std::byte> encode_game_receipt(const GameCommandReceipt &receipt);
+[[nodiscard]] std::optional<GameCommandReceipt> decode_game_receipt(std::span<const std::byte> body);
+
+[[nodiscard]] std::vector<std::byte> encode_game_snapshot(const GameSnapshotWire &snap);
+[[nodiscard]] std::optional<GameSnapshotWire> decode_game_snapshot(std::span<const std::byte> body);
+
+#ifdef _WIN32
+
+// Non-blocking per-peer Windows loopback TCP server wrapping SessionScheduler.
+class SessionLoopbackServer {
+  public:
+    using AdmitCallback = std::function<AdmitOutcome(std::uint64_t inviteToken, const std::string &displayName)>;
+    using SnapshotBuilder = std::function<GameSnapshotWire(SessionId session)>;
+
+    SessionLoopbackServer(SessionScheduler &scheduler, AdmitCallback onAdmit, SnapshotBuilder onSnapshot);
+    ~SessionLoopbackServer();
+
+    SessionLoopbackServer(const SessionLoopbackServer &) = delete;
+    SessionLoopbackServer &operator=(const SessionLoopbackServer &) = delete;
+
+    [[nodiscard]] bool listen(std::uint16_t port = 0); // 0 = ephemeral loopback port
+    [[nodiscard]] std::uint16_t port() const noexcept { return port_; }
+
+    // Optional modeled impairment: drop the next outgoing GameCommandReceipt for a session.
+    void drop_next_receipt_for(SessionId session);
+
+    // Pump non-blocking accept/recv/framing/submit, run one host tick, send receipts & snapshots.
+    void pump_and_step(const SessionScheduler::StepCallback &stepSim = {}, bool pushSnapshots = true);
+
+    [[nodiscard]] std::size_t connected_peer_count() const noexcept;
+    [[nodiscard]] std::uint64_t total_bytes_in() const noexcept;
+    [[nodiscard]] std::uint64_t total_bytes_out() const noexcept;
+
+  private:
+    struct Impl;
+    Impl *impl_{nullptr};
+    std::uint16_t port_{0};
+};
+
+// Blocking/timed Windows loopback TCP client speaking the exact SessionScheduler wire protocol.
+class SessionLoopbackClient {
+  public:
+    SessionLoopbackClient();
+    ~SessionLoopbackClient();
+
+    SessionLoopbackClient(const SessionLoopbackClient &) = delete;
+    SessionLoopbackClient &operator=(const SessionLoopbackClient &) = delete;
+
+    [[nodiscard]] bool connect_to(std::string_view host, std::uint16_t port);
+    void disconnect();
+
+    [[nodiscard]] std::optional<ControlGrant> join(std::uint64_t inviteToken, std::string_view displayName,
+                                                   int timeoutMs = 4000);
+    [[nodiscard]] std::optional<ControlGrant> resume(SessionId session, std::uint64_t resumeToken,
+                                                     int timeoutMs = 4000);
+    [[nodiscard]] bool send_command(const GameCommandEnvelope &env);
+    [[nodiscard]] std::optional<WireFrame> recv_frame(int timeoutMs = 2000);
+
+  private:
+    struct Impl;
+    Impl *impl_{nullptr};
+};
+
+#endif
+
+} // namespace birch::net

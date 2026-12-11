@@ -16,7 +16,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <chrono>
 #include <iostream>
+#include <thread>
 #include <stdexcept>
 
 namespace bittitan {
@@ -1079,6 +1081,53 @@ int main(int argc, char **argv) {
                       << (discord.configured() ? "discord+guest" : "guest") << "\n";
             return 0;
         }
+#ifdef _WIN32
+        if (argc >= 3 && option == "--coop-host") {
+            const auto reqPort = static_cast<std::uint16_t>(std::stoi(argv[2]));
+            const int maxTicks = argc >= 4 ? std::stoi(argv[3]) : 360;
+            BitTitanPilotCoopHost host;
+            const auto inv = host.issue_match_invite(2, 7200);
+            birch::net::SessionLoopbackServer server(
+                host.scheduler(),
+                [&](std::uint64_t tok, const std::string &name) { return host.join_pilot(tok, name); },
+                [&](birch::net::SessionId sid) { return host.build_wire_snapshot(sid); });
+            if (!server.listen(reqPort)) {
+                std::cerr << "BitTitan --coop-host: failed to bind port " << reqPort << "\n";
+                return 3;
+            }
+            const auto ref = birch::identity::encode_opaque_invite({"127.0.0.1", server.port(), inv.token});
+            std::cout << "BitTitan " BITTITAN_VERSION " coop-host listening=127.0.0.1:" << server.port()
+                      << " invite=" << ref << std::endl;
+            for (int t = 0; t < maxTicks; ++t) {
+                server.pump_and_step([&](birch::GrowthTick) {
+                    const_cast<Game &>(host.game()).step_coop_60hz();
+                });
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            }
+            return 0;
+        }
+        if (argc == 3 && option == "--coop-join") {
+            const auto ref = birch::identity::decode_opaque_invite(argv[2]);
+            if (!ref) {
+                std::cerr << "BitTitan --coop-join: invalid invite URI\n";
+                return 2;
+            }
+            birch::identity::GuestIdentityProvider guest("Pilot");
+            birch::net::SessionLoopbackClient client;
+            if (!client.connect_to(ref->host, ref->port)) {
+                std::cerr << "BitTitan --coop-join: connect failed\n";
+                return 3;
+            }
+            const auto grant = client.join(ref->inviteToken, guest.current_identity()->displayName);
+            if (!grant) {
+                std::cerr << "BitTitan --coop-join: admission rejected\n";
+                return 4;
+            }
+            std::cout << "BitTitan " BITTITAN_VERSION " coop-joined session=" << grant->session.value
+                      << " actor=" << grant->actorId << " rev=" << grant->snapshotRevision << "\n";
+            return 0;
+        }
+#endif
         const bool record = argc == 3 && option == "--record";
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || record || sweep);
