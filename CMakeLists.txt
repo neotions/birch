@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${CMAKE_CURRENT_LIST_DIR}/cmake/AppleDeployment.cmake")
-project(birch VERSION 0.5.8.4 LANGUAGES C CXX)
+project(birch VERSION 0.5.8.5 LANGUAGES C CXX)
 set(BIRCH_RELEASE_VERSION "${PROJECT_VERSION}-alpha")
 set(BIRCH_HUD_VERSION "Birch ${PROJECT_VERSION} Alpha")
 set(CMAKE_CXX_STANDARD 20)
@@ -66,7 +66,7 @@ target_link_libraries(world_playtest PRIVATE birch_demo_realms birch_render birc
 # Dangerous Cavern owns its world and release. The native host is shared; the
 # standalone target cannot enter the Birch Demo picker or mount a demo world.
 if(NOT EMSCRIPTEN)
-  set(BIRCH_CAVERN_VERSION "0.0.5.1")
+  set(BIRCH_CAVERN_VERSION "0.1.1")
   add_library(birch_cavern_world games/dangerous_cavern/world.cpp)
   target_link_libraries(birch_cavern_world PUBLIC birch_world)
   birch_target_options(birch_cavern_world)
@@ -131,7 +131,7 @@ if(TARGET dangerous_cavern)
     DEPENDS birch_pack_cavern
     COMMENT "Baking Dangerous Cavern's packed world" VERBATIM)
   add_custom_target(dangerous_cavern_pack DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp")
-  set(cavern_dungeon_pack "$<TARGET_FILE_DIR:dangerous_cavern>/world-packs/cavern-dungeon.birchpack")
+  set(cavern_dungeon_pack "$<TARGET_FILE_DIR:dangerous_cavern>/world-packs/cavern-vertical.birchpack")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp"
     COMMAND birch_pack_dungeon "${cavern_dungeon_pack}"
     COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp"
@@ -217,8 +217,8 @@ if(BUILD_TESTING)
   if(TARGET dangerous_cavern)
     add_executable(dangerous_cavern_tests tests/dangerous_cavern_tests.cpp tests/cavern_encounter_tests.cpp tests/cavern_dungeon_reward_tests.cpp tests/cavern_layout_tests.cpp)
     target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_demo_realms birch_save GTest::gtest_main)
-    target_compile_definitions(dangerous_cavern_tests PRIVATE BIRCH_CAVERN_TEST_PACK="${cavern_pack}")
-    add_dependencies(dangerous_cavern_tests dangerous_cavern_pack)
+    target_compile_definitions(dangerous_cavern_tests PRIVATE BIRCH_CAVERN_TEST_PACK="${cavern_pack}" BIRCH_CAVERN_DUNGEON_TEST_PACK="${cavern_dungeon_pack}")
+    add_dependencies(dangerous_cavern_tests dangerous_cavern_pack cavern_dungeon_pack)
     birch_target_options(dangerous_cavern_tests)
     gtest_discover_tests(dangerous_cavern_tests)
   endif()
@@ -313,10 +313,20 @@ if(TARGET dangerous_cavern)
     DESTINATION games/birch_demo/audio COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   install(DIRECTORY games/birch_demo/textures DESTINATION games/birch_demo
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
+  install(FILES games/dangerous_cavern/audio/wand-flux.wav games/dangerous_cavern/audio/wand-ice.wav
+    games/dangerous_cavern/audio/wand-fire.wav games/dangerous_cavern/audio/music-town.wav
+    games/dangerous_cavern/audio/music-woods.wav games/dangerous_cavern/audio/music-dungeon.wav
+    games/dangerous_cavern/audio/enemy-giant.wav games/dangerous_cavern/audio/enemy-burrower.wav games/dangerous_cavern/audio/enemy-spore.wav games/dangerous_cavern/audio/enemy-shade.wav games/dangerous_cavern/audio/enemy-lightning.wav games/dangerous_cavern/audio/player-hurt.wav
+    DESTINATION games/dangerous_cavern/audio
+    COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   install(DIRECTORY games/dangerous_cavern/textures DESTINATION games/dangerous_cavern
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
   install(FILES games/dangerous_cavern/README.md games/dangerous_cavern/WORLD_DESIGN.md LICENSE docs/THIRD_PARTY_NOTICES.md
     DESTINATION . COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   install(DIRECTORY third_party/licenses DESTINATION third_party
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+endif()
+
+if(WIN32)
+  add_subdirectory(games/kilnfall)
 endif()

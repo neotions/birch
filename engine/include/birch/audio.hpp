@@ -25,6 +25,7 @@ struct AudioLoopAsset {
 struct AudioActionAsset {
     SoundCue slot;
     std::filesystem::path wav;
+    float range{}; // Positive metres enables spatial playback; zero stays centered.
 };
 
 struct AudioLevels {
@@ -91,6 +92,7 @@ class AudioMixer {
     std::array<SoundEvent, 128> events_{};
     std::atomic<std::uint32_t> read_{}, write_{};
     std::array<ClipBank, static_cast<std::size_t>(SoundCue::count)> clips_{};
+    std::array<float, static_cast<std::size_t>(SoundCue::count)> actionRanges_{};
     std::array<AudioLoopAsset, kAudioLoopAssets> loops_{};
     std::array<Voice, kAudioVoices> voices_{};
     Control current_{};

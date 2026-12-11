@@ -1,0 +1,26 @@
+#pragma once
+
+#include "birch/audio.hpp"
+
+namespace kilnfall {
+class Game;
+
+class Sound {
+  public:
+    explicit Sound(const std::filesystem::path &assets, bool playback);
+    void step(const Game &game, bool paused = false);
+    void new_run() {
+        ++session_;
+    }
+    bool check();
+    birch::AudioLevels levels{.master = .75F, .effects = .67F, .ambience = .35F};
+    void render(std::span<float> pcm) {
+        mixer_.render(pcm);
+    }
+
+  private:
+    std::uint64_t session_{1};
+    birch::AudioMixer mixer_;
+    std::unique_ptr<birch::AudioDevice> device_;
+};
+} // namespace kilnfall

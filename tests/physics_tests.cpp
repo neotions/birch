@@ -335,6 +335,61 @@ void voxel_collision_materials_and_edits() {
     advance(motor, 120, {{1, 0, 0}, false});
     require(motor.position().x > 8, "removed collision section no longer blocks motion");
 }
+void shared_slide() {
+    PhysicsWorld world;
+    floor(world);
+    const MotorConfig tune{};
+    const MotorInput sprint{.direction = {1.F, 0.F, 0.F}, .sprint = true};
+    auto request = sprint;
+    request.slide_pressed = true;
+    const auto horizontal_speed = [](const CharacterMotor &m) {
+        return std::hypot(m.velocity().x, m.velocity().z);
+    };
+
+    CharacterMotor m(world, tune, {0.F, 0.F, 0.F}, SlideConfig{});
+    m.fixed_step(request);
+    require(!m.sliding() && !m.lowered(), "standing still cannot start a slide");
+    advance(m, 52, sprint);
+    const auto entry = horizontal_speed(m);
+    m.fixed_step(request);
+    require(m.sliding() && m.lowered(), "sprint edge lowers and starts slide");
+    const auto boost = horizontal_speed(m);
+    near(boost, entry * 1.12F, .05F, "sprint entry raises speed by a bounded 12%");
+    // Even erroneous consecutive edge requests must not stack an active boost.
+    advance(m, 7, request);
+    const auto exit = horizontal_speed(m);
+    require(exit < boost && exit > entry, "slide sheds speed on repeated requests");
+    auto jump = sprint;
+    jump.jump_pressed = true;
+    m.fixed_step(jump);
+    require(!m.sliding() && !m.lowered() && m.velocity().y > 2.F, "slide jump restores standing");
+    near(horizontal_speed(m), exit, .05F, "slide jump inherits actual horizontal speed");
+    m.fixed_step(request);
+    require(!m.sliding(), "airborne input cannot rearm a ground slide");
+    advance(m, 104, sprint);
+    m.fixed_step(request);
+    require(m.sliding(), "landing and sprinting rearms slide");
+
+    CharacterMotor unchanged(world, tune, {0.F, 0.F, 3.F});
+    advance(unchanged, 60, sprint);
+    unchanged.fixed_step(request);
+    require(!unchanged.sliding() && !unchanged.lowered(), "slide is opt-in");
+    near(horizontal_speed(unchanged), entry, .05F, "opt-out sprint speed is unchanged");
+
+    const auto roof = box({2.6F, 1.28F, -1.F}, {8.4F, 3.F, 1.F}, {1,0,0});
+    require(world.set_section_mesh(roof), "setup low test roof");
+    CharacterMotor tunnel(world, tune, {-2.F, 0.F, 0.F}, SlideConfig{});
+    advance(tunnel, 48, sprint);
+    require(tunnel.position().x > .1F && tunnel.position().x < 2.1F, "sprint run-up stays before roof");
+    tunnel.fixed_step(request);
+    require(tunnel.sliding(), "slide starts before the tunnel");
+    advance(tunnel, 80, sprint);
+    require(tunnel.position().x > 3.F && tunnel.position().x < 8.F, "low body travels under roof");
+    require(tunnel.lowered() && !tunnel.sliding(), "rooftop blocks standing after slide expires");
+    advance(tunnel, 180, sprint);
+    require(tunnel.position().x > 9.F && !tunnel.lowered(), "stand resumes once roof is clear");
+    std::cout << "shared slide: " << entry << " to " << boost << " m/s, sprint/jump/rearm/headroom passed\n";
+}
 void repeatability_and_invalid_values() {
     const Vec3 slow = render_rate_run(1.0 / 30.0);
     const Vec3 normal = render_rate_run(1.0 / 60.0);
@@ -373,6 +428,7 @@ int main() {
         coyote_and_revision();
         voxel_collision_materials_and_edits();
         repeatability_and_invalid_values();
+        shared_slide();
         std::cout << "physics tests passed: floor, acceleration, braking, jump, buffer, coyote, "
                      "seam, wall, step, slopes, ceiling, teleport, camera, revision, voxel "
                      "solidity/edit integration, render cadence\n";

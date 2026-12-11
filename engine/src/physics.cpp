@@ -373,24 +373,48 @@ Vec3 PhysicsWorld::camera_sweep(Vec3 pivot, Vec3 desired, float radius) const {
     return pivot + delta * fraction;
 }
 
+namespace {
+void validate_slide(const SlideConfig &s, const MotorConfig &c) {
+    const auto between = [](float x, float lo, float hi) { return x >= lo && x <= hi; };
+    if (!(s.height > 2.F * c.radius && s.height < c.standing_height) ||
+        !between(s.step_height, 0.F, c.step_height) ||
+        !between(s.entry_speed, .05F, 1.F) || !between(s.entry_boost, 1.F, 1.35F) ||
+        !between(s.stop_speed, .01F, s.entry_speed) || !between(s.drag, .05F, 100.F) ||
+        !between(s.steering, 0.F, 20.F) || !between(s.duration, .03F, 2.F) ||
+        !between(s.low_walk_speed, .05F, 1.F))
+        throw std::invalid_argument("Invalid motor slide config");
+}
+
+JPH::RefConst<JPH::Shape> motor_shape(const MotorConfig &config, float height) {
+    JPH::RefConst<JPH::Shape> body;
+    if (config.flat_foot)
+        body = new JPH::CylinderShape(.5F * height, config.radius, .012F);
+    else
+        body = new JPH::CapsuleShape(.5F * height - config.radius, config.radius);
+    return new JPH::RotatedTranslatedShape(JPH::Vec3(0, .5F * height, 0),
+                                          JPH::Quat::sIdentity(), body);
+}
+} // namespace
+
 struct CharacterMotor::Impl {
     PhysicsWorld::Impl &world;
     MotorConfig config;
+    std::optional<SlideConfig> slide;
+    JPH::RefConst<JPH::Shape> tall_shape, low_shape;
     JPH::Ref<JPH::CharacterVirtual> character;
+    float slide_remaining{};
+    bool low{};
+    bool slide_armed{true};
     float coyote_remaining{0};
     float buffer_remaining{0};
     bool on_ground{false};
 
-    Impl(PhysicsWorld::Impl &w, const MotorConfig &c, Vec3 feet) : world(w), config(c) {
-        JPH::RefConst<JPH::Shape> body;
-        if (c.flat_foot)
-            body = new JPH::CylinderShape(.5F * c.standing_height, c.radius, .012F);
-        else
-            body = new JPH::CapsuleShape(0.5F * c.standing_height - c.radius, c.radius);
-        JPH::RefConst<JPH::Shape> shape = new JPH::RotatedTranslatedShape(
-            JPH::Vec3(0, 0.5F * c.standing_height, 0), JPH::Quat::sIdentity(), body);
+    Impl(PhysicsWorld::Impl &w, const MotorConfig &c, Vec3 feet, std::optional<SlideConfig> s)
+        : world(w), config(c), slide(s), tall_shape(motor_shape(c, c.standing_height)) {
+        if (slide)
+            low_shape = motor_shape(c, slide->height);
         JPH::CharacterVirtualSettings settings;
-        settings.mShape = shape;
+        settings.mShape = tall_shape;
         settings.mMaxSlopeAngle = JPH::DegreesToRadians(c.max_slope_deg);
         settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -c.radius);
         settings.mEnhancedInternalEdgeRemoval = true;
@@ -405,29 +429,43 @@ struct CharacterMotor::Impl {
                                    world.allocator);
         on_ground = character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
     }
-    bool clearance(Vec3 feet) const {
+    bool set_low(bool wanted) {
+        if (low == wanted)
+            return true;
+        const auto *shape = wanted ? low_shape.GetPtr() : tall_shape.GetPtr();
+        if (!character->SetShape(shape, .005F, world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
+                                 world.system.GetDefaultLayerFilter(character_layer), {}, {}, world.allocator))
+            return false;
+        low = wanted;
+        return true;
+    }
+    [[nodiscard]] float height() const noexcept { return low ? slide->height : config.standing_height; }
+    bool clearance(Vec3 feet, const JPH::Shape *shape, float height) const {
         // Capsule geometry is shifted up by CharacterVirtual's padding. Permit
         // tiny contact error at an authored floor; reject real penetration.
         const auto com = JPH::RMat44::sTranslation(
-            jolt_position(feet) + character->GetShape()->GetCenterOfMass() +
+            jolt_position(feet) + shape->GetCenterOfMass() +
             JPH::Vec3(0, character->GetCharacterPadding(), 0));
         JPH::CollideShapeSettings settings;
         settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
         JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-        world.system.GetNarrowPhaseQuery().CollideShape(character->GetShape(), JPH::Vec3::sOne(),
+        world.system.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(),
                                                         com, settings, jolt_position(feet),
                                                         collector);
         for (const auto &hit : collector.mHits)
             if (hit.mPenetrationDepth > 0.005F)
                 return false;
-        return !world.center_inside_terrain(feet + Vec3{0, 0.5F * config.standing_height, 0});
+        return !world.center_inside_terrain(feet + Vec3{0, .5F * height, 0});
     }
 };
 
-CharacterMotor::CharacterMotor(PhysicsWorld &world, const MotorConfig &config, Vec3 feet) {
+CharacterMotor::CharacterMotor(PhysicsWorld &world, const MotorConfig &config, Vec3 feet,
+                               std::optional<SlideConfig> slide) {
     validate_config(config);
+    if (slide)
+        validate_slide(*slide, config);
     check_position(feet);
-    impl_ = std::make_unique<Impl>(*world.impl_, config, feet);
+    impl_ = std::make_unique<Impl>(*world.impl_, config, feet, slide);
     if (!teleport(feet))
         throw std::invalid_argument("motor spawn capsule overlaps solid terrain");
 }
@@ -443,10 +481,25 @@ Vec3 CharacterMotor::velocity() const {
 bool CharacterMotor::grounded() const {
     return impl_->on_ground;
 }
+bool CharacterMotor::sliding() const noexcept { return impl_->slide_remaining > 0.F; }
+bool CharacterMotor::lowered() const noexcept { return impl_->low; }
+float CharacterMotor::height() const noexcept { return impl_->height(); }
 bool CharacterMotor::teleport(Vec3 feet) {
     check_position(feet);
-    if (!impl_->clearance(feet))
-        return false;
+    auto &m = *impl_;
+    if (!m.clearance(feet, m.tall_shape.GetPtr(), m.config.standing_height)) {
+        if (!m.low || !m.clearance(feet, m.low_shape.GetPtr(), m.height()))
+            return false;
+    } else if (m.low) {
+        // Refit only after checking the destination. The old pose may be under
+        // a low roof, so it cannot authorize a standing transition there.
+        m.character->SetShape(m.tall_shape.GetPtr(), std::numeric_limits<float>::max(),
+                              m.world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
+                              m.world.system.GetDefaultLayerFilter(character_layer), {}, {}, m.world.allocator);
+        m.low = false;
+    }
+    m.slide_remaining = 0.F;
+    m.slide_armed = !m.low;
     impl_->character->SetPosition(jolt_position(feet));
     impl_->character->SetLinearVelocity(JPH::Vec3::sZero());
     impl_->buffer_remaining = 0.0F;
@@ -518,11 +571,53 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
                         static_cast<float>(input.direction.z * input_scale));
     const bool steering = direction.LengthSq() > 1.0e-8F;
     JPH::Vec3 horizontal(v.GetX(), 0, v.GetZ());
-    if (supported || steering || swimming) {
-        const float pace = medium.speed_scale == 1.F
-                               ? (input.sprint ? 1.45F : medium.walk_scale)
-                               : medium.speed_scale;
-        const JPH::Vec3 difference = direction * (c.max_speed * pace * medium.move_multiplier) - horizontal;
+    const float pace = medium.speed_scale == 1.F
+                           ? (input.sprint ? 1.45F : medium.walk_scale)
+                           : medium.speed_scale;
+    bool slide_path = false;
+    if (m.slide) {
+        const auto &s = *m.slide;
+        const auto speed = horizontal.Length();
+        const float desired = c.max_speed * pace * medium.move_multiplier;
+        const bool travel_allowed = medium.slide_allowed && !swimming;
+        const bool wants_jump = m.buffer_remaining > 0.F;
+        const bool entering = travel_allowed && supported && !wants_jump && m.slide_armed &&
+            !m.low && input.slide_pressed && input.sprint && steering &&
+            speed >= desired * s.entry_speed && speed <= desired + .08F &&
+            direction.Dot(horizontal) > speed * .28F && m.set_low(true);
+        if (entering) {
+            m.slide_armed = false;
+            m.slide_remaining = s.duration;
+            horizontal *= s.entry_boost;
+        }
+        if (m.slide_remaining > 0.F) {
+            // Slide jump inherits the actual flat velocity, not a new sprint
+            // target. Once airborne, ordinary input regains steering.
+            slide_path = travel_allowed && supported;
+            if (!travel_allowed || !supported || speed < c.max_speed * s.stop_speed || wants_jump)
+                m.slide_remaining = 0.F;
+            else {
+                m.slide_remaining = std::max(0.F, m.slide_remaining - dt);
+                if (!entering) {
+                    const auto heading = horizontal.NormalizedOr(JPH::Vec3::sZero());
+                    const auto blend = steering ? std::min(1.F, s.steering * dt) : 0.F;
+                    const auto aim = direction.NormalizedOr(heading);
+                    const auto steered = (heading + (aim - heading) * blend).NormalizedOr(heading);
+                    horizontal = steered * std::max(0.F, speed - s.drag * dt);
+                }
+            }
+        }
+        if (m.low && m.slide_remaining <= 0.F && !entering)
+            (void)m.set_low(false);
+        // Rearm on a real grounded run step within the base sprint envelope;
+        // repeatedly tapping the slide key cannot add boosts to surplus speed.
+        if (travel_allowed && supported && !m.low && !slide_path && steering &&
+            speed <= desired + .08F)
+            m.slide_armed = true;
+    }
+    if (!slide_path && (supported || steering || swimming)) {
+        const JPH::Vec3 difference = direction * (c.max_speed * (m.low && !swimming ? m.slide->low_walk_speed : pace) *
+                          medium.move_multiplier) - horizontal;
         const float acceleration = swimming    ? 6.F
                                    : supported ? (steering ? c.ground_acceleration : c.braking)
                                                : c.air_acceleration;
@@ -565,13 +660,14 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     }
     m.character->SetLinearVelocity(horizontal + JPH::Vec3(0, vertical, 0));
     JPH::CharacterVirtual::ExtendedUpdateSettings settings;
-    settings.mWalkStairsStepUp = JPH::Vec3(0, c.step_height, 0);
+    const float step_height = m.low ? m.slide->step_height : c.step_height;
+    settings.mWalkStairsStepUp = JPH::Vec3(0, step_height, 0);
     settings.mWalkStairsMinStepForward = c.step_forward_min;
     // A short step can land on the steep lip. Probe across the capsule for
     // walkable support without advancing the player by that probe distance.
     settings.mWalkStairsStepForwardTest =
         std::max(settings.mWalkStairsStepForwardTest, paddedRadius);
-    settings.mStickToFloorStepDown = JPH::Vec3(0, -c.step_height, 0);
+    settings.mStickToFloorStepDown = JPH::Vec3(0, -step_height, 0);
     if (swimming || jumping || vertical > 0.0F)
         settings.mStickToFloorStepDown = JPH::Vec3::sZero();
     m.character->ExtendedUpdate(dt, JPH::Vec3(0, -c.gravity, 0), settings,
@@ -594,7 +690,7 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     // horizontal intent against contacts: stair traversal needs that intent.
     v = m.character->GetLinearVelocity();
     // Keep World stair intent through the steep-contact projection in ExtendedUpdate.
-    if (c.flat_foot && !rejected) {
+    if (c.flat_foot && !rejected && !slide_path) {
         v.SetX(horizontal.GetX());
         v.SetZ(horizontal.GetZ());
     }
@@ -606,6 +702,8 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         if (!contact.mHadCollision || contact.mWasDiscarded)
             continue;
         const float inward = v.Dot(contact.mContactNormal);
+        if (slide_path && inward < 0.F && std::abs(contact.mContactNormal.GetY()) < .45F)
+            v -= contact.mContactNormal * inward;
         if (inward < 0.0F && contact.mContactNormal.GetY() < -0.5F)
             v.SetY(0.0F);
     }

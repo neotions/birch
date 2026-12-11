@@ -1,0 +1,1136 @@
+#include "arena.hpp"
+#include "birch/content.hpp"
+#include "birch/path.hpp"
+#include "capture.hpp"
+#include "game.hpp"
+#include "pause.hpp"
+#include "record_store.hpp"
+#include "sound.hpp"
+#include "traversal_checks.hpp"
+#include "visuals.hpp"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <fstream>
+
+#include <algorithm>
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+
+namespace kilnfall {
+namespace {
+using Key = SDL_Scancode;
+
+class Controls {
+  public:
+    PauseMenu menu;
+    bool paused() const {
+        return menu.page != Screen::play;
+    }
+    bool running{true};
+    Input pending{};
+
+    void clear() {
+        pending = {};
+        held_.fill(false);
+        trigger_ = false;
+        focusing = false;
+    }
+    void key(Key code, bool down, Game &game, Sound &sound) {
+        if (!down) {
+            if (code >= 0 && code < SDL_SCANCODE_COUNT)
+                held_[static_cast<std::size_t>(code)] = false;
+            return;
+        }
+        if (code == SDL_SCANCODE_ESCAPE) {
+            menu.open(menu.page == Screen::pause ? Screen::play : Screen::pause);
+            clear();
+        } else if (code == SDL_SCANCODE_TAB) {
+            menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
+            clear();
+        } else if (menu.page == Screen::deploy) {
+            if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_5) {
+                game.deploy(static_cast<Chassis>(code - SDL_SCANCODE_1));
+                sound.new_run();
+                menu.open(Screen::play);
+                clear();
+            }
+        } else {
+            if (code >= 0 && code < SDL_SCANCODE_COUNT)
+                held_[static_cast<std::size_t>(code)] = true;
+            if (game.player().chassis == Chassis::pilot && code >= SDL_SCANCODE_1 &&
+                code <= SDL_SCANCODE_6)
+                pending.weapon = code - SDL_SCANCODE_1;
+            switch (code) {
+            case SDL_SCANCODE_LCTRL:
+            case SDL_SCANCODE_C:
+                pending.slide = true;
+                break;
+            case SDL_SCANCODE_V:
+                pending.toggleCamera = true;
+                break;
+            case SDL_SCANCODE_SPACE:
+                pending.jump = true;
+                break;
+            case SDL_SCANCODE_Q:
+                pending.ability[0] = true;
+                break;
+            case SDL_SCANCODE_E:
+                pending.ability[1] = true;
+                break;
+            case SDL_SCANCODE_F:
+                pending.ability[2] = true;
+                break;
+            case SDL_SCANCODE_G:
+                if (game.gauntlet()) {
+                    pending.restart = true;
+                    sound.new_run();
+                }
+                break;
+            case SDL_SCANCODE_R:
+                if (game.phase() == Phase::active)
+                    pending.reload = true;
+                else {
+                    pending.restart = true;
+                    sound.new_run();
+                }
+                break;
+            default:
+                break;
+            }
+        }
+    }
+    bool focusing{};
+    void trigger(bool down) {
+        trigger_ = down;
+        pending.fire |= down;
+    }
+    Input consume() {
+        Input input = pending;
+        pending = {};
+        input.forward = static_cast<float>(held_[SDL_SCANCODE_W] - held_[SDL_SCANCODE_S]);
+        input.right = static_cast<float>(held_[SDL_SCANCODE_D] - held_[SDL_SCANCODE_A]);
+        input.lift = static_cast<float>(held_[SDL_SCANCODE_SPACE] - held_[SDL_SCANCODE_LCTRL]);
+        input.sprint = held_[SDL_SCANCODE_LSHIFT] || held_[SDL_SCANCODE_RSHIFT];
+        input.fire |= trigger_;
+        input.focus = focusing;
+        return input;
+    }
+
+  private:
+    std::array<bool, SDL_SCANCODE_COUNT> held_{};
+    bool trigger_{};
+};
+
+void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &renderer,
+            stock::PreferencesStore &prefs) {
+    auto *window = renderer.window();
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        const bool wasSelecting = controls.paused();
+        if ((controls.menu.page == Screen::pause || controls.menu.page == Screen::settings) &&
+            event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+            event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
+            const auto before = prefs.current;
+            controls.menu.event(event, renderer, prefs);
+            auto &settings = prefs.current.settings;
+            if (before.settings.antialiasing != settings.antialiasing) {
+                try {
+                    renderer.set_antialiasing(settings.antialiasing);
+                } catch (const std::exception &error) {
+                    std::cerr << error.what() << '\n';
+                    settings.antialiasing = before.settings.antialiasing;
+                }
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                prefs.persist_changes(before);
+                apply_view_settings(game, sound, prefs.current);
+                sound.step(game, true);
+            }
+            if (controls.menu.startTraining) {
+                controls.menu.startTraining = false;
+                game.start_gauntlet();
+                sound.new_run();
+                controls.clear();
+            }
+            if (controls.menu.quit)
+                controls.running = false;
+        } else
+            switch (event.type) {
+            case SDL_EVENT_QUIT:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                controls.running = false;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                if (!controls.paused())
+                    controls.menu.open(Screen::pause);
+                controls.clear();
+                break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
+                if (!event.key.repeat)
+                    controls.key(event.key.scancode, event.type == SDL_EVENT_KEY_DOWN, game, sound);
+                break;
+            case SDL_EVENT_MOUSE_MOTION:
+                if (!controls.paused() && (!window || SDL_GetWindowRelativeMouseMode(window))) {
+                    controls.pending.yawDelta += event.motion.xrel * .0021F;
+                    controls.pending.pitchDelta -=
+                        event.motion.yrel * (prefs.current.settings.invertY ? -.0021F : .0021F);
+                }
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (!controls.paused() && event.button.button == SDL_BUTTON_LEFT)
+                    controls.trigger(event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+                if (!controls.paused() && event.button.button == SDL_BUTTON_RIGHT)
+                    controls.focusing = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                break;
+            default:
+                break;
+            }
+        if (wasSelecting != controls.paused()) {
+            if (window)
+                SDL_SetWindowRelativeMouseMode(window, !controls.paused());
+            if (controls.paused())
+                sound.step(game, true);
+        }
+    }
+}
+
+void check_controls(birch::Renderer &renderer, const std::filesystem::path &evidence = {},
+                    bool film = false) {
+    stock::PreferencesStore prefs({}, defaults());
+    prefs.current.settings.window = {renderer.width(), renderer.height()};
+    Arena arena;
+    upload_arena(renderer, arena);
+    Game game(arena);
+    Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "kilnfall-foundry-assets", false);
+    Controls keys;
+    for (auto key :
+         {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V, SDL_SCANCODE_Q,
+          SDL_SCANCODE_E, SDL_SCANCODE_F, SDL_SCANCODE_SPACE, SDL_SCANCODE_R})
+        keys.key(key, true, game, sound);
+    keys.trigger(true);
+    keys.trigger(false);
+    const auto first = keys.consume(), second = keys.consume();
+    if (!first.jump || !first.reload || !first.fire || !first.toggleCamera ||
+        first.ability != std::array{true, true, true} || second.forward != 1 || second.right != 1 ||
+        !second.sprint || second.jump || second.fire || second.toggleCamera ||
+        second.ability != std::array<bool, 3>{})
+        throw std::runtime_error("held and edge control routing");
+    for (auto key :
+         {SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5}) {
+        keys.key(SDL_SCANCODE_TAB, true, game, sound);
+        keys.key(key, true, game, sound);
+        if (keys.paused() || game.player().chassis != static_cast<Chassis>(key - SDL_SCANCODE_1) ||
+            game.player().firstPerson != (key == SDL_SCANCODE_5) || keys.consume().forward != 0)
+            throw std::runtime_error("chassis deploy control");
+    }
+    for (int i = 0; i < pilotSlots; ++i) {
+        keys.key(static_cast<Key>(SDL_SCANCODE_1 + i), true, game, sound);
+        game.step(keys.consume());
+        if (game.player().selected != i)
+            throw std::runtime_error("pilot slot key");
+    }
+    // Exercise the same SDL event drain and fixed-tick controls as interactive play,
+    // using a private event queue and no desktop window or system input injection.
+    if (!SDL_InitSubSystem(SDL_INIT_EVENTS))
+        throw std::runtime_error(SDL_GetError());
+    const auto sendKey = [&](Key code, bool down) {
+        SDL_Event ev{};
+        ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        ev.key.scancode = code;
+        ev.key.down = down;
+        if (!SDL_PushEvent(&ev))
+            throw std::runtime_error(SDL_GetError());
+    };
+    const auto sendButton = [&](Uint8 button, bool down) {
+        SDL_Event ev{};
+        ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        ev.button.button = button;
+        if (!SDL_PushEvent(&ev))
+            throw std::runtime_error(SDL_GetError());
+    };
+    int movieTick = -1;
+    std::ofstream movieAudio;
+    if (film) {
+        std::filesystem::create_directories(evidence);
+        movieAudio.open(evidence / "audio.f32", std::ios::binary);
+    }
+    double runDistance = 0;
+    const auto tick = [&]() {
+        events(keys, game, sound, renderer, prefs);
+        if (!keys.paused()) {
+            const auto feet = game.player().feet;
+            game.step(keys.consume());
+            if (game.gauntlet() && game.score().started >= 0) {
+                auto delta = game.player().feet - feet;
+                runDistance += std::hypot(delta.x, delta.z);
+            } else
+                runDistance = 0;
+        }
+        if (movieTick >= 0) {
+            sound.step(game);
+            std::array<float, 1600> pcm{};
+            sound.render(pcm);
+            movieAudio.write(reinterpret_cast<const char *>(pcm.data()), sizeof(pcm));
+            if (!movieAudio)
+                throw std::runtime_error("course movie audio write");
+            if ((movieTick % 2) == 0) {
+                auto view = game.camera();
+                birch::DrawList world, alpha, ui, weapon;
+                draw_game(game, view, world, alpha, ui, weapon, renderer.width(),
+                          renderer.height());
+                present(renderer, game, view, world, alpha, ui, weapon);
+                char name[32];
+                std::snprintf(name, sizeof(name), "frame-%05d.bmp", movieTick / 2);
+                renderer.capture(evidence / name);
+            }
+            ++movieTick;
+        }
+    };
+    const auto tap = [&](Key k) {
+        sendKey(k, true);
+        sendKey(k, false);
+    };
+    const auto deploy = [&](Key k) {
+        tap(SDL_SCANCODE_TAB);
+        tap(k);
+        tick();
+    };
+    for (int i = 0; i < pilotSlots; ++i) {
+        deploy(SDL_SCANCODE_5);
+        tap(static_cast<Key>(SDL_SCANCODE_1 + i));
+        sendButton(SDL_BUTTON_RIGHT, true);
+        for (int t = 0; t < 55; ++t)
+            tick();
+        if (game.player().selected != i || game.camera().fov_deg >= 72.F)
+            throw std::runtime_error("SDL pilot switch/focus");
+        sendButton(SDL_BUTTON_LEFT, true);
+        sendButton(SDL_BUTTON_LEFT, false);
+        tick();
+        if (!game.sounds().primary || game.player().ammo != game.magazine() - 1)
+            throw std::runtime_error("SDL pilot fire");
+        tap(SDL_SCANCODE_R);
+        tick();
+        if (!game.player().reloadTicks)
+            throw std::runtime_error("SDL pilot reload press");
+        for (int t = 0; t < game.reload_duration(); ++t)
+            tick();
+        if (game.player().ammo != game.magazine())
+            throw std::runtime_error("SDL pilot reload completion");
+        sendButton(SDL_BUTTON_RIGHT, false);
+        tick();
+    }
+    deploy(SDL_SCANCODE_4);
+    sendKey(SDL_SCANCODE_W, true);
+    sendKey(SDL_SCANCODE_SPACE, true);
+    for (int t = 0; t < 100; ++t)
+        tick();
+    if (game.player().flight.grounded || game.player().flight.position.y < 3.F)
+        throw std::runtime_error("SDL takeoff");
+    sendKey(SDL_SCANCODE_SPACE, false);
+    sendKey(SDL_SCANCODE_W, false);
+    sendKey(SDL_SCANCODE_D, true);
+    for (int t = 0; t < 55; ++t)
+        tick();
+    if (game.player().flight.bank > -.2F)
+        throw std::runtime_error("SDL bank");
+    sendKey(SDL_SCANCODE_D, false);
+    tap(SDL_SCANCODE_V);
+    tick();
+    if (!game.player().firstPerson)
+        throw std::runtime_error("SDL aircraft cockpit");
+    const auto expect = [](bool ok, const char *why) {
+        if (!ok)
+            throw std::runtime_error(why);
+    };
+    auto snap = [&](const std::string &name) {
+        if (evidence.empty())
+            return;
+        std::filesystem::create_directories(evidence);
+        auto cam = game.camera();
+        birch::DrawList scene, alpha, ui, fg;
+        draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height(),
+                  keys.menu.page == Screen::deploy);
+        if (keys.menu.page == Screen::pause || keys.menu.page == Screen::settings) {
+            ui.vertices.clear();
+            keys.menu.draw(ui, renderer, prefs.current);
+        }
+        present(renderer, game, cam, scene, alpha, ui, fg);
+        renderer.capture(evidence / (name + ".bmp"));
+    };
+    // All course inputs go through the same event drain and movement tick as a desktop run.
+    auto mouse = [&](float yaw, float pitch) {
+        const auto &p = game.player();
+        SDL_Event event{};
+        event.type = SDL_EVENT_MOUSE_MOTION;
+        event.motion.xrel = std::remainder(p.yaw - yaw, 6.2831853F) / .0021F;
+        event.motion.yrel = (p.pitch - pitch) / .0021F;
+        if (!SDL_PushEvent(&event))
+            throw std::runtime_error(SDL_GetError());
+    };
+    const auto reviewGrips = [&](bool training) {
+        if (evidence.empty() || film)
+            return;
+        const auto advance = [&](int n) {
+            while (n-- > 0)
+                tick();
+        };
+        for (int slot = 0; slot < pilotSlots; ++slot) {
+            if (training) {
+                tap(SDL_SCANCODE_G);
+                tick();
+            } else
+                deploy(SDL_SCANCODE_5);
+            const std::string prefix = std::string(training ? "gauntlet" : "mission") + "-grip-" +
+                                       std::to_string(slot + 1) + "-";
+            tap(static_cast<Key>(SDL_SCANCODE_1 + (slot + 1) % pilotSlots));
+            advance(48);
+            tap(static_cast<Key>(SDL_SCANCODE_1 + slot));
+            tick();
+            const int equip = pilot_gun(slot).equip;
+            advance(equip / 4);
+            snap(prefix + "stow");
+            advance(equip / 2);
+            snap(prefix + "draw");
+            advance(equip);
+            snap(prefix + "idle");
+            sendButton(SDL_BUTTON_RIGHT, true);
+            advance(4);
+            snap(prefix + "aiming");
+            advance(30);
+            snap(prefix + "aimed");
+            sendButton(SDL_BUTTON_LEFT, true);
+            sendButton(SDL_BUTTON_LEFT, false);
+            tick();
+            expect(game.sounds().primary, "grip check dry shot");
+            snap(prefix + "kick");
+            float strongest = 0;
+            for (int sample = 0; sample < 8; ++sample) {
+                const float shoulder = game.player().kick.phase();
+                if (shoulder > strongest) {
+                    strongest = shoulder;
+                    snap(prefix + "shoulder");
+                }
+                tick();
+            }
+            sendButton(SDL_BUTTON_RIGHT, false);
+            advance(14);
+            tap(SDL_SCANCODE_R);
+            tick();
+            const int duration = game.reload_duration();
+            expect(game.player().reloadTicks > 0, "grip check reload");
+            advance(duration * 4 / 10);
+            snap(prefix + "reload");
+            advance(duration * 47 / 100);
+            snap(prefix + "reseat");
+        }
+    };
+    reviewGrips(false);
+    // Compare identical flat sprint inputs with the shipping 0.2.1 motor profile.
+    {
+        birch::MotorConfig old;
+        old.radius = .36F;
+        old.standing_height = 1.72F;
+        old.max_speed = 7.4F;
+        old.jump_height = 1.35F;
+        old.gravity = 29;
+        old.ground_acceleration = 38;
+        old.air_acceleration = 19;
+        birch::CharacterMotor previous(arena.physics(), old, Arena::player_spawn());
+        float start = 0, oldRange = 0;
+        for (int t = 0; t < 150; ++t) {
+            if (t == 44)
+                start = previous.position().z;
+            previous.fixed_step({{0, 0, -1}, t == 44, true}, stepSeconds);
+            if (t > 45 && previous.grounded()) {
+                oldRange = start - previous.position().z;
+                break;
+            }
+        }
+        float single = 0;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            deploy(SDL_SCANCODE_5);
+            sendKey(SDL_SCANCODE_W, true);
+            sendKey(SDL_SCANCODE_LSHIFT, true);
+            for (int i = 0; i < 44; ++i)
+                tick();
+            const float initial = game.player().feet.z;
+            tap(SDL_SCANCODE_SPACE);
+            tick();
+            for (int i = 1; i < 150 && game.player().airborne; ++i) {
+                if (attempt && (i == 30 || i == 35))
+                    tap(SDL_SCANCODE_SPACE);
+                float vy = game.player().velocity.y;
+                tick();
+                if (attempt && i == 30)
+                    expect(game.player().traversal.airJumpUsed && game.player().velocity.y > vy + 6,
+                           "air jump not applied");
+                if (attempt && i == 35)
+                    expect(game.player().velocity.y < vy, "third jump accepted");
+            }
+            float range = initial - game.player().feet.z;
+            if (!attempt)
+                single = range;
+            expect(!game.player().airborne &&
+                       (attempt ? range > single + 3.F : range > oldRange + 1.F),
+                   "horizontal jump reach");
+            std::cout << "PASS pilot " << (attempt ? "double" : "single") << " reach " << range
+                      << " m, previous single " << oldRange << " m\n";
+            tick();
+            expect(!game.player().traversal.airJumpUsed, "air jump did not rearm on landing");
+        }
+        float prior = 100.F;
+        for (int i = 0; i < 3; ++i) {
+            deploy(static_cast<Key>(SDL_SCANCODE_1 + i));
+            sendKey(SDL_SCANCODE_W, true);
+            sendKey(SDL_SCANCODE_LSHIFT, true);
+            for (int j = 0; j < 51; ++j)
+                tick();
+            tap(SDL_SCANCODE_SPACE);
+            float launch = 0, peak = 0;
+            int delay = 0;
+            for (int t = 0; t < 110; ++t) {
+                float beforeZ = game.player().feet.z;
+                tick();
+                auto &p = game.player();
+                if (!delay && p.velocity.y > 2) {
+                    delay = t + 1;
+                    launch = beforeZ;
+                }
+                peak = std::max(peak, p.feet.y);
+                if (delay && !p.airborne && t > delay + 1)
+                    break;
+            }
+            float range = launch - game.player().feet.z;
+            expect(delay == 6 + 3 * i && peak > .85F && range > 1.2F && range < prior,
+                   "walker jump profile");
+            prior = range;
+            std::cout << "PASS " << frame(game.player().chassis).name << " jump delay " << delay
+                      << " ticks, peak " << peak << " m, reach " << range << " m\n";
+        }
+    }
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(game.gauntlet() && game.player().chassis == Chassis::pilot && !keys.paused(),
+           "Gauntlet menu entry");
+    reviewGrips(true);
+    measure_gauntlet(game, sendKey, tap, tick);
+    const auto feedback = [&](int slot, const std::string &name) {
+        tap(SDL_SCANCODE_G);
+        tick();
+        tap(static_cast<Key>(SDL_SCANCODE_1 + slot));
+        mouse(0, .26F);
+        for (int j = 0; j < 40; ++j)
+            tick();
+        const auto before = game.camera();
+        Sound mix(birch::path_from_utf8(SDL_GetBasePath()) / "kilnfall-foundry-assets", false);
+        std::vector<float> pcm;
+        auto collect = [&] {
+            mix.step(game);
+            std::array<float, 1600> block{};
+            mix.render(block);
+            pcm.insert(pcm.end(), block.begin(), block.end());
+        };
+        for (int j = 0; j < 8; ++j) {
+            tick();
+            collect();
+        }
+        sendButton(SDL_BUTTON_LEFT, true);
+        sendButton(SDL_BUTTON_LEFT, false);
+        tick();
+        collect();
+        expect(game.sounds().primary && game.tracers().size() == 1, "first visible round");
+        auto after = game.camera();
+        const float kick = std::asin(normalized(after.target - after.eye).y) -
+                           std::asin(normalized(before.target - before.eye).y);
+        const auto &tracer = game.tracers().front();
+        auto [a, b] = tracer.segment();
+        expect(length(a - tracer.from) < 1.9F && length(b - a) < 1.2F && length(b - a) > .25F &&
+                   tracer.width > .02F,
+               "short first-frame tracer");
+        snap(name + "-first-shot");
+        for (int j = 0; j < 45; ++j) {
+            tick();
+            collect();
+        }
+        expect(game.player().aimKick < .001F && game.player().aimDrift < .001F,
+               "aim did not recover");
+        const auto peak =
+            std::abs(*std::ranges::max_element(pcm, {}, [](float s) { return std::abs(s); }));
+        expect(peak > .03F && peak < .99F, "mixed audio level");
+        if (!evidence.empty()) {
+            std::ofstream file(evidence / (name + ".f32"), std::ios::binary);
+            file.write(reinterpret_cast<const char *>(pcm.data()),
+                       static_cast<std::streamsize>(pcm.size() * sizeof(float)));
+            expect(bool(file), "audio evidence write");
+        }
+        std::cout << "PASS " << name << " aim impulse " << kick << " rad, mixer peak " << peak
+                  << "\n";
+        return kick;
+    };
+    auto sniper = feedback(2, "sniper"), dmr = feedback(4, "dmr");
+    expect(sniper > dmr * 1.9F && sniper < .13F, "sniper/DMR feedback order");
+    // Initial and burst frames on both levels, with the projectiles in camera view.
+    for (bool training : {true, false}) {
+        if (training) {
+            tap(SDL_SCANCODE_G);
+            tick();
+        } else
+            deploy(SDL_SCANCODE_5);
+        mouse(0, .12F);
+        tick();
+        sendButton(SDL_BUTTON_LEFT, true);
+        tick();
+        snap(training ? "training-discharge" : "mission-discharge");
+        for (int i = 0; i < 13; ++i)
+            tick();
+        sendButton(SDL_BUTTON_LEFT, false);
+        const auto &traces = game.tracers();
+        expect(traces.size() >= 2, "burst lacks separated rounds");
+        for (size_t i = 1; i < traces.size(); ++i) {
+            const auto front = traces[i - 1].segment(), back = traces[i].segment();
+            expect(length(front.first - back.second) > 1.F, "burst segments touch");
+        }
+        snap(training ? "training-burst" : "mission-burst");
+    }
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    snap("staging");
+    const auto rows = course::plates;
+    auto lookAt = [&](float yaw, float pitch) {
+        if (film) {
+            for (int turn = 0; turn < 35; ++turn) {
+                const auto &p = game.player();
+                float dy = std::remainder(yaw - p.yaw, 6.2831853F), dp = pitch - p.pitch;
+                if (std::abs(dy) + std::abs(dp) < .008F)
+                    break;
+                mouse(p.yaw + std::clamp(dy, -.155F, .155F), p.pitch + std::clamp(dp, -.09F, .09F));
+                tick();
+            }
+        }
+        mouse(yaw, pitch);
+        tick();
+    };
+    auto takeVisible = [&] {
+        sendKey(SDL_SCANCODE_W, false);
+        sendKey(SDL_SCANCODE_D, false);
+        sendKey(SDL_SCANCODE_A, false);
+        for (int i = 0; i < 23; ++i)
+            tick();
+        for (int i = 0; i < course::count; ++i) {
+            if (game.score().down[i])
+                continue;
+            const auto point = rows[i] + Vec3{0, 1.2F, 0};
+            auto delta = point - game.camera().eye;
+            if (lengthSquared(delta) > 35.F * 35.F ||
+                arena.physics().raycast(game.camera().eye, delta))
+                continue;
+            lookAt(std::atan2(delta.x, -delta.z),
+                   std::atan2(delta.y, std::hypot(delta.x, delta.z)));
+            sendButton(SDL_BUTTON_LEFT, true);
+            sendButton(SDL_BUTTON_LEFT, false);
+            tick();
+            for (int j = 0; j < 12; ++j)
+                tick();
+        }
+        lookAt(0, 0);
+    };
+    int oldBest = 0;
+    for (int lap = 0; lap < 2; ++lap) {
+        if (lap && film)
+            movieTick = 0;
+        tap(SDL_SCANCODE_G);
+        tick();
+        expect(game.score().started < 0 && game.score().hits == 0 && game.score().best == oldBest,
+               "retry staging or personal best");
+        bool preSpent = false, wallRefilled = false, flumeClear = false, shaftClear = false;
+        int bridgeTick = -100, shaftLaunchTick = -100;
+        bool passedLow = false, usedAirJump = false, bankBoost = false, bridgeJump = false,
+             recovery = false, rejoined = false;
+        bool firstJump = false, kick = false, secondWall = false, slide = false, bigJump = false,
+             doubleJump = false, lastJump = false, firstWall = false;
+        std::array<bool, 14> galleries{};
+        sendKey(SDL_SCANCODE_LSHIFT, true);
+        for (int t = 0; t < 5100 && game.phase() == Phase::active; ++t) {
+            auto p = game.player();
+            float x = p.feet.x - course::origin, z = p.feet.z;
+            if (lap && !p.airborne) {
+                constexpr std::array<float, 14> stands{-1.F,   -36.F,  -53.F,  -80.F,  -103.F,
+                                                       -119.F, -145.F, -158.F, -172.F, -199.F,
+                                                       -213.F, -236.F, -259.F, -281.F};
+                for (size_t i = 0; i < stands.size(); ++i)
+                    if (!galleries[i] && z <= stands[i]) {
+                        galleries[i] = true;
+                        takeVisible();
+                    }
+            }
+            sendKey(SDL_SCANCODE_W, true);
+            float targetX = kick ? -1.68F : lap && !preSpent ? 0.F : 1.68F;
+            if (z < -34)
+                targetX = z < -53 ? 2.1F : 0.F;
+            if (z < -99)
+                targetX = z > -121   ? -4.F
+                          : z > -137 ? 4.F
+                          : z > -153 ? 1.F
+                          : z > -178 ? 2.F
+                          : z > -207 ? -2.F
+                          : z > -221 ? 1.F
+                          : z > -237 ? -4.F
+                                     : 2.8F;
+            sendKey(SDL_SCANCODE_A, x < targetX - .10F);
+            sendKey(SDL_SCANCODE_D, x > targetX + .10F);
+            if (!firstJump && z < (lap ? -6.F : -10.F)) {
+                tap(SDL_SCANCODE_SPACE);
+                firstJump = true;
+            }
+            if (lap && firstJump && !preSpent && z < -8.F) {
+                tap(SDL_SCANCODE_SPACE);
+                tick();
+                preSpent = game.player().traversal.airJumpUsed;
+                continue;
+            }
+            if (preSpent && p.traversal.wallSide == -1 && p.traversal.wallTicks >= 3 &&
+                !p.traversal.airJumpUsed)
+                wallRefilled = true;
+            if (p.traversal.wallSide == -1)
+                firstWall = true;
+            if (!kick && p.traversal.wallSide == -1 && z < -19.3F) {
+                tap(SDL_SCANCODE_SPACE);
+                kick = true;
+            }
+            if (kick && !bankBoost && !p.traversal.wallSide && z < -20.85F) {
+                tap(SDL_SCANCODE_SPACE);
+                bankBoost = true;
+            }
+            if (z < -181 && z > -191 && !p.airborne && p.feet.y < 2.8F) {
+                expect(game.score().gate == 6, "catch floor bypassed gate");
+                recovery = true;
+            }
+            if (lap && z < -189.8F && z > -190.5F && p.feet.y >= 3.38F)
+                flumeClear = true;
+            if (z < -75.85F && z > -76.5F && p.feet.y >= 1.98F)
+                shaftClear = true;
+            if (recovery && z < -192 && !p.airborne && p.feet.y > 3.F)
+                rejoined = true;
+            if (lap && !bridgeJump && z < -180.45F) {
+                tap(SDL_SCANCODE_SPACE);
+                bridgeJump = true;
+                bridgeTick = game.tick();
+            }
+            if (lap && bridgeJump && game.tick() - bridgeTick == 23)
+                tap(SDL_SCANCODE_SPACE);
+            if (kick && p.traversal.wallSide == 1) {
+                if (!secondWall && lap)
+                    snap("wall-transfer");
+                secondWall = true;
+            }
+            if (z < -45.5F && z > -48 && p.traversal.low && p.traversal.sliding)
+                passedLow = true;
+            if (bigJump && z > -76 && p.traversal.airJumpUsed)
+                usedAirJump = true;
+            if (!slide && z < -42.7F) {
+                tap(SDL_SCANCODE_LCTRL);
+                slide = true;
+            }
+            if (p.traversal.sliding && z < -46.F && z > -46.2F && lap)
+                snap("low-passage");
+            if (!bigJump && z < -65.25F) {
+                tap(SDL_SCANCODE_SPACE);
+                bigJump = true;
+                shaftLaunchTick = game.tick();
+            }
+            if (bigJump && !doubleJump && game.tick() - shaftLaunchTick >= 23) {
+                tap(SDL_SCANCODE_SPACE);
+                doubleJump = true;
+            }
+            if (!lastJump && z < -85.1F) {
+                tap(SDL_SCANCODE_SPACE);
+                lastJump = true;
+            }
+            const Vec3 prev = game.player().feet;
+            tick();
+            if (lap && !evidence.empty() && !film) {
+                for (auto [line, name] :
+                     std::array<std::pair<int, const char *>, 4>{{{-105, "press-hall"},
+                                                                  {-166, "quench-flume"},
+                                                                  {-212, "fan-gallery"},
+                                                                  {-270, "return-gantry"}}})
+                    if (prev.z > line && game.player().feet.z <= line)
+                        snap(name);
+            }
+        }
+        auto s = game.score();
+        if (!lap && !(recovery && rejoined))
+            std::cout << "Recovery flags " << recovery << " " << rejoined << "\n";
+        auto p = game.player();
+        std::cout << "Gauntlet lap " << lap + 1 << " at " << p.feet.x - course::origin << ","
+                  << p.feet.y << "," << p.feet.z << " gates " << s.gate << " wall " << firstWall
+                  << "/" << secondWall << " sliding " << passedLow << " air boost " << usedAirJump
+                  << " kick " << kick << " double " << doubleJump << " raw " << s.raw << " hits "
+                  << s.hits << " adjusted " << s.adjusted() << " best " << s.best << " path "
+                  << runDistance << " m, shaft/flume high " << shaftClear << "/" << flumeClear
+                  << " recharged " << wallRefilled << " recovery " << recovery << "/" << rejoined
+                  << "\n";
+        expect(game.phase() == Phase::victory &&
+                   s.gate == static_cast<int>(course::splits.size()) && firstWall && kick &&
+                   secondWall && doubleJump && usedAirJump && passedLow,
+               "SDL course finish and transfers");
+        expect(!lap || (wallRefilled && shaftClear && flumeClear),
+               "fast line missed a physical transfer");
+        expect(lap || (recovery && rejoined), "missed flume jump did not recover");
+        expect((lap ? s.hits == course::count : s.hits == 0) && s.raw > 0 &&
+                   s.adjusted() == s.raw + (15 - s.hits) * 120,
+               "course clock or missed-target penalty");
+        oldBest = oldBest ? std::min(oldBest, s.adjusted()) : s.adjusted();
+        expect(s.best == oldBest, "personal record");
+        if (lap) {
+            snap("finish");
+            if (film) {
+                for (int hold = 0; hold < 50; ++hold)
+                    tick();
+                movieTick = -1;
+            }
+        }
+    }
+    deploy(SDL_SCANCODE_5);
+    expect(!game.gauntlet() && game.defenders().size() == 4, "return to Sunspire");
+    if (!evidence.empty()) {
+        const auto testFile =
+            evidence / ("record-test-" + std::to_string(SDL_GetTicksNS()) + ".sqlite");
+        {
+            CourseRecord record(testFile);
+            expect(record.best() == 0 && record.submit(oldBest) && record.submit(oldBest + 120),
+                   "record insert/update");
+        }
+        {
+            CourseRecord reopened(testFile);
+            expect(reopened.best() == oldBest, "record lost on reopen");
+        }
+        std::filesystem::remove(testFile);
+        std::cout << "PASS adjusted record survives reopen and slower submission\n";
+    }
+    tap(SDL_SCANCODE_C);
+    tick();
+    expect(!game.player().traversal.low, "stationary slide accepted");
+    sendKey(SDL_SCANCODE_W, true);
+    sendKey(SDL_SCANCODE_LSHIFT, true);
+    for (int t = 0; t < 42; ++t)
+        tick();
+    const auto entry = game.player().feet;
+    const float preSpeed = std::hypot(game.player().velocity.x, game.player().velocity.z);
+    tap(SDL_SCANCODE_LCTRL);
+    tick();
+    expect(game.player().traversal.low && game.player().traversal.sliding,
+           "sprint slide rejected");
+    const float boosted = std::hypot(game.player().velocity.x, game.player().velocity.z);
+    expect(boosted > preSpeed * 1.08F && boosted < preSpeed * 1.15F,
+           "clean sprint entry has no bounded boost");
+    for (int t = 0; t < 12; ++t)
+        tick();
+    snap("slide");
+    const float distance = length(game.player().feet - entry);
+    const float slideSpeed = std::hypot(game.player().velocity.x, game.player().velocity.z);
+    expect(distance > 1.4F && slideSpeed < boosted &&
+               game.camera().eye.y - game.player().feet.y < 1.1F,
+           "slide drag or eye height");
+    tap(SDL_SCANCODE_SPACE);
+    tick();
+    expect(game.player().velocity.y > 2.F && game.player().traversal.sliding == 0 &&
+               std::hypot(game.player().velocity.x, game.player().velocity.z) > slideSpeed * .87F,
+           "slide jump failed to carry momentum");
+    sendKey(SDL_SCANCODE_W, false);
+    sendKey(SDL_SCANCODE_LSHIFT, false);
+    std::cout << "PASS SDL sprint slide " << preSpeed << " to " << slideSpeed << " m/s, "
+              << distance << " m before jump, takeoff " << game.player().velocity.y << " m/s; boost " << boosted << " m/s\n";
+    for (int sign : {-1, 1}) {
+        deploy(SDL_SCANCODE_5);
+        const Key side = sign > 0 ? SDL_SCANCODE_D : SDL_SCANCODE_A;
+        sendKey(side, true);
+        sendKey(SDL_SCANCODE_LSHIFT, true);
+        for (int t = 0; t < 81; ++t)
+            tick();
+        sendKey(side, false);
+        sendKey(SDL_SCANCODE_W, true);
+        for (int t = 0; t < 20; ++t)
+            tick();
+        tap(SDL_SCANCODE_SPACE);
+        tick();
+        bool seen = false;
+        int steps = 0;
+        for (int t = 0; t < 80; ++t) {
+            tick();
+            const auto &m = game.player().traversal;
+            if (m.wallSide == sign) {
+                seen = true;
+                ++steps;
+                if (steps == 14) {
+                    snap(sign < 0 ? "wall-left" : "wall-right");
+                    expect(m.lean * sign > .08F, "camera bank has wrong sign");
+                    if (sign < 0)
+                        break;
+                }
+            } else if (seen)
+                break;
+        }
+        if (!seen)
+            std::cerr << "wall replay sign " << sign << " pos " << game.player().feet.x << ","
+                      << game.player().feet.y << "," << game.player().feet.z << "\n";
+        expect(seen && steps >= 14, "airborne wall run");
+        if (sign < 0) {
+            auto n = game.player().traversal.wallNormal;
+            tap(SDL_SCANCODE_SPACE);
+            tick();
+            expect(game.player().velocity.y > 4 && dot(game.player().velocity, n) > 2.F &&
+                       !game.player().traversal.wallSide,
+                   "wall kick impulse");
+        }
+        for (int t = 0; t < 100; ++t)
+            tick();
+        expect(!game.player().traversal.wallSide, "unlimited wall contact");
+        std::cout << "PASS SDL " << (sign < 0 ? "left wall with kick" : "right wall and release")
+                  << ", " << steps << " contact ticks\n";
+    }
+    deploy(SDL_SCANCODE_2);
+    sendButton(SDL_BUTTON_LEFT, true);
+    sendButton(SDL_BUTTON_LEFT, false);
+    tick();
+    const auto before = game.player();
+    const auto savedTick = game.tick(), savedKills = game.kills(), savedSector = game.sector();
+    const auto savedEnemy = game.defenders().front();
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::pause, "Escape failed to pause");
+    snap("pause");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::settings, "settings unavailable");
+    snap("settings");
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(prefs.current.settings.target == 1, "stock frame cap selection");
+    for (int i = 0; i < 2; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_HOME);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(game.viewFov != defaults().fov, "FOV preference not applied to gameplay");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::pause && keys.running, "settings back");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::deploy, "pause deployment selection");
+    snap("deployment");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::pause && keys.running, "selection back");
+    for (int i = 0; i < 40; ++i)
+        tick();
+    expect(game.tick() == savedTick && game.kills() == savedKills && game.sector() == savedSector &&
+               game.player().feet == before.feet && game.player().ammo == before.ammo &&
+               game.player().armor == before.armor &&
+               game.defenders().front().id == savedEnemy.id &&
+               game.defenders().front().feet == savedEnemy.feet,
+           "pause changed live run");
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::play && game.tick() == savedTick + 1 && keys.running,
+           "resume current run");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::play && keys.running, "Escape closed game");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    for (int i = 0; i < 4; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(!keys.running, "explicit quit did not exit");
+    std::cout << "PASS SDL pause, stock settings, deployment back, exact frozen run, Resume and "
+                 "explicit Quit\n";
+    SDL_QuitSubSystem(SDL_INIT_EVENTS);
+    std::cout << "PASS SDL event replay, six pilot slots with focus/fire/reload, powered takeoff, "
+                 "bank and cockpit\n";
+    if (!sound.check())
+        throw std::runtime_error("audio decode or playback regression");
+    std::cout << "PASS key mapping, held movement, tap fire, four Titan deployments, pilot "
+                 "deployment and all six pilot slots\n";
+}
+
+void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
+          stock::PreferencesStore &prefs, CourseRecord &record) {
+    Game game(arena);
+    game.load_best(record.best());
+    Sound sound(assets, true);
+    Controls controls;
+    apply_view_settings(game, sound, prefs.current);
+    auto *window = renderer.window();
+    if (!window)
+        throw std::runtime_error("Interactive play requires a window");
+    SDL_SetWindowMinimumSize(window, 800, 550);
+    SDL_SetWindowRelativeMouseMode(window, true);
+    birch::DrawList scene, translucent, ui, foreground;
+    using Clock = std::chrono::steady_clock;
+    auto previous = Clock::now();
+    double accumulated = 0, averaged = .016;
+    while (controls.running) {
+        const auto now = Clock::now();
+        const auto elapsed = std::chrono::duration<double>(now - previous).count();
+        previous = now;
+        averaged = std::lerp(averaged, elapsed, .06);
+        const bool wasSelecting = controls.paused();
+        events(controls, game, sound, renderer, prefs);
+        if (!controls.running)
+            break;
+        if (controls.paused() || wasSelecting)
+            accumulated = 0;
+        else
+            accumulated += std::min(.15, elapsed);
+        while (accumulated >= stepSeconds) {
+            const bool active = game.phase() == Phase::active;
+            game.step(controls.consume());
+            if (active && game.gauntlet() && game.phase() == Phase::victory) {
+                if (!record.submit(game.score().adjusted()))
+                    std::cerr << "Gauntlet record could not be saved\n";
+                game.load_best(record.best());
+            }
+            sound.step(game);
+            accumulated -= stepSeconds;
+        }
+        auto camera = game.camera();
+        scene.vertices.clear();
+        translucent.vertices.clear();
+        ui.vertices.clear();
+        foreground.vertices.clear();
+        draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
+                  renderer.height(), controls.menu.page == Screen::deploy);
+        if (controls.menu.page == Screen::pause || controls.menu.page == Screen::settings) {
+            ui.vertices.clear();
+            controls.menu.draw(ui, renderer, prefs.current);
+        } else if (!controls.paused()) {
+            auto &settings = prefs.current.settings;
+            std::string read = stock::status_readouts(
+                settings.showFps
+                    ? std::to_string(std::lround(1. / std::max(averaged, .001))) + " FPS"
+                    : "",
+                settings.showCoordinates
+                    ? "XYZ " + std::to_string(std::lround(game.player().feet.x)) + " " +
+                          std::to_string(std::lround(game.player().feet.y)) + " " +
+                          std::to_string(std::lround(game.player().feet.z))
+                    : "",
+                settings.showGameTime ? std::to_string(game.tick() / 60) + " s" : "");
+            if (!read.empty())
+                stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "Kilnfall", read);
+        }
+        present(renderer, game, camera, scene, translucent, ui, foreground);
+        if (const int cap = stock::WorldSettings::targets[prefs.current.settings.target]) {
+            const double rest =
+                1. / cap - std::chrono::duration<double>(Clock::now() - now).count();
+            if (rest > 0)
+                SDL_DelayNS(static_cast<Uint64>(rest * 1.e9));
+        }
+    }
+}
+} // namespace
+} // namespace kilnfall
+
+int main(int argc, char **argv) {
+    using namespace kilnfall;
+    try {
+        const std::string_view option = argc > 1 ? argv[1] : "";
+        const bool courseFilm = argc == 3 && option == "--record-gauntlet";
+        const bool small = argc == 3 && option == "--playtest-small";
+        const bool playtest = courseFilm || small || (argc == 3 && option == "--playtest");
+        const bool check = playtest || (argc == 2 && option == "--check");
+        if (argc == 2 && option == "--version") {
+            std::cout << "Kilnfall " KILNFALL_VERSION "\n";
+            return 0;
+        }
+        if (argc == 2 && option == "--engine-version") {
+            std::cout << "Birch " BIRCH_VERSION "\n";
+            return 0;
+        }
+        const bool record = argc == 3 && option == "--record";
+        const bool sweep = argc == 3 && option == "--sweep";
+        const bool capture = argc == 3 && (option == "--capture" || record || sweep);
+        if (argc != 1 && !capture && !check) {
+            std::cerr << "kilnfall [--check | --playtest DIR | --playtest-small DIR | --capture "
+                         "DIR | --sweep DIR | "
+                         "--record DIR | --record-gauntlet DIR | --version | --engine-version]\n";
+            return 2;
+        }
+        if ((capture || check) &&
+            !SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE))
+            throw std::runtime_error("Could not select offscreen video");
+        const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "kilnfall-foundry-assets";
+        const auto checkout = assets.parent_path().parent_path().parent_path().parent_path();
+        if (!small && std::filesystem::is_regular_file(checkout / "games/kilnfall/CMakeLists.txt"))
+            stock::load_development_hud_font(checkout);
+        std::filesystem::path database;
+        if (!capture && !check) {
+            char *dir = SDL_GetPrefPath("Birch", "Kilnfall");
+            if (dir) {
+                database = birch::path_from_utf8(dir) / "preferences.sqlite";
+                SDL_free(dir);
+            }
+        }
+        stock::PreferencesStore prefs(database, defaults());
+        auto size = prefs.current.settings.window;
+        birch::Renderer renderer("Kilnfall", assets,
+                                 small                    ? 800
+                                 : sweep                  ? 768
+                                 : (record || courseFilm) ? 960
+                                                          : size.width,
+                                 small                    ? 600
+                                 : sweep                  ? 432
+                                 : (record || courseFilm) ? 540
+                                                          : size.height,
+                                 true, prefs.current.settings.antialiasing);
+        load_materials(renderer, assets);
+        if (check) {
+            if (!run_game_checks())
+                return 1;
+            check_controls(renderer,
+                           playtest ? birch::path_from_utf8(argv[2]) : std::filesystem::path{},
+                           courseFilm);
+            return 0;
+        }
+        Arena arena;
+        upload_arena(renderer, arena);
+        if (sweep)
+            sweep_run(renderer, arena, birch::path_from_utf8(argv[2]));
+        else if (record)
+            record_run(renderer, arena, birch::path_from_utf8(argv[2]), assets);
+        else if (capture)
+            capture_run(renderer, arena, birch::path_from_utf8(argv[2]));
+        else {
+            CourseRecord highScore(
+                database.empty() ? database : database.parent_path() / "course-long-01.sqlite");
+            play(renderer, arena, assets, prefs, highScore);
+        }
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "Kilnfall: " << error.what() << '\n';
+        return 1;
+    }
+}

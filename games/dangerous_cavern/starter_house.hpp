@@ -1,10 +1,40 @@
 #pragma once
 
 #include "world.hpp"
+#include "disciplines.hpp"
 #include "birch/render.hpp"
 #include "birch/world_play.hpp"
 
 namespace dangerous_cavern {
+
+inline constexpr std::array starterTableItems{birch_demo::DangerousItem::healingPotion,
+    birch_demo::DangerousItem::torch, birch_demo::DangerousItem::damagePotion};
+
+[[nodiscard]] inline constexpr birch_demo::DangerousItem starter_weapon(Discipline discipline) noexcept {
+    using enum birch_demo::DangerousItem;
+    switch (discipline) {
+    case Discipline::ranged: return bow;
+    case Discipline::melee: return sword;
+    case Discipline::magic: return wand;
+    }
+    return wand;
+}
+
+inline void place_starter_supplies(birch::WorldPlay &play,
+                                   const birch_demo::DangerousItems::Placements &positions) {
+    for (const auto item : starterTableItems) {
+        if (!play.spawn_world_item(birch_demo::dangerous_item_spec(item).id,
+                                   positions[static_cast<std::size_t>(item)]))
+            throw std::logic_error("Could not place Cavern starter supplies");
+    }
+}
+
+inline std::size_t grant_starter_weapon(birch::WorldPlay &play, Discipline discipline) {
+    const auto weapon = starter_weapon(discipline);
+    if (!play.grant_world_item(birch_demo::dangerous_item_spec(weapon).id))
+        throw std::logic_error("Could not grant Cavern starter weapon");
+    return birch_demo::firstDangerousItemSlot + static_cast<std::size_t>(weapon);
+}
 
 inline bool draw_starter_mentor(birch::DrawList &scene, const birch::WorldFigure &figure) {
     if (figure.name != starterMentorName)

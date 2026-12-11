@@ -199,9 +199,10 @@ class CombatNumbers {
     std::optional<GrowthTick> observed_;
 };
 
-template <class NameFor>
+template <class NameFor, class StatusFor>
 void draw_enemy_health_bars(DrawList &hud, ui::Viewport viewport, const CameraView &camera,
-                            const WorldPlay &play, std::span<const HitBox> boxes, NameFor nameFor) {
+                            const WorldPlay &play, std::span<const HitBox> boxes, NameFor nameFor,
+                            StatusFor statusFor, bool compact = false) {
     if (boxes.empty())
         return;
     constexpr float maxDistance = 22.F; // Local combat readout, not a distant entity radar.
@@ -221,7 +222,9 @@ void draw_enemy_health_bars(DrawList &hud, ui::Viewport viewport, const CameraVi
         if (!health || !range || *health <= range->minimum || play.entity_dead(handle))
             continue;
         const bool targeted = aimed.status == HitStatus::target && aimed.entity == handle;
-        if (!targeted && *health >= range->maximum)
+        std::array<ui::TimedStatusView,3> status{};
+        const auto statuses=statusFor(handle,std::span{status});
+        if (!targeted && *health >= range->maximum && statuses.empty())
             continue;
         // Keep one bar per entity. Choose its highest authored hit region for the anchor.
         const HitBox *top = &box;
@@ -245,8 +248,12 @@ void draw_enemy_health_bars(DrawList &hud, ui::Viewport viewport, const CameraVi
             if (sight.status != HitStatus::target || sight.entity != handle)
                 continue;
         }
-        ui::EntityBar{}.draw(hud, viewport, {*pixel, targeted ? nameFor(handle) : std::string_view{},
-                                            *health, range->minimum, range->maximum, targeted});
+        ui::EntityBar bar;
+        bar.thin = compact;
+        if (compact)
+            bar.fill = {.76F,.32F,.32F,1.F};
+        bar.draw(hud, viewport, {*pixel, targeted ? nameFor(handle) : std::string_view{},
+                                *health, range->minimum, range->maximum, targeted && !compact, statuses});
     }
 }
 

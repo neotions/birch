@@ -18,35 +18,38 @@ class DungeonInteractions {
   public:
     explicit DungeonInteractions(birch::WorldPlay &play, const DungeonEncounters &encounters,
                                  std::uint64_t seed, std::function<void()> leave)
-        : play_(play), encounters_(encounters), rewards_(seed) {
+        : play_(play), encounters_(encounters), rewards_(seed), leave_(std::move(leave)) {
         using namespace birch;
-        const auto position = dungeon::ziplineStart + Vec3{0.F,.27F,0.F};
+        const auto position = board_position();
         const auto carrier = play_.spawn_passive_entity(position);
         if (!carrier)
             throw std::logic_error("Missing dungeon trolley");
         trolley_ = *carrier;
         feet_ = position;
+        liftFeet_=dungeon::liftStart+Vec3{0,.14F,0};
+        const auto hoist=play_.spawn_passive_entity(liftFeet_);
+        if (!hoist) throw std::logic_error("Missing portal lift transport");
+        lift_=*hoist;
         add("Return to Birch Brook", dungeon::exit + Vec3{0.F,1.25F,0.F}, {.27F,.22F,.38F},
-            {.28F,.37F,.33F,1.F}, [] { return std::string{}; }, std::move(leave));
-        add("Jammed pulley", dungeon::jammedPulley + Vec3{0.F,.55F,0.F}, {.30F,.24F,.20F},
-            {.32F,.26F,.19F,1.F}, [this] { return jammed_ ? "Wedge caught in the cable" : "Pulley freed"; },
-            [this] { jammed_ = false; });
-        add("Winch", dungeon::winch + Vec3{0.F,.72F,0.F}, {.32F,.28F,.25F},
-            {.38F,.28F,.19F,1.F}, [this] {
-                if (jammed_) return "Free the jammed pulley first";
-                return tensioned_ ? "Cable tensioned" : "F to tension";
-            },
-            [this] { if (!jammed_) tensioned_ = true; });
+            {.28F,.37F,.33F,1.F}, [] { return std::string{}; }, [this] { if (leave_) leave_(); });
+        add("Sluice wheel", dungeon::spillwayControl + Vec3{0.F,1.09F,0.F}, {.48F,.48F,.26F},
+            {.63F,.37F,.16F,1.F}, [this] {
+                if (spillway_.open) return std::string{"Crossing open"};
+                if (draining_) return std::string{"Draining"};
+                if (!encounters_.cleared(play_,1)) return std::string{"Clear the basin"};
+                return std::string{"F to drain"};
+            }, [this] {
+                if (encounters_.cleared(play_,1)&&!spillway_.open&&!draining_)
+                    draining_=true;
+            });
         add("Zipline grip", position + Vec3{0.F,1.45F,0.F}, {.19F,.16F,.19F},
             {.52F,.36F,.22F,1.F}, [this, position] {
-                if (jammed_) return "Free the jammed pulley";
-                if (!tensioned_) return "Tension the winch";
                 if (riding_) return "In use";
                 if (!in_boarding_reach(position)) return "Step closer";
                 return boardBlocked_ ? "Boarding path blocked" : "F to ride";
             },
             [this, position] {
-                if (!tensioned_ || riding_ || !in_boarding_reach(position))
+                if (riding_ || !in_boarding_reach(position))
                     return;
                 // The engine still validates the full sweep and destination;
                 // this interaction range does not let a rider cross geometry.
@@ -55,6 +58,12 @@ class DungeonInteractions {
                     feet_ = position;
                     riding_ = true;
                 }
+            });
+        add("Exit lift", dungeon::liftStart+Vec3{0,1.13F,.34F}, {.39F,.27F,.25F},
+            {.71F,.46F,.23F,1}, [this]{return liftRiding_?"In use":"F to ride";},
+            [this] {
+                if (liftRiding_||!in_boarding_reach(liftFeet_)) return;
+                liftRiding_=play_.try_mount(lift_,liftFeet_);
             });
         for (std::size_t i=0; i<dungeon::rooms.size(); ++i) {
             add("Key chest", dungeon::rooms[i].chest + Vec3{0.F,.37F,0.F}, {.40F,.37F,.29F},
@@ -76,8 +85,29 @@ class DungeonInteractions {
     void step() {
         using namespace birch;
         for (auto &lid:lids_) lid.advance(birch::kWorldFixedStep);
+        // Below both bridges there is no walkable exit. Recover the player
+        // without destroying the instance or reopening cleared encounters.
+        if (play_.ready()&&!play_.player_dead()&&play_.position().y<27.F*kWorldVoxelSize) {
+            play_.return_to_spawn();
+            return;
+        }
+        if (draining_&&!spillway_.open&&!spillway_.pending) {
+            drainPhase_=std::min(1.F,drainPhase_+birch::kWorldFixedStep/1.6F);
+            if (drainPhase_>=1.F) {
+                if (drainSubmitted_) {
+                    // A rejected terrain edit cannot leave a false open visual.
+                    draining_=false;
+                    drainSubmitted_=false;
+                    drainPhase_=0.F;
+                } else {
+                    drainSubmitted_=true;
+                    open_gate(dungeon::terrain::spillwayGate,spillway_);
+                }
+            }
+        }
+        step_lift();
         if (!riding_) return;
-        const auto board = dungeon::ziplineStart + Vec3{0.F,.27F,0.F};
+        const auto board = board_position();
         if (play_.mounted_on() != trolley_) {
             if (play_.try_reset_unoccupied_mount(trolley_, board)) {
                 feet_ = board;
@@ -86,17 +116,25 @@ class DungeonInteractions {
             return;
         }
         const auto landing = dungeon::ziplineEnd + Vec3{0.F,.15F,0.F};
-        const auto delta = landing-feet_;
+        const auto edge=dungeon::ziplineDrop+Vec3{0.F,.58F,0.F};
+        const bool leadIn=feet_.x<edge.x-.001F;
+        const auto target=leadIn?edge:landing;
+        const auto delta = target-feet_;
         const auto distance = length(delta);
         constexpr auto step = 6.9F*kWorldFixedStep;
-        const auto next = distance<=step ? landing : feet_+delta*(step/distance);
+        const auto next = distance<=step ? target : feet_+delta*(step/distance);
         if (!play_.try_step_mount(trolley_, next)) return;
         feet_ = next;
-        if (distance<=step)
+        if (!leadIn && distance<=step)
             (void)play_.try_dismount(trolley_, dungeon::ziplineEnd + Vec3{0.F,.06F,0.F});
     }
 
-    [[nodiscard]] bool tensioned() const noexcept { return tensioned_; }
+    [[nodiscard]] birch::Vec3 lift_position() const noexcept { return liftFeet_; }
+    [[nodiscard]] bool tensioned() const noexcept { return true; }
+    [[nodiscard]] float drain_phase() const noexcept { return spillway_.open?1.F:std::min(drainPhase_,.91F); }
+    [[nodiscard]] bool portal_open() const noexcept { return portal_.open; }
+    [[nodiscard]] bool spillway_open() const noexcept { return spillway_.open; }
+    [[nodiscard]] static constexpr birch::Vec3 board_position() noexcept { return dungeon::ziplineStart+birch::Vec3{0.F,.58F,0.F}; }
     [[nodiscard]] birch::Vec3 trolley_position() const noexcept { return feet_; }
     [[nodiscard]] float chest_phase(std::size_t room) const noexcept { return lids_[room].phase(); }
     [[nodiscard]] bool chest_ready(std::size_t room) const noexcept {
@@ -106,6 +144,25 @@ class DungeonInteractions {
     [[nodiscard]] unsigned keys() const { return static_cast<unsigned>(rewards_.key_count()); }
 
   private:
+    void step_lift() {
+        using namespace birch;
+        if (!liftRiding_) return;
+        if (play_.mounted_on()!=lift_) {
+            const auto start=dungeon::liftStart+Vec3{0,.14F,0};
+            if (play_.try_reset_unoccupied_mount(lift_,start)) {
+                liftRiding_=false;
+                liftFeet_=start;
+            }
+            return;
+        }
+        constexpr auto end=dungeon::liftEnd+Vec3{0,.14F,0};
+        constexpr auto landing=dungeon::liftLanding+Vec3{0,.06F,0};
+        const float dy=end.y-liftFeet_.y;
+        if (dy>1e-4F) {
+            const auto next=liftFeet_+Vec3{0,std::min(dy,2.75F*kWorldFixedStep),0};
+            if (play_.try_step_mount(lift_,next)) liftFeet_=next;
+        } else if (play_.try_dismount(lift_,landing) && leave_) leave_();
+    }
     [[nodiscard]] bool in_boarding_reach(birch::Vec3 board) const noexcept {
         constexpr float deckReachMetres = 3.F;
         return lengthSquared(play_.position()-board) <= deckReachMetres*deckReachMetres;
@@ -127,15 +184,19 @@ class DungeonInteractions {
             return play_.grant_world_item(dungeonWeaponIds[static_cast<std::size_t>(item)]).has_value();
         });
     }
-    void open_portal() {
-        if (keys()!=4 || portalPending_ || portalOpen_) return;
-        const auto edits = dungeon::portal_edits();
-        const auto status = play_.submit_terrain_edit(edits,[this](birch::TerrainEditStatus result) {
-            portalPending_ = false;
-            portalOpen_ = result == birch::TerrainEditStatus::committed;
+    struct Gate { bool pending{},open{}; };
+    void open_gate(dungeon::terrain::Box bounds, Gate &gate) {
+        if (gate.open || gate.pending) return;
+        const auto edits=dungeon::gate_edits(bounds);
+        const auto status=play_.submit_terrain_edit(edits,[state=&gate](birch::TerrainEditStatus result) {
+            state->pending=false;
+            state->open=result==birch::TerrainEditStatus::committed;
         });
-        portalPending_ = status == birch::TerrainEditStatus::preparing || status == birch::TerrainEditStatus::ready;
-        portalOpen_ = status == birch::TerrainEditStatus::committed;
+        gate.pending=status==birch::TerrainEditStatus::preparing || status==birch::TerrainEditStatus::ready;
+        gate.open=status==birch::TerrainEditStatus::committed;
+    }
+    void open_portal() {
+        if (keys()==4) open_gate(dungeon::terrain::portalGate,portal_);
     }
 
     birch::WorldPlay &play_;
@@ -143,9 +204,13 @@ class DungeonInteractions {
     DungeonRewards rewards_;
     std::array<birch::AnimationPlayback,4> lids_{birch::AnimationPlayback{24},birch::AnimationPlayback{24},
         birch::AnimationPlayback{24},birch::AnimationPlayback{24}};
-    birch::EntityHandle trolley_{};
-    birch::Vec3 feet_{};
-    bool jammed_{true}, tensioned_{}, riding_{}, boardBlocked_{}, portalPending_{}, portalOpen_{};
+    birch::EntityHandle trolley_{}, lift_{};
+    birch::Vec3 feet_{}, liftFeet_{};
+    std::function<void()> leave_;
+    float drainPhase_{};
+    bool draining_{},drainSubmitted_{};
+    Gate spillway_{}, portal_{};
+    bool riding_{}, boardBlocked_{}, liftRiding_{};
 };
 
 } // namespace dangerous_cavern

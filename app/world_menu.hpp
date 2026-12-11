@@ -140,7 +140,8 @@ inline constexpr std::array realmModes{
     DemoWorldChoice{std::nullopt, "Tideglass Atoll", "Lagoon, sea arch, lighthouse and glider", false, true},
 };
 inline constexpr float realmStep = 54.F, settingsStep = 36.F;
-inline constexpr int settingRows = 20;
+inline constexpr int settingRows = 20, cavernHandednessRow = settingRows;
+inline constexpr int setting_rows(bool standalone) noexcept { return settingRows + (standalone ? 1 : 0); }
 inline constexpr int showCoordinatesRow = 16, showGameTimeRow = 17;
 inline constexpr int antialiasingRow = 15;
 inline constexpr std::array antialiasingChoices{Antialiasing::off, Antialiasing::msaa2,
@@ -153,8 +154,8 @@ inline constexpr std::array settingKeys{
     SDL_SCANCODE_5,      SDL_SCANCODE_F6, SDL_SCANCODE_F7, SDL_SCANCODE_6,
     SDL_SCANCODE_7,      SDL_SCANCODE_8, SDL_SCANCODE_9,  SDL_SCANCODE_0, SDL_SCANCODE_F11,
     SDL_SCANCODE_I, SDL_SCANCODE_F2, SDL_SCANCODE_C, SDL_SCANCODE_T,
-    SDL_SCANCODE_F8, SDL_SCANCODE_DELETE};
-static_assert(settingKeys.size() == settingRows);
+    SDL_SCANCODE_F8, SDL_SCANCODE_DELETE, SDL_SCANCODE_H};
+static_assert(settingKeys.size() == setting_rows(true));
 
 inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
                         TerrainQuality quality = TerrainQuality::standard, std::size_t workerChoice = 0,
@@ -432,8 +433,8 @@ class SettingEditor {
     }
 };
 
-inline MenuLayout settings_layout(const Renderer &renderer) {
-    return menu_layout(renderer, settingRows, settingsStep);
+inline MenuLayout settings_layout(const Renderer &renderer, bool standalone = false) {
+    return menu_layout(renderer, setting_rows(standalone), settingsStep);
 }
 
 struct PauseInput {
@@ -443,7 +444,8 @@ struct PauseInput {
 };
 
 inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
-                              WorldSettings &settings, float &fov, const SDL_Event &event) {
+                              WorldSettings &settings, float &fov, const SDL_Event &event,
+                              bool standalone = false) {
     const bool pressed = event.type == SDL_EVENT_KEY_DOWN;
     if (pressed)
         state.mouseNavigation = false;
@@ -494,7 +496,8 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
         return {true};
     }
 
-    const auto layout = settings_layout(renderer);
+    const auto layout = settings_layout(renderer, standalone);
+    const int rows = setting_rows(standalone);
     if (state.dropdown.open()) {
         const int count = choices(state.dropdown.row);
         if (click || event.type == SDL_EVENT_MOUSE_MOTION) {
@@ -515,7 +518,7 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
             else if (key == SDL_SCANCODE_TAB) {
                 state.dropdown.cancel();
                 const int offset = event.key.mod & SDL_KMOD_SHIFT ? -1 : 1;
-                state.focus = (state.focus + settingRows + offset) % settingRows;
+                state.focus = (state.focus + rows + offset) % rows;
             } else if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN)
                 state.dropdown.move(key == SDL_SCANCODE_UP ? -1 : 1, count);
             else if (key == SDL_SCANCODE_HOME || key == SDL_SCANCODE_END)
@@ -538,7 +541,7 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
         (key == SDL_SCANCODE_TAB || key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN)) {
         const bool back =
             key == SDL_SCANCODE_UP || (key == SDL_SCANCODE_TAB && (event.key.mod & SDL_KMOD_SHIFT));
-        state.focus = (state.focus + settingRows + (back ? -1 : 1)) % settingRows;
+        state.focus = (state.focus + rows + (back ? -1 : 1)) % rows;
         return {true};
     }
     if (confirm)
@@ -561,7 +564,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
         menu_row(ui, confirm, 1, "Yes, leave world", "Y", {}, {}, focus == 1);
         return;
     }
-    const auto menu = settings_layout(renderer);
+    const auto menu = settings_layout(renderer, standalone);
     menu_panel(ui, menu, "Paused", title);
     if (settings.showGameTime) {
         constexpr float dateSize = 2.F;
@@ -615,6 +618,9 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     row(showGameTimeRow, "Show Game Time", "T", settings.showGameTime ? "On" : "Off");
     row(18, standalone ? "Quit game" : "Return to Main Menu", "F8");
     row(19, "Reset preferences", "Del");
+    if (standalone)
+        row(cavernHandednessRow, "Warrior mouse buttons", "H",
+            settings.cavernWarriorLeftHanded ? "Left-handed" : "Right-handed");
 
     std::string hint = title == mode_name(WorldMode::mini)
                            ? "Mini stays four columns"
@@ -629,7 +635,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     else if (editor.dropdown.open())
         hint = "Up / Down to choose | Enter applies | Esc closes";
     const auto line = hint.size() > 68 ? hint.substr(0, 65) + "..." : hint;
-    menu_text(ui, menu, 22, MenuLayout::header + settingRows * settingsStep + 8, line, 1.3F,
+    menu_text(ui, menu, 22, MenuLayout::header + setting_rows(standalone) * settingsStep + 8, line, 1.3F,
               menuMuted);
 
     if (!editor.dropdown.open())

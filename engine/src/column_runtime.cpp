@@ -688,8 +688,16 @@ void ColumnRuntime::advance_liquid() {
     impl_->liquid.advance();
 }
 
-void ColumnRuntime::append_liquid_vertices(std::vector<DrawVertex> &out) const {
-    impl_->liquid.append(out, [this](ColumnCoord column) { return resident(column); });
+bool ColumnRuntime::set_liquid_gates(std::span<const CellCoord> closed) {
+    return impl_->liquid.set_gates(closed);
+}
+
+bool ColumnRuntime::set_liquid_gate(CellCoord cell, bool closed) {
+    return impl_->liquid.set_gate(cell, closed);
+}
+
+void ColumnRuntime::append_liquid_vertices(std::vector<DrawVertex> &out, double seconds) const {
+    impl_->liquid.append(out, seconds, [this](ColumnCoord column) { return resident(column); });
 }
 
 void ColumnRuntime::enable_flow_sounds() {
@@ -792,6 +800,29 @@ std::optional<MaterialId> ColumnRuntime::resident_material(CellCoord cell) const
     if (exact.status != CellStatus::resident) return std::nullopt;
     if (const auto liquid = impl_->liquid.material_at(cell)) return liquid;
     return exact.material;
+}
+
+LiquidSample ColumnRuntime::liquid_sample(Vec3 position) const {
+    const auto bounds = impl_->bounds;
+    const auto local = position / kWorldVoxelSize;
+    if (!finite(local) || local.x < bounds.min.x || local.x >= bounds.max.x ||
+        local.y < bounds.min.y || local.y >= bounds.max.y || local.z < bounds.min.z ||
+        local.z >= bounds.max.z)
+        return {};
+    CellCoord cell{static_cast<std::int64_t>(std::floor(local.x)),
+                   static_cast<std::int64_t>(std::floor(local.y)),
+                   static_cast<std::int64_t>(std::floor(local.z))};
+    const auto found = impl_->columns.find(columnOf(cell));
+    if (found == impl_->columns.end() || !found->second.collision_ready || found->second.retiring)
+        return {};
+    const auto &data = found->second.data;
+    const auto &materials = impl_->definition.materials();
+    if (!materials[data.material_at(cell)].liquid)
+        return impl_->liquid.sample(cell, local.y - static_cast<float>(cell.y));
+    do {
+        ++cell.y;
+    } while (cell.y < bounds.max.y && materials[data.material_at(cell)].liquid);
+    return {LiquidKind::still, 1.F, static_cast<float>(cell.y) * kWorldVoxelSize - position.y, {}};
 }
 
 float ColumnRuntime::liquid_depth(Vec3 position) const {

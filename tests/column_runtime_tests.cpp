@@ -361,6 +361,138 @@ void creek_mesh_and_flecks_follow_wet_terrain() {
     check(now.empty(), "a world with still water has no moving flecks");
 }
 
+
+class WaterFixture final : public WorldSceneProvider {
+  public:
+    WaterFixture() {
+        rock_ = materials_.add({"fixture:rock", {.2F,.3F,.2F,1.F}, true, true, false, 0});
+        water_ = materials_.add({"fixture:water", {.2F,.4F,.6F,.7F}, false, true, true, 0});
+    }
+    WorldBounds bounds() const noexcept override { return {{0,0,0},{64,64,64}}; }
+    SceneBiome biome() const noexcept override { return {"water-fixture", "Water fixture"}; }
+    const MaterialRegistry &materials() const noexcept override { return materials_; }
+    Vec3 spawn() const noexcept override { return at({6,1,8}); }
+    static Vec3 at(CellCoord p) {
+        return Vec3{static_cast<float>(p.x) + .5F, static_cast<float>(p.y) + .10F,
+                    static_cast<float>(p.z) + .5F} * kWorldVoxelSize;
+    }
+    std::optional<LiquidSource> liquid_source() const noexcept override {
+        return LiquidSource{{8,42,8},water_,{.2F,.4F,.6F,.7F}};
+    }
+    LiquidSpace liquid_space(CellCoord p) const noexcept override {
+        if (p.z == 8 && ((p.x == 8 && p.y >= 7 && p.y <= 42) ||
+                         (p.x >= 9 && p.x <= 10 && p.y == 7)))
+            return LiquidSpace::flowable;
+        if (p == CellCoord{11,7,8})
+            return LiquidSpace::receivingWater;
+        return LiquidSpace::blocked;
+    }
+    MaterialId material(CellCoord p) const override {
+        if (!bounds().contains(p))
+            return 0;
+        if (p.y == 0 || (p.z == 8 && p.x >= 8 && p.x <= 10 && p.y == 6))
+            return rock_;
+        if (p.x >= 11 && p.x <= 17 && p.y <= 7 && p.z >= 6 && p.z <= 10)
+            return water_;
+        return 0;
+    }
+    SceneColumnSample sample_column(std::int64_t x, std::int64_t z,
+                                    std::span<MaterialId> cells) const override {
+        for (std::size_t y = 0; y < cells.size(); ++y)
+            cells[y] = material({x,static_cast<std::int64_t>(y),z});
+        return {8,{}};
+    }
+    DistantSurface navigation_surface(std::int64_t, std::int64_t) const override { return {1,{}}; }
+
+  private:
+    MaterialRegistry materials_;
+    MaterialId rock_{}, water_{};
+};
+
+void falling_contact_gate_and_pool_are_distinct() {
+    const auto scene = std::make_shared<const WaterFixture>();
+    auto config = test_config();
+    config.worker_delay = {};
+    WorldPlay play{WorldDefinition{scene},nullptr,config,{},scene->bounds()};
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!play.ready()) {
+        check(std::chrono::steady_clock::now() < deadline, "water fixture failed to stream");
+        play.pump();
+        std::this_thread::sleep_for(1ms);
+    }
+    const auto settle = [&] {
+        for (int i = 0; i < 1800 && play.terrain().stats().liquid_frontier; ++i)
+            play.tick({});
+        check(play.terrain().stats().liquid_frontier == 0, "bounded water fixture did not settle");
+    };
+
+    const auto shaft = WaterFixture::at({8,20,8});
+    const auto landing = WaterFixture::at({9,7,8});
+    const auto tail = WaterFixture::at({10,7,8});
+    const auto pool = WaterFixture::at({12,1,8});
+    constexpr CellCoord gate{9,7,8};
+    settle();
+    const auto before = play.terrain().stats();
+    const auto fall = play.terrain().liquid_sample(shaft);
+    const auto bath = play.terrain().liquid_sample(pool);
+    check(fall.kind == LiquidKind::falling && fall.wet() && fall.pooled_depth == 0 &&
+              fall.direction.y == -1.F && play.terrain().liquid_depth(shaft) > 3.F,
+          "tall falling curtain must be wet without becoming pooled water");
+    check(bath.kind == LiquidKind::still && bath.pooled_depth > .92F &&
+              play.terrain().liquid_sample(landing).kind == LiquidKind::supportedFlow,
+          "nearby real pond and shallow supported flow must retain depth");
+    check(before.liquid_reached_receiver && play.terrain().liquid_sample(tail).wet(),
+          "open flow must reach the receiving pool");
+
+    std::vector<DrawVertex> base, moving, later;
+    play.terrain().append_liquid_vertices(base);
+    play.terrain().append_liquid_vertices(moving, 2.);
+    play.terrain().append_liquid_vertices(later, 2.06);
+    check(moving.size() > base.size() && moving.size() == later.size() &&
+              moving.size() - base.size() <= 96 * 6 &&
+              std::abs(moving.back().position.y - later.back().position.y) > .001F,
+          "waterfall current must move on wet faces with bounded additions");
+
+    play.teleport(shaft);
+    play.pump();
+    check(play.ready(), "water fixture teleport did not commit");
+    play.tick({});
+    check(play.water_movement() != WaterMovement::swimming && !play.camera_underwater() &&
+              !play.breath_submerged(),
+          "the player cannot swim or drown while crossing a falling sheet");
+    play.teleport(pool);
+    play.pump();
+    check(play.ready(), "water fixture teleport did not commit");
+    play.tick({});
+    check(play.water_movement() == WaterMovement::swimming && play.camera_underwater() &&
+              play.breath_submerged(),
+          "the same player still swims and holds breath in the actual pool");
+
+    constexpr std::array invalid{gate, CellCoord{31,31,31}};
+    check(!play.set_liquid_gates(invalid) && play.terrain().liquid_sample(tail).wet(),
+          "an invalid gate batch cannot mutate committed water");
+    check(play.set_liquid_gates(std::span{&gate,1}) &&
+              !play.terrain().liquid_sample(tail).wet() &&
+              !play.terrain().stats().liquid_reached_receiver,
+          "closing a gate atomically withdraws the stale downstream path");
+    settle();
+    check(!play.terrain().liquid_sample(landing).wet() &&
+              play.terrain().liquid_sample(pool).pooled_depth == bath.pooled_depth &&
+              !play.set_liquid_gates(std::span{&gate,1}),
+          "closed gate remains dry, an idempotent update does no work, and the fixed pool is unchanged");
+    check(play.set_liquid_gates({}), "opening must restart source-fed propagation");
+    settle();
+    check(play.terrain().liquid_sample(tail).wet() &&
+              play.terrain().stats().liquid_reached_receiver &&
+              play.terrain().stats().liquid_cells == before.liquid_cells,
+          "reopening must reconnect the same wet path deterministically");
+    check(play.set_liquid_gates(std::span{&gate,1}), "second close must commit");
+    settle();
+    check(!play.terrain().liquid_sample(tail).wet() &&
+              !play.terrain().stats().liquid_reached_receiver,
+          "close, open, close must never retain ghost flow");
+}
+
 void guard_preserves_vertical_motion() {
     World world;
     std::vector<VoxelEdit> floor;
@@ -398,6 +530,7 @@ int main() {
         spawn_waits_for_visual_ring();
         inlet_survives_streaming_and_replays();
         creek_mesh_and_flecks_follow_wet_terrain();
+        falling_contact_gate_and_pool_are_distinct();
         guard_preserves_vertical_motion();
         return 0;
     } catch (const std::exception &error) {

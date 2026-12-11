@@ -127,11 +127,11 @@ std::size_t scene_entity_capacity(const WorldDefinition &definition, WorldBounds
 } // namespace
 
 WorldPlay::WorldPlay(WorldDefinition definition, ColumnVisuals *visuals, ColumnRuntimeConfig config,
-                     PlayerContent content, std::optional<WorldBounds> window)
+                     PlayerContent content, std::optional<WorldBounds> window, std::optional<SlideConfig> slide)
     : definition_(std::move(definition)),
       terrain_(definition_, window.value_or(definition_.bounds()),
                physics_, visuals, config),
-      pendingSpawn_(definition_.spawn()),
+      slideConfig_(slide), pendingSpawn_(definition_.spawn()),
       // terrain_ already validated the radius and mounted bounds.
       entities_(scene_entity_capacity(definition_, window.value_or(definition_.bounds()),
                                       config.radii.retain)),
@@ -218,7 +218,7 @@ void WorldPlay::pump() {
         if (!terrain_.allows_motion(*pendingSpawn_, *pendingSpawn_, config.radius + .02F))
             throw std::runtime_error("World destination has no collision-ready footprint");
         if (!motor_)
-            motor_ = std::make_unique<CharacterMotor>(physics_, config, *pendingSpawn_);
+            motor_ = std::make_unique<CharacterMotor>(physics_, config, *pendingSpawn_, slideConfig_);
         else if (!motor_->teleport(*pendingSpawn_))
             throw std::runtime_error("World destination is blocked");
         pendingSpawn_.reset();
@@ -250,6 +250,7 @@ void WorldPlay::teleport(Vec3 feet) {
     pendingSpawn_ = feet;
     entities_.setPosition(player_, feet);
     camera_ = {};
+    slideEyeDrop_ = 0.F;
     waterMovement_ = WaterMovement::dry;
     underwater_ = false;
 }
@@ -397,7 +398,7 @@ bool WorldPlay::entity_dead(EntityHandle entity) const noexcept {
 
 float WorldPlay::update_water_movement(Vec3 feet) {
     // Sample just above the sole so resting contact doesn't query the bed.
-    const float depth = terrain_.liquid_depth(feet + Vec3{0, .02F, 0});
+    const float depth = terrain_.liquid_sample(feet + Vec3{0, .02F, 0}).pooled_depth;
     const bool swimming = waterMovement_ == WaterMovement::swimming;
     const bool wet = waterMovement_ != WaterMovement::dry;
     waterMovement_ = depth >= (swimming ? .68F : .92F) ? WaterMovement::swimming
@@ -409,7 +410,7 @@ float WorldPlay::update_water_movement(Vec3 feet) {
 void WorldPlay::update_camera_immersion() {
     // Camera bob and small waves of vertical player motion must cross
     // separate entry and exit heights to change the displayed medium.
-    underwater_ = terrain_.liquid_depth(eye() + Vec3{0, underwater_ ? -.05F : .07F, 0}) > 0.F;
+    underwater_ = terrain_.liquid_sample(eye() + Vec3{0, underwater_ ? -.05F : .07F, 0}).pooled_depth > 0.F;
 }
 
 GrowthTick WorldPlay::breath_capacity_ticks() const {
@@ -507,7 +508,7 @@ void WorldPlay::reset_laboratory_player() {
 
 void WorldPlay::restore_player_vitals() {
     entities_.clearEffects(player_);
-    entities_.changeHealth(player_, content_.health.maximum);
+    entities_.changeHealth(player_, maximum_health());
     entities_.setTags(player_, entities_.get(player_)->tags & ~kWorldDeadTag);
     breath_ = kWorldBreathTicks;
     drowningTicks_ = 0;
@@ -559,7 +560,8 @@ void WorldPlay::update_breath(Vec3 feet) {
     // Fixed anatomical point sampled after Jolt moves. The visual camera may bob independently.
     constexpr float breathingHeight = 1.60F;
     breathSubmerged_ =
-        terrain_.liquid_depth(feet + Vec3{0, breathingHeight + (breathSubmerged_ ? -.02F : .02F), 0}) > 0.F;
+        terrain_.liquid_sample(feet + Vec3{0, breathingHeight + (breathSubmerged_ ? -.02F : .02F), 0})
+            .pooled_depth > 0.F;
     // Increasing capacity never fills reserve underwater. Surfacing restores it,
     // and expiration can only clamp the existing reserve down.
     const auto capacity = breath_capacity_ticks();
@@ -732,8 +734,14 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
     } else if (waterMovement_ == WaterMovement::wading) {
         medium.speed_scale = .66F;
     }
+    medium.slide_allowed = !dead && waterMovement_ == WaterMovement::dry;
     if (!riding)
         motor_->fixed_step(input, kWorldFixedStep, terrain_.movement_guard(), medium);
+    if (slideConfig_) {
+        // Lower as soon as collision fits under a roof; ease only the rise.
+        const float drop = motor_->lowered() ? world_motor_config().standing_height - motor_->height() : 0.F;
+        slideEyeDrop_ = std::max(drop, slideEyeDrop_ - 5.7F * kWorldFixedStep);
+    }
     const auto current = position();
     const auto travel = current - previous;
     if (!entities_.setPosition(player_, current))
@@ -1180,6 +1188,14 @@ bool WorldPlay::despawn_game_actor(EntityHandle actor) {
     // retires the entry on its next pass.
     return entities_.destroy(actor);
 }
+
+bool WorldPlay::set_player_maximum_health(float maximum) {
+    const auto range = entities_.attributeRange(player_, Attribute::health);
+    if (!range || (player_dead() && health() > range->minimum))
+        return false;
+    return entities_.setHealthMaximum(player_, maximum);
+}
+
 
 bool WorldPlay::grant_player_experience(float amount) {
     return std::isfinite(amount) && amount > 0.F &&

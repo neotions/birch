@@ -29,10 +29,20 @@ inline constexpr std::array disciplineSpecs{
 inline constexpr const DisciplineSpec &discipline_spec(Discipline d) {
     return disciplineSpecs.at(static_cast<std::size_t>(d)-1U);
 }
+[[nodiscard]] inline constexpr birch::AttributeRange discipline_health(
+    birch::AttributeRange baseline, Discipline discipline) noexcept {
+    // Apply each 10% step to the previous class's health, not to the Mage baseline.
+    const auto percent = discipline == Discipline::melee ? 121.F :
+                         discipline == Discipline::ranged ? 110.F : 100.F;
+    baseline.maximum = baseline.minimum + (baseline.maximum - baseline.minimum) * percent / 100.F;
+    baseline.initial = baseline.minimum + (baseline.initial - baseline.minimum) * percent / 100.F;
+    return baseline;
+}
+
 inline constexpr std::array disciplineChoices{
-    birch::ui::ChoiceOption{birch::ui::ChoiceId{1},disciplineSpecs[0].name,disciplineSpecs[0].summary},
-    birch::ui::ChoiceOption{birch::ui::ChoiceId{2},disciplineSpecs[1].name,disciplineSpecs[1].summary},
-    birch::ui::ChoiceOption{birch::ui::ChoiceId{3},disciplineSpecs[2].name,disciplineSpecs[2].summary}
+    birch::ui::ChoiceOption{birch::ui::ChoiceId{1},"Ranger",disciplineSpecs[0].summary},
+    birch::ui::ChoiceOption{birch::ui::ChoiceId{2},"Mage",disciplineSpecs[1].summary},
+    birch::ui::ChoiceOption{birch::ui::ChoiceId{3},"Warrior",disciplineSpecs[2].summary}
 };
 
 [[nodiscard]] inline std::optional<Discipline> discipline_from_key(std::string_view key) noexcept {
@@ -42,7 +52,7 @@ inline constexpr std::array disciplineChoices{
     return {};
 }
 
-// Keep the one-time choice separate from XP-only snapshots. A canceled or
+// Keep the class choice separate from XP-only snapshots. A canceled or
 // invalid form never writes a selection or alters an existing character save.
 struct DisciplineSlot {
     birch::SaveSlot slot;
@@ -55,9 +65,23 @@ struct DisciplineSlot {
         return read.status == birch::SaveSlotStatus::missing &&
             slot.replace(read, {1,std::string(discipline_spec(d).key)}) == birch::SaveSlotStatus::ok;
     }
+    [[nodiscard]] bool confirm(Discipline d) const {
+        if (const auto saved = choice())
+            return *saved == d || slot.replace(read, {1,std::string(discipline_spec(d).key)}) == birch::SaveSlotStatus::ok;
+        return select(d);
+    }
 };
 
 inline constexpr std::uint32_t resourceCap = 100;
+inline constexpr std::uint32_t avoidanceGain = 8, damageLoss = 12, wandManaPerBolt = 4;
+inline constexpr std::uint32_t manaPerSecond = 5U;
+static_assert(second % manaPerSecond == 0);
+inline constexpr auto manaRegenInterval = second / manaPerSecond;
+[[nodiscard]] inline constexpr birch::HitProcs bow_focus_procs(std::uint32_t focus) noexcept {
+    constexpr auto normal = birch_demo::dangerous_item_detail::attackProcs.critical.basisPoints;
+    const auto scaled = static_cast<std::uint32_t>(normal) * 2U * std::min(focus, resourceCap) / resourceCap;
+    return {.critical = {static_cast<std::uint16_t>(std::min<std::uint32_t>(scaled, birch::HitProcChance::certain))}};
+}
 inline constexpr std::uint32_t wardDuration = 4U*second, primeDuration = 7U*second;
 
 class DisciplineActions {
@@ -70,10 +94,31 @@ class DisciplineActions {
             definition.eligible = [](const birch::EntityRegistry &entities, birch::EntityHandle player) {
                 return !entities.hit_absorb_remaining(player);
             };
-        if (!play_.attach_ability_resource(actor, spec_.resource, {resourceCap, resourceCap}) ||
+        const auto start = discipline == Discipline::ranged ? resourceCap / 2U : resourceCap;
+        if (!play_.attach_ability_resource(actor, spec_.resource, {start, resourceCap}) ||
             !play_.register_ability(definition) || !play_.grant_ability(actor, id()))
             throw std::logic_error("Could not grant Cavern starting ability and resource");
         const std::weak_ptr<State> weak = state_;
+        if (!is_magic())
+            play_.on_hit_confirmed([actor, resource = spec_.resource, &play](const birch::EntityRegistry &,
+                    const birch::EntityHitConfirmed &event, birch::GameplayRules::Commands &out) {
+                if (event.target != actor || event.actor == actor ||
+                    event.attribute != birch::Attribute::health || event.appliedDelta >= 0.F)
+                    return;
+                out.emplace_back([actor, resource, &play](birch::EntityRegistry &) {
+                    const auto pool = play.ability_resource(actor, resource);
+                    if (pool && pool->current)
+                        (void)play.spend_ability_resource(actor, resource, std::min(pool->current, damageLoss));
+                });
+            });
+        if (discipline == Discipline::melee)
+            play_.on_hit_absorbed([actor, resource = spec_.resource, &play](const birch::EntityRegistry &,
+                    const birch::HitAbsorbed &event, birch::GameplayRules::Commands &out) {
+                if (event.target == actor && event.actor != actor)
+                    out.emplace_back([actor, resource, &play](birch::EntityRegistry &) {
+                        (void)play.restore_ability_resource(actor, resource, avoidanceGain);
+                    });
+            });
         play_.on_hit_absorbed([weak, actor, &play](const birch::EntityRegistry &,
                     const birch::HitAbsorbed &event, birch::GameplayRules::Commands &out) {
             if (event.target == actor)
@@ -129,10 +174,26 @@ class DisciplineActions {
     [[nodiscard]] std::optional<birch::AbilityResource> resource() const noexcept {
         return play_.ability_resource(play_.player_handle(), spec_.resource);
     }
-    // Recovery is a Cavern rule on the simulation clock, never a HUD timer.
+    // Real committed misses are reported once by the authored attack, not by
+    // proximity, animation, or the continuous Shade contact field.
+    void on_attack_avoided() {
+        if (!is_magic())
+            (void)play_.restore_ability_resource(play_.player_handle(), spec_.resource, avoidanceGain);
+    }
+    [[nodiscard]] std::optional<birch_demo::DangerousItems::WandMana> wand_mana_cost() const noexcept {
+        if (!is_magic()) return {};
+        return birch_demo::DangerousItems::WandMana{spec_.resource, wandManaPerBolt};
+    }
+    [[nodiscard]] bool allows_primary(birch_demo::DangerousItem item) const noexcept {
+        if (!is_magic() || item != birch_demo::DangerousItem::wand)
+            return true;
+        return resource().value_or(birch::AbilityResource{}).current >= wandManaPerBolt;
+    }
+    // Focus and Stamina are combat meters; only Mana recovers over time.
     void recover_points() {
+        if (!is_magic()) return;
         const auto now = play_.time();
-        if (now > lastRecovery_ && now % second == 0) {
+        if (now > lastRecovery_ && now % manaRegenInterval == 0) {
             play_.restore_ability_resource(play_.player_handle(), spec_.resource, 1U);
             lastRecovery_ = now;
         }
@@ -187,12 +248,18 @@ class DisciplineActions {
             return {.swordProcs=HitProcs{.critical={HitProcChance::certain}},
                     .afterSwordDamage=[state=state_] { state->meleeUntil = 0; }};
         }
-        if (kind == DangerousItem::bow && active_remaining(Discipline::ranged)) {
-            state_->rangedUntil = 0;
-            return {.onHit=EffectDefinition{"cavern:flaming-arrow","Burning",Attribute::health,
-                        1.F,3U*second,-3.F,second},
-                    .projectileLight=PointLight{{},3.6F,{2.1F,.47F,.12F}},
-                    .projectileColor=Color{1.F,.45F,.12F,1.F}};
+        if (kind == DangerousItem::bow) {
+            birch_demo::DangerousItems::AttackModifier shot;
+            if (spec_.id == Discipline::ranged)
+                shot.bowProcs = bow_focus_procs(resource().value_or(AbilityResource{}).current);
+            if (active_remaining(Discipline::ranged)) {
+                state_->rangedUntil = 0;
+                shot.onHit = EffectDefinition{"cavern:flaming-arrow","Burning",Attribute::health,
+                    1.F,3U*second,-3.F,second};
+                shot.projectileLight = PointLight{{},3.6F,{2.1F,.47F,.12F}};
+                shot.projectileColor = Color{1.F,.45F,.12F,1.F};
+            }
+            return shot;
         }
         return {};
     }

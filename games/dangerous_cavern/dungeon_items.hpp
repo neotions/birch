@@ -37,14 +37,14 @@ inline void ice_wand_impact(birch::EntityRegistry &entities, birch::EntityHandle
 
 inline constexpr std::array dungeonWeaponVariants{
     birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::wand, 0, dungeonWeaponIds[0],
-        "Ember Wand", "Ember Bolt", {1.F,.42F,.22F,1.F}, 1.25F, birch::PointLight{{},4.1F,{2.6F,.67F,.24F}}},
+        "Ember Wand", "Ember Bolt", {1.F,.42F,.22F,1.F}, 1.25F, birch::PointLight{{},4.1F,{2.6F,.67F,.24F}}, nullptr, 1.F, 1.F, birch::SoundCue::gameAction3},
     birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::sword, 1, dungeonWeaponIds[1],
         "Gate Cleaver", "Cleaver Swing", {.94F,.71F,.36F,1.F}, 1.15F, {}, nullptr, 1.F, 1.12F},
     birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::bow, 8, dungeonWeaponIds[2],
         "Ravine Longbow", "Draw Longbow", {.69F,.80F,.42F,1.F}, 1.10F, {}, nullptr, 1.24F, 1.30F},
     birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::wand, 9, dungeonWeaponIds[3],
         "Ice Wand", "Ice Bolt", {.29F,.69F,1.F,1.F}, 1.F,
-        birch::PointLight{{},4.1F,{.35F,1.16F,2.6F}}, ice_wand_impact}
+        birch::PointLight{{},4.1F,{.35F,1.16F,2.6F}}, ice_wand_impact, 1.F, 1.F, birch::SoundCue::gameAction2}
 };
 
 inline constexpr std::array devAbilityIds{

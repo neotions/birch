@@ -27,8 +27,10 @@ inline void handle_form_key(ui::ChoiceForm &form, SDL_Scancode key, SDL_Keymod m
 // modifies a session. SDL translates window/controller input, the form owns
 // focus and confirmation, and only the caller interprets the resulting ID.
 inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad &gamepad,
-                                               const ui::ChoiceFormView &view) {
+                                               const ui::ChoiceFormView &view,
+                                               std::optional<std::size_t> initial = {}) {
     ui::ChoiceForm form(view);
+    if (initial) form.pick(*initial);
     auto *const window = renderer.window();
     if (!form.valid() || !window)
         return {};

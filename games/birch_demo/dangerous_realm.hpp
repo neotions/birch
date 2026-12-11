@@ -27,6 +27,13 @@ struct DangerousPart {
     float yaw{};
 };
 
+// The game owning the player may observe a proved miss of an actual attack.
+// A streaming abort and a nearby actor idling are not attack outcomes.
+using AttackAvoided = std::function<void()>;
+[[nodiscard]] inline bool resolved_projectile_miss(const birch::PointHit &hit) noexcept {
+    return hit.status == birch::HitStatus::clear || hit.status == birch::HitStatus::blocked;
+}
+
 class DangerousEncounters {
   public:
     explicit DangerousEncounters(birch::WorldPlay &);
@@ -41,6 +48,11 @@ class DangerousEncounters {
         std::function<bool(const birch::WorldPlay &, birch::EntityHandle)> predicate) {
         actionInhibited_ = std::move(predicate);
     }
+    void set_attack_avoided(AttackAvoided onMiss) { attackAvoided_ = std::move(onMiss); }
+    // Standalone hosts can present their own committed tells without changing
+    // the combat rules or requiring audio in the original realm.
+    using AttackTell=std::function<void(birch::WorldPlay &,birch::Vec3,bool)>;
+    void set_attack_tell(AttackTell tell) { attackTell_=std::move(tell); }
     void set_standalone_actors(birch::WorldPlay &, std::span<const birch::Vec3> shades,
                            std::optional<birch::Vec3> highwayman = {});
     [[nodiscard]] std::span<const birch::HitBox> hit_boxes(const birch::WorldPlay &) const noexcept;
@@ -79,6 +91,8 @@ class DangerousEncounters {
     std::shared_ptr<PageQuest> pages_;
     bool authoredRooms_{};
     std::function<bool(const birch::WorldPlay &, birch::EntityHandle)> actionInhibited_;
+    AttackAvoided attackAvoided_;
+    AttackTell attackTell_;
 };
 
 } // namespace birch_demo

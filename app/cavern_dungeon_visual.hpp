@@ -41,12 +41,47 @@ inline void draw_dungeon_fixtures(DrawList &scene, const dangerous_cavern::Dunge
             scene.box(p-Vec3{.1F,.05F,.07F},{.2F,.16F,.14F},{.37F,.65F,.61F,1.F});
         }
     }
-    const auto a=dungeon::ziplineStart+Vec3{0,1.98F,0};
-    const auto b=dungeon::ziplineEnd+Vec3{0,1.98F,0};
+    const auto a=DungeonInteractions::board_position()+Vec3{0,1.92F,0};
+    const auto b=dungeon::ziplineEnd+Vec3{0,2.07F,0};
+    const auto wheel=dungeon::spillwayControl+Vec3{0,1.09F,0};
+    if (lengthSquared(eye-wheel)<20.F*20.F) {
+        const auto foot=wheel-Vec3{0,1.09F,0};
+        scene.box(foot-Vec3{.25F,0,.24F},{.5F,.23F,.48F},iron);
+        dungeon_beam(scene,foot,wheel,.17F,iron);
+        const float rotation=dungeon.drain_phase()*6.2831853F;
+        for (int i=0;i<10;++i) {
+            const float theta=static_cast<float>(i)*.6283185F+rotation;
+            const auto rim=[&](float p){return wheel+Vec3{.46F*std::cos(p),.46F*std::sin(p),0};};
+            dungeon_beam(scene,rim(theta),rim(theta+.6283185F),.074F,brass);
+            if (i%2==0) dungeon_beam(scene,wheel,rim(theta),.066F,iron);
+        }
+        scene.box(wheel-Vec3{.094F,.094F,.079F},{.188F,.188F,.158F},brass);
+    }
+    const auto lift=dungeon.lift_position();
+    if (lengthSquared(eye-lift)<22.F*22.F) {
+        scene.box(lift+Vec3{-.57F,-.16F,-.58F},{1.14F,.16F,1.16F},{.48F,.32F,.20F,1.F});
+        for (const auto x:{-.54F,.54F}) {
+            const auto rail=lift+Vec3{x,0,.45F};
+            dungeon_beam(scene,rail,rail+Vec3{0,1.07F,0},.085F,iron);
+            const auto top=dungeon::liftEnd+Vec3{x,2.42F,.45F};
+            dungeon_beam(scene,rail+Vec3{0,1.07F,0},top,.036F,iron);
+        }
+        const auto handle=lift+Vec3{0,.95F,.34F};
+        scene.box(handle-Vec3{.30F,.09F,.075F},{.60F,.18F,.15F},brass);
+    }
+    if (!dungeon.portal_open()) {
+        const auto center=(dungeon::portalDoor.min+dungeon::portalDoor.max)*.5F;
+        const auto first=scene.vertices.size();
+        for (const auto side:{-.85F,.85F}) {
+            const auto foot=center+Vec3{-.175F,-1.39F,side};
+            dungeon_beam(scene,foot,foot+Vec3{0,2.62F,0},.067F,{.63F,.38F,.95F,1.F});
+        }
+        for(auto &v:std::span{scene.vertices}.subspan(first)) v.normal=kEmissiveWorldNormal;
+    }
     if (lengthSquared(eye-(a+b)*.5F)<34.F*34.F) {
-        const auto sag=(a+b)*.5F-Vec3{0,dungeon.tensioned() ? .035F : .68F,0};
-        dungeon_beam(scene,a,sag,.044F,iron);
-        dungeon_beam(scene,sag,b,.044F,iron);
+        const auto edge=dungeon::ziplineDrop+Vec3{0,2.50F,0};
+        dungeon_beam(scene,a,edge,.044F,iron);
+        dungeon_beam(scene,edge,b,.044F,iron);
         const auto trolley=dungeon.trolley_position()+Vec3{0,1.92F,0};
         scene.box(trolley-Vec3{.20F,.08F,.126F},{.4F,.17F,.252F},brass);
         dungeon_beam(scene,trolley,trolley-Vec3{0,.40F,0},.058F,iron);

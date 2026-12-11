@@ -1,6 +1,6 @@
-# Dangerous Cavern 0.0.5
+# Dangerous Cavern 0.1.1
 
-Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.5.8.4.
+Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.5.8.5-alpha.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
 
@@ -26,19 +26,35 @@ Birch’s console. `time set day` jumps to 08:00 and `time set night` jumps to 2
 Bring a torch or light your wand before leaving town after dark. Night Shades
 and a highwayman appear beyond the village at 19:00 and leave at 06:00, or
 immediately if you set the clock to day. Each point of damage you actually deal
-awards one XP. Level 2 starts at 83 XP; there are no later levels yet.
+awards one XP. Level 2 starts at 83 XP; experience is shown through level 10.
+
+The west ridge path has a signed **Old Cut** fork to a small birch copse.
+The daytime Wood Troll patrols the clearing and swings a committed club
+strike. Use the mossy granite for cover or back out down the spur; the
+troll does not chase into the village or up the cave trail.
 
 ## Dungeon
 
+While sprinting on dry ground, tap **Ctrl** to slide with a small burst of
+speed. Press **Space** to leave the slide with your momentum. You cannot
+stack a new boost until you are back to a normal ground run.
+
+The title menu opens with **Play** focused. Choose a mode with a click or with the arrow keys / D-pad and confirm.
 Choose **Play** for Birch Brook or **Dungeon Test** to start directly in the cavern
 with every weapon. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
 Flaming Arrow, Flux Ward, and Keen Strike items respectively. **R** still uses
 the chosen class normally. Test inventory and XP are never saved into Play.
 
-Use the pulley and winch to tension the gorge zipline. Take the maintenance
-stairs on the far side to walk back. Four rooms each hold a guarded key chest;
-the sealed fifth room is empty. Returning to town preserves the current run
-until you quit. The Ice Wand is only in Test until the boss is added.
+The replacement dungeon is a waterworks wrapped around a deep split. You can
+see the portal from the entry, but reach it by taking the aqueduct zipline down
+to the cistern, crossing the spillway, and riding the quarry lift to the upper
+works. The return stair opens from the far side. See the
+[replacement design](DUNGEON_REDESIGN.md) for the room plan and behavior rules.
+
+Four rooms each hold a guarded key chest. Each chest has a guaranteed key and
+an independent 50% chance to contain one of three upgrades. The sealed fifth
+room is empty, and the Ice Wand is only in Test until the boss is added.
+Returning to town preserves the current run until you quit.
 
 ## Character save
 
@@ -75,12 +91,12 @@ demo executable. A separate CMake install component named `DangerousCavern` is a
 for copying the game's runtime and required assets without Birch Demo worlds.
 
 For authored-camera screenshots on the normal renderer, run with
-`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon`.
+`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon|zipline|cistern|quarry|upper-works`.
 
 ### Starting discipline and Birch Hearth
 
-Before the world starts, choose Ranged, Magic, or Melee. This grants one starting
-ability, not an equipment restriction. The choice is saved once to the Cavern
+Before the world starts, choose Ranger, Mage, or Warrior. Play asks every launch, with your last selection preselected. Your weapon starts in hand; the table holds potions and a torch, not weapons. This grants one starting
+ability and sets starting health (Magic 100, Ranged 110, Melee 121), not an equipment restriction. The choice is saved once to the Cavern
 profile separately from XP, so an older XP-only profile can choose without
 losing progress. The gear stays in the same house for every choice.
 

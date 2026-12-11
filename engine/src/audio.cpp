@@ -13,7 +13,11 @@ namespace {
 constexpr auto tau = 2.F * std::numbers::pi_v<float>;
 constexpr std::size_t ambienceVoices = kWorldSoundSources;
 constexpr std::array names{"none", "wood", "gravel", "grass", "wet", "landing", "splash",
-                           "creek", "drop", "shore", "loon", "ui", "dirt", "hit-confirm"};
+                           "creek", "drop", "shore", "loon", "ui", "dirt", "hit-confirm",
+                           "game-action-1", "game-action-2", "game-action-3", "hit-critical",
+                           "game-action-4", "game-action-5", "game-action-6",
+                           "game-action-7", "game-action-8", "game-action-9"};
+static_assert(names.size() == static_cast<std::size_t>(SoundCue::count));
 
 std::size_t index(SoundCue cue) { return static_cast<std::size_t>(cue); }
 
@@ -221,12 +225,16 @@ AudioMixer::AudioMixer(const std::filesystem::path &assetDirectory,
         crit.count = crit.clips.front().empty() ? 0U : 1U;
     }
     for (const auto &action : actions) {
-        if (action.slot < SoundCue::gameAction1 || action.slot > SoundCue::gameAction3)
+        if (!((action.slot >= SoundCue::gameAction1 && action.slot <= SoundCue::gameAction3) ||
+              (action.slot >= SoundCue::gameAction4 && action.slot <= SoundCue::gameAction9)) ||
+            !std::isfinite(action.range) || action.range < 0.F)
             continue;
         auto &clip = clips_[index(action.slot)];
         if (clip.count == 0) {
             clip.clips.front() = read_mono_wav(action.wav);
             clip.count = clip.clips.front().empty() ? 0U : 1U;
+            if (clip.count)
+                actionRanges_[index(action.slot)] = action.range;
         }
     }
 }
@@ -334,10 +342,11 @@ void AudioMixer::accept_controls() noexcept {
 
 void AudioMixer::update_effect(Voice &voice) noexcept {
     const bool ui = voice.cue == SoundCue::ui;
-    const auto pan = voice.cue != SoundCue::loon
-                         ? StereoGain{.707F, .707F}
-                         : audio_spatial_gains(current_.world.listener, current_.world.forward,
-                                               voice.origin, 68.F);
+    const float range = voice.cue == SoundCue::loon ? 68.F : actionRanges_[index(voice.cue)];
+    const auto pan = range > 0.F
+                         ? audio_spatial_gains(current_.world.listener, current_.world.forward,
+                                               voice.origin, range)
+                         : StereoGain{.707F, .707F};
     const float gain = voice.strength * (ui ? .45F : current_.levels.effects) *
                        (current_.world.paused && !ui ? .30F : 1.F);
     voice.targetLeft = pan.left * gain;

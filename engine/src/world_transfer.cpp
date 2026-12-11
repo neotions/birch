@@ -24,10 +24,16 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
     if (source.values[health]->base <= source.values[health]->range.minimum ||
         target.values[health]->base <= target.values[health]->range.minimum)
         return Result::unsupported_state;
+    // Authored schemas must still agree. The live cap is transferred player
+    // state, not a requirement on the destination shell's previous player.
+    if (content_.health.minimum != to.content_.health.minimum ||
+        content_.health.maximum != to.content_.health.maximum)
+        return Result::incompatible;
+
     for (std::size_t i = 0; i < source.values.size(); ++i) {
         const auto &a = source.values[i], &b = target.values[i];
         if (a.has_value() != b.has_value() ||
-            (a && (a->range.minimum != b->range.minimum || a->range.maximum != b->range.maximum)))
+            (a && (a->range.minimum != b->range.minimum || (i != health && a->range.maximum != b->range.maximum))))
             return Result::incompatible;
     }
     // Keep health, experience and other base values, and translate effects by
@@ -42,7 +48,7 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
     };
     auto attributes = source;
     for (std::size_t i = 0; i < attributes.values.size(); ++i)
-        if (attributes.values[i])
+        if (attributes.values[i] && i != health)
             attributes.values[i]->range = target.values[i]->range;
     const auto absorb = rebase(source.hitAbsorbUntil, entities_.effectTick_, to.entities_.effectTick_);
     if (!absorb)

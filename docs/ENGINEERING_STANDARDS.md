@@ -36,6 +36,13 @@ It is not the reason to hard-code one world's rules into the engine.
   from the engine or justify a fork of the runtime. When a shared change is
   supposed to be optional, test one world with it on and one unchanged.
 
+- **Shared game rules belong to the game, not a zone.** Dangerous Cavern
+  owns XP awards and the decision to show hit feedback. The overworld and
+  dungeon use the same confirmed-hit policy; each supplies its own eligible
+  actors and encounter rewards. Birch supplies reusable events, state, and UI
+  components, not Cavern policy. Test the overworld, the dungeon, and a return
+  to the overworld before calling a shared combat change verified.
+
 ## 2. The contracts code must protect
 
 | Area | Rule | What to test or review |

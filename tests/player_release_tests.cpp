@@ -782,6 +782,23 @@ TEST(PlayerUiRelease, EntityBarClampsSignedBoundsAndDrawsOneCompactMeter) {
     EXPECT_EQ(draw.vertices.size(), count);
 }
 
+TEST(PlayerUiRelease, EntityBarOnlyAddsBadgesForLiveEffects) {
+    ui::EntityBar bar;
+    bar.thin=true;
+    const ui::Viewport viewport{800.F,600.F};
+    ui::EntityBarView view{{400.F,310.F,5.F},"Cave Giant",65.F,0.F,100.F,false};
+    DrawList bare, frozen, expired;
+    bar.draw(bare,viewport,view);
+    const std::array live{ui::TimedStatusView{"Frozen",60,240,{.47F,.76F,1.F,1.F}}};
+    view.statuses=live;
+    bar.draw(frozen,viewport,view);
+    const std::array gone{ui::TimedStatusView{"Frozen",0,240}};
+    view.statuses=gone;
+    bar.draw(expired,viewport,view);
+    EXPECT_GT(frozen.vertices.size(),bare.vertices.size());
+    EXPECT_EQ(expired.vertices.size(),bare.vertices.size());
+}
+
 TEST(PlayerUiRelease, EntityBarUsesAuthoredAttributeBoundsNotInitialValue) {
     EntityRegistry attributes;
     const auto target = attributes.spawn({{1.F, 2.F, 3.F}});

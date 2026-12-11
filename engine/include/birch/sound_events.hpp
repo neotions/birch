@@ -11,7 +11,8 @@
 namespace birch {
 
 enum class SoundCue : std::uint8_t {
-    none, wood, gravel, grass, wet, landing, splash, creek, drop, shore, loon, ui, dirt, hitConfirm, gameAction1, gameAction2, gameAction3, hitCritical, count
+    none, wood, gravel, grass, wet, landing, splash, creek, drop, shore, loon, ui, dirt, hitConfirm, gameAction1, gameAction2, gameAction3, hitCritical,
+    gameAction4, gameAction5, gameAction6, gameAction7, gameAction8, gameAction9, count
 };
 
 struct SoundEvent {

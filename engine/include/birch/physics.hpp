@@ -80,6 +80,7 @@ struct MotorInput {
     bool sprint{};
     float swim_axis{}; // Held vertical input: +1 ascends and -1 dives.
     float swim_look{}; // Vertical component of forward/back stroke.
+    bool slide_pressed{}; // A fresh edge, not a repeat while the key is held.
 };
 
 struct MotorMovementGuard {
@@ -93,12 +94,28 @@ struct MotorMedium {
     float walk_scale{1.F};
     float move_multiplier{1.F};
     float jump_height_multiplier{1.F};
+    bool slide_allowed{true}; // False for a restricted medium or movement mode.
+};
+
+// Optional ground slide. Speeds are relative to ordinary sprint except drag
+// (m/s²), and the lowered body height and stair height are in metres.
+struct SlideConfig {
+    float height = 1.05F;
+    float step_height = .15F;
+    float entry_speed = .75F;
+    float entry_boost = 1.12F;
+    float stop_speed = .48F;
+    float drag = 11.F;
+    float steering = 2.5F; // Fraction of heading blended per second.
+    float duration = .60F;
+    float low_walk_speed = .64F; // Multiplier on normal walking.
 };
 
 class CharacterMotor {
   public:
     // Position is at the capsule's feet. Throws for invalid config/blocked spawn.
-    CharacterMotor(PhysicsWorld &world, const MotorConfig &config, Vec3 feet);
+    CharacterMotor(PhysicsWorld &world, const MotorConfig &config, Vec3 feet,
+                   std::optional<SlideConfig> slide = {});
     ~CharacterMotor();
     CharacterMotor(const CharacterMotor &) = delete;
     CharacterMotor &operator=(const CharacterMotor &) = delete;
@@ -114,6 +131,9 @@ class CharacterMotor {
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] Vec3 velocity() const;
     [[nodiscard]] bool grounded() const;
+    [[nodiscard]] bool sliding() const noexcept;
+    [[nodiscard]] bool lowered() const noexcept;
+    [[nodiscard]] float height() const noexcept;
 
   private:
     struct Impl;

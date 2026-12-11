@@ -98,6 +98,23 @@ constexpr auto ridgeMetres = [] {
     return out;
 }();
 
+// A short branch off the west ridge approach, well clear of Northbank and
+// the cave trail. Keep the patrol and combat bench on one support plane:
+// the current grounded actor API deliberately cannot step up a voxel riser.
+constexpr int trollBenchY=124;
+constexpr Waypoint trollCenter{1138,trollBenchY,705};
+constexpr std::array trollApproach{
+    ridgePath[3], Waypoint{1206,124,777}, Waypoint{1191,123,762},
+    Waypoint{1174,123,746}, Waypoint{1160,124,730}, Waypoint{1156,124,717}
+};
+constexpr std::array trollPatrol{
+    Waypoint{1155,trollBenchY,714}, Waypoint{1148,trollBenchY,687},
+    Waypoint{1125,trollBenchY,688}, Waypoint{1117,trollBenchY,702},
+    Waypoint{1127,trollBenchY,721}, Waypoint{1148,trollBenchY,723}
+};
+constexpr auto trollApproachMetres=as_metres(as_cells(trollApproach));
+constexpr auto trollPatrolMetres=as_metres(as_cells(trollPatrol));
+
 std::uint32_t hash(int x, int z) noexcept {
     auto h = static_cast<std::uint32_t>(x)*0x9e3779b1U ^
              static_cast<std::uint32_t>(z)*0x85ebca77U;
@@ -146,7 +163,9 @@ float creek_center(float x) noexcept {
 float creek_width(float x) noexcept {
     return 5.8F + 2.3F*noise(x*.045F,37.F);
 }
-bool town(int x,int z) noexcept { return x>=1250 && x<=1540 && z>=765 && z<=982; }
+bool town(int x,int z,int pad = 0) noexcept {
+    return x>=1250-pad && x<=1540+pad && z>=765-pad && z<=982+pad;
+}
 constexpr bool rect(int x,int z,int x0,int x1,int z0,int z1) noexcept {
     return x>=x0 && x<=x1 && z>=z0 && z<=z1;
 }
@@ -287,6 +306,17 @@ Grade terrain_at(int x,int z) noexcept {
         groom(route(discovery,fx,fz),4.F,18.F,RouteSkin::faint);
     if (!brook.water && rect(x,z,660,1390,450,880))
         groom(route(ridgePath,fx,fz),3.F,24.F,RouteSkin::lane);
+
+    if (!brook.water && rect(x,z,1088,1246,663,813)) {
+        groom(route(trollApproach,fx,fz),3.8F,14.F,RouteSkin::faint);
+        const float edge=sqr((fx-static_cast<float>(trollCenter.x))/34.F)+
+            sqr((fz-static_cast<float>(trollCenter.z))/29.F);
+        if (edge<1.66F) {
+            // Feather the ledge into the existing terrain outside the combat floor.
+            y=std::lerp(static_cast<float>(trollBenchY),y,smooth((edge-1.F)/.66F));
+            if (edge<1.10F) clearPath=true;
+        }
+    }
 
     if (rect(x,z,1848,1980,1529,1605)) {
         // The roof begins at an offset rock lip. Beyond the lip this is rock
@@ -693,6 +723,30 @@ int erratic_top(int x,int z) noexcept {
     return 0;
 }
 
+void troll_woods_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) noexcept {
+    if (!rect(x,z,1103,1172,677,739)) return;
+    constexpr std::array cover{
+        Erratic{1140,698,4,4,7}, Erratic{1129,709,4,3,6},
+        Erratic{1110,696,3,5,4}, Erratic{1166,727,3,3,4}
+    };
+    for (const auto b:cover) {
+        const float dx=static_cast<float>(x-b.x)/static_cast<float>(b.wx),
+                    dz=static_cast<float>(z-b.z)/static_cast<float>(b.wz);
+        const float d=sqr(dx+.19F*dz)+sqr(dz);
+        if (d>=1.F) continue;
+        const auto rise=std::max(1,b.rise-static_cast<int>(d*static_cast<float>(b.rise-1)));
+        ray.set(g.y,g.y+rise,p.granite);
+        if (((x+z)%4)!=0) ray.set(g.y+rise-1,g.y+rise,p.moss);
+    }
+    // The fallen birch is a recognizable marker at the mouth of the spur,
+    // not a gate: both sides of the route and a clear retreat stay open.
+    const int dx=x-1143;
+    if (dx>=0&&dx<=13&&std::abs(z-(731+dx/6))<=1) {
+        ray.set(g.y,g.y+2,p.birchBark);
+        if (dx%4==0) ray.set(g.y+2,g.y+3,p.moss);
+    }
+}
+
 void town_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) noexcept {
     for (const auto &h:houses) draw_house(ray,p,h,x,z,g.y);
     // Low walls and work surfaces terminate views without boxing in the town.
@@ -1001,6 +1055,7 @@ class BrookScene final : public WorldSceneProvider {
         sign("Birch Brook","Birch Brook Mill",1408,844);
         sign("Northbank Trail","Brook overlook",1407,956);
         sign("West ridge path","Ridge lookout",1371,845);
+        sign("Old Cut","Birch copse",1202,789);
         sounds_={
             SoundSource{1,metres(1398,111,925),SoundCue::creek,.44F},
             SoundSource{2,metres(1439,111,925),SoundCue::creek,.49F},
@@ -1160,6 +1215,7 @@ class BrookScene final : public WorldSceneProvider {
             if (floor<=g.y) ray.set(floor-1,floor,p_.gravel);
         }
         if (town(x,z)) town_detail(ray,p_,x,z,g);
+        if (!g.water) troll_woods_detail(ray,p_,x,z,g);
         if (const auto *span=g.crossing) {
             const int along=span->alongX?x:z, across=span->alongX?z:x;
             const int fromEnd=std::min(along-span->start,span->end-along);
@@ -1272,6 +1328,15 @@ std::array<birch::Vec3, starterItemCount> starter_item_positions() noexcept {
 std::span<const birch::Vec3> starter_exit_waypoints() noexcept { return hearthExit; }
 std::span<const birch::Vec3> trail_waypoints() noexcept { return trailMetres; }
 birch::Vec3 ridge_lookout() noexcept { return ridgeMetres.back(); }
+bool in_birch_brook(birch::Vec3 feet, int paddingCells) noexcept {
+    return town(static_cast<int>(std::floor(feet.x / kWorldVoxelSize)),
+                static_cast<int>(std::floor(feet.z / kWorldVoxelSize)), paddingCells);
+}
+birch::Vec3 wood_troll_clearing() noexcept {
+    return position({trollCenter.x,trollCenter.y,trollCenter.z});
+}
+std::span<const birch::Vec3> wood_troll_approach() noexcept { return trollApproachMetres; }
+std::span<const birch::Vec3> wood_troll_patrol() noexcept { return trollPatrolMetres; }
 std::span<const birch::Vec3> ridge_waypoints() noexcept { return ridgeMetres; }
 std::optional<birch::LightingVolume> cave_lighting(birch::Vec3 eye,
     std::optional<birch::PointLight> cast) noexcept {

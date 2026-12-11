@@ -11,18 +11,14 @@
 
 namespace birch::detail {
 
-// The first moving liquid is a finite, monotone fill over immutable terrain.
+// A bounded source-fed fill over an immutable terrain domain plus explicit gates.
 // Solving independently of streamed columns makes the session state stable
 // across eviction and keeps the outcome independent of worker completion order.
 class LiquidFlow {
   public:
     explicit LiquidFlow(const WorldDefinition &definition)
         : definition_(definition), source_(definition.liquid_source()) {
-        if (source_ && definition_.liquid_space(source_->cell) == LiquidSpace::flowable) {
-            spread(source_->cell, source_->cell, maxRun);
-            rebuild(sectionOf(source_->cell));
-            dirty_.clear();
-        }
+        restart();
     }
 
     void advance() {
@@ -37,7 +33,7 @@ class LiquidFlow {
             queued_.erase(cell);
             ++visits_;
             const auto below = offset(cell, {0, -1, 0});
-            const auto destination = definition_.liquid_space(below);
+            const auto destination = space(below);
             if (destination != LiquidSpace::blocked) {
                 visit(cell, below, destination, maxRun);
                 continue;
@@ -47,7 +43,7 @@ class LiquidFlow {
                 continue;
             for (const auto direction : horizontal) {
                 const auto next = offset(cell, direction);
-                visit(cell, next, definition_.liquid_space(next), remaining - 1);
+                visit(cell, next, space(next), remaining - 1);
             }
         }
         for (const auto section : dirty_)
@@ -55,6 +51,34 @@ class LiquidFlow {
         dirty_.clear();
         if (flowEnd_ != previousEnd || outlet_ != previousOutlet)
             rebuild_fleck_path();
+    }
+
+    bool set_gates(std::span<const CellCoord> closed) {
+        if (closed.size() > maxGates || !source_)
+            return false;
+        std::set<CellCoord> staged;
+        for (const auto cell : closed) {
+            if (definition_.liquid_space(cell) != LiquidSpace::flowable)
+                return false;
+            staged.insert(cell);
+        }
+        if (staged == gates_)
+            return false;
+        gates_.swap(staged);
+        restart();
+        return true;
+    }
+
+    bool set_gate(CellCoord cell, bool closed) {
+        if (!source_ || definition_.liquid_space(cell) != LiquidSpace::flowable ||
+            closed == gates_.contains(cell) || (closed && gates_.size() == maxGates))
+            return false;
+        if (closed)
+            gates_.insert(cell);
+        else
+            gates_.erase(cell);
+        restart();
+        return true;
     }
 
     [[nodiscard]] std::optional<MaterialId> material_at(CellCoord cell) const {
@@ -71,12 +95,67 @@ class LiquidFlow {
         return (static_cast<float>(cell.y) + surfaceFraction) * kWorldVoxelSize;
     }
 
+    [[nodiscard]] LiquidSample sample(CellCoord cell, float localY) const {
+        const auto at = water_.find(cell);
+        if (at == water_.end())
+            return {};
+        const auto fraction = fill_at(cell);
+        if (localY >= fraction)
+            return {};
+        if (falling_at(cell))
+            return {LiquidKind::falling, fraction, 0.F, {0, -1, 0}};
+
+        // A supported landing under a sheet has its own shallow surface.
+        // Never turn the incoming shaft into metres of swimming depth.
+        Vec3 flow{};
+        for (const auto d : horizontal) {
+            const auto next = water_.find(offset(cell, d));
+            if (next != water_.end() && next->second.parent == cell)
+                flow = flow + Vec3{static_cast<float>(d.x), 0, static_cast<float>(d.z)};
+        }
+        if (lengthSquared(flow) == 0.F && at->second.parent.y == cell.y) {
+            const auto parent = at->second.parent;
+            flow = {static_cast<float>(cell.x - parent.x), 0, static_cast<float>(cell.z - parent.z)};
+        }
+        const auto pooled = std::max(0.F, surfaceFraction - localY) * kWorldVoxelSize;
+        return {LiquidKind::supportedFlow, fraction, pooled,
+                lengthSquared(flow) > 0.F ? normalized(flow) : flow};
+    }
+
     template <class Resident>
-    void append(std::vector<DrawVertex> &out, Resident resident) const {
+    void append(std::vector<DrawVertex> &out, double seconds, Resident resident) const {
+        std::size_t accents = 0;
         for (const auto &[key, section] : sections_) {
             const CellCoord origin{key.x * kSectionSize, key.y * kSectionSize, key.z * kSectionSize};
-            if (resident(columnOf(origin)))
-                out.insert(out.end(), section.vertices.begin(), section.vertices.end());
+            if (!resident(columnOf(origin)))
+                continue;
+            out.insert(out.end(), section.vertices.begin(), section.vertices.end());
+        }
+        // Draw after the base surfaces. These short streaks stay on the exact
+        // exposed falling faces; no detached game-authored waterfall geometry.
+        if (!std::isfinite(seconds) || seconds < 0.F)
+            return;
+        for (const auto &[key, section] : sections_) {
+            const CellCoord origin{key.x * kSectionSize, key.y * kSectionSize, key.z * kSectionSize};
+            if (!resident(columnOf(origin)))
+                continue;
+            for (const auto &accent : section.accents) {
+                if (accents++ == 96)
+                    return;
+                const auto phase = seconds * 2.8 + accent.phase;
+                const auto progress = static_cast<float>(phase - std::floor(phase));
+                const auto center = accent.top + Vec3{0, -accent.height * (.20F + .60F * progress), 0};
+                const auto horizontalSpan = Vec3{accent.normal.z, 0, -accent.normal.x} * .013F;
+                const auto verticalSpan = Vec3{0, accent.height * .14F, 0};
+                const auto edge = std::min({1.F, progress * 5.F, (1.F - progress) * 5.F});
+                const auto tint = Color{.63F, .83F, .92F, .38F * edge};
+                const std::array vertices{center - horizontalSpan - verticalSpan,
+                                          center + horizontalSpan - verticalSpan,
+                                          center + horizontalSpan + verticalSpan,
+                                          center - horizontalSpan + verticalSpan};
+                for (const auto index : kTriangleCorners)
+                    out.push_back({vertices[index], accent.normal, tint});
+            }
         }
     }
 
@@ -143,14 +222,20 @@ class LiquidFlow {
   private:
     static constexpr unsigned maxRun = 24;
     static constexpr int workPerStep = 12;
-    static constexpr std::size_t maxCells = 2048;
+    static constexpr std::size_t maxCells = 2048, maxGates = 128;
     static constexpr float surfaceFraction = .65F;
     static constexpr std::array<CellCoord, 4> horizontal{{{0, 0, 1}, {1, 0, 0},
                                                           {0, 0, -1}, {-1, 0, 0}}};
 
+    struct Accent {
+        Vec3 top, normal;
+        float height, phase;
+    };
+
     struct Section {
         std::vector<CellCoord> cells;
         std::vector<DrawVertex> vertices;
+        std::vector<Accent> accents;
     };
 
     struct WetCell {
@@ -163,6 +248,35 @@ class LiquidFlow {
         Vec3 from, to;
         float end;
     };
+
+    [[nodiscard]] LiquidSpace space(CellCoord cell) const {
+        return gates_.contains(cell) ? LiquidSpace::blocked : definition_.liquid_space(cell);
+    }
+
+    [[nodiscard]] bool falling_at(CellCoord cell) const {
+        return space(offset(cell, {0, -1, 0})) != LiquidSpace::blocked;
+    }
+
+    [[nodiscard]] float fill_at(CellCoord cell) const {
+        return water_.contains(offset(cell, {0, 1, 0})) ? 1.F : surfaceFraction;
+    }
+
+    void restart() {
+        water_.clear();
+        sections_.clear();
+        frontier_.clear();
+        queued_.clear();
+        dirty_.clear();
+        outlet_.reset();
+        flowEnd_.reset();
+        fleckPath_.clear();
+        flowSoundCount_ = 0;
+        if (source_ && space(source_->cell) == LiquidSpace::flowable) {
+            spread(source_->cell, source_->cell, maxRun);
+            rebuild(sectionOf(source_->cell));
+            dirty_.clear();
+        }
+    }
 
     void visit(CellCoord from, CellCoord cell, LiquidSpace space, unsigned remaining) {
         if (space == LiquidSpace::receivingWater && !outlet_) {
@@ -210,9 +324,11 @@ class LiquidFlow {
     void rebuild(SectionCoord key) {
         auto &section = sections_.at(key);
         section.vertices.clear();
+        section.accents.clear();
         ++remeshes_;
         for (const auto cell : section.cells) {
-            const float top = water_.contains(offset(cell, {0, 1, 0})) ? 1.F : surfaceFraction;
+            const float top = fill_at(cell);
+            const bool falling = falling_at(cell);
             for (unsigned face = 0; face < kFaceDirections.size(); ++face) {
                 if (face == 3)
                     continue;
@@ -226,6 +342,24 @@ class LiquidFlow {
                 const bool exposedDrop = face != 2 &&
                     water_.contains(offset(neighbor, {0, -1, 0}));
                 const float bottom = exposedDrop ? surfaceFraction - 1.F : 0.F;
+                if (face != 2 && falling && section.accents.size() < 64) {
+                    // Stable sparse seeds; both motion and placement follow wet voxel faces.
+                    const auto seed = static_cast<std::uint64_t>(cell.x) * 73856093U ^
+                                      static_cast<std::uint64_t>(cell.y) * 19349663U ^
+                                      static_cast<std::uint64_t>(cell.z) * 83492791U ^ (face * 2654435761U);
+                    if (seed % 5U == 0U) {
+                        const auto normal = kFaceNormals[face];
+                        const auto tangent = Vec3{normal.z, 0, -normal.x};
+                        const auto lateral = static_cast<float>((seed >> 8U) % 101U) * .0016F - .08F;
+                        const Vec3 center{static_cast<float>(cell.x) + .5F,
+                                          static_cast<float>(cell.y) + top,
+                                          static_cast<float>(cell.z) + .5F};
+                        section.accents.push_back({center * kWorldVoxelSize +
+                                                      normal * (kWorldVoxelSize * .5F + .002F) + tangent * lateral,
+                                                  normal, (top - bottom) * kWorldVoxelSize,
+                                                  static_cast<float>((seed >> 16U) % 257U) / 257.F});
+                    }
+                }
                 const auto under = offset(cell, {0, -1, 0});
                 const bool againstLedge = exposedDrop &&
                     definition_.materials()[definition_.material(under)].solid;
@@ -310,7 +444,7 @@ class LiquidFlow {
     std::size_t flowSoundCount_{};
     bool collectFlowSounds_{};
     std::deque<CellCoord> frontier_;
-    std::set<CellCoord> queued_;
+    std::set<CellCoord> queued_, gates_;
     std::map<SectionCoord, Section> sections_;
     std::set<SectionCoord> dirty_;
     std::size_t visits_{}, remeshes_{};

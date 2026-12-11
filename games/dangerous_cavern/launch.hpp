@@ -1,6 +1,7 @@
 #pragma once
 
 #include "world.hpp"
+#include "progression.hpp"
 #include "../birch_demo/dangerous_realm.hpp"
 #include "birch/packed_world.hpp"
 
@@ -11,23 +12,29 @@
 #include <string_view>
 
 namespace dangerous_cavern {
-inline constexpr float levelTwoXp = 83.F;
-// The full total is retained beyond the first milestone; no level 3 rule yet.
-inline constexpr birch::AttributeRange experienceRange{0.F, 10000000.F, 0.F};
+inline bool player_attack_damage(const birch::WorldPlay &play,const birch::EntityHitConfirmed &hit) noexcept {
+    return hit.actor==play.player_handle() && hit.attribute==birch::Attribute::health &&
+           hit.appliedDelta<0.F;
+}
+
+// One Cavern XP rule for every zone; callers identify the local enemies.
+inline void queue_combat_experience(const birch::WorldPlay &play,bool eligible,
+                                    const birch::EntityHitConfirmed &hit,birch::GameplayRules::Commands &out) {
+    if (eligible && player_attack_damage(play,hit))
+        out.emplace_back([player=hit.actor,amount=-hit.appliedDelta](birch::EntityRegistry &entities) {
+            (void)entities.changeAttribute(player,birch::Attribute::experience,amount);
+        });
+}
 
 inline void award_combat_experience(birch::WorldPlay &play,
                                     const birch_demo::DangerousEncounters &encounters,
-                                    const birch::EntityHitConfirmed &hit, birch::GameplayRules::Commands &out) {
-    if (hit.actor == play.player_handle() && hit.attribute == birch::Attribute::health &&
-        hit.appliedDelta < 0.F && !encounters.name(hit.target).empty())
-        out.emplace_back([player = hit.actor, amount = -hit.appliedDelta](birch::EntityRegistry &entities) {
-            (void)entities.changeAttribute(player, birch::Attribute::experience, amount);
-        });
+                                    const birch::EntityHitConfirmed &hit,birch::GameplayRules::Commands &out) {
+    queue_combat_experience(play,!encounters.name(hit.target).empty(),hit,out);
 }
 
 inline constexpr std::string_view packName = "dangerous-cavern.birchpack";
 // Bump when authored cells, materials or terrain views change.
-inline constexpr std::uint64_t packRevision = 0x00000007U;
+inline constexpr std::uint64_t packRevision = 0x00000008U;
 
 inline birch::WorldDefinition load(const std::filesystem::path &path) {
     return birch::mount_world_pack(path, birch::WorldDefinition{world()},

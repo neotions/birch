@@ -11,6 +11,17 @@ The [initial Fabric architecture](ARCHITECTURE_0_0_1.md) is a historical record.
 | Entity and gameplay | [Entity registry and facts](../engine/include/birch/entities.hpp), [item definitions](../engine/include/birch/world_items.hpp), [behavior](../engine/include/birch/behavior.hpp), [objectives](../engine/include/birch/objectives.hpp), mount/movement and effect execution. | Names, abilities, triggers, outcomes, loot and authored attack patterns. Use validated requests; UI actions and visuals are not authoritative state. |
 | Presentation | [Renderer](../engine/include/birch/render.hpp), [shared UI components](../engine/include/birch/ui_components.hpp), [animation](../engine/include/birch/animation.hpp), [audio](../engine/include/birch/audio.hpp). | Camera, input mapping, appearance, authored sounds, UI style and data views. The playable demo uses SDL3 GPU and Jolt in the native stack, not a second game-specific engine. |
 
+## First-person ground slide
+
+[CharacterMotor](../engine/include/birch/physics.hpp) owns the opt-in slide state.
+A fresh press on supported ground with sprint momentum switches to a lower
+collision shape and adds a capped entry boost. Fixed steps decay the acquired
+speed. Jumping carries the actual horizontal speed into the normal air motor.
+The motor checks headroom before returning to full height and requires an
+ordinary ground-run step before another boost. World travel, UI, and input do
+not manufacture additional speed. Games choose the trigger and tuning; Cavern
+and Kilnfall's first-person pilot are consumers, not separate slide engines.
+
 ## Session time, actor lifetime, and progression
 
 [WorldClock](../engine/include/birch/weather.hpp) rebases the day and hour without

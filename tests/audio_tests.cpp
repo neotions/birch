@@ -84,6 +84,42 @@ TEST(AudioFacts, MatchesWalkSprintAndWadeCadence) {
     check(4.62F, true, 1.78F);
 }
 
+
+TEST(AudioMixer, ExtendedGameActionsCanBePositionalWithoutChangingCenteredActions) {
+    const auto clip = assets.parent_path().parent_path() / "games/dangerous_cavern/audio/enemy-lightning.wav";
+    const std::array actions{
+        AudioActionAsset{SoundCue::gameAction1, clip},
+        AudioActionAsset{SoundCue::gameAction8, clip, 24.F},
+        AudioActionAsset{SoundCue::gameAction9, clip},
+    };
+    const auto render = [&](SoundCue cue, Vec3 position, float effects) {
+        AudioMixer mixer(assets, {}, {}, actions);
+        mixer.publish({.session=1, .tick=6}, {.master=1.F,.effects=effects,.ambience=0.F});
+        std::array<float,8192> pcm{};
+        mixer.render(pcm);
+        EXPECT_TRUE(mixer.enqueue({1,6,0,position,cue}));
+        mixer.render(pcm);
+        EXPECT_EQ(mixer.diagnostics().lastMixedCue,cue);
+        std::array<float,2> stereo{};
+        for (std::size_t i=0;i<pcm.size();++i)
+            stereo[i%2]=std::max(stereo[i%2],std::abs(pcm[i]));
+        return stereo;
+    };
+    const auto right = render(SoundCue::gameAction8,{5.F,0,0},1.F);
+    const auto left = render(SoundCue::gameAction8,{-5.F,0,0},1.F);
+    EXPECT_GT(right[1],.08F);
+    EXPECT_GT(right[1],right[0]*2.F);
+    EXPECT_NEAR(right[0],left[1],.00001F);
+    EXPECT_NEAR(right[1],left[0],.00001F);
+    EXPECT_FLOAT_EQ(render(SoundCue::gameAction8,{25.F,0,0},1.F)[1],0.F);
+    EXPECT_FLOAT_EQ(render(SoundCue::gameAction8,{5.F,0,0},0.F)[1],0.F);
+    const auto old = render(SoundCue::gameAction1,{100.F,0,0},1.F);
+    const auto hurt = render(SoundCue::gameAction9,{100.F,0,0},1.F);
+    EXPECT_EQ(old,hurt);
+    EXPECT_GT(hurt[0],.08F);
+    EXPECT_FLOAT_EQ(hurt[0],hurt[1]);
+}
+
 TEST(AudioMixer, HitConfirmationIsCenteredDryAndUsesEffectsLevel) {
     const auto clip = assets.parent_path().parent_path() / "games/birch_demo/audio/hit-confirm.wav";
     const auto render = [&](bool submerged, bool paused, float effects) {

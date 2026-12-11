@@ -503,15 +503,21 @@ void DangerousEncounters::step(WorldPlay &play) {
                             boxes[0] = {player,0,{p+Vec3{-.27F,.08F,-.27F}, p+Vec3{.27F,1.61F,.27F}}};
                             return boxes;
                         },
-                        [attacker = actor.body, player, damage = spec.damage](const PointHit &hit,
-                                                                               EntityRegistry &entities) {
+                        [attacker = actor.body, player, damage = spec.damage, onMiss = attackAvoided_](
+                            const PointHit &hit, EntityRegistry &entities) {
                             if (hit.status == HitStatus::target && hit.entity == player &&
                                 entities.health(player).value_or(0.F) > 0.F)
                                 entities.applyHit(attacker, player, Attribute::health, -damage);
+                            else if (onMiss && resolved_projectile_miss(hit))
+                                onMiss();
                         });
                 } else if (!spec.bolt && engaged && inReach && dot(forward,towards) >= spec.arc &&
                            clear_line(play,origin,torso)) {
                     (void)play.apply_entity_hit(actor.body, play.player_handle(), Attribute::health, -spec.damage);
+                } else if (!spec.bolt && attackAvoided_ && !play.player_dead()) {
+                    const auto sight = play.terrain().solid_ray(origin, normalized(torso-origin), length(torso-origin));
+                    if (sight.status == QueryStatus::complete && !sight.outsideWorld)
+                        attackAvoided_();
                 }
             }
             if (actor.strikeAt && now >= *actor.strikeAt + kFollowThrough)
@@ -522,6 +528,7 @@ void DangerousEncounters::step(WorldPlay &play) {
                 actor.strikeAt = now + spec.windup + (spec.bolt ? 7U*static_cast<unsigned>(i%3U) : 0U);
                 actor.readyAt = *actor.strikeAt + spec.recovery;
                 actor.lockedAim = torso;
+                if (attackTell_) attackTell_(play,origin,spec.bolt.has_value());
             }
         }
         // One pulse per Shade, not one hit per orbiting shard. The outline

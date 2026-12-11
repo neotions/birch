@@ -266,6 +266,7 @@ struct DangerousWeaponVariant {
     std::optional<PointLight> boltLight{};
     void (*onDamage)(EntityRegistry &, EntityHandle, GrowthTick, std::uint64_t){};
     float speedScale{1.F}, rangeScale{1.F};
+    std::optional<SoundCue> primarySound{};
 };
 
 struct DangerousHeldPose {
@@ -306,15 +307,19 @@ class DangerousItems {
         std::optional<Color> projectileColor{};
         std::optional<HitProcs> swordProcs{};
         std::function<void()> afterSwordDamage{};
+        std::optional<HitProcs> bowProcs{};
     };
     using ModifyAttack = std::function<AttackModifier(DangerousItem)>;
+    using WandContact = std::function<void(const PointHit &, Vec3, Color, GrowthTick)>;
+    struct WandMana { AbilityResourceId resource; std::uint32_t amount; };
 
     explicit DangerousItems(WorldPlay &play, Vec3 pickupOrigin, Targets targets = {})
         : DangerousItems(play, row_placements(pickupOrigin), std::move(targets)) {}
 
     explicit DangerousItems(WorldPlay &play, const Placements &placements, Targets targets = {},
                             ModifyAttack modify = {}, bool alternateWeapons = false,
-                            std::span<const DangerousWeaponVariant> variants = {}, bool placeStarter = true)
+                            std::span<const DangerousWeaponVariant> variants = {}, bool placeStarter = true,
+                            WandContact wandContact = {}, std::optional<WandMana> wandMana = {})
         : state_(std::make_shared<State>()), variants_(variants.begin(), variants.end()) {
         for (const auto &variant : variants_) {
             if (at_slot(variant.slot) || variant.slot >= 10 || variant.id.empty())
@@ -324,6 +329,11 @@ class DangerousItems {
             definition.name = variant.name;
             definition.castLabel = variant.castLabel;
             definition.pickupColor = variant.accent;
+            if (variant.primarySound)
+                definition.primaryUseSound = *variant.primarySound;
+            // Paid bolts emit their cue only once the projectile actually launches.
+            if (wandMana && variant.base == DangerousItem::wand)
+                definition.primaryUseSound = SoundCue::none;
             if (variant.boltLight && definition.emitter)
                 definition.emitter->color = variant.boltLight->color;
             if (!play.register_world_item(std::move(definition)))
@@ -331,12 +341,16 @@ class DangerousItems {
         }
         for (std::size_t n = 0; n < dangerousItemSpecs.size(); ++n) {
             const auto &spec = dangerousItemSpecs[n];
-            if (!play.register_world_item(dangerous_item_detail::definition(static_cast<DangerousItem>(n), alternateWeapons)) ||
+            const auto kind = static_cast<DangerousItem>(n);
+            auto definition = dangerous_item_detail::definition(kind, alternateWeapons);
+            if (wandMana && kind == DangerousItem::wand)
+                definition.primaryUseSound = SoundCue::none;
+            if (!play.register_world_item(std::move(definition)) ||
                 (placeStarter && !play.spawn_world_item(spec.id, placements[n])))
                 throw std::logic_error("Could not install Dangerous Realm starter items");
         }
         const std::weak_ptr<State> weak = state_;
-        play.on_item_used([weak, &play, targets = std::move(targets), modify = std::move(modify), alternateWeapons, variants = variants_](
+        play.on_item_used([weak, &play, targets = std::move(targets), modify = std::move(modify), alternateWeapons, variants = variants_, wandContact = std::move(wandContact), wandMana](
                             const EntityRegistry &, const ItemUsed &event, GameplayRules::Commands &out) {
             if (event.actor != play.player_handle() || play.player_dead())
                 return;
@@ -370,15 +384,25 @@ class DangerousItems {
                 hit = cast_point(origin, origin + direction * reach, HitTime::snapshot,
                                  terrain, boxes, exclude);
             }
-            out.emplace_back([state, &play, event, kind, amount, hit, targets, modify, alternateWeapons, variant](EntityRegistry &write) {
+            out.emplace_back([state, &play, event, kind, amount, hit, targets, modify, alternateWeapons,
+                              variant, wandContact, wandMana](EntityRegistry &write) {
+                // Check again at launch: an instant ability may have spent Mana during the windup.
+                const bool costsMana = wandMana && kind == DangerousItem::wand;
+                const auto pool = costsMana ? play.ability_resource(event.actor, wandMana->resource) : std::nullopt;
+                if (costsMana && (!pool || pool->current < wandMana->amount))
+                    return;
                 // Ability and item commits share the same ordered fact batch.
                 // Consume an armed attack here, not while collecting commands.
                 const auto bonus = modify ? modify(kind) : AttackModifier{};
                 const auto damageScale = amount * bonus.damageScale * (variant ? variant->damageScale : 1.F);
                 const bool heavy = alternateWeapons && kind == DangerousItem::sword &&
                     event.action == WorldItemAction::secondary;
-                state->last = Commit{kind, event.item, play.time(), heavy};
-                ++state->serial;
+                const auto markUse = [&] {
+                    state->last = Commit{kind, event.item, play.time(), heavy};
+                    ++state->serial;
+                };
+                if (!costsMana)
+                    markUse();
                 switch (kind) {
                 case DangerousItem::bow:
                 case DangerousItem::wand:
@@ -394,20 +418,24 @@ class DangerousItems {
                         const Color bolt = arrow ? bonus.projectileColor.value_or(
                             variant ? variant->accent : Color{.85F,.73F,.54F,1.F}) :
                             variant ? variant->accent : Color{.74F,.42F,1.F,1.F};
-                        (void)play.launch_projectile({.actor = event.actor, .position = aim.origin,
+                        const auto procs = arrow ? bonus.bowProcs.value_or(attackProcs) : attackProcs;
+                        const auto launched = play.launch_projectile({.actor = event.actor, .position = aim.origin,
                             .velocity = aim.direction * speed,
                             .acceleration = arrow ? Vec3{0.F,-2.8F,0.F} : Vec3{},
                             .lifetime = range / speed,
                             .color = bolt,
                             .light = light,.visualTag = arrow ? arrowVisual : 0U},
                             targets, [actor = event.actor, &play, effect = bonus.onHit, variant, state,
+                                      contact = arrow ? WandContact{} : wandContact, incoming = aim.direction, bolt, procs,
                                       damageAmount = (arrow ? bowBaseDamage : wandBaseDamage) * damageScale](
                                          const PointHit &impact, EntityRegistry &entities) {
+                                if (contact && (impact.status == HitStatus::target || impact.status == HitStatus::blocked))
+                                    contact(impact, incoming, bolt, play.time());
                                 if (impact.status != HitStatus::target || !impact.entity)
                                     return;
                                 const auto before = entities.health(*impact.entity);
                                 if (!before || *before <= 0.F ||
-                                    !entities.applyHit(actor, *impact.entity, Attribute::health, -damageAmount, attackProcs))
+                                    !entities.applyHit(actor, *impact.entity, Attribute::health, -damageAmount, procs))
                                     return;
                                 const auto after = entities.health(*impact.entity).value_or(0.F);
                                 // Absorbed contact does not light the target on fire.
@@ -418,6 +446,14 @@ class DangerousItems {
                                         variant->onDamage(entities, *impact.entity, play.time(), ++state->variantHitSerial);
                                 }
                             });
+                        if (costsMana && launched) {
+                            // Same fixed-tick owner as the check; spawning a bolt does not run another item/ability action.
+                            (void)play.spend_ability_resource(event.actor, wandMana->resource, wandMana->amount);
+                            markUse();
+                            if (auto *sound = play.sound_facts())
+                                sound->item_action(play.time(), aim.origin,
+                                    variant ? variant->primarySound.value_or(SoundCue::gameAction1) : SoundCue::gameAction1);
+                        }
                     }
                     break;
                 case DangerousItem::sword:

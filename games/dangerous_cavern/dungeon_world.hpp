@@ -1,14 +1,14 @@
 #pragma once
 
-#include "voxel_textures.hpp"
-#include "birch/world_scene.hpp"
 #include "birch/packed_world.hpp"
+#include "birch/world_scene.hpp"
+#include "voxel_textures.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace dangerous_cavern::dungeon {
@@ -16,428 +16,334 @@ using birch::Aabb;
 using birch::CellCoord;
 using birch::Color;
 using birch::Vec3;
-
-// A cell-coordinate map so geometry, mounts, encounters and tests use the
-// same authored anchors. Positive x is the opening direction on entry.
-inline constexpr birch::WorldBounds bounds{{0,0,0},{320,128,192}};
+inline constexpr birch::WorldBounds bounds{{0,0,0},{256,128,256}};
 constexpr Vec3 at(int x,int y,int z) noexcept {
-    return {static_cast<float>(x)*birch::kWorldVoxelSize + birch::kWorldVoxelSize*.5F,
-            static_cast<float>(y)*birch::kWorldVoxelSize,
-            static_cast<float>(z)*birch::kWorldVoxelSize + birch::kWorldVoxelSize*.5F};
+    constexpr auto m=birch::kWorldVoxelSize;
+    return {(static_cast<float>(x)+.5F)*m,static_cast<float>(y)*m,(static_cast<float>(z)+.5F)*m};
 }
-inline constexpr Vec3 spawn=at(15,68,85), exit=at(10,68,85);
-inline constexpr float spawnYaw=1.57079633F;
-inline constexpr Vec3 ziplineStart=at(85,62,85), ziplineEnd=at(127,56,85);
-inline constexpr Vec3 jammedPulley=at(82,68,91), winch=at(80,64,81);
-inline constexpr Aabb portalDoor{{274*birch::kWorldVoxelSize,64*birch::kWorldVoxelSize,99*birch::kWorldVoxelSize},
-                                {275*birch::kWorldVoxelSize,73*birch::kWorldVoxelSize,108*birch::kWorldVoxelSize}};
-inline constexpr Aabb roomFive{at(278,60,84),at(315,105,122)};
-inline constexpr Vec3 portalThreshold=at(288,66,103);
-struct Room {
-    std::string_view name;
-    Vec3 center;
-    Vec3 chest;
-    Aabb approach;
-};
-inline constexpr std::array rooms{
-    Room{"Root Hall", at(49,61,85), at(61,61,91), {at(29,57,73),at(66,80,98)}},
-    Room{"Split Gorge",at(144,56,85),at(151,56,95), {at(129,52,74),at(155,78,99)}},
-    Room{"Flooded Gallery",at(196,70,76),at(207,70,75), {at(170,50,62),at(212,90,116)}},
-    Room{"Broken Vault",at(243,54,116),at(258,54,125), {at(222,49,98),at(264,86,135)}},
-};
 
 namespace terrain {
-using birch::MaterialId;
-struct Basin { int x,z,sx,sz,y,h; float shear; };
-// Each landmark combines anisotropic spaces with a different dominant axis;
-// irregular shelf profiles are bounded surface detail, not navigation noise.
-inline constexpr std::array basins{
-    Basin{45,86,24,16,61,22,-.18F}, Basin{51,77,15,12,61,15,.11F},
-    Basin{98,85,34,14,30,53,.12F}, Basin{102,93,16,30,29,57,.10F},
-    Basin{143,86,16,20,56,25,-.18F}, Basin{143,98,10,11,56,15,.19F},
-    Basin{175,94,19,20,50,36,.28F}, Basin{190,96,18,23,48,39,-.38F},
-    Basin{196,76,21,15,70,24,-.24F}, Basin{207,80,10,13,70,22,.17F},
-    Basin{242,119,24,21,54,38,-.38F}, Basin{241,106,20,10,54,25,.22F},
-    Basin{253,132,14,9,54,23,-.37F},
-    Basin{297,103,17,17,66,32,.18F}, Basin{303,104,10,11,66,25,.15F},
+struct Box {
+    int x0,y0,z0,x1,y1,z1;
+    constexpr bool covers(int x,int z) const noexcept { return x>=x0&&x<x1&&z>=z0&&z<z1; }
 };
-struct Way { int x,y,z; };
-struct Lane { Way a,b; int radius,head; };
-inline constexpr std::array lanes{
-    Lane{{6,68,85},{25,68,85},5,9}, Lane{{25,68,85},{41,61,88},5,11},
-    Lane{{41,61,88},{61,61,85},5,10},Lane{{61,61,85},{75,62,85},5,11},
-    Lane{{75,62,85},{86,62,85},5,11},
-    // The old service stair returns along the back of the fault. The
-    // near-bank stair ends at a short drop onto the zipline deck.
-    Lane{{83,68,92},{92,63,104},4,9}, Lane{{92,63,104},{105,58,113},4,9},
-    Lane{{105,58,113},{116,54,112},4,9}, Lane{{116,54,112},{126,54,104},4,9},
-    Lane{{126,54,104},{137,56,96},4,9}, Lane{{137,56,96},{139,56,88},4,9},
-    Lane{{126,56,85},{151,56,85},6,12},
-    Lane{{151,56,85},{160,55,89},5,10}, Lane{{160,55,89},{174,52,100},5,12},
-    // The high shelf is approached via a switchback around the pool instead
-    // of a uniform upward tunnel. The center of the basin remains submerged.
-    Lane{{174,52,100},{175,54,110},5,11}, Lane{{175,54,110},{191,59,117},5,12},
-    Lane{{191,59,117},{205,64,111},5,11}, Lane{{205,64,111},{210,66,97},5,11},
-    Lane{{210,66,97},{204,69,86},5,10}, Lane{{204,69,86},{196,70,76},5,10},
-    Lane{{196,70,76},{210,70,75},5,10}, Lane{{210,70,75},{222,64,82},5,11},
-    Lane{{222,64,82},{228,59,94},5,12}, Lane{{228,59,94},{235,54,110},5,12},
-    Lane{{235,54,110},{252,54,119},6,13}, Lane{{252,54,119},{262,56,116},5,11},
-    Lane{{262,56,116},{268,61,109},5,11}, Lane{{268,61,109},{272,64,103},4,10},
-    Lane{{272,64,103},{276,64,103},4,10}, Lane{{276,64,103},{285,66,103},4,10},
-    Lane{{285,66,103},{301,66,103},5,14},
-};
-constexpr int abs_i(int value) noexcept { return value<0?-value:value; }
-constexpr bool in(int x,int z,int x0,int x1,int z0,int z1) noexcept {
-    return x>=x0&&x<=x1&&z>=z0&&z<=z1;
-}
-constexpr std::uint32_t hash(int x,int z) noexcept {
-    auto h=static_cast<std::uint32_t>(x)*0x9e3779b1U ^ static_cast<std::uint32_t>(z)*0x85ebca77U;
-    h=(h^(h>>16U))*0x7feb352dU;
-    return h^(h>>15U);
-}
-struct Cut { int lo{},hi{}; bool path{}; };
-constexpr float square(float v) { return v*v; }
-constexpr int water_y(int x) noexcept { return x<128?31:52; }
-constexpr bool wet_footprint(int x,int z) noexcept {
-    if (x<128) return in(x,z,89,123,70,107)&&abs_i(x-(100+(z-85)/5))<8;
-    return square(static_cast<float>(x-185)/17.F)+square(static_cast<float>(z-96)/16.F)<1.F;
-}
-inline Cut cut(int x,int z) noexcept {
-    Cut s{};
-    s.lo=128;
-    for (const auto &b:basins) {
-        if (abs_i(x-b.x)>b.sx+8||abs_i(z-b.z)>b.sz+7) continue;
-        const float dz=static_cast<float>(z-b.z);
-        const float dx=static_cast<float>(x-b.x)+dz*b.shear;
-        const float r=square(dx/static_cast<float>(b.sx))+square(dz/static_cast<float>(b.sz));
-        const int ribs=static_cast<int>(hash(x/5,z/5)%5U)-2;
-        if (r>1.F+static_cast<float>(ribs)*.035F) continue;
-        const auto lip=std::max(0.F,r-.69F);
-        const int grade=b.y+static_cast<int>(lip*8.F);
-        const int ceiling=b.y+b.h-static_cast<int>(r*static_cast<float>(b.h-9)*.55F)+ribs;
-        if (grade<s.lo) s.lo=grade;
-        if (ceiling>s.hi) s.hi=ceiling;
-    }
-    // Keep the traversable spine level across its width. Choose nearest
-    // alignment at a bend so shoulders cannot create an isolated high lip.
-    float best=1e10F;
-    int walk=0;
-    for (const auto &l:lanes) {
-        if (!in(x,z,std::min(l.a.x,l.b.x)-l.radius,std::max(l.a.x,l.b.x)+l.radius,
-                  std::min(l.a.z,l.b.z)-l.radius,std::max(l.a.z,l.b.z)+l.radius)) continue;
-        const float px=static_cast<float>(x-l.a.x),pz=static_cast<float>(z-l.a.z);
-        const float dx=static_cast<float>(l.b.x-l.a.x),dz=static_cast<float>(l.b.z-l.a.z);
-        const auto t=std::clamp((px*dx+pz*dz)/(dx*dx+dz*dz),0.F,1.F);
-        const auto d=square(px-t*dx)+square(pz-t*dz);
-        if (d>static_cast<float>(l.radius*l.radius)) continue;
-        const auto along=std::clamp(abs_i(l.b.x-l.a.x)>abs_i(l.b.z-l.a.z)?px/dx:pz/dz,0.F,1.F);
-        const auto y=static_cast<int>(std::lround(std::lerp(static_cast<float>(l.a.y),static_cast<float>(l.b.y),along)));
-        if (d<best) {
-            best=d;
-            walk=y;
-        }
-        s.hi=std::max(s.hi,y+l.head);
-    }
-    if (best<1e10F) {
-        s.lo=walk;
-        s.path=true;
-    }
-    // The mount needs dry terminal decks and empty space over the ravine.
-    if (in(x,z,80,86,80,90)) s={62,std::max(78,s.hi),true};
-    if (in(x,z,126,133,79,91)) s={56,std::max(75,s.hi),true};
-    if (in(x,z,87,125,80,90)) s={29,std::max(83,s.hi),false};
-    // Narrow the last doorway to match its actual collision box; a wide
-    // procedural cavity here could silently bypass the four-key gate.
-    if (in(x,z,274,274,0,191)) return in(x,z,274,274,99,107)?Cut{64,73,true}:Cut{};
-    // Dry pads authored at the actual encounter and chest coordinates.
-    if (in(x,z,56,64,88,94)) s={61,std::max(74,s.hi),true};
-    if (in(x,z,147,154,92,98)) s={56,std::max(68,s.hi),true};
-    if (in(x,z,202,211,71,79)) s={70,std::max(83,s.hi),true};
-    if (in(x,z,253,261,122,129)) s={54,std::max(70,s.hi),true};
-    constexpr std::array pads{
-        Way{45,61,82},Way{56,61,81},Way{49,61,93},
-        Way{139,56,78},Way{151,56,82},Way{139,56,94},
-        Way{189,70,72},Way{199,70,68},Way{201,70,83},
-        Way{234,54,112},Way{243,54,104},Way{251,54,113},Way{238,54,125},Way{249,54,130}
-    };
-    for (const auto &p:pads) {
-        if (in(x,z,p.x-3,p.x+3,p.z-3,p.z+3))
-            s={p.y,std::max(s.hi,p.y+11),true};
-    }
-    if (s.hi<=s.lo) return {};
-    // A dry cell touching water reaches its surface. The basin can never
-    // produce a vertical free face or an unsupported water sheet at its edge.
-    if (!s.path&&!wet_footprint(x,z)) s.lo=std::max(s.lo,water_y(x));
-    if (s.hi<=s.lo) return {};
-    return s;
-}
-
-struct Palette {
-    birch::MaterialRegistry registry;
-    MaterialId granite,wet,slate,grit,moss,root,oak,brick,calcite,water,doorWood,doorIron;
-    Palette() {
-        using birch_demo::VoxelTexture;
-        const auto add=[&](std::string_view id,Color color,birch::VoxelTextureLayer tile,bool solid=true,bool liquid=false) {
-            return registry.add({"cavern:dungeon-"+std::string(id),color,solid,true,liquid,tile});
-        };
-        granite=add("granite",{.47F,.36F,.30F,1.F},VoxelTexture::stone);
-        wet=add("damp-granite",{.28F,.32F,.33F,1.F},CavernTexture::dampStone);
-        slate=add("basalt-seam",{.21F,.23F,.30F,1.F},CavernTexture::dampStone);
-        grit=add("ground",{.34F,.29F,.255F,1.F},VoxelTexture::dirt);
-        moss=add("moss",(Color{.38F,.48F,.23F,1.F}),CavernTexture::forestStipple);
-        root=add("root",{.31F,.205F,.125F,1.F},VoxelTexture::bark);
-        oak=add("oak-platform",{.44F,.31F,.185F,1.F},VoxelTexture::deck);
-        brick=add("ruin",{.42F,.32F,.31F,1.F},VoxelTexture::stone);
-        calcite=add("mineral-streak",{.54F,.58F,.48F,1.F},CavernTexture::dampStone);
-        water=add("still-water",{.13F,.32F,.37F,.58F},0,false,true);
-        doorWood=add("portal-black-oak",{.25F,.155F,.115F,1.F},VoxelTexture::deck);
-        doorIron=add("portal-iron",{.46F,.37F,.27F,1.F},VoxelTexture::stone);
+struct Stair {
+    Box run;
+    int begin,end;
+    bool xAxis;
+    [[nodiscard]] int floor(int x,int z) const noexcept {
+        const int i=xAxis?x-run.x0:z-run.z0;
+        const int length=xAxis?run.x1-run.x0:run.z1-run.z0;
+        // Symmetric rounding matches the flat landing exactly at both ends.
+        return static_cast<int>(std::lround(std::lerp(static_cast<float>(begin),
+            static_cast<float>(end),static_cast<float>(i)/static_cast<float>(length-1))));
     }
 };
-
-inline bool is_pool(int x,int z,Cut c) noexcept {
-    if (c.path||!c.hi) return false;
-    return wet_footprint(x,z)&&c.lo<water_y(x);
+constexpr Aabb box(Box b) noexcept {
+    constexpr auto m=birch::kWorldVoxelSize;
+    return {{static_cast<float>(b.x0)*m,static_cast<float>(b.y0)*m,static_cast<float>(b.z0)*m},
+            {static_cast<float>(b.x1)*m,static_cast<float>(b.y1)*m,static_cast<float>(b.z1)*m}};
 }
-inline constexpr std::array polypody{
-    birch::SceneBox{{0,.12F,0},{.065F,.29F,.068F},{.30F,.43F,.18F,1}},
-    birch::SceneBox{{-.13F,.24F,0},{.21F,.053F,.09F},{.47F,.57F,.23F,1}},
-    birch::SceneBox{{.14F,.21F,.02F},{.23F,.058F,.10F},{.37F,.52F,.20F,1}},
-    birch::SceneBox{{0,.32F,-.11F},{.10F,.06F,.22F},{.51F,.62F,.27F,1}}
+inline constexpr Box portalGate{221,82,54,222,93,64};
+inline constexpr Box spillwayGate{170,29,172,171,39,183};
+inline constexpr Box plungePool{104,14,105,137,22,139};
+inline constexpr Box sideChannel{163,29,172,170,32,183};
+// Deliberately one connected fracture rather than a chain of underground rooms.
+// Solid ledges are overlaid after carving the full-height cavity.
+inline constexpr std::array ledges{
+    Box{31,91,95,47,106,128}, Box{46,91,74,76,112,151},
+    Box{69,91,135,77,105,144},
+    Box{115,29,164,143,46,192}, Box{136,29,151,164,52,198},
+    Box{161,29,172,176,44,183}, Box{174,29,169,190,43,190},
+    Box{174,53,124,213,81,163}, Box{184,53,120,206,70,131},
+    Box{173,82,43,217,106,73}, Box{185,82,70,205,103,80},
+    Box{213,82,54,229,96,64}, Box{222,82,47,247,100,72},
+    Box{237,82,56,245,119,65}, Box{229,110,53,240,121,66}
 };
-inline constexpr std::array shelves{
-    birch::SceneBox{{0,.045F,0},{.38F,.09F,.23F},{.35F,.22F,.14F,1}},
-    birch::SceneBox{{-.09F,.111F,.022F},{.23F,.045F,.20F},{.48F,.72F,.32F,1}},
-    birch::SceneBox{{.11F,.163F,.033F},{.16F,.045F,.15F},{.58F,.76F,.38F,1}},
-    birch::SceneBox{{.12F,.196F,.01F},{.11F,.032F,.11F},{.68F,.81F,.46F,1}}
+inline constexpr std::array stairs{
+    Stair{{177,0,160,190,0,190},53,29,false},
+    Stair{{191,0,73,205,0,128},82,53,false},
 };
-inline constexpr std::array salamander{
-    birch::SceneBox{{0,.047F,0},{.072F,.071F,.21F},{.35F,.19F,.13F,1}},
-    birch::SceneBox{{0,.054F,.12F},{.11F,.073F,.09F},{.49F,.29F,.16F,1}},
-    birch::SceneBox{{.018F,.026F,-.145F},{.044F,.043F,.15F},{.53F,.31F,.15F,1}},
-    birch::SceneBox{{-.042F,.028F,-.039F},{.11F,.032F,.045F},{.39F,.24F,.17F,1},1},
-    birch::SceneBox{{.041F,.028F,.061F},{.11F,.032F,.045F},{.39F,.24F,.17F,1},-1}
+inline constexpr std::array piers{
+    Box{49,91,82,54,105,93}, Box{58,91,125,64,107,132},
+    Box{142,29,163,149,41,176}, Box{153,29,186,158,43,191},
+    Box{186,53,137,196,71,150}, Box{202,53,126,208,67,133},
+    Box{186,82,52,194,99,60}, Box{200,82,65,206,99,71},
 };
-inline constexpr std::array bat{
-    birch::SceneBox{{0,.075F,0},{.10F,.12F,.18F},{.27F,.19F,.155F,1}},
-    birch::SceneBox{{-.14F,.081F,0},{.22F,.041F,.13F},{.35F,.25F,.22F,1},1},
-    birch::SceneBox{{.14F,.081F,0},{.22F,.041F,.13F},{.35F,.25F,.22F,1},-1},
-    birch::SceneBox{{0,.129F,.1F},{.085F,.075F,.06F},{.37F,.25F,.195F,1}}
-};
-inline constexpr std::array crayfish{
-    birch::SceneBox{{0,.044F,0},{.091F,.075F,.20F},{.80F,.69F,.61F,1}},
-    birch::SceneBox{{0,.038F,-.139F},{.13F,.048F,.073F},{.73F,.62F,.56F,1}},
-    birch::SceneBox{{-.072F,.043F,.112F},{.058F,.049F,.094F},{.86F,.76F,.65F,1},1},
-    birch::SceneBox{{.072F,.043F,.112F},{.058F,.049F,.094F},{.86F,.76F,.65F,1},-1}
-};
+inline constexpr unsigned hash(int x,int z) noexcept {
+    auto n=static_cast<unsigned>(x)*0x9e3779b1U^static_cast<unsigned>(z)*0x85ebca77U;
+    n=(n^(n>>16U))*0x7feb352dU;
+    return n^(n>>15U);
+}
 } // namespace terrain
 
-inline constexpr std::array serviceReturn{
-    at(139,56,88),at(137,56,96),at(126,54,104),at(116,54,112),
-    at(105,58,113),at(92,63,104),at(83,68,92),at(83,62,88)
+inline constexpr Vec3 spawn=at(39,91,108),exit=at(34,91,113);
+inline constexpr float spawnYaw=1.57079633F;
+inline constexpr Vec3 ziplineStart=at(76,91,140),ziplineEnd=at(125,29,175);
+inline constexpr Vec3 ziplineDrop=at(84,91,145);
+inline constexpr Vec3 spillwayControl=at(159,29,170);
+inline constexpr Vec3 liftStart=at(241,82,61),liftEnd=at(241,110,61),liftLanding=at(235,110,61);
+inline constexpr Vec3 waterfallTop=at(118,116,122),waterfallFoot=at(118,22,122);
+inline constexpr Aabb portalDoor=terrain::box(terrain::portalGate);
+inline constexpr Aabb roomFive=terrain::box({222,81,47,247,108,72});
+inline constexpr Vec3 portalThreshold=at(229,82,59);
+struct Room { std::string_view name; Vec3 center,chest; Aabb approach; };
+inline constexpr std::array rooms{
+    Room{"Hanging Galleries",at(58,91,106),at(67,91,135),terrain::box({45,90,74,78,110,151})},
+    Room{"Plunge Basin",at(153,29,174),at(158,29,182),terrain::box({114,28,151,164,45,198})},
+    Room{"Split-Stone Ring",at(194,53,151),at(205,53,146),terrain::box({173,52,123,213,74,164})},
+    Room{"Lantern Crown",at(202,82,62),at(210,82,47),terrain::box({172,81,43,217,103,79})}
+};
+inline constexpr std::array aqueductRoute{at(53,91,107),at(68,91,111),at(68,91,135),at(72,91,140)};
+inline constexpr std::array cisternRoute{at(133,29,182),at(155,29,182),at(157,29,176),at(165,29,177)};
+inline constexpr std::array quarryRoute{at(175,29,177),at(175,29,187),at(181,30,188),at(181,53,159),at(181,53,152),at(204,53,152)};
+inline constexpr std::array upperRoute{at(199,53,152),at(199,53,131),at(199,82,73),at(197,82,62),at(209,82,62),at(213,82,59),at(217,82,59)};
+
+struct Fixture { Vec3 position; float radius; Vec3 tint; bool lantern; };
+inline constexpr std::array fixtures{
+    Fixture{at(51,96,112),9.F,{1.35F,.92F,.56F},true},
+    Fixture{at(57,99,94),8.F,{.63F,.99F,1.2F},false},
+    Fixture{at(72,96,141),8.F,{1.5F,1.F,.55F},true},
+    Fixture{at(118,96,122),15.F,{.35F,.80F,1.28F},false},
+    Fixture{at(118,64,122),15.F,{.28F,.70F,1.12F},false},
+    Fixture{at(118,28,122),13.F,{.40F,1.07F,1.27F},false},
+    Fixture{at(128,34,174),10.F,{1.1F,.75F,.35F},true},
+    Fixture{at(153,35,159),10.F,{.4F,1.05F,1.05F},false},
+    Fixture{at(158,34,170),8.F,{1.4F,.85F,.42F},true},
+    Fixture{at(182,46,171),7.F,{.56F,.58F,1.11F},false},
+    Fixture{at(180,59,154),9.F,{1.21F,.84F,.52F},true},
+    Fixture{at(199,59,138),11.F,{.7F,.58F,1.11F},false},
+    Fixture{at(198,71,98),9.F,{1.3F,.70F,.33F},true},
+    Fixture{at(186,88,60),11.F,{.64F,.52F,1.25F},false},
+    Fixture{at(212,89,57),11.F,{1.25F,.73F,.44F},true},
+    Fixture{at(221,89,60),12.F,{.85F,.43F,1.46F},false},
+    Fixture{at(235,89,59),9.F,{.62F,.49F,1.18F},false},
+    Fixture{at(239,113,61),7.F,{1.10F,.75F,.42F},true}
+};
+
+
+inline constexpr std::array foxfire_shelves{
+    birch::SceneBox{{0,.1F,0},{.07F,.20F,.07F},{.29F,.43F,.29F,1}},
+    birch::SceneBox{{-.10F,.19F,0},{.22F,.05F,.12F},{.37F,.53F,.38F,1},1},
+    birch::SceneBox{{.11F,.23F,.03F},{.24F,.055F,.13F},{.50F,.60F,.39F,1},-1}
 };
 
 class DungeonScene final : public birch::WorldSceneProvider {
-    using MaterialId = birch::MaterialId;
-    struct Point { int x,z; };
-
+    using MaterialId=birch::MaterialId;
+    using Column=std::array<MaterialId,128>;
   public:
     DungeonScene() {
-        using namespace terrain;
-        const auto herbs=[&](std::string_view name, std::span<const birch::SceneBox> model,
-                             Point center, int radius, unsigned spacing, float height) {
-            for (int dz=-radius;dz<=radius;++dz) {
-                for (int dx=-radius;dx<=radius;++dx) {
-                    const auto d=dx*dx+dz*dz;
-                    if (d>radius*radius) continue;
-                    const auto x=center.x+dx,z=center.z+dz;
-                    const auto c=cut(x,z);
-                    if (!c.hi||c.path||is_pool(x,z,c)||hash(x,z)%spacing!=0U) continue;
-                    if (material({x,c.lo,z})!=0) continue;
-                    residents_.push_back({.name=name,.home={x,c.lo,z},.radius=.16F,
-                                          .height=height,.model=model,.plant=true});
-                }
-            }
+        using birch_demo::VoxelTexture;
+        const auto add=[&](std::string id,Color tint,birch::VoxelTextureLayer tile,
+                           bool solid=true,bool liquid=false) {
+            return materials_.add({"cavern:vertical-"+id,tint,solid,true,liquid,tile});
         };
-        herbs("Rock polypody",polypody,{33,80},9,6,.36F);
-        herbs("Rock polypody",polypody,{43,99},11,5,.36F);
-        herbs("Rock polypody",polypody,{56,74},7,5,.36F);
-        herbs("Foxfire shelves",shelves,{140,69},8,7,.22F);
-        herbs("Foxfire shelves",shelves,{184,78},8,8,.22F);
-        herbs("Foxfire shelves",shelves,{225,121},9,7,.22F);
-        herbs("Foxfire shelves",shelves,{255,134},7,8,.22F);
-        const auto animal=[&](std::string_view name,std::span<const birch::SceneBox> model,
-                              Point a,Point b,int dy,float hop) {
-            const auto home=cut(a.x,a.z),dest=cut(b.x,b.z);
-            if (!home.hi||!dest.hi||terrain::abs_i(home.lo-dest.lo)>1) return;
-            const CellCoord start{a.x,home.lo+dy,a.z},end{b.x,dest.lo+dy,b.z};
-            if (birch::columnOf(start)!=birch::columnOf(end)||materials()[material(start)].solid||
-                materials()[material(end)].solid) return;
-            residents_.push_back({.name=name,.home=start,.destination=end,.radius=.14F,.height=.18F,
-                                   .model=model,.travelTicks=430,.pauseTicks=154U+hash(a.x,a.z)%240U,
-                                   .hopHeight=hop,.strideTicks=24});
+        rock_=add("bedrock",{.24F,.267F,.285F,1},CavernTexture::dampStone);
+        seam_=add("mineral",{.40F,.49F,.49F,1},CavernTexture::dampStone);
+        brick_=add("masonry",{.31F,.346F,.33F,1},VoxelTexture::stone);
+        oak_=add("oak",{.41F,.293F,.19F,1},VoxelTexture::deck);
+        gate_=add("sealed-iron",{.28F,.21F,.33F,1},VoxelTexture::stone);
+        trim_=add("bronze-trim",{.56F,.42F,.32F,1},VoxelTexture::stone);
+        water_=add("water",{.13F,.31F,.37F,.66F},0,false,true);
+        constexpr std::array patches{
+            std::array{49,91,102},std::array{70,91,126},std::array{129,29,185},
+            std::array{152,29,156},std::array{178,53,146},std::array{210,53,151},
+            std::array{180,82,62},std::array{211,82,69}
         };
-        animal("Little brown bat",bat,{40,80},{55,82},11,.95F);
-        animal("Little brown bat",bat,{136,78},{150,78},10,.81F);
-        animal("Two-lined salamander",salamander,{47,94},{50,96},0,0);
-        animal("Spring salamander",salamander,{169,92},{173,92},0,0);
-        animal("Pale cave crayfish",crayfish,{103,80},{108,82},0,0);
-        animal("Pale cave crayfish",crayfish,{184,96},{187,96},0,0);
+        for (const auto &p:patches) for (int dz=-4;dz<=4;++dz) for (int dx=-4;dx<=4;++dx) {
+            if (dx*dx+dz*dz>18||terrain::hash(p[0]+dx,p[2]+dz)%5U!=0) continue;
+            const CellCoord home{p[0]+dx,p[1],p[2]+dz};
+            if (material(home)!=0||!materials_[material({home.x,home.y-1,home.z})].solid) continue;
+            residents_.push_back({.name=p[1]==29?"Foxfire shelves":"Cave polypody",.home=home,
+                                  .radius=.16F,.height=.28F,.model=foxfire_shelves,.plant=true});
+        }
+        const auto resident=[&](std::string_view name,CellCoord a,CellCoord b,
+                                std::span<const birch::SceneBox> model,float hop) {
+            if (birch::columnOf(a)!=birch::columnOf(b)||material(a)!=0||material(b)!=0) return;
+            residents_.push_back({.name=name,.home=a,.destination=b,.radius=.16F,.height=.18F,
+                .model=model,.travelTicks=384,.pauseTicks=190U+terrain::hash(static_cast<int>(a.x),static_cast<int>(a.z))%180U,
+                .hopHeight=hop,.strideTicks=22});
+        };
+        resident("Little brown bat",{69,103,93},{77,103,97},bat_,.76F);
+        resident("Little brown bat",{111,75,117},{122,75,125},bat_,.68F);
+        resident("Spring salamander",{133,29,185},{140,29,188},salamander_,0.F);
+        resident("Spring salamander",{204,53,148},{209,53,154},salamander_,0.F);
     }
-
     [[nodiscard]] birch::WorldBounds bounds() const noexcept override { return dungeon::bounds; }
     [[nodiscard]] birch::SceneBiome biome() const noexcept override { return {"dangerous-cavern-dungeon","Dangerous Cavern"}; }
-    [[nodiscard]] const birch::MaterialRegistry &materials() const noexcept override { return palette_.registry; }
+    [[nodiscard]] const birch::MaterialRegistry &materials() const noexcept override { return materials_; }
     [[nodiscard]] Vec3 spawn() const noexcept override { return dungeon::spawn; }
-    [[nodiscard]] MaterialId deep_material() const noexcept override { return palette_.granite; }
+    [[nodiscard]] MaterialId deep_material() const noexcept override { return rock_; }
     [[nodiscard]] bool show_weather_hud() const noexcept override { return false; }
     [[nodiscard]] std::optional<float> fixed_solar_hour() const noexcept override { return 0.F; }
-    [[nodiscard]] birch::AtmosphereLighting atmosphere_lighting() const noexcept override { return {.38F,.06F,0.F}; }
-    [[nodiscard]] birch::TerrainPresentation terrain_presentation() const noexcept override { return {320,false}; }
+    [[nodiscard]] birch::AtmosphereLighting atmosphere_lighting() const noexcept override { return {.35F,.055F,0.F}; }
+    [[nodiscard]] birch::TerrainPresentation terrain_presentation() const noexcept override { return {256,false}; }
     [[nodiscard]] std::span<const birch::SceneResident> residents() const noexcept override { return residents_; }
     [[nodiscard]] std::span<const birch::SoundSource> shore_sounds() const noexcept override { return audio_; }
-
     [[nodiscard]] birch::SceneColumnSample sample_column(std::int64_t x,std::int64_t z,
-                                                         std::span<MaterialId> cells) const override {
+                                                        std::span<MaterialId> cells) const override {
         if (!bounds().contains({x,0,z})) return {};
-        const auto ix=static_cast<int>(x),iz=static_cast<int>(z);
-        const auto c=terrain::cut(ix,iz);
-        for (int y=0;y<112&&static_cast<std::size_t>(y)<cells.size();++y)
-            cells[static_cast<std::size_t>(y)]=voxel(ix,y,iz,c);
-        return {112,{}};
+        const auto c=column(static_cast<int>(x),static_cast<int>(z));
+        std::copy_n(c.begin(),std::min(c.size(),cells.size()),cells.begin());
+        return {124,{}};
     }
     [[nodiscard]] MaterialId material(CellCoord p) const override {
-        if (!bounds().contains(p)||p.y>=112) return 0;
-        const auto x=static_cast<int>(p.x),z=static_cast<int>(p.z);
-        return voxel(x,static_cast<int>(p.y),z,terrain::cut(x,z));
+        if (!bounds().contains(p)) return 0;
+        return column(static_cast<int>(p.x),static_cast<int>(p.z))[static_cast<std::size_t>(p.y)];
     }
     [[nodiscard]] birch::DistantSurface navigation_surface(std::int64_t x,std::int64_t z) const override {
         if (!bounds().contains({x,0,z})) return {};
-        const auto ix=static_cast<int>(x),iz=static_cast<int>(z);
-        const auto s=terrain::cut(ix,iz);
-        if (!s.hi) return {0,{.105F,.105F,.12F,1.F}};
-        const bool wet=terrain::is_pool(ix,iz,s);
-        return {s.lo,materials()[wet?palette_.water:s.path?palette_.grit:palette_.wet].color};
+        const auto c=column(static_cast<int>(x),static_cast<int>(z));
+        for (int y=116;y>=24;--y) {
+            const auto m=c[static_cast<std::size_t>(y)],below=c[static_cast<std::size_t>(y-1)];
+            if (m==water_) return {y+1,materials_[water_].color};
+            if (!m&&below&&below!=water_&&c[static_cast<std::size_t>(y+3)]==0)
+                return {y,materials_[below].color};
+        }
+        return {0,{.10F,.10F,.13F,1}};
     }
     [[nodiscard]] birch::DistantSurface exterior_surface(std::int64_t x,std::int64_t z) const override {
-        if (!bounds().contains({x,0,z})) return {};
-        return {112,materials()[palette_.granite].color};
+        return bounds().contains({x,0,z}) ? birch::DistantSurface{124,materials_[rock_].color} :
+                                           birch::DistantSurface{};
     }
     [[nodiscard]] int pond_depth(std::int64_t x,std::int64_t z) const noexcept override {
         if (!bounds().contains({x,0,z})) return 0;
-        const auto ix=static_cast<int>(x),iz=static_cast<int>(z);
-        const auto s=terrain::cut(ix,iz);
-        return terrain::is_pool(ix,iz,s)?terrain::water_y(ix)-s.lo:0;
+        const auto c=column(static_cast<int>(x),static_cast<int>(z));
+        return static_cast<int>(std::count(c.begin(),c.end(),water_));
     }
     [[nodiscard]] birch::SoundCue step_sound(MaterialId id) const noexcept override {
-        return id==palette_.oak||id==palette_.root?birch::SoundCue::wood:
-               id==palette_.water?birch::SoundCue::wet:birch::SoundCue::gravel;
+        if (id==oak_) return birch::SoundCue::wood;
+        if (id==water_) return birch::SoundCue::wet;
+        return birch::SoundCue::gravel;
     }
-
   private:
-    [[nodiscard]] MaterialId voxel(int x,int y,int z,terrain::Cut c) const noexcept {
-        using terrain::in;
-        using terrain::abs_i;
-        if (x==274&&y>=64&&y<73&&z>=99&&z<108) {
-            const auto radial=abs_i(y-68)+abs_i(z-103);
-            return y==65||y==71||z==99||z==107||radial==2?palette_.doorIron:palette_.doorWood;
+    [[nodiscard]] Column column(int x,int z) const noexcept {
+        using namespace terrain;
+        Column c{};
+        std::fill_n(c.begin(),124,rock_);
+        const auto fill=[&](int lo,int hi,MaterialId m) {std::fill(c.begin()+lo,c.begin()+hi,m);};
+        const auto paint=[&](Box b,MaterialId m) {if (b.covers(x,z)) fill(b.y0,b.y1,m);};
+        const float dx=(static_cast<float>(x)-121.F)/79.F;
+        const float dz=(static_cast<float>(z)-119.F)/71.F;
+        const auto ripple=.045F*std::sin(.18F*x+.095F*z)+.037F*std::sin(.22F*z-.09F*x);
+        const float ring=dx*dx+dz*dz+ripple;
+        if (ring<1.F) {
+            const auto roof=std::clamp(120-static_cast<int>(15.F*ring)+
+                static_cast<int>(3.F*std::sin(.19F*x)*std::cos(.14F*z)),102,123);
+            const auto bed=13+static_cast<int>(7.F*ring);
+            fill(bed,roof,0);
+            if (ring>.82F) {
+                const auto rib=static_cast<int>(hash(x/4,z/4)%16U);
+                fill(roof-rib,roof+1,seam_);
+                fill(bed,bed+static_cast<int>(hash(x/3,z/3)%7U),seam_);
+            }
         }
-        const auto stripe=(x+z/2+y/3)%23;
-        if (!c.hi) return y>23&&y<96&&(stripe<3||stripe==8)?palette_.slate:palette_.granite;
-        if (y<c.lo-1 || y>=c.hi+2) return palette_.granite;
-        if (y>=c.hi) return stripe<5?palette_.slate:palette_.wet;
-        const bool wet=terrain::is_pool(x,z,c);
-        const bool landing=in(x,z,78,86,80,90)||in(x,z,126,135,80,90);
-        const bool ruins=in(x,z,229,263,104,133);
-        if (y==c.lo-1) {
-            if (landing) return palette_.oak;
-            if (wet) return palette_.wet;
-            if (x<62&&!c.path&&terrain::hash(x/3,z/4)%9U<6U) return palette_.moss;
-            if (ruins&&c.path&&(x+2*z)%7!=0) return palette_.brick;
-            return c.path?palette_.grit:stripe<5?palette_.slate:palette_.wet;
+        // Two irregular flowstone formations rise from the floor rather
+        // than repeating the square supports of the built paths.
+        auto flowstone=[&](int cx,int cz,int base,int height,int radius) {
+            const int ux=x-cx,uz=z-cz;
+            const int radial=ux*ux+uz*uz;
+            if (radial>=radius*radius) return;
+            const float shape=1.F-static_cast<float>(radial)/static_cast<float>(radius*radius);
+            const auto tip=base+static_cast<int>(static_cast<float>(height)*shape)
+                +static_cast<int>(hash(x,z)%3U);
+            if (tip>base) {
+                fill(base,tip,rock_);
+                for (int y=base+2;y<tip;y+=7)
+                    if ((x+z+y)%6<4) fill(y,std::min(y+2,tip),seam_);
+            }
+        };
+        flowstone(86,103,15,64,11);
+        flowstone(153,93,15,49,13);
+        flowstone(105,147,15,27,8);
+        // The plunge pool is in a separate low catch basin. Its bed is solid
+        // and its moving spray never changes swimming or crossing rules.
+        const auto poolX=(static_cast<float>(x)-119.F)/16.F;
+        const auto poolZ=(static_cast<float>(z)-122.F)/17.F;
+        if (plungePool.covers(x,z)&&poolX*poolX+poolZ*poolZ<1.F) {
+            fill(13,14,brick_);
+            fill(14,22,water_);
         }
-        if (wet && y<terrain::water_y(x)) return palette_.water;
-        // Pendant roots follow diagonal fissures. Ends and thickness vary
-        // along each sweep, but never occupy the headroom along the trail.
-        if (x>24&&x<69&&!c.path&&abs_i(z-77-(x-36)/4)%9<=1&&
-            y>=std::max(c.lo+7,c.hi-10-static_cast<int>(terrain::hash(x/4,z/5)%6U)))
-            return palette_.root;
-        // Break up the gorge ceiling with pale mineral streaks while keeping
-        // the 14m ride corridor and the landing capsule clean.
-        if (in(x,z,89,121,74,106)&&!c.path&&y>c.hi-7&&stripe<3)
-            return palette_.calcite;
-        // Gorge fixtures are grounded on deck edges, outside the mount sweep.
-        if ((in(x,z,80,81,89,90)||in(x,z,130,131,89,90))&&y<c.lo+9) return palette_.oak;
-        if ((in(x,z,79,81,89,90)||in(x,z,127,131,89,90))&&y==c.lo+7) return palette_.oak;
-        // Broken masonry splits encounter sightlines while leaving two
-        // body-width lanes around every column and all spawn pads unobstructed.
-        for (const auto p:std::array{Point{237,102},Point{242,117},Point{253,106},
-                                     Point{230,123},Point{254,135}}) {
-            if (abs_i(x-p.x)<=1&&abs_i(z-p.z)<=1&&y<c.lo+8+
-                static_cast<int>(terrain::hash(p.x,p.z)%12U)) return palette_.brick;
+        for (const auto b:ledges) if (b.covers(x,z)) {
+            const int depth=3+static_cast<int>(hash(x/3,z/4)%5U);
+            fill(b.y0-depth,b.y0-1,rock_);
+            fill(b.y0-1,b.y0,brick_);
+            fill(b.y0,b.y1,0);
         }
-        return 0;
+        // The boarding block has no lip in the swept direction. Past its
+        // last grounded cell, the trajectory descends diagonally into air.
+        paint({70,90,135,77,91,144},oak_);
+        paint({121,28,170,131,29,181},oak_);
+        // The wheel controls a solid grille on a narrow service crossing.
+        // The route stays behind the grille until Birch commits the edit.
+        paint({164,29,165,172,45,172},rock_);
+        paint({164,29,183,172,45,190},rock_);
+        paint({170,39,172,171,52,183},rock_);
+        for (const auto &step:stairs) if (step.run.covers(x,z)) {
+            const int y=step.floor(x,z);
+            fill(y-3,y-1,rock_);
+            fill(y-1,y,brick_);
+            fill(y,y+10,0);
+        }
+        for (const auto b:piers) paint(b,seam_);
+        paint(spillwayGate,gate_);
+        if (portalGate.covers(x,z)) for(int y=portalGate.y0;y<portalGate.y1;++y) {
+            const auto frame=z==portalGate.z0||z==portalGate.z1-1||y==portalGate.y0||
+                             y==portalGate.y1-1||std::abs(z-59)+std::abs(y-87)==3;
+            c[static_cast<std::size_t>(y)]=frame?trim_:gate_;
+        }
+        return c;
     }
-
-    terrain::Palette palette_;
+    birch::MaterialRegistry materials_;
+    MaterialId rock_{},seam_{},brick_{},oak_{},gate_{},trim_{},water_{};
     std::vector<birch::SceneResident> residents_;
-    const std::array<birch::SoundSource,4> audio_{{
-        {41,at(99,31,91),birch::SoundCue::creek,.30F},
-        {42,at(181,52,94),birch::SoundCue::drop,.38F},
-        {43,at(192,52,99),birch::SoundCue::shore,.19F},
-        {44,at(241,54,127),birch::SoundCue::drop,.19F},
-    }};
+
+    static constexpr std::array bat_{
+        birch::SceneBox{{0,.075F,0},{.10F,.12F,.18F},{.32F,.23F,.20F,1}},
+        birch::SceneBox{{-.14F,.081F,0},{.23F,.048F,.15F},{.40F,.27F,.23F,1},1},
+        birch::SceneBox{{.14F,.081F,0},{.23F,.048F,.15F},{.40F,.27F,.23F,1},-1}
+    };
+    static constexpr std::array salamander_{
+        birch::SceneBox{{0,.06F,0},{.091F,.077F,.23F},{.48F,.31F,.13F,1}},
+        birch::SceneBox{{0,.07F,.14F},{.11F,.081F,.10F},{.61F,.42F,.17F,1}},
+        birch::SceneBox{{.016F,.025F,-.15F},{.047F,.040F,.16F},{.56F,.33F,.13F,1}},
+        birch::SceneBox{{.052F,.027F,.04F},{.10F,.035F,.06F},{.52F,.32F,.14F,1},-1}
+    };
+    static constexpr std::array audio_{
+        birch::SoundSource{51,at(118,25,122),birch::SoundCue::drop,.45F},
+        birch::SoundSource{52,at(120,57,122),birch::SoundCue::shore,.30F},
+        birch::SoundSource{53,at(158,30,172),birch::SoundCue::creek,.30F}
+    };
 };
 
 inline std::shared_ptr<const birch::WorldSceneProvider> scene() {
     static const auto source=std::make_shared<const DungeonScene>();
     return source;
 }
-
-inline constexpr std::string_view packName = "cavern-dungeon.birchpack";
-inline constexpr std::uint64_t packRevision = 1U;
-
+inline constexpr std::string_view packName="cavern-vertical.birchpack";
+inline constexpr std::uint64_t packRevision=3U;
 inline birch::WorldDefinition load_pack(const std::filesystem::path &path) {
     return birch::mount_world_pack(path,birch::WorldDefinition{scene()},
                                   birch::PackedCoverage::complete,packRevision);
 }
-
-inline std::array<birch::VoxelEdit,81> portal_edits() {
-    std::array<birch::VoxelEdit,81> edits{};
+inline std::vector<birch::VoxelEdit> gate_edits(terrain::Box b) {
+    std::vector<birch::VoxelEdit> edits;
     const auto authored=scene();
-    std::size_t i=0;
-    for (int y=64;y<73;++y) {
-        for (int z=99;z<108;++z) {
-            const CellCoord cell{274,y,z};
-            edits[i++]={cell,0,authored->material(cell)};
-        }
+    for (int y=b.y0;y<b.y1;++y) for (int z=b.z0;z<b.z1;++z) for (int x=b.x0;x<b.x1;++x) {
+        const CellCoord cell{x,y,z};
+        edits.push_back({cell,0,authored->material(cell)});
     }
     return edits;
 }
+inline std::vector<birch::VoxelEdit> portal_edits() { return gate_edits(terrain::portalGate); }
 
-struct Fixture { Vec3 position; float radius; Vec3 tint; bool lantern; };
-inline constexpr std::array fixtures{
-    Fixture{at(18,73,83),4.F,{1.65F,1.04F,.52F},true},
-    Fixture{at(47,65,91),4.3F,{1.45F,.79F,.37F},true},
-    Fixture{at(77,66,89),4.7F,{1.55F,.91F,.46F},true},
-    Fixture{at(113,44,91),6.0F,{.23F,.57F,.71F},false},
-    Fixture{at(131,61,90),5.0F,{1.46F,.87F,.43F},true},
-    Fixture{at(157,60,92),4.F,{1.51F,.88F,.40F},true},
-    Fixture{at(177,57,101),6.8F,{.25F,.63F,.81F},false},
-    Fixture{at(203,70,99),5.6F,{.24F,.56F,.68F},false},
-    Fixture{at(202,75,78),5.1F,{1.41F,.88F,.44F},true},
-    Fixture{at(229,62,97),4.1F,{1.43F,.81F,.44F},true},
-    Fixture{at(245,60,123),5.2F,{1.42F,.69F,.32F},true},
-    Fixture{at(266,65,111),4.4F,{1.37F,.85F,.45F},true},
-};
 inline std::optional<birch::LightingVolume> lighting(Vec3 eye,
     std::optional<birch::PointLight> cast={}) noexcept {
-    constexpr Aabb volumeBounds{{0,0,0},{320*birch::kWorldVoxelSize,128*birch::kWorldVoxelSize,192*birch::kWorldVoxelSize}};
-    birch::LightingVolume result{volumeBounds,.20F};
+    // Keep unlit rock dark without reducing authored lamps or carried light.
+    birch::LightingVolume result{terrain::box({0,0,0,256,128,256}),.10F};
     std::array<float,2> weights{};
     for (const auto &f:fixtures) {
-        const auto d=birch::length(f.position-eye);
-        const auto w=1.F-d/(f.radius+1.F);
+        const float w=1.F-birch::length(f.position-eye)/(f.radius+1.F);
         if (w<=weights[1]) continue;
         const auto light=birch::PointLight{f.position,f.radius,f.tint*std::clamp(w*3.F,0.F,1.F)};
         if (w>weights[0]) {

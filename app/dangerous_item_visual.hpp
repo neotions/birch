@@ -97,7 +97,7 @@ inline Color color(const Part &part, float glow) noexcept {
 inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
                                     float width, float height, float fov,
                                     const birch_demo::DangerousHeldPose &pose,
-                                    float powerStrikeGlow = 0.F) {
+                                    float powerStrikeGlow = 0.F, bool wandCorona = false) {
     using namespace dangerous_item_visual;
     if (!(width > 0.F && height > 0.F && fov > 0.F && fov < 180.F))
         return;
@@ -105,6 +105,35 @@ inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
     const auto projected = [=](Vec3 p) {
         return Vec3{width * .5F + focal * p.x / p.z, height * .5F - focal * p.y / p.z, 0.F};
     };
+    // Draw the small, feathered halo before the solid model: the crystal
+    // stays sharp, and the glow can neither cross the world nor wash the HUD.
+    if (wandCorona && pose.kind == DangerousItem::wand && pose.glow > .01F) {
+        const auto tip = pose.transform({0.F,.471F,0.F});
+        if (tip.z > .25F) {
+            const float level = std::clamp(pose.glow,0.F,1.F);
+            const auto p = projected(tip);
+            const float radius = std::clamp(focal * (.055F + .10F*level) / tip.z,
+                                           height*.012F,height*.061F);
+            const auto tint = pose.accent.value_or(Color{.70F,.37F,1.F,1.F});
+            const Color center{std::lerp(tint.r,1.F,.56F),std::lerp(tint.g,1.F,.56F),
+                               std::lerp(tint.b,1.F,.56F),.66F*level};
+            const Color middle{tint.r,tint.g,tint.b,.21F*level};
+            const Color haloEdge{tint.r,tint.g,tint.b,0.F};
+            const auto vertex = [&](float angle,float scale,Color color) {
+                return DrawVertex{p+Vec3{std::cos(angle),std::sin(angle),0.F}*(radius*scale),
+                                  {0.F,0.F,1.F},color};
+            };
+            constexpr unsigned sides=16;
+            for (unsigned i=0;i<sides;++i) {
+                const float a=2.F*std::numbers::pi_v<float>*static_cast<float>(i)/sides;
+                const float b=2.F*std::numbers::pi_v<float>*static_cast<float>(i+1U)/sides;
+                const auto l=vertex(a,.42F,middle),r=vertex(b,.42F,middle);
+                const auto outerL=vertex(a,1.F,haloEdge),outerR=vertex(b,1.F,haloEdge);
+                for (const auto &v : {DrawVertex{p,{0.F,0.F,1.F},center},l,r,l,outerL,r,r,outerL,outerR})
+                    foreground.vertices.push_back(v);
+            }
+        }
+    }
     scratch.vertices.clear();
     const auto model = parts(pose.kind);
     // Held geometry already uses the unlit foreground pass. Animate blade color

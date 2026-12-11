@@ -196,14 +196,65 @@ void EntityBar::draw(DrawList &draw, Viewport viewport, const EntityBarView &vie
     if (!level || !finite(view.anchor))
         return;
     const float scale = std::clamp(viewport.height / 800.F, .80F, 1.6F);
-    const Rect bar{view.anchor.x - 39.F * scale, view.anchor.y - 11.F * scale,
-                   78.F * scale, 7.F * scale};
+    const float width = (thin ? (view.caption.empty() ? 60.F : 102.F) : 78.F) * scale;
+    const Rect bar{view.anchor.x - width * .5F, view.anchor.y - 11.F * scale,
+                   width, (thin ? 4.F : 7.F) * scale};
     const float labelHeight = view.caption.empty() ? 0.F : 13.F * scale;
     const float numberHeight = view.showValue ? 14.F * scale : 0.F;
     if (!full_bar_in_view(viewport, {bar.x, bar.y - labelHeight, bar.w, bar.h + labelHeight + numberHeight}))
         return;
-    compact_bar(draw, bar, *level, fill, scale);
+    if (thin) {
+        // An orthographic voxel sliver: muted translucent faces keep the
+        // focus on the mob; the warm core reads through the glass front.
+        const auto x=bar.x,y=bar.y,w=bar.w,h=bar.h,d=2.2F*scale;
+        const auto quad=[&](Vec3 a,Vec3 b,Vec3 c,Vec3 e,Color color) {
+            for (const auto point : {a,b,c,a,c,e})
+                draw.vertices.push_back({point,{0.F,0.F,1.F},color});
+        };
+        const Color top{.60F,.72F,.76F,.32F}, side{.34F,.45F,.49F,.36F};
+        quad({x,y,0.F},{x+d,y-d,0.F},{x+w+d,y-d,0.F},{x+w,y,0.F},top);
+        quad({x+w,y,0.F},{x+w+d,y-d,0.F},{x+w+d,y+h-d,0.F},{x+w,y+h,0.F},side);
+        draw.rect(x,y,w,h,{.095F,.14F,.17F,.66F});
+        if (*level>0.F)
+            draw.rect(x+.65F*scale,y+.52F*scale,(w-1.3F*scale)*(*level),h-1.04F*scale,
+                      {fill.r,fill.g,fill.b,.78F});
+    } else {
+        compact_bar(draw,bar,*level,fill,scale);
+    }
     compact_caption(draw, bar, scale, view.caption);
+    if (!view.statuses.empty()) {
+        constexpr std::size_t maxBadges = 3U;
+        struct Badge { const TimedStatusView *view; float w, textScale; };
+        std::array<Badge,maxBadges> badges{};
+        std::size_t count=0;
+        float total=0.F;
+        const float gap=3.F*scale, height=14.F*scale;
+        for (const auto &status : view.statuses) {
+            if (status.name.empty() || !status.remaining || !status.duration || count==badges.size())
+                continue;
+            const auto measured=draw.text_width(status.name,1.F);
+            if (!(measured>0.F))
+                continue;
+            const auto textScale=std::min(scale,80.F*scale/measured);
+            const auto w=measured*textScale+12.F*scale;
+            total+=w+(count ? gap : 0.F);
+            badges[count++]={&status,w,textScale};
+        }
+        const auto y=bar.y-labelHeight-height-3.F*scale;
+        if (count && full_bar_in_view(viewport,{view.anchor.x-total*.5F,y,total,height})) {
+            auto x=view.anchor.x-total*.5F;
+            for (std::size_t i=0;i<count;++i) {
+                const auto [status,w,textScale]=badges[i];
+                const auto remaining=static_cast<float>(std::min(status->remaining,status->duration)) /
+                    static_cast<float>(status->duration);
+                draw.rect(x,y,w,height,{.035F,.052F,.062F,.93F});
+                draw.rect(x+3.F*scale,y+4.F*scale,2.F*scale,5.F*scale,status->fill);
+                draw.text(x+8.F*scale,y+2.F*scale,std::string(status->name),textScale,ink);
+                draw.rect(x,y+height-scale,w*remaining,scale,status->fill);
+                x+=w+gap;
+            }
+        }
+    }
     if (view.showValue) {
         char label[32]{};
         std::snprintf(label, sizeof(label), "%.0f / %.0f", std::ceil(double(view.current)),

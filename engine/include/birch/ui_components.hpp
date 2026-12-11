@@ -57,16 +57,25 @@ struct HitMarker {
 [[nodiscard]] std::optional<Vec3> project_world_anchor(const CameraView &camera,
                                                          Viewport viewport, Vec3 anchor) noexcept;
 
+// A read-only snapshot for the same HUD cards used by native status effects.
+struct TimedStatusView {
+    std::string_view name;
+    std::uint64_t remaining{}, duration{};
+    Color fill{.69F,.56F,.89F,1.F};
+};
+
 struct EntityBarView {
     Vec3 anchor; // Projected entity anchor in drawable pixels.
     std::string_view caption;
     float current, minimum, maximum;
     bool showValue{};
+    std::span<const TimedStatusView> statuses{};
 };
 
 // Screen-space presentation only: a game chooses which entities and stats to show.
 struct EntityBar {
     Color fill{.92F, .38F, .37F, 1.F};
+    bool thin{};
     [[nodiscard]] static std::optional<float> fraction(float current, float minimum,
                                                        float maximum) noexcept;
     void draw(DrawList &draw, Viewport viewport, const EntityBarView &view) const;
@@ -97,12 +106,7 @@ struct CastBar {
               std::string_view caption = {}, std::optional<float> secondsRemaining = {}) const;
 };
 
-// A read-only snapshot for the same HUD cards used by native status effects.
-struct TimedStatusView {
-    std::string_view name;
-    std::uint64_t remaining{}, duration{};
-    Color fill{.69F,.56F,.89F,1.F};
-};
+
 
 struct MeterView {
     std::string_view label, amount;

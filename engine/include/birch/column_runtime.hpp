@@ -66,6 +66,16 @@ struct ColumnRuntimeStats {
     std::size_t accepted_results{};
 };
 
+enum class LiquidKind { dry, still, supportedFlow, falling };
+
+struct LiquidSample {
+    LiquidKind kind{LiquidKind::dry};
+    float fill{}; // Fraction of the sampled voxel covered by the rendered surface.
+    float pooled_depth{}; // Metres of supported water above the point; zero in a falling sheet.
+    Vec3 direction{}; // Unit current, zero for still water.
+    [[nodiscard]] bool wet() const noexcept { return kind != LiquidKind::dry; }
+};
+
 struct ColumnQueueSnapshot {
     std::size_t queued{}, working{}, done{}, staged{};
 };
@@ -101,7 +111,13 @@ class ColumnRuntime {
     [[nodiscard]] std::uint64_t terrain_revision() const noexcept;
     [[nodiscard]] std::span<const ColumnCoord> last_terrain_edit_columns() const noexcept;
     void advance_liquid();
-    void append_liquid_vertices(std::vector<DrawVertex> &out) const;
+    // Replace the closed gates together. Only authored air in the flow domain is
+    // gateable; this does not change physical collision or finite pool levels.
+    // Returns false for an invalid set or a no-op. Wetness/mesh are withdrawn
+    // immediately, then the bounded source-fed flow advances on fixed ticks.
+    bool set_liquid_gates(std::span<const CellCoord> closed);
+    bool set_liquid_gate(CellCoord cell, bool closed);
+    void append_liquid_vertices(std::vector<DrawVertex> &out, double seconds = -1.0) const;
     void enable_flow_sounds();
     [[nodiscard]] std::span<const SoundSource> flow_sounds() const noexcept;
     void append_liquid_flecks(std::vector<DrawVertex> &out, double seconds) const;
@@ -116,6 +132,9 @@ class ColumnRuntime {
     [[nodiscard]] bool allows_motion(Vec3 current, Vec3 destination, float capsule_radius);
     [[nodiscard]] MotorMovementGuard movement_guard();
     [[nodiscard]] std::optional<MaterialId> resident_material(CellCoord cell) const;
+    [[nodiscard]] LiquidSample liquid_sample(Vec3 position) const;
+    // Geometric surface distance for legacy surface probes. Movement must use
+    // pooled_depth from liquid_sample, not the height of a falling column.
     [[nodiscard]] float liquid_depth(Vec3 position) const;
     [[nodiscard]] RayQuery visible_ray(Vec3 origin, Vec3 direction, float max_distance) const;
     [[nodiscard]] RayQuery solid_ray(Vec3 origin, Vec3 direction, float max_distance) const;

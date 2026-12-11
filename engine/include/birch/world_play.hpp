@@ -135,7 +135,7 @@ class WorldPlay {
   public:
     explicit WorldPlay(WorldDefinition definition, ColumnVisuals *visuals = nullptr,
                        ColumnRuntimeConfig config = {}, PlayerContent content = {},
-                       std::optional<WorldBounds> window = {});
+                       std::optional<WorldBounds> window = {}, std::optional<SlideConfig> slide = {});
     // Demo/game rules submit an authored effect to the normal fixed-tick registry.
     bool apply_player_effect(std::string_view effectId);
     // Mutation by game rules on the owner thread. Accepted mutations queue a
@@ -168,6 +168,17 @@ class WorldPlay {
     ability_resource(EntityHandle actor, AbilityResourceId id) const noexcept {
         const auto *pool = entities_.findAbilityResource(actor, id);
         return pool ? std::optional{*pool} : std::nullopt;
+    }
+    // Spend exactly or leave the pool untouched. A confirmed lethal hit may
+    // still submit its cost for a retained entity before death cleanup.
+    bool spend_ability_resource(EntityHandle actor, AbilityResourceId id, std::uint32_t points) {
+        if (!points || !entities_.alive(actor))
+            return false;
+        auto *pool = entities_.findAbilityResource(actor, id);
+        if (!pool || pool->current < points)
+            return false;
+        pool->current -= points;
+        return true;
     }
     bool restore_ability_resource(EntityHandle actor, AbilityResourceId id, std::uint32_t points) {
         return !entity_dead(actor) && entities_.restoreAbilityResource(actor, id, points);
@@ -289,7 +300,12 @@ class WorldPlay {
     [[nodiscard]] std::optional<PointLight> projectile_light(Vec3 observer) const noexcept;
     [[nodiscard]] LightEmitters &light_emitters() noexcept { return lightEmitters_; }
     [[nodiscard]] float health() const { return entities_.health(player_).value(); }
-    [[nodiscard]] float maximum_health() const { return content_.health.maximum; }
+    [[nodiscard]] float maximum_health() const {
+        return entities_.attributeRange(player_, Attribute::health).value().maximum;
+    }
+    // Changes live player health capacity, retaining missing health. A resize
+    // never revives the player, and an unchanged maximum is a successful no-op.
+    [[nodiscard]] bool set_player_maximum_health(float maximum);
     [[nodiscard]] bool breath_submerged() const noexcept { return breathSubmerged_; }
     [[nodiscard]] GrowthTick breath_ticks() const;
     [[nodiscard]] GrowthTick breath_capacity_ticks() const;
@@ -308,6 +324,7 @@ class WorldPlay {
               WorldInteractionFallback fallback = WorldInteractionFallback::none,
               std::optional<AbilityRequest> ability = {});
     void teleport(Vec3 feet);
+    bool set_liquid_gates(std::span<const CellCoord> closed) { return terrain_.set_liquid_gates(closed); }
     void return_to_spawn();
     // An authored opt-in for a defeated local player. Keep inventory,
     // progression and the resident world; restore vitals only after loading.
@@ -342,8 +359,9 @@ class WorldPlay {
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] bool grounded() const;
+    [[nodiscard]] bool sliding() const noexcept { return ready() && motor_->sliding(); }
     [[nodiscard]] Vec3 eye() const {
-        return position() + kWorldEyeOffset + Vec3{0, camera_.offset(), 0};
+        return position() + kWorldEyeOffset + Vec3{0, camera_.offset() - slideEyeDrop_, 0};
     }
     [[nodiscard]] GrowthTick time() const noexcept;
     [[nodiscard]] WorldCalendar calendar() const noexcept { return world_calendar(time()); }
@@ -401,6 +419,7 @@ class WorldPlay {
     PhysicsWorld physics_;
     ColumnRuntime terrain_;
     std::unique_ptr<CharacterMotor> motor_;
+    std::optional<SlideConfig> slideConfig_;
     std::optional<Vec3> pendingSpawn_;
     EntityRegistry entities_;
     std::set<EntityHandle> gameActors_;
@@ -576,6 +595,7 @@ class WorldPlay {
     GrowthTick tick_{};
     bool plotVisible_{};
     WorldCameraMotion camera_;
+    float slideEyeDrop_{};
     WaterMovement waterMovement_{};
     bool underwater_{};
     std::optional<WorldSoundFacts> sound_;

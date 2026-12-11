@@ -1,5 +1,6 @@
 #pragma once
 
+#include "birch/physics.hpp"
 #include "birch/world_scene.hpp"
 
 #include <array>
@@ -18,6 +19,7 @@ inline constexpr birch::WorldBounds world_bounds{{0, 0, 0}, {2880, 576, 2880}};
 [[nodiscard]] std::array<birch::Vec3, 3> night_shade_homes();
 [[nodiscard]] birch::Vec3 highwayman_home();
 [[nodiscard]] birch::AtmosphereLighting atmosphere_lighting(float solarHour) noexcept;
+inline constexpr birch::SlideConfig groundSlide{};
 inline constexpr std::string_view starterMentorName = "Eamon, keeper of Birch Hearth";
 inline constexpr float starterYaw = -1.57079633F, starterPitch = .06F;
 inline constexpr std::size_t starterItemCount = 6;
@@ -29,6 +31,10 @@ inline constexpr std::size_t starterItemCount = 6;
 [[nodiscard]] std::span<const birch::Vec3> trail_waypoints() noexcept;
 [[nodiscard]] std::span<const birch::Vec3> cave_waypoints() noexcept;
 [[nodiscard]] birch::Vec3 ridge_lookout() noexcept;
+[[nodiscard]] bool in_birch_brook(birch::Vec3 position, int paddingCells = 0) noexcept;
+[[nodiscard]] birch::Vec3 wood_troll_clearing() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> wood_troll_approach() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> wood_troll_patrol() noexcept;
 [[nodiscard]] std::span<const birch::Vec3> ridge_waypoints() noexcept;
 [[nodiscard]] std::optional<birch::LightingVolume> cave_lighting(
     birch::Vec3 eye, std::optional<birch::PointLight> cast = {}) noexcept;

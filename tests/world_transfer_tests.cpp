@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <limits>
 #include <thread>
 
 namespace {
@@ -215,6 +216,44 @@ TEST_F(WorldTransfer, RefusesToOverwriteTheDestinationInventory) {
     EXPECT_TRUE(to.owns_world_item(*existing));
 }
 
+TEST_F(WorldTransfer, LiveHealthCapacityTransfersWithWoundsWithoutHealing) {
+    ASSERT_TRUE(from.change_entity_health(from.player_handle(),-23.F));
+    ASSERT_TRUE(from.set_player_maximum_health(120.F));
+    EXPECT_FLOAT_EQ(from.health(),97.F);
+    EXPECT_FLOAT_EQ(from.maximum_health(),120.F);
+    ASSERT_TRUE(from.set_player_maximum_health(120.F));
+    EXPECT_FLOAT_EQ(from.health(),97.F);
+    EXPECT_FLOAT_EQ(to.maximum_health(),100.F);
+    ASSERT_EQ(from.transfer_player_to(to),PlayerTransferResult::success);
+    EXPECT_FLOAT_EQ(to.maximum_health(),120.F);
+    EXPECT_FLOAT_EQ(to.health(),97.F);
+
+    ASSERT_TRUE(to.change_entity_health(to.player_handle(),-5.F));
+    ASSERT_TRUE(to.set_player_maximum_health(130.F));
+    ASSERT_EQ(to.transfer_player_to(from),PlayerTransferResult::success);
+    EXPECT_FLOAT_EQ(from.maximum_health(),130.F);
+    EXPECT_FLOAT_EQ(from.health(),102.F);
+}
+
+TEST_F(WorldTransfer, MaxHealthValidationAndSchemaMismatchDoNotMutateEitherPlayer) {
+    ASSERT_TRUE(from.change_entity_health(from.player_handle(),-23.F));
+    EXPECT_FALSE(from.set_player_maximum_health(23.F));
+    EXPECT_FALSE(from.set_player_maximum_health(std::numeric_limits<float>::infinity()));
+    EXPECT_FALSE(from.set_player_maximum_health(std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FLOAT_EQ(from.maximum_health(),100.F);
+    EXPECT_FLOAT_EQ(from.health(),77.F);
+    ASSERT_TRUE(from.set_player_maximum_health(84.F));
+    EXPECT_FLOAT_EQ(from.health(),61.F);
+    auto wrong=content();
+    wrong.health={0.F,84.F,84.F};
+    WorldPlay other{WorldDefinition{std::make_shared<TransferRoom>()},nullptr,{},wrong};
+    ASSERT_NO_FATAL_FAILURE(await_ready(other));
+    EXPECT_EQ(from.transfer_player_to(other),PlayerTransferResult::incompatible);
+    EXPECT_FLOAT_EQ(from.health(),61.F);
+    EXPECT_FLOAT_EQ(other.health(),84.F);
+}
+
+
 } // namespace
 
 TEST(WorldRespawn, RestoresVitalsAfterArrivalWithoutResettingProgressOrActors) {
@@ -240,6 +279,10 @@ TEST(WorldRespawn, RestoresVitalsAfterArrivalWithoutResettingProgressOrActors) {
     ASSERT_TRUE(world.change_entity_health(world.player_handle(),-1000.F));
     world.tick({});
     ASSERT_TRUE(world.player_dead());
+    ASSERT_TRUE(world.set_player_maximum_health(145.2F));
+    EXPECT_TRUE(world.player_dead());
+    EXPECT_FLOAT_EQ(world.health(),0.F);
+    EXPECT_FLOAT_EQ(world.maximum_health(),145.2F);
     EXPECT_FALSE(world.request_player_respawn({9000.F,0.F,0.F}));
     ASSERT_TRUE(world.request_player_respawn(world.definition().spawn()));
     EXPECT_TRUE(world.player_dead());

@@ -308,6 +308,35 @@ class EntityRegistry {
     std::optional<float> health(EntityHandle h) const { return attribute(h, Attribute::health); }
     void changeHealth(EntityHandle h, float delta) { changeAttribute(h, Attribute::health, delta); }
 
+    // Rebase capacity without erasing damage already taken. A decrease too
+    // large for a live actor is rejected rather than killing through a resize.
+    bool setHealthMaximum(EntityHandle h, float maximum) {
+        const auto it = attributes_.find(h);
+        if (!std::isfinite(maximum) || it == attributes_.end())
+            return false;
+        auto &health = it->second.values[static_cast<std::size_t>(Attribute::health)];
+        if (!health || maximum <= health->range.minimum)
+            return false;
+        if (maximum == health->range.maximum)
+            return true;
+        const auto old = health->base;
+        const auto minimum = health->range.minimum;
+        const auto adjusted = static_cast<double>(maximum) -
+            (static_cast<double>(health->range.maximum) - old);
+        if (old > minimum && adjusted <= minimum)
+            return false;
+        const auto next = old <= minimum ? minimum : static_cast<float>(std::min(adjusted, static_cast<double>(maximum)));
+        if (old > minimum && next <= minimum)
+            return false;
+        if (next != old)
+            facts_.emplace_back(AttributeChanged{h, Attribute::health, old, next});
+        health->base = next;
+        health->range.maximum = maximum;
+        health->range.initial = std::min(health->range.initial, maximum);
+        return true;
+    }
+
+
     // A single non-stacking charge. Time is the same owner clock as effects;
     // direct attribute changes (e.g. drowning and periodic pulses) aren't hits.
     bool grant_hit_absorb(EntityHandle h, std::uint32_t durationTicks) {

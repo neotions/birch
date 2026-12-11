@@ -65,6 +65,7 @@ struct WorldSettings {
     }
     Antialiasing antialiasing = Antialiasing::msaa4;
     bool showFps{true}, showCoordinates{true}, showGameTime{true};
+    bool cavernWarriorLeftHanded{false};
     bool dayNight = true;
     bool invertY{};
     AudioLevels sound;

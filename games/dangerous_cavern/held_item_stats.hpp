@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../birch_demo/dangerous_items.hpp"
+#include "level_combat.hpp"
 #include "birch/ui_components.hpp"
 
 #include <cstdio>
@@ -44,7 +44,9 @@ held_item_stats(const birch::WorldPlay &play, const birch_demo::DangerousItems &
         add(label, out);
     };
     const auto damage = [&](float base) {
-        number("Damage", base * (variant ? variant->damageScale : 1.F) * (items.damage_boost_seconds(play) > 0.F ? damageBoostMultiplier : 1.F), "");
+        const auto value = base * combat_scale(play) * (variant ? variant->damageScale : 1.F) *
+            (items.damage_boost_seconds(play) > 0.F ? damageBoostMultiplier : 1.F);
+        number("Damage", value, "", std::abs(value - std::round(value)) < .001F ? 0 : 1);
     };
     const auto cast = [&](std::string_view label, birch::GrowthTick ticks) {
         number(label, 1000.0 * static_cast<double>(ticks) / birch::kWorldTicksPerSecond, " ms");
