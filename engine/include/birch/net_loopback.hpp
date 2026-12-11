@@ -21,6 +21,14 @@ inline constexpr WireMessageType kMsgSessionReject = static_cast<WireMessageType
 inline constexpr WireMessageType kMsgGameCommand = static_cast<WireMessageType>(14);
 inline constexpr WireMessageType kMsgGameReceipt = static_cast<WireMessageType>(15);
 inline constexpr WireMessageType kMsgGameSnapshot = static_cast<WireMessageType>(16);
+inline constexpr WireMessageType kMsgActorInput = static_cast<WireMessageType>(17);
+
+struct ActorInputWire {
+    std::uint64_t controlGeneration{};
+    VisitId visit{};
+    std::uint32_t sequence{};
+    std::vector<std::byte> payload{};
+};
 
 struct GuestJoinWire {
     std::uint64_t inviteToken{};
@@ -57,6 +65,9 @@ struct GameSnapshotWire {
 [[nodiscard]] std::vector<std::byte> encode_game_snapshot(const GameSnapshotWire &snap);
 [[nodiscard]] std::optional<GameSnapshotWire> decode_game_snapshot(std::span<const std::byte> body);
 
+[[nodiscard]] std::vector<std::byte> encode_actor_input(const ActorInputWire &input);
+[[nodiscard]] std::optional<ActorInputWire> decode_actor_input(std::span<const std::byte> body);
+
 #ifdef _WIN32
 
 // Non-blocking per-peer Windows loopback TCP server wrapping SessionScheduler.
@@ -64,8 +75,10 @@ class SessionLoopbackServer {
   public:
     using AdmitCallback = std::function<AdmitOutcome(std::uint64_t inviteToken, const std::string &displayName)>;
     using SnapshotBuilder = std::function<GameSnapshotWire(SessionId session)>;
+    using InputCallback = std::function<void(SessionId session, std::uint32_t sequence, std::span<const std::byte>)>;
 
-    SessionLoopbackServer(SessionScheduler &scheduler, AdmitCallback onAdmit, SnapshotBuilder onSnapshot);
+    SessionLoopbackServer(SessionScheduler &scheduler, AdmitCallback onAdmit, SnapshotBuilder onSnapshot,
+                          InputCallback onInput = {});
     ~SessionLoopbackServer();
 
     SessionLoopbackServer(const SessionLoopbackServer &) = delete;
@@ -78,7 +91,9 @@ class SessionLoopbackServer {
     void drop_next_receipt_for(SessionId session);
 
     // Pump non-blocking accept/recv/framing/submit, run one host tick, send receipts & snapshots.
-    void pump_and_step(const SessionScheduler::StepCallback &stepSim = {}, bool pushSnapshots = true);
+    // When forceSnapshot is true (e.g. 20 Hz pose broadcast), sends a snapshot even if revision is unchanged.
+    void pump_and_step(const SessionScheduler::StepCallback &stepSim = {}, bool pushSnapshots = true,
+                       bool forceSnapshot = false);
 
     [[nodiscard]] std::size_t connected_peer_count() const noexcept;
     [[nodiscard]] std::uint64_t total_bytes_in() const noexcept;
@@ -108,6 +123,18 @@ class SessionLoopbackClient {
                                                      int timeoutMs = 4000);
     [[nodiscard]] bool send_command(const GameCommandEnvelope &env);
     [[nodiscard]] std::optional<WireFrame> recv_frame(int timeoutMs = 2000);
+
+    // Non-blocking client seam for interactive SDL/Vulkan render loops (never blocks).
+    [[nodiscard]] bool set_nonblocking(bool enabled);
+    [[nodiscard]] bool enqueue_join(std::uint64_t inviteToken, std::string_view displayName);
+    [[nodiscard]] bool enqueue_resume(SessionId session, std::uint64_t resumeToken);
+    [[nodiscard]] bool enqueue_command(const GameCommandEnvelope &env);
+    [[nodiscard]] bool enqueue_actor_input(const ActorInputWire &input);
+    void pump_io();
+    [[nodiscard]] std::optional<WireFrame> poll_frame();
+    [[nodiscard]] bool is_connected() const noexcept;
+    [[nodiscard]] std::size_t pending_tx_bytes() const noexcept;
+    [[nodiscard]] std::size_t pending_rx_frames() const noexcept;
 
   private:
     struct Impl;

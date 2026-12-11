@@ -19,6 +19,10 @@ void put_u16(std::vector<std::byte> &out, std::uint16_t v) {
     out.push_back(static_cast<std::byte>(v & 0xFFU));
     out.push_back(static_cast<std::byte>((v >> 8) & 0xFFU));
 }
+void put_u32(std::vector<std::byte> &out, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i)
+        out.push_back(static_cast<std::byte>((v >> (i * 8)) & 0xFFU));
+}
 void put_u64(std::vector<std::byte> &out, std::uint64_t v) {
     for (int i = 0; i < 8; ++i)
         out.push_back(static_cast<std::byte>((v >> (i * 8)) & 0xFFU));
@@ -48,6 +52,14 @@ struct Reader {
         const std::uint16_t v = static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[off])) |
                                 static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[off + 1]) << 8);
         off += 2;
+        return v;
+    }
+    [[nodiscard]] std::optional<std::uint32_t> u32() noexcept {
+        if (!has(4)) return std::nullopt;
+        std::uint32_t v = 0;
+        for (int i = 0; i < 4; ++i)
+            v |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[off + i])) << (i * 8);
+        off += 4;
         return v;
     }
     [[nodiscard]] std::optional<std::uint64_t> u64() noexcept {
@@ -228,6 +240,28 @@ std::optional<GameSnapshotWire> decode_game_snapshot(std::span<const std::byte> 
     return GameSnapshotWire{*rev, VisitId{*inst, *inc}, *pub, *priv};
 }
 
+std::vector<std::byte> encode_actor_input(const ActorInputWire &input) {
+    std::vector<std::byte> out;
+    put_u64(out, input.controlGeneration);
+    put_u64(out, input.visit.instance);
+    put_u64(out, input.visit.incarnation);
+    put_u32(out, input.sequence);
+    put_bytes(out, input.payload, kMaxCommandPayloadBytes);
+    return out;
+}
+
+std::optional<ActorInputWire> decode_actor_input(std::span<const std::byte> body) {
+    Reader r{body};
+    const auto gen = r.u64();
+    const auto inst = r.u64();
+    const auto inc = r.u64();
+    const auto seq = r.u32();
+    const auto payload = r.bytes(kMaxCommandPayloadBytes);
+    if (!gen || !inst || !inc || !seq || !payload || !r.end())
+        return std::nullopt;
+    return ActorInputWire{*gen, VisitId{*inst, *inc}, *seq, *payload};
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -270,20 +304,22 @@ struct SessionLoopbackServer::Impl {
         std::uint64_t bytesIn{0};
         std::uint64_t bytesOut{0};
         std::uint64_t lastSentRevision{0};
+        std::uint32_t lastInputSeq{0};
         bool closed{false};
     };
 
     SessionScheduler &scheduler;
     AdmitCallback onAdmit;
     SnapshotBuilder onSnapshot;
+    InputCallback onInput;
     SOCKET listenSock{INVALID_SOCKET};
     std::vector<Peer> peers{};
     std::set<std::uint64_t> dropNextReceiptSessions{};
 };
 
 SessionLoopbackServer::SessionLoopbackServer(SessionScheduler &scheduler, AdmitCallback onAdmit,
-                                             SnapshotBuilder onSnapshot)
-    : impl_(new Impl{scheduler, std::move(onAdmit), std::move(onSnapshot)}) {
+                                             SnapshotBuilder onSnapshot, InputCallback onInput)
+    : impl_(new Impl{scheduler, std::move(onAdmit), std::move(onSnapshot), std::move(onInput)}) {
     ensure_wsa();
 }
 
@@ -323,7 +359,8 @@ void SessionLoopbackServer::drop_next_receipt_for(SessionId session) {
     impl_->dropNextReceiptSessions.insert(session.value);
 }
 
-void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &stepSim, bool pushSnapshots) {
+void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &stepSim, bool pushSnapshots,
+                                          bool forceSnapshot) {
     // 1. Accept incoming connections without blocking.
     while (impl_->listenSock != INVALID_SOCKET) {
         SOCKET c = accept(impl_->listenSock, nullptr, nullptr);
@@ -417,6 +454,17 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                             encode_wire_frame(kMsgGameReceipt, encode_game_receipt(*adm.immediateReceipt)));
                     }
                 }
+            } else if (frame.type == kMsgActorInput && p.session && impl_->onInput) {
+                if (const auto inp = decode_actor_input(frame.body)) {
+                    const auto activeGen = impl_->scheduler.session_control_generation(*p.session);
+                    const auto activeVisit = impl_->scheduler.session_visit(*p.session);
+                    if (activeGen && *activeGen == inp->controlGeneration &&
+                        activeVisit && *activeVisit == inp->visit &&
+                        inp->sequence > p.lastInputSeq) {
+                        p.lastInputSeq = inp->sequence;
+                        impl_->onInput(*p.session, inp->sequence, inp->payload);
+                    }
+                }
             }
         }
     }
@@ -433,11 +481,11 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
         }
     }
 
-    // 4. Push revisioned public + owner-private snapshots when revision advances.
+    // 4. Push revisioned public + owner-private snapshots when revision advances or forced (20 Hz).
     if (pushSnapshots && impl_->onSnapshot) {
         const auto currentRev = impl_->scheduler.snapshot_revision();
         for (auto &p : impl_->peers) {
-            if (p.closed || !p.session || p.lastSentRevision >= currentRev)
+            if (p.closed || !p.session || (!forceSnapshot && p.lastSentRevision >= currentRev))
                 continue;
             const auto snap = impl_->onSnapshot(*p.session);
             p.lastSentRevision = snap.revision;
@@ -491,6 +539,9 @@ std::uint64_t SessionLoopbackServer::total_bytes_out() const noexcept {
 struct SessionLoopbackClient::Impl {
     SOCKET sock{INVALID_SOCKET};
     FrameStreamReader rx{kMaxPeerRxBytes};
+    FrameStreamWriter tx{kMaxPeerTxBytes};
+    std::deque<WireFrame> rxQueue{};
+    bool nonblocking{false};
 };
 
 SessionLoopbackClient::SessionLoopbackClient() : impl_(new Impl{}) { ensure_wsa(); }
@@ -517,6 +568,7 @@ bool SessionLoopbackClient::connect_to(std::string_view host, std::uint16_t port
     }
     BOOL nodelay = TRUE;
     setsockopt(impl_->sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof(nodelay));
+    impl_->nonblocking = false;
     return true;
 }
 
@@ -525,7 +577,113 @@ void SessionLoopbackClient::disconnect() {
         closesocket(impl_->sock);
         impl_->sock = INVALID_SOCKET;
         impl_->rx = FrameStreamReader{kMaxPeerRxBytes};
+        impl_->tx = FrameStreamWriter{kMaxPeerTxBytes};
+        impl_->rxQueue.clear();
+        impl_->nonblocking = false;
     }
+}
+
+bool SessionLoopbackClient::set_nonblocking(bool enabled) {
+    if (!impl_ || impl_->sock == INVALID_SOCKET)
+        return false;
+    u_long mode = enabled ? 1UL : 0UL;
+    if (ioctlsocket(impl_->sock, FIONBIO, &mode) != 0)
+        return false;
+    impl_->nonblocking = enabled;
+    return true;
+}
+
+bool SessionLoopbackClient::enqueue_join(std::uint64_t inviteToken, std::string_view displayName) {
+    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    return impl_->tx.enqueue_frame(
+        encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName)})));
+}
+
+bool SessionLoopbackClient::enqueue_resume(SessionId session, std::uint64_t resumeToken) {
+    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    return impl_->tx.enqueue_frame(
+        encode_wire_frame(kMsgGuestResume, encode_guest_resume({session, resumeToken})));
+}
+
+bool SessionLoopbackClient::enqueue_command(const GameCommandEnvelope &env) {
+    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    return impl_->tx.enqueue_frame(encode_wire_frame(kMsgGameCommand, encode_game_command(env)));
+}
+
+bool SessionLoopbackClient::enqueue_actor_input(const ActorInputWire &input) {
+    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    return impl_->tx.enqueue_frame(encode_wire_frame(kMsgActorInput, encode_actor_input(input)));
+}
+
+void SessionLoopbackClient::pump_io() {
+    if (!impl_ || impl_->sock == INVALID_SOCKET)
+        return;
+    // Flush outgoing non-blocking frames.
+    while (impl_->tx.queued_bytes() > 0) {
+        const auto chunk = impl_->tx.pending_chunk();
+        const int n = send(impl_->sock, reinterpret_cast<const char *>(chunk.data()),
+                           static_cast<int>(chunk.size()), 0);
+        if (n > 0) {
+            impl_->tx.consume(static_cast<std::size_t>(n));
+        } else {
+            if (WSAGetLastError() != WSAEWOULDBLOCK) {
+                disconnect();
+                return;
+            }
+            break;
+        }
+    }
+    // Drain incoming non-blocking bytes and decode bounded frames.
+    std::byte buf[4096];
+    while (impl_->sock != INVALID_SOCKET) {
+        const int n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
+        if (n > 0) {
+            if (!impl_->rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n)))) {
+                disconnect();
+                return;
+            }
+        } else if (n == 0) {
+            disconnect();
+            return;
+        } else {
+            if (WSAGetLastError() != WSAEWOULDBLOCK) {
+                disconnect();
+                return;
+            }
+            break;
+        }
+    }
+    WireFrame frame;
+    while (impl_->sock != INVALID_SOCKET && impl_->rxQueue.size() < 64) {
+        const auto st = impl_->rx.pop_frame(frame);
+        if (st == FrameDecodeStatus::need_more_bytes)
+            break;
+        if (st == FrameDecodeStatus::protocol_error) {
+            disconnect();
+            return;
+        }
+        impl_->rxQueue.push_back(std::move(frame));
+    }
+}
+
+std::optional<WireFrame> SessionLoopbackClient::poll_frame() {
+    if (!impl_ || impl_->rxQueue.empty())
+        return std::nullopt;
+    auto out = std::move(impl_->rxQueue.front());
+    impl_->rxQueue.pop_front();
+    return out;
+}
+
+bool SessionLoopbackClient::is_connected() const noexcept {
+    return impl_ && impl_->sock != INVALID_SOCKET;
+}
+
+std::size_t SessionLoopbackClient::pending_tx_bytes() const noexcept {
+    return impl_ ? impl_->tx.queued_bytes() : 0;
+}
+
+std::size_t SessionLoopbackClient::pending_rx_frames() const noexcept {
+    return impl_ ? impl_->rxQueue.size() : 0;
 }
 
 std::optional<ControlGrant> SessionLoopbackClient::join(std::uint64_t inviteToken, std::string_view displayName,

@@ -417,11 +417,14 @@ int main(int argc, char *argv[]) {
             waitReady(brook);
             waitReady(wrens);
             dangerous_cavern::CavernCoopSession coop(brook, &wrens, 7);
-            const auto inv = coop.issue_party_invite(2, 7200);
+            const auto inv = coop.issue_party_invite(4, 720000);
             birch::net::SessionLoopbackServer server(
                 coop.scheduler(),
                 [&](std::uint64_t tok, const std::string &name) { return coop.join_party(tok, name); },
-                [&](birch::net::SessionId sid) { return coop.build_wire_snapshot(sid); });
+                [&](birch::net::SessionId sid) { return coop.build_wire_snapshot(sid); },
+                [&](birch::net::SessionId sid, std::uint32_t seq, std::span<const std::byte> payload) {
+                    coop.apply_actor_input(sid, seq, payload);
+                });
             if (!server.listen(reqPort)) {
                 std::cerr << "Dangerous Cavern --coop-host: failed to bind port " << reqPort << "\n";
                 return 3;
@@ -429,9 +432,18 @@ int main(int argc, char *argv[]) {
             const auto ref = birch::identity::encode_opaque_invite({"127.0.0.1", server.port(), inv.token});
             std::cout << "Dangerous Cavern " BIRCH_CAVERN_VERSION " coop-host listening=127.0.0.1:"
                       << server.port() << " invite=" << ref << std::endl;
-            for (int t = 0; t < maxTicks; ++t) {
-                server.pump_and_step([&](birch::GrowthTick) { coop.step_worlds(); });
-                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            // Monotonic 120 Hz fixed-tick host loop (maxTicks == 0 runs until terminated).
+            constexpr auto kTickPeriod = std::chrono::microseconds(8333);
+            auto nextTick = std::chrono::steady_clock::now();
+            for (int t = 0; maxTicks == 0 || t < maxTicks; ++t) {
+                const bool broadcastPose = (t % 6) == 0; // 20 Hz pose broadcast
+                server.pump_and_step([&](birch::GrowthTick) { coop.step_worlds(); }, true, broadcastPose);
+                nextTick += kTickPeriod;
+                const auto now = std::chrono::steady_clock::now();
+                if (now + std::chrono::milliseconds(1) < nextTick)
+                    std::this_thread::sleep_until(nextTick);
+                else if (now > nextTick + kTickPeriod * 4)
+                    nextTick = now; // Bound catch-up after host pause.
             }
             return 0;
         }
