@@ -54,6 +54,10 @@ include(cmake/NativePreferences.cmake)
 add_library(birch_shared_dangerous games/shared/dangerous/dangerous_encounters.cpp)
 target_link_libraries(birch_shared_dangerous PUBLIC birch_world_play)
 birch_target_options(birch_shared_dangerous)
+# Modular outside-engine identity and optional Discord OAuth2 S256 PKCE adapter.
+add_library(birch_identity games/shared/identity/discord_oauth.cpp)
+target_include_directories(birch_identity PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+birch_target_options(birch_identity)
 add_library(birch_demo_realms games/birch_demo/hazardous_realm.cpp
   games/birch_demo/dangerous_realm.cpp
   games/birch_demo/tideglass_atoll.cpp
@@ -219,6 +223,10 @@ if(BUILD_TESTING)
   target_link_libraries(net_package_b_tests PRIVATE birch_net GTest::gtest_main)
   birch_target_options(net_package_b_tests)
   add_test(NAME net_package_b COMMAND net_package_b_tests)
+  add_executable(identity_discord_tests tests/identity_discord_tests.cpp)
+  target_link_libraries(identity_discord_tests PRIVATE birch_identity GTest::gtest_main)
+  birch_target_options(identity_discord_tests)
+  add_test(NAME identity_discord COMMAND identity_discord_tests)
   if(WIN32)
     add_executable(net_loopback_harness tests/net_loopback_harness.cpp)
     target_include_directories(net_loopback_harness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
