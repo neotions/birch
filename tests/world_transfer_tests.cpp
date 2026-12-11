@@ -253,6 +253,70 @@ TEST_F(WorldTransfer, MaxHealthValidationAndSchemaMismatchDoNotMutateEitherPlaye
     EXPECT_FLOAT_EQ(other.health(),84.F);
 }
 
+TEST_F(WorldTransfer, ActorUseAndTransferKeepOwnershipAndPortableProgressionSeparate) {
+    auto tool = make_item("actor_tool");
+    tool.castTicks = 4;
+    tool.requiresAim = true;
+    ASSERT_TRUE(from.register_world_item(tool));
+    ASSERT_TRUE(to.register_world_item(tool));
+    const auto actor = from.spawn_mortal_entity({6.F, .34F, 6.F}, {0.F, 100.F, 100.F});
+    const auto partner = from.spawn_mortal_entity({7.F, .34F, 6.F}, {0.F, 100.F, 100.F});
+    const auto arrival = to.spawn_mortal_entity({8.F, .34F, 6.F}, {0.F, 100.F, 100.F});
+    ASSERT_TRUE(actor && partner && arrival);
+    ASSERT_TRUE(from.attach_actor_experience(*actor, {0.F, 1000.F, 83.F}));
+    ASSERT_TRUE(to.attach_actor_experience(*arrival, {0.F, 1000.F, 0.F}));
+    for (const auto &[world, owner] : {std::pair{&from, *actor}, std::pair{&to, *arrival}}) {
+        ASSERT_TRUE(world->attach_ability_resource(owner, energy, {30, 30}));
+        ASSERT_TRUE(world->register_ability({special, 90, AbilityCost{energy, 7}}));
+        ASSERT_TRUE(world->grant_ability(owner, special));
+    }
+    const auto held = from.grant_world_item(*actor, "actor_tool");
+    const auto other = from.grant_world_item(*partner, "actor_tool");
+    ASSERT_TRUE(held && other);
+    EXPECT_FALSE(from.set_equipped_world_item(*partner, main, held));
+    ASSERT_TRUE(from.set_equipped_world_item(*actor, main, held));
+    ASSERT_TRUE(from.set_equipped_world_item(*partner, main, other));
+    EXPECT_FALSE(from.use_world_item(*partner, {*held, Vec3{1.F, 0.F, 0.F}}));
+    ASSERT_TRUE(from.use_world_item(*actor, {*held, Vec3{1.F, 0.F, 0.F}}));
+    EXPECT_TRUE(from.item_cast(*actor));
+    EXPECT_FALSE(from.item_cast(*partner));
+    std::optional<ItemAim> committedAim;
+    from.on_item_used([&](const auto &, const ItemUsed &fact, auto &) {
+        EXPECT_EQ(fact.actor, *actor);
+        committedAim = fact.aim;
+    });
+    for (int tick = 0; tick < 4; ++tick)
+        from.tick({});
+    ASSERT_TRUE(committedAim && from.actor_eye(*actor));
+    EXPECT_EQ(committedAim->origin, *from.actor_eye(*actor));
+    ASSERT_TRUE(from.override_world_item(*held, active, true, 90));
+    ASSERT_TRUE(from.use_ability({*actor, special}));
+    from.tick({});
+    ASSERT_TRUE(from.change_entity_health(*actor, -19.F));
+    ASSERT_TRUE(from.set_actor_maximum_health(*actor, 120.F));
+    for (int tick = 0; tick < 95; ++tick)
+        to.tick({});
+    const auto cooldown = from.ability_status(*actor, special);
+    ASSERT_TRUE(cooldown);
+
+    ASSERT_EQ(from.transfer_actor_to(*actor, to, *arrival), PlayerTransferResult::success);
+    EXPECT_FALSE(from.entity_alive(*actor));
+    EXPECT_FALSE(from.entity_alive(*held));
+    EXPECT_TRUE(from.owns_world_item(*partner, *other));
+    EXPECT_EQ(from.equipped_world_item(*partner, main), other);
+    EXPECT_EQ(from.transfer_actor_to(*actor, to, *arrival), PlayerTransferResult::unsupported_state);
+    const auto arrived = to.equipped_world_item(*arrival, main);
+    ASSERT_TRUE(arrived);
+    EXPECT_EQ(to.world_item_owner(*arrived), arrival);
+    EXPECT_EQ(to.world_item_attributes(*arrived)->base<ItemScalar>(remaining), ItemScalar{9});
+    EXPECT_TRUE(to.world_item_attributes(*arrived)->effective<bool>(active).value_or(false));
+    EXPECT_EQ(to.entities().health(*arrival), 101.F);
+    EXPECT_EQ(to.entities().attribute(*arrival, Attribute::experience), 83.F);
+    EXPECT_EQ(to.ability_resource(*arrival, energy)->current, 23U);
+    EXPECT_EQ(to.ability_status(*arrival, special)->remainingTicks, cooldown->remainingTicks);
+    EXPECT_TRUE(to.owned_world_items().empty());
+}
+
 
 } // namespace
 

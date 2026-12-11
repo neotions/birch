@@ -1089,6 +1089,60 @@ TEST(DangerousCavern, CombatHitPolicyUsesSameXpRuleInDungeon) {
     EXPECT_FLOAT_EQ(xp() - initialXp, 11.F);
 }
 
+TEST(DangerousCavern, ActorSwordAndKeenStrikeAwardOnlyAttackerExperience) {
+    using namespace dangerous_cavern;
+    using namespace birch_demo;
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {}, playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    const auto feet = play.position();
+    const auto enemy = feet + Vec3{-2.1F, 0.F, 0.F};
+    const auto warrior = play.spawn_mortal_entity(feet, {0.F, 121.F, 121.F});
+    const auto partner = play.spawn_mortal_entity(feet + Vec3{0.F, 0.F, .6F}, {0.F, 121.F, 121.F});
+    ASSERT_TRUE(warrior && partner);
+    ASSERT_TRUE(play.attach_actor_experience(*warrior, experienceRange));
+    ASSERT_TRUE(play.attach_actor_experience(*partner, experienceRange));
+    const std::array shadeHomes{enemy};
+    DangerousEncounters encounters{play, std::span<const Vec3>{}};
+    encounters.set_standalone_actors(play, shadeHomes);
+    const auto boxes = encounters.hit_boxes(play);
+    ASSERT_EQ(boxes.size(), 1U);
+    const auto shade = boxes.front().entity;
+    const auto accepts = [&](EntityHandle actor) { return actor == *warrior || actor == *partner; };
+    CombatHitPolicy hits;
+    hits.bind_targets({&encounters, nullptr, nullptr, nullptr});
+    hits.attach(play, true, accepts);
+    DisciplineActions::ActorRules disciplines(play);
+    DisciplineActions melee(play, *warrior, Discipline::melee, disciplines);
+    DisciplineActions other(play, *partner, Discipline::melee, disciplines);
+    const DangerousItems weapons(play, starter_item_positions(), [&] { return encounters.hit_boxes(play); },
+        {}, true, {}, false, {}, {},
+        {.active = accepts, .modifyAttack = [&](EntityHandle actor, DangerousItem kind) {
+            return scale_weapon_attack(play, actor, kind, (actor == *warrior ? melee : other).next_attack(kind));
+        }});
+    const auto slot = grant_starter_weapon(play, *warrior, Discipline::melee);
+    const auto request = weapons.request_for_slot(play, *warrior, slot);
+    ASSERT_TRUE(request && play.set_equipped_world_item(*warrior, EquipmentSlot::main_hand, request->item));
+    ASSERT_TRUE(play.use_ability(melee.request()));
+    play.tick({});
+    EXPECT_TRUE(melee.armed());
+    EXPECT_FALSE(other.armed());
+    EXPECT_EQ(other.resource()->current, resourceCap);
+
+    const auto initialHealth = play.entity_health(shade);
+    const auto eye = play.actor_eye(*warrior);
+    ASSERT_TRUE(initialHealth && eye);
+    const auto aim = enemy + Vec3{0.F, 1.4F, 0.F} - *eye;
+    ASSERT_TRUE(play.use_world_item(*warrior, {request->item, aim, WorldItemAction::secondary}));
+    for (unsigned tick = 0; tick < dangerous_item_detail::heavySwordWindup + 1; ++tick)
+        play.tick({});
+    const auto damage = *initialHealth - play.entity_health(shade).value_or(0.F);
+    EXPECT_GT(damage, 0.F);
+    EXPECT_EQ(play.entities().attribute(*warrior, Attribute::experience), damage);
+    EXPECT_EQ(play.entities().attribute(*partner, Attribute::experience), 0.F);
+    EXPECT_FALSE(melee.armed());
+    EXPECT_FALSE(other.armed());
+}
+
 TEST(DangerousCavern, WandCastPolicyDoesNotChargeOrPlaySoundWhenLaunchFails) {
     using namespace birch;
     using namespace dangerous_cavern;

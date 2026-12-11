@@ -115,6 +115,40 @@ TEST(BirchNetPackageB, RotatingResumeRejectsTakeoverPreservesReceiptsAndBlocksSt
               ResumeStatus::rejected_permanently_detached);
 }
 
+TEST(BirchNetPackageB, IndependentVisitsAcceptEachCurrentInstance) {
+    SchedulerConfig cfg;
+    cfg.independentVisits = true;
+    SessionScheduler scheduler({1, 1}, cfg);
+    const auto invite = scheduler.issue_invite(2);
+    const auto a = scheduler.admit_guest(invite.token, "A", 1).grant;
+    const auto b = scheduler.admit_guest(invite.token, "B", 2).grant;
+    ASSERT_TRUE(a);
+    ASSERT_TRUE(b);
+    ASSERT_TRUE(scheduler.set_session_visit(b->session, {2, 2}));
+    unsigned actions{};
+    ASSERT_TRUE(scheduler.register_command<SimpleActionPayload>(
+        1, ProjectionAudience::owner_private, decode_simple,
+        [&](const GameCommandContext &, const SimpleActionPayload &) -> GameCommandOutcome {
+            ++actions;
+            return {CommandStatus::committed};
+        }));
+    auto queue = [&](const ControlGrant &grant, std::uint64_t request, VisitId visit) {
+        return scheduler.submit(grant.session, {1, CommandRequestId{request},
+            grant.controlGeneration, visit, encode_simple({77})});
+    };
+    EXPECT_EQ(queue(*a, 1, a->visit).status, AdmissionStatus::admitted);
+    EXPECT_EQ(queue(*b, 1, {2, 2}).status, AdmissionStatus::admitted);
+    EXPECT_EQ(scheduler.step_host_tick().size(), 2U);
+    EXPECT_EQ(actions, 2U);
+
+    EXPECT_EQ(queue(*b, 2, {2, 2}).status, AdmissionStatus::admitted);
+    ASSERT_TRUE(scheduler.set_session_visit(b->session, {1, 3}));
+    const auto rejected = scheduler.step_host_tick();
+    ASSERT_EQ(rejected.size(), 1U);
+    EXPECT_EQ(rejected.front().status, CommandStatus::rejected_wrong_visit);
+    EXPECT_EQ(actions, 2U);
+}
+
 TEST(BirchNetPackageB, SixtyHzGameOwnedSimulationAdvancesOncePerTwoHostTicks) {
     SchedulerConfig cfg;
     cfg.tickDivisor = 2; // 60 Hz game loop driven from a 120 Hz host scheduler.

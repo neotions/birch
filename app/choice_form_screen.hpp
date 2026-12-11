@@ -5,6 +5,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <functional>
+
 namespace birch::app {
 
 inline void handle_form_key(ui::ChoiceForm &form, SDL_Scancode key, SDL_Keymod modifiers) {
@@ -28,7 +30,9 @@ inline void handle_form_key(ui::ChoiceForm &form, SDL_Scancode key, SDL_Keymod m
 // focus and confirmation, and only the caller interprets the resulting ID.
 inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad &gamepad,
                                                const ui::ChoiceFormView &view,
-                                               std::optional<std::size_t> initial = {}) {
+                                               std::optional<std::size_t> initial = {},
+                                               const std::function<bool()> &continueForm = {},
+                                               bool *windowClosed = nullptr) {
     ui::ChoiceForm form(view);
     if (initial) form.pick(*initial);
     auto *const window = renderer.window();
@@ -43,11 +47,17 @@ inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad 
                             y * static_cast<float>(renderer.height()) / static_cast<float>(height));
     };
     while (form.status() == ui::ChoiceFormStatus::choosing) {
+        if (continueForm && !continueForm()) {
+            form.cancel();
+            break;
+        }
         const auto geometry = form.layout(static_cast<float>(renderer.width()), static_cast<float>(renderer.height()));
         SDL_Event event;
         while (form.status() == ui::ChoiceFormStatus::choosing && SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT ||
                 (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == windowId)) {
+                if (windowClosed)
+                    *windowClosed = true;
                 form.cancel();
                 break;
             }

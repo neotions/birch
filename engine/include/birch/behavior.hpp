@@ -67,6 +67,24 @@ class BehaviorRuntime {
         return true;
     }
 
+    // A game can choose the candidate. The same observation and aggro rules
+    // apply on the next scheduled step, including range, leash and line of sight.
+    bool set_observed(EntityHandle actor, std::optional<EntityHandle> observed) {
+        const auto found = entries_.find(actor);
+        if (found == entries_.end() || !entities_.alive(actor) ||
+            (observed && (*observed == actor || !entities_.alive(*observed))))
+            return false;
+        auto &entry = found->second;
+        if (observed == entry.observed)
+            return true;
+        entry.observed = observed;
+        if (entry.aggro) {
+            entry.aggro->engaged = false;
+            entry.aggro->lostAt.reset();
+        }
+        return true;
+    }
+
     [[nodiscard]] std::optional<AggroProfile> aggro_profile(EntityHandle actor) const noexcept {
         const auto found = entries_.find(actor);
         if (found == entries_.end() || !entities_.alive(actor) || !found->second.aggro)

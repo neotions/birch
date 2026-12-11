@@ -1,6 +1,8 @@
 #include "birch/world_play.hpp"
 #include "birch/content.hpp"
 
+#include <utility>
+
 namespace birch {
 namespace {
 struct CropAppearance {
@@ -221,16 +223,25 @@ void WorldPlay::stream_actor_positions(std::span<const Vec3> feet) {
     terrain_.set_additional_observers(std::span{columns}.first(count));
 }
 
-void WorldPlay::pump_view(Vec3 observer) {
-    if (ready() && finite(observer) && definition_.bounds().contains(cell_at(observer)))
+void WorldPlay::pump_view(Vec3 observer, unsigned liquidSteps) {
+    if (finite(observer) && definition_.bounds().contains(cell_at(observer))) {
+        viewObserver_ = observer;
         terrain_.update_observer(cell_at(observer));
+    }
     pump();
+    if (viewObserver_)
+        viewReady_ = viewReady_ || terrain_.ready_around(cell_at(*viewObserver_));
+    if (ready()) {
+        advance_submitted_terrain_edit();
+        for (unsigned step = 0; step < liquidSteps; ++step)
+            terrain_.advance_liquid();
+    }
 }
 
 void WorldPlay::pump() {
     terrain_.pump();
     sync_plant_entities();
-    if (pendingSpawn_ && terrain_.ready_around(cell_at(*pendingSpawn_))) {
+    if (!viewObserver_ && pendingSpawn_ && terrain_.ready_around(cell_at(*pendingSpawn_))) {
         const auto config = world_motor_config();
         if (!terrain_.allows_motion(*pendingSpawn_, *pendingSpawn_, config.radius + .02F))
             throw std::runtime_error("World destination has no collision-ready footprint");
@@ -248,15 +259,17 @@ void WorldPlay::pump() {
 }
 
 bool WorldPlay::ready() const noexcept {
-    return motor_ && !pendingSpawn_;
+    return viewObserver_ ? viewReady_ : motor_ && !pendingSpawn_;
 }
 
 Vec3 WorldPlay::position() const {
+    if (viewObserver_)
+        return *viewObserver_;
     return pendingSpawn_ ? *pendingSpawn_ : motor_->position();
 }
 
 bool WorldPlay::grounded() const {
-    return ready() && motor_->grounded();
+    return motor_ && ready() && motor_->grounded();
 }
 
 void WorldPlay::teleport(Vec3 feet) {
@@ -289,6 +302,32 @@ bool WorldPlay::request_player_respawn(Vec3 feet) {
     return true;
 }
 
+bool WorldPlay::respawn_actor(EntityHandle actor, Vec3 feet) {
+    if (!ready() || !gameActors_.contains(actor) || !entity_dead(actor) ||
+        !valid_mount_position(feet) || !terrain_.ready_around(cell_at(feet)))
+        return false;
+    const auto config = world_motor_config();
+    if (!terrain_.allows_motion(feet, feet, config.radius + .02F))
+        return false;
+    auto motor = actorMotors_.find(actor);
+    if (motor != actorMotors_.end()) {
+        if (!motor->second->teleport(feet))
+            return false;
+    } else {
+        try {
+            actorMotors_.emplace(actor, std::make_unique<CharacterMotor>(physics_, config, feet, slideConfig_));
+        } catch (const std::invalid_argument &) {
+            return false;
+        }
+    }
+    clear_mount(actor);
+    cancel_item_cast(actor);
+    actorWaterMovement_.erase(actor);
+    (void)entities_.setPosition(actor, feet);
+    restore_actor_vitals(actor);
+    return true;
+}
+
 namespace {
 constexpr float mountTransferReach = 3.25F;
 constexpr float mountMaxStep = .50F;
@@ -301,10 +340,40 @@ bool WorldPlay::valid_mount_position(Vec3 position) const noexcept {
 }
 
 std::optional<EntityHandle> WorldPlay::mounted_on() const noexcept {
-    if (!mounted_ || player_dead() || entity_dead(mounted_->carrier) ||
-        !entities_.alive(mounted_->carrier))
+    return mounted_on(player_);
+}
+
+const WorldPlay::MountedState *WorldPlay::mount(EntityHandle rider) const noexcept {
+    if (rider == player_)
+        return mounted_ ? &*mounted_ : nullptr;
+    const auto found = actorMounts_.find(rider);
+    return found != actorMounts_.end() ? &found->second : nullptr;
+}
+
+WorldPlay::MountedState *WorldPlay::mount(EntityHandle rider) noexcept {
+    return const_cast<MountedState *>(std::as_const(*this).mount(rider));
+}
+
+std::optional<EntityHandle> WorldPlay::mounted_on(EntityHandle rider) const noexcept {
+    const auto *seat = mount(rider);
+    if (!seat || !entities_.alive(rider) || entity_dead(rider) ||
+        !entities_.alive(seat->carrier) || entity_dead(seat->carrier))
         return {};
-    return mounted_->carrier;
+    return seat->carrier;
+}
+
+bool WorldPlay::carrier_occupied(EntityHandle carrier) const noexcept {
+    return mounted_on() == carrier ||
+        std::ranges::any_of(actorMounts_, [&](const auto &entry) {
+            return entry.second.carrier == carrier && mounted_on(entry.first) == carrier;
+        });
+}
+
+void WorldPlay::clear_mount(EntityHandle rider) noexcept {
+    if (rider == player_)
+        clear_mount();
+    else
+        actorMounts_.erase(rider);
 }
 
 void WorldPlay::clear_mount() noexcept {
@@ -316,15 +385,22 @@ void WorldPlay::clear_mount() noexcept {
         sound_->reset_contact();
 }
 
-bool WorldPlay::move_mounted_rider(Vec3 feet) {
+bool WorldPlay::move_mounted_rider(EntityHandle rider, Vec3 feet) {
+    const auto *body = entities_.get(rider);
+    if (!body)
+        return false;
     const auto cfg = world_motor_config();
     if (!valid_mount_position(feet) ||
         !valid_mount_position(feet+Vec3{0.F,cfg.standing_height,0.F}) ||
-        !terrain_.allows_motion(position(),feet,cfg.radius+.02F) ||
-        !motor_->carry_to(feet))
+        !terrain_.allows_motion(body->position,feet,cfg.radius+.02F))
         return false;
-    if (!entities_.setPosition(player_,feet))
+    auto *motor = rider == player_ ? motor_.get() : actor_motor(rider);
+    if (!motor || !motor->carry_to(feet))
+        return false;
+    if (!entities_.setPosition(rider,feet))
         throw std::logic_error("World rider lost its simulation handle");
+    if (rider != player_)
+        return true;
     if (terrainTool_)
         entities_.setPosition(terrainTool_->handle,feet);
     terrain_.update_observer(cell_at(feet));
@@ -334,19 +410,31 @@ bool WorldPlay::move_mounted_rider(Vec3 feet) {
 }
 
 bool WorldPlay::try_mount(EntityHandle carrier, Vec3 riderFeet) {
+    return try_mount(player_, carrier, riderFeet);
+}
+
+bool WorldPlay::try_mount(EntityHandle rider, EntityHandle carrier, Vec3 riderFeet) {
     const auto *entity = entities_.get(carrier);
-    if (!ready() || mounted_ || player_dead() || !entity || carrier == player_ ||
+    const auto *body = entities_.get(rider);
+    if (!ready() || !body || (rider != player_ && !gameActors_.contains(rider)) ||
+        mounted_on(rider) || entity_dead(rider) || !entity || carrier == rider || carrier_occupied(carrier) ||
         entity_dead(carrier) || !valid_mount_position(entity->position) ||
         !valid_mount_position(riderFeet) ||
-        lengthSquared(riderFeet-position()) > mountTransferReach*mountTransferReach ||
+        lengthSquared(riderFeet-body->position) > mountTransferReach*mountTransferReach ||
         lengthSquared(riderFeet-entity->position) > mountTransferReach*mountTransferReach)
         return false;
     const auto offset = riderFeet-entity->position;
-    if (!move_mounted_rider(riderFeet))
+    if (!move_mounted_rider(rider, riderFeet))
         return false;
-    mounted_ = MountedState{carrier,offset,{}};
+    const MountedState state{carrier,offset,{}};
+    if (rider == player_)
+        mounted_ = state;
+    else
+        actorMounts_.insert_or_assign(rider, state);
     knownMounts_.insert(carrier);
-    pendingItemCast_.reset();
+    cancel_item_cast(rider);
+    if (rider != player_)
+        return true;
     camera_ = {};
     update_camera_immersion();
     if (sound_)
@@ -355,25 +443,36 @@ bool WorldPlay::try_mount(EntityHandle carrier, Vec3 riderFeet) {
 }
 
 bool WorldPlay::try_step_mount(EntityHandle carrier, Vec3 carrierPosition) {
-    if (mounted_on() != carrier)
+    return try_step_mount(player_, carrier, carrierPosition);
+}
+
+bool WorldPlay::try_step_mount(EntityHandle rider, EntityHandle carrier, Vec3 carrierPosition) {
+    if (mounted_on(rider) != carrier)
         return false;
-    return try_step_mount_pose(carrier, carrierPosition, carrierPosition + mounted_->feetOffset);
+    return try_step_mount_pose(rider, carrier, carrierPosition, carrierPosition + mount(rider)->feetOffset);
 }
 
 bool WorldPlay::try_step_mount_pose(EntityHandle carrier, Vec3 carrierPosition, Vec3 riderFeet) {
-    if (!ready() || mounted_on() != carrier || mounted_->lastStep == tick_ ||
+    return try_step_mount_pose(player_, carrier, carrierPosition, riderFeet);
+}
+
+bool WorldPlay::try_step_mount_pose(EntityHandle rider, EntityHandle carrier, Vec3 carrierPosition,
+                                   Vec3 riderFeet) {
+    auto *seat = mount(rider);
+    if (!ready() || mounted_on(rider) != carrier || seat->lastStep == tick_ ||
         !valid_mount_position(carrierPosition) || !valid_mount_position(riderFeet))
         return false;
     const auto *entity = entities_.get(carrier);
+    const auto *body = entities_.get(rider);
     if (lengthSquared(carrierPosition - entity->position) > mountMaxStep * mountMaxStep ||
-        lengthSquared(riderFeet - position()) > mountMaxStep * mountMaxStep ||
+        lengthSquared(riderFeet - body->position) > mountMaxStep * mountMaxStep ||
         lengthSquared(riderFeet - carrierPosition) > mountTransferReach * mountTransferReach ||
-        !move_mounted_rider(riderFeet))
+        !move_mounted_rider(rider, riderFeet))
         return false;
     if (!entities_.setPosition(carrier, carrierPosition))
         throw std::logic_error("World mount lost its simulation handle");
-    mounted_->feetOffset = riderFeet - carrierPosition;
-    mounted_->lastStep = tick_;
+    seat->feetOffset = riderFeet - carrierPosition;
+    seat->lastStep = tick_;
     return true;
 }
 
@@ -390,20 +489,24 @@ Vec3 WorldPlay::mount_camera_sweep(Vec3 pivot, Vec3 desired, float radius) const
 }
 
 bool WorldPlay::try_dismount(EntityHandle carrier, Vec3 exitFeet) {
-    if (!ready() || mounted_on() != carrier || !valid_mount_position(exitFeet) ||
-        lengthSquared(exitFeet-position()) > mountTransferReach*mountTransferReach ||
+    return try_dismount(player_, carrier, exitFeet);
+}
+
+bool WorldPlay::try_dismount(EntityHandle rider, EntityHandle carrier, Vec3 exitFeet) {
+    if (!ready() || mounted_on(rider) != carrier || !valid_mount_position(exitFeet) ||
+        lengthSquared(exitFeet-entities_.get(rider)->position) > mountTransferReach*mountTransferReach ||
         !terrain_.allows_motion(exitFeet,exitFeet,world_motor_config().radius+.02F))
         return false;
     const auto support = physics_.raycast(exitFeet+Vec3{0.F,.10F,0.F},{0.F,-.25F,0.F});
     if (!support || support->normal.y < .65F || support->position.y > exitFeet.y+.025F ||
-        !move_mounted_rider(exitFeet))
+        !move_mounted_rider(rider, exitFeet))
         return false;
-    clear_mount();
+    clear_mount(rider);
     return true;
 }
 
 bool WorldPlay::try_reset_unoccupied_mount(EntityHandle carrier, Vec3 carrierPosition) {
-    return ready() && (!mounted_ || mounted_->carrier != carrier) && knownMounts_.contains(carrier) &&
+    return ready() && !carrier_occupied(carrier) && knownMounts_.contains(carrier) &&
            !entities_.health(carrier) && valid_mount_position(carrierPosition) &&
            entities_.setPosition(carrier,carrierPosition);
 }
@@ -413,14 +516,34 @@ bool WorldPlay::entity_dead(EntityHandle entity) const noexcept {
     return state && (state->tags & kWorldDeadTag);
 }
 
+namespace {
+WaterMovement classify_water_movement(float depth, WaterMovement previous) {
+    return depth >= (previous == WaterMovement::swimming ? .68F : .92F) ? WaterMovement::swimming
+         : depth >= (previous != WaterMovement::dry ? .06F : .13F) ? WaterMovement::wading
+         : WaterMovement::dry;
+}
+
+void set_motor_water(MotorMedium &medium, MotorInput input, float depth, WaterMovement movement) {
+    if (movement == WaterMovement::swimming) {
+        medium.speed_scale = .56F;
+        const bool explicitStroke = std::abs(input.swim_axis) > .01F;
+        const float axis = std::clamp(explicitStroke ? input.swim_axis : input.swim_look, -1.F, 1.F);
+        // At rest the eye settles above the surface. Releasing dive input
+        // returns the player to that level at a bounded rate.
+        const float restDepth = 1.02F - .20F * std::max(0.F, axis);
+        medium.vertical_target =
+            axis < 0.F ? axis * 1.3F : std::clamp((depth - restDepth) * 4.F, -1.3F, 1.8F);
+    } else if (movement == WaterMovement::wading) {
+        medium.speed_scale = .66F;
+    }
+    medium.slide_allowed = movement == WaterMovement::dry;
+}
+} // namespace
+
 float WorldPlay::update_water_movement(Vec3 feet) {
     // Sample just above the sole so resting contact doesn't query the bed.
     const float depth = terrain_.liquid_sample(feet + Vec3{0, .02F, 0}).pooled_depth;
-    const bool swimming = waterMovement_ == WaterMovement::swimming;
-    const bool wet = waterMovement_ != WaterMovement::dry;
-    waterMovement_ = depth >= (swimming ? .68F : .92F) ? WaterMovement::swimming
-                     : depth >= (wet ? .06F : .13F)    ? WaterMovement::wading
-                                                       : WaterMovement::dry;
+    waterMovement_ = classify_water_movement(depth, waterMovement_);
     return depth;
 }
 
@@ -524,12 +647,16 @@ void WorldPlay::reset_laboratory_player() {
 }
 
 void WorldPlay::restore_player_vitals() {
-    entities_.clearEffects(player_);
-    entities_.changeHealth(player_, maximum_health());
-    entities_.setTags(player_, entities_.get(player_)->tags & ~kWorldDeadTag);
+    restore_actor_vitals(player_);
     breath_ = kWorldBreathTicks;
     drowningTicks_ = 0;
     breathSubmerged_ = false;
+}
+
+void WorldPlay::restore_actor_vitals(EntityHandle actor) {
+    entities_.clearEffects(actor);
+    entities_.changeHealth(actor, entities_.attributeRange(actor, Attribute::health)->maximum);
+    entities_.setTags(actor, entities_.get(actor)->tags & ~kWorldDeadTag);
 }
 
 void WorldPlay::resolve_gameplay_facts() {
@@ -660,7 +787,7 @@ bool WorldPlay::apply_entity_hit(EntityHandle actor, EntityHandle target, Attrib
 void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<ItemUseRequest> item,
                      std::optional<TerrainToolRequest> tool, WorldInteractionFallback fallback,
                      std::optional<AbilityRequest> ability) {
-    if (!ready() || playerTransferredOut_)
+    if (viewObserver_ || !ready() || playerTransferredOut_)
         return;
     switch (std::exchange(arrivalRecovery_, ArrivalRecovery::none)) {
     case ArrivalRecovery::laboratory: reset_laboratory_player(); break;
@@ -680,7 +807,7 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
     // Instant ability commits precede weapon input for deterministic ordering.
     // Both effects still wait for the same frozen gameplay batch.
     if (ability && ability->actor == player_ && !dead && !riding && health() > 0.F)
-        (void)entities_.commitAbility(player_, ability->id, tick_ + 1);
+        (void)use_ability(*ability);
     if (item && !dead)
         use_held_item(*item);
     bool interacted = false;
@@ -694,11 +821,11 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
                 hitButton = handle;
             const bool device = is_lighting_switch(handle) || (labLever_ && handle == labLever_->lever) ||
                 (partition_ && std::ranges::find(partition_->switches, handle) != partition_->switches.end()) ||
-                (terrainControl_ && handle == terrainControl_->handle) || interactionProps_.contains(handle);
-            const bool picked = take_world_item(handle);
-            if (picked || device)
+                (terrainControl_ && handle == terrainControl_->handle);
+            const bool gameInteraction = queue_game_interaction(player_, handle);
+            if (device && !gameInteraction)
                 entities_.recordInteraction(player_, handle);
-            interacted = picked || device || hitButton.has_value();
+            interacted = gameInteraction || device || hitButton.has_value();
         }
         if (target && target->entity) {
             const auto pickup = std::ranges::find(pickups_, *target->entity, &ItemPickup::handle);
@@ -745,19 +872,8 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
     const float preVelocity = sound_ ? motor_->velocity().y : 0.F;
     const float depth = update_water_movement(previous);
     auto medium = actor_medium(player_);
-    if (waterMovement_ == WaterMovement::swimming) {
-        medium.speed_scale = .56F;
-        const bool explicitStroke = std::abs(input.swim_axis) > .01F;
-        const float axis = std::clamp(explicitStroke ? input.swim_axis : input.swim_look, -1.F, 1.F);
-        // At rest the eye settles above the surface. Releasing dive input
-        // returns the player to that level at a bounded rate.
-        const float restDepth = 1.02F - .20F * std::max(0.F, axis);
-        medium.vertical_target =
-            axis < 0.F ? axis * 1.3F : std::clamp((depth - restDepth) * 4.F, -1.3F, 1.8F);
-    } else if (waterMovement_ == WaterMovement::wading) {
-        medium.speed_scale = .66F;
-    }
-    medium.slide_allowed = !dead && waterMovement_ == WaterMovement::dry;
+    set_motor_water(medium, input, depth, waterMovement_);
+    medium.slide_allowed = medium.slide_allowed && !dead;
     if (!riding)
         motor_->fixed_step(input, kWorldFixedStep, terrain_.movement_guard(), medium);
     if (slideConfig_) {
@@ -1209,25 +1325,45 @@ std::optional<Vec3> WorldPlay::step_actor_motor(EntityHandle actor, MotorInput i
     if (!ready() || !entity || !gameActors_.contains(actor) || entity_dead(actor) ||
         !finite(input.direction) || !terrain_.allows_motion(entity->position,entity->position,world_motor_config().radius+.02F))
         return {};
+    if (mounted_on(actor))
+        return entity->position;
+    auto *motor = actor_motor(actor);
+    if (!motor)
+        return {};
+    auto &movement = actorWaterMovement_[actor];
+    const auto depth = terrain_.liquid_sample(entity->position + Vec3{0,.02F,0}).pooled_depth;
+    movement = classify_water_movement(depth, movement);
+    auto medium = actor_medium(actor);
+    set_motor_water(medium, input, depth, movement);
+    motor->fixed_step(input, kWorldFixedStep, terrain_.movement_guard(), medium);
+    const Vec3 feet = motor->position();
+    entities_.setPosition(actor, feet);
+    return feet;
+}
+
+CharacterMotor *WorldPlay::actor_motor(EntityHandle actor) {
     auto motor = actorMotors_.find(actor);
     if (motor == actorMotors_.end()) {
+        const auto *entity = entities_.get(actor);
+        if (!entity || !gameActors_.contains(actor))
+            return nullptr;
         try {
             motor = actorMotors_.emplace(actor, std::make_unique<CharacterMotor>(
                 physics_, world_motor_config(), entity->position, slideConfig_)).first;
         } catch (const std::invalid_argument &) {
-            return {}; // Occupied spawn; never advance a pose through solid terrain.
+            return nullptr; // Occupied spawn; never advance a pose through solid terrain.
         }
     }
-    motor->second->fixed_step(input, kWorldFixedStep, terrain_.movement_guard(), actor_medium(actor));
-    const Vec3 feet = motor->second->position();
-    entities_.setPosition(actor, feet);
-    return feet;
+    return motor->second.get();
 }
 
 bool WorldPlay::despawn_game_actor(EntityHandle actor) {
     if (knownMounts_.contains(actor) || gameActors_.erase(actor) == 0)
         return false;
+    clear_mount(actor);
+    clear_actor_world_items(actor);
     actorMotors_.erase(actor);
+    actorWaterMovement_.erase(actor);
     // Behavior lookup rejects stale generations immediately; the scheduler
     // retires the entry on its next pass.
     return entities_.destroy(actor);
@@ -1278,10 +1414,16 @@ bool WorldPlay::try_grounded_actor_step(EntityHandle actor, Vec3 delta, float ra
     const auto cfg = world_motor_config();
     // A player may already overlap a visual-only actor (e.g. after a reset).
     // Let such an actor move away, not deeper into the overlap.
-    const auto player = at_feet(position(),cfg.radius,cfg.standing_height);
     const auto before = at_feet(from,radius,height);
-    if ((!player_dead() && intersects(sweep,player) &&
-         (!intersects(before,player) || lengthSquared(to-position()) <= lengthSquared(from-position()))) ||
+    const auto player_blocks = [&](EntityHandle other, Vec3 feet, float bodyHeight) {
+        const auto bounds = at_feet(feet, cfg.radius, bodyHeight);
+        return other != actor && !entity_dead(other) && intersects(sweep, bounds) &&
+            (!intersects(before, bounds) || lengthSquared(to-feet) <= lengthSquared(from-feet));
+    };
+    if (player_blocks(player_, position(), cfg.standing_height) ||
+        std::ranges::any_of(actorMotors_, [&](const auto &entry) {
+            return player_blocks(entry.first, entry.second->position(), entry.second->height());
+        }) ||
         (labMotor_ && intersects(sweep,at_feet(labMotor_->position(),cfg.radius,cfg.standing_height))) ||
         (partition_ && intersects(sweep,partition_->solid->bounds())))
         return false;
@@ -1331,6 +1473,37 @@ std::optional<EntityHandle> WorldPlay::add_interaction_prop(
                 });
         });
     return handle;
+}
+
+bool WorldPlay::interact(EntityHandle actor, Vec3 direction) {
+    const auto *body = entities_.get(actor);
+    if (!body || entity_dead(actor) || entities_.health(actor).value_or(0.F) <= 0.F || mounted_on(actor) ||
+        (actor == player_ ? playerTransferredOut_ : !gameActors_.contains(actor)))
+        return false;
+    const auto origin = actor_eye(actor);
+    const auto target = origin ? hover(*origin, direction) : std::nullopt;
+    return target && target->entity && queue_game_interaction(actor, *target->entity);
+}
+
+std::optional<Vec3> WorldPlay::actor_eye(EntityHandle actor) const noexcept {
+    const auto *body = entities_.get(actor);
+    if (!body)
+        return {};
+    if (actor == player_)
+        return eye();
+    const auto motor = actorMotors_.find(actor);
+    const auto drop = motor != actorMotors_.end() && motor->second->lowered()
+        ? world_motor_config().standing_height - motor->second->height()
+        : 0.F;
+    return body->position + kWorldEyeOffset - Vec3{0.F,drop,0.F};
+}
+
+bool WorldPlay::queue_game_interaction(EntityHandle actor, EntityHandle target) {
+    const bool interacted = interactionProps_.contains(target) ||
+        take_world_item(actor, target) == WorldItemPickupStatus::committed;
+    if (interacted)
+        entities_.recordInteraction(actor, target);
+    return interacted;
 }
 
 #include "world_terrain_controls.inl"

@@ -19,7 +19,8 @@ class GiantBehavior {
     };
 
     [[nodiscard]] Intent step(birch::WorldPlay &play, birch::EntityHandle actor,
-                              birch::Vec3 home, bool engaged, bool committed, bool human = false) {
+                              birch::Vec3 home, bool engaged, bool committed, bool human = false,
+                              std::optional<birch::EntityHandle> observed = {}) {
         const float bodyRadius = human ? .29F : radius;
         const float bodyHeight = human ? 1.85F : height;
         const float stopDistance = human ? 1.60F : setDistance;
@@ -52,7 +53,9 @@ class GiantBehavior {
             return {};
         }
 
-        if (!engaged || play.player_dead()) {
+        const auto targetActor = observed.value_or(play.player_handle());
+        const auto *targetBody = play.entities().get(targetActor);
+        if (!engaged || !targetBody || play.entity_dead(targetActor)) {
             // Reverse the last accepted steps instead of snapping home or
             // cutting corners through geometry. Edits or a player in the
             // way can safely suspend the retreat.
@@ -67,7 +70,7 @@ class GiantBehavior {
             return {};
         }
 
-        const auto target = play.position() - current;
+        const auto target = targetBody->position - current;
         const Vec3 toward{target.x,0.F,target.z};
         const auto distance2 = lengthSquared(toward);
         if (std::abs(target.y) > 1.2F || distance2 <= stopDistance*stopDistance ||

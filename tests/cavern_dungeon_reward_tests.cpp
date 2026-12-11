@@ -90,12 +90,16 @@ TEST(DungeonRewards, ARealDevItemInvokesWardWithoutChargingTheOtherClass) {
                    test_tuning(), {}, dangerous_cavern::playable_bounds()};
     ASSERT_TRUE(settle(play));
     DisciplineActions actions(play, Discipline::ranged);
+    const auto startingFocus = actions.resource();
+    ASSERT_TRUE(startingFocus);
+    EXPECT_EQ(startingFocus->current, 50U);
+    EXPECT_EQ(startingFocus->maximum, resourceCap);
     install_dev_ability_items(play, actions);
     const auto item = play.grant_world_item(devAbilityIds[1]);
     ASSERT_TRUE(item);
     ASSERT_TRUE(play.set_equipped_world_item(*item));
     play.tick({}, {}, ItemUseRequest{*item}, {}, WorldInteractionFallback::none);
-    EXPECT_EQ(actions.resource()->current, resourceCap);
+    EXPECT_EQ(actions.resource()->current, startingFocus->current);
     EXPECT_EQ(play.entities().hit_absorb_remaining(play.player_handle()), wardDuration);
     EXPECT_FALSE(actions.armed()); // The real R slot is still Ranged.
     EXPECT_EQ(actions.timers()[1].remaining, wardDuration);
@@ -105,22 +109,25 @@ TEST(DungeonRewards, ARealDevItemInvokesWardWithoutChargingTheOtherClass) {
     ASSERT_TRUE(play.apply_entity_hit(*enemy, play.player_handle(), Attribute::health, -1.F));
     EXPECT_EQ(play.health(), health);
     EXPECT_EQ(actions.timers()[1].remaining, 0U);
+    play.tick({});
+    EXPECT_EQ(actions.resource()->current, startingFocus->current);
     const auto keenKit = play.grant_world_item(devAbilityIds[2]);
     ASSERT_TRUE(keenKit);
     ASSERT_TRUE(play.set_equipped_world_item(*keenKit));
     play.tick({}, {}, ItemUseRequest{*keenKit}, {}, WorldInteractionFallback::none);
     EXPECT_EQ(actions.sword_damage_scale(), HitProcs::criticalMultiplier);
-    EXPECT_EQ(actions.resource()->current, resourceCap);
+    EXPECT_EQ(actions.resource()->current, startingFocus->current);
     const auto arrowKit = play.grant_world_item(devAbilityIds[0]);
     ASSERT_TRUE(arrowKit);
     ASSERT_TRUE(play.set_equipped_world_item(*arrowKit));
     play.tick({}, {}, ItemUseRequest{*arrowKit}, {}, WorldInteractionFallback::none);
     EXPECT_TRUE(actions.armed());
-    EXPECT_EQ(actions.resource()->current, resourceCap);
+    EXPECT_EQ(actions.resource()->current, startingFocus->current);
     const auto arrow = actions.next_attack(birch_demo::DangerousItem::bow);
     ASSERT_TRUE(arrow.onHit);
     EXPECT_EQ(arrow.onHit->id, "cavern:flaming-arrow");
     EXPECT_FALSE(actions.armed());
+    EXPECT_EQ(actions.resource()->current, startingFocus->current);
 }
 
 TEST(DungeonRewards, IceWandReusesRealCastAndSendsAColdBolt) {

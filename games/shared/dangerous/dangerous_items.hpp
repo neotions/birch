@@ -6,6 +6,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <stdexcept>
@@ -310,6 +311,10 @@ class DangerousItems {
         std::optional<HitProcs> bowProcs{};
     };
     using ModifyAttack = std::function<AttackModifier(DangerousItem)>;
+    struct ActorCombat {
+        std::function<bool(EntityHandle)> active;
+        std::function<AttackModifier(EntityHandle, DangerousItem)> modifyAttack;
+    };
     using WandContact = std::function<void(const PointHit &, Vec3, Color, GrowthTick)>;
     // Narrow game-supplied wand-cast policy. Games that gate or charge wand casts
     // supply validate-on-commit and post-launch hooks while keeping item IDs,
@@ -327,8 +332,10 @@ class DangerousItems {
     explicit DangerousItems(WorldPlay &play, const Placements &placements, Targets targets = {},
                             ModifyAttack modify = {}, bool alternateWeapons = false,
                             std::span<const DangerousWeaponVariant> variants = {}, bool placeStarter = true,
-                            WandContact wandContact = {}, WandCastPolicy wandCastPolicy = {})
-        : state_(std::make_shared<State>()), variants_(variants.begin(), variants.end()) {
+                            WandContact wandContact = {}, WandCastPolicy wandCastPolicy = {},
+                            ActorCombat actors = {})
+        : localActor_(play.player_handle()), state_(std::make_shared<State>()),
+          remoteStates_(std::make_shared<RemoteStates>()), variants_(variants.begin(), variants.end()) {
         for (const auto &variant : variants_) {
             if (at_slot(variant.slot) || variant.slot >= 10 || variant.id.empty())
                 throw std::logic_error("Invalid weapon variant slot");
@@ -358,14 +365,13 @@ class DangerousItems {
                 throw std::logic_error("Could not install Dangerous Realm starter items");
         }
         const std::weak_ptr<State> weak = state_;
+        const std::weak_ptr<RemoteStates> remote = remoteStates_;
         play.on_item_used([weak, &play, targets = std::move(targets), modify = std::move(modify), alternateWeapons,
                            variants = variants_, wandContact = std::move(wandContact),
-                           wandCastPolicy = std::move(wandCastPolicy)](
+                           wandCastPolicy = std::move(wandCastPolicy), remote, actors = std::move(actors)](
                             const EntityRegistry &, const ItemUsed &event, GameplayRules::Commands &out) {
-            if (event.actor != play.player_handle() || play.player_dead())
-                return;
-            const auto state = weak.lock();
-            if (!state)
+            if (play.entity_dead(event.actor) ||
+                (actors.active ? !actors.active(event.actor) : event.actor != play.player_handle()))
                 return;
             const auto it = std::ranges::find(dangerousItemSpecs, event.definition, &DangerousItemSpec::id);
             const auto variantIt = std::ranges::find(variants, event.definition, &DangerousWeaponVariant::id);
@@ -377,6 +383,13 @@ class DangerousItems {
             if (alternateWeapons && kind == DangerousItem::wand &&
                 event.action == WorldItemAction::secondary)
                 return; // Wandlight is a state change, not an attack/animation restart.
+            auto state = weak.lock();
+            if (event.actor != play.player_handle()) {
+                const auto states = remote.lock();
+                state = states ? states->get(event.actor) : nullptr;
+            }
+            if (!state)
+                return;
             const auto amount = play.time() < state->boostUntil
                 ? dangerous_item_detail::damageBoostMultiplier : 1.F;
             PointHit hit;
@@ -394,7 +407,7 @@ class DangerousItems {
                 hit = cast_point(origin, origin + direction * reach, HitTime::snapshot,
                                  terrain, boxes, exclude);
             }
-            out.emplace_back([state, &play, event, kind, amount, hit, targets, modify, alternateWeapons,
+            out.emplace_back([state, &play, event, kind, amount, hit, targets, modify, actors, alternateWeapons,
                               variant, wandContact, wandCastPolicy](EntityRegistry &write) {
                 // Validate-on-commit: a game policy may reject a wand cast if resources
                 // changed during the windup (e.g. an instant ability spent Mana).
@@ -405,7 +418,8 @@ class DangerousItems {
                     return;
                 // Ability and item commits share the same ordered fact batch.
                 // Consume an armed attack here, not while collecting commands.
-                const auto bonus = modify ? modify(kind) : AttackModifier{};
+                const auto bonus = actors.modifyAttack ? actors.modifyAttack(event.actor, kind) :
+                                   modify ? modify(kind) : AttackModifier{};
                 const auto damageScale = amount * bonus.damageScale * (variant ? variant->damageScale : 1.F);
                 const bool heavy = alternateWeapons && kind == DangerousItem::sword &&
                     event.action == WorldItemAction::secondary;
@@ -519,9 +533,15 @@ class DangerousItems {
         return kind ? dangerous_item_spec(*kind).name : std::string_view{};
     }
     [[nodiscard]] std::optional<ItemUseRequest> request_for_slot(const WorldPlay &play, std::size_t slot) const noexcept {
+        return request_for_slot(play, play.player_handle(), slot);
+    }
+
+    [[nodiscard]] std::optional<ItemUseRequest> request_for_slot(const WorldPlay &play, EntityHandle actor,
+                                                                 std::size_t slot) const noexcept {
         if (const auto variant = slot_variant(slot))
-            return play.world_item_request(variant->id);
-        return request(play, slot);
+            return play.world_item_request(actor, variant->id);
+        const auto kind = at_slot(slot);
+        return kind ? play.world_item_request(actor, dangerous_item_spec(*kind).id) : std::nullopt;
     }
 
     [[nodiscard]] float damage_boost_seconds(const WorldPlay &play) const noexcept {
@@ -533,8 +553,18 @@ class DangerousItems {
     // The native demo forwards the current view each simulation tick, even
     // when the click is no longer held. Non-camera callers can use request aim.
     void set_sword_aim(Vec3 direction) noexcept {
-        const auto aim = normalized(direction);
-        state_->swordAim = lengthSquared(aim) > 0.F ? std::optional{aim} : std::nullopt;
+        set_state_aim(*state_, direction);
+    }
+
+    void set_sword_aim(EntityHandle actor, Vec3 direction) {
+        if (actor == localActor_)
+            set_sword_aim(direction);
+        else
+            set_state_aim(*remoteStates_->get(actor), direction);
+    }
+
+    void retire_actor(EntityHandle actor) noexcept {
+        remoteStates_->actors.erase(actor);
     }
 
     void update(const WorldPlay &play, double seconds) noexcept {
@@ -677,7 +707,23 @@ class DangerousItems {
         std::optional<Commit> last;
         std::optional<Vec3> swordAim;
     };
+    static void set_state_aim(State &state, Vec3 direction) noexcept {
+        const auto aim = normalized(direction);
+        state.swordAim = lengthSquared(aim) > 0.F ? std::optional{aim} : std::nullopt;
+    }
+    struct RemoteStates {
+        std::map<EntityHandle, std::shared_ptr<State>> actors;
+
+        std::shared_ptr<State> get(EntityHandle actor) {
+            auto &state = actors[actor];
+            if (!state)
+                state = std::make_shared<State>();
+            return state;
+        }
+    };
+    EntityHandle localActor_;
     std::shared_ptr<State> state_;
+    std::shared_ptr<RemoteStates> remoteStates_;
     std::vector<DangerousWeaponVariant> variants_;
     std::uint64_t seen_{};
     double seconds_{2.0};

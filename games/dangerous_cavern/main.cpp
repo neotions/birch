@@ -4,12 +4,15 @@
 #include "launch.hpp"
 #include "opening_study.hpp"
 #include "session_runtime.hpp"
-#include "coop_client.hpp"
-#include "coop_session.hpp"
 #include "../shared/identity/discord_oauth.hpp"
 #include "soundtrack.hpp"
 #include "title_menu.hpp"
 #include "voxel_textures.hpp"
+#ifdef _WIN32
+#include "campaign_menu.hpp"
+#include "campaign_presentation.hpp"
+#include "campaign_bootstrap.hpp"
+#endif
 #include "../birch_demo/audio/hazardous_audio.hpp"
 #include "../../app/choice_form_screen.hpp"
 #include "../../app/instance_loading.hpp"
@@ -32,9 +35,7 @@
 
 #include <array>
 #include <cmath>
-#include <chrono>
 #include <iostream>
-#include <thread>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -44,9 +45,115 @@
 namespace {
 using namespace birch;
 
-int play_cavern(app::HostOptions options, std::string_view cavernPreview,
-                std::string_view coopPlayInvite = {}, std::string_view coopPlayerName = "Adventurer",
-                std::filesystem::path selfExe = {}) {
+#ifdef _WIN32
+// Returns false when a native window-close request exits the game.
+bool play_campaign_menu(const app::HostOptions &options, Renderer &renderer, const app::WorldPaths &paths,
+                        app::PreferencesStore &preferences, app::WorldGamepad &gamepad,
+                        const PlayerContent &content, AudioMixer *audio, std::uint64_t &audioSession,
+                        dangerous_cavern::campaign::Lobby &lobby) {
+    using namespace dangerous_cavern;
+    using namespace dangerous_cavern::campaign;
+    constexpr std::string_view version = BIRCH_CAVERN_VERSION;
+    const auto id = SDL_GetWindowID(renderer.window());
+    std::string notice;
+    const auto copy_invite = [&] {
+        return SDL_SetClipboardText(lobby.local_invite().data());
+    };
+    for (;;) {
+        const auto selection = menu_detail::choose_option(renderer, gamepad, version, lobby.owns_host(), notice);
+        notice.clear();
+        if (selection.action == LobbyAction::closeWindow)
+            return false;
+        if (selection.action == LobbyAction::back)
+            return true;
+        if (selection.action == LobbyAction::copyInvite) {
+            notice = copy_invite() ? "Invite copied." : "Could not copy the invite. Try again.";
+            continue;
+        }
+        if (selection.action == LobbyAction::stopHost) {
+            lobby.stop_host();
+            notice = "Local host stopped.";
+            continue;
+        }
+        if (!lobby.begin(selection.action, selection.invite)) {
+            notice = lobby.error();
+            continue;
+        }
+
+        bool copied = selection.action == LobbyAction::hostLocal && lobby.owns_host() && copy_invite();
+        const auto wait_for = [&](LobbyPhase ready) {
+            while (lobby.phase() != ready && lobby.phase() != LobbyPhase::failed && lobby.phase() != LobbyPhase::idle) {
+                SDL_Event event;
+                while (SDL_PollEvent(&event)) {
+                    if (menu_detail::closes(event, id))
+                        return false;
+                    gamepad.translate(event, true);
+                    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+                        (event.key.windowID == id || event.key.windowID == 0U) &&
+                        event.key.scancode == SDL_SCANCODE_ESCAPE) {
+                        lobby.cancel();
+                        return true;
+                    }
+                }
+                lobby.poll();
+                if (lobby.take_invite_published())
+                    copied = copy_invite();
+                if (lobby.phase() == ready || lobby.phase() == LobbyPhase::failed)
+                    break;
+                const auto heading = lobby.phase() == LobbyPhase::startingHost ? "Starting local host"
+                    : lobby.phase() == LobbyPhase::entering ? "Entering Birch Brook" : "Connecting";
+                menu_detail::draw_screen(renderer, version, heading, "Press Esc to cancel.");
+                SDL_Delay(16);
+            }
+            return true;
+        };
+        if (!wait_for(LobbyPhase::chooseClass)) {
+            lobby.cancel();
+            return false;
+        }
+        if (lobby.phase() != LobbyPhase::chooseClass) {
+            notice = lobby.error();
+            continue;
+        }
+
+        bool windowClosed{};
+        const auto choice = app::choose_form(
+            renderer, gamepad,
+            {"Choose your class", copied ? "Invite copied. Paste it in Co-op → Join Invite in the other window."
+                                         : "Choose your starting weapon and ability. Gear is never class-locked.",
+             disciplineChoices, "Enter Birch Brook", "Cancel"},
+            {}, [&] { lobby.poll(); return lobby.phase() == LobbyPhase::chooseClass; }, &windowClosed);
+        if (!choice || !lobby.choose(static_cast<Discipline>(choice->value))) {
+            notice = lobby.error();
+            if (!copied && selection.action == LobbyAction::hostLocal && lobby.owns_host() && notice.empty())
+                notice = "Use Copy Invite to share your local session.";
+            lobby.cancel();
+            if (windowClosed)
+                return false;
+            continue;
+        }
+        if (!wait_for(LobbyPhase::playing)) {
+            lobby.cancel();
+            return false;
+        }
+        if (lobby.phase() != LobbyPhase::playing) {
+            notice = lobby.error();
+            continue;
+        }
+
+        const auto result = run_campaign_client(options, renderer, paths, preferences, gamepad, lobby.client(),
+                                                 content, audio, audioSession,
+                                                 selection.action == LobbyAction::hostLocal ? lobby.local_invite()
+                                                                                           : std::string_view{});
+        lobby.cancel();
+        if (result.closeWindow)
+            return false;
+        notice = result.error;
+    }
+}
+#endif
+
+int play_cavern(app::HostOptions options, std::string_view cavernPreview) {
     const auto paths = app::resolve_world_paths();
     const auto shaders = paths.assets / "engine/shaders";
     const bool scripted = options.replay || options.tour || options.frames ||
@@ -174,29 +281,11 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     auto cavernContent = content;
     cavernContent.experience = experienceRange;
     std::optional<CharacterSave> character;
-    bool testMode = false;
-#ifdef _WIN32
-    if (!coopPlayInvite.empty()) {
-        SDL_SetWindowTitle(renderer.window(), "Dangerous Cavern Co-op");
-        CoopClientLaunch launch;
-        launch.inviteUri = std::string(coopPlayInvite);
-        launch.displayName = std::string(coopPlayerName);
-        launch.gameVersion = BIRCH_CAVERN_VERSION;
-        launch.maxFrames = options.frames;
-        launch.capturePath = options.capture;
-        const auto res = run_coop_client(renderer, launch, paths.packs);
-        if (!res.returnError.empty()) {
-            std::cerr << "Dangerous Cavern Co-op: " << res.returnError << "\n";
-            return 1;
-        }
-        return 0;
-    }
-#endif
+    auto titleMode = TitleChoice::play;
     if (!openingWalk && !options.frames && options.capture.empty()) {
         SDL_SetWindowTitle(renderer.window(), "Dangerous Cavern");
 #ifdef _WIN32
-        LocalCoopHostProcess localHost;
-        std::string localHostInvite;
+        campaign::Lobby campaignLobby;
 #endif
         for (;;) {
             const auto mode = choose_title(renderer, gamepad, BIRCH_CAVERN_VERSION);
@@ -204,47 +293,18 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                 return 0;
 #ifdef _WIN32
             if (*mode == TitleChoice::coop) {
-                std::string coopError;
-                for (;;) {
-                    const auto sub = choose_coop_menu(renderer, gamepad, BIRCH_CAVERN_VERSION, coopError);
-                    coopError.clear();
-                    if (sub.action == CoopMenuResult::Action::cancel)
-                        break;
-                    CoopClientLaunch launch;
-                    launch.gameVersion = BIRCH_CAVERN_VERSION;
-                    if (sub.action == CoopMenuResult::Action::hostLocal) {
-                        if (!localHost.running()) {
-                            draw_coop_status_screen(renderer, "Starting local host...",
-                                                    "Preparing Birch Brook and Wren's Shelf...", "Please wait",
-                                                    BIRCH_CAVERN_VERSION);
-                            if (!localHost.start(selfExe, localHostInvite, coopError))
-                                continue;
-                            SDL_SetClipboardText(localHostInvite.c_str());
-                            std::cout << "Local Co-op Invite: " << localHostInvite << std::endl;
-                        }
-                        launch.inviteUri = localHostInvite;
-                        launch.displayName = "Host";
-                        launch.ownsLocalHost = true;
-                    } else {
-                        launch.inviteUri = sub.inviteUri;
-                        launch.displayName = "Guest";
-                        launch.ownsLocalHost = localHost.running() && (sub.inviteUri == localHostInvite);
-                    }
-                    const auto exit = run_coop_client(renderer, launch, paths.packs);
-                    if (exit.stopLocalHost) {
-                        localHost.stop();
-                        localHostInvite.clear();
-                    }
-                    if (!exit.returnError.empty())
-                        coopError = exit.returnError;
-                }
+                if (!play_campaign_menu(options, renderer, paths, preferences, gamepad, cavernContent,
+                                        audio.get(), audioSession, campaignLobby))
+                    return 0;
                 continue;
             }
 #endif
-            testMode = *mode == TitleChoice::dungeonTest;
+            titleMode = *mode;
             break;
         }
     }
+    const bool testMode = titleMode == TitleChoice::dungeonTest;
+    const auto characterProfile = character_profile(titleMode, profile);
 
     CavernInstanceConfig overworldCfg;
     overworldCfg.starterItems = game.starterItems;
@@ -255,8 +315,8 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     overworldCfg.captureDamage = cavernPreview == "damage-feedback";
     overworldCfg.soundtrack = soundtrack ? &*soundtrack : nullptr;
 
-    if (!profile.empty() && !testMode) {
-        character.emplace(profile / "character.sqlite3");
+    if (!characterProfile.empty()) {
+        character.emplace(characterProfile / "character.sqlite3");
         cavernContent.experience = character->experience();
         const auto status = character->status();
         if (status != SaveSlotStatus::ok && status != SaveSlotStatus::missing)
@@ -274,8 +334,8 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     // Render-only callers do not open a form or save progress.
     if (!openingWalk && !options.frames && options.capture.empty()) {
         std::optional<DisciplineSlot> savedDiscipline;
-        if (!profile.empty() && !testMode) {
-            savedDiscipline.emplace(profile / "discipline.sqlite3");
+        if (!characterProfile.empty()) {
+            savedDiscipline.emplace(characterProfile / "discipline.sqlite3");
             overworldCfg.discipline = savedDiscipline->choice();
             if (!overworldCfg.discipline && savedDiscipline->read.status != SaveSlotStatus::missing)
                 throw std::runtime_error("Dangerous Cavern: the starting discipline could not be read. It was not changed.");
@@ -447,6 +507,18 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
 
 int main(int argc, char *argv[]) {
     try {
+#ifdef _WIN32
+        if (argc >= 2 && std::string_view(argv[1]) == "--verify-coop-bootstrap")
+            return dangerous_cavern::campaign::verify_bootstrap(argc, argv);
+#endif
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view option = argv[i];
+            if (option == "--coop-host" || option == "--coop-join" ||
+                option == "--coop-play" || option == "--player-name") {
+                std::cerr << "Use Co-op in the game menu. For a separate host, run dangerous_cavern_host.exe.\n";
+                return 2;
+            }
+        }
 #ifdef BIRCH_ALPHA_CONSOLE
         if (auto status = birch::app::alpha_console(argc, argv))
             return *status;
@@ -465,119 +537,18 @@ int main(int argc, char *argv[]) {
                       << (discord.configured() ? "discord+guest" : "guest") << "\n";
             return 0;
         }
-#ifdef _WIN32
-        if (argc >= 3 && std::string_view(argv[1]) == "--coop-host") {
-            const auto reqPort = static_cast<std::uint16_t>(std::stoi(argv[2]));
-            const int maxTicks = argc >= 4 ? std::stoi(argv[3]) : 360;
-            auto cfg = birch_demo::demo_streaming_config(birch_demo::WorldMode::mountainVista);
-            cfg.radii = {2, 3, 4};
-            const auto packs = app::resolve_world_paths().packs;
-            birch::WorldPlay brook(dangerous_cavern::load(packs / dangerous_cavern::packName), nullptr, cfg);
-            birch::WorldPlay wrens(dangerous_cavern::dungeon::load_pack(packs / dangerous_cavern::dungeon::packName), nullptr, cfg);
-            const auto waitReady = [](birch::WorldPlay &w) {
-                const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-                while (!w.ready() && std::chrono::steady_clock::now() < dl) {
-                    w.pump();
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
-            };
-            waitReady(brook);
-            waitReady(wrens);
-            const auto path = dangerous_cavern::starter_exit_waypoints();
-            const dangerous_cavern::CavernCoopSession::PartySpawns spawns{path[2], path[3]};
-            dangerous_cavern::CavernCoopSession coop(brook, &wrens, 7, 60.F, {}, spawns);
-            const auto inv = coop.issue_party_invite(4, 720000);
-            birch::net::SessionLoopbackServer server(
-                coop.scheduler(),
-                [&](std::uint64_t tok, const std::string &name) { return coop.join_party(tok, name); },
-                [&](birch::net::SessionId sid) { return coop.build_wire_snapshot(sid); },
-                [&](birch::net::SessionId sid, std::uint32_t seq, std::span<const std::byte> payload) {
-                    coop.apply_actor_input(sid, seq, payload);
-                });
-            if (!server.listen(reqPort)) {
-                std::cerr << "Dangerous Cavern --coop-host: failed to bind port " << reqPort << "\n";
-                return 3;
-            }
-            const auto ref = birch::identity::encode_opaque_invite({"127.0.0.1", server.port(), inv.token});
-            std::cout << "Dangerous Cavern " BIRCH_CAVERN_VERSION " coop-host listening=127.0.0.1:"
-                      << server.port() << " invite=" << ref << std::endl;
-            // Monotonic 120 Hz fixed-tick host loop (maxTicks == 0 runs until terminated).
-            constexpr auto kTickPeriod = std::chrono::microseconds(8333);
-            auto nextTick = std::chrono::steady_clock::now();
-            for (int t = 0; maxTicks == 0 || t < maxTicks; ++t) {
-                const bool broadcastPose = (t % 6) == 0; // 20 Hz pose broadcast
-                server.pump_and_step([&](birch::GrowthTick) { coop.step_worlds(); }, true, broadcastPose);
-                nextTick += kTickPeriod;
-                const auto now = std::chrono::steady_clock::now();
-                if (now + std::chrono::milliseconds(1) < nextTick)
-                    std::this_thread::sleep_until(nextTick);
-                else if (now > nextTick + kTickPeriod * 4)
-                    nextTick = now; // Bound catch-up after host pause.
-                if (t > 0 && (t % 600) == 0) {
-                    const auto m = coop.scheduler().metrics();
-                    std::cout << "[Localhost Co-op Host] tick=" << t
-                              << " peers=" << server.connected_peer_count()
-                              << " p95_tick_us=" << m.p95TickMicros
-                              << " p99_tick_us=" << m.p99TickMicros
-                              << " oldest_q_age=" << m.oldestQueueAgeTicks
-                              << " p95_confirm_us=" << m.p95ConfirmMicros
-                              << " bytes_in=" << server.total_bytes_in()
-                              << " bytes_out=" << server.total_bytes_out() << std::endl;
-                }
-            }
-            const auto m = coop.scheduler().metrics();
-            std::cout << "[Localhost Co-op Host Summary] ticks=" << m.ticksProcessed
-                      << " p95_tick_us=" << m.p95TickMicros
-                      << " p99_tick_us=" << m.p99TickMicros
-                      << " oldest_q_age=" << m.oldestQueueAgeTicks
-                      << " p95_confirm_us=" << m.p95ConfirmMicros
-                      << " p99_confirm_us=" << m.p99ConfirmMicros
-                      << " bytes_in=" << server.total_bytes_in()
-                      << " bytes_out=" << server.total_bytes_out() << std::endl;
-            return 0;
-        }
-        if (argc == 3 && std::string_view(argv[1]) == "--coop-join") {
-            const auto ref = birch::identity::decode_opaque_invite(argv[2]);
-            if (!ref) {
-                std::cerr << "Dangerous Cavern --coop-join: invalid invite URI\n";
-                return 2;
-            }
-            birch::identity::GuestIdentityProvider guest("Adventurer");
-            birch::net::SessionLoopbackClient client;
-            if (!client.connect_to(ref->host, ref->port)) {
-                std::cerr << "Dangerous Cavern --coop-join: connect failed\n";
-                return 3;
-            }
-            const auto grant = client.join(ref->inviteToken, guest.current_identity()->displayName);
-            if (!grant) {
-                std::cerr << "Dangerous Cavern --coop-join: admission rejected\n";
-                return 4;
-            }
-            std::cout << "Dangerous Cavern " BIRCH_CAVERN_VERSION " coop-joined session="
-                      << grant->session.value << " actor=" << grant->actorId
-                      << " rev=" << grant->snapshotRevision << "\n";
-            return 0;
-        }
-#endif
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "dangerous_cavern [--profile DIRECTORY] [--audio-off] "
                          "[--capture-menu title --capture FILE] "
                          "[--frames N --capture FILE --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon]\n";
+#ifdef _WIN32
+            std::cout << "Open Co-op in the title menu to host or join a local campaign.\n";
+#endif
             return 0;
         }
         std::string_view cavernPreview;
-        std::string_view coopPlayInvite;
-        std::string_view coopPlayerName = "Adventurer";
         auto options = birch::app::parse_host_options(
             argc, argv, false, [&](int &i, int count, char *args[]) -> bool {
-                if (std::string_view(args[i]) == "--coop-play" && i + 1 < count) {
-                    coopPlayInvite = args[++i];
-                    return true;
-                }
-                if (std::string_view(args[i]) == "--player-name" && i + 1 < count) {
-                    coopPlayerName = args[++i];
-                    return true;
-                }
                 if (std::string_view(args[i]) == "--cavern-preview" && i + 1 < count) {
                     cavernPreview = args[++i];
                     if (cavernPreview != "mouth" && cavernPreview != "woods" &&
@@ -596,8 +567,7 @@ int main(int argc, char *argv[]) {
                 }
                 return false;
             });
-        return play_cavern(std::move(options), cavernPreview, coopPlayInvite, coopPlayerName,
-                           argc > 0 && argv[0] ? std::filesystem::path(argv[0]) : std::filesystem::path{});
+        return play_cavern(std::move(options), cavernPreview);
     } catch (const std::exception &error) {
         std::cerr << "World: " << error.what() << '\n';
         return 1;

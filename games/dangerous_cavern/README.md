@@ -4,13 +4,25 @@ Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
 
-## Play the local co-op route (Windows)
+## Local co-op on Windows
 
-In `dangerous_cavern.exe`, choose **Co-op → Host Local**. In a second copy choose **Co-op → Join Invite**, paste the invite and press Enter. If you need the invite again, use **Esc → Copy Invite URI** in the host player's window. Both guests start on the lane outside the Birch Hearth. Play uses the same packed voxel terrain, terrain renderer and collision motor as solo; the host owns movement, combat receipts and rewards.
+Open **Co-op → Host Local** in the first game window. The game starts the
+separate campaign host and copies its invite. In a second window, open
+**Co-op → Join Invite**, paste the invite with **Ctrl+V**, and press **Enter**.
+Each player chooses a class and enters Birch Brook. To copy the invite again,
+use **Copy Invite** in the co-op menu or **Ctrl+I** in the host client's pause
+menu. Use **Stop Local Host** in the co-op menu to end a host you started there.
+Leaving a client keeps the dedicated host running.
 
-Move with WASD, look with the mouse and jump with Space. Both players press **T** to travel to Wren's Shelf. Use **1–3** to select a weapon and aim at the Shade before pressing the left mouse button. After the room clears, approach the key chest and press **F** to open it, then **F** again to claim its bonus. Vote with **T** to return. Esc opens a local menu without pausing your partner.
+**Play** opens the solo campaign with its character save. Co-op guests keep
+their own inventory and progress in the host session.
 
-This route is one shared encounter, not the full single-player campaign. Its Shade stays at its encounter position, ranged attacks resolve on aim rather than simulating a projectile, and guests don't write loot to solo characters. Use **Play** for the solo campaign.
+The separate Windows command `dangerous_cavern_host.exe [--port PORT] [--ticks COUNT]`
+runs the campaign host on `127.0.0.1` without a game window. Omit the port or
+pass `0` to select an available port. Omit the tick limit or pass `0` to keep
+the host running until it is stopped. The host prints a local invite after
+Birch Brook and the Descent are ready. Guest characters and shared world
+progress live in memory for the lifetime of that host process.
 
 ## First playable world
 
@@ -23,7 +35,7 @@ The 960 m square terrain occupies 49.4% of Mountain Vista's horizontal area. The
 playable window ends inside the surrounding ridges, which use Birch's distant terrain
 path. The baked world contains the actual voxel occupancy, not a painted sky backdrop.
 
-The town and uphill cave approach lead to a four-key dungeon. There are no quests or boss yet.
+The town and uphill cave approach lead to the Descent, a three-key dungeon.
 The existing Night Shade, potions and base weapon attacks are reused. A
 future wand progression will use common, uncommon, rare, epic and legendary tiers;
 no tier progression is implemented yet. The starting purple wand is unchanged.
@@ -53,16 +65,15 @@ with every weapon. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
 Flaming Arrow, Flux Ward, and Keen Strike items respectively. **R** still uses
 the chosen class normally. Test inventory and XP are never saved into Play.
 
-The replacement dungeon is a waterworks wrapped around a deep split. You can
-see the portal from the entry, but reach it by taking the aqueduct zipline down
-to the cistern, crossing the spillway, and riding the quarry lift to the upper
-works. The return stair opens from the far side. See the
-[replacement design](DUNGEON_REDESIGN.md) for the room plan and behavior rules.
+The Descent leads from **Wren's Shelf** through **Rain Gallery** to
+**Sluice Basin**. Rain Gallery has an optional zipline to the basin switchback.
+The sluice wheel controls the lower spillway.
 
-Four rooms each hold a guarded key chest. Each chest has a guaranteed key and
-an independent 50% chance to contain one of three upgrades. The sealed fifth
-room is empty, and the Ice Wand is only in Test until the boss is added.
-Returning to town preserves the current run until you quit.
+Each of those three rooms has a guarded chest with one guaranteed key and an
+independent 50% chance of a bonus weapon. Collect all three keys to open the
+boss seal. Beyond it are a dormant portal and a return stone, with no boss
+or loot. The Ice Wand is available in Dungeon Test. Returning to Birch Brook
+preserves the current run until you quit.
 
 ## Character save
 
@@ -94,9 +105,9 @@ These are habitat cues, not a reproduction of a real place.
     cmake --build --preset windows-release --target dangerous_cavern
 
 Open `build/windows-release/Release/dangerous_cavern.exe`. The build bakes the game
-packs into the same Release directory's `world-packs`; it does not rebuild the original
-demo executable. A separate CMake install component named `DangerousCavern` is available
-for copying the game's runtime and required assets without Birch Demo worlds.
+packs into the same Release directory's `world-packs` and builds
+`dangerous_cavern_host.exe` alongside the game on Windows. The CMake install component
+`DangerousCavern` copies the game, host and their required assets.
 
 For authored-camera screenshots on the normal renderer, run with
 `--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon|zipline|cistern|quarry|upper-works`.

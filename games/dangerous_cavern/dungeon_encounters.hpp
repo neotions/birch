@@ -6,7 +6,6 @@
 #include "encounter_audio.hpp"
 #include "seam_crab.hpp"
 #include "birch/animation.hpp"
-#include "birch/render.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +15,8 @@
 #include <span>
 #include <stdexcept>
 #include <vector>
+
+namespace birch { struct DrawList; }
 
 namespace dangerous_cavern {
 
@@ -126,6 +127,7 @@ class DungeonEncounters {
         Phase phase{Phase::idle};
         Tick until{}, memoryUntil{}, nextPlan{}, nextSense{};
         float walkPhase{}, walkWeight{}, lastHealth{};
+        std::optional<Entity> attackTarget;
     };
 
   public:
@@ -170,11 +172,24 @@ class DungeonEncounters {
     // Allows the standalone scene to compose the original Night Shade's
     // freeze check with the exact same room fence every other actor uses.
     [[nodiscard]] bool outside_guard_room(const World& play,Entity id) const {
+        return outside_guard_room(id, play.position());
+    }
+
+    [[nodiscard]] bool outside_guard_room(Entity id, Vec feet) const {
         if (!scoped_) return false;
         for (std::size_t room=0;room<guards_.size();++room)
             if (std::ranges::find(guards_[room],id)!=guards_[room].end())
-                return !inside(approaches_[room],play.position());
+                return !inside(approaches_[room],feet);
         return false;
+    }
+
+    void set_player_targets(birch_demo::EncounterPlayers players,
+                            birch_demo::PlayerAttackAvoided onMiss) {
+        players_ = std::move(players);
+        playerAttackAvoided_ = std::move(onMiss);
+        if (players_)
+            shades_.set_player_targets(players_, playerAttackAvoided_,
+                [this](Entity id, Vec feet) { return !outside_guard_room(id, feet); });
     }
 
     template <class Inhibited>
@@ -195,7 +210,8 @@ class DungeonEncounters {
                 actor.previous=body->position;
                 continue;
             }
-            update(play,actor,body->position,now);
+            const auto target = choose_target(play, actor, body->position);
+            update(play,actor,body->position,now,target);
         }
         shades_.step(play);
     }
@@ -269,144 +285,114 @@ class DungeonEncounters {
         }
         return light;
     }
-    void draw_lightning_fx(birch::DrawList &draw,const World &play,float alpha) const {
-        using namespace birch;
-        for (const auto &a:actors_) {
-            if (a.kind!=Mob::prismShade||play.entity_dead(a.id)||
-                (a.phase!=Phase::windup&&a.phase!=Phase::active)) continue;
-            const auto first=draw.vertices.size();
-            const bool strike=a.phase==Phase::active;
-            const float intensity=strike?strike_intensity(a,play.time(),alpha):charge(a,play.time(),alpha);
-            const auto ground=a.committed+Vec{0,.050F,0};
-            // The rim uses the same radius as the damage test. Nothing
-            // retargets it once the cast has committed to this surface.
-            draw.ring(ground,lightningRadius,strike?.13F:.087F,
-                {.27F+.57F*intensity,.66F+.28F*intensity,1.F,strike?.66F:.72F+.20F*intensity},false);
-            if (strike) {
-                constexpr Color core{.89F,.98F,1.F,1.F};
-                const Color halo{.27F,.62F,1.F,.46F*intensity};
-                constexpr std::array points{
-                    Vec{0,.04F,0},Vec{.37F,.61F,-.13F},Vec{-.12F,1.24F,.16F},
-                    Vec{.22F,1.92F,.31F},Vec{-.42F,2.58F,.09F},Vec{-.29F,3.38F,-.04F}};
-                for (std::size_t i=1;i<points.size();++i) {
-                    const auto end=ground+points[i],start=ground+points[i-1];
-                    beam(draw,start,end,.23F,halo);
-                    beam(draw,start,end,.085F,{core.r,core.g,core.b,intensity});
-                }
-                beam(draw,ground+points[3],ground+Vec{.71F,2.53F,-.23F},.057F,halo);
-                beam(draw,ground+points[2],ground+Vec{-.96F,.24F,.41F},.060F,halo);
-            } else {
-                const auto t=static_cast<float>(play.time())/static_cast<float>(kWorldTicksPerSecond);
-                for (int i=0;i<6;++i) {
-                    const float angle=static_cast<float>(i)*std::numbers::pi_v<float>/3.F+t*2.8F;
-                    const float radius=lightningRadius*(.85F-.59F*intensity);
-                    const auto spark=ground+Vec{radius*std::cos(angle),.17F+.19F*intensity,radius*std::sin(angle)};
-                    draw.box(spark-Vec{.035F,.035F,.035F},{.07F,.13F,.07F},{.62F,.86F,1.F,.8F});
-                }
-            }
-            for (auto &vertex:std::span{draw.vertices}.subspan(first))
-                vertex.normal=kEmissiveWorldNormal;
-        }
+    void draw_attack_fx(birch::DrawList &draw,const World &play,float alpha) const;
+    static void draw_attack_fx(birch::DrawList &,const World &,const birch_demo::EnemyPose &,bool scoped = true);
+    [[nodiscard]] std::optional<birch_demo::EnemyPose> visual_pose(
+        const World &play, Entity id, float alpha = 1.F) const {
+        const auto found = std::ranges::find(actors_, id, &Actor::id);
+        return found == actors_.end() ? shades_.visual_pose(play, id, alpha)
+                                     : visual_pose(play, *found, alpha);
     }
-    void draw_attack_fx(birch::DrawList &draw,const World &play,float alpha) const {
+
+    static void append_model(std::vector<Part> &out, const birch_demo::EnemyPose &visual) {
         using namespace birch;
-        draw_lightning_fx(draw,play,alpha);
-        for (const auto &a:actors_) {
-            const bool rushing=scoped_&&a.kind==Mob::giant;
-            if ((!rushing&&a.kind!=Mob::seamCrab)||play.entity_dead(a.id)||
-                (a.phase!=Phase::windup&&a.phase!=Phase::active)) continue;
-            const auto *body=play.entities().get(a.id);
-            if (!body) continue;
-            const auto first=draw.vertices.size();
-            if (rushing) {
-                // Paint the locked lane, clipped against the same room terrain
-                // the giant must traverse. No ambient light leaks into the cave.
-                const auto side=seam_crab::side(a.heading)*giantRushWidth;
-                const auto span=giantRushSpeed*kWorldFixedStep*static_cast<float>(giantRushTicks)+giantRushReach;
-                const Color tint{1.F,.40F,.13F,a.phase==Phase::active?.85F:.54F+.25F*charge(a,play.time(),alpha)};
-                for (float forward=.48F;forward<=span;forward+=.28F) {
-                    const auto center=a.committed+a.heading*forward+Vec{0,.065F,0};
-                    if (!visible(play,a.committed+Vec{0,.24F,0},center)) break;
-                    for(const auto sign:{-1.F,1.F}) {
-                        const auto at=center+side*sign;
-                        if (visible(play,a.committed+Vec{0,.24F,0},at))
-                            draw.box(at-Vec{.055F,.02F,.055F},{.11F,.04F,.11F},tint);
-                    }
-                }
-                for(auto &v:std::span{draw.vertices}.subspan(first)) v.normal=kEmissiveWorldNormal;
-                continue;
-            }
-            const auto chord=seam_crab::chord(a.committed,a.heading);
-            const auto forward=a.heading*(seam_crab::sweepThickness-.045F);
-            const auto glow=charge(a,play.time(),alpha);
-            const Color tint{.98F,.65F,.30F,a.phase==Phase::active?.86F:.50F+.4F*glow};
-            for (unsigned i=0;i<11;++i) {
-                const auto q=lerp(chord[0],chord[1],(static_cast<float>(i)+.5F)/11.F);
-                for (const auto sign:{-1.F,1.F}) {
-                    const auto at=q+forward*sign+Vec{0,.045F,0};
-                    if (visible(play,body->position+Vec{0,.25F,0},at+Vec{0,.08F,0}))
-                        draw.box(at-Vec{.06F,.022F,.06F},{.12F,.044F,.12F},tint);
-                }
-            }
-            // An enemy tell remains usable in near-black conditions without
-            // contributing an ambient light source or brightening vegetation.
-            for (auto &vertex:std::span{draw.vertices}.subspan(first))
-                vertex.normal=kEmissiveWorldNormal;
+        using birch_demo::EnemyModel;
+        if (visual.model < EnemyModel::cavernGiant || visual.model > EnemyModel::seamCrab) {
+            birch_demo::DangerousEncounters::append_model(out, visual);
+            return;
         }
+        constexpr auto modelOffset = static_cast<unsigned>(EnemyModel::cavernGiant)
+                                   - static_cast<unsigned>(Mob::giant);
+        const auto kind = static_cast<Mob>(static_cast<unsigned>(visual.model) - modelOffset);
+        const auto p = visual.origin;
+        const auto yaw = visual.yaw;
+        const auto glow = visual.charge;
+        const Vec heading{std::cos(yaw), 0.F, std::sin(yaw)};
+        const AttackPose motion{visual.load, visual.strike};
+        if (kind==Mob::giant)
+            render_giant(out,p,yaw,glow,motion,std::sin(visual.walkPhase)*visual.walkWeight,visual.superior);
+        else if (kind==Mob::glassback)
+            render_burrower(out,p+y_down(motion),yaw,motion,std::sin(visual.walkPhase),visual.superior);
+        else if (kind==Mob::seamCrab)
+            seam_crab::render(out,p,yaw,motion.load,motion.strike,visual.walkPhase,visual.walkWeight,visual.superior);
+        else {
+            const auto first=out.size();
+            const auto lean=(kind==Mob::lanternShade||kind==Mob::prismShade)
+                ? heading*(-.27F*motion.load+.42F*motion.strike):Vec{};
+            birch_demo::dangerous_dungeon::draw_enemy(out,part,legacy_mob(kind),p+lean,yaw,visual.seconds,glow);
+            if (kind==Mob::sporeBell)
+                for (auto &piece:std::span{out}.subspan(first)) {
+                    const auto offset=piece.center-p;
+                    const auto flare=1.F+.46F*motion.load+.68F*motion.strike;
+                    piece.center=p+Vec{offset.x*flare,offset.y*(1.F-.20F*motion.load+.22F*motion.strike),offset.z*flare};
+                    piece.size.x*=flare;
+                    piece.size.z*=flare;
+                }
+        }
+        if (visual.superior&&kind!=Mob::giant&&kind!=Mob::glassback&&kind!=Mob::seamCrab)
+            part(out,p,yaw,{0,1.75F,0},{.26F,.13F,.45F},{.73F,.56F,.31F,1});
+        if (kind==Mob::sporeBell&&(visual.windingUp||visual.attacking)) {
+            for (unsigned i=0;i<16;++i) {
+                const float t=static_cast<float>(i)*std::numbers::pi_v<float>/8.F;
+                const float r=visual.superior?1.35F:1.16F;
+                const auto c=visual.committed+Vec{r*std::cos(t),.12F,r*std::sin(t)};
+                const auto tint=visual.attacking?Color{.67F,.39F,.91F,.78F}:
+                                             Color{.53F,.32F,.77F,.40F+.40F*glow};
+                out.push_back({c,{.15F,.06F+.17F*glow,.15F},tint,t});
+            }
+        }
+        if (kind==Mob::glassback&&visual.windingUp)
+            for (unsigned i=1;i<=7 && static_cast<float>(i)<=visual.phase;++i) {
+                const float d=static_cast<float>(i)*.46F;
+                const auto q=p+heading*d;
+                out.push_back({q+Vec{0,.05F,0},{.17F,.075F,.17F},{.85F,.63F,.28F,.88F},d});
+            }
     }
 
     [[nodiscard]] std::vector<Part> sample(const World& play,float alpha) const {
-        using namespace birch;
         auto out=shades_.sample(play,alpha);
-        for (const auto &a:actors_) {
-            const auto *body=play.entities().get(a.id);
-            if (!body||play.entity_dead(a.id)) continue;
-            const auto p=lerp(a.previous,body->position,std::clamp(alpha,0.F,1.F));
-            const auto yaw=std::atan2(a.heading.z,a.heading.x);
-            const auto glow=charge(a,play.time(),alpha);
-            const auto motion=pose(a,play.time(),alpha);
-            const auto sec=static_cast<float>(play.time())/static_cast<float>(kWorldTicksPerSecond);
-            if (a.kind==Mob::giant) render_giant(out,p,yaw,glow,motion,std::sin(a.walkPhase)*a.walkWeight,a.superior);
-            else if (a.kind==Mob::glassback) render_burrower(out,p+y_down(motion),yaw,motion,std::sin(a.walkPhase),a.superior);
-            else if (a.kind==Mob::seamCrab)
-                seam_crab::render(out,p,yaw,motion.load,motion.strike,a.walkPhase,a.walkWeight,a.superior);
-            else {
-                const auto first=out.size();
-                const auto lean=(a.kind==Mob::lanternShade||a.kind==Mob::prismShade)
-                    ? a.heading*(-.27F*motion.load+.42F*motion.strike):Vec{};
-                birch_demo::dangerous_dungeon::draw_enemy(out,part,legacy_mob(a.kind),p+lean,yaw,sec,glow);
-                if (a.kind==Mob::sporeBell)
-                    for (auto &piece:std::span{out}.subspan(first)) {
-                        const auto offset=piece.center-p;
-                        const auto flare=1.F+.46F*motion.load+.68F*motion.strike;
-                        piece.center=p+Vec{offset.x*flare,offset.y*(1.F-.20F*motion.load+.22F*motion.strike),offset.z*flare};
-                        piece.size.x*=flare;
-                        piece.size.z*=flare;
-                    }
-            }
-            if (a.superior&&a.kind!=Mob::giant&&a.kind!=Mob::glassback&&a.kind!=Mob::seamCrab)
-                part(out,p,yaw,{0,1.75F,0},{.26F,.13F,.45F},{.73F,.56F,.31F,1});
-            if (a.kind==Mob::sporeBell&&(a.phase==Phase::windup||a.phase==Phase::active)) {
-                for (unsigned i=0;i<16;++i) {
-                    const float t=static_cast<float>(i)*std::numbers::pi_v<float>/8.F;
-                    const float r=spore_radius(a);
-                    const auto c=a.committed+Vec{r*std::cos(t),.12F,r*std::sin(t)};
-                    const auto tint=a.phase==Phase::active?Color{.67F,.39F,.91F,.78F}:
-                                         Color{.53F,.32F,.77F,.40F+.40F*glow};
-                    out.push_back({c,{.15F,.06F+.17F*glow,.15F},tint,t});
-                }
-            }
-            if (a.kind==Mob::glassback&&a.phase==Phase::windup) {
-                for (unsigned i=1;i<=7;++i) {
-                    const float d=static_cast<float>(i)*.46F;
-                    if (d>glow*3.45F) break;
-                    const auto q=p+a.heading*d;
-                    if (!visible(play,p+Vec{0,.24F,0},q+Vec{0,.24F,0})) break;
-                    out.push_back({q+Vec{0,.05F,0},{.17F,.075F,.17F},{.85F,.63F,.28F,.88F},d});
-                }
-            }
-        }
+        for (const auto &actor : actors_)
+            if (const auto pose = visual_pose(play, actor, alpha))
+                append_model(out, *pose);
         return out;
+    }
+
+  private:
+    [[nodiscard]] static std::optional<birch_demo::EnemyPose> visual_pose(
+        const World &play, const Actor &a, float alpha) {
+        using namespace birch;
+        using birch_demo::EnemyModel;
+        const auto *body = play.entities().get(a.id);
+        if (!body || play.entity_dead(a.id)) return {};
+        constexpr auto modelOffset = static_cast<unsigned>(EnemyModel::cavernGiant)
+                                   - static_cast<unsigned>(Mob::giant);
+        static_assert(static_cast<unsigned>(Mob::seamCrab) + modelOffset == static_cast<unsigned>(EnemyModel::seamCrab));
+        const auto motion = pose(a, play.time(), alpha);
+        birch_demo::EnemyPose result{
+            .model = static_cast<EnemyModel>(static_cast<unsigned>(a.kind) + modelOffset),
+            .origin = lerp(a.previous, body->position, std::clamp(alpha, 0.F, 1.F)),
+            .committed = a.committed,
+            .yaw = std::atan2(a.heading.z, a.heading.x),
+            .seconds = static_cast<float>(play.time()) / static_cast<float>(kWorldTicksPerSecond),
+            .walkPhase = a.walkPhase,
+            .walkWeight = a.walkWeight,
+            .charge = charge(a, play.time(), alpha),
+            .load = motion.load,
+            .strike = motion.strike,
+            .superior = a.superior,
+            .windingUp = a.phase == Phase::windup,
+            .attacking = a.phase == Phase::active,
+        };
+        if (a.kind == Mob::prismShade && result.attacking)
+            result.phase = strike_intensity(a, play.time(), alpha);
+        if (a.kind == Mob::glassback && result.windingUp)
+            for (unsigned i = 1; i <= 7; ++i) {
+                const float d = static_cast<float>(i) * .46F;
+                if (d > result.charge * 3.45F ||
+                    !visible(play, result.origin + Vec{0,.24F,0}, result.origin + a.heading*d)) break;
+                result.phase = static_cast<float>(i);
+            }
+        return result;
     }
 
   private:
@@ -446,15 +432,7 @@ class DungeonEncounters {
         const float left=static_cast<float>(a.until>now?a.until-now:0)-alpha;
         return std::clamp(left/static_cast<float>(lightningFlashTicks),0.F,1.F);
     }
-    static void beam(birch::DrawList &draw,Vec start,Vec end,float width,birch::Color color) {
-        const auto direction=end-start, forward=normalized(direction);
-        const auto right=normalized(cross(Vec{0,0,1},forward));
-        const auto up=cross(forward,right);
-        const auto first=draw.vertices.size();
-        draw.box({-width*.5F,-width*.5F,0},{width,width,length(direction)},color);
-        for (auto &v:std::span{draw.vertices}.subspan(first))
-            v.position=start+right*v.position.x+up*v.position.y+forward*v.position.z;
-    }
+    static void beam(birch::DrawList &draw,Vec start,Vec end,float width,birch::Color color);
     static bool visible(const World &play,Vec a,Vec b) {
         const auto d=b-a;
         const auto n=length(d);
@@ -545,36 +523,68 @@ class DungeonEncounters {
         return true;
     }
     void release(Actor &a) {
-        if (melee_&&*melee_==a.id) melee_.reset();
+        if (melee_[a.room]==a.id) melee_[a.room].reset();
+        a.attackTarget.reset();
     }
-    void hurt(World &play,Actor& a,float amount) {
-        if (!a.hit&&play.apply_entity_hit(a.id,play.player_handle(),birch::Attribute::health,
+    void hurt(World &play,Actor& a,Entity target,float amount) {
+        if (!a.hit&&play.apply_entity_hit(a.id,target,birch::Attribute::health,
                                          -amount*(a.superior?1.17F:1.F))) a.hit=true;
     }
-    void bolt(World &play,const Actor &a,Vec from) {
+    void attack_avoided(Entity player) const {
+        if (playerAttackAvoided_) playerAttackAvoided_(player);
+        else if (attackAvoided_) attackAvoided_();
+    }
+    void bolt(World &play,const Actor &a,Vec from,Entity player) {
         using namespace birch;
         const auto direction=normalized(a.committed-from);
-        const auto player=play.player_handle();
         (void)play.launch_projectile({.actor=a.id,.position=from,.velocity=direction*8.4F,
              .lifetime=1.5F,.color={1.F,.61F,.27F,1.F},.light=PointLight{{},3.8F,{1.9F,.81F,.26F}}},
-            [&play,player,box=std::array<HitBox,1>{}]() mutable ->std::span<const HitBox> {
-                if (play.player_dead()) return {};
-                const auto p=play.position();
+            [&play,player,players=players_,box=std::array<HitBox,1>{}]() mutable ->std::span<const HitBox> {
+                if (players) {
+                    const auto active=players();
+                    if (std::ranges::find(active,player)==active.end()) return {};
+                }
+                const auto *target=play.entities().get(player);
+                if (!target||play.entity_dead(player)) return {};
+                const auto p=target->position;
                 box[0]={player,0,{p+Vec3{-.27F,.08F,-.27F},p+Vec3{.27F,1.61F,.27F}}};
                 return box;
-            },[id=a.id,player,damage=a.superior?-14.F:-11.F,onMiss=attackAvoided_](const PointHit &h,EntityRegistry &e) {
+            },[id=a.id,player,damage=a.superior?-14.F:-11.F,onMiss=attackAvoided_,
+               onPlayerMiss=playerAttackAvoided_,players=players_,&play](const PointHit &h,EntityRegistry &e) {
                 if (h.status==HitStatus::target&&h.entity==player) e.applyHit(id,player,Attribute::health,damage);
-                else if (onMiss&&birch_demo::resolved_projectile_miss(h)) onMiss();
+                else if (birch_demo::resolved_projectile_miss(h)) {
+                    if (onPlayerMiss && players && !play.entity_dead(player)) {
+                        const auto active=players();
+                        if (std::ranges::find(active,player)!=active.end()) onPlayerMiss(player);
+                    } else if (onMiss) {
+                        onMiss();
+                    }
+                }
             });
     }
-    void update(World& play,Actor& a,Vec p,Tick now) {
+    std::optional<Entity> choose_target(const World &play,const Actor &a,Vec origin) const {
+        if (!players_)
+            return play.player_handle();
+        const auto players=players_();
+        const auto permitted=[&](Vec feet){return !scoped_||inside(approaches_[a.room],feet);};
+        if (a.attackTarget) {
+            const auto target=birch_demo::closest_encounter_player(
+                play,std::span{&*a.attackTarget,1U},origin,permitted);
+            if (target && std::ranges::find(players,*target)!=players.end()) return target;
+            return {};
+        }
+        return birch_demo::closest_encounter_player(play,players,origin,permitted);
+    }
+    void update(World& play,Actor& a,Vec p,Tick now,std::optional<Entity> targetId) {
         using namespace birch;
         a.previous=p;
         const auto currentHealth=play.entities().health(a.id).value_or(0.F);
         const bool damaged=currentHealth<a.lastHealth;
         a.lastHealth=currentHealth;
         a.walkWeight=std::max(a.walkWeight-.07F,0.F);
-        const auto player=play.position();
+        const auto *targetBody=targetId?play.entities().get(*targetId):nullptr;
+        const auto player=targetBody?targetBody->position:a.home;
+        const bool targetAlive=targetBody&&!play.entity_dead(*targetId);
         const auto target=player-p;
         const auto d=length(planar(target));
         const bool giant=a.kind==Mob::giant,burrower=a.kind==Mob::glassback,
@@ -584,7 +594,7 @@ class DungeonEncounters {
         const auto torso=player+Vec{0,1.04F,0};
         const auto origin=p+Vec{0,giant?1.55F:burrower?.34F:crab?.54F:1.32F,0};
         const bool inRoom=inside(approaches_[a.room],player);
-        if (play.player_dead()||(scoped_&&!inRoom)) {
+        if (!targetAlive||(scoped_&&!inRoom)) {
             release(a);
             a.phase=Phase::retreat;
             a.memoryUntil=0;
@@ -598,8 +608,8 @@ class DungeonEncounters {
                 play_encounter_sound(play,origin,EncounterSound::heavy);
                 const auto ray=play.terrain().solid_ray(origin,normalized(torso-origin),length(torso-origin));
                 if (ray.status==QueryStatus::complete&&!ray.outsideWorld) {
-                    if (!ray.hit&&seam_crab::contains(a.committed,a.heading,player)) hurt(play,a,seam_crab::damage);
-                    else if (attackAvoided_) attackAvoided_();
+                    if (!ray.hit&&seam_crab::contains(a.committed,a.heading,player)) hurt(play,a,*targetId,seam_crab::damage);
+                    else attack_avoided(*targetId);
                 }
             }
             if (lightning) {
@@ -608,17 +618,17 @@ class DungeonEncounters {
                 if (ray.status==QueryStatus::complete&&!ray.outsideWorld) {
                     if (std::abs(player.y-a.committed.y)<.72F&&
                         lengthSquared(planar(player-a.committed))<=lightningRadius*lightningRadius&&!ray.hit)
-                        hurt(play,a,16.F);
-                    else if (attackAvoided_) attackAvoided_();
+                        hurt(play,a,*targetId,16.F);
+                    else attack_avoided(*targetId);
                 }
             }
-            if (lantern&&visible(play,origin,a.committed)) bolt(play,a,origin);
+            if (lantern&&visible(play,origin,a.committed)) bolt(play,a,origin,*targetId);
             if (giant&&!scoped_) {
                 const auto sight=play.terrain().solid_ray(origin,normalized(torso-origin),length(torso-origin));
                 if (sight.status==QueryStatus::complete&&!sight.outsideWorld) {
                     if (sameFloor&&d<=2.85F&&dot(a.heading,normalized(planar(target)))>.55F&&!sight.hit)
-                        hurt(play,a,19.F);
-                    else if (attackAvoided_) attackAvoided_();
+                        hurt(play,a,*targetId,19.F);
+                    else attack_avoided(*targetId);
                 }
             }
         }
@@ -629,7 +639,7 @@ class DungeonEncounters {
                     const auto across=std::abs(dot(planar(target),seam_crab::side(a.heading)));
                     if (sameFloor&&front>=0.F&&front<=giantRushReach&&across<=giantRushWidth&&
                         visible(play,origin,torso)) {
-                        hurt(play,a,19.F);
+                        hurt(play,a,*targetId,19.F);
                         a.blocked=true;
                     } else if (!inside(approaches_[a.room],p+a.heading*(giantRushSpeed*kWorldFixedStep))||
                                !step_toward(play,a,p,p+a.heading,giantRushSpeed)) {
@@ -638,26 +648,26 @@ class DungeonEncounters {
                 }
                 if (burrower) {
                     if (!a.blocked&&!step_toward(play,a,p,p+a.heading,9.8F)) a.blocked=true;
-                    if (!a.blocked&&sameFloor&&d<.90F&&visible(play,origin,torso)) hurt(play,a,14.F);
+                    if (!a.blocked&&sameFloor&&d<.90F&&visible(play,origin,torso)) hurt(play,a,*targetId,14.F);
                 }
                 if (spore&&std::abs(player.y-a.committed.y)<.6F&&length(planar(player-a.committed))<=spore_radius(a)&&
-                    visible(play,a.committed+Vec{0,.43F,0},torso)) hurt(play,a,12.F);
+                    visible(play,a.committed+Vec{0,.43F,0},torso)) hurt(play,a,*targetId,12.F);
                 return;
             }
-            if (attackAvoided_&&(burrower||spore)&&!a.hit&&!a.blocked) {
+            if ((attackAvoided_||playerAttackAvoided_)&&(burrower||spore)&&!a.hit&&!a.blocked) {
                 const auto at=spore?a.committed+Vec{0,.43F,0}:origin;
                 const auto sight=play.terrain().solid_ray(at,normalized(torso-at),length(torso-at));
                 if (sight.status==QueryStatus::complete&&!sight.outsideWorld)
-                    attackAvoided_(); // Exactly once per active attack, not per tick in the hazard.
+                    attack_avoided(*targetId); // Exactly once per active attack, not per tick in the hazard.
             }
-            if (giant&&scoped_&&!a.hit&&attackAvoided_) attackAvoided_();
+            if (giant&&scoped_&&!a.hit) attack_avoided(*targetId);
             release(a);
             a.phase=Phase::recover;
             a.until=now+recovery(a);
         }
         if (a.phase==Phase::recover&&now<a.until) return;
 
-        const bool engaged=!play.player_dead()&&inRoom&&
+        const bool engaged=targetAlive&&inRoom&&
                            length(target)<(giant?17.F:12.F);
         if (!engaged) {
             a.memoryUntil=0;
@@ -686,12 +696,13 @@ class DungeonEncounters {
                            crab?sameFloor&&d>=.74F&&d<1.66F:
                            sameFloor&&d<(giant&&scoped_?3.45F:2.53F));
         const auto ground=attack&&lightning?lightning_ground(play,player):std::nullopt;
-        if (attack&&(!lightning||ground)&&visible(play,origin,torso)&&(!(giant||burrower||crab)||!melee_)) {
-            if (giant||burrower||crab) melee_=a.id;
+        if (attack&&(!lightning||ground)&&visible(play,origin,torso)&&(!(giant||burrower||crab)||!melee_[a.room])) {
+            if (giant||burrower||crab) melee_[a.room]=a.id;
             if (d>.01F) a.heading=planar(target)/d;
             a.committed=lightning?*ground:(crab||(giant&&scoped_))?p:spore?player:torso;
             a.hit=false;
             a.blocked=false;
+            a.attackTarget=targetId;
             a.phase=Phase::windup;
             a.until=now+windup(a);
             play_encounter_sound(play,origin,lightning?EncounterSound::lightning:giant?EncounterSound::heavy:
@@ -711,7 +722,7 @@ class DungeonEncounters {
             const auto goal=crab&&sees&&d>.01F&&d<.74F?p-planar(target)/d*.85F:wanted;
             a.guide=way_to(play,a,p,goal);
             if (meleePressure) {
-                const bool yielding=melee_&&*melee_!=a.id;
+                const bool yielding=melee_[a.room]&&melee_[a.room]!=a.id;
                 const float reach=giant?2.21F:1.37F;
                 const float spacing=yielding ? reach+.60F : reach;
                 const auto away=d>.01F ? -1.F*planar(target)/d : -1.F*a.heading;
@@ -811,8 +822,10 @@ class DungeonEncounters {
     bool scoped_{};
     std::vector<Actor> actors_;
     mutable std::vector<birch::HitBox> boxes_;
-    std::optional<Entity> melee_;
+    std::array<std::optional<Entity>,dungeon::rooms.size()> melee_{};
     birch_demo::AttackAvoided attackAvoided_;
+    birch_demo::EncounterPlayers players_;
+    birch_demo::PlayerAttackAvoided playerAttackAvoided_;
     birch_demo::DangerousEncounters& shades_;
 };
 } // namespace dangerous_cavern

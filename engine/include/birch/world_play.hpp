@@ -244,6 +244,13 @@ class WorldPlay {
     [[nodiscard]] bool apply_entity_hit(EntityHandle actor, EntityHandle target, Attribute attribute,
                                         float delta, HitProcs procs = {});
     [[nodiscard]] bool grant_player_experience(float amount);
+    [[nodiscard]] bool attach_actor_experience(EntityHandle actor, AttributeRange range) {
+        return gameActors_.contains(actor) && entities_.attachAttribute(actor, Attribute::experience, range);
+    }
+    [[nodiscard]] bool use_ability(AbilityRequest request);
+    [[nodiscard]] bool has_ability_definition(AbilityId id) const noexcept {
+        return entities_.abilityDefinitions_.contains(id);
+    }
     void on_item_used(GameplayRules::Handler<ItemUsed> handler) {
         gameplayRules_.onItemUsed(std::move(handler));
     }
@@ -270,6 +277,9 @@ class WorldPlay {
     bool configure_aggro(EntityHandle actor, AggroProfile profile, BehaviorRuntime::TargetFilter filter = {}) {
         return behaviors_.configure_aggro(actor, profile, std::move(filter));
     }
+    bool set_behavior_observed(EntityHandle actor, std::optional<EntityHandle> observed) {
+        return behaviors_.set_observed(actor, observed);
+    }
     [[nodiscard]] std::optional<AggroProfile> aggro_profile(EntityHandle actor) const noexcept {
         return behaviors_.aggro_profile(actor);
     }
@@ -282,6 +292,9 @@ class WorldPlay {
     }
     [[nodiscard]] std::optional<EntityHandle> add_interaction_prop(WorldInteractionProp,
         std::function<void(EntityHandle actor)>);
+    // Resolve the game prop or item from this actor's live eye and ordinary
+    // interaction reach. A true result means an interaction fact was queued.
+    [[nodiscard]] bool interact(EntityHandle actor, Vec3 direction);
     // Start an ordinary atomic edit. Immediate status has no terminal callback.
     // If accepted asynchronously, report once after collision/terrain adoption
     // (or on a rejected commit) before the next fixed motor step.
@@ -311,6 +324,7 @@ class WorldPlay {
     bool destroy_world_item(EntityHandle);
     // Grants are silent; no world pickup or interaction occurred.
     [[nodiscard]] std::optional<EntityHandle> grant_world_item(std::string_view id);
+    [[nodiscard]] std::optional<EntityHandle> grant_world_item(EntityHandle actor, std::string_view id);
     [[nodiscard]] std::string_view world_item_id(EntityHandle) const noexcept;
     [[nodiscard]] std::vector<OwnedWorldItem> owned_world_items() const;
     [[nodiscard]] std::vector<OwnedWorldItem> owned_world_items(EntityHandle actor) const;
@@ -327,11 +341,22 @@ class WorldPlay {
     // No facts are emitted. The host resumes only the destination on success
     // and keeps the source session suspended until the inverse handoff.
     [[nodiscard]] PlayerTransferResult transfer_player_to(WorldPlay &destination);
+    // The destination actor is an empty, compatible shell prepared by the game.
+    // On success the source game actor retires and the target owns its portable state.
+    [[nodiscard]] PlayerTransferResult transfer_actor_to(EntityHandle actor, WorldPlay &destination,
+                                                         EntityHandle destinationActor);
     [[nodiscard]] bool owns_world_item(EntityHandle) const noexcept;
     [[nodiscard]] bool owns_world_item(EntityHandle actor, EntityHandle item) const noexcept;
     [[nodiscard]] std::optional<ItemUseRequest> world_item_request(std::string_view id) const noexcept;
+    [[nodiscard]] std::optional<ItemUseRequest> world_item_request(EntityHandle actor,
+                                                                  std::string_view id) const noexcept;
     [[nodiscard]] bool world_item_releases_primary(EntityHandle) const noexcept;
     void cancel_item_release() noexcept; // Lost capture, paused, or changed input context.
+    void cancel_item_release(EntityHandle actor) noexcept;
+    void cancel_item_cast(EntityHandle actor) noexcept;
+    // Submit only on the fixed tick owner. The item must be equipped by this
+    // actor. A successful request can start a cast, release one, or commit now.
+    [[nodiscard]] bool use_world_item(EntityHandle actor, ItemUseRequest);
     [[nodiscard]] bool world_item_repeats_primary(EntityHandle) const noexcept;
     // Borrowed view: inspect on the owner thread; do not retain across mutation.
     [[nodiscard]] const ItemInstanceAttributes *world_item_attributes(EntityHandle) const noexcept;
@@ -342,6 +367,9 @@ class WorldPlay {
     // This is placement, not transfer; clearing a slot retains the item.
     bool set_equipped_world_item(EquipmentSlot, std::optional<EntityHandle>);
     [[nodiscard]] std::optional<EntityHandle> equipped_world_item(EquipmentSlot) const noexcept;
+    bool set_equipped_world_item(EntityHandle actor, EquipmentSlot, std::optional<EntityHandle>);
+    [[nodiscard]] std::optional<EntityHandle> equipped_world_item(EntityHandle actor,
+                                                                 EquipmentSlot) const noexcept;
     bool set_equipped_world_item(std::optional<EntityHandle> item) {
         return set_equipped_world_item(EquipmentSlot::main_hand, item);
     }
@@ -351,6 +379,7 @@ class WorldPlay {
     [[nodiscard]] std::optional<SpotLight> world_spotlight(Vec3 eye, Vec3 forward,
         std::optional<LightAttachmentPose> presentation = {}) const noexcept;
     [[nodiscard]] std::optional<ItemCastSnapshot> item_cast() const noexcept;
+    [[nodiscard]] std::optional<ItemCastSnapshot> item_cast(EntityHandle actor) const noexcept;
     // Runs in fixed-step world time. Game callbacks supply eligible hit regions
     // and effects; projectiles and their lights expire together in the engine.
     [[nodiscard]] std::optional<EntityHandle> launch_projectile(GameProjectile spec,
@@ -365,6 +394,7 @@ class WorldPlay {
     // Changes live player health capacity, retaining missing health. A resize
     // never revives the player, and an unchanged maximum is a successful no-op.
     [[nodiscard]] bool set_player_maximum_health(float maximum);
+    [[nodiscard]] bool set_actor_maximum_health(EntityHandle actor, float maximum);
     [[nodiscard]] bool breath_submerged() const noexcept { return breathSubmerged_; }
     [[nodiscard]] GrowthTick breath_ticks() const;
     [[nodiscard]] GrowthTick breath_capacity_ticks() const;
@@ -378,7 +408,7 @@ class WorldPlay {
     [[nodiscard]] std::vector<EffectStatus> player_effects() const { return entities_.effects(player_, tick_); }
     void pump();
     // Stream immutable scenery for a replicated camera without advancing gameplay.
-    void pump_view(Vec3 observer);
+    void pump_view(Vec3 observer, unsigned liquidSteps = 0);
     void stream_actor_positions(std::span<const Vec3> feet);
     [[nodiscard]] std::optional<TerrainToolView> equipped_terrain_tool() const noexcept;
     void tick(MotorInput input, std::optional<Vec3> use = {}, std::optional<ItemUseRequest> item = {},
@@ -391,18 +421,24 @@ class WorldPlay {
     // An authored opt-in for a defeated local player. Keep inventory,
     // progression and the resident world; restore vitals only after loading.
     [[nodiscard]] bool request_player_respawn(Vec3 feet);
+    // A game-owned actor can respawn at an authored position once its streamed
+    // collision footprint is ready. A blocked position leaves the actor dead.
+    [[nodiscard]] bool respawn_actor(EntityHandle actor, Vec3 feet);
 
     // A session-local seat on a separate game-owned entity. The game owns
     // steering, carrier shape, and seat placement.
     [[nodiscard]] bool try_mount(EntityHandle carrier, Vec3 riderFeet);
+    [[nodiscard]] bool try_mount(EntityHandle rider, EntityHandle carrier, Vec3 riderFeet);
     // Preserve the current world-space offset for translation-only carriers.
     [[nodiscard]] bool try_step_mount(EntityHandle carrier, Vec3 carrierPosition);
+    [[nodiscard]] bool try_step_mount(EntityHandle rider, EntityHandle carrier, Vec3 carrierPosition);
     // Advance both poses once per fixed tick, at most 0.50 m each. Callers
     // validate carrier clearance; Birch checks the rider's streamed capsule
     // path and commits both entity positions only if that path is clear.
     [[nodiscard]] bool try_step_mount_pose(EntityHandle carrier, Vec3 carrierPosition,
                                            Vec3 riderFeet);
     [[nodiscard]] bool try_dismount(EntityHandle carrier, Vec3 exitFeet);
+    [[nodiscard]] bool try_dismount(EntityHandle rider, EntityHandle carrier, Vec3 exitFeet);
     // Loaded solid geometry only. A miss cannot distinguish air from a
     // missing collider; the controller owns carrier/probe streaming checks.
     [[nodiscard]] std::optional<PhysicsRayHit> swept_mount_sphere(Vec3 from, Vec3 to,
@@ -412,6 +448,7 @@ class WorldPlay {
     // Reset an empty, non-mortal carrier previously ridden in this session.
     [[nodiscard]] bool try_reset_unoccupied_mount(EntityHandle carrier, Vec3 carrierPosition);
     [[nodiscard]] std::optional<EntityHandle> mounted_on() const noexcept;
+    [[nodiscard]] std::optional<EntityHandle> mounted_on(EntityHandle rider) const noexcept;
     void enable_sound(std::uint64_t session) {
         sound_.emplace(session);
         terrain_.enable_flow_sounds();
@@ -421,10 +458,11 @@ class WorldPlay {
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] bool grounded() const;
-    [[nodiscard]] bool sliding() const noexcept { return ready() && motor_->sliding(); }
+    [[nodiscard]] bool sliding() const noexcept { return motor_ && ready() && motor_->sliding(); }
     [[nodiscard]] Vec3 eye() const {
         return position() + kWorldEyeOffset + Vec3{0, camera_.offset() - slideEyeDrop_, 0};
     }
+    [[nodiscard]] std::optional<Vec3> actor_eye(EntityHandle actor) const noexcept;
     [[nodiscard]] GrowthTick time() const noexcept;
     [[nodiscard]] WorldCalendar calendar() const noexcept { return world_calendar(time()); }
     [[nodiscard]] WaterMovement water_movement() const noexcept {
@@ -449,7 +487,12 @@ class WorldPlay {
     void refresh_garden();
     void refresh_figures();
     [[nodiscard]] bool valid_mount_position(Vec3 position) const noexcept;
-    [[nodiscard]] bool move_mounted_rider(Vec3 feet);
+    [[nodiscard]] bool move_mounted_rider(EntityHandle rider, Vec3 feet);
+    [[nodiscard]] bool try_step_mount_pose(EntityHandle rider, EntityHandle carrier, Vec3 carrierPosition,
+                                           Vec3 riderFeet);
+    [[nodiscard]] bool queue_game_interaction(EntityHandle actor, EntityHandle target);
+    [[nodiscard]] CharacterMotor *actor_motor(EntityHandle actor);
+    void clear_mount(EntityHandle rider) noexcept;
     void clear_mount() noexcept;
     struct ResidentPose { Vec3 point, facing; float stride; };
     [[nodiscard]] ResidentPose resident_pose(const SceneResident &item) const;
@@ -464,6 +507,7 @@ class WorldPlay {
     void update_laboratory();
     void reset_laboratory_player();
     void restore_player_vitals();
+    void restore_actor_vitals(EntityHandle actor);
     void toggle_laboratory_partition(EntityHandle actor);
     void install_terrain_control(const SceneTerrainControl &);
     void request_terrain_control(EntityHandle actor);
@@ -481,11 +525,14 @@ class WorldPlay {
     PhysicsWorld physics_;
     ColumnRuntime terrain_;
     std::unique_ptr<CharacterMotor> motor_;
+    std::optional<Vec3> viewObserver_;
+    bool viewReady_{};
     std::optional<SlideConfig> slideConfig_;
     std::optional<Vec3> pendingSpawn_;
     EntityRegistry entities_;
     std::set<EntityHandle> gameActors_;
     std::map<EntityHandle, std::unique_ptr<CharacterMotor>> actorMotors_;
+    std::map<EntityHandle, WaterMovement> actorWaterMovement_;
     BehaviorRuntime behaviors_{entities_};
     ObjectiveStore objectives_;
     LightEmitters lightEmitters_{entities_};
@@ -505,6 +552,10 @@ class WorldPlay {
         std::optional<GrowthTick> lastStep;
     };
     std::optional<MountedState> mounted_;
+    std::map<EntityHandle, MountedState> actorMounts_;
+    [[nodiscard]] const MountedState *mount(EntityHandle rider) const noexcept;
+    [[nodiscard]] MountedState *mount(EntityHandle rider) noexcept;
+    [[nodiscard]] bool carrier_occupied(EntityHandle carrier) const noexcept;
     std::set<EntityHandle> knownMounts_;
     PlayerContent content_;
     struct ItemPickup { EntityHandle handle; std::size_t definition; };
@@ -543,9 +594,20 @@ class WorldPlay {
         ItemCastSnapshot timing;
         ItemUseRequest request;
     };
-    std::optional<PendingItemCast> pendingItemCast_;
-    bool commit_world_item(ItemUseRequest);
+    static constexpr auto equipmentSlotCount = static_cast<std::size_t>(EquipmentSlot::count);
+    using WorldEquipment = std::array<std::optional<EntityHandle>, equipmentSlotCount>;
+    struct ItemControl {
+        WorldEquipment equipment{};
+        std::optional<PendingItemCast> cast;
+    };
+    ItemControl playerItemControl_;
+    std::map<EntityHandle, ItemControl> actorItemControls_;
+    [[nodiscard]] ItemControl *item_control(EntityHandle) noexcept;
+    [[nodiscard]] const ItemControl *item_control(EntityHandle) const noexcept;
+    bool commit_world_item(EntityHandle actor, ItemUseRequest);
+    void clear_actor_world_items(EntityHandle actor);
     void advance_item_cast();
+    void advance_item_cast(EntityHandle, ItemControl &);
     struct LiveProjectile {
         EntityHandle handle;
         GameProjectile spec;
@@ -558,13 +620,12 @@ class WorldPlay {
     std::map<EntityHandle, LiveWorldItem> worldItems_;
     bool playerTransferredOut_{}; // Retained player shell cannot advance while another instance owns the player.
     std::set<EntityHandle> worldItemOverrides_;
-    static constexpr auto equipmentSlotCount = static_cast<std::size_t>(EquipmentSlot::count);
-    std::array<std::optional<EntityHandle>, equipmentSlotCount> equippedWorldItems_{};
     [[nodiscard]] bool world_item_pickup(EntityHandle) const noexcept;
     bool take_world_item(EntityHandle);
-    bool use_world_item(ItemUseRequest);
+    bool use_world_item(ItemUseRequest request) { return use_world_item(player_, request); }
     void expire_world_item_overrides();
     void advance_equipped_world_items();
+    void advance_equipped_world_items(EntityHandle, ItemControl &);
     [[nodiscard]] SpotEmitter projected_item_light(const LiveWorldItem &) const noexcept;
     void sync_world_item_light(EntityHandle, const LiveWorldItem &);
     void append_world_item_figures();

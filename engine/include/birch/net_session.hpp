@@ -123,6 +123,9 @@ struct SchedulerConfig {
     std::size_t maxCommandsPerTick{kDefaultMaxCommandsPerTick};
     std::size_t receiptCachePerPeer{kDefaultReceiptCachePerPeer};
     GrowthTick defaultGraceTicks{600}; // 5s at 120 Hz / 10s at 60 Hz.
+    // Multi-instance games keep each session's visit authoritative. By default
+    // the host's global visit also invalidates commands during world changes.
+    bool independentVisits{};
 };
 
 // Shared single-writer session admission, rotating-resume reconnect, bounded

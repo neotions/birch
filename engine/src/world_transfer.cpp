@@ -6,28 +6,41 @@
 namespace birch {
 
 PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
+    return transfer_actor_to(player_, to, to.player_);
+}
+
+PlayerTransferResult WorldPlay::transfer_actor_to(EntityHandle actor, WorldPlay &to, EntityHandle targetActor) {
     using Result = PlayerTransferResult;
     if (this == &to)
         return Result::incompatible;
     if (!ready() || !to.ready())
         return Result::not_ready;
-    // These carry scene-specific handles or definitions. Reject rather than
-    // silently drop or reproduce them in a different world.
-    if (playerTransferredOut_ || player_dead() || to.player_dead() || mounted_on() || to.mounted_on() ||
-        heldItem_ || to.heldItem_ || terrainTool_ || to.terrainTool_ ||
-        !to.owned_world_items().empty())
+    const bool local = actor == player_;
+    if (local != (targetActor == to.player_))
+        return Result::incompatible;
+    if (!local && (!gameActors_.contains(actor) || !to.gameActors_.contains(targetActor) ||
+                   knownMounts_.contains(actor) || to.knownMounts_.contains(targetActor)))
         return Result::unsupported_state;
-
-    const auto &source = entities_.attributes_.at(player_);
-    auto &target = to.entities_.attributes_.at(to.player_);
+    // These carry scene-specific handles or definitions that cannot move between worlds.
+    if (entity_dead(actor) || to.entity_dead(targetActor) || mounted_on(actor) || to.mounted_on(targetActor) ||
+        !to.owned_world_items(targetActor).empty() ||
+        (local && (playerTransferredOut_ || heldItem_ || to.heldItem_ || terrainTool_ || to.terrainTool_)))
+        return Result::unsupported_state;
+    const auto fromAttributes = entities_.attributes_.find(actor);
+    const auto toAttributes = to.entities_.attributes_.find(targetActor);
+    if (fromAttributes == entities_.attributes_.end() || toAttributes == to.entities_.attributes_.end())
+        return Result::unsupported_state;
+    const auto &source = fromAttributes->second;
+    auto &target = toAttributes->second;
     const auto health = static_cast<std::size_t>(Attribute::health);
-    if (source.values[health]->base <= source.values[health]->range.minimum ||
+    if (!source.values[health] || !target.values[health] ||
+        source.values[health]->base <= source.values[health]->range.minimum ||
         target.values[health]->base <= target.values[health]->range.minimum)
         return Result::unsupported_state;
-    // Authored schemas must still agree. The live cap is transferred player
-    // state, not a requirement on the destination shell's previous player.
-    if (content_.health.minimum != to.content_.health.minimum ||
-        content_.health.maximum != to.content_.health.maximum)
+    // The live cap is transferable state. A local shell must still use the
+    // same authored baseline, even if its previous player gained levels.
+    if (local && (content_.health.minimum != to.content_.health.minimum ||
+                  content_.health.maximum != to.content_.health.maximum))
         return Result::incompatible;
 
     for (std::size_t i = 0; i < source.values.size(); ++i) {
@@ -67,8 +80,8 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
         }
     }
 
-    auto poolFrom = entities_.abilityResources_.find(player_);
-    auto poolTo = to.entities_.abilityResources_.find(to.player_);
+    auto poolFrom = entities_.abilityResources_.find(actor);
+    auto poolTo = to.entities_.abilityResources_.find(targetActor);
     if ((poolFrom == entities_.abilityResources_.end()) != (poolTo == to.entities_.abilityResources_.end()))
         return Result::incompatible;
     if (poolFrom != entities_.abilityResources_.end()) {
@@ -81,8 +94,8 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
         }
     }
 
-    const auto grantFrom = entities_.abilityGrants_.find(player_);
-    const auto grantTo = to.entities_.abilityGrants_.find(to.player_);
+    const auto grantFrom = entities_.abilityGrants_.find(actor);
+    const auto grantTo = to.entities_.abilityGrants_.find(targetActor);
     const std::size_t grantCount = grantFrom == entities_.abilityGrants_.end() ? 0U : grantFrom->second.size();
     const std::size_t targetGrants = grantTo == to.entities_.abilityGrants_.end() ? 0U : grantTo->second.size();
     if (grantCount != targetGrants)
@@ -105,7 +118,7 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
     };
     std::vector<PortableItem> items;
     for (const auto &[handle, item] : worldItems_) {
-        if (item.owner != player_ || !entities_.alive(handle))
+        if (item.owner != actor || !entities_.alive(handle))
             continue;
         const auto definition = to.worldItemDefinitions_.find(item.definition.id);
         if (definition == to.worldItemDefinitions_.end() ||
@@ -127,10 +140,13 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
     if (!attributes.effects.empty())
         preparedEffects.emplace(
             std::ranges::min_element(attributes.effects, {}, &EntityRegistry::TimedEffect::deadline)->deadline(),
-            to.player_);
+            targetActor);
     std::vector<EntityHandle> staged;
     staged.reserve(items.size());
-    decltype(equippedWorldItems_) equipment{};
+    const auto *fromControl = item_control(actor);
+    auto &toControl = local ? to.playerItemControl_ : to.actorItemControls_.try_emplace(targetActor).first->second;
+    const auto targetPosition = to.entities_.get(targetActor)->position;
+    WorldEquipment equipment{};
     const auto rollback = [&] {
         for (const auto created : staged)
             (void)to.destroy_world_item(created);
@@ -139,7 +155,7 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
         for (auto &item : items) {
             // Staged entities are invisible to the simulation until this
             // synchronous call returns; none are published to game callbacks.
-            const auto created = to.spawn_world_item(item.original->definition.id, to.position());
+            const auto created = to.spawn_world_item(item.original->definition.id, targetPosition);
             if (!created) {
                 rollback();
                 return Result::capacity;
@@ -148,19 +164,20 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
             auto &instance = to.worldItems_.at(*created);
             instance.values = std::move(item.values);
             instance.drain = item.original->drain;
-            instance.owner = to.player_;
+            instance.owner = targetActor;
             if (instance.values.has_overrides())
                 to.worldItemOverrides_.insert(*created);
-            for (std::size_t slot = 0; slot < equipment.size(); ++slot)
-                if (equippedWorldItems_[slot] == item.from)
-                    equipment[slot] = *created;
+            if (fromControl)
+                for (std::size_t slot = 0; slot < equipment.size(); ++slot)
+                    if (fromControl->equipment[slot] == item.from)
+                        equipment[slot] = *created;
         }
     } catch (...) {
         rollback();
         throw;
     }
 
-    to.entities_.unscheduleEffects(to.player_, target);
+    to.entities_.unscheduleEffects(targetActor, target);
     target = std::move(attributes);
     if (!preparedEffects.empty())
         to.entities_.effectDeadlines_.insert(preparedEffects.extract(preparedEffects.begin()));
@@ -169,15 +186,19 @@ PlayerTransferResult WorldPlay::transfer_player_to(WorldPlay &to) {
             poolTo->second.find(id)->second.current = state.current;
     for (const auto &[into, deadline] : deadlines)
         into->readyAt = deadline;
-    to.pendingItemCast_.reset();
-    to.equippedWorldItems_ = equipment;
+    toControl.cast.reset();
+    toControl.equipment = equipment;
     for (const auto created : staged)
         to.sync_world_item_light(created, to.worldItems_.at(created));
-    pendingItemCast_.reset();
-    for (const auto &item : items)
-        (void)destroy_world_item(item.from);
-    playerTransferredOut_ = true;
-    to.playerTransferredOut_ = false;
+    cancel_item_cast(actor);
+    if (local) {
+        for (const auto &item : items)
+            (void)destroy_world_item(item.from);
+        playerTransferredOut_ = true;
+        to.playerTransferredOut_ = false;
+    } else {
+        (void)despawn_game_actor(actor);
+    }
     return Result::success;
 }
 

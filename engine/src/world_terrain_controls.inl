@@ -82,9 +82,12 @@ void WorldPlay::capture_terrain_occupancy(std::vector<Aabb> &occupied) const {
     // Sample immediately before the fixed motor step. CharacterVirtual positions
     // and the separately mounted partition are not static terrain cells.
     const auto cfg = world_motor_config();
-    occupied.reserve(figures_.size() + 3);
+    occupied.reserve(figures_.size() + actorMotors_.size() + 3);
     occupied.push_back(at_feet(position(), cfg.radius, cfg.standing_height + .02F));
     if (labMotor_) occupied.push_back(at_feet(labMotor_->position(), cfg.radius, cfg.standing_height + .02F));
+    for (const auto &[actor, motor] : actorMotors_)
+        if (!entity_dead(actor))
+            occupied.push_back(at_feet(motor->position(), cfg.radius, motor->height() + .02F));
     if (partition_) {
         // Keep the entire travel envelope clear of authored edits even
         // while the movable panel is raised and its doorway looks empty.

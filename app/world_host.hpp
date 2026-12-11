@@ -61,7 +61,7 @@ using ExtraOptionParser = std::function<bool(int &index, int argc, char *argv[])
                                              bool validateDemoCaptureMenu = true,
                                              const ExtraOptionParser &extraOption = {});
 
-enum class SessionResult { closed, returnToPicker, replayIncomplete, saveFailed };
+enum class SessionResult { closed, returnToPicker, replayIncomplete, saveFailed, remoteWorldChanged };
 
 struct TravelSession {
     std::uint32_t layer;
@@ -75,6 +75,44 @@ struct TravelSession {
 
 using WorldMount = birch_demo::WorldMount;
 
+enum class ReplicaPhase { loading, active, reconnecting, worldChanged, unavailable };
+enum class ReplicaAction { primary, release, secondary, interact, jump, slide, ability, selectSlot };
+
+struct ReplicaFrame {
+    ReplicaPhase phase{ReplicaPhase::loading};
+    Vec3 feet{}, eye{};
+    float yaw{}, pitch{};
+    bool resetLook{};
+    bool dead{};
+    ReplicaVitals vitals;
+    float experience{};
+    GrowthTick tick{};
+    float solarHour{12.F};
+    std::optional<std::size_t> selectedSlot;
+    std::optional<WorldAim> focus;
+    std::optional<GrowthTick> latestHit;
+    bool criticalHit{};
+    std::optional<GrowthTick> latestHurt;
+    GameSoundId hurtCue{};
+    std::optional<SpotLight> heldSpot;
+};
+
+// An optional remote authority. The window keeps its usual camera, terrain
+// streaming and UI. The adapter supplies stable data until the next poll.
+class StandaloneReplica {
+  public:
+    virtual ~StandaloneReplica() = default;
+    virtual ReplicaFrame poll(WorldPlay &view) = 0;
+    virtual void controls(bool enabled) = 0;
+    virtual void move(float yaw, float pitch, float forward, float right, float vertical,
+                      bool sprint, bool primaryHeld) = 0;
+    virtual void act(ReplicaAction action, float yaw, float pitch, std::size_t slot = 0) = 0;
+    virtual void describe_slots(std::span<ui::ActionSlotView>) const = 0;
+    virtual void draw_bag(DrawList &, float width, float height, std::optional<Vec3> pointer) const = 0;
+    [[nodiscard]] virtual std::optional<birch_demo::DangerousHeldPose> held() const = 0;
+    virtual bool on_replica_pause_key(SDL_Scancode, SDL_Keymod) { return false; }
+};
+
 // Narrow host-side phase adapter for a standalone game sharing run_world_session().
 // The host owns window, timing, input dispatch, terrain streaming, fixed tick, and
 // common presentation plumbing; the game adapter owns game policy and instance state.
@@ -84,6 +122,7 @@ using WorldMount = birch_demo::WorldMount;
 class StandaloneGameAdapter {
   public:
     virtual ~StandaloneGameAdapter() = default;
+    [[nodiscard]] virtual StandaloneReplica *replica() noexcept { return nullptr; }
 
     // Phase 0: called immediately after WorldPlay is constructed.
     virtual void on_world_created(WorldPlay &play, const PlayerContent &content,

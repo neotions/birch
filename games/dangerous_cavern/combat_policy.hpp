@@ -26,6 +26,7 @@ struct CombatHitTargets {
 // replacing/destroying target instances.
 class CombatHitPolicy {
   public:
+    using ActorFilter = std::function<bool(birch::EntityHandle)>;
     void bind_targets(CombatHitTargets targets) noexcept { targets_ = targets; }
     void clear_targets() noexcept { targets_ = {}; }
 
@@ -46,21 +47,28 @@ class CombatHitPolicy {
     void on_hit_confirmed(const birch::WorldPlay &play, const birch::EntityRegistry &,
                           const birch::EntityHitConfirmed &hit,
                           birch::GameplayRules::Commands &out) const {
+        on_actor_hit_confirmed(play.player_handle(), hit, out);
+    }
+
+    void on_actor_hit_confirmed(birch::EntityHandle actor, const birch::EntityHitConfirmed &hit,
+                                birch::GameplayRules::Commands &out) const {
+        if (!actor_attack_damage(actor, hit))
+            return;
         const bool training = targets_.training && targets_.training->owns(hit.target);
         const bool troll = targets_.troll && targets_.troll->owns(hit.target);
         const bool eligible = training || troll ||
                               (targets_.dungeon
                                    ? !targets_.dungeon->name(hit.target).empty()
                                    : (targets_.overworld && !targets_.overworld->name(hit.target).empty()));
-        queue_combat_experience(play, eligible, hit, out);
-        if (training && player_attack_damage(play, hit)) {
+        queue_combat_experience(actor, eligible, hit, out);
+        if (training) {
             auto *ground = targets_.training;
             out.emplace_back([ground, target = hit.target](birch::EntityRegistry &) {
                 if (ground)
                     ground->alert(target);
             });
         }
-        if (troll && player_attack_damage(play, hit)) {
+        if (troll) {
             auto *enemy = targets_.troll;
             out.emplace_back([enemy, target = hit.target](birch::EntityRegistry &) {
                 if (enemy)
@@ -80,16 +88,16 @@ class CombatHitPolicy {
     }
 
     // Registers once per WorldPlay instance so re-attaching cannot double-credit a single hit.
-    void attach(birch::WorldPlay &play, bool awardExperience) {
+    void attach(birch::WorldPlay &play, bool awardExperience, ActorFilter active = {}) {
         if (attachedTo_ == &play)
             return;
         attachedTo_ = &play;
-        play.on_hit_confirmed([this, &play, awardExperience](const birch::EntityRegistry &entities,
+        play.on_hit_confirmed([this, &play, awardExperience, active = std::move(active)](const birch::EntityRegistry &entities,
                                                              const birch::EntityHitConfirmed &hit,
                                                              birch::GameplayRules::Commands &out) {
             record_player_hurt(play, entities, hit);
-            if (awardExperience)
-                on_hit_confirmed(play, entities, hit, out);
+            if (awardExperience && (active ? active(hit.actor) : hit.actor == play.player_handle()))
+                on_actor_hit_confirmed(hit.actor, hit, out);
         });
     }
 

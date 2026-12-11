@@ -362,7 +362,7 @@ std::vector<GameCommandReceipt> SessionScheduler::step_host_tick(const StepCallb
                     outReceipts.push_back(std::move(receipt));
                     continue;
                 }
-                if (queued.envelope.visit != state.visit || state.visit != visit_) {
+                if (queued.envelope.visit != state.visit || (!config_.independentVisits && state.visit != visit_)) {
                     receipt.status = CommandStatus::rejected_wrong_visit;
                     ++commandsRejected_;
                     cache_receipt(state, queued.envelope, receipt);

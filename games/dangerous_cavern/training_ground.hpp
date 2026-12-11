@@ -1,5 +1,6 @@
 #pragma once
 #include "encounter_audio.hpp"
+#include "encounter_participants.hpp"
 
 #include "world.hpp"
 #include "../shared/dangerous/dangerous_encounters.hpp"
@@ -7,6 +8,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <span>
 
@@ -55,6 +57,9 @@ class TrainingGround {
     static constexpr Tick respawnDelay=8U*birch::kWorldTicksPerSecond;
     static constexpr std::string_view name="Brambleback";
     void set_attack_avoided(birch_demo::AttackAvoided onMiss) { attackAvoided_ = std::move(onMiss); }
+    void set_player_targets(EncounterParticipants::Roster roster, EncounterParticipants::Avoided avoided) {
+        participants_ = {std::move(roster), std::move(avoided)};
+    }
 
     void synchronize(World &play,const birch::WorldCalendar &time,bool cycle) {
         using namespace birch;
@@ -69,7 +74,8 @@ class TrainingGround {
             return;
         }
         if (!home_||!play.ready()) return;
-        const auto d=length(play.position()-*home_);
+        const auto *nearby=participants_.active(play,participants_.nearest(play,*home_));
+        const auto d=nearby?length(nearby->position-*home_):std::numeric_limits<float>::infinity();
         if (d>32.F) {
             retire(play);
             return;
@@ -104,13 +110,15 @@ class TrainingGround {
         const auto p=entity->position;
         previous_=p;
         const auto now=play.time();
-        const auto player=play.position();
+        const auto target=phase_==Phase::windup?committedTarget_:participants_.nearest(play,p);
+        const auto *body=participants_.active(play,target);
+        const auto player=body?body->position:p;
         const auto delta=player-p;
         const auto flat=Vec{delta.x,0,delta.z};
         const auto d=length(flat);
         const bool atHeight=std::abs(delta.y)<.72F;
         const auto inReach=atHeight&&d<1.43F;
-        const bool permitted=!play.player_dead()&&length(player-*home_)<11.F;
+        const bool permitted=body&&!play.entity_dead(*target)&&length(player-*home_)<11.F;
         const auto visible=[&] {
             const auto a=p+Vec{0,.44F,0};
             const auto b=player+Vec{0,.72F,0};
@@ -128,7 +136,8 @@ class TrainingGround {
             const auto sight=play.terrain().solid_ray(a,normalized(b-a),length(b-a));
             if (sight.status==QueryStatus::complete&&!sight.outsideWorld) {
                 if (inReach&&d>0.F&&dot(flat/d,heading_)>.52F&&!sight.hit)
-                    (void)play.apply_entity_hit(*body_,play.player_handle(),Attribute::health,-4.F);
+                    (void)play.apply_entity_hit(*body_,*target,Attribute::health,-4.F);
+                else if (participants_.avoided) participants_.avoided(*target);
                 else if (attackAvoided_) attackAvoided_();
             }
             phase_=Phase::recover;
@@ -141,6 +150,7 @@ class TrainingGround {
             phase_=Phase::pursue;
             if (inReach) {
                 if (d>.01F) heading_=flat/d;
+                committedTarget_=target;
                 phase_=Phase::windup;
                 until_=now+69U;
                 play_encounter_sound(play,p+Vec{0,.55F,0},EncounterSound::burrower);
@@ -174,19 +184,37 @@ class TrainingGround {
         const auto p=a->position;
         return birch::HitBox{*body_,0,{p+Vec{-.52F,.04F,-.40F},p+Vec{.52F,.83F,.40F}}};
     }
-    void sample(const World &play,float alpha,std::vector<birch_demo::DangerousPart> &out) const {
+    [[nodiscard]] std::optional<birch_demo::EnemyPose> visual_pose(const World &play, float alpha) const {
         using namespace birch;
-        if (!body_||play.entity_dead(*body_)) return;
-        const auto *body=play.entities().get(*body_);
-        if (!body) return;
-        const auto p=lerp(previous_,body->position,std::clamp(alpha,0.F,1.F));
-        const auto side=Vec{-heading_.z,0,heading_.x};
-        const float yaw=std::atan2(heading_.z,heading_.x);
-        const float wound=phase_==Phase::windup?
-            1.F-static_cast<float>(until_>play.time()?until_-play.time():0)/69.F:0.F;
-        const float tell=AnimationTrack<float>{0.F,1.F,AnimationCurve::smooth}.sample(wound);
+        if (!body_ || play.entity_dead(*body_)) return {};
+        const auto *body = play.entities().get(*body_);
+        if (!body) return {};
+        const float wound = phase_ == Phase::windup
+            ? 1.F - static_cast<float>(until_ > play.time() ? until_ - play.time() : 0) / 69.F : 0.F;
+        return birch_demo::EnemyPose{
+            .model = birch_demo::EnemyModel::brambleback,
+            .origin = lerp(previous_, body->position, std::clamp(alpha, 0.F, 1.F)),
+            .yaw = std::atan2(heading_.z, heading_.x),
+            .walkPhase = stride_,
+            .walkWeight = phase_ == Phase::pursue || phase_ == Phase::returnHome ? 1.F : 0.F,
+            .charge = AnimationTrack<float>{0.F,1.F,AnimationCurve::smooth}.sample(wound),
+            .windingUp = phase_ == Phase::windup,
+        };
+    }
+
+    void sample(const World &play, float alpha, std::vector<birch_demo::DangerousPart> &out) const {
+        if (const auto pose = visual_pose(play, alpha)) append_model(out, *pose);
+    }
+
+    static void append_model(std::vector<birch_demo::DangerousPart> &out, const birch_demo::EnemyPose &visual) {
+        using namespace birch;
+        const auto p = visual.origin;
+        const auto yaw = visual.yaw;
+        const Vec heading{std::cos(yaw), 0.F, std::sin(yaw)};
+        const Vec side{-heading.z, 0.F, heading.x};
+        const auto tell = visual.charge;
         const auto part=[&](Vec at,Vec size,Color color) {
-            const auto c=p+heading_*at.x+Vec{0,at.y,0}+side*at.z;
+            const auto c=p+heading*at.x+Vec{0,at.y,0}+side*at.z;
             out.push_back({c,size,color,yaw});
         };
         const Color haunch{.30F,.20F,.135F,1},hoof{.18F,.12F,.095F,1},moss{.34F,.44F,.21F,1};
@@ -202,8 +230,7 @@ class TrainingGround {
             part({.45F,.43F-.12F*tell,z*.85F},{.074F,.06F,.07F},{.70F+.26F*tell,.47F,.18F,1});
             part({.55F,.26F-.1F*tell,z*.69F},{.20F,.06F,.056F},{.78F,.71F,.49F,1});
             for (const auto x:{-.37F,.15F}) {
-                const float gait=phase_==Phase::pursue||phase_==Phase::returnHome ?
-                    std::sin(stride_)*std::copysign(.10F,x*z):0.F;
+                const float gait=std::sin(visual.walkPhase)*visual.walkWeight*std::copysign(.10F,x*z);
                 part({x+gait,.13F+std::max(0.F,gait*.35F),z},{.17F,.27F,.15F},hoof);
             }
         }
@@ -220,6 +247,8 @@ class TrainingGround {
     }
     const std::optional<Vec> home_{training_home()};
     std::optional<Entity> body_;
+    std::optional<Entity> committedTarget_;
+    EncounterParticipants participants_;
     Tick readyAt_{},until_{};
     Phase phase_{Phase::idle};
     Vec previous_{},heading_{1,0,0};

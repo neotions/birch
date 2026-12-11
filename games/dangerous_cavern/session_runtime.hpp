@@ -1,11 +1,11 @@
 #pragma once
 
 #include "combat_policy.hpp"
-#include "descent_interactions.hpp"
+#include "descent_runtime.hpp"
 #include "descent_visual.hpp"
 #include "disciplines.hpp"
 #include "dungeon_air.hpp"
-#include "dungeon_encounters.hpp"
+#include "dungeon_encounter_visual.hpp"
 #include "dungeon_interactions.hpp"
 #include "dungeon_items.hpp"
 #include "dungeon_visual.hpp"
@@ -15,6 +15,7 @@
 #include "held_item_stats.hpp"
 #include "launch.hpp"
 #include "opening_study_visual.hpp"
+#include "secondary_action.hpp"
 #include "shield.hpp"
 #include "shield_visual.hpp"
 #include "soundtrack.hpp"
@@ -127,39 +128,31 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             // Legacy pack is retained for historical capture routes.
             const auto seed = (std::uint64_t{std::random_device{}()} << 32U) ^ std::random_device{}();
             if (config_.cavernDescent) {
-                dungeonEncounters_.emplace(play, encounters, descent::encounterLayout, avoided);
-                encounters.set_action_inhibited([this](const WorldPlay &world, EntityHandle id) {
-                    return frozen(world, id) ||
-                           (dungeonEncounters_ && dungeonEncounters_->outside_guard_room(world, id));
-                });
-                descentRuntime_.emplace(play, *dungeonEncounters_, seed,
-                                        [travel] { travel->travelRequested = true; });
+                descentRuntime_.emplace(play, encounters, seed,
+                    [travel](EntityHandle) { travel->travelRequested = true; },
+                    birch_demo::EncounterPlayers{}, [avoided](EntityHandle) { avoided(); });
             } else {
                 dungeonEncounters_.emplace(play, encounters, avoided);
                 dungeonRuntime_.emplace(play, *dungeonEncounters_, seed,
                                         [travel] { travel->travelRequested = true; });
             }
         } else if (travel && !config_.openingStudy) {
-            const auto door = cave_waypoints().back() + Vec3{0.F, 1.23F, 0.F};
-            const Vec3 half{.32F, .31F, .32F};
-            if (!play.add_interaction_prop(
-                    {"Enter the cavern", {door - half, door + half}, {.35F, .29F, .20F, 1.F}, {}},
-                    [&play, travel](EntityHandle actor) {
-                        if (actor == play.player_handle())
-                            travel->travelRequested = true;
-                    }))
-                throw std::logic_error("Missing Dangerous Cavern entrance");
+            descent::install_cavern_entrance(play, [&play,travel](EntityHandle actor) {
+                if (actor == play.player_handle())
+                    travel->travelRequested = true;
+            });
         }
         combatHitPolicy_.bind_targets({&encounters,
-                                       dungeonEncounters_ ? &*dungeonEncounters_ : nullptr,
+                                       descentRuntime_ ? &descentRuntime_->encounters() :
+                                           dungeonEncounters_ ? &*dungeonEncounters_ : nullptr,
                                        daytimeTraining_ ? &*daytimeTraining_ : nullptr,
                                        woodTroll_ ? &*woodTroll_ : nullptr});
     }
 
     std::span<const birch::HitBox> hit_boxes(const birch::WorldPlay &play,
                                              const birch_demo::DangerousEncounters &encounters) override {
-        if (dungeonEncounters_)
-            return dungeonEncounters_->hit_boxes(play);
+        if (const auto *dungeon = dungeon_encounters())
+            return dungeon->hit_boxes(play);
         const auto training = daytimeTraining_ ? daytimeTraining_->hit_box(play) : std::nullopt;
         const auto troll = woodTroll_ ? woodTroll_->hit_box(play) : std::nullopt;
         if (training || troll) {
@@ -176,8 +169,8 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
 
     std::string_view encounter_name(birch::EntityHandle handle,
                                     const birch_demo::DangerousEncounters &encounters) const override {
-        if (dungeonEncounters_)
-            return dungeonEncounters_->name(handle);
+        if (const auto *dungeon = dungeon_encounters())
+            return dungeon->name(handle);
         if (daytimeTraining_ && daytimeTraining_->owns(handle))
             return daytimeTraining_->name;
         if (woodTroll_ && woodTroll_->owns(handle))
@@ -188,8 +181,8 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     std::optional<birch::PointLight> encounter_light(const birch::WorldPlay &play,
                                                      const birch_demo::DangerousEncounters &encounters,
                                                      birch::Vec3 eye, float alpha) const override {
-        if (dungeonEncounters_)
-            return dungeonEncounters_->cast_light(play, eye, alpha);
+        if (const auto *dungeon = dungeon_encounters())
+            return dungeon->cast_light(play, eye, alpha);
         return encounters.cast_light(play, eye, alpha);
     }
 
@@ -224,28 +217,12 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     bool on_secondary_mouse_down(birch::WorldPlay &play, const birch_demo::DangerousItems &items,
                                  std::size_t selectedSlot, birch::Vec3 aim,
                                  std::optional<birch::ItemUseRequest> &useHeld) override {
-        using namespace birch;
-        using namespace birch_demo;
-        const auto kind = items.slot_kind(selectedSlot);
-        if (auto request = items.request_for_slot(play, selectedSlot); request && kind) {
-            const bool warrior = disciplineActions_ &&
-                                 disciplineActions_->discipline() == Discipline::melee;
-            if (*kind == DangerousItem::sword && starterShield_ && starterShield_->equipped(play)) {
-                useHeld = starterShield_->request(play);
-                return true;
-            }
-            if (*kind == DangerousItem::sword && warrior)
-                return true; // Warrior has only the shield on this button.
-            if (*kind == DangerousItem::wand || *kind == DangerousItem::sword) {
-                request->action = WorldItemAction::secondary;
-                request->aim = aim;
-                useHeld = request;
-                return true;
-            }
-            if (*kind == DangerousItem::bow)
-                return true; // Aim is view-only; never starts or releases a cast.
-        }
-        return false;
+        const auto discipline = disciplineActions_ ? std::optional{disciplineActions_->discipline()} : std::nullopt;
+        const auto action = secondary_action(play, play.player_handle(), items,
+            starterShield_ ? &*starterShield_ : nullptr, selectedSlot, discipline, aim);
+        if (action.item)
+            useHeld = action.item;
+        return action.handled;
     }
 
     bool on_gameplay_key_down(birch::WorldPlay &play, const SDL_Event &event) override {
@@ -318,7 +295,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         if (dungeonRuntime_)
             dungeonRuntime_->step();
         if (descentRuntime_)
-            descentRuntime_->step();
+            descentRuntime_->pre_tick();
         return false;
     }
 
@@ -340,6 +317,8 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     void on_post_world_tick(birch::WorldPlay &play, const birch::PlayerContent &content) override {
         if (dungeonEncounters_)
             dungeonEncounters_->step(play, frozen);
+        if (descentRuntime_)
+            descentRuntime_->post_tick();
         if (daytimeTraining_)
             daytimeTraining_->step(play);
         if (woodTroll_)
@@ -352,7 +331,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             disciplineActions_->recover_points();
     }
 
-    bool step_overworld_encounters() const noexcept override { return !dungeonEncounters_.has_value(); }
+    bool step_overworld_encounters() const noexcept override { return !dungeon_encounters(); }
 
     void on_audio_update(const birch::WorldPlay &play, const birch::AudioLevels &sound,
                          double elapsed) override {
@@ -406,7 +385,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         if (dungeonRuntime_ && (figure.name == "Sluice wheel" ||
                                 figure.name == "Zipline grip" || figure.name == "Exit lift"))
             return true; // These props are drawn as physical mechanisms.
-        if (descentRuntime_ && birch::app::draw_descent_prop(target, figure, *descentRuntime_))
+        if (descentRuntime_ && birch::app::draw_descent_prop(target, figure, descentRuntime_->interactions()))
             return true;
         if (dungeonRuntime_ && birch::app::draw_dungeon_chest(target, figure, *dungeonRuntime_))
             return true;
@@ -423,7 +402,8 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     std::vector<birch_demo::DangerousPart> sample_encounters(
         const birch::WorldPlay &play, const birch_demo::DangerousEncounters &encounters,
         float alpha) const override {
-        auto opaque = dungeonEncounters_ ? dungeonEncounters_->sample(play, alpha)
+        const auto *dungeon = dungeon_encounters();
+        auto opaque = dungeon ? dungeon->sample(play, alpha)
                                          : encounters.sample(play, alpha);
         if (daytimeTraining_)
             daytimeTraining_->sample(play, alpha, opaque);
@@ -434,8 +414,8 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
 
     void draw_encounter_fx(birch::DrawList &behindTransparent, const birch::WorldPlay &play,
                            float alpha) const override {
-        if (dungeonEncounters_)
-            dungeonEncounters_->draw_attack_fx(behindTransparent, play, alpha);
+        if (const auto *dungeon = dungeon_encounters())
+            dungeon->draw_attack_fx(behindTransparent, play, alpha);
     }
 
     void draw_post_projectiles(birch::DrawList &scene, birch::DrawList &behindTransparent,
@@ -448,7 +428,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         if (dungeonRuntime_)
             draw_dungeon_air(behindTransparent, eye, timeSec, dungeonRuntime_->drain_phase());
         if (descentRuntime_)
-            app::draw_descent_landmarks(scene, behindTransparent, eye, timeSec, *descentRuntime_);
+            app::draw_descent_landmarks(scene, behindTransparent, eye, timeSec, descentRuntime_->interactions());
         if (config_.openingStudy || config_.cavernDescent)
             opening::draw_landmarks(scene, behindTransparent, eye, timeSec, play.terrain(),
                                     play.definition().liquid_source()->material);
@@ -576,6 +556,12 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     }
 
   private:
+    [[nodiscard]] const DungeonEncounters *dungeon_encounters() const noexcept {
+        if (descentRuntime_)
+            return &descentRuntime_->encounters();
+        return dungeonEncounters_ ? &*dungeonEncounters_ : nullptr;
+    }
+
     CavernInstanceConfig config_;
     CombatHitPolicy combatHitPolicy_{};
     std::optional<DungeonEncounters> dungeonEncounters_;
@@ -589,7 +575,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     WandImpacts wandImpacts_{};
     std::optional<StarterShield> starterShield_;
     std::optional<DungeonInteractions> dungeonRuntime_;
-    std::optional<descent::DescentInteractions> descentRuntime_;
+    std::optional<descent::DescentRuntime> descentRuntime_;
     std::optional<birch::ItemUseRequest> devItem_;
     bool damageCaptured_{};
 };

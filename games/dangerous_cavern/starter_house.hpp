@@ -29,11 +29,15 @@ inline void place_starter_supplies(birch::WorldPlay &play,
     }
 }
 
-inline std::size_t grant_starter_weapon(birch::WorldPlay &play, Discipline discipline) {
+inline std::size_t grant_starter_weapon(birch::WorldPlay &play, birch::EntityHandle actor, Discipline discipline) {
     const auto weapon = starter_weapon(discipline);
-    if (!play.grant_world_item(birch_demo::dangerous_item_spec(weapon).id))
+    if (!play.grant_world_item(actor, birch_demo::dangerous_item_spec(weapon).id))
         throw std::logic_error("Could not grant Cavern starter weapon");
     return birch_demo::firstDangerousItemSlot + static_cast<std::size_t>(weapon);
+}
+
+inline std::size_t grant_starter_weapon(birch::WorldPlay &play, Discipline discipline) {
+    return grant_starter_weapon(play, play.player_handle(), discipline);
 }
 
 inline bool draw_starter_mentor(birch::DrawList &scene, const birch::WorldFigure &figure) {

@@ -1,5 +1,6 @@
 #include "../games/dangerous_cavern/opening_study.hpp"
 #include "../games/dangerous_cavern/descent_interactions.hpp"
+#include "../games/dangerous_cavern/descent_runtime.hpp"
 #include "../games/dangerous_cavern/dungeon_interactions.hpp"
 #include "../games/dangerous_cavern/world.hpp"
 #include "birch/world_play.hpp"
@@ -365,6 +366,67 @@ TEST(CavernDescent, PlayerCanBoardAndFinishTheOptionalZipline) {
     }
     EXPECT_FALSE(play.mounted_on());
     EXPECT_LT(length(play.position()-descent::zipLand),.3F);
+}
+
+TEST(CavernDescent, ActorInteractionReservesTheAuthoredZiplineAndReleasesMissingRider) {
+    using namespace dangerous_cavern;
+    ColumnRuntimeConfig cfg;
+    cfg.column_bytes = 48U * 1024U * 1024U;
+    WorldPlay play{WorldDefinition{opening::scene(true)}, nullptr, cfg, {}, opening::bounds};
+    birch_demo::DangerousEncounters shades(play, std::span<const Vec3>{});
+    std::vector<EntityHandle> players;
+    descent::DescentRuntime runtime(play, shades, 871, {},
+        [&] { return std::span<const EntityHandle>{players}; });
+    const auto approach = dungeon::at(111,51,144);
+    play.teleport(approach);
+    ASSERT_TRUE(wait_for_spawn(play));
+    const auto first = play.spawn_mortal_entity(approach, {0.F,100.F,100.F});
+    const auto partner = play.spawn_mortal_entity(approach, {0.F,100.F,100.F});
+    ASSERT_TRUE(first && partner);
+    players = {*first, *partner};
+    const auto grip = descent::zipStart + Vec3{0,1.62F,0};
+    const auto aim = grip - play.actor_eye(*first).value();
+    EXPECT_FALSE(play.interact(*first, -1.F * aim));
+    ASSERT_TRUE(play.interact(*first, aim));
+    ASSERT_TRUE(play.interact(*partner, aim));
+    play.tick({});
+    const auto trolley = play.mounted_on(*first);
+    ASSERT_TRUE(trolley);
+    EXPECT_FALSE(play.mounted_on(*partner));
+    EXPECT_FALSE(play.mounted_on());
+    EXPECT_FALSE(play.interact(*first, aim));
+    runtime.pre_tick();
+    EXPECT_GT(length(runtime.interactions().trolley_position() - descent::zipBoard), 0.F);
+    ASSERT_TRUE(play.despawn_game_actor(*first));
+    players = {*partner};
+    runtime.pre_tick();
+    EXPECT_EQ(runtime.interactions().trolley_position(), descent::zipBoard);
+    EXPECT_FALSE(play.interact(*first, aim));
+    ASSERT_TRUE(play.interact(*partner, aim));
+    play.tick({});
+    EXPECT_EQ(play.mounted_on(*partner), trolley);
+}
+
+TEST(CavernDescent, DefeatedActorCanRespawnAtTheSameAuthoredEntry) {
+    using namespace dangerous_cavern;
+    ColumnRuntimeConfig cfg;
+    cfg.column_bytes = 48U * 1024U * 1024U;
+    WorldPlay play{WorldDefinition{opening::scene(true)}, nullptr, cfg, {}, opening::bounds};
+    ASSERT_TRUE(wait_for_spawn(play));
+    const auto spawn = play.definition().spawn();
+    const auto actor = play.spawn_mortal_entity(spawn, {0.F,100.F,100.F});
+    ASSERT_TRUE(actor);
+    EXPECT_FALSE(play.respawn_actor(*actor, spawn));
+    ASSERT_TRUE(play.change_entity_health(*actor, -100.F));
+    play.tick({});
+    ASSERT_TRUE(play.entity_dead(*actor));
+    EXPECT_FALSE(play.respawn_actor(*actor, {-1.F,-1.F,-1.F}));
+    EXPECT_TRUE(play.entity_dead(*actor));
+    EXPECT_TRUE(play.respawn_actor(*actor, spawn));
+    EXPECT_FALSE(play.entity_dead(*actor));
+    EXPECT_FLOAT_EQ(play.entity_health(*actor).value_or(0.F), 100.F);
+    EXPECT_EQ(play.entities().get(*actor)->position, spawn);
+    EXPECT_FALSE(play.respawn_actor(*actor, spawn));
 }
 
 } // namespace

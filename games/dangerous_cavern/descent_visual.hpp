@@ -5,8 +5,8 @@
 #include "descent_interactions.hpp"
 
 namespace birch::app {
-inline bool draw_descent_prop(DrawList &scene,const WorldFigure &figure,
-                              const dangerous_cavern::descent::DescentInteractions &run) {
+template<class DescentState>
+inline bool draw_descent_prop(DrawList &scene,const WorldFigure &figure,const DescentState &run) {
     using namespace dangerous_cavern::descent;
     if (figure.name=="Sluice wheel"||figure.name=="Zipline grip") return true;
     if (figure.name=="Return stone") {
@@ -44,8 +44,8 @@ inline bool draw_descent_prop(DrawList &scene,const WorldFigure &figure,
     return true;
 }
 
-inline void draw_descent_landmarks(DrawList &scene,DrawList &air, Vec3 eye,float time,
-                                   const dangerous_cavern::descent::DescentInteractions &run) {
+template<class DescentState>
+inline void draw_descent_landmarks(DrawList &scene,DrawList &air, Vec3 eye,float time,const DescentState &run) {
     using namespace dangerous_cavern;
     using namespace descent;
     constexpr Color iron{.23F,.29F,.30F,1}, brass{.63F,.39F,.18F,1};

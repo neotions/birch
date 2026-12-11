@@ -1,5 +1,6 @@
 #pragma once
 #include "encounter_audio.hpp"
+#include "encounter_participants.hpp"
 
 #include "world.hpp"
 #include "../shared/dangerous/dangerous_encounters.hpp"
@@ -31,6 +32,9 @@ class WoodTroll {
     static constexpr float strikeDamage = 18.F;
 
     void set_attack_avoided(birch_demo::AttackAvoided callback) { attackAvoided_ = std::move(callback); }
+    void set_player_targets(EncounterParticipants::Roster roster, EncounterParticipants::Avoided avoided) {
+        participants_ = {std::move(roster), std::move(avoided)};
+    }
 
     void synchronize(World &play, const birch::WorldCalendar &calendar, bool dayNight) {
         using namespace birch;
@@ -40,7 +44,9 @@ class WoodTroll {
             nextSpawn_ = now + respawnTicks;
         }
         const bool daytime = !dayNight || (calendar.hour >= 6U && calendar.hour < 19U);
-        const auto distance = length(play.position() - wood_troll_clearing());
+        const auto center = wood_troll_clearing();
+        const auto *nearby = participants_.active(play, participants_.nearest(play, center));
+        const auto distance = nearby ? length(nearby->position - center) : std::numeric_limits<float>::infinity();
         if (!daytime || distance > 36.F) {
             retire(play);
             return;
@@ -49,7 +55,7 @@ class WoodTroll {
         const auto patrol = wood_troll_patrol();
         if (patrol.empty()) return;
         const auto home = patrol.front();
-        if (length(play.position() - home) < 1.9F || !spawn_support(play, home)) return;
+        if (length(nearby->position - home) < 1.9F || !spawn_support(play, home)) return;
         body_ = play.spawn_mortal_entity(home, {0.F, health, health});
         previous_ = home;
         patrolIndex_ = 1U;
@@ -73,12 +79,15 @@ class WoodTroll {
         previousYaw_ = facing_.value();
         blend_ = std::max(0.F, blend_ - .09F);
         const auto now = play.time();
-        const auto player = play.position();
+        const auto target = phase_ == Phase::windup || phase_ == Phase::strike
+            ? committedTarget_ : participants_.nearest(play, pos);
+        const auto *body = participants_.active(play, target);
+        const auto player = body ? body->position : pos;
         const auto delta = player - pos;
         const auto flat = planar(delta);
         const auto horizontal = length(flat);
         const auto center = wood_troll_clearing();
-        const bool permitted = !play.player_dead() && length(planar(player - center)) < attackTerritory &&
+        const bool permitted = body && !play.entity_dead(*target) && length(planar(player - center)) < attackTerritory &&
             std::abs(player.y - center.y) <= .96F;
         const auto sight = ray_to_player(play,pos,player);
         const bool visible = sight.status == QueryStatus::complete && !sight.hit && !sight.outsideWorld;
@@ -100,10 +109,12 @@ class WoodTroll {
                 const bool contact = permitted && horizontal > .04F && horizontal < reach &&
                     std::abs(delta.y) < .78F && dot(flat / horizontal, locked_) > .67F && visible;
                 if (contact)
-                    (void)play.apply_entity_hit(*body_, play.player_handle(), Attribute::health, -strikeDamage);
+                    (void)play.apply_entity_hit(*body_, *target, Attribute::health, -strikeDamage);
                 else if (sight.status == QueryStatus::complete && !sight.outsideWorld &&
-                         !play.player_dead() && attackAvoided_)
-                    attackAvoided_();
+                         body && !play.entity_dead(*target)) {
+                    if (participants_.avoided) participants_.avoided(*target);
+                    else if (attackAvoided_) attackAvoided_();
+                }
             }
             if (now < until_) return;
             phase_ = Phase::recover;
@@ -125,6 +136,7 @@ class WoodTroll {
             memoryUntil_ = now + 144U;
             if (horizontal > .06F && horizontal <= reach-.19F && std::abs(delta.y) < .78F) {
                 locked_ = flat / horizontal;
+                committedTarget_ = target;
                 phase_ = Phase::windup;
                 phaseStarted_ = now;
                 until_ = now + windupTicks;
@@ -168,24 +180,47 @@ class WoodTroll {
         return birch::HitBox{*body_,0,{p+Vec{-.64F,.05F,-.64F},p+Vec{.64F,bodyHeight,.64F}}};
     }
 
-    void sample(const World &play, float alpha, std::vector<birch_demo::DangerousPart> &out) const {
+    [[nodiscard]] std::optional<birch_demo::EnemyPose> visual_pose(const World &play, float alpha) const {
         using namespace birch;
-        if (!body_ || play.entity_dead(*body_)) return;
+        if (!body_ || play.entity_dead(*body_)) return {};
         const auto *actor = play.entities().get(*body_);
-        if (!actor) return;
+        if (!actor) return {};
         const auto u = std::clamp(alpha,0.F,1.F);
-        const auto pos = lerp(previous_,actor->position,u);
         const auto yaw = previousYaw_ + std::remainder(facing_.value() - previousYaw_,
             2.F * std::numbers::pi_v<float>) * u;
-        const Vec face{std::cos(yaw),0.F,std::sin(yaw)}, flank{-face.z,0.F,face.x};
         const auto time = static_cast<float>(play.time()-phaseStarted_) + u;
         const auto smooth = [](float a,float b,float t) { return AnimationTrack<float>{a,b,AnimationCurve::smooth}.sample(t); };
-        const float charge=phase_==Phase::windup ? smooth(0.F,1.F,time/static_cast<float>(windupTicks)) : 0.F;
-        const float strike=phase_==Phase::strike ? smooth(0.F,1.F,time/static_cast<float>(strikeTicks)) : 0.F;
-        const float recovery=phase_==Phase::recover ? smooth(1.F,0.F,time/static_cast<float>(recoveryTicks)) : 0.F;
-        const float glow=phase_==Phase::windup ? charge : phase_==Phase::strike ? 1.F-strike : 0.F;
-        const auto walk=std::sin(std::lerp(previousStride_,stride_,u)) * std::lerp(previousBlend_,blend_,u);
-        const float raised=phase_==Phase::windup ? charge : phase_==Phase::strike ? 1.F-strike : 0.F;
+        const float charge = phase_==Phase::windup ? smooth(0.F,1.F,time/static_cast<float>(windupTicks)) : 0.F;
+        const float strike = phase_==Phase::strike ? smooth(0.F,1.F,time/static_cast<float>(strikeTicks)) : 0.F;
+        const float recovery = phase_==Phase::recover ? smooth(1.F,0.F,time/static_cast<float>(recoveryTicks)) : 0.F;
+        return birch_demo::EnemyPose{
+            .model = birch_demo::EnemyModel::woodTroll,
+            .origin = lerp(previous_,actor->position,u),
+            .yaw = yaw,
+            .walkPhase = std::sin(std::lerp(previousStride_,stride_,u))*std::lerp(previousBlend_,blend_,u),
+            .charge = charge,
+            .strike = strike,
+            .recovery = recovery,
+            .windingUp = phase_ == Phase::windup,
+            .attacking = phase_ == Phase::strike,
+        };
+    }
+
+    void sample(const World &play, float alpha, std::vector<birch_demo::DangerousPart> &out) const {
+        if (const auto pose = visual_pose(play, alpha)) append_model(out, *pose);
+    }
+
+    static void append_model(std::vector<birch_demo::DangerousPart> &out, const birch_demo::EnemyPose &visual) {
+        using namespace birch;
+        const auto pos = visual.origin;
+        const auto yaw = visual.yaw;
+        const Vec face{std::cos(yaw),0.F,std::sin(yaw)}, flank{-face.z,0.F,face.x};
+        const auto charge = visual.charge;
+        const auto strike = visual.strike;
+        const auto recovery = visual.recovery;
+        const auto walk = visual.walkPhase;
+        const float raised = visual.windingUp ? charge : visual.attacking ? 1.F - strike : 0.F;
+        const float glow = raised;
         const float lean=.10F*strike + .10F*recovery - .11F*raised;
         const float settle=.055F*std::abs(walk) + .11F*recovery;
         const auto part = [&](Vec local, Vec size, Color color,float angle=0.F) {
@@ -216,8 +251,8 @@ class WoodTroll {
 
         // Rotating hand and club around the shoulder sells a visible wind-up
         // and strike while the fixed-tick contact remains owned by step().
-        const auto theta = phase_==Phase::windup ? std::lerp(.80F,-1.79F,charge) :
-            phase_==Phase::strike ? std::lerp(-1.79F,1.52F,strike) : .80F+.72F*recovery;
+        const auto theta = visual.windingUp ? std::lerp(.80F,-1.79F,charge) :
+            visual.attacking ? std::lerp(-1.79F,1.52F,strike) : .80F+.72F*recovery;
         const Vec shoulder{lean,1.64F-settle,.62F};
         const Vec elbow = shoulder + Vec{.36F*std::cos(theta),.32F*raised-.11F,.36F*std::sin(theta)};
         const Vec hand = elbow + Vec{.43F*std::cos(theta),.26F*raised-.30F,.43F*std::sin(theta)};
@@ -316,6 +351,8 @@ class WoodTroll {
     birch::AnimatedAngle facing_{};
     std::size_t patrolIndex_{};
     float stride_{}, previousStride_{}, blend_{}, previousBlend_{}, previousYaw_{};
+    std::optional<Entity> committedTarget_;
+    EncounterParticipants participants_;
     bool alerted_{}, contactResolved_{};
 };
 } // namespace dangerous_cavern

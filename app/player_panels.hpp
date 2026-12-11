@@ -238,11 +238,16 @@ struct ResourceMeter {
     Color fill;
 };
 
+struct ReplicaVitals {
+    float health{}, maximumHealth{100.F};
+    bool dead{};
+};
+
 inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPlay &play, PlayerUiVisibility visible,
                                const std::optional<TerrainToolView> &tool, PlayerPanel active,
                                std::optional<Vec3> pointer = {}, bool showItemBattery = false,
                                std::span<const ui::TimedStatusView> activeStatuses = {},
-                               std::optional<ResourceMeter> resource = {}) {
+                               std::optional<ResourceMeter> resource = {}, const ReplicaVitals *replica = nullptr) {
     const auto effects = play.player_effects();
     constexpr float inset = 9.F, inner = vitalsWidth - 2.F * inset, x = vitalsX + inset;
     float y = vitalsY;
@@ -254,7 +259,10 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
         y += vitalsHeight + vitalsGap;
         return labelY;
     };
-    draw_health_bar(ui, x, card(), inner, play);
+    if (replica)
+        draw_health_bar(ui, x, card(), inner, replica->health, replica->maximumHealth, replica->dead);
+    else
+        draw_health_bar(ui, x, card(), inner, play);
     if (resource) {
         const auto [current, maximum] = resource->pool;
         const auto value = std::to_string(current) + "/" + std::to_string(maximum);
@@ -268,7 +276,7 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
     for (const auto &status : activeStatuses)
         if (!status.name.empty() && status.remaining > 0 && status.duration > 0)
             timer(status.name, std::min(status.remaining, status.duration), status.duration, status.fill);
-    if (show_breath_card(play))
+    if (!replica && show_breath_card(play))
         timer("Breath", play.breath_ticks(), play.breath_capacity_ticks(), {.36F, .74F, .86F, 1.F});
     for (const auto &effect : effects) {
         const bool overlap = std::ranges::count(effects, effect.attribute, &EffectStatus::attribute) > 1;

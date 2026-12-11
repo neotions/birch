@@ -389,15 +389,16 @@ void DangerousEncounters::step(WorldPlay &play) {
     if (!play.ready())
         return;
     const auto now = play.time();
-    const auto feet = play.position(), torso = feet+Vec3{0.F,1.F,0.F};
+    const auto localFeet = play.position();
+    const auto localTorso = localFeet+Vec3{0.F,1.F,0.F};
     // The ambient flight groups scatter away from a close player, then settle.
     for (std::size_t i = 0; pages_ && i < drifters_.size(); ++i) {
         const auto anchor = kFlightAnchors[i / 3U] * kWorldVoxelSize;
-        const auto target = lengthSquared(torso-anchor) < 12.F ? 1.F : 0.F;
+        const auto target = lengthSquared(localTorso-anchor) < 12.F ? 1.F : 0.F;
         scatter_[i] += std::clamp(target-scatter_[i], -.006F, .022F);
     }
     // The void is part of this game's world, not an engine-wide respawn rule.
-    if (pages_ && feet.y < 3.F*kWorldVoxelSize && !play.player_dead()) {
+    if (pages_ && localFeet.y < 3.F*kWorldVoxelSize && !play.player_dead()) {
         for (auto &actor : actors_)
             actor.strikeAt.reset();
         play.return_to_spawn();
@@ -411,6 +412,39 @@ void DangerousEncounters::step(WorldPlay &play) {
         actor.previousYaw = actor.yaw;
         if (!body || !alive(play,actor.body))
             continue;
+        auto target = std::optional{play.player_handle()};
+        if (players_) {
+            const auto players = players_();
+            const auto permitted = [&](Vec3 feet) {
+                return !targetEligible_ || targetEligible_(actor.body, feet);
+            };
+            const auto canKeep = [&](std::optional<EntityHandle> candidate) {
+                if (!candidate || std::ranges::find(players, *candidate) == players.end())
+                    return false;
+                const auto *at = play.entities().get(*candidate);
+                return at && alive(play, *candidate) && permitted(at->position);
+            };
+            if (actor.strikeAt && !canKeep(actor.strikeTarget))
+                actor.strikeAt.reset();
+            if (actor.strikeAt)
+                target = actor.strikeTarget;
+            else if (canKeep(actor.observed) && play.aggro_target(actor.body) == actor.observed)
+                target = actor.observed;
+            else
+                target = closest_encounter_player(play, players, body->position, permitted);
+            if (target != actor.observed) {
+                actor.observed = target;
+                (void)play.set_behavior_observed(actor.body, target);
+            } else if (!target) {
+                // Newly authored encounter entries initially observe the local
+                // controller. Clear the unused body in a headless world.
+                (void)play.set_behavior_observed(actor.body, {});
+            }
+        }
+        const auto *targetBody = target ? play.entities().get(*target) : nullptr;
+        const auto feet = targetBody ? targetBody->position : body->position;
+        const auto torso = feet + Vec3{0.F,1.F,0.F};
+        const bool targetAlive = target && alive(play, *target);
         const bool inhibited = actionInhibited_ && actionInhibited_(play, actor.body);
         if (inhibited) {
             if (!actor.inhibited)
@@ -425,12 +459,12 @@ void DangerousEncounters::step(WorldPlay &play) {
         actor.inhibited = false;
         const bool giant = kind == dd::Mob::giant;
         const bool highwayman = kind == dd::Mob::highwayman;
-        const bool engaged = play.aggro_target(actor.body).has_value();
+        const bool engaged = targetAlive && play.aggro_target(actor.body) == target;
         auto facing = play.behavior_facing(actor.body);
         bool giantCanWindup = true;
         if (giant || highwayman) {
             const auto intent = actor.giant.step(play,actor.body,actor.home,engaged,
-                                                actor.strikeAt.has_value(),highwayman);
+                                                actor.strikeAt.has_value(),highwayman,target);
             giantCanWindup = intent.canWindup;
             if (intent.facing)
                 facing = intent.facing;
@@ -452,7 +486,7 @@ void DangerousEncounters::step(WorldPlay &play) {
                                                   dd::model_body(kind,seconds_at(now)).offset.y,0.F};
             // Casting requires live sight at the start and release. Losing the
             // lane during wind-up cancels, without resetting the cooldown.
-            const bool canCast = spec.bolt && engaged && inReach && !play.player_dead() &&
+            const bool canCast = spec.bolt && engaged && inReach &&
                                  clear_line(play,origin,torso);
             if (spec.bolt && actor.strikeAt && now <= *actor.strikeAt && !canCast)
                 actor.strikeAt.reset();
@@ -463,7 +497,7 @@ void DangerousEncounters::step(WorldPlay &play) {
                 const auto forward = Vec3{std::cos(actor.yaw),0.F,std::sin(actor.yaw)};
                 if (canCast) {
                     const auto direction = normalized(actor.lockedAim-origin);
-                    const auto player = play.player_handle();
+                    const auto player = *target;
                     // Aim is fixed when the telegraph begins. The engine
                     // checks the live player and terrain along the bolt's
                     // flight, so strafing and real cover beat this shot.
@@ -471,28 +505,43 @@ void DangerousEncounters::step(WorldPlay &play) {
                         .velocity = direction * spec.bolt->speed, .lifetime = spec.bolt->lifetime,
                         .color = spec.bolt->color,
                         .light = PointLight{{},spec.bolt->radius,spec.bolt->light}},
-                        [&play, player, boxes = std::array<HitBox, 1>{}]() mutable -> std::span<const HitBox> {
-                            if (play.player_dead())
+                        [&play, player, players = players_, boxes = std::array<HitBox, 1>{}]() mutable
+                            -> std::span<const HitBox> {
+                            if (players) {
+                                const auto active = players();
+                                if (std::ranges::find(active, player) == active.end()) return {};
+                            }
+                            const auto *rider = play.entities().get(player);
+                            if (!rider || !alive(play,player))
                                 return {};
-                            const auto p = play.position();
+                            const auto p = rider->position;
                             boxes[0] = {player,0,{p+Vec3{-.27F,.08F,-.27F}, p+Vec3{.27F,1.61F,.27F}}};
                             return boxes;
                         },
-                        [attacker = actor.body, player, damage = spec.damage, onMiss = attackAvoided_](
+                        [attacker = actor.body, player, damage = spec.damage, onMiss = attackAvoided_,
+                         onPlayerMiss = playerAttackAvoided_, &play, players = players_](
                             const PointHit &hit, EntityRegistry &entities) {
                             if (hit.status == HitStatus::target && hit.entity == player &&
                                 entities.health(player).value_or(0.F) > 0.F)
                                 entities.applyHit(attacker, player, Attribute::health, -damage);
-                            else if (onMiss && resolved_projectile_miss(hit))
-                                onMiss();
+                            else if (resolved_projectile_miss(hit)) {
+                                if (onPlayerMiss && alive(play, player)) {
+                                    const auto active = players();
+                                    if (std::ranges::find(active, player) != active.end()) onPlayerMiss(player);
+                                } else if (onMiss) {
+                                    onMiss();
+                                }
+                            }
                         });
                 } else if (!spec.bolt && engaged && inReach && dot(forward,towards) >= spec.arc &&
                            clear_line(play,origin,torso)) {
-                    (void)play.apply_entity_hit(actor.body, play.player_handle(), Attribute::health, -spec.damage);
-                } else if (!spec.bolt && attackAvoided_ && !play.player_dead()) {
+                    (void)play.apply_entity_hit(actor.body, *target, Attribute::health, -spec.damage);
+                } else if (!spec.bolt && targetAlive && (attackAvoided_ || playerAttackAvoided_)) {
                     const auto sight = play.terrain().solid_ray(origin, normalized(torso-origin), length(torso-origin));
-                    if (sight.status == QueryStatus::complete && !sight.outsideWorld)
-                        attackAvoided_();
+                    if (sight.status == QueryStatus::complete && !sight.outsideWorld) {
+                        if (playerAttackAvoided_) playerAttackAvoided_(*target);
+                        else attackAvoided_();
+                    }
                 }
             }
             if (actor.strikeAt && now >= *actor.strikeAt + kFollowThrough)
@@ -503,19 +552,20 @@ void DangerousEncounters::step(WorldPlay &play) {
                 actor.strikeAt = now + spec.windup + (spec.bolt ? 7U*static_cast<unsigned>(i%3U) : 0U);
                 actor.readyAt = *actor.strikeAt + spec.recovery;
                 actor.lockedAim = torso;
+                actor.strikeTarget = target;
                 if (attackTell_) attackTell_(play,origin,spec.bolt.has_value());
             }
         }
         // One pulse per Shade, not one hit per orbiting shard. The outline
         // drawn below is the same radius, and solid terrain blocks the pulse.
-        if (!actor.swarm || !engaged || play.player_dead() || now < actor.auraReadyAt)
+        if (!actor.swarm || !engaged || now < actor.auraReadyAt)
             continue;
         const auto *swarm = play.entities().get(*actor.swarm);
         const auto delta = feet-body->position;
         if (swarm && std::abs(delta.y) < 1.F &&
             delta.x*delta.x + delta.z*delta.z <= dd::auraRadius*dd::auraRadius &&
             clear_line(play,swarm->position,torso) &&
-            play.apply_entity_hit(actor.body, play.player_handle(), Attribute::health, -dd::auraDamage * (actor.superior ? 1.19F : 1.F)))
+            play.apply_entity_hit(actor.body, *target, Attribute::health, -dd::auraDamage * (actor.superior ? 1.19F : 1.F)))
             actor.auraReadyAt = now+kShadeRearm;
     }
 }
@@ -598,73 +648,106 @@ std::optional<PointLight> DangerousEncounters::cast_light(const WorldPlay &play,
     return closest;
 }
 
+std::optional<EnemyPose> DangerousEncounters::visual_pose(const WorldPlay &play, EntityHandle entity,
+                                                               float renderAlpha) const {
+    for (std::size_t i = 0; i < actorCount_; ++i)
+        if (actors_[i].body == entity)
+            return visual_pose_at(play, i, renderAlpha);
+    return {};
+}
+
+std::optional<EnemyPose> DangerousEncounters::visual_pose_at(const WorldPlay &play, std::size_t i,
+                                                           float renderAlpha) const {
+    const auto &actor = actors_[i];
+    const auto *body = play.entities().get(actor.body);
+    if (!body || !alive(play, actor.body)) return {};
+    const auto &spec = dd::profile(actor.kind);
+    const auto now = play.time();
+    static_assert(static_cast<unsigned>(dd::Mob::highwayman) + 1 == static_cast<unsigned>(EnemyModel::highwayman));
+    EnemyPose pose{
+        .model = static_cast<EnemyModel>(static_cast<unsigned>(actor.kind) + 1U),
+        .origin = body->position,
+        .yaw = std::lerp(actor.previousYaw, actor.yaw, std::clamp(renderAlpha, 0.F, 1.F)),
+        .seconds = actor.inhibited ? seconds_at(actor.inhibitedAt) : seconds_at(now, renderAlpha),
+        .phase = static_cast<float>(i) * 1.43F,
+        .charge = charge_at(actor.strikeAt, now, renderAlpha,
+                           spec.windup + (spec.bolt ? 7U * static_cast<unsigned>(i % 3U) : 0U)),
+        .superior = actor.superior,
+        .frozen = actor.inhibited,
+        .windingUp = actor.strikeAt.has_value(),
+    };
+    if (actor.kind == dd::Mob::giant || actor.kind == dd::Mob::highwayman) {
+        const bool frozenGiant = actor.inhibited && actor.kind == dd::Mob::giant;
+        pose.committed = frozenGiant ? body->position : actor.giant.render_feet(body->position, renderAlpha);
+        pose.walkPhase = frozenGiant ? 0.F : actor.giant.stride(renderAlpha);
+    }
+    if (const auto *swarm = actor.swarm ? play.entities().get(*actor.swarm) : nullptr) {
+        pose.swarm = true;
+        pose.committed = swarm->position;
+        if (!actor.inhibited && play.aggro_target(actor.body)) {
+            const auto remaining = actor.auraReadyAt > now ? actor.auraReadyAt - now : 0U;
+            pose.aura = remaining == 0U ? .62F : std::clamp((static_cast<float>(remaining) - 66.F) / 24.F, 0.F, 1.F);
+            pose.attacking = true;
+        }
+    }
+    return pose;
+}
+
+void DangerousEncounters::append_model(std::vector<DangerousPart> &result, const EnemyPose &pose) {
+    if (pose.model < EnemyModel::nightShade || pose.model > EnemyModel::highwayman) return;
+    const auto kind = static_cast<dd::Mob>(static_cast<unsigned>(pose.model) - 1U);
+    const auto p = pose.origin;
+    const auto yaw = pose.yaw;
+    const auto seconds = pose.seconds;
+    const auto first = result.size();
+    if (dd::shade(kind))
+        append_shade_figure(result, p, yaw, seconds, pose.phase, pose.charge);
+    else if (kind == dd::Mob::giant)
+        draw_giant(result, pose.committed, yaw, seconds, pose.charge, pose.walkPhase);
+    else if (kind == dd::Mob::highwayman)
+        draw_highwayman(result, pose.committed, yaw, pose.charge, pose.walkPhase);
+    else
+        dd::draw_enemy(result, body_part, kind, p, yaw, seconds, pose.charge);
+    if (pose.superior) {
+        const bool large = kind == dd::Mob::giant;
+        const float top = large ? 2.87F : dd::shade(kind)
+            ? 1.95F + .13F * std::sin(seconds * kTau / 2.8F + pose.phase)
+            : dd::model_body(kind, seconds).offset.y + .52F;
+        constexpr Color ochre{.83F,.56F,.28F,1.F}, copper{.40F,.22F,.13F,1.F};
+        for (float side : {-1.F,1.F}) {
+            body_part(result,p,yaw,{-.08F,top-.07F,side*(large ? .46F : .23F)},
+                      large ? Vec3{.28F,.27F,.27F} : Vec3{.12F,.19F,.13F},copper);
+            body_part(result,p,yaw,{-.10F,top+.075F,side*(large ? .49F : .245F)},
+                      large ? Vec3{.20F,.25F,.17F} : Vec3{.085F,.15F,.085F},ochre);
+        }
+    }
+    if (pose.swarm) {
+        if (const auto bolt = dd::profile(kind).bolt) {
+            const auto parts = shade_swarm(pose.committed, seconds, pose.phase, bolt->color);
+            result.insert(result.end(), parts.begin(), parts.end());
+            if (pose.attacking) draw_aura(result, p, bolt->color, pose.aura);
+        }
+    }
+    if (pose.frozen) {
+        for (auto i = first; i < result.size(); ++i) {
+            auto &color = result[i].color;
+            color.r = std::lerp(color.r,.28F,.45F);
+            color.g = std::lerp(color.g,.66F,.45F);
+            color.b = std::lerp(color.b,.89F,.45F);
+        }
+    }
+}
+
 std::vector<DangerousPart> DangerousEncounters::sample(const WorldPlay &play, float renderAlpha) const {
     std::vector<DangerousPart> result;
     if (!play.ready())
         return result;
     result.reserve(actors_.size()*20U + drifters_.size()*3U + 80U);
     const auto now = play.time();
-    const auto seconds = seconds_at(now,renderAlpha);
-    for (std::size_t i = 0; i < actorCount_; ++i) {
-        const auto &actor = actors_[i];
-        const auto kind = actor.kind;
-        const auto *body = play.entities().get(actor.body);
-        if (!body || !alive(play,actor.body))
-            continue;
-        const auto yaw = std::lerp(actor.previousYaw,actor.yaw,std::clamp(renderAlpha,0.F,1.F));
-        const auto &spec = dd::profile(kind);
-        const auto strike = charge_at(actor.strikeAt,now,renderAlpha,
-                                      spec.windup+(spec.bolt ? 7U*static_cast<unsigned>(i%3U) : 0U));
-        const auto phase = static_cast<float>(i)*1.43F;
-        const auto animationSeconds = actor.inhibited ? seconds_at(actor.inhibitedAt) : seconds;
-        const auto first = result.size();
-        if (dd::shade(kind))
-            append_shade_figure(result,body->position,yaw,animationSeconds,phase,strike);
-        else if (kind == dd::Mob::giant)
-            draw_giant(result,actor.inhibited ? body->position : actor.giant.render_feet(body->position,renderAlpha),
-                       yaw,animationSeconds,strike,actor.inhibited ? 0.F : actor.giant.stride(renderAlpha));
-        else if (kind == dd::Mob::highwayman)
-            draw_highwayman(result,actor.giant.render_feet(body->position,renderAlpha),yaw,strike,
-                            actor.giant.stride(renderAlpha));
-        else
-            dd::draw_enemy(result,body_part,kind,body->position,yaw,animationSeconds,strike);
-        if (actor.superior) {
-            // Ridge plates distinguish the grade even before an attack or bar.
-            // Position follows the model's silhouette, not a HUD overlay.
-            const auto p = body->position;
-            const bool large = kind == dd::Mob::giant;
-            const float top = large ? 2.87F : dd::shade(kind)
-                ? 1.95F + .13F*std::sin(animationSeconds*kTau/2.8F+phase)
-                : dd::model_body(kind,animationSeconds).offset.y + .52F;
-            constexpr Color ochre{.83F,.56F,.28F,1.F}, copper{.40F,.22F,.13F,1.F};
-            for (float side : {-1.F,1.F}) {
-                body_part(result,p,yaw,{-.08F,top-.07F,side*(large ? .46F : .23F)},
-                          large ? Vec3{.28F,.27F,.27F} : Vec3{.12F,.19F,.13F},copper);
-                body_part(result,p,yaw,{-.10F,top+.075F,side*(large ? .49F : .245F)},
-                          large ? Vec3{.20F,.25F,.17F} : Vec3{.085F,.15F,.085F},ochre);
-            }
-        }
-        if (const auto *swarm = actor.swarm ? play.entities().get(*actor.swarm) : nullptr) {
-            const auto tint = spec.bolt->color;
-            const auto parts = shade_swarm(swarm->position,animationSeconds,phase,tint);
-            result.insert(result.end(),parts.begin(),parts.end());
-            if (!actor.inhibited && play.aggro_target(actor.body)) {
-                const auto remaining = actor.auraReadyAt > now ? actor.auraReadyAt-now : 0U;
-                // Brief flash on contact, then a dim boundary during rearm.
-                const auto glow = remaining == 0U ? .62F :
-                    std::clamp((static_cast<float>(remaining)-66.F)/24.F,0.F,1.F);
-                draw_aura(result,body->position,tint,glow);
-            }
-        }
-        if (actor.inhibited) {
-            for (auto part = first; part < result.size(); ++part) {
-                auto &color = result[part].color;
-                color.r = std::lerp(color.r,.28F,.45F);
-                color.g = std::lerp(color.g,.66F,.45F);
-                color.b = std::lerp(color.b,.89F,.45F);
-            }
-        }
-    }
+    const auto seconds = seconds_at(now, renderAlpha);
+    for (std::size_t i = 0; i < actorCount_; ++i)
+        if (const auto pose = visual_pose_at(play, i, renderAlpha))
+            append_model(result, *pose);
     if (!pages_)
         return result;
     for (std::size_t i = 0; i < dd::reliquaries.size(); ++i) {

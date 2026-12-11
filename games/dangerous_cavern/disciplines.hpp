@@ -5,6 +5,9 @@
 #include "birch/save_slot.hpp"
 #include "birch/ui_components.hpp"
 
+#include <map>
+#include <memory>
+
 namespace dangerous_cavern {
 
 enum class Discipline : std::uint32_t { ranged = 1, magic, melee };
@@ -85,65 +88,106 @@ inline constexpr auto manaRegenInterval = second / manaPerSecond;
 inline constexpr std::uint32_t wardDuration = 4U*second, primeDuration = 7U*second;
 
 class DisciplineActions {
+    struct State {
+        birch::GrowthTick rangedUntil{}, meleeUntil{}, wardUntil{};
+        std::optional<birch::GrowthTick> wardPulse;
+        bool wardPulseOnBlock{};
+    };
+
   public:
-    DisciplineActions(birch::WorldPlay &play, Discipline discipline)
-        : play_(play), spec_(discipline_spec(discipline)), state_(std::make_shared<State>()) {
-        const auto actor = play_.player_handle();
-        birch::AbilityDefinition definition{id(), spec_.cooldown, birch::AbilityCost{spec_.resource, spec_.cost}};
-        if (is_magic())
-            definition.eligible = [](const birch::EntityRegistry &entities, birch::EntityHandle player) {
-                return !entities.hit_absorb_remaining(player);
-            };
-        const auto start = discipline == Discipline::ranged ? resourceCap / 2U : resourceCap;
-        if (!play_.attach_ability_resource(actor, spec_.resource, {start, resourceCap}) ||
-            !play_.register_ability(definition) || !play_.grant_ability(actor, id()))
-            throw std::logic_error("Could not grant Cavern starting ability and resource");
-        const std::weak_ptr<State> weak = state_;
-        if (!is_magic())
-            play_.on_hit_confirmed([actor, resource = spec_.resource, &play](const birch::EntityRegistry &,
-                    const birch::EntityHitConfirmed &event, birch::GameplayRules::Commands &out) {
-                if (event.target != actor || event.actor == actor ||
-                    event.attribute != birch::Attribute::health || event.appliedDelta >= 0.F)
+    // Each mounted campaign world owns one dispatcher. Recreated actor shells
+    // change the actor record, not the number of handlers registered on that world.
+    class ActorRules {
+        struct Actor {
+            Discipline discipline;
+            std::weak_ptr<State> state;
+        };
+        using Actors = std::map<birch::EntityHandle, Actor>;
+
+      public:
+        explicit ActorRules(birch::WorldPlay &play) : play_(play), actors_(std::make_shared<Actors>()) {
+            using namespace birch;
+            const std::weak_ptr<Actors> weak = actors_;
+            play.on_hit_confirmed([weak, &play](const EntityRegistry &, const EntityHitConfirmed &event,
+                                                GameplayRules::Commands &out) {
+                if (event.actor == event.target || event.attribute != Attribute::health || event.appliedDelta >= 0.F)
                     return;
-                out.emplace_back([actor, resource, &play](birch::EntityRegistry &) {
-                    const auto pool = play.ability_resource(actor, resource);
+                const auto actors = weak.lock();
+                if (!actors)
+                    return;
+                const auto actor = actors->find(event.target);
+                if (actor == actors->end() || actor->second.discipline == Discipline::magic ||
+                    actor->second.state.expired())
+                    return;
+                const auto resource = discipline_spec(actor->second.discipline).resource;
+                out.emplace_back([&play, target = event.target, resource](EntityRegistry &) {
+                    const auto pool = play.ability_resource(target, resource);
                     if (pool && pool->current)
-                        (void)play.spend_ability_resource(actor, resource, std::min(pool->current, damageLoss));
+                        (void)play.spend_ability_resource(target, resource, std::min(pool->current, damageLoss));
                 });
             });
-        if (discipline == Discipline::melee)
-            play_.on_hit_absorbed([actor, resource = spec_.resource, &play](const birch::EntityRegistry &,
-                    const birch::HitAbsorbed &event, birch::GameplayRules::Commands &out) {
-                if (event.target == actor && event.actor != actor)
-                    out.emplace_back([actor, resource, &play](birch::EntityRegistry &) {
-                        (void)play.restore_ability_resource(actor, resource, avoidanceGain);
-                    });
-            });
-        play_.on_hit_absorbed([weak, actor, &play](const birch::EntityRegistry &,
-                    const birch::HitAbsorbed &event, birch::GameplayRules::Commands &out) {
-            if (event.target == actor)
-                if (const auto state = weak.lock())
-                    out.emplace_back([state, tick = play.time()](birch::EntityRegistry &) {
-                        if (tick > state->wardUntil || !state->wardUntil)
+            play.on_hit_absorbed([weak, &play](const EntityRegistry &, const HitAbsorbed &event,
+                                               GameplayRules::Commands &out) {
+                const auto actors = weak.lock();
+                if (!actors)
+                    return;
+                const auto actor = actors->find(event.target);
+                if (actor == actors->end())
+                    return;
+                if (const auto state = actor->second.state.lock()) {
+                    const bool avoided = actor->second.discipline == Discipline::melee && event.actor != event.target;
+                    out.emplace_back([state, &play, target = event.target, tick = play.time(), avoided](EntityRegistry &) {
+                        if (avoided)
+                            (void)play.restore_ability_resource(target, discipline_spec(Discipline::melee).resource,
+                                                                avoidanceGain);
+                        if (!state->wardUntil || tick > state->wardUntil)
                             return;
                         state->wardUntil = 0;
                         state->wardPulse = tick;
                         state->wardPulseOnBlock = true;
                     });
-        });
-        play_.on_ability_committed([weak, actor, discipline, ability = id()](const birch::EntityRegistry &,
-                const birch::AbilityCommitted &event, birch::GameplayRules::Commands &out) {
-            if (event.actor != actor || event.id != ability)
-                return;
-            if (const auto state = weak.lock())
-                out.emplace_back([state, event, discipline](birch::EntityRegistry &entities) {
-                    apply(*state, discipline, event.actor, event.tick, entities);
-                });
-        });
-    }
+                }
+            });
+            play.on_ability_committed([weak](const EntityRegistry &, const AbilityCommitted &event,
+                                             GameplayRules::Commands &out) {
+                const auto actors = weak.lock();
+                if (!actors)
+                    return;
+                const auto actor = actors->find(event.actor);
+                if (actor == actors->end() || event.id.value != static_cast<std::uint32_t>(actor->second.discipline))
+                    return;
+                if (const auto state = actor->second.state.lock())
+                    out.emplace_back([state, event, discipline = actor->second.discipline](EntityRegistry &entities) {
+                        apply(*state, discipline, event.actor, event.tick, entities);
+                    });
+            });
+        }
+        ActorRules(const ActorRules &) = delete;
+        ActorRules &operator=(const ActorRules &) = delete;
+
+      private:
+        friend class DisciplineActions;
+
+        void bind(birch::EntityHandle actor, Discipline discipline, const std::shared_ptr<State> &state) {
+            std::erase_if(*actors_, [this](const auto &entry) {
+                return entry.second.state.expired() || !play_.entity_alive(entry.first);
+            });
+            actors_->insert_or_assign(actor, Actor{discipline, state});
+        }
+
+        birch::WorldPlay &play_;
+        std::shared_ptr<Actors> actors_;
+    };
+
+    DisciplineActions(birch::WorldPlay &play, Discipline discipline)
+        : DisciplineActions(play, play.player_handle(), discipline, nullptr) {}
+    DisciplineActions(birch::WorldPlay &play, birch::EntityHandle actor, Discipline discipline)
+        : DisciplineActions(play, actor, discipline, nullptr) {}
+    DisciplineActions(birch::WorldPlay &play, birch::EntityHandle actor, Discipline discipline, ActorRules &rules)
+        : DisciplineActions(play, actor, discipline, &rules) {}
 
     void enable_dev_items(std::array<std::string_view, 3> ids) {
-        const auto actor = play_.player_handle();
+        const auto actor = actor_;
         const std::weak_ptr<State> weak = state_;
         play_.on_item_used([weak, actor, ids, &play = play_](const birch::EntityRegistry &,
                 const birch::ItemUsed &event, birch::GameplayRules::Commands &out) {
@@ -164,7 +208,7 @@ class DisciplineActions {
         return {static_cast<std::uint32_t>(spec_.id)};
     }
     [[nodiscard]] birch::AbilityRequest request() const noexcept {
-        return {play_.player_handle(), id()};
+        return {actor_, id()};
     }
     [[nodiscard]] std::string_view ability_name() const noexcept { return spec_.ability; }
     [[nodiscard]] bool is_magic() const noexcept { return spec_.id == Discipline::magic; }
@@ -172,23 +216,30 @@ class DisciplineActions {
     [[nodiscard]] std::string_view ability_detail() const noexcept { return spec_.detail; }
     [[nodiscard]] const DisciplineSpec &spec() const noexcept { return spec_; }
     [[nodiscard]] std::optional<birch::AbilityResource> resource() const noexcept {
-        return play_.ability_resource(play_.player_handle(), spec_.resource);
+        return play_.ability_resource(actor_, spec_.resource);
     }
     // Real committed misses are reported once by the authored attack, not by
     // proximity, animation, or the continuous Shade contact field.
     void on_attack_avoided() {
         if (!is_magic())
-            (void)play_.restore_ability_resource(play_.player_handle(), spec_.resource, avoidanceGain);
+            (void)play_.restore_ability_resource(actor_, spec_.resource, avoidanceGain);
     }
     [[nodiscard]] birch_demo::DangerousItems::WandCastPolicy wand_cast_policy() const {
-        if (!is_magic())
-            return {};
-        const auto resourceId = spec_.resource;
-        return birch_demo::DangerousItems::WandCastPolicy{
+        return is_magic() ? wand_cast_policy(false) : birch_demo::DangerousItems::WandCastPolicy{};
+    }
+
+    [[nodiscard]] static birch_demo::DangerousItems::WandCastPolicy wand_cast_policy_for_actors() {
+        return wand_cast_policy(true);
+    }
+
+  private:
+    [[nodiscard]] static birch_demo::DangerousItems::WandCastPolicy wand_cast_policy(bool allowUnmetered) {
+        const auto resourceId = discipline_spec(Discipline::magic).resource;
+        return {
             .deferReleaseSound = true,
-            .canLaunch = [resourceId](const birch::WorldPlay &play, birch::EntityHandle actor) {
+            .canLaunch = [resourceId, allowUnmetered](const birch::WorldPlay &play, birch::EntityHandle actor) {
                 const auto pool = play.ability_resource(actor, resourceId);
-                return pool && pool->current >= wandManaPerBolt;
+                return pool ? pool->current >= wandManaPerBolt : allowUnmetered;
             },
             .onLaunched = [resourceId](birch::WorldPlay &play, birch::EntityHandle actor, birch::Vec3 origin,
                                        const std::optional<birch_demo::DangerousWeaponVariant> &variant) {
@@ -201,6 +252,7 @@ class DisciplineActions {
             },
         };
     }
+  public:
     [[nodiscard]] bool allows_primary(birch_demo::DangerousItem item) const noexcept {
         if (!is_magic() || item != birch_demo::DangerousItem::wand)
             return true;
@@ -211,18 +263,18 @@ class DisciplineActions {
         if (!is_magic()) return;
         const auto now = play_.time();
         if (now > lastRecovery_ && now % manaRegenInterval == 0) {
-            play_.restore_ability_resource(play_.player_handle(), spec_.resource, 1U);
+            play_.restore_ability_resource(actor_, spec_.resource, 1U);
             lastRecovery_ = now;
         }
     }
     [[nodiscard]] std::optional<float> cooldown_fraction() const noexcept {
-        const auto current = play_.ability_status(play_.player_handle(), id());
+        const auto current = play_.ability_status(actor_, id());
         if (!current || !current->remainingTicks)
             return {};
         return static_cast<float>(current->remainingTicks) / static_cast<float>(spec_.cooldown);
     }
     [[nodiscard]] birch::GrowthTick active_remaining() const noexcept {
-        if (play_.player_dead())
+        if (play_.entity_dead(actor_))
             return 0;
         return active_remaining(spec_.id);
     }
@@ -242,7 +294,7 @@ class DisciplineActions {
     }
     struct WardPulse { float phase, gain; };
     [[nodiscard]] WardPulse ward_pulse(float alpha) const noexcept {
-        if (play_.player_dead() || !state_->wardPulse || play_.time() < *state_->wardPulse)
+        if (play_.entity_dead(actor_) || !state_->wardPulse || play_.time() < *state_->wardPulse)
             return {};
         const auto elapsed = static_cast<float>(play_.time() - *state_->wardPulse) + std::clamp(alpha,0.F,1.F);
         const float duration = state_->wardPulseOnBlock ? 40.F : 72.F;
@@ -255,7 +307,7 @@ class DisciplineActions {
         return active_remaining(Discipline::melee) ? birch::HitProcs::criticalMultiplier : 1.F;
     }
     void reset_on_death() noexcept {
-        if (play_.player_dead())
+        if (play_.entity_dead(actor_))
             *state_ = {};
     }
     [[nodiscard]] birch_demo::DangerousItems::AttackModifier next_attack(birch_demo::DangerousItem kind) {
@@ -280,12 +332,40 @@ class DisciplineActions {
         }
         return {};
     }
+    // The engine has already moved resource values, ability cooldowns and hit absorption.
+    // Rebase the remaining Cavern weapon primes to the destination's fixed clock.
+    void transfer_armed_to(DisciplineActions &target) const noexcept {
+        const auto remaining = [this](birch::GrowthTick until) {
+            return until > play_.time() ? until - play_.time() : 0U;
+        };
+        const auto targetTime = target.play_.time();
+        target.state_->rangedUntil = targetTime + remaining(state_->rangedUntil);
+        target.state_->meleeUntil = targetTime + remaining(state_->meleeUntil);
+        target.state_->wardUntil = targetTime + remaining(state_->wardUntil);
+    }
+
   private:
-    struct State {
-        birch::GrowthTick rangedUntil{}, meleeUntil{}, wardUntil{};
-        std::optional<birch::GrowthTick> wardPulse;
-        bool wardPulseOnBlock{};
-    };
+    DisciplineActions(birch::WorldPlay &play, birch::EntityHandle actor, Discipline discipline, ActorRules *rules)
+        : play_(play), actor_(actor), spec_(discipline_spec(discipline)), state_(std::make_shared<State>()) {
+        if (rules && &rules->play_ != &play)
+            throw std::invalid_argument("Cavern ability dispatcher belongs to a different world");
+        birch::AbilityDefinition definition{id(), spec_.cooldown, birch::AbilityCost{spec_.resource, spec_.cost}};
+        if (is_magic())
+            definition.eligible = [](const birch::EntityRegistry &entities, birch::EntityHandle player) {
+                return !entities.hit_absorb_remaining(player);
+            };
+        const auto start = discipline == Discipline::ranged ? resourceCap / 2U : resourceCap;
+        if ((!play_.has_ability_definition(id()) && !play_.register_ability(definition)) ||
+            !play_.attach_ability_resource(actor_, spec_.resource, {start, resourceCap}) ||
+            !play_.grant_ability(actor_, id()))
+            throw std::logic_error("Could not grant Cavern starting ability and resource");
+        if (!rules) {
+            ownedRules_ = std::make_unique<ActorRules>(play_);
+            rules = ownedRules_.get();
+        }
+        rules->bind(actor_, discipline, state_);
+    }
+
     static void apply(State &state, Discipline discipline, birch::EntityHandle actor,
                       birch::GrowthTick tick, birch::EntityRegistry &entities) {
         if (discipline == Discipline::magic) {
@@ -302,17 +382,19 @@ class DisciplineActions {
     }
 
     [[nodiscard]] birch::GrowthTick active_remaining(Discipline discipline) const noexcept {
-        if (play_.player_dead())
+        if (play_.entity_dead(actor_))
             return 0;
         const auto tick = play_.time();
         if (discipline == Discipline::magic)
-            return tick < state_->wardUntil ? play_.entities().hit_absorb_remaining(play_.player_handle()) : 0;
+            return tick < state_->wardUntil ? play_.entities().hit_absorb_remaining(actor_) : 0;
         const auto until = discipline == Discipline::melee ? state_->meleeUntil : state_->rangedUntil;
         return tick < until ? until - tick : 0;
     }
 
     birch::WorldPlay &play_;
+    birch::EntityHandle actor_;
     const DisciplineSpec &spec_;
+    std::unique_ptr<ActorRules> ownedRules_;
     std::shared_ptr<State> state_;
     birch::GrowthTick lastRecovery_{};
 };

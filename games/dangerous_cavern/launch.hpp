@@ -12,18 +12,27 @@
 #include <string_view>
 
 namespace dangerous_cavern {
-inline bool player_attack_damage(const birch::WorldPlay &play,const birch::EntityHitConfirmed &hit) noexcept {
-    return hit.actor==play.player_handle() && hit.attribute==birch::Attribute::health &&
+inline bool actor_attack_damage(birch::EntityHandle actor, const birch::EntityHitConfirmed &hit) noexcept {
+    return hit.actor == actor && hit.attribute == birch::Attribute::health &&
            hit.appliedDelta<0.F;
 }
 
+inline bool player_attack_damage(const birch::WorldPlay &play, const birch::EntityHitConfirmed &hit) noexcept {
+    return actor_attack_damage(play.player_handle(), hit);
+}
+
 // One Cavern XP rule for every zone; callers identify the local enemies.
-inline void queue_combat_experience(const birch::WorldPlay &play,bool eligible,
+inline void queue_combat_experience(birch::EntityHandle actor, bool eligible,
                                     const birch::EntityHitConfirmed &hit,birch::GameplayRules::Commands &out) {
-    if (eligible && player_attack_damage(play,hit))
-        out.emplace_back([player=hit.actor,amount=-hit.appliedDelta](birch::EntityRegistry &entities) {
-            (void)entities.changeAttribute(player,birch::Attribute::experience,amount);
+    if (eligible && actor_attack_damage(actor, hit))
+        out.emplace_back([actor,amount=-hit.appliedDelta](birch::EntityRegistry &entities) {
+            (void)entities.changeAttribute(actor,birch::Attribute::experience,amount);
         });
+}
+
+inline void queue_combat_experience(const birch::WorldPlay &play, bool eligible,
+                                    const birch::EntityHitConfirmed &hit, birch::GameplayRules::Commands &out) {
+    queue_combat_experience(play.player_handle(), eligible, hit, out);
 }
 
 inline void award_combat_experience(birch::WorldPlay &play,

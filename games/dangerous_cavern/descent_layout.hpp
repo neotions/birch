@@ -22,10 +22,21 @@ inline constexpr std::array routes{
 };
 inline constexpr auto wheel=at(136,30,98);
 inline constexpr auto exit=at(24,73,83);
+inline constexpr auto exitThreshold = exit + Vec3{0,1.25F,0};
 inline constexpr auto bossReturn=at(178,22,62);
 inline constexpr auto seal=at(163,22,67);
 inline constexpr Box gate{164,22,63,165,30,72};
 inline constexpr Box boss{165,22,54,190,39,81};
+inline std::vector<birch::VoxelEdit> open_seal_edits(const birch::WorldDefinition &definition) {
+    std::vector<birch::VoxelEdit> edits;
+    for (int y=gate.y0;y<gate.y1;++y)
+        for (int z=gate.z0;z<gate.z1;++z)
+            for (int x=gate.x0;x<gate.x1;++x) {
+                const CellCoord cell{x,y,z};
+                edits.push_back({cell,0,definition.material(cell)});
+            }
+    return edits;
+}
 // The visible lower fall is held at its stone lip, not removed from the map.
 inline constexpr auto waterGate=[] {
     std::array<CellCoord,12> cells{};
