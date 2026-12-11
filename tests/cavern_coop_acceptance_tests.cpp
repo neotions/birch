@@ -295,6 +295,108 @@ int main(int argc, char **argv) {
     if (role == "client")
         return run_client_child(port, inv, peer);
 
+    // Dedicated focused test: non-blocking connect/poll_frame, actual movement displacement,
+    // out-of-order / stale-visit / stale-gen input rejection, menu neutralization, and fixed zoneOrigin!
+    {
+        birch_demo::DemoWorldPlay brookNb(birch_demo::WorldMode::mini, nullptr,
+                                          birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));
+        await_ready(brookNb);
+        CavernCoopSession nbCoop(brookNb, nullptr, find_bonus_seed());
+        const auto nbInv = nbCoop.issue_party_invite(2, 7200);
+        SessionLoopbackServer nbServer(
+            nbCoop.scheduler(),
+            [&](std::uint64_t tok, const std::string &name) { return nbCoop.join_party(tok, name); },
+            [&](SessionId sid) { return nbCoop.build_wire_snapshot(sid); },
+            [&](SessionId sid, std::uint32_t seq, std::span<const std::byte> p) {
+                nbCoop.apply_actor_input(sid, seq, p);
+            });
+        if (!nbServer.listen(0)) {
+            std::cerr << "FAIL: non-blocking test server listen\n";
+            return 1;
+        }
+
+        SessionLoopbackClient nbA, nbB;
+        if (!nbA.connect_nonblocking("127.0.0.1", nbServer.port()) ||
+            !nbB.connect_nonblocking("127.0.0.1", nbServer.port()) ||
+            !nbA.enqueue_join(nbInv.token, "AliceNB") ||
+            !nbB.enqueue_join(nbInv.token, "BobNB")) {
+            std::cerr << "FAIL: non-blocking connect/enqueue_join\n";
+            return 1;
+        }
+
+        std::optional<ControlGrant> gA, gB;
+        std::optional<CavernPublicProjection> snapA;
+        const auto pumpBoth = [&](int steps) {
+            for (int i = 0; i < steps; ++i) {
+                nbA.pump_io();
+                nbB.pump_io();
+                nbServer.pump_and_step([&](birch::GrowthTick) { nbCoop.step_worlds(); }, true, true);
+                nbA.pump_io();
+                nbB.pump_io();
+                while (auto f = nbA.poll_frame()) {
+                    if (f->type == kMsgControlGrant) gA = decode_control_grant(f->body);
+                    else if (f->type == kMsgGameSnapshot) {
+                        if (auto w = decode_game_snapshot(f->body))
+                            snapA = decode_cavern_public(w->publicPayload);
+                    }
+                }
+                while (auto f = nbB.poll_frame()) {
+                    if (f->type == kMsgControlGrant) gB = decode_control_grant(f->body);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+
+        pumpBoth(40);
+        if (!gA || !gB || !snapA || snapA->actors.size() != 2U) {
+            std::cerr << "FAIL: non-blocking handshake/2-actor pose replication\n";
+            return 1;
+        }
+        const auto originBefore = snapA->zoneOrigin;
+        birch::Vec3 posBefore{};
+        for (const auto &a : snapA->actors)
+            if (a.actorId == gA->actorId) posBefore = a.position;
+
+        // 1. Move forward (yaw=0 -> -Z) and verify actual authoritative displacement + fixed zoneOrigin!
+        (void)nbA.enqueue_actor_input({gA->controlGeneration, gA->visit, 1,
+                                       encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, false})});
+        pumpBoth(25);
+        birch::Vec3 posMoved{};
+        for (const auto &a : snapA->actors)
+            if (a.actorId == gA->actorId) posMoved = a.position;
+        if (!(posMoved.z < posBefore.z - 0.2F) ||
+            std::abs(snapA->zoneOrigin.x - originBefore.x) > 1.e-4F ||
+            std::abs(snapA->zoneOrigin.z - originBefore.z) > 1.e-4F) {
+            std::cerr << "FAIL: expected authoritative -Z displacement & fixed zoneOrigin\n";
+            return 1;
+        }
+
+        // 2. Neutralize via menuOpen=true (even with forward=1.F!) + send stale seq/visit/gen inputs.
+        (void)nbA.enqueue_actor_input({gA->controlGeneration, gA->visit, 2,
+                                       encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, true})});
+        // Out-of-order seq=1, stale visit, and stale controlGeneration must be ignored!
+        (void)nbA.enqueue_actor_input({gA->controlGeneration, gA->visit, 1,
+                                       encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, false})});
+        (void)nbA.enqueue_actor_input({gA->controlGeneration, VisitId{99, 99}, 3,
+                                       encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, false})});
+        (void)nbA.enqueue_actor_input({gA->controlGeneration + 99, gA->visit, 4,
+                                       encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, false})});
+        pumpBoth(10);
+        birch::Vec3 posNeutralStart{};
+        for (const auto &a : snapA->actors)
+            if (a.actorId == gA->actorId) posNeutralStart = a.position;
+        pumpBoth(20);
+        birch::Vec3 posNeutralEnd{};
+        for (const auto &a : snapA->actors)
+            if (a.actorId == gA->actorId) posNeutralEnd = a.position;
+        if (std::abs(posNeutralEnd.z - posNeutralStart.z) > 1.e-4F) {
+            std::cerr << "FAIL: menuOpen/stale-input neutralization failed\n";
+            return 1;
+        }
+        std::cout << "[Non-Blocking Client + Movement/Coalescing] PASS | dz=" << (posMoved.z - posBefore.z)
+                  << " menu_drift=" << std::abs(posNeutralEnd.z - posNeutralStart.z) << '\n';
+    }
+
     // Real two-process Windows loopback Dangerous Cavern 0.2.0 Package C acceptance suite!
     birch_demo::DemoWorldPlay brookWorld(birch_demo::WorldMode::mini, nullptr,
                                          birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));

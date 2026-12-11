@@ -125,6 +125,7 @@ class SessionLoopbackClient {
     [[nodiscard]] std::optional<WireFrame> recv_frame(int timeoutMs = 2000);
 
     // Non-blocking client seam for interactive SDL/Vulkan render loops (never blocks).
+    [[nodiscard]] bool connect_nonblocking(std::string_view host, std::uint16_t port);
     [[nodiscard]] bool set_nonblocking(bool enabled);
     [[nodiscard]] bool enqueue_join(std::uint64_t inviteToken, std::string_view displayName);
     [[nodiscard]] bool enqueue_resume(SessionId session, std::uint64_t resumeToken);
@@ -133,6 +134,7 @@ class SessionLoopbackClient {
     void pump_io();
     [[nodiscard]] std::optional<WireFrame> poll_frame();
     [[nodiscard]] bool is_connected() const noexcept;
+    [[nodiscard]] bool is_connecting() const noexcept;
     [[nodiscard]] std::size_t pending_tx_bytes() const noexcept;
     [[nodiscard]] std::size_t pending_rx_frames() const noexcept;
 

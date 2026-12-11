@@ -191,6 +191,7 @@ struct CavernPublicProjection {
     std::uint64_t snapshotRevision{};
     birch::net::VisitId visit{};
     CoopZone zone{CoopZone::birch_brook};
+    birch::Vec3 zoneOrigin{};
     birch::Vec3 guardianPos{};
     float guardianHp{};
     float guardianMaxHp{60.F};
@@ -216,8 +217,11 @@ struct CavernPrivateProjection {
 
 [[nodiscard]] inline std::vector<std::byte> encode_cavern_public(const CavernPublicProjection &pub) {
     std::vector<std::byte> out;
-    out.reserve(64 + pub.actors.size() * 48);
+    out.reserve(80 + pub.actors.size() * 48);
     out.push_back(static_cast<std::byte>(static_cast<std::uint8_t>(pub.zone)));
+    coop_wire::put_f32(out, pub.zoneOrigin.x);
+    coop_wire::put_f32(out, pub.zoneOrigin.y);
+    coop_wire::put_f32(out, pub.zoneOrigin.z);
     coop_wire::put_f32(out, pub.guardianPos.x);
     coop_wire::put_f32(out, pub.guardianPos.y);
     coop_wire::put_f32(out, pub.guardianPos.z);
@@ -249,16 +253,20 @@ struct CavernPrivateProjection {
 }
 
 [[nodiscard]] inline std::optional<CavernPublicProjection> decode_cavern_public(std::span<const std::byte> b) {
-    if (b.size() < 43) return std::nullopt;
+    if (b.size() < 55) return std::nullopt;
     std::size_t off = 0;
     CavernPublicProjection out;
     out.zone = static_cast<CoopZone>(std::to_integer<std::uint8_t>(b[off++]));
+    const auto ox = coop_wire::get_f32(b, off);
+    const auto oy = coop_wire::get_f32(b, off);
+    const auto oz = coop_wire::get_f32(b, off);
     const auto gx = coop_wire::get_f32(b, off);
     const auto gy = coop_wire::get_f32(b, off);
     const auto gz = coop_wire::get_f32(b, off);
     const auto ghp = coop_wire::get_f32(b, off);
     const auto gmax = coop_wire::get_f32(b, off);
-    if (!gx || !gy || !gz || !ghp || !gmax || off >= b.size()) return std::nullopt;
+    if (!ox || !oy || !oz || !gx || !gy || !gz || !ghp || !gmax || off >= b.size()) return std::nullopt;
+    out.zoneOrigin = {*ox, *oy, *oz};
     out.guardianPos = {*gx, *gy, *gz};
     out.guardianHp = *ghp;
     out.guardianMaxHp = *gmax;
@@ -364,11 +372,11 @@ class CavernCoopSession {
             st.session = adm.grant->session;
             st.displayName = displayName;
             st.bagCapacity = bagCapacity;
-            const float xOff = (actorId == 1) ? -1.4F : 1.4F;
-            st.brookPos = birchBrook_.position() + birch::Vec3{xOff, 0.F, 0.F};
+            const float xOff = (actorId == 1) ? -2.2F : 2.2F;
+            st.brookPos = birchBrook_.position() + birch::Vec3{xOff, 0.F, 1.5F};
             st.wrensPos = (wrensShelf_ ? wrensShelf_->position() : birchBrook_.position()) +
-                          birch::Vec3{xOff, 0.F, 0.F};
-            st.yaw = -1.57079633F;
+                          birch::Vec3{xOff, 0.F, 1.5F};
+            st.yaw = (actorId == 1) ? 0.85F : -0.85F; // Face each other across the clearing & toward portal.
             st.lastInputTick = scheduler_.simulation_tick();
             if (birchBrook_.ready())
                 st.brookHandle = birchBrook_.spawn_mortal_entity(st.brookPos, {0.F, 100.F, 100.F});
@@ -448,10 +456,12 @@ class CavernCoopSession {
         const auto *ch = rewards_.chest(0);
         const float hp = guardian_hp();
         const birch::Vec3 wrensOrigin = wrensShelf_ ? wrensShelf_->position() : birchBrook_.position();
+        const birch::Vec3 activeOrigin = (zone_ == CoopZone::birch_brook) ? birchBrook_.position() : wrensOrigin;
         CavernPublicProjection out{
             scheduler_.snapshot_revision(),
             scheduler_.visit(),
             zone_,
+            activeOrigin,
             wrensOrigin + birch::Vec3{0.F, 0.F, -5.5F},
             hp,
             guardianMaxHp_,

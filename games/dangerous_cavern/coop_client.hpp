@@ -219,8 +219,9 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
 
     std::uint32_t inputSeq = 0;
     std::uint64_t nextReqId = 1;
-    float localYaw = -1.57079633F;
-    float localPitch = 0.05F;
+    float localYaw = 0.F;
+    bool initializedYaw = false;
+    float localPitch = 0.02F;
     bool escMenuOpen = false;
     std::size_t escCursor = 0;
     bool windowFocused = true;
@@ -228,11 +229,13 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
     Clock::time_point feedbackUntil{};
     Clock::time_point phaseStarted = Clock::now();
     Clock::time_point lastResumeAttempt{};
+    std::map<std::uint64_t, Clock::time_point> pendingCmdSentAt{};
+    double lastConfirmMs = 0.0;
 
     auto beginConnect = [&]() -> bool {
-        if (!client.connect_to(parsedInvite->host, parsedInvite->port))
+        // Non-blocking TCP connect so the SDL/Vulkan render loop & Esc/Cancel never freeze.
+        if (!client.connect_nonblocking(parsedInvite->host, parsedInvite->port))
             return false;
-        (void)client.set_nonblocking(true);
         if (grant) {
             return client.enqueue_resume(grant->session, grant->resumeProof.token);
         }
@@ -355,6 +358,13 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                             feedbackBanner.clear();
                         }
                         if (grant) grant->visit = wire->visit;
+                        if (!initializedYaw && grant) {
+                            for (const auto &a : pub->actors)
+                                if (a.actorId == grant->actorId) {
+                                    localYaw = a.yaw;
+                                    initializedYaw = true;
+                                }
+                        }
                         pubSnap = std::move(*pub);
                         privSnap = *priv;
                         if (phase == Phase::loading) {
@@ -365,6 +375,15 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
                 }
             } else if (frame->type == kMsgGameReceipt) {
                 if (const auto r = decode_game_receipt(frame->body)) {
+                    if (const auto sentIt = pendingCmdSentAt.find(r->requestId.value);
+                        sentIt != pendingCmdSentAt.end()) {
+                        lastConfirmMs = static_cast<double>(
+                                            std::chrono::duration_cast<std::chrono::microseconds>(
+                                                Clock::now() - sentIt->second)
+                                                .count()) /
+                                        1000.0;
+                        pendingCmdSentAt.erase(sentIt);
+                    }
                     // Never flash hit/loot confirmation twice when a receipt is replayed!
                     if (!r->replayed && flashedReceipts.insert(r->requestId.value).second) {
                         if (r->status == CommandStatus::committed) {
@@ -424,29 +443,35 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
             });
 
             if (wantAttack && pubSnap->zone == CoopZone::wrens_shelf && pubSnap->guardianAlive) {
+                const auto rid = nextReqId++;
+                pendingCmdSentAt[rid] = Clock::now();
                 (void)client.enqueue_command({
                     static_cast<std::uint16_t>(CoopCommand::attack_guardian),
-                    CommandRequestId{nextReqId++},
+                    CommandRequestId{rid},
                     grant->controlGeneration,
                     grant->visit,
                     encode_attack_intent(CoopWeaponKind::cleaver),
                 });
             }
             if (wantInteract && pubSnap->zone == CoopZone::wrens_shelf && pubSnap->roomClear) {
+                const auto rid = nextReqId++;
+                pendingCmdSentAt[rid] = Clock::now();
                 const auto cmd = !pubSnap->chestOpened ? CoopCommand::open_chest : CoopCommand::claim_chest_bonus;
                 (void)client.enqueue_command({
                     static_cast<std::uint16_t>(cmd),
-                    CommandRequestId{nextReqId++},
+                    CommandRequestId{rid},
                     grant->controlGeneration,
                     grant->visit,
                     encode_chest_payload(0),
                 });
             }
             if (wantTravel) {
+                const auto rid = nextReqId++;
+                pendingCmdSentAt[rid] = Clock::now();
                 const auto dest = pubSnap->zone == CoopZone::birch_brook ? CoopZone::wrens_shelf : CoopZone::birch_brook;
                 (void)client.enqueue_command({
                     static_cast<std::uint16_t>(CoopCommand::opt_in_travel),
-                    CommandRequestId{nextReqId++},
+                    CommandRequestId{rid},
                     grant->controlGeneration,
                     grant->visit,
                     encode_travel_payload(dest),
@@ -490,7 +515,8 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
         }
 
         DrawList world;
-        coop_client_detail::build_zone_geometry(world, pubSnap->zone, {selfPos.x, selfPos.y, selfPos.z});
+        // Anchor zone geometry to the fixed host-replicated zoneOrigin (NOT selfPos!).
+        coop_client_detail::build_zone_geometry(world, pubSnap->zone, pubSnap->zoneOrigin);
 
         // Render remote player figure(s) distinctly so both windows clearly see each other!
         for (const auto &a : pubSnap->actors) {
@@ -590,6 +616,11 @@ inline CoopClientExit run_coop_client(birch::Renderer &renderer, const CoopClien
         if (launch.maxFrames > 0 && renderedFrames >= launch.maxFrames) {
             if (!launch.capturePath.empty())
                 renderer.capture(launch.capturePath);
+            std::cout << "[Localhost Co-op Client] name=" << launch.displayName
+                      << " frames=" << renderedFrames
+                      << " tx_q_bytes=" << client.pending_tx_bytes()
+                      << " rx_q_frames=" << client.pending_rx_frames()
+                      << " last_confirm_ms=" << lastConfirmMs << '\n';
             setMouseGrab(false);
             client.disconnect();
             return {false, {}};

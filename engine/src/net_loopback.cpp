@@ -542,6 +542,7 @@ struct SessionLoopbackClient::Impl {
     FrameStreamWriter tx{kMaxPeerTxBytes};
     std::deque<WireFrame> rxQueue{};
     bool nonblocking{false};
+    bool connecting{false};
 };
 
 SessionLoopbackClient::SessionLoopbackClient() : impl_(new Impl{}) { ensure_wsa(); }
@@ -569,7 +570,37 @@ bool SessionLoopbackClient::connect_to(std::string_view host, std::uint16_t port
     BOOL nodelay = TRUE;
     setsockopt(impl_->sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof(nodelay));
     impl_->nonblocking = false;
+    impl_->connecting = false;
     return true;
+}
+
+bool SessionLoopbackClient::connect_nonblocking(std::string_view host, std::uint16_t port) {
+    disconnect();
+    impl_->sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (impl_->sock == INVALID_SOCKET)
+        return false;
+    configure_nonblocking(impl_->sock);
+    impl_->nonblocking = true;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    const std::string hostStr(host);
+    if (inet_pton(AF_INET, hostStr.c_str(), &addr.sin_addr) != 1) {
+        disconnect();
+        return false;
+    }
+    const int rc = connect(impl_->sock, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
+    if (rc == 0) {
+        impl_->connecting = false;
+        return true;
+    }
+    const int err = WSAGetLastError();
+    if (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS) {
+        impl_->connecting = true;
+        return true;
+    }
+    disconnect();
+    return false;
 }
 
 void SessionLoopbackClient::disconnect() {
@@ -580,6 +611,7 @@ void SessionLoopbackClient::disconnect() {
         impl_->tx = FrameStreamWriter{kMaxPeerTxBytes};
         impl_->rxQueue.clear();
         impl_->nonblocking = false;
+        impl_->connecting = false;
     }
 }
 
@@ -618,6 +650,30 @@ bool SessionLoopbackClient::enqueue_actor_input(const ActorInputWire &input) {
 void SessionLoopbackClient::pump_io() {
     if (!impl_ || impl_->sock == INVALID_SOCKET)
         return;
+    // Complete in-progress non-blocking TCP connect without blocking the render thread.
+    if (impl_->connecting) {
+        fd_set wfds, efds;
+        FD_ZERO(&wfds);
+        FD_ZERO(&efds);
+        FD_SET(impl_->sock, &wfds);
+        FD_SET(impl_->sock, &efds);
+        timeval tv{0, 0};
+        const int ready = select(0, nullptr, &wfds, &efds, &tv);
+        if (ready < 0 || (ready > 0 && FD_ISSET(impl_->sock, &efds))) {
+            disconnect();
+            return;
+        }
+        if (ready == 0 || !FD_ISSET(impl_->sock, &wfds))
+            return; // Still connecting; keep UI responsive.
+        int soErr = 0;
+        int errLen = sizeof(soErr);
+        if (getsockopt(impl_->sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&soErr), &errLen) != 0 ||
+            soErr != 0) {
+            disconnect();
+            return;
+        }
+        impl_->connecting = false;
+    }
     // Flush outgoing non-blocking frames.
     while (impl_->tx.queued_bytes() > 0) {
         const auto chunk = impl_->tx.pending_chunk();
@@ -676,6 +732,10 @@ std::optional<WireFrame> SessionLoopbackClient::poll_frame() {
 
 bool SessionLoopbackClient::is_connected() const noexcept {
     return impl_ && impl_->sock != INVALID_SOCKET;
+}
+
+bool SessionLoopbackClient::is_connecting() const noexcept {
+    return impl_ && impl_->sock != INVALID_SOCKET && impl_->connecting;
 }
 
 std::size_t SessionLoopbackClient::pending_tx_bytes() const noexcept {

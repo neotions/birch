@@ -510,7 +510,27 @@ int main(int argc, char *argv[]) {
                     std::this_thread::sleep_until(nextTick);
                 else if (now > nextTick + kTickPeriod * 4)
                     nextTick = now; // Bound catch-up after host pause.
+                if (t > 0 && (t % 600) == 0) {
+                    const auto m = coop.scheduler().metrics();
+                    std::cout << "[Localhost Co-op Host] tick=" << t
+                              << " peers=" << server.connected_peer_count()
+                              << " p95_tick_us=" << m.p95TickMicros
+                              << " p99_tick_us=" << m.p99TickMicros
+                              << " oldest_q_age=" << m.oldestQueueAgeTicks
+                              << " p95_confirm_us=" << m.p95ConfirmMicros
+                              << " bytes_in=" << server.total_bytes_in()
+                              << " bytes_out=" << server.total_bytes_out() << std::endl;
+                }
             }
+            const auto m = coop.scheduler().metrics();
+            std::cout << "[Localhost Co-op Host Summary] ticks=" << m.ticksProcessed
+                      << " p95_tick_us=" << m.p95TickMicros
+                      << " p99_tick_us=" << m.p99TickMicros
+                      << " oldest_q_age=" << m.oldestQueueAgeTicks
+                      << " p95_confirm_us=" << m.p95ConfirmMicros
+                      << " p99_confirm_us=" << m.p99ConfirmMicros
+                      << " bytes_in=" << server.total_bytes_in()
+                      << " bytes_out=" << server.total_bytes_out() << std::endl;
             return 0;
         }
         if (argc == 3 && std::string_view(argv[1]) == "--coop-join") {
