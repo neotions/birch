@@ -158,6 +158,30 @@ class WorldPlay {
     void on_hit_confirmed(GameplayRules::Handler<EntityHitConfirmed> handler) {
         gameplayRules_.onHitConfirmed(std::move(handler));
     }
+    // Optional stock hit-confirm audio playback policy (enabled by default for
+    // Demo/Cavern compatibility). Games that own their own hit feedback audio can
+    // disable automatic playback while still observing on_hit_confirmed facts.
+    void set_hit_confirm_audio_enabled(bool enabled) noexcept { autoHitConfirmSound_ = enabled; }
+    [[nodiscard]] bool hit_confirm_audio_enabled() const noexcept { return autoHitConfirmSound_; }
+
+    // Optional stock breath-exhaustion consequence policy. Birch owns wetness,
+    // breath sampling, reserve, and surface recovery; games may override or disable
+    // the default drowning cadence or supply a custom exhaustion handler.
+    struct BreathExhaustionPolicy {
+        GrowthTick intervalTicks{kWorldTicksPerSecond}; // 0 disables stock drowning damage.
+        float healthDelta{-10.F};
+    };
+    using BreathExhaustedHandler =
+        std::function<void(EntityHandle player, GrowthTick exhaustedTicks, EntityRegistry &entities)>;
+    void set_breath_exhaustion_policy(BreathExhaustionPolicy policy) noexcept {
+        breathExhaustionPolicy_ = policy;
+    }
+    [[nodiscard]] BreathExhaustionPolicy breath_exhaustion_policy() const noexcept {
+        return breathExhaustionPolicy_;
+    }
+    void on_breath_exhausted(BreathExhaustedHandler handler) {
+        breathExhaustedHandler_ = std::move(handler);
+    }
     // A game installs definitions and grants on this world. The player input
     // requests an instant ability on tick(); the resulting fact runs through
     // the ordinary frozen gameplay batch. Cooldowns and grants are not saved here.
@@ -584,6 +608,9 @@ class WorldPlay {
     bool labJumped_{};
     GrowthTick breath_{kWorldBreathTicks}, drowningTicks_{};
     bool breathSubmerged_{};
+    bool autoHitConfirmSound_{true};
+    BreathExhaustionPolicy breathExhaustionPolicy_{};
+    BreathExhaustedHandler breathExhaustedHandler_{};
     std::vector<EntityHandle> npcs_, signs_;
     std::vector<std::optional<EntityHandle>> objects_;
     GardenPlot garden_{kWorldCrop, 6, 0};

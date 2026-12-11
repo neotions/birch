@@ -577,4 +577,69 @@ TEST(AudioMixer, OfflineBaseline) {
               << ", deadlines missed " << stats.deadlineMisses << ", decoded bytes "
               << mix.decoded_bytes() << '\n';
 }
+
+TEST(WorldPlayPolicy, HitConfirmAudioIsConfigurableDeduplicatedAndDistinctFromDirectHealth) {
+    birch_demo::DemoWorldPlay play(birch_demo::WorldMode::mini, nullptr,
+                                   birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!play.ready() && std::chrono::steady_clock::now() < end) {
+        play.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(play.ready());
+    play.enable_sound(701);
+    const auto a = play.spawn_mortal_entity(play.position() + Vec3{2.F, 0.F, 0.F}, {0.F, 50.F, 50.F});
+    const auto b = play.spawn_mortal_entity(play.position() + Vec3{3.F, 0.F, 0.F}, {0.F, 50.F, 50.F});
+    ASSERT_TRUE(a && b);
+
+    unsigned observedFacts = 0;
+    play.on_hit_confirmed([&](const EntityRegistry &, const EntityHitConfirmed &, GameplayRules::Commands &) {
+        ++observedFacts;
+    });
+    const auto drainHitCues = [&] {
+        unsigned count = 0;
+        while (auto ev = play.sound_facts()->pop()) {
+            if (ev->cue == SoundCue::hitConfirm || ev->cue == SoundCue::hitCritical)
+                ++count;
+        }
+        return count;
+    };
+    (void)drainHitCues();
+
+    // Direct health change must not trigger hit-confirm audio or last_player_hit_tick.
+    ASSERT_TRUE(play.change_entity_health(*a, -5.F));
+    play.tick({});
+    EXPECT_EQ(drainHitCues(), 0U);
+    EXPECT_EQ(observedFacts, 0U);
+    EXPECT_FALSE(play.last_player_hit_tick().has_value());
+
+    // Two confirmed hits in the same tick coalesce into ONE hit-confirm audio pulse.
+    ASSERT_TRUE(play.hit_confirm_audio_enabled());
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), *a, Attribute::health, -4.F));
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), *b, Attribute::health, -4.F));
+    play.tick({});
+    EXPECT_EQ(observedFacts, 2U);
+    EXPECT_EQ(drainHitCues(), 1U);
+    ASSERT_TRUE(play.last_player_hit_tick().has_value());
+    const auto firstTick = *play.last_player_hit_tick();
+
+    // Opting out of stock hit-confirm audio still delivers facts & updates last_player_hit_tick.
+    play.set_hit_confirm_audio_enabled(false);
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), *a, Attribute::health, -4.F));
+    play.tick({});
+    EXPECT_EQ(observedFacts, 3U);
+    EXPECT_EQ(drainHitCues(), 0U);
+    ASSERT_TRUE(play.last_player_hit_tick().has_value());
+    EXPECT_GT(*play.last_player_hit_tick(), firstTick);
+}
+
+TEST(WorldPlayPolicy, BreathExhaustionPolicyDefaultsAndOverridesCleanly) {
+    birch_demo::DemoWorldPlay play(birch_demo::WorldMode::mini, nullptr,
+                                   birch_demo::demo_streaming_config(birch_demo::WorldMode::mini));
+    EXPECT_EQ(play.breath_exhaustion_policy().intervalTicks, kWorldTicksPerSecond);
+    EXPECT_FLOAT_EQ(play.breath_exhaustion_policy().healthDelta, -10.F);
+    play.set_breath_exhaustion_policy({0U, 0.F});
+    EXPECT_EQ(play.breath_exhaustion_policy().intervalTicks, 0U);
+    EXPECT_FLOAT_EQ(play.breath_exhaustion_policy().healthDelta, 0.F);
+}
 } // namespace

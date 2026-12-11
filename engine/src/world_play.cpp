@@ -537,7 +537,7 @@ void WorldPlay::resolve_gameplay_facts() {
     if (confirmed) {
         lastPlayerHitTick_ = tick_;
         lastPlayerHitProc_ = proc;
-        if (sound_)
+        if (sound_ && autoHitConfirmSound_)
             sound_->hit_confirm(tick_, eye(), proc == HitProc::critical);
     }
     gameplayRules_.dispatch(entities_, tickFacts_, gameplayCommands_);
@@ -571,9 +571,15 @@ void WorldPlay::update_breath(Vec3 feet) {
         drowningTicks_ = 0;
     } else if (breath_ > 0) {
         --breath_;
-    } else if (++drowningTicks_ == kWorldTicksPerSecond) {
-        entities_.changeHealth(player_, -10.F);
-        drowningTicks_ = 0;
+    } else {
+        ++drowningTicks_;
+        if (breathExhaustedHandler_) {
+            breathExhaustedHandler_(player_, drowningTicks_, entities_);
+        } else if (breathExhaustionPolicy_.intervalTicks > 0 &&
+                   drowningTicks_ == breathExhaustionPolicy_.intervalTicks) {
+            entities_.changeHealth(player_, breathExhaustionPolicy_.healthDelta);
+            drowningTicks_ = 0;
+        }
     }
 }
 
