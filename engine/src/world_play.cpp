@@ -31,7 +31,7 @@ constexpr std::array animals{
     AnimalAppearance{.25F, .42F, {.60F, .44F, .29F, 1}},
     AnimalAppearance{.20F, .39F, {.20F, .23F, .29F, 1}},
 };
-constexpr float reach = 6.0F;
+constexpr float reach = kWorldInteractionReach;
 constexpr std::uint64_t labParticipant = 1U << 1U;
 constexpr AttributeRange multiplierAttribute{1.F, 1.F, 1.F};
 constexpr Color fixtureCase{.21F, .26F, .30F, 1.F};

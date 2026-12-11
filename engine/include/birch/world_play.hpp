@@ -22,6 +22,7 @@ namespace birch {
 
 inline constexpr float kWorldFixedStep = 1.0F / kWorldTicksPerSecond;
 inline constexpr Vec3 kWorldEyeOffset{0, 1.65F, 0};
+inline constexpr float kWorldInteractionReach = 6.0F;
 inline constexpr GrowthCoefficients kWorldCrop{1, 3, 1200, 8};
 inline constexpr std::uint64_t kWorldPlantTag = 1U;
 inline constexpr GrowthTick kWorldBreathTicks = kWorldTicksPerSecond * 10;
@@ -127,6 +128,23 @@ enum class PlayerTransferResult {
 struct OwnedWorldItem {
     EntityHandle handle;
     std::string_view id; // Borrowed from this world's immutable item catalog.
+};
+
+enum class WorldItemPickupStatus : std::uint8_t {
+    committed,
+    world_not_ready,
+    actor_invalid,
+    actor_dead,
+    target_missing,
+    already_owned,
+    out_of_range,
+    unloaded_target,
+};
+
+struct WorldItemPickupView {
+    EntityHandle handle;
+    std::string_view id;
+    Vec3 position;
 };
 
 // Owns the fixed clock, actors, and motor on the game thread. The renderer may
@@ -288,12 +306,22 @@ class WorldPlay {
     [[nodiscard]] std::optional<EntityHandle> grant_world_item(std::string_view id);
     [[nodiscard]] std::string_view world_item_id(EntityHandle) const noexcept;
     [[nodiscard]] std::vector<OwnedWorldItem> owned_world_items() const;
+    [[nodiscard]] std::vector<OwnedWorldItem> owned_world_items(EntityHandle actor) const;
+    [[nodiscard]] std::vector<WorldItemPickupView> world_item_pickups() const;
+    [[nodiscard]] std::optional<EntityHandle> world_item_owner(EntityHandle item) const noexcept;
+    // Authoritative actor-scoped pickup rule shared by single-player (player_)
+    // and multi-actor sessions. Validates world readiness, actor life, target
+    // existence, availability, column residency, and eye-to-bounds reach before
+    // committing ownership and WorldItemPickedUp once.
+    [[nodiscard]] WorldItemPickupStatus take_world_item(EntityHandle actor, EntityHandle item,
+                                                        float maxReach = kWorldInteractionReach);
     // Move portable state between two ready local sessions. Target has its own
     // player handle and matching authored catalogs, and must not own items yet.
     // No facts are emitted. The host resumes only the destination on success
     // and keeps the source session suspended until the inverse handoff.
     [[nodiscard]] PlayerTransferResult transfer_player_to(WorldPlay &destination);
     [[nodiscard]] bool owns_world_item(EntityHandle) const noexcept;
+    [[nodiscard]] bool owns_world_item(EntityHandle actor, EntityHandle item) const noexcept;
     [[nodiscard]] std::optional<ItemUseRequest> world_item_request(std::string_view id) const noexcept;
     [[nodiscard]] bool world_item_releases_primary(EntityHandle) const noexcept;
     void cancel_item_release() noexcept; // Lost capture, paused, or changed input context.

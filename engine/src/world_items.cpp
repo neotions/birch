@@ -1,6 +1,7 @@
 #include "birch/world_play.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace birch {
@@ -93,12 +94,36 @@ std::string_view WorldPlay::world_item_id(EntityHandle handle) const noexcept {
     return item != worldItems_.end() && entities_.alive(handle) ? item->second.definition.id : std::string_view{};
 }
 
-std::vector<OwnedWorldItem> WorldPlay::owned_world_items() const {
+std::vector<OwnedWorldItem> WorldPlay::owned_world_items(EntityHandle actor) const {
     std::vector<OwnedWorldItem> result;
+    if (!entities_.alive(actor))
+        return result;
     for (const auto &[handle, item] : worldItems_)
-        if (item.owner == player_ && entities_.alive(handle))
+        if (item.owner == actor && entities_.alive(handle))
             result.push_back({handle, item.definition.id});
     return result;
+}
+
+std::vector<OwnedWorldItem> WorldPlay::owned_world_items() const {
+    return owned_world_items(player_);
+}
+
+std::vector<WorldItemPickupView> WorldPlay::world_item_pickups() const {
+    std::vector<WorldItemPickupView> result;
+    for (const auto &[handle, item] : worldItems_) {
+        if (item.owner)
+            continue;
+        if (const auto *entity = entities_.get(handle))
+            result.push_back({handle, item.definition.id, entity->position});
+    }
+    return result;
+}
+
+std::optional<EntityHandle> WorldPlay::world_item_owner(EntityHandle handle) const noexcept {
+    const auto found = worldItems_.find(handle);
+    if (found == worldItems_.end() || !entities_.alive(handle))
+        return std::nullopt;
+    return found->second.owner;
 }
 
 bool WorldPlay::destroy_world_item(EntityHandle handle) {
@@ -166,9 +191,14 @@ bool WorldPlay::world_item_repeats_primary(EntityHandle handle) const noexcept {
            found->second.owner == player_ && entities_.alive(handle) && !player_dead();
 }
 
-bool WorldPlay::owns_world_item(EntityHandle handle) const noexcept {
+bool WorldPlay::owns_world_item(EntityHandle actor, EntityHandle handle) const noexcept {
     const auto found = worldItems_.find(handle);
-    return found != worldItems_.end() && found->second.owner == player_ && entities_.alive(handle);
+    return found != worldItems_.end() && found->second.owner == actor &&
+           entities_.alive(actor) && entities_.alive(handle);
+}
+
+bool WorldPlay::owns_world_item(EntityHandle handle) const noexcept {
+    return owns_world_item(player_, handle);
 }
 
 bool WorldPlay::world_item_pickup(EntityHandle handle) const noexcept {
@@ -176,16 +206,48 @@ bool WorldPlay::world_item_pickup(EntityHandle handle) const noexcept {
     return item != worldItems_.end() && !item->second.owner && entities_.alive(handle);
 }
 
-bool WorldPlay::take_world_item(EntityHandle handle) {
-    if (!world_item_pickup(handle))
-        return false;
-    auto &item = worldItems_.at(handle);
-    item.owner = player_;
-    entities_.setPosition(handle, position());
-    entities_.recordWorldItemPickedUp(player_, handle);
+WorldItemPickupStatus WorldPlay::take_world_item(EntityHandle actor, EntityHandle handle, float maxReach) {
+    if (!ready())
+        return WorldItemPickupStatus::world_not_ready;
+    if (!std::isfinite(maxReach) || maxReach < 0.F)
+        return WorldItemPickupStatus::out_of_range;
+    const auto *actorEntity = entities_.get(actor);
+    if (!actorEntity)
+        return WorldItemPickupStatus::actor_invalid;
+    if (entity_dead(actor) || (actor == player_ && playerTransferredOut_))
+        return WorldItemPickupStatus::actor_dead;
+    const auto found = worldItems_.find(handle);
+    const auto *targetEntity = found != worldItems_.end() ? entities_.get(handle) : nullptr;
+    if (!targetEntity)
+        return WorldItemPickupStatus::target_missing;
+    auto &item = found->second;
+    if (item.owner)
+        return WorldItemPickupStatus::already_owned;
+    const auto p = targetEntity->position;
+    const CellCoord cell{static_cast<std::int64_t>(std::floor(p.x / kWorldVoxelSize)),
+                         static_cast<std::int64_t>(std::floor(p.y / kWorldVoxelSize)),
+                         static_cast<std::int64_t>(std::floor(p.z / kWorldVoxelSize))};
+    if (!terrain_.resident(columnOf(cell)))
+        return WorldItemPickupStatus::unloaded_target;
+    const auto actorEye = actor == player_ ? eye() : (actorEntity->position + kWorldEyeOffset);
+    const auto half = item.definition.pickupHalf;
+    const Vec3 clamped{std::clamp(actorEye.x, p.x - half.x, p.x + half.x),
+                       std::clamp(actorEye.y, p.y - half.y, p.y + half.y),
+                       std::clamp(actorEye.z, p.z - half.z, p.z + half.z)};
+    // Small epsilon preserves exact parity with single-player ray intersection against the same bounds.
+    const float limit = maxReach + 1.e-3F;
+    if (lengthSquared(actorEye - clamped) > limit * limit)
+        return WorldItemPickupStatus::out_of_range;
+    item.owner = actor;
+    entities_.setPosition(handle, actorEntity->position);
+    entities_.recordWorldItemPickedUp(actor, handle);
     sync_world_item_light(handle, item);
     std::erase_if(figures_, [handle](const auto &figure) { return figure.entity == handle; });
-    return true;
+    return WorldItemPickupStatus::committed;
+}
+
+bool WorldPlay::take_world_item(EntityHandle handle) {
+    return take_world_item(player_, handle) == WorldItemPickupStatus::committed;
 }
 
 std::optional<EntityHandle> WorldPlay::equipped_world_item(EquipmentSlot slot) const noexcept {
