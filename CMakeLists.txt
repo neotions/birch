@@ -47,11 +47,16 @@ endif()
 
 include(cmake/NativeAudio.cmake)
 include(cmake/NativePreferences.cmake)
+# Shared Dangerous item and encounter kit. Depends only on Birch core; both
+# Birch Demo and Dangerous Cavern may consume it without depending on each other.
+add_library(birch_shared_dangerous games/shared/dangerous/dangerous_encounters.cpp)
+target_link_libraries(birch_shared_dangerous PUBLIC birch_world_play)
+birch_target_options(birch_shared_dangerous)
 add_library(birch_demo_realms games/birch_demo/hazardous_realm.cpp
   games/birch_demo/dangerous_realm.cpp
   games/birch_demo/tideglass_atoll.cpp
   games/birch_demo/tideglass_atoll_play.cpp)
-target_link_libraries(birch_demo_realms PUBLIC birch_demo_worlds birch_world_play)
+target_link_libraries(birch_demo_realms PUBLIC birch_shared_dangerous birch_demo_worlds birch_world_play)
 birch_target_options(birch_demo_realms)
 add_library(birch_world_host STATIC app/world_host.cpp games/birch_demo/audio/hazardous_audio.cpp)
 target_link_libraries(birch_world_host PUBLIC birch_demo_realms birch_render birch_audio_device birch_preferences birch_content)
@@ -220,7 +225,7 @@ if(BUILD_TESTING)
   target_link_libraries(dangerous_realm_tests PRIVATE birch_demo_realms)
   if(TARGET dangerous_cavern)
     add_executable(dangerous_cavern_tests tests/dangerous_cavern_tests.cpp tests/cavern_encounter_tests.cpp tests/cavern_dungeon_reward_tests.cpp tests/cavern_layout_tests.cpp)
-    target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_demo_realms birch_save GTest::gtest_main)
+    target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_shared_dangerous birch_save GTest::gtest_main)
     target_compile_definitions(dangerous_cavern_tests PRIVATE BIRCH_CAVERN_TEST_PACK="${cavern_pack}" BIRCH_CAVERN_DUNGEON_TEST_PACK="${cavern_dungeon_pack}")
     add_dependencies(dangerous_cavern_tests dangerous_cavern_pack cavern_dungeon_pack)
     birch_target_options(dangerous_cavern_tests)

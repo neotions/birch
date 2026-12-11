@@ -1,7 +1,7 @@
 #pragma once
 
 #include "world.hpp"
-#include "../birch_demo/dangerous_items.hpp"
+#include "../shared/dangerous/dangerous_items.hpp"
 
 namespace dangerous_cavern {
 

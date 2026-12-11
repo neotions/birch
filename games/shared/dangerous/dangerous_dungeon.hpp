@@ -2,7 +2,7 @@
 
 // Dangerous Realm authored data. Engine systems know only entity handles,
 // attribute ranges, interaction props, objective state, and voxel geometry.
-#include "dangerous_realm.hpp"
+#include "dangerous_encounters.hpp"
 
 #include <algorithm>
 #include <array>

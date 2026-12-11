@@ -6,7 +6,7 @@
 #include "launch.hpp"
 #include "training_ground.hpp"
 #include "wood_troll.hpp"
-#include "../birch_demo/dangerous_realm.hpp"
+#include "../shared/dangerous/dangerous_encounters.hpp"
 
 #include <optional>
 

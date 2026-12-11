@@ -1,7 +1,7 @@
 #include "../games/birch_demo/dangerous_realm.hpp"
-#include "../games/birch_demo/dangerous_items.hpp"
+#include "../games/shared/dangerous/dangerous_items.hpp"
 #include "../app/held_click.hpp"
-#include "../games/birch_demo/dangerous_dungeon.hpp"
+#include "../games/shared/dangerous/dangerous_dungeon.hpp"
 #include "../games/birch_demo/demo_world_play.hpp"
 #include "birch/packed_world.hpp"
 

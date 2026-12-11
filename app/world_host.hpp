@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../games/birch_demo/dangerous_items.hpp"
-#include "../games/birch_demo/dangerous_realm.hpp"
+#include "../games/shared/dangerous/dangerous_items.hpp"
+#include "../games/shared/dangerous/dangerous_encounters.hpp"
 #include "../games/birch_demo/world_catalog.hpp"
 #include "../games/birch_demo/world_packs.hpp"
 #include "birch/audio.hpp"

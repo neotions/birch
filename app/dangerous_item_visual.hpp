@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../games/birch_demo/dangerous_items.hpp"
+#include "../games/shared/dangerous/dangerous_items.hpp"
 #include "birch/render.hpp"
 
 #include <algorithm>

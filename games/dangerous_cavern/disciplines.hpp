@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../birch_demo/dangerous_items.hpp"
+#include "../shared/dangerous/dangerous_items.hpp"
 #include "birch/choice_form.hpp"
 #include "birch/save_slot.hpp"
 #include "birch/ui_components.hpp"
@@ -180,9 +180,26 @@ class DisciplineActions {
         if (!is_magic())
             (void)play_.restore_ability_resource(play_.player_handle(), spec_.resource, avoidanceGain);
     }
-    [[nodiscard]] std::optional<birch_demo::DangerousItems::WandMana> wand_mana_cost() const noexcept {
-        if (!is_magic()) return {};
-        return birch_demo::DangerousItems::WandMana{spec_.resource, wandManaPerBolt};
+    [[nodiscard]] birch_demo::DangerousItems::WandCastPolicy wand_cast_policy() const {
+        if (!is_magic())
+            return {};
+        const auto resourceId = spec_.resource;
+        return birch_demo::DangerousItems::WandCastPolicy{
+            .deferReleaseSound = true,
+            .canLaunch = [resourceId](const birch::WorldPlay &play, birch::EntityHandle actor) {
+                const auto pool = play.ability_resource(actor, resourceId);
+                return pool && pool->current >= wandManaPerBolt;
+            },
+            .onLaunched = [resourceId](birch::WorldPlay &play, birch::EntityHandle actor, birch::Vec3 origin,
+                                       const std::optional<birch_demo::DangerousWeaponVariant> &variant) {
+                (void)play.spend_ability_resource(actor, resourceId, wandManaPerBolt);
+                if (auto *sound = play.sound_facts())
+                    sound->item_action(
+                        play.time(), origin,
+                        variant ? variant->primarySound.value_or(birch::SoundCue::gameAction1)
+                                : birch::SoundCue::gameAction1);
+            },
+        };
     }
     [[nodiscard]] bool allows_primary(birch_demo::DangerousItem item) const noexcept {
         if (!is_magic() || item != birch_demo::DangerousItem::wand)

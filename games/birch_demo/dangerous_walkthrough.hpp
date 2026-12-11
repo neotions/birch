@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dangerous_dungeon.hpp"
+#include "../shared/dangerous/dangerous_dungeon.hpp"
 
 namespace birch_demo {
 

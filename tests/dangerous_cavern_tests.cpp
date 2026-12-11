@@ -8,8 +8,8 @@
 #include "../games/dangerous_cavern/shield.hpp"
 #include "../games/dangerous_cavern/voxel_textures.hpp"
 #include "../app/world_console.hpp"
-#include "../games/birch_demo/dangerous_items.hpp"
-#include "../games/birch_demo/dangerous_realm.hpp"
+#include "../games/shared/dangerous/dangerous_items.hpp"
+#include "../games/shared/dangerous/dangerous_encounters.hpp"
 
 #include <gtest/gtest.h>
 #include <chrono>
@@ -681,7 +681,7 @@ TEST(DangerousCavern, MagePaysOnlyForLaunchedBoltsAndWandlightStaysFree) {
     play.enable_sound(991);
     DisciplineActions mage(play,Discipline::magic);
     const DangerousItems items(play,DangerousItems::Placements{}, {},
-        [&](DangerousItem kind) { return mage.next_attack(kind); },true,{},false,{},mage.wand_mana_cost());
+        [&](DangerousItem kind) { return mage.next_attack(kind); },true,{},false,{},mage.wand_cast_policy());
     const auto wand=play.grant_world_item("danger_wand");
     ASSERT_TRUE(wand);
     ASSERT_TRUE(play.set_equipped_world_item(*wand));
@@ -1087,4 +1087,38 @@ TEST(DangerousCavern, CombatHitPolicyUsesSameXpRuleInDungeon) {
     ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), ineligible, Attribute::health, -11.F));
     play.tick({});
     EXPECT_FLOAT_EQ(xp() - initialXp, 11.F);
+}
+
+TEST(DangerousCavern, WandCastPolicyDoesNotChargeOrPlaySoundWhenLaunchFails) {
+    using namespace birch;
+    using namespace dangerous_cavern;
+    using namespace birch_demo;
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {}, dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    play.enable_sound(992);
+    DisciplineActions mage(play, Discipline::magic);
+    const DangerousItems items(play, DangerousItems::Placements{}, {},
+        [&](DangerousItem kind) { return mage.next_attack(kind); }, true, {}, false, {}, mage.wand_cast_policy());
+    const auto wand = play.grant_world_item("danger_wand");
+    ASSERT_TRUE(wand);
+    ASSERT_TRUE(play.set_equipped_world_item(*wand));
+    const auto manaBefore = mage.resource()->current;
+    ASSERT_GE(manaBefore, wandManaPerBolt);
+
+    // Clear any prior sound facts.
+    while (play.sound_facts()->pop()) {}
+
+    // Trigger wand primary without aim: launch_projectile is not invoked / fails to launch.
+    play.tick({}, {}, ItemUseRequest{*wand, std::nullopt, WorldItemAction::primary});
+    for (GrowthTick t = 0; t < dangerous_item_detail::wandCastTicks + 4U; ++t)
+        play.tick({});
+
+    EXPECT_EQ(mage.resource()->current, manaBefore);
+    EXPECT_TRUE(play.game_projectiles().empty());
+    bool playedWandCue = false;
+    while (auto cue = play.sound_facts()->pop()) {
+        if (cue->cue == SoundCue::gameAction1)
+            playedWandCue = true;
+    }
+    EXPECT_FALSE(playedWandCue);
 }

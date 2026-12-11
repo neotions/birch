@@ -311,7 +311,15 @@ class DangerousItems {
     };
     using ModifyAttack = std::function<AttackModifier(DangerousItem)>;
     using WandContact = std::function<void(const PointHit &, Vec3, Color, GrowthTick)>;
-    struct WandMana { AbilityResourceId resource; std::uint32_t amount; };
+    // Narrow game-supplied wand-cast policy. Games that gate or charge wand casts
+    // supply validate-on-commit and post-launch hooks while keeping item IDs,
+    // timings, and the unmodified no-policy Demo path unchanged.
+    struct WandCastPolicy {
+        bool deferReleaseSound{};
+        std::function<bool(const WorldPlay &, EntityHandle actor)> canLaunch;
+        std::function<void(WorldPlay &, EntityHandle actor, Vec3 origin,
+                           const std::optional<DangerousWeaponVariant> &variant)> onLaunched;
+    };
 
     explicit DangerousItems(WorldPlay &play, Vec3 pickupOrigin, Targets targets = {})
         : DangerousItems(play, row_placements(pickupOrigin), std::move(targets)) {}
@@ -319,7 +327,7 @@ class DangerousItems {
     explicit DangerousItems(WorldPlay &play, const Placements &placements, Targets targets = {},
                             ModifyAttack modify = {}, bool alternateWeapons = false,
                             std::span<const DangerousWeaponVariant> variants = {}, bool placeStarter = true,
-                            WandContact wandContact = {}, std::optional<WandMana> wandMana = {})
+                            WandContact wandContact = {}, WandCastPolicy wandCastPolicy = {})
         : state_(std::make_shared<State>()), variants_(variants.begin(), variants.end()) {
         for (const auto &variant : variants_) {
             if (at_slot(variant.slot) || variant.slot >= 10 || variant.id.empty())
@@ -331,8 +339,8 @@ class DangerousItems {
             definition.pickupColor = variant.accent;
             if (variant.primarySound)
                 definition.primaryUseSound = *variant.primarySound;
-            // Paid bolts emit their cue only once the projectile actually launches.
-            if (wandMana && variant.base == DangerousItem::wand)
+            // Deferred-cue games emit their release cue only once the projectile actually launches.
+            if (wandCastPolicy.deferReleaseSound && variant.base == DangerousItem::wand)
                 definition.primaryUseSound = SoundCue::none;
             if (variant.boltLight && definition.emitter)
                 definition.emitter->color = variant.boltLight->color;
@@ -343,14 +351,16 @@ class DangerousItems {
             const auto &spec = dangerousItemSpecs[n];
             const auto kind = static_cast<DangerousItem>(n);
             auto definition = dangerous_item_detail::definition(kind, alternateWeapons);
-            if (wandMana && kind == DangerousItem::wand)
+            if (wandCastPolicy.deferReleaseSound && kind == DangerousItem::wand)
                 definition.primaryUseSound = SoundCue::none;
             if (!play.register_world_item(std::move(definition)) ||
                 (placeStarter && !play.spawn_world_item(spec.id, placements[n])))
                 throw std::logic_error("Could not install Dangerous Realm starter items");
         }
         const std::weak_ptr<State> weak = state_;
-        play.on_item_used([weak, &play, targets = std::move(targets), modify = std::move(modify), alternateWeapons, variants = variants_, wandContact = std::move(wandContact), wandMana](
+        play.on_item_used([weak, &play, targets = std::move(targets), modify = std::move(modify), alternateWeapons,
+                           variants = variants_, wandContact = std::move(wandContact),
+                           wandCastPolicy = std::move(wandCastPolicy)](
                             const EntityRegistry &, const ItemUsed &event, GameplayRules::Commands &out) {
             if (event.actor != play.player_handle() || play.player_dead())
                 return;
@@ -385,11 +395,13 @@ class DangerousItems {
                                  terrain, boxes, exclude);
             }
             out.emplace_back([state, &play, event, kind, amount, hit, targets, modify, alternateWeapons,
-                              variant, wandContact, wandMana](EntityRegistry &write) {
-                // Check again at launch: an instant ability may have spent Mana during the windup.
-                const bool costsMana = wandMana && kind == DangerousItem::wand;
-                const auto pool = costsMana ? play.ability_resource(event.actor, wandMana->resource) : std::nullopt;
-                if (costsMana && (!pool || pool->current < wandMana->amount))
+                              variant, wandContact, wandCastPolicy](EntityRegistry &write) {
+                // Validate-on-commit: a game policy may reject a wand cast if resources
+                // changed during the windup (e.g. an instant ability spent Mana).
+                const bool gatedWand = kind == DangerousItem::wand &&
+                                       (wandCastPolicy.canLaunch || wandCastPolicy.onLaunched ||
+                                        wandCastPolicy.deferReleaseSound);
+                if (gatedWand && wandCastPolicy.canLaunch && !wandCastPolicy.canLaunch(play, event.actor))
                     return;
                 // Ability and item commits share the same ordered fact batch.
                 // Consume an armed attack here, not while collecting commands.
@@ -401,7 +413,7 @@ class DangerousItems {
                     state->last = Commit{kind, event.item, play.time(), heavy};
                     ++state->serial;
                 };
-                if (!costsMana)
+                if (!gatedWand)
                     markUse();
                 switch (kind) {
                 case DangerousItem::bow:
@@ -446,13 +458,11 @@ class DangerousItems {
                                         variant->onDamage(entities, *impact.entity, play.time(), ++state->variantHitSerial);
                                 }
                             });
-                        if (costsMana && launched) {
-                            // Same fixed-tick owner as the check; spawning a bolt does not run another item/ability action.
-                            (void)play.spend_ability_resource(event.actor, wandMana->resource, wandMana->amount);
+                        if (gatedWand && launched) {
+                            // Same fixed-tick owner as validate-on-commit; commit game spend and release cue once.
+                            if (wandCastPolicy.onLaunched)
+                                wandCastPolicy.onLaunched(play, event.actor, aim.origin, variant);
                             markUse();
-                            if (auto *sound = play.sound_facts())
-                                sound->item_action(play.time(), aim.origin,
-                                    variant ? variant->primarySound.value_or(SoundCue::gameAction1) : SoundCue::gameAction1);
                         }
                     }
                     break;

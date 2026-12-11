@@ -2,7 +2,7 @@
 
 #include "world.hpp"
 #include "progression.hpp"
-#include "../birch_demo/dangerous_realm.hpp"
+#include "../shared/dangerous/dangerous_encounters.hpp"
 #include "birch/packed_world.hpp"
 
 #include <array>

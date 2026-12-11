@@ -103,7 +103,8 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             [this](const PointHit &hit, Vec3 dir, Color color, GrowthTick tick) {
                 wandImpacts_.observe(hit, dir, color, tick);
             },
-            disciplineActions_ ? disciplineActions_->wand_mana_cost() : std::nullopt);
+            disciplineActions_ ? disciplineActions_->wand_cast_policy()
+                               : DangerousItems::WandCastPolicy{});
         if (!config_.dungeon && !config_.dungeonTest)
             place_starter_supplies(play, config_.starterItems);
         const auto avoided = [this] {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../birch_demo/dangerous_dungeon.hpp"
+#include "../shared/dangerous/dangerous_dungeon.hpp"
 #include "dungeon_world.hpp"
 #include "descent_layout.hpp"
 #include "encounter_audio.hpp"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../birch_demo/dangerous_realm.hpp"
+#include "../shared/dangerous/dangerous_encounters.hpp"
 #include "birch/math.hpp"
 
 #include <algorithm>

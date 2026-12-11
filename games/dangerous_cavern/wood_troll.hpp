@@ -2,7 +2,7 @@
 #include "encounter_audio.hpp"
 
 #include "world.hpp"
-#include "../birch_demo/dangerous_realm.hpp"
+#include "../shared/dangerous/dangerous_encounters.hpp"
 #include "birch/animation.hpp"
 
 #include <algorithm>
