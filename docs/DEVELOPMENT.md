@@ -72,6 +72,8 @@ time and streaming state. Choose a fresh filename for each explicit `--trace`.
 The `--replay` command drives an authored garden walk. The accelerated `--tour`
 visits the four landmarks. [Native playtest and controls](NATIVE_WORLD_PLAYTEST.md)
 
+For a Cavern presentation comparison, use the same class and starting spot in Play and Host Local. In each, start F6, walk, turn, tap primary, let the animation finish, then stop F6. Compare movement axes, mouse deltas and `last_primary_down_ms` (client event processing) with the camera and held-hand pose at `pose_sample_ms` (before draw, not display time). `x_m/y_m/z_m` are the local player's feet/observer; `peer_*` is the other rendered player when `peer_id` is nonzero. `held_kind=-1` means no traced held pose. In co-op, `snapshot_count` counts validated snapshots, `presented_host_tick` identifies the state used, and `snapshot_age_ms` is time since the client poll that received the latest snapshot, **not** network transit time. A poll can drain multiple snapshots; a repeated pose alone doesn't prove a packet was late.
+
 The recorded Windows build used the x64 UCRT LLVM-MinGW 20250709 toolchain
 (Clang 20.1.8). To reproduce that build after bootstrap, add the toolchain's
 `bin` directory to PATH in PowerShell and use a separate Ninja build directory.

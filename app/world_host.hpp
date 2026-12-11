@@ -9,6 +9,7 @@
 #include "birch/ui_components.hpp"
 #include "birch/world_play.hpp"
 #include "player_panels.hpp"
+#include "replica_trace.hpp"
 #include "preferences.hpp"
 #include "world_hud.hpp"
 #include "world_menu.hpp"
@@ -103,6 +104,7 @@ class StandaloneReplica {
   public:
     virtual ~StandaloneReplica() = default;
     virtual ReplicaFrame poll(WorldPlay &view) = 0;
+    [[nodiscard]] virtual ReplicaTrace trace_sample() const { return {}; }
     virtual void controls(bool enabled) = 0;
     virtual void move(float yaw, float pitch, float forward, float right, float vertical,
                       bool sprint, bool primaryHeld) = 0;

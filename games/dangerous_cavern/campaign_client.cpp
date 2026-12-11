@@ -56,6 +56,7 @@ struct Client::Impl {
     Clock::time_point now{}, deadline{}, lastSnapshot{}, nextAttempt{}, nextMotion{};
     Motion motion{};
     std::uint32_t motionSequence{};
+    std::uint64_t snapshotsReceived{};
     std::uint64_t nextRequest{1};
     bool controls{}, cancelPending{}, awaitingBaseline{};
 
@@ -71,6 +72,8 @@ struct Client::Impl {
         nextRequest = 1;
         motion = {};
         motionSequence = 0;
+        snapshotsReceived = 0;
+        lastSnapshot = {};
         controls = cancelPending = awaitingBaseline = false;
         now = Clock::now();
         nextMotion = now;
@@ -177,6 +180,7 @@ struct Client::Impl {
         snapshot = Snapshot{packet->visit, packet->revision, std::move(*shared), std::move(*owned)};
         awaitingBaseline = false;
         lastSnapshot = now;
+        ++snapshotsReceived;
         phase = snapshot->owned.discipline == 0 ? ClientPhase::lobby : ClientPhase::playing;
     }
 
@@ -296,6 +300,8 @@ const PublicView *Client::public_view() const noexcept {
 const OwnerView *Client::owner_view() const noexcept {
     return impl_->snapshot ? &impl_->snapshot->owned : nullptr;
 }
+Client::Clock::time_point Client::last_snapshot_poll() const noexcept { return impl_->lastSnapshot; }
+std::uint64_t Client::snapshots_received() const noexcept { return impl_->snapshotsReceived; }
 VisitId Client::visit() const noexcept { return impl_->snapshot ? impl_->snapshot->visit : VisitId{}; }
 std::uint64_t Client::control_generation() const noexcept { return impl_->grant ? impl_->grant->controlGeneration : 0U; }
 void Client::set_controls(bool enabled) { impl_->set_controls(enabled); }

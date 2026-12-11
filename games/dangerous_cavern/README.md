@@ -4,25 +4,38 @@ Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
 
-## Local co-op on Windows
+## Windows executable run guide
 
-Open **Co-op → Host Local** in the first game window. The game starts the
-separate campaign host and copies its invite. In a second window, open
-**Co-op → Join Invite**, paste the invite with **Ctrl+V**, and press **Enter**.
-Each player chooses a class and enters Birch Brook. To copy the invite again,
-use **Copy Invite** in the co-op menu or **Ctrl+I** in the host client's pause
-menu. Use **Stop Local Host** in the co-op menu to end a host you started there.
-Leaving a client keeps the dedicated host running.
+Open `build/windows-release/Release` from the Birch checkout. Use
+`dangerous_cavern.exe`, not one of the `*_review.exe` previews. Keep it beside
+`dangerous_cavern_host.exe` and the Release assets, including `world-packs`.
 
-**Play** opens the solo campaign with its character save. Co-op guests keep
-their own inventory and progress in the host session.
+- **Solo:** Open `dangerous_cavern.exe` and choose **Play**. Solo character
+  saves are separate from co-op progress.
+- **Two clients on one PC:** In the first window, choose **Co-op → Host Local**.
+  It starts the separate host and copies the invite. In a second
+  `dangerous_cavern.exe` window, choose **Co-op → Join Invite**, paste with
+  **Ctrl+V**, and press **Enter**. Both players choose a class and enter Birch
+  Brook. Use **Copy Invite** in the co-op menu or **Ctrl+I** in the host
+  client's pause menu to copy it again. **Leave Session** only disconnects
+  that client; **Stop Local Host** shuts down the host and ends the session.
 
-The separate Windows command `dangerous_cavern_host.exe [--port PORT] [--ticks COUNT]`
-runs the campaign host on `127.0.0.1` without a game window. Omit the port or
-pass `0` to select an available port. Omit the tick limit or pass `0` to keep
-the host running until it is stopped. The host prints a local invite after
-Birch Brook and the Descent are ready. Guest characters and shared world
-progress live in memory for the lifetime of that host process.
+### Standalone host
+
+From the Release folder in PowerShell:
+
+```powershell
+.\dangerous_cavern_host.exe --port 0
+```
+
+After Birch Brook and the Descent load, copy the invite printed after
+`invite=` into **Co-op → Join Invite** in each game window. Port `0` (the
+default) picks an available port. Omit `--ticks` for a persistent process;
+stop it with **Ctrl+C** in the host terminal. Guest characters and shared
+world progress live in memory until the host stops.
+
+Both hosting paths bind to `127.0.0.1`. This build supports clients on the
+same PC, not LAN or internet play.
 
 ## First playable world
 

@@ -177,6 +177,21 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
         };
     }
 
+    app::ReplicaTrace trace_sample() const override {
+        app::ReplicaTrace trace{client_.snapshots_received(), shared_.tick, client_.last_snapshot_poll(),
+                                owned_.motionSequence};
+        // First-person doesn't draw a self body. Record the same other actor
+        // and smoothed feet used by draw_world_fixtures, if present.
+        for (const auto &player : shared_.players) {
+            if (player.actor == owned_.actor || !player.connected) continue;
+            const auto feet = remoteFeet_.find(player.actor);
+            trace.peer = app::ReplicaTrace::Body{player.actor,
+                feet == remoteFeet_.end() ? player.feet : feet->second, player.aim.yaw};
+            break;
+        }
+        return trace;
+    }
+
     void controls(bool enabled) override { client_.set_controls(enabled); }
 
     void move(float yaw, float pitch, float forward, float right, float vertical,

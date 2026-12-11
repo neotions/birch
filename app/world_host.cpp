@@ -1118,6 +1118,15 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             }
             settingsInput |= event.type == SDL_EVENT_KEY_DOWN ||
                              event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            if (trace.active() && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+                event.button.windowID == windowId && event.button.button == primaryMouse()) {
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    ++frameTiming.primary_down;
+                    frameTiming.last_primary_down_ms = trace.elapsed_ms(Clock::now());
+                } else {
+                    ++frameTiming.primary_up;
+                }
+            }
             if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == primaryMouse()) {
                 if (replica && replicaControls() && !replicaFrame.dead)
                     replica->act(app::ReplicaAction::release, yaw, pitch);
@@ -1308,6 +1317,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     if (orbit)
                         gliderArt.orbit_mouse(event.motion.xrel, event.motion.yrel, settings.invertY);
                 } else {
+                    if (trace.active()) {
+                        frameTiming.look_dx += event.motion.xrel;
+                        frameTiming.look_dy += event.motion.yrel;
+                    }
                     yaw += event.motion.xrel * .0024F;
                     pitch = std::clamp(pitch + event.motion.yrel * (settings.invertY ? -.0024F : .0024F), -1.45F, 1.45F);
                 }
@@ -2385,6 +2398,25 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             const auto atmosphere = sample_atmosphere(calendar.solarHour, cycleWeight,
                 standalone && standalone->atmosphere ? standalone->atmosphere(calendar.solarHour)
                                                      : play.definition().atmosphere_lighting());
+            if (traceFrame) {
+                const auto sample = Clock::now();
+                frameTiming.pose_sample_ms = trace.elapsed_ms(sample);
+                frameTiming.input_forward = forward;
+                frameTiming.input_right = strafe;
+                if (replica) {
+                    frameTiming.replica = replica->trace_sample();
+                    if (frameTiming.replica.receivedCount) {
+                        frameTiming.snapshot_poll_ms = trace.elapsed_ms(frameTiming.replica.received);
+                        frameTiming.snapshot_age_ms = std::chrono::duration<double, std::milli>(
+                            sample - frameTiming.replica.received).count();
+                    }
+                }
+                if (dangerHeld && playing && !barPointer) {
+                    frameTiming.held_kind = static_cast<int>(dangerHeld->kind);
+                    frameTiming.hand_position = dangerHeld->hand.position;
+                    frameTiming.hand_angles = dangerHeld->hand.angles;
+                }
+            }
             renderer.draw({eye, eye + aim, viewFov, distance, app::hazeScale[settings.haze],
                            atmosphere,
                            standalone

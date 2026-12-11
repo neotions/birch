@@ -32,6 +32,10 @@ class Client {
     [[nodiscard]] std::string_view error() const noexcept;
     [[nodiscard]] const PublicView *public_view() const noexcept;
     [[nodiscard]] const OwnerView *owner_view() const noexcept;
+    // Poll timestamp and lifetime count of validated snapshots, including any
+    // coalesced into a single presented frame. Reset on a fresh connection.
+    [[nodiscard]] Clock::time_point last_snapshot_poll() const noexcept;
+    [[nodiscard]] std::uint64_t snapshots_received() const noexcept;
     [[nodiscard]] birch::net::VisitId visit() const noexcept;
     [[nodiscard]] std::uint64_t control_generation() const noexcept;
 

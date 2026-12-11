@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../games/birch_demo/demo_worlds.hpp"
+#include "replica_trace.hpp"
 
 #include "birch/path.hpp"
 #include "birch/render.hpp"
@@ -41,7 +42,12 @@ struct TraceFrameTiming {
     bool paused{}, focused{}, diagnostics{}, sky_window{}, mounted{}, aircraft_blocked{};
     float aircraft_speed{}, aircraft_throttle{};
     Vec3 camera{};
-
+    float input_forward{}, input_right{}, look_dx{}, look_dy{};
+    unsigned primary_down{}, primary_up{};
+    double last_primary_down_ms{-1}, pose_sample_ms{-1}, snapshot_age_ms{-1}, snapshot_poll_ms{};
+    ReplicaTrace replica{};
+    int held_kind{-1};
+    Vec3 hand_position{}, hand_angles{};
 };
 
 class WorldTrace {
@@ -89,8 +95,15 @@ class WorldTrace {
                  "queue_queued,queue_working,queue_done,queue_staged,worker_accepted_total,"
                  "worker_pin_total_ms,worker_read_total_ms,worker_decode_total_ms,"
                  "worker_pack_bytes_total,worker_cache_hits_total,worker_cache_misses_total,"
-                 "distant_patch_ms,distant_bridge_ms\n"
+                 "distant_patch_ms,distant_bridge_ms,input_forward,input_right,look_dx,look_dy,"
+                 "primary_down,primary_up,last_primary_down_ms,pose_sample_ms,snapshot_count,"
+                 "presented_host_tick,snapshot_poll_ms,snapshot_age_ms,ack_motion,peer_id,"
+                 "peer_x,peer_y,peer_z,peer_yaw,held_kind,hand_x,hand_y,hand_z,hand_pitch,hand_yaw,hand_roll\n"
               << std::fixed << std::setprecision(3);
+    }
+
+    [[nodiscard]] double elapsed_ms(std::chrono::steady_clock::time_point time) const {
+        return std::chrono::duration<double, std::milli>(time - started_).count();
     }
 
     void stop() {
@@ -108,6 +121,7 @@ class WorldTrace {
         const auto elapsed =
             std::chrono::duration<double, std::milli>(write_start - started_).count();
         const auto p = play.position();
+        const auto peer = timing.replica.peer.value_or(ReplicaTrace::Body{});
         file_ << (marker ? "mark" : "frame") << ',' << (marker ? ++markers_ : 0) << ',' << elapsed
               << ',' << frame << ',' << play.time() << ','
               << (!timing.mode_override.empty() ? timing.mode_override
@@ -152,7 +166,15 @@ class WorldTrace {
               << ',' << stats.packed_source_total.pin_ms << ',' << stats.packed_source_total.read_ms
               << ',' << stats.packed_source_total.decode_ms << ',' << stats.packed_source_total.encoded_bytes
               << ',' << stats.packed_source_total.cache_hits << ',' << stats.packed_source_total.cache_misses
-              << ',' << timing.distant_patch_ms << ',' << timing.distant_bridge_ms << '\n';
+              << ',' << timing.distant_patch_ms << ',' << timing.distant_bridge_ms
+              << ',' << timing.input_forward << ',' << timing.input_right << ',' << timing.look_dx << ',' << timing.look_dy
+              << ',' << timing.primary_down << ',' << timing.primary_up << ',' << timing.last_primary_down_ms
+              << ',' << timing.pose_sample_ms << ',' << timing.replica.receivedCount << ',' << timing.replica.presentedTick
+              << ',' << timing.snapshot_poll_ms << ',' << timing.snapshot_age_ms << ',' << timing.replica.acknowledgedMotion
+              << ',' << peer.actor << ',' << peer.feet.x << ',' << peer.feet.y << ',' << peer.feet.z << ',' << peer.yaw
+              << ',' << timing.held_kind << ',' << timing.hand_position.x << ',' << timing.hand_position.y
+              << ',' << timing.hand_position.z << ',' << timing.hand_angles.x << ',' << timing.hand_angles.y
+              << ',' << timing.hand_angles.z << '\n';
         if (marker)
             file_.flush();
         if (!file_) {

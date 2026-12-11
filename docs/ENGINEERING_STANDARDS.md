@@ -123,3 +123,40 @@ No agent should carry its own copy of the engine philosophy.
 test for a consequential claim. Offer readability and style suggestions as
 non-blocking unless they hide correctness or ownership. Apply the standard to
 the change under review, not as an excuse to rewrite Birch.
+
+## 6. Proposed development workflow (not enforced yet)
+
+**Status: Draft. Not enforced yet.** This describes a proposed handoff, not a new requirement. It does not change the existing engineering standards, agent configurations, or approval rules.
+
+- **John** requests the edit, decides scope and what counts as done, and decides what ships.
+- **Administrative layer (Dot)** drafts the handoff, records the exact build and evidence, and reports blockers or unverified behavior. It does not implement changes or approve its own work.
+- **Audit layer** records acceptance criteria before implementation and checks the evidence afterward. It routes research only where needed and sends concrete gaps back for rework. A green test does not verify behavior it never exercised.
+- **Existing agent configurations:** Birch Researcher investigates and cites sources; Birch Developer implements the scoped edit and runs focused checks; Birch Reviewer independently checks evidence and stays read-only.
+
+```mermaid
+sequenceDiagram
+    actor J as John
+    participant A as Dot / Admin
+    participant Q as Audit layer
+    participant R as Birch Researcher
+    participant D as Birch Developer
+    participant V as Birch Reviewer
+
+    J->>A: Request an edit
+    A->>Q: Submit scope and acceptance criteria
+    opt Research needed
+        Q->>R: Ask a focused question
+        R-->>Q: Return findings, risks, and sources
+    end
+    Q->>D: Assign the scoped edit and checks
+    D->>V: Submit diff and focused test evidence
+    V-->>Q: Return independent verdict and gaps
+    loop While criteria are unmet
+        Q->>D: Return specific rework
+        D->>V: Submit the revised diff and evidence
+        V-->>Q: Recheck and return verdict
+    end
+    Q-->>A: Return verification status and limits
+    A-->>J: Report evidence and what was not verified
+    Note over J: John decides what ships
+```
