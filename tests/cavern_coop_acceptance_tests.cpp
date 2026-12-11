@@ -92,7 +92,16 @@ int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerInde
     auto resumeTok = grant->resumeProof.token;
     auto visit = grant->visit;
 
-    // 1. Attempt party travel before Wren's Shelf is staged -> destination_not_ready rollback!
+    // 1. Verify non-blocking actor movement & menu neutralization in Birch Brook before travel!
+    if (peerIndex == 0) {
+        (void)client.set_nonblocking(true);
+        (void)client.enqueue_actor_input({gen, visit, 1, encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, false})});
+        (void)client.enqueue_actor_input({gen, visit, 2, encode_cavern_move_input({1.F, 0.F, 0.F, 0.F, true})});
+        client.pump_io();
+        (void)client.set_nonblocking(false);
+    }
+
+    // 2. Attempt party travel before Wren's Shelf is staged -> destination_not_ready rollback!
     if (!client.send_command({static_cast<std::uint16_t>(CoopCommand::opt_in_travel), CommandRequestId{1}, gen, visit,
                               encode_travel_payload(CoopZone::wrens_shelf)}))
         return 13;
@@ -312,7 +321,10 @@ int main(int argc, char **argv) {
             }
             return out;
         },
-        [&](SessionId sid) { return coop.build_wire_snapshot(sid); });
+        [&](SessionId sid) { return coop.build_wire_snapshot(sid); },
+        [&](SessionId sid, std::uint32_t seq, std::span<const std::byte> payload) {
+            coop.apply_actor_input(sid, seq, payload);
+        });
 
     if (!server.listen(0)) {
         std::cerr << "FAIL: Cavern loopback server failed to listen\n";
@@ -353,6 +365,7 @@ int main(int argc, char **argv) {
                     pub.zone == CoopZone::wrens_shelf && !pub.guardianAlive && pub.roomClear &&
                     pub.chestOpened && pub.chestClaimed && pub.partyKeys == 1U &&
                     privA.has_value() && std::abs(privA->xp - 35.F) < 0.01F && privA->bagCount == 0U &&
+                    privA->lastAckedInputSeq >= 2U &&
                     privB.has_value() && std::abs(privB->xp - 25.F) < 0.01F && privB->bagCount == 1U &&
                     m.receiptsReplayed >= 1U;
 
