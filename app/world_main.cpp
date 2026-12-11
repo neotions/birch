@@ -55,6 +55,7 @@
 #include "../games/dangerous_cavern/opening_study_visual.hpp"
 #include "cavern_descent_visual.hpp"
 #include "../games/dangerous_cavern/incoming_hit.hpp"
+#include "../games/dangerous_cavern/combat_policy.hpp"
 #include "../games/dangerous_cavern/encounter_audio.hpp"
 #include "../games/dangerous_cavern/title_menu.hpp"
 #include "../games/dangerous_cavern/soundtrack.hpp"
@@ -825,6 +826,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     // The standalone game opts in with its own tuning. Other Birch Demo
     // worlds and mounts keep their original inputs and collision shape.
     const auto slide = standalone ? standalone->groundSlide : std::nullopt;
+#ifdef BIRCH_CAVERN_VERSION
+    dangerous_cavern::CombatHitPolicy combatHitPolicy;
+#endif
     WorldPlay play(std::move(mount.definition), &visuals, tuning, content, mount.playableWindow, slide);
 #ifdef BIRCH_CAVERN_VERSION
     if (standalone) (void)dangerous_cavern::sync_level_health(play,content.health);
@@ -853,46 +857,21 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     std::optional<dangerous_cavern::TrainingGround> daytimeTraining;
     std::optional<dangerous_cavern::WoodTroll> woodTroll;
     std::vector<HitBox> overworldTargets;
-    dangerous_cavern::IncomingHit incomingHit;
     const bool captureDamage=options.cavernPreview=="damage-feedback";
     bool damageCaptured=false;
-    std::optional<GrowthTick> lastHurtSound;
     if (standalone)
-        play.on_hit_confirmed([&](const EntityRegistry &entities,const EntityHitConfirmed &hit,
-                                  GameplayRules::Commands &) {
-            const auto now=play.time();
-            if (incomingHit.record(entities,hit,play.player_handle(),now) &&
-                (!lastHurtSound || now-*lastHurtSound>=12U)) {
-                lastHurtSound=now;
-                dangerous_cavern::play_encounter_sound(play,play.eye(),dangerous_cavern::EncounterSound::hurt);
-            }
-        });
+        combatHitPolicy.attach(play, static_cast<bool>(standalone->combatExperience));
     if (standalone && !standalone->dungeon) {
         daytimeTraining.emplace();
         woodTroll.emplace();
     }
-#endif
+#else
     if (standalone && standalone->combatExperience)
         play.on_hit_confirmed([&](const EntityRegistry &, const EntityHitConfirmed &hit,
                                   GameplayRules::Commands &out) {
-#ifdef BIRCH_CAVERN_VERSION
-            const bool training=daytimeTraining && daytimeTraining->owns(hit.target);
-            const bool troll=woodTroll && woodTroll->owns(hit.target);
-            const bool eligible=training || troll || (dungeonEncounters ? !dungeonEncounters->name(hit.target).empty() :
-                                                                        !encounters->name(hit.target).empty());
-            dangerous_cavern::queue_combat_experience(play,eligible,hit,out);
-            if (training && dangerous_cavern::player_attack_damage(play,hit))
-                out.emplace_back([&daytimeTraining,target=hit.target](EntityRegistry &) {
-                    daytimeTraining->alert(target);
-                });
-            if (troll && dangerous_cavern::player_attack_damage(play,hit))
-                out.emplace_back([&woodTroll,target=hit.target](EntityRegistry &) {
-                    woodTroll->alert(target);
-                });
-#else
             standalone->combatExperience(play,*encounters,hit,out);
-#endif
         });
+#endif
     const auto itemTargets = [&] {
 #ifdef BIRCH_CAVERN_VERSION
         if (dungeonEncounters) return dungeonEncounters->hit_boxes(play);
@@ -991,6 +970,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 }))
                 throw std::logic_error("Missing Dangerous Cavern entrance");
         }
+        combatHitPolicy.bind_targets({encounters ? &*encounters : nullptr,
+                                      dungeonEncounters ? &*dungeonEncounters : nullptr,
+                                      daytimeTraining ? &*daytimeTraining : nullptr,
+                                      woodTroll ? &*woodTroll : nullptr});
     } else
 #endif
     if (encounters)
@@ -2472,8 +2455,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         }
 #ifdef BIRCH_CAVERN_VERSION
         if (standalone && play.ready() && playing && !paused) {
-            incomingHit.draw(ui,width,height,eye,aim,play.time());
-            damageCaptured=captureDamage&&incomingHit.opacity(play.time())>.65F;
+            combatHitPolicy.incoming_hit().draw(ui,width,height,eye,aim,play.time());
+            damageCaptured=captureDamage&&combatHitPolicy.incoming_hit().opacity(play.time())>.65F;
         }
 #endif
         if (paused) {
@@ -2853,7 +2836,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         ++frames;
 #ifdef BIRCH_CAVERN_VERSION
         if (damageCaptured) {
-            std::cout << "Cavern incoming damage captured: " << incomingHit.damage()
+            std::cout << "Cavern incoming damage captured: " << combatHitPolicy.incoming_hit().damage()
                       << " HP, player now " << play.health() << std::endl;
             running=false;
         }

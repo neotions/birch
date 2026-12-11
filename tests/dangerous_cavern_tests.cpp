@@ -1,5 +1,6 @@
 #include "../games/dangerous_cavern/starter_house.hpp"
 #include "../games/dangerous_cavern/incoming_hit.hpp"
+#include "../games/dangerous_cavern/combat_policy.hpp"
 #include "../games/dangerous_cavern/launch.hpp"
 #include "../games/dangerous_cavern/character_save.hpp"
 #include "../games/dangerous_cavern/held_item_stats.hpp"
@@ -950,4 +951,140 @@ TEST(DangerousCavern, IncomingHitMarksOnlyConfirmedHostileHealthLoss) {
     ASSERT_TRUE(incoming.record(registry,{attacker,player,Attribute::health,-4.F},player,58));
     EXPECT_FLOAT_EQ(incoming.damage(),4.F);
     EXPECT_FLOAT_EQ(incoming.opacity(150),0.F);
+}
+
+TEST(DangerousCavern, CombatHitPolicyRoutesEligibilityAlertsAndNoDoubleCredit) {
+    using namespace birch;
+    using namespace dangerous_cavern;
+    PlayerContent content;
+    content.experience = experienceRange;
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), content,
+                   dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+
+    birch_demo::DangerousEncounters overworld{play, std::span<const Vec3>{}};
+    const auto shades = night_shade_homes();
+    overworld.set_standalone_actors(play, shades, highwayman_home());
+    ASSERT_FALSE(overworld.hit_boxes(play).empty());
+    const EntityHandle nightEnemy = overworld.hit_boxes(play).front().entity;
+
+    auto wait_column = [&](Vec3 target) {
+        const auto col = columnOf(CellCoord{
+            static_cast<int>(std::floor(target.x / kWorldVoxelSize)),
+            static_cast<int>(std::floor(target.y / kWorldVoxelSize)),
+            static_cast<int>(std::floor(target.z / kWorldVoxelSize)),
+        });
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while ((!play.ready() || !play.terrain().collision_ready(col)) && std::chrono::steady_clock::now() < end) {
+            play.pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return play.ready() && play.terrain().collision_ready(col);
+    };
+
+    TrainingGround training;
+    const auto trainHome = training_home();
+    ASSERT_TRUE(trainHome.has_value());
+    play.teleport(*trainHome + Vec3{2.5F, 1.5F, 0.F});
+    ASSERT_TRUE(wait_column(*trainHome));
+    training.synchronize(play, WorldCalendar{1U, 1U, 10U, 0U, 10.F}, true);
+    const auto trainBox = training.hit_box(play);
+    ASSERT_TRUE(trainBox.has_value());
+    const EntityHandle trainingEnemy = trainBox->entity;
+
+    WoodTroll troll;
+    play.teleport(wood_troll_clearing() + Vec3{2.5F, 1.5F, 0.F});
+    ASSERT_TRUE(wait_column(wood_troll_clearing()));
+    troll.synchronize(play, WorldCalendar{1U, 1U, 10U, 0U, 10.F}, true);
+    const auto trollBox = troll.hit_box(play);
+    ASSERT_TRUE(trollBox.has_value());
+    const EntityHandle trollEnemy = trollBox->entity;
+
+    const auto ineligibleOpt = play.spawn_mortal_entity(play.position() + Vec3{3.F, 0.F, 0.F}, {0.F, 20.F, 20.F});
+    ASSERT_TRUE(ineligibleOpt.has_value());
+    const EntityHandle ineligible = *ineligibleOpt;
+
+    CombatHitPolicy policy;
+    policy.bind_targets({&overworld, nullptr, &training, &troll});
+    // Attaching twice must not double-credit a single hit.
+    policy.attach(play, true);
+    policy.attach(play, true);
+
+    EXPECT_TRUE(policy.is_eligible_target(trainingEnemy));
+    EXPECT_TRUE(policy.is_eligible_target(trollEnemy));
+    EXPECT_TRUE(policy.is_eligible_target(nightEnemy));
+    EXPECT_FALSE(policy.is_eligible_target(ineligible));
+    EXPECT_FALSE(policy.is_eligible_target(play.player_handle()));
+
+    const auto xp = [&] {
+        return play.entities().attribute(play.player_handle(), Attribute::experience).value_or(0.F);
+    };
+    const float initialXp = xp();
+
+    // Confirmed hit on training enemy awards actual applied damage XP once.
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), trainingEnemy, Attribute::health, -7.F));
+    play.tick({});
+    EXPECT_FLOAT_EQ(xp() - initialXp, 7.F);
+
+    // Confirmed hit on wood troll awards actual applied damage XP once.
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), trollEnemy, Attribute::health, -9.F));
+    play.tick({});
+    EXPECT_FLOAT_EQ(xp() - initialXp, 16.F);
+
+    // Confirmed hit on night enemy awards actual applied damage XP once.
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), nightEnemy, Attribute::health, -5.F));
+    play.tick({});
+    EXPECT_FLOAT_EQ(xp() - initialXp, 21.F);
+
+    // Ineligible target, zero-damage hit, healing, and non-player attacker award 0 XP.
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), ineligible, Attribute::health, -6.F));
+    (void)play.apply_entity_hit(play.player_handle(), nightEnemy, Attribute::health, 0.F);
+    (void)play.apply_entity_hit(play.player_handle(), nightEnemy, Attribute::health, 4.F);
+    ASSERT_TRUE(play.apply_entity_hit(trollEnemy, nightEnemy, Attribute::health, -3.F));
+    play.tick({});
+    EXPECT_FLOAT_EQ(xp() - initialXp, 21.F);
+
+    // Clamped damage (requesting more than remaining health) awards only actual applied delta.
+    const auto beforeClamp = play.entities().attribute(nightEnemy, Attribute::health);
+    ASSERT_TRUE(beforeClamp.has_value());
+    const float remaining = *beforeClamp;
+    ASSERT_GT(remaining, 0.F);
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), nightEnemy, Attribute::health, -(remaining + 50.F)));
+    play.tick({});
+    EXPECT_FLOAT_EQ(xp() - initialXp, 21.F + remaining);
+}
+
+TEST(DangerousCavern, CombatHitPolicyUsesSameXpRuleInDungeon) {
+    using namespace birch;
+    using namespace dangerous_cavern;
+    PlayerContent content;
+    content.experience = experienceRange;
+    WorldPlay play{dungeon::load_pack(std::filesystem::path{BIRCH_CAVERN_DUNGEON_TEST_PACK}),
+                   nullptr, tuning(), content};
+    ASSERT_TRUE(settle(play));
+
+    birch_demo::DangerousEncounters overworld{play, std::span<const Vec3>{}};
+    DungeonEncounters dungeon{play, overworld, descent::encounterLayout, {}};
+    const auto boxes = dungeon.hit_boxes(play);
+    ASSERT_FALSE(boxes.empty());
+    const EntityHandle guard = boxes.front().entity;
+    const auto ineligibleOpt = play.spawn_mortal_entity(play.position() + Vec3{2.F, 0.F, 0.F}, {0.F, 20.F, 20.F});
+    ASSERT_TRUE(ineligibleOpt.has_value());
+    const EntityHandle ineligible = *ineligibleOpt;
+
+    CombatHitPolicy policy;
+    policy.bind_targets({&overworld, &dungeon, nullptr, nullptr});
+    policy.attach(play, true);
+
+    EXPECT_TRUE(policy.is_eligible_target(guard));
+    EXPECT_FALSE(policy.is_eligible_target(ineligible));
+
+    const auto xp = [&] {
+        return play.entities().attribute(play.player_handle(), Attribute::experience).value_or(0.F);
+    };
+    const float initialXp = xp();
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), guard, Attribute::health, -11.F));
+    ASSERT_TRUE(play.apply_entity_hit(play.player_handle(), ineligible, Attribute::health, -11.F));
+    play.tick({});
+    EXPECT_FLOAT_EQ(xp() - initialXp, 11.F);
 }
