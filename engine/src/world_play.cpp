@@ -1290,6 +1290,6 @@ std::optional<EntityHandle> WorldPlay::add_interaction_prop(
 }
 
 #include "world_terrain_controls.inl"
-#include "shovel_game_rules.inl"
+#include "terrain_tool_rules.inl"
 
 } // namespace birch

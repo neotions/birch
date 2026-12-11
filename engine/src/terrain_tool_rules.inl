@@ -54,8 +54,11 @@ bool WorldPlay::equip_terrain_tool(const ItemPickup &item) {
         }))
         throw std::invalid_argument("Terrain tool requires an authored solid material");
     const auto max = static_cast<std::int32_t>(definition->durability);
+    const std::string &attrName = definition->durabilityAttribute.empty()
+                                      ? std::string{"birch:durability"}
+                                      : definition->durabilityAttribute;
     auto attributes = ItemInstanceAttributes(ItemAttributeSchema::create({
-        ItemAttributeSpec::scalar(birchItemDurability, "birch_demo:durability", {0, max, max}, 0, true),
+        ItemAttributeSpec::scalar(birchItemDurability, attrName, {0, max, max}, 0, true),
     }));
     // This is a holdable item with a live entity, not a destroyed food pickup
     // or an action-bar flag. Its transform follows the current character.

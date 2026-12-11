@@ -16,6 +16,15 @@ std::optional<TerrainToolDefinition> terrain_tool_definition(const sol::table &i
     if (materials.size() == 0 || materials.size() > 16)
         throw ScriptError("E_SCRIPT_LIMIT: terrain tool supports one to sixteen materials");
     TerrainToolDefinition out{static_cast<std::uint16_t>(durability), reach, {}};
+    if (const auto attrObj = tool.raw_get<sol::object>("durability_attribute");
+        attrObj.get_type() != sol::type::lua_nil) {
+        if (attrObj.get_type() != sol::type::string)
+            throw ScriptError("E_SCRIPT_RESULT: expected string durability_attribute");
+        auto attrName = attrObj.as<std::string>();
+        if (attrName.empty() || attrName.size() > 64)
+            throw ScriptError("E_SCRIPT_RESULT: invalid durability_attribute name");
+        out.durabilityAttribute = std::move(attrName);
+    }
     out.liftsMaterials.reserve(materials.size());
     for (std::size_t i = 1; i <= materials.size(); ++i) {
         const auto cell = materials.raw_get<sol::object>(i);

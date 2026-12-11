@@ -93,7 +93,7 @@ std::string string(const sol::table &table, const char *field) {
         throw ScriptError(std::string("E_SCRIPT_RESULT: string exceeds 256 bytes: ") + field);
     return result;
 }
-#include "shovel_content_parse.inl"
+#include "terrain_tool_parse.inl"
 } // namespace
 
 GazeBehaviorDefinition load_gaze_behavior(const std::filesystem::path &source) {

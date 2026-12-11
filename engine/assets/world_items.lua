@@ -13,6 +13,7 @@ return {
           move_multiplier = 1.0, duration_seconds = 0 },
         { id = "shovel", name = "Shovel",
           terrain_tool = { durability = 20, reach_metres = 3.5,
+            durability_attribute = "birch_demo:durability",
             lifts_materials = { "world:earth", "world:ground", "world:tilled-soil" } } },
     },
 }

@@ -15,6 +15,7 @@ struct TerrainToolDefinition {
     std::uint16_t durability{};
     float reachMetres{};
     std::vector<std::string> liftsMaterials;
+    std::string durabilityAttribute{"birch:durability"};
 };
 
 } // namespace birch
