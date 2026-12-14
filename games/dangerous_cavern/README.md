@@ -1,45 +1,92 @@
-# Dangerous Cavern 0.3.1
+# Dangerous Cavern 0.4.8
 
-Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.2.
+From the mill bridge, follow the road past the well to the flower terraces.
+The stone steps turn at the garden and lead up to Larkspur Cottage. Another
+lane between the carpenter and the mill climbs to Orchard House.
+
+**Feedback** on the Windows title screen takes suggestions and bug reports while the server is online. Choose a tab, write up to 800 characters and click **Send** or press **Ctrl + Enter**. No sign-in is required. The host stores the category, message, game version and receipt time. Leave out personal information. An unconfirmed draft stays in memory until you quit.
+
+**Discord activity** on the title screen is optional and starts off. Click it or press **D** to toggle Rich Presence for this PC. With the Discord desktop app running and activity sharing enabled, friends can see your current activity, area, class, level, elapsed time and co-op group size in that area. The profile links to the itch page. Multiplayer sign-in works with activity sharing off.
+
+If the Windows client closes unexpectedly, press **C** in the error terminal
+to copy the report. Press **Q** or **Esc** to close it. You can also view
+the report the next time you open the game. Reports are stored under
+`%LOCALAPPDATA%\Birch\Diagnostics\dangerous-cavern`. Nothing is sent
+automatically. A configured playtest server can offer **S** to send the
+displayed report to a separate collector.
+
+Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.8.
+
+## Field equipment
+
+At combat level 5, tap **E** to throw your class item where you're aiming. Hold **E** to check the landing circle up to 15 metres away. Release to throw or right-click to cancel. On a controller, hold and release the left bumper, or cancel with the east face button. The item recharges on its own and leaves the ten hotbar slots and your **R** ability free.
+
+| Class | Equipment | Effect | Recharge |
+| --- | --- | --- | --- |
+| Ranger | Impact Bomb | 30 damage on contact within 3 m | 12 s |
+| Warrior | Stun Bomb | Stops ordinary enemies within 3.5 m for 2 s. Bosses are immune. | 14 s |
+| Mage | Flux Bomb | A glowing orb bursts once after 0.3 s, dealing 40 magic damage within 3 m | 16 s |
+
+If you're in the water, swim toward a low bank. Hold jump as you reach a taller lip to climb out.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
 and all of its worlds remain separate.
 
+## Your first afternoon in Birch Brook
+
+Follow the sound of the falls down to the landing. Look for Pixel, the black cat with green eyes. The willow rod stands beside the bait basket. Use **F** to start an activity. These are the default keys. Open **Esc → Controls** to change them.
+
+- **Fishing** · Hold the left mouse button to aim for a ring on open water, then release. Click when the float dips. Hold to reel, easing off when the fish surges. Right-click during the fight to toggle assisted reeling. For a quieter catch, bait the basket and return after 90 seconds.
+- **Woodcutting** · Cross to the timber shed. Time your cut as the mark passes the middle, then take the timber to the splitting block. From level 3, a clean split produces straight stock. Trade one at the bench for a permanent cork float.
+- **Cooking** · Take the steps up to Mara. Click at gold to turn the fish, then again at gold to serve. Right-click to change the heat. Mara lends you a practice fish if you arrive empty-handed. At level 5 you can leave a fish with fuel at the rack and collect it after 75 seconds.
+
+Open **B** to see fish by species, wood supplies and prepared food beside your other items. Select a fish and use **Choose for cooking** to pick the ingredient for Mara's hearth or smoker. If that species runs out, the station uses the first fish you have. Select food and press **Enter** to eat out of combat. Press **Backspace**, then **Enter**, to discard one selected supply.
+
+When both players are at the serving counter, select a supply and press **X** to offer one to a friend. They can click the offer in their Bag or press **Y** to accept, even with an empty bag. **B → Stats** shows levels, best catches and the cork float upgrade.
+
+Your skill levels, records and float upgrade carry over. Loose supplies and work in progress belong to the current game or host session. Skills award no combat XP or coins. The forge, apothecary and farm are places to visit.
+
 ## Windows executable run guide
 
-Open `build/windows-release/Release` from the Birch checkout. Use
-`dangerous_cavern.exe`, not one of the `*_review.exe` previews. Keep it beside
-`dangerous_cavern_host.exe` and the Release assets, including `world-packs`.
+Extract the entire Windows ZIP. In a source checkout use `build/windows-release/Release`.
+Keep the game and the Discord sign-in helper alongside the assets and world packs.
 
-- **Solo:** Open `dangerous_cavern.exe` and choose **Play**. Solo character
-  saves are separate from co-op progress.
-- **Two clients on one PC:** In the first window, choose **Co-op → Host Local**.
-  It starts the separate host and copies the invite. In a second
-  `dangerous_cavern.exe` window, choose **Co-op → Join Invite**, paste with
-  **Ctrl+V**, and press **Enter**. Both players choose a class and enter Birch
-  Brook. Use **Copy Invite** in the co-op menu or **Ctrl+I** in the host
-  client's pause menu to copy it again. **Leave Session** only disconnects
-  that client; **Stop Local Host** shuts down the host and ends the session.
+- **Solo** starts you in Birch Brook on your first visit. Choose **Play** to resume.
+- **Multiplayer** joins the shared Discord server. The public `multiplayer.json`
+  beside the game contains the server address, public application ID and
+  server key fingerprint. **Current server** shows the online count out of five.
+  Choose a name, select **Join with Discord**, authorize in your browser and return.
+  Your first visit includes class selection. Returning characters resume where
+  they left off. If the menu shows a version mismatch, check for updates on
+  itch.io. The host also plays through this menu.
+- **Hosting** is handled separately by the playtest operator. Players only
+  need the client ZIP and Discord.
 
-### Standalone host
+## Bag and objectives
 
-From the Release folder in PowerShell:
+Press **B** and use **Tab** to switch between Bag, Stats and Objectives. Stats shows your combat level, weapon damage, catches, skill progress and remaining effects. Open **Settings** from the pause menu to adjust walking motion or hide held item details.
 
-```powershell
-.\dangerous_cavern_host.exe --port 0
-```
+Every character carries an **Orb of Returning**. Use it from the Bag outside combat to return to Birch Brook. The **Hollow Hart** drops **Strange Matter** directly into each entrant's Bag, including anyone down when the group wins. It takes you to the dry bank facing the portal. The two items recharge separately in 20 real minutes. They take no space from your supplies. If a fight interrupts the glow, the item stays ready.
 
-After Birch Brook and the Descent load, copy the invite printed after
-`invite=` into **Co-op → Join Invite** in each game window. Port `0` (the
-default) picks an available port. Omit `--ticks` for a persistent process;
-stop it with **Ctrl+C** in the host terminal. Guest characters and shared
-world progress live in memory until the host stops.
+Press **B** to inspect equipment, equip a weapon or drink a potion. Drag an item to the bar or highlight it and press **1–0** to swap positions. With the controller, use **X**, choose a position, then confirm. Your character remembers all ten positions. Press **J** for objectives and select one to track it. Open the pause menu and use **V** to hide or show the held item details on the right.
 
-Both hosting paths bind to `127.0.0.1`. This build supports clients on the
-same PC, not LAN or internet play.
+## Playing together
+
+Everyone should extract the same multiplayer build. Names allow 1–16 letters
+A–Z, digits, single spaces between words, hyphens and underscores. Include at
+least one letter or number. The last admitted name is stored in
+`coop-name.sqlite3` separately from your solo character. Your teammate's name
+and Discord verification check appear when they are nearby and in sight.
+Changing your display name leaves your saved character intact.
+
+## Look sensitivity
+
+Press **Esc** during play. Choose **Mouse sensitivity** (L) or **Stick sensitivity** (G).
+Pick a preset or enter a whole percentage from 10 to 400 under **Custom**. Each setting
+saves locally and applies to solo and co-op. The original speed is 100% for both.
 
 ## Solo and co-op are one game
 
-Co-op is the solo game with a second player, not a second game. The rules (combat,
+Up to five players can share the campaign. The rules (combat,
 items, abilities, XP) run once per world, in solo inside the session and in co-op on
 the host. What the player sees and hears is drawn once, by `CavernPresentation`
 (`cavern_presentation.hpp`), from a plain `CavernView` that each mode fills in:
@@ -64,10 +111,8 @@ The 960 m square terrain occupies 49.4% of Mountain Vista's horizontal area. The
 playable window ends inside the surrounding ridges, which use Birch's distant terrain
 path. The baked world contains the actual voxel occupancy, not a painted sky backdrop.
 
-The town and uphill cave approach lead to the Descent, a three-key dungeon.
-The existing Night Shade, potions and base weapon attacks are reused. A
-future wand progression will use common, uncommon, rare, epic and legendary tiers;
-no tier progression is implemented yet. The starting purple wand is unchanged.
+Follow the water uphill and look for the lantern at the mouth of Knockwater Cave.
+Press **F** on a highlighted object to use it. Your equipment and wounds travel with you.
 
 The village runs a full day/night cycle. Press the backtick/tilde key to open
 Birch’s console. `time set day` jumps to 08:00 and `time set night` jumps to 22:00. Neither resets the world.
@@ -75,12 +120,27 @@ Birch’s console. `time set day` jumps to 08:00 and `time set night` jumps to 2
 Bring a torch or light your wand before leaving town after dark. Night Shades
 and a highwayman appear beyond the village at 19:00 and leave at 06:00, or
 immediately if you set the clock to day. Each point of damage you actually deal
-awards one XP. Level 2 starts at 83 XP; experience is shown through level 10.
+awards one XP. Level 2 starts at 166 XP and level 10 at 6,522 XP. Solo
+and multiplayer use the same thresholds. Existing characters keep all
+earned XP, including fractions, so their displayed level may go down
+with the doubled level costs. A chime, gold sparks and a brief
+banner mark each new level through 10. Each level adds 10% of base maximum
+health and direct weapon damage.
 
 The west ridge path has a signed **Old Cut** fork to a small birch copse.
 The daytime Wood Troll patrols the clearing and swings a committed club
 strike. Use the mossy granite for cover or back out down the spur; the
 troll does not chase into the village or up the cave trail.
+
+### High Water
+
+Talk to Nell at the mill stall. Follow Old Cut beyond the troll to the
+forester's cabin, then search the flooded prospect and the spring behind
+the falling water. Return the manifest to Nell for a permanent discount.
+There is also a creel off the path at the fishing bend. Each container
+holds coins and a potion for every player. Only chests award coins.
+Press **F** at either display to browse. Select a potion and confirm to buy a Healing Potion for four coins
+or a Damage Potion for six. High Water lowers each price by one.
 
 ## Dungeon
 
@@ -90,25 +150,63 @@ stack a new boost until you are back to a normal ground run.
 
 The title menu opens with **Play** focused. Choose a mode with a click or with the arrow keys / D-pad and confirm.
 Choose **Play** for Birch Brook or **Dungeon Test** to start directly in the cavern
-with every weapon. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
-Flaming Arrow, Flux Ward, and Keen Strike items respectively. **R** still uses
-the chosen class normally. Test inventory and XP are never saved into Play.
+at level 5 with E ready and Strange Matter in the Bag. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
+Bullseye, Flux Stun, and Special Attack items respectively. **R** still uses
+the chosen class normally. Test inventory and XP are never saved into Play. The Ember Wand is part of that test kit. Its bolt leaves a glowing coal where it lands. A second later the coal bursts for 10 extra damage to exposed enemies within 2.5 metres.
 
-The Descent leads from **Wren's Shelf** through **Rain Gallery** to
-**Sluice Basin**. Rain Gallery has an optional zipline to the basin switchback.
-The sluice wheel controls the lower spillway.
+### Knockwater Cave
 
-Each of those three rooms has a guarded chest with one guaranteed key and an
-independent 50% chance of a bonus weapon. Collect all three keys to open the
-boss seal. Beyond it are a dormant portal and a return stone, with no boss
-or loot. The Ice Wand is available in Dungeon Test. Returning to Birch Brook
-preserves the current run until you quit.
+Take a torch from the entrance and follow the water through the Swallow
+and the Flutes. Switching to a weapon puts out your torch. Bring a light
+into Hanging Wood or stay close to a friend carrying one.
+
+At the optional Fishery, sound the feed hammer and divert the chute. The
+fish lead you to Old Knock. The two banks give you a chance to free it.
+Return to Ned and press **F** for **Fisher's Supper**. Each player can
+claim it once per hunt. It grants 15% more damage for one real hour.
+Getting another supper refreshes the timer. Time continues offline.
+
+Use the cage or walk down through the columns of the Sunken Cathedral.
+Follow the foam behind the falls to the far bank. Press **F** to drop
+the jammed timber across the gap to Whalefall. Follow the roots into
+Hanging Wood. The map shows nearby terrain on your current level.
+
+For the optional **Between Two Flecks** quest, look under the upside-down birches in Hanging Wood. Follow the rising leaves to a short stretch of iron. Press **F** to touch it. Check your journal after the hunt. You can investigate the iron without spending a charge of Strange Matter.
+
+Search the four side caches between the Flutes and Hanging Wood. Each has
+a 15% chance of unlocking a missing Scimitar, Longbow or Ice Wand.
+A successful roll after completing the set gives five extra coins.
+
+Starting from zero, a full 1,499 XP from the main route gets you to
+level 5 at the Tarn. Old Knock's extra 420 XP brings you to level 6. The person who
+starts the hunt locks the party and the Hart's health for that attempt.
+Fallen entrants still share the victory. Active participants get the full
+applied damage as XP for direct hits in a shared encounter. A wipe leaves
+XP, opened routes and the last checkpoint intact.
+
+Defeat the Hart to open the Upfall. Look through the portal for a glimpse
+of the next depths. Crossing into generated dungeons is future work.
+Claim the Ice Wand at the final chest. The deep passage takes you back.
+The entrance bell starts a fresh hunt once everyone there is ready.
 
 ## Character save
 
-One local character slot saves XP on a normal quit and restores it at the next
-launch. The world always starts fresh: you return to Birch Brook at 08:00 and
-inventory, health, enemies, and world changes are not saved. Dungeon progress resets on quit. There is no autosave timer or save-anywhere command yet.
+Solo and Discord characters separately keep class, XP, coins, the shop
+discount and permanent equipment. Solo stores these rewards and the
+supper expiry in `provisions.sqlite3`. Existing solo victories recorded
+in `knockwater.sqlite3` retain their portal, shortcut and Ice Wand.
+The multiplayer hunt, shared portal and shortcut last until the host restarts. Your Strange Matter still works after a restart and leaves the next hunt intact. The passage on the bank leads back to the entrance. Solo victories from earlier builds unlock the item on load. Earlier multiplayer saves did not record Hart victories, so those characters earn it on their next kill.
+
+Potions and personal chest claims last for the run, including death,
+reconnecting and ringing the bell. A new solo game or host restart resets
+them.
+
+Solo records your position and facing in `location.sqlite3` when you quit.
+The multiplayer host saves your location on disconnect and periodically while
+you play. If you leave inside Knockwater, the game remembers where you entered
+from Birch Brook, too. If a passage has closed or the Hart arena is locked,
+you resume at the nearest reachable checkpoint. Older characters start in
+Birch Brook until they have a saved location. Dungeon Test uses a separate run.
 
 The save database is separate from preferences. Development runs keep both
 under `build/dangerous-cavern-profile/`; packaged builds use the platform's
@@ -136,10 +234,22 @@ These are habitat cues, not a reproduction of a real place.
 Open `build/windows-release/Release/dangerous_cavern.exe`. The build bakes the game
 packs into the same Release directory's `world-packs` and builds
 `dangerous_cavern_host.exe` alongside the game on Windows. The CMake install component
-`DangerousCavern` copies the game, host and their required assets.
+`DangerousCavern` copies the game, host and their required assets. When CMake finds
+Go 1.24 or newer, it also builds and installs `dangerous_cavern_accounts.exe`
+from [services/dcaccounts](../../services/dcaccounts) using the standard library.
+Reconfigure after installing Go. The itch packaging script requires this helper.
+Run `go test ./...` and `go vet ./...` from that service directory. The tests use
+loopback ports, including 51234, and simulated Discord responses. Set `DC_TEST_GAME`
+to the absolute path of the Release game before testing to exercise a real
+host restart and restoration of XP, class, purse, equipment and quest rewards.
+
+On the designated server PC, run `dangerous_cavern_accounts.exe setup` from
+the Release folder to prepare public settings for packaging. The first setup
+provisions a private key under the host's Windows profile. Retain that key for
+all later builds and keep the complete server folder out of the distribution.
 
 For authored-camera screenshots on the normal renderer, run with
-`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|dungeon|zipline|cistern|quarry|upper-works`.
+`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|swallow|flutes|fishery|level-up|old-knock|cathedral|cathedral-pool|cabin|mill|prospect|grotto|whalefall|hanging-wood|tarn|upfall`.
 
 ### Starting discipline and Birch Hearth
 
@@ -152,15 +262,27 @@ Press **R** to use the chosen class ability. Its icon sits beside the action
 bar, not in a slot. Hold **Left Alt** to show the pointer and hover on the icon
 for details. The active timer appears below Health, separate from cooldown.
 
-- Ranged: **Flaming Arrow** primes the next bow release. A damaging impact
-  adds three burn pulses of 3 damage, one second apart. Bow right-click is
-  unbound; left-click still draws and only release fires.
-- Magic: **Flux Ward** instantly arms a four-second, one-hit ward with a brief
-  violet pulse. Right-click a held wand to toggle Wandlight. Stowing the wand
-  extinguishes it; Arc Bolt retains its normal cast and damage. Flux is the
-  flow of magic, not a separate school.
-- Melee: **Keen Strike** makes the next damaging sword hit within seven
-  seconds a guaranteed 1.5× critical. A miss or absorbed hit does not spend it.
+The crosshair turns red over enemies, green over NPCs and chests, purple
+over other interactions and blue over plants and wildlife.
+Hold **right-click** with either bow to preview arrow drop. A dotted gold
+ring marks the predicted impact. An open arc marks the end of the arrow's
+range. The preview assumes the target stays still. Hold left-click to
+draw and release to fire.
+
+- **Bullseye** costs 30 Focus. Rangers recover 5 Focus per second, enough
+  to pay for another shot in six seconds. The cooldown is nine seconds.
+  Release an arrow within seven seconds of activation for triple flight
+  speed, a straight path and a guaranteed 1.5× critical hit. Look for the cyan
+  bowstring, glowing arrow and cyan impact ring. The Shortbow takes 400 ms to draw. The Longbow takes
+  600 ms and fires a faster, harder-hitting arrow. Rangers also zoom in while aiming.
+- **Flux Stun** protects the Mage against one hit for four seconds.
+  Blocking a hit stuns the attacker for one second. Right-click a held wand
+  to toggle Wandlight. Stowing the wand extinguishes it.
+- **Special Attack** guarantees a critical on the Warrior's next damaging sword
+  hit within seven seconds. It costs 30 Stamina. The multiplier uses Stamina
+  at activation, before payment. It stays at 1.5× through 50%, rises to
+  1.75× at 75% and reaches 2× at full Stamina. A miss or absorbed hit
+  does not spend it.
   The blade glows while armed. Without a shield, right-click winds up a slower
   swing (317 ms, 40% crit versus the normal 15%). With a shield and sword out,
   right-click raises a brief one-hit block instead.
@@ -177,4 +299,4 @@ plaster and damp stone. These are Cavern-only tiles layered over the existing
 material colors. Spotted jewelweed grows near water, bunchberry along wooded
 trail edges, and red squirrels and ruffed grouse move through nearby cover.
 They use the same addressable resident entities as the existing wildlife.
-Town, bridge, trail and cave layout stay the same.
+In 0.4.5 the upper trail turns between split granite outcrops before the fallen birch and waterfall.

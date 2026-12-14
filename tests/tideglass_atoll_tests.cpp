@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -41,7 +42,9 @@ void pump_until_ready(WorldPlay &play, int maxIterations = 600) {
 void pump_until_column_ready(WorldPlay &play, ColumnCoord column, int maxIterations = 600) {
     for (int i = 0; i < maxIterations; ++i) {
         play.pump();
-        if (play.terrain().collision_ready(column))
+        // A target column can still be loaded from before the teleport.
+        // The player cannot interact until the entire arrival has committed.
+        if (play.ready() && play.terrain().collision_ready(column))
             return;
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -201,6 +204,7 @@ TEST(TideglassAtoll, SunstoneTorchLightsAndCompletesThreeBeaconObjective) {
 
     // Move next to the Harbor Pier torch pedestal and pick up the Sunstone Torch via F interact.
     play.teleport(Vec3{81.5F, 25.1F, 186.5F} * kWorldVoxelSize);
+    pump_until_column_ready(play, columnOf(kTideglassTorchCell));
     play.tick({});
     const Vec3 toTorch = normalized(kTideglassTorchPickup - play.eye());
     play.tick({}, toTorch);
@@ -228,11 +232,31 @@ TEST(TideglassAtoll, SunstoneTorchLightsAndCompletesThreeBeaconObjective) {
     // Ignite all 3 Signal Beacons and confirm objective completion + beacon dynamic lighting.
     for (std::size_t i = 0; i < kTideglassBeacons.size(); ++i) {
         const auto &spec = kTideglassBeacons[i];
-        const Vec3 standPos = spec.world_position() + Vec3{0.F, .05F, 1.4F};
+        // The lantern room's five-cell doorway is lower than the standing
+        // capsule. Walk from the southeast stair landing onto the gallery
+        // and light the beacon through the opening, as a player can.
+        const auto gallery = i == 1;
+        const Vec3 standPos = gallery ? Vec3{199.5F, 75.1F, 80.5F} * kWorldVoxelSize
+                                      : spec.world_position() + Vec3{0.F, .05F, 1.4F};
         play.teleport(standPos);
         pump_until_column_ready(play, columnOf(spec.cell));
         play.tick({});
-        const Vec3 aim = normalized(spec.world_position() + Vec3{0.F, .45F, 0.F} - play.eye());
+        if (gallery) {
+            const auto goal = Vec3{197.5F, 75.F, 79.5F} * kWorldVoxelSize;
+            for (int step = 0; step < 90; ++step) {
+                const auto offset = goal - play.position();
+                play.tick({.direction = normalized(offset) * std::min(.45F, length(offset) * 3.F)});
+            }
+            ASSERT_TRUE(play.grounded());
+            ASSERT_LT(length(play.position() - goal), .1F);
+        }
+        const auto delta = spec.world_position() + Vec3{0.F, .45F, 0.F} - play.eye();
+        const Vec3 aim = normalized(delta);
+        if (gallery) {
+            const auto sight = play.terrain().solid_ray(play.eye(), aim, length(delta));
+            ASSERT_EQ(sight.status, QueryStatus::complete);
+            ASSERT_FALSE(sight.hit);
+        }
         const auto req = atoll.primary_use(play, play.eye(), aim);
         play.tick({}, std::nullopt, req);
         atoll.step(play);
@@ -279,7 +303,10 @@ TEST(TideglassAtoll, GliderBoardsLaunchesGlidesAndRespectsStreamingReadiness) {
         play.tick({});
         if (!atoll.glider().pose().grounded)
             ++airborneTicks;
-        ASSERT_NE(atoll.glider().pose().blocked, TideglassGlider::Blocked::terrain);
+        const auto pose = atoll.glider().pose();
+        ASSERT_NE(pose.blocked, TideglassGlider::Blocked::terrain)
+            << "tick " << tick << " at " << pose.position.x << "," << pose.position.y << ","
+            << pose.position.z << " speed " << pose.speed << " airborne ticks " << airborneTicks;
     }
     const auto endPose = atoll.glider().pose();
     EXPECT_GT(airborneTicks, 120);
@@ -287,6 +314,7 @@ TEST(TideglassAtoll, GliderBoardsLaunchesGlidesAndRespectsStreamingReadiness) {
 
     // Return to spawn detaches rider and resets an airborne glider back to its launch deck.
     play.return_to_spawn();
+    pump_until_ready(play);
     atoll.glider().step(play, {});
     EXPECT_FALSE(atoll.glider().riding(play));
     EXPECT_TRUE(atoll.glider().pose().grounded);
@@ -298,8 +326,9 @@ TEST(TideglassAtoll, GliderRefusesUnloadedStreamingColumn) {
     // Ready radius 0 loads only the observer's single column, leaving neighboring columns unready.
     WorldPlay play(world, nullptr, test_streaming_config(0, 1));
     TideglassAtollPlay atoll(play);
-    pump_until_ready(play);
 
+    // The normal harbor spawn straddles the z=192 column boundary. Set
+    // the initial destination before pumping this single-column fixture.
     const Vec3 deckFeet =
         Vec3{static_cast<float>(kTideglassGliderCell.x) + 3.5F,
              static_cast<float>(kTideglassGliderCell.y) + .1F,

@@ -10,6 +10,8 @@
 #include <string_view>
 namespace birch::app {
 enum class TerrainQuality : std::size_t { standard, high, ultra };
+enum class WalkingBob : std::size_t { off, subtle, normal };
+inline constexpr std::array<std::string_view, 3> walkingBobNames{"Off", "Subtle", "Normal"};
 inline constexpr std::array<std::string_view, 3> terrainQualityNames{"Standard", "High", "Ultra"};
 inline constexpr std::array<std::string_view, 3> terrainQualityKeys{"standard", "high", "ultra"};
 inline constexpr std::array terrainQualityDistance{450, 900, kMaxTerrainDrawDistance};
@@ -63,11 +65,28 @@ struct WorldSettings {
             return {};
         return metres;
     }
+    static constexpr int minSensitivity = 10, maxSensitivity = 400;
+    static constexpr std::array sensitivityPresets{minSensitivity, 25, 50, 75, 90, 95, 100, 105,
+                                                   110, 125, 150, 175, 200, 250, 300, maxSensitivity};
+    static std::optional<int> parseSensitivity(std::string_view text) {
+        const int percent = number(text);
+        if (percent < minSensitivity || percent > maxSensitivity)
+            return {};
+        return percent;
+    }
     Antialiasing antialiasing = Antialiasing::msaa4;
     bool showFps{true}, showCoordinates{true}, showGameTime{true};
-    bool cavernWarriorLeftHanded{false};
+    bool cavernWarriorLeftHanded{false}, showHeldDetails{true};
+    WalkingBob walkingBob{WalkingBob::normal};
     bool dayNight = true;
     bool invertY{};
+    int mouseSensitivity = 100, stickSensitivity = 100;
+    float mouseLookRate() const {
+        return .0024F * (static_cast<float>(mouseSensitivity) / 100.F);
+    }
+    float stickLookRate() const {
+        return 2.25F * (static_cast<float>(stickSensitivity) / 100.F);
+    }
     AudioLevels sound;
     Size window{1280, 800};
     std::size_t target{};

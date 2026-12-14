@@ -1,4 +1,5 @@
 #pragma once
+#include "disciplines.hpp"
 #include "encounter_audio.hpp"
 #include "encounter_participants.hpp"
 
@@ -110,6 +111,11 @@ class TrainingGround {
         const auto p=entity->position;
         previous_=p;
         const auto now=play.time();
+        if (ward_stunned(play, *body_)) {
+            phase_ = Phase::recover;
+            until_ = now + 1U;
+            return;
+        }
         const auto target=phase_==Phase::windup?committedTarget_:participants_.nearest(play,p);
         const auto *body=participants_.active(play,target);
         const auto player=body?body->position:p;
@@ -177,12 +183,14 @@ class TrainingGround {
 
     [[nodiscard]] bool owns(Entity id) const noexcept {return body_&&*body_==id;}
     void alert(Entity id) noexcept {if (owns(id)) alerted_=true;}
+    static birch::HitBox hit_region(Entity actor, Vec p) {
+        return {actor,0,{p+Vec{-.52F,.04F,-.40F},p+Vec{.52F,.83F,.40F}}};
+    }
     [[nodiscard]] std::optional<birch::HitBox> hit_box(const World &play) const {
         if (!body_||play.entity_dead(*body_)||play.entities().health(*body_).value_or(0)<=0.F) return {};
         const auto *a=play.entities().get(*body_);
         if (!a) return {};
-        const auto p=a->position;
-        return birch::HitBox{*body_,0,{p+Vec{-.52F,.04F,-.40F},p+Vec{.52F,.83F,.40F}}};
+        return hit_region(*body_,a->position);
     }
     [[nodiscard]] std::optional<birch_demo::EnemyPose> visual_pose(const World &play, float alpha) const {
         using namespace birch;

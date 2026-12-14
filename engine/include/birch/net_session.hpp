@@ -167,6 +167,8 @@ class SessionScheduler {
 
     // Package B: private guest invite proof & separate rotating resume proof.
     [[nodiscard]] GuestInvite issue_invite(std::uint32_t maxUses = 1, GrowthTick ttlTicks = 3600);
+    // Explicit withdrawal when an external authority retires the proof.
+    [[nodiscard]] bool revoke_invite(std::uint64_t token);
     [[nodiscard]] AdmitOutcome admit_guest(std::uint64_t inviteToken, std::string displayName,
                                            std::uint64_t actorId, std::optional<VisitId> visit = {});
     bool mark_disconnected(SessionId session, std::optional<GrowthTick> graceTicks = {});
@@ -223,7 +225,9 @@ class SessionScheduler {
     };
 
     bool register_raw_command(std::uint16_t commandType, ProjectionAudience audience, RawHandler handler);
-    [[nodiscard]] std::uint64_t next_token() noexcept;
+    [[nodiscard]] std::uint64_t next_token() const;
+    void retire_invite(std::uint64_t token, AdmitStatus reason);
+    static constexpr std::size_t retiredHistoryLimit = 128;
     void cache_receipt(SessionEntry &state, const GameCommandEnvelope &env, const GameCommandReceipt &receipt);
     void record_sample(std::vector<double> &ring, std::size_t &cursor, double value);
 
@@ -233,10 +237,11 @@ class SessionScheduler {
     GrowthTick simTick_{0};
     std::uint64_t snapshotRevision_{1};
     std::uint64_t nextSessionId_{1};
-    std::uint64_t tokenPrng_{0x9E3779B97F4A7C15ULL};
     std::map<std::uint64_t, GuestInvite> invites_{};
+    std::deque<std::pair<std::uint64_t, AdmitStatus>> retiredInvites_{};
     std::map<std::uint16_t, RegisteredCommand> commands_{};
     std::map<SessionId, SessionEntry> sessions_{};
+    std::deque<SessionId> retiredSessions_{};
     std::vector<SessionId> sessionOrder_{};
     std::size_t totalQueued_{0};
 

@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="980" viewBox="0 0 1440 980">
+  <title>Birch Brook, a proposed town built around a fork in the river</title>
+  <desc>Follow the water from the fishing bend on the right. The current splits around a residential island. The north bank leads to a stone yard and the prospect, the south bank to a timber yard and Old Cut. The timber shed, fishing hut and cookhouse offer the first three skills. The forge, apothecary and farmhouse are planned for future trades. The mill stands where the channels meet. A direct road crosses the fast channel and climbs into the northern woods.</desc>
+  <defs>
+    <pattern id="trees" width="84" height="70" patternUnits="userSpaceOnUse">
+      <path d="M9 30V17h7V7h10v10h7v13Z M49 65V50h7V39h10v11h7v15Z" fill="#2c5146"/>
+    </pattern>
+    <pattern id="deck" width="8" height="9" patternUnits="userSpaceOnUse">
+      <path d="M0 0h8v9H0z" fill="#bd9467"/><path d="M0 8h8" stroke="#775841" stroke-width="2"/>
+    </pattern>
+    <g id="roof">
+      <path d="M-23-17h49v38h-49z" fill="#172f2e"/>
+      <path d="M-25-20h48v36h-48z" fill="#965842"/>
+      <path d="M-25-20h48v16h-48z" fill="#d39061"/>
+      <path d="M-28-4h54" stroke="#ffd098" stroke-width="3"/>
+      <path d="M8-24h8v11H8z" fill="#e6d7b9"/>
+    </g>
+    <g id="bridge">
+      <path d="M-14-55h28V55h-28z" fill="url(#deck)" stroke="#473c32" stroke-width="3"/>
+      <path d="M-14-55V55M14-55V55" stroke="#edc689" stroke-width="4"/>
+    </g>
+    <g id="flow" fill="none" stroke="#abedef" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M30 0h-56l11-8m-11 8 11 8M-4-11h20M3 11h20"/>
+    </g>
+    <g id="birch">
+      <path d="M-4-3h8v25h-8z" fill="#eee5cb"/>
+      <path d="M-4 5h5M0 14h4" stroke="#435047" stroke-width="3"/>
+      <path d="M-15 0v-20h6v-9H8v9h7V0Z" fill="#a7b66a"/>
+      <path d="M-15-8h19v-12h-13v-9H3v9h12V0h-30z" fill="#698e56"/>
+    </g>
+    <g id="work1" class="trade"><circle class="now" r="16"/><text y="7">1</text></g>
+    <g id="work2" class="trade"><circle class="now" r="16"/><text y="7">2</text></g>
+    <g id="work3" class="trade"><circle class="now" r="16"/><text y="7">3</text></g>
+    <g id="work4" class="trade"><rect class="later" x="-15" y="-15" width="30" height="30" rx="4"/><text y="7">4</text></g>
+    <g id="work5" class="trade"><rect class="later" x="-15" y="-15" width="30" height="30" rx="4"/><text y="7">5</text></g>
+    <g id="work6" class="trade"><rect class="later" x="-15" y="-15" width="30" height="30" rx="4"/><text y="7">6</text></g>
+    <style>
+      text{font-family:'Segoe UI',sans-serif;fill:#fff3cf;font-size:22px;font-weight:600}
+      .caps{font-size:16px;letter-spacing:3px;font-weight:700;fill:#aad7c5}
+      .water{fill:#ade9ed;font-style:italic;font-family:Georgia,serif;font-weight:400}
+      .label{paint-order:stroke;stroke:#1f4038;stroke-width:6;stroke-linejoin:round}
+      .trade text{fill:#182f2d;font-size:19px;text-anchor:middle;font-weight:800}
+      .now{fill:#ffd479;stroke:#403d31;stroke-width:3}
+      .later{fill:#abdaca;stroke:#214538;stroke-width:3}
+    </style>
+  </defs>
+  <path fill="#182f2d" d="M0 0H1440V980H0Z"/>
+  <text x="54" y="64" style="font: bold 42px Georgia,serif">Birch Brook</text>
+  <text x="348" y="60" class="caps">TWO CURRENTS   /   THREE LEVELS</text>
+  <text x="1386" y="60" text-anchor="end" class="caps">DC 0.4.6   /   PROPOSAL</text>
+  <g transform="translate(0 96)">
+    <path fill="#203f36" d="M0 0h1440v710H0z"/>
+    <path fill="url(#trees)" d="M0 0h1440v710H0z"/>
+    <path fill="#365d49" d="M0 167L219 125 333 164 533 113 680 150 917 93 1044 136 1158 94 1440 139V530L1204 575 990 551 915 625 627 652 485 607 259 633 132 515 0 589Z"/>
+    <path fill="#506f54" d="M167 324L306 225 455 270 529 193 781 219 922 176 1006 241 1201 151 1364 179 1405 361 1110 492 931 490 873 590 566 587 365 550Z"/>
+    <path fill="#536b65" d="M359 163L416 117 646 78 793 93 840 134 963 126 946 177 832 217 695 202 627 222 483 208 407 242Z"/>
+    <path fill="#79916b" d="M359 149L416 96 646 57 793 72 840 113 963 105 946 156 832 196 695 181 627 201 483 187 407 221Z"/>
+    <path fill="#405855" d="M280 0H784L735 79 684 86 645 159 565 141 479 174 433 114 321 86Z"/>
+    <path fill="#647674" d="M352 0H659L627 81 541 99 487 82 439 119 404 53Z"/>
+    <path fill="#277880" d="M415 0H603L569 69 485 56 453 72Z"/>
+    <path fill="#4d7b57" d="M258 442L449 435 617 509 622 620 492 608 427 710H174L221 588 143 533Z"/>
+    <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M-50 416L116 395 266 427 419 373 563 278 722 295 902 295 1041 347 1198 305 1327 244 1480 218" stroke="#203e3c" stroke-width="124"/>
+      <path d="M1041 347Q1106 470 926 506L761 535 528 491 366 425 266 427" stroke="#203e3c" stroke-width="91"/>
+      <path d="M-50 416L116 395 266 427 419 373 563 278 722 295 902 295 1041 347 1198 305 1327 244 1480 218" stroke="#167184" stroke-width="102"/>
+      <path d="M-50 416L116 395 266 427 419 373 563 278 722 295 902 295 1041 347 1198 305 1327 244 1480 218" stroke="#268e9c" stroke-width="66"/>
+      <path d="M1041 347Q1106 470 926 506L761 535 528 491 366 425 266 427" stroke="#195765" stroke-width="73"/>
+      <path d="M375 414L525 362 640 335 886 354 995 384 980 429 900 457 766 493 533 445Z" fill="#63805a"/>
+      <path d="M939 310L1029 344M958 298L1070 348M540 314L465 360M527 304L442 350M1294 271L1198 315" stroke="#71cdd2" stroke-width="6"/>
+      <path d="M444 391L595 327 773 350 835 386 785 422 654 438 558 412Z" fill="#364e48"/>
+      <path d="M444 378L595 317 773 340 835 376 785 412 654 428 558 402Z" fill="#809954"/>
+      <path d="M342 270L354 222 267 157 238 49 380 25 458 65 493 106 570 187M434 568L310 579 141 646 46 627M881 213L1016 140 1158 35 1261 7M1020 145L1218 167 1292 205" stroke="#c1aa77" stroke-width="9" stroke-dasharray="4 13"/>
+      <path d="M215 528L354 544 601 571 669 635 818 625 864 572 864 424 810 388 659 385 598 421 601 571M658 384L488 401 357 390 332 290 411 243 581 183 722 192 864 201 864 424M218 529L181 480 182 337 258 290 332 290" stroke="#8e7756" stroke-width="20"/>
+      <path d="M864 405L944 388 1008 441" stroke="#dac08b" stroke-width="8"/>
+      <path d="M215 528L354 544 601 571 669 635 818 625 864 572 864 424 810 388 659 385 598 421 601 571M658 384L488 401 357 390 332 290 411 243 581 183 722 192 864 201 864 424M218 529L181 480 182 337 258 290 332 290" stroke="#dac08b" stroke-width="11"/>
+    </g>
+    <path d="M635 389L601 373 594 345M634 366L535 397 473 399M771 383L833 430 863 431M488 215L462 273" stroke="#d5b476" stroke-width="9" fill="none"/>
+    <use href="#bridge" transform="translate(182 409) scale(.85 1.22)"/>
+    <use href="#bridge" transform="translate(338 373) rotate(-12) scale(.72 1.05)"/>
+    <use href="#bridge" transform="translate(601 498) scale(.82 1.08)"/>
+    <use href="#bridge" transform="translate(864 514) scale(1.14 1.06)"/>
+    <use href="#bridge" transform="translate(864 293) scale(1.22 1.24)"/>
+    <use href="#bridge" transform="translate(570 271) rotate(-16) scale(.68 1.56)"/>
+    <g stroke="#fff0bb" stroke-width="3">
+      <path d="M586 354h17m-15 7h17m-15 7h17M618 377v15m9-15v15m9-15v15m9-15v15M855 361h18m-18 9h18m-18 9h18M705 182v16m9-16v16m9-16v16m9-16v16"/>
+    </g>
+    <use href="#flow" transform="translate(80 398) rotate(-6)"/>
+    <use href="#flow" transform="translate(672 290) rotate(5)"/>
+    <use href="#flow" transform="translate(1134 322) rotate(-15)"/>
+    <use href="#flow" transform="translate(1372 236) rotate(-14)"/>
+    <use href="#flow" transform="translate(694 522) rotate(10) scale(.7)"/>
+    <use href="#roof" transform="translate(633 122) scale(.83)"/>
+    <use href="#roof" transform="translate(726 118) rotate(13)"/>
+    <use href="#roof" transform="translate(819 154) scale(.87)"/>
+    <use href="#roof" transform="translate(416 173) rotate(-14) scale(.94)"/>
+    <use href="#roof" transform="translate(460 273) scale(.88)"/>
+    <use href="#roof" transform="translate(506 247) rotate(-14) scale(.85)"/>
+    <use href="#roof" transform="translate(630 343) scale(.8)"/>
+    <use href="#roof" transform="translate(548 379) rotate(-17) scale(.8)"/>
+    <use href="#roof" transform="translate(284 236) rotate(12)"/>
+    <use href="#roof" transform="translate(265 308) scale(1.2)"/>
+    <use href="#roof" transform="translate(195 310) rotate(-8)"/>
+    <use href="#roof" transform="translate(756 429) scale(1.28)"/>
+    <use href="#roof" transform="translate(702 429)"/>
+    <use href="#roof" transform="translate(386 503) rotate(-12)"/>
+    <use href="#roof" transform="translate(440 507)"/>
+    <use href="#roof" transform="translate(680 158)"/>
+    <use href="#roof" transform="translate(228 594)"/>
+    <use href="#roof" transform="translate(757 598)"/>
+    <use href="#roof" transform="translate(813 586) rotate(-7)"/>
+    <use href="#birch" transform="translate(88 557)"/>
+    <use href="#birch" transform="translate(125 577)"/>
+    <use href="#birch" transform="translate(489 638)"/>
+    <use href="#birch" transform="translate(555 654)"/>
+    <use href="#birch" transform="translate(900 433)"/>
+    <path fill="url(#deck)" d="M936 421h67v29h-67z"/>
+    <use href="#roof" transform="translate(965 422) rotate(9)"/>
+    <g stroke="#b5bf77" stroke-width="6" transform="translate(859 114) rotate(-12)">
+      <path d="M0 0h42M0 11h42M0 22h42M0 33h42"/>
+    </g>
+    <use href="#birch" transform="translate(771 137)"/>
+    <use href="#birch" transform="translate(387 264)"/>
+    <use href="#birch" transform="translate(523 645)"/>
+    <use href="#birch" transform="translate(1048 196)"/>
+    <use href="#birch" transform="translate(1342 393)"/>
+    <use href="#birch" transform="translate(1376 410)"/>
+    <g fill="none" stroke="#c3f1e3" stroke-width="2">
+      <ellipse cx="1069" cy="393" rx="18" ry="6"/>
+      <ellipse cx="1069" cy="393" rx="8" ry="2"/>
+      <ellipse cx="1279" cy="268" rx="22" ry="7"/>
+      <ellipse cx="1279" cy="268" rx="10" ry="3"/>
+    </g>
+    <g transform="translate(261 344)" stroke="#dda976" stroke-width="5" fill="#2b443a">
+      <circle r="17"/><path d="M0-16V16M-16 0H16M-12-12L12 12M12-12L-12 12" stroke-width="3"/>
+    </g>
+    <g fill="#889394" stroke="#475e59" stroke-width="3">
+      <path d="M459 126h27v22h-27zM482 142h23v18h-23zM437 150h25v15h-25z"/>
+      <path d="M489 298h19v17h-19zM475 312h15v10h-15zM523 279h25v16h-25z"/>
+    </g>
+    <path d="M423 527v20M751 619v10M681 177v13M634 356v26M702 407v-22M814 169v26M418 194l9 40" stroke="#d9bc88" stroke-width="7"/>
+    <g class="label">
+      <text x="41" y="93">Waterfall grotto</text>
+      <text x="519" y="47" text-anchor="middle">Flooded prospect</text>
+      <text x="709" y="93" text-anchor="middle">Stone yard · +10 m</text>
+      <text x="535" y="217" text-anchor="end">High bridge</text>
+      <text x="63" y="277">Mill &amp; Nell</text>
+      <text x="827" y="62">High trail to the overlook</text>
+      <text x="1221" y="137">Fishing bend</text>
+      <text x="749" y="370" text-anchor="middle">Hearth · +4 m</text>
+      <text x="1130" y="445">Quiet landing · 0 m</text>
+      <text x="355" y="603">Alden’s timber yard</text>
+      <text x="63" y="678">Old Cut &amp; cabin</text>
+      <text x="761" y="673" text-anchor="middle">Gardens &amp; cottages</text>
+    </g>
+    <path d="M1001 429h42v12h-42zM1001 443h42v12h-42z" fill="#dbac70"/>
+    <use href="#work1" x="440" y="507"/>
+    <use href="#work2" x="965" y="422"/>
+    <use href="#work3" x="702" y="429"/>
+    <use href="#work4" x="416" y="173"/>
+    <use href="#work5" x="460" y="273"/>
+    <use href="#work6" x="819" y="154"/>
+    <text class="water" x="729" y="305">Rapids</text>
+    <text class="water" x="441" y="458" transform="rotate(21 441 458)">Still arm</text>
+  </g>
+  <text x="52" y="851" class="caps" style="fill:#ffd479">PLAYABLE IN 0.4.6</text>
+  <use href="#work1" x="328" y="845"/><text x="357" y="852">Timber shed</text>
+  <use href="#work2" x="696" y="845"/><text x="725" y="852">Fishing hut</text>
+  <use href="#work3" x="1040" y="845"/><text x="1069" y="852">Mara’s cookhouse</text>
+  <text x="52" y="898" class="caps">FUTURE TRADES</text>
+  <use href="#work4" x="328" y="892"/><text x="357" y="899">Blacksmith’s forge</text>
+  <use href="#work5" x="696" y="892"/><text x="725" y="899">Apothecary</text>
+  <use href="#work6" x="1040" y="892"/><text x="1069" y="899">Wren’s farmhouse</text>
+  <path d="M52 921h1334" stroke="#31504b"/>
+  <path d="M52 948h65" stroke="#dac08b" stroke-width="10"/>
+  <text x="136" y="955">Town lane</text>
+  <path d="M310 948h70" stroke="#c1aa77" stroke-width="8" stroke-dasharray="5 10"/>
+  <text x="400" y="955">Field path</text>
+  <use href="#flow" transform="translate(613 948)"/>
+  <text x="657" y="955">Current</text>
+  <text x="1386" y="955" text-anchor="end" class="caps">ROUTE STUDY   /   NOT TO SCALE</text>
+</svg>

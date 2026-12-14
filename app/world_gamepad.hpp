@@ -3,12 +3,13 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace birch::app {
 
 inline constexpr auto kWorldInteractKey = SDL_SCANCODE_F;
 
-inline SDL_Scancode gamepad_key(SDL_GamepadButton button, bool menu) {
+inline SDL_Scancode gamepad_key(SDL_GamepadButton button, bool menu, bool columns = false) {
     if (button == SDL_GAMEPAD_BUTTON_BACK)
         return SDL_SCANCODE_M;
     if (button == SDL_GAMEPAD_BUTTON_NORTH)
@@ -17,6 +18,8 @@ inline SDL_Scancode gamepad_key(SDL_GamepadButton button, bool menu) {
         switch (button) {
         case SDL_GAMEPAD_BUTTON_DPAD_UP: return SDL_SCANCODE_UP;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return SDL_SCANCODE_DOWN;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return columns ? SDL_SCANCODE_LEFT : SDL_SCANCODE_UNKNOWN;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return columns ? SDL_SCANCODE_RIGHT : SDL_SCANCODE_UNKNOWN;
         case SDL_GAMEPAD_BUTTON_SOUTH: return SDL_SCANCODE_RETURN;
         case SDL_GAMEPAD_BUTTON_EAST: return SDL_SCANCODE_ESCAPE;
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return SDL_SCANCODE_Q;
@@ -48,7 +51,7 @@ class WorldGamepad {
     WorldGamepad(const WorldGamepad &) = delete;
     WorldGamepad &operator=(const WorldGamepad &) = delete;
 
-    void translate(SDL_Event &event, bool menu) {
+    void translate(SDL_Event &event, bool menu, bool columns = false) {
         if (!initialized_)
             return;
         if (event.type == SDL_EVENT_GAMEPAD_ADDED && !gamepad_)
@@ -62,7 +65,7 @@ class WorldGamepad {
         if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN || !gamepad_ ||
             event.gbutton.which != SDL_GetGamepadID(gamepad_))
             return;
-        const auto key = gamepad_key(static_cast<SDL_GamepadButton>(event.gbutton.button), menu);
+        const auto key = gamepad_key(static_cast<SDL_GamepadButton>(event.gbutton.button), menu, columns);
         if (key != SDL_SCANCODE_UNKNOWN) {
             event = {};
             event.key.type = SDL_EVENT_KEY_DOWN;
@@ -73,6 +76,25 @@ class WorldGamepad {
 
     bool held(SDL_GamepadButton button) const {
         return gamepad_ && SDL_GetGamepadButton(gamepad_, button);
+    }
+    bool owns(SDL_JoystickID id) const {
+        return gamepad_ && SDL_GetGamepadID(gamepad_) == id;
+    }
+
+    std::string_view button_label(SDL_GamepadButton button, std::string_view fallback) const {
+        if (!gamepad_)
+            return fallback;
+        switch (SDL_GetGamepadButtonLabel(gamepad_, button)) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+        case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "Cross";
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "Circle";
+        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "Square";
+        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "Triangle";
+        default: return fallback;
+        }
     }
 
     float axis(SDL_GamepadAxis axis) const {

@@ -1,10 +1,13 @@
 #include "../games/birch_demo/demo_world_play.hpp"
+#include "../games/dangerous_cavern/controls.hpp"
+#include "../games/dangerous_cavern/class_equipment_input.hpp"
 #include "../app/preferences.hpp"
 #include "../app/choice_form_screen.hpp"
 #include "../app/player_panels.hpp"
 #include "../app/world_map.hpp"
 #include "../app/world_gamepad.hpp"
 #include "../app/world_hud.hpp"
+#include "birch/loot_panel.hpp"
 #include "birch/script.hpp"
 #include "birch/world_play.hpp"
 #include "birch/world_gameplay_rules.hpp"
@@ -69,9 +72,13 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         auto before = app.current;
         app.current.fov = 84;
         app.current.settings.invertY = true;
+        app.current.settings.mouseSensitivity = 63;
+        app.current.settings.stickSensitivity = 175;
         app.current.settings.dayNight = true;
         app.current.settings.showFps = false;
         app.current.settings.showCoordinates = false;
+        app.current.settings.showHeldDetails = false;
+        app.current.settings.walkingBob = WalkingBob::subtle;
         app.current.settings.showGameTime = false;
         app.current.settings.antialiasing = birch::Antialiasing::msaa2;
         app.current.settings.target = 2;
@@ -94,8 +101,12 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         const auto &prefs = restarted.current;
         EXPECT_FLOAT_EQ(prefs.fov, 84);
         EXPECT_TRUE(prefs.settings.invertY && prefs.settings.dayNight);
+        EXPECT_EQ(prefs.settings.mouseSensitivity, 63);
+        EXPECT_EQ(prefs.settings.stickSensitivity, 175);
         EXPECT_FALSE(prefs.settings.showFps);
         EXPECT_FALSE(prefs.settings.showCoordinates);
+        EXPECT_FALSE(prefs.settings.showHeldDetails);
+        EXPECT_EQ(prefs.settings.walkingBob, WalkingBob::subtle);
         EXPECT_FALSE(prefs.settings.showGameTime);
         EXPECT_EQ(prefs.settings.antialiasing, birch::Antialiasing::msaa2);
         EXPECT_EQ(WorldSettings::targets.at(prefs.settings.target), 60);
@@ -111,11 +122,135 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
     PreferencesStore reset(database.path);
     EXPECT_FLOAT_EQ(reset.current.fov, 78);
     EXPECT_FALSE(reset.current.settings.invertY);
+    EXPECT_EQ(reset.current.settings.mouseSensitivity, 100);
+    EXPECT_EQ(reset.current.settings.stickSensitivity, 100);
     EXPECT_TRUE(reset.current.settings.showFps);
     EXPECT_TRUE(reset.current.settings.showCoordinates);
     EXPECT_TRUE(reset.current.settings.showGameTime);
+    EXPECT_EQ(reset.current.settings.walkingBob, WalkingBob::normal);
     EXPECT_EQ(reset.current.settings.antialiasing, birch::Antialiasing::msaa4);
     EXPECT_EQ(reset.current.settings.renderDistance, WorldSettings{}.renderDistance);
+}
+
+TEST(ReleasePreferences, CavernControlsSaveRebindingAndCancelConflicts) {
+    DisposableDatabase database{test_file("cavern-keys")};
+    {
+        PreferencesStore app(database.path);
+        const auto before = app.current;
+        dangerous_cavern::Controls controls(app.current.keyBindings);
+        controls.open_menu();
+        const auto press = [&](SDL_Scancode code, bool gamepad = false) {
+            SDL_Event event{};
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.scancode = code;
+            controls.menu(event, app.current.keyBindings, {800,600}, {}, gamepad);
+        };
+        for (int i = 0; i < 8; ++i)
+            press(SDL_SCANCODE_DOWN);
+        press(SDL_SCANCODE_RETURN);
+        press(SDL_SCANCODE_W); // In use by Forward.
+        EXPECT_EQ(controls.key(SDL_SCANCODE_F), SDL_SCANCODE_F);
+        press(SDL_SCANCODE_ESCAPE);
+        EXPECT_TRUE(controls.menu_open());
+        EXPECT_TRUE(app.current.keyBindings.empty());
+
+        press(SDL_SCANCODE_RETURN, true);
+        press(SDL_SCANCODE_3); // The hotbar stays on the number keys.
+        press(SDL_SCANCODE_Y); // The Skills bag still needs Accept.
+        EXPECT_TRUE(app.current.keyBindings.empty());
+        press(SDL_SCANCODE_U);
+        EXPECT_EQ(controls.key(SDL_SCANCODE_F), SDL_SCANCODE_U);
+        EXPECT_EQ(controls.translate(SDL_SCANCODE_F), SDL_SCANCODE_UNKNOWN);
+        EXPECT_EQ(controls.translate(SDL_SCANCODE_U), SDL_SCANCODE_F);
+        EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_WEST, false), SDL_SCANCODE_F);
+        app.persist_changes(before);
+        ASSERT_TRUE(app.error().empty()) << app.error();
+    }
+    {
+        PreferencesStore app(database.path);
+        const auto before = app.current;
+        dangerous_cavern::Controls controls(app.current.keyBindings);
+        ASSERT_EQ(controls.key(SDL_SCANCODE_F), SDL_SCANCODE_U);
+        controls.open_menu();
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.scancode = SDL_SCANCODE_DELETE;
+        controls.menu(event, app.current.keyBindings, {800,600}, {}, false);
+        EXPECT_EQ(controls.translate(SDL_SCANCODE_F), SDL_SCANCODE_F);
+        app.persist_changes(before);
+    }
+    PreferencesStore reset(database.path);
+    EXPECT_TRUE(reset.current.keyBindings.empty());
+}
+
+TEST(ReleasePreferences, CavernEquipmentKeepsLegacyBindingsAndCastsOnMatchingRelease) {
+    std::string bindings;
+    for (const auto key : {SDL_SCANCODE_E, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D,
+                           SDL_SCANCODE_SPACE, SDL_SCANCODE_C, SDL_SCANCODE_LSHIFT,
+                           SDL_SCANCODE_LCTRL, SDL_SCANCODE_F, SDL_SCANCODE_R,
+                           SDL_SCANCODE_B, SDL_SCANCODE_M, SDL_SCANCODE_J})
+        bindings += std::to_string(static_cast<int>(key)) + ",";
+    dangerous_cavern::Controls controls(bindings);
+    EXPECT_EQ(controls.key(SDL_SCANCODE_W), SDL_SCANCODE_E);
+    EXPECT_EQ(controls.key(SDL_SCANCODE_E), SDL_SCANCODE_U);
+    EXPECT_EQ(controls.translate(SDL_SCANCODE_U), SDL_SCANCODE_E);
+    EXPECT_EQ(controls.translate(SDL_SCANCODE_E), SDL_SCANCODE_W);
+
+    dangerous_cavern::ClassEquipmentInput input;
+    unsigned committed{};
+    const auto cast = [&] { ++committed; };
+    SDL_Event key{};
+    key.type = SDL_EVENT_KEY_DOWN;
+    key.key.scancode = controls.translate(SDL_SCANCODE_U);
+    EXPECT_TRUE(input.event(key, false, cast));
+    EXPECT_FALSE(input.aiming());
+    EXPECT_TRUE(input.event(key, true, cast));
+    EXPECT_TRUE(input.aiming());
+    key.key.repeat = true;
+    EXPECT_TRUE(input.event(key, true, cast));
+    EXPECT_EQ(committed, 0U);
+    SDL_Event pad{};
+    pad.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    pad.gbutton.button = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
+    EXPECT_TRUE(input.event(pad, true, cast));
+    EXPECT_EQ(committed, 0U);
+    key.type = SDL_EVENT_KEY_UP;
+    EXPECT_TRUE(input.event(key, true, cast));
+    EXPECT_EQ(committed, 1U);
+    EXPECT_FALSE(input.aiming());
+
+    pad.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    EXPECT_TRUE(input.event(pad, true, cast));
+    EXPECT_TRUE(input.aiming());
+    SDL_Event cancel{};
+    cancel.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    cancel.button.button = SDL_BUTTON_RIGHT;
+    EXPECT_TRUE(input.event(cancel, true, cast));
+    EXPECT_FALSE(input.aiming());
+    pad.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    EXPECT_TRUE(input.event(pad, true, cast));
+    EXPECT_EQ(committed, 1U);
+}
+
+TEST(ReleasePreferences, IgnoresInvalidLookRatesWithoutDiscardingOtherSettings) {
+    DisposableDatabase database{test_file("sensitivity")};
+    {
+        PreferencesStore app(database.path);
+        ASSERT_TRUE(app.error().empty()) << app.error();
+        const auto before = app.current;
+        app.current.settings.invertY = true;
+        app.current.settings.mouseSensitivity = 0;
+        app.current.settings.walkingBob = static_cast<WalkingBob>(99);
+        app.current.settings.stickSensitivity = 401;
+        app.persist_changes(before);
+        ASSERT_TRUE(app.error().empty()) << app.error();
+    }
+    PreferencesStore restarted(database.path);
+    ASSERT_TRUE(restarted.error().empty()) << restarted.error();
+    EXPECT_TRUE(restarted.current.settings.invertY);
+    EXPECT_EQ(restarted.current.settings.mouseSensitivity, 100);
+    EXPECT_EQ(restarted.current.settings.walkingBob, WalkingBob::normal);
+    EXPECT_EQ(restarted.current.settings.stickSensitivity, 100);
 }
 
 TEST(ReleasePreferences, LeavesAnUnreadableOrFutureDatabaseIntact) {
@@ -193,6 +328,40 @@ TEST(LaboratoryRelease, GroundedJumpAndDryExitUseTheSharedMotor) {
         return play.position().z > 24.9F && play.grounded() && play.water_movement() == WaterMovement::dry;
     }));
     EXPECT_FLOAT_EQ(play.health(), 100);
+}
+
+TEST(LaboratoryRelease, ActorBreathUsesWorldTicksAndRelocationPreservesWounds) {
+    DemoWorldPlay play(WorldMode::laboratory);
+    const auto shore = play.definition().landmarks()[1].position;
+    play.teleport(shore);
+    ASSERT_TRUE(ready(play));
+    ASSERT_TRUE(move_until(play, {{0, 0, 1}}, [&] { return play.position().z >= 16.F; }));
+    ASSERT_TRUE(move_until(play, {{0, 0, 1}, false, false, 0, -.75F},
+                           [&] { return play.breath_submerged(); }));
+    for (int tick = 0; tick < 40; ++tick)
+        play.tick({{}, false, false, -1});
+    const auto actor = play.spawn_mortal_entity(play.position(), {0.F,100.F,60.F});
+    ASSERT_TRUE(actor);
+    play.tick({});
+    EXPECT_FALSE(play.breath_submerged(*actor));
+    ASSERT_TRUE(play.enable_actor_breath(*actor));
+    play.tick({});
+    EXPECT_TRUE(play.breath_submerged(*actor));
+    EXPECT_EQ(play.breath_ticks(*actor), kWorldBreathTicks - 1);
+    ASSERT_TRUE(play.enable_actor_breath(*actor));
+    play.tick({});
+    EXPECT_EQ(play.breath_ticks(*actor), kWorldBreathTicks - 2);
+    ASSERT_TRUE(play.relocate_actor(*actor, shore));
+    play.tick({});
+    EXPECT_EQ(play.breath_ticks(*actor), kWorldBreathTicks);
+    EXPECT_EQ(play.entity_health(*actor), 60.F);
+    const auto shot = play.launch_projectile({*actor, shore + Vec3{0,1,0}, {1,0,0}, {}, 1.F});
+    ASSERT_TRUE(shot);
+    EXPECT_FALSE(play.cancel_projectile(*actor));
+    EXPECT_TRUE(play.cancel_projectile(*shot));
+    EXPECT_FALSE(play.cancel_projectile(*shot));
+    EXPECT_TRUE(play.game_projectiles().empty());
+    EXPECT_FALSE(play.entity_alive(*shot));
 }
 
 TEST(LaboratoryRelease, SafeDiveDrowningSurfacingAndZeroHealth) {
@@ -294,6 +463,7 @@ TEST(PlayerContentRelease, UsesTwoLuaDefinitionsThroughTheEntityAndTickPath) {
         EXPECT_EQ(aim->entity, id);
         EXPECT_EQ(aim->detail, "F / X to pick up");
         EXPECT_EQ(aim->pickup, PickupAvailability::ready);
+        EXPECT_FALSE(aim->interactable);
         play.tick({}, target - play.eye());
         // A pickup transfers the existing entity; consumption ends its lifetime.
         EXPECT_TRUE(play.entities().alive(id));
@@ -351,6 +521,9 @@ TEST(PlayerContentRelease, EntityAttributesDoNotSurviveSlotReuse) {
 
 TEST(PlayerContentRelease, ControllerMapsPickerPlayAndPauseToSharedActions) {
     EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_DPAD_DOWN, true), SDL_SCANCODE_DOWN);
+    EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_DPAD_LEFT, true, true), SDL_SCANCODE_LEFT);
+    EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true, true), SDL_SCANCODE_RIGHT);
+    EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true), SDL_SCANCODE_UNKNOWN);
     EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_SOUTH, true), SDL_SCANCODE_RETURN);
     EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_SOUTH, false), SDL_SCANCODE_SPACE);
     EXPECT_EQ(kWorldInteractKey, SDL_SCANCODE_F);
@@ -537,6 +710,59 @@ TEST(PlayerUiRelease, StatusReadoutsHandleEveryCombinationWithoutStraySeparators
     EXPECT_TRUE(status_readouts({}, {}, {}).empty());
 }
 
+TEST(PlayerUiRelease, PrimaryMetersStayCenteredAboveTheActualHotbarAndClearItsShortcuts) {
+    const ui::ActionBar bar;
+    constexpr ResourceMeter pool{"Focus", {25, 100}, {.31F, .88F, .52F, 1.F}};
+    for (const auto viewport : {ui::Viewport{640, 480}, {800, 600}, {960, 540}, {1280, 720},
+                                {1280, 800}, {1920, 1080}, {2560, 1369}, {3440, 1440}}) {
+        SCOPED_TRACE(viewport.width);
+        constexpr float bottom = 48.F;
+        const auto row = vitals_above_action_bar(viewport, bar, bottom);
+        ASSERT_TRUE(row);
+        const auto badge = ui::AbilityBadge::beside_action_bar(viewport, bar, bottom);
+        ASSERT_TRUE(badge);
+        EXPECT_LT(row->center + vitalsGap * .5F + row->width, badge->x);
+        DrawList slots;
+        bar.draw(slots, viewport, {}, bottom);
+        ASSERT_FALSE(slots.vertices.empty());
+        const auto first = std::ranges::min_element(slots.vertices, {}, [](const auto &v) {return v.position.y;});
+        EXPECT_FLOAT_EQ(row->top + row->height + vitalsGap, first->position.y);
+        DrawList cards;
+        EXPECT_EQ(draw_primary_vitals(cards, 67.5F, 100.F, false, pool, row), vitalsY);
+        float left = viewport.width, right = 0.F, start = viewport.width, end = 0.F;
+        for (const auto &v : cards.vertices) {
+            left = std::min(left, v.position.x);
+            right = std::max(right, v.position.x);
+            EXPECT_GE(v.position.y, row->top);
+            EXPECT_LE(v.position.y, row->top + row->height);
+            if (v.color == pool.fill) {
+                start = std::min(start, v.position.x);
+                end = std::max(end, v.position.x);
+            }
+        }
+        EXPECT_FLOAT_EQ(left + right, viewport.width);
+        EXPECT_GT(start, row->center);
+        EXPECT_FLOAT_EQ(end - start, .25F * (row->width - 2.F * std::round(9.F * row->scale)));
+    }
+}
+
+TEST(PlayerUiRelease, SingleHealthCardCentersAndUndockedVitalsKeepTheirOldStack) {
+    const ui::ActionBar bar;
+    EXPECT_FALSE(vitals_above_action_bar({320, 240}, bar, 48.F));
+    EXPECT_FALSE(vitals_above_action_bar({60, 40}, bar, 48.F));
+    const auto row = vitals_above_action_bar({1280, 800}, bar, 48.F);
+    ASSERT_TRUE(row);
+    DrawList draw;
+    EXPECT_EQ(draw_primary_vitals(draw, 100, 100, false, {}, row), vitalsY);
+    ASSERT_FALSE(draw.vertices.empty());
+    EXPECT_FLOAT_EQ(draw.vertices.front().position.x, 640.F);
+    draw.vertices.clear();
+    EXPECT_EQ(draw_primary_vitals(draw, 0, 100, true, {}, {}), vitalsY + vitalsHeight + vitalsGap);
+    EXPECT_FLOAT_EQ(draw.vertices.front().position.x, vitalsX + vitalsWidth * .5F);
+    const ResourceMeter pool{"Stamina", {0, 100}, {1.F, .4F, 0.F, 1.F}};
+    EXPECT_EQ(draw_primary_vitals(draw, 60, 100, false, pool, {}), vitalsY + 2.F * (vitalsHeight + vitalsGap));
+}
+
 TEST(PlayerUiRelease, VitalsButtonsFitTheirLabelsAndUseTheActualPanelTargets) {
     const auto buttons = vitals_buttons({}, 1280.F);
     auto center = [](const auto &button) { return Vec3{button.x + button.w / 2.F, button.y + 5.F, 0.F}; };
@@ -557,6 +783,20 @@ TEST(PlayerUiRelease, VitalsButtonsFitTheirLabelsAndUseTheActualPanelTargets) {
     EXPECT_EQ(vitals_panel_at(PlayerPanel::bag, {}, 1280.F, center(buttons[1])), PlayerPanel::closed);
     EXPECT_FALSE(vitals_panel_at(PlayerPanel::closed, {false, false, true}, 1280.F, center(buttons[0])));
     EXPECT_FALSE(vitals_panel_at(PlayerPanel::closed, {}, 640.F, center(buttons[0])));
+}
+
+TEST(PlayerUiRelease, ModalRequiresAVisibleReplyAndAFreshGameplayPress) {
+    ModalInput modal;
+    EXPECT_FALSE(modal.take());
+    modal.presented(true);
+    EXPECT_TRUE(modal.take());
+    EXPECT_FALSE(modal.take());
+    modal.presented(true);
+    EXPECT_TRUE(modal.take());
+    EXPECT_FALSE(modal.gameplay_hold(true, true));
+    EXPECT_FALSE(modal.gameplay_hold(true, false));
+    EXPECT_FALSE(modal.gameplay_hold(false, false));
+    EXPECT_TRUE(modal.gameplay_hold(true, false));
 }
 
 TEST(PlayerUiRelease, PanelKeysAndBagUseDoNotBypassSessionActions) {
@@ -888,6 +1128,33 @@ TEST(PlayerUiRelease, ActionBarSupportsConfiguredSlotsAndHostFocus) {
     }
 }
 
+TEST(PlayerUiRelease, FocusReportsTheVerbForRegisteredWorldInteractions) {
+    unsigned searches{};
+    DemoWorldPlay play(WorldMode::laboratory, nullptr, birch_demo::demo_streaming_config(WorldMode::laboratory),
+                       authored());
+    ASSERT_TRUE(ready(play));
+    play.teleport({24.F, 4.F, 8.55F});
+    ASSERT_TRUE(ready(play));
+    const auto center = play.eye() + Vec3{0.F, 0.F, .55F};
+    const Vec3 half{.06F, .08F, .09F};
+    const auto chest = play.add_interaction_prop(
+        {"Practice chest", {center - half, center + half}, {.4F,.3F,.2F,1.F}, [] { return "Search"; }},
+        [&](EntityHandle actor) { searches += actor == play.player_handle(); });
+    ASSERT_TRUE(chest);
+    play.pump(); // Normal scene publication exposes registered props to the hover query.
+    const auto direction = center - play.eye();
+    const auto focus = play.hover(play.eye(), direction);
+    ASSERT_TRUE(focus);
+    EXPECT_EQ(focus->entity, chest);
+    EXPECT_EQ(focus->name, "Practice chest");
+    EXPECT_EQ(focus->detail, "Search");
+    EXPECT_EQ(focus->pickup, PickupAvailability::none);
+    EXPECT_TRUE(focus->interactable);
+    EXPECT_TRUE(play.interact(play.player_handle(), direction));
+    play.tick({});
+    EXPECT_EQ(searches, 1U);
+}
+
 TEST(PlayerUiRelease, HeldItemPanelStaysInItsDockAndHidesWithoutStats) {
     const ui::Viewport viewport{960.F, 600.F};
     const ui::HeldItemPanelArea area{14.F, 268.F, 166.F, 500.F};
@@ -951,6 +1218,113 @@ TEST(PlayerUiRelease, AbilityBadgeDocksOutsideEvenAFullWidthHotbar) {
     EXPECT_FALSE(ui::AbilityBadge::contains({480.F,600.F}, compact,
                                            *compact + Vec3{ui::AbilityBadge::width, 1.F, 0.F}));
     EXPECT_FALSE(ui::AbilityBadge::beside_action_bar({65.F,32.F}, hotbar));
+}
+
+TEST(PlayerUiRelease, LootSelectionFollowsTheOfferAcrossReorderAndRejectsStaleTakes) {
+    using ui::LootAction;
+    std::array rows{ui::LootRow{7, "Cloth", 1, false}, ui::LootRow{0, "Stone", 3},
+                    ui::LootRow{92, "Stone", 2}};
+    const ui::LootView view{"Supplies", rows};
+    ui::LootPanel panel;
+    DrawList draw;
+    panel.draw(draw, view, 1051.F, 495.F);
+    EXPECT_EQ(panel.selected(view), 0U);
+    EXPECT_EQ(panel.activate(view, LootAction::take).action, LootAction::take);
+    panel.move(view, -1);
+    EXPECT_EQ(panel.selected(view), 7U);
+    EXPECT_EQ(panel.activate(view, LootAction::take).action, LootAction::none);
+    EXPECT_EQ(panel.activate(view, LootAction::takeAll).action, LootAction::takeAll);
+    panel.move(view, -1);
+    EXPECT_EQ(panel.selected(view), 92U);
+    std::swap(rows[1], rows[2]);
+    EXPECT_EQ(panel.activate(view, LootAction::take).id, 92U);
+    rows[1].id = 68;
+    EXPECT_FALSE(panel.selected(view));
+    EXPECT_EQ(panel.activate(view, LootAction::take).action, LootAction::none);
+    panel.draw(draw, view, 1051.F, 495.F);
+    EXPECT_EQ(panel.selected(view), 68U);
+    panel.move(view, 1);
+    EXPECT_EQ(panel.selected(view), 0U);
+    EXPECT_EQ(rows[2].quantity, 3U);
+}
+
+TEST(PlayerUiRelease, LootControlsUseTheDrawnBoundsAtDifferentSizesAndBindings) {
+    using ui::LootAction;
+    constexpr std::array rows{ui::LootRow{37, "Small stone", 12},
+                              ui::LootRow{50, "Cloth", 1, false}, ui::LootRow{44, "Water"},
+                              ui::LootRow{1, "Dried fruit", 1234}};
+    const ui::LootView view{
+        "Supplies",      rows,       "Make room to take the cloth.", "Right Shoulder",
+        "Left Shoulder", "Backspace"};
+    for (const auto [w, h] : {ui::Viewport{1051.F, 495.F}, {1280.F, 720.F}, {2560.F, 1369.F}}) {
+        ui::LootPanel panel;
+        const auto box = panel.layout(view, w, h);
+        ASSERT_GE(box.em, 18.F);
+        EXPECT_LT(box.take.x + box.take.width, box.takeAll.x);
+        EXPECT_LT(box.takeAll.x + box.takeAll.width, box.close.x);
+        EXPECT_LT(box.rows[3].y + box.rows[3].height, box.take.y);
+        EXPECT_GT(box.card.height, panel.layout({"Supplies", rows}, w, h).card.height);
+        const auto click = [&](ui::ChoiceFormRect r) {
+            return panel.click(view, w, h, r.x + .5F * r.width, r.y + .5F * r.height);
+        };
+        EXPECT_EQ(click(box.rows[1]).action, LootAction::none);
+        EXPECT_EQ(panel.selected(view), 50U);
+        EXPECT_EQ(click(box.take).action, LootAction::none);
+        EXPECT_EQ(click(box.rows[3]).action, LootAction::none);
+        EXPECT_EQ(panel.click(view, w, h, box.take.x + box.take.width, box.take.y).action,
+                  LootAction::none);
+        const auto take = click(box.take);
+        EXPECT_EQ(take.action, LootAction::take);
+        EXPECT_EQ(take.id, 1U);
+        EXPECT_EQ(click(box.takeAll).action, LootAction::takeAll);
+        EXPECT_EQ(click(box.close).action, LootAction::close);
+
+        DrawList draw;
+        std::size_t icons{};
+        const auto icon = [&](DrawList &list, const ui::LootRow &row, float x, float y,
+                              float size) {
+            ASSERT_LT(icons, rows.size());
+            EXPECT_EQ(row.id, rows[icons].id);
+            EXPECT_TRUE(box.rows[icons].contains(x, y));
+            EXPECT_TRUE(box.rows[icons].contains(x + size, y + size));
+            list.rect(x, y, size, size, {1, 1, 1, 1});
+            ++icons;
+        };
+        panel.draw(draw, view, w, h, Vec3{box.rows[0].x, box.rows[0].y, 0}, icon);
+        EXPECT_EQ(icons, rows.size());
+        EXPECT_EQ(panel.selected(view), 1U);
+        EXPECT_EQ(draw.text_style, DrawList::TextStyle::legacy);
+        ASSERT_FALSE(draw.vertices.empty());
+        for (const auto &vertex : draw.vertices) {
+            EXPECT_GE(vertex.position.x, 0.F);
+            EXPECT_LE(vertex.position.x, w);
+            EXPECT_GE(vertex.position.y, 0.F);
+            EXPECT_LE(vertex.position.y, h);
+        }
+    }
+}
+
+TEST(PlayerUiRelease, LootPanelRejectsEmptyBlockedAndAmbiguousOffers) {
+    using ui::LootAction;
+    constexpr std::array blocked{ui::LootRow{7, "Cloth", 1, false}, ui::LootRow{8, "Water", 0}};
+    constexpr std::array duplicate{ui::LootRow{1, "Cloth"}, ui::LootRow{1, "Water"}};
+    std::array<ui::LootRow, ui::LootPanel::maxRows + 1> excess{};
+    for (std::size_t i = 0; i < excess.size(); ++i)
+        excess[i] = {i, "Stone"};
+    ui::LootPanel panel;
+    for (const auto &view :
+         {ui::LootView{"Supplies", {}}, ui::LootView{"Supplies", blocked},
+          ui::LootView{"Supplies", duplicate}, ui::LootView{"Supplies", excess}}) {
+        panel.move(view, 1);
+        EXPECT_EQ(panel.activate(view, LootAction::take).action, LootAction::none);
+        EXPECT_EQ(panel.activate(view, LootAction::takeAll).action, LootAction::none);
+        EXPECT_EQ(panel.activate(view, LootAction::close).action, LootAction::close);
+    }
+    DrawList draw;
+    panel.draw(draw, {"Supplies", duplicate}, 1051.F, 495.F);
+    panel.draw(draw, {"Supplies", excess}, 1051.F, 495.F);
+    panel.draw(draw, {"Supplies", blocked}, 0.F, 495.F);
+    EXPECT_TRUE(draw.vertices.empty());
 }
 
 TEST(PlayerUiRelease, ChoiceFormNeedsASelectionAndReturnsTheStableConfirmedId) {
@@ -1074,7 +1448,8 @@ TEST(PlayerUiRelease, LucideIconsEmitBoundedOffWhiteDrawGeometry) {
     EXPECT_EQ(chamber_icon("Overlap"), UiIcon::overlap);
     EXPECT_FALSE(chamber_icon("Central hall"));
     for (const auto icon : {UiIcon::map, UiIcon::bag, UiIcon::leap, UiIcon::breath, UiIcon::overlap,
-                            UiIcon::shield, UiIcon::flame, UiIcon::sword}) {
+                            UiIcon::shield, UiIcon::flame, UiIcon::sword,
+                            UiIcon::packageOpen, UiIcon::chart, UiIcon::scroll}) {
         DrawList ui;
         draw_icon(ui, icon, 14.F, 28.F, 24.F);
         ASSERT_FALSE(ui.vertices.empty());

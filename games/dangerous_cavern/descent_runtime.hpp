@@ -21,12 +21,12 @@ class DescentRuntime {
             encounters_.set_player_targets(players, std::move(onAvoided));
         shades.set_action_inhibited([this, remote=bool(players)](const birch::WorldPlay &world,
                                                                  birch::EntityHandle enemy) {
-            return frozen(world, enemy) || (!remote && encounters_.outside_guard_room(world, enemy));
+            return actions_inhibited(world, enemy) || (!remote && encounters_.outside_guard_room(world, enemy));
         });
     }
 
     void pre_tick() { interactions_.step(); }
-    void post_tick() { encounters_.step(play_, frozen); }
+    void post_tick() { encounters_.step(play_, actions_inhibited); }
 
     [[nodiscard]] DungeonEncounters &encounters() noexcept { return encounters_; }
     [[nodiscard]] const DungeonEncounters &encounters() const noexcept { return encounters_; }

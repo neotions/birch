@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.25)
 list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${CMAKE_CURRENT_LIST_DIR}/cmake/AppleDeployment.cmake")
-project(birch VERSION 0.6.2 LANGUAGES C CXX)
+project(birch VERSION 0.6.8 LANGUAGES C CXX)
+option(BIRCH_PLAYTEST_DIAGNOSTICS "Supervise Windows playtest clients and retain private symbols" ON)
+option(BIRCH_DEDICATED_SERVER "Build the Linux Dangerous Cavern dedicated server without desktop dependencies" OFF)
+if(BIRCH_DEDICATED_SERVER AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR "BIRCH_DEDICATED_SERVER targets Linux")
+endif()
 set(BIRCH_RELEASE_VERSION "${PROJECT_VERSION}")
 set(BIRCH_HUD_VERSION "Birch ${PROJECT_VERSION}")
 set(CMAKE_CXX_STANDARD 20)
@@ -26,7 +31,7 @@ add_library(birch_net engine/src/net_authority.cpp engine/src/net_wire.cpp engin
   engine/src/net_tick_pacer.cpp)
 target_link_libraries(birch_net PUBLIC birch_world_play)
 if(WIN32)
-  target_link_libraries(birch_net PRIVATE ws2_32)
+  target_link_libraries(birch_net PRIVATE ws2_32 bcrypt)
 endif()
 foreach(target birch_world birch_physics birch_world_play birch_net)
   birch_target_options(${target})
@@ -44,15 +49,6 @@ target_link_libraries(birch_world PRIVATE Threads::Threads)
 target_link_libraries(birch_world_play PRIVATE Threads::Threads)
 add_library(birch_content engine/src/content.cpp engine/src/script.cpp)
 target_link_libraries(birch_content PUBLIC birch_world PRIVATE yaml-cpp::yaml-cpp sol2::sol2 Lua::Lua)
-add_library(birch_render engine/src/render.cpp engine/src/draw_box.cpp
-  engine/src/ui_components.cpp engine/src/ui_icons.cpp)
-target_link_libraries(birch_render PUBLIC birch_world SDL3::SDL3)
-if(WIN32)
-  target_link_libraries(birch_render PRIVATE gdi32)
-endif()
-
-include(cmake/NativeAudio.cmake)
-include(cmake/NativePreferences.cmake)
 # Shared Dangerous item and encounter kit. Depends only on Birch core; both
 # Birch Demo and Dangerous Cavern may consume it without depending on each other.
 add_library(birch_shared_dangerous games/shared/dangerous/dangerous_encounters.cpp)
@@ -62,6 +58,39 @@ birch_target_options(birch_shared_dangerous)
 add_library(birch_identity games/shared/identity/discord_oauth.cpp)
 target_include_directories(birch_identity PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 birch_target_options(birch_identity)
+set(BIRCH_CAVERN_VERSION "0.4.8.1")
+include(cmake/NativeCampaign.cmake)
+if(BIRCH_DEDICATED_SERVER)
+  birch_target_options(birch_content)
+  if(BIRCH_SANITIZE)
+    # Jolt is built without C++ RTTI.
+    target_compile_options(birch_physics PRIVATE -fno-sanitize=vptr)
+  endif()
+  birch_cavern_packs()
+  include(CTest)
+  if(BUILD_TESTING)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+    birch_declare_dependency(googletest ".")
+    FetchContent_MakeAvailable(googletest)
+    birch_cavern_network_tests()
+    add_executable(net_package_b_tests tests/net_package_b_tests.cpp)
+    target_link_libraries(net_package_b_tests PRIVATE birch_net GTest::gtest_main)
+    birch_target_options(net_package_b_tests)
+    add_test(NAME net_package_b COMMAND net_package_b_tests)
+  endif()
+  file(GENERATE OUTPUT "$<TARGET_FILE_DIR:dangerous_cavern_host>/birch-development-root.txt"
+    CONTENT "${CMAKE_SOURCE_DIR}\n")
+  return()
+endif()
+add_library(birch_render engine/src/render.cpp engine/src/draw_box.cpp engine/src/video_memory.cpp
+  engine/src/ui_components.cpp engine/src/ui_icons.cpp)
+target_link_libraries(birch_render PUBLIC birch_world SDL3::SDL3)
+if(WIN32)
+  target_link_libraries(birch_render PRIVATE gdi32 dxgi)
+endif()
+include(cmake/NativeAudio.cmake)
+include(cmake/NativePreferences.cmake)
 add_library(birch_demo_realms games/birch_demo/hazardous_realm.cpp
   games/birch_demo/dangerous_realm.cpp
   games/birch_demo/tideglass_atoll.cpp
@@ -77,54 +106,39 @@ add_executable(world_playtest app/world_main.cpp)
 add_executable(birch_pack_worlds EXCLUDE_FROM_ALL games/birch_demo/pack_main.cpp)
 target_link_libraries(birch_pack_worlds PRIVATE birch_demo_realms)
 birch_target_options(birch_pack_worlds)
-if(WIN32 AND BIRCH_RELEASE_VERSION MATCHES "-alpha$")
-  target_sources(world_playtest PRIVATE app/alpha_console.cpp)
-  target_compile_definitions(world_playtest PRIVATE BIRCH_ALPHA_CONSOLE)
-  target_link_libraries(world_playtest PRIVATE shell32 user32)
-endif()
+function(birch_playtest_client target)
+  if(WIN32 AND BIRCH_PLAYTEST_DIAGNOSTICS)
+    target_sources(${target} PRIVATE app/alpha_console.cpp)
+    target_compile_definitions(${target} PRIVATE BIRCH_ALPHA_CONSOLE)
+    target_link_libraries(${target} PRIVATE shell32 user32)
+    if(MSVC)
+      target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF;/INCREMENTAL:NO;/PDBALTPATH:${target}.pdb>")
+    endif()
+  endif()
+endfunction()
+birch_playtest_client(world_playtest)
 target_link_libraries(world_playtest PRIVATE birch_world_host)
 # Dangerous Cavern owns its world, composition, entry point, and release. The native
 # host is shared; Birch Demo has no dependency on Cavern.
-if(NOT EMSCRIPTEN)
-  set(BIRCH_CAVERN_VERSION "0.3.1")
-  add_library(birch_cavern_world games/dangerous_cavern/world.cpp)
-  target_link_libraries(birch_cavern_world PUBLIC birch_world)
-  birch_target_options(birch_cavern_world)
-  add_executable(dangerous_cavern games/dangerous_cavern/main.cpp)
-  target_link_libraries(dangerous_cavern PRIVATE birch_cavern_world birch_world_host birch_save birch_net birch_identity)
-  target_compile_definitions(dangerous_cavern PRIVATE BIRCH_CAVERN_VERSION="${BIRCH_CAVERN_VERSION}"
-    BIRCH_VERSION="${BIRCH_RELEASE_VERSION}" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}")
-  if(WIN32)
-    # Cavern's authoritative local host has no renderer, audio device or
-    # application host dependencies.
-    add_library(birch_cavern_campaign games/dangerous_cavern/campaign_host.cpp)
-    target_link_libraries(birch_cavern_campaign PUBLIC birch_net
-      PRIVATE birch_shared_dangerous birch_cavern_world birch_content)
-    birch_target_options(birch_cavern_campaign)
-    add_executable(dangerous_cavern_host games/dangerous_cavern/campaign_main.cpp)
-    target_link_libraries(dangerous_cavern_host PRIVATE birch_cavern_campaign birch_identity)
-    birch_target_options(dangerous_cavern_host)
-    add_library(birch_cavern_campaign_client games/dangerous_cavern/campaign_client.cpp)
-    target_link_libraries(birch_cavern_campaign_client PUBLIC birch_net PRIVATE birch_identity)
-    birch_target_options(birch_cavern_campaign_client)
-    target_sources(dangerous_cavern PRIVATE games/dangerous_cavern/campaign_bootstrap.cpp
-      games/dangerous_cavern/campaign_presentation.cpp)
-    target_link_libraries(dangerous_cavern PRIVATE birch_cavern_campaign_client)
-    add_dependencies(dangerous_cavern dangerous_cavern_host)
+add_executable(dangerous_cavern games/dangerous_cavern/main.cpp)
+target_link_libraries(dangerous_cavern PRIVATE birch_cavern_world birch_world_host birch_save birch_net birch_identity)
+target_compile_definitions(dangerous_cavern PRIVATE BIRCH_CAVERN_VERSION="${BIRCH_CAVERN_VERSION}"
+  BIRCH_VERSION="${BIRCH_RELEASE_VERSION}" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}")
+if(WIN32)
+  target_sources(dangerous_cavern PRIVATE games/dangerous_cavern/cavern.rc games/dangerous_cavern/campaign_bootstrap.cpp
+    games/dangerous_cavern/campaign_presentation.cpp)
+  target_link_libraries(dangerous_cavern PRIVATE birch_cavern_campaign_client)
+  add_dependencies(dangerous_cavern dangerous_cavern_host)
+  if(TARGET dangerous_cavern_accounts)
+    add_dependencies(dangerous_cavern dangerous_cavern_accounts)
   endif()
-  if(WIN32 AND BIRCH_RELEASE_VERSION MATCHES "-alpha$")
-    target_sources(dangerous_cavern PRIVATE app/alpha_console.cpp)
-    target_compile_definitions(dangerous_cavern PRIVATE BIRCH_ALPHA_CONSOLE)
-    target_link_libraries(dangerous_cavern PRIVATE shell32 user32)
-  endif()
-  add_executable(birch_pack_cavern EXCLUDE_FROM_ALL games/dangerous_cavern/pack_main.cpp)
-  target_link_libraries(birch_pack_cavern PRIVATE birch_cavern_world)
-  add_executable(birch_pack_dungeon EXCLUDE_FROM_ALL games/dangerous_cavern/pack_dungeon_main.cpp)
-  target_link_libraries(birch_pack_dungeon PRIVATE birch_cavern_world)
-  birch_target_options(birch_pack_dungeon)
-  birch_target_options(dangerous_cavern)
-  birch_target_options(birch_pack_cavern)
 endif()
+birch_playtest_client(dangerous_cavern)
+if(WIN32 AND BIRCH_PLAYTEST_DIAGNOSTICS)
+  target_sources(dangerous_cavern PRIVATE games/dangerous_cavern/report_delivery.cpp)
+  target_link_libraries(dangerous_cavern PRIVATE winhttp)
+endif()
+birch_target_options(dangerous_cavern)
 add_executable(fabric app/main.cpp)
 target_link_libraries(fabric PRIVATE birch_content birch_physics birch_render)
 target_compile_definitions(fabric PRIVATE BIRCH_VERSION="${BIRCH_RELEASE_VERSION}"
@@ -160,26 +174,8 @@ list(APPEND BIRCH_SHADERS "${weather_shader}")
 add_custom_target(birch_shaders DEPENDS ${BIRCH_SHADERS})
 add_dependencies(fabric birch_shaders)
 add_dependencies(world_playtest birch_shaders)
-if(TARGET dangerous_cavern)
-  set(cavern_pack "$<TARGET_FILE_DIR:dangerous_cavern>/world-packs/dangerous-cavern.birchpack")
-  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp"
-    COMMAND birch_pack_cavern bake "${cavern_pack}"
-    COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp"
-    DEPENDS birch_pack_cavern
-    COMMENT "Baking Dangerous Cavern's packed world" VERBATIM)
-  add_custom_target(dangerous_cavern_pack DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-$<CONFIG>.stamp")
-  set(cavern_dungeon_pack "$<TARGET_FILE_DIR:dangerous_cavern>/world-packs/cavern-vertical.birchpack")
-  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp"
-    COMMAND birch_pack_dungeon "${cavern_dungeon_pack}"
-    COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp"
-    DEPENDS birch_pack_dungeon
-    COMMENT "Baking the Cavern dungeon instance" VERBATIM)
-  add_custom_target(cavern_dungeon_pack DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/world-pack-cavern-dungeon-$<CONFIG>.stamp")
-  add_dependencies(dangerous_cavern birch_shaders dangerous_cavern_pack cavern_dungeon_pack)
-  if(TARGET dangerous_cavern_host)
-    add_dependencies(dangerous_cavern_host dangerous_cavern_pack)
-  endif()
-endif()
+birch_cavern_packs()
+add_dependencies(dangerous_cavern birch_shaders dangerous_cavern_pack cavern_dungeon_pack)
 
 # Bake with exactly the same recipes and binary format as the native demo.
 # Keep this explicit so an ordinary code edit does not force a whole-world bake.
@@ -265,18 +261,7 @@ if(BUILD_TESTING)
     birch_target_options(net_loopback_harness)
     add_test(NAME net_loopback_harness COMMAND net_loopback_harness)
   endif()
-  if(TARGET birch_cavern_campaign)
-    add_executable(cavern_campaign_network_tests tests/cavern_campaign_network_tests.cpp)
-    target_link_libraries(cavern_campaign_network_tests PRIVATE birch_cavern_campaign
-      birch_cavern_campaign_client birch_identity GTest::gtest_main)
-    target_compile_definitions(cavern_campaign_network_tests PRIVATE
-      CAVERN_CAMPAIGN_PACK_DIR="$<TARGET_FILE_DIR:dangerous_cavern>/world-packs"
-      CAVERN_CAMPAIGN_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}")
-    add_dependencies(cavern_campaign_network_tests dangerous_cavern_pack)
-    birch_target_options(cavern_campaign_network_tests)
-    add_test(NAME cavern_campaign_network COMMAND cavern_campaign_network_tests)
-    set_tests_properties(cavern_campaign_network PROPERTIES TIMEOUT 300)
-  endif()
+  birch_cavern_network_tests()
   birch_regression(terrain_tool_transfer_tests)
   birch_regression(laboratory_shovel_tests)
   birch_regression(hit_query_tests)
@@ -293,9 +278,13 @@ if(BUILD_TESTING)
   birch_regression(dangerous_realm_tests)
   target_link_libraries(dangerous_realm_tests PRIVATE birch_demo_realms)
   if(TARGET dangerous_cavern)
-    add_executable(dangerous_cavern_tests tests/dangerous_cavern_tests.cpp tests/cavern_encounter_tests.cpp tests/cavern_dungeon_reward_tests.cpp tests/cavern_layout_tests.cpp)
-    target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_shared_dangerous birch_save GTest::gtest_main)
-    target_compile_definitions(dangerous_cavern_tests PRIVATE BIRCH_CAVERN_TEST_PACK="${cavern_pack}" BIRCH_CAVERN_DUNGEON_TEST_PACK="${cavern_dungeon_pack}")
+    add_executable(dangerous_cavern_tests tests/dangerous_cavern_tests.cpp tests/cavern_encounter_tests.cpp tests/cavern_dungeon_reward_tests.cpp tests/cavern_layout_tests.cpp
+      tests/cavern_skilling_tests.cpp tests/cavern_landing_tests.cpp tests/cavern_camera_tests.cpp
+      tests/cavern_dialogue_tests.cpp
+      tests/cavern_menu_tests.cpp)
+    target_link_libraries(dangerous_cavern_tests PRIVATE birch_cavern_world birch_shared_dangerous birch_save birch_render GTest::gtest_main)
+    target_compile_definitions(dangerous_cavern_tests PRIVATE BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}"
+      BIRCH_CAVERN_TEST_PACK="${cavern_pack}" BIRCH_CAVERN_DUNGEON_TEST_PACK="${cavern_dungeon_pack}")
     add_dependencies(dangerous_cavern_tests dangerous_cavern_pack cavern_dungeon_pack)
     birch_target_options(dangerous_cavern_tests)
     gtest_discover_tests(dangerous_cavern_tests)
@@ -311,7 +300,7 @@ if(BUILD_TESTING)
 
   target_sources(player_release_tests PRIVATE tests/terrain_tool_input_tests.cpp tests/minimap_tests.cpp)
   target_link_libraries(player_release_tests PRIVATE birch_preferences birch_sqlite birch_content birch_render SDL3::SDL3)
-  target_compile_definitions(player_release_tests PRIVATE BIRCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  target_compile_definitions(player_release_tests PRIVATE BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}" BIRCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     BIRCH_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
   birch_target_options(player_release_tests)
   add_executable(save_slot_tests tests/save_slot_tests.cpp)
@@ -338,6 +327,36 @@ if(BUILD_TESTING)
   target_compile_definitions(render_tests PRIVATE BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}")
   add_dependencies(render_tests birch_shaders)
   if(BIRCH_GPU_TESTS)
+    if(TARGET dangerous_cavern)
+      add_test(NAME cavern_trail-walk COMMAND dangerous_cavern --frames 1 --terrain-quality standard
+        --cavern-preview trail-walk --audio-off)
+      set_tests_properties(cavern_trail-walk PROPERTIES LABELS "gpu" TIMEOUT 120
+        PASS_REGULAR_EXPRESSION "Preview walk complete")
+      foreach(view fishery-walk ned-north ned-south fishery-shelf)
+        add_test(NAME cavern_${view} COMMAND dangerous_cavern --frames 15 --cavern-preview ${view} --audio-off)
+        set_tests_properties(cavern_${view} PROPERTIES LABELS "gpu" TIMEOUT 90)
+      endforeach()
+      foreach(view flux-bomb flux-burst)
+        add_test(NAME cavern_${view} COMMAND dangerous_cavern --frames 1 --cavern-preview ${view} --audio-off)
+        set_tests_properties(cavern_${view} PROPERTIES LABELS "gpu" TIMEOUT 90
+          PASS_REGULAR_EXPRESSION "Flux Bomb landed with cooldown active")
+      endforeach()
+      foreach(view nell nell-offer nell-accept nell-journal)
+        add_test(NAME cavern_${view} COMMAND dangerous_cavern --frames 15 --cavern-preview ${view}
+          --preview-size 1051x495 --audio-off)
+        set_tests_properties(cavern_${view} PROPERTIES LABELS "gpu" TIMEOUT 90
+          PASS_REGULAR_EXPRESSION "High Water decision confirmed ${view}")
+      endforeach()
+      foreach(view loot loot-coins loot-all loot-bag loot-delete)
+        add_test(NAME cavern_${view} COMMAND dangerous_cavern --frames 15 --cavern-preview ${view}
+          --preview-size 1051x495 --audio-off)
+        set_tests_properties(cavern_${view} PROPERTIES LABELS "gpu" TIMEOUT 90
+          PASS_REGULAR_EXPRESSION "Chest selection confirmed ${view}")
+      endforeach()
+      add_test(NAME cavern_warm-iron COMMAND dangerous_cavern --frames 15 --cavern-preview warm-iron --audio-off)
+      set_tests_properties(cavern_warm-iron PROPERTIES LABELS "gpu" TIMEOUT 90
+        PASS_REGULAR_EXPRESSION "Rail interaction confirmed warm-iron")
+    endif()
     add_test(NAME render COMMAND render_tests "${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders"
       "${CMAKE_CURRENT_BINARY_DIR}/render-captures/$<CONFIG>")
     add_test(NAME terrain_visual_stage COMMAND render_tests "${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders"
@@ -353,7 +372,17 @@ if(BUILD_TESTING)
   target_compile_definitions(course_tests PRIVATE BIRCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME course COMMAND course_tests)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
-  if(TARGET birch_cavern_campaign_client)
+  if(WIN32 AND TARGET birch_cavern_campaign_client)
+    if(BIRCH_PLAYTEST_DIAGNOSTICS)
+      add_executable(playtest_diagnostics_fixture tests/playtest_diagnostics_fixture.cpp)
+      target_compile_definitions(playtest_diagnostics_fixture PRIVATE BIRCH_VERSION="${BIRCH_RELEASE_VERSION}")
+      birch_target_options(playtest_diagnostics_fixture)
+      birch_playtest_client(playtest_diagnostics_fixture)
+      target_link_libraries(playtest_diagnostics_fixture PRIVATE SDL3::SDL3)
+      add_test(NAME playtest_diagnostics COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/playtest_diagnostics.py"
+        $<TARGET_FILE:playtest_diagnostics_fixture> $<TARGET_FILE:dangerous_cavern> $<TARGET_FILE:world_playtest>)
+    endif()
     # Solo and co-op must share one presentation; see scripts/check_cavern_presentation.py.
     add_test(NAME cavern_presentation_unity
       COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_cavern_presentation.py")
@@ -389,9 +418,10 @@ install(DIRECTORY third_party/licenses DESTINATION third_party)
 install(FILES docs/THIRD_PARTY_NOTICES.md DESTINATION .)
 
 if(TARGET dangerous_cavern)
+  install(FILES games/dangerous_cavern/HOSTING.md DESTINATION . COMPONENT DangerousCavernHost EXCLUDE_FROM_ALL)
   install(TARGETS dangerous_cavern RUNTIME DESTINATION . COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   if(TARGET dangerous_cavern_host)
-    install(TARGETS dangerous_cavern_host RUNTIME DESTINATION . COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+    install(TARGETS dangerous_cavern_host RUNTIME DESTINATION . COMPONENT DangerousCavernHost EXCLUDE_FROM_ALL)
   endif()
   install(FILES "${cavern_pack}" "${cavern_dungeon_pack}" DESTINATION world-packs COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
   install(FILES ${BIRCH_SHADERS} engine/shaders/scene.metal DESTINATION engine/shaders
@@ -405,10 +435,14 @@ if(TARGET dangerous_cavern)
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
   install(FILES games/dangerous_cavern/audio/wand-flux.wav games/dangerous_cavern/audio/wand-ice.wav
     games/dangerous_cavern/audio/wand-fire.wav games/dangerous_cavern/audio/music-town.wav
+    games/dangerous_cavern/audio/music-town-night.wav games/dangerous_cavern/audio/music-woods-night.wav
     games/dangerous_cavern/audio/music-woods.wav games/dangerous_cavern/audio/music-dungeon.wav
-    games/dangerous_cavern/audio/enemy-giant.wav games/dangerous_cavern/audio/enemy-burrower.wav games/dangerous_cavern/audio/enemy-spore.wav games/dangerous_cavern/audio/enemy-shade.wav games/dangerous_cavern/audio/enemy-lightning.wav games/dangerous_cavern/audio/player-hurt.wav
+    games/dangerous_cavern/audio/enemy-giant.wav games/dangerous_cavern/audio/enemy-burrower.wav games/dangerous_cavern/audio/enemy-spore.wav games/dangerous_cavern/audio/enemy-shade.wav games/dangerous_cavern/audio/enemy-lightning.wav games/dangerous_cavern/audio/player-hurt.wav games/dangerous_cavern/audio/shell-clack.wav games/dangerous_cavern/audio/level-up.wav
+    games/dangerous_cavern/audio/skill-bite.wav games/dangerous_cavern/audio/skill-reel.wav
+    games/dangerous_cavern/audio/skill-chop.wav games/dangerous_cavern/audio/skill-sizzle.wav
     DESTINATION games/dangerous_cavern/audio
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL)
+  install(DIRECTORY games/dangerous_cavern/art DESTINATION games/dangerous_cavern COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
   install(DIRECTORY games/dangerous_cavern/textures DESTINATION games/dangerous_cavern
     COMPONENT DangerousCavern EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.png")
   install(FILES games/dangerous_cavern/README.md games/dangerous_cavern/WORLD_DESIGN.md LICENSE docs/THIRD_PARTY_NOTICES.md

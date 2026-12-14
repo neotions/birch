@@ -1,3 +1,4 @@
+#include "../shared/brook_cats.hpp"
 #include "demo_world_play.hpp"
 #include "mountain_vista_airfield_layout.hpp"
 #include "mountain_vista_zipline_layout.hpp"
@@ -300,35 +301,8 @@ constexpr auto kPerchModel = [] {
     return boxes;
 }();
 
-constexpr auto cat_model(Color eyes) {
-    constexpr Color coat{.048F, .055F, .064F, 1.F};
-    constexpr Color face{.068F, .072F, .081F, 1.F};
-    constexpr Color pupil{.012F, .014F, .018F, 1.F};
-    return std::array{
-        SceneBox{{0, .228F, -.035F}, {.236F, .180F, .401F}, coat},
-        SceneBox{{0, .239F, .144F}, {.177F, .158F, .174F}, coat},
-        SceneBox{{0, .328F, .230F}, {.209F, .166F, .194F}, face},
-        SceneBox{{0, .279F, .314F}, {.116F, .061F, .070F}, coat},
-        SceneBox{{0, .294F, .351F}, {.039F, .025F, .016F}, pupil},
-        SceneBox{{-.071F, .433F, .214F}, {.063F, .078F, .060F}, coat},
-        SceneBox{{.071F, .433F, .214F}, {.063F, .078F, .060F}, coat},
-        SceneBox{{-.080F, .482F, .217F}, {.038F, .035F, .046F}, face},
-        SceneBox{{.080F, .482F, .217F}, {.038F, .035F, .046F}, face},
-        SceneBox{{-.057F, .346F, .328F}, {.057F, .048F, .018F}, eyes},
-        SceneBox{{.057F, .346F, .328F}, {.057F, .048F, .018F}, eyes},
-        SceneBox{{-.057F, .347F, .339F}, {.016F, .036F, .010F}, pupil},
-        SceneBox{{.057F, .347F, .339F}, {.016F, .036F, .010F}, pupil},
-        SceneBox{{-.073F, .077F, .100F}, {.052F, .154F, .072F}, coat, 1},
-        SceneBox{{.073F, .077F, .100F}, {.052F, .154F, .072F}, coat, -1},
-        SceneBox{{-.073F, .077F, -.149F}, {.061F, .154F, .075F}, coat, -1},
-        SceneBox{{.073F, .077F, -.149F}, {.061F, .154F, .075F}, coat, 1},
-        SceneBox{{0, .272F, -.255F}, {.066F, .065F, .113F}, coat},
-        SceneBox{{0, .323F, -.326F}, {.061F, .111F, .072F}, coat},
-        SceneBox{{0, .402F, -.354F}, {.056F, .090F, .058F}, face},
-    };
-}
-constexpr auto kEchoModel = cat_model({1.F, .45F, .075F, 1.F});
-constexpr auto kPixelModel = cat_model({.44F, .88F, .19F, 1.F});
+using brook_cats::kEchoModel;
+using brook_cats::kPixelModel;
 constexpr std::size_t kCoveResidentCount = 2;
 
 constexpr std::array kResidents{
@@ -1016,35 +990,7 @@ bool grass_site(std::int64_t x, std::int64_t z) {
 }
 
 void append_grass(SectionMesh &mesh, CellCoord root, Color groundTint) {
-    const auto roll = grass_roll(root.x, root.z);
-    const int blades = 3 + static_cast<int>((roll >> 12U) & 1U);
-    constexpr float subdivision = kWorldVoxelSize / 4.F;
-    const auto origin = cell_corner(root);
-    for (int blade = 0; blade < blades; ++blade) {
-        // An odd stride visits distinct subcells of the voxel's 4×4 footprint.
-        const auto subcell = static_cast<unsigned>(roll + blade * 5U) & 15U;
-        const auto shape = (roll >> (16 + blade * 9)) & 511U;
-        const float height = .066F + .0075F * (shape & 15U);
-        const float width = subdivision * (.35F + .045F * ((shape >> 4U) & 3U));
-        const float shade = .86F + .045F * ((shape >> 6U) & 7U);
-        const auto center = origin + Vec3{((subcell & 3U) + .5F) * subdivision, 0.F,
-                                          ((subcell >> 2U) + .5F) * subdivision};
-        const Vec3 minimum = center - Vec3{width * .5F, .001F, width * .5F};
-        for (unsigned face : {0U, 1U, 2U, 4U, 5U}) {
-            const auto index = static_cast<std::uint32_t>(mesh.vertices.size());
-            for (const auto corner : detail::kFaceCorners[face]) {
-                const float tip = corner.y == 1.F ? 1.11F : .76F;
-                const Color color{groundTint.r * shade * tip, groundTint.g * shade * tip,
-                                  groundTint.b * .79F * tip, 1.F};
-                const auto position = minimum + Vec3{corner.x * width, corner.y * height,
-                                                     corner.z * width};
-                mesh.vertices.push_back({position - mesh.origin, detail::kFaceNormals[face],
-                                         color, grassBlades});
-            }
-            for (const auto corner : detail::kTriangleCorners)
-                mesh.indices.push_back(index + corner);
-        }
-    }
+    append_grass_tuft(mesh,root,groundTint,grassBlades,grass_roll(root.x,root.z));
 }
 
 constexpr auto profile_index = detail::ColumnField::xz;

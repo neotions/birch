@@ -123,6 +123,7 @@ PlayerTransferResult WorldPlay::transfer_actor_to(EntityHandle actor, WorldPlay 
         const auto definition = to.worldItemDefinitions_.find(item.definition.id);
         if (definition == to.worldItemDefinitions_.end() ||
             definition->second.equipmentSlots != item.definition.equipmentSlots ||
+            definition->second.stackLimit != item.definition.stackLimit ||
             definition->second.emitter.has_value() != item.definition.emitter.has_value())
             return Result::incompatible;
         auto values = item.values.copy_at(definition->second.schema, tick_, to.tick_);
@@ -155,7 +156,8 @@ PlayerTransferResult WorldPlay::transfer_actor_to(EntityHandle actor, WorldPlay 
         for (auto &item : items) {
             // Staged entities are invisible to the simulation until this
             // synchronous call returns; none are published to game callbacks.
-            const auto created = to.spawn_world_item(item.original->definition.id, targetPosition);
+            const auto &definition = to.worldItemDefinitions_.at(item.original->definition.id);
+            const auto created = to.create_world_item(definition, targetPosition);
             if (!created) {
                 rollback();
                 return Result::capacity;
@@ -164,6 +166,7 @@ PlayerTransferResult WorldPlay::transfer_actor_to(EntityHandle actor, WorldPlay 
             auto &instance = to.worldItems_.at(*created);
             instance.values = std::move(item.values);
             instance.drain = item.original->drain;
+            instance.quantity = item.original->quantity;
             instance.owner = targetActor;
             if (instance.values.has_overrides())
                 to.worldItemOverrides_.insert(*created);

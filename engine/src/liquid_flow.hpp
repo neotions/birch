@@ -123,7 +123,7 @@ class LiquidFlow {
     }
 
     template <class Resident>
-    void append(std::vector<DrawVertex> &out, double seconds, Resident resident) const {
+    std::size_t append(std::vector<DrawVertex> &out, double seconds, Resident resident) const {
         std::size_t accents = 0;
         for (const auto &[key, section] : sections_) {
             const CellCoord origin{key.x * kSectionSize, key.y * kSectionSize, key.z * kSectionSize};
@@ -134,14 +134,22 @@ class LiquidFlow {
         // Draw after the base surfaces. These short streaks stay on the exact
         // exposed falling faces; no detached game-authored waterfall geometry.
         if (!std::isfinite(seconds) || seconds < 0.F)
-            return;
+            return 0;
+        std::size_t splashes = 0;
         for (const auto &[key, section] : sections_) {
             const CellCoord origin{key.x * kSectionSize, key.y * kSectionSize, key.z * kSectionSize};
             if (!resident(columnOf(origin)))
                 continue;
+            for (const auto &impact : section.impacts) {
+                if (splashes == maxSplashes)
+                    break;
+                append_splash(out, impact, seconds);
+                ++splashes;
+            }
             for (const auto &accent : section.accents) {
-                if (accents++ == 96)
-                    return;
+                if (accents == 96)
+                    break;
+                ++accents;
                 const auto phase = seconds * 2.8 + accent.phase;
                 const auto progress = static_cast<float>(phase - std::floor(phase));
                 const auto center = accent.top + Vec3{0, -accent.height * (.20F + .60F * progress), 0};
@@ -157,11 +165,12 @@ class LiquidFlow {
                     out.push_back({vertices[index], accent.normal, tint});
             }
         }
+        return splashes;
     }
 
     template <class Resident>
     void append_flecks(std::vector<DrawVertex> &out, double seconds, Resident resident) const {
-        if (fleckPath_.empty() || !std::isfinite(seconds) || seconds < 0)
+        if (definition_.water_motion() || fleckPath_.empty() || !std::isfinite(seconds) || seconds < 0)
             return;
         constexpr Color pale{.82F, .91F, .83F, .86F};
         // Flecks use diffuse lighting on the existing translucent pass.
@@ -236,8 +245,45 @@ class LiquidFlow {
         std::vector<CellCoord> cells;
         std::vector<DrawVertex> vertices;
         std::vector<Accent> accents;
+        std::vector<Vec3> impacts;
     };
 
+  public:
+    static constexpr std::size_t maxSplashes = 16;
+    // Only real wetted landings own foam. The rings and spray are presentational
+    // and rebuilt from a small fixed budget without touching the solver.
+    static void append_splash(std::vector<DrawVertex> &out, Vec3 center, double seconds) {
+        constexpr std::array rim{
+            Vec3{1,0,0}, Vec3{.71F,0,-.71F}, Vec3{0,0,-1}, Vec3{-.71F,0,-.71F},
+            Vec3{-1,0,0}, Vec3{-.71F,0,.71F}, Vec3{0,0,1}, Vec3{.71F,0,.71F}};
+        const auto seed = static_cast<unsigned>(std::abs(center.x * 13.F + center.z * 29.F));
+        const auto phase = [&](double rate, unsigned n) {
+            const auto t = seconds * rate + static_cast<double>((seed + n * 37U) % 97U) / 97.;
+            return static_cast<float>(t - std::floor(t));
+        };
+        const float age = phase(.91, 0);
+        const float radius = .16F + .54F * age;
+        const Color ring{.44F,.79F,.89F,.34F * (1.F - age)};
+        for (std::size_t i = 0; i < rim.size(); ++i) {
+            const auto a = rim[i], b = rim[(i + 1) % rim.size()];
+            const std::array corners{a * radius, b * radius, b * (radius - .05F), a * (radius - .05F)};
+            for (const auto index : kTriangleCorners)
+                out.push_back({center + corners[index], kEmissiveWorldNormal, ring});
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            const float t = phase(1.5 + .26 * i, i);
+            const float scale = static_cast<float>(i);
+            const auto p = center + rim[(seed + i * 3U) % rim.size()] * (.14F + t * .39F) +
+                           Vec3{0, (1.2F + .33F * scale) * t * (1.F - t), 0};
+            const float side = .042F + .018F * scale;
+            for (const auto &face : kFaceCorners)
+                for (const auto index : kTriangleCorners)
+                    out.push_back({p + (face[index] - Vec3{.5F,0,.5F}) * side, kEmissiveWorldNormal,
+                                   {.54F,.85F,1.F,.67F - .34F * t}});
+        }
+    }
+
+  private:
     struct WetCell {
         unsigned remaining;
         CellCoord parent;
@@ -325,10 +371,30 @@ class LiquidFlow {
         auto &section = sections_.at(key);
         section.vertices.clear();
         section.accents.clear();
+        section.impacts.clear();
         ++remeshes_;
         for (const auto cell : section.cells) {
             const float top = fill_at(cell);
             const bool falling = falling_at(cell);
+            const auto under = offset(cell, {0, -1, 0});
+            const bool animated = definition_.water_motion();
+            Vec3 current{};
+            if (animated) {
+                const bool receiver = space(under) == LiquidSpace::receivingWater;
+                const bool landing = falling && water_.contains(under) && !falling_at(under);
+                if ((receiver || landing) && section.impacts.size() < maxSplashes) {
+                    const float y = static_cast<float>(cell.y) - (landing ? 1.F - surfaceFraction : 0.F);
+                    const Vec3 point{static_cast<float>(cell.x) + .5F, y,
+                                     static_cast<float>(cell.z) + .5F};
+                    section.impacts.push_back(point * kWorldVoxelSize + Vec3{0, .016F, 0});
+                }
+                if (falling) {
+                    current = {0, .95F, 0};
+                } else {
+                    current = sample(cell, 0.F).direction * .67F;
+                    current.y = water_.contains(offset(cell, {0, 1, 0})) ? .84F : .33F;
+                }
+            }
             for (unsigned face = 0; face < kFaceDirections.size(); ++face) {
                 if (face == 3)
                     continue;
@@ -342,8 +408,9 @@ class LiquidFlow {
                 const bool exposedDrop = face != 2 &&
                     water_.contains(offset(neighbor, {0, -1, 0}));
                 const float bottom = exposedDrop ? surfaceFraction - 1.F : 0.F;
-                if (face != 2 && falling && section.accents.size() < 64) {
-                    // Stable sparse seeds; both motion and placement follow wet voxel faces.
+                if (!animated && face != 2 && falling && section.accents.size() < 64) {
+                    // Legacy worlds receive sparse streaks. Animated sheets
+                    // already move in the shader and need no extra overlay.
                     const auto seed = static_cast<std::uint64_t>(cell.x) * 73856093U ^
                                       static_cast<std::uint64_t>(cell.y) * 19349663U ^
                                       static_cast<std::uint64_t>(cell.z) * 83492791U ^ (face * 2654435761U);
@@ -360,9 +427,10 @@ class LiquidFlow {
                                                   static_cast<float>((seed >> 16U) % 257U) / 257.F});
                     }
                 }
-                const auto under = offset(cell, {0, -1, 0});
                 const bool againstLedge = exposedDrop &&
                     definition_.materials()[definition_.material(under)].solid;
+                const auto normal = animated && (face == 2 || falling || exposedDrop)
+                    ? encode_liquid_face(kFaceNormals[face], current) : kFaceNormals[face];
                 for (const auto index : kTriangleCorners) {
                     const auto p = kFaceCorners[face][index];
                     const Vec3 position{static_cast<float>(cell.x + static_cast<int>(p.x)),
@@ -372,7 +440,7 @@ class LiquidFlow {
                     // meets the lower surface without sharing a plane with the solid step.
                     const auto inset = againstLedge && p.y == 0.F ? .012F : 0.F;
                     section.vertices.push_back({position * kWorldVoxelSize + kFaceNormals[face] * inset,
-                                                kFaceNormals[face], source_->color});
+                                                normal, source_->color});
                 }
             }
         }

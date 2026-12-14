@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace dangerous_cavern {
 
@@ -24,13 +26,15 @@ struct DisciplineSpec {
     birch::Color resourceInk;
 };
 inline constexpr auto second = static_cast<std::uint32_t>(birch::kWorldTicksPerSecond);
+inline constexpr birch_demo::ArrowFlight bullseyeFlight{3.F * birch_demo::dangerous_item_detail::bowArrowSpeed, {}};
+inline constexpr birch::Color bullseyeTint{.18F,.86F,1.F,1.F};
 inline constexpr std::array disciplineSpecs{
-    DisciplineSpec{Discipline::ranged,"ranged","Ranged","Bow  /  Flaming Arrow burns on impact.","Flaming Arrow",9U*second,
-        {1},"Focus","30 Focus. Your next arrow within 7 seconds burns an enemy it damages.",30,{.35F,.72F,.44F,1.F}},
-    DisciplineSpec{Discipline::magic,"magic","Magic","Wand  /  Flux Ward blocks an incoming hit.","Flux Ward",12U*second,
-        {2},"Mana","35 Mana. Absorb the next hit within 4 seconds.",35,{.32F,.58F,.90F,1.F}},
-    DisciplineSpec{Discipline::melee,"melee","Melee","Sword  /  Your next hit is a critical hit.","Keen Strike",8U*second,
-        {3},"Stamina","30 Stamina. Your next damaging sword hit within 7 seconds is a critical hit.",30,{.90F,.73F,.30F,1.F}}
+    DisciplineSpec{Discipline::ranged,"ranged","Ranged","Shortbow  /  Bullseye fires a swift, glowing critical arrow.","Bullseye",9U*second,
+        {1},"Focus","30 Focus. Next arrow in 7s flies straight at 3x speed. 1.5x crit.",30,{.35F,.72F,.44F,1.F}},
+    DisciplineSpec{Discipline::magic,"magic","Magic","Wand  /  Flux Stun blocks a hit and stuns the attacker.","Flux Stun",12U*second,
+        {2},"Flux","35 Flux. Block one hit in 4s and stun its attacker for 1s.",35,{.72F,.48F,.96F,1.F}},
+    DisciplineSpec{Discipline::melee,"melee","Melee","Sword  /  Special Attack empowers your next strike.","Special Attack",8U*second,
+        {3},"Stamina","30 Stamina. Next sword hit in 7s crits for 1.5x to 2x at 50-100% Stamina.",30,{.90F,.73F,.30F,1.F}}
 };
 inline constexpr const DisciplineSpec &discipline_spec(Discipline d) {
     return disciplineSpecs.at(static_cast<std::size_t>(d)-1U);
@@ -79,10 +83,13 @@ struct DisciplineSlot {
 };
 
 inline constexpr std::uint32_t resourceCap = 100;
+inline constexpr std::uint32_t starting_resource(Discipline discipline) {
+    return discipline == Discipline::ranged ? resourceCap / 2U : resourceCap;
+}
 inline constexpr std::uint32_t avoidanceGain = 8, damageLoss = 12, wandManaPerBolt = 4;
-inline constexpr std::uint32_t manaPerSecond = 5U;
-static_assert(second % manaPerSecond == 0);
-inline constexpr auto manaRegenInterval = second / manaPerSecond;
+inline constexpr std::uint32_t passivePointsPerSecond = 5U;
+static_assert(second % passivePointsPerSecond == 0);
+inline constexpr auto passiveRegenInterval = second / passivePointsPerSecond;
 [[nodiscard]] inline constexpr birch::HitProcs bow_focus_procs(std::uint32_t focus) noexcept {
     constexpr auto normal = birch_demo::dangerous_item_detail::attackProcs.critical.basisPoints;
     const auto scaled = static_cast<std::uint32_t>(normal) * 2U * std::min(focus, resourceCap) / resourceCap;
@@ -101,7 +108,7 @@ struct AbilityView {
     Discipline discipline{Discipline::magic};
     std::array<std::uint32_t, 3> active{}; // Remaining ticks, indexed by Discipline - 1.
     std::uint32_t cooldownRemaining{};
-    std::optional<std::uint32_t> wardAge; // Ticks since the Flux Ward pulse began.
+    std::optional<std::uint32_t> wardAge; // Ticks since the Flux Stun pulse began.
     bool wardOnBlock{};
 
     friend bool operator==(const AbilityView &, const AbilityView &) = default;
@@ -150,11 +157,36 @@ struct AbilityView {
                        (view.wardOnBlock ? .78F : 1.F)};
 }
 
+inline constexpr std::string_view wardStunLabel = "Stunned";
+inline void apply_stun(birch::EntityRegistry &entities, birch::EntityHandle target,
+                       birch::GrowthTick tick, std::uint32_t duration) {
+    using birch::Attribute;
+    if (std::ranges::any_of(entities.effects(target, tick), [=](const auto &effect) {
+            return effect.name == wardStunLabel && effect.remaining >= duration;
+        }))
+        return;
+    if (!entities.attribute(target, Attribute::move, tick))
+        (void)entities.attachAttribute(target, Attribute::move, {0.F, 1.F, 1.F});
+    (void)entities.applyEffect(target, {"cavern:ward-stun", std::string(wardStunLabel),
+                                       Attribute::move, .25F, duration}, tick);
+}
+
+inline bool ward_stunned(const birch::WorldPlay &play, birch::EntityHandle target) {
+    return std::ranges::any_of(play.entities().effects(target, play.time()),
+        [](const birch::EffectStatus &status) { return status.name == wardStunLabel; });
+}
+
+inline constexpr float keen_strike_damage(birch::AbilityResource before) noexcept {
+    if (!before.maximum) return 1.5F;
+    return 1.F + std::clamp(static_cast<float>(before.current) / static_cast<float>(before.maximum), .5F, 1.F);
+}
+
 class DisciplineActions {
     struct State {
         birch::GrowthTick rangedUntil{}, meleeUntil{}, wardUntil{};
         std::optional<birch::GrowthTick> wardPulse;
         bool wardPulseOnBlock{};
+        float keenDamage{1.5F};
     };
 
   public:
@@ -199,7 +231,8 @@ class DisciplineActions {
                     return;
                 if (const auto state = actor->second.state.lock()) {
                     const bool avoided = actor->second.discipline == Discipline::melee && event.actor != event.target;
-                    out.emplace_back([state, &play, target = event.target, tick = play.time(), avoided](EntityRegistry &) {
+                    out.emplace_back([state, &play, target = event.target, source = event.actor,
+                                      tick = play.time(), avoided](EntityRegistry &entities) {
                         if (avoided)
                             (void)play.restore_ability_resource(target, discipline_spec(Discipline::melee).resource,
                                                                 avoidanceGain);
@@ -208,10 +241,13 @@ class DisciplineActions {
                         state->wardUntil = 0;
                         state->wardPulse = tick;
                         state->wardPulseOnBlock = true;
+                        if (source == target || !entities.alive(source) || play.entity_dead(source))
+                            return;
+                        apply_stun(entities, source, tick, second);
                     });
                 }
             });
-            play.on_ability_committed([weak](const EntityRegistry &, const AbilityCommitted &event,
+            play.on_ability_committed([weak, &play](const EntityRegistry &, const AbilityCommitted &event,
                                              GameplayRules::Commands &out) {
                 const auto actors = weak.lock();
                 if (!actors)
@@ -219,10 +255,17 @@ class DisciplineActions {
                 const auto actor = actors->find(event.actor);
                 if (actor == actors->end() || event.id.value != static_cast<std::uint32_t>(actor->second.discipline))
                     return;
-                if (const auto state = actor->second.state.lock())
-                    out.emplace_back([state, event, discipline = actor->second.discipline](EntityRegistry &entities) {
+                if (const auto state = actor->second.state.lock()) {
+                    const auto discipline = actor->second.discipline;
+                    const auto &spec = discipline_spec(discipline);
+                    // Commit facts expose the balance after payment. Snapshot before other hit commands run.
+                    const auto pool = play.ability_resource(event.actor, spec.resource);
+                    const auto keen = pool ? keen_strike_damage({pool->current + spec.cost, pool->maximum}) : 1.5F;
+                    out.emplace_back([state, event, discipline, keen](EntityRegistry &entities) {
                         apply(*state, discipline, event.actor, event.tick, entities);
+                        if (discipline == Discipline::melee) state->keenDamage = keen;
                     });
+                }
             });
         }
         ActorRules(const ActorRules &) = delete;
@@ -291,12 +334,15 @@ class DisciplineActions {
         return is_magic() ? wand_cast_policy(false) : birch_demo::DangerousItems::WandCastPolicy{};
     }
 
-    [[nodiscard]] static birch_demo::DangerousItems::WandCastPolicy wand_cast_policy_for_actors() {
-        return wand_cast_policy(true);
+    using WandRelease = std::function<void(birch::EntityHandle, birch::Vec3, birch::SoundCue)>;
+    [[nodiscard]] static birch_demo::DangerousItems::WandCastPolicy wand_cast_policy_for_actors(
+        WandRelease release) {
+        return wand_cast_policy(true, std::move(release));
     }
 
   private:
-    [[nodiscard]] static birch_demo::DangerousItems::WandCastPolicy wand_cast_policy(bool allowUnmetered) {
+    [[nodiscard]] static birch_demo::DangerousItems::WandCastPolicy wand_cast_policy(
+        bool allowUnmetered, WandRelease release = {}) {
         const auto resourceId = discipline_spec(Discipline::magic).resource;
         return {
             .deferReleaseSound = true,
@@ -304,14 +350,19 @@ class DisciplineActions {
                 const auto pool = play.ability_resource(actor, resourceId);
                 return pool ? pool->current >= wandManaPerBolt : allowUnmetered;
             },
-            .onLaunched = [resourceId](birch::WorldPlay &play, birch::EntityHandle actor, birch::Vec3 origin,
-                                       const std::optional<birch_demo::DangerousWeaponVariant> &variant) {
-                (void)play.spend_ability_resource(actor, resourceId, wandManaPerBolt);
-                if (auto *sound = play.sound_facts())
-                    sound->item_action(
-                        play.time(), origin,
-                        variant ? variant->primarySound.value_or(birch::SoundCue::gameAction1)
-                                : birch::SoundCue::gameAction1);
+            .onLaunched = [resourceId, release = std::move(release)](
+                birch::WorldPlay &play, birch::EntityHandle actor, birch::Vec3 origin,
+                const std::optional<birch_demo::DangerousWeaponVariant> &variant) {
+                if (!variant || !variant->freeCast)
+                    (void)play.spend_ability_resource(actor, resourceId, wandManaPerBolt);
+                const auto cue = variant ? variant->primarySound.value_or(birch::SoundCue::gameAction1)
+                                         : birch::SoundCue::gameAction1;
+                // A committed launch has exactly one destination. The authority
+                // forwards the same cue solo would play, even on an instant hit.
+                if (release)
+                    release(actor, origin, cue);
+                else if (auto *sound = play.sound_facts())
+                    sound->item_action(play.time(), origin, cue);
             },
         };
     }
@@ -321,11 +372,11 @@ class DisciplineActions {
             return true;
         return resource().value_or(birch::AbilityResource{}).current >= wandManaPerBolt;
     }
-    // Focus and Stamina are combat meters; only Mana recovers over time.
+    // Focus keeps its combat gains and losses alongside the same passive recovery as Flux.
     void recover_points() {
-        if (!is_magic()) return;
+        if (spec_.id == Discipline::melee) return;
         const auto now = play_.time();
-        if (now > lastRecovery_ && now % manaRegenInterval == 0) {
+        if (now > lastRecovery_ && now % passiveRegenInterval == 0) {
             play_.restore_ability_resource(actor_, spec_.resource, 1U);
             lastRecovery_ = now;
         }
@@ -362,7 +413,10 @@ class DisciplineActions {
         return result;
     }
     [[nodiscard]] float sword_damage_scale() const noexcept {
-        return active_remaining(Discipline::melee) ? birch::HitProcs::criticalMultiplier : 1.F;
+        return active_remaining(Discipline::melee) ? state_->keenDamage : 1.F;
+    }
+    [[nodiscard]] float bow_damage_scale() const noexcept {
+        return active_remaining(Discipline::ranged) ? birch::HitProcs::criticalMultiplier : 1.F;
     }
     void reset_on_death() noexcept {
         if (play_.entity_dead(actor_))
@@ -372,20 +426,21 @@ class DisciplineActions {
         using namespace birch;
         using birch_demo::DangerousItem;
         if (kind == DangerousItem::sword && active_remaining(Discipline::melee)) {
-            return {.swordProcs=HitProcs{.critical={HitProcChance::certain}},
+            return {.damageScale=state_->keenDamage / HitProcs::criticalMultiplier,
+                    .swordProcs=HitProcs{.critical={HitProcChance::certain}},
                     .afterSwordDamage=[state=state_] { state->meleeUntil = 0; }};
         }
         if (kind == DangerousItem::bow) {
             birch_demo::DangerousItems::AttackModifier shot;
-            if (spec_.id == Discipline::ranged)
-                shot.bowProcs = bow_focus_procs(resource().value_or(AbilityResource{}).current);
             if (active_remaining(Discipline::ranged)) {
                 state_->rangedUntil = 0;
-                shot.onHit = EffectDefinition{"cavern:flaming-arrow","Burning",Attribute::health,
-                    1.F,3U*second,-3.F,second};
-                shot.projectileLight = PointLight{{},3.6F,{2.1F,.47F,.12F}};
-                shot.projectileColor = Color{1.F,.45F,.12F,1.F};
-            }
+                // Replace the Focus roll. Birch applies the ordinary critical multiplier once.
+                shot.bowProcs = HitProcs{.critical={HitProcChance::certain}};
+                shot.arrowFlight = bullseyeFlight;
+                shot.projectileLight = PointLight{{},4.3F,{.32F,1.92F,2.8F}};
+                shot.projectileColor = bullseyeTint;
+            } else if (spec_.id == Discipline::ranged)
+                shot.bowProcs = bow_focus_procs(resource().value_or(AbilityResource{}).current);
             return shot;
         }
         return {};
@@ -399,6 +454,7 @@ class DisciplineActions {
         const auto targetTime = target.play_.time();
         target.state_->rangedUntil = targetTime + remaining(state_->rangedUntil);
         target.state_->meleeUntil = targetTime + remaining(state_->meleeUntil);
+        target.state_->keenDamage = state_->keenDamage;
         target.state_->wardUntil = targetTime + remaining(state_->wardUntil);
     }
 
@@ -412,7 +468,7 @@ class DisciplineActions {
             definition.eligible = [](const birch::EntityRegistry &entities, birch::EntityHandle player) {
                 return !entities.hit_absorb_remaining(player);
             };
-        const auto start = discipline == Discipline::ranged ? resourceCap / 2U : resourceCap;
+        const auto start = starting_resource(discipline);
         if ((!play_.has_ability_definition(id()) && !play_.register_ability(definition)) ||
             !play_.attach_ability_resource(actor_, spec_.resource, {start, resourceCap}) ||
             !play_.grant_ability(actor_, id()))
@@ -436,6 +492,7 @@ class DisciplineActions {
             state.rangedUntil = tick + primeDuration;
         } else {
             state.meleeUntil = tick + primeDuration;
+            state.keenDamage = 1.5F;
         }
     }
 

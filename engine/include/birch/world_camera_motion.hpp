@@ -16,11 +16,15 @@ class WorldCameraMotion {
         if (wasGrounded && grounded && !input.jump_pressed && std::abs(travel.y) <= maxStep)
             stepOffset_ = std::clamp(stepOffset_ - travel.y, -maxStep, maxStep);
         const float distance = std::hypot(travel.x, travel.z);
-        float targetBob = 0;
-        if (grounded && input.sprint && distance > .001F) {
+        float targetBob = 0, targetWalk = 0;
+        if (grounded && distance > .001F) {
             stride_ = std::fmod(stride_ + distance * 3.5F, 6.2831853F);
-            targetBob = .012F * std::sin(stride_);
+            if (input.sprint)
+                targetBob = .012F * std::sin(stride_);
+            else if (wasGrounded && (input.direction.x != 0.F || input.direction.z != 0.F))
+                targetWalk = std::sin(stride_);
         }
+        walk_ += .18F * (targetWalk - walk_);
         bob_ += .18F * (targetBob - bob_);
         if (!grounded)
             fallSpeed_ = std::max(fallSpeed_, -verticalSpeed);
@@ -37,9 +41,12 @@ class WorldCameraMotion {
     float offset() const noexcept {
         return offset_;
     }
+    // Normalized stride for games that opt into walking motion. Keep the
+    // additional displacement out of eye queries and character simulation.
+    float walking_stride() const noexcept { return walk_; }
 
   private:
-    float stepOffset_{}, stride_{}, bob_{}, fallSpeed_{}, landingTime_{}, landingDepth_{},
+    float stepOffset_{}, stride_{}, bob_{}, walk_{}, fallSpeed_{}, landingTime_{}, landingDepth_{},
         offset_{};
 };
 } // namespace birch

@@ -10,6 +10,9 @@ class TerrainVisuals final : public ColumnVisuals, public DistantTerrainSink {
     Renderer &renderer_;
   public:
     TerrainVisuals(Renderer &renderer, DistantLod lod) : renderer_(renderer), distant(*this, lod) {}
+    std::size_t terrain_allocation_bytes(std::size_t vertices) const noexcept override {
+        return Renderer::terrain_allocation_bytes(vertices);
+    }
     void begin_terrain_column(ColumnCoord column, std::size_t vertices) override {
         renderer_.begin_terrain_column(column, vertices);
     }

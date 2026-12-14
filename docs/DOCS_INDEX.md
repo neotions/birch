@@ -9,6 +9,13 @@
 | What owns world data, entities, logic and rendering | [Architecture](ARCHITECTURE.md) |
 | How to build, run, or package | [Development](DEVELOPMENT.md), [native playtest](NATIVE_WORLD_PLAYTEST.md), [packaging](PACKAGING.md) |
 | What was actually tested | [Testing](TESTING.md), [platform records](CROSS_PLATFORM.md), release notes below |
+| Dangerous Cavern Windows publishing and server upgrades | [Butler deployment guide](DANGEROUS_CAVERNS_DEPLOYMENT.md) |
+| Birch Brook implementation and verification | [DC 0.4.6.3 and Birch 0.6.6](DANGEROUS_CAVERN_0_4_6_RELEASE.md) |
+| Field equipment, Bag, swimming and dedicated hosting | [DC 0.4.7 and Birch 0.6.7](DANGEROUS_CAVERN_0_4_7.md) · [Linux staging](../games/dangerous_cavern/HOSTING_LINUX.md) |
+| Between Two Flecks, travel items and interface | [DC 0.4.8 and Birch 0.6.8](DANGEROUS_CAVERN_0_4_8.md) · [Interactive UI study](DANGEROUS_CAVERN_0_4_8_UI.html) |
+| Player reports, local fixes and acceptance gaps | [DC 0.4.8 verification checklist](DANGEROUS_CAVERN_0_4_8_CHECKLIST.md) · [Translucent dialogue and objectives preview](DANGEROUS_CAVERN_0_4_8_HUD.html) |
+| Current playtest feedback | [Dangerous Cavern 0.4.9 running list](DANGEROUS_CAVERN_0_4_9.md) |
+| Previous playtest feedback and ideas | [Dangerous Cavern 0.4.6 running list](DANGEROUS_CAVERN_0_4_6.md) |
 | Independent review | [Independent review summary](RELEASE_0_5_6_1.md#independent-review) |
 | Baseline cleanup | [0.5.6.2 source and packaging](RELEASE_0_5_6_2.md) |
 | Shorter developer tour | [Wiki source](../wiki/Home.md) |
@@ -24,8 +31,7 @@
 - **Proposal / open:** researched design or unresolved defect; needs new
   implementation or evidence before it is called complete.
 
-Current source milestone: [Birch 0.5.8.3](RELEASE_0_5_8_3.md).
-Last verified local Windows builds: [Birch 0.5.8.1 and Dangerous Cavern 0.0.2](RELEASE_0_5_8_1.md).
+The latest Windows playtest build is [Birch 0.6.8 and Dangerous Cavern 0.4.8](DANGEROUS_CAVERN_0_4_8.md). See the [deployment record](DANGEROUS_CAVERNS_DEPLOYMENT.md) for the verified Windows channel and host.
 Local executables and verification do not imply publication. See [GitHub Releases](https://github.com/neotions/birch/releases) for published archives.
 
 ## Release notes
@@ -33,6 +39,14 @@ Entries record their own scope; the list is not a claim of public tags or archiv
 
 | Note | Record |
 | --- | --- |
+| [0.6.8](DANGEROUS_CAVERN_0_4_8.md) | Between Two Flecks, travel items, grouped settings, title text and held item rendering |
+| [0.6.7](DANGEROUS_CAVERN_0_4_7.md) | Field equipment, item stacks, water exits, walking motion and Linux dedicated hosting |
+| [0.6.6](DANGEROUS_CAVERN_0_4_6_RELEASE.md) | Camera sequences, liquid queries, key bindings and the new Birch Brook |
+| [0.6.5.1](DANGEROUS_CAVERN_0_4_5_1.md) | Terrain memory, slower leveling and Ranger changes |
+| [0.6.5](DANGEROUS_CAVERN_0_4_5.md) | The Swallow, custom hotbars and resident schedules. [Previous combat update](DANGEROUS_CAVERN_0_4_3.md) |
+| [0.6.4.1](DANGEROUS_CAVERN_0_4_2_1.md) | Cavern 0.4.2.1 with the Fishery streaming fix, crash reports and night water |
+| [0.6.4](RELEASE_0_6_4.md) | Into the Dark, water and cave lighting, Sunken Cathedral, permanent equipment and High Water |
+| [0.6.3](RELEASE_0_6_3.md) | Cavern 0.4.1 with improved steps, sensitivity controls, co-op names and wand audio |
 | [0.6.2](RELEASE_0_6_2.md) | Cavern 0.3.1: one presentation for solo and co-op, client prediction and interpolation |
 | [0.5.8.3](RELEASE_0_5_8_3.md) | Equipment slots, secondary action timing and standalone ability badge |
 | [0.5.8.2](RELEASE_0_5_8_2.md) | Local save-slot primitive; Cavern XP on restart |
@@ -79,6 +93,10 @@ Entries record their own scope; the list is not a claim of public tags or archiv
 
 ## Research and historical shelf
 
+- **Dangerous Cavern:** [Knockwater Cave](DANGEROUS_CAVERN_KNOCKWATER_CAVE.html) · [Playtest evidence](KNOCKWATER_PLAYTEST.md) · [Game guide](../games/dangerous_cavern/README.md) · [Host a friend](../games/dangerous_cavern/HOSTING.md)
+  proposes a new first dungeon with an optional hunt at the Fishery and a
+  deeper boss guarding the Upfall. Includes concept art, route and encounter
+  maps, and a pacing model.
 - **Worlds:** [terrain file proposal](BIRCH_WORLD_RESEARCH.md), [early native design](NATIVE_WORLD_DESIGN.md),
   [distant terrain experiment](DISTANT_TERRAIN_EXPERIMENT.md), [terrain/noise](TERRAIN_NOISE.md),
   [World expansion](WORLD_EXPANSION.md), [Crossroads and garden](CROSSROADS_GARDEN.md),

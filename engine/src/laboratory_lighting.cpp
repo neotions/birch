@@ -25,7 +25,7 @@ std::optional<LightingVolume> WorldPlay::lighting_volume() const {
     if (!lightingSwitches_)
         return {};
     auto volume = definition_.laboratory_lighting()->volume;
-    for (std::size_t i = 0; i < volume.lights.size(); ++i) {
+    for (std::size_t i = 0; i < lightingSwitches_->size(); ++i) {
         const auto *lamp = entities_.get((*lightingSwitches_)[i].lamp);
         if (!lamp || !world_device_on(*lamp))
             volume.lights[i].radius = 0.F;

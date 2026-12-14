@@ -72,17 +72,32 @@ float3 sky(float3 ray) {
 
 struct Atmosphere {
     float4 sun, horizon, zenith, key, ambient;
-    float4 volumeMin, volumeMax, light0Pos, light0Color, light1Pos, light1Color;
+    float4 volumeMin, volumeMax, lightPosition[8], lightColor[8];
     float4 spotPosition, spotAxis, spotColor;
     float4 movingPosition, movingColor;
+    float4 haze, surfaceParams, roof[16];
 };
 
-float3 pointDiffuse(float3 position, float3 normal, float4 light, float3 tint) {
+float3 pointDiffuse(float3 position, float3 normal, float4 light, float3 tint,
+                    float3 eye, Atmosphere at) {
     if (light.w <= 0.0) return float3(0.0);
     float3 delta = light.xyz - position;
     float d2 = dot(delta, delta);
-    float falloff = clamp(1.0 - d2 / (light.w * light.w), 0.0, 1.0);
-    return tint * falloff * falloff * max(0.0, dot(normal, delta * rsqrt(max(d2, 0.0001))));
+    float support = light.w * light.w;
+    if (d2 >= support) return float3(0.0);
+    float falloff = 1.0 - d2 / support;
+    float facing = dot(normal, delta * rsqrt(max(d2, 0.0001)));
+    if (at.haze.w <= 0.0)
+        return tint * falloff * falloff * max(0.0, facing);
+    // Low-angle scattering and a short halo in the air around a visible
+    // fixture. A light behind a closer fragment contributes no halo.
+    float along = dot(delta, eye) / max(0.0001, dot(eye, eye));
+    float3 radial = delta - eye * along;
+    float radius = min(0.58, 0.062 * light.w);
+    float halo = clamp(1.0 - dot(radial, radial) / max(0.0001, radius * radius), 0.0, 1.0);
+    halo *= smoothstep(0.0, 0.18, along) * (1.0 - smoothstep(0.73, 0.98, along));
+    float diffuse = max(0.0, 0.85 * facing + 0.15);
+    return tint * falloff * falloff * (diffuse + 0.24 * halo * halo);
 }
 
 float3 displayColor(float3 linearColor) { return sqrt(max(float3(0.0), linearColor)); }
@@ -144,6 +159,70 @@ float4 water(float2 p, float3 toEye, float4 tint, Atmosphere at) {
     return float4(mix(color, reflected, reflection), mix(tint.a, 0.91, reflection));
 }
 
+// The liquid receives a soft pool of local light, independent of the view.
+// Never project a highlight or an image of a luminous feature onto it.
+float3 surfaceLight(float3 world, float4 lamp, float3 tint) {
+    float3 d = lamp.xyz - world;
+    float d2 = dot(d, d);
+    if (lamp.w <= 0.0 || d2 >= lamp.w * lamp.w) return float3(0.0);
+    float energy = 1.0 - d2 / (lamp.w * lamp.w);
+    return tint * (0.11 * energy * energy);
+}
+
+float4 movingWater(float3 world, float3 eye, float3 face, float4 tint, bool interior, float shelter, Atmosphere at) {
+    float seconds = at.surfaceParams.y;
+    bool curtain = face.y < 0.0;
+    float3 light = float3(0.0);
+    if (interior)
+        for (int i = 0; i < int(at.surfaceParams.z); ++i)
+            light += surfaceLight(world, at.lightPosition[i], at.lightColor[i].rgb);
+    if (at.movingPosition.w > 0.0)
+        light += surfaceLight(world, at.movingPosition, at.movingColor.rgb);
+    if (at.spotPosition.w > 0.0) {
+        float3 beam = world - at.spotPosition.xyz;
+        float facing = dot(beam * rsqrt(max(0.0001, dot(beam, beam))), at.spotAxis.xyz);
+        light += surfaceLight(world, at.spotPosition, at.spotColor.rgb) *
+                 smoothstep(at.spotAxis.w, at.spotColor.w, facing);
+    }
+    float day = mix(1.0, at.ambient.w, at.sun.a);
+    float illumination = interior ? sqrt(max(0.0, at.volumeMax.w)) : mix(0.32, 1.0, day);
+    // The current is pigment, not an emitter. At night the outdoor
+    // atmosphere attenuates the entire base, including the bright crest.
+    float3 exposure = interior ? float3(1.0) :
+        mix(displayColor(at.ambient.rgb * 1.18 + at.key.rgb * 0.15), float3(1.0), day);
+    if (interior && at.surfaceParams.w > 0.0) {
+        illumination = mix(0.32, 1.0, day);
+        exposure = mix(displayColor(at.ambient.rgb * 1.18 + at.key.rgb * 0.15), float3(1.0), day)
+                 * mix(1.0, sqrt(max(0.0, at.volumeMax.w)), shelter);
+    }
+    if (curtain) {
+        // Opposite faces of a translucent sheet must share a phase.
+        // Otherwise their overlap exposes the mesh's triangle draw order.
+        float u = dot(world.xz, abs(face.zx));
+        // Broad variations in the falling sheet move downwards. No grid,
+        // hard vertical lines or bright flecks on the entire face.
+        float wash = sin(0.43 * world.y + 2.0 * seconds + 1.3 * sin(u * 1.15));
+        float veil = 0.55 + 0.08 * wash + 0.08 * sin(u * 2.05 + 0.36 * wash);
+        float3 sheet = mix(tint.rgb * float3(0.42, 0.77, 0.94), float3(0.25, 0.77, 0.97), veil);
+        return float4(sheet * (0.81 + 0.19 * illumination) * exposure + light, 0.61 + 0.15 * veil);
+    }
+
+    float speed = min(1.0, length(face.xz));
+    float turbulence = clamp((1.0 - face.y) / 0.085, 0.0, 1.0);
+    float grazing = 1.0 - abs(eye.y) * rsqrt(max(0.0001, dot(eye, eye)));
+    float3 color = tint.rgb * (0.33 + 0.67 * illumination) * float3(0.69, 0.96, 1.09);
+    if (speed + turbulence > 0.01) {
+        // Opposing components fade out as the current turns. Keeping the
+        // wave coordinates in world space avoids stretching at bends.
+        float2 pulse = sin(world.xz * 0.81 - sign(face.xz) * (seconds * 1.33));
+        float drift = dot(abs(face.xz), pulse);
+        float3 current = mix(float3(0.018, 0.46, 0.56), float3(0.15, 0.75, 0.89), turbulence);
+        color = mix(color, current * (0.74 + 0.26 * illumination + 0.075 * drift), speed * 0.75);
+    }
+    color = color * exposure + light * (0.95 - 0.23 * speed);
+    return float4(color, mix(min(tint.a, 0.64), 0.80, grazing * grazing));
+}
+
 float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
                   texture2d_array<float> voxelTiles, sampler voxelSampler, Atmosphere at) {
     if (in.viewDistance < -3.5) { return shadeCloud(in, at); }
@@ -153,10 +232,32 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
     if (in.viewDistance < -1.5) { return float4(sceneSky(in.normal, at), 1.0); }
     if (in.viewDistance < 0.0) { return in.color; }
     float fog = clamp(1.0 - exp(-pow(in.viewDistance * 0.0075, 1.55)), 0.0, 0.88);
-    const float3 fogTint = at.sun.a > 0.0
+    float3 fogTint = at.sun.a > 0.0
         ? mix(horizon, atmosphereColor(normalize(-in.toEye), false, at), at.sun.a) : horizon;
+    bool interior = at.volumeMin.w > 0.0 && all(in.world >= at.volumeMin.xyz) &&
+                    all(in.world <= at.volumeMax.xyz);
+    float shelter = 1.0;
+    if (interior && at.surfaceParams.w > 0.0) {
+        float u = clamp(15.0 * (in.world.z - at.volumeMin.z) / (at.volumeMax.z - at.volumeMin.z), 0.0, 15.0);
+        int i = min(14, int(u));
+        float2 lip = mix(at.roof[i].xy, at.roof[i+1].xy, u - float(i));
+        float reach = at.surfaceParams.w;
+        // The same field shades the stream, walls, actors and roof soffit.
+        shelter = smoothstep(-0.23 * reach, reach, in.world.x - lip.x)
+                * smoothstep(0.0, 0.65, lip.y - in.world.y);
+        fog *= 1.0 - 0.72 * shelter;
+    }
+    if (interior && at.haze.w > 0.0) {
+        fogTint = at.haze.rgb;
+        fog = min(0.96, 1.0 - exp(-in.viewDistance * at.haze.w));
+    }
     if (in.normal.z < -1.5) {
         return float4(mix(in.color.rgb, fogTint, fog), in.color.a);
+    }
+    if (at.surfaceParams.x > 0.0 && in.color.a < 0.998 &&
+        (in.normal.y > 0.9 || abs(in.normal.y + 0.75) < 0.03)) {
+        float4 waterTint = movingWater(in.world, in.toEye, in.normal, in.color, interior, shelter, at);
+        return float4(mix(waterTint.rgb, fogTint, fog), waterTint.a);
     }
     // Match the GLSL cutoff: opaque interpolants can round below one.
     if (in.color.a < 0.998 && in.normal.y > 0.9) {
@@ -190,19 +291,30 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
     float grey = dot(base, float3(0.2126, 0.7152, 0.0722));
     base = clamp(mix(float3(grey), base, 1.10), 0.0, 1.0);
     float3 lit = base * (ambient + direct);
-    if (at.volumeMin.w > 0.0 && all(in.world >= at.volumeMin.xyz) && all(in.world <= at.volumeMax.xyz)) {
-        float3 light = float3(at.volumeMax.w) + pointDiffuse(in.world, n, at.light0Pos, at.light0Color.rgb) +
-                       pointDiffuse(in.world, n, at.light1Pos, at.light1Color.rgb);
-        lit = displayColor(base * base * light);
+    if (interior) {
+        float3 light = float3(at.volumeMax.w);
+        for (int i = 0; i < int(at.surfaceParams.z); ++i)
+            light += pointDiffuse(in.world, n, at.lightPosition[i], at.lightColor[i].rgb, in.toEye, at);
+        if (at.haze.w > 0.0) {
+            light *= 0.82 + 0.18 * openness;
+            base = mix(base, float3(grey), 0.10);
+        }
+        if (at.surfaceParams.w > 0.0) {
+            float3 lamps = max(light - float3(at.volumeMax.w), float3(0.0));
+            lit *= mix(1.0, sqrt(max(0.0, at.volumeMax.w)), shelter);
+            lit = displayColor(lit * lit + base * base * lamps);
+        } else {
+            lit = displayColor(base * base * light);
+        }
     }
     if (at.movingPosition.w > 0.0) {
-        float3 extra = pointDiffuse(in.world, n, at.movingPosition, at.movingColor.rgb);
+        float3 extra = pointDiffuse(in.world, n, at.movingPosition, at.movingColor.rgb, in.toEye, at);
         lit = displayColor(lit * lit + base * base * extra);
     }
     if (at.spotPosition.w > 0.0) {
         float3 beam = in.world - at.spotPosition.xyz;
         float facing = dot(beam * rsqrt(max(dot(beam, beam), 0.0001)), at.spotAxis.xyz);
-        float3 extra = pointDiffuse(in.world, n, at.spotPosition, at.spotColor.rgb) *
+        float3 extra = pointDiffuse(in.world, n, at.spotPosition, at.spotColor.rgb, in.toEye, at) *
                        smoothstep(at.spotAxis.w, at.spotColor.w, facing);
         lit = displayColor(lit * lit + base * base * extra);
     }

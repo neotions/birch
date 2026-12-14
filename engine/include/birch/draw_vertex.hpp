@@ -20,4 +20,19 @@ inline Vec3 encode_voxel_face(Vec3 normal, unsigned layer, float occlusionFactor
     return layer ? normal * (2.F + static_cast<float>(layer) + occlusionFactor * .5F) : normal;
 }
 
+// Liquid faces are untextured. Their normal channel carries movement without
+// increasing vertex or pack sizes. The Y band stays above .9 for pools and
+// currents even after SNORM8 quantization. Side faces retain the plane axis.
+inline Vec3 encode_liquid_face(Vec3 normal, Vec3 current) noexcept {
+    if (!finite(current))
+        return normal;
+    const auto turbulence = std::clamp(current.y, 0.F, 1.F);
+    if (normal.y > .9F)
+        return {std::clamp(current.x, -1.F, 1.F), 1.F - turbulence * .085F,
+                std::clamp(current.z, -1.F, 1.F)};
+    if (normal.y == 0.F && (turbulence > .15F || current.x * current.x + current.z * current.z > .01F))
+        return {normal.x, -.75F, normal.z};
+    return normal;
+}
+
 } // namespace birch

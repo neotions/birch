@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "../shared/brook_cats.hpp"
 
 #include "voxel_textures.hpp"
 
@@ -41,13 +42,19 @@ constexpr std::array outlook{
     approach.back(), Waypoint{1730,196,1526}, Waypoint{1694,195,1551}
 };
 constexpr std::array discovery{
-    approach.back(), Waypoint{1781,203,1505}, Waypoint{1811,213,1530},
-    Waypoint{1826,220,1559}, Waypoint{1846,227,1571}, Waypoint{1862,232,1570},
+    approach.back(), Waypoint{1795,202,1501}, Waypoint{1796,214,1547},
+    Waypoint{1815,223,1558}, Waypoint{1837,237,1558}, Waypoint{1855,237,1556},
     Waypoint{caveX,caveFloor,caveZ}
 };
+// The broad phase must include the entire transition back to the hillside,
+// even when a bend extends further than either end of the path.
+constexpr int discoveryClear=4, discoveryFeather=18;
+constexpr int discoveryMargin=discoveryClear+discoveryFeather;
+constexpr auto discoveryX=std::ranges::minmax(discovery,{},&Waypoint::x);
+constexpr auto discoveryZ=std::ranges::minmax(discovery,{},&Waypoint::z);
 constexpr std::array interiorPath{
-    discovery.back(), Waypoint{1884,237,1558}, Waypoint{1901,235,1561},
-    Waypoint{1915,233,1569}, Waypoint{1936,232,1575}
+    discovery.back(), Waypoint{1886,237,1558}, Waypoint{1903,235,1550},
+    Waypoint{1918,233,1552}, Waypoint{1939,231,1562}
 };
 template <std::size_t A, std::size_t B>
 constexpr auto joined(const std::array<Waypoint,A> &a,const std::array<Waypoint,B> &b) {
@@ -138,7 +145,7 @@ float noise(float x, float z) noexcept {
 constexpr float sqr(float x) noexcept { return x*x; }
 struct RouteSample { float distance2, y; };
 template <std::size_t N>
-RouteSample route(const std::array<Waypoint,N> &points, float x,float z) noexcept {
+RouteSample route(const std::array<Waypoint,N> &points, float x,float z,bool easeTurns=false) noexcept {
     RouteSample out{1e30F,0.F};
     for (std::size_t i=1;i<points.size();++i) {
         const auto a=points[i-1], b=points[i];
@@ -150,7 +157,14 @@ RouteSample route(const std::array<Waypoint,N> &points, float x,float z) noexcep
             // Measure distance orthogonally, but terrace the walk surface
             // across its dominant axis. A transverse tread has one continuous
             // ledge, not diagonally touching voxel corners under the capsule.
-            const auto gradeT=std::clamp(std::abs(dx)>std::abs(dz)?px/dx:pz/dz,0.F,1.F);
+            auto gradeT=std::clamp(std::abs(dx)>std::abs(dz)?px/dx:pz/dz,0.F,1.F);
+            if (easeTurns) {
+                // Adjacent runs can choose different dominant axes. Bring the
+                // treads back to the projected grade through each bend so the
+                // inside corner cannot put two risers in the same cell.
+                const auto edge=std::sqrt(std::min(sqr(px)+sqr(pz),sqr(px-dx)+sqr(pz-dz)));
+                gradeT=std::lerp(gradeT,t,std::clamp((9.F-edge)/4.F,0.F,1.F));
+            }
             out={d,std::lerp(static_cast<float>(a.y),static_cast<float>(b.y),gradeT)};
         }
     }
@@ -221,7 +235,19 @@ struct Crossing {
     bool alongX;
     int axis, halfWidth, start, end, deck;
 };
+// A secondary walk from the west woods back to the public ridge road.
+constexpr std::array cutPath{
+    Waypoint{1111,124,701}, Waypoint{1079,142,740}, Waypoint{1060,144,782},
+    Waypoint{1108,131,827}, Waypoint{1145,126,831}, Waypoint{1170,124,837}, Waypoint{1185,114,881},
+    Waypoint{1185,114,939}, Waypoint{1200,120,1002}, Waypoint{1265,134,1103},
+    Waypoint{1364,133,1157}, Waypoint{1467,133,1182}, Waypoint{1520,133,1187}
+};
+constexpr std::array landingCut{
+    Waypoint{1258,113,884},Waypoint{1237,113,884},Waypoint{1213,114,881},
+    Waypoint{1187,114,881}
+};
 constexpr std::array crossings{
+    Crossing{false,1185,3,885,935,114},
     Crossing{false,1400,8,902,951,bridgeDeck},
     Crossing{false,1334,5,888,940,bridgeDeck},
     Crossing{true,1187,5,1524,1561,133}
@@ -268,7 +294,119 @@ struct Grade {
     bool trail;
     const Crossing *crossing;
 };
+// The visible lip and the daylight profile use the same cross sections.
+constexpr int ledge_edge(int z) { return 1862+(z-1558)/3; }
+constexpr int ledge_top(int z) { return std::clamp(252-(z-1558)/2,247,259); }
+constexpr bool ravine(int x,int z) { return x>=1826 && x<=1885 && z>=1520 && z<=1598; }
+constexpr bool cascade(int x,int z) {
+    const int offset=z-1572;
+    return offset>=0 && offset<=8 && x>=1854+offset/3 && x<1857+offset/3;
+}
+constexpr int waterline(int x,int z) {
+    if (cascade(x,z)) return 236+4*((z-1571)/2);
+    const int shore=x>=1852 && x<=1858 ? 1561 : x>=1848 && x<=1863 ? 1562 : 1563;
+    if (x<1834 || z<shore || z>1573 || (x>=1866 && z>1566+(x/4)%3)) return 0;
+    if (z>1568 && (x<=1841 || x>=1862)) return 0;
+    return 236;
+}
+// The lower lane follows the water through the inn. Two independent
+// grades climb to the bridge so the overhead road never fills the arch.
+constexpr bool landing(int x,int z) { return rect(x,z,1249,1328,855,982); }
+constexpr bool landing_arrival(int x,int z) {
+    return rect(x,z,1285,1378,883,886) || rect(x,z,1376,1381,869,886);
+}
+constexpr int arrival_floor(int x) { return 113+std::clamp((x-1310)/14,0,2); }
+constexpr int smith_stair(int z) { return 113+std::clamp(z-913,0,28); }
+constexpr bool brook_arch(int x,int z) { return rect(x,z,1313,1319,906,943); }
+Grade landing_grade(int x,int z) {
+    const int dx=x-1290, dz=z-906;
+    const int eastBank=1305+(z/4)%3;
+    const bool basin=x<eastBank && dx*dx*7+dz*dz*4 < 3660 + 115*((z/3)%3);
+    const bool arm=z>=900 && z<=908 && (x<=1280 || x>=1323);
+    const int flumeCenter=1279+((z-928)/8)%3;
+    const int flumeHalf=4+static_cast<int>(hash(1279,z/4)%2);
+    const bool flume=rect(x,z,flumeCenter-flumeHalf,flumeCenter+flumeHalf,916,975);
+    const bool back=rect(x,z,1324,1326,907,932) || rect(x,z,1305,1326,928,932);
+    const bool inlet=rect(x,z,1299,1303,920,932);
+    // At either seam, use the original bank profile to join onto the river.
+    const bool atSeam=x<=1251 || x>=1327;
+    const auto original=brook_at(x,z,static_cast<float>(x),static_cast<float>(z));
+    if (atSeam ? original.water!=0 : (flume || basin || arm || inlet || back)) {
+        const int level=flume && z>=931 ? 111+std::min(32,3*((z-927)/3)) : 111;
+        const int below=flume ? 5 : 4 + int(hash(x/4,z/3)%4);
+        return {level-below,level,Zone::bank,RouteSkin::none,false,nullptr};
+    }
+    int y=113;
+    if(z<875) y+=std::min(3,(875-z)/3);
+    if(z>=924) {
+        const int ledges=2*int(hash(x/7,z/8)%4)-3;
+        y+=std::clamp((z-925+ledges)*2,0,28);
+        if (x>=1285 && x<=1306) y=std::min(y,113+std::max(0,z-934)*2);
+    }
+    if(z>=956) y=141+std::min(13,(z-956)/2);
+    if (x>=1307 && x<=1323 && z>=909 && z<=927) y=113;
+    if(x<=1258 && z>907) y=std::min(141,113+std::max(0,z-909));
+    if(rect(x,z,1250,1256,916,954)) y=smith_stair(z);
+    if(rect(x,z,1251,1274,894,916)) y=113;
+    if(x>=1316 && z>=933) y=std::max(116,141-std::max(0,x-1316)*2);
+    if(rect(x,z,1307,1323,933,942)) y=123;
+    if(rect(x,z,1285,1299,928,942)) y=113;
+    if(rect(x,z,1294,1309,943,964)) y=141;
+    if(rect(x,z,1310,1326,945,978)) y=141+std::clamp((z-946)/2,0,3);
+    if (x>=1324 && z>=933) y=116;
+    if(z>=964 && x<1310) y=std::max(116,y-2*(z-964));
+    if(landing_arrival(x,z)) y=arrival_floor(x);
+    if(rect(x,z,1313,1319,884,905)) y=113;
+    if(rect(x,z,eastBank,1312,892,925)) y=112+static_cast<int>((x+z/3)%3!=0);
+    const bool road=z<877 || x<=1258 || x>=1316 || (z>=938 && z<=947) || (x>=1306 && z<=930);
+    return {y,0,Zone::meadow,road ? RouteSkin::lane : RouteSkin::none,true,nullptr};
+}
+// The road from the mill bridge ends in two flights. The second turns east
+// around a shelf of kitchen gardens. Grade the actual ground so that physics,
+// planting and the map all see the same steps and landings.
+constexpr bool green_steps(int x,int z) noexcept {
+    return rect(x,z,1396,1403,826,841) || rect(x,z,1415,1421,808,819);
+}
+constexpr bool green_walk(int x,int z) noexcept {
+    return green_steps(x,z) || rect(x,z,1396,1421,820,825) ||
+           rect(x,z,1397,1421,804,807) || rect(x,z,1433,1438,826,844) ||
+           rect(x,z,1422,1438,821,825);
+}
+constexpr bool orchard_walk(int x,int z) noexcept {
+    return rect(x,z,1434,1469,879,885);
+}
+float village_grade(int x,int z,float y) noexcept {
+    const auto fx=static_cast<float>(x), fz=static_cast<float>(z);
+    if (rect(x,z,1340,1468,762,845)) {
+        // Let the shoulders die into the valley, keeping the ridge road below.
+        const float edge=std::min({(fx-1340)/36,(1468-fx)/27,(fz-762)/24,(845-fz)/18});
+        const float back=std::min({(fx-1350)/33,(1452-fx)/30,(fz-762)/23,(825-fz)/18});
+        const float shoulder=noise(fx*.071F,fz*.056F)-.5F;
+        y=std::lerp(y,123.F+12.F*smooth(back)+2.F*shoulder,smooth(edge));
+        if (rect(x,z,1382,1422,786,808)) return 135;
+        if (rect(x,z,1415,1421,809,819)) return static_cast<float>(943-z);
+        if (rect(x,z,1377,1414,809,819)) {
+            const int front=818-std::abs(x-1399)/6;
+            if(z>=front) return 123;
+            return z>=front-4 ? 129.F : 135.F;
+        }
+        if (rect(x,z,1380,1441,820,826)) return 123;
+        if (rect(x,z,1396,1403,827,841)) return float(115+(842-z)/2);
+        if (rect(x,z,1433,1438,827,844)) return float(116+std::clamp((842-z)/2,0,7));
+        if (rect(x,z,1388,1411,827,841)) return z<832 ? 122.F : z<837 ? 118.F : 115.F;
+    }
+    if (rect(x,z,1449,1528,831,912)) {
+        // A lower spur beyond the carpenter closes the view from the Hearth.
+        const float edge=std::min({(fx-1449)/21,(1528-fx)/33,(fz-831)/28,(912-fz)/22});
+        y=std::lerp(y,130.F+3.F*noise(fx*.06F,fz*.06F),smooth(edge));
+        if (rect(x,z,1465,1492,868,894)) return 130;
+        if (orchard_walk(x,z)) return float(117+std::clamp(x-1452,0,13));
+    }
+    return y;
+}
+
 Grade terrain_at(int x,int z) noexcept {
+    if (landing(x,z)) return landing_grade(x,z);
     const float fx=static_cast<float>(x), fz=static_cast<float>(z);
     const auto broad=noise(fx*.008F,fz*.008F);
     float y=115.F+5.F*broad+3.F*(noise(fx*.028F+15.F,fz*.028F)-.5F);
@@ -302,8 +440,9 @@ Grade terrain_at(int x,int z) noexcept {
     };
     if (!brook.water && rect(x,z,1360,1775,815,1580))
         groom(route(publicRoute,fx,fz),4.F,25.F,RouteSkin::lane);
-    if (!brook.water && rect(x,z,1723,1889,1465,1590))
-        groom(route(discovery,fx,fz),4.F,18.F,RouteSkin::faint);
+    if (!brook.water && rect(x,z,discoveryX.min.x-discoveryMargin,discoveryX.max.x+discoveryMargin,
+                                  discoveryZ.min.z-discoveryMargin,discoveryZ.max.z+discoveryMargin))
+        groom(route(discovery,fx,fz,true),discoveryClear,discoveryFeather,RouteSkin::faint);
     if (!brook.water && rect(x,z,660,1390,450,880))
         groom(route(ridgePath,fx,fz),3.F,24.F,RouteSkin::lane);
 
@@ -318,6 +457,33 @@ Grade terrain_at(int x,int z) noexcept {
         }
     }
 
+    if (!brook.water && rect(x,z,1010,1521,682,1210)) {
+        groom(route(cutPath,fx,fz,true),3.F,16.F,RouteSkin::faint);
+        const auto bench=[&](int cx,int cz,int radius,int floor) {
+            const int d=std::max(std::abs(x-cx),std::abs(z-cz))-radius;
+            if (d<10) y=std::lerp(static_cast<float>(floor),y,smooth(static_cast<float>(d)/10.F));
+            if (d<=0) clearPath=true;
+        };
+        bench(1050,782,12,144);
+        bench(1149,843,16,126);
+        bench(1265,1118,18,134);
+        bench(1514,1197,6,133);
+    }
+    if (!brook.water && rect(x,z,1178,1251,867,896))
+        groom(route(landingCut,fx,fz,true),3.F,9.F,RouteSkin::lane);
+    if (rect(x,z,1412,1424,891,909)) {
+        y=116.F;
+        clearPath=true;
+    }
+
+    if (!brook.water && !clearPath && rect(x,z,1340,1528,762,912)) {
+        y=village_grade(x,z,y);
+        if (green_walk(x,z) || orchard_walk(x,z)) {
+            skin=RouteSkin::lane;
+            clearPath=true;
+        }
+    }
+
     if (rect(x,z,1848,1980,1529,1605)) {
         // The roof begins at an offset rock lip. Beyond the lip this is rock
         // mass, not a height-map painting; cave_cut supplies the air volume.
@@ -326,7 +492,55 @@ Grade terrain_at(int x,int z) noexcept {
             5.F*(noise(fx*.031F,fz*.065F)-.5F);
         const auto cliff=smooth((fx-lip)/11.F);
         const auto fence=smooth((34.F-std::abs(dz))/17.F);
-        y=std::lerp(y,std::max(y,static_cast<float>(caveFloor+29)),cliff*fence);
+        // Keep the granite lip out of the ascending lane. Ease onto the
+        // flat cave floor before the rock closes over the trail.
+        if (clearPath && x<caveX)
+            y=std::max(y,static_cast<float>(caveFloor)-.75F*static_cast<float>(caveX-x));
+        else
+            y=std::lerp(y,std::max(y,static_cast<float>(caveFloor+29)),cliff*fence);
+    }
+    // Grade across each entire turn, including the inside diagonal.
+    // Interpolate the same plane on both sides of the trail centreline.
+    if (rect(x,z,1747,1837,1485,1566)) {
+        const auto trail=route(discovery,fx,fz,true);
+        const float ramp=192.F + .135F*std::clamp(fx-1746.F,0.F,50.F)
+            + .26F*std::clamp(fz-1488.F,0.F,59.F)
+            + (9.F/19.F)*std::clamp(fx-1796.F,0.F,19.F)
+            + (14.F/22.F)*std::clamp(fx-1815.F,0.F,22.F);
+        const float w=smooth((fx-1747.F)/12.F)*smooth((9.F-std::sqrt(trail.distance2))/4.F);
+        y=std::lerp(y,ramp,w);
+    }
+    if (ravine(x,z)) {
+        const auto lane=route(discovery,fx,fz,true);
+        const int offset=z-caveZ;
+        const auto water=waterline(x,z);
+        const float grain=noise(.12F*fx,.13F*fz);
+        int surface=237;
+        if (lane.distance2<=16.F || (x>=caveX && std::abs(offset)<=4))
+            surface=static_cast<int>(std::round(x<1837 ? y : lane.y));
+        else if (water) {
+            surface=cascade(x,z) ? 234 : water-3;
+            if (!cascade(x,z) && (z>=1571 || z==1563 || x<1838)) surface=235;
+        } else {
+            // Stepped terraces close in on a winding shingle beach.
+            const float edge=offset<0 ? -offset-5.F-2.5F*std::sin(.28F*fx) :
+                offset-15.F+2.3F*std::sin(.34F*fx);
+            const float rise=std::max(0.F,edge+grain*3.F-1.5F);
+            surface=237+int(std::min(24.F,1.35F*rise+3.F*std::floor(rise/5.F)));
+            if (x>=ledge_edge(z)) surface=ledge_top(z)+std::min(9,(x-ledge_edge(z))/3);
+            if (x>=1858 && z>=1572) surface=std::max(surface,248+(z-1572)/2);
+            if (x>=1854 && x<1864 && z>=1571 && z<1576 && !cascade(x,z))
+                surface=std::max(surface,247);
+            if (z>=1571 && z<=1580 && x>=1848 && x<1854+(z-1572)/3)
+                surface=std::clamp(237+(z-1573)*2+(1852-x)/2,237,249);
+            if (offset < -6 && offset >= -12 && x>=1842 && x<ledge_edge(z))
+                surface=std::max(surface,238+int((-offset-5)*1.2F)+int(2.F*grain));
+            if (x>1859 && x<ledge_edge(z) && z>=1567 && z<=1572)
+                surface=std::max(surface,237+(z-1567)*2);
+        }
+        const float blend=std::min({1.F,(fx-1826.F)/8.F,(1598.F-fz)/10.F,(fz-1520.F)/10.F});
+        y=std::lerp(y,float(surface),smooth(blend));
+        if (water) return {surface,water,Zone::ravine,RouteSkin::none,false,nullptr};
     }
     if (brook.water) {
         y=std::min(y,static_cast<float>(brook.water-1));
@@ -364,6 +578,11 @@ Grade terrain_at(int x,int z) noexcept {
             }
         }
     }
+    if (landing_arrival(x,z) && !brook.water && !crossing) {
+        y=static_cast<float>(arrival_floor(x));
+        clearPath=true;
+        skin=RouteSkin::lane;
+    }
     auto zone=Zone::woodland;
     if (mountains>144.F) zone=Zone::crag;
     else if (brook.banks<.44F) zone=Zone::bank;
@@ -380,40 +599,46 @@ struct Palette {
     MaterialId rock, ridge, granite, wetGranite, loam, grass, deepGrass, moss, silt, gravel, lane;
     MaterialId plank, beam, plaster, shingles, slate, brick, window, water, barley, bloom;
     MaterialId birchBark, darkBark, mapleLeaves, birchLeaves, beechLeaves, hemlockLeaves, fern, hobblebush;
+    MaterialId yellow{}, shell{}, turf{}, greenRoof{}, landingWater{};
     Palette() {
         const auto add=[&](std::string_view id, Color c, VoxelTextureLayer t=0,
                            bool solid=true,bool liquid=false) {
             return registry.add({"cavern:"+std::string(id),c,solid,true,liquid,t});
         };
-        rock=add("bedrock",{.37F,.385F,.385F,1.F},VoxelTexture::stone);
-        ridge=add("high-ridge",{.50F,.515F,.54F,1.F});
-        granite=add("granite",{.44F,.46F,.47F,1.F},VoxelTexture::stone);
+        rock=add("bedrock",{.37F,.385F,.385F,1.F}, CavernTexture::slateDetail);
+        ridge=add("high-ridge",{.50F,.515F,.54F,1.F}, CavernTexture::slateDetail);
+        granite=add("granite",{.44F,.46F,.47F,1.F}, CavernTexture::slateDetail);
         wetGranite=add("damp-granite",{.385F,.405F,.411F,1.F},CavernTexture::dampStone);
-        loam=add("leaf-litter",{.33F,.265F,.17F,1.F},VoxelTexture::dirt);
+        loam=add("leaf-litter",{.33F,.265F,.17F,1.F}, CavernTexture::gravelDetail);
         grass=add("sunny-sod",{.445F,.58F,.285F,1.F},CavernTexture::meadowStipple);
         deepGrass=add("woodland-sod",{.285F,.435F,.247F,1.F},CavernTexture::forestStipple);
-        moss=add("moss",{.245F,.38F,.235F,1.F},CavernTexture::forestStipple);
-        silt=add("creek-bed",{.31F,.33F,.27F,1.F},VoxelTexture::stone);
-        gravel=add("gravel",{.58F,.49F,.37F,1.F},VoxelTexture::dirt);
-        lane=add("packed-earth",{.52F,.395F,.249F,1.F},VoxelTexture::dirt);
-        plank=add("oak-plank",{.53F,.341F,.184F,1.F},VoxelTexture::deck);
-        beam=add("smoked-beam",{.23F,.139F,.084F,1.F},VoxelTexture::bark);
+        moss=add("moss",{.245F,.38F,.235F,1.F}, CavernTexture::mossDetail);
+        silt=add("creek-bed",{.31F,.33F,.27F,1.F}, CavernTexture::gravelDetail);
+        gravel=add("gravel",{.58F,.49F,.37F,1.F}, CavernTexture::gravelDetail);
+        lane=add("packed-earth",{.52F,.395F,.249F,1.F}, CavernTexture::gravelDetail);
+        plank=add("oak-plank",{.53F,.341F,.184F,1.F}, CavernTexture::grainDetail);
+        beam=add("smoked-beam",{.23F,.139F,.084F,1.F}, CavernTexture::pineDetail);
         plaster=add("limewash",{.89F,.817F,.65F,1.F},CavernTexture::limewash);
-        shingles=add("warm-shingles",{.43F,.204F,.136F,1.F},VoxelTexture::deck);
-        slate=add("blue-slate",{.28F,.338F,.371F,1.F},VoxelTexture::stone);
-        brick=add("kiln-brick",{.51F,.322F,.25F,1.F},VoxelTexture::stone);
+        shingles=add("warm-shingles",{.43F,.204F,.136F,1.F}, CavernTexture::shinglesDetail);
+        slate=add("blue-slate",{.28F,.338F,.371F,1.F}, CavernTexture::slateDetail);
+        brick=add("kiln-brick",{.51F,.322F,.25F,1.F}, CavernTexture::brickDetail);
         window=add("honey-window",{.96F,.76F,.34F,.58F});
         water=add("brook-water",{.15F,.43F,.46F,.52F},0,false,true);
-        barley=add("garden-barley",{.80F,.68F,.32F,1.F},0,false);
-        bloom=add("meadow-aster",{.79F,.65F,.79F,1.F},0,false);
-        birchBark=add("birch-bark",{.68F,.622F,.502F,1.F},VoxelTexture::bark);
-        darkBark=add("forest-bark",{.30F,.221F,.151F,1.F},VoxelTexture::bark);
-        mapleLeaves=add("maple-leaf",{.39F,.53F,.216F,1.F},0,false);
-        birchLeaves=add("birch-leaf",{.58F,.61F,.278F,1.F},0,false);
-        beechLeaves=add("beech-leaf",{.36F,.50F,.252F,1.F},0,false);
-        hemlockLeaves=add("hemlock-needle",{.205F,.359F,.249F,1.F},0,false);
-        fern=add("fern",{.397F,.55F,.30F,1.F},0,false);
-        hobblebush=add("hobblebush",{.274F,.433F,.224F,1.F},0,false);
+        barley=add("garden-barley",{.80F,.68F,.32F,1.F}, CavernTexture::foliageDetail,false);
+        bloom=add("meadow-aster",{.79F,.65F,.79F,1.F}, CavernTexture::foliageDetail,false);
+        birchBark=add("birch-bark",{.68F,.622F,.502F,1.F}, CavernTexture::birchDetail);
+        darkBark=add("forest-bark",{.30F,.221F,.151F,1.F}, CavernTexture::pineDetail);
+        mapleLeaves=add("maple-leaf",{.39F,.53F,.216F,1.F}, CavernTexture::foliageDetail,false);
+        birchLeaves=add("birch-leaf",{.58F,.61F,.278F,1.F}, CavernTexture::foliageDetail,false);
+        beechLeaves=add("beech-leaf",{.36F,.50F,.252F,1.F}, CavernTexture::foliageDetail,false);
+        hemlockLeaves=add("hemlock-needle",{.205F,.359F,.249F,1.F}, CavernTexture::foliageDetail,false);
+        fern=add("fern",{.397F,.55F,.30F,1.F}, CavernTexture::foliageDetail,false);
+        turf=add("ravine-turf",{.33F,.51F,.18F,1.F},mossDetail);
+        yellow=add("golden-birch",{.84F,.78F,.14F,1.F},foliageDetail,false);
+        shell=add("paper-birch",{.88F,.85F,.76F,1.F},birchDetail);
+        greenRoof=add("lichen-shingles",{.345F,.378F,.195F,1.F},CavernTexture::shinglesDetail);
+        landingWater=add("landing-water",{.058F,.30F,.325F,.57F},0,false,true);
+        hobblebush=add("hobblebush",{.274F,.433F,.224F,1.F}, CavernTexture::foliageDetail,false);
     }
 };
 
@@ -426,16 +651,19 @@ struct House {
     bool slate;
     std::string_view name;
 };
+constexpr House hillCottage{1389,1411,787,803,135,145,Door::north,false,"Larkspur Cottage"};
+constexpr House orchardHouse{1470,1488,872,890,130,139,Door::west,true,"Orchard House"};
 constexpr std::array houses{
+    hillCottage, orchardHouse,
     House{1352,1377,856,880,hearthFloor,127,Door::east,false,"The Birch Hearth"},
     House{1421,1448,851,872,117,126,Door::west,true,"Carpenter's House"},
     House{1428,1452,894,914,117,133,Door::west,false,"Birch Brook Mill"},
-    House{1328,1348,862,882,116,123,Door::south,true,"Riverside Workshop"},
+    House{1330,1348,862,882,116,123,Door::south,true,"Riverside Workshop"},
     House{1364,1386,958,980,116,125,Door::east,true,"Northbank Cottage"},
     House{1424,1444,956,974,117,124,Door::west,false,"Bridgekeeper's Cottage"}
 };
 constexpr bool yard_path(int x,int z) noexcept {
-    return rect(x,z,1377,1400,866,870) || rect(x,z,1392,1408,818,905) || rect(x,z,1369,1428,846,857) ||
+    return rect(x,z,1405,1436,879,885) || rect(x,z,1432,1439,843,851) || rect(x,z,1377,1400,866,870) || rect(x,z,1394,1406,841,905) || rect(x,z,1369,1428,846,857) ||
         rect(x,z,1316,1390,848,853) || rect(x,z,1316,1322,848,888) ||
         rect(x,z,1316,1337,886,891) || rect(x,z,1330,1337,887,949) ||
         rect(x,z,1332,1372,942,948) || rect(x,z,1367,1374,941,961) ||
@@ -508,8 +736,9 @@ void draw_house(Ray &ray,const Palette &p,const House &h,int x,int z,int ground)
 
 constexpr int cave_center(int x) noexcept {
     if (x<=1886) return caveZ;
-    if (x<=1916) return caveZ+(x-1886)/3;
-    return caveZ+10+(x-1916)/3;
+    if (x<=1903) return caveZ-(x-1886)/2;
+    if (x<=1918) return caveZ-8+(x-1903)/7;
+    return caveZ-6+(x-1918)/2;
 }
 constexpr int cave_walk_y(int x) noexcept {
     return caveFloor-std::clamp((x-1886)/7,0,6);
@@ -517,7 +746,7 @@ constexpr int cave_walk_y(int x) noexcept {
 bool cave_footprint(int x,int z) noexcept {
     if (x<caveX-7||x>1952) return false;
     const int offset=z-cave_center(x);
-    const int gallery=x>=1916&&x<=1941?13:x>1941?9:7;
+    const int gallery=x>=1916&&x<=1941?15:x>1941?10:9;
     return offset>-gallery && offset<gallery+(x>=1887?2:0);
 }
 bool cave_cut(Ray &ray,int x,int z,int exterior) noexcept {
@@ -545,7 +774,12 @@ constexpr int treeCell=16, herbCell=10;
 constexpr std::array ornamental{
     Waypoint{1382,0,838}, Waypoint{1416,0,843}, Waypoint{1372,0,893},
     Waypoint{1409,0,963}, Waypoint{1452,0,934}, Waypoint{1348,0,900},
-    Waypoint{1388,0,980}, Waypoint{1432,0,992}
+    Waypoint{1388,0,980}, Waypoint{1432,0,992},
+    Waypoint{1383,0,805}, Waypoint{1370,0,814}, Waypoint{1429,0,798},
+    Waypoint{1417,0,784}, Waypoint{1429,0,831}, Waypoint{1448,0,839},
+    Waypoint{1362,0,838}, Waypoint{1462,0,861}, Waypoint{1464,0,893},
+    Waypoint{1496,0,887}, Waypoint{1444,0,877}, Waypoint{1353,0,843},
+    Waypoint{1414,0,888}, Waypoint{1386,0,887}
 };
 bool clear_root(int x,int z,Grade g) noexcept {
     return in_valley(x,z) && !g.trail && !g.crossing && !g.water &&
@@ -633,7 +867,7 @@ std::pair<int,int> herb_extent(const Plant &herb,int dx,int dz) noexcept {
 template <typename Visit>
 void visit_trees(int x,int z,Visit visitor) {
     if (!in_valley(x,z)) return;
-    if (rect(x,z,1320,1460,826,1000)) {
+    if (rect(x,z,1320,1502,778,1000)) {
         for (const auto &t:ornamental)
             if (std::abs(x-t.x)<=6 && std::abs(z-t.z)<=6)
                 if (auto plant=planted_tree(t.x,t.z,hash(t.x,t.z),terrain_at(t.x,t.z),true))
@@ -685,6 +919,8 @@ constexpr std::array logs{
 
 MaterialId surface_material(const Palette &p,int x,int z,const Grade &g) noexcept {
     if (g.water) return p.silt;
+    if (green_steps(x,z) || (orchard_walk(x,z) && x>=1452 && x<=1466) ||
+        rect(x,z,1433,1438,827,842)) return p.granite;
     if (g.route==RouteSkin::lane||yard_path(x,z))
         return g.zone==Zone::upland||g.zone==Zone::ravine?p.gravel:p.lane;
     if (g.route==RouteSkin::faint && noise(static_cast<float>(x)*.067F,static_cast<float>(z)*.095F)>.53F)
@@ -747,8 +983,13 @@ void troll_woods_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) no
     }
 }
 
+#include "brook_landing.inc"
+#include "brook_hillside.inc"
+
 void town_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) noexcept {
+    if(landing(x,z)) { landing_detail(ray,p,x,z,g); return; }
     for (const auto &h:houses) draw_house(ray,p,h,x,z,g.y);
+    if (rect(x,z,1350,1498,780,915)) hillside_detail(ray,p,x,z,g);
     // Low walls and work surfaces terminate views without boxing in the town.
     if (rect(x,z,1350,1374,887,890))
         ray.set(g.y,g.y+2,p.granite);
@@ -766,7 +1007,7 @@ void town_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) noexcept 
         const int dx=x-1439;
         for (int y=106;y<=122;++y) {
             const int dy=y-114,d2=dx*dx+dy*dy;
-            if ((d2>=46&&d2<=72)||((dx==0||dy==0)&&d2<56))
+            if ((d2>=46&&d2<=72)||d2<=2)
                 ray.set(y,y+1,p.beam);
         }
     }
@@ -914,7 +1155,8 @@ constexpr std::array brookJewelweed{
     HabitatPoint{1422,945},HabitatPoint{1423,947},
     HabitatPoint{1544,1179},HabitatPoint{1545,1180},HabitatPoint{1547,1180},
     HabitatPoint{1538,1216},HabitatPoint{1539,1217},
-    HabitatPoint{1571,1262},HabitatPoint{1570,1263},HabitatPoint{1569,1265}
+    HabitatPoint{1571,1262},HabitatPoint{1570,1263},HabitatPoint{1569,1265},
+    HabitatPoint{1847,1567},HabitatPoint{1848,1566},HabitatPoint{1850,1565}
 };
 constexpr std::array woodsBunchberry{
     HabitatPoint{1395,991},HabitatPoint{1397,992},HabitatPoint{1398,994},
@@ -925,6 +1167,106 @@ constexpr std::array woodsBunchberry{
     HabitatPoint{1833,1560},HabitatPoint{1834,1562},HabitatPoint{1836,1564}
 };
 
+// Cut timbers, sunken adit and a spring hidden by a broken overhang.
+void outpost_detail(Ray &r,const Palette &p,int x,int z,int floor) {
+    if (rect(x,z,1038,1061,771,793)) {
+        constexpr House cabin{1041,1057,774,790,145,153,Door::east,true,"Forester's cabin"};
+        draw_house(r,p,cabin,x,z,floor);
+        if (x<=1044 && z>=786) r.set(153,167,{}); // storm damage
+        if (x==1060 && z>=774 && z<=777) r.set(144,146,p.darkBark);
+    }
+    // Combine broken shoulders rather than exposing one flat cut face.
+    const auto shale = [&](int dx, int dz, int radius, int rise, int base) {
+        const int d=dx*dx+dz*dz;
+        if (d>=radius*radius) return;
+        const int n=static_cast<int>(hash(x/3,z/3)%3U);
+        const int top=base+rise-(rise*d)/(radius*radius+radius)+n;
+        const int band=base+rise/3+(x/3)%3;
+        r.set(std::min(floor,base)-1,top,p.wetGranite);
+        r.set(band,top,p.granite);
+        r.set(band,std::min(band+1,top),p.ridge);
+        r.set(top-1,top,n ? p.moss : p.deepGrass);
+        if (hash(x,z)%6U==0) r.set(top,top+1,p.fern);
+    };
+    if (rect(x,z,1134,1171,833,869)) {
+        const int dx=x-1152,dz=z-851;
+        const int ring=dx*dx+dz*dz;
+        shale(dx-2,dz-8,11,17,126);
+        shale(dx+8,dz-3,7,13,126);
+        shale(dx-9,dz,6,9,126);
+        shale(dx+8,dz+4,4,4,126);
+        shale(dx-6,dz+5,3,3,126);
+        if (ring<80 && dz<7 && std::abs(dx)<6) {
+            const int bed=119+ring/15;
+            r.set(bed-1,bed,p.wetGranite);
+            r.set(bed,126,p.water);
+            if (dz<0) r.set(126,145,{});
+        }
+        if (dz>=-1 && dz<8 && std::abs(dx)<=4) {
+            r.set(126,133,{});
+            if (dz>=1) r.set(133,136,p.wetGranite);
+            if (dz==-1 || dz==4) {
+                if (std::abs(dx)==4) r.set(119,135,p.beam);
+                if (std::abs(dx)==3) r.set(131,133,p.plank);
+                r.set(132,134,p.beam);
+                if (dz==-1 && dx==-3) r.set(129,131,p.window);
+            }
+        }
+        if (dz<3 && dz>=-11) {
+            if (dz%3==0 && std::abs(dx)<=3) r.set(125,126,p.beam);
+            if (std::abs(dx)==2) r.set(125,127+std::min(0,dz/-4-1),p.slate);
+        }
+        if (dx==6 && dz>=-10 && dz<=-8) {
+            r.set(126,131,p.beam);
+            r.set(130,131,p.gravel);
+        }
+    }
+    if (rect(x,z,1246,1284,1105,1139)) {
+        const int dx=x-1265,dz=z-1122;
+        const int ring=dx*dx+dz*dz;
+        shale(dx,dz-5,13,27,134);
+        shale(dx+10,dz-1,9,22,134);
+        shale(dx-10,dz+2,8,16,134);
+        shale(dx+11,dz+6,6,9,134);
+        shale(dx-9,dz+9,5,6,134);
+        shale(dx+7,dz+11,3,3,134);
+        if (ring<212 && dz>=-3 && std::abs(dx)<11 && dz<10) {
+            const int lip=148-std::abs(dx)/3+(x/2+z/3)%2;
+            r.set(134,lip,{});
+            if (dz>=0) r.set(133,134,p.silt);
+            if (dz>=0 && dz<=8 && std::abs(dx)<6) r.set(lip,156,p.wetGranite);
+            // The source is a notch in the mossy ledge, with a broken
+            // secondary ribbon alongside it and a walkable bank to the east.
+            if (dx>=-5 && dx<=4 && dz>=0 && dz<5) {
+                r.set(155,166,{});
+                r.set(dz==0 ? 133 : 154,156,p.water);
+                if (dz==0) r.set(132,133,p.wetGranite);
+            }
+            if (dz<0 && dx>=-5 && dx<=4) r.set(134,166,{});
+            if (std::abs(dx)>=6 && dz<=0 && hash(x,z)%3U==1)
+                r.set(lip-3-static_cast<int>(hash(x,z)%6U),lip+2,p.hemlockLeaves);
+        }
+        if (dz<-3 && std::abs(dx)<=5) r.set(134,166,{});
+        if (dz<0 && dx*dx+(dz+5)*(dz+5)<85 && (std::abs(dx)<=5 || dz<-9)) {
+            const int bed=(dz==-1 || std::abs(dx)>=5 || dz<=-12) ? 133 :
+                (dz==-2 || std::abs(dx)==4 || dz<=-11) ? 132 : 131;
+            r.set(bed-1,bed,p.wetGranite);
+            r.set(bed,134,p.water);
+        }
+        if (dz==5 && std::abs(dx)==7) r.set(134,139,p.beam);
+        if (dz<0 && std::abs(dx)==8 && dz>=-6)
+            r.set(133,135+(dz+6)/3,p.moss);
+        if (dz==0 && dx==-7) r.set(133,151,p.water);
+        if (dz==-1 && dx==-7) r.set(133,134,p.water);
+    }
+    // A striped awning over the mill counter. Leave both sides open.
+    if (rect(x,z,1415,1423,894,906)) {
+        if ((x==1416 || x==1422) && (z==895 || z==905)) r.set(116,124,p.beam);
+        r.set(123+(x-1415)/3,124+(x-1415)/3,(z/2)%2 ? p.shingles : p.plaster);
+        if (x==1422) r.set(116,118,p.plank);
+    }
+}
+
 class BrookScene final : public WorldSceneProvider {
   public:
     BrookScene() {
@@ -932,16 +1274,82 @@ class BrookScene final : public WorldSceneProvider {
         const auto npc=[&](std::string_view name,int x,int z,SceneRole role) {
             people_.push_back({name,position({x,terrain_at(x,z).y,z}),role});
         };
-        npc("Iona, miller",1416,903,SceneRole::patrol);
-        npc("Alden, carpenter",1414,862,SceneRole::notice);
-        npc("Mara, innkeeper",1386,874,SceneRole::notice);
+        people_.push_back({"Iona, miller",position({1294,113,930}),SceneRole::patrol});
+        people_.push_back({"Alden, carpenter",position({1267,113,905}),SceneRole::notice});
+        people_.push_back({"Mara, innkeeper",position({1311,123,907}),SceneRole::notice});
         people_.push_back({starterMentorName,position({1359,hearthFloor,868}),SceneRole::notice});
-        npc("Wren, gardener",1349,887,SceneRole::patrol);
+        people_.push_back({"Wren, gardener",position({1317,144,963}),SceneRole::patrol});
         npc("Elin, bridgekeeper",1416,949,SceneRole::wait);
+        static constexpr std::array millPath{
+            position({1292,113,930}),position({1292,113,926})};
+        static constexpr std::array deliveryPath{
+            position({1254,113,905}),position({1254,113,914}),position({1254,141,942}),
+            position({1266,141,942}),position({1286,141,942})};
+        static constexpr std::array gardenPath{
+            position({1317,144,961}),position({1317,144,959})};
+        static constexpr std::array lamps{position({1415,116,944}),position({1415,116,936})};
+        people_[0].eveningRoute=millPath;
+        people_[1].eveningRoute=deliveryPath;
+        people_[4].eveningRoute=gardenPath;
+        people_[5].eveningRoute=lamps;
+        constexpr std::array day{"Hear that? Eight paddles. One still knocks.",
+            "Lost a good saw up the Old Cut.","Leave your muddy boots by the door.",
+            "Take the shield by the door before you head out.","The bees like those orange ones best.","Stay high till the water turns east."};
+        constexpr std::array dusk{"A wheel sounds different after dark.",
+            "Mara always saves me the corner seat.","Another bowl? There's plenty left.",
+            "There's a bed here when you get back. Mind the step.","The deer have been in my garden again.","Last lantern. All yours."};
+        for(std::size_t i=0;i<people_.size();++i) {
+            people_[i].greeting=day[i];
+            people_[i].eveningGreeting=dusk[i];
+        }
+        using namespace brook_cats;
+        creatures_.push_back({.name="Pixel", .home={1287,113,892},.destination={1289,113,893},
+            .radius=.17F,.height=.51F,.model=kPixelModel,.travelTicks=160,.pauseTicks=590,.strideTicks=60});
+        creatures_.push_back({.name="Echo", .home={1313,123,904},.destination={1319,123,904},
+            .radius=.17F,.height=.51F,.model=kEchoModel,.travelTicks=194,.pauseTicks=270,.strideTicks=50});
+        people_.push_back({"Bram, smith",position({1266,141,947}),SceneRole::notice,
+            Animal::human,{},"Mind the forge. I leave it hot through dusk.",
+            "The high bridge carries farther than you'd think in the quiet."});
+        people_.push_back({"Ivy, herbalist",position({1301,141,949}),SceneRole::notice,
+            Animal::human,{},"Nell sells the potions. I dry the herbs.",
+            "The brook's still loud. Everything else has quieted."});
+        static constexpr std::array bats{
+            SceneBox{{0,.09F,0},{.09F,.13F,.21F},{.21F,.16F,.25F,1}},
+            SceneBox{{-.135F,.11F,0},{.20F,.045F,.14F},{.32F,.23F,.33F,1},1},
+            SceneBox{{.135F,.11F,0},{.20F,.045F,.14F},{.32F,.23F,.33F,1},-1}};
+        for(int i=0;i<3;++i)
+            creatures_.push_back({.name="Cave bat",.home={1875+i,246+i,1558},
+                .destination={1860+i,239+i,1568},.radius=.25F,.height=.22F,.model=bats,
+                .travelTicks=235U+unsigned(i)*36,.pauseTicks=9,.hopHeight=1.4F,.strideTicks=18,
+                .activity=SceneResident::Activity::nocturnal,.restHeight=1.25F});
+        static constexpr std::array trout{
+            SceneBox{{0,.06F,0},{.105F,.12F,.42F},{.42F,.64F,.61F,1}},
+            SceneBox{{0,.05F,-.24F},{.14F,.086F,.12F},{.65F,.47F,.24F,1},1}};
+        for(int i=0;i<4;++i)
+            creatures_.push_back({.name="Brook trout",.home={1430+i,110,925+i%2},
+                .destination={1439+i,110,926},.radius=.26F,.height=.16F,.model=trout,
+                .travelTicks=310U+unsigned(i)*31,.pauseTicks=65,.strideTicks=24,.alertRadius=3.2F});
+        for(int i=0;i<5;++i)
+            creatures_.push_back({.name="Silverfin",.home={1290+i,110,893+i},
+                .destination={1285+i,110,904+i},.radius=.2F,.height=.16F,.model=trout,
+                .travelTicks=170U+unsigned(i)*21,.pauseTicks=42,.hopHeight=.62F,.strideTicks=18});
         const auto planting=[&](std::string_view name,std::span<const SceneBox> model,int x,int z,float h) {
             creatures_.push_back({.name=name,.home={x,terrain_at(x,z).y,z},
                                   .radius=.18F,.height=h,.model=model,.plant=true});
         };
+        for (int x=1385;x<1413;x+=2) {
+            const int z=815-std::abs(x-1399)/6;
+            planting("Wood aster",asterModel,x,z,.34F);
+            planting("Spotted jewelweed",jewelweedModel,x,z-3,.55F);
+        }
+        for (int x=1389;x<=1411;x+=2) {
+            if (x>=1395 && x<=1404) continue;
+            planting("Spotted jewelweed",jewelweedModel,x,830,.55F);
+            planting("Wood aster",asterModel,x,835,.34F);
+        }
+        for (int x=1426;x<=1430;x+=2)
+            for (int z=815;z<=819;z+=2)
+                planting("Barley",barleyModel,x,z,.47F);
         for (int x=1342;x<1361;x+=4)
             for (int z=893;z<904;z+=3)
                 planting("Barley",barleyModel,x,z,.47F);
@@ -976,7 +1384,10 @@ class BrookScene final : public WorldSceneProvider {
             if (columnOf(home)!=columnOf(destination)) return;
             creatures_.push_back({.name=name,.home=home,.destination=destination,
                                   .radius=radius,.height=h,.model=model,.travelTicks=360,
-                                  .pauseTicks=145U+hash(x,z)%210U,.hopHeight=hop,.strideTicks=34});
+                                  .pauseTicks=145U+hash(x,z)%210U,.hopHeight=hop,.strideTicks=34,
+                                  .alertRadius=name=="White-tailed deer"?7.F:3.5F,
+                                  .activity=name=="Blue jay"?SceneResident::Activity::daylight:SceneResident::Activity::always,
+                                  .restHeight=name=="Blue jay"?2.4F:0.F});
         };
         wildlife("Snowshoe hare",hareModel,1424,997,1435,1002,.17F,.50F,.28F);
         wildlife("Snowshoe hare",hareModel,1456,1078,1445,1082,.17F,.50F,.28F);
@@ -984,6 +1395,9 @@ class BrookScene final : public WorldSceneProvider {
         wildlife("White-tailed deer",deerModel,1498,1112,1505,1129,.54F,1.70F,0.F);
         wildlife("White-tailed deer",deerModel,1518,1401,1527,1390,.54F,1.70F,0.F);
         wildlife("White-tailed deer",deerModel,1549,1521,1558,1510,.54F,1.70F,0.F);
+        wildlife("White-tailed deer",deerModel,1812,1552,1815,1548,.54F,1.70F,0.F);
+        wildlife("Blue jay",jayModel,1785,1507,1791,1512,.20F,.32F,2.4F);
+        wildlife("Snowshoe hare",hareModel,1800,1539,1805,1549,.17F,.50F,.28F);
         wildlife("Blue jay",jayModel,1401,961,1401,979,.20F,.32F,2.4F);
         wildlife("Blue jay",jayModel,1542,1314,1557,1314,.20F,.32F,2.8F);
         wildlife("Blue jay",jayModel,1586,1594,1582,1574,.20F,.32F,3.0F);
@@ -1055,6 +1469,9 @@ class BrookScene final : public WorldSceneProvider {
         sign("Birch Brook","Birch Brook Mill",1408,844);
         sign("Northbank Trail","Brook overlook",1407,956);
         sign("West ridge path","Ridge lookout",1371,845);
+        sign("The landing","Fishing, timber yard and Hearth steps",1350,882);
+        sign("High bridge","Forge, herb shop and gardens",1250,913);
+        sign("Old Cut path","Follow the west bank to the ridge",1250,887);
         sign("Old Cut","Birch copse",1202,789);
         sounds_={
             SoundSource{1,metres(1398,111,925),SoundCue::creek,.44F},
@@ -1062,7 +1479,11 @@ class BrookScene final : public WorldSceneProvider {
             SoundSource{3,metres(1336,111,908),SoundCue::creek,.37F},
             SoundSource{4,metres(springX,springLevel,springZ),SoundCue::drop,.45F},
             SoundSource{5,metres(1544,129,1187),SoundCue::creek,.36F},
-            SoundSource{6,metres(1528,136,1238),SoundCue::creek,.26F}
+            SoundSource{6,metres(1528,136,1238),SoundCue::creek,.26F},
+            SoundSource{7,metres(1439,114,915),SoundCue::none,.44F,4},
+            SoundSource{8,metres(1863,237,1575),SoundCue::drop,.54F},
+            SoundSource{9,metres(1279,113,928),SoundCue::drop,.53F},
+            SoundSource{10,metres(1285,117,925),SoundCue::none,.48F,4}
         };
         landmarks_={
             SceneLandmark{"birch-brook","Birch Brook",spawn(),{}},
@@ -1075,8 +1496,37 @@ class BrookScene final : public WorldSceneProvider {
     SceneBiome biome() const noexcept override { return {"birch-brook","Birch Brook"}; }
     const MaterialRegistry &materials() const noexcept override { return p_.registry; }
     Vec3 spawn() const noexcept override { return hearthSpawn; }
+    bool water_motion() const noexcept override { return true; }
+    Vec3 liquid_current(Vec3 p) const noexcept override {
+        const auto x=p.x*3.F, z=p.z*3.F;
+        if(x>=1249 && x<1329 && z>=855 && z<983) {
+            if (z>921 && x<1286) return {.04F,.86F,-1.F};
+            if (z>899 && z<912) return {.86F,.36F,-.13F};
+            return {.12F,.04F,-.03F};
+        }
+        if (x>1825 && x<1890 && z>1558 && z<1590)
+            return z>1572 ? Vec3{0,.38F,-1.F} : Vec3{.07F,.025F,-.02F};
+        if (z>1100 && z<1143 && x>1245 && x<1285)
+            return {0.F,std::abs(z-1122.F)<2.F ? .92F:.23F,-1.F};
+        if (z<936 && z>860) return {1.F,.34F,.17F};
+        if (x>1445 && x<1610 && z>936 && z<1390) return {-.32F,.55F,-.95F};
+        return {};
+    }
     MaterialId deep_material() const noexcept override { return p_.rock; }
-    std::size_t plant_capacity() const noexcept override { return 120; }
+    std::size_t plant_capacity() const noexcept override { return 184; }
+    void decorate_packed_section(SectionMesh &mesh, std::span<const ScenePlant> roots,
+                                 const SceneTintAt &, std::size_t budget) const override {
+        constexpr auto cost = 20U * (4U * sizeof(Vertex) + 6U * sizeof(std::uint32_t));
+        for (const auto &plant : roots) {
+            const auto c=plant.root;
+            if (plant.name!="Grass tuft" || sectionOf({c.x,c.y-1,c.z})!=mesh.section) continue;
+            if (mesh.vertices.size()*sizeof(Vertex)+mesh.indices.size()*sizeof(std::uint32_t)+cost>budget)
+                throw std::length_error("meadow exceeds column mesh budget");
+            const auto shade = hash(static_cast<int>(c.x),static_cast<int>(c.z));
+            const auto id = (shade&2U) ? p_.deepGrass : p_.grass;
+            append_grass_tuft(mesh,c,p_.registry[id].color,id,CellHash::mix(shade));
+        }
+    }
     bool show_weather_hud() const noexcept override { return false; }
     std::span<const SceneSign> signs() const noexcept override { return signs_; }
     std::span<const SceneNpc> npcs() const noexcept override { return people_; }
@@ -1119,7 +1569,8 @@ class BrookScene final : public WorldSceneProvider {
         if (!bounds().contains(c)) return {};
         const auto x=static_cast<int>(c.x),z=static_cast<int>(c.z);
         const auto g=terrain_at(x,z);
-        if (c.y<g.y-5 && !cave_footprint(x,z) && !spring(x,z)) return p_.rock;
+        if (c.y<g.y-5 && !rect(x,z,1376,1465,809,886) && !landing(x,z) && !rect(x,z,1820,1910,1510,1610) &&
+            !cave_footprint(x,z) && !spring(x,z)) return p_.rock;
         std::array<MaterialId,height> cells{};
         const auto ray=sample(x,z,g,cells);
         return c.y<ray.top ? cells[static_cast<std::size_t>(c.y)] : MaterialId{};
@@ -1127,6 +1578,15 @@ class BrookScene final : public WorldSceneProvider {
     std::optional<CellCoord> plant_owner(CellCoord c,MaterialId id) const override {
         if (!bounds().contains(c)) return {};
         const int x=static_cast<int>(c.x),z=static_cast<int>(c.z),y=static_cast<int>(c.y);
+        if(landing(x,z) && (id==p_.shell || id==p_.darkBark || id==p_.yellow ||
+                            id==p_.birchLeaves || id==p_.hemlockLeaves)) {
+            std::optional<CellCoord> owner;
+            landing_trees(p_,x,z,terrain_at(x,z),[&](int low,int high,MaterialId material,
+                                                     CellCoord root) {
+                if(y>=low && y<high && material==id) owner=root;
+            });
+            return owner;
+        }
         if (id==p_.fern||id==p_.hobblebush||id==p_.barley||id==p_.bloom) {
             std::optional<CellCoord> owner;
             const auto grade=terrain_at(x,z);
@@ -1151,7 +1611,7 @@ class BrookScene final : public WorldSceneProvider {
         if (id==p_.plank || id==p_.beam || id==p_.birchBark || id==p_.darkBark) return SoundCue::wood;
         if (id==p_.granite || id==p_.wetGranite || id==p_.gravel || id==p_.silt ||
             id==p_.rock || id==p_.ridge) return SoundCue::gravel;
-        if (id==p_.water) return SoundCue::wet;
+        if (id==p_.water || id==p_.landingWater) return SoundCue::wet;
         return id==p_.lane||id==p_.loam?SoundCue::dirt:SoundCue::grass;
     }
     int pond_depth(std::int64_t x,std::int64_t z) const noexcept override {
@@ -1167,6 +1627,7 @@ class BrookScene final : public WorldSceneProvider {
                kind==PlantKind::barley?p_.barley:p_.bloom;
     }
     int walk_y(int x,int z,const Grade &g) const noexcept {
+        if (landing(x,z)) return landing_walk(x,z,g);
         if (cave_footprint(x,z)) return std::min(g.y,cave_walk_y(x));
         if (g.crossing) return g.crossing->deck;
         if (town(x,z))
@@ -1175,6 +1636,8 @@ class BrookScene final : public WorldSceneProvider {
         return g.y;
     }
     DistantSurface nav(int x,int z,const Grade &g) const noexcept {
+        if (landing(x,z) && landing_walk(x,z,g)!=g.y)
+            return {landing_walk(x,z,g),p_.registry[p_.plank].color};
         const auto id=g.crossing?p_.plank:g.water?p_.water:surface_material(p_,x,z,g);
         // Map reads only walking surfaces; a cave's exterior roof is separate.
         auto color=p_.registry[id].color;
@@ -1182,6 +1645,12 @@ class BrookScene final : public WorldSceneProvider {
         return {g.water&&!g.crossing?std::max(g.water,g.y):walk_y(x,z,g),color};
     }
     DistantSurface exterior(int x,int z,const Grade &g) const noexcept {
+        if (landing(x,z)) {
+            for(const auto &h:tradeHouses)
+                if(rect(x,z,h.x0,h.x1,h.z0,h.z1))
+                    return {roof_at(h,x,z)+1,p_.registry[roof_material(p_,h)].color};
+            return nav(x,z,g);
+        }
         if (town(x,z))
             for (const auto &h:houses)
                 if (rect(x,z,h.x0,h.x1,h.z0,h.z1))
@@ -1208,14 +1677,21 @@ class BrookScene final : public WorldSceneProvider {
         ray.set(0,bottom,p_.rock);
         ray.set(bottom,g.y-1,g.zone==Zone::crag||shoulder?p_.rock:p_.loam);
         ray.set(g.y-1,g.y,skin);
-        if (g.water) ray.set(g.y,g.water,p_.water);
+        if (g.water) ray.set(g.y,g.water,landing(x,z)?p_.landingWater:p_.water);
         const bool voidHere=cave_cut(ray,x,z,g.y);
         if (voidHere) {
             const auto floor=cave_walk_y(x);
             if (floor<=g.y) ray.set(floor-1,floor,p_.gravel);
+            // The brook sinks through the granite alongside the dry shelf.
+            if (x>caveX+discoveryClear&&x<1932&&z-cave_center(x)>=4&&floor<=g.y) {
+                ray.set(floor-3,floor-2,p_.wetGranite);
+                ray.set(floor-2,floor,p_.water);
+            }
         }
-        if (town(x,z)) town_detail(ray,p_,x,z,g);
+        if (town(x,z) || landing(x,z)) town_detail(ray,p_,x,z,g);
         if (!g.water) troll_woods_detail(ray,p_,x,z,g);
+        if (rect(x,z,1037,1284,767,1139) || rect(x,z,1412,1424,891,909))
+            outpost_detail(ray,p_,x,z,g.y);
         if (const auto *span=g.crossing) {
             const int along=span->alongX?x:z, across=span->alongX?z:x;
             const int fromEnd=std::min(along-span->start,span->end-along);
@@ -1238,13 +1714,15 @@ class BrookScene final : public WorldSceneProvider {
         }
 
         std::optional<ScenePlant> rooted;
-        visit_trees(x,z,[&](const Plant &tree) {
+        if (landing(x,z)) rooted=landing_trees(p_,x,z,g,[&](int low,int high,MaterialId material,
+                                                           CellCoord) {ray.set(low,high,material);});
+        else visit_trees(x,z,[&](const Plant &tree) {
             const auto shapes=tree_ray(p_,tree,x,z);
             const auto base=static_cast<int>(tree.root.y);
             // Do not paint branches through terrain or through roofs.
-            const bool built=town(x,z)&&std::ranges::any_of(houses,[&](const House &h) {
+            const bool built=rect(x,z,1038,1061,771,793) || rect(x,z,1247,1283,1101,1136) || (town(x,z)&&std::ranges::any_of(houses,[&](const House &h) {
                 return rect(x,z,h.x0-1,h.x1+1,h.z0-1,h.z1+1);
-            });
+            }));
             if (!built && !pool) {
                 ray.set(std::max(g.y,shapes.leavesLow),shapes.leavesHigh,shapes.foliage);
                 ray.set(std::max(g.y,base),shapes.trunk,shapes.bark);
@@ -1267,7 +1745,117 @@ class BrookScene final : public WorldSceneProvider {
                 if (dx%4==1) ray.set(g.y+1,g.y+2,p_.moss);
             }
         }
+        // The longer upper trail passes between two broken slabs. A snapped
+        // birch catches across them above the walking lane.
+        if (rect(x,z,1778,1815,1512,1538)) {
+            const int flank=std::abs(x-1796);
+            const int rise=14-std::abs(z-1524)-std::abs(flank-9);
+            if (rise>0 && flank>=6) {
+                rooted.reset();
+                const int peak=std::max(g.y,209+rise);
+                ray.set(g.y,peak,p_.granite);
+                ray.set(peak-1,peak,p_.moss);
+                if (hash(x,z)%3==0) ray.set(peak,peak+1,p_.fern);
+            }
+            if (flank<=10 && std::abs(z-1524-(x-1796)/5)<=1) {
+                const int trunk=220+(x-1796)/4;
+                ray.set(trunk,trunk+2,x%5==0?p_.birchBark:p_.shell);
+                if (x==1799) ray.set(trunk+2,trunk+5,p_.shell);
+            }
+        }
+        if (ravine(x,z)) {
+            rooted.reset();
+            ray.set(0,205,p_.rock);
+            ray.set(205,height,{});
+            const int dz=z-caveZ;
+            const int lip=ledge_edge(z);
+            const bool covered=x>=lip;
+            const int throat=std::max(6,12-std::max(0,x-1863)/2);
+            const bool opening=covered && dz>=-throat && dz<=throat+3;
+            const int roof=std::clamp(246-dz/2+(x-lip)/8,244,252);
+            int top=g.y;
+            if (opening && !g.water) {
+                const int edge= x<1867 ? 6:4;
+                top=237+std::max(0,(-dz-edge)*2);
+                if (dz>=9) top=238+int((x/3)%3)+std::max(0,dz-10);
+            }
+            if (!g.water && x>1844 && x<1865 && dz==-6 && !g.trail)
+                top=237+int((x/4)%3!=0);
+            if (!g.water && dz==-7 && x>=1842 && x<1880)
+                top=238+(x/3)%2;
+            const int rim=ledge_top(z)+std::min(9,(x-lip)/3);
+            if (covered && !opening) top=std::max(top,rim);
+            const auto h=hash(x,z);
+            ray.set(205,top,p_.wetGranite);
+            if (g.water) {
+                ray.set(top,g.water,p_.water);
+                if ((x-1848)*(x-1848)+(z-1568)*(z-1568)<4 ||
+                    (x-1859)*(x-1859)+(z-1572)*(z-1572)<6 || (x==1847 && z==1565))
+                    ray.set(top,237+(x==1848),p_.wetGranite);
+            } else if (top<=237) {
+                const int edge=-2+int(1.7F*std::sin(.37F*x));
+                ray.set(top-1,top,dz<edge ? p_.turf:p_.silt);
+            }
+            if (opening) {
+                // Step successive beds back under the projecting lip.
+                const int reveal=std::max(0,4-(x-lip));
+                ray.set(std::min(rim-1,roof+reveal/2),rim,p_.wetGranite);
+                top=rim;
+            }
+            if (top>237 && !g.water) {
+                if(top>240 && h%11==0) ray.set(top-2,top-1,p_.loam);
+                ray.set(top-1,top,p_.turf);
+                if (h%19==0 && std::abs(dz)>6) ray.set(top,top+1,p_.fern);
+            }
+
+            // A staggered tree line encloses the two sides of the cut.
+            for (auto [a,b,size]:std::array{
+                    std::array{1868,1577,20},std::array{1873,1561,22},std::array{1868,1544,24},
+                    std::array{1853,1584,19},std::array{1847,1578,24},std::array{1840,1541,21},
+                    std::array{1858,1538,22},std::array{1871,1584,22},std::array{1836,1578,19},
+                    std::array{1843,1586,18},std::array{1868,1553,21},std::array{1878,1572,23}}) {
+                const int r=std::max(std::abs(x-a),std::abs(z-b));
+                if(r>6) continue;
+                const int peak=std::max(terrain_at(a,b).y,ledge_top(b))+size;
+                if (r<=1) {
+                    ray.set(top,peak,p_.darkBark);
+                    if(!r) rooted=ScenePlant{{x,top,z},"Hemlock"};
+                }
+                for(int k=0;k<4;++k)
+                    if(r<=5-k) ray.set(peak-12+4*k,peak-7+4*k-r/2,p_.hemlockLeaves);
+            }
+            for (auto [a,b]:std::array{std::pair{1879,1568},std::pair{1875,1580},
+                        std::pair{1870,1566},std::pair{1869,1574},std::pair{1853,1589},std::pair{1870,1538}}) {
+                const int r=std::abs(x-a)+std::abs(z-b);
+                if (r>9) continue;
+                const int peak=std::max(terrain_at(a,b).y,ledge_top(b))+13;
+                if (r==0) ray.set(top,peak,p_.shell);
+                const int thick=std::max(1,(10-r)/2);
+                if(r<7+int(h%3)) ray.set(peak-thick,peak+thick,p_.yellow);
+            }
+            // Uprooted yellow birch, caught on the far rim.
+            const int trunk=250+(1572-z)/6;
+            if (z>=1542 && z<=1572 && x>=1858 && x<=1859)
+                ray.set(trunk-((1572-z)%6==0),trunk+1,p_.shell);
+            if (x>=1857 && x<=1862 && z>=1570 && z<=1575 && !g.water) {
+                ray.set(249-int(h%3),251,p_.darkBark);
+                ray.set(251,252,p_.turf);
+            }
+            for(auto [a,b,y,r]:std::array{std::array{1858,1544,255,6},std::array{1856,1549,253,5},
+                    std::array{1860,1553,254,4},std::array{1858,1538,256,5}}) {
+                const int radial=std::abs(x-a)+std::abs(z-b);
+                if (radial>r+int(h%2)) continue;
+                const int t=std::max(1,(r-radial)/2+int(h%3));
+                ray.set(y-t,y+t,p_.yellow);
+            }
+        }
         ray.trim();
+        if (!rooted && g.y==ray.top && !g.trail && !g.water && !g.crossing &&
+            (skin==p_.grass || skin==p_.deepGrass || skin==p_.moss) && !yard_path(x,z)) {
+            const unsigned seed=hash(x/8,z/8);
+            if ((seed&7U)==unsigned(x%8) && ((seed>>3U)&7U)==unsigned(z%8))
+                rooted=ScenePlant{{x,g.y,z},"Grass tuft"};
+        }
         return {ray.top,rooted};
     }
 
@@ -1275,7 +1863,7 @@ class BrookScene final : public WorldSceneProvider {
     std::vector<SceneSign> signs_;
     std::vector<SceneResident> creatures_;
     std::vector<SceneNpc> people_;
-    std::array<SoundSource,6> sounds_{};
+    std::array<SoundSource,10> sounds_{};
     std::array<SceneLandmark,3> landmarks_{};
 };
 } // namespace
@@ -1288,7 +1876,7 @@ birch::WorldBounds playable_bounds() noexcept { return valleyBounds; }
 birch::Vec3 cave_entrance() noexcept { return trailMetres.back(); }
 birch::Vec3 shade_spawn() noexcept { return caveMetres.back(); }
 
-std::array<birch::Vec3, 3> night_shade_homes() {
+std::array<birch::Vec3, 4> night_shade_homes() {
     // North of the last town plots: two 32-voxel chunks past town, on
     // opposite shoulders of the wooded trail and clear of the feeder.
     const auto authored = world();
@@ -1303,7 +1891,7 @@ std::array<birch::Vec3, 3> night_shade_homes() {
         }
         throw std::logic_error("No dry Night Shade home on the authored forest shoulder");
     };
-    return {shade_spawn(), pad(1414,1049), pad(1468,1063)};
+    return {shade_spawn(), pad(1414,1049), pad(1468,1063), pad(1200,1002)};
 }
 
 birch::Vec3 highwayman_home() {
@@ -1338,13 +1926,113 @@ birch::Vec3 wood_troll_clearing() noexcept {
 std::span<const birch::Vec3> wood_troll_approach() noexcept { return trollApproachMetres; }
 std::span<const birch::Vec3> wood_troll_patrol() noexcept { return trollPatrolMetres; }
 std::span<const birch::Vec3> ridge_waypoints() noexcept { return ridgeMetres; }
+std::span<const TownLantern> town_lanterns() noexcept {
+    // Anchor heights are voxel faces, measured from the same datum as the
+    // decks. Use the actual terrain grade for freestanding road lanterns.
+    const auto mount=[](int x,int support,int z,float offset,float radius=7.5F) {
+        const auto anchor=position({x,support,z});
+        const auto center=anchor+Vec3{0,offset*kWorldVoxelSize,0};
+        const Vec3 tint=offset<0 ? Vec3{.80F,.47F,.225F} : Vec3{.84F,.49F,.225F};
+        return TownLantern{{center,radius,tint},anchor};
+    };
+    const auto roadside=[&](int x,int z,int base=0) { return mount(x,terrain_at(x,z).y+base,z,6); };
+    const auto landmark=[](TownLantern lamp) { lamp.landmark=true; return lamp; };
+    static const std::array fixtures{
+        // Birch Hearth, well and green. Two pendants flank the pickup aisle.
+        mount(1360,137,868,-12), mount(1372,133,868,-8), mount(1378,127,866,-4),
+        mount(1383,terrain_at(1383,852).y+6,852,-1.8F,6.F),
+        roadside(1394,864), roadside(1406,880), roadside(1394,896),
+        // Upper steps, hill cottage, carpenter's gallery and the orchard turn.
+        landmark(mount(1395,122,840,.65F)), mount(1404,122,840,.65F,6.F),
+        mount(1395,129,826,.65F,6.F), landmark(mount(1404,129,826,.65F)),
+        landmark(mount(1403,142,808,-1.2F)), mount(1422,130,815,3),
+        roadside(1437,841), mount(1417,123,859,-1.6F),
+        roadside(1434,880), mount(1455,123,886,3), mount(1466,136,882,-1.2F),
+        // Nell's stall, mill wheel and alternating rail lights to the cottages.
+        landmark(mount(1418,124,900,-1.1F)), mount(1427,133,904,-8),
+        mount(1436,112,919,7,9.F), landmark(mount(1408,117,910,3)),
+        mount(1392,117,928,3), mount(1408,117,946,3),
+        mount(1387,125,969,-2), mount(1423,124,965,-1.3F), roadside(1395,955),
+        // Two lanes around the starting house lead to the landing.
+        roadside(1382,883), roadside(1364,888,2), roadside(1346,886),
+        roadside(1363,848), roadside(1342,849), roadside(1321,850), roadside(1318,869),
+        landmark(mount(1339,117,890,3)), mount(1329,117,908,3), mount(1339,117,926,3),
+        roadside(1344,945), roadside(1366,947),
+        // Fishing porch, splitting bench and the uphill walk to the forge.
+        mount(1314,113,883,6), mount(1299,115,890,4),
+        mount(1285,121,883,-1.3F), mount(1266,113,885,6),
+        mount(1269,124,902,-3), mount(1265,124,910,-3),
+        landmark(mount(1274,113,915,6,9.F)), mount(1251,113,913,6),
+        mount(1256,126,926,5), mount(1251,139,939,5),
+        // Wheelhouse, inn balcony, covered lane and cookhouse.
+        landmark(mount(1294,113,924,6,9.F)), mount(1305,113,916,6),
+        mount(1316,122,913,-1.6F), landmark(mount(1316,121,931,-1.3F)),
+        mount(1305,121,896,3), mount(1326,122,896,3),
+        landmark(mount(1310,132,905,-1.6F)), mount(1316,140,916,-8),
+        mount(1315,135,935,-4),
+        // Upper span and the farm terrace.
+        mount(1266,156,945,-7), mount(1275,145,938,2),
+        landmark(mount(1295,145,944,2)), mount(1310,145,938,2),
+        mount(1301,157,950,-9), mount(1315,144,957,6)
+    };
+    return fixtures;
+}
+
 std::optional<birch::LightingVolume> cave_lighting(birch::Vec3 eye,
     std::optional<birch::PointLight> cast) noexcept {
-    const Aabb bounds{metres(caveX,224,1539),metres(1954,258,1600)};
-    if (eye.x<bounds.min.x||eye.x>bounds.max.x||eye.y<bounds.min.y||
-        eye.y>bounds.max.y||eye.z<bounds.min.z||eye.z>bounds.max.z) return {};
-    const auto inside=smooth((eye.x-static_cast<float>(caveX)*kWorldVoxelSize)/6.F);
-    LightingVolume cave{bounds,std::lerp(.72F,.16F,inside)};
+    // Lamps on both sides of the old town/landing boundary share a single
+    // volume. Keep the covered street's skylight falloff local to the arch.
+    if (eye.x>394.F && eye.x<516.F && eye.z>246.F && eye.z<346.F) {
+        const float open=smooth((eye.x-441.F)/6.F);
+        LightingVolume townLights{{metres(1220,88,772),metres(1500,181,1012)},std::lerp(.48F,1.F,open)};
+        townLights.skyFalloff=2.7F;
+        for (int i=0;i<16;++i) {
+            const int z=772+16*i;
+            townLights.roof[i]=z>=907 && z<=942 && open<1.F
+                ? LightingVolume::RoofSample{1314*kWorldVoxelSize,122*kWorldVoxelSize}
+                : LightingVolume::RoofSample{0.F,0.F};
+        }
+        // Protect the immediate four metres. Beyond that, keep a landmark
+        // such as the wheel readable across the water when a cluster of
+        // nearer street lights would otherwise take every slot.
+        struct Candidate { float score=24.F, distance=24.F; const TownLantern *lamp{}; };
+        std::array<Candidate,std::tuple_size_v<decltype(townLights.lights)>+1> nearby{};
+        for (const auto &lamp:town_lanterns()) {
+            const float d2=lengthSquared(eye-lamp.light.position);
+            if (d2>=24.F*24.F) continue;
+            const float d=std::sqrt(d2);
+            const float score=lamp.landmark?d-std::clamp((d-4.F)*.8F,0.F,9.F):d;
+            if (score>=nearby.back().score) continue;
+            const auto slot=std::ranges::upper_bound(nearby,score,{},&Candidate::score);
+            std::move_backward(slot,nearby.end()-1,nearby.end());
+            *slot={score,d,&lamp};
+        }
+        // Fade at the moving cutoff before a fixture leaves the set. Order
+        // the survivors by distance so casts and peers displace the tail.
+        const auto cutoff=nearby.back().score;
+        std::sort(nearby.begin(),nearby.end()-1,[](const auto &a,const auto &b) {
+            return a.distance<b.distance;
+        });
+        const std::size_t first=cast?1:0;
+        if (cast) townLights.lights[0]=*cast;
+        const auto count=townLights.lights.size()-first;
+        for (std::size_t i=0;i<count && nearby[i].lamp;++i) {
+            auto light=nearby[i].lamp->light;
+            light.color=light.color*(smooth((cutoff-nearby[i].score)/.8F)*
+                                     smooth((24.F-nearby[i].distance)/3.F));
+            townLights.lights[first+i]=light;
+        }
+        return townLights;
+    }
+    const Aabb bounds{metres(1840,210,1531),metres(1954,260,1591)};
+    if (eye.x<bounds.min.x-45.F || eye.x>bounds.max.x+12.F ||
+        eye.z<bounds.min.z-30.F || eye.z>bounds.max.z+30.F) return {};
+    LightingVolume cave{bounds,.037F};
+    cave.skyFalloff=6.6F;
+    for (int i=0;i<16;++i) {
+        const int z=1531+4*i;
+        cave.roof[i]={ledge_edge(z)*kWorldVoxelSize,ledge_top(z)*kWorldVoxelSize};
+    }
     if (cast) cave.lights[0]=*cast;
     return cave;
 }

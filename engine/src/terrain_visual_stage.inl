@@ -17,7 +17,8 @@ void allocate_column_payload(Backend &gpu, Payload &out, std::size_t vertexCount
         SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX, static_cast<Uint32>(bytes), 0};
         out.buffer.reset(SDL_CreateGPUBuffer(gpu.gpu, &info));
         if (!out.buffer)
-            fail("streamed terrain buffer allocation");
+            throw TerrainCapacityError(std::string("BIRCH_GPU: streamed terrain buffer allocation: ") +
+                                       SDL_GetError());
     }
     out.vertexCount = static_cast<Uint32>(vertexCount);
 }
@@ -42,6 +43,10 @@ void append_column_section(Backend &gpu, Payload &staged, std::span<const DrawVe
     staged.uploaded += count;
 }
 } // namespace
+
+std::size_t Renderer::terrain_allocation_bytes(std::size_t vertexCount) noexcept {
+    return terrain_payload_bytes(vertexCount);
+}
 
 void Renderer::begin_terrain_column(ColumnCoord key, std::size_t vertexCount) {
     auto & i = *impl_;

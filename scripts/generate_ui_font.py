@@ -13,22 +13,29 @@ OUTPUT = ROOT / "engine/assets/menu_font_atlas.hpp"
 FONT_SHA = "5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745"
 WIDTH = 512
 PIXELS = 32
+DISPLAY_PIXELS = 80
 
 
 def generate():
     if sha256(FONT.read_bytes()).hexdigest() != FONT_SHA:
         raise ValueError("Unexpected Atkinson Hyperlegible Next source font")
-    font = ImageFont.truetype(FONT, PIXELS, layout_engine=ImageFont.Layout.BASIC)
+    glyphs, normal = bundled_tier(PIXELS)
+    display, large = bundled_tier(DISPLAY_PIXELS)
+    write_bundled_header(glyphs, display, len(normal) // WIDTH, normal + large)
+
+
+def bundled_tier(pixels):
+    font = ImageFont.truetype(FONT, pixels, layout_engine=ImageFont.Layout.BASIC)
     axes = font.get_variation_axes()
     values = [500 if axis["name"] == b"Weight" else axis["default"] for axis in axes]
     font.set_variation_by_axes(values)
-    atlas, glyphs, height = rasterize(font)
+    atlas, glyphs, height = rasterize(font, rows=1024)
     coverage = atlas.crop((0, 0, WIDTH, height)).tobytes()
-    write_bundled_header(glyphs, height, coverage)
+    return glyphs, coverage
 
 
-def rasterize(font):
-    atlas = Image.new("L", (WIDTH, 256))
+def rasterize(font, rows=256):
+    atlas = Image.new("L", (WIDTH, rows))
     draw = ImageDraw.Draw(atlas)
     x, y, row_height = 2, 2, 0
     glyphs = []
@@ -49,7 +56,7 @@ def rasterize(font):
     return atlas, glyphs, height
 
 
-def write_bundled_header(glyphs, height, coverage):
+def write_bundled_header(glyphs, display, display_y, coverage):
     pairs = []
     i = 0
     while i < len(coverage):
@@ -64,12 +71,15 @@ def write_bundled_header(glyphs, height, coverage):
         "#include <cstdint>",
         "namespace birch::menu_font {",
         "struct Glyph { std::uint16_t x, y, width, height; std::int8_t left, top; float advance; };",
-        f"inline constexpr int width = {WIDTH}, height = {height}, pixels = {PIXELS};",
-        "inline constexpr Glyph glyphs[] = {",
+        f"inline constexpr int width = {WIDTH}, height = {len(coverage) // WIDTH}, pixels = {PIXELS};",
+        f"inline constexpr int displayPixels = {DISPLAY_PIXELS};",
     ]
-    for x, y, w, h, left, top, advance in glyphs:
-        lines.append(f"    {{{x}, {y}, {w}, {h}, {left}, {top}, {advance:.4f}F}},")
-    lines.extend(("};", "// RLE pairs: count, 8-bit linear glyph coverage.", "inline constexpr std::uint8_t coverage[] = {"))
+    for name, tier, offset in (("glyphs", glyphs, 0), ("displayGlyphs", display, display_y)):
+        lines.append(f"inline constexpr Glyph {name}[] = {{")
+        for x, y, w, h, left, top, advance in tier:
+            lines.append(f"    {{{x}, {y + offset}, {w}, {h}, {left}, {top}, {advance:.4f}F}},")
+        lines.append("};")
+    lines.extend(("// RLE pairs: count, 8-bit linear glyph coverage.", "inline constexpr std::uint8_t coverage[] = {"))
     for i in range(0, len(pairs), 24):
         lines.append("    " + ", ".join(map(str, pairs[i:i + 24])) + ",")
     lines.extend(("};", "} // namespace birch::menu_font", ""))

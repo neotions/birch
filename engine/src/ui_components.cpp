@@ -483,7 +483,19 @@ void MapPanel::draw(DrawList &draw, Viewport viewport, const MapView &view) cons
     fitted(draw, x + side - hintWidth, y + side + 17.F, hintWidth, view.closeHint, 1.3F, muted);
 }
 
+bool ActionBar::set_order(std::span<const std::size_t> order) {
+    if (order.size()!=count_) return false;
+    std::array<bool,maxSlots> seen{};
+    for (auto id:order) {
+        if (id>=count_ || seen[id]) return false;
+        seen[id]=true;
+    }
+    std::copy(order.begin(),order.end(),order_.begin());
+    return true;
+}
+
 ActionBar::ActionBar(std::size_t count) : count_(count) {
+    for (std::size_t i=0;i<maxSlots;++i) order_[i]=i;
     if (count == 0 || count > maxSlots)
         throw std::invalid_argument("Action bar slot count must be between 1 and 16");
 }
@@ -498,11 +510,13 @@ void ActionBar::move_selection(int step, Press press, std::span<const ActionSlot
     const int direction = distance > 0 ? 1 : -1;
     int remaining = std::abs(distance);
     auto index = static_cast<int>(selected_);
+    if (!slots.empty())
+        index=static_cast<int>(std::find(order_.begin(),order_.end(),selected_)-order_.begin());
     // Wheel selection never executes an invoke-only action.
     const auto maxHops = count * remaining;
     for (int hops = 0; hops < maxHops && remaining > 0;) {
         index = (index + direction + count) % count;
-        const auto slot = static_cast<std::size_t>(index);
+        const auto slot = slots.empty() ? static_cast<std::size_t>(index) : order_[static_cast<std::size_t>(index)];
         if (slot >= slots.size() || !slots[slot].invokeOnly) {
             selected_ = slot;
             --remaining;
@@ -515,6 +529,7 @@ std::optional<ActivateAction> ActionBar::activate(std::span<const ActionSlotView
                                                  std::size_t slot, Press press) {
     if (!press.focused || press.repeat || slot >= count_)
         return {};
+    slot=order_[slot];
     if (slot >= slots.size() || !slots[slot].invokeOnly)
         selected_ = slot;
     if (slot >= slots.size() || !slots[slot].action)
@@ -535,6 +550,13 @@ std::optional<ActivateAction> ActionBar::click(Viewport viewport, std::span<cons
     return {};
 }
 
+std::optional<float> ActionBar::top(Viewport viewport, float bottomInset) const noexcept {
+    const auto layout = action_bar_layout(viewport, count_, bottomInset);
+    if (layout.w <= 0.F)
+        return {};
+    return layout.y - barBorder;
+}
+
 void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSlotView> slots,
                      float bottomInset) const {
     const auto layout = action_bar_layout(viewport, count_, bottomInset);
@@ -543,9 +565,10 @@ void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSl
     const float width = layout.w * static_cast<float>(count_) + barGap * static_cast<float>(count_ - 1U);
     hud_card(draw, layout.x - barBorder, layout.y - barBorder, width + 2.F * barBorder, layout.h + 2.F * barBorder);
     for (std::size_t i = 0; i < count_; ++i) {
-        const auto slot = i < slots.size() ? slots[i] : ActionSlotView{};
+        const auto id=order_[i];
+        const auto slot = id < slots.size() ? slots[id] : ActionSlotView{};
         const float left = layout.x + static_cast<float>(i) * (layout.w + barGap);
-        if (i == selected_)
+        if (id == selected_)
             hud_rounded_fill(draw, left - 1.F, layout.y - 1.F, layout.w + 2.F, layout.h + 2.F,
                              4.F, ui_neutral(.82F, .9F));
         hud_rounded_fill(draw, left, layout.y, layout.w, layout.h, 3.F, slot.action ? panelAction : panelInset);
@@ -554,8 +577,8 @@ void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSl
                 (layout.w - 6.F) * std::clamp(*slot.cooldownRemaining, 0.F, 1.F), 2.F, ui_neutral(.70F, .75F));
         if (slot.active)
             draw.rect(left + layout.w - 10.F, layout.y + 7.F, 4.F, 4.F, {.77F,.66F,.92F,1.F});
-        fitted(draw, left + 6.F, layout.y + 3.F, layout.w - 12.F, slot.keyLabel, 1.70F,
-               i == selected_ ? ink : ui_neutral(.74F,1.F));
+        fitted(draw, left + 6.F, layout.y + 3.F, layout.w - 12.F, i<slots.size()?slots[i].keyLabel:slot.keyLabel, 1.70F,
+               id == selected_ ? ink : ui_neutral(.74F,1.F));
         fitted(draw, left + 6.F, layout.y + 21.F, layout.w - 12.F, slot.name, 1.62F);
     }
 }

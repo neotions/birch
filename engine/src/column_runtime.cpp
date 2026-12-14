@@ -1,5 +1,6 @@
 #include "birch/column_runtime.hpp"
 #include "birch/terrain_collision_stage.hpp"
+#include "birch/terrain_capacity.hpp"
 #include "birch/terrain_delta.hpp"
 #include "birch/terrain_views.hpp"
 #include "liquid_flow.hpp"
@@ -74,15 +75,19 @@ ColumnResult build(const WorldDefinition &definition, ChunkRequest request, std:
                 throw std::length_error("World column exceeds packed worker byte budget");
             result.vertices.reserve(count);
             result.section_offsets.reserve(result.column.sections.size() + 1);
+            const bool waterMotion = definition.water_motion();
             for (const auto &section : result.column.sections) {
                 const auto first = result.vertices.size();
                 const auto append = [&](std::size_t triangle) {
                     for (std::size_t i = triangle; i < triangle + 3; ++i) {
                         const auto &v = section.vertices.at(section.indices[i]);
-                        const auto layer = definition.materials()[v.material].textureLayer;
-                        result.vertices.push_back({v.position + section.origin,
-                            encode_voxel_face(v.normal, layer, static_cast<float>(v.ambientShade) / 255.F),
-                            v.color});
+                        const auto &material = definition.materials()[v.material];
+                        const auto position = v.position + section.origin;
+                        const auto normal = waterMotion && material.liquid
+                            ? encode_liquid_face(v.normal, definition.liquid_current(position))
+                            : encode_voxel_face(v.normal, material.textureLayer,
+                                                static_cast<float>(v.ambientShade) / 255.F);
+                        result.vertices.push_back({position, normal, v.color});
                     }
                 };
                 // Each voxel face uses one opacity. Keep triangles with the
@@ -263,7 +268,8 @@ ColumnRuntimeConfig checked_config(ColumnRuntimeConfig config) {
         config.gpu_bytes < config.column_bytes || config.upload_bytes < 3 * sizeof(DrawVertex) ||
         config.collider_changes == 0 || config.commit_budget.count() <= 0 ||
         config.worker_delay.count() < 0 || config.spawn_visual_radius < 0 ||
-        config.spawn_visual_radius > config.radii.prefetch)
+        config.spawn_visual_radius > config.radii.prefetch ||
+        config.prefetch_reserve_bytes.value_or(0) > config.gpu_bytes)
         throw std::invalid_argument("invalid World streaming budgets");
     return config;
 }
@@ -288,7 +294,7 @@ struct ResidentColumn {
 
 struct StagedColumn {
     ColumnResult result;
-    std::size_t section{}, offset{};
+    std::size_t section{}, offset{}, gpu_bytes{};
     bool has_visual{};
 };
 
@@ -392,15 +398,20 @@ struct ColumnRuntime::Impl {
         observer = next;
     }
 
+    void queue_retirement(ColumnCoord key) {
+        auto &column = columns.at(key);
+        column.retiring = true;
+        if (!column.has_visual && !column.data.plants.empty())
+            ++plant_revision;
+        --stats.resident_columns;
+        ++stats.retired_columns;
+    }
+
     void update_demand(CellCoord cell) {
+        stats.warmup_visual_radius = visuals ? config.spawn_visual_radius : 0;
         for (const auto key : policy.moveObserver(cell, additional)) {
             if (blocks_ordinary(key)) cancel_edit(TerrainEditStatus::stale);
-            auto &column = columns.at(key);
-            column.retiring = true;
-            if (!column.has_visual && !column.data.plants.empty())
-                ++plant_revision;
-            --stats.resident_columns;
-            ++stats.retired_columns;
+            queue_retirement(key);
         }
         workers.drop_stale_queue(policy);
     }
@@ -458,10 +469,11 @@ struct ColumnRuntime::Impl {
                             throw std::logic_error(
                                 "World collider did not accept current revision");
                     } catch (const std::length_error &) {
-                        if (staged_shape_bytes()) { cancel_edit(TerrainEditStatus::capacity); return; }
-                        if (has_retirement_pending())
+                        if (reclaim(next->first, true, false)) {
+                            budget.collider_changes = 0;
                             return;
-                        throw;
+                        }
+                        throw TerrainCapacityError("World collision ring exceeds resident CPU byte budget");
                     }
                     update_collider_bytes();
                     --budget.collider_changes;
@@ -512,7 +524,7 @@ struct ColumnRuntime::Impl {
             }
             if (it->has_visual) {
                 visuals->remove_terrain_column(it->result.request.column);
-                stats.gpu_bytes -= it->result.vertices.size() * sizeof(DrawVertex);
+                stats.gpu_bytes -= it->gpu_bytes;
             }
             policy.abandon(it->result.request);
             ++stats.stale_results;
@@ -526,21 +538,27 @@ struct ColumnRuntime::Impl {
             return true;
         const auto key = stage.result.request.column;
         if (!stage.has_visual) {
-            const auto bytes = stage.result.vertices.size() * sizeof(DrawVertex);
+            const auto bytes = visuals->terrain_allocation_bytes(stage.result.vertices.size());
             if (bytes > config.gpu_bytes - stats.gpu_bytes) {
                 if (replacement) throw std::length_error("insufficient headroom for terrain replacement");
-                if (edit && std::any_of(edit->products.begin(), edit->products.end(),
-                    [](const EditProduct &p) { return p.built && p.built->has_visual; })) {
-                    cancel_edit(TerrainEditStatus::capacity); return false;
-                }
-                if (!has_retirement_pending())
-                    throw std::length_error("World exceeds resident GPU byte budget");
-                return false;
+                throw std::logic_error("terrain allocation changed after admission");
             }
-            if (replacement) visuals->begin_terrain_replacement(key, stage.result.vertices.size());
-            else visuals->begin_terrain_column(key, stage.result.vertices.size());
+            if (replacement) {
+                visuals->begin_terrain_replacement(key, stage.result.vertices.size());
+            } else {
+                try {
+                    visuals->begin_terrain_column(key, stage.result.vertices.size());
+                } catch (const TerrainCapacityError &) {
+                    // The driver's available memory can shrink after the mount.
+                    // Never retry an unchanged allocation indefinitely.
+                    if (reclaim(key, false, true)) return false;
+                    throw;
+                }
+            }
             stage.has_visual = true;
+            stage.gpu_bytes = bytes;
             stats.gpu_bytes += bytes;
+            stats.peak_gpu_bytes = std::max(stats.peak_gpu_bytes, stats.gpu_bytes);
             budget.did_work = true;
         }
         const auto &sections = stage.result.column.sections;
@@ -572,6 +590,69 @@ struct ColumnRuntime::Impl {
         return true;
     }
 
+    // A deferred ticket stays absent until an observer changes the demand.
+    // Shrink only visual warmup, so a teleport cannot wait on a dropped ring.
+    bool defer_detail(ColumnCoord key) {
+        if (!policy.defer_optional(key, config.radii.ready)) return false;
+        const auto distance = policy.distance(key);
+        if (distance <= stats.warmup_visual_radius)
+            stats.warmup_visual_radius = static_cast<int>(distance - 1);
+        return true;
+    }
+
+    // Make one bounded retirement decision per attempt. Published columns and
+    // interrupted uploads release their allocations via the usual pump paths.
+    bool reclaim(ColumnCoord key, bool cpu, bool gpu) {
+        if (has_retirement_pending()) return true;
+        const auto rank = [&](ColumnCoord c) {
+            return std::tuple{policy.distance(c), policy.squared_distance(c), c};
+        };
+        std::optional<ColumnCoord> victim;
+        auto consider = [&](ColumnCoord candidate) {
+            if (near(candidate) || blocks_ordinary(candidate) ||
+                rank(candidate) <= rank(victim.value_or(key))) return;
+            victim = candidate;
+        };
+        for (const auto &[candidate, col] : columns)
+            if (cpu || (gpu && col.gpu_bytes)) consider(candidate);
+        if (gpu)
+            for (const auto &stage : staging)
+                if (stage.gpu_bytes) consider(stage.result.request.column);
+
+        if (victim && defer_detail(*victim)) {
+            if (columns.contains(*victim)) queue_retirement(*victim);
+            ++stats.pressure_evictions;
+            return true;
+        }
+        if (defer_detail(key)) {
+            ++stats.pressure_deferrals;
+            return true;
+        }
+        // Mandatory collision takes priority over an uncommitted edit. Its
+        // old drawable and collider remain live and may be reclaimed next.
+        if (edit) {
+            cancel_edit(TerrainEditStatus::capacity);
+            return true;
+        }
+        return false;
+    }
+
+    bool defer_for_space(const StagedColumn &incoming, std::size_t cpuBytes) {
+        const auto key = incoming.result.request.column;
+        const bool outer = policy.distance(key) > std::max(config.spawn_visual_radius, config.radii.ready);
+        const auto limit = config.gpu_bytes - (outer ? config.prefetch_reserve_bytes.value_or(0) : 0);
+        const auto gpuBytes = visuals && !incoming.has_visual
+            ? visuals->terrain_allocation_bytes(incoming.result.vertices.size()) : 0;
+        const bool cpu = cpuBytes > cpu_headroom();
+        const bool gpu = stats.gpu_bytes > limit || gpuBytes > limit - stats.gpu_bytes;
+        if (!cpu && !gpu) return false;
+        if (reclaim(key, cpu, gpu)) return true;
+        // Only the mandatory working set is left. Never publish incomplete
+        // collision or wait forever on a configuration that cannot fit it.
+        throw TerrainCapacityError(cpu ? "World collision ring exceeds resident CPU byte budget"
+                                       : "World collision ring exceeds resident GPU byte budget");
+    }
+
     void publish(CommitBudget &budget) {
         while (budget.has_time() && !staging.empty()) {
             auto next = staging.end();
@@ -586,12 +667,7 @@ struct ColumnRuntime::Impl {
                 return;
             const auto request = next->result.request;
             const auto bytes = next->result.column.storage_bytes();
-            if (bytes > cpu_headroom()) {
-                if (staged_shape_bytes()) { cancel_edit(TerrainEditStatus::capacity); return; }
-                if (!has_retirement_pending())
-                    throw std::length_error("World exceeds resident CPU byte budget");
-                return;
-            }
+            if (defer_for_space(*next, bytes)) return;
             if (!upload(*next, budget) || !budget.has_time())
                 return;
 
@@ -602,7 +678,7 @@ struct ColumnRuntime::Impl {
                 visuals->publish_terrain_column(request.column);
             column.publishedTicket = request.ticket;
             column.bytes = bytes;
-            column.gpu_bytes = next->result.vertices.size() * sizeof(DrawVertex);
+            column.gpu_bytes = next->gpu_bytes;
             column.has_visual = next->has_visual;
             column.data = std::move(next->result.column);
             if (!policy.markResident(request))
@@ -710,7 +786,19 @@ bool ColumnRuntime::set_liquid_gate(CellCoord cell, bool closed) {
 }
 
 void ColumnRuntime::append_liquid_vertices(std::vector<DrawVertex> &out, double seconds) const {
-    impl_->liquid.append(out, seconds, [this](ColumnCoord column) { return resident(column); });
+    auto count = impl_->liquid.append(out, seconds, [this](ColumnCoord column) { return resident(column); });
+    if (!impl_->definition.water_motion() || !std::isfinite(seconds) || seconds < 0.)
+        return;
+    for (const auto &[key, column] : impl_->columns) {
+        if (!column.data.liquidContactCount || !resident(key))
+            continue;
+        for (std::size_t i = 0; i < column.data.liquidContactCount; ++i) {
+            if (count == detail::LiquidFlow::maxSplashes)
+                return;
+            detail::LiquidFlow::append_splash(out, column.data.liquidContacts[i] + Vec3{0,.016F,0}, seconds);
+            ++count;
+        }
+    }
 }
 
 void ColumnRuntime::enable_flow_sounds() {
@@ -759,7 +847,7 @@ bool ColumnRuntime::ready_around(CellCoord cell) const {
         return false;
     const auto at = columnOf(cell);
     const int physicsRadius = impl_->config.radii.ready;
-    const int visualRadius = impl_->visuals ? impl_->config.spawn_visual_radius : 0;
+    const int visualRadius = impl_->stats.warmup_visual_radius;
     const int radius = std::max(physicsRadius, visualRadius);
     for (auto z = at.z - radius; z <= at.z + radius; ++z)
         for (auto x = at.x - radius; x <= at.x + radius; ++x) {
@@ -836,6 +924,29 @@ LiquidSample ColumnRuntime::liquid_sample(Vec3 position) const {
         ++cell.y;
     } while (cell.y < bounds.max.y && materials[data.material_at(cell)].liquid);
     return {LiquidKind::still, 1.F, static_cast<float>(cell.y) * kWorldVoxelSize - position.y, {}};
+}
+
+LiquidSurface ColumnRuntime::liquid_surface(Vec3 position) const {
+    const auto local = position / kWorldVoxelSize;
+    const auto bounds = impl_->bounds;
+    if (!finite(local) || local.x < bounds.min.x || local.x >= bounds.max.x ||
+        local.y < bounds.min.y || local.y >= bounds.max.y || local.z < bounds.min.z || local.z >= bounds.max.z)
+        return {};
+    const CellCoord cell{static_cast<std::int64_t>(std::floor(local.x)),
+                         static_cast<std::int64_t>(std::floor(local.y)),
+                         static_cast<std::int64_t>(std::floor(local.z))};
+    const auto found = impl_->columns.find(columnOf(cell));
+    if (found == impl_->columns.end() || !found->second.collision_ready || found->second.retiring)
+        return {};
+    const auto sample = liquid_sample(position);
+    LiquidSurface out{true, sample.kind};
+    if (!out.supported()) return out;
+    out.height = position.y + sample.pooled_depth;
+    const auto authored = impl_->definition.liquid_current({position.x, out.height, position.z});
+    const auto flow = sample.kind == LiquidKind::still ? authored : sample.direction;
+    out.current = {flow.x, 0.F, flow.z};
+    out.turbulence = std::clamp(authored.y, 0.F, 1.F);
+    return out;
 }
 
 float ColumnRuntime::liquid_depth(Vec3 position) const {

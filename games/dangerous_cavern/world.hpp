@@ -16,10 +16,18 @@ inline constexpr birch::WorldBounds world_bounds{{0, 0, 0}, {2880, 576, 2880}};
 [[nodiscard]] birch::WorldBounds playable_bounds() noexcept;
 [[nodiscard]] birch::Vec3 cave_entrance() noexcept;
 [[nodiscard]] birch::Vec3 shade_spawn() noexcept;
-[[nodiscard]] std::array<birch::Vec3, 3> night_shade_homes();
+[[nodiscard]] std::array<birch::Vec3, 4> night_shade_homes();
 [[nodiscard]] birch::Vec3 highwayman_home();
 [[nodiscard]] birch::AtmosphereLighting atmosphere_lighting(float solarHour) noexcept;
 inline constexpr birch::SlideConfig groundSlide{};
+// Both the drawn lantern and its light use this position. The mounting
+// point touches a beam overhead, an existing rail or a post's footing.
+struct TownLantern {
+    birch::PointLight light;
+    birch::Vec3 anchor;
+    bool landmark{};
+};
+[[nodiscard]] std::span<const TownLantern> town_lanterns() noexcept;
 inline constexpr std::string_view starterMentorName = "Eamon, keeper of Birch Hearth";
 inline constexpr float starterYaw = -1.57079633F, starterPitch = .06F;
 inline constexpr std::size_t starterItemCount = 6;

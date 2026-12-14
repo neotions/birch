@@ -1,9 +1,9 @@
 #pragma once
 
-#include "dungeon_encounters.hpp"
 #include "encounter_audio.hpp"
 #include "incoming_hit.hpp"
 #include "launch.hpp"
+#include "knockwater_combat.hpp"
 #include "training_ground.hpp"
 #include "wood_troll.hpp"
 #include "../shared/dangerous/dangerous_encounters.hpp"
@@ -14,9 +14,9 @@ namespace dangerous_cavern {
 
 struct CombatHitTargets {
     birch_demo::DangerousEncounters *overworld{};
-    DungeonEncounters *dungeon{};
     TrainingGround *training{};
     WoodTroll *troll{};
+    knockwater::Combat *expedition{};
 };
 
 // Cavern-owned confirmed-hit policy: routes player-hurt feedback, shared combat XP
@@ -35,15 +35,21 @@ class CombatHitPolicy {
             return true;
         if (targets_.troll && targets_.troll->owns(target))
             return true;
-        if (targets_.dungeon)
-            return !targets_.dungeon->name(target).empty();
+        if (targets_.expedition)
+            return !targets_.expedition->name(target).empty();
         if (targets_.overworld)
             return !targets_.overworld->name(target).empty();
         return false;
     }
 
+    [[nodiscard]] bool equipment_target(birch::EntityHandle caster, birch::EntityHandle target,
+                                        bool stun) const {
+        return targets_.expedition ? targets_.expedition->equipment_target(caster, target, stun)
+                                   : is_eligible_target(target);
+    }
+
     // Evaluates one confirmed-hit fact and queues deferred Cavern XP + enemy alert commands.
-    // Uses launch.hpp::queue_combat_experience for both overworld and dungeon zones.
+    // Knockwater tracks participation and hears hits even with XP disabled.
     void on_hit_confirmed(const birch::WorldPlay &play, const birch::EntityRegistry &,
                           const birch::EntityHitConfirmed &hit,
                           birch::GameplayRules::Commands &out) const {
@@ -51,15 +57,17 @@ class CombatHitPolicy {
     }
 
     void on_actor_hit_confirmed(birch::EntityHandle actor, const birch::EntityHitConfirmed &hit,
-                                birch::GameplayRules::Commands &out) const {
+                                birch::GameplayRules::Commands &out, bool award = true) const {
         if (!actor_attack_damage(actor, hit))
+            return;
+        if (targets_.expedition)
+            return targets_.expedition->confirmed(hit, out, award);
+        if (!award)
             return;
         const bool training = targets_.training && targets_.training->owns(hit.target);
         const bool troll = targets_.troll && targets_.troll->owns(hit.target);
         const bool eligible = training || troll ||
-                              (targets_.dungeon
-                                   ? !targets_.dungeon->name(hit.target).empty()
-                                   : (targets_.overworld && !targets_.overworld->name(hit.target).empty()));
+                              (targets_.overworld && !targets_.overworld->name(hit.target).empty());
         queue_combat_experience(actor, eligible, hit, out);
         if (training) {
             auto *ground = targets_.training;
@@ -96,8 +104,9 @@ class CombatHitPolicy {
                                                              const birch::EntityHitConfirmed &hit,
                                                              birch::GameplayRules::Commands &out) {
             record_player_hurt(play, entities, hit);
-            if (awardExperience && (active ? active(hit.actor) : hit.actor == play.player_handle()))
-                on_actor_hit_confirmed(hit.actor, hit, out);
+            if (!(active ? active(hit.actor) : hit.actor == play.player_handle()))
+                return;
+            on_actor_hit_confirmed(hit.actor, hit, out, awardExperience);
         });
     }
 

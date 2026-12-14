@@ -15,6 +15,7 @@ struct WorldPreferences {
     float fov{78.F};
     TerrainQuality quality{TerrainQuality::standard};
     std::size_t workerChoice{};
+    std::string keyBindings;
 };
 
 // Application owner. Sessions borrow the same values. Only fields changed by

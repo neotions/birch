@@ -5,6 +5,7 @@
 #include <windows.h>
 #endif
 #include "birch/render.hpp"
+#include "birch/terrain_capacity.hpp"
 #include "birch/distant_terrain.hpp"
 #include "../assets/menu_font_atlas.hpp"
 #include "birch/chunk_streamer.hpp"
@@ -111,13 +112,20 @@ static_assert(offsetof(FrameUniforms, params) == 80);
 static_assert(sizeof(Atmosphere) == 80);
 struct alignas(16) SceneFragmentUniforms {
     Atmosphere atmosphere;
-    std::array<float, 4> volumeMin{}, volumeMax{}, light0Pos{}, light0Color{}, light1Pos{}, light1Color{};
+    std::array<float, 4> volumeMin{}, volumeMax{};
+    std::array<std::array<float, 4>, 8> lightPosition{}, lightColor{};
     std::array<float, 4> spotPosition{}, spotAxis{}, spotColor{};
     std::array<float, 4> movingPosition{}, movingColor{};
+    std::array<float, 4> haze{}, surface{};
+    std::array<std::array<float, 4>, 16> roof{};
 };
-static_assert(sizeof(SceneFragmentUniforms) == 256);
-static_assert(offsetof(SceneFragmentUniforms, movingPosition) == 224);
+static_assert(sizeof(SceneFragmentUniforms) == 736);
+static_assert(offsetof(SceneFragmentUniforms, movingPosition) == 416);
 static_assert(offsetof(SceneFragmentUniforms, volumeMin) == 80);
+static_assert(offsetof(SceneFragmentUniforms, lightPosition) == 112);
+static_assert(offsetof(SceneFragmentUniforms, lightColor) == 240);
+static_assert(offsetof(SceneFragmentUniforms, surface) == 464);
+static_assert(LightingVolume{}.lights.size() == SceneFragmentUniforms{}.lightColor.size());
 static_assert(sizeof(DrawVertex) == 40);
 static_assert(offsetof(DrawVertex, normal) == 12);
 static_assert(offsetof(DrawVertex, color) == 24);
@@ -282,13 +290,30 @@ struct LocalFontAtlas {
 };
 std::unique_ptr<const LocalFontAtlas> localFont;
 
+// Keep each constant evaluation within the MSVC step budget even with the
+// larger heading glyphs. Each run is a pair of bytes.
+template <std::size_t Start>
+constexpr std::size_t atlasBytes = [] {
+    constexpr auto end = std::min(Start + 16384, sizeof(menu_font::coverage));
+    std::size_t count = 0;
+    for (std::size_t i = Start; i < end; i += 2)
+        count += menu_font::coverage[i];
+    if constexpr (end < sizeof(menu_font::coverage))
+        count += atlasBytes<end>;
+    return count;
+}();
+static_assert(sizeof(menu_font::coverage) % 2 == 0);
+static_assert(atlasBytes<0> == menu_font::width * menu_font::height);
+
+bool personalGlyph(unsigned char ch, DrawList::TextStyle style) {
+    return localFont && (style == DrawList::TextStyle::personal || (ch >= '0' && ch <= '9'));
+}
+
 const menu_font::Glyph *uiGlyph(unsigned char ch, DrawList::TextStyle style) {
     if ((ch & 0xc0) == 0x80)
         return nullptr; // A UTF-8 character outside the native atlas gets one '?'.
     const auto index = (ch >= 32 && ch <= 126 ? ch : '?') - 32;
-    const bool local = localFont && (style == DrawList::TextStyle::personal ||
-                                    (ch >= '0' && ch <= '9'));
-    return local ? &localFont->glyphs[static_cast<std::size_t>(index)] : &menu_font::glyphs[index];
+    return personalGlyph(ch, style) ? &localFont->glyphs[static_cast<std::size_t>(index)] : &menu_font::glyphs[index];
 }
 } // namespace
 
@@ -455,7 +480,14 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
             const auto *g = uiGlyph(ch, text_style);
             if (!g)
                 continue;
-            draw_atlas_glyph(*g, baseline, px);
+            // Preserve the measured advances, line breaks and baseline across
+            // sizes. Only substitute denser coverage when enlarging public type.
+            if (px >= 1.4F && !personalGlyph(ch, text_style)) {
+                const auto &large = menu_font::displayGlyphs[g - menu_font::glyphs];
+                draw_atlas_glyph(large, baseline, px * menu_font::pixels / menu_font::displayPixels);
+            } else {
+                draw_atlas_glyph(*g, baseline, px);
+            }
             x += g->advance * px;
         }
         return;
@@ -509,6 +541,8 @@ struct Renderer::Impl {
     std::size_t nextTerrainUpload = 0;
     SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
     SDL_GPUTexture *fontCoverage = nullptr;
+    struct Backdrop { SDL_GPUTexture *texture{}; Uint32 w{},h{}; };
+    std::array<Backdrop,4> backdrops{};
     SDL_GPUSampler *fontSampler = nullptr;
     SDL_GPUTexture *voxelTexture = nullptr;
     SDL_GPUSampler *voxelSampler = nullptr;
@@ -589,6 +623,7 @@ struct Renderer::Impl {
                 SDL_ReleaseGPUSampler(gpu, voxelSampler);
             if (fontSampler)
                 SDL_ReleaseGPUSampler(gpu, fontSampler);
+            for (auto &bg:backdrops) if(bg.texture) SDL_ReleaseGPUTexture(gpu,bg.texture);
             if (fontCoverage)
                 SDL_ReleaseGPUTexture(gpu, fontCoverage);
             if (color)
@@ -644,13 +679,6 @@ struct Renderer::Impl {
     void load_font_atlas() {
         constexpr Uint32 width = menu_font::width;
         const Uint32 height = menu_font::height + (localFont ? personalAtlasRows : 0);
-        constexpr auto decodedSize = [] {
-            std::size_t count = 0;
-            for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2)
-                count += menu_font::coverage[j];
-            return count;
-        }();
-        static_assert(decodedSize == width * menu_font::height);
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
@@ -758,10 +786,12 @@ struct Renderer::Impl {
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         info.rasterizer_state.enable_depth_clip = true;
         info.multisample_state.sample_count = layer == Pass::ui ? SDL_GPU_SAMPLECOUNT_1 : count;
-        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        // Flat foreground overlays share z=0 and retain submission order.
+        info.depth_stencil_state.compare_op = layer == Pass::foreground
+            ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_LESS;
         info.depth_stencil_state.enable_depth_test =
-            layer == Pass::world || layer == Pass::translucent;
-        info.depth_stencil_state.enable_depth_write = layer == Pass::world;
+            layer == Pass::world || layer == Pass::translucent || layer == Pass::foreground;
+        info.depth_stencil_state.enable_depth_write = layer == Pass::world || layer == Pass::foreground;
         info.target_info = {&ct, 1, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, layer != Pass::ui, 0, 0, 0};
         auto *p = SDL_CreateGPUGraphicsPipeline(gpu, &info);
         if (!p)
@@ -967,16 +997,73 @@ Renderer::Renderer(const std::string &title, const std::filesystem::path &shader
     i.configure_scene(width, height, scene_sample_count(i.gpu, initial_antialiasing(antialiasing)));
 }
 Renderer::~Renderer() = default;
-void Renderer::set_voxel_texture_files(std::span<const std::filesystem::path> files) {
+void Renderer::set_voxel_texture_files(std::span<const std::filesystem::path> files, std::size_t firstDetailLayer, float strength) {
+    if (!(strength>=0 && strength<=1)) throw std::invalid_argument("texture strength");
     if (files.size() > 127)
         throw std::invalid_argument("too many voxel texture layers");
     auto &i = *impl_;
-    auto *replacement = load_voxel_texture_array(i.gpu, files);
+    auto *replacement = load_voxel_texture_array(i.gpu, files, firstDetailLayer,strength);
     if (!replacement)
         fail("voxel texture upload");
     if (i.voxelTexture)
         SDL_ReleaseGPUTexture(i.gpu, i.voxelTexture);
     i.voxelTexture = replacement;
+}
+bool Renderer::set_backdrop(unsigned slot,const std::filesystem::path &file) {
+    auto &i=*impl_;
+    if (!slot || slot>i.backdrops.size()) return false;
+    std::ifstream in(file,std::ios::binary|std::ios::ate);
+    const auto length=in.tellg();
+    if (length<33 || length>std::streamoff(16*1024*1024)) return false;
+    std::vector<Uint8> blob(static_cast<std::size_t>(length));
+    if(!in.seekg(0).read(reinterpret_cast<char*>(blob.data()),static_cast<std::streamsize>(length))) return false;
+    const Uint32 w=voxel_png_u32(blob.data()+16), h=voxel_png_u32(blob.data()+20);
+    if(!w || !h || w>4096 || h>4096 || w*h>8388608U || !valid_voxel_png_container(blob,w,h)) return false;
+    int width{},height{};
+    pngAllocationLimit=64U*1024*1024;
+    std::unique_ptr<Uint8,decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(blob.data(),static_cast<int>(length),&width,&height,nullptr,4),stbi_image_free);
+    pngAllocationLimit=65536U;
+    if(!pixels || Uint32(width)!=w || Uint32(height)!=h) return false;
+    SDL_GPUTextureCreateInfo info{};
+    info.type=SDL_GPU_TEXTURETYPE_2D;
+    info.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width=w; info.height=h; info.layer_count_or_depth=info.num_levels=1;
+    auto release=[&](SDL_GPUTexture *p){SDL_ReleaseGPUTexture(i.gpu,p);};
+    std::unique_ptr<SDL_GPUTexture,decltype(release)> image(SDL_CreateGPUTexture(i.gpu,&info),release);
+    const Uint32 pitch=(w+63U)&~63U;
+    SDL_GPUTransferBufferCreateInfo staging{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,pitch*h*4U,0};
+    auto drop=[&](SDL_GPUTransferBuffer *p){SDL_ReleaseGPUTransferBuffer(i.gpu,p);};
+    std::unique_ptr<SDL_GPUTransferBuffer,decltype(drop)> upload(SDL_CreateGPUTransferBuffer(i.gpu,&staging),drop);
+    if(!image || !upload) return false;
+    auto *dst=static_cast<Uint8*>(SDL_MapGPUTransferBuffer(i.gpu,upload.get(),false));
+    if(!dst) return false;
+    for(Uint32 y=0;y<h;++y) std::memcpy(dst+y*pitch*4,pixels.get()+y*w*4,w*4);
+    SDL_UnmapGPUTransferBuffer(i.gpu,upload.get());
+    auto *cmd=SDL_AcquireGPUCommandBuffer(i.gpu);
+    if(!cmd) return false;
+    auto *copy=SDL_BeginGPUCopyPass(cmd);
+    if(!copy) {SDL_CancelGPUCommandBuffer(cmd);return false;}
+    const SDL_GPUTextureTransferInfo from{upload.get(),0,pitch,h};
+    SDL_GPUTextureRegion to{};
+    to.texture=image.get(); to.w=w; to.h=h; to.d=1;
+    SDL_UploadToGPUTexture(copy,&from,&to,false);
+    SDL_EndGPUCopyPass(copy);
+    if(!SDL_SubmitGPUCommandBuffer(cmd)) return false;
+    auto &existing=i.backdrops[slot-1];
+    if(existing.texture) release(existing.texture);
+    existing={image.release(),w,h};
+    return true;
+}
+
+void Renderer::prepare_window_targets() {
+    auto &i = *impl_;
+    int width{}, height{};
+    if (!i.window || !SDL_SyncWindow(i.window) ||
+        !SDL_GetWindowSizeInPixels(i.window, &width, &height) || width <= 0 || height <= 0)
+        fail("window resize");
+    i.targets(width, height, i.samples);
 }
 SDL_Window *Renderer::window() const noexcept {
     return impl_->window;
@@ -997,6 +1084,16 @@ void Renderer::set_antialiasing(Antialiasing mode) {
     const auto count = scene_sample_count(i.gpu, mode);
     if (count != i.samples)
         i.configure_scene(i.w, i.h, count);
+}
+bool Renderer::supports_antialiasing(Antialiasing mode) const noexcept {
+    const auto count = scene_sample_count(impl_->gpu, mode);
+    switch (mode) {
+    case Antialiasing::off: return true;
+    case Antialiasing::msaa2: return count == SDL_GPU_SAMPLECOUNT_2;
+    case Antialiasing::msaa4: return count == SDL_GPU_SAMPLECOUNT_4;
+    case Antialiasing::msaa8: return count == SDL_GPU_SAMPLECOUNT_8;
+    }
+    return false;
 }
 int Renderer::antialias_samples() const noexcept {
     switch (impl_->samples) {
@@ -1200,6 +1297,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     if (i.weather) {
         SceneFragmentUniforms fragment{camera.atmosphere};
+        fragment.surface[0] = camera.waterMotion ? 1.F : 0.F;
+        fragment.surface[1] = std::isfinite(camera.surfaceSeconds) ? camera.surfaceSeconds : 0.F;
         if (camera.lighting) {
             const auto &v = *camera.lighting;
             const auto pos = [](const PointLight &light) {
@@ -1210,10 +1309,22 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             };
             fragment.volumeMin = {v.bounds.min.x, v.bounds.min.y, v.bounds.min.z, 1.F};
             fragment.volumeMax = {v.bounds.max.x, v.bounds.max.y, v.bounds.max.z, v.ambient};
-            fragment.light0Pos = pos(v.lights[0]);
-            fragment.light0Color = tint(v.lights[0]);
-            fragment.light1Pos = pos(v.lights[1]);
-            fragment.light1Color = tint(v.lights[1]);
+            if (v.hazeDensity > 0.F && std::isfinite(v.hazeDensity) && finite(v.hazeColor))
+                fragment.haze = {v.hazeColor.x, v.hazeColor.y, v.hazeColor.z, v.hazeDensity};
+            std::size_t activeLights = 0;
+            for (const auto &light : v.lights) {
+                if (!(light.radius > 0.F) || !std::isfinite(light.radius) ||
+                    !finite(light.position) || !finite(light.color))
+                    continue;
+                fragment.lightPosition[activeLights] = pos(light);
+                fragment.lightColor[activeLights++] = tint(light);
+            }
+            fragment.surface[2] = static_cast<float>(activeLights);
+            if (v.skyFalloff > 0 && std::isfinite(v.skyFalloff) && v.bounds.max.z > v.bounds.min.z) {
+                fragment.surface[3] = v.skyFalloff;
+                for (std::size_t sample=0; sample<v.roof.size(); ++sample)
+                    fragment.roof[sample] = {v.roof[sample].edgeX, v.roof[sample].topY, 0, 0};
+            }
         }
         if (camera.spotlight) {
             const auto &spot = *camera.spotlight;
@@ -1244,6 +1355,16 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
         SDL_DrawGPUPrimitives(pass, Uint32(clouds.size()), 1, Uint32(cloudStart), 0);
     }
+    // The existing D32 float attachment has its finest precision next to zero.
+    // Reserve a disjoint interval for projected models without another MSAA
+    // target, a depth clear, or a change to either projection's clip planes.
+    constexpr float foregroundFar = 0x1p-22F;
+    const auto setDepthRange = [&](float nearZ, float farZ) {
+        const SDL_GPUViewport viewport{0, 0, float(sw), float(sh), nearZ, farZ};
+        SDL_SetGPUViewport(pass, &viewport);
+    };
+    if (!foreground.empty())
+        setDepthRange(2.F * foregroundFar, 1.F);
     uniform.vp = worldVP;
     uniform.params[0] = 0;
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
@@ -1307,8 +1428,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(translucent.size()), 1, Uint32(translucentStart), 0);
     }
     if (!foreground.empty()) {
-        // Screen-space geometry such as held objects gets scene coverage without
-        // participating in world depth or blurring the HUD laid over it later.
+        setDepthRange(0.F, foregroundFar);
         uniform.vp = ortho(float(sw), float(sh));
         uniform.params[0] = 1;
         SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
@@ -1318,6 +1438,20 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(foreground.size()), 1, Uint32(foregroundStart), 0);
     }
     SDL_EndGPURenderPass(pass);
+    if (ui.backdrop && ui.backdrop<=i.backdrops.size() && sw && sh) {
+        const auto &bg=i.backdrops[ui.backdrop-1];
+        if (bg.texture) {
+            SDL_GPUBlitInfo b{};
+            b.source.texture=bg.texture;
+            b.source.w=std::min(bg.w,std::max(1U,bg.h*sw/sh));
+            b.source.h=std::min(bg.h,std::max(1U,bg.w*sh/sw));
+            b.source.x=(bg.w-b.source.w)/2; b.source.y=(bg.h-b.source.h)/2;
+            b.destination.texture=i.color; b.destination.w=sw; b.destination.h=sh;
+            b.load_op=SDL_GPU_LOADOP_DONT_CARE;
+            b.filter=SDL_GPU_FILTER_LINEAR;
+            SDL_BlitGPUTexture(cmd,&b);
+        }
+    }
     if (!ui.vertices.empty()) {
         // Draw UI after resolving so text and the crosshair stay pixel-sharp.
         SDL_GPUColorTargetInfo hud{};

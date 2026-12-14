@@ -1,9 +1,12 @@
 #include "birch/chunk_streamer.hpp"
 #include "birch/garden.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <span>
+#include <stdexcept>
 
 namespace {
 using namespace birch;
@@ -41,9 +44,36 @@ void demandCounts() {
     check(party.moveObserver(crossroads).size() == 9 && !party.resident({2,2}),
           "detaching the companion retires only that neighborhood");
 
+    ChunkStreamer spread(bounds, {0, 0, 0});
+    std::array<ColumnCoord, ChunkStreamer::maxAdditionalObservers + 1> remote{};
+    for (std::size_t i = 0; i < remote.size(); ++i)
+        remote[i] = {static_cast<std::int64_t>(i), 1};
+    const auto supported = std::span{remote}.first(ChunkStreamer::maxAdditionalObservers);
+    (void)spread.moveObserver(crossroads, supported);
+    check(fill(spread) == supported.size() + 1 && spread.resident(supported.back()),
+          "every admitted observer has independent demand");
+    bool refused = false;
+    try {
+        (void)spread.moveObserver(crossroads, remote);
+    } catch (const std::invalid_argument &) {
+        refused = true;
+    }
+    check(refused && spread.resident(supported.back()) && spread.pendingCount() == 0,
+          "observer overflow refuses without replacing the previous demand");
+    check(spread.moveObserver(crossroads).size() == supported.size(), "all remote columns retire");
+
     ChunkStreamer diagonal(bounds);
     (void)diagonal.moveObserver(crossroads);
     check(fill(diagonal) == 81, "initial diagonal square");
+    ChunkStreamer pressure(bounds);
+    (void)pressure.moveObserver(crossroads);
+    check(fill(pressure) == 81, "initial pressure square");
+    check(!pressure.defer_optional({8,8}, 0) && !pressure.defer_optional({10,10}, 3),
+          "pressure cannot retire required detail");
+    check(pressure.defer_optional({12,12}, 3) && !pressure.resident({12,12}) &&
+          !pressure.takeRequest(), "pressure should suppress distant demand until movement");
+    check(pressure.moveObserver({576, 24, 576}).empty() && fill(pressure) == 18 &&
+          pressure.resident({12,12}), "diagonal adds seventeen plus previously deferred detail");
     check(diagonal.moveObserver({576, 24, 576}).empty() && fill(diagonal) == 17,
           "diagonal adds seventeen");
     check(diagonal.moveObserver(crossroads).empty() && fill(diagonal) == 0,

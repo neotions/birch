@@ -1,0 +1,78 @@
+name: Dangerous Cavern dedicated host
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cavern-dedicated-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    name: Linux dedicated / ${{ matrix.kind }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: release
+            build_type: Release
+            sanitizer: OFF
+          - kind: sanitizer
+            build_type: Debug
+            sanitizer: ON
+    env:
+      CC: gcc-13
+      CXX: g++-13
+      CGO_ENABLED: 0
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - name: Configure without desktop dependencies
+        run: |
+          cmake -S . -B build/linux-dedicated -G Ninja \
+            -DBIRCH_DEDICATED_SERVER=ON -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DBUILD_TESTING=ON -DBIRCH_SANITIZE=${{ matrix.sanitizer }}
+      - name: Build native and Go hosts with representative world packs
+        run: |
+          cmake --build build/linux-dedicated --parallel 4 --target \
+            dangerous_cavern_host net_package_b_tests cavern_campaign_network_tests
+      - name: Run TCP transport and campaign tests
+        run: ctest --test-dir build/linux-dedicated --output-on-failure
+      - name: Stage and smoke-test the extracted Linux bundle
+        if: matrix.kind == 'release'
+        run: |
+          set -eu
+          stage="$RUNNER_TEMP/cavern-stage"
+          extract="$RUNNER_TEMP/cavern-extracted"
+          # CI uses packs baked from this checkout. A private release passes the
+          # approved Windows pack directory when configuring and packaging.
+          python3 scripts/package-cavern-linux.py --build build/linux-dedicated \
+            --approved-packs build/linux-dedicated/world-packs --out "$stage"
+          (
+            cd "$stage"
+            sha256sum -c ./*.sha256
+          )
+          mkdir "$extract"
+          tar -xzf "$stage"/Dangerous-Cavern-0.4.7-linux-x86_64-server.tar.gz -C "$extract"
+          release="$extract/Dangerous-Cavern-0.4.7-linux-x86_64-server"
+          python3 scripts/smoke-cavern-linux.py "$release"
+          export DC_TEST_NATIVE_HOST="$release/dangerous_cavern_host"
+          export DC_TEST_NATIVE_CLIENT="$PWD/build/linux-dedicated/cavern_campaign_network_tests"
+          (cd services/dcaccounts && go test -count=1 '-ldflags=-X main.gameVersion=0.4.7' ./...)
+      - name: Run service unit tests for the sanitizer configuration
+        if: matrix.kind == 'sanitizer'
+        working-directory: services/dcaccounts
+        run: go test -count=1 '-ldflags=-X main.gameVersion=0.4.7' ./...

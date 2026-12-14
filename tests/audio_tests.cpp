@@ -1,4 +1,5 @@
 #include "../games/birch_demo/demo_world_play.hpp"
+#include "../games/dangerous_cavern/encounter_audio.hpp"
 #include "birch/audio.hpp"
 #include "birch/world_play.hpp"
 
@@ -84,6 +85,22 @@ TEST(AudioFacts, MatchesWalkSprintAndWadeCadence) {
     check(4.62F, true, 1.78F);
 }
 
+
+TEST(AudioMixer, CavernLevelChimeAndArmorContactProduceAudio) {
+    const auto dir = assets.parent_path().parent_path() / "games/dangerous_cavern/audio";
+    const std::array cues{GameSoundAsset{7,dir/"shell-clack.wav",16.F},
+                          GameSoundAsset{8,dir/"level-up.wav",0.F}};
+    for (const auto &cue : cues) {
+        AudioMixer mixer(assets, {}, {}, {}, {}, cues);
+        mixer.publish({.session=1, .tick=6}, {.master=1.F, .effects=1.F, .ambience=0.F});
+        std::array<float,8192> pcm{};
+        mixer.render(pcm);
+        ASSERT_TRUE(mixer.enqueue({1,6,0,{},SoundCue::none,SoundCue::none,0,1.F,cue.id}));
+        mixer.render(pcm);
+        EXPECT_EQ(mixer.diagnostics().lastMixedGameCue,cue.id);
+        EXPECT_TRUE(std::ranges::any_of(pcm,[](float v){return std::abs(v)>.001F;}));
+    }
+}
 
 TEST(AudioMixer, RegisteredGameCuesSupportPositionalCenteredGainAndUnregisteredSafety) {
     const auto clip = assets.parent_path().parent_path() / "games/dangerous_cavern/audio/enemy-lightning.wav";
@@ -222,6 +239,35 @@ TEST(AudioMixer, RegisteredItemActionAssetPlaysOnlyItsSlot) {
     EXPECT_EQ(mixer.diagnostics().mixedEvents, 1U);
     EXPECT_EQ(mixer.diagnostics().lastMixedCue, SoundCue::gameAction1);
     EXPECT_GT(peak(pcm), .19F);
+}
+
+TEST(AudioMixer, CavernWandsPlayForCasterAndNearbyPartyOnly) {
+    const auto clips = dangerous_cavern::wand_audio_assets(
+        assets.parent_path().parent_path() / "games/dangerous_cavern/audio");
+    for (const auto &clip : clips) {
+        SCOPED_TRACE(clip.wav.string());
+        const auto play = [&](float distance) {
+            AudioMixer mixer(assets, {}, {}, clips);
+            mixer.publish({.session = 1, .tick = 10, .forward = {0, 0, 1}},
+                          {.master = 1.F, .effects = 1.F, .ambience = 0.F});
+            std::array<float, 8192> pcm{};
+            mixer.render(pcm);
+            EXPECT_TRUE(mixer.enqueue({1, 10, 0, {distance, 0, 0}, clip.slot}));
+            mixer.render(pcm);
+            std::array<float, 2> peaks{};
+            for (size_t i = 0; i < pcm.size(); ++i)
+                peaks[i % 2] = std::max(peaks[i % 2], std::abs(pcm[i]));
+            return peaks;
+        };
+        const auto self = play(0.F);
+        EXPECT_GT(self[0], .01F);
+        EXPECT_FLOAT_EQ(self[0], self[1]);
+        const auto peer = play(4.F);
+        EXPECT_GT(peer[1], .01F);
+        EXPECT_GT(peer[1], peer[0] * 2.F);
+        const auto distant = play(dangerous_cavern::wandSoundRange + 1.F);
+        EXPECT_FLOAT_EQ(distant[0] + distant[1], 0.F);
+    }
 }
 
 TEST(AudioMixer, PansActualPcmAndKeepsUiDry) {

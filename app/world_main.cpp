@@ -1,4 +1,5 @@
 #include "world_host.hpp"
+#include "playtest_diagnostics.hpp"
 #include "../games/birch_demo/audio/hazardous_audio.hpp"
 #include "../games/birch_demo/voxel_textures.hpp"
 #include "../games/birch_demo/world_packs.hpp"
@@ -156,7 +157,7 @@ int play_world(app::HostOptions options) {
 int main(int argc, char *argv[]) {
     try {
 #ifdef BIRCH_ALPHA_CONSOLE
-        if (auto status = birch::app::alpha_console(argc, argv))
+        if (auto status = birch::app::diagnostics::launch(argc, argv, {"birch", BIRCH_VERSION, "default"}))
             return *status;
         // Preserve live diagnostics when an abrupt termination bypasses stream teardown.
         if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE)
@@ -181,8 +182,10 @@ int main(int argc, char *argv[]) {
                    "[--record-hit-lane DIRECTORY] [--record-hazardous-textures DIRECTORY] [--record-dangerous DIRECTORY]\n";
             return 0;
         }
+        birch::app::diagnostics::event("load-world");
         return play_world(birch::app::parse_host_options(argc, argv));
     } catch (const std::exception &error) {
+        birch::app::diagnostics::exception(error);
         std::cerr << "World: " << error.what() << '\n';
         return 1;
     }

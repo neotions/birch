@@ -13,7 +13,26 @@
 namespace birch::app {
 using birch_demo::WorldMode;
 
-enum class PlayerPanel { closed, map, bag };
+enum class PlayerPanel { closed, map, bag, modal };
+
+// Input belongs to the page that was on screen when it was pressed. In
+// particular a double press must not confirm the page it just opened.
+class ModalInput {
+    bool presented_{}, waitForRelease_{};
+  public:
+    void presented(bool visible) { presented_ = visible; }
+    bool take() {
+        const bool visible = presented_;
+        presented_ = false;
+        return visible;
+    }
+    bool gameplay_hold(bool down, bool inModal) {
+        if (!down) waitForRelease_ = false;
+        else if (inModal) waitForRelease_ = true;
+        return down && !waitForRelease_;
+    }
+};
+
 struct PlayerUiVisibility { bool map = true, bag = true, actionBar = true; };
 
 inline constexpr std::array worldUiVisibility{
@@ -111,7 +130,7 @@ inline bool show_breath_card(const WorldPlay &play) {
 struct VitalsButton {
     PlayerPanel panel;
     ui::UiIcon icon;
-    std::string_view label;
+    std::string label;
     float x, y, w;
     [[nodiscard]] bool contains(Vec3 point) const {
         return point.x >= x && point.x < x + w && point.y >= y && point.y < y + vitalsButtonHeight;
@@ -122,12 +141,17 @@ inline constexpr float vitalsButtonInset = 9.F, vitalsButtonIcon = 16.F, vitalsB
 inline constexpr float vitalsButtonTextX = vitalsButtonInset + vitalsButtonIcon + vitalsButtonIconGap;
 inline constexpr float vitalsButtonScale = 1.3F;
 
-inline std::array<VitalsButton, 2> vitals_buttons(PlayerUiVisibility visible, float viewportWidth) {
+struct PanelKeys {
+    std::string_view map{"m"}, bag{"b"};
+};
+
+inline std::array<VitalsButton, 2> vitals_buttons(PlayerUiVisibility visible, float viewportWidth,
+                                                  PanelKeys keys = {}) {
     DrawList measure;
     measure.text_style = DrawList::TextStyle::modern;
     std::array<VitalsButton, 2> buttons{{
-        {PlayerPanel::map, ui::UiIcon::map, "Map (m)", 0.F, vitalsY, 0.F},
-        {PlayerPanel::bag, ui::UiIcon::bag, "Bag (b)", 0.F, vitalsY, 0.F},
+        {PlayerPanel::map, ui::UiIcon::map, "Map (" + std::string(keys.map) + ")", 0.F, vitalsY, 0.F},
+        {PlayerPanel::bag, ui::UiIcon::bag, "Bag (" + std::string(keys.bag) + ")", 0.F, vitalsY, 0.F},
     }};
     const std::array enabled{visible.map, visible.bag};
     float right = viewportWidth - vitalsX;
@@ -144,8 +168,8 @@ inline std::array<VitalsButton, 2> vitals_buttons(PlayerUiVisibility visible, fl
 }
 
 inline std::optional<PlayerPanel> vitals_panel_at(PlayerPanel active, PlayerUiVisibility visible,
-                                                 float viewportWidth, Vec3 pixel) {
-    for (const auto &button : vitals_buttons(visible, viewportWidth))
+                                                 float viewportWidth, Vec3 pixel, PanelKeys keys = {}) {
+    for (const auto &button : vitals_buttons(visible, viewportWidth, keys))
         if (button.contains(pixel))
             return button.panel == active ? PlayerPanel::closed : button.panel;
     return {};
@@ -160,6 +184,7 @@ struct PlayerClickContext {
     float barBottom;
     bool focused{true}, captured{true};
     Vec3 aim{};
+    PanelKeys panelKeys{};
 };
 
 struct PlayerClickAction {
@@ -176,7 +201,8 @@ inline PlayerClickAction player_click_action(const SDL_Event &event, const Playe
     const auto button = event.button.button;
     if (button == SDL_BUTTON_LEFT && context.focused &&
         (context.barPointer || !context.captured || context.panel != PlayerPanel::closed)) {
-        if (const auto panel = vitals_panel_at(context.panel, context.visible, context.viewport.width, context.pixel))
+        if (const auto panel = vitals_panel_at(context.panel, context.visible, context.viewport.width,
+                                              context.pixel, context.panelKeys))
             return {*panel};
     }
     if (context.panel == PlayerPanel::bag && context.visible.bag &&
@@ -221,17 +247,6 @@ inline std::string seconds_label(GrowthTick ticks) {
     return std::to_string((ticks + kWorldTicksPerSecond - 1) / kWorldTicksPerSecond);
 }
 
-inline void draw_health_bar(DrawList &ui, float x, float y, float width, float current, float maximum, bool dead) {
-    const auto label = std::to_string(static_cast<int>(std::ceil(current))) + "/" +
-                       std::to_string(static_cast<int>(std::ceil(maximum)));
-    draw_value_bar(ui, x, y, width, dead ? "Dead" : "Health",
-                   label, current, maximum, {.81F, .38F, .32F, 1.F});
-}
-
-inline void draw_health_bar(DrawList &ui, float x, float y, float width, const WorldPlay &play) {
-    draw_health_bar(ui, x, y, width, play.health(), play.maximum_health(), play.player_dead());
-}
-
 struct ResourceMeter {
     std::string_view label;
     AbilityResource pool;
@@ -241,34 +256,79 @@ struct ResourceMeter {
 struct ReplicaVitals {
     float health{}, maximumHealth{100.F};
     bool dead{};
+    GrowthTick breathTicks{kWorldBreathTicks};
+    bool breathSubmerged{};
 };
+
+struct VitalsRow {
+    float center, top, width, height, scale;
+};
+
+inline std::optional<VitalsRow> vitals_above_action_bar(ui::Viewport viewport, const ui::ActionBar &bar,
+                                                       float bottomInset) {
+    const auto barTop = bar.top(viewport, bottomInset);
+    if (!barTop)
+        return {};
+    // Leave the outer slots clear for shortcuts that dock above narrow bars.
+    const float center = std::floor(viewport.width * .5F);
+    const float available = center - ui::AbilityBadge::width - 24.F - vitalsGap * .5F;
+    const float scale = std::clamp(std::min(viewport.height / 800.F, available / 228.F), 1.F, 1.4F);
+    const float height = std::round(44.F * scale);
+    const float top = *barTop - vitalsGap - height;
+    if (available < 150.F || top < viewport.height * .5F + 96.F)
+        return {};
+    return VitalsRow{center, top, std::floor(std::min(available, 228.F * scale)), height, scale};
+}
+
+// Keep short-lived effects, breath and tool meters in their original stack.
+// Only the two primary cards move together, and their positions never depend on HP.
+inline float draw_primary_vitals(DrawList &ui, float health, float maximumHealth, bool dead,
+                                 const std::optional<ResourceMeter> &resource, std::optional<VitalsRow> row) {
+    const float scale = row ? row->scale : 1.F;
+    const float width = row ? row->width : vitalsWidth;
+    const float height = row ? row->height : vitalsHeight;
+    const float inset = std::round(9.F * scale);
+    float x = row ? row->center - (resource ? width + vitalsGap * .5F : width * .5F) : vitalsX;
+    float y = row ? row->top : vitalsY;
+    const auto card = [&](std::string_view name, std::string_view amount, float value, float maximum, Color fill) {
+        hud_card(ui, x, y, width, height);
+        draw_value_bar(ui, x + inset, y + std::round(7.F * scale), width - 2.F * inset,
+                       name, amount, value, maximum, fill, {.scale = scale, .bar_height = row ? 8.F : 5.F});
+        if (row)
+            x += width + vitalsGap;
+        else
+            y += height + vitalsGap;
+    };
+    const auto hp = std::to_string(static_cast<int>(std::ceil(health))) + "/" +
+                    std::to_string(static_cast<int>(std::ceil(maximumHealth)));
+    card(dead ? "Dead" : "Health", hp, health, maximumHealth, {.81F, .38F, .32F, 1.F});
+    if (resource) {
+        const auto [current, maximum] = resource->pool;
+        card(resource->label, std::to_string(current) + "/" + std::to_string(maximum),
+             static_cast<float>(current), static_cast<float>(maximum), resource->fill);
+    }
+    return row ? vitalsY : y;
+}
 
 inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPlay &play, PlayerUiVisibility visible,
                                const std::optional<TerrainToolView> &tool, PlayerPanel active,
                                std::optional<Vec3> pointer = {}, bool showItemBattery = false,
                                std::span<const ui::TimedStatusView> activeStatuses = {},
-                               std::optional<ResourceMeter> resource = {}, const ReplicaVitals *replica = nullptr) {
+                               std::optional<ResourceMeter> resource = {}, const ReplicaVitals *replica = nullptr,
+                               PanelKeys keys = {}, std::optional<VitalsRow> row = {}) {
     const auto effects = play.player_effects();
     constexpr float inset = 9.F, inner = vitalsWidth - 2.F * inset, x = vitalsX + inset;
-    float y = vitalsY;
     const auto oldStyle = ui.text_style;
     ui.text_style = DrawList::TextStyle::modern;
+    float y = draw_primary_vitals(ui, replica ? replica->health : play.health(),
+                                  replica ? replica->maximumHealth : play.maximum_health(),
+                                  replica ? replica->dead : play.player_dead(), resource, row);
     const auto card = [&] {
         hud_card(ui, vitalsX, y, vitalsWidth, vitalsHeight);
         const float labelY = y + 7.F;
         y += vitalsHeight + vitalsGap;
         return labelY;
     };
-    if (replica)
-        draw_health_bar(ui, x, card(), inner, replica->health, replica->maximumHealth, replica->dead);
-    else
-        draw_health_bar(ui, x, card(), inner, play);
-    if (resource) {
-        const auto [current, maximum] = resource->pool;
-        const auto value = std::to_string(current) + "/" + std::to_string(maximum);
-        draw_value_bar(ui, x, card(), inner, resource->label, value, static_cast<float>(current),
-                       static_cast<float>(maximum), resource->fill);
-    }
     const auto timer = [&](std::string_view title, GrowthTick current, GrowthTick total, Color color) {
         draw_value_bar(ui, x, card(), inner, title, seconds_label(current) + "/" + seconds_label(total) + "s",
                        static_cast<float>(current), static_cast<float>(total), color);
@@ -276,6 +336,8 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
     for (const auto &status : activeStatuses)
         if (!status.name.empty() && status.remaining > 0 && status.duration > 0)
             timer(status.name, std::min(status.remaining, status.duration), status.duration, status.fill);
+    if (replica && replica->breathSubmerged)
+        timer("Breath", replica->breathTicks, kWorldBreathTicks, {.36F, .74F, .86F, 1.F});
     if (!replica && show_breath_card(play))
         timer("Breath", play.breath_ticks(), play.breath_capacity_ticks(), {.36F, .74F, .86F, 1.F});
     for (const auto &effect : effects) {
@@ -301,7 +363,7 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
                                    static_cast<float>(state->current), static_cast<float>(state->maximum),
                                    {.83F, .68F, .39F, 1.F});
                 }
-    for (const auto &button : vitals_buttons(visible, viewportWidth)) {
+    for (const auto &button : vitals_buttons(visible, viewportWidth, keys)) {
         if (button.w <= 0.F)
             continue;
         hud_card(ui, button.x, button.y, button.w, vitalsButtonHeight);

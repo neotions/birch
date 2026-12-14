@@ -5,6 +5,7 @@
 #include "birch/render.hpp"
 #include "birch/world_scene.hpp"
 #include "menu_layout.hpp"
+#include "pause_pages.hpp"
 #include "world_settings.hpp"
 #include "preferences.hpp"
 #include "world_gamepad.hpp"
@@ -12,6 +13,7 @@
 
 #include <SDL3/SDL.h>
 #include <optional>
+#include <stdexcept>
 
 namespace birch::app {
 using birch_demo::WorldMode;
@@ -139,13 +141,7 @@ inline constexpr std::array realmModes{
     DemoWorldChoice{std::nullopt, "Dangerous Realm", "Lights in a cavern full of shadows", true},
     DemoWorldChoice{std::nullopt, "Tideglass Atoll", "Lagoon, sea arch, lighthouse and glider", false, true},
 };
-inline constexpr float realmStep = 54.F, settingsStep = 36.F;
-inline constexpr int settingRows = 20, cavernHandednessRow = settingRows;
-inline constexpr int setting_rows(bool standalone) noexcept { return settingRows + (standalone ? 1 : 0); }
-inline constexpr int showCoordinatesRow = 16, showGameTimeRow = 17;
-inline constexpr int antialiasingRow = 15;
-inline constexpr std::array antialiasingChoices{Antialiasing::off, Antialiasing::msaa2,
-                                               Antialiasing::msaa4, Antialiasing::msaa8};
+inline constexpr float realmStep = 54.F, dialogStep = 36.F;
 inline constexpr int qualityPickerRow = static_cast<int>(realmModes.size());
 inline constexpr int workerPickerRow = qualityPickerRow + 1;
 inline constexpr int pickerRows = workerPickerRow + 1;
@@ -153,9 +149,9 @@ inline constexpr std::array settingKeys{
     SDL_SCANCODE_ESCAPE, SDL_SCANCODE_1,  SDL_SCANCODE_2,  SDL_SCANCODE_3, SDL_SCANCODE_4,
     SDL_SCANCODE_5,      SDL_SCANCODE_F6, SDL_SCANCODE_F7, SDL_SCANCODE_6,
     SDL_SCANCODE_7,      SDL_SCANCODE_8, SDL_SCANCODE_9,  SDL_SCANCODE_0, SDL_SCANCODE_F11,
-    SDL_SCANCODE_I, SDL_SCANCODE_F2, SDL_SCANCODE_C, SDL_SCANCODE_T,
-    SDL_SCANCODE_F8, SDL_SCANCODE_DELETE, SDL_SCANCODE_H};
-static_assert(settingKeys.size() == setting_rows(true));
+    SDL_SCANCODE_I, SDL_SCANCODE_L, SDL_SCANCODE_G, SDL_SCANCODE_F2, SDL_SCANCODE_C, SDL_SCANCODE_T,
+    SDL_SCANCODE_F8, SDL_SCANCODE_DELETE, SDL_SCANCODE_H, SDL_SCANCODE_V, SDL_SCANCODE_K};
+static_assert(settingKeys.size() == setting_rows(true, true));
 
 inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
                         TerrainQuality quality = TerrainQuality::standard, std::size_t workerChoice = 0,
@@ -183,7 +179,7 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
 
 inline void draw_loading(Renderer &renderer, std::string_view title, std::string_view status) {
     auto ui = make_world_ui();
-    const auto layout = menu_layout(renderer, 1, settingsStep);
+    const auto layout = menu_layout(renderer, 1, dialogStep);
     menu_panel(ui, layout, title, "Loading world");
     draw_status_hud(ui, static_cast<float>(renderer.width()), status_title(title, BIRCH_HUD_VERSION));
     menu_row(ui, layout, 0, status);
@@ -253,7 +249,11 @@ inline std::string distance_range() {
            std::to_string(WorldSettings::maxRenderDistance) + " m";
 }
 
-enum class EditField { none, resolution, renderDistance, fov };
+enum class EditField { none, resolution, renderDistance, fov, mouseSensitivity, stickSensitivity };
+inline std::string sensitivity_range() {
+    return std::to_string(WorldSettings::minSensitivity) + "-" +
+           std::to_string(WorldSettings::maxSensitivity) + "%";
+}
 inline constexpr std::array resolutions{
     WorldSettings::Size{1280, 720}, WorldSettings::Size{1600, 900}, WorldSettings::Size{1920, 1080},
     WorldSettings::Size{2560, 1440}, WorldSettings::Size{3840, 2160}};
@@ -288,8 +288,13 @@ inline int choices(int row) {
         return static_cast<int>(viewFovs.size()) + 1;
     case 8:
         return static_cast<int>(hazeNames.size());
+    case mouseSensitivityRow:
+    case stickSensitivityRow:
+        return static_cast<int>(WorldSettings::sensitivityPresets.size()) + 1;
     case antialiasingRow:
         return static_cast<int>(antialiasingChoices.size());
+    case walkingBobRow:
+        return static_cast<int>(walkingBobNames.size());
     default:
         return 0;
     }
@@ -311,9 +316,16 @@ inline int chosen(int row, const Renderer &renderer, const WorldSettings &settin
             viewDistances.begin());
     if (row == 8)
         return static_cast<int>(settings.haze);
+    if (row == mouseSensitivityRow || row == stickSensitivityRow) {
+        const auto value = row == mouseSensitivityRow ? settings.mouseSensitivity : settings.stickSensitivity;
+        const auto &presets = WorldSettings::sensitivityPresets;
+        return static_cast<int>(std::ranges::find(presets, value) - presets.begin());
+    }
     if (row == antialiasingRow)
         return static_cast<int>(std::ranges::find(antialiasingChoices, settings.antialiasing) -
                                 antialiasingChoices.begin());
+    if (row == walkingBobRow)
+        return static_cast<int>(settings.walkingBob);
     return static_cast<int>(std::find(viewFovs.begin(), viewFovs.end(), static_cast<int>(fov)) -
                             viewFovs.begin());
 }
@@ -330,8 +342,16 @@ inline std::string choice_label(int row, int item) {
         return i == viewDistances.size() ? "Custom..." : std::to_string(viewDistances[i]) + " m";
     case 8:
         return std::string(hazeNames[i]);
+    case mouseSensitivityRow:
+    case stickSensitivityRow:
+        if (i == WorldSettings::sensitivityPresets.size())
+            return "Custom...";
+        return std::to_string(WorldSettings::sensitivityPresets[i]) +
+               (WorldSettings::sensitivityPresets[i] == 100 ? "% (default)" : "%");
     case antialiasingRow:
         return i == 0 ? "Off" : i == 1 ? "2x MSAA" : i == 2 ? "4x MSAA" : "8x MSAA";
+    case walkingBobRow:
+        return std::string(walkingBobNames[i]);
     default:
         return i == viewFovs.size() ? "Custom..." : std::to_string(viewFovs[i]) + " deg";
     }
@@ -343,8 +363,66 @@ class SettingEditor {
     DropdownCursor dropdown;
     int focus = 0;
     std::optional<int> returnChoice;
+    PausePages pages;
+    SampleChoices samples;
+    std::optional<DisplayTrial> trial;
+    bool resetPending{};
     bool mouseNavigation = false;
     std::string input, message;
+
+    void group_settings(const Renderer &renderer, bool online, bool worldClock) {
+        pages.enabled = true;
+        pages.online = online;
+        pages.allowClock = !online && worldClock;
+        samples.filter([&](Antialiasing mode) { return renderer.supports_antialiasing(mode); });
+    }
+
+    [[nodiscard]] int count(int row) const { return row == antialiasingRow ? samples.count : choices(row); }
+    [[nodiscard]] int current(int row, const Renderer &renderer, const WorldSettings &settings, float fov) const {
+        return row == antialiasingRow ? samples.index(settings.antialiasing) : chosen(row, renderer, settings, fov);
+    }
+    [[nodiscard]] DropdownLayout list(const MenuLayout &body) const {
+        const int anchor = pages.enabled ? pages.row_of(dropdown.row) : dropdown.row;
+        return {body, anchor, count(dropdown.row)};
+    }
+
+    bool resize(SDL_Window *window, WorldSettings &settings, WorldSettings::Size size) {
+        WorldSettings::Size old{};
+        if (!SDL_GetWindowSize(window, &old.width, &old.height) ||
+            !SDL_SetWindowSize(window, size.width, size.height)) {
+            message = SDL_GetError();
+            return false;
+        }
+        if (pages.enabled && (old.width != size.width || old.height != size.height)) {
+            trial = DisplayTrial{old, size};
+            returnChoice = 0;
+        } else {
+            settings.window = size;
+        }
+        return true;
+    }
+
+    void finish_trial(SDL_Window *window, WorldSettings &settings, bool keep) {
+        if (!trial) return;
+        if (keep && trial->remaining(SDL_GetTicks()))
+            settings.window = trial->next;
+        else if (!SDL_SetWindowSize(window, trial->previous.width, trial->previous.height) || !SDL_SyncWindow(window))
+            message = "Could not restore the previous window size";
+        trial.reset();
+        returnChoice.reset();
+    }
+
+    void prepare_trial(Renderer &renderer, WorldSettings &settings) {
+        if (!trial) return;
+        try {
+            renderer.prepare_window_targets();
+            trial->next = display_size(renderer);
+            trial->deadline = SDL_GetTicks() + 15000;
+        } catch (const std::runtime_error &) {
+            message = "The display could not use this resolution.";
+            finish_trial(renderer.window(), settings, false);
+        }
+    }
 
     void begin(SDL_Window *window, EditField which) {
         field = which;
@@ -360,9 +438,10 @@ class SettingEditor {
     }
 
     void open_choice(int row, const Renderer &renderer, const WorldSettings &settings, float fov) {
+        if (pages.enabled && !pages.reveal(row)) return;
         focus = row;
         message.clear();
-        dropdown.start(row, chosen(row, renderer, settings, fov), choices(row));
+        dropdown.start(row, current(row, renderer, settings, fov), count(row));
     }
 
     void apply(SDL_Window *window, WorldSettings &settings, float &fov) {
@@ -372,11 +451,7 @@ class SettingEditor {
                 message = "Use WIDTHxHEIGHT (640-8192 by 360-8192)";
                 return;
             }
-            if (!SDL_SetWindowSize(window, size->width, size->height)) {
-                message = SDL_GetError();
-                return;
-            }
-            settings.window = *size;
+            if (!resize(window, settings, *size)) return;
         } else if (field == EditField::renderDistance) {
             const auto metres = WorldSettings::parseRenderDistance(input);
             if (!metres) {
@@ -391,6 +466,16 @@ class SettingEditor {
                 return;
             }
             fov = static_cast<float>(value);
+        } else if (field == EditField::mouseSensitivity || field == EditField::stickSensitivity) {
+            const auto value = WorldSettings::parseSensitivity(input);
+            if (!value) {
+                message = "Enter a whole number in " + sensitivity_range();
+                return;
+            }
+            if (field == EditField::mouseSensitivity)
+                settings.mouseSensitivity = *value;
+            else
+                settings.stickSensitivity = *value;
         }
         finish(window);
     }
@@ -403,10 +488,8 @@ class SettingEditor {
         case 2:
             if (i == resolutions.size())
                 begin(window, EditField::resolution);
-            else if (SDL_SetWindowSize(window, resolutions[i].width, resolutions[i].height))
-                settings.window = resolutions[i];
             else
-                message = SDL_GetError();
+                resize(window, settings, resolutions[i]);
             break;
         case 3:
             settings.target = i;
@@ -426,15 +509,27 @@ class SettingEditor {
         case 8:
             settings.haze = i;
             break;
+        case mouseSensitivityRow:
+        case stickSensitivityRow:
+            if (i == WorldSettings::sensitivityPresets.size())
+                begin(window, row == mouseSensitivityRow ? EditField::mouseSensitivity : EditField::stickSensitivity);
+            else if (row == mouseSensitivityRow)
+                settings.mouseSensitivity = WorldSettings::sensitivityPresets[i];
+            else
+                settings.stickSensitivity = WorldSettings::sensitivityPresets[i];
+            break;
         case antialiasingRow:
-            settings.antialiasing = antialiasingChoices[i];
+            settings.antialiasing = samples.modes[i];
+            break;
+        case walkingBobRow:
+            settings.walkingBob = static_cast<WalkingBob>(i);
             break;
         }
     }
 };
 
-inline MenuLayout settings_layout(const Renderer &renderer, bool standalone = false) {
-    return menu_layout(renderer, setting_rows(standalone), settingsStep);
+inline MenuLayout settings_layout(const Renderer &renderer, bool standalone = false, bool controls = false) {
+    return menu_layout(renderer, setting_rows(standalone, controls), settingsStep);
 }
 
 struct PauseInput {
@@ -443,9 +538,75 @@ struct PauseInput {
     bool returnToPicker = false;
 };
 
-inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
+inline PauseInput page_input(SettingEditor &editor, const Renderer &renderer, WorldSettings &settings,
+                             float fov, const SDL_Event &event, const MenuLayout &layout, bool confirm) {
+    auto &nav = editor.pages;
+    int action = -1;
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+        const auto point = drawable_pointer(renderer, event.button.x, event.button.y);
+        const auto rail = nav.rail_hit(layout, point.x, point.y);
+        const int row = layout.hit(point.x, point.y);
+        if (rail >= 0) {
+            nav.select_group(rail);
+            if (rail == PausePages::back) nav.close_page();
+            editor.message.clear();
+            return {true};
+        }
+        if (row < 0) return {true};
+        if (nav.settings) {
+            if (row >= static_cast<int>(nav.items(nav.page).size())) return {true};
+            nav.inPage = true;
+            nav.rail = nav.page;
+            nav.selected[nav.page] = row;
+        } else {
+            nav.home = row;
+        }
+        action = nav.activate();
+    } else if (event.type == SDL_EVENT_KEY_DOWN) {
+        const auto key = event.key.scancode;
+        editor.message.clear();
+        if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB) {
+            const bool reverse = key == SDL_SCANCODE_UP || (key == SDL_SCANCODE_TAB && (event.key.mod & SDL_KMOD_SHIFT));
+            nav.move(reverse ? -1 : 1);
+        } else if (event.key.repeat) {
+            return {true};
+        } else if (key == SDL_SCANCODE_ESCAPE && nav.settings) {
+            nav.close_page();
+        } else if (key == SDL_SCANCODE_LEFT && nav.settings) {
+            nav.select_group(nav.page);
+        } else if (key == SDL_SCANCODE_RIGHT && nav.settings && nav.rail != PausePages::back) {
+            nav.inPage = true;
+        } else if (confirm) {
+            action = nav.activate();
+        } else if (key == SDL_SCANCODE_S && !nav.settings) {
+            nav.home = 1;
+            action = nav.activate();
+        } else if (key == SDL_SCANCODE_W) {
+            action = walkingBobRow;
+        } else {
+            const auto hotkey = std::ranges::find(settingKeys, key);
+            if (hotkey == settingKeys.end()) return {};
+            action = static_cast<int>(hotkey - settingKeys.begin());
+            if (action != 0 && action != leaveRow && action != controlsRow && !nav.reveal(action))
+                return {true}; // No local clock controls on an authoritative or fixed-time world.
+        }
+    } else {
+        return {};
+    }
+    if (action == resetRow) {
+        editor.resetPending = true;
+        editor.returnChoice = 0;
+    } else if (action == walkingBobRow) {
+        editor.open_choice(action, renderer, settings, fov);
+    } else if (action >= 0) {
+        return {true, settingKeys[static_cast<std::size_t>(action)]};
+    }
+    return {true};
+}
+
+inline PauseInput pause_input(SettingEditor &state, Renderer &renderer,
                               WorldSettings &settings, float &fov, const SDL_Event &event,
-                              bool standalone = false) {
+                              bool standalone = false, bool controls = false) {
     const bool pressed = event.type == SDL_EVENT_KEY_DOWN;
     if (pressed)
         state.mouseNavigation = false;
@@ -457,21 +618,27 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
     const bool confirm =
         key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER || key == SDL_SCANCODE_SPACE;
     if (state.returnChoice) {
+        const auto resolve = [&](bool yes) -> PauseInput {
+            state.returnChoice.reset();
+            if (state.trial) {
+                state.finish_trial(renderer.window(), settings, yes);
+                return {true};
+            }
+            if (state.resetPending) {
+                state.resetPending = false;
+                return {true, yes ? SDL_SCANCODE_DELETE : SDL_SCANCODE_UNKNOWN};
+            }
+            return {true, SDL_SCANCODE_UNKNOWN, yes};
+        };
         if (click) {
-            const int row = menu_hit(menu_layout(renderer, 2, settingsStep), renderer,
+            const int row = menu_hit(menu_layout(renderer, 2, dialogStep), renderer,
                                      event.button.x, event.button.y);
-            if (row >= 0) {
-                state.returnChoice.reset();
-                return {true, SDL_SCANCODE_UNKNOWN, row == 1};
-            }
+            if (row >= 0) return resolve(row == 1);
         } else if (pressed && !event.key.repeat) {
-            if (confirm || key == SDL_SCANCODE_Y) {
-                const bool leave = key == SDL_SCANCODE_Y || *state.returnChoice == 1;
-                state.returnChoice.reset();
-                return {true, SDL_SCANCODE_UNKNOWN, leave};
-            }
+            if (confirm || key == SDL_SCANCODE_Y)
+                return resolve(key == SDL_SCANCODE_Y || *state.returnChoice == 1);
             if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_N)
-                state.returnChoice.reset();
+                return resolve(false);
             else if (key == SDL_SCANCODE_TAB || key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN)
                 *state.returnChoice = 1 - *state.returnChoice;
         }
@@ -490,44 +657,57 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
             }
             if (key == SDL_SCANCODE_ESCAPE)
                 state.finish(renderer.window());
-            if (!event.key.repeat && (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER))
+            if (!event.key.repeat && (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER)) {
                 state.apply(renderer.window(), settings, fov);
+                state.prepare_trial(renderer, settings);
+            }
         }
         return {true};
     }
 
-    const auto layout = settings_layout(renderer, standalone);
-    const int rows = setting_rows(standalone);
+    const auto layout = state.pages.enabled
+        ? state.pages.layout(static_cast<float>(renderer.width()), static_cast<float>(renderer.height()))
+        : settings_layout(renderer, standalone, controls);
+    const int rows = layout.rows;
     if (state.dropdown.open()) {
-        const int count = choices(state.dropdown.row);
+        const int count = state.count(state.dropdown.row);
+        const auto pick = [&] {
+            state.pick(renderer.window(), settings, fov);
+            state.prepare_trial(renderer, settings);
+        };
         if (click || event.type == SDL_EVENT_MOUSE_MOTION) {
             const auto position =
                 drawable_pointer(renderer, click ? event.button.x : event.motion.x,
                                  click ? event.button.y : event.motion.y);
-            const int item =
-                DropdownLayout(layout, state.dropdown.row, count).hit(position.x, position.y);
+            const int item = state.list(layout).hit(position.x, position.y);
             if (item >= 0) {
                 state.dropdown.item = item;
                 if (click)
-                    state.pick(renderer.window(), settings, fov);
+                    pick();
             } else if (click)
                 state.dropdown.cancel();
+        } else if (event.type == SDL_EVENT_MOUSE_WHEEL && state.pages.enabled && event.wheel.y != 0.F) {
+            state.dropdown.move(event.wheel.y > 0.F ? -1 : 1, count);
         } else if (pressed) {
             if (key == SDL_SCANCODE_ESCAPE)
                 state.dropdown.cancel();
             else if (key == SDL_SCANCODE_TAB) {
                 state.dropdown.cancel();
                 const int offset = event.key.mod & SDL_KMOD_SHIFT ? -1 : 1;
-                state.focus = (state.focus + rows + offset) % rows;
+                if (state.pages.enabled) state.pages.move(offset);
+                else state.focus = (state.focus + rows + offset) % rows;
             } else if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN)
                 state.dropdown.move(key == SDL_SCANCODE_UP ? -1 : 1, count);
             else if (key == SDL_SCANCODE_HOME || key == SDL_SCANCODE_END)
                 state.dropdown.item = key == SDL_SCANCODE_HOME ? 0 : count - 1;
             else if (confirm && !event.key.repeat)
-                state.pick(renderer.window(), settings, fov);
+                pick();
         }
         return {true};
     }
+
+    if (state.pages.enabled)
+        return page_input(state, renderer, settings, fov, event, layout, confirm);
 
     if (click) {
         const int row = menu_hit(layout, renderer, event.button.x, event.button.y);
@@ -550,34 +730,97 @@ inline PauseInput pause_input(SettingEditor &state, const Renderer &renderer,
     return {};
 }
 
+inline void draw_settings_rail(DrawList &ui, const Renderer &renderer, const MenuLayout &body,
+                               const SettingEditor &editor) {
+    const auto &nav = editor.pages;
+    const float s = body.scale, rail = PausePages::railWidth * s, x = body.x - rail;
+    menu_sheet(ui, x, body.y, body.width() + rail, body.height(), s, true);
+    const auto rule = ui_neutral(.78F, .15F);
+    ui.rect(body.x, body.y + 16.F*s, s, body.height() - 32.F*s, rule);
+    ui.text(x + 22.F*s, body.y + 20.F*s, "Settings", 2.45F*s, menuMuted);
+    menu_text(ui, body, 22.F, 18.F, pauseCategories[nav.page], 2.7F, menuText);
+    ui.rect(body.left(), body.y + 58.F*s, body.right() - body.left(), s, rule);
+    int hover = -1;
+    if (editor.mouseNavigation && !editor.dropdown.open() && editor.field == EditField::none) {
+        float mx{}, my{};
+        SDL_GetMouseState(&mx, &my);
+        const auto point = drawable_pointer(renderer, mx, my);
+        hover = nav.rail_hit(body, point.x, point.y);
+    }
+    for (int i = 0; i <= PausePages::back; ++i) {
+        const auto label = i == PausePages::back ? std::string_view{"Back   Esc"} : pauseCategories[i];
+        const float top = body.rowTop(i), height = body.rowHeight();
+        const bool selected = i == nav.page;
+        const bool focused = i == hover || (hover < 0 && !nav.inPage && i == nav.rail);
+        if (selected || focused)
+            hud_rounded_fill(ui, x + 12.F*s, top, rail - 24.F*s, height, 6.F*s,
+                             focused ? ui_neutral(.56F,.38F) : ui_neutral(.48F,.18F));
+        if (selected)
+            ui.rect(x + 12.F*s, top + 8.F*s, 2.F*s, height - 16.F*s, menuAccent);
+        const float size = std::min(1.64F*s, (rail - 46.F*s) / std::max(1.F, ui.text_width(label, 1.F)));
+        ui.text(x + 23.F*s, top + (height - 8.F*size)*.5F, std::string(label), size,
+                selected || focused ? menuText : menuMuted);
+    }
+}
+
 inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::string &title,
                           std::string_view worldDate, const WorldSettings &settings,
                           const SettingEditor &editor, float fov, bool recording, unsigned markers,
-                          bool standalone = false) {
+                          bool standalone = false, bool controls = false) {
     if (editor.returnChoice) {
-        const auto confirm = menu_layout(renderer, 2, settingsStep);
+        const auto confirm = menu_layout(renderer, 2, dialogStep);
         const int hovered = menu_hover(confirm, renderer);
         const int focus = hovered >= 0 && editor.mouseNavigation ? hovered : *editor.returnChoice;
-        menu_panel(ui, confirm, standalone ? "Quit Dangerous Cavern?" : "Return to Main Menu?",
-                   "Progress in this world will be lost.");
-        menu_row(ui, confirm, 0, "No, stay here", "N", {}, {}, focus == 0);
-        menu_row(ui, confirm, 1, "Yes, leave world", "Y", {}, {}, focus == 1);
+        if (editor.trial) {
+            menu_panel(ui, confirm, "Keep this resolution?",
+                       "Restoring the previous size in " + std::to_string(editor.trial->remaining(SDL_GetTicks())) + " s");
+            menu_row(ui, confirm, 0, "Restore previous size", "N", {}, {}, focus == 0);
+            menu_row(ui, confirm, 1, "Keep this size", "Y", {}, {}, focus == 1);
+        } else if (editor.resetPending) {
+            menu_panel(ui, confirm, "Reset all preferences?", "Resets display, sound, controls and bindings. Saves are safe.");
+            menu_row(ui, confirm, 0, "Keep my preferences", "N", {}, {}, focus == 0);
+            menu_row(ui, confirm, 1, "Restore defaults", "Y", {}, {}, focus == 1);
+        } else {
+            menu_panel(ui, confirm, editor.pages.enabled ? "Leave game?" :
+                       standalone ? "Quit Dangerous Cavern?" : "Return to Main Menu?",
+                       editor.pages.online ? "Disconnect from the server." : editor.pages.enabled ?
+                       "This will end your current run." : "Progress in this world will be lost.");
+            menu_row(ui, confirm, 0, "No, stay here", "N", {}, {}, focus == 0);
+            menu_row(ui, confirm, 1, "Yes, leave world", "Y", {}, {}, focus == 1);
+        }
         return;
     }
-    const auto menu = settings_layout(renderer, standalone);
-    menu_panel(ui, menu, "Paused", title);
-    if (settings.showGameTime) {
+    const auto &nav = editor.pages;
+    const auto menu = nav.enabled
+        ? nav.layout(static_cast<float>(renderer.width()), static_cast<float>(renderer.height()))
+        : settings_layout(renderer, standalone, controls);
+    if (nav.enabled && nav.settings)
+        draw_settings_rail(ui, renderer, menu, editor);
+    else
+        menu_panel(ui, menu, nav.online ? "Game menu" : "Paused",
+                   nav.online ? "Multiplayer   /   The world is still running." : title);
+    if (!nav.settings && settings.showGameTime) {
         constexpr float dateSize = 2.F;
         const auto dateX = MenuLayout::panelWidth - 22.F - ui.text_width(worldDate, dateSize);
         menu_text(ui, menu, dateX, 24.F, worldDate, dateSize, menuAccent);
     }
     const int hovered = menu_hover(menu, renderer);
+    if (nav.enabled && !nav.settings) {
+        constexpr std::array names{"Resume", "Settings", "Controls", "Leave game"};
+        constexpr std::array keys{"Esc", "S", "K", "F8"};
+        const int focus = hovered >= 0 && editor.mouseNavigation ? hovered : nav.home;
+        for (int i = 0; i < PausePages::mainRows; ++i)
+            menu_row(ui, menu, i, names[i], keys[i], {}, {}, focus == i);
+        return;
+    }
     auto row = [&](int index, std::string_view label, std::string_view key, std::string value = {},
                    bool select = false) {
-        menu_row(ui, menu, index, label, key, value, {},
-                 (hovered >= 0 && editor.mouseNavigation && !editor.dropdown.open()
-                      ? hovered
-                      : editor.focus) == index,
+        const int position = nav.enabled ? nav.row_of(index) : index;
+        if (position < 0) return;
+        const bool hover = hovered >= 0 && editor.mouseNavigation && !editor.dropdown.open() &&
+                           editor.field == EditField::none;
+        const int focused = nav.enabled ? (nav.inPage ? nav.selected[nav.page] : -1) : editor.focus;
+        menu_row(ui, menu, position, label, key, value, {}, (hover ? hovered : focused) == position,
                  index == 0, select);
     };
     row(0, "Resume", "Esc");
@@ -608,48 +851,72 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     row(12, "Ambience volume", "0", volume(settings.sound.ambience));
     row(13, "Audio output", "F11", settings.sound.mono ? "Mono" : "Stereo");
     row(14, "Invert vertical look", "I", settings.invertY ? "On" : "Off");
+    row(mouseSensitivityRow, "Mouse sensitivity", "L",
+        editor.field == EditField::mouseSensitivity ? editor.input + "_"
+                                                    : std::to_string(settings.mouseSensitivity) + "%",
+        true);
+    row(stickSensitivityRow, "Stick sensitivity", "G",
+        editor.field == EditField::stickSensitivity ? editor.input + "_"
+                                                    : std::to_string(settings.stickSensitivity) + "%",
+        true);
     const auto aa = chosen(antialiasingRow, renderer, settings, fov);
     const auto actual = renderer.antialias_samples();
     auto aaLabel = choice_label(antialiasingRow, aa);
-    if (actual != (1 << aa))
+    if (nav.enabled)
+        aaLabel = actual == 1 ? "Off" : std::to_string(actual) + "x MSAA";
+    else if (actual != (1 << aa))
         aaLabel += actual == 1 ? " (off active)" : " (" + std::to_string(actual) + "x active)";
     row(antialiasingRow, "Anti-aliasing", "F2", std::move(aaLabel), true);
     row(showCoordinatesRow, "Show Coordinates", "C", settings.showCoordinates ? "On" : "Off");
     row(showGameTimeRow, "Show Game Time", "T", settings.showGameTime ? "On" : "Off");
-    row(18, standalone ? "Quit game" : "Return to Main Menu", "F8");
-    row(19, "Reset preferences", "Del");
+    row(20, standalone ? "Quit game" : "Return to Main Menu", "F8");
+    row(21, nav.enabled ? "Reset all preferences" : "Reset preferences", "Del");
     if (standalone)
         row(cavernHandednessRow, "Warrior mouse buttons", "H",
             settings.cavernWarriorLeftHanded ? "Left-handed" : "Right-handed");
+    if (standalone) row(heldDetailsRow, "Held item details", "V", settings.showHeldDetails ? "On":"Off");
+    if (standalone && controls) row(controlsRow, nav.enabled ? "Key bindings" : "Controls", "K");
+    if (nav.enabled)
+        row(walkingBobRow, "Walking bob", "W", std::string(walkingBobNames[static_cast<std::size_t>(settings.walkingBob)]), true);
 
     std::string hint = title == mode_name(WorldMode::mini)
                            ? "Mini stays four columns"
                            : "Distant terrain only; collision stays nearby";
+    if (nav.enabled) {
+        hint = "Left / Right switch columns    Enter selects    Esc goes back";
+        if (nav.page == 1)
+            hint = "Anti-aliasing shows the active mode supported by this device.";
+        if (nav.page == 5 && !nav.allowClock)
+            hint = nav.online ? "The server controls the time of day." : "Time of day is fixed in this area.";
+    }
     if (!editor.message.empty())
         hint = editor.message;
     else if (editor.field == EditField::renderDistance)
         hint = std::to_string(settings.renderDistance) + " m now | " + distance_range() +
                " | Enter / Esc";
+    else if (editor.field == EditField::mouseSensitivity || editor.field == EditField::stickSensitivity)
+        hint = sensitivity_range() + " | Enter to apply | Esc to cancel";
     else if (editor.field != EditField::none)
         hint = "Type a value | Enter to apply | Esc to cancel";
     else if (editor.dropdown.open())
         hint = "Up / Down to choose | Enter applies | Esc closes";
     const auto line = hint.size() > 68 ? hint.substr(0, 65) + "..." : hint;
-    menu_text(ui, menu, 22, MenuLayout::header + setting_rows(standalone) * settingsStep + 8, line, 1.3F,
+    menu_text(ui, menu, 22, MenuLayout::header + menu.rows * menu.step + 8, line, 1.3F,
               menuMuted);
 
     if (!editor.dropdown.open())
         return;
-    const auto list = DropdownLayout(menu, editor.dropdown.row, choices(editor.dropdown.row));
+    const auto list = editor.list(menu);
     const auto s = list.scale;
     menu_sheet(ui, list.x, list.y, list.width, list.height(), s, true);
-    const auto current = chosen(editor.dropdown.row, renderer, settings, fov);
+    const auto current = editor.current(editor.dropdown.row, renderer, settings, fov);
     for (int i = 0; i < list.rows; ++i) {
         const float y = list.rowTop(i);
         if (i == editor.dropdown.item)
             hud_rounded_fill(ui, list.x + 4 * s, y + 2 * s, list.width - 8 * s, list.step - 4 * s,
                              5 * s, {.26F, .33F, .45F, .84F});
-        ui.text(list.x + 14 * s, y + 6 * s, choice_label(editor.dropdown.row, i), 1.65F * s,
+        const int choice = editor.dropdown.row == antialiasingRow ? static_cast<int>(editor.samples.modes[i]) : i;
+        ui.text(list.x + 14 * s, y + 6 * s, choice_label(editor.dropdown.row, choice), 1.65F * s,
                 i == current ? menuAccent : menuText);
         if (i == current)
             ui.rect(list.x + list.width - 12 * s, y + 11 * s, 4 * s, 4 * s, menuAccent);

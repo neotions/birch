@@ -1,0 +1,255 @@
+{
+  "main": {
+    "id": "6c5284d6aa4bb4d8",
+    "type": "split",
+    "children": [
+      {
+        "id": "3561dc5be02839fa",
+        "type": "tabs",
+        "dimension": 46.015625,
+        "children": [
+          {
+            "id": "2d44aea36c3a2a3b",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "games/dangerous_cavern/LORE_THREAD.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "LORE_THREAD"
+            }
+          }
+        ]
+      },
+      {
+        "id": "be6f12b86709f694",
+        "type": "tabs",
+        "dimension": 53.98437499999999,
+        "children": [
+          {
+            "id": "b44394cdf57b020a",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "AGENTS-THREAD.MD",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "AGENTS-THREAD"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "3f1671909b7b878b",
+    "type": "split",
+    "children": [
+      {
+        "id": "cf54bea84f3a10c0",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "b069fc6323e542e6",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "bc875542f2b437f2",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "1c4d57636ef4a190",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "right": {
+    "id": "ff0804b176048aa4",
+    "type": "split",
+    "children": [
+      {
+        "id": "82d0f2ddd14606c6",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "83290bc21fd5217e",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "AGENTS-THREAD.MD",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "aa7f2b625d5fa36b",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "AGENTS-THREAD.MD",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "062ebaabbeae253a",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "f9386c1649dfa531",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "f6ef1ec8c7c1f40c",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "AGENTS-THREAD.MD",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "b44394cdf57b020a",
+  "lastOpenFiles": [
+    "artifacts/dc044/bank7.png",
+    "artifacts/dc044/stage/dangerous_cavern.exe",
+    "artifacts/dc044/stage/dangerous_cavern_accounts.exe",
+    "artifacts/dc044/045-loading.png",
+    "artifacts/dc044/045-class.png",
+    "artifacts/dc044/045-journal.png",
+    "artifacts/dc044/045-shop.png",
+    "artifacts/dc044/045-bag.png",
+    "artifacts/dc044/045-bank.png",
+    "artifacts/dc044/045-mouth.png",
+    "artifacts/dc044/045-title.png",
+    "artifacts/dc044/host045.stderr.log",
+    "artifacts/dc044/host045.stdout.log",
+    "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/textures/slate.png",
+    "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/textures/shingles.png",
+    "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/audio/music-woods-night.wav",
+    "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/audio/music-town-night.wav",
+    "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/art",
+    "artifacts/dc044/private.log",
+    "build/windows-release/cavern_campaign_network_tests.dir/Release/cavern_c.1674C6A0.tlog/link-cvtres.write.1.tlog",
+    "build/windows-release/cavern_campaign_network_tests.dir/Release/cavern_c.1674C6A0.tlog/link-cvtres.read.1.tlog",
+    "artifacts/dc044/previous-043/games/birch_demo/audio/README.md",
+    "artifacts/dc044/stage/games/birch_demo/audio/README.md",
+    "artifacts/dc044/stage/engine/assets/AUDIO_SOURCES.md",
+    "artifacts/dc044/stage/HOSTING.md",
+    "artifacts/dc044/extracted/games/birch_demo/audio/README.md",
+    "artifacts/dc044/extracted/engine/assets/AUDIO_SOURCES.md",
+    "artifacts/dc044/extracted/WORLD_DESIGN.md",
+    "artifacts/dc044/extracted/THIRD_PARTY_NOTICES.md",
+    "artifacts/dc044/extracted/README.md",
+    "artifacts/itch/Dangerous-Cavern-0.4.5-windows-x64/THIRD_PARTY_NOTICES.md",
+    "artifacts/itch/Dangerous-Cavern-0.4.5-windows-x64/WORLD_DESIGN.md",
+    "artifacts/itch/Dangerous-Cavern-0.4.5-windows-x64/README.md",
+    "artifacts/itch/Dangerous-Cavern-0.4.5-windows-x64/games/birch_demo/audio/README.md",
+    "artifacts/itch/Dangerous-Cavern-0.4.5-windows-x64/engine/assets/AUDIO_SOURCES.md",
+    "docs/DANGEROUS_CAVERN_0_4_5.md",
+    "games/dangerous_cavern/LORE_THREAD.md",
+    "AGENTS-THREAD.MD"
+  ]
+}

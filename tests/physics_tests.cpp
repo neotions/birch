@@ -141,6 +141,42 @@ void seams_wall_and_stairs() {
                 std::to_string(motor.position().x) + " y=" + std::to_string(motor.position().y) +
                 " vy=" + std::to_string(motor.velocity().y));
 }
+void swim_bank_clearance() {
+    PhysicsWorld world;
+    world.set_section_mesh(box({0, -2, -8}, {8, 1, 8}));
+    MotorConfig config;
+    config.flat_foot = true;
+    config.step_height = .42F;
+    const auto approach = [&](float reach, MotorMovementGuard guard = {}) {
+        CharacterMotor motor(world, config, {-1, 0, 0});
+        for (int i = 0; i < 150; ++i) {
+            const auto start = motor.position();
+            MotorMedium medium;
+            if (start.y < .3F) {
+                medium.speed_scale = .56F;
+                medium.vertical_target = 0.F;
+            }
+            if (start.y < .94F)
+                medium.bank_reach = std::max(0.F, reach - start.y);
+            motor.fixed_step({.direction = {1, 0, .5F}}, tick, guard, medium);
+            require(motor.position().y - start.y < .09F, "bank exit skips collision steps");
+            require(motor.position().y < 1.15F, "bank exit overshoots the landing");
+        }
+        return motor.position();
+    };
+    near(approach(0.F).y, 0, .01F, "no bank impulse by default");
+    near(approach(.8F).y, 0, .01F, "high wall stays out of reach");
+    const MotorMovementGuard guard{nullptr, [](void *, Vec3, Vec3 to, float) {
+                                      return to.x < 0.F;
+                                  }};
+    near(approach(1.2F, guard).y, 0, .01F, "bank beyond loaded terrain");
+    world.set_section_mesh(box({-2, 2.2F, -8}, {4, 3, 8}, {1, 0, 0}));
+    near(approach(1.2F).y, 0, .01F, "low roof over swimmer");
+    world.remove_section({1, 0, 0});
+    const auto feet = approach(1.2F);
+    require(feet.x > 0 && feet.z > 0, "diagonal swim crosses a reachable bank");
+    near(feet.y, 1, .04F, "diagonal swimmer lands on bank");
+}
 void oblique_world_step() {
     PhysicsWorld world;
     floor(world);
@@ -161,6 +197,16 @@ void oblique_world_step() {
         }
     }
     near(motor.position().y, 1.F / 3.F, .04F, "oblique walk reaches the tread");
+    const SectionCoord beam{2, 0, 0};
+    world.set_section_mesh(box({2, 2.F, -6}, {5, 2.3F, 6}, beam));
+    require(motor.teleport({0, 0, 0}), "reset under the beam");
+    advance(motor, 100, {{1, 0, 0}, false, true});
+    require(motor.position().x < 3 && motor.position().y < .05F,
+            "a low beam blocks a one-voxel climb");
+    world.remove_section(beam);
+    advance(motor, 35, {{1, 0, 0}, false});
+    require(motor.position().x > 3 && motor.position().y > .30F,
+            "the same held input crosses once the beam is gone");
     world.remove_section(ledge);
     world.set_section_mesh(box({3, 0, -6}, {12, 2.F / 3.F, 6}, ledge));
     require(motor.teleport({0, 0, 0}), "reset for two-voxel ledge");
@@ -472,6 +518,7 @@ int main() {
         floor_acceleration_braking();
         jump_and_buffer();
         seams_wall_and_stairs();
+        swim_bank_clearance();
         oblique_world_step();
         slope_limits();
         ceiling_and_camera();

@@ -33,7 +33,18 @@ struct AtmosphereLighting {
 struct LightingVolume {
     Aabb bounds{};
     float ambient = .08F;
-    std::array<PointLight, 2> lights{};
+    // Radius-zero entries have no cost in the fragment light loop. Surface,
+    // spell and held lights are independent of this local fixture budget.
+    std::array<PointLight, 8> lights{};
+    Vec3 hazeColor{};    // Display-space tint for fragments inside the volume.
+    float hazeDensity{}; // Inverse metres. Zero retains the world's normal fog.
+
+    // Optional static overhang. Sixteen evenly spaced cross-sections along Z
+    // give the leading edge X and upper surface Y in metres. Direct daylight
+    // and skylight fall away beneath the roof. Local light is independent.
+    struct RoofSample { float edgeX{}, topY{}; };
+    std::array<RoofSample,16> roof{};
+    float skyFalloff{}; // Penumbra depth in metres. Zero selects an enclosed volume.
 };
 
 } // namespace birch

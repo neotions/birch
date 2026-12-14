@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dangerous Cavern · 0.4.8 interface study</title>
+<style>
+@font-face{font-family:Brook;src:url("../web/fonts/atkinson-hyperlegible-next.ttf") format("truetype");font-weight:100 900}
+:root{color-scheme:dark;--text:#f4f7f8;--muted:#c2cdd2;--line:#d5e7ef30;--panel:#112027;--teal:#92dfc7;--focus:#d3e5ed}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:flex;flex-direction:column;isolation:isolate;color:var(--text);font:450 clamp(15px,min(1.24vw,1.96vh),21px)/1.32 Brook,Segoe UI,sans-serif;background:#071217}
+body:before,body:after{content:"";position:fixed;inset:0;z-index:-3;pointer-events:none}
+body:before{background:url(../games/dangerous_cavern/art/swallow.png) center/cover}
+body:after{z-index:-2;background:linear-gradient(#071317af,#09141c82 27%,#07152080 55%,#040f15db),radial-gradient(ellipse,#11263123,#020c13ab)}
+/* Move a single small grain tile behind the interface. The cards are opaque. */
+.grain{position:fixed;inset:-40px;pointer-events:none;z-index:-1;opacity:.027;animation:grain 1.35s steps(1,end) infinite}
+@keyframes grain{
+  0%{transform:translate(0,0)} 14%{transform:translate(-21px,12px)}
+  28%{transform:translate(18px,28px)} 42%{transform:translate(26px,-17px)}
+  57%{transform:translate(4px,13px)} 71%{transform:translate(-24px,-31px)}
+  85%{transform:translate(-12px,27px)}
+}
+body.reduce .grain{animation:none}
+body.reduce .weapon{transition:none}
+/* Abstract light from the Upfall. Keep all texture behind the cards. */
+body[data-scene=classes]:before{background:radial-gradient(ellipse at 18% 33%,#242546,transparent 59%),radial-gradient(ellipse at 89% 78%,#0b3041,transparent 57%),#0a1220}
+body[data-scene=classes]:after{background:radial-gradient(ellipse at 50% 46%,#07111f17 14%,#09101b24 58%,#04091257);z-index:-1}
+#undertow{position:fixed;inset:-4%;width:108%;height:108%;z-index:-2;pointer-events:none;image-rendering:pixelated;animation:undertow 28s ease-in-out infinite alternate}
+body:not([data-scene=classes]) #undertow{display:none}
+@keyframes undertow{from{transform:translate(-.6%,1.6%);opacity:.77}to{transform:translate(.7%,-1.7%);opacity:1}}
+body.reduce #undertow{animation:none}
+body[data-scene=pause]:before{background-image:url(images/knockwater-cave/fishery.png)}
+/* Use direct image URLs so the embedded edition stays within CSS variable limits. */
+body[data-location=Orb]:not([data-scene=classes]):before,#return{background-image:url(images/birch-brook-landing.png);background-position:center;background-size:cover}
+body[data-location=Matter]:not([data-scene=classes]):before,#return[data-trip=Matter]{background-image:url(images/knockwater-cave/upfall.png);background-position:28% center}
+button,select{font:inherit;cursor:pointer;color:inherit;background:none;border:0;padding:0}
+button,select,a{touch-action:manipulation}
+button:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:4px}
+button:disabled{cursor:default;color:#bacac7;background:#283e42;box-shadow:none}
+button{transition:color .18s,background-color .18s,box-shadow .18s,border-color .18s}
+h1,h2,h3,p,fieldset{margin:0}
+h1,h2{font:650 2.86em/1.12 Brook,Segoe UI,sans-serif;letter-spacing:-.028em}
+h1{text-shadow:0 2px 9px #0007}
+h2{font-size:1.96em}
+h3{font-weight:590;font-size:1.23em}
+small,.tag,.eyebrow{font-size:.77em;font-weight:620;letter-spacing:.135em;text-transform:uppercase}
+.tag,.eyebrow{color:#cfdee5}
+small{color:var(--muted)}
+.top,footer{display:flex;align-items:center;justify-content:space-between;gap:1em;padding:0 3.7vw}
+.top{min-height:4.35em;justify-content:flex-end}
+nav{display:flex;gap:.35em;background:#091317bc;padding:.24em;border:1px solid #c2d3dc36;border-radius:5px}
+nav button{display:flex;align-items:center;gap:.5em;justify-content:center;padding:.48em 1em;color:#d4dedb;border-radius:2px;font-size:.94em}
+nav button svg{width:1.08em;height:1.08em}
+nav button[aria-current=page],nav button:hover,.rail button[aria-pressed=true]{background:#36454c;color:#fff}
+main{width:min(92vw,67em);margin:auto;padding:1.1em 0 1em}
+footer{min-height:3em;font-size:.85em;color:#c5d2ce}
+footer span:last-child{opacity:.84}
+.hero{text-align:center;margin-bottom:1.5em}
+.hero p{margin-top:.52em;text-shadow:0 2px 5px #020806;color:#e0e8eb;font-size:1.04em}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:1.13em}
+.pane,.card{position:relative;border:1px solid #587077;background:var(--panel);box-shadow:0 .9em 2em #0004;border-radius:6px}
+.choice{min-width:0;display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:.95em}
+.card{display:flex;flex-direction:column;flex:1;border-color:color-mix(in srgb,var(--tint) 66%,var(--panel));min-width:0;padding-top:1.23em;transition:border-color .18s,box-shadow .18s}
+.choice:hover .card{border-color:var(--tint)}
+.choice[aria-pressed=true] .card{border-color:var(--tint);box-shadow:0 0 0 1px var(--tint),0 .9em 2em #0004}
+.choice:focus-visible{outline:none}
+.choice:focus-visible .card{outline:2px solid #b2dce7;outline-offset:5px}
+.model-stage{position:relative;display:grid;place-items:center;height:10.6em}
+.weapon{width:90%;height:95%;position:absolute;z-index:1;filter:drop-shadow(0 .45em .42em #04091288);transition:transform .32s ease}
+.choice .weapon{height:100%;filter:drop-shadow(0 .45em .36em #0009)}
+.choice[aria-pressed=true] .weapon{transform:translateY(-.18em) scale(1.06);filter:drop-shadow(0 .5em .4em #020812af) drop-shadow(0 0 .72em color-mix(in srgb,var(--tint) 38%,transparent))}
+.corner{width:1.33em;height:1.33em;position:absolute;right:1.05em;top:1.05em;border:1px solid #c3d9df66;border-radius:50%;display:grid;place-items:center}
+[aria-pressed=true] .corner{background:var(--tint);border-color:var(--tint);color:var(--panel)}
+[aria-pressed=true] .corner:before{content:"";width:.53em;height:.28em;border-bottom:2px solid;border-left:2px solid;transform:translateY(-.07em) rotate(-45deg)}
+.kit{text-align:center;display:block}
+.title{font-size:1.74em;font-weight:630;line-height:1.12;letter-spacing:-.015em;display:block}
+.kit small{color:var(--tint);display:block;margin-top:.52em}
+.rules{display:grid;margin:.93em 1.35em 1.27em;gap:.74em}
+.rule{display:grid;align-items:start;grid-template-columns:1.68em 1fr;text-align:left;gap:.69em;border-top:1px solid var(--line);padding-top:.8em}
+.key{display:inline-grid;place-items:center;min-width:1.86em;height:1.86em;line-height:1.28;font-size:.85em;font-weight:640;background:#0002;border:1px solid #cadad36b;border-bottom-width:2px;border-radius:4px;color:var(--text)}
+.rule strong{font-size:1.04em;font-weight:620}
+.pane .rule+.rule{margin-top:.76em}
+.slot+.copy{margin-top:.55em}
+.aura{filter:drop-shadow(0 0 12px #6ee4ce80)}
+.tile .aura{filter:drop-shadow(0 0 5px #6ee4ce45)}
+.matter{filter:drop-shadow(0 0 13px #9571ff99)}
+.tile .matter{filter:drop-shadow(0 0 6px #8564ed85)}
+.teleports .slot{padding:.56em 0}
+.teleports span{display:grid;text-align:left;gap:.08em}
+.teleports small{letter-spacing:.025em;text-transform:none;font-weight:450;color:#9db1be}
+.rule span span{display:block;margin-top:.2em;font-size:.93em;line-height:1.27;color:var(--muted)}
+.rule em{font-size:.78em;font-weight:480;font-style:normal;margin-left:.46em;color:var(--tint);white-space:nowrap}
+.actions{display:flex;gap:1.5em;align-items:center;justify-content:center;margin-top:1.5em}
+.primary,.secondary{display:inline-flex;align-items:center;justify-content:center;min-height:2.92em;font-weight:640;padding:0 1.45em;border-radius:4px}
+.primary{min-width:13.8em;color:#232017;background:linear-gradient(#f8dca0,#d9ac64);border:1px solid #ffe7b7;box-shadow:inset 0 0 0 3px #7c592526,0 .5em 1em #0002}
+.primary:hover:enabled{background:#ffe5b0;box-shadow:0 0 1.5em #ffbf5738}
+.primary svg{height:.95em;width:1.3em;margin-left:.9em}
+.secondary{border:1px solid var(--line);color:var(--text)}
+.secondary:hover,.rail button:hover,.tile:hover{background-color:#dce9f310;color:var(--text);border-color:var(--focus)}
+.screenhead{display:flex;align-items:end;justify-content:space-between;margin:0 .13em 1.3em;gap:1em;flex-wrap:wrap}
+.screenhead h1{margin-top:.09em}
+.pane{padding:1.8em;--tint:var(--teal)}
+.split{display:grid;grid-template-columns:1.4fr 1fr;gap:1.2em}
+.stack{display:flex;flex-direction:column;gap:1.15em}
+.between,.slot{display:flex;align-items:center;justify-content:space-between;gap:.7em}
+.copy,.slot{color:var(--muted)}
+.slot{border-bottom:1px solid var(--line);padding:.78em 0}
+.slot:last-child{border:0}
+.slot b{color:var(--text);font-weight:540}
+.slot b,.money,time,.number{font-variant-numeric:tabular-nums}
+.money{display:flex;align-items:center;gap:.45em;color:var(--text);font-weight:650}
+.coin{width:.94em;height:.94em;border:2px solid #d9a349;box-shadow:inset 0 0 0 2px #936528;background:#f8d064;transform:rotate(45deg)}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:.51em}
+.tile{border:1px solid #bacdbd40;position:relative;aspect-ratio:1;display:grid;place-items:center;background:#07181ccc;border-radius:4px}
+.tile[aria-pressed=true]{background:#24343e;box-shadow:inset 0 0 0 1px var(--focus);border-color:var(--focus)}
+.tile .weapon{width:85%;height:85%}
+.number{position:absolute;bottom:3%;right:10%;font-size:.87em;font-weight:650;color:#fff;text-shadow:0 0 4px #000;z-index:2}
+.inspect{text-align:center;display:flex;flex-direction:column;align-items:stretch;gap:.85em}
+.inspect h2{margin-top:-.22em}
+.inspect .copy{margin:0 auto;max-width:28ch}
+.inspect .model-stage{height:10em}
+.inspect .primary,.inspect .secondary{width:100%;margin-top:auto}
+.pool{display:flex;align-items:center;gap:.8em}
+.pool .ribbon{width:min(7.5em,18vw);height:.56em}
+.ribbon{height:.4em;background:#021218;border-radius:2px;overflow:hidden}
+.ribbon i{height:100%;display:block;background:#adccde}
+.narrow{max-width:53em;margin:auto}
+.pause{display:grid;grid-template-columns:14.8em 1fr;min-height:23em;gap:1.2em}
+.rail{display:flex;flex-direction:column;gap:.2em;font-size:.97em}
+.rail button{color:#d2dbd6;text-align:left;padding:.72em .9em;border-radius:3px}
+.rail button[aria-pressed=true]{box-shadow:inset 3px 0 var(--focus)}
+.options{border-left:1px solid var(--line);padding-left:1.7em}
+.options h2{font-size:1.5em;padding-bottom:.65em}
+select{color:var(--text);background:#13242a;border:1px solid #738782;border-radius:3px;padding:.32em .65em;min-width:10em}
+.options .slot{padding:.39em 0}
+.options .copy{font-size:.93em;margin-top:1.4em;color:#b6c8c5}
+#return{border:0;position:fixed;inset:0;max-width:none;max-height:none;margin:0;width:100%;height:100%;background-color:#07161c;color:var(--text);text-align:center;padding:0;isolation:isolate}
+#return[open]{display:grid;place-items:center}
+#return::backdrop{background:#071317}
+#return:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#07131719,#081818a1)}
+#return>div{animation:arrive 2.6s ease both;display:grid;justify-items:center;gap:1.3em}
+#return:after{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;animation:veil 2.6s ease both;background:radial-gradient(ellipse,#e1fff4,#5dc7ae 85%)}
+#return .orb{position:absolute;animation:cast 1.95s ease-in both;display:grid;place-items:center;inset:0;background:#081620;z-index:2;pointer-events:none}
+#return .orb svg{height:32vh;filter:drop-shadow(0 0 3em #4df7ef);animation:gather 1.6s ease-in both}
+#return .orb:before,#return .orb:after{content:"";position:absolute;width:min(70vw,55vh);aspect-ratio:1;border-radius:50%;border:2px dotted #9dfae0;box-shadow:0 0 22px #4befce66,inset 0 0 28px #8fffde40;animation:circle 1.6s ease-in both}
+#return .orb:after{width:min(61vw,48vh);border:1px solid #a8ebd7;animation-delay:.16s}
+@keyframes circle{from{opacity:0;transform:scale(1.16)}40%{opacity:.8}to{opacity:1;transform:rotate(50deg) scale(.55)}}
+#return h1{font-size:4em}
+#return[data-trip=Matter]:before{background:linear-gradient(90deg,transparent 28%,#060c20b8 74%,#080f1c26)}
+#return[data-trip=Matter]>div{margin-left:33%;text-shadow:0 2px 10px #0f123a}
+#return[data-trip=Matter]:after{background:radial-gradient(ellipse,#fffaff,#bdb9ff 45%,#6655c8);animation-duration:1.85s;animation-delay:.55s}
+#return[data-trip=Matter] .orb{background:radial-gradient(ellipse at center,#332455,#090f20 65%);overflow:hidden}
+#return[data-trip=Matter] .orb:before,#return[data-trip=Matter] .orb:after{content:none}
+#return[data-trip=Matter] .orb svg{filter:drop-shadow(0 0 2em #8965ff);animation-name:rise}
+#return .orb i{position:absolute;bottom:-1em;width:.55em;aspect-ratio:1;background:#c3ecff;box-shadow:0 0 .8em #94acff;animation:upstream 1.5s ease-in both}
+@keyframes upstream{from{transform:translateY(0)}to{transform:translateY(-115vh)}}
+@keyframes rise{from{transform:translateY(.85em) scale(.75)}to{transform:translateY(-.5em) scale(1.45);filter:drop-shadow(0 0 3em #b89eff) brightness(2.4)}}
+@keyframes cast{0%,70%{opacity:1}100%{opacity:0}}
+@keyframes gather{0%{transform:scale(.6) rotate(-12deg)}100%{transform:scale(1.35) rotate(26deg);filter:drop-shadow(0 0 4em #76fedd) brightness(2.1)}}
+@keyframes veil{0%,20%,100%{opacity:0}55%,64%{opacity:1}}
+@keyframes arrive{0%,55%{opacity:0;transform:translateY(1rem)}100%{opacity:1;transform:none}}
+#return.reduce>div{animation:none}#return.reduce:after,#return.reduce .orb{display:none}
+@media(prefers-reduced-motion:reduce){.grain,#undertow{animation:none}*{transition:none!important}#return>div{animation:none}#return:after,#return .orb{display:none}}
+@media(max-height:790px) and (min-width:901px){
+  .top{min-height:3.65em}main{padding:.6em 0}.hero{margin-bottom:1.08em}.model-stage{height:9.3em}h1{font-size:2.4em}
+  .rules{margin:.8em 1.2em 1.12em}.actions{margin-top:1.18em}.screenhead{margin-bottom:.85em}
+  .pane{padding:1.4em}.stack{gap:.96em}.tiles{grid-template-columns:repeat(5,1fr)}.slot{padding:.63em 0}
+}
+@media(max-width:1020px){.rules{margin:1em}.rule{gap:.44em}.cards{gap:.84em}.rule em{display:block;margin:0}.pause{grid-template-columns:12.6em 1fr}}
+@media(max-width:820px){
+  #return[data-trip=Matter]{background-position:15% center}
+  #return[data-trip=Matter]:before{background:linear-gradient(transparent 28%,#050b1ab8 96%)}
+  #return[data-trip=Matter]>div{margin:0 0 12vh;align-self:end}
+  #return h1{font-size:3em}
+  .top{flex-direction:column;gap:.8em;padding-top:1em}main{width:min(93vw,40em);padding:1.5em 0}
+  .cards,.split,.pause{grid-template-columns:1fr}
+  .cards{gap:1.6em}.choice{gap:.6em}.choice .model-stage{height:7.5em}
+  .card{padding-top:.95em}.title{font-size:1.45em}.kit small{font-size:.72em;letter-spacing:.07em}
+  .card .rules{grid-template-columns:1fr 1fr;gap:1em}.corner{right:.9em;top:.9em}
+  .rail{display:grid;grid-template-columns:1fr 1fr}.options{border:0;padding:0}footer{flex-wrap:wrap;justify-content:center;padding:1em}
+  h1{font-size:2.25em}nav button{padding:.55em .74em}.hero p{font-size:1em}.pane{padding:1.25em}
+}
+@media(max-width:540px){
+  nav button{padding:.5em .66em}nav button svg{display:none}.card .rules{grid-template-columns:1fr;gap:.7em;margin:.9em 1.2em}
+  .hero p{font-size:.95em}.rules{margin:.9em .6em}.rule{font-size:.92em}.title{font-size:1.3em}
+  .rail button{padding:.6em}.corner{right:.54em;top:.57em;width:1.1em;height:1.1em}
+  .slot select{min-width:7em;max-width:10em}.tile{aspect-ratio:.86}.screenhead h1{font-size:1.94em}
+}
+</style>
+</head>
+<body>
+<canvas id="undertow" width="480" height="300" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+<header class="top">
+  <nav aria-label="Preview screens"></nav>
+</header>
+<main id="view"></main>
+<footer><span>0.4.8 &nbsp; / &nbsp; Interface study</span><span id="hint"></span></footer>
+<dialog id="return" aria-labelledby="place">
+  <div><span class="eyebrow">Home</span><h1 id="place">Birch Brook</h1><button class="primary" id="resume">Back to Bag</button></div>
+  <section class="orb" aria-hidden="true"></section>
+</dialog>
+<script>
+// Offline study. No game files, storage, network requests or accounts are modified.
+const $=s=>document.querySelector(s), view=$('#view'), travel=$('#return');
+const screens=['Classes','Bag','Stats','Pause'];
+const paths=[
+ 'M2 5h5v14H2zM10 2h5v17h-5zM18 5h4v14h-4z',
+ 'M4 9h16v12H4zM8 9V6a4 4 0 0 1 8 0v3M4 14h16M12 13v3',
+ 'M4 20V11H8V20ZM10 20V4h4v16ZM16 20v-8h4v8Z',
+ 'M7 4v16m3-16v16m5-16v16m3-16v16'
+];
+function icon(d){return `<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><path d="${d}"/></svg>`}
+const go=icon('M2 12h19m-7-7 7 7-7 7');
+const classes=[
+ {name:'Ranger',weapon:'Bow',resource:'Focus',health:110,tint:'#a2dfad',
+ r:'Bullseye',rText:'Fire a swift, straight arrow for a guaranteed critical hit.',e:'Impact Bomb',eText:'Burst on contact and damage nearby enemies.',cost:30,rTime:9,eTime:12},
+ {name:'Mage',weapon:'Wand',resource:'Flux',health:100,tint:'#ceb0ff',
+ r:'Flux Stun',rText:'Block an incoming hit and stun the attacker for one second.',e:'Flux Bomb',eText:'Land a glowing orb that bursts in a circle of magic.',cost:35,rTime:12,eTime:16},
+ {name:'Warrior',weapon:'Sword',resource:'Stamina',health:121,tint:'#f6bb86',
+ r:'Special Attack',rText:'Land a critical strike that grows stronger with Stamina.',e:'Stun Bomb',eText:'Stop ordinary enemies in their tracks for two seconds.',cost:30,rTime:8,eTime:14}
+];
+// Weapon silhouettes follow app/dangerous_item_visual.hpp in millimetres.
+// Each box stores its centre and size. The SVG projection is only for this study.
+const brass='#d3a059',iron='#91afbd',wood='#824723',edge='#d8e5ed',linen='#654737';
+const gilt='#e8a845';
+const scimitarProfile=[
+ [218,-62,62], [276,-65,73], [326,-67,86], [372,-68,101], [414,-68,118],
+ [452,-66,139], [487,-61,162], [518,-53,188], [546,-42,214], [571,-29,238],
+ [594,-14,261], [611,2,279], [622,18,254], [633,33,227], [645,49,201],
+ [679,67,198], [711,88,195], [741,110,192], [769,132,189], [794,152,186],
+ [816,167,183]
+];
+// A sliver of the Upfall between two dark shores. The five fragments
+// follow the same broken ring as the pieces under the Hart's ribs.
+function strangeMatter(){
+ const boxes=[];
+ const stone=['#31234f','#342454','#463078','#51398c','#6146a7','#8e71ed'];
+ const light=['#8764e5','#9f7bff','#ae94ff','#c2acff','#dcd0ff','#c5b0ff','#b497ff','#a080fa','#9171e6'];
+ for(let row=-5;row<=5;row++){
+   const y=row*17,r=[91,90,83,72,56,32][Math.abs(row)];
+   const width=[27,30,45,48,64,80,98,92,68][row+4];
+   boxes.push([0,y,0,2*r,17,r*1.18,stone[(row+5)>>1]]);
+   if(!width)continue;
+   const x=[-3,0,-4,0,-4,-7,-2,6,7][row+4];
+   boxes.push([x,y,47,width+38,17,44,'#7149cc'],[x,y,66,width+12,17,20,'#cba4ff'],
+              [x,y,77,width,17,10,light[row+4]]);
+ }
+ // Lake above, a birch hanging below it, glints rising out of the pool.
+ boxes.push([5,59,81,83,13,11,'#548de7'],[3,51,84,93,5,10,'#a3faff'],
+  [13,34,87,7,29,9,'#412a63'],[11,28,90,38,11,11,'#523977'],
+  [11,18,90,26,10,11,'#382561'],[11,10,90,13,7,11,'#35205b'],
+  [-22,42,87,13,15,8,'#fcf4ff'],[-31,45,87,6,10,7,'#f1d9ff'],
+  [-2,-11,87,8,8,8,'#ffffff'],[2,-32,87,7,7,7,'#b2ffff'],
+  [-2,-48,87,6,6,6,'#efffff'],[-3,-64,87,26,6,9,'#85dfff']);
+ for(const [x,y,z,size] of [[-86,76,5,23],[46,103,3,19],[99,22,29,22],[61,-89,0,24],[-97,-48,15,18]]){
+   boxes.push([x,y,z,size,1.45*size,size,'#7654c6'],
+    [x,y+.33*size,z+size*.55,size,.75*size,6,'#d7bfff'],
+    [x,y-.85*size,z,.57*size,.36*size,.7*size,'#503394']);
+ }
+ return boxes;
+}
+const models={
+ Matter:strangeMatter(),
+ Wand:[[0,80,0,49,220,46,wood],[0,210,0,57,40,54,brass],[0,312,0,32,164,36,'#9963dc'],[0,413,0,77,38,61,'#bd81fa'],[0,454,0,45,44,44,'#efe2ff'],[0,488,0,24,24,22,'#fff6ff']],
+ Sword:[[0,-26,0,80,40,62,brass],[0,45,0,50,125,50,linen],[0,116,0,210,42,65,brass],[0,335,0,96,420,35,iron],[-52,320,0,14,380,27,edge],[52,320,0,14,380,27,edge],[0,566,0,65,47,32,edge],[0,598,0,39,27,21,edge]],
+ Scimitar:[
+  [0,-46,0,76,44,64,'#ffc72e'],[0,-11,0,64,26,56,gilt],
+  [0,49,0,52,94,48,'#42211a'],[0,118,0,180,48,76,'#ffc72e'],
+  [-91,130,0,32,48,68,gilt],[91,106,0,32,48,68,gilt],[0,148,0,141,13,56,'#ba6e14'],
+  ...scimitarProfile.flatMap(([top,left,right],i)=>{
+   const base=i?scimitarProfile[i-1][0]:154;
+   const bevel=left+Math.floor((right-left)/6),back=right-Math.floor((right-left)/5);
+   const strip=(a,b,depth,tint)=>[(a+b)/2,(base+top)/2,0,b-a,top-base,depth,tint];
+   return [strip(left,bevel,26,'#fafaf0'),strip(bevel,back,46,'#adada8'),strip(back,right,38,'#52524f')];
+  })],
+ Bow:[[0,0,-131,9,868,9,'#e9d8b5'],[0,0,0,58,170,74,linen],...[-1,1].flatMap(s=>[
+  [0,120*s,27,68,120,77,brass],[0,245*s,-24,45,210,82,'#ab622d'],[0,361*s,-61,35,115,105,'#df8642'],[0,433*s,-107,36,77,63,brass]])],
+ Orb:[...[-3,-2,-1,0,1,2,3].flatMap(j=>{
+  const l=[204,186,146,84][Math.abs(j)],y=j*29;
+  const glow=['#337491','#2bafaf','#38dcd0','#73f6de','#a7ffec','#78f4dd','#52cbbf'][j+3];
+  return [[0,y,0,l,29,l*.45,'#258d91'],[0,y,0,l*.8,29,l*.8,'#3ecebe'],[0,y,0,l*.44,29,l,glow]];
+ }),[-27,33,101,29,30,18,'#f7fff7'],
+ ...[-1,1].flatMap(s=>[[0,s*124,0,83,18,43,brass],[s*65,s*109,0,50,20,41,brass],[s*97,s*85,0,30,32,37,brass],[s*119,s*53,0,23,42,35,brass],[s*130,s*2,0,18,65,33,brass],[s*118,-48*s,0,20,36,33,brass],[0,s*134,0,24,25,45,'#ffdd8b']])],
+ Torch:[[0,117,0,66,290,65,wood],[0,237,0,71,69,71,brass],[0,306,0,95,115,94,linen],[0,350,0,106,39,101,'#422c21'],[0,395,0,81,63,69,'#ff911b'],[-10,443,10,48,53,49,'#ffcd42'],[7,479,0,32,25,32,'#fff6aa']],
+ Healing:[[0,54,0,178,160,128,'#79a6a3'],[0,42,4,172,87,135,'#4cda65'],[0,146,0,112,48,96,'#c1e6cd'],[0,180,0,65,57,64,'#92c4b6'],[0,218,0,70,33,69,brass],[-70,86,66,13,75,12,'#effff8']],
+ Trout:[[0,0,0,168,73,42,'#6ebd9f'],[0,32,0,120,28,47,'#488772'],[8,-35,0,134,22,36,'#e2d3b3'],[-94,0,0,39,33,25,'#5f9389'],[-120,0,0,26,76,23,'#538979'],[64,16,22,17,17,9,'#071519'],[-16,-16,26,49,22,12,'#c48346']],
+ Timber:[[-18,0,0,58,200,65,wood],[45,24,0,57,200,58,'#ae692f'],[7,-9,60,56,205,58,'#75401c'],[9,0,24,132,32,129,brass]]
+};
+// The camera sees -X, +Y, +Z. Reflect X once so larger coordinates on
+// every axis are nearer. Split faces at actual box planes where needed.
+function paintOrder(faces){
+ if(!faces.length)return [];
+ let axis,plane,best=Infinity;
+ for(const f of faces){
+   const a=f.axis,p=f.hi[a];
+   let splits=0;
+   for(const g of faces)if(g.lo[a]<p&&g.hi[a]>p)++splits;
+   if(splits<best){axis=a;plane=p;best=splits}
+   if(!splits)break;
+ }
+ const far=[],on=[],near=[];
+ for(const f of faces){
+   if(f.axis===axis&&f.hi[axis]===plane)on.push(f);
+   else if(f.lo[axis]>=plane)near.push(f);
+   else {
+     // Underpaint the whole crossing face to avoid a hairline where SVG
+     // antialiases the cut. Only the nearer half can cover the divider.
+     far.push(f);
+     if(f.hi[axis]>plane){
+       const lo=f.lo.slice();
+       lo[axis]=plane;
+       near.push({...f,lo});
+     }
+   }
+ }
+ return [...paintOrder(far),...on,...paintOrder(near)];
+}
+const modelArt=new Map();
+function model(name){
+ if(modelArt.has(name))return modelArt.get(name);
+ const bow=name==='Bow',orb=name==='Orb',matter=name==='Matter',angle=matter ? .04 : orb?-.13:name==='Trout'?-.22:bow?-.47:.56;
+ const yaw=matter ? .18 : bow?1.18:.45,c=Math.cos(yaw),s=Math.sin(yaw),ca=Math.cos(angle),sa=Math.sin(angle);
+ const project=([x,y,z])=>{
+   const h=-c*x+s*z,d=c*z+s*x,v=.97*y-.23*d;
+   return [h*ca+v*sa,h*sa-v*ca];
+ };
+ const faces=[];
+ for(const [x,y,z,w,h,d,fill] of models[name]){
+   const hi=[-x+w/2,y+h/2,z+d/2];
+   for(const axis of [0,1,2]){
+     const lo=[-x-w/2,y-h/2,z-d/2],k=[.7,1.29,1][axis];
+     lo[axis]=hi[axis];
+     const color='rgb('+fill.match(/\w\w/g).map(x=>Math.min(255,Math.round(parseInt(x,16)*k))).join(',')+')';
+     faces.push({axis,lo,hi,color});
+   }
+ }
+ let bounds=[Infinity,Infinity,-Infinity,-Infinity];
+ const polygons=paintOrder(faces).map(({axis,lo,hi,color})=>{
+   const p=lo.slice(),q=lo.slice(),u=(axis+1)%3,v=(axis+2)%3;
+   p[u]=hi[u];q[v]=hi[v];
+   const points=[lo,p,hi,q].map(project);
+   for(const [a,b] of points)bounds=[Math.min(bounds[0],a),Math.min(bounds[1],b),Math.max(bounds[2],a),Math.max(bounds[3],b)];
+   const poly=points.map(([a,b])=>a.toFixed(5)+','+b.toFixed(5)).join(' ');
+   return `<polygon points="${poly}" fill="${color}" stroke="${color}" stroke-width=".55"/>`;
+ }).join('');
+ const [l,t,r,b]=bounds,span=Math.max(b-t,r-l),cx=(l+r)/2,cy=(t+b)/2;
+ const scale=137/span,center=`translate(115 80) scale(${scale}) translate(${-cx} ${-cy})`;
+ const svg=`<svg aria-hidden="true" class="weapon${matter?' matter':orb?' aura':''}" viewBox="${orb||matter||['Healing','Trout','Timber','Scimitar'].includes(name)?'33 0 164 160':'0 0 230 160'}" overflow="visible"><g transform="${center}">${polygons}</g></svg>`;
+ modelArt.set(name,svg);
+ return svg;
+}
+function art(name){return `<span class="model-stage">${model(name)}</span>`}
+// A small, static light field moves as a single layer. Short horizontal
+// fragments echo the broken violet reflection in the Upfall study.
+function paintUpfall(){
+ const canvas=$('#undertow'),ctx=canvas.getContext('2d');
+ if(!ctx)return;
+ const w=canvas.width,h=canvas.height;
+ let seed=4817;
+ const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const data=ctx.createImageData(w,h);
+ const curve=n=>Math.exp(-n*n);
+ const wave=(x,y)=>Math.sin(5*x+7*y)+.46*Math.sin(17*x-9*y)+.26*Math.sin(26*x+23*y);
+ for(let y=0;y<h;y++){
+   const v=y/h, row=Math.floor(y/3)/100;
+   const step=(random()-.5)*.027,split=(random()-.5)*.13;
+   for(let x=0;x<w;x++){
+     const u=x/w;
+     const wobble=.047*wave(u,row)+step;
+     const left=u+.23*v+wobble-.29,right=1-u-.18*v+wobble-.07;
+     const violet=curve(left*5.6)*(.7+.3*wave(u*2,v*.8));
+     const blue=curve(right*4.9)*(.76+.26*wave(u,v));
+     const glint=curve((left+split)*17)*(.23+.77*random())*.43;
+     const glint2=curve((right+split)*19)*(.34+.66*random())*.29;
+     const a=Math.max(0,violet+glint),b=Math.max(0,blue+glint2);
+     const n=(random()-.5)*.018;
+     const i=(x+y*w)*4;
+     data.data[i]=120*a+27*b;
+     data.data[i+1]=95*a+137*b;
+     data.data[i+2]=230*a+184*b;
+     data.data[i+3]=255*Math.max(0,Math.min(.43,.055+.18*(a+b)+n));
+   }
+ }
+ ctx.putImageData(data,0,0);
+}
+paintUpfall();
+function makeGrain(){
+ const tile=document.createElement('canvas');
+ tile.width=tile.height=192;
+ const ctx=tile.getContext('2d');
+ if(!ctx)return;
+ const noise=ctx.createImageData(tile.width,tile.height);
+ for(let i=0;i<noise.data.length;i+=4){
+   const value=Math.floor(Math.random()*256);
+   noise.data[i]=noise.data[i+1]=noise.data[i+2]=value;
+   noise.data[i+3]=255;
+ }
+ ctx.putImageData(noise,0,0);
+ $('.grain').style.backgroundImage='url("'+tile.toDataURL()+'")';
+}
+makeGrain();
+let hero=1,selected='Orb',page=1;
+const journeys={
+ Orb:{place:'Birch Brook',site:'Home',action:'Return home',deadline:0},
+ Matter:{place:'The Upfall',site:'Knockwater Cave',action:'Travel to the portal',deadline:0}
+};
+const active=()=>classes[hero];
+const pages=['Display','Graphics','Audio','Controls','Interface & motion','World & diagnostics'];
+const settings=[
+ [['Resolution','2560 × 1369','1920 × 1080','1280 × 720'],['Frame cap','Display default','60 fps','120 fps','Uncapped'],['Field of view','100°','90°','78°','65°'],['Text & UI scale','100%','110%','125%','150%']],
+ [['Anti-aliasing','8× MSAA','4× MSAA','2× MSAA','Off'],['Render distance','2,048 m','1,024 m','512 m'],['Haze','Light','Off','Dense'],['Scene scale','100%','90%','75%','125%']],
+ [['Master volume','25%','50%','75%','100%','Off'],['Effects','75%','100%','50%','25%','Off'],['Ambience','75%','100%','50%','25%','Off'],['Output','Stereo','Mono']],
+ [['Mouse sensitivity','100%','75%','125%'],['Stick sensitivity','100%','75%','125%'],['Invert vertical look','Off','On'],['Warrior mouse buttons','Right-handed','Left-handed']],
+ [['Walking bob','Natural','Subtle','Off'],['Conversation camera','Pan to speaker','Stay in place'],['Reduce motion','Off','On'],['Held item details','On','Off'],['Show FPS','On','Off'],['Coordinates','On','Off'],['World clock','On','Off']],
+ [['Day & night cycle','World default'],['Trace recording','Off','On'],['Trace markers','0']]
+];
+const notes=['Keep the HUD at native resolution when changing the scene scale.','This preview shows the current 8× ceiling. The game should show the sample count the device actually uses.','Keep directional cues clear around the waterfall and the feed hammer.','Keep key bindings and controller layouts one step away.','Walking bob only changes the camera. Reduce motion skips animated transitions in this preview.','The server controls time in multiplayer. Keep F6 and F7 available during play.'];
+const prefs={};
+function rule(letter,name,desc,tag=''){
+ return `<span class="rule"><span class="key">${letter}</span><span><strong>${name}</strong>${tag?'<em>'+tag+'</em>':''}<span>${desc}</span></span></span>`;
+}
+function choose(){
+ return `<section class="hero"><h1>Choose your class</h1><p>Your class sets your abilities. Every class can use any weapon.</p></section>
+ <div class="cards">${classes.map((c,i)=>`<button class="choice" style="--tint:${c.tint}" data-class="${i}" aria-pressed="${i===hero}">
+ ${art(c.weapon)}
+ <span class="card"><span class="corner"></span>
+ <span class="kit"><span class="title">${c.name}</span><small>${items[c.weapon][0]} &nbsp; · &nbsp; ${c.resource}</small></span>
+ <span class="rules">${rule('R',c.r,c.rText)}${rule('E',c.e,c.eText,'Level 5')}</span></span></button>`).join('')}</div>
+ <div class="actions"><button class="primary" data-screen="bag" id="pick">Choose ${active().name} ${go}</button></div>`;
+}
+const items={
+ Orb:['Orb of Returning','Personal item','Return to the landing at Birch Brook. Usable outside combat once every 20 minutes.'],
+ Matter:['Strange Matter','Hollow Hart drop','Five shards turn around an upside-down lake. Travel to the bank beside the Upfall portal once every 20 minutes, outside combat.'],
+ Wand:['Wand','Weapon','Launch a bolt of magic or use Wandlight to explore the dark.'],
+ Sword:['Sword','Weapon','Strike at close range. Raise your shield to block an incoming hit.'],
+ Scimitar:['Scimitar','Upgraded Sword','Hold to slash every 450 ms. Each slash deals 41.4 base damage (+15%) with 3.42 m of reach (+12%).'],
+ Bow:['Shortbow','Weapon','Draw and release arrows. Aim to see where each shot will land.'],
+ Healing:['Healing Potion','Potion','Drink to restore up to 42 health.',3],
+ Torch:['Torch','Light','Carry it to light the way. Switching weapons puts out the flame.'],
+ Trout:['Brook trout','Ingredient','Take your catch to Mara’s hearth or use the smoking rack.',2],
+ Timber:['Cut timber','Material','Split logs into kindling at Alden’s block.',4]
+};
+function head(label,title,aside=''){
+ return `<div class="screenhead"><div><div class="tag">${label}</div><h1>${title}</h1></div>${aside}</div>`;
+}
+function line(label,val){return `<div class="slot"><span>${label}</span><b>${val}</b></div>`}
+function remaining(key){
+ const t=Math.max(0,Math.ceil((journeys[key].deadline-Date.now())/1000));
+ return t?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):'Ready';
+}
+function castButton(key){
+ const left=remaining(key);
+ return `<button class="primary" id="cast" ${left==='Ready'?'':'disabled'}>${left==='Ready'?journeys[key].action:'Ready in '+left}</button>`;
+}
+function bag(){
+ const a=active(), inventory=[a.weapon,'Torch','Healing','Orb','Matter','Trout','Timber','Scimitar'];
+ if(!inventory.includes(selected))selected='Orb';
+ const [name,kind,desc,count]=items[selected];
+ const tiles=inventory.map(key=>`<button class="tile" aria-label="${items[key][0]}" data-item="${key}" aria-pressed="${key===selected}">${model(key)}${items[key][3]?'<span class="number">'+items[key][3]+'</span>':''}</button>`).join('');
+ return head('Level 5 &nbsp; / &nbsp; '+a.name,'Bag','<div class="money"><i class="coin"></i> 17 coins</div>')+
+ `<div class="split"><section class="pane stack"><div class="between"><h3>Equipment & supplies</h3><small>${inventory.length} stacks</small></div>
+ <div class="tiles">${tiles}${'<span class="tile"></span>'.repeat(10-inventory.length)}</div>
+ <div class="tag">Class abilities</div>
+ <div style="--tint:${a.tint}">${rule('R',a.r,a.rText,a.cost+' '+a.resource)}${rule('E',a.e,a.eText,a.eTime+' s')}</div>
+ </section><section class="pane inspect">${art(selected)}<div class="tag">${kind}</div>
+ <h2>${name}</h2><p class="copy">${desc}</p>${journeys[selected]?castButton(selected):`<div class="tag" style="margin-top:auto">${count?'In bag &nbsp; × '+count:selected===a.weapon?'Equipped':'Ready to equip'}</div>`}</section></div>`;
+}
+function stats(){
+ const a=active(),hp=+(a.health*1.4).toFixed(1);
+ return head('Character &nbsp; / &nbsp; '+a.name,'Stats','<span class="tag">Level 5</span>')+
+ `<div class="split"><section class="pane stack"><div class="between"><h3>Combat</h3><span class="tag">383 XP to level 6</span></div>
+ <div class="ribbon"><i style="width:42%"></i></div><div>
+ ${line('Experience','1,499 / 1,882 XP')+line('Maximum health',hp)+'<div class="slot"><span>'+a.resource+'</span><span class="pool"><span class="ribbon"><i style="background:'+(a.resource==='Flux'?'#b87af5':a.tint)+';width:100%"></i></span><b>100 / 100</b></span></div>'+line('Held weapon',items[a.weapon][0])+line('Level damage bonus','+40%')}
+ </div><div class="tag">Abilities</div>
+ <div style="--tint:${a.tint}">${rule('R',a.r,a.cost+' '+a.resource+' · '+a.rTime+' s cooldown','Ready')+rule('E',a.e,a.eTime+' s cooldown','Ready')}</div></section>
+ <section class="pane stack"><h3>Skills</h3>
+ ${[['Fishing',3,63],['Cooking',2,42],['Woodcutting',2,23]].map(([n,l,p])=>`<div><div class="between">${n}<small>Level ${l}</small></div><div class="ribbon" style="margin-top:.6em"><i style="width:${p}%;background:var(--teal)"></i></div></div>`).join('')}
+ <h3 style="margin-top:.5em">Active effects</h3><div>${line('Fisher’s Supper','+15% damage')}<p class="copy">42 minutes remaining</p></div>
+ <div class="teleports" style="margin-top:auto">${Object.entries(journeys).map(([key,j])=>
+   line(items[key][0]+'<small>'+j.place+'</small>','<time data-timer="'+key+'">'+remaining(key)+'</time>')).join('')}</div>
+ </section></div>`;
+}
+function pause(){
+ const categories=pages.map((n,i)=>`<button data-page="${i}" aria-pressed="${page===i}">${n}</button>`).join('');
+ const rows=settings[page].map(([name,...opts])=>`<label class="slot">${name} ${opts.length===1?'<b>'+opts[0]+'</b>':`<select data-setting="${name}" aria-label="${name}">${opts.map(v=>`<option ${prefs[name]===v?'selected':''}>${v}</option>`).join('')}</select>`}</label>`).join('');
+ return `<section class="narrow">${head(journeys[document.body.dataset.location]?.place||'Knockwater Cave','Settings','<small>Pause menu &nbsp; / &nbsp; Preview</small>')}
+ <div class="pane pause"><div class="rail">${categories}</div><div class="options"><h2>${pages[page]}</h2>${rows}<p class="copy">${notes[page]}</p></div></div>
+ <div class="actions"><button class="secondary" id="reset">Reset this page</button><button class="primary" data-screen="classes">Back to classes</button></div></section>`;
+}
+const renderers={classes:choose,bag,stats,pause};
+const hints={classes:'←  →  Compare classes     ·     Enter  Choose',bag:'Select an item to inspect it     ·     Try Strange Matter or the Orb of Returning',stats:'Example character at level 5',pause:'Preview only     ·     No game preferences are saved'};
+$('nav').innerHTML=screens.map((s,i)=>`<button data-screen="${s.toLowerCase()}">${icon(paths[i])}${s}</button>`).join('');
+function applyMotion(){document.body.classList.toggle('reduce',prefs['Reduce motion']==='On')}
+function show(name,focus){
+ applyMotion();
+ if(!Object.hasOwn(renderers,name))name='classes';
+ document.body.dataset.scene=name;
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.screen===name?'page':'false'));
+ view.innerHTML=renderers[name]();$('#hint').textContent=hints[name];
+ if(focus)$(focus)?.focus({preventScroll:true});
+}
+function screen(name){
+ show(name);window.scrollTo(0,0);
+ if(location.protocol!=='about:')history.replaceState(null,'',location.href.split('#')[0]+'#'+name);
+}
+function pick(i){
+ hero=(i+3)%3;
+ document.querySelectorAll('.choice').forEach((c,n)=>c.setAttribute('aria-pressed',String(n===hero)));
+ $('#pick').innerHTML='Choose '+active().name+' '+go;
+ $('[data-class="'+hero+'"]').focus({preventScroll:true});
+}
+document.addEventListener('click',ev=>{
+ const b=ev.target.closest('button');if(!b)return;
+ const d=b.dataset;
+ if('screen' in d)screen(d.screen);
+ if('class' in d)pick(+d.class);
+ if('page' in d){page=+d.page;show('pause','[data-page="'+page+'"]')}
+ if('item' in d){selected=d.item;show('bag','[data-item="'+selected+'"]')}
+ if(b.id==='reset'){settings[page].forEach(([n])=>delete prefs[n]);show('pause','#reset')}
+ if(b.id==='cast'&&!travel.open&&journeys[selected]&&remaining(selected)==='Ready'){
+   const trip=journeys[selected];
+   trip.deadline=Date.now()+20*60*1000;
+   b.disabled=true;
+   b.textContent='Ready in '+remaining(selected);
+   travel.dataset.trip=selected;
+   $('#place').textContent=trip.place;
+   $('#return .eyebrow').textContent=trip.site;
+   const rising=selected==='Matter'?Array.from({length:21},(_,i)=>
+     `<i style="left:${31+(23*i%39)}%;animation-delay:${(7*i*i%31)*.027-.32}s"></i>`).join(''):'';
+   $('#return .orb').innerHTML=model(selected)+rising;
+   travel.classList.toggle('reduce',prefs['Reduce motion']==='On');travel.showModal();
+ }
+ if(b.id==='resume')travel.close();
+});
+document.addEventListener('change',ev=>{if(ev.target.dataset.setting){prefs[ev.target.dataset.setting]=ev.target.value;applyMotion()}});
+document.addEventListener('keydown',ev=>{
+ if(travel.open||ev.target.matches('select'))return;
+ if(document.body.dataset.scene==='classes'&&!ev.target.closest('nav,footer')){
+   if(['ArrowRight','ArrowLeft'].includes(ev.key)){ev.preventDefault();pick(hero+(ev.key==='ArrowRight'?1:-1))}
+   if(ev.key==='Enter'){ev.preventDefault();screen('bag')}
+ }else if(ev.key==='Escape'){screen('classes')}
+});
+travel.addEventListener('close',()=>{
+ document.body.dataset.location=travel.dataset.trip;
+ show('bag','[data-item="'+selected+'"]');
+});
+setInterval(()=>{
+ const b=$('#cast');
+ if(b&&b.disabled){
+   const left=remaining(selected);
+   b.disabled=left!=='Ready';
+   b.textContent=b.disabled?'Ready in '+left:journeys[selected].action;
+ }
+ document.querySelectorAll('time[data-timer]').forEach(t=>t.textContent=remaining(t.dataset.timer));
+},500);
+window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
+show(location.hash.slice(1));
+</script>
+</body>
+</html>

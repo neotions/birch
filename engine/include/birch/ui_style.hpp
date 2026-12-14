@@ -30,6 +30,7 @@ struct ValueStyle {
     DrawList::TextStyle face = DrawList::TextStyle::modern;
     Color label{.79F,.79F,.79F,1.F}, value{.97F,.97F,.97F,1.F}, unit{.73F,.73F,.73F,1.F};
     float label_scale{1.46F}, value_scale{2.16F}, unit_scale{1.42F};
+    float scale{1.F}, bar_height{5.F};
 };
 
 inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::string_view label,
@@ -38,6 +39,9 @@ inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::str
     if (width <= 4.F) return;
     const auto previous = ui.text_style;
     ui.text_style = style.face;
+    style.label_scale *= style.scale;
+    style.value_scale *= style.scale;
+    style.unit_scale *= style.scale;
     const auto divider = amount.find('/');
     const auto primary = amount.substr(0, divider);
     const auto unit = divider == std::string_view::npos ? std::string{} :
@@ -51,13 +55,16 @@ inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::str
     const auto numberX = x + width - unitWidth - ui.text_width(primary, keyScale);
     const auto labelScale = std::min(style.label_scale,
         std::max(1.F, numberX - x - 5.F) / std::max(1.F, ui.text_width(label, 1.F)));
-    ui.text(x, y + 4.F, std::string(label), labelScale, style.label);
+    const auto baseline = y + std::round(4.F * style.scale);
+    ui.text(x, baseline, std::string(label), labelScale, style.label);
     ui.text(numberX, y, std::string(primary), keyScale, style.value);
-    ui.text(x + width - unitWidth, y + 4.F, unit, unitScale, style.unit);
-    ui.rect(x, y + 21.F, width, 5.F, panelInset);
+    ui.text(x + width - unitWidth, baseline, unit, unitScale, style.unit);
+    const auto barY = y + std::round(21.F * style.scale);
+    const auto barHeight = std::round(style.bar_height * style.scale);
+    ui.rect(x, barY, width, barHeight, panelInset);
     const auto filled = width * bounded_fraction(current, maximum);
     if (filled > 0.F)
-        ui.rect(x, y + 21.F, filled, 5.F, fill);
+        ui.rect(x, barY, filled, barHeight, fill);
     ui.text_style = previous;
 }
 

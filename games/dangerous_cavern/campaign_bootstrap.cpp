@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -45,10 +47,9 @@ bool wait_until(Poll poll, Ready ready, Clock::duration timeout) {
 }
 
 void wait_lobby(Lobby &lobby, LobbyPhase ready) {
-    (void)wait_until([&] { lobby.poll(); }, [&] {
-        return lobby.phase() == ready || lobby.phase() == LobbyPhase::failed;
-    }, 55s);
-    require(lobby.phase() == ready, lobby.error().empty() ? "Timed out in the campaign lobby." : lobby.error());
+    require(wait_until([&] { lobby.poll(); }, [&] { return !lobby.waiting(); }, 55s),
+            "Timed out in the campaign lobby.");
+    require(lobby.phase() == ready, lobby.error().empty() ? "Unexpected campaign lobby phase." : lobby.error());
 }
 
 std::optional<PlayerView> actor_view(const Client &client, std::uint64_t actor, bool ownActor) {
@@ -155,7 +156,9 @@ int verify_bootstrap(int argc, char *argv[]) {
     const auto role = argc >= 3 ? std::string_view(argv[2]) : std::string_view{};
     const bool hosting = role == "host" && argc == 4;
     const bool joining = role == "join" && argc == 5;
-    require(hosting || joining, "The headless bootstrap check requires its host or join test role and a test profile.");
+    const bool fresh = role == "fresh" && argc == 5;
+    const bool returning = role == "returning" && argc == 5;
+    require(hosting || joining || fresh || returning, "The headless bootstrap check requires a role and test profile.");
     const auto profile = birch::path_from_utf8(argv[3]);
     require(!profile.empty() && character_profile(TitleChoice::play, profile) == profile &&
             character_profile(TitleChoice::coop, profile).empty() &&
@@ -163,31 +166,63 @@ int verify_bootstrap(int argc, char *argv[]) {
 
     Lobby lobby;
     const StopVerificationHost stop{lobby};
+    const std::string_view playerName = hosting ? "Brook Keeper" : "Cave_Scout-2";
+    const std::string_view invite = hosting ? std::string_view{} : std::string_view(argv[4]);
+    const auto login = invite.starts_with(partyPrefix) ? PartyLogin::guest : PartyLogin::none;
     const bool began = lobby.begin(hosting ? LobbyAction::hostLocal : LobbyAction::joinInvite,
-                                  joining ? std::string_view(argv[4]) : std::string_view{});
+                                   invite, playerName, login);
     require(began,
             lobby.error().empty() ? "Could not start the selected campaign lobby." : lobby.error());
     if (hosting)
         std::cout << "BOOTSTRAP_CHILD pid=" << lobby.host_pid() << std::endl;
-    wait_lobby(lobby, LobbyPhase::chooseClass);
     const auto discipline = hosting ? Discipline::melee : Discipline::magic;
-    require(lobby.choose(discipline), "Could not choose the bootstrap check class.");
+    if (!returning) {
+        wait_lobby(lobby, LobbyPhase::chooseClass);
+        require(lobby.choose(discipline), "Could not choose the bootstrap check class.");
+    }
     wait_lobby(lobby, LobbyPhase::playing);
 
     auto &client = lobby.client();
     const auto *owned = client.owner_view();
     const auto expectedItem = hosting ? "danger_sword" : "danger_wand";
     const auto startingHealth = discipline_health(birch::AttributeRange{0.F, 100.F, 100.F}, discipline).initial;
-    require(owned && owned->actor != 0 && owned->health == startingHealth && owned->experience == 0 &&
-            owned->items.size() == 1U && owned->items.front() == expectedItem,
-            "The campaign did not initialize the expected class inventory and vitals.");
+    require(owned && owned->actor != 0, "Missing the campaign character.");
+    if (!returning)
+        require(owned->discipline == static_cast<std::uint8_t>(discipline) && owned->health == startingHealth &&
+                owned->experience == 0 && owned->items.size() == 1U && owned->items.front() == expectedItem,
+                "The campaign did not initialize the expected class inventory and vitals.");
     const auto owner = *owned;
+    const auto self = actor_view(client, owner.actor, true);
+    if (fresh || returning)
+        require(self && self->discordVerified && self->discipline == owner.discipline &&
+                client.public_view()->accountSession && (!fresh || client.public_view()->area == Area::brook),
+                "Expected a verified account in its assigned world.");
+    else
+        require(self && self->name == playerName, "The host did not return the selected co-op name.");
     const auto paths = birch::app::resolve_world_paths();
     auto content = birch::load_player_content(paths.assets / "engine/assets/world_items.lua");
     content.experience = experienceRange;
     const auto projection = verify_campaign_presentation(client, paths, content);
     require(projection.has_value(), "Could not apply the authoritative owner and world state to the campaign presentation.");
-    if (hosting)
+    if (fresh || returning) {
+        if (returning) {
+            // The host can still be streaming the destination in the first
+            // snapshot. Check the settled pose after mounting the saved visit.
+            const auto settled = actor_view(client, owner.actor, true);
+            require(settled && !client.owner_view()->travelPending, "Saved placement is still pending.");
+            std::cout << "BOOTSTRAP_AREA " << (client.public_view()->area == Area::cave ? "knockwater" : "brook")
+                      << std::endl;
+            std::cout << "BOOTSTRAP_LOCATION " << std::setprecision(std::numeric_limits<float>::max_digits10)
+                      << settled->feet.x << ' ' << settled->feet.y << ' ' << settled->feet.z << ' '
+                      << settled->aim.yaw << ' ' << settled->aim.pitch << std::endl;
+        }
+        std::cout << (returning ? "BOOTSTRAP_RETURNING" : "BOOTSTRAP_FRESH")
+                  << " discipline=" << static_cast<unsigned>(owner.discipline)
+                  << " xp=" << std::setprecision(std::numeric_limits<float>::max_digits10) << owner.experience
+                  << " verified=1 presentation=ok coins=" << owner.bag.saved.coins
+                  << " unlocks=" << static_cast<unsigned>(owner.bag.saved.unlocks)
+                  << " gear=" << owner.items.size() << std::endl;
+    } else if (hosting)
         verify_host(lobby, owner, *projection);
     else
         verify_join(lobby, owner, *projection);

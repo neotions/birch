@@ -26,7 +26,7 @@ inline EnemyPose blend(const EnemyPose &a, const EnemyPose &b, float t) noexcept
         return b;
     auto pose = b; // Discrete flags come from the newer sample.
     pose.origin = birch::lerp(a.origin, b.origin, t);
-    pose.committed = birch::lerp(a.committed, b.committed, t);
+    // A committed target is discrete even when the body is interpolated.
     pose.yaw = angle_lerp(a.yaw, b.yaw, t);
     for (auto field : {&EnemyPose::seconds, &EnemyPose::phase, &EnemyPose::walkPhase, &EnemyPose::walkWeight,
                        &EnemyPose::charge, &EnemyPose::load, &EnemyPose::strike, &EnemyPose::recovery,
@@ -86,6 +86,23 @@ class SnapshotHistory {
             player.feet = birch::lerp(before->feet, player.feet, t);
             player.aim = {interpolation_detail::angle_lerp(before->aim.yaw, player.aim.yaw, t),
                           std::lerp(before->aim.pitch, player.aim.pitch, t)};
+        }
+        if (a->expedition.generation == b->expedition.generation &&
+            a->expedition.attempt == b->expedition.attempt) {
+            if (lengthSquared(a->expedition.cage - b->expedition.cage) <= interpolation_detail::snapDistanceSquared)
+                view.expedition.cage = birch::lerp(a->expedition.cage, b->expedition.cage, t);
+            for (auto &enemy : view.expedition.enemies) {
+                const auto before = std::ranges::find(a->expedition.enemies, enemy.id, &knockwater::Enemy::id);
+                if (before == a->expedition.enemies.end() || before->species != enemy.species ||
+                    before->serial != enemy.serial || before->action != enemy.action ||
+                    before->phase != enemy.phase || before->phaseTick > enemy.phaseTick ||
+                    lengthSquared(before->feet - enemy.feet) > interpolation_detail::snapDistanceSquared)
+                    continue;
+                enemy.feet = birch::lerp(before->feet, enemy.feet, t);
+                enemy.yaw = interpolation_detail::angle_lerp(before->yaw, enemy.yaw, t);
+                enemy.progress = std::lerp(before->progress, enemy.progress, t);
+                // Lock, serial and phase tick are one host fact. No interpolation of aim.
+            }
         }
         for (auto &enemy : view.enemies) {
             const auto before = std::ranges::find(a->enemies, enemy.id, &EnemyView::id);

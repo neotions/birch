@@ -86,6 +86,24 @@ TEST(Sprint, StreamedGardenRoundTrip) {
             EXPECT_EQ(play.garden().growthUnits(half, i), control.growthUnits(half, i));
 }
 
+TEST(WorldCamera, WalkIsOptionalDistanceDrivenAndIndependentOfAimOrigin) {
+    WorldCameraMotion camera;
+    float peak = 0.F;
+    const MotorInput forward{{1, 0, 0}};
+    for (int i = 0; i < 120; ++i) {
+        camera.advance({.035F, 0, 0}, true, true, forward, 0, kWorldFixedStep);
+        EXPECT_FLOAT_EQ(camera.offset(), 0.F);
+        peak = std::max(peak, std::abs(camera.walking_stride()));
+    }
+    EXPECT_GT(peak, .7F);
+    EXPECT_LE(peak, 1.F);
+    for (int i = 0; i < 60; ++i)
+        camera.advance({}, true, true, forward, 0, kWorldFixedStep);
+    EXPECT_NEAR(camera.walking_stride(), 0.F, .001F);
+    camera.advance({.04F, 0, 0}, false, false, forward, 0, kWorldFixedStep);
+    EXPECT_NEAR(camera.walking_stride(), 0.F, .001F);
+}
+
 TEST(WorldCamera, SprintAndLandingOffsetsAreBoundedAndSettle) {
     WorldCameraMotion camera;
     float peak = 0;
@@ -211,4 +229,101 @@ TEST(WorldCamera, SprintLeavesRealDropAndCannotAutoClimbTwoVoxels) {
         atWall.fixed_step(sprint, kWorldFixedStep);
     EXPECT_GT(atWall.position().x, 4.F);
     EXPECT_GT(atWall.position().y, .95F);
+}
+
+namespace {
+// Exercise real section boundaries at Brook-scale coordinates. A diagonal
+// contour has outside corners even when the player follows it exactly.
+void build_slope(PhysicsWorld &physics, int tread, bool diagonal) {
+    World terrain(MaterialRegistry::defaults(), terraceVoxel);
+    std::vector<VoxelEdit> edits;
+    for (int x = -42; x < 54; ++x)
+        for (int z = -43; z < 55; ++z) {
+            const int run = x + (diagonal ? z : 0);
+            const int rises = run < 0 ? 0 : std::min(1 + run / tread, 6);
+            for (int y = 0; y <= rises; ++y)
+                edits.push_back({{x + 1536, y + 144, z + 1152}, MaterialId{1}, {}});
+        }
+    ASSERT_TRUE(terrain.edit(edits).ok);
+    for (const auto &[key, mesh] : terrain.meshes())
+        ASSERT_TRUE(physics.set_section_mesh(key, mesh));
+}
+
+Vec3 travel_slope(PhysicsWorld &physics, Vec3 offset, Vec3 direction, bool sprint, int ticks,
+                  float walkScale = .8F) {
+    MotorConfig config;
+    config.flat_foot = true;
+    config.step_height = .42F;
+    const auto start = Vec3{512.F, 48.F + terraceVoxel, 384.F} + offset;
+    CharacterMotor motor(physics, config, start);
+    const MotorInput input{normalized(direction), false, sprint};
+    const MotorMedium medium{.walk_scale = walkScale};
+    int stalled = 0, longest = 0;
+    for (int tick = 0; tick < ticks; ++tick) {
+        const auto before = motor.position();
+        motor.fixed_step(input, kWorldFixedStep, {}, medium);
+        const auto delta = motor.position() - before;
+        if (tick < 24)
+            continue;
+        stalled = dot(delta, input.direction) < .01F ? stalled + 1 : 0;
+        longest = std::max(longest, stalled);
+    }
+    EXPECT_LE(longest, 3);
+    return motor.position() - start;
+}
+} // namespace
+
+TEST(Sprint, SkimmingOneVoxelLipPreservesPaceAndCrossesOnShallowInput) {
+    PhysicsWorld physics;
+    build_slope(physics, 45, false);
+    for (const bool sprint : {false, true}) {
+        for (float ratio : {0.F, .01F, .06F, .18F, .3F, .65F}) {
+            SCOPED_TRACE(ratio);
+            SCOPED_TRACE(sprint);
+            const auto direction = normalized(Vec3{ratio, 0, 1});
+            const auto travel = travel_slope(physics, {-.376F, 0, -1.55F}, direction, sprint, 158);
+            const float expected = sprint ? 12.04F : 6.99F;
+            EXPECT_NEAR(travel.z, direction.z * expected, .20F);
+            EXPECT_NEAR(travel.x, direction.x * expected, .15F);
+            EXPECT_NEAR(travel.y, ratio == 0 ? 0.F : terraceVoxel, .045F);
+        }
+    }
+}
+
+TEST(Sprint, ObliqueWalkClimbsNarrowTreadsAndDiagonalCorners) {
+    for (const auto [tread, diagonal] : {std::pair{1, false}, {2, true}, {3, true}}) {
+        PhysicsWorld physics;
+        build_slope(physics, tread, diagonal);
+        SCOPED_TRACE(tread);
+        for (const float ratio : {.3F, .65F, 1.F, 2.F}) {
+            SCOPED_TRACE(ratio);
+            for (const float scale : {.8F, 1.F})
+                for (const bool sprint : {false, true}) {
+                    const auto travel = travel_slope(physics, {-1.2F, 0, -1.55F}, {ratio, 0, 1},
+                                                     sprint, 197, scale);
+                    EXPECT_NEAR(travel.y, 6 * terraceVoxel, .055F);
+                }
+        }
+    }
+}
+
+TEST(Sprint, BothDirectionsParallelToDiagonalVoxelSlope) {
+    for (int tread : {2, 3}) {
+        PhysicsWorld physics;
+        build_slope(physics, tread, true);
+        SCOPED_TRACE(tread);
+        for (const float sign : {-1.F, 1.F})
+            for (int i = 0; i < 12; ++i)
+                for (const bool sprint : {false, true}) {
+                    SCOPED_TRACE(sign);
+                    SCOPED_TRACE(i);
+                    const float along = .035F * i;
+                    const auto dir = normalized(Vec3{-sign, 0, sign});
+                    const auto travel =
+                        travel_slope(physics, {along, 0, -.55F - along}, dir, sprint, 145);
+                    EXPECT_NEAR(dot(travel, dir), sprint ? 10.94F : 6.38F, .18F);
+                    EXPECT_NEAR(dot(travel, normalized(Vec3{1, 0, 1})), 0.F, .12F);
+                    EXPECT_NEAR(travel.y, 0.F, .04F);
+                }
+    }
 }

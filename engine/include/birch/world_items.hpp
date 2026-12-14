@@ -54,6 +54,9 @@ struct WorldItemDefinition {
     // Absent preserves the item-wide aim and windup used by older definitions.
     // Secondary never inherits primary release or repeat input.
     std::optional<ItemSecondaryAction> secondaryAction{};
+    // Values above one opt into a counted, inventory-only item. A stack has
+    // one owned entity, no per-unit state, no world pickup and no equipment slot.
+    std::uint8_t stackLimit{1};
 };
 
 } // namespace birch

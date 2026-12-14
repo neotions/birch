@@ -10,10 +10,20 @@
 // is a compile error (see Required).
 
 #include "ability_presentation.hpp"
+#include "brook_visual.hpp"
+#include "class_equipment_visual.hpp"
+#include "aim_feedback.hpp"
+#include "diagnostics.hpp"
+#include "level_up.hpp"
+#include "knockwater_visual.hpp"
 #include "disciplines.hpp"
 #include "flux_ward_visual.hpp"
 #include "shield_visual.hpp"
 #include "soundtrack.hpp"
+#include "field_bag.hpp"
+#include "conversation.hpp"
+#include "loot_window.hpp"
+#include "walk_bob.hpp"
 #include "wand_impact_visual.hpp"
 #include "../../app/world_host.hpp"
 
@@ -59,12 +69,29 @@ struct CavernView {
     Required<bool> shieldRaised;
     // A hint shown on the pause screen. Empty in solo.
     Required<std::optional<std::string_view>> pauseHint;
+    Required<const knockwater::ExpeditionView *> expedition;
+    Required<const knockwater::Personal *> personal;
 };
 
 class CavernPresentation {
   public:
     CavernPresentation(bool dungeon, Soundtrack *soundtrack) noexcept
         : dungeon_(dungeon), soundtrack_(soundtrack) {}
+
+    LevelUp advancement;
+    FieldBag bag;
+    Conversation conversation;
+    LootWindow loot;
+    birch::app::GameModal *modal() {
+        if (loot.active()) return &loot;
+        return &conversation;
+    }
+    WalkBob walking;
+
+    void on_focus(bool online, birch::Vec3 eye, std::string_view name) const {
+        observe_focus(online, dungeon_, eye, name);
+    }
+    void on_interaction_input() const { birch::app::diagnostics::event("interact"); }
 
     // The single sink for wand bolt contacts, whoever saw them.
     void observe_wand_contact(const birch::PointHit &hit, birch::Vec3 incoming, birch::Color tint,
@@ -74,9 +101,9 @@ class CavernPresentation {
 
     [[nodiscard]] bool show_clouds() const noexcept { return !dungeon_; }
 
-    void on_audio_update(const CavernView &view, const birch::AudioLevels &levels, double elapsed) {
+    void on_audio_update(const CavernView &view, const birch::AudioLevels &levels, double elapsed, float solarHour) {
         if (soundtrack_ && view.feet.value)
-            soundtrack_->update(*view.feet.value, dungeon_, levels, elapsed);
+            soundtrack_->update(*view.feet.value, dungeon_, levels, elapsed, solarHour);
     }
 
     // Left-handed Warriors swing with the right button. The shared host asks this
@@ -91,14 +118,24 @@ class CavernPresentation {
         return SDL_BUTTON_LEFT;
     }
 
+    [[nodiscard]] float walk_offset(float stride) const noexcept {
+        return walking.sample(stride);
+    }
     [[nodiscard]] float update_aim_fov(const CavernView &view, bool playing, bool paused, bool barPointer,
                                        bool consoleOpen, birch::app::PlayerPanel panel, bool relativeMouse,
                                        bool rightMouseDown, double animationSeconds, float baseFov) {
         const auto &ability = view.ability.value;
-        const bool aimBow = playing && !paused && !barPointer && !consoleOpen && !view.dead.value &&
-            panel == birch::app::PlayerPanel::closed && ability && ability->discipline == Discipline::ranged &&
+        const auto ranged = static_cast<std::size_t>(Discipline::ranged) - 1U;
+        bullseye_ = !view.dead.value && ability &&
+            ability_remaining(ability->active[ranged], view.abilityElapsedTicks.value) > 0;
+        showDrop_ = playing && !paused && !barPointer && !consoleOpen && !view.dead.value &&
+            panel == birch::app::PlayerPanel::closed &&
             view.selectedKind.value == birch_demo::DangerousItem::bow && view.selectedOwned.value &&
             relativeMouse && rightMouseDown;
+        const bool aimBow = showDrop_ && ability && ability->discipline == Discipline::ranged;
+        const bool walk = playing && !paused && !view.dead.value && !barPointer && !consoleOpen &&
+                          panel == birch::app::PlayerPanel::closed;
+        walking.begin_frame(walk, rightMouseDown, animationSeconds);
         // Pausing snaps the zoom back so the paused screen isn't drawn mid-draw,
         // and resuming doesn't ease in from a stale value.
         if (paused)
@@ -108,8 +145,50 @@ class CavernPresentation {
         return std::lerp(baseFov, baseFov * .68F, rangerAim_.phase());
     }
 
+    struct AimState {
+        bool dead;
+        const Provisions *tools;
+        double tick;
+        std::optional<Discipline> equipment;
+        birch::Vec3 launch;
+        birch::EntityHandle caster;
+    };
+
+    template<class Pickups>
+    std::optional<birch::Color> draw_aim_feedback(birch::DrawList &scene, birch::DrawList &air, const birch::WorldPlay &play,
+        birch::Vec3 eye, birch::Vec3 direction, std::span<const birch::HitBox> boxes,
+        const std::optional<birch_demo::DangerousHeldPose> &held, const Pickups &pickups, AimState state) {
+        if (state.dead) return {};
+        if (state.equipment)
+            return draw_equipment_preview(air, play, *state.equipment, state.launch, direction, boxes, state.caster);
+        eye.y = walking.aim_height(eye.y);
+        if (state.tools) {
+            brook::active(scene, eye, direction, static_cast<float>(state.tick * birch::kWorldFixedStep),
+                          *state.tools, &play);
+            return brook::foam;
+        }
+        direction = normalized(direction);
+        if (showDrop_ && held && held->kind == birch_demo::DangerousItem::bow) {
+            const auto variant = std::ranges::find_if(dungeonWeaponVariants, [&](const auto &weapon) {
+                return weapon.base == held->kind && weapon.silhouette == held->silhouette;
+            });
+            const auto hit = aim::predict(eye, direction,
+                variant == dungeonWeaponVariants.end() ? nullptr : &*variant, boxes,
+                [&](birch::Vec3 a, birch::Vec3 b) { return play.terrain().solid_ray(a,b-a,length(b-a)); },
+                bullseye_ ? bullseyeFlight : birch_demo::ArrowFlight{});
+            if (bullseye_) aim::draw_drop(air,eye,hit,bullseyeTint);
+            else aim::draw_drop(air,eye,hit);
+        }
+        return aim::tint(feedback_.query(play,dungeon_,eye,direction,boxes,pickups));
+    }
+
+    [[nodiscard]] std::optional<birch::Color> arrow_glow() const noexcept {
+        if (bullseye_) return bullseyeTint;
+        return {};
+    }
+
     [[nodiscard]] float update_sword_glow(const CavernView &view, double animationSeconds) {
-        // The blade glows while Keen Strike is primed. That is "the Melee ability has
+        // The blade glows while Special Attack is primed. That is "the Melee ability has
         // time left", whichever class the viewer is, so it reads the ability's
         // remaining ticks, not the discipline.
         const auto &ability = view.ability.value;
@@ -134,7 +213,7 @@ class CavernPresentation {
             draw_held_shield(foreground, width, height, shieldLift_.phase());
     }
 
-    // Wand contact bursts, then the Flux Ward pulse; either may claim the
+    // Wand contact bursts, then the Flux Stun pulse; either may claim the
     // single dynamic light slot if a projectile hasn't.
     void draw_effects(const CavernView &view, birch::DrawList &scene, birch::DrawList &behindTransparent,
                       birch::Vec3 eye, std::optional<birch::PointLight> &projectileLight) const {
@@ -147,7 +226,7 @@ class CavernPresentation {
         if (impactLight && !projectileLight)
             projectileLight = impactLight;
         const auto &ability = view.ability.value;
-        // Flux Ward pulses around the viewer's own feet. It takes the light slot only
+        // Flux Stun pulses around the viewer's own feet. It takes the light slot only
         // if no projectile or burst has, because the renderer has one dynamic light.
         if (ability && view.feet.value) {
             const auto wardLight = draw_flux_ward(
@@ -160,12 +239,12 @@ class CavernPresentation {
 
     void draw_ability_badge(const CavernView &view, birch::DrawList &ui, const birch::ui::Viewport &viewport,
                             const birch::ui::ActionBar &bar, float bottom, bool diagnostics,
-                            const std::optional<birch::Vec3> &pointer) const {
+                            const std::optional<birch::Vec3> &pointer, std::string_view key = "R") const {
         const auto &ability = view.ability.value;
         if (!ability || diagnostics || view.dead.value)
             return;
         dangerous_cavern::draw_ability_badge(ui, viewport, bar, bottom, *ability, view.abilityElapsedTicks.value,
-                                             view.resource.value, pointer);
+                                             view.resource.value, pointer, key);
     }
 
     void populate_player_vitals(const CavernView &view,
@@ -175,8 +254,59 @@ class CavernPresentation {
             populate_ability_vitals(*ability, view.abilityElapsedTicks.value, view.resource.value, statuses, meter);
     }
 
+    void draw_brook_props(birch::DrawList &scene, birch::Vec3 eye, bool eligible) const {
+        knockwater::art::brook(scene, eye, eligible);
+    }
+
+    void draw_expedition(const CavernView &view, birch::DrawList &scene, birch::DrawList &air, birch::Vec3 eye,
+                         const Rewards &rewards) {
+        if (view.expedition.value && view.personal.value) {
+            const float seconds = static_cast<float>(view.presentTick.value * birch::kWorldFixedStep);
+            knockwater::art::expedition(scene,air,eye,*view.expedition.value,*view.personal.value,seconds,fisher_,
+                                        (rewards.unlocks & Rewards::strangeMatter) != 0);
+            caveCues_.draw(scene,air,eye,*view.expedition.value,seconds);
+        }
+    }
+
+    void draw_expedition_hud(const CavernView &view, birch::DrawList &ui, float width, float height) const {
+        using namespace knockwater;
+        if (!view.expedition.value || !view.personal.value || view.dead.value || !view.feet.value) return;
+        const auto &state = *view.expedition.value;
+        const auto &player = *view.personal.value;
+        for (const auto &e : state.enemies) {
+            const bool final = e.species == Species::hart && player.entered;
+            if ((!final && e.species != Species::knock) || e.health<=0 || e.maximum<=0 ||
+                lengthSquared(*view.feet.value-e.feet) > 50.F*50.F) continue;
+            const auto size = std::min(425.F,width*.4F);
+            const float x=(width-size)*.5F, y=height*.065F;
+            const auto text = std::string(enemy_name(e.species))+"   "+std::to_string(static_cast<int>(std::ceil(e.health)))+
+                " / "+std::to_string(static_cast<int>(e.maximum));
+            birch::app::hud_card(ui,x-10.F,y-8.F,size+20.F,41.F);
+            ui.text((width-ui.text_width(text,1.45F))*.5F,y,text,1.45F,{.96F,.89F,.73F,1});
+            ui.rect(x,y+20.F,size,6.F,{.14F,.13F,.18F,1});
+            ui.rect(x,y+20.F,size*std::clamp(e.health/e.maximum,0.F,1.F),6.F,final?art::violet:art::warm);
+            if (final) for (float f : {.3F,.65F}) ui.rect(x+size*f,y+19.F,2.F,8.F,art::silver);
+            break;
+        }
+        std::string_view cue;
+        const auto near = [&](birch::Vec3 place, float range) {
+            return lengthSquared(*view.feet.value-place) < range*range;
+        };
+        if (player.ready)
+            cue = "Waiting for the party at the hunt bell";
+        else if (state.fishery == 2 && near(oldKnock,17.F)) {
+            if (gill_exposed(state,0)) cue = "West bank   /   Pull the line now";
+            if (gill_exposed(state,1)) cue = "East bank   /   Pull the line now";
+        } else if (state.fishery >= 3 && !player.supperTaken && near(oldKnock,16.F))
+            cue = "Return to Ned for supper";
+        else if (!state.phase && !state.complete && near(huntStart,5.F))
+            cue = "Wait here for allies. Starting locks in nearby hunters.";
+        if (!cue.empty())
+            draw_label(ui,cue,(width-ui.text_width(cue,1.4F))*.5F-10.F,height*.14F,1.4F);
+    }
+
     void draw_death_overlay(const CavernView &view, birch::DrawList &ui, float width, float height,
-                            bool paused) const {
+                            bool paused, std::string_view key = "R") const {
         // Paused: show the optional hint (co-op's "copy invite") at the bottom
         // instead; solo has none, so it draws nothing here.
         if (paused) {
@@ -188,8 +318,9 @@ class CavernPresentation {
         // Not paused: the only message is the respawn prompt, positioned as solo
         // always drew it.
         if (view.dead.value) {
-            constexpr std::string_view label = "R to return to spawn";
-            draw_label(ui, label, width * .5F - 74.F, height * .36F, 1.65F);
+            const auto label = std::string(key) + (view.personal.value && view.personal.value->entered
+                ? " to rejoin at the next phase" : dungeon_ ? " to return to the last ledge" : " to return to spawn");
+            draw_label(ui, label, (width-ui.text_width(label,1.65F))*.5F-10.F, height * .36F, 1.65F);
         }
     }
 
@@ -204,6 +335,11 @@ class CavernPresentation {
     }
 
     bool dungeon_;
+    knockwater::art::CaveCues caveCues_;
+    knockwater::art::FisherPose fisher_;
+    bool showDrop_{};
+    bool bullseye_{};
+    aim::Feedback feedback_;
     Soundtrack *soundtrack_;
     WandImpacts wandImpacts_{};
     birch::AnimationPlayback powerStrikeBlade_{24.0};

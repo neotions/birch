@@ -56,6 +56,7 @@ if(EMSCRIPTEN)
   return()
 endif()
 
+if(NOT BIRCH_DEDICATED_SERVER)
 # SDL uses native Metal on macOS and Vulkan on Windows/Linux. Optional Linux backends are
 # detected normally; absent development packages are not fabricated as features.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -73,6 +74,7 @@ else()
 endif()
 birch_declare_dependency(sdl ".")
 FetchContent_MakeAvailable(sdl)
+endif()
 
 # Upstream Lua is intentionally built from its C sources, excluding interpreter
 # and compiler entry points. Keep it private to the bridge at the project level.

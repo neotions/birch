@@ -15,6 +15,10 @@ namespace birch {
 // Main-thread adapter. The runtime also works headlessly with no visual adapter.
 struct ColumnVisuals {
     virtual ~ColumnVisuals() = default;
+    // GPU payload allocated at begin, independently of worker and upload formats.
+    virtual std::size_t terrain_allocation_bytes(std::size_t vertex_count) const noexcept {
+        return vertex_count * sizeof(DrawVertex);
+    }
     virtual void begin_terrain_column(ColumnCoord column, std::size_t vertex_count) = 0;
     virtual void upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
                                         Vec3 center, float half_size) = 0;
@@ -37,7 +41,7 @@ enum class TerrainEditStatus { idle, preparing, ready, committed, busy, invalid,
 
 struct ColumnRuntimeConfig {
     StreamRadii radii{1, 2, 3};
-    int spawn_visual_radius{}; // Published detail required around a spawn or teleport.
+    int spawn_visual_radius{}; // Desired warmup detail. Pressure may trim visuals, never collision.
     std::size_t workers{2};
     std::size_t pending_columns{4};
     std::size_t column_bytes{8U * 1024U * 1024U};
@@ -50,6 +54,9 @@ struct ColumnRuntimeConfig {
     // Deterministic replay only: retain a finished ordinary result in its
     // existing bounded slot. Nonblocking, no reentry, borrowed payload.
     std::function<bool(ChunkRequest, const BuiltColumn &)> admit_worker_result;
+    // All worlds shed optional detail at the hard cap. A reserve additionally
+    // leaves space outside the warmup ring for nearby columns and edits.
+    std::optional<std::size_t> prefetch_reserve_bytes{};
 };
 
 struct ColumnRuntimeStats {
@@ -64,6 +71,8 @@ struct ColumnRuntimeStats {
     double last_commit_ms{}, max_commit_ms{}, build_ms{}, sample_ms{}, mesh_ms{}, packing_ms{};
     ColumnSourceTiming packed_source_total{};
     std::size_t accepted_results{};
+    std::size_t pressure_evictions{}, pressure_deferrals{};
+    int warmup_visual_radius{};
 };
 
 enum class LiquidKind { dry, still, supportedFlow, falling };
@@ -74,6 +83,19 @@ struct LiquidSample {
     float pooled_depth{}; // Metres of supported water above the point; zero in a falling sheet.
     Vec3 direction{}; // Unit current, zero for still water.
     [[nodiscard]] bool wet() const noexcept { return kind != LiquidKind::dry; }
+};
+
+// A resident query. Missing columns are unavailable, distinct from known dry cells.
+// Current is horizontal and dimensionless. The consumer chooses a drift speed.
+struct LiquidSurface {
+    bool available{};
+    LiquidKind kind{LiquidKind::dry};
+    float height{};
+    Vec3 current{};
+    float turbulence{};
+    [[nodiscard]] bool supported() const noexcept {
+        return available && (kind == LiquidKind::still || kind == LiquidKind::supportedFlow);
+    }
 };
 
 struct ColumnQueueSnapshot {
@@ -134,6 +156,7 @@ class ColumnRuntime {
     [[nodiscard]] bool allows_motion(Vec3 current, Vec3 destination, float capsule_radius);
     [[nodiscard]] MotorMovementGuard movement_guard();
     [[nodiscard]] std::optional<MaterialId> resident_material(CellCoord cell) const;
+    [[nodiscard]] LiquidSurface liquid_surface(Vec3 position) const;
     [[nodiscard]] LiquidSample liquid_sample(Vec3 position) const;
     // Geometric surface distance for legacy surface probes. Movement must use
     // pooled_depth from liquid_sample, not the height of a falling column.

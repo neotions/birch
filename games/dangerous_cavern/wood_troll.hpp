@@ -1,5 +1,6 @@
 #pragma once
 #include "encounter_audio.hpp"
+#include "disciplines.hpp"
 #include "encounter_participants.hpp"
 
 #include "world.hpp"
@@ -79,6 +80,12 @@ class WoodTroll {
         previousYaw_ = facing_.value();
         blend_ = std::max(0.F, blend_ - .09F);
         const auto now = play.time();
+        if (ward_stunned(play, *body_)) {
+            phase_ = Phase::recover;
+            phaseStarted_ = now;
+            until_ = now + 1U;
+            return;
+        }
         const auto target = phase_ == Phase::windup || phase_ == Phase::strike
             ? committedTarget_ : participants_.nearest(play, pos);
         const auto *body = participants_.active(play, target);
@@ -172,12 +179,14 @@ class WoodTroll {
 
     [[nodiscard]] bool owns(Entity id) const noexcept { return body_ && *body_ == id; }
     void alert(Entity id) noexcept { if (owns(id)) alerted_ = true; }
+    static birch::HitBox hit_region(Entity actor, Vec p) {
+        return {actor,0,{p+Vec{-.64F,.05F,-.64F},p+Vec{.64F,bodyHeight,.64F}}};
+    }
     [[nodiscard]] std::optional<birch::HitBox> hit_box(const World &play) const {
         if (!body_ || play.entity_dead(*body_)) return {};
         const auto *actor = play.entities().get(*body_);
         if (!actor) return {};
-        const auto p = actor->position;
-        return birch::HitBox{*body_,0,{p+Vec{-.64F,.05F,-.64F},p+Vec{.64F,bodyHeight,.64F}}};
+        return hit_region(*body_,actor->position);
     }
 
     [[nodiscard]] std::optional<birch_demo::EnemyPose> visual_pose(const World &play, float alpha) const {

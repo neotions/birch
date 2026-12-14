@@ -538,6 +538,8 @@ class PackedSource final : public WorldSceneProvider {
     [[nodiscard]] bool has_garden() const noexcept override { return authored_->has_garden(); }
     [[nodiscard]] std::optional<LiquidSource> liquid_source() const noexcept override { return authored_->liquid_source(); }
     [[nodiscard]] LiquidSpace liquid_space(CellCoord c) const noexcept override { return authored_->liquid_space(c); }
+    [[nodiscard]] bool water_motion() const noexcept override { return authored_->water_motion(); }
+    [[nodiscard]] Vec3 liquid_current(Vec3 p) const noexcept override { return authored_->liquid_current(p); }
     [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept override { return authored_->pond_depth(x, z); }
     [[nodiscard]] const std::array<std::array<Vec3, 6>, 2> &plant_positions() const noexcept override {
         return authored_->plant_positions();
@@ -755,7 +757,7 @@ class PackedSource final : public WorldSceneProvider {
             }
         };
         auto built = detail::compile_column(key, height, packed_sample_height(), deep, rootLimit,
-                                            materials(), snapshot, byteLimit, fill, tint, decorate);
+                                            materials(), snapshot, byteLimit, fill, tint, decorate, water_motion() ? this : nullptr);
         built.source_timing = timing;
         return built;
     }

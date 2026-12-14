@@ -8,7 +8,10 @@ import re
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ICONS = ("map", "backpack", "arrow-up", "waves", "layers-2", "shield", "flame", "sword")
+ICONS = (
+    "map", "backpack", "arrow-up", "waves", "layers-2", "shield", "flame", "sword",
+    "package-open", "chart-no-axes-column", "scroll-text",
+)
 ASSETS = ROOT / "engine/assets/ui/lucide"
 OUTPUT = ROOT / "engine/src/lucide_paths.inl"
 TOKEN = re.compile(r"[A-Za-z]|[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")

@@ -17,9 +17,10 @@ uniform vec4 atSun, atHorizon, atZenith, atKey, atAmbient;
 #else
 layout(set=3,binding=0) uniform Atmosphere {
     vec4 atSun, atHorizon, atZenith, atKey, atAmbient;
-    vec4 volumeMin, volumeMax, light0Pos, light0Color, light1Pos, light1Color;
+    vec4 volumeMin, volumeMax, lightPosition[8], lightColor[8];
     vec4 spotPosition, spotAxis, spotColor;
     vec4 movingPosition, movingColor;
+    vec4 haze, surfaceParams, roof[16];
 };
 #endif
 #endif
@@ -29,8 +30,21 @@ vec3 pointDiffuse(vec3 normal, vec4 light, vec3 tint) {
     if (light.w <= 0.0) return vec3(0.0);
     vec3 delta = light.xyz - vWorld;
     float d2 = dot(delta, delta);
-    float falloff = clamp(1.0 - d2 / (light.w * light.w), 0.0, 1.0);
-    return tint * falloff * falloff * max(0.0, dot(normal, delta * inversesqrt(max(d2, 0.0001))));
+    float support = light.w * light.w;
+    if (d2 >= support) return vec3(0.0);
+    float falloff = 1.0 - d2 / support;
+    float facing = dot(normal, delta * inversesqrt(max(d2, 0.0001)));
+    if (haze.w <= 0.0)
+        return tint * falloff * falloff * max(0.0, facing);
+    // Low-angle scattering and a short halo in the air around a visible
+    // fixture. A light behind a closer fragment contributes no halo.
+    float along = dot(delta, vToEye) / max(0.0001, dot(vToEye, vToEye));
+    vec3 radial = delta - vToEye * along;
+    float radius = min(0.58, 0.062 * light.w);
+    float halo = clamp(1.0 - dot(radial, radial) / max(0.0001, radius * radius), 0.0, 1.0);
+    halo *= smoothstep(0.0, 0.18, along) * (1.0 - smoothstep(0.73, 0.98, along));
+    float diffuse = max(0.0, 0.85 * facing + 0.15);
+    return tint * falloff * falloff * (diffuse + 0.24 * halo * halo);
 }
 #endif
 
@@ -134,6 +148,72 @@ vec4 water(vec2 p, vec3 toEye, vec4 tint) {
     return vec4(mix(color, reflected, reflection), mix(tint.a, 0.91, reflection));
 }
 
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+// The liquid receives a soft pool of local light, independent of the view.
+// Never project a highlight or an image of a luminous feature onto it.
+vec3 surfaceLight(vec3 world, vec4 lamp, vec3 tint) {
+    vec3 d = lamp.xyz - world;
+    float d2 = dot(d, d);
+    if (lamp.w <= 0.0 || d2 >= lamp.w * lamp.w) return vec3(0.0);
+    float energy = 1.0 - d2 / (lamp.w * lamp.w);
+    return tint * (0.11 * energy * energy);
+}
+
+vec4 movingWater(vec3 world, vec3 eye, vec3 face, vec4 tint, bool interior, float shelter) {
+    float seconds = surfaceParams.y;
+    bool curtain = face.y < 0.0;
+    vec3 light = vec3(0.0);
+    if (interior)
+        for (int i = 0; i < int(surfaceParams.z); ++i)
+            light += surfaceLight(world, lightPosition[i], lightColor[i].rgb);
+    if (movingPosition.w > 0.0)
+        light += surfaceLight(world, movingPosition, movingColor.rgb);
+    if (spotPosition.w > 0.0) {
+        vec3 beam = world - spotPosition.xyz;
+        float facing = dot(beam * inversesqrt(max(0.0001, dot(beam, beam))), spotAxis.xyz);
+        light += surfaceLight(world, spotPosition, spotColor.rgb) *
+                 smoothstep(spotAxis.w, spotColor.w, facing);
+    }
+    float day = mix(1.0, atAmbient.w, atSun.a);
+    float illumination = interior ? sqrt(max(0.0, volumeMax.w)) : mix(0.32, 1.0, day);
+    // The current is pigment, not an emitter. At night the outdoor
+    // atmosphere attenuates the entire base, including the bright crest.
+    vec3 exposure = interior ? vec3(1.0) :
+        mix(displayColor(atAmbient.rgb * 1.18 + atKey.rgb * 0.15), vec3(1.0), day);
+    if (interior && surfaceParams.w > 0.0) {
+        illumination = mix(0.32, 1.0, day);
+        exposure = mix(displayColor(atAmbient.rgb * 1.18 + atKey.rgb * 0.15), vec3(1.0), day)
+                 * mix(1.0, sqrt(max(0.0, volumeMax.w)), shelter);
+    }
+    if (curtain) {
+        // Opposite faces of a translucent sheet must share a phase.
+        // Otherwise their overlap exposes the mesh's triangle draw order.
+        float u = dot(world.xz, abs(face.zx));
+        // Broad variations in the falling sheet move downwards. No grid,
+        // hard vertical lines or bright flecks on the entire face.
+        float wash = sin(0.43 * world.y + 2.0 * seconds + 1.3 * sin(u * 1.15));
+        float veil = 0.55 + 0.08 * wash + 0.08 * sin(u * 2.05 + 0.36 * wash);
+        vec3 sheet = mix(tint.rgb * vec3(0.42, 0.77, 0.94), vec3(0.25, 0.77, 0.97), veil);
+        return vec4(sheet * (0.81 + 0.19 * illumination) * exposure + light, 0.61 + 0.15 * veil);
+    }
+
+    float speed = min(1.0, length(face.xz));
+    float turbulence = clamp((1.0 - face.y) / 0.085, 0.0, 1.0);
+    float grazing = 1.0 - abs(eye.y) * inversesqrt(max(0.0001, dot(eye, eye)));
+    vec3 color = tint.rgb * (0.33 + 0.67 * illumination) * vec3(0.69, 0.96, 1.09);
+    if (speed + turbulence > 0.01) {
+        // Opposing components fade out as the current turns. Keeping the
+        // wave coordinates in world space avoids stretching at bends.
+        vec2 pulse = sin(world.xz * 0.81 - sign(face.xz) * (seconds * 1.33));
+        float drift = dot(abs(face.xz), pulse);
+        vec3 current = mix(vec3(0.018, 0.46, 0.56), vec3(0.15, 0.75, 0.89), turbulence);
+        color = mix(color, current * (0.74 + 0.26 * illumination + 0.075 * drift), speed * 0.75);
+    }
+    color = color * exposure + light * (0.95 - 0.23 * speed);
+    return vec4(color, mix(min(tint.a, 0.64), 0.80, grazing * grazing));
+}
+#endif
+
 void main() {
 #ifdef BIRCH_ATMOSPHERE
     if (vDistance < -3.5) { outColor = shadeCloud(vNormal, normalize(-vToEye)); return; }
@@ -152,12 +232,39 @@ void main() {
     vec3 atmosphericFog = horizon;
 #ifdef BIRCH_ATMOSPHERE
     atmosphericFog = fogColor(normalize(-vToEye), atSun.a);
+#ifndef BIRCH_WEBGL
+    bool interior = volumeMin.w > 0.0 && all(greaterThanEqual(vWorld, volumeMin.xyz)) &&
+                    all(lessThanEqual(vWorld, volumeMax.xyz));
+    float shelter = 1.0;
+    if (interior && surfaceParams.w > 0.0) {
+        float u = clamp(15.0 * (vWorld.z - volumeMin.z) / (volumeMax.z - volumeMin.z), 0.0, 15.0);
+        int i = min(14, int(u));
+        vec2 lip = mix(roof[i].xy, roof[i+1].xy, u - float(i));
+        float reach = surfaceParams.w;
+        // The same field shades the stream, walls, actors and roof soffit.
+        shelter = smoothstep(-0.23 * reach, reach, vWorld.x - lip.x)
+                * smoothstep(0.0, 0.65, lip.y - vWorld.y);
+        fog *= 1.0 - 0.72 * shelter;
+    }
+    if (interior && haze.w > 0.0) {
+        atmosphericFog = haze.rgb;
+        fog = min(0.96, 1.0 - exp(-vDistance * haze.w));
+    }
+#endif
 #endif
     if (vNormal.z < -1.5) {
         // Dynamic emissive triangles are still occluded by world depth.
         outColor = vec4(mix(vColor.rgb, atmosphericFog, fog), vColor.a);
         return;
     }
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+    if (surfaceParams.x > 0.0 && vColor.a < 0.998 &&
+        (vNormal.y > 0.9 || abs(vNormal.y + 0.75) < 0.03)) {
+        vec4 waterTint = movingWater(vWorld, vToEye, vNormal, vColor, interior, shelter);
+        outColor = vec4(mix(waterTint.rgb, atmosphericFog, fog), waterTint.a);
+        return;
+    }
+#endif
     // Upward-facing translucent terrain is the liquid surface.
     // Leave room for interpolation error on opaque triangles. Packed liquid
     // alpha is at most 254/255, below this cutoff.
@@ -203,11 +310,22 @@ void main() {
     base = clamp(mix(vec3(grey), base, 1.10), 0.0, 1.0);
     vec3 lit = base * (ambient + direct);
 #if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
-    if (volumeMin.w > 0.0 && all(greaterThanEqual(vWorld, volumeMin.xyz)) &&
-        all(lessThanEqual(vWorld, volumeMax.xyz))) {
-        vec3 light = vec3(volumeMax.w) + pointDiffuse(n, light0Pos, light0Color.rgb) +
-                     pointDiffuse(n, light1Pos, light1Color.rgb);
-        lit = displayColor(base * base * light);
+    if (interior) {
+        vec3 light = vec3(volumeMax.w);
+        for (int i = 0; i < int(surfaceParams.z); ++i)
+            light += pointDiffuse(n, lightPosition[i], lightColor[i].rgb);
+        if (haze.w > 0.0) {
+            // Diffuse wrap toward open faces, preserving baked creases.
+            light *= 0.82 + 0.18 * openness;
+            base = mix(base, vec3(grey), 0.10);
+        }
+        if (surfaceParams.w > 0.0) {
+            vec3 lamps = max(light - vec3(volumeMax.w), vec3(0.0));
+            lit *= mix(1.0, sqrt(max(0.0, volumeMax.w)), shelter);
+            lit = displayColor(lit * lit + base * base * lamps);
+        } else {
+            lit = displayColor(base * base * light);
+        }
     }
 #endif
 #if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)

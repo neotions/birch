@@ -137,6 +137,14 @@ void ChunkStreamer::abandon(ChunkRequest request) {
             e.ticket = 0;
 }
 
+bool ChunkStreamer::defer_optional(ColumnCoord column, int protectedRadius) {
+    if (!observer_ || distance(column) <= std::max(radii_.ready, protectedRadius))
+        return false;
+    return std::erase_if(entries_, [column](const Entry &entry) {
+        return entry.column == column;
+    }) != 0;
+}
+
 bool ChunkStreamer::resident(ColumnCoord column) const {
     const auto *e = find(column);
     return e && e->resident;

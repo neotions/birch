@@ -1,6 +1,7 @@
 #include "birch/net_loopback.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <set>
 
 #ifdef _WIN32
@@ -9,6 +10,14 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#elif defined(__linux__)
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace birch::net {
@@ -262,30 +271,106 @@ std::optional<ActorInputWire> decode_actor_input(std::span<const std::byte> body
     return ActorInputWire{*gen, VisitId{*inst, *inc}, *seq, *payload};
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 
 namespace {
 
-void ensure_wsa() {
+#ifdef _WIN32
+using Socket = SOCKET;
+using SocketLength = int;
+constexpr auto invalidSocket = INVALID_SOCKET;
+
+bool initialize_sockets() {
     static bool initialized = [] {
         WSADATA data{};
         return WSAStartup(MAKEWORD(2, 2), &data) == 0;
     }();
-    (void)initialized;
+    return initialized;
 }
 
-void configure_nonblocking(SOCKET s) {
-    u_long mode = 1;
-    ioctlsocket(s, FIONBIO, &mode);
-    BOOL nodelay = TRUE;
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof(nodelay));
+void close_socket(Socket sock) { closesocket(sock); }
+Socket tcp_socket() { return socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); }
+bool secure_socket(Socket) { return true; }
+bool set_socket_nonblocking(Socket sock, bool enabled) {
+    u_long mode = enabled ? 1UL : 0UL;
+    return ioctlsocket(sock, FIONBIO, &mode) == 0;
+}
+bool socket_retry() {
+    const auto error = WSAGetLastError();
+    return error == WSAEWOULDBLOCK || error == WSAEINTR;
+}
+bool connect_pending() {
+    const auto error = WSAGetLastError();
+    return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS;
+}
+constexpr int listenerReuse = SO_EXCLUSIVEADDRUSE;
+constexpr int sendFlags = 0;
+#else
+using Socket = int;
+using SocketLength = socklen_t;
+constexpr auto invalidSocket = -1;
+
+bool initialize_sockets() { return true; }
+void close_socket(Socket sock) { (void)close(sock); }
+Socket tcp_socket() { return socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP); }
+bool secure_socket(Socket sock) { return fcntl(sock, F_SETFD, FD_CLOEXEC) == 0; }
+bool set_socket_nonblocking(Socket sock, bool enabled) {
+    const auto flags = fcntl(sock, F_GETFL);
+    return flags >= 0 && fcntl(sock, F_SETFL, enabled ? flags | O_NONBLOCK : flags & ~O_NONBLOCK) == 0;
+}
+bool socket_retry() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+bool connect_pending() { return errno == EINPROGRESS || errno == EINTR; }
+constexpr int listenerReuse = SO_REUSEADDR;
+// A peer leaving during a send must not terminate the campaign process.
+constexpr int sendFlags = MSG_NOSIGNAL;
+#endif
+
+int await_socket(Socket sock, bool writable, int timeoutMs) {
+#ifdef _WIN32
+    fd_set interests, errors;
+    FD_ZERO(&interests);
+    FD_ZERO(&errors);
+    FD_SET(sock, &interests);
+    FD_SET(sock, &errors);
+    timeval timeout{timeoutMs / 1000, (timeoutMs % 1000) * 1000L};
+    const auto ready = select(0, writable ? nullptr : &interests, writable ? &interests : nullptr,
+                              &errors, &timeout);
+    if (ready < 0 || FD_ISSET(sock, &errors))
+        return -1;
+    return ready && FD_ISSET(sock, &interests) ? 1 : 0;
+#else
+    // poll avoids FD_SETSIZE limits and reports EOF and pending connect errors.
+    pollfd item{sock, static_cast<short>(writable ? POLLOUT : POLLIN), 0};
+    const auto ready = poll(&item, 1, timeoutMs);
+    return ready < 0 && errno == EINTR ? 0 : ready;
+#endif
 }
 
-bool send_all_blocking(SOCKET s, std::span<const std::byte> data) {
+bool parse_address(std::string_view text, in_addr &address) {
+    if (text.empty() || text.size() > 15 || text.find('\0') != std::string_view::npos ||
+        inet_pton(AF_INET, std::string(text).c_str(), &address) != 1)
+        return false;
+    const auto first = ntohl(address.s_addr) >> 24U;
+    return first > 0 && first < 224;
+}
+
+void disable_nagle(Socket sock) {
+    const int nodelay = 1;
+    setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof(nodelay));
+}
+
+bool configure_nonblocking(Socket s) {
+    if (!secure_socket(s) || !set_socket_nonblocking(s, true))
+        return false;
+    disable_nagle(s);
+    return true;
+}
+
+bool send_all_blocking(Socket s, std::span<const std::byte> data) {
     std::size_t sent = 0;
     while (sent < data.size()) {
-        const int n = send(s, reinterpret_cast<const char *>(data.data() + sent),
-                           static_cast<int>(data.size() - sent), 0);
+        const auto n = send(s, reinterpret_cast<const char *>(data.data() + sent),
+                            static_cast<int>(data.size() - sent), sendFlags);
         if (n <= 0)
             return false;
         sent += static_cast<std::size_t>(n);
@@ -295,9 +380,14 @@ bool send_all_blocking(SOCKET s, std::span<const std::byte> data) {
 
 } // namespace
 
+bool valid_ipv4_endpoint(std::string_view host) {
+    in_addr address{};
+    return parse_address(host, address);
+}
+
 struct SessionLoopbackServer::Impl {
     struct Peer {
-        SOCKET sock{INVALID_SOCKET};
+        Socket sock{invalidSocket};
         std::optional<SessionId> session{};
         FrameStreamReader rx{kMaxPeerRxBytes};
         FrameStreamWriter tx{kMaxPeerTxBytes};
@@ -305,6 +395,8 @@ struct SessionLoopbackServer::Impl {
         std::uint64_t bytesOut{0};
         std::uint64_t lastSentRevision{0};
         std::uint32_t lastInputSeq{0};
+        std::chrono::steady_clock::time_point admittedBy{std::chrono::steady_clock::now() + std::chrono::seconds(6)};
+        unsigned handshakeAttempts{};
         bool closed{false};
     };
 
@@ -312,45 +404,58 @@ struct SessionLoopbackServer::Impl {
     AdmitCallback onAdmit;
     SnapshotBuilder onSnapshot;
     InputCallback onInput;
-    SOCKET listenSock{INVALID_SOCKET};
+    Socket listenSock{invalidSocket};
+    in_addr bound{};
+    std::optional<in_addr> allowed{};
     std::vector<Peer> peers{};
+    std::uint64_t retiredIn{}, retiredOut{};
     std::set<std::uint64_t> dropNextReceiptSessions{};
 };
 
 SessionLoopbackServer::SessionLoopbackServer(SessionScheduler &scheduler, AdmitCallback onAdmit,
                                              SnapshotBuilder onSnapshot, InputCallback onInput)
     : impl_(new Impl{scheduler, std::move(onAdmit), std::move(onSnapshot), std::move(onInput)}) {
-    ensure_wsa();
+
 }
 
 SessionLoopbackServer::~SessionLoopbackServer() {
     if (impl_) {
         for (auto &p : impl_->peers)
-            if (p.sock != INVALID_SOCKET)
-                closesocket(p.sock);
-        if (impl_->listenSock != INVALID_SOCKET)
-            closesocket(impl_->listenSock);
+            if (p.sock != invalidSocket)
+                close_socket(p.sock);
+        if (impl_->listenSock != invalidSocket)
+            close_socket(impl_->listenSock);
         delete impl_;
     }
 }
 
-bool SessionLoopbackServer::listen(std::uint16_t port) {
-    impl_->listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (impl_->listenSock == INVALID_SOCKET)
+bool SessionLoopbackServer::listen(std::uint16_t port, std::string_view bindAddress,
+                                   std::optional<std::string_view> allowedPeer) {
+    if (!initialize_sockets())
         return false;
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port);
-    if (bind(impl_->listenSock, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 ||
-        ::listen(impl_->listenSock, 8) != 0) {
-        closesocket(impl_->listenSock);
-        impl_->listenSock = INVALID_SOCKET;
+    in_addr allowed{};
+    if (impl_->listenSock != invalidSocket || !parse_address(bindAddress, addr.sin_addr) ||
+        (allowedPeer && !parse_address(*allowedPeer, allowed)))
+        return false;
+    const auto listener = tcp_socket();
+    if (listener == invalidSocket)
+        return false;
+    const int exclusive = 1;
+    SocketLength len = sizeof(addr);
+    if (setsockopt(listener, SOL_SOCKET, listenerReuse,
+                   reinterpret_cast<const char *>(&exclusive), sizeof(exclusive)) != 0 ||
+        bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 ||
+        ::listen(listener, 8) != 0 || !configure_nonblocking(listener) ||
+        getsockname(listener, reinterpret_cast<sockaddr *>(&addr), &len) != 0) {
+        close_socket(listener);
         return false;
     }
-    configure_nonblocking(impl_->listenSock);
-    int len = sizeof(addr);
-    getsockname(impl_->listenSock, reinterpret_cast<sockaddr *>(&addr), &len);
+    impl_->listenSock = listener;
+    impl_->bound = addr.sin_addr;
+    if (allowedPeer) impl_->allowed = allowed;
     port_ = ntohs(addr.sin_port);
     return true;
 }
@@ -361,24 +466,34 @@ void SessionLoopbackServer::drop_next_receipt_for(SessionId session) {
 
 void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &stepSim, bool pushSnapshots,
                                           bool forceSnapshot) {
-    // 1. Accept incoming connections without blocking.
-    while (impl_->listenSock != INVALID_SOCKET) {
-        SOCKET c = accept(impl_->listenSock, nullptr, nullptr);
-        if (c == INVALID_SOCKET)
+    // Bound both pending handshakes and time spent accepting clients. Reject
+    // unlisted sources before allocating receive queues or examining frames.
+    auto pending = std::ranges::count_if(impl_->peers, [](const auto &peer) { return !peer.session; });
+    for (unsigned n = 0; n < 8 && impl_->listenSock != invalidSocket; ++n) {
+        sockaddr_in source{};
+        SocketLength len = sizeof(source);
+        const Socket c = accept(impl_->listenSock, reinterpret_cast<sockaddr *>(&source), &len);
+        if (c == invalidSocket)
             break;
-        configure_nonblocking(c);
-        Impl::Peer p;
-        p.sock = c;
-        impl_->peers.push_back(std::move(p));
+        if (pending >= 8 ||
+            (impl_->allowed && source.sin_addr.s_addr != impl_->allowed->s_addr &&
+             source.sin_addr.s_addr != impl_->bound.s_addr) || !configure_nonblocking(c)) {
+            close_socket(c);
+            continue;
+        }
+        impl_->peers.emplace_back().sock = c;
+        ++pending;
     }
 
     // 2. Non-blocking per-peer reads + framing.
+    const auto now = std::chrono::steady_clock::now();
     for (auto &p : impl_->peers) {
+        if (!p.session && now >= p.admittedBy) p.closed = true;
         if (p.closed)
             continue;
         std::byte buf[4096];
         while (true) {
-            const int n = recv(p.sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
+            const auto n = recv(p.sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
             if (n > 0) {
                 p.bytesIn += static_cast<std::uint64_t>(n);
                 if (!p.rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n)))) {
@@ -387,14 +502,10 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                 }
             } else if (n == 0) {
                 p.closed = true;
-                if (p.session)
-                    (void)impl_->scheduler.mark_disconnected(*p.session);
                 break;
             } else {
-                if (WSAGetLastError() != WSAEWOULDBLOCK) {
+                if (!socket_retry()) {
                     p.closed = true;
-                    if (p.session)
-                        (void)impl_->scheduler.mark_disconnected(*p.session);
                 }
                 break;
             }
@@ -406,6 +517,11 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
             if (st == FrameDecodeStatus::need_more_bytes)
                 break;
             if (st == FrameDecodeStatus::protocol_error) {
+                p.closed = true;
+                break;
+            }
+            if (!p.session && (++p.handshakeAttempts > 3 ||
+                    (frame.type != kMsgGuestJoin && frame.type != kMsgGuestResume))) {
                 p.closed = true;
                 break;
             }
@@ -432,8 +548,10 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                 if (res.status == ResumeStatus::resumed && res.grant) {
                     // Close any old socket bound to the same session.
                     for (auto &other : impl_->peers) {
-                        if (&other != &p && other.session == res.grant->session)
+                        if (&other != &p && other.session == res.grant->session) {
                             other.session.reset();
+                            other.closed = true;
+                        }
                     }
                     p.session = res.grant->session;
                     (void)p.tx.enqueue_frame(encode_wire_frame(kMsgControlGrant, encode_control_grant(*res.grant)));
@@ -469,6 +587,18 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
         }
     }
 
+    const auto reap = [&] {
+        std::erase_if(impl_->peers, [&](const auto &p) {
+            if (!p.closed) return false;
+            if (p.session) (void)impl_->scheduler.mark_disconnected(*p.session);
+            close_socket(p.sock);
+            impl_->retiredIn += p.bytesIn;
+            impl_->retiredOut += p.bytesOut;
+            return true;
+        });
+    };
+    reap();
+
     // 3. Step authoritative scheduler + game simulation ONCE.
     const auto receipts = impl_->scheduler.step_host_tick(stepSim);
     for (const auto &r : receipts) {
@@ -499,21 +629,20 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
             continue;
         while (p.tx.queued_bytes() > 0) {
             const auto chunk = p.tx.pending_chunk();
-            const int n = send(p.sock, reinterpret_cast<const char *>(chunk.data()),
-                               static_cast<int>(chunk.size()), 0);
+            const auto n = send(p.sock, reinterpret_cast<const char *>(chunk.data()),
+                               static_cast<int>(chunk.size()), sendFlags);
             if (n > 0) {
                 p.bytesOut += static_cast<std::uint64_t>(n);
                 p.tx.consume(static_cast<std::size_t>(n));
             } else {
-                if (WSAGetLastError() != WSAEWOULDBLOCK) {
+                if (!socket_retry()) {
                     p.closed = true;
-                    if (p.session)
-                        (void)impl_->scheduler.mark_disconnected(*p.session);
                 }
                 break;
             }
         }
     }
+    reap();
 }
 
 std::size_t SessionLoopbackServer::connected_peer_count() const noexcept {
@@ -525,19 +654,19 @@ std::size_t SessionLoopbackServer::connected_peer_count() const noexcept {
 }
 
 std::uint64_t SessionLoopbackServer::total_bytes_in() const noexcept {
-    std::uint64_t sum = 0;
+    std::uint64_t sum = impl_->retiredIn;
     for (const auto &p : impl_->peers) sum += p.bytesIn;
     return sum;
 }
 
 std::uint64_t SessionLoopbackServer::total_bytes_out() const noexcept {
-    std::uint64_t sum = 0;
+    std::uint64_t sum = impl_->retiredOut;
     for (const auto &p : impl_->peers) sum += p.bytesOut;
     return sum;
 }
 
 struct SessionLoopbackClient::Impl {
-    SOCKET sock{INVALID_SOCKET};
+    Socket sock{invalidSocket};
     FrameStreamReader rx{kMaxPeerRxBytes};
     FrameStreamWriter tx{kMaxPeerTxBytes};
     std::deque<WireFrame> rxQueue{};
@@ -545,7 +674,7 @@ struct SessionLoopbackClient::Impl {
     bool connecting{false};
 };
 
-SessionLoopbackClient::SessionLoopbackClient() : impl_(new Impl{}) { ensure_wsa(); }
+SessionLoopbackClient::SessionLoopbackClient() : impl_(new Impl{}) {}
 
 SessionLoopbackClient::~SessionLoopbackClient() {
     disconnect();
@@ -554,21 +683,21 @@ SessionLoopbackClient::~SessionLoopbackClient() {
 
 bool SessionLoopbackClient::connect_to(std::string_view host, std::uint16_t port) {
     disconnect();
-    impl_->sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (impl_->sock == INVALID_SOCKET)
+    if (!initialize_sockets())
+        return false;
+    impl_->sock = tcp_socket();
+    if (impl_->sock == invalidSocket)
         return false;
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
-    const std::string hostStr(host);
-    if (inet_pton(AF_INET, hostStr.c_str(), &addr.sin_addr) != 1 ||
+    if (port == 0 || !parse_address(host, addr.sin_addr) ||
         connect(impl_->sock, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
-        closesocket(impl_->sock);
-        impl_->sock = INVALID_SOCKET;
+        close_socket(impl_->sock);
+        impl_->sock = invalidSocket;
         return false;
     }
-    BOOL nodelay = TRUE;
-    setsockopt(impl_->sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof(nodelay));
+    disable_nagle(impl_->sock);
     impl_->nonblocking = false;
     impl_->connecting = false;
     return true;
@@ -576,16 +705,20 @@ bool SessionLoopbackClient::connect_to(std::string_view host, std::uint16_t port
 
 bool SessionLoopbackClient::connect_nonblocking(std::string_view host, std::uint16_t port) {
     disconnect();
-    impl_->sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (impl_->sock == INVALID_SOCKET)
+    if (!initialize_sockets())
         return false;
-    configure_nonblocking(impl_->sock);
+    impl_->sock = tcp_socket();
+    if (impl_->sock == invalidSocket)
+        return false;
+    if (!configure_nonblocking(impl_->sock)) {
+        disconnect();
+        return false;
+    }
     impl_->nonblocking = true;
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
-    const std::string hostStr(host);
-    if (inet_pton(AF_INET, hostStr.c_str(), &addr.sin_addr) != 1) {
+    if (port == 0 || !parse_address(host, addr.sin_addr)) {
         disconnect();
         return false;
     }
@@ -594,8 +727,7 @@ bool SessionLoopbackClient::connect_nonblocking(std::string_view host, std::uint
         impl_->connecting = false;
         return true;
     }
-    const int err = WSAGetLastError();
-    if (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS) {
+    if (connect_pending()) {
         impl_->connecting = true;
         return true;
     }
@@ -604,9 +736,9 @@ bool SessionLoopbackClient::connect_nonblocking(std::string_view host, std::uint
 }
 
 void SessionLoopbackClient::disconnect() {
-    if (impl_ && impl_->sock != INVALID_SOCKET) {
-        closesocket(impl_->sock);
-        impl_->sock = INVALID_SOCKET;
+    if (impl_ && impl_->sock != invalidSocket) {
+        close_socket(impl_->sock);
+        impl_->sock = invalidSocket;
         impl_->rx = FrameStreamReader{kMaxPeerRxBytes};
         impl_->tx = FrameStreamWriter{kMaxPeerTxBytes};
         impl_->rxQueue.clear();
@@ -616,57 +748,50 @@ void SessionLoopbackClient::disconnect() {
 }
 
 bool SessionLoopbackClient::set_nonblocking(bool enabled) {
-    if (!impl_ || impl_->sock == INVALID_SOCKET)
+    if (!impl_ || impl_->sock == invalidSocket)
         return false;
-    u_long mode = enabled ? 1UL : 0UL;
-    if (ioctlsocket(impl_->sock, FIONBIO, &mode) != 0)
+    if (!set_socket_nonblocking(impl_->sock, enabled))
         return false;
     impl_->nonblocking = enabled;
     return true;
 }
 
 bool SessionLoopbackClient::enqueue_join(std::uint64_t inviteToken, std::string_view displayName) {
-    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    if (!impl_ || impl_->sock == invalidSocket) return false;
     return impl_->tx.enqueue_frame(
         encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName)})));
 }
 
 bool SessionLoopbackClient::enqueue_resume(SessionId session, std::uint64_t resumeToken) {
-    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    if (!impl_ || impl_->sock == invalidSocket) return false;
     return impl_->tx.enqueue_frame(
         encode_wire_frame(kMsgGuestResume, encode_guest_resume({session, resumeToken})));
 }
 
 bool SessionLoopbackClient::enqueue_command(const GameCommandEnvelope &env) {
-    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    if (!impl_ || impl_->sock == invalidSocket) return false;
     return impl_->tx.enqueue_frame(encode_wire_frame(kMsgGameCommand, encode_game_command(env)));
 }
 
 bool SessionLoopbackClient::enqueue_actor_input(const ActorInputWire &input) {
-    if (!impl_ || impl_->sock == INVALID_SOCKET) return false;
+    if (!impl_ || impl_->sock == invalidSocket) return false;
     return impl_->tx.enqueue_frame(encode_wire_frame(kMsgActorInput, encode_actor_input(input)));
 }
 
 void SessionLoopbackClient::pump_io() {
-    if (!impl_ || impl_->sock == INVALID_SOCKET)
+    if (!impl_ || impl_->sock == invalidSocket)
         return;
     // Complete in-progress non-blocking TCP connect without blocking the render thread.
     if (impl_->connecting) {
-        fd_set wfds, efds;
-        FD_ZERO(&wfds);
-        FD_ZERO(&efds);
-        FD_SET(impl_->sock, &wfds);
-        FD_SET(impl_->sock, &efds);
-        timeval tv{0, 0};
-        const int ready = select(0, nullptr, &wfds, &efds, &tv);
-        if (ready < 0 || (ready > 0 && FD_ISSET(impl_->sock, &efds))) {
+        const int ready = await_socket(impl_->sock, true, 0);
+        if (ready < 0) {
             disconnect();
             return;
         }
-        if (ready == 0 || !FD_ISSET(impl_->sock, &wfds))
+        if (ready == 0)
             return; // Still connecting; keep UI responsive.
         int soErr = 0;
-        int errLen = sizeof(soErr);
+        SocketLength errLen = sizeof(soErr);
         if (getsockopt(impl_->sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&soErr), &errLen) != 0 ||
             soErr != 0) {
             disconnect();
@@ -677,12 +802,12 @@ void SessionLoopbackClient::pump_io() {
     // Flush outgoing non-blocking frames.
     while (impl_->tx.queued_bytes() > 0) {
         const auto chunk = impl_->tx.pending_chunk();
-        const int n = send(impl_->sock, reinterpret_cast<const char *>(chunk.data()),
-                           static_cast<int>(chunk.size()), 0);
+        const auto n = send(impl_->sock, reinterpret_cast<const char *>(chunk.data()),
+                           static_cast<int>(chunk.size()), sendFlags);
         if (n > 0) {
             impl_->tx.consume(static_cast<std::size_t>(n));
         } else {
-            if (WSAGetLastError() != WSAEWOULDBLOCK) {
+            if (!socket_retry()) {
                 disconnect();
                 return;
             }
@@ -691,8 +816,8 @@ void SessionLoopbackClient::pump_io() {
     }
     // Drain incoming non-blocking bytes and decode bounded frames.
     std::byte buf[4096];
-    while (impl_->sock != INVALID_SOCKET) {
-        const int n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
+    while (impl_->sock != invalidSocket) {
+        const auto n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
         if (n > 0) {
             if (!impl_->rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n)))) {
                 disconnect();
@@ -702,7 +827,7 @@ void SessionLoopbackClient::pump_io() {
             disconnect();
             return;
         } else {
-            if (WSAGetLastError() != WSAEWOULDBLOCK) {
+            if (!socket_retry()) {
                 disconnect();
                 return;
             }
@@ -710,7 +835,7 @@ void SessionLoopbackClient::pump_io() {
         }
     }
     WireFrame frame;
-    while (impl_->sock != INVALID_SOCKET && impl_->rxQueue.size() < 64) {
+    while (impl_->sock != invalidSocket && impl_->rxQueue.size() < 64) {
         const auto st = impl_->rx.pop_frame(frame);
         if (st == FrameDecodeStatus::need_more_bytes)
             break;
@@ -731,11 +856,11 @@ std::optional<WireFrame> SessionLoopbackClient::poll_frame() {
 }
 
 bool SessionLoopbackClient::is_connected() const noexcept {
-    return impl_ && impl_->sock != INVALID_SOCKET;
+    return impl_ && impl_->sock != invalidSocket;
 }
 
 bool SessionLoopbackClient::is_connecting() const noexcept {
-    return impl_ && impl_->sock != INVALID_SOCKET && impl_->connecting;
+    return impl_ && impl_->sock != invalidSocket && impl_->connecting;
 }
 
 std::size_t SessionLoopbackClient::pending_tx_bytes() const noexcept {
@@ -749,7 +874,7 @@ std::size_t SessionLoopbackClient::pending_rx_frames() const noexcept {
 std::optional<ControlGrant> SessionLoopbackClient::join(std::uint64_t inviteToken, std::string_view displayName,
                                                         int timeoutMs) {
     const auto frame = encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName)}));
-    if (impl_->sock == INVALID_SOCKET || !send_all_blocking(impl_->sock, frame))
+    if (impl_->sock == invalidSocket || !send_all_blocking(impl_->sock, frame))
         return std::nullopt;
     const auto reply = recv_frame(timeoutMs);
     if (!reply || reply->type != kMsgControlGrant)
@@ -760,7 +885,7 @@ std::optional<ControlGrant> SessionLoopbackClient::join(std::uint64_t inviteToke
 std::optional<ControlGrant> SessionLoopbackClient::resume(SessionId session, std::uint64_t resumeToken,
                                                           int timeoutMs) {
     const auto frame = encode_wire_frame(kMsgGuestResume, encode_guest_resume({session, resumeToken}));
-    if (impl_->sock == INVALID_SOCKET || !send_all_blocking(impl_->sock, frame))
+    if (impl_->sock == invalidSocket || !send_all_blocking(impl_->sock, frame))
         return std::nullopt;
     const auto reply = recv_frame(timeoutMs);
     if (!reply || reply->type != kMsgControlGrant)
@@ -769,14 +894,14 @@ std::optional<ControlGrant> SessionLoopbackClient::resume(SessionId session, std
 }
 
 bool SessionLoopbackClient::send_command(const GameCommandEnvelope &env) {
-    if (impl_->sock == INVALID_SOCKET)
+    if (impl_->sock == invalidSocket)
         return false;
     const auto frame = encode_wire_frame(kMsgGameCommand, encode_game_command(env));
     return send_all_blocking(impl_->sock, frame);
 }
 
 std::optional<WireFrame> SessionLoopbackClient::recv_frame(int timeoutMs) {
-    if (impl_->sock == INVALID_SOCKET)
+    if (impl_->sock == invalidSocket)
         return std::nullopt;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     WireFrame out;
@@ -786,17 +911,13 @@ std::optional<WireFrame> SessionLoopbackClient::recv_frame(int timeoutMs) {
             return out;
         if (st == FrameDecodeStatus::protocol_error)
             return std::nullopt;
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(impl_->sock, &rfds);
-        timeval tv{0, 10000};
-        const int ready = select(0, &rfds, nullptr, nullptr, &tv);
+        const int ready = await_socket(impl_->sock, false, 10);
         if (ready < 0)
             return std::nullopt;
         if (ready == 0)
             continue;
         std::byte buf[4096];
-        const int n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
+        const auto n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
         if (n <= 0 || !impl_->rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n))))
             return std::nullopt;
     }

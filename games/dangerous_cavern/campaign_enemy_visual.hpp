@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dungeon_encounters.hpp"
+#include "../shared/dangerous/dangerous_encounters.hpp"
 #include "training_ground.hpp"
 #include "wood_troll.hpp"
 
@@ -13,7 +13,7 @@ inline void append_enemy_model(std::vector<birch_demo::DangerousPart> &out, cons
     else if (pose.model == EnemyModel::woodTroll)
         WoodTroll::append_model(out, pose);
     else
-        DungeonEncounters::append_model(out, pose);
+        birch_demo::DangerousEncounters::append_model(out, pose);
 }
 
 } // namespace dangerous_cavern::campaign

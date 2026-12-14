@@ -18,7 +18,8 @@ namespace dangerous_cavern {
 class Soundtrack {
   public:
     Soundtrack(const std::filesystem::path &directory, bool diagnostics) : diagnostics_(diagnostics) {
-        constexpr std::array filenames{"music-town.wav", "music-woods.wav", "music-dungeon.wav"};
+        constexpr std::array filenames{"music-town.wav", "music-woods.wav", "music-dungeon.wav",
+                                       "music-town-night.wav","music-woods-night.wav"};
         for (std::size_t i = 0; i < clips_.size(); ++i) {
             Uint8 *pcm{};
             Uint32 length{};
@@ -28,6 +29,7 @@ class Soundtrack {
                 clips_[i].spec.format != SDL_AUDIO_S16LE || length % bytesPerFrame != 0) {
                 SDL_free(pcm);
                 std::cerr << "Dangerous Cavern: missing or invalid soundtrack " << filenames[i] << '\n';
+                if (i>=3) continue;
                 return;
             }
             clips_[i].pcm.reset(pcm);
@@ -50,29 +52,47 @@ class Soundtrack {
     Soundtrack(const Soundtrack &) = delete;
     Soundtrack &operator=(const Soundtrack &) = delete;
 
-    void update(birch::Vec3 feet, bool dungeon, birch::AudioLevels levels, double elapsed) {
+    void update(birch::Vec3 feet, bool dungeon, birch::AudioLevels levels, double, float hour) {
         if (!stream_) return;
-        const auto desired = dungeon ? dungeonTrack :
-            (in_birch_brook(feet, current_ == townTrack ? 10 : 0) ? townTrack : woodsTrack);
-        const auto step = static_cast<float>(std::clamp(elapsed, 0.0, .10)) * 1.8F;
-        if (current_ && *current_ != desired)
-            envelope_ = std::max(0.F, envelope_ - step);
-        if (!current_ || (*current_ != desired && envelope_ == 0.F)) {
-            SDL_ClearAudioStream(stream_);
-            current_ = desired;
-            cursor_ = 0;
+        town_ = !dungeon && in_birch_brook(feet,town_ ? 10 : 0);
+        auto desired = dungeon ? dungeonTrack : (town_ ? townTrack : woodsTrack);
+        if (!dungeon && (hour >= 19.F || hour < 6.F) && clips_[desired+3].length)
+            desired+=3;
+        if (current_ != desired) {
+            if (previous_ == desired) {
+                std::swap(previous_,current_);
+                std::swap(oldCursor_,cursor_);
+                fade_=1.F-fade_;
+            } else {
+                if (fade_ >= .5F || !previous_) {
+                    previous_=current_;
+                    oldCursor_=cursor_;
+                }
+                current_=desired;
+                cursor_=0;
+                fade_=0;
+            }
             if (diagnostics_) std::cout << "Cavern music=" << names[desired] << std::endl;
-        } else if (*current_ == desired) {
-            envelope_ = std::min(1.F, envelope_ + step);
         }
-        SDL_SetAudioStreamGain(stream_, .28F * levels.master * levels.ambience * envelope_);
-        const auto &clip = clips_[*current_];
-        int queued = SDL_GetAudioStreamQueued(stream_);
-        while (queued >= 0 && queued < queueTargetBytes) {
-            const auto bytes = std::min<Uint32>(clip.length - cursor_, chunkBytes);
-            if (!SDL_PutAudioStreamData(stream_, clip.pcm.get() + cursor_, static_cast<int>(bytes))) break;
-            cursor_ = (cursor_ + bytes) % clip.length;
-            queued += static_cast<int>(bytes);
+        SDL_SetAudioStreamGain(stream_,.28F*levels.master*levels.ambience);
+        std::array<Sint16,chunkBytes/2> mix{};
+        const auto next = [&](std::size_t track, Uint32 &pos) {
+            const auto &clip=clips_[track];
+            const auto value=reinterpret_cast<const Sint16 *>(clip.pcm.get())[pos++];
+            if (pos==clip.length/2) pos=0;
+            return static_cast<float>(value);
+        };
+        int queued=SDL_GetAudioStreamQueued(stream_);
+        while (queued>=0 && queued<queueTargetBytes) {
+            for (auto &sample:mix) {
+                fade_=std::min(1.F,fade_+1.F/(48000.F*(previous_ ? 4.F : .65F)));
+                const float w=fade_*fade_*(3.F-2.F*fade_);
+                const float old=previous_ ? next(*previous_,oldCursor_) : 0.F;
+                sample=static_cast<Sint16>(std::lerp(old,next(*current_,cursor_),w));
+            }
+            if (fade_>=1.F) previous_.reset();
+            if (!SDL_PutAudioStreamData(stream_,mix.data(),chunkBytes)) break;
+            queued+=chunkBytes;
         }
     }
 
@@ -80,19 +100,20 @@ class Soundtrack {
     static constexpr std::size_t townTrack = 0, woodsTrack = 1, dungeonTrack = 2;
     static constexpr Uint32 bytesPerFrame = 4, chunkBytes = 4800;
     static constexpr int queueTargetBytes = 19200;
-    static constexpr std::array names{"Birch Brook", "Beyond Birch Brook", "Beneath the Roots"};
+    static constexpr std::array names{"Birch Brook", "Beyond Birch Brook", "Beneath the Roots","Last Light at the Mill","Under the Hemlocks"};
     struct FreeAudio { void operator()(Uint8 *p) const noexcept { SDL_free(p); } };
     struct Clip {
         SDL_AudioSpec spec{};
         std::unique_ptr<Uint8, FreeAudio> pcm;
         Uint32 length{};
     };
-    std::array<Clip, 3> clips_;
+    std::array<Clip, 5> clips_;
     SDL_AudioStream *stream_{};
     bool ownsAudio_{}, diagnostics_{};
-    std::optional<std::size_t> current_;
-    Uint32 cursor_{};
-    float envelope_{};
+    std::optional<std::size_t> current_, previous_;
+    Uint32 cursor_{}, oldCursor_{};
+    float fade_{};
+    bool town_{};
 };
 
 } // namespace dangerous_cavern

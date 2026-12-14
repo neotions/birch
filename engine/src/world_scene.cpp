@@ -100,6 +100,37 @@ MaterialId BuiltColumn::material_at(CellCoord cell) const noexcept {
         static_cast<int>(local.x), static_cast<int>(local.y), static_cast<int>(local.z));
 }
 
+void append_grass_tuft(SectionMesh &mesh, CellCoord root, Color groundTint, MaterialId grassBlades, std::uint64_t roll) {
+    const int blades = 3 + static_cast<int>((roll >> 12U) & 1U);
+    constexpr float subdivision = kWorldVoxelSize / 4.F;
+    const auto origin = Vec3{static_cast<float>(root.x), static_cast<float>(root.y), static_cast<float>(root.z)} * kWorldVoxelSize;
+    for (int blade = 0; blade < blades; ++blade) {
+        // An odd stride visits distinct subcells of the voxel's 4×4 footprint.
+        const auto subcell = static_cast<unsigned>(roll + blade * 5U) & 15U;
+        const auto shape = (roll >> (16 + blade * 9)) & 511U;
+        const float height = .066F + .0075F * (shape & 15U);
+        const float width = subdivision * (.35F + .045F * ((shape >> 4U) & 3U));
+        const float shade = .86F + .045F * ((shape >> 6U) & 7U);
+        const auto center = origin + Vec3{((subcell & 3U) + .5F) * subdivision, 0.F,
+                                          ((subcell >> 2U) + .5F) * subdivision};
+        const Vec3 minimum = center - Vec3{width * .5F, .001F, width * .5F};
+        for (unsigned face : {0U, 1U, 2U, 4U, 5U}) {
+            const auto index = static_cast<std::uint32_t>(mesh.vertices.size());
+            for (const auto corner : detail::kFaceCorners[face]) {
+                const float tip = corner.y == 1.F ? 1.11F : .76F;
+                const Color color{groundTint.r * shade * tip, groundTint.g * shade * tip,
+                                  groundTint.b * .79F * tip, 1.F};
+                const auto position = minimum + Vec3{corner.x * width, corner.y * height,
+                                                     corner.z * width};
+                mesh.vertices.push_back({position - mesh.origin, detail::kFaceNormals[face],
+                                         color, grassBlades});
+            }
+            for (const auto corner : detail::kTriangleCorners)
+                mesh.indices.push_back(index + corner);
+        }
+    }
+}
+
 BuiltColumn WorldSceneProvider::compile_column(ColumnCoord column, std::size_t byteLimit,
                                                 const TerrainDeltaSnapshot &snapshot) const {
     const auto range = bounds();
@@ -107,6 +138,7 @@ BuiltColumn WorldSceneProvider::compile_column(ColumnCoord column, std::size_t b
     const auto &palette = materials();
     const auto deep = deep_material();
     const auto maxPlants = plant_capacity();
+    std::span<const ScenePlant> liveRoots;
     const auto fill = [&](detail::ColumnField &field, std::vector<ScenePlant> &roots) {
         // A single row-sized scratch is shared by every ray in this job;
         // no heap churn as the provider writes contiguous vertical samples.
@@ -143,13 +175,18 @@ BuiltColumn WorldSceneProvider::compile_column(ColumnCoord column, std::size_t b
                     roots.push_back(plant);
                 }
             }
+        filter_packed_plants(roots, snapshot);
+        liveRoots = roots;
     };
     const auto tint = [&](const detail::ColumnField &, CellCoord, MaterialId id) {
         return palette[id].color;
     };
-    const auto noDecoration = [](const detail::ColumnField &, SectionMesh &, std::size_t) {};
+    const auto decorate = [&](const detail::ColumnField &f, SectionMesh &mesh, std::size_t budget) {
+        if (!liveRoots.empty())
+            decorate_packed_section(mesh, liveRoots, [&](CellCoord c, MaterialId id){return tint(f,c,id);}, budget);
+    };
     return detail::compile_column(column, height, height, deep, maxPlants,
-                                  palette, snapshot, byteLimit, fill, tint, noDecoration);
+                                  palette, snapshot, byteLimit, fill, tint, decorate, water_motion() ? this : nullptr);
 }
 
 BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::size_t byteLimit,

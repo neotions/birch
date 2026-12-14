@@ -1,5 +1,6 @@
 #include "../app/projectile_visual.hpp"
 #include "../app/dangerous_item_visual.hpp"
+#include "../games/dangerous_cavern/dungeon_items.hpp"
 #include "../app/mountain_vista_zipline_visual.hpp"
 #include "../app/mountain_vista_plane_input.hpp"
 #include "../app/mountain_vista_plane_visual.hpp"
@@ -93,10 +94,23 @@ void font_contract(Renderer &renderer, const std::filesystem::path &output) {
     ui.text_style = DrawList::TextStyle::modern;
     require(ui.text_width("ii", 3) < ui.text_width("WW", 3), "Atkinson advances are proportional");
     require(ui.text_width("i\nWW", 3) == ui.text_width("WW", 3), "line width is the longest run");
-    ui.rect(0, 0, 230, 84, {0, 0, 0, 1});
+    ui.rect(0, 0, 248, 156, {0, 0, 0, 1});
     const auto rectVertices = ui.vertices.size();
     ui.text(8, 8, "World settings", 3, {1, 1, 1, 1});
     require(ui.vertices.size() == rectVertices + 13 * 6, "one quad per non-space glyph");
+    // A 69 px title on a 1280 x 800 drawable used to magnify 32 px glyphs.
+    constexpr float titleScale = 69.F / 8.F;
+    const auto heading = ui.vertices.size();
+    ui.text(8, 70, "Cavern", titleScale, {1, 1, 1, 1});
+    require(ui.vertices.size() == heading + 6 * 6, "large type keeps one quad per letter");
+    require(ui.text_width("Cavern", titleScale) == ui.text_width("Cavern", 1.F) * titleScale,
+            "larger coverage preserves layout metrics");
+    DrawList small;
+    small.text_style = DrawList::TextStyle::modern;
+    small.text(0, 0, "C", 3, {1, 1, 1, 1});
+    const auto sampledWidth = ui.vertices[heading + 1].normal.x - ui.vertices[heading].normal.x;
+    require(sampledWidth > 2.F * (small.vertices[1].normal.x - small.vertices[0].normal.x),
+            "a heading samples denser glyph coverage");
 
     const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
     renderer.draw(camera, {}, ui);
@@ -109,6 +123,15 @@ void font_contract(Renderer &renderer, const std::filesystem::path &output) {
             edge += red > 24 && red < 225 ? 1 : 0;
         }
     require(solid > 30 && edge > 30, "font has filled strokes and antialiased coverage");
+    solid = edge = 0;
+    for (int y = 70; y < 150; ++y)
+        for (int x = 8; x < 240; ++x) {
+            const auto red = pixel(image.get(), x, y)[0];
+            solid += red > 225 ? 1 : 0;
+            edge += red > 24 && red < 225 ? 1 : 0;
+        }
+    require(solid > 1500 && edge > 100 && edge < solid,
+            "heading retains antialiasing without spreading the edges through the strokes");
 }
 
 void status_hud_contract(Renderer &renderer, const std::filesystem::path &output) {
@@ -256,13 +279,110 @@ void reflective_water_contract(Renderer &renderer, const std::filesystem::path &
     const auto reflection = pixel(grazing.get(), x, y);
     require(bedColor[0] > bedColor[2] + 30, "downward view sees the warm bed through water");
     require(reflection[2] > bedColor[2] + 35, "grazing angle increases reflected sky color");
+    CameraView camera{{0,1.6F,-4.F}, {0,0,0}, 70};
+    camera.waterMotion = true;
+    camera.lighting = LightingVolume{{{-10,-10,-10},{10,10,10}}, .018F};
+    auto &volume = *camera.lighting;
+    volume.hazeColor = {.035F, .055F, .095F};
+    volume.hazeDensity = .014F;
+    const auto draw = [&](const char *file) {
+        renderer.draw(camera, {}, {});
+        return capture(renderer, output / file);
+    };
+    const auto dark = draw("water-dark.bmp");
+    // Seven active slots with zero tint keep the last light at index 7.
+    volume.lights.fill({{0,2.F,2.F}, 12.F, {}});
+    volume.lights[7].color = {.33F,.06F,2.8F};
+    const auto lit = draw("water-local-light.bmp");
+    const auto tint = pixel(lit.get(),x,y);
+    require(tint[2] > pixel(dark.get(),x,y)[2] + 15 && tint[2] > tint[1] + 12,
+            "the eighth local light softly tints the liquid surface");
+    camera.surfaceSeconds = .63F;
+    const auto steady = draw("water-local-light-later.bmp");
+    for (int row = y - 8; row <= y + 8; ++row)
+        for (int col = x - 16; col <= x + 16; ++col)
+            require(pixel(lit.get(),col,row) == pixel(steady.get(),col,row),
+                    "fixed lights on still pools never generate moving specular bands");
+    camera.surfaceSeconds = 0.F;
+    volume.lights.fill({});
+    require(pixel(draw("water-lights-off.bmp").get(),x,y) == pixel(dark.get(),x,y),
+            "removing all eight fixture lights restores the dark pool");
+    camera.movingLight = PointLight{{0,.7F,1.F}, 5.F, {2.F,.07F,.04F}};
+    require(pixel(draw("water-moving-light.bmp").get(),x,y)[0] > pixel(dark.get(),x,y)[0] + 10,
+            "movement light reaches the liquid surface");
+    camera.movingLight.reset();
+    camera.spotlight = SpotLight{{camera.eye, 12.F, {1.8F,1.2F,.5F}},
+                                 normalized(camera.target - camera.eye), .8F, .9F};
+    require(pixel(draw("water-beam.bmp").get(),x,y)[0] > pixel(dark.get(),x,y)[0] + 3,
+            "a held light reaches the liquid surface");
+    camera.spotlight.reset();
+    volume.hazeDensity=0.F;
+    volume.skyFalloff=3.F;
+    volume.roof.fill({4.F, 2.F});
+    const auto exposed=pixel(draw("sky-open.bmp").get(),x,y);
+    volume.roof.fill({-4.F, 2.F});
+    const auto covered=pixel(draw("sky-covered.bmp").get(),x,y);
+    require(exposed[2]>covered[2]+12,"the same surface loses skylight under a roof");
+    volume.lights[0]={{0,2,2},12.F,{.08F,.02F,3.F}};
+    require(pixel(draw("sky-relit.bmp").get(),x,y)[2]>covered[2]+12,
+            "roof cover leaves independent point lighting intact");
+    volume.lights.fill({});
+    volume.skyFalloff=0.F;
+    volume.hazeDensity=.014F;
     renderer.remove_terrain_column(column);
+
+    auto moving = water.vertices;
+    for (auto &v : moving)
+        v.normal = encode_liquid_face(v.normal, {.5F,.83F,.76F});
+    renderer.begin_terrain_column(column, bed.vertices.size() + moving.size());
+    renderer.upload_terrain_section(column, bed.vertices, {0,0,0}, 8.F);
+    renderer.upload_terrain_section(column, moving, {0,0,0}, 8.F);
+    renderer.publish_terrain_column(column);
+    const auto current = draw("water-current.bmp");
+    camera.surfaceSeconds = .44F;
+    const auto later = draw("water-current-later.bmp");
+    int changes = 0;
+    for (int row = y - 8; row <= y + 8; ++row)
+        for (int col = x - 16; col <= x + 16; ++col) {
+            const int g = pixel(current.get(),col,row)[1];
+            const int delta = std::abs(g - pixel(later.get(),col,row)[1]);
+            changes += delta > 1;
+            require(delta < 8 && std::abs(g - pixel(current.get(),col+1,row)[1]) < 7,
+                    "moving water remains smooth across adjacent pixels and through time");
+        }
+    require(changes > 180 && pixel(current.get(),x,y)[1] > pixel(dark.get(),x,y)[1] + 12,
+            "packed currents have subtle motion and remain brighter than still pools");
+    renderer.remove_terrain_column(column);
+
+    DrawList sheet;
+    quad(sheet,{},2.F,1.F,{.12F,.55F,.74F,.98F},false);
+    for (auto &v : sheet.vertices)
+        v.normal = encode_liquid_face(v.normal, {0,1,0});
+    CameraView falls{{0,0,0},{0,0,1},90.F};
+    falls.waterMotion = true;
+    const auto through = [&](Color tint, const char *name) {
+        DrawList backing;
+        quad(backing,{},4.F,3.F,tint,false);
+        renderer.draw(falls,backing,{},sheet.vertices);
+        return capture(renderer,output/name);
+    };
+    const auto warm = through({1,0,0,1},"water-fall-red-bed.bmp");
+    const auto cold = through({0,0,1,1},"water-fall-blue-bed.bmp");
+    require(pixel(warm.get(),x,y)[0] > pixel(cold.get(),x,y)[0] + 25 &&
+            pixel(cold.get(),x,y)[2] > pixel(warm.get(),x,y)[2] + 25,
+            "the falling sheet remains translucent over its surroundings");
+    falls.surfaceSeconds = .75F;
+    const auto wash = through({0,0,1,1},"water-fall-later.bmp");
+    require(pixel(cold.get(),x,y) != pixel(wash.get(),x,y), "the vertical sheet moves without textured streaks");
 }
 
 class WorldRenderFixture final : public ColumnVisuals, public DistantTerrainSink {
   public:
     explicit WorldRenderFixture(Renderer &renderer) : renderer_(renderer) {}
     DistantTerrain distant{*this, DistantLod::fine};
+    std::size_t terrain_allocation_bytes(std::size_t vertices) const noexcept override {
+        return Renderer::terrain_allocation_bytes(vertices);
+    }
     void begin_terrain_column(ColumnCoord column, std::size_t size) override {
         renderer_.begin_terrain_column(column, size);
     }
@@ -639,6 +759,11 @@ void antialias_contract(const std::filesystem::path &shaders,
     offscreen(); // The probe's SDL_Quit clears hints.
     require(SDL_SetHintWithPriority(hint, "auto", SDL_HINT_OVERRIDE), "could not clear external MSAA override");
     Renderer renderer("Birch multisample regression", shaders, width, height);
+    require(renderer.supports_antialiasing(Antialiasing::off) &&
+                renderer.supports_antialiasing(Antialiasing::msaa2) == (medium == 2) &&
+                renderer.supports_antialiasing(Antialiasing::msaa4) == (automatic == 4) &&
+                renderer.supports_antialiasing(Antialiasing::msaa8) == (high == 8),
+            "advertised MSAA modes must match the device color and depth capabilities");
     require(renderer.antialias_samples() == automatic, "default selects up to 4x without opting in to 8x");
     Surface baseline(nullptr, SDL_DestroySurface);
     const auto check = [&](Antialiasing mode, const char *setting, int expected) {
@@ -816,10 +941,146 @@ void voxel_texture_contract(const std::filesystem::path &shaders, const std::fil
     require(maxDelta <= 25, "dirt specks stay close to the material color");
     std::cout << "PASS: voxel PNG detail and pixel-exact fallback, " << changed << " pixels changed by more than 3 levels; max delta " << maxDelta << "\n";
 }
+// Keep the in-game perspective and hand pose. Only translate and uniformly scale
+// the projected models so joints can be reviewed side by side at useful sizes.
+void held_item_contract(const std::filesystem::path &shaders, const std::filesystem::path &output,
+                        bool recordSlash = false) {
+    using namespace dangerous_cavern;
+    using Item = DangerousItem;
+    require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
+            "could not select the offscreen test driver");
+    Renderer renderer("Birch held item regression", shaders, 1536, 1152, true);
+    const CameraView camera{{}, {0,0,1}, 90.F};
+    DrawList scene, ui, batch, scratch;
+    quad(scene, {}, .08F, 2.F, {.068F,.082F,.114F,1.F}, false);
+    for (auto &v : scene.vertices) v.normal = kEmissiveWorldNormal;
+    ui.text_style = DrawList::TextStyle::modern;
+    struct Sample {
+        Item kind;
+        const DangerousWeaponVariant *variant{};
+        bool draw{};
+    };
+    constexpr std::array samples{
+        Sample{Item::wand}, Sample{Item::wand, &dungeonWeaponVariants[0]},
+        Sample{Item::wand, &dungeonWeaponVariants[3]}, Sample{Item::wand, &magicWand},
+        Sample{Item::sword}, Sample{Item::sword, &dungeonWeaponVariants[1]},
+        Sample{Item::bow}, Sample{Item::bow, &dungeonWeaponVariants[2]},
+        Sample{Item::healingPotion}, Sample{Item::damagePotion}, Sample{Item::torch},
+        Sample{Item::bow, &dungeonWeaponVariants[2], true}
+    };
+    for (std::size_t index = 0; index < samples.size(); ++index) {
+        const auto [kind, variant, draw] = samples[index];
+        HeldItemClock clock{};
+        clock.kind = kind;
+        clock.inHand = clock.owned = true;
+        clock.lampGain = clock.torchGain = 1.F;
+        if (variant) {
+            clock.silhouette = variant->silhouette;
+            clock.accent = variant->accent;
+        }
+        if (draw) clock.cast = HeldItemClock::Cast{variant->bowDrawTicks,variant->bowDrawTicks};
+        const auto pose = held_item_pose(clock);
+        require(pose.has_value(), "missing held pose");
+        const auto first = batch.vertices.size();
+        birch::app::draw_held_dangerous_item(batch, scratch, 1280.F, 800.F, 78.F, *pose, 0.F, true);
+        auto model = std::span{batch.vertices}.subspan(first);
+        float l = 1.e6F, r = -l, t = l, b = r;
+        for (const auto &v : model) {
+            require(finite(v.position), "non-finite projected vertex");
+            if (v.color.a < 1.F) continue;
+            l = std::min(l,v.position.x); r = std::max(r,v.position.x);
+            t = std::min(t,v.position.y); b = std::max(b,v.position.y);
+        }
+        require(r > l && b > t, "missing solid geometry");
+        const float x = 384.F * static_cast<float>(index % 4) + 192.F;
+        const float y = 384.F * static_cast<float>(index / 4) + 184.F;
+        const float scale = 264.F / std::max(r-l,b-t);
+        for (auto &v : model) {
+            v.position.x = x + scale * (v.position.x - (l+r)*.5F);
+            v.position.y = y + scale * (v.position.y - (t+b)*.5F);
+        }
+        std::string name{variant ? variant->name : dangerous_item_name(kind, true)};
+        if (draw) name += " at full draw";
+        ui.text(x - ui.text_width(name, 2.F) * .5F, y + 158.F, name, 2.F, {.78F,.83F,.9F,1.F});
+    }
+    renderer.draw(camera, scene, ui, {}, {}, batch.vertices);
+    const auto original = capture(renderer, output/"held-items.bmp");
+    // Geometry near the eye must agree down to the grip, irrespective of
+    // part order. Keep blended halos behind the opaque triangles.
+    DrawList reversed;
+    for (auto v : batch.vertices)
+        if (v.position.z == 1.F) reversed.vertices.push_back(v);
+    for (std::size_t n = batch.vertices.size(); n > 0; n -= 3) {
+        if (batch.vertices[n-1].position.z == 1.F) continue;
+        for (std::size_t i = n-3; i < n; ++i) reversed.vertices.push_back(batch.vertices[i]);
+    }
+    require(reversed.vertices.size() == batch.vertices.size(), "unclassified held triangle");
+    renderer.draw(camera, scene, ui, {}, {}, reversed.vertices);
+    const auto swapped = capture(renderer, output/"held-items-reversed.bmp");
+    int changed = 0;
+    for (int y = 0; y < original->h; y += 2) {
+        for (int x = 0; x < original->w; x += 2) {
+            const auto a = pixel(original.get(),x,y), b = pixel(swapped.get(),x,y);
+            if (std::abs(a[0]-b[0])+std::abs(a[1]-b[1])+std::abs(a[2]-b[2]) > 12) ++changed;
+        }
+    }
+    // Isolated ties can occur at a shared edge between two solid voxels.
+    require(changed <= 20, "held model depth depends on face order at " + std::to_string(changed) + " samples");
+    std::cout << "PASS: held item depth, " << changed << " order-dependent samples\n";
+
+    // Scrub the full attack, including the transition from a pending cast to
+    // the committed use, and the loop boundary on a held primary input.
+    using namespace dangerous_item_detail;
+    ui.vertices.clear();
+    ui.rect(760,575,16,2,{.85F,.9F,.95F,.7F});
+    ui.rect(767,568,2,16,{.85F,.9F,.95F,.7F});
+    Vec3 idle{}, previous{}, beforeImpact{}, cuttingDirection{};
+    for (GrowthTick tick=0; tick<=scimitarCycleTicks; ++tick) {
+        HeldItemClock clock{};
+        clock.kind = Item::sword;
+        clock.inHand = clock.owned = true;
+        clock.silhouette = HeldSilhouette::scimitar;
+        if (tick < scimitarWindupTicks) clock.cast = HeldItemClock::Cast{tick,scimitarWindupTicks};
+        else clock.lastUse = HeldItemClock::Use{Item::sword,tick-scimitarWindupTicks,false,true};
+        const auto pose = held_item_pose(clock);
+        const auto edge = pose->transform(swordContactLocal);
+        if (tick == 0) {
+            idle = edge;
+            require(edge.z > pose->hand.position.z + .28F, "resting scimitar should point forward");
+            const auto outward = rotate({-1.F,0.F,0.F}, pose->hand.angles);
+            require(outward.z > .7F && std::abs(outward.x) < .2F, "resting edge faces forward, spine toward player");
+        } else {
+            require(length(edge-previous) < .2F, "slash jumps between ticks");
+        }
+        if (tick == scimitarWindupTicks) {
+            beforeImpact = previous;
+            cuttingDirection = rotate({-1.F,0.F,0.F}, pose->hand.angles);
+        }
+        if (tick == scimitarWindupTicks + 1) {
+            const auto travel = normalized(edge-beforeImpact);
+            require(dot(travel,cuttingDirection) > .99F,
+                    "scimitar must lead with its edge through contact");
+            require(travel.y < -.82F && std::abs(travel.z) < .15F,
+                    "overhand slash travels mostly downward at contact");
+        }
+        previous = edge;
+        if (tick > scimitarWindupTicks + 2)
+            require(edge.x * edge.x + edge.y * edge.y > .12F * .12F, "slash returns through the reticle");
+        if (tick == scimitarCycleTicks)
+            require(length(edge-idle) < .0001F, "slash cannot loop smoothly");
+        if (!recordSlash || tick % 2 || tick == scimitarCycleTicks) continue;
+        batch.vertices.clear();
+        birch::app::draw_held_dangerous_item(batch, scratch, 1536.F, 1152.F, 78.F, *pose);
+        renderer.draw(camera, scene, ui, {}, {}, batch.vertices);
+        renderer.capture(output/("slash-"+std::to_string(tick/2)+".bmp"));
+    }
+}
+
 void spotlight_contract(const std::filesystem::path &shaders, const std::filesystem::path &output) {
     require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
             "could not select the offscreen test driver");
     Renderer renderer("Birch spotlight regression", shaders, 256, 192, true);
+    reflective_water_contract(renderer, output);
     DrawList scene;
     quad(scene, {}, 6.F, 8.F, {.60F, .62F, .66F, 1.F}, false);
     CameraView camera{{0,0,0}, {0,0,1}, 90.F};
@@ -918,6 +1179,58 @@ void spotlight_contract(const std::filesystem::path &shaders, const std::filesys
             "the drawn bow adds the visible nocked arrow");
     renderer.draw(camera,scene,{}, {}, {}, bowDrawn.vertices);
     (void)capture(renderer,output/"bow-drawn.bmp");
+    DrawList charged;
+    const Color cyan{.18F,.86F,1.F,1.F};
+    birch::app::draw_held_dangerous_item(charged,scratch,256.F,192.F,90.F,
+        {DangerousItem::bow,{},hand_frame(DangerousItem::bow,.45F),0.F,1.F,true},0.F,false,cyan);
+    require(charged.vertices.size()>bowDrawn.vertices.size(),"charged arrow includes a halo");
+    renderer.draw(camera,scene,{}, {}, {}, charged.vertices);
+    (void)capture(renderer,output/"bow-charged.bmp");
+
+    const auto renderWeapon = [&](const HeldItemClock &clock, const char *name) {
+        const auto pose = held_item_pose(clock);
+        require(pose && pose->silhouette == clock.silhouette, "the fixed-clock pose retains the equipped model");
+        DrawList model;
+        birch::app::draw_held_dangerous_item(model,scratch,256.F,192.F,90.F,*pose);
+        require(!model.vertices.empty() && std::ranges::all_of(model.vertices,
+            [](const auto &v){return finite(v.position);}), "the entire held model projects cleanly");
+        renderer.draw(camera,scene,{}, {}, {}, model.vertices);
+        (void)capture(renderer,output/name);
+        return model.vertices.size();
+    };
+    HeldItemClock equipped{};
+    equipped.kind = DangerousItem::bow;
+    equipped.inHand = equipped.owned = true;
+    equipped.silhouette = HeldSilhouette::longbow;
+    const auto resting = renderWeapon(equipped,"longbow.bmp");
+    constexpr auto longDraw = dangerous_cavern::dungeonWeaponVariants[2].bowDrawTicks;
+    equipped.cast = HeldItemClock::Cast{longDraw,longDraw};
+    const auto drawn = renderWeapon(equipped,"longbow-drawn.bmp");
+    require(resting > bowRest.vertices.size() && drawn > resting && drawn > bowDrawn.vertices.size(),
+            "articulated limbs render at rest and at full draw with the nocked arrow");
+    equipped.kind = DangerousItem::sword;
+    equipped.silhouette = HeldSilhouette::scimitar;
+    constexpr auto slashTick = dangerous_item_detail::scimitarWindupTicks;
+    equipped.cast = HeldItemClock::Cast{slashTick-4,slashTick};
+    (void)renderWeapon(equipped,"scimitar-draw.bmp");
+    const auto raised = held_item_pose(equipped);
+    require(raised->hand.position.y > .10F, "overhand draw lifts the grip above eye level");
+    const auto right = raised->transform(dangerous_item_detail::swordContactLocal);
+    equipped.cast = HeldItemClock::Cast{slashTick,slashTick};
+    (void)renderWeapon(equipped,"scimitar-contact.bmp");
+    const auto contact = held_item_pose(equipped)->transform(dangerous_item_detail::swordContactLocal);
+    equipped.cast.reset();
+    equipped.lastUse = HeldItemClock::Use{DangerousItem::sword,4,false,true};
+    (void)renderWeapon(equipped,"scimitar-through.bmp");
+    const auto left = held_item_pose(equipped)->transform(dangerous_item_detail::swordContactLocal);
+    require(right.x > .25F && left.x < -.25F && std::abs(contact.x)+std::abs(contact.y) < .0001F,
+            "the scimitar sweeps through the reticle on its contact tick");
+    require(right.y > .25F && left.y < -.35F, "the scimitar cuts diagonally from a high draw to a low finish");
+    equipped.lastUse.reset();
+    equipped.silhouette = HeldSilhouette::standard;
+    const auto baseBlade = renderWeapon(equipped,"sword.bmp");
+    equipped.silhouette = HeldSilhouette::scimitar;
+    require(renderWeapon(equipped,"scimitar.bmp") > baseBlade, "the scimitar uses its own swept blade and hooked guard");
 
     DrawList arrow;
     const Vec3 tip{0.F,0.F,3.F};
@@ -928,6 +1241,12 @@ void spotlight_contract(const std::filesystem::path &shaders, const std::filesys
         const auto behind = dot(v.position-tip,flight);
         return behind <= .0001F && behind > -.50F && v.normal != kEmissiveWorldNormal;
     }),"arrow trails its collision point along flight direction and is not emissive");
+    DrawList luminous, corona;
+    birch::app::ProjectileVisualFrame frame{{}};
+    frame.draw(luminous,corona,{{},tip,cyan,flight*38.F,1U,PointLight{tip,4.F,{.3F,1.F,2.F}}},true);
+    require(frame.light && !corona.vertices.empty() && luminous.vertices.size()>arrow.vertices.size() &&
+            std::ranges::all_of(luminous.vertices,[](const auto &v){return v.normal==kEmissiveWorldNormal;}),
+            "a lit arrow has an emissive shaft, corona and local light");
 }
 } // namespace
 
@@ -937,14 +1256,19 @@ int main(int argc, char **argv) {
     const bool lightingOnly = argc == 4 && std::string_view(argv[3]) == "--lighting";
     const bool textureOnly = argc == 4 && std::string_view(argv[3]) == "--voxel-textures";
     const bool vistaOnly = argc == 4 && std::string_view(argv[3]) == "--vista";
-    if (argc != 3 && !terrainOnly && !antialiasOnly && !lightingOnly && !textureOnly && !vistaOnly) {
-        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY [--terrain-replacement|--antialiasing|--lighting|--voxel-textures|--vista]\n";
+    const bool itemsOnly = argc == 4 && std::string_view(argv[3]) == "--held-items";
+    if (argc != 3 && !terrainOnly && !antialiasOnly && !lightingOnly && !textureOnly && !vistaOnly && !itemsOnly) {
+        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY [--terrain-replacement|--antialiasing|--lighting|--voxel-textures|--vista|--held-items]\n";
         return 2;
     }
     try {
         const auto output = path_from_utf8(argv[2]);
         std::filesystem::create_directories(output);
         const auto shaders = path_from_utf8(argv[1]);
+        if (itemsOnly) {
+            held_item_contract(shaders, output, true);
+            return 0;
+        }
         if (vistaOnly) {
             require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,"offscreen",SDL_HINT_OVERRIDE),
                     "could not select offscreen Mountain Vista renderer");
@@ -958,6 +1282,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (lightingOnly) {
+            held_item_contract(shaders, output);
             spotlight_contract(shaders, output);
             std::cout << "PASS: spotlight orientation, cone boundary and off-state restoration\n";
             return 0;

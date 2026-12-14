@@ -1,6 +1,7 @@
 #pragma once
 
 #include "level_combat.hpp"
+#include "provisions.hpp"
 #include "birch/ui_components.hpp"
 
 #include <cstdio>
@@ -21,7 +22,8 @@ struct HeldItemStats {
 // and live attributes; a consumed potion's finishing animation is not a held item.
 [[nodiscard]] inline std::optional<HeldItemStats>
 held_item_stats(const birch::WorldPlay &play, const birch_demo::DangerousItems &items,
-                std::size_t selectedSlot, float swordDamageScale = 1.F) {
+                std::size_t selectedSlot, float swordDamageScale = 1.F, bool feasting = false,
+                float bowDamageScale = 1.F) {
     using namespace birch_demo;
     using namespace birch_demo::dangerous_item_detail;
     const auto kind = items.slot_kind(selectedSlot);
@@ -45,7 +47,8 @@ held_item_stats(const birch::WorldPlay &play, const birch_demo::DangerousItems &
     };
     const auto damage = [&](float base) {
         const auto value = base * combat_scale(play) * (variant ? variant->damageScale : 1.F) *
-            (items.damage_boost_seconds(play) > 0.F ? damageBoostMultiplier : 1.F);
+            (items.damage_boost_seconds(play) > 0.F ? damageBoostMultiplier : 1.F) *
+            (feasting ? Rewards::supperDamage : 1.F);
         number("Damage", value, "", std::abs(value - std::round(value)) < .001F ? 0 : 1);
     };
     const auto cast = [&](std::string_view label, birch::GrowthTick ticks) {
@@ -61,14 +64,15 @@ held_item_stats(const birch::WorldPlay &play, const birch_demo::DangerousItems &
             number("Range", wandBoltRange * (variant ? variant->rangeScale : 1.F), " m");
         break;
     case DangerousItem::bow:
-        damage(bowBaseDamage);
-        cast("Draw time", bowDrawTicks);
+        damage(bowBaseDamage * bowDamageScale);
+        cast("Draw time", variant ? variant->bowDrawTicks : bowDrawTicks);
         if (variant)
             number("Range", wandBoltRange * variant->rangeScale, " m");
         break;
     case DangerousItem::sword:
         damage(swordBaseDamage * swordDamageScale);
         number("Reach", swordReach * (variant ? variant->rangeScale : 1.F), " m", 2);
+        cast("Swing cycle", variant && variant->sweepingSlash ? scimitarCycleTicks : swordCycleTicks);
         break;
     case DangerousItem::torch:
         add("Flame", attributes->effective<bool>(lit).value_or(false) ? "Lit" : "Unlit");

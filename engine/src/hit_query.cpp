@@ -47,7 +47,23 @@ PointHit cast_point(Vec3 start, Vec3 end, HitTime time, const RayQuery &terrain,
     const auto against = [&](const HitBox &box) -> std::optional<float> {
         if (std::ranges::find(exclude, box.entity) != exclude.end())
             return {};
-        return entry(start, delta - (time == HitTime::interval ? box.translation : Vec3{}), box.start);
+        const auto relative = delta - (time == HitTime::interval ? box.translation : Vec3{});
+        if (box.yaw == 0.F)
+            return entry(start, relative, box.start);
+        if (!std::isfinite(box.yaw))
+            return {};
+        // Move the ray into the proxy frame. This keeps both the original
+        // parameter and terrain distance valid for moving, oriented boxes.
+        const float c = std::cos(box.yaw), s = std::sin(box.yaw);
+        const auto inverse = [c, s](Vec3 v) {
+            return Vec3{c * v.x + s * v.z, v.y, c * v.z - s * v.x};
+        };
+        const auto centre = (box.start.min + box.start.max) * .5F;
+        const auto half = (box.start.max - box.start.min) * .5F;
+        const auto local = inverse(start - centre);
+        if (!finite(local))
+            return {};
+        return entry(local, inverse(relative), {half * -1.F, half});
     };
     float nearest = terrain.hit ? fraction(terrain.hit->distance) : 1.F;
     for (const auto &box : boxes)

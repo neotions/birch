@@ -35,7 +35,7 @@ struct ChunkRequest {
 class ChunkStreamer {
   public:
     explicit ChunkStreamer(WorldBounds bounds, StreamRadii radii = {});
-    static constexpr std::size_t maxAdditionalObservers = 4;
+    static constexpr std::size_t maxAdditionalObservers = 10;
     [[nodiscard]] std::vector<ColumnCoord> moveObserver(CellCoord cell, std::span<const ColumnCoord> additional = {});
     [[nodiscard]] std::int64_t distance(ColumnCoord column) const;
     [[nodiscard]] std::int64_t squared_distance(ColumnCoord column) const;
@@ -45,6 +45,9 @@ class ChunkStreamer {
     [[nodiscard]] bool accepts(ChunkRequest request) const;
     [[nodiscard]] bool markResident(ChunkRequest request);
     void abandon(ChunkRequest request);
+    // Under memory pressure omit an outer-ring entry until demand changes.
+    // The runtime owns retirement of any corresponding visual and collider.
+    [[nodiscard]] bool defer_optional(ColumnCoord column, int protectedRadius);
     [[nodiscard]] bool resident(ColumnCoord column) const;
     [[nodiscard]] std::size_t pendingCount() const;
     [[nodiscard]] std::optional<ColumnWindow> prefetch_window() const noexcept;

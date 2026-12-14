@@ -283,8 +283,11 @@ TEST(CoveCats, MiniAndPeacefulShareInspectableCatsWithSafeWalkAndIdleLoops) {
         for (std::size_t i = 0; i < names.size(); ++i)
             EXPECT_TRUE(walked[i] && rested[i] && striding[i] && returned[i]) << names[i];
     }
-    for (const auto mode : {WorldMode::xtreme, WorldMode::mountainVista})
-        EXPECT_TRUE(DemoWorldDefinition(mode).residents().empty());
+    EXPECT_TRUE(DemoWorldDefinition(WorldMode::xtreme).residents().empty());
+    // Mountain Vista has its own wildlife. Neither Cove cat belongs there.
+    const DemoWorldDefinition vista(WorldMode::mountainVista);
+    for (auto name : names)
+        EXPECT_EQ(std::ranges::count(vista.residents(), name, &SceneResident::name), 0) << name;
 }
 
 TEST(CoveHouse, BothRealmsHaveTransparentSolidWindowPanes) {

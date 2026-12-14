@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace birch::net {
@@ -68,9 +69,14 @@ struct GameSnapshotWire {
 [[nodiscard]] std::vector<std::byte> encode_actor_input(const ActorInputWire &input);
 [[nodiscard]] std::optional<ActorInputWire> decode_actor_input(std::span<const std::byte> body);
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 
-// Non-blocking per-peer Windows loopback TCP server wrapping SessionScheduler.
+// Numeric unicast IPv4 only, including loopback and private interfaces.
+// This interface never resolves names or accepts wildcard binds.
+[[nodiscard]] bool valid_ipv4_endpoint(std::string_view host);
+
+// Non-blocking per-peer Windows TCP server. The default remains loopback.
+// The wire is plaintext. Callers choose when and where to expose a listener.
 class SessionLoopbackServer {
   public:
     using AdmitCallback = std::function<AdmitOutcome(std::uint64_t inviteToken, const std::string &displayName)>;
@@ -84,7 +90,10 @@ class SessionLoopbackServer {
     SessionLoopbackServer(const SessionLoopbackServer &) = delete;
     SessionLoopbackServer &operator=(const SessionLoopbackServer &) = delete;
 
-    [[nodiscard]] bool listen(std::uint16_t port = 0); // 0 = ephemeral loopback port
+    // An allowed peer restricts remote connections to that source address.
+    // A same-machine connection from the bound interface is still permitted.
+    [[nodiscard]] bool listen(std::uint16_t port = 0, std::string_view bindAddress = "127.0.0.1",
+                              std::optional<std::string_view> allowedPeer = {});
     [[nodiscard]] std::uint16_t port() const noexcept { return port_; }
 
     // Optional modeled impairment: drop the next outgoing GameCommandReceipt for a session.
@@ -105,7 +114,7 @@ class SessionLoopbackServer {
     std::uint16_t port_{0};
 };
 
-// Blocking/timed Windows loopback TCP client speaking the exact SessionScheduler wire protocol.
+// TCP client speaking the SessionScheduler wire protocol.
 class SessionLoopbackClient {
   public:
     SessionLoopbackClient();

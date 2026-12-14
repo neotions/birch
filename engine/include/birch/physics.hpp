@@ -95,6 +95,7 @@ struct MotorMedium {
     float move_multiplier{1.F};
     float jump_height_multiplier{1.F};
     bool slide_allowed{true}; // False for a restricted medium or movement mode.
+    float bank_reach{}; // Maximum climb from feet to a walkable lip, in metres. Zero disables it.
 };
 
 // Optional ground slide. Speeds are relative to ordinary sprint except drag

@@ -41,9 +41,17 @@ inline void award_combat_experience(birch::WorldPlay &play,
     queue_combat_experience(play,!encounters.name(hit.target).empty(),hit,out);
 }
 
+// Loading cards show the destination. Window and HUD captions also identify the game.
+// Both strings must be printable with the native ASCII atlas.
+struct AreaLabels {
+    std::string_view destination, caption;
+};
+inline constexpr AreaLabels brookLabels{"Birch Brook", "Dangerous Cavern - Birch Brook"};
+inline constexpr AreaLabels caveLabels{"Knockwater Cave", "Dangerous Cavern - Knockwater Cave"};
+
 inline constexpr std::string_view packName = "dangerous-cavern.birchpack";
 // Bump when authored cells, materials or terrain views change.
-inline constexpr std::uint64_t packRevision = 0x00000008U;
+inline constexpr std::uint64_t packRevision = 0x0000000EU;
 
 inline birch::WorldDefinition load(const std::filesystem::path &path) {
     return birch::mount_world_pack(path, birch::WorldDefinition{world()},
@@ -76,16 +84,27 @@ struct Session {
     };
 
     [[nodiscard]] std::optional<Shot> preview(std::string_view name) const {
-        if (name.empty() || name == "town")
+        if (name.empty() || name == "town" || name.starts_with("arrival-"))
             return {};
-        if (name == "brook")
-            return Shot{trail_waypoints()[1] + birch::Vec3{0.F, .14F, 0.F}, -1.48F, .16F};
+        if (name == "landing" || name == "landing-night")
+            return Shot{{430.85F,37.82F,294.17F},.035F,-.055F,
+                         name=="landing-night"?std::optional<unsigned>{22}:std::optional<unsigned>{10}};
+        if (name == "landing-bridge")
+            return Shot{{429.50F,47.08F,313.43F},3.10F,.46F,10U};
+        if (name == "landing-pixel")
+            return Shot{{430.50F,37.78F,295.17F},-.43F,.33F,10U};
+        if (name == "cabin") return Shot{{356,48,259},-1.38F,-.13F};
+        if (name == "grotto") return Shot{{421,44.7F,367},.09F,-.22F};
+        if (name == "mill") return Shot{{469,38.7F,300},1.5F,.012F};
+        if (name == "prospect") return Shot{{381,42,276},.29F,.04F};
+        if (name == "brook" || name == "brook-night")
+            return Shot{trail_waypoints()[1] + birch::Vec3{0.F, .14F, 0.F}, -1.48F, .16F,
+                        name == "brook-night" ? std::optional<unsigned>{23} : std::nullopt};
         if (name == "ridge") {
             const auto feet = ridge_lookout();
             const auto valley = world()->spawn() - feet;
             return Shot{feet + birch::Vec3{0.F, .15F, 0.F}, std::atan2(valley.x, valley.z)-.38F, .075F};
         }
-        const auto mouth = cave_entrance();
         if (name == "woods-night") {
             constexpr int x = 1447, z = 1063;
             const birch::Vec3 feet = birch::Vec3{x+.5F, static_cast<float>(world()->ground_height(x,z)), z+.5F} *
@@ -110,10 +129,11 @@ struct Session {
             const auto view = shade_spawn() - feet;
             return Shot{feet + birch::Vec3{0.F,.12F,0.F}, std::atan2(view.x,view.z), 0.F};
         }
-        const auto trail = trail_waypoints();
-        const auto feet = trail[trail.size()-2U];
+        if (name=="bank") return Shot{trail_waypoints()[trail_waypoints().size()-2U]+birch::Vec3{0,.15F,0},1.35F,-.045F};
+        if (name=="bend") return Shot{trail_waypoints()[trail_waypoints().size()-3U]+birch::Vec3{0,.15F,0},1.49F,-.16F};
+        const auto feet = birch::Vec3{1837.5F,237.F,1562.1F}*(1.F/3.F);
         return Shot{feet + birch::Vec3{0.F, .2F, 0.F},
-                    std::atan2(mouth.x-feet.x, mouth.z-feet.z), 0.F};
+                    1.55F, -.102F};
     }
 
 };

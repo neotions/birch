@@ -398,6 +398,7 @@ JPH::RefConst<JPH::Shape> motor_shape(const MotorConfig &config, float height) {
 
 struct CharacterMotor::Impl {
     PhysicsWorld::Impl &world;
+    const PhysicsWorld &queries;
     MotorConfig config;
     std::optional<SlideConfig> slide;
     JPH::RefConst<JPH::Shape> tall_shape, low_shape;
@@ -409,8 +410,8 @@ struct CharacterMotor::Impl {
     float buffer_remaining{0};
     bool on_ground{false};
 
-    Impl(PhysicsWorld::Impl &w, const MotorConfig &c, Vec3 feet, std::optional<SlideConfig> s)
-        : world(w), config(c), slide(s), tall_shape(motor_shape(c, c.standing_height)) {
+    Impl(PhysicsWorld &w, const MotorConfig &c, Vec3 feet, std::optional<SlideConfig> s)
+        : world(*w.impl_), queries(w), config(c), slide(s), tall_shape(motor_shape(c, c.standing_height)) {
         if (slide)
             low_shape = motor_shape(c, slide->height);
         JPH::CharacterVirtualSettings settings;
@@ -440,6 +441,111 @@ struct CharacterMotor::Impl {
         return true;
     }
     [[nodiscard]] float height() const noexcept { return low ? slide->height : config.standing_height; }
+    // The edge filter can discard an outside corner, or report a deep
+    // overlap when skimming the seam between coplanar voxel triangles.
+    // Only accept level travel after sweeping the whole body and checking
+    // the destination. The caller still checks the streaming guard.
+    bool try_level_travel(JPH::RVec3Arg start, JPH::Vec3Arg desired) {
+        const auto from = birch_vec(JPH::Vec3(start));
+        const auto to = from + birch_vec(desired);
+        if (desired.LengthSq() >= config.radius * config.radius || !sweep_clear(from, to) ||
+            !clearance(to, tall_shape.GetPtr(), height()))
+            return false;
+        character->SetPosition(jolt_position(to));
+        refresh();
+        return true;
+    }
+
+    // Retrying in the full input direction adds a second stride along a
+    // riser and can leave the player below the lip forever. Sweep just
+    // the missing displacement across the face.
+    void finish_flat_step(JPH::RVec3Arg start, JPH::Vec3Arg horizontal, float dt,
+                          float paddedRadius) {
+        const auto actual = JPH::Vec3(character->GetPosition() - start);
+        const auto desired = horizontal * dt;
+        const auto missed = desired - JPH::Vec3(actual.GetX(), 0, actual.GetZ());
+        const auto padding = character->GetCharacterPadding();
+        if ((missed.LengthSq() > padding * padding || actual.GetY() > padding) &&
+            try_level_travel(start, desired))
+            return;
+        if (missed.LengthSq() <= 1.e-8F || missed.Dot(horizontal) <= 0.F)
+            return;
+
+        if (!character->CanWalkStairs(horizontal)) {
+            if (actual.Dot(desired) >= .5F * desired.LengthSq() || !character->IsSupported())
+                return;
+            // Recheck severely restricted travel with all faces available. Keep edge
+            // filtering on during travel, especially on the way downhill.
+            character->SetEnhancedInternalEdgeRemoval(false);
+            refresh();
+            character->SetEnhancedInternalEdgeRemoval(true);
+            if (!character->CanWalkStairs(horizontal))
+                return;
+        }
+        const auto distance = missed.Length();
+        const auto across = missed / distance;
+        const float forward =
+            std::max(config.step_forward_min, std::min(distance, desired.Length()));
+        character->WalkStairs(
+            dt, JPH::Vec3(0, config.step_height, 0), across * forward, across * paddedRadius,
+            JPH::Vec3::sZero(), world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
+            world.system.GetDefaultLayerFilter(character_layer), {}, {}, world.allocator);
+    }
+    // Only kick up when steering into an actual blocking face. Probe just
+    // beyond that face so a diagonal approach works on narrow stairs too.
+    // The ordinary motor still resolves every centimetre of the climb.
+    float bank_rise(Vec3 feet, JPH::Vec3Arg direction, float reach, MotorMovementGuard guard) const {
+        for (const auto &contact : character->GetActiveContacts()) {
+            const auto normal = contact.mContactNormal;
+            if (!contact.mHadCollision || contact.mWasDiscarded || std::abs(normal.GetY()) > .35F ||
+                direction.Dot(normal) >= -.12F)
+                continue;
+            const float radius = config.radius + character->GetCharacterPadding();
+            const Vec3 inward{-normal.GetX(), 0.F, -normal.GetZ()};
+            const auto probe = feet + inward * (radius + .12F) + Vec3{0.F, reach, 0.F};
+            if (guard.allows && !guard.allows(guard.context, feet, probe, radius))
+                continue;
+            const auto top = queries.raycast(probe, {0.F, -reach, 0.F});
+            if (!top || top->normal.y < std::cos(JPH::DegreesToRadians(config.max_slope_deg)))
+                continue;
+            const float rise = top->position.y - feet.y;
+            if (rise <= .05F || rise > reach)
+                continue;
+            const auto above = feet + Vec3{0.F, rise + .09F, 0.F};
+            // A flat foot can plant its leading edge on a narrow first
+            // tread. Walking takes over before the centre crosses the lip.
+            const auto landing = above + inward * (config.flat_foot ? .16F : radius + .12F);
+            if (sweep_clear(feet, above) && sweep_clear(above, landing) &&
+                clearance(landing, tall_shape.GetPtr(), height()))
+                return rise;
+        }
+        return 0.F;
+    }
+    bool sweep_clear(Vec3 start, Vec3 feet) const {
+        const auto delta = jolt(feet - start);
+        if (delta.LengthSq() > 1.e-10F) {
+            const auto *shape = character->GetShape();
+            const auto com = jolt_position(start) + shape->GetCenterOfMass() +
+                             JPH::Vec3(0, character->GetCharacterPadding(), 0);
+            const JPH::RShapeCast cast(shape, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(com),
+                                       delta);
+            JPH::ShapeCastSettings settings;
+            settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+            settings.mReturnDeepestPoint = true;
+            JPH::AllHitCollisionCollector<JPH::CastShapeCollector> hits;
+            world.system.GetNarrowPhaseQuery().CastShape(cast, settings, jolt_position(start),
+                                                         hits);
+            for (const auto &hit : hits.mHits) {
+                // Jolt reports shape-1 to shape-2 axes. Resting contact at the
+                // beginning is harmless if the capsule is not moving into it.
+                if (hit.mFraction <= 1.e-5F && hit.mPenetrationDepth <= .005F &&
+                    hit.mPenetrationAxis.Dot(delta) <= 0.F)
+                    continue;
+                return false;
+            }
+        }
+        return true;
+    }
     bool clearance(Vec3 feet, const JPH::Shape *shape, float height) const {
         // Capsule geometry is shifted up by CharacterVirtual's padding. Permit
         // tiny contact error at an authored floor; reject real penetration.
@@ -465,7 +571,7 @@ CharacterMotor::CharacterMotor(PhysicsWorld &world, const MotorConfig &config, V
     if (slide)
         validate_slide(*slide, config);
     check_position(feet);
-    impl_ = std::make_unique<Impl>(*world.impl_, config, feet, slide);
+    impl_ = std::make_unique<Impl>(world, config, feet, slide);
     if (!teleport(feet))
         throw std::invalid_argument("motor spawn capsule overlaps solid terrain");
 }
@@ -508,29 +614,11 @@ bool CharacterMotor::teleport(Vec3 feet) {
     return true;
 }
 bool CharacterMotor::carry_to(Vec3 feet) {
+    const auto &m = *impl_;
     check_position(feet);
     const auto start = position();
-    const auto delta = jolt(feet-start);
-    if (delta.LengthSq() > 1.e-10F) {
-        auto &m = *impl_;
-        const auto *shape = m.character->GetShape();
-        const auto com = jolt_position(start) + shape->GetCenterOfMass() +
-                         JPH::Vec3(0, m.character->GetCharacterPadding(), 0);
-        const JPH::RShapeCast cast(shape, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(com), delta);
-        JPH::ShapeCastSettings settings;
-        settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
-        settings.mReturnDeepestPoint = true;
-        JPH::AllHitCollisionCollector<JPH::CastShapeCollector> hits;
-        m.world.system.GetNarrowPhaseQuery().CastShape(cast, settings, jolt_position(start), hits);
-        for (const auto &hit : hits.mHits) {
-            // Jolt reports shape-1 to shape-2 axes. Resting contact at the
-            // beginning is harmless if the capsule is not moving into it.
-            if (hit.mFraction <= 1.e-5F && hit.mPenetrationDepth <= .005F &&
-                hit.mPenetrationAxis.Dot(delta) <= 0.F)
-                continue;
-            return false;
-        }
-    }
+    if (!m.sweep_clear(start, feet))
+        return false;
     return teleport(feet);
 }
 // state()/restore() exist so a *remote view* can predict its own actor: restore an
@@ -697,7 +785,11 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         // Both the target speed and the acceleration toward it are bounded.
         // Jolt still resolves the actual movement against the bottom and banks.
         constexpr float maxWaterAcceleration = 12.F;
-        vertical += std::clamp(*medium.vertical_target - vertical, -maxWaterAcceleration * dt,
+        // A bank kick starts above the swim speed limit. Use the same
+        // gravity on both sides of the surface for its ballistic rise.
+        const float braking = medium.bank_reach > 0.F && vertical > 1.8F
+                                  ? c.gravity : maxWaterAcceleration;
+        vertical += std::clamp(*medium.vertical_target - vertical, -braking * dt,
                                maxWaterAcceleration * dt);
     } else {
         vertical -= c.gravity * dt;
@@ -714,10 +806,18 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     settings.mStickToFloorStepDown = JPH::Vec3(0, -step_height, 0);
     if (swimming || jumping || vertical > 0.0F)
         settings.mStickToFloorStepDown = JPH::Vec3::sZero();
+    const bool groundStep = c.flat_foot && supported && !jumping && !swimming && !m.low &&
+                            step_height > 0.F && !horizontal.IsNearZero();
+    const auto oldPosition = m.character->GetPosition();
+    // Avoid adding a second, instantaneous stair step during a bank exit.
+    if (groundStep || (medium.bank_reach > 0.F && vertical > 0.F))
+        settings.mWalkStairsStepUp = JPH::Vec3::sZero();
     m.character->ExtendedUpdate(dt, JPH::Vec3(0, -c.gravity, 0), settings,
                                 m.world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
                                 m.world.system.GetDefaultLayerFilter(character_layer), {}, {},
                                 m.world.allocator);
+    if (groundStep)
+        m.finish_flat_step(oldPosition, horizontal, dt, paddedRadius);
     bool rejected = false;
     if (guard.allows) {
         const Vec3 resolved = position();
@@ -750,6 +850,16 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
             v -= contact.mContactNormal * inward;
         if (inward < 0.0F && contact.mContactNormal.GetY() < -0.5F)
             v.SetY(0.0F);
+    }
+    if (medium.bank_reach > 0.F && medium.bank_reach <= 2.F && medium.move_multiplier > 0.F &&
+        !rejected && !jumping && !m.low && steering &&
+        vertical >= -.5F && vertical <= 1.8F && !horizontal.IsNearZero()) {
+        const float rise = m.bank_rise(position(), direction, medium.bank_reach, guard);
+        if (rise > 0.F) {
+            vertical = std::sqrt(2.F * c.gravity * (rise + .09F));
+            v.SetY(vertical);
+            m.buffer_remaining = m.coyote_remaining = 0.F;
+        }
     }
     m.on_ground = !jumping && vertical <= 0.1F &&
                   m.character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;

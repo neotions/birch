@@ -82,6 +82,7 @@ struct WorldAim {
     std::optional<EntityHandle> entity;
     bool showPrompt = true;
     PickupAvailability pickup = PickupAvailability::none;
+    bool interactable{}; // The selected target has a registered interaction.
 };
 
 // A mount-owned target for ordinary F / controller interaction. It does not
@@ -137,6 +138,12 @@ enum class PlayerTransferResult {
 struct OwnedWorldItem {
     EntityHandle handle;
     std::string_view id; // Borrowed from this world's immutable item catalog.
+    std::uint8_t quantity{1};
+};
+
+struct ItemStackChange {
+    std::string_view id;
+    int delta{};
 };
 
 enum class WorldItemPickupStatus : std::uint8_t {
@@ -160,9 +167,12 @@ struct WorldItemPickupView {
 // sample the current figures, but never advances or stores their simulation.
 class WorldPlay {
   public:
+    // Reserve plant handles for independent retained areas at startup. Overlapping
+    // actor views may share the primary area, as in a single-camera world.
     explicit WorldPlay(WorldDefinition definition, ColumnVisuals *visuals = nullptr,
                        ColumnRuntimeConfig config = {}, PlayerContent content = {},
-                       std::optional<WorldBounds> window = {}, std::optional<SlideConfig> slide = {});
+                       std::optional<WorldBounds> window = {}, std::optional<SlideConfig> slide = {},
+                       std::size_t additionalPlantObservers = 0);
     // Demo/game rules submit an authored effect to the normal fixed-tick registry.
     bool apply_player_effect(std::string_view effectId);
     // Mutation by game rules on the owner thread. Accepted mutations queue a
@@ -265,6 +275,8 @@ class WorldPlay {
     }
     // An identity for game-authored entities with no engine-owned behavior, collider, or visual.
     [[nodiscard]] std::optional<EntityHandle> spawn_passive_entity(Vec3 position);
+    // A permanent carrier can travel empty before it receives its first rider.
+    [[nodiscard]] std::optional<EntityHandle> spawn_mount(Vec3 position);
     // Gameplay chooses which actors are mortal and their initial health. Health
     // changes use the normal deferred threshold events and cannot revive an actor.
     [[nodiscard]] std::optional<EntityHandle> spawn_mortal_entity(Vec3 position, AttributeRange health);
@@ -342,6 +354,13 @@ class WorldPlay {
     [[nodiscard]] std::string_view world_item_id(EntityHandle) const noexcept;
     [[nodiscard]] std::vector<OwnedWorldItem> owned_world_items() const;
     [[nodiscard]] std::vector<OwnedWorldItem> owned_world_items(EntityHandle actor) const;
+    [[nodiscard]] unsigned world_item_stack(EntityHandle actor, std::string_view id) const noexcept;
+    // Apply up to eight changes to distinct inventory stack definitions on
+    // the simulation owner. Failed requests leave quantities unchanged.
+    [[nodiscard]] bool change_world_item_stacks(EntityHandle actor, std::span<const ItemStackChange>);
+    // At the caller's direction, move units between two live actors in this world.
+    [[nodiscard]] bool transfer_world_item_stack(EntityHandle from, EntityHandle to,
+                                                 std::string_view id, unsigned quantity);
     [[nodiscard]] std::vector<WorldItemPickupView> world_item_pickups() const;
     [[nodiscard]] std::optional<EntityHandle> world_item_owner(EntityHandle item) const noexcept;
     // Authoritative actor-scoped pickup rule shared by single-player (player_)
@@ -398,6 +417,8 @@ class WorldPlay {
     // and effects; projectiles and their lights expire together in the engine.
     [[nodiscard]] std::optional<EntityHandle> launch_projectile(GameProjectile spec,
         ProjectileTargets targets = {}, ProjectileImpact impact = {});
+    // Retire a live shot at a simulation boundary without dispatching an impact.
+    bool cancel_projectile(EntityHandle projectile);
     [[nodiscard]] std::vector<GameProjectileView> game_projectiles() const;
     [[nodiscard]] std::optional<PointLight> projectile_light(Vec3 observer) const noexcept;
     [[nodiscard]] LightEmitters &light_emitters() noexcept { return lightEmitters_; }
@@ -409,7 +430,11 @@ class WorldPlay {
     // never revives the player, and an unchanged maximum is a successful no-op.
     [[nodiscard]] bool set_player_maximum_health(float maximum);
     [[nodiscard]] bool set_actor_maximum_health(EntityHandle actor, float maximum);
-    [[nodiscard]] bool breath_submerged() const noexcept { return breathSubmerged_; }
+    // Actor breathing is opt-in and ticks on the world clock, independent of motor input replay.
+    bool enable_actor_breath(EntityHandle actor);
+    [[nodiscard]] bool breath_submerged() const noexcept { return playerAir_.submerged; }
+    [[nodiscard]] bool breath_submerged(EntityHandle actor) const;
+    [[nodiscard]] GrowthTick breath_ticks(EntityHandle actor) const;
     [[nodiscard]] GrowthTick breath_ticks() const;
     [[nodiscard]] GrowthTick breath_capacity_ticks() const;
     [[nodiscard]] const PlayerItem *held_item_definition() const noexcept;
@@ -430,6 +455,8 @@ class WorldPlay {
               WorldInteractionFallback fallback = WorldInteractionFallback::none,
               std::optional<AbilityRequest> ability = {});
     void teleport(Vec3 feet);
+    // Move a live body to an already streamed, unoccupied destination, preserving vitals.
+    bool relocate_actor(EntityHandle actor, Vec3 feet);
     bool set_liquid_gates(std::span<const CellCoord> closed) { return terrain_.set_liquid_gates(closed); }
     void return_to_spawn();
     // An authored opt-in for a defeated local player. Keep inventory,
@@ -472,6 +499,9 @@ class WorldPlay {
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] bool grounded() const;
+    [[nodiscard]] float walking_stride() const noexcept {
+        return waterMovement_ == WaterMovement::dry && !sliding() ? camera_.walking_stride() : 0.F;
+    }
     [[nodiscard]] bool sliding() const noexcept { return motor_ && ready() && motor_->sliding(); }
     [[nodiscard]] Vec3 eye() const {
         return position() + kWorldEyeOffset + Vec3{0, camera_.offset() - slideEyeDrop_, 0};
@@ -497,9 +527,18 @@ class WorldPlay {
     [[nodiscard]] const WorldPlant *plant_at_root(CellCoord root) const;
     [[nodiscard]] std::optional<WorldAim> hover(Vec3 eye, Vec3 direction) const;
 
+    // The owner supplies the same solar time as the visible sky. An empty
+    // observer span uses the local player, suitable for a single-player world.
+    void set_scene_clock(float hour, std::span<const Vec3> observers={}) noexcept {
+        if (hour>=0 && hour<=24) sceneHour_=hour;
+        observerCount_=std::min(observers.size(),observers_.size());
+        std::copy_n(observers.begin(),observerCount_,observers_.begin());
+    }
+
   private:
     void refresh_garden();
     void refresh_figures();
+
     [[nodiscard]] bool valid_mount_position(Vec3 position) const noexcept;
     [[nodiscard]] bool move_mounted_rider(EntityHandle rider, Vec3 feet);
     [[nodiscard]] bool try_step_mount_pose(EntityHandle rider, EntityHandle carrier, Vec3 carrierPosition,
@@ -516,7 +555,11 @@ class WorldPlay {
     void sync_plant_entities();
     float update_water_movement(Vec3 feet);
     void update_camera_immersion();
-    void update_breath(Vec3 feet);
+    struct AirReserve {
+        GrowthTick remaining{kWorldBreathTicks}, exhausted{};
+        bool submerged{};
+    };
+    void update_breath(EntityHandle actor, Vec3 feet, AirReserve &air);
     void use_held_item(ItemUseRequest request);
     void update_laboratory();
     void reset_laboratory_player();
@@ -602,8 +645,10 @@ class WorldPlay {
         ItemInstanceAttributes values;
         ItemDrainAccumulator drain{kWorldTicksPerSecond};
         std::optional<EntityHandle> owner;
+        std::uint8_t quantity{1};
     };
     std::map<std::string, WorldItemDefinition, std::less<>> worldItemDefinitions_;
+    [[nodiscard]] std::optional<EntityHandle> create_world_item(const WorldItemDefinition &, Vec3);
     struct PendingItemCast {
         ItemCastSnapshot timing;
         ItemUseRequest request;
@@ -720,8 +765,8 @@ class WorldPlay {
     std::unique_ptr<CharacterMotor> labMotor_;
     GrowthTick labCycleStart_{};
     bool labJumped_{};
-    GrowthTick breath_{kWorldBreathTicks}, drowningTicks_{};
-    bool breathSubmerged_{};
+    AirReserve playerAir_;
+    std::map<EntityHandle, AirReserve> actorAir_;
     bool autoHitConfirmSound_{true};
     BreathExhaustionPolicy breathExhaustionPolicy_{};
     BreathExhaustedHandler breathExhaustedHandler_{};
@@ -730,6 +775,9 @@ class WorldPlay {
     GardenPlot garden_{kWorldCrop, 6, 0};
     std::array<bool, 2> watered_{};
     std::vector<WorldFigure> figures_;
+    float sceneHour_=12;
+    std::array<Vec3,16> observers_{};
+    std::size_t observerCount_{};
     std::vector<std::optional<EntityHandle>> residentFigures_;
     std::map<ColumnCoord, std::vector<std::size_t>> residentsByHome_;
     std::vector<std::size_t> activeResidents_, nextResidents_;

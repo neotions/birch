@@ -51,6 +51,8 @@ void terrain_visual_stage_contract(Renderer &renderer, const std::filesystem::pa
     renderer.upload_terrain_section(key, old, {0, 0, 4}, 2.F);
     renderer.publish_terrain_column(key);
     const auto one = renderer.streamed_terrain_bytes() - baselineBytes;
+    check(one == Renderer::terrain_allocation_bytes(old.size()) && one == 20 * old.size(),
+          "streaming budget must match the packed terrain allocation");
     check(one > 0 && renderer.triangles() == baselineTriangles + 1, "old terrain wasn't published");
     const auto red = center_color(renderer, output / "terrain-edit-before.bmp");
     check(red[0] > red[1] + 100 && red[0] > red[2] + 100, "missing red supporting terrain");

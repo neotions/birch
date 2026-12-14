@@ -48,10 +48,14 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
         if (integer >= 0 && integer <= 100)
             value = static_cast<float>(integer) / 100.F;
     };
-    if (key == "fps_display") asFlag(p.settings.showFps);
+    if (key == "game_bindings" && text.size() <= 96) p.keyBindings = std::string(text);
+    else if (key == "fps_display") asFlag(p.settings.showFps);
+    else if (key == "held_details") asFlag(p.settings.showHeldDetails);
     else if (key == "coordinates_display") asFlag(p.settings.showCoordinates);
     else if (key == "game_time_display") asFlag(p.settings.showGameTime);
     else if (key == "cavern_warrior_left_handed") asFlag(p.settings.cavernWarriorLeftHanded);
+    else if (key == "walking_bob" && integer >= 0 && integer < static_cast<int>(walkingBobNames.size()))
+        p.settings.walkingBob = static_cast<WalkingBob>(integer);
     else if (key == "anti_aliasing") {
         if (integer == 0) p.settings.antialiasing = Antialiasing::off;
         else if (integer == 2) p.settings.antialiasing = Antialiasing::msaa2;
@@ -59,7 +63,11 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
         else if (integer == 8) p.settings.antialiasing = Antialiasing::msaa8;
     } else if (key == "day_night") asFlag(p.settings.dayNight);
     else if (key == "invert_y") asFlag(p.settings.invertY);
-    else if (key == "mono") asFlag(p.settings.sound.mono);
+    else if (key == "mouse_sensitivity_percent") {
+        if (const auto value = WorldSettings::parseSensitivity(text)) p.settings.mouseSensitivity = *value;
+    } else if (key == "stick_sensitivity_percent") {
+        if (const auto value = WorldSettings::parseSensitivity(text)) p.settings.stickSensitivity = *value;
+    } else if (key == "mono") asFlag(p.settings.sound.mono);
     else if (key == "master_percent") percent(p.settings.sound.master);
     else if (key == "effects_percent") percent(p.settings.sound.effects);
     else if (key == "ambience_percent") percent(p.settings.sound.ambience);
@@ -92,11 +100,14 @@ PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
     const auto samples = s.antialiasing == Antialiasing::off ? 0
                        : s.antialiasing == Antialiasing::msaa2 ? 2
                        : s.antialiasing == Antialiasing::msaa4 ? 4 : 8;
-    return {{"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)},
-            {"coordinates_display", number(s.showCoordinates)}, {"game_time_display", number(s.showGameTime)},
+    return {{"game_bindings", p.keyBindings}, {"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)},
+            {"held_details",number(s.showHeldDetails)}, {"coordinates_display", number(s.showCoordinates)}, {"game_time_display", number(s.showGameTime)},
             {"day_night", number(s.dayNight)},
             {"cavern_warrior_left_handed", number(s.cavernWarriorLeftHanded)},
+            {"walking_bob", number(static_cast<std::size_t>(s.walkingBob))},
             {"invert_y", number(s.invertY)}, {"mono", number(s.sound.mono)},
+            {"mouse_sensitivity_percent", number(s.mouseSensitivity)},
+            {"stick_sensitivity_percent", number(s.stickSensitivity)},
             {"master_percent", percent(s.sound.master)}, {"effects_percent", percent(s.sound.effects)},
             {"ambience_percent", percent(s.sound.ambience)}, {"fov_degrees", number(std::lround(p.fov))},
             {"render_metres", number(s.renderDistance)}, {"terrain_quality", std::string(terrainQualityKeys.at(quality_index(p.quality)))},

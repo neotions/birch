@@ -113,30 +113,37 @@ std::optional<float> intersect(Aabb box, Vec3 start, Vec3 direction, float far) 
     }
     return near;
 }
-// A retention square cannot contain more columns than the mounted window.
-std::size_t scene_entity_capacity(const WorldDefinition &definition, WorldBounds bounds, int retain) {
+std::size_t scene_entity_capacity(const WorldDefinition &definition, WorldBounds bounds, int retain,
+                                  std::size_t additionalPlantObservers) {
+    if (additionalPlantObservers > ChunkStreamer::maxAdditionalObservers)
+        throw std::invalid_argument("too many plant observers");
     const auto lower = columnOf(bounds.min);
     const auto upper = columnOf({bounds.max.x - 1, 0, bounds.max.z - 1});
     const auto span = static_cast<std::int64_t>(retain) * 2 + 1;
-    const auto x = std::min(span, upper.x - lower.x + 1);
-    const auto z = std::min(span, upper.z - lower.z + 1);
+    const auto width = upper.x - lower.x + 1;
+    const auto depth = upper.z - lower.z + 1;
+    // Retained areas can be disjoint, but their union cannot exceed the mount.
+    const auto area = static_cast<std::size_t>(std::min(span, width) * std::min(span, depth));
+    const auto columns = std::min(area * (1 + additionalPlantObservers),
+                                  static_cast<std::size_t>(width * depth));
     const auto grass = definition.has_garden()
         ? (2 * kGrassColumnRadius + 1) * (2 * kGrassColumnRadius + 1) * kMaxGrassTuftsPerColumn
         : 0U;
-    return 64U + static_cast<std::size_t>(x * z) * definition.plant_capacity() +
+    return 64U + columns * definition.plant_capacity() +
            grass + definition.residents().size();
 }
 } // namespace
 
 WorldPlay::WorldPlay(WorldDefinition definition, ColumnVisuals *visuals, ColumnRuntimeConfig config,
-                     PlayerContent content, std::optional<WorldBounds> window, std::optional<SlideConfig> slide)
+                     PlayerContent content, std::optional<WorldBounds> window, std::optional<SlideConfig> slide,
+                     std::size_t additionalPlantObservers)
     : definition_(std::move(definition)),
       terrain_(definition_, window.value_or(definition_.bounds()),
                physics_, visuals, config),
       slideConfig_(slide), pendingSpawn_(definition_.spawn()),
       // terrain_ already validated the radius and mounted bounds.
       entities_(scene_entity_capacity(definition_, window.value_or(definition_.bounds()),
-                                      config.radii.retain)),
+                                      config.radii.retain, additionalPlantObservers)),
       content_(std::move(content)), residentFigures_(definition_.residents().size()) {
     const auto residents = definition_.residents();
     for (std::size_t i = 0; i < residents.size(); ++i)
@@ -324,6 +331,7 @@ bool WorldPlay::respawn_actor(EntityHandle actor, Vec3 feet) {
     cancel_item_cast(actor);
     actorWaterMovement_.erase(actor);
     (void)entities_.setPosition(actor, feet);
+    if (auto air = actorAir_.find(actor); air != actorAir_.end()) air->second = {};
     restore_actor_vitals(actor);
     return true;
 }
@@ -536,6 +544,13 @@ void set_motor_water(MotorMedium &medium, MotorInput input, float depth, WaterMo
     } else if (movement == WaterMovement::wading) {
         medium.speed_scale = .66F;
     }
+    // Feet float below the waterline even when holding ascend. Measure a
+    // reachable bank from the surface, including the sole sample offset.
+    // Deep dives and falling sheets cannot start a climb.
+    const bool ascend = input.swim_axis > .01F || input.jump_pressed;
+    if (movement != WaterMovement::dry && depth <= 1.10F && input.swim_axis >= 0.F &&
+        (ascend || input.swim_look >= -.15F))
+        medium.bank_reach = depth + .02F + (ascend ? .76F : .39F);
     medium.slide_allowed = movement == WaterMovement::dry;
 }
 } // namespace
@@ -559,7 +574,7 @@ GrowthTick WorldPlay::breath_capacity_ticks() const {
 }
 
 GrowthTick WorldPlay::breath_ticks() const {
-    return std::min(breath_, breath_capacity_ticks());
+    return std::min(playerAir_.remaining, breath_capacity_ticks());
 }
 
 MotorMedium WorldPlay::actor_medium(EntityHandle actor) const {
@@ -648,9 +663,7 @@ void WorldPlay::reset_laboratory_player() {
 
 void WorldPlay::restore_player_vitals() {
     restore_actor_vitals(player_);
-    breath_ = kWorldBreathTicks;
-    drowningTicks_ = 0;
-    breathSubmerged_ = false;
+    playerAir_ = {};
 }
 
 void WorldPlay::restore_actor_vitals(EntityHandle actor) {
@@ -700,29 +713,68 @@ std::optional<WorldLeverSnapshot> WorldPlay::lever_snapshot() const noexcept {
     return WorldLeverSnapshot{world_device_on(*lever), world_device_on(*lamp)};
 }
 
-void WorldPlay::update_breath(Vec3 feet) {
+bool WorldPlay::enable_actor_breath(EntityHandle actor) {
+    if (!gameActors_.contains(actor) || !entities_.alive(actor))
+        return false;
+    actorAir_.try_emplace(actor);
+    return true;
+}
+
+bool WorldPlay::breath_submerged(EntityHandle actor) const {
+    if (actor == player_) return breath_submerged();
+    const auto it = actorAir_.find(actor);
+    return it != actorAir_.end() && it->second.submerged;
+}
+
+GrowthTick WorldPlay::breath_ticks(EntityHandle actor) const {
+    if (actor == player_) return breath_ticks();
+    const auto it = actorAir_.find(actor);
+    return it != actorAir_.end() ? it->second.remaining : 0;
+}
+
+bool WorldPlay::relocate_actor(EntityHandle actor, Vec3 feet) {
+    if (!ready() || !valid_mount_position(feet) || mounted_on(actor) || entity_dead(actor) ||
+        !terrain_.ready_around(cell_at(feet)) ||
+        !terrain_.allows_motion(feet, feet, world_motor_config().radius + .02F))
+        return false;
+    auto *body = actor == player_ ? motor_.get() : actor_motor(actor);
+    if (!body || !body->teleport(feet)) return false;
+    cancel_item_cast(actor);
+    if (actor == player_) {
+        terrain_.update_observer(cell_at(feet));
+        camera_ = {};
+        slideEyeDrop_ = 0.F;
+        update_water_movement(feet);
+        update_camera_immersion();
+    } else {
+        actorWaterMovement_.erase(actor);
+    }
+    return entities_.setPosition(actor, feet);
+}
+
+void WorldPlay::update_breath(EntityHandle actor, Vec3 feet, AirReserve &air) {
     // Fixed anatomical point sampled after Jolt moves. The visual camera may bob independently.
     constexpr float breathingHeight = 1.60F;
-    breathSubmerged_ =
-        terrain_.liquid_sample(feet + Vec3{0, breathingHeight + (breathSubmerged_ ? -.02F : .02F), 0})
+    air.submerged =
+        terrain_.liquid_sample(feet + Vec3{0, breathingHeight + (air.submerged ? -.02F : .02F), 0})
             .pooled_depth > 0.F;
     // Increasing capacity never fills reserve underwater. Surfacing restores it,
     // and expiration can only clamp the existing reserve down.
-    const auto capacity = breath_capacity_ticks();
-    breath_ = std::min(breath_, capacity);
-    if (!breathSubmerged_) {
-        breath_ = capacity;
-        drowningTicks_ = 0;
-    } else if (breath_ > 0) {
-        --breath_;
+    const auto capacity = actor == player_ ? breath_capacity_ticks() : kWorldBreathTicks;
+    air.remaining = std::min(air.remaining, capacity);
+    if (!air.submerged) {
+        air.remaining = capacity;
+        air.exhausted = 0;
+    } else if (air.remaining > 0) {
+        --air.remaining;
     } else {
-        ++drowningTicks_;
+        ++air.exhausted;
         if (breathExhaustedHandler_) {
-            breathExhaustedHandler_(player_, drowningTicks_, entities_);
+            breathExhaustedHandler_(actor, air.exhausted, entities_);
         } else if (breathExhaustionPolicy_.intervalTicks > 0 &&
-                   drowningTicks_ == breathExhaustionPolicy_.intervalTicks) {
-            entities_.changeHealth(player_, breathExhaustionPolicy_.healthDelta);
-            drowningTicks_ = 0;
+                   air.exhausted == breathExhaustionPolicy_.intervalTicks) {
+            entities_.changeHealth(actor, breathExhaustionPolicy_.healthDelta);
+            air.exhausted = 0;
         }
     }
 }
@@ -896,7 +948,12 @@ void WorldPlay::tick(MotorInput input, std::optional<Vec3> use, std::optional<It
     step_lab_combat();
     step_game_projectiles();
     if (!dead)
-        update_breath(current);
+        update_breath(player_, current, playerAir_);
+    for (auto &[actor, air] : actorAir_) {
+        const auto *body = entities_.get(actor);
+        if (body && !entity_dead(actor))
+            update_breath(actor, body->position, air);
+    }
     terrain_.update_observer(cell_at(current));
     ++tick_;
     expire_world_item_overrides();
@@ -1001,16 +1058,33 @@ WorldPlay::ResidentPose WorldPlay::resident_pose(const SceneResident &item) cons
     auto point = plant_feet(item.home);
     Vec3 facing{0, 0, 1};
     float stride = 0.F;
+    const bool night=sceneHour_<6.F || sceneHour_>=19.F;
+    if ((night && item.activity==SceneResident::Activity::daylight) ||
+        (!night && item.activity==SceneResident::Activity::nocturnal)) {
+        point.y+=item.restHeight;
+        return {point,facing,stride};
+    }
     if (item.travelTicks > 0) {
         // These short paths stay in the home column. Clock-driven progress
         // lets an evicted actor resume its route with a fresh resident handle.
         const auto leg = item.travelTicks + item.pauseTicks;
         const bool returning = (tick_ / leg) % 2 != 0;
         const auto elapsed = static_cast<float>(tick_ % leg);
-        const auto progress =
-            std::clamp((elapsed - item.pauseTicks) / item.travelTicks, 0.F, 1.F);
         const auto delta = plant_feet(item.destination) - point;
-        point += delta * (returning ? 1.F - progress : progress);
+        auto progress=std::clamp((elapsed-item.pauseTicks)/item.travelTicks,0.F,1.F);
+        float along=returning ? 1.F-progress:progress;
+        if (item.alertRadius>0.F) {
+            const auto centre=point+delta*.5F;
+            Vec3 nearest=observerCount_?observers_[0]:position();
+            for(std::size_t n=1;n<observerCount_;++n)
+                if(lengthSquared(observers_[n]-centre)<lengthSquared(nearest-centre)) nearest=observers_[n];
+            const auto towards=nearest-centre;
+            const float alarm=std::clamp(2.F-2.F*std::sqrt(lengthSquared(towards))/item.alertRadius,0.F,1.F);
+            const float escape=std::clamp(.5F-dot(towards,delta)/std::max(.1F,lengthSquared(delta)),0.F,1.F);
+            along=std::lerp(along,escape,alarm);
+            progress=returning?1.F-along:along;
+        }
+        point += delta * along;
         point.y += item.hopHeight * 4.F * progress * (1.F - progress);
         facing = normalized(delta) * (returning ? -1.F : 1.F);
         if (item.strideTicks && progress > 0.F && progress < 1.F)
@@ -1148,7 +1222,23 @@ void WorldPlay::refresh_figures() {
         Vec3 point = npc.position;
         Vec3 facing{0, 0, 1};
         Color coat{.64F, .46F, .31F, 1};
-        if (npc.role == SceneRole::patrol) {
+        if (!npc.eveningRoute.empty()) {
+            const float u=std::clamp(sceneHour_<12.F?7.F-sceneHour_:sceneHour_-18.F,0.F,1.F);
+            const auto legs=npc.eveningRoute.size();
+            const float at=u*static_cast<float>(legs);
+            const auto legIndex=std::min(legs-1,static_cast<std::size_t>(at));
+            const auto from=legIndex?npc.eveningRoute[legIndex-1]:npc.position;
+            const auto diff=npc.eveningRoute[legIndex]-from;
+            point=from+diff*(at-static_cast<float>(legIndex));
+            const auto c=cell_at(point);
+            point.y=definition_.ground_height(c.x,c.z)*kWorldVoxelSize;
+            facing=normalized(diff)*(sceneHour_<12.F?-1.F:1.F);
+            if (u==0.F || u==1.F) {
+                auto toward=position()-point;
+                toward.y=0;
+                if (lengthSquared(toward)<25.F && lengthSquared(toward)>.01F) facing=normalized(toward);
+            }
+        } else if (npc.role == SceneRole::patrol) {
             // Evaluate against the global clock so unload/reload cannot reset the patrol.
             const auto phase = static_cast<float>((tick_ + 65U * i) % 480U) / 240.0F;
             point.x += .9F * (1.0F - std::abs(phase - 1.0F)) - .45F;
@@ -1255,10 +1345,19 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
         }
         if (terrainControl_ && figure.entity == terrainControl_->handle)
             detail = terrain_control_hint();
+        bool interactable = false;
         if (figure.entity) {
+            const auto citizen=std::ranges::find(npcs_,*figure.entity);
+            if (citizen!=npcs_.end()) {
+                const auto &npc=definition_.npcs()[static_cast<std::size_t>(citizen-npcs_.begin())];
+                if (!npc.greeting.empty()) detail=(sceneHour_>=19.F || sceneHour_<6.F) &&
+                    !npc.eveningGreeting.empty() ? npc.eveningGreeting : npc.greeting;
+            }
             const auto prop = interactionProps_.find(*figure.entity);
-            if (prop != interactionProps_.end())
-                detail = prop->second.hint ? prop->second.hint() : "F / X to interact";
+            if (prop != interactionProps_.end()) {
+                detail = prop->second.hint ? prop->second.hint() : "Interact";
+                interactable = true;
+            }
         }
         if (labActor_ && figure.entity == labActor_)
             detail = entity_dead(*labActor_) ? "Dead" :
@@ -1271,7 +1370,8 @@ std::optional<WorldAim> WorldPlay::hover(Vec3 eye, Vec3 direction) const {
             else if (!player_dead())
                 detail += kWorldWaterHint;
         }
-        result = WorldAim{figure.name, std::move(detail), figure.gardenHalf, figure.entity, true, pickup};
+        result = WorldAim{figure.name, std::move(detail), figure.gardenHalf, figure.entity, true,
+                          pickup, interactable};
     }
     if (result || !ray.hit)
         return result;
@@ -1303,6 +1403,13 @@ std::optional<EntityHandle> WorldPlay::spawn_passive_entity(Vec3 position) {
     const auto actor = entities_.spawn({position});
     gameActors_.insert(actor);
     return actor;
+}
+
+std::optional<EntityHandle> WorldPlay::spawn_mount(Vec3 position) {
+    const auto carrier = spawn_passive_entity(position);
+    if (carrier)
+        knownMounts_.insert(*carrier);
+    return carrier;
 }
 
 std::optional<EntityHandle> WorldPlay::spawn_mortal_entity(Vec3 position, AttributeRange health) {
@@ -1388,6 +1495,7 @@ bool WorldPlay::despawn_game_actor(EntityHandle actor) {
         return false;
     clear_mount(actor);
     clear_actor_world_items(actor);
+    actorAir_.erase(actor);
     actorMotors_.erase(actor);
     actorWaterMovement_.erase(actor);
     // Behavior lookup rejects stale generations immediately; the scheduler

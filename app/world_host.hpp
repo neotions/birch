@@ -1,4 +1,5 @@
 #pragma once
+#include "birch/camera_sequence.hpp"
 
 #include "../games/shared/dangerous/dangerous_items.hpp"
 #include "../games/shared/dangerous/dangerous_encounters.hpp"
@@ -8,6 +9,7 @@
 #include "birch/render.hpp"
 #include "birch/ui_components.hpp"
 #include "birch/world_play.hpp"
+#include "birch/terrain_views.hpp"
 #include "player_panels.hpp"
 #include "replica_trace.hpp"
 #include "preferences.hpp"
@@ -53,6 +55,10 @@ struct HostOptions {
     std::optional<std::size_t> haze;
     bool nearOnly{}, ridgeView{}, vistaOverlook{}, vistaFlightBenchmark{};
     int frames{};
+    bool cleanStill{};
+    std::optional<CameraPose> stillCamera;
+    std::optional<float> stillFov;
+    std::optional<unsigned> stillHour;
     std::filesystem::path capture, trace, profile, hitRecording, hazardRecording, dangerRecording;
 };
 
@@ -64,6 +70,11 @@ using ExtraOptionParser = std::function<bool(int &index, int argc, char *argv[])
 
 enum class SessionResult { closed, returnToPicker, replayIncomplete, saveFailed, remoteWorldChanged };
 
+struct TravelPose {
+    Vec3 feet{};
+    float yaw{}, pitch{};
+};
+
 struct TravelSession {
     std::uint32_t layer;
     std::string_view destination;
@@ -72,6 +83,13 @@ struct TravelSession {
     bool seedTestKit{};
     std::optional<std::size_t> arrivalSlot{};
     bool seedPlayKit{};
+    // A cold mount keeps its ordinary spawn until the requested pose has
+    // streamed and passed the same collision check as an in-world transfer.
+    std::optional<TravelPose> resume{}, fallback{};
+    std::function<void(TravelPose)> observe{};
+    // A game may supply one-shot facing after positioning the arriving motor.
+    struct Facing { float yaw, pitch; };
+    std::optional<Facing> arrivalFacing{};
 };
 
 using WorldMount = birch_demo::WorldMount;
@@ -128,9 +146,48 @@ class StandaloneReplica {
 // Lifetime contract: run_world_session() constructs the adapter before WorldPlay so
 // any registered WorldPlay listeners stay valid for the full WorldPlay lifetime, and
 // calls on_world_teardown() before WorldPlay is destroyed.
+struct GameBag {
+    std::array<std::size_t,10> order{};
+    bool requestOpen{}, requestClose{};
+    bool gamepadHints{};
+    std::optional<std::size_t> equip;
+    virtual ~GameBag()=default;
+    virtual void open(bool journal)=0;
+    virtual void draw(DrawList &,float,float)=0;
+    virtual void hud(DrawList &,float,float)=0;
+    virtual void input(const SDL_Event &,SDL_Scancode,Vec3)=0;
+};
+
+// An optional game-owned panel can capture input without pausing the simulation.
+// The adapter owns it for the session. All state changes stay with the game.
+struct GameModal {
+    virtual ~GameModal() = default;
+    // A nonempty prompt claims a local interaction without a simulation action.
+    virtual std::string_view inspect(const WorldPlay &, const WorldAim &, bool /*open*/) { return {}; }
+    virtual bool active() const = 0;
+    virtual void dismiss() = 0;
+    virtual void input(SDL_Scancode key, std::optional<Vec3> click) = 0;
+    virtual void draw(DrawList &, ui::Viewport, Vec3 pointer, std::string_view padAccept,
+                      std::string_view padBack) = 0;
+};
+
+struct GameControls {
+    virtual ~GameControls() = default;
+    virtual SDL_Scancode key(SDL_Scancode) const = 0;
+    virtual SDL_Scancode translate(SDL_Scancode) const = 0;
+    virtual void reset() = 0;
+    virtual void open_menu() = 0;
+    virtual bool menu_open() const = 0;
+    virtual void menu(const SDL_Event &, std::string &, ui::Viewport,
+                      std::optional<Vec3> click, bool controller) = 0;
+    virtual void draw(DrawList &, ui::Viewport, bool reversedMouse) const = 0;
+};
 class StandaloneGameAdapter {
   public:
     virtual ~StandaloneGameAdapter() = default;
+    virtual GameControls *bindings(std::string_view) {return nullptr;}
+    virtual GameBag *inventory(WorldPlay &) {return nullptr;}
+    virtual GameModal *modal() { return nullptr; }
     [[nodiscard]] virtual StandaloneReplica *replica() noexcept { return nullptr; }
 
     // Phase 0: called immediately after WorldPlay is constructed.
@@ -188,6 +245,9 @@ class StandaloneGameAdapter {
         (void)event;
         return false;
     }
+    virtual bool on_gameplay_event(WorldPlay &, const SDL_Event &, float, float) { return false; }
+    virtual void cancel_gameplay_input() {}
+    virtual void on_world_departure(WorldPlay &) {}
 
     // Returns true if the adapter handled the R key (respawn or class ability).
     virtual bool on_r_key(WorldPlay &play, bool paused, bool barPointer, bool focused,
@@ -208,6 +268,15 @@ class StandaloneGameAdapter {
     }
 
     virtual void on_frame_before_sim(WorldPlay &play) { (void)play; }
+    virtual void on_focus(Vec3, std::string_view) {}
+    virtual std::optional<CameraPose> camera_pose(WorldPlay &,float) {return {};}
+    virtual float walking_camera_offset(const WorldPlay &) const { return 0.F; }
+    virtual void skip_camera() {}
+    virtual void draw_camera_overlay(DrawList &, float, float) const {}
+    virtual void stow_tool() {}
+    virtual bool temporary_tool() const { return false; }
+    virtual bool tool_input(WorldPlay &, Vec3, bool, bool) { return false; }
+    virtual void on_interaction_input() {}
 
     // Phase 2: Fixed-tick simulation boundaries
     // Returns true if a dev item tick was executed (skipping the normal motor tick).
@@ -230,7 +299,7 @@ class StandaloneGameAdapter {
 
     [[nodiscard]] virtual bool step_overworld_encounters() const noexcept { return true; }
 
-    virtual void on_audio_update(const WorldPlay &play, const AudioLevels &sound, double elapsed) {
+    virtual void on_audio_update(const WorldPlay &play, const AudioLevels &sound, double elapsed, float /*solarHour*/) {
         (void)play;
         (void)sound;
         (void)elapsed;
@@ -241,7 +310,7 @@ class StandaloneGameAdapter {
                                                std::size_t selectedSlot, bool playing, bool paused,
                                                bool barPointer, bool consoleOpen, PlayerPanel panel,
                                                bool relativeMouse, bool rightMouseDown,
-                                               double animationSeconds, float baseFov) {
+                                               double animationSeconds, float baseFov, WalkingBob) {
         (void)play;
         (void)items;
         (void)selectedSlot;
@@ -255,6 +324,8 @@ class StandaloneGameAdapter {
         (void)animationSeconds;
         return baseFov;
     }
+
+    [[nodiscard]] virtual std::optional<Color> arrow_glow() const noexcept { return {}; }
 
     [[nodiscard]] virtual float update_sword_glow(const WorldPlay &play, double animationSeconds) {
         (void)play;
@@ -296,6 +367,7 @@ class StandaloneGameAdapter {
         (void)alpha;
     }
 
+    virtual bool draw_game_projectile(DrawList &, const GameProjectileView &, double) const { return false; }
     virtual void draw_post_projectiles(DrawList &scene, DrawList &behindTransparent, const WorldPlay &play,
                                        Vec3 eye, float alpha, bool playing,
                                        std::optional<PointLight> &projectileLight) {
@@ -307,6 +379,10 @@ class StandaloneGameAdapter {
         (void)playing;
         (void)projectileLight;
     }
+
+    // Opaque tools write scene depth. Translucent cues blend in the second list.
+    virtual std::optional<Color> draw_aim_feedback(DrawList &, DrawList &, const WorldPlay &, Vec3, Vec3,
+        std::span<const HitBox>, const std::optional<birch_demo::DangerousHeldPose> &) { return {}; }
 
     virtual void draw_hud_pre_panels(DrawList &ui, const WorldPlay &play, float width, float height,
                                      Vec3 eye, Vec3 aim, bool playing, bool paused) {
@@ -389,7 +465,15 @@ class StandaloneGameAdapter {
 };
 
 struct StandaloneSession {
-    struct Shot { Vec3 feet; float yaw, pitch; std::optional<unsigned> solarHour; };
+    struct Shot {
+        Vec3 feet;
+        float yaw, pitch;
+        std::optional<unsigned> solarHour;
+        GrowthTick minimumTicks{}; // Let the requested simulation state develop after streaming.
+        std::optional<GrowthTick> interactAt{};
+        std::span<const Vec3> walk{};
+        bool holdPrimary{}; // Keep a scripted press held during a capture.
+    };
     std::string_view title, version;
     birch_demo::DangerousItems::Placements starterItems;
     float spawnYaw, spawnPitch;
@@ -403,6 +487,12 @@ struct StandaloneSession {
     std::function<bool(float)> saveExperience{};
     std::optional<SlideConfig> groundSlide{};
     std::function<std::unique_ptr<StandaloneGameAdapter>()> createAdapter{};
+    // Optional map product. The immutable source must outlive all session map reads.
+    std::function<std::pair<TerrainViews, std::uint64_t>(Vec3)> navigation{};
+    std::optional<std::size_t> prefetchReserveBytes{};
+    std::function<void(Renderer &,std::string_view,std::string_view)> loading{};
+    bool previewSequence{}; // Allow the game camera in a frame-limited sequence capture.
+    bool vitalsAboveActionBar{};
 };
 
 void print_audio_stats(const AudioMixer &mix);

@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Knockwater Cave • A Dangerous Cavern expedition</title>
+<style>
+:root{--ink:#0d141a;--slate:#15202a;--chalk:#f1e9d9;--dim:#b6c2cc;--line:#36434c;--gold:#edb761;--mist:#85d0cb;--violet:#c4aff2;--serif:Georgia,"Times New Roman",serif;--mono:Consolas,"Courier New",monospace}
+*{box-sizing:border-box}
+body{background:var(--ink);margin:0;color:var(--chalk);font:17px/1.58 "Segoe UI",system-ui,sans-serif}
+html{scroll-padding-top:1.5rem}
+h1,h2,h3,h4,p,figure,ul,ol,blockquote{margin:0}
+h1,h2,h3,h4,blockquote{font-family:var(--serif);font-weight:400;line-height:1.07;letter-spacing:-.03em;text-wrap:balance}
+h1{font-size:clamp(5.5rem,9vw,9.5rem);line-height:.9;margin:1rem 0 1.6rem;letter-spacing:-.06em}
+h2{font-size:clamp(2.6rem,5.3vw,5.45rem)}
+h3{font-size:clamp(2rem,3.5vw,3.6rem)}
+h4{font-size:1.6rem}
+p{color:var(--dim);max-width:68ch}
+p+p,h4+p,h3+p{margin-top:1rem}
+strong{color:var(--chalk);font-weight:600}
+a{color:var(--gold);text-underline-offset:.25em}
+button,a,input,summary{touch-action:manipulation}
+button,summary,input[type=range]{cursor:pointer}
+:is(button,a,summary,input):focus-visible{outline:2px solid var(--gold);outline-offset:5px}
+img,svg{display:block;width:100%;height:auto}
+img{background:#17202a}
+figure>a{display:block}
+figcaption,.note{color:var(--dim);font-size:.89rem;line-height:1.55;margin-top:.65rem}
+figcaption{max-width:92ch}
+main,nav,footer,.intro{width:min(92%,1280px);margin:auto}
+nav,.links,.row,.split{display:flex;align-items:center;gap:1.3rem;flex-wrap:wrap}
+nav{justify-content:space-between;padding:1.15rem 0}
+nav a{text-decoration:none;color:var(--dim)}
+nav a:hover{color:var(--gold)}
+.links{font-size:.86rem}
+.mark,.micro,.depth,.eyebrow,.num,.pill,th,.marker{font:600 .78rem/1.5 var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.mark{color:var(--chalk);display:flex;gap:.85rem;align-items:center}
+.mark:before{content:"";height:1.4rem;width:1.05rem;display:inline-block;background:repeating-linear-gradient(180deg,var(--gold) 0 4px,transparent 4px 6px);clip-path:polygon(34% 0,68% 0,68% 15%,83% 15%,83% 34%,100% 34%,100% 60%,73% 60%,73% 81%,60% 81%,60% 100%,40% 100%,40% 81%,27% 81%,27% 60%,0 60%,0 34%,17% 34%,17% 15%,34% 15%)}
+.micro,.depth,.num,.marker{color:var(--gold)}
+.eyebrow{color:var(--mist)}
+.cover{min-height:clamp(530px,51vw,840px);display:grid;align-items:center;position:relative;isolation:isolate;overflow:hidden;background:#111a27}
+.cover>img,.cover:after{position:absolute;inset:0;height:100%;object-fit:cover;object-position:62% 45%;z-index:-2}
+.cover:after{content:"";background:linear-gradient(90deg,#080e19c9,transparent 62%),linear-gradient(0deg,#0d141ad9,transparent 22%);z-index:-1}
+.intro{padding:5rem 0}
+.intro p{font:clamp(1.22rem,1.8vw,1.7rem)/1.42 var(--serif);max-width:24ch;color:#f4ecdf;text-wrap:pretty}
+.head,.feature,.pair,.stats,.mechanic,.metergrid,.notes,.tactics,.picturepair{display:grid;gap:clamp(1.8rem,4vw,4.5rem);align-items:start}
+.head{grid-template-columns:1.1fr 1fr;margin-bottom:2.5rem;align-items:end}
+.head h2,.feature h3,.feature h2,.section-name{margin-top:.65rem}
+.head>p,.lead{font:clamp(1.15rem,1.75vw,1.52rem)/1.45 var(--serif);color:var(--chalk)}
+.stats{grid-template-columns:repeat(4,1fr);gap:1rem;padding:2rem 0 2.5rem}
+.stats strong{display:block;font:clamp(2rem,3.4vw,3.45rem)/1.15 var(--serif);letter-spacing:-.04em}
+.stats small{color:var(--dim);font-size:.9rem}
+section{padding:clamp(3.4rem,6vw,6rem) 0;border-top:1px solid var(--line)}
+.pair,.picturepair,.notes{grid-template-columns:1fr 1fr}
+.pair,.notes{margin-top:2rem}
+.feature,.mechanic,.tactics{grid-template-columns:1.45fr 1fr}
+.feature{margin-bottom:4rem}
+.feature.flip{grid-template-columns:1fr 1.45fr}
+.feature.flip figure{order:2}
+.feature:last-child{margin-bottom:0}
+.feature figure{position:sticky;top:1.5rem}
+.feature figure img{aspect-ratio:16/10;object-fit:cover}
+.feature h3+p,.feature h2+p,.text{margin-top:1.2rem}
+.space{margin-top:2.5rem}
+article,div,figure{min-width:0}
+.route{position:relative;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin-top:2rem}
+.route a{display:flex;flex-direction:column;gap:.4rem;text-decoration:none;color:var(--chalk);font-family:var(--serif);font-size:clamp(1rem,1.7vw,1.38rem);border-top:1px solid #667380;padding:1rem .3rem 0 0}
+.route a:before{content:"";height:9px;width:9px;background:var(--gold);margin-top:calc(-1rem - 5px);margin-bottom:.5rem;transform:rotate(45deg)}
+.route a:hover,.route a:hover span{color:var(--gold)}
+.route span{font:.83rem var(--mono);color:var(--dim)}
+.band{background:#14232a;border-left:3px solid var(--mist);padding:clamp(1.25rem,3.3vw,3.5rem);margin-bottom:4rem}
+.band summary,.reveal summary{display:flex;justify-content:space-between;align-items:center;gap:1rem;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";font:2rem/1 var(--mono);color:var(--gold)}
+details[open]>summary:after{content:"−"}
+.band h3{margin:.45rem 0 .75rem}
+.band .pair{margin-top:1.5rem}
+.band blockquote{font-size:1.7rem;margin-top:1.2rem}
+.reveal{padding:1.45rem 0;border-bottom:1px solid var(--line)}
+.reveal summary{font:1.65rem/1.2 var(--serif)}
+.reveal p:first-of-type{margin-top:1.2rem}
+.reveal p{max-width:88ch}
+legend{padding:0}
+fieldset{border:0;min-width:0;padding:0;margin:0}
+.switch{display:flex;gap:.55rem;flex-wrap:wrap;margin:1.25rem 0}
+button{font:inherit;font-weight:600;line-height:1.4;font-size:.92rem;background:transparent;color:var(--chalk);border:1px solid #62717e;padding:.58rem .9rem;border-radius:.2rem}
+button:hover{border-color:var(--gold)}
+button[aria-pressed=true]{background:var(--gold);color:#13191e;border-color:var(--gold)}
+.metergrid{grid-template-columns:.98fr 1.1fr;background:var(--slate);padding:clamp(1.2rem,3.2vw,3.2rem);gap:clamp(1.4rem,5vw,5rem)}
+.meter label{display:flex;justify-content:space-between;gap:.7rem;font-size:.95rem}
+output{font-variant-numeric:tabular-nums}
+.meter output{color:var(--gold);white-space:nowrap}
+input[type=range]{width:100%;accent-color:var(--gold);margin:.45rem 0 1.05rem}
+#total{font:clamp(4rem,7vw,6rem)/1 var(--serif);letter-spacing:-.055em;display:block;margin:.6rem 0 1.2rem}
+.scale{height:1rem;display:flex;gap:3px;margin-bottom:1.25rem}
+.scale i{background:var(--c)}
+.tally{display:grid;gap:.35rem;margin-bottom:1.3rem}
+.tally div{display:grid;grid-template-columns:12px 1fr auto;align-items:center;gap:.6rem;font-size:.94rem}
+.tally b{width:9px;height:9px;background:var(--c)}
+.tally span{font-family:var(--mono)}
+table{border-collapse:collapse;width:100%;font-size:.94rem;font-variant-numeric:tabular-nums}
+td,th{padding:.78rem .65rem .78rem 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+td{color:var(--dim)}
+td:first-child,th{color:var(--chalk)}
+td:first-child{font-weight:600}
+th{color:var(--mist)}
+.budget td:not(:first-child),.budget th:not(:first-child){text-align:right}
+.budget tr:last-child td{color:var(--gold)}
+.tactics{margin-top:2.4rem;align-items:center}
+.tactics .step{margin:1.25rem 0}
+.step h4{margin-bottom:.4rem}
+.diagram{background:#101e2b}
+.diagram text{font:16px var(--mono);fill:#f7edd8;paint-order:stroke;stroke:#132333;stroke-width:4px;stroke-linejoin:round}
+.diagram .sub{font-size:13px;letter-spacing:1.2px}
+.diagram .path{display:none}
+.diagram[data-beat="0"] .a,.diagram[data-beat="1"] .b,.diagram[data-beat="2"] .c{display:block}
+.step.selected h4{color:var(--gold)}
+.end{padding:2.2rem 0 3rem;border-top:1px solid var(--line);display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:1rem}
+.end p{font-size:.85rem;max-width:83ch}
+@media(max-width:880px){
+.head,.feature,.feature.flip,.mechanic,.metergrid,.tactics{grid-template-columns:1fr;gap:1.4rem}
+.feature figure{position:static}
+.feature.flip figure{order:0}
+.feature figure img{aspect-ratio:auto}
+.route{grid-template-columns:repeat(3,1fr);row-gap:2rem}
+nav{gap:.85rem}
+.cover{min-height:560px}
+h1{font-size:5.4rem}
+.pair,.notes{gap:1.5rem}
+.intro p{max-width:19ch}
+}
+@media(max-width:620px){
+body{font-size:16px}
+nav{gap:.75rem}
+.links{gap:1rem;font-size:.81rem}
+.cover{min-height:0;display:block}
+.cover>img{position:static;height:clamp(250px,70vw,410px);object-position:79% center}
+.cover:after{display:none}
+.intro{padding:1.55rem 0 2rem}
+.intro p{max-width:32ch}
+h1{font-size:clamp(3rem,15vw,5.3rem)}
+h1 br{display:none}
+.pair,.notes,.picturepair{grid-template-columns:1fr}
+.stats{grid-template-columns:1fr 1fr}
+.stats small{font-size:.82rem}
+.budget th,.budget td{font-size:.78rem;padding:.6rem .28rem .6rem 0;letter-spacing:0}
+.route{grid-template-columns:repeat(2,1fr)}
+.route a{font-size:1.22rem}
+.space{margin-top:1.7rem}
+.tactics .switch{gap:.25rem}
+.tactics button{font-size:.8rem;padding:.5rem}
+}
+@media print{
+body{font-size:11pt}
+*{print-color-adjust:exact}
+.links,.meter,.switch,.end a{display:none}
+.feature figure{position:static}
+.feature,.head,.notes,.tactics,figure,.reveal,.pair{break-inside:avoid}
+details>*,details::details-content{display:block!important;content-visibility:visible!important}
+.cover{min-height:420px}
+.metergrid{grid-template-columns:1fr}
+section{padding:1.5rem 0}
+}
+</style>
+</head>
+<body>
+<nav id="top" aria-label="Chapter navigation">
+<a href="#top" class="mark">Dangerous Cavern</a>
+<div class="links"><a href="#map">Atlas</a><a href="#walk">Expedition</a><a href="#shade">Night Shade</a><a href="#tarn">Boss</a><a href="#time">Timing</a><a href="#build">Build</a></div>
+</nav>
+<header class="cover">
+<img src="images/knockwater-cave/hart.png" alt="A towering dark stag raises its head from a black pool. A yellow birch grows from its one intact antler.">
+<div class="intro"><div class="micro">Dungeon 01 &nbsp; / &nbsp; Design proposal</div>
+<h1>Knockwater <br>Cave</h1>
+<p>On the trail above Birch Brook, a white-tailed deer turns to watch you. A hundred metres underground, you see the same white tail.</p>
+<p>Then one of the trees lowers its head to drink.</p></div>
+</header>
+<main>
+<div class="stats">
+<div><strong>1.6 km</strong><small>Proposed main route</small></div>
+<div><strong>142 m</strong><small>Down to the portal</small></div>
+<div><strong>Level 5</strong><small>Recommended, open to all</small></div>
+<div><strong>20 min</strong><small>First clear target · <a href="#time">test it</a></small></div>
+</div>
+<section id="map">
+<div class="head"><div><div class="eyebrow">01 &nbsp; / &nbsp; The mountain in section</div><h2 class="section-name">Follow the night upstream.</h2></div>
+<p>At dusk, Night Shades appear above Birch Brook. Inside the mountain you find a whole procession moving the other way. Follow them down to the place where night is coming through.</p></div>
+<figure><a href="images/knockwater-cave/section.png"><img src="images/knockwater-cave/section.png" alt="Illustrated three-tier cutaway of Knockwater Cave. Entrance, Flutes and Fishery across the top. Red Drop descends to Whalefall. The lowest tier leads from the Hanging Wood through the Tarn to the Upfall."></a>
+<figcaption>Illustrative section, with routes open in both directions. Read the upper level left to right, the middle right to left and the bottom left to right. The route strip below sets the order and design depths. Open any image for the full study.</figcaption></figure>
+<div class="route" aria-label="Travel order and depth below the entrance">
+<a href="#swallow">The Swallow<span>0 → 14 m</span></a><a href="#flutes">The Flutes<span>14 → 26 m</span></a>
+<a href="#drop">Red Drop<span>26 → 72 m</span></a><a href="#whale">Whalefall<span>72 → 89 m</span></a>
+<a href="#wood">Hanging Wood<span>89 → 110 m</span></a><a href="#tarn">The Tarn<span>110 → 130 m</span></a>
+</div>
+<div class="pair"><div><h4>The last warm window</h4><p>The Fishery sits 495 metres inside Knockwater Cave. Stop for a potion, take the side hunt or walk straight past. Over a kilometre of the main route still lies ahead. Old Knock has no hold over the portal.</p></div>
+<div><h4>One continuous descent</h4><p>The path folds back beneath itself. From the mine you can still see the underside of the Fishery. Later, the waterfall you crossed at the top lands beside you. The final rift lies another 12 metres below the boss.</p></div></div>
+</section>
+<section id="walk">
+<div class="head"><div><div class="eyebrow">02 &nbsp; / &nbsp; The expedition</div><h2 class="section-name">From daylight to deep rock</h2></div>
+<p>Keep the mill, the forest walk and the public overlook. Change the last 70 metres of the hidden approach and everything beyond the transfer. The way through should be readable in the world, even with the map hidden.</p></div>
+<article id="swallow" class="feature">
+<figure><a href="images/knockwater-cave/swallow.png"><img loading="lazy" src="images/knockwater-cave/swallow.png" alt="A stream vanishes under a wooded granite ledge beneath a fallen yellow birch."></a><figcaption>01 / The new approach. The public trail continues out of sight above the bank.</figcaption></figure>
+<div><div class="depth">The Swallow &nbsp; · &nbsp; 180 m</div><h3>A brook runs into a hill.</h3>
+<p>Off the signed overlook path, a white-tailed deer watches the water. Downstream, a snapped birch spans a gully. Spotted jewelweed and a broken creel lead around the granite shoulder. Only after turning that corner can you see the opening. A dry shelf leaves the torch hand free.</p>
+<p><strong>Read the drowned crossing.</strong> Inside, the obvious gravel bar ends under a low roof. Silverfin pass beneath it. Follow them around the air-filled bend, or trace the old waterline uphill to a fallen root and cross above. The two routes see each other through a crack.</p>
+<p><strong>Two encounters.</strong> A Slate Skipper stalks your landing, then a Night Shade floats out over the far bend. Its five blocks can be seen through gaps in the root before it can fire. This is the first place to try a long shot.</p></div></article>
+<article id="flutes" class="feature flip">
+<figure><a href="images/knockwater-cave/fork.png"><img loading="lazy" src="images/knockwater-cave/fork.png" alt="One chamber viewed from a high calcite shelf and at water level under the shelf."></a><figcaption>02 / The Flutes and Blindwater. The same three mineral columns tell you where you are.</figcaption></figure>
+<div><div class="depth">The Flutes &nbsp; · &nbsp; 315 m</div><h3>Choose a height.</h3>
+<p><strong>Find the broken pipe.</strong> The middle of three leaning columns has split. High up, wind blowing through it bends dry fern fronds over a hidden traverse. Below, the same draught ripples a pool beneath a swim-through. Both paths enter the hollow column. A stair inside lets partners swap levels.</p>
+<p><strong>Cross the spill.</strong> Inside the column, a lodged timber divides the current. Release it to clear the short low exit. From above, slide through a dry notch to reach the far side of the cascade or use the longer stone stair. Every route has an exit without a precision jump or compulsory dive.</p>
+<p><strong>Three encounters.</strong> A pair of Skippers takes opposite approaches. A Shade cuts across the column. At the fall, a Creelback pins the narrow bank while a second Shade searches for a side view. The Fishery window appears in the spray.</p></div></article>
+<details class="band" id="fishery" open><summary><span><span class="eyebrow">Optional hunt &nbsp; / &nbsp; The Fishery &nbsp; / &nbsp; 4–6 min extra</span><br><span style="font:clamp(2rem,4vw,3.5rem)/1.3 var(--serif)">The third knock</span></span></summary>
+<div class="pair">
+<figure><a href="images/knockwater-cave/fishery.png"><img loading="lazy" src="images/knockwater-cave/fishery.png" alt="A timber fishing hut built on tall stilts with a water-powered feeding hammer and a school of fish below."></a><figcaption>The landing outside the hut activates the checkpoint. The east towpath is already open.</figcaption></figure>
+<div><blockquote>Two knocks. The fish come.<br>Then you hear a third.<br>The hammer is still in the air.</blockquote>
+<p>There is one little piece of Birch Brook down here. Smoked oak. Limewash. Honey glass. A few bars of the village melody creep into <i>Beneath the Roots</i>. On the sill sits a wooden salamander with a broken gill.</p>
+<p>Claim one healing potion per player from the shelf. To begin the side story, use <strong>F</strong> at the feed hammer. The first bucket draws fish to the near basket. Tip the chute toward the far basket and a huge shape follows them behind the weir. You can now slip into its side pool.</p></div></div>
+<div class="pair">
+<div><h4>Old Knock has a problem.</h4>
+<p>The old trap has caught its gill. Every time the hammer feeds the fish the animal pulls the net tighter. Two hollow stones on opposing banks can call it into a lunge. Dodge the flattening gills and undo a snag on the exposed flank during recovery. The second snag is on the other side. No equipment requirement.</p>
+<p>Free it and watch the giant accompany the shoal underneath the house. Fighting it directly also works. Its back plates block frontal fire, its swollen throat warns of a pressure jet and the banks offer two distinct approach angles. A wipe restores the attempt. Walk away whenever you like.</p>
+<p><strong>Reward.</strong> The loosened net lifts a submerged gear basket. Each player chooses one Ember Wand, Gate Cleaver or Ravine Longbow per expedition. A full bag leaves the choice available. Rescuing Old Knock also brings it back to feed on future visits during this run.</p></div>
+<figure><a href="images/knockwater-cave/old-knock.png"><img loading="lazy" src="images/knockwater-cave/old-knock.png" alt="A giant orange-gilled amphibian emerging beside two falling streams."></a><figcaption>The Drum is now an optional lateral pool at Fishery depth. Its falls lead back to the hut.</figcaption></figure>
+</div></details>
+<article class="feature" id="drop">
+<figure><a href="images/knockwater-cave/red-drop.png"><img loading="lazy" src="images/knockwater-cave/red-drop.png" alt="Looking down a steep ironstone gulf at a suspended mine skip, a broken trestle and a Night Shade."></a><figcaption>03 / Red Drop. You can see the lower landing and where the ropes go before touching a control.</figcaption></figure>
+<div><div class="depth">Red Drop &nbsp; · &nbsp; 285 m</div><h3>Send the basket down empty.</h3>
+<p>The brook falls forty-six metres beside an iron-red fault. Cross a broken haulage line twice, once above the cable and once beneath it. The old mine occupies one wall. The rest is a single roaring void.</p>
+<p><strong>Load the counterweight.</strong> Swing the ore chute over the hanging skip and release its load. The opposite cage rises to the upper dock. Board it to take the exposed crossing, or send it empty to draw the roosting Shades away from the outer stair.</p>
+<p><strong>Catch the return.</strong> Reach the brake on the intermediate spur by either route. Reverse the line so a timber screen draws away from the foot passage. Follow the moving shadow to discover the way underneath. Both controls are reversible. A dock call brings back a missing cage.</p>
+<p><strong>Three encounters.</strong> Fight over the chute, survive the opposite trestle, then shake a pursuit down the inside switchback. The next landing is sometimes a better firing position for the enemy. A released stair at the foot of the shaft skips the rigging on return.</p></div></article>
+<article class="feature flip" id="whale">
+<figure><a href="images/knockwater-cave/whalefall.png"><img loading="lazy" src="images/knockwater-cave/whalefall.png" alt="An immense weathered skeleton lies in pale mineral terraces. One rib forms a bridge to the eye socket."></a><figcaption>04 / Whalefall. Enter behind the tail. The far exit runs through the skull.</figcaption></figure>
+<div><div class="depth">Whalefall &nbsp; · &nbsp; 335 m</div><h3>How did it get in here?</h3>
+<p>Let the waterfall recede before the first rib appears. A pale arch becomes a second, then a third. From the top of a vertebra the entire animal finally makes sense. There is no passage large enough to have admitted it.</p>
+<p><strong>Cross the feeding ground.</strong> Follow the spine above the salt pans or use the gaps between the ribs. On the high road, long sightlines expose both sides. Below, a Skipper lifts its striped tail over each ridge before it pounces. Startle the roosting white birds to reveal which gaps a hidden pack is using.</p>
+<p><strong>Find the eye.</strong> The jaw opens into a blind pool. A shelf in the skull is only visible from the crown. Climb a fallen rib and walk back over the water to the eye, or follow bubbles through an optional short submerged cut. Push out a loose plate from inside for a permanent passage this run.</p>
+<p><strong>Three encounters.</strong> A feeding pack at the tail, mobile Shades crossing between the ribs, then a Creelback and a flanking Skipper inside the skull. An empty bowl of water beyond is safe. A yellow leaf drifts across it and rises into the ceiling.</p></div></article>
+<article class="feature" id="wood">
+<figure><a href="images/knockwater-cave/hanging-wood.png"><img loading="lazy" src="images/knockwater-cave/hanging-wood.png" alt="A golden birch forest grows down from stalactites. Droplets ascend from black water, with a Night Shade on the far shore."></a><figcaption>05 / The Hanging Wood. Look up for the yellow leaves, then watch where they move.</figcaption></figure>
+<div><div class="depth">The Hanging Wood &nbsp; · &nbsp; 325 m</div><h3>The woods come back.</h3>
+<p>Familiar white trunks grow down from the cave roof. The crowns are so low that walking through them breaks sight. Five purple blocks drift through yellow leaves. A twig snaps somewhere above the player.</p>
+<p><strong>Read the current.</strong> Water is rising in narrow columns. Leaves caught in the upward flow trace the safe strips of a submerged causeway. Follow the broken line at water level or climb behind the roots to see the entire crossing. Missing a step drops you into a recoverable pool.</p>
+<p><strong>Turn a charge.</strong> A dark animal crosses behind the trees. A broad sweep of low leaves marks where its antlers will pass. Stand in line with a cracked root wall, then slip behind the basalt cheek. The impact breaks a passage through the roots. If it misses, hoof marks lead to a second approach. A squeeze along the edge lets skilled explorers get around the wall.</p>
+<p><strong>Three encounters.</strong> Escape a Shade patrol in the hanging canopy, outflank hunters at the ford and survive the first pass of the Hart. The far bank is the final checkpoint.</p></div></article>
+</section>
+<section id="shade">
+<div class="head"><div><div class="eyebrow">03 &nbsp; / &nbsp; Inhabitants</div><h2 class="section-name">Keep the Night Shade.</h2></div><p>That little violet face belongs here. Preserve its five orbiting shards, the separate ring of danger under it and the moment its eyes brighten. Give it somewhere to go when the player starts shooting.</p></div>
+<figure><a href="images/knockwater-cave/night-shade.png"><img loading="lazy" src="images/knockwater-cave/night-shade.png" alt="A Night Shade moving around a buttress, five orbiting blocks above a violet circle and a player's raised shield."></a>
+<figcaption>In the dungeon, the body, swarm, line of sight and damaging ring travel together. The live shared controller currently turns the Shade in place. The original woods encounter remains unchanged.</figcaption></figure>
+<div class="notes">
+<div><h4>The first shot belongs to you.</h4>
+<p>A Mage opens from the trestle at 24 metres. A hit makes the Shade turn and slide behind the ironstone tooth. A moment later the player sees its outermost shard through a different gap. The Shade has crossed under the bridge. Its eyes brighten directly below the player. The way out is sideways.</p>
+<p>Keep the 45 HP body, 8 m cast, base 0.75 s warning and 13-damage bolt. The separate 1.45 m aura pulses for 7 damage at most once per 0.75 s. The Warrior can hit from outside that ring. An accurate high-level hit can still end the fight immediately.</p></div>
+<div><h4>Two new animals share the bank.</h4>
+<p><strong>Slate Skipper.</strong> A low grey hunter with an orange chin and a striped tail. A pair divides the likely exits. One drives the player. The other cuts across the bend. The lifted tail announces a leap committed to a point. Dodge and it skids past. Start at 52 HP.</p>
+<p><strong>Creelback.</strong> A crustacean wearing a lost fish basket. It turns the basket into fire and scuttles broadside toward cover. Its ochre claw lifts before a sweep, leaving the soft flank open on recovery. Start at 72 HP. Use exposed flesh and shell-shaped blocking regions.</p>
+<p>The only returning hostile is the Night Shade. Drop the Shard Shade variant. Give every new hunter a recovery long enough for an ordinary player to punish.</p></div></div>
+<div class="pair space">
+<figure><a href="images/knockwater-cave/residents.png"><img loading="lazy" src="images/knockwater-cave/residents.png" alt="A study of Old Knock with gills spread and folded, a human height reference, Silverfin, a berry fern and a spring salamander."></a><figcaption>Fishery field study. The small spring salamander gives away the larger animal’s silhouette.</figcaption></figure>
+<div><h4>Life between attacks</h4>
+<p>Veil ferns cluster near damp openings. Dripvine hangs over air pockets. Rust-coloured shelf fungi mark rotting timber. Knockberries grow at light breaks and restore 12 health once per plant per expedition. Deeper down, bare mineral terraces give way to suspended gold leaves. Plants catch light and cast none.</p>
+<p>Silverfin scatter before Old Knock. Little brown bats abandon a fresh disturbance. The pale birds at Whalefall lift in succession as a pack runs under the spine. A still pool, a missing bird call or a single leaf moving the wrong way should sometimes tell you more than a map.</p></div></div>
+</section>
+<section id="tarn">
+<div class="head"><div><div class="eyebrow">04 &nbsp; / &nbsp; The final hunt &nbsp; · &nbsp; 160 m approach</div><h2 class="section-name">The Hollow Hart</h2></div>
+<p>The white tail is the last thing the player saw above ground. The antlers look like the Hanging Wood. The five shards inside its chest move exactly like the ones around a Night Shade.</p></div>
+<figure><a href="images/knockwater-cave/hart.png"><img loading="lazy" src="images/knockwater-cave/hart.png" alt="The Hollow Hart beside a black pool, one antler bare and the other in leaf."></a>
+<figcaption>The Tarn, 130 metres down. One antler has broken short. Pallid bark, a white tail and a crown of ochre leaves carry the silhouette through darkness. The creature lowers its head to clear a broken arch.</figcaption></figure>
+<div class="pair">
+<div><h4>First, hunt its shadow.</h4><p>The final 160 metres curve around a black lake. Track the animal through a split in the rock. The white tail and wet prints belong to the body. The decoy of violet blocks leaves no ripples. Follow the real track to the broken crown side for a free opening. Follow the decoy and the Hart arrives from across the ford. Both routes join the same fight.</p></div>
+<div><h4>Then make it hunt you.</h4><p>A deep pool divides a 48 × 38 metre chamber. A broad, dry figure of eight winds around offset basalt fins. The Hart runs the figure of eight too. The far bank looks like a perfect place to stand and shoot until the antlers disappear behind a fin and the leaves start moving overhead.</p></div></div>
+<div class="tactics">
+<figure>
+<svg class="diagram" id="arena" data-beat="0" role="img" viewBox="0 0 650 520" aria-labelledby="arenaTitle arenaDesc">
+<title id="arenaTitle">The Tarn • encounter plan</title>
+<desc id="arenaDesc">Enter from the west. Two offset basalt fins divide a looped circuit. A central shallow ford joins two banks. Violet areas mark threat, gold marks the Hart, and white marks the player's escape. The exit to Upfall lies to the east.</desc>
+<defs>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M0 24V0H24" stroke="#cfddd9" stroke-width=".6" fill="none" opacity=".25"/></pattern>
+<pattern id="water" width="28" height="20" patternUnits="userSpaceOnUse"><path d="M3 4h9m6 7h7" stroke="#56979f" stroke-width="1.3" opacity=".4"/></pattern>
+<marker id="gold" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#edb761"/></marker>
+<marker id="white" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#fffcf1"/></marker>
+</defs>
+<rect width="650" height="520" fill="#101a23"/>
+<path fill="#263743" stroke="#45515b" stroke-width="2" d="M0 184L47 171L70 110L135 49L280 49L325 81L460 54L547 84L596 185L650 224V297L596 325L578 381L489 453L353 440L309 420L190 469L100 423L38 329L30 258L0 244Z"/>
+<path fill="#685e50" stroke="#bc9d6b" stroke-width="2" d="M0 208L59 202L89 144L166 79L251 77L324 113L447 86L531 107L566 207L650 245V274L555 312L540 372L477 420L373 399L304 379L200 430L120 405L77 329L63 233L0 231Z"/>
+<path id="pool" d="M170 273L207 246L248 241L284 252L323 216L360 181L389 155L433 154L469 181L459 221L427 241L374 247L343 257L297 281L258 332L218 347L166 318Z" fill="#173f50" stroke="#66a8a9" stroke-width="2"/>
+<path d="M256 190L291 185L362 265L383 320L333 327L299 276L253 248Z" fill="#44727a" stroke="#9dbabb" stroke-dasharray="4 5"/>
+<g fill="#16232f" stroke="#97a6ab" stroke-width="2">
+<path d="M156 154L177 129L236 148L255 192L229 220L192 207Z"/>
+<path d="M376 300L420 275L478 302L460 348L417 351Z"/>
+<path d="M78 238L112 219L109 252L87 261Z M492 225L530 208L538 231L505 246Z"/>
+</g>
+<rect x="0" y="0" width="650" height="520" fill="url(#grid)" opacity=".35"/>
+<path d="M304 239C262 147 266 101 189 106C104 117 146 209 132 264C118 328 163 393 215 392C286 393 281 301 304 239C345 179 362 125 435 125C505 125 475 207 479 244C488 281 537 280 506 349C470 421 382 380 356 339Z" fill="none" stroke="#efd5a2" opacity=".7" stroke-width="2.5" stroke-dasharray="6 7"/>
+<g text-anchor="middle"><text x="328" y="33" class="sub">THE TARN  /  48 × 38 M</text>
+<text x="201" y="178">Split fin</text><text x="427" y="320">Long fin</text>
+<text x="47" y="166" class="sub">ENTRY</text><text x="593" y="196" class="sub">UPFALL</text>
+<text x="348" y="234">Ford</text><text x="169" y="390">Shingle</text><text x="418" y="105">High bank</text></g>
+<g class="path a">
+<path d="M370 394L230 213L259 192L398 371Z" fill="#c9a5ff" opacity=".44"/>
+<path d="M384 382L244 203" stroke="#edb761" stroke-width="5" fill="none" marker-end="url(#gold)"/>
+<circle cx="384" cy="382" r="11" fill="#edb761"/><circle cx="276" cy="244" r="9" fill="#fffdf0"/>
+<path d="M276 244L322 178" fill="none" stroke="#fffdf0" stroke-width="4" marker-end="url(#white)"/>
+</g>
+<g class="path b">
+<path d="M467 137L91 298" stroke="#cea4ff" stroke-width="17" opacity=".38" stroke-linecap="round"/>
+<path d="M478 137L91 298" stroke="#d1b2ff" stroke-width="3" stroke-dasharray="6 4"/>
+<circle cx="467" cy="137" r="11" fill="#edb761"/>
+<circle cx="119" cy="284" r="9" fill="#fffdf0"/>
+<path d="M119 284Q77 284 72 258" stroke="#fffdf0" stroke-width="4" fill="none" marker-end="url(#white)"/>
+<circle cx="351" cy="187" r="12" fill="#bd94ff"/>
+</g>
+<g class="path c">
+<path d="M206 388C154 387 110 335 132 264C154 199 102 120 189 106Q257 99 286 168" fill="none" stroke="#edb761" stroke-width="5" marker-end="url(#gold)"/>
+<circle cx="206" cy="388" r="11" fill="#edb761"/>
+<path d="M490 349Q582 218 484 154Q398 119 357 180" fill="none" stroke="#d7abff" stroke-width="12" opacity=".65" stroke-dasharray="5 13"/>
+<circle cx="312" cy="146" r="9" fill="#fffdf0"/>
+<path d="M312 146L237 112" stroke="#fffdf0" stroke-width="4" marker-end="url(#white)"/>
+</g>
+<g class="key"><circle cx="60" cy="490" r="6" fill="#edb761"/><text x="74" y="496">Hart</text><circle cx="186" cy="490" r="6" fill="#c1a0fd"/><text x="200" y="496">Threat</text><circle cx="331" cy="490" r="6" fill="#fffdf0"/><text x="345" y="496">Escape</text><path d="M471 490h34" stroke="#efd5a2" stroke-width="2" stroke-dasharray="6 4"/><text x="515" y="496">Circuit</text></g>
+</svg>
+<div class="switch" role="group" aria-label="Overlay an attack on the map"><button type="button" aria-pressed="true" data-phase="0">Turn the charge</button><button type="button" aria-pressed="false" data-phase="1">Break sight</button><button type="button" aria-pressed="false" data-phase="2">Read the wake</button></div>
+<figcaption id="diagram-note" aria-live="polite">Step off the line after the head drops. The Hart strikes the split fin, leaving its flank open.</figcaption>
+</figure>
+<div>
+<div class="step selected"><h4>01 / Catch the crown</h4><p>Lowered branches sweep a strip of leaves clean. After a 1.1 s warning, the Hart commits to that line for 32 damage. Dodge late beside a fin and the crown catches for 2.5 s. A sweep at close range starts on the tall side. The broken side is safer.</p></div>
+<div class="step"><h4>02 / A shade comes loose</h4><p>At 65% health one real Night Shade peels out of the ribcage. The Hart flanks while it casts. A player holding the high bank instead faces a 1.2 s antler flash and a locked, terrain-blocked line of shards for 24 damage. Moving behind stone works. Give both threats one shared commitment window per target.</p></div>
+<div class="step"><h4>03 / The false herd</h4><p>At 30%, an echo of orbiting shards takes the other fork. Only the real animal scatters leaves, strikes the ground and displaces water. Both trails stay visible. The echo cannot hit you. Turn the real charge into a fin or sidestep and attack the exposed flank. No final timer.</p></div>
+</div></div>
+<div class="pair"><div><h4>Always a way to fight back</h4><p>Start at 780 HP solo and 1,180 for two entrants, fixed per attempt. The antlers and fins block shots. Legs, flank and chest take normal damage throughout. A missed run lowers the head within 3.05 m of a dry edge. A Ranger can fire across the ford, a Mage can ward the flash, and a Warrior can meet the lowered jaw. No mandatory stun or weapon check.</p></div>
+<div><h4>Death teaches the next approach</h4><p>Use <strong>R</strong> at the latest secured ledge. Preserve XP, gear, shortcuts and completed objectives. Return to a new boss attempt in under 15 seconds via a bypass opened on first arrival. If a teammate survives, rejoin at the next phase change or on reset. Reset only the live encounter after the last participant dies or withdraws, clearing outstanding attacks. A player in town cannot sustain a fight.</p></div></div>
+</section>
+<section id="upfall">
+<div class="feature">
+<figure><a href="images/knockwater-cave/upfall.png"><img loading="lazy" src="images/knockwater-cave/upfall.png" alt="A blue wand at a rocky threshold. Fish swim into a vertical fracture facing a different cavern with a lake on its ceiling."></a><figcaption>Beyond the last falls. The far vista is an authored glimpse of the future generated dungeons.</figcaption></figure>
+<div><div class="depth">The Upfall &nbsp; · &nbsp; 142 m down</div><h2 class="section-name">The river rises.</h2>
+<p>The Hart falls. Its crown sheds a single gold leaf. The leaf drifts against the current and slips through the two falls at the far bank. Where the roots part, the Ice Wand lies in the gravel. Below that, silver fish are swimming straight up into a lake on another cavern’s ceiling.</p>
+<p><strong>The first clear unlocks the portal, Ice Wand and shortcut together.</strong> Return through a passage back to the entrance. The live rift shows the next world. Crossing it and generating the world beyond belong to the following milestone.</p>
+<p>Solo keeps the unlock across restarts. Reclaim the wand at Birch Hearth and take the shortcut without another kill. In co-op the host keeps the clear for this session and each participating player gets a claim. Full bags never forfeit a reward.</p></div></div>
+</section>
+<section id="time">
+<div class="head"><div><div class="eyebrow">05 &nbsp; / &nbsp; Pacing model</div><h2 class="section-name">Does it earn twenty minutes?</h2></div>
+<p>That is a target for a successful, unfamiliar run with ordinary gear. One clear mile at DC’s sprint speed takes only 2 minutes and 38 seconds. Change the assumptions and see what the design still owes.</p></div>
+<div class="metergrid">
+<fieldset class="meter"><legend class="micro">Try a different player</legend>
+<div class="switch"><button type="button" data-preset="first" aria-pressed="true">First clear</button><button type="button" data-preset="known" aria-pressed="false">Practised</button><button type="button" data-preset="fast" aria-pressed="false">Rush</button></div>
+<label for="speed">Effective travel speed <output id="speedout">5 m/s</output></label><input type="range" id="speed" min="3" max="10.15" step=".05" value="5">
+<label for="fight">Time per encounter <output id="fightout">25 s</output></label><input type="range" id="fight" min="0" max="60" value="25">
+<label for="solve">Time per route problem <output id="solveout">35 s</output></label><input type="range" id="solve" min="0" max="75" value="35">
+<label for="boss">Final hunt and fight <output id="bossout">215 s</output></label><input type="range" id="boss" min="15" max="300" step="5" value="215">
+</fieldset>
+<div><div class="eyebrow">Cave entrance to Hart defeat</div><output id="total" aria-live="polite">20:00</output>
+<div class="scale" aria-hidden="true"><i style="--c:#85d0cb;flex:320"></i><i style="--c:#c4aff2;flex:350"></i><i style="--c:#edb761;flex:315"></i><i style="--c:#c97e66;flex:215"></i></div>
+<div class="tally">
+<div><b style="--c:#85d0cb"></b>1,600 m travel<span>5:20</span></div><div><b style="--c:#c4aff2"></b>14 encounters<span>5:50</span></div><div><b style="--c:#edb761"></b>9 route problems<span>5:15</span></div><div><b style="--c:#c97e66"></b>Final hunt and fight<span>3:35</span></div></div>
+<p class="note" id="gap">Matches the target under these assumptions. The route has yet to be timed.</p>
+<p class="note">Exclude the village walk, side hunt, retries, loading, menus, idling and the walk to the portal. Count simultaneous actions once. Fight, solve and hunt inputs are seconds <em>in addition to</em> ordinary travel.</p></div></div>
+<div class="pair">
+<div>
+<table class="budget"><thead><tr><th>Stretch</th><th>Travel</th><th>Fights</th><th>Solves</th><th>Time</th></tr></thead>
+<tbody>
+<tr><td>Swallow</td><td>180 m</td><td>2</td><td>1</td><td>2:01</td></tr>
+<tr><td>Flutes</td><td>315 m</td><td>3</td><td>2</td><td>3:28</td></tr>
+<tr><td>Red Drop</td><td>285 m</td><td>3</td><td>2</td><td>3:22</td></tr>
+<tr><td>Whalefall</td><td>335 m</td><td>3</td><td>2</td><td>3:32</td></tr>
+<tr><td>Wood</td><td>325 m</td><td>3</td><td>2</td><td>3:30</td></tr>
+<tr><td>Tarn</td><td>160 m</td><td>Boss</td><td>Hunt</td><td>4:07</td></tr>
+</tbody></table>
+<p class="note">Proposed route lengths, rounded row times. Encounters are opportunities to engage. Avoiding a patrol or spotting a shortcut early is a valid way to beat the estimate. The Fishery sits between the Flutes and Red Drop.</p></div>
+<div><h4>The weakest assumption is combat.</h4>
+<p>Base movement is 5.6 m/s on foot, 10.15 sprinting. Base ideal primary damage per second is roughly 15 for Mage, 24 for Ranger and 58 for Warrior, before misses, criticals, travel time and level scaling. A level 4 Warrior can already deal 46.8 damage to a 45 HP Shade in one swing.</p>
+<p>A lone Shade will rarely take 25 seconds. The time budget must come from positioning, pursuit, crossing exposed ground and deciding where to commit. If encounters average 12 seconds and puzzles take 13, keeping all other first-clear assumptions gives <strong>13:40</strong>. A practised player may be much faster still.</p></div></div>
+<div class="notes"><div><h4>Level 5 is a preparation target.</h4><p>At 611 XP the existing curve gives 40% more maximum health and direct damage. Keep confirmed damage XP, including earned XP on a failed attempt. A thorough solo clear of the upper reaches can itself move a new player past level 5. Co-op splits damage credit. Record the level on entry, at the Fishery and at the Tarn for each player. Never scale enemies to cancel a level earned.</p></div>
+<div><h4>Prove the pace before building a mile.</h4><p>Block out the first 495 m and the separate Tarn fight first. The upper route owes about 5:29 before the optional stop. If newcomers cross in three minutes, replace weak crossings with meaningful play and retime. If the game is better at a shorter length, report that result. No forced waits, compulsory side hunt or inflated health.</p></div></div>
+</section>
+<section id="build">
+<div class="head"><div><div class="eyebrow">06 &nbsp; / &nbsp; Implementation brief</div><h2 class="section-name">A DC world on Birch</h2></div><p>This is a proposal for a full replacement. It supersedes the three-key campaign route and the old boss chamber as design targets. No gameplay changes ship with this page.</p></div>
+<details class="reveal" open><summary>Combat that answers a shot</summary>
+<p>Feed confirmed hits into a deferred DC alert for the actual attacker. Do this independently of local room membership and XP eligibility. On the next tick react to the hit, keep up to six seconds of last-known information and reserve distinct reachable approach points. Loss of sight ends tracking. Flank an observed location or guard the next crossing. A player stepping one voxel back must never erase a commitment.</p>
+<p>Normal actors use compatible Birch motor footprints or validated flat sweeps on authored lanes. A Shade glides between supported positions, then plants to cast. An unreachable archer gets a shot, then loses the angle as the enemy moves under cover. Do not silently heal targets, attack through terrain or grant immunity at a doorway. Block new heavy commitments when the player has no reachable dodge. Resolve a real miss once for Focus and Stamina.</p>
+<p>From every route entrance test 30 m starter shots and the 39 m nominal longbow reach. Require a visible response from surviving alerted actors within one second and a meaningful change of angle, attack or denial of sight within three. Test two people holding separate lanes, sprinting backwards, peeking from a stair and retreating. Trace rejected routes, actual displacement and damage. A complete stationary doorway clear is a failed encounter.</p>
+</details>
+<details class="reveal"><summary>Terrain, identity and the engine boundary</summary>
+<p>Start with a 512 × 384 m footprint and 192 m of height. Fold the authored path across three levels. Use one DC provider for Play, Dungeon Test, preview cameras, host and replica. Current Play uses the authored opening scene, while the separately baked pack still describes an older layout. Replace both paths, bump affected recipe revisions and compare the new mounted pack with the authored geometry. Check map layers separately from exact collision.</p>
+<p>DC owns routes, ecology, hide positions, attacks, unlocks, the fishery mechanism and the portal vista. Every inspectable plant and gameplay animal has a stable identity. Run one fixed-tick game controller in solo or on the host. Birch supplies identity, collision, ready terrain, movement, validated terrain edits, events, animation, audio and storage. Leave Fabric, the demo picker, Dangerous Realm and the woods Shade intact.</p>
+<p>First use one connected falling stream, static pools and a small cosmetic pour at the bucket. Keep the Hart on a continuous supported circuit with enough swept clearance for its lowered antlers. Mount a single rider on the skip using validated movement and provide stairs for a second player. Never fake a platform, new water level or broken wall with a render-only effect. If a required movement cannot clear, first test a generic configurable actor sweep with a second consumer. Multiple independent flowing sources would warrant a separate, bounded Birch proposal. No engine feature is assumed to exist solely for this encounter.</p>
+</details>
+<details class="reveal"><summary>Co-op, checkpoints and the solo save</summary>
+<p>Keep a DC expedition state for committed terrain changes, shortcuts, checkpoints, monster groups, Fishery choices, the Hart attempt and the Upfall. Replace the three-room campaign payload and version the game wire. Bound what is sent per viewer. Reserve room for every relevant hostile tell ahead of cosmetic cues within 4,096 bytes. Send the attack serial, phase tick, locked point and body pose together. Never blend locked points across attacks. Render both modes through CavernView and CavernPresentation.</p>
+<p>Checkpoints sit at the entrance, the fork, the Fishery landing, the foot of Red Drop, the eye of the skull and the Tarn overlook. Resume from a safe dry point. Losing the party resets only a live attempt. Track party identity across changing world handles, re-entry and reconnect. Verify simultaneous interactions, separated players, stale commands, full inventories, release of an abandoned skip and no duplicated claims.</p>
+<p>For solo Play, use a separate versioned Birch SaveSlot for the completed expedition entitlement. Write it on confirmed victory, preserve the prior record on failure, show pending progress and retry on a normal save. Existing XP and class saves remain readable. Test an interrupted write, a stale writer, an unreadable record and a restart. Keep co-op unlocks within the host session. Dungeon Test and preview modes never persist unlocks.</p>
+</details>
+<details class="reveal"><summary>What counts as a successful test</summary>
+<p>Time first visits separately from learned runs on the canonical Windows Release. Begin when the cave gives control and finish at the Hart’s confirmed defeat. For players who wipe, separately measure the equivalent successful active time through cleared legs, the actual restart time and the entire session. A boss retry alone is never a twenty-minute expedition. Record escapes, path choices, potion use, damage dealt by class and how long each route objective actually takes.</p>
+<p>Aim for 18–22 minutes of new-player active play, with most inexperienced entrants below level 5 losing their first attempt. Test with at least five fresh solo players per discipline, then a practised pass and mixed two-player runs. Verify a skilled lower-level win and a clean checkpoint retry. No forced loss. If the median falls short, revisit the area with the largest budget miss. Check the F6 frame and streaming trace during the mine descent, boss charge and return to Birch Brook.</p>
+<p>Run the Cavern, campaign network, campaign bootstrap, presentation unity, Dangerous Realm, animation and physics checks. Update legacy fixtures to walk the real approaches with the guards alive. Repeat with the packed game, human movement, audio disabled and ordinary starting equipment. A clean build cannot establish pacing or readability.</p>
+</details>
+</section>
+</main>
+<footer class="end"><div><p class="micro">Design study &nbsp; / &nbsp; 11 December 2026 &nbsp; / &nbsp; 90df8b8</p>
+<p>Dangerous Cavern 0.3.1 on Birch 0.6.2. Original ImageGen concept studies based on local DC captures. All distances, timings, poses and new mechanics are proposed. The illustrations are not engine captures.</p>
+<p><a href="../games/dangerous_cavern/README.md">Game contract</a> · <a href="../games/dangerous_cavern/progression.hpp">XP curve</a> · <a href="../games/shared/dangerous/dangerous_items.hpp">Attack cadence</a> · <a href="../games/shared/dangerous/dangerous_encounters.cpp">Night Shade</a> · <a href="../engine/src/physics.cpp">Motor</a> · <a href="ENGINEERING_STANDARDS.md">Standards</a></p></div>
+<a href="#top">Back to the entrance ↑</a></footer>
+<script>
+const byId = id => document.getElementById(id);
+const cues = [
+  'Step off the line after the head drops. The Hart strikes the split fin, leaving its flank open.',
+  'The violet line locks before the flash. Move behind the shelf at the west entrance. The loose Shade can still flank.',
+  'The gold trail moves leaves and water. The violet echo is harmless. Cut across the real charge to the bare side.'
+];
+document.querySelectorAll('[data-phase]').forEach(button => button.addEventListener('click', () => {
+  const beat = button.dataset.phase;
+  byId('arena').dataset.beat = beat;
+  byId('diagram-note').textContent = cues[Number(beat)];
+  document.querySelectorAll('[data-phase]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+  document.querySelectorAll('.step').forEach((step,i) => step.classList.toggle('selected',i === Number(beat)));
+}));
+const legs = [[180,2,1],[315,3,2],[285,3,2],[335,3,2],[325,3,2],[160,0,0]];
+const presets = {first:[5,25,35,215],known:[8.85,12,13,90],fast:[10.15,6,5,50]};
+const fields = ['speed','fight','solve','boss'].map(byId);
+function clock(t) {
+  const seconds = Math.round(t);
+  return Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0');
+}
+function refresh() {
+  const values = fields.map(f => Number(f.value));
+  const [speed,fight,solve,boss] = values;
+  const seconds = [1600/speed,14*fight,9*solve,boss];
+  const total = seconds.reduce((a,b)=>a+b,0);
+  fields.forEach((f,i) => byId(f.id+'out').textContent = values[i]+(i ? ' s' : ' m/s'));
+  document.querySelectorAll('.scale i').forEach((bar,i)=>bar.style.flex = String(seconds[i]));
+  document.querySelectorAll('.tally span').forEach((item,i)=>item.textContent = clock(seconds[i]));
+  document.querySelectorAll('.budget tbody tr').forEach((row,i) => {
+    const [m,n,p] = legs[i];
+    row.lastElementChild.textContent = clock(m/speed + n*fight + p*solve + (i === legs.length-1 ? boss : 0));
+  });
+  document.querySelectorAll('[data-preset]').forEach(b => {
+    b.setAttribute('aria-pressed',String(presets[b.dataset.preset].every((v,i) => values[i]===v)));
+  });
+  byId('total').textContent=clock(total);
+  const gap = Math.round(total)-1200;
+  byId('gap').textContent = gap ? clock(Math.abs(gap))+(gap<0?' below':' above')+' the first-clear target under these assumptions.' : 'Matches the target under these assumptions. The route has yet to be timed.';
+}
+fields.forEach(f => f.addEventListener('input',refresh));
+document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click',()=>{
+  fields.forEach((f,i)=>f.value=presets[b.dataset.preset][i]);
+  refresh();
+}));
+refresh();
+</script>
+</body>
+</html>

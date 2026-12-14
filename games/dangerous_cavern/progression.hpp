@@ -8,13 +8,13 @@
 #include <cmath>
 
 namespace dangerous_cavern {
-inline constexpr float levelTwoXp=83.F;
 // Total earned XP remains the saved value. The curve is game data and never
 // changes the meaning of an existing character payload.
 inline constexpr birch::AttributeRange experienceRange{0.F,10000000.F,0.F};
 inline constexpr std::array levelThresholds{
-    0.F,levelTwoXp,201.F,371.F,611.F,941.F,1371.F,1901.F,2531.F,3261.F
+    0.F,166.F,402.F,742.F,1222.F,1882.F,2742.F,3802.F,5062.F,6522.F
 };
+inline constexpr float levelTwoXp=levelThresholds[1];
 static_assert(std::ranges::is_sorted(levelThresholds));
 
 [[nodiscard]] inline birch::ui::ExperienceBarView progression(float xp) noexcept {

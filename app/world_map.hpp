@@ -116,7 +116,15 @@ class WorldMap {
     // Only one tile is in flight. Keep showing the last complete tile while
     // its replacement loads; never wait for packed column I/O on the HUD path.
     void refresh_background(TerrainViews terrain, WorldBounds playableBounds, Vec3 feet,
-                            std::int64_t localCells, std::span<const SceneLandmark> landmarks) {
+                            std::int64_t localCells, std::span<const SceneLandmark> landmarks,
+                            std::uint64_t layerRevision = 0) {
+        // A previously visible floor must never appear under a player on another floor.
+        if (layerRevision != layerRevision_) {
+            layerRevision_ = layerRevision;
+            region_ = {};
+            markers_.clear();
+            terrain_ = {};
+        }
         const auto next = map_region(playableBounds, feet, localCells);
         if (pending_.valid()) {
             if (pending_.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
@@ -124,11 +132,13 @@ class WorldMap {
             const auto sampled = pending_.get();
             // A teleport can make a completed job irrelevant. Leave the
             // published snapshot intact and immediately request the new area.
-            if (sampled.region.cells == next.cells && covers(sampled.region, feet))
+            if (pendingRevision_ == layerRevision_ && sampled.region.cells == next.cells && covers(sampled.region, feet))
                 publish(sampled, landmarks);
         }
-        if (next.cells > 0 && needs_refresh(next, feet))
+        if (next.cells > 0 && needs_refresh(next, feet)) {
+            pendingRevision_ = layerRevision_;
             pending_ = std::async(std::launch::async, [terrain, next] { return read_tile(terrain, next); });
+        }
     }
 
     [[nodiscard]] MapRegion region() const { return region_; }
@@ -281,6 +291,7 @@ class WorldMap {
                 static_cast<float>(region_.cells) * kWorldVoxelSize, markers, "M / Esc to close"};
     }
 
+    std::uint64_t layerRevision_{}, pendingRevision_{};
     MapRegion region_{};
     std::array<ui::MapTile, tiles * tiles> terrain_{};
     std::vector<ui::MapMarker> markers_;

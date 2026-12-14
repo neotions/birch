@@ -15,6 +15,9 @@ struct HitBox {
     Aabb start;
     Vec3 translation{};
     bool blocker{};
+    // Optional fixed yaw about the centre of start, in radians (+X toward +Z).
+    // Translation remains in world space for interval queries.
+    float yaw{};
 };
 
 struct PointHit {

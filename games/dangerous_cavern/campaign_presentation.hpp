@@ -4,6 +4,7 @@
 
 namespace dangerous_cavern {
 class Soundtrack;
+struct ActivitySink;
 }
 
 namespace dangerous_cavern::campaign {
@@ -18,7 +19,7 @@ struct ClientWindowResult {
 ClientWindowResult run_campaign_client(const birch::app::HostOptions &, birch::Renderer &,
     const birch::app::WorldPaths &, birch::app::PreferencesStore &, birch::app::WorldGamepad &,
     Client &, const birch::PlayerContent &, birch::AudioMixer *, std::uint64_t &audioSession,
-    std::string_view localInvite = {}, Soundtrack *soundtrack = nullptr);
+    Soundtrack *soundtrack = nullptr, ActivitySink *activity = nullptr);
 
 std::optional<std::string> verify_campaign_presentation(
     Client &, const birch::app::WorldPaths &, const birch::PlayerContent &);

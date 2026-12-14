@@ -29,6 +29,9 @@ struct SceneNpc {
     Vec3 position;
     SceneRole role;
     Animal animal = Animal::human;
+    // Optional route from the work position to the evening destination.
+    std::span<const Vec3> eveningRoute{};
+    std::string_view greeting{}, eveningGreeting{};
 };
 struct SceneBox {
     Vec3 center, size;
@@ -48,6 +51,9 @@ struct SceneResident {
     unsigned diveStart{}, diveTicks{};
     unsigned strideTicks{};
     bool loonCall{};
+    float alertRadius{};
+    enum class Activity { always, daylight, nocturnal } activity{};
+    float restHeight{};
 };
 
 struct LabStation {
@@ -125,6 +131,9 @@ struct SceneBiome {
 
 inline constexpr std::size_t kMaxAuthoredPlantsPerColumn = 256;
 
+// Render-only geometry for an authored plant. Reserve at most 20 faces per root.
+void append_grass_tuft(SectionMesh &, CellCoord, Color, MaterialId, std::uint64_t seed);
+
 struct SceneColumnSample {
     int top{}; // Exclusive non-air bound for a vertical ray.
     std::optional<ScenePlant> plant{}; // Only the entity rooted on this ray, not overhangs.
@@ -179,6 +188,11 @@ class WorldSceneProvider {
     [[nodiscard]] virtual bool has_garden() const noexcept { return false; }
     [[nodiscard]] virtual std::optional<LiquidSource> liquid_source() const noexcept { return {}; }
     [[nodiscard]] virtual LiquidSpace liquid_space(CellCoord) const noexcept { return LiquidSpace::blocked; }
+    // Visuals only. Called by column workers at static liquid face corners in
+    // world metres. XZ is a directional current (unit length at full speed),
+    // Y is surface turbulence [0,1]. A still pool needs no authoring.
+    [[nodiscard]] virtual bool water_motion() const noexcept { return false; }
+    [[nodiscard]] virtual Vec3 liquid_current(Vec3) const noexcept { return {}; }
     [[nodiscard]] virtual int pond_depth(std::int64_t, std::int64_t) const noexcept { return 0; }
     [[nodiscard]] virtual const std::array<std::array<Vec3, 6>, 2> & plant_positions() const noexcept;
     [[nodiscard]] virtual std::span<const SceneResident> pond_life() const noexcept { return {}; }
@@ -257,6 +271,8 @@ class WorldDefinition {
     [[nodiscard]] SoundCue step_sound(MaterialId id) const noexcept { return provider_->step_sound(id); }
     [[nodiscard]] std::span<const SoundSource> shore_sounds() const noexcept { return provider_->shore_sounds(); }
     [[nodiscard]] LiquidSpace liquid_space(CellCoord cell) const noexcept { return provider_->liquid_space(cell); }
+    [[nodiscard]] bool water_motion() const noexcept { return provider_->water_motion(); }
+    [[nodiscard]] Vec3 liquid_current(Vec3 p) const noexcept { return provider_->liquid_current(p); }
     [[nodiscard]] int pond_depth(std::int64_t x, std::int64_t z) const noexcept { return provider_->pond_depth(x, z); }
     [[nodiscard]] const std::array<std::array<Vec3, 6>, 2> & plant_positions() const noexcept { return provider_->plant_positions(); }
     [[nodiscard]] std::span<const SceneObject> objects() const noexcept { return provider_->objects(); }
@@ -293,6 +309,9 @@ struct BuiltColumn {
     std::vector<ScenePlant> plants;
     double sample_ms{}, mesh_ms{};
     ColumnSourceTiming source_timing{};
+    // Budgeted with the column, replaced and evicted with the matching mesh.
+    std::array<Vec3, 8> liquidContacts{};
+    std::size_t liquidContactCount{};
     [[nodiscard]] std::size_t storage_bytes() const noexcept;
     [[nodiscard]] MaterialId material_at(CellCoord cell) const noexcept;
 };

@@ -1,0 +1,203 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+func serverPaths() (string, string, error) {
+	root, err := os.UserConfigDir()
+	exe, exeErr := os.Executable()
+	if exeErr != nil {
+		return "", "", errors.New("Cannot find the multiplayer configuration.")
+	}
+	dir := ""
+	if err == nil {
+		dir = filepath.Join(root, "Birch", "DangerousCavern", "Server")
+	}
+	return dir, filepath.Join(filepath.Dir(exe), "multiplayer.json"), nil
+}
+
+func serverStatus(ctx context.Context, client string) string {
+	dir, path, err := serverPaths()
+	if err != nil {
+		return "OFFLINE"
+	}
+	cfg, err := loadServerConfig(path)
+	if err != nil {
+		return "OFFLINE"
+	}
+	return queryStatusFor(ctx, cfg, dir, client)
+}
+
+func queryStatus(ctx context.Context, cfg serverConfig, dir string) string {
+	return queryStatusFor(ctx, cfg, dir, gameVersion)
+}
+
+func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string) string {
+	offline := "OFFLINE " + cfg.Address
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	addr, err := cfg.resolve(ctx, dir)
+	if err != nil {
+		return offline
+	}
+	conn, err := (party{address: addr, pin: cfg.pin()}).dial(ctx)
+	if err != nil {
+		return offline
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	if _, err = io.WriteString(conn, "STATUS\n"); err != nil {
+		return offline
+	}
+	r := bufio.NewReaderSize(conn, maxLine)
+	line, err := readLine(r)
+	fields := strings.Split(line, " ")
+	if err != nil || len(fields) != 3 || fields[0] != "ONLINE" || fields[2] != strconv.Itoa(playerLimit) {
+		return offline
+	}
+	n, err := strconv.ParseUint(fields[1], 10, 8)
+	if err != nil || n > playerLimit {
+		return offline
+	}
+	if client != "" {
+		if _, err := r.Peek(1); errors.Is(err, io.EOF) {
+			return "MISMATCH " + cfg.Address + " legacy"
+		}
+		versionLine, err := readLine(r)
+		version, ok := strings.CutPrefix(versionLine, "VERSION ")
+		if err != nil || !ok || !feedbackVersion.MatchString(version) {
+			return offline
+		}
+		if version != client {
+			return "MISMATCH " + cfg.Address + " " + version
+		}
+	}
+	return fmt.Sprintf("ONLINE %s %d %d", cfg.Address, n, playerLimit)
+}
+
+func multiplayerEndpoint(ctx context.Context) (party, error) {
+	dir, path, err := serverPaths()
+	if err != nil {
+		return party{}, err
+	}
+	config, err := loadServerConfig(path)
+	if err != nil {
+		return party{}, errors.New("Missing or invalid multiplayer.json. Extract the whole game folder and try again.")
+	}
+	addr, err := config.resolve(ctx, dir)
+	if err != nil {
+		return party{}, errors.New("Cannot find the multiplayer server. Check your connection and try again.")
+	}
+	return party{address: addr, pin: config.pin(), key: "server"}, nil
+}
+
+func multiplayerCommand(ctx context.Context, args []string) error {
+	dir, path, err := serverPaths()
+	if err != nil {
+		return err
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&dir, "profile-dir", dir, "private host data")
+	flags.StringVar(&path, "config", path, "public settings")
+	var address string
+	var options runtimeConfig
+	var headless bool
+	if args[0] == "setup" {
+		flags.StringVar(&address, "address", "", "host:port")
+	} else {
+		flags.BoolVar(&headless, "headless", false, "run without a dashboard (default)")
+		flags.BoolVar(&options.headed, "headed", false, "show the live server monitor")
+		flags.BoolVar(&options.log, "log", false, "write runtime/server.log")
+		flags.BoolVar(&options.trace, "trace", false, "write runtime/trace.jsonl")
+	}
+	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || dir == "" || path == "" {
+		return errors.New("Check the server options in HOSTING.md.")
+	}
+	if headless && options.headed {
+		return errors.New("Choose either --headed or --headless.")
+	}
+	if args[0] == "setup" {
+		_, err := prepareServer(dir, path, address)
+		if err == nil {
+			fmt.Println("Public multiplayer settings ready. Keep the server data directory private.")
+		}
+		return err
+	}
+	cfg, err := loadServerConfig(path)
+	if err != nil {
+		return errors.New("Check multiplayer.json beside the game.")
+	}
+	key, err := cfg.hostKey(dir)
+	if err != nil {
+		return errors.New("This PC does not have the matching server key. Restore the host backup before starting.")
+	}
+	bind := netip.IPv4Unspecified()
+	if address, err := netip.ParseAddrPort(cfg.Address); err == nil && address.Addr().IsLoopback() {
+		bind = address.Addr()
+	}
+	return runHost(ctx, hostConfig{bind: bind, port: cfg.port(), discordOnly: true, discord: discordProvider{clientID: cfg.ClientID}, profileDir: dir, serverKey: key, runtime: options}, os.Stdout)
+}
+
+// Only an authenticated helper can reach the private game socket. Its
+// random grant stays in memory across reconnects. The game still checks
+// a single-use admission ticket or rotating resume proof on every connection.
+type tunnelGrant struct {
+	active  int
+	expires time.Time
+}
+
+type tunnelAccess struct {
+	mu     sync.Mutex
+	grants map[string]*tunnelGrant
+}
+
+func (a *tunnelAccess) issue() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.grants == nil {
+		a.grants = make(map[string]*tunnelGrant)
+	}
+	now := time.Now()
+	for key, g := range a.grants {
+		if g.active == 0 && !now.Before(g.expires) {
+			delete(a.grants, key)
+		}
+	}
+	if len(a.grants) >= 64 {
+		return ""
+	}
+	key := randomString(32)
+	a.grants[key] = &tunnelGrant{expires: now.Add(30 * time.Second)}
+	return key
+}
+
+func (a *tunnelAccess) acquire(key string) func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	g := a.grants[key]
+	if g == nil || g.active >= 2 || (g.active == 0 && !time.Now().Before(g.expires)) {
+		return nil
+	}
+	g.active++
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		g.active--
+		g.expires = time.Now().Add(20 * time.Second)
+	}
+}

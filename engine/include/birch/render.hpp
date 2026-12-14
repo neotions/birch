@@ -25,11 +25,14 @@ struct CameraView {
     std::optional<LightingVolume> lighting{};
     std::optional<SpotLight> spotlight{};
     std::optional<PointLight> movingLight{};
+    bool waterMotion{};
+    float surfaceSeconds{}; // World presentation time, independent of sun angle.
 };
 struct DrawList {
     enum class TextStyle { legacy, modern, personal, nunito = modern };
     std::vector<DrawVertex> vertices;
     TextStyle text_style = TextStyle::legacy;
+    unsigned backdrop{}; // Optional preloaded, aspect-fill image under the UI. Zero disables.
     float text_width(std::string_view text, float scale) const noexcept;
     void box(Vec3 minimum, Vec3 size, Color color);
     void ring(Vec3 center, float radius, float thickness, Color color, bool vertical = true);
@@ -55,10 +58,16 @@ class Renderer {
              Antialiasing antialiasing = Antialiasing::msaa4);
     ~Renderer();
     // Register tiles in texture-array order (first entry is texture layer 1). Call before drawing.
-    void set_voxel_texture_files(std::span<const std::filesystem::path> files);
+    // Each layer from firstDetailLayer (one-based) may blend over the material tint. Zero keeps strict opacity.
+    void set_voxel_texture_files(std::span<const std::filesystem::path> files, std::size_t firstDetailLayer = 0, float strength = 1.F);
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
+    // One-based slots 1..4. Upload before rendering. Reject invalid PNGs without altering the slot.
+    [[nodiscard]] bool set_backdrop(unsigned slot, const std::filesystem::path &path);
     SDL_Window *window() const noexcept;
+    // Complete a requested window resize before acquiring another swapchain
+    // image. Allocation failure leaves the existing attachments intact.
+    void prepare_window_targets();
     void set_world(const World &world);
     // Owner-thread selection for streamed columns, distant patches, and drawing.
     // Layer zero is the default and also shows legacy set_world geometry.
@@ -68,6 +77,7 @@ class Renderer {
     [[nodiscard]] std::uint32_t terrain_layer() const noexcept;
     // Owner-thread terrain adoption. Work stays invisible until all sections
     // upload and the column is published. Removal also cancels staged work.
+    static std::size_t terrain_allocation_bytes(std::size_t vertexCount) noexcept;
     void begin_terrain_column(ColumnCoord column, std::size_t vertexCount);
     // Each upload contains either opaque or translucent triangles, classified by alpha.
     void upload_terrain_section(ColumnCoord column, std::span<const DrawVertex> vertices,
@@ -87,8 +97,10 @@ class Renderer {
     void remove_distant_patch(ColumnCoord first) noexcept;
     // Staged and published streamed payload across all layers. SDL manages in-flight copies.
     std::size_t streamed_terrain_bytes() const noexcept;
-    // Foreground is screen-space scene geometry (e.g. held objects), in pixels.
-    // It ignores world depth, but is resolved with the world before the HUD is drawn.
+    // Foreground uses pixel XY and independent [0,1] depth (near to far).
+    // Equal depths keep submission order. Draw background halos at 1, then
+    // projected opaque geometry, then any flat overlays at 0. Scene MSAA
+    // resolves before the separate HUD pass.
     void draw(const CameraView &, const DrawList &scene, const DrawList &ui,
               std::span<const DrawVertex> translucent = {},
               std::span<const DrawVertex> clouds = {},
@@ -103,6 +115,7 @@ class Renderer {
     int height() const noexcept;
     // Applies at a frame boundary; existing resources stay valid if creation fails.
     void set_antialiasing(Antialiasing mode);
+    [[nodiscard]] bool supports_antialiasing(Antialiasing mode) const noexcept;
     int antialias_samples() const noexcept;
     std::size_t triangles() const noexcept;
     const char *driver() const noexcept;

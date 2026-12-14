@@ -28,18 +28,15 @@ inline void handle_form_key(ui::ChoiceForm &form, SDL_Scancode key, SDL_Keymod m
 // The host opts in before constructing its world; cancel never starts or
 // modifies a session. SDL translates window/controller input, the form owns
 // focus and confirmation, and only the caller interprets the resulting ID.
-inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad &gamepad,
-                                               const ui::ChoiceFormView &view,
-                                               std::optional<std::size_t> initial = {},
-                                               const std::function<bool()> &continueForm = {},
-                                               bool *windowClosed = nullptr) {
-    ui::ChoiceForm form(view);
-    if (initial) form.pick(*initial);
+template<class Layout, class Draw, class Key>
+inline std::optional<ui::ChoiceId> run_choice_form(Renderer &renderer, WorldGamepad &gamepad,
+                                                   ui::ChoiceForm &form, Layout layout, Draw draw, Key key,
+                                                   const std::function<bool()> &continueForm, bool *windowClosed) {
     auto *const window = renderer.window();
     if (!form.valid() || !window)
         return {};
     const auto windowId = SDL_GetWindowID(window);
-    const auto hit = [&](const ui::ChoiceFormLayout &geometry, float x, float y) {
+    const auto hit = [&](const auto &geometry, float x, float y) {
         int width{}, height{};
         if (!SDL_GetWindowSize(window, &width, &height) || width <= 0 || height <= 0)
             return std::optional<std::size_t>{};
@@ -51,7 +48,7 @@ inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad 
             form.cancel();
             break;
         }
-        const auto geometry = form.layout(static_cast<float>(renderer.width()), static_cast<float>(renderer.height()));
+        const auto geometry = layout(static_cast<float>(renderer.width()), static_cast<float>(renderer.height()));
         SDL_Event event;
         while (form.status() == ui::ChoiceFormStatus::choosing && SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT ||
@@ -62,9 +59,15 @@ inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad 
                 break;
             }
             gamepad.translate(event, true);
+            if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && gamepad.owns(event.gbutton.which)) {
+                if (event.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT)
+                    key(form, SDL_SCANCODE_LEFT, SDL_KMOD_NONE);
+                if (event.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT)
+                    key(form, SDL_SCANCODE_RIGHT, SDL_KMOD_NONE);
+            }
             if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
                 (event.key.windowID == windowId || event.key.windowID == 0))
-                handle_form_key(form, event.key.scancode, event.key.mod);
+                key(form, event.key.scancode, event.key.mod);
             if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.windowID == windowId &&
                 event.button.button == SDL_BUTTON_LEFT)
                 if (const auto control = hit(geometry, event.button.x, event.button.y))
@@ -74,12 +77,30 @@ inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad 
             DrawList overlay;
             float x{}, y{};
             SDL_GetMouseState(&x, &y);
-            form.draw(overlay, geometry, hit(geometry, x, y));
+            draw(overlay, geometry, hit(geometry, x, y));
             renderer.draw({{0, 0, 0}, {0, 0, 1}, 78.F, 48.F}, {}, overlay);
             SDL_Delay(16);
         }
     }
     return form.result();
+}
+
+inline std::optional<ui::ChoiceId> choose_form(Renderer &renderer, WorldGamepad &gamepad,
+                                               const ui::ChoiceFormView &view,
+                                               std::optional<std::size_t> initial = {},
+                                               const std::function<bool()> &continueForm = {},
+                                               bool *windowClosed = nullptr,
+                                               const std::function<void(DrawList &,const ui::ChoiceFormLayout &,
+                                                   std::size_t,float,float)> &art = {}) {
+    ui::ChoiceForm form(view);
+    if (initial) form.pick(*initial);
+    return run_choice_form(renderer, gamepad, form,
+        [&](float w, float h) { return form.layout(w,h); },
+        [&](DrawList &overlay, const auto &geometry, auto hovered) {
+            if (art) art(overlay,geometry,form.selection().value_or(form.focused_control()),
+                         static_cast<float>(renderer.width()),static_cast<float>(renderer.height()));
+            form.draw(overlay, geometry, hovered);
+        }, handle_form_key, continueForm, windowClosed);
 }
 
 } // namespace birch::app

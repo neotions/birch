@@ -37,7 +37,13 @@ inline constexpr const DangerousItemSpec &dangerous_item_spec(DangerousItem kind
     return dangerousItemSpecs[static_cast<std::size_t>(kind)];
 }
 
+inline constexpr std::string_view dangerous_item_name(DangerousItem kind, bool alternateWeapons) noexcept {
+    if (alternateWeapons && kind == DangerousItem::bow) return "Shortbow";
+    return dangerous_item_spec(kind).name;
+}
+
 inline constexpr std::optional<DangerousItem> dangerous_item_named(std::string_view name) noexcept {
+    if (name == dangerous_item_name(DangerousItem::bow, true)) return DangerousItem::bow;
     for (std::size_t n = 0; n < dangerousItemSpecs.size(); ++n)
         if (dangerousItemSpecs[n].name == name)
             return static_cast<DangerousItem>(n);
@@ -56,11 +62,14 @@ inline constexpr GrowthTick damageBoostSeconds = 12;
 inline constexpr HitProcs attackProcs{.critical = {1500}}; // Demo policy: 15%.
 inline constexpr float wandBoltSpeed = 27.5F;
 inline constexpr float bowArrowSpeed = 19.F;
+inline constexpr Vec3 arrowAcceleration{0.F,-2.8F,0.F};
 inline constexpr GrowthTick bowDrawTicks = 48; // 400 ms on the fixed simulation clock.
 inline constexpr std::uint32_t arrowVisual = 1U; // Demo presentation tag, not an engine projectile type.
 inline constexpr float wandBoltRange = 30.F;
 inline constexpr GrowthTick swordWindupTicks = 14;
 inline constexpr GrowthTick swordCycleTicks = 74;
+inline constexpr GrowthTick scimitarWindupTicks = 10;
+inline constexpr GrowthTick scimitarCycleTicks = 54;
 inline constexpr GrowthTick heavySwordWindup = 38;
 inline constexpr GrowthTick heavySwordCycle = 108;
 inline constexpr HitProcs heavySwordProcs{.critical = {4000}};
@@ -72,6 +81,25 @@ inline constexpr float swordImpactPhase = static_cast<float>(
 
 inline constexpr bool single_serving(DangerousItem kind) noexcept {
     return kind == DangerousItem::healingPotion || kind == DangerousItem::damagePotion;
+}
+
+// A nearby pool for reading the ground. The crystal and flying bolt can
+// shine independently without lending their peak brightness to the room.
+inline constexpr SpotEmitter wandlight(Color crystal) noexcept {
+    return {.radius = 3.5F, .color = Vec3{crystal.r, crystal.g, crystal.b} * .75F,
+            .outerCos = -1.F, .innerCos = -.56F, .priority = 10};
+}
+
+inline constexpr GrowthTick sword_recovery(bool sweepingSlash, bool heavy) noexcept {
+    if (heavy) return heavySwordCycle - heavySwordWindup;
+    return sweepingSlash ? scimitarCycleTicks - scimitarWindupTicks : swordCycleTicks - swordWindupTicks;
+}
+
+template<bool sweepingSlash>
+inline bool swing(ItemInstanceAttributes &values, WorldItemAction action) noexcept {
+    const auto recovery = sword_recovery(sweepingSlash, action == WorldItemAction::secondary);
+    return !values.effective<bool>(cooling).value_or(true) &&
+           values.add_override(cooling, true, values.tick(), recovery).has_value();
 }
 
 inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons = false) {
@@ -91,7 +119,7 @@ inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons 
     });
     const auto &spec = dangerous_item_spec(kind);
     WorldItemDefinition def{
-        .id = std::string(spec.id), .name = std::string(spec.name),
+        .id = std::string(spec.id), .name = std::string(dangerous_item_name(kind, alternateWeapons)),
         .schema = weapon,
         .emitter = {},
         .pickupHalf = {.24F, .27F, .15F},
@@ -114,8 +142,7 @@ inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons 
         if (alternateWeapons) {
             def.schema = lightWand;
             def.secondaryAction = ItemSecondaryAction{"Wandlight", 0, false};
-            def.emitter = SpotEmitter{.radius = 14.F, .color = {1.15F, .80F, 1.92F},
-                                      .outerCos = -1.F, .innerCos = -.56F, .priority = 10};
+            def.emitter = wandlight(spec.color);
             def.light = [](const ItemInstanceAttributes &values, SpotEmitter emitter) noexcept {
                 emitter.enabled = values.effective<bool>(lit).value_or(false);
                 return emitter;
@@ -131,7 +158,7 @@ inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons 
         break;
     case DangerousItem::bow:
         def.requiresAim = true;
-        def.castLabel = "Draw Bow";
+        def.castLabel = "Draw " + def.name;
         def.castTicks = bowDrawTicks;
         def.releasePrimary = true;
         def.action = [](ItemInstanceAttributes &values, WorldItemAction action) noexcept {
@@ -152,12 +179,7 @@ inline WorldItemDefinition definition(DangerousItem kind, bool alternateWeapons 
         };
         if (alternateWeapons) {
             def.secondaryAction = ItemSecondaryAction{"Heavy Swing", heavySwordWindup, true};
-            def.action = [](ItemInstanceAttributes &values, WorldItemAction action) noexcept {
-                const auto recovery = action == WorldItemAction::secondary
-                    ? heavySwordCycle-heavySwordWindup : swordCycleTicks-swordWindupTicks;
-                return !values.effective<bool>(cooling).value_or(true) &&
-                       values.add_override(cooling, true, values.tick(), recovery).has_value();
-            };
+            def.action = swing<false>;
         }
         break;
     case DangerousItem::healingPotion:
@@ -256,10 +278,64 @@ inline Vec3 rotate(Vec3 p, Vec3 angles) noexcept {
     p = {cy * p.x + sy * p.z, p.y, -sy * p.x + cy * p.z};
     return {cz * p.x - sz * p.y, sz * p.x + cz * p.y, p.z};
 }
+
+// Local -X is the cutting edge. Turn the grip so the spine faces the
+// player and the edge faces forward, keeping the blade on the right.
+inline constexpr HandFrame scimitarRest{{.48F,-.334F,.83F},{1.46F,.886F,1.55F}};
+
+// Lift the grip above eye level, then cut down with nearly constant
+// hand depth. Mirror the draw across contact so the edge leads at speed.
+inline HandFrame slash_frame(float tick) noexcept {
+    constexpr HandFrame draw{{.424F,.19F,.76F},{.97F,.64F,.78F}};
+    constexpr HandFrame finish{{-.04F,-.55F,.77F},{.99F,-.56F,1.57F}};
+    constexpr HandFrame low{{.545F,-.575F,.775F},{.975F,.32F,1.6F}};
+    constexpr Vec3 angles{.97F,.09F,1.08F};
+    const Vec3 grip = Vec3{0.F,0.F,1.145F} - rotate(swordContactLocal, angles);
+    const HandFrame follow{grip*2.F-draw.position, angles*2.F-draw.angles};
+    constexpr float start = 4.5F, end = 2.F * scimitarWindupTicks - start;
+    constexpr float settle = 20.F, reset = 36.F;
+    if (tick < start) return blend(scimitarRest, draw, tick/start);
+    if (tick < end) return blend(draw, follow, (tick-start)/(end-start));
+    if (tick < settle) return blend(follow, finish, (tick-end)/(settle-end));
+    if (tick < reset) return blend(finish, low, (tick-settle)/(reset-settle));
+    return blend(low, scimitarRest, (tick-reset)/(scimitarCycleTicks-reset));
+}
+
+// Resolve against one snapshot, starting at the crosshair so a shield or
+// shell directly under the reticle takes priority over that actor's flank.
+inline std::vector<PointHit> blade_contacts(const ColumnRuntime &terrain, Vec3 origin, Vec3 aim,
+    float reach, bool sweep, std::span<const HitBox> boxes, EntityHandle actor) {
+    std::vector<PointHit> hits;
+    if (boxes.empty()) return hits;
+    const std::array exclude{actor};
+    const auto trace = [&](Vec3 direction) {
+        const auto hit = cast_point(origin, origin + direction * reach, HitTime::snapshot,
+                                    terrain.solid_ray(origin, direction, reach), boxes, exclude);
+        if (hit.entity && std::ranges::none_of(hits, [&](const PointHit &h){return h.entity == hit.entity;}))
+            hits.push_back(hit);
+    };
+    trace(aim);
+    if (sweep) {
+        auto right = normalized(cross(Vec3{0.F,1.F,0.F}, aim));
+        if (right == Vec3{}) right = {1.F,0.F,0.F};
+        // Two degrees per sample, under 12 cm apart at the far edge.
+        for (int degrees = 2; degrees <= 30; degrees += 2) {
+            const float radians = static_cast<float>(degrees) * (std::numbers::pi_v<float>/180.F);
+            const auto forward = aim * std::cos(radians), side = right * std::sin(radians);
+            trace(forward + side);
+            trace(forward - side);
+        }
+    }
+    return hits;
+}
 } // namespace dangerous_item_detail
 
-// An opt-in game alias keeps the action timing, mesh and interaction rules
-// of its base item. Definitions and per-hit behavior remain game-owned.
+// Variants inherit their base item's behavior unless they opt into a timing
+// or attack override. A silhouette selects presentation only.
+enum class HeldSilhouette { standard, scimitar, longbow, prismatic };
+inline constexpr std::array prismColors{
+    Color{.36F,.21F,.68F,1.F}, Color{.54F,.34F,.95F,1.F}, Color{.53F,.48F,1.F,1.F},
+    Color{.40F,.63F,1.F,1.F}, Color{.42F,.87F,1.F,1.F}, Color{.77F,.95F,1.F,1.F}};
 struct DangerousWeaponVariant {
     DangerousItem base;
     std::size_t slot;
@@ -270,6 +346,17 @@ struct DangerousWeaponVariant {
     void (*onDamage)(EntityRegistry &, EntityHandle, GrowthTick, std::uint64_t){};
     float speedScale{1.F}, rangeScale{1.F};
     std::optional<SoundCue> primarySound{};
+    HeldSilhouette silhouette{};
+    std::uint32_t visualTag{};
+    bool freeCast{};
+    GrowthTick bowDrawTicks{dangerous_item_detail::bowDrawTicks};
+    bool sweepingSlash{};
+};
+
+// Share the launch parameters with the aiming preview, before weapon bonuses.
+struct ArrowFlight {
+    float speed{dangerous_item_detail::bowArrowSpeed};
+    Vec3 acceleration{dangerous_item_detail::arrowAcceleration};
 };
 
 struct DangerousHeldPose {
@@ -281,6 +368,8 @@ struct DangerousHeldPose {
     bool bowNocked{};
     float lampGain{};
     std::optional<Color> accent{};
+    HeldSilhouette silhouette{};
+    float prismPhase{};
     [[nodiscard]] Vec3 transform(Vec3 local) const noexcept {
         return hand.position + dangerous_item_detail::rotate(local, hand.angles);
     }
@@ -319,6 +408,7 @@ struct HeldItemClock {
     float torchGain{}, flamePhase{}, lampGain{};
     EntityHandle handle{};
     std::optional<Color> accent;
+    HeldSilhouette silhouette{};
 };
 
 // One hand pose for every caller, so remote presentation can't drift from
@@ -354,8 +444,7 @@ struct HeldItemClock {
         if (cast) {
             phase = swordImpactPhase * castTicks(clock.subTick);
         } else if (clock.owned && use && use->kind == kind && use->matchesHeld) {
-            const auto recovery = use->heavy ? heavySwordCycle - heavySwordWindup
-                                             : swordCycleTicks - swordWindupTicks;
+            const auto recovery = sword_recovery(clock.silhouette == HeldSilhouette::scimitar, use->heavy);
             phase = std::lerp(swordImpactPhase, 1.F,
                 std::clamp((static_cast<float>(use->age) + clock.subTick) / static_cast<float>(recovery), 0.F, 1.F));
         } else {
@@ -376,6 +465,33 @@ struct HeldItemClock {
         }
     }
     auto hand = hand_frame(kind, phase);
+    if (clock.silhouette == HeldSilhouette::scimitar) {
+        const bool lastSwing = use && use->matchesHeld && use->kind == kind;
+        const bool heavy = cast ? cast->duration == heavySwordWindup : lastSwing && use->heavy && phase < 1.F;
+        if (heavy) {
+            const float rest = std::abs(phase-swordImpactPhase) /
+                (phase < swordImpactPhase ? swordImpactPhase : 1.F-swordImpactPhase);
+            constexpr auto base = sword_frame(0.F);
+            hand.position += (scimitarRest.position - base.position) * rest;
+            hand.angles += (scimitarRest.angles - base.angles) * rest;
+        } else {
+            const float tick = cast ? static_cast<float>(cast->elapsed) + subTick :
+                lastSwing ? static_cast<float>(use->age) + subTick + scimitarWindupTicks : scimitarCycleTicks;
+            hand = slash_frame(std::min(tick, static_cast<float>(scimitarCycleTicks)));
+        }
+    } else if (clock.silhouette == HeldSilhouette::longbow) {
+        hand.position += Vec3{-.042F,-.012F,.083F} * (1.F - bowDraw);
+        hand.angles.y += .52F * (1.F - bowDraw);
+        hand.angles.z -= .11F * (1.F - bowDraw);
+        if (useClip && !bowNocked) {
+            const float t = std::min(1.F, static_cast<float>(clock.clipSeconds / .21));
+            hand.angles.x += .095F * std::sin(3.F * std::numbers::pi_v<float> * t) * (1.F - t);
+        }
+    } else if (kind == DangerousItem::bow) {
+        // Expose the gap between string and grip at rest, then square the
+        // bow to the shot as the player draws back.
+        hand.angles.y += .54F * (1.F - bowDraw);
+    }
     if (finishingDrink)
         hand.position.y -= AnimationTrack<float>{0.F, .64F, AnimationCurve::smooth}
             .sample((phase - .68F) / .32F);
@@ -399,7 +515,7 @@ struct HeldItemClock {
     }
     const float lamp = kind == DangerousItem::wand ? clock.lampGain : 0.F;
     return DangerousHeldPose{kind, clock.handle, hand, std::max(glow, lamp*.84F), bowDraw, bowNocked, lamp,
-                             clock.accent};
+                             clock.accent, clock.silhouette, clock.flamePhase};
 }
 
 class DangerousItems {
@@ -426,11 +542,27 @@ class DangerousItems {
         std::optional<HitProcs> swordProcs{};
         std::function<void()> afterSwordDamage{};
         std::optional<HitProcs> bowProcs{};
+        ArrowFlight arrowFlight{};
     };
     using ModifyAttack = std::function<AttackModifier(DangerousItem)>;
+    // World clocks are independent. Only the unspent part of a dose travels.
+    struct DamageBoost {
+        GrowthTick until{};
+        [[nodiscard]] GrowthTick remaining(GrowthTick now) const noexcept {
+            return until > now ? until - now : 0;
+        }
+        void rebase(GrowthTick from, GrowthTick to) noexcept {
+            until = to + remaining(from);
+        }
+    };
     struct ActorCombat {
         std::function<bool(EntityHandle)> active;
         std::function<AttackModifier(EntityHandle, DangerousItem)> modifyAttack;
+        // Return true when game-specific blocker feedback replaces an
+        // ordinary contact. Never credits damage to the blocked shot.
+        std::function<bool(const PointHit &, Vec3)> onBlocked;
+        std::shared_ptr<DamageBoost> localBoost;
+        std::function<void(EntityHandle, std::string_view, const PointHit &, Vec3)> onVariantContact;
     };
     using WandContact = std::function<void(const PointHit &, Vec3, Color, GrowthTick)>;
     // Narrow game-supplied wand-cast policy. Games that gate or charge wand casts
@@ -449,10 +581,13 @@ class DangerousItems {
     explicit DangerousItems(WorldPlay &play, const Placements &placements, Targets targets = {},
                             ModifyAttack modify = {}, bool alternateWeapons = false,
                             std::span<const DangerousWeaponVariant> variants = {}, bool placeStarter = true,
-                            WandContact wandContact = {}, WandCastPolicy wandCastPolicy = {},
+                            WandContact wandContact = {}, WandCastPolicy wandCastPolicy = {false, {}, {}},
                             ActorCombat actors = {})
         : localActor_(play.player_handle()), state_(std::make_shared<State>()),
-          remoteStates_(std::make_shared<RemoteStates>()), variants_(variants.begin(), variants.end()) {
+          remoteStates_(std::make_shared<RemoteStates>()), variants_(variants.begin(), variants.end()),
+          alternateWeapons_(alternateWeapons) {
+        if (actors.localBoost)
+            state_->boost = std::move(actors.localBoost);
         for (const auto &variant : variants_) {
             if (at_slot(variant.slot) || variant.slot >= 10 || variant.id.empty())
                 throw std::logic_error("Invalid weapon variant slot");
@@ -461,13 +596,21 @@ class DangerousItems {
             definition.name = variant.name;
             definition.castLabel = variant.castLabel;
             definition.pickupColor = variant.accent;
+            if (variant.base == DangerousItem::bow)
+                definition.castTicks = variant.bowDrawTicks;
+            if (variant.base == DangerousItem::sword && variant.sweepingSlash) {
+                definition.castTicks = dangerous_item_detail::scimitarWindupTicks;
+                definition.action = dangerous_item_detail::swing<true>;
+            }
+            if (variant.damageScale == 0.F)
+                definition.repeatPrimary = false;
             if (variant.primarySound)
                 definition.primaryUseSound = *variant.primarySound;
             // Deferred-cue games emit their release cue only once the projectile actually launches.
             if (wandCastPolicy.deferReleaseSound && variant.base == DangerousItem::wand)
                 definition.primaryUseSound = SoundCue::none;
-            if (variant.boltLight && definition.emitter)
-                definition.emitter->color = variant.boltLight->color;
+            if (variant.base == DangerousItem::wand && definition.emitter)
+                definition.emitter = dangerous_item_detail::wandlight(variant.accent);
             if (!play.register_world_item(std::move(definition)))
                 throw std::logic_error("Could not register weapon variant");
         }
@@ -507,9 +650,9 @@ class DangerousItems {
             }
             if (!state)
                 return;
-            const auto amount = play.time() < state->boostUntil
+            const auto amount = state->boost->remaining(play.time())
                 ? dangerous_item_detail::damageBoostMultiplier : 1.F;
-            PointHit hit;
+            std::vector<PointHit> contacts;
             if (kind == DangerousItem::sword) {
                 if (!event.aim)
                     return;
@@ -518,20 +661,19 @@ class DangerousItems {
                 const auto origin = event.aim->origin;
                 const auto direction = state->swordAim.value_or(event.aim->direction);
                 const float reach = dangerous_item_detail::swordReach * (variant ? variant->rangeScale : 1.F);
-                const auto terrain = play.terrain().solid_ray(origin, direction, reach);
                 const auto boxes = targets ? targets() : std::span<const HitBox>{};
-                const std::array exclude{event.actor};
-                hit = cast_point(origin, origin + direction * reach, HitTime::snapshot,
-                                 terrain, boxes, exclude);
+                contacts = dangerous_item_detail::blade_contacts(play.terrain(), origin, direction, reach,
+                    variant && variant->sweepingSlash && event.action == WorldItemAction::primary, boxes, event.actor);
             }
-            out.emplace_back([state, &play, event, kind, amount, hit, targets, modify, actors, alternateWeapons,
+            out.emplace_back([state, &play, event, kind, amount, contacts=std::move(contacts), targets, modify, actors, alternateWeapons,
                               variant, wandContact, wandCastPolicy](EntityRegistry &write) {
                 // Validate-on-commit: a game policy may reject a wand cast if resources
                 // changed during the windup (e.g. an instant ability spent Mana).
                 const bool gatedWand = kind == DangerousItem::wand &&
                                        (wandCastPolicy.canLaunch || wandCastPolicy.onLaunched ||
                                         wandCastPolicy.deferReleaseSound);
-                if (gatedWand && wandCastPolicy.canLaunch && !wandCastPolicy.canLaunch(play, event.actor))
+                if (gatedWand && !(variant && variant->freeCast) && wandCastPolicy.canLaunch &&
+                    !wandCastPolicy.canLaunch(play, event.actor))
                     return;
                 // Ability and item commits share the same ordered fact batch.
                 // Consume an armed attack here, not while collecting commands.
@@ -553,7 +695,8 @@ class DangerousItems {
                         using namespace dangerous_item_detail;
                         const auto &aim = *event.aim;
                         const bool arrow = kind == DangerousItem::bow;
-                        const auto speed = (arrow ? bowArrowSpeed : wandBoltSpeed) * (variant ? variant->speedScale : 1.F);
+                        const auto speed = (arrow ? bonus.arrowFlight.speed : wandBoltSpeed) *
+                                           (variant ? variant->speedScale : 1.F);
                         const auto range = wandBoltRange * (variant ? variant->rangeScale : 1.F);
                         const std::optional<PointLight> light = arrow ? bonus.projectileLight :
                             variant && variant->boltLight ? variant->boltLight :
@@ -564,17 +707,26 @@ class DangerousItems {
                         const auto procs = arrow ? bonus.bowProcs.value_or(attackProcs) : attackProcs;
                         const auto launched = play.launch_projectile({.actor = event.actor, .position = aim.origin,
                             .velocity = aim.direction * speed,
-                            .acceleration = arrow ? Vec3{0.F,-2.8F,0.F} : Vec3{},
+                            .acceleration = arrow ? bonus.arrowFlight.acceleration : Vec3{},
                             .lifetime = range / speed,
                             .color = bolt,
-                            .light = light,.visualTag = arrow ? arrowVisual : 0U},
+                            .light = light, .visualTag = arrow ? arrowVisual : variant ? variant->visualTag : 0U},
                             targets, [actor = event.actor, &play, effect = bonus.onHit, variant, state,
-                                      contact = arrow ? WandContact{} : wandContact, incoming = aim.direction, bolt, procs,
+                                      contact = arrow ? WandContact{} : wandContact, blocked = actors.onBlocked,
+                                      onContact = actors.onVariantContact,
+                                      incoming = aim.direction, bolt, procs,
                                       damageAmount = (arrow ? bowBaseDamage : wandBaseDamage) * damageScale](
                                          const PointHit &impact, EntityRegistry &entities) {
-                                if (contact && (impact.status == HitStatus::target || impact.status == HitStatus::blocked))
+                                if (impact.status != HitStatus::target && impact.status != HitStatus::blocked)
+                                    return;
+                                if (variant && onContact)
+                                    onContact(actor, variant->id, impact, incoming);
+                                if (damageAmount > 0.F && impact.status == HitStatus::blocked && impact.entity &&
+                                    blocked && blocked(impact, incoming))
+                                    return;
+                                if (contact)
                                     contact(impact, incoming, bolt, play.time());
-                                if (impact.status != HitStatus::target || !impact.entity)
+                                if (damageAmount <= 0.F || impact.status != HitStatus::target || !impact.entity)
                                     return;
                                 const auto before = entities.health(*impact.entity);
                                 if (!before || *before <= 0.F ||
@@ -597,25 +749,32 @@ class DangerousItems {
                         }
                     }
                     break;
-                case DangerousItem::sword:
-                    if (hit.status == HitStatus::target && hit.entity && !play.entity_dead(*hit.entity)) {
+                case DangerousItem::sword: {
+                    bool damaged = false;
+                    for (const auto &hit : contacts) {
+                        if (hit.status == HitStatus::blocked && actors.onBlocked)
+                            (void)actors.onBlocked(hit, hit.point - event.aim->origin);
+                        if (hit.status != HitStatus::target || play.entity_dead(*hit.entity))
+                            continue;
                         const auto before = write.health(*hit.entity).value_or(0.F);
                         if (before > 0.F &&
                             write.applyHit(event.actor, *hit.entity, Attribute::health,
                                 -dangerous_item_detail::swordBaseDamage * damageScale,
                                 bonus.swordProcs.value_or(heavy ? dangerous_item_detail::heavySwordProcs
                                                               : dangerous_item_detail::attackProcs)) &&
-                            write.health(*hit.entity).value_or(before) < before && bonus.afterSwordDamage)
-                            bonus.afterSwordDamage();
+                            write.health(*hit.entity).value_or(before) < before)
+                            damaged = true;
                     }
+                    if (damaged && bonus.afterSwordDamage) bonus.afterSwordDamage();
                     break;
+                }
                 case DangerousItem::healingPotion:
                     if (play.destroy_world_item(event.item))
                         write.changeHealth(event.actor, dangerous_item_detail::potionHealing);
                     break;
                 case DangerousItem::damagePotion:
                     if (play.destroy_world_item(event.item))
-                        state->boostUntil = play.time() + dangerous_item_detail::damageBoostSeconds * kWorldTicksPerSecond;
+                        state->boost->until = play.time() + dangerous_item_detail::damageBoostSeconds * kWorldTicksPerSecond;
                     break;
                 case DangerousItem::torch: break;
                 }
@@ -647,7 +806,7 @@ class DangerousItems {
         if (const auto variant = slot_variant(slot))
             return variant->name;
         const auto kind = at_slot(slot);
-        return kind ? dangerous_item_spec(*kind).name : std::string_view{};
+        return kind ? dangerous_item_name(*kind, alternateWeapons_) : std::string_view{};
     }
     [[nodiscard]] std::optional<ItemUseRequest> request_for_slot(const WorldPlay &play, std::size_t slot) const noexcept {
         return request_for_slot(play, play.player_handle(), slot);
@@ -662,9 +821,11 @@ class DangerousItems {
     }
 
     [[nodiscard]] float damage_boost_seconds(const WorldPlay &play) const noexcept {
-        return play.time() < state_->boostUntil
-            ? static_cast<float>(state_->boostUntil - play.time()) / static_cast<float>(kWorldTicksPerSecond)
-            : 0.F;
+        return static_cast<float>(state_->boost->remaining(play.time())) / static_cast<float>(kWorldTicksPerSecond);
+    }
+
+    [[nodiscard]] DamageBoost &actor_damage_boost(EntityHandle actor) {
+        return *(actor == localActor_ ? state_ : remoteStates_->get(actor))->boost;
     }
 
     // The native demo forwards the current view each simulation tick, even
@@ -730,7 +891,9 @@ class DangerousItems {
             .lampGain = wandLight_.phase(),
             .handle = active ? active->item : last ? last->handle : EntityHandle{},
             .accent = slot_variant(selectedSlot) ? std::optional{slot_variant(selectedSlot)->accent}
-                                                 : std::nullopt};
+                                                 : std::nullopt,
+            .silhouette = slot_variant(selectedSlot) ? slot_variant(selectedSlot)->silhouette
+                                                     : HeldSilhouette::standard};
         if (const auto cast = play.item_cast(); active && cast && cast->item == active->item)
             clock.cast = HeldItemClock::Cast{play.time() - cast->started, cast->completes - cast->started};
         if (last)
@@ -756,7 +919,7 @@ class DangerousItems {
 
     struct State {
         std::uint64_t serial{}, variantHitSerial{};
-        GrowthTick boostUntil{};
+        std::shared_ptr<DamageBoost> boost{std::make_shared<DamageBoost>()};
         std::optional<Commit> last;
         std::optional<Vec3> swordAim;
     };
@@ -778,6 +941,7 @@ class DangerousItems {
     std::shared_ptr<State> state_;
     std::shared_ptr<RemoteStates> remoteStates_;
     std::vector<DangerousWeaponVariant> variants_;
+    bool alternateWeapons_{};
     std::uint64_t seen_{};
     double seconds_{2.0};
     AnimationPlayback torchGain_{24.0}, wandLight_{20.0};

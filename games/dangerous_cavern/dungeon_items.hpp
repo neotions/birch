@@ -18,6 +18,12 @@ inline constexpr std::uint32_t freezeTicks = 2U * second;
     return has_cavern_freeze(play.entities(), target, play.time());
 }
 
+inline bool actions_inhibited(const birch::WorldPlay &play, birch::EntityHandle target) {
+    return std::ranges::any_of(play.entities().effects(target, play.time()), [](const auto &effect) {
+        return effect.name == frozenLabel || effect.name == wardStunLabel;
+    });
+}
+
 inline void ice_wand_impact(birch::EntityRegistry &entities, birch::EntityHandle target,
                            birch::GrowthTick tick, std::uint64_t hitSerial) {
     // Dedicated stream: a changed hit-feedback roll cannot shift the
@@ -38,22 +44,40 @@ inline void ice_wand_impact(birch::EntityRegistry &entities, birch::EntityHandle
 inline constexpr std::array dungeonWeaponVariants{
     birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::wand, 0, dungeonWeaponIds[0],
         "Ember Wand", "Ember Bolt", {1.F,.42F,.22F,1.F}, 1.25F, birch::PointLight{{},4.1F,{2.6F,.67F,.24F}}, nullptr, 1.F, 1.F, birch::SoundCue::gameAction3},
-    birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::sword, 1, dungeonWeaponIds[1],
-        "Gate Cleaver", "Cleaver Swing", {.94F,.71F,.36F,1.F}, 1.15F, {}, nullptr, 1.F, 1.12F},
-    birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::bow, 8, dungeonWeaponIds[2],
-        "Ravine Longbow", "Draw Longbow", {.69F,.80F,.42F,1.F}, 1.10F, {}, nullptr, 1.24F, 1.30F},
+    birch_demo::DangerousWeaponVariant{
+        .base = birch_demo::DangerousItem::sword, .slot = 1, .id = dungeonWeaponIds[1],
+        .name = "Scimitar", .castLabel = "Scimitar Slash", .accent = {.94F,.71F,.36F,1.F},
+        .damageScale = 1.15F, .rangeScale = 1.12F,
+        .silhouette = birch_demo::HeldSilhouette::scimitar, .sweepingSlash = true},
+    birch_demo::DangerousWeaponVariant{
+        .base = birch_demo::DangerousItem::bow, .slot = 8, .id = dungeonWeaponIds[2],
+        .name = "Longbow", .castLabel = "Draw Longbow", .accent = {.69F,.80F,.42F,1.F},
+        .damageScale = 1.5F, .speedScale = 1.5F, .rangeScale = 1.30F,
+        .silhouette = birch_demo::HeldSilhouette::longbow, .bowDrawTicks = 72},
     birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::wand, 9, dungeonWeaponIds[3],
         "Ice Wand", "Ice Bolt", {.29F,.69F,1.F,1.F}, 1.F,
         birch::PointLight{{},4.1F,{.35F,1.16F,2.6F}}, ice_wand_impact, 1.F, 1.F, birch::SoundCue::gameAction2}
 };
 
+// Slot zero is reserved for the test kit in solo and the private utility
+// item in account play. Neither enters the loot or saved weapon bitset.
+inline constexpr birch_demo::DangerousWeaponVariant magicWand{
+    birch_demo::DangerousItem::wand, 0, "cavern:magic_wand", "Magic Wand", "Blink",
+    {.52F,.42F,1.F,1.F}, 0.F, birch::PointLight{{},4.1F,{1.35F,.93F,2.5F}}, nullptr, 1.F, 1.F,
+    birch::SoundCue::gameAction1, birch_demo::HeldSilhouette::prismatic, 0x4d57U, true};
+inline constexpr auto campaignWeaponVariants = [] {
+    auto variants = dungeonWeaponVariants;
+    variants[0] = magicWand;
+    return variants;
+}();
+
 inline constexpr std::array devAbilityIds{
-    std::string_view{"cavern:test_flaming_arrow"}, std::string_view{"cavern:test_flux_ward"},
+    std::string_view{"cavern:test_bullseye"}, std::string_view{"cavern:test_flux_ward"},
     std::string_view{"cavern:test_keen_strike"}
 };
 inline constexpr std::array devAbilityNames{
-    std::string_view{"Flaming Arrow Kit"}, std::string_view{"Flux Ward Kit"},
-    std::string_view{"Keen Strike Kit"}
+    std::string_view{"Bullseye Kit"}, std::string_view{"Flux Stun Kit"},
+    std::string_view{"Special Attack Kit"}
 };
 
 // Definitions are registered into either travel target. Only test mode

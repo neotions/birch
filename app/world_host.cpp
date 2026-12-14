@@ -21,6 +21,7 @@
 #include "birch/world_play.hpp"
 #include "world_figures.hpp"
 #include "terrain_visuals.hpp"
+#include "terrain_budget.hpp"
 #include "world_session_task.hpp"
 #include "instance_loading.hpp"
 #include <random>
@@ -143,7 +144,20 @@ Options parse_impl(int argc, char *argv[], bool validateDemoCaptureMenu,
             options.vistaFlightBenchmark = true;
         else if (option == "--vista-overlook")
             options.vistaOverlook = true;
-        else if (option == "--near-only")
+        else if (option == "--still") options.cleanStill=true;
+        else if (option == "--still-hour" && i+1<argc) {
+            const auto h=std::stoi(argv[++i]);
+            if(h<0 || h>23) throw std::invalid_argument("Invalid capture hour");
+            options.stillHour=static_cast<unsigned>(h);
+        } else if (option=="--still-camera" && i+7<argc) {
+            const auto point=[&](){return Vec3{std::stof(argv[++i]),std::stof(argv[++i]),std::stof(argv[++i])};};
+            const auto eye=point(),target=point();
+            const float angle=std::stof(argv[++i]);
+            if(!finite(eye) || !finite(target) || lengthSquared(eye-target)<.01F || !(angle>=30 && angle<=105))
+                throw std::invalid_argument("Invalid capture camera");
+            options.stillCamera=CameraPose{eye,normalized(target-eye)};
+            options.stillFov=angle;
+        } else if (option == "--near-only")
             options.nearOnly = true;
         else if (option == "--terrain-quality" && i + 1 < argc) {
             const auto quality = app::parse_terrain_quality(argv[++i]);
@@ -242,6 +256,8 @@ Options parse_impl(int argc, char *argv[], bool validateDemoCaptureMenu,
                               !options.captureLab.empty() || !options.captureResident.empty() ||
                               !options.hitRecording.empty()))
         throw std::invalid_argument("Dangerous Realm uses its own world and route");
+    if ((options.cleanStill || options.stillCamera || options.stillHour) && (!options.frames || options.capture.empty()))
+        throw std::invalid_argument("Stills require --frames and --capture");
     if (!options.dangerRecording.empty() && (options.frames || !options.capture.empty()))
         throw std::invalid_argument("--record-dangerous needs its own recording run");
     if (options.hazardous && (options.mode || options.replay || options.tour ||
@@ -344,10 +360,16 @@ std::string detected_display() {
     return {};
 }
 
-void draw_focus(DrawList &ui, const WorldAim &aim, float width, float height, bool gamepadInput) {
+void draw_focus(DrawList &ui, const WorldAim &aim, float width, float height, std::string_view label,
+                bool keyedProps) {
     if (aim.pickup != PickupAvailability::none) {
-        ui::ActionPrompt{}.draw(ui, {width,height}, aim.name, "Pick up", gamepadInput ? "X" : "F",
+        ui::ActionPrompt{}.draw(ui, {width,height}, aim.name, "Pick up", label,
                                 aim.pickup == PickupAvailability::hands_full ? "Hands full" : "");
+        return;
+    }
+    if (keyedProps && aim.interactable) {
+        ui::ActionPrompt{}.draw(ui, {width,height}, aim.name,
+                                aim.detail.empty() ? "Interact" : aim.detail, label);
         return;
     }
     std::string detail = aim.detail;
@@ -621,6 +643,49 @@ void print_audio_stats_impl(const AudioMixer &mix) {
 }
 
 
+// Per-mount state. If the game cancels a transfer and retries, its original
+// request is still intact. Keep the spawn motor live as the last safe fallback.
+struct ColdArrival {
+    std::optional<app::TravelPose> target{}, fallback{};
+    std::optional<Clock::time_point> deadline{};
+
+    [[nodiscard]] bool ready(WorldPlay &play, WorldBounds bounds, float &yaw, float &pitch) {
+        const auto pose = *target;
+        const auto feet = pose.feet;
+        // Guard conversion to terrain cells even for a malformed game save.
+        const auto inRange = [](float n) { return std::abs(n) <= 100000.F; };
+        const auto cell = [](float n) {
+            return static_cast<std::int64_t>(std::floor(n / kWorldVoxelSize));
+        };
+        bool moved = false;
+        if (inRange(feet.x) && inRange(feet.y) && inRange(feet.z) &&
+            std::isfinite(pose.yaw) && std::isfinite(pose.pitch)) {
+            const CellCoord at{cell(feet.x), cell(feet.y), cell(feet.z)};
+            if (bounds.contains(at)) {
+                if (!deadline) {
+                    play.stream_actor_positions(std::span{&feet, 1});
+                    deadline = Clock::now() + std::chrono::seconds(12);
+                }
+                if (play.terrain().ready_around(at))
+                    moved = play.relocate_actor(play.player_handle(), feet);
+                else if (Clock::now() < *deadline)
+                    return false;
+            }
+        }
+        play.stream_actor_positions({});
+        deadline.reset();
+        target.reset();
+        if (moved) {
+            yaw = pose.yaw;
+            pitch = pose.pitch;
+        } else if (fallback && fallback->feet != feet) {
+            target = std::exchange(fallback, std::nullopt);
+            return false;
+        }
+        return true;
+    }
+};
+
 app::WorldSessionTask<SessionResult> run_world_session(const Options &options, Renderer &renderer,
                                 const std::filesystem::path &shaders, const std::filesystem::path &assets,
                                 WorldMode mode,
@@ -649,7 +714,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         const auto caption = standalone ? statusTitle : "Birch " BIRCH_VERSION " - " + title;
         SDL_SetWindowTitle(window, caption.c_str());
     }
-    if (travel)
+    if (standalone && standalone->loading)
+        standalone->loading(renderer,travel?travel->destination:title,"Preparing terrain");
+    else if (travel)
         app::draw_instance_loading(renderer, travel->destination);
     else
         app::draw_loading(renderer, title, "Preparing terrain");
@@ -682,6 +749,13 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     if (options.uploadMiB)
         tuning.upload_bytes = static_cast<std::size_t>(*options.uploadMiB) * MiB;
     tuning.spawn_visual_radius = tuning.radii.prefetch;
+    if (standalone && standalone->prefetchReserveBytes) {
+        tuning.prefetch_reserve_bytes = standalone->prefetchReserveBytes;
+        tuning.spawn_visual_radius = std::min(tuning.radii.prefetch, 3);
+    }
+    const auto videoMemory = local_video_memory();
+    if (!options.detailRadius && mode != WorldMode::mini && mode != WorldMode::laboratory)
+        tuning.gpu_bytes = app::terrain_gpu_budget(tuning, videoMemory, Renderer::terrain_allocation_bytes(1));
     // The standalone game opts in with its own tuning. Other Birch Demo
     // worlds and mounts keep their original inputs and collision shape.
     const auto slide = standalone ? standalone->groundSlide : std::nullopt;
@@ -699,7 +773,12 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 adapter->on_world_teardown();
         }
     };
-    WorldPlay play(std::move(mount.definition), &visuals, tuning, content, mount.playableWindow, slide);
+    const auto mountBounds = mount.playableWindow.value_or(mount.definition.bounds());
+    ColdArrival arrival;
+    if (travel && !replica)
+        arrival = {travel->resume, travel->fallback};
+    WorldPlay play(std::move(mount.definition), &visuals, tuning, content, mount.playableWindow, slide,
+                   arrival.target ? 1U : 0U);
     AdapterTeardown adapterTeardown{adapter.get()};
     std::optional<birch_demo::VistaZipline> vistaZipline;
     if (!hazardous && !dangerous && !tideglass && mode == WorldMode::mountainVista)
@@ -777,10 +856,12 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         walkthroughAudio.emplace(recordingPath / "walkthrough.wav");
     const TerrainViews terrainViews{play.definition()};
     const auto presentation = play.definition().terrain_presentation();
-    const auto sampleMap = [&](app::WorldMap &map) {
+    const auto sampleMap = [&](app::WorldMap &map, Vec3 feet) {
         const auto bounds = mode == WorldMode::mini ? scene_bounds(true) : terrainViews.bounds();
-        map.refresh_background(terrainViews, bounds, play.position(), presentation.mapCells,
-                               play.definition().landmarks());
+        const auto [source, revision] = standalone && standalone->navigation
+            ? standalone->navigation(feet) : std::pair<TerrainViews, std::uint64_t>{terrainViews, 0};
+        map.refresh_background(source, bounds, feet, presentation.mapCells,
+                               play.definition().landmarks(), revision);
     };
     if (audio)
         play.enable_sound(session);
@@ -794,9 +875,21 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     std::vector<float> samples;
     if (scripted)
         samples.reserve(24000);
+    auto *controlsPage = adapter ? adapter->bindings(preferences.current.keyBindings) : nullptr;
+    const auto physical = [&](SDL_Scancode code) { return controlsPage ? controlsPage->key(code) : code; };
+    const auto keyName = [&](SDL_Scancode code) { return SDL_GetScancodeName(physical(code)); };
+    const auto panelKeys = [&](bool controller) -> app::PanelKeys {
+        if (!controlsPage)
+            return {};
+        return controller ? app::PanelKeys{"Back", gamepad.button_label(SDL_GAMEPAD_BUTTON_NORTH, "Y")}
+                          : app::PanelKeys{keyName(SDL_SCANCODE_M), keyName(SDL_SCANCODE_B)};
+    };
+    auto drawnPanelKeys = panelKeys(false);
     auto &settings = preferences.current.settings;
     auto &fov = preferences.current.fov;
     app::SettingEditor editor;
+    if (standalone && controlsPage)
+        editor.group_settings(renderer, replica != nullptr, !fixedSolarHour.has_value());
     app::WorldConsole console;
     WorldClock worldClock;
     const auto syncStandAlone = [&] {
@@ -811,12 +904,18 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     std::optional<AbilityRequest> useAbility;
     app::HeldPrimaryClick heldClick;
     std::optional<ItemUseRequest> releaseHeld;
-    const auto cancelHeld = [&] {
+    std::optional<CameraPose> sequencePose;
+    const auto clearPrimary = [&] {
         heldClick.clear();
         releaseHeld.reset();
         if (useHeld && useHeld->phase == ItemInputPhase::press)
             useHeld.reset();
         play.cancel_item_release();
+    };
+    const auto cancelHeld = [&] {
+        if (adapter) adapter->cancel_gameplay_input();
+        if (adapter && !replica) adapter->stow_tool();
+        clearPrimary();
     };
     std::optional<TerrainToolRequest> useTool;
     birch::ui::ActionBar actionBar;
@@ -826,7 +925,13 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                                                  actionBar.selected_slot());
         return SDL_BUTTON_LEFT;
     };
+    float yaw = dangerous ? 0.F : .45F, pitch = dangerous ? .065F : .10F, fps = 60;
     const auto selectArrivalItem = [&] {
+        if (travel && travel->arrivalFacing) {
+            yaw = travel->arrivalFacing->yaw;
+            pitch = travel->arrivalFacing->pitch;
+            travel->arrivalFacing.reset();
+        }
         if (travel && travel->arrivalSlot) {
             actionBar.move_selection(static_cast<int>(*travel->arrivalSlot) -
                                      static_cast<int>(actionBar.selected_slot()));
@@ -863,6 +968,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     bool barPointer = false;
     const auto playerUi = app::world_ui_visibility(mode);
     auto playerPanel = app::PlayerPanel::closed;
+    app::ModalInput modalInput;
     auto *const sessionWindow = renderer.window();
     const auto windowId = sessionWindow ? SDL_GetWindowID(sessionWindow) : 0U;
     app::WorldMap playerMap;
@@ -874,7 +980,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     };
     if (!replica && !scripted && !options.frames && !capturePause && !captureScene)
         SDL_SetWindowRelativeMouseMode(renderer.window(), true);
-    float yaw = dangerous ? 0.F : .45F, pitch = dangerous ? .065F : .10F, fps = 60;
     const auto cameraAim = [&] {
         const auto cosPitch = std::cos(pitch);
         return Vec3{std::sin(yaw) * cosPitch, -std::sin(pitch), std::cos(yaw) * cosPitch};
@@ -889,7 +994,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             play.teleport(shot->feet);
             yaw = shot->yaw;
             pitch = shot->pitch;
-            if (shot->solarHour)
+            if (options.stillHour) (void)worldClock.set_hour(play.time(), *options.stillHour);
+            else if (shot->solarHour)
                 (void)worldClock.set_hour(play.time(), *shot->solarHour);
         }
     }
@@ -981,7 +1087,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     double accumulator = 0;
     birch_demo::AnimationPresentation animations;
     app::CombatNumbers combatNumbers;
-    DrawList flashlightScratch, behindTransparentTerrain;
+    DrawList flashlightScratch, behindTransparentTerrain, scene, foreground;
+    auto ui = app::make_world_ui();
     CloudLayer cloudLayer;
     std::vector<DrawVertex> cloudVertices;
     float cycleWeight = fixedSolarHour || settings.dayNight ? 1.F : 0.F;
@@ -1021,6 +1128,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     };
     bool firstTravelReady = true;
+    auto shotInteraction = standalone && standalone->shot ? standalone->shot->interactAt : std::nullopt;
+    auto shotWalk = standalone && standalone->shot ? standalone->shot->walk : std::span<const Vec3>{};
     while (running) {
         if (replica) {
             const auto oldPhase = replicaFrame.phase;
@@ -1048,6 +1157,53 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     replica->controls(false);
             }
         }
+        auto *gameBag=adapter && play.ready() && !arrival.target ? adapter->inventory(play) : nullptr;
+        auto *modal = adapter ? adapter->modal() : nullptr;
+        const bool canPresent = play.ready() && !arrival.target && !paused && !console.open &&
+            (!replica || replicaFrame.phase == app::ReplicaPhase::active);
+        if (modal && modal->active() && (!canPresent || (playerPanel != app::PlayerPanel::closed &&
+                                                       playerPanel != app::PlayerPanel::modal)))
+            modal->dismiss();
+        if (playerPanel == app::PlayerPanel::modal && (!modal || !modal->active())) {
+            playerPanel = app::PlayerPanel::closed;
+            SDL_SetWindowRelativeMouseMode(sessionWindow, canPresent && SDL_GetKeyboardFocus() == sessionWindow);
+        } else if (playerPanel == app::PlayerPanel::closed && modal && modal->active()) {
+            cancelHeld();
+            modalInput.presented(false);
+            playerPanel = app::PlayerPanel::modal;
+            jump = use = barPointer = slidePressed = false;
+            useHeld.reset();
+            releaseHeld.reset();
+            useTool.reset();
+            useAbility.reset();
+            SDL_SetWindowRelativeMouseMode(sessionWindow, false);
+        }
+        if (gameBag) {
+            (void)actionBar.set_order(gameBag->order);
+            // Consume a close request between input batches. The click or pad
+            // press that committed the bag action belongs only to the panel.
+            if (gameBag->requestClose) {
+                gameBag->requestClose = gameBag->requestOpen = false;
+                if (playerPanel == app::PlayerPanel::bag) {
+                    cancelHeld();
+                    playerPanel = app::PlayerPanel::closed;
+                    barPointer = jump = use = false;
+                    useHeld.reset();
+                    useTool.reset();
+                    useAbility.reset();
+                    SDL_SetWindowRelativeMouseMode(sessionWindow, !paused && !console.open &&
+                        SDL_GetKeyboardFocus() == sessionWindow &&
+                        (!replica || replicaFrame.phase == app::ReplicaPhase::active));
+                }
+            } else if (!paused && !console.open && gameBag->requestOpen) {
+                gameBag->requestOpen=false;
+                cancelHeld();
+                playerPanel=app::PlayerPanel::bag;
+                barPointer=jump=use=false;
+                useHeld.reset();
+                SDL_SetWindowRelativeMouseMode(sessionWindow,false);
+            }
+        }
         const auto replicaControls = [&] {
             return replica && replicaFrame.phase == app::ReplicaPhase::active && play.ready() &&
                    !paused && !barPointer && !console.open && playerPanel == app::PlayerPanel::closed &&
@@ -1064,6 +1220,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         auto phaseStart = traceFrameStart;
         app::TraceFrameTiming frameTiming{};
         const auto beforeSettings = preferences.current;
+        if (editor.trial && !editor.trial->remaining(SDL_GetTicks()))
+            editor.finish_trial(renderer.window(), settings, false);
         bool settingsInput = false;
         bool traceMarker = false;
         SDL_Event event;
@@ -1074,7 +1232,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 running = false;
             if (replica && !running)
                 break;
-            if (scripted || captureLab || options.vistaFlightBenchmark)
+            if (scripted || captureLab || options.vistaFlightBenchmark || arrival.target)
                 continue;
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                 (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value)) > 14000))
@@ -1083,8 +1241,73 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                      (event.type == SDL_EVENT_MOUSE_MOTION &&
                       std::abs(event.motion.xrel) + std::abs(event.motion.yrel) > 4.F))
                 lastInputGamepad = false;
-            gamepad.translate(event, console.open || paused || playerPanel != app::PlayerPanel::closed);
+            if (!paused && !console.open && gameBag && playerPanel==app::PlayerPanel::bag &&
+                event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+                SDL_Scancode key=SDL_SCANCODE_UNKNOWN;
+                if (event.gbutton.button==SDL_GAMEPAD_BUTTON_WEST) key=SDL_SCANCODE_X;
+                if (event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_LEFT) key=SDL_SCANCODE_LEFT;
+                if (event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT) key=SDL_SCANCODE_RIGHT;
+                if (event.gbutton.button==SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) key=SDL_SCANCODE_TAB;
+                if (event.gbutton.button==SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) key=SDL_SCANCODE_J;
+                if (event.gbutton.button==SDL_GAMEPAD_BUTTON_RIGHT_STICK) key=SDL_SCANCODE_DELETE;
+                if (key!=SDL_SCANCODE_UNKNOWN) {gameBag->input(event,key,{});continue;}
+            }
+            if (controlsPage && !paused && !console.open &&
+                (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP))
+                event.key.scancode = controlsPage->translate(event.key.scancode);
+            // Gamepad buttons become semantic default codes. They bypass the
+            // physical keyboard map so rebinding F cannot move the pad action.
+            const bool gamepadButton = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            gamepad.translate(event, console.open || paused || playerPanel != app::PlayerPanel::closed,
+                              paused && editor.pages.enabled);
+            if (adapter && (event.type == SDL_EVENT_GAMEPAD_REMOVED ||
+                            event.type == SDL_EVENT_WINDOW_FOCUS_LOST))
+                adapter->cancel_gameplay_input();
+            if (playerPanel == app::PlayerPanel::modal && modal) {
+                if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                    modal->dismiss();
+                } else if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+                           event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                           event.type == SDL_EVENT_MOUSE_WHEEL || event.type == SDL_EVENT_MOUSE_MOTION ||
+                           event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+                    if (modal->active() && SDL_GetKeyboardFocus() == sessionWindow) {
+                        if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && modalInput.take())
+                            modal->input(event.key.scancode, {});
+                        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
+                            modalInput.take())
+                            modal->input(SDL_SCANCODE_UNKNOWN,
+                                app::drawable_pointer(renderer, event.button.x, event.button.y));
+                    }
+                    continue;
+                }
+            }
+            const bool padEdge = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+                                 event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+            if (adapter && !paused && !sequencePose && !console.open && !barPointer &&
+                playerPanel == app::PlayerPanel::closed && play.ready() &&
+                SDL_GetWindowRelativeMouseMode(renderer.window()) && SDL_GetKeyboardFocus() == sessionWindow &&
+                (!replica || replicaControls()) && (!padEdge || gamepad.owns(event.gbutton.which)) &&
+                adapter->on_gameplay_event(play, event, yaw, pitch))
+                continue;
+            if (paused && controlsPage && controlsPage->menu_open() && !console.open) {
+                std::optional<Vec3> click;
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
+                    click = app::drawable_pointer(renderer, event.button.x, event.button.y);
+                controlsPage->menu(event, preferences.current.keyBindings,
+                    {static_cast<float>(renderer.width()), static_cast<float>(renderer.height())},
+                    click, gamepadButton);
+                settingsInput |= preferences.current.keyBindings != beforeSettings.keyBindings;
+                if (event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
+                    continue;
+            }
             const bool keyDown = event.type == SDL_EVENT_KEY_DOWN;
+            if(sequencePose && !paused && (keyDown || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                event.type==SDL_EVENT_MOUSE_BUTTON_UP || event.type==SDL_EVENT_MOUSE_MOTION)) {
+                if(keyDown && !event.key.repeat && (event.key.scancode==SDL_SCANCODE_ESCAPE ||
+                   event.key.scancode==SDL_SCANCODE_SPACE || event.key.scancode==app::kWorldInteractKey))
+                    adapter->skip_camera();
+                continue;
+            }
             const bool toggleConsole = keyDown && !event.key.repeat &&
                                        event.key.scancode == SDL_SCANCODE_GRAVE;
             if (console.open && event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
@@ -1130,11 +1353,13 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == primaryMouse()) {
                 if (replica && replicaControls() && !replicaFrame.dead)
                     replica->act(app::ReplicaAction::release, yaw, pitch);
+                else if (adapter && !replica && adapter->tool_input(play,cameraAim(),false,false)) continue;
                 else if (auto released = heldClick.release(cameraAim()))
                     releaseHeld = released;
             }
             if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && !options.frames &&
                 (!replica || event.window.windowID == windowId)) {
+                editor.finish_trial(renderer.window(), settings, false);
                 if (console.open)
                     closeConsole();
                 cancelHeld();
@@ -1184,6 +1409,25 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 if (adapter && (!replica || SDL_GetKeyboardFocus() == sessionWindow) &&
                     adapter->on_panel_key(play, playerPanel, panelKey))
                     continue;
+                if (gameBag && playerPanel==app::PlayerPanel::closed &&
+                    (panelKey==SDL_SCANCODE_J || panelKey==SDL_SCANCODE_B)) {
+                    gameBag->open(panelKey==SDL_SCANCODE_J);
+                    panelKey=SDL_SCANCODE_B;
+                } else if (gameBag && playerPanel==app::PlayerPanel::bag &&
+                           panelKey!=SDL_SCANCODE_ESCAPE && panelKey!=SDL_SCANCODE_B && panelKey!=SDL_SCANCODE_M) {
+                    if (SDL_GetKeyboardFocus()==sessionWindow) {
+                        const auto at=event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_UP
+                            ? app::drawable_pointer(renderer,event.button.x,event.button.y) : Vec3{};
+                        gameBag->input(event,panelKey,at);
+                        if (gameBag->equip) {
+                            const auto before=actionBar.selected_slot();
+                            actionBar.move_selection(static_cast<int>(*gameBag->equip)-static_cast<int>(before));
+                            notifyReplicaSlot(before);
+                            gameBag->equip.reset();
+                        }
+                    }
+                    continue;
+                }
                 const auto next = app::player_panel_action(playerPanel, panelKey, app::bag_input_view(play), playerUi);
                 auto nextPanel = next.panel;
                 auto item = next.action ? std::optional{app::item_request(*next.action)} : std::nullopt;
@@ -1213,6 +1457,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                             continue;
                         }
                     }
+                    if (!replica && adapter && !paused && playerPanel==app::PlayerPanel::closed &&
+                        !barPointer && focused && captured &&
+                        (event.button.button==SDL_BUTTON_LEFT || event.button.button==SDL_BUTTON_RIGHT) &&
+                        adapter->tool_input(play,cameraAim(),true,event.button.button!=primaryMouse())) continue;
                     if (tideglassPlay && !paused && playerPanel == app::PlayerPanel::closed &&
                         event.button.button == SDL_BUTTON_LEFT && !barPointer && focused && captured &&
                         actionBar.selected_slot() == birch_demo::kTideglassTorchSlot &&
@@ -1251,7 +1499,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     }
                     const auto click = app::player_click_action(event,
                         {playerPanel, paused, barPointer, playerUi, viewport, pixel, actionBarBottom,
-                         focused, captured, cameraAim()},
+                         focused, captured, cameraAim(), drawnPanelKeys},
                         actionBar, play);
                     nextPanel = click.panel;
                     item = click.item;
@@ -1283,7 +1531,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     SDL_SetWindowRelativeMouseMode(renderer.window(), showGame &&
                         (!replica || replicaFrame.phase == app::ReplicaPhase::active));
                     if (playerPanel == app::PlayerPanel::map)
-                        sampleMap(playerMap);
+                        sampleMap(playerMap, replica ? replicaFrame.feet : play.position());
                     uiSound = audio != nullptr;
                     continue;
                 }
@@ -1321,14 +1569,16 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                         frameTiming.look_dx += event.motion.xrel;
                         frameTiming.look_dy += event.motion.yrel;
                     }
-                    yaw += event.motion.xrel * .0024F;
-                    pitch = std::clamp(pitch + event.motion.yrel * (settings.invertY ? -.0024F : .0024F), -1.45F, 1.45F);
+                    const float look = settings.mouseLookRate();
+                    yaw += event.motion.xrel * look;
+                    pitch = std::clamp(pitch + event.motion.yrel * (settings.invertY ? -look : look), -1.45F, 1.45F);
                 }
             }
             if (replica && paused && keyDown && !event.key.repeat &&
                 replica->on_replica_pause_key(event.key.scancode, event.key.mod))
                 continue;
-            const auto menuInput = paused ? app::pause_input(editor, renderer, settings, fov, event, standalone != nullptr)
+            const auto menuInput = paused
+                ? app::pause_input(editor, renderer, settings, fov, event, standalone != nullptr, controlsPage != nullptr)
                                           : app::PauseInput{};
             if (menuInput.returnToPicker) {
                 returnToPicker = true;
@@ -1347,9 +1597,17 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     gain = gain >= 1.F ? 0.F : std::min(1.F, gain + .25F);
                 };
                 switch (action) {
+                case SDL_SCANCODE_K:
+                    if (paused && controlsPage)
+                        controlsPage->open_menu();
+                    break;
                 case SDL_SCANCODE_ESCAPE:
                     cancelHeld();
                     paused = !paused;
+                    if (editor.pages.enabled) {
+                        editor.pages.close_page();
+                        editor.pages.home = 0;
+                    }
                     barPointer = false;
                     jump = use = false;
                     useHeld.reset();
@@ -1367,6 +1625,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 case SDL_SCANCODE_C:
                     if (paused)
                         settings.showCoordinates = !settings.showCoordinates;
+                    break;
+                case SDL_SCANCODE_V:
+                    if (paused && standalone) settings.showHeldDetails=!settings.showHeldDetails;
                     break;
                 case SDL_SCANCODE_H:
                     if (paused && standalone)
@@ -1448,6 +1709,14 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     if (paused)
                         settings.invertY = !settings.invertY;
                     break;
+                case SDL_SCANCODE_L:
+                    if (paused)
+                        editor.open_choice(app::mouseSensitivityRow, renderer, settings, fov);
+                    break;
+                case SDL_SCANCODE_G:
+                    if (paused)
+                        editor.open_choice(app::stickSensitivityRow, renderer, settings, fov);
+                    break;
                 case SDL_SCANCODE_F2:
                     if (paused)
                         editor.open_choice(app::antialiasingRow, renderer, settings, fov);
@@ -1457,6 +1726,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                         try {
                             renderer.set_antialiasing(app::WorldSettings{}.antialiasing);
                             preferences.reset();
+                            if (controlsPage)
+                                controlsPage->reset();
                             SDL_SetWindowSize(renderer.window(), settings.window.width,
                                               settings.window.height);
                         } catch (const std::exception &error) {
@@ -1472,8 +1743,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 case SDL_SCANCODE_SPACE:
                     jump = !paused && !barPointer;
                     break;
-                case SDL_SCANCODE_LCTRL:
                 case SDL_SCANCODE_RCTRL:
+                    if (physical(SDL_SCANCODE_LCTRL) != SDL_SCANCODE_LCTRL)
+                        break;
+                    [[fallthrough]];
+                case SDL_SCANCODE_LCTRL:
                     slidePressed = slide && !paused && !barPointer &&
                                    playerPanel == app::PlayerPanel::closed;
                     break;
@@ -1585,6 +1859,14 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             pumpTerrain();
         finishPhase(frameTiming.first_pump_ms);
         if (travel && play.ready() && firstTravelReady) {
+            if (arrival.target && !arrival.ready(play, mountBounds, yaw, pitch)) {
+                if (standalone && standalone->loading)
+                    standalone->loading(renderer, travel->destination, "Restoring position");
+                else
+                    app::draw_instance_loading(renderer, travel->destination);
+                SDL_Delay(1);
+                continue;
+            }
             firstTravelReady = false;
             if (adapter)
                 adapter->on_first_travel_ready(play, *travel);
@@ -1600,7 +1882,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             if (options.captureLab == "shovel")
                 actionBar.move_selection(static_cast<int>(app::worldTerrainToolSlot));
             if (playerPanel == app::PlayerPanel::map)
-                sampleMap(playerMap);
+                sampleMap(playerMap, replica ? replicaFrame.feet : play.position());
             pendingLabShot = false;
         }
         if (captureTick && play.ready()) {
@@ -1643,14 +1925,24 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             samples.push_back(ms);
         syncStandAlone(); // Also reconcile immediately after a console clock edit.
         const bool playing = !console.open && !paused && playerPanel == app::PlayerPanel::closed;
+        const bool modalOpen = !paused && playerPanel == app::PlayerPanel::modal && modal;
+        const bool primaryHeld = modalInput.gameplay_hold(
+            (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MASK(primaryMouse())) != 0, modalOpen);
         if (!playing || barPointer || play.player_dead())
             slidePressed = false;
         if (!playing)
             useAbility.reset();
         if (adapter)
             adapter->on_frame_before_sim(play);
-        if (playing && !scripted && !captureScene && !barPointer && (!replica || replicaControls())) {
-            const float look = static_cast<float>(std::min(elapsed, .1)) * 2.25F;
+        if (adapter && !scripted && !captureScene &&
+            (!options.frames || (standalone && standalone->previewSequence)))
+            sequencePose=adapter->camera_pose(play,paused?0.F:static_cast<float>(std::min(.1,elapsed)));
+        if(sequencePose) {
+            adapter->cancel_gameplay_input();
+            use=jump=slidePressed=false;useAbility.reset();useHeld.reset();releaseHeld.reset();
+        }
+        if (playing && !sequencePose && !scripted && !captureScene && !barPointer && (!replica || replicaControls())) {
+            const float look = static_cast<float>(std::min(elapsed, .1)) * settings.stickLookRate();
             yaw += gamepad.axis(SDL_GAMEPAD_AXIS_RIGHTX) * look;
             const float vertical = gamepad.axis(SDL_GAMEPAD_AXIS_RIGHTY) * look;
             pitch = std::clamp(pitch + (settings.invertY ? -vertical : vertical), -1.45F, 1.45F);
@@ -1659,19 +1951,32 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         if (scripted && route)
             aim = route->aim();
         const auto *keys = SDL_GetKeyboardState(nullptr);
-        const float strafe = scripted || barPointer ? 0.F : std::clamp(
-            float(keys[SDL_SCANCODE_D]) - float(keys[SDL_SCANCODE_A]) +
+        const float strafe = scripted || sequencePose || barPointer || modalOpen ? 0.F : std::clamp(
+            float(keys[physical(SDL_SCANCODE_D)]) - float(keys[physical(SDL_SCANCODE_A)]) +
                 gamepad.axis(SDL_GAMEPAD_AXIS_LEFTX), -1.F, 1.F);
-        const float forward = scripted || barPointer ? 0.F : std::clamp(
-            float(keys[SDL_SCANCODE_W]) - float(keys[SDL_SCANCODE_S]) -
+        const float forward = scripted || sequencePose || barPointer || modalOpen ? 0.F : std::clamp(
+            float(keys[physical(SDL_SCANCODE_W)]) - float(keys[physical(SDL_SCANCODE_S)]) -
                 gamepad.axis(SDL_GAMEPAD_AXIS_LEFTY), -1.F, 1.F);
-        const Vec3 focus{strafe * std::cos(yaw) + forward * std::sin(yaw), 0,
+        Vec3 focus{strafe * std::cos(yaw) + forward * std::sin(yaw), 0,
                          forward * std::cos(yaw) - strafe * std::sin(yaw)};
+        if (!shotWalk.empty() && play.ready() && play.time() >= 30) {
+            auto delta = shotWalk.front() - play.position();
+            delta.y = 0.F;
+            if (lengthSquared(delta) <= .25F) {
+                shotWalk = shotWalk.subspan(1);
+                if (shotWalk.empty()) std::cout << "Preview walk complete\n";
+            } else {
+                focus = normalized(delta);
+                yaw = std::atan2(delta.x, delta.z);
+                aim = cameraAim();
+            }
+        }
         const bool pilotInputActive = playing && !scripted && !barPointer &&
             (SDL_GetWindowFlags(renderer.window()) & SDL_WINDOW_INPUT_FOCUS) != 0;
-        const bool ascend = keys[SDL_SCANCODE_SPACE] || gamepad.held(SDL_GAMEPAD_BUTTON_SOUTH);
-        const bool dive = keys[SDL_SCANCODE_C] || gamepad.held(SDL_GAMEPAD_BUTTON_EAST);
-        const bool sprint = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ||
+        const bool ascend = keys[physical(SDL_SCANCODE_SPACE)] || gamepad.held(SDL_GAMEPAD_BUTTON_SOUTH);
+        const bool dive = keys[physical(SDL_SCANCODE_C)] || gamepad.held(SDL_GAMEPAD_BUTTON_EAST);
+        const bool sprint = keys[physical(SDL_SCANCODE_LSHIFT)] ||
+                            (physical(SDL_SCANCODE_LSHIFT) == SDL_SCANCODE_LSHIFT && keys[SDL_SCANCODE_RSHIFT]) ||
                             gamepad.held(SDL_GAMEPAD_BUTTON_LEFT_STICK);
         const auto beforeDangerFrame = play.time();
         finishPhase(frameTiming.setup_ms);
@@ -1680,11 +1985,14 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             replica->controls(active);
             const bool canMove = active && !replicaFrame.dead;
             if (canMove) {
-                const bool held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MASK(primaryMouse())) != 0;
-                replica->move(yaw, pitch, forward, strafe, float(ascend) - float(dive), sprint, held);
+                replica->move(yaw, pitch, forward, strafe, sequencePose?0.F:float(ascend) - float(dive), sprint, !sequencePose && primaryHeld);
                 if (jump) replica->act(app::ReplicaAction::jump, yaw, pitch);
                 if (slidePressed) replica->act(app::ReplicaAction::slide, yaw, pitch);
-                if (use) replica->act(app::ReplicaAction::interact, yaw, pitch);
+                if (use) {
+                    adapter->on_interaction_input();
+                    if (!modal || !replicaFrame.focus || modal->inspect(play, *replicaFrame.focus, true).empty())
+                        replica->act(app::ReplicaAction::interact, yaw, pitch);
+                }
             }
             jump = slidePressed = use = false;
             useHeld.reset();
@@ -1785,7 +2093,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     play.tick({});
                 combatNumbers.observe(play);
             }
-        } else if (play.ready() && playing && !captureScene && options.hitRecording.empty()) {
+        } else if (play.ready() && (playing || modalOpen) && !captureScene && options.hitRecording.empty()) {
             const auto equipped = tideglassPlay
                 ? (playerUi.actionBar && actionBar.selected_slot() == birch_demo::kTideglassTorchSlot
                        ? tideglassPlay->torch_request(play)
@@ -1795,10 +2103,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 : playerUi.actionBar && actionBar.selected_slot() == app::labFlashlightSlot
                     ? birch_demo::flashlight_use(play) : std::nullopt;
             (void)play.set_equipped_world_item(equipped ? std::optional{equipped->item} : std::nullopt);
-            const bool capturedHold = !barPointer && SDL_GetWindowRelativeMouseMode(renderer.window()) &&
-                                      (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MASK(primaryMouse())) != 0;
-            if (!capturedHold && !releaseHeld)
-                cancelHeld();
+            const bool capturedHold = primaryHeld && !barPointer && SDL_GetWindowRelativeMouseMode(renderer.window());
+            // A missed mouse release only invalidates primary input. Independent
+            // actions may still be held or waiting for the next simulation tick.
+            if (!capturedHold && !releaseHeld && !(standalone && standalone->shot && standalone->shot->holdPrimary))
+                clearPrimary();
             accumulator += std::min(elapsed, .1) * (options.tour ? 3.0 : 1.0);
             while (accumulator >= kWorldFixedStep) {
                 if (scripted && route && !route->finished()) {
@@ -1828,8 +2137,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                             planePilot.reset();
                         } else if (pilotInputActive) {
                             flightInput = planePilot.controls(
-                                tideglassPlay->glider().pose().heading, keys[SDL_SCANCODE_W],
-                                float(keys[SDL_SCANCODE_D]) - float(keys[SDL_SCANCODE_A]));
+                                tideglassPlay->glider().pose().heading, keys[physical(SDL_SCANCODE_W)],
+                                float(keys[physical(SDL_SCANCODE_D)]) - float(keys[physical(SDL_SCANCODE_A)]));
                         }
                         const auto mountStart = measureFrame ? Clock::now() : Clock::time_point{};
                         tideglassPlay->glider().step(play, flightInput);
@@ -1846,18 +2155,29 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                         } else if (pilotInputActive) {
                             // Compute heading error at each simulation tick so catch-up ticks do not
                             // keep turning after the aircraft reaches the target from a mouse event.
-                            flightInput = planePilot.controls(vistaPlane->pose().heading,keys[SDL_SCANCODE_W],
-                                float(keys[SDL_SCANCODE_D])-float(keys[SDL_SCANCODE_A]));
+                            flightInput = planePilot.controls(vistaPlane->pose().heading,keys[physical(SDL_SCANCODE_W)],
+                                float(keys[physical(SDL_SCANCODE_D)])-float(keys[physical(SDL_SCANCODE_A)]));
                         }
                         const auto mountStart = measureFrame ? Clock::now() : Clock::time_point{};
                         vistaPlane->step(play,flightInput);
                         if (measureFrame) frameTiming.mount_step_ms += traceMs(mountStart);
                     }
-                    if (adapter)
+                    if (shotInteraction && play.ready() && play.time() >= *shotInteraction) {
+                        use = true;
+                        shotInteraction.reset();
+                    }
+                    if (adapter) {
+                        if (use) adapter->on_interaction_input();
+                        if (use && modal && !play.player_dead()) {
+                            if (const auto target = play.hover(play.eye(), aim);
+                                target && !modal->inspect(play, *target, true).empty())
+                                use = false;
+                        }
                         adapter->on_pre_world_tick(play, itemRequest);
+                    }
                     const auto tickScope = measureFrame ? Clock::now() : Clock::time_point{};
                     play.tick({focus, std::exchange(jump, false),
-                               sprint, barPointer ? 0.F : float(ascend) - float(dive), aim.y * forward,
+                               sprint && !modalOpen, barPointer || modalOpen ? 0.F : float(ascend) - float(dive), aim.y * forward,
                                std::exchange(slidePressed, false)},
                               std::exchange(use, false) ? std::optional<Vec3>{aim} : std::nullopt,
                               itemRequest,
@@ -1897,8 +2217,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             accumulator = 0;
         }
         finishPhase(frameTiming.simulation_ms);
+        if (travel && travel->observe && !replica && play.ready() && play.time() && !play.player_dead())
+            travel->observe({play.position(), yaw, pitch});
         if (travel && std::exchange(travel->travelRequested, false)) {
             cancelHeld();
+            if (adapter) adapter->on_world_departure(play);
             use = jump = slidePressed = false;
             useHeld.reset();
             useAbility.reset();
@@ -1945,7 +2268,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 (void)audio->enqueue({session, play.time(), 0, play.eye(), SoundCue::ui});
         }
         if (adapter)
-            adapter->on_audio_update(play, settings.sound, elapsed);
+            adapter->on_audio_update(play, settings.sound, elapsed, replica ? replicaFrame.solarHour :
+                fixedSolarHour ? *fixedSolarHour : settings.dayNight ? worldClock.calendar(play.time()).solarHour : 12.F);
         finishPhase(frameTiming.audio_ms);
         const auto stats = play.terrain().stats();
         if (scripted && play.ready()) {
@@ -2009,8 +2333,14 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         finishPhase(frameTiming.bookkeeping_ms);
         const auto width = static_cast<float>(renderer.width());
         const auto height = static_cast<float>(renderer.height());
-        DrawList scene, foreground;
-        auto ui = app::make_world_ui();
+        // Retain the vertex allocations for this mount. Building a dense
+        // forest of resident models from zero capacity each frame otherwise
+        // copies several megabytes before submitting a single triangle.
+        scene.vertices.clear();
+        foreground.vertices.clear();
+        ui.vertices.clear();
+        scene.text_style = foreground.text_style = DrawList::TextStyle::legacy;
+        ui.text_style = app::make_world_ui().text_style;
         const auto selectedTool = playing && play.ready() && !play.player_dead() &&
                                   playerUi.actionBar && actionBar.selected_slot() == app::worldTerrainToolSlot
                                       ? play.equipped_terrain_tool() : std::nullopt;
@@ -2025,20 +2355,20 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                                       console.open, playerPanel,
                                       SDL_GetWindowRelativeMouseMode(renderer.window()),
                                       (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) != 0,
-                                      animationSeconds, fov)
+                                      animationSeconds, fov, settings.walkingBob)
             : fov;
         animations.update(play, animationSeconds);
         if (nightShade)
             nightShade->advance(play, animationSeconds);
         if (dangerousItems)
             dangerousItems->update(play, animationSeconds);
-        const auto dangerHeld = replica ? replica->held() :
+        const auto dangerHeld = sequencePose || (adapter && adapter->temporary_tool()) ? std::nullopt : replica ? replica->held() :
             dangerousItems ? dangerousItems->held(play, actionBar.selected_slot(),
             static_cast<float>(accumulator / kWorldFixedStep)) : std::nullopt;
         const float swordGlow = adapter ? adapter->update_sword_glow(play, animationSeconds) : 0.F;
         if (dangerHeld && playing && !barPointer)
             app::draw_held_dangerous_item(foreground, flashlightScratch, width, height, fov, *dangerHeld,
-                                          swordGlow, standalone != nullptr);
+                                          swordGlow, standalone != nullptr, adapter ? adapter->arrow_glow() : std::nullopt);
         if (adapter)
             adapter->draw_offhand_held(foreground, play, dangerHeld, width, height,
                                        playing, barPointer, animationSeconds);
@@ -2080,6 +2410,14 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         play.terrain().append_liquid_vertices(flowingWater, presentationTick * double{kWorldFixedStep});
         play.terrain().append_liquid_flecks(flowingWater, presentationTick * double{kWorldFixedStep});
         auto eye = replica ? replicaFrame.eye : captureEye.value_or(play.eye());
+        if (adapter && !captureEye && !sequencePose && !options.stillCamera)
+            eye.y += adapter->walking_camera_offset(play);
+        if(sequencePose) {eye=sequencePose->eye;aim=sequencePose->forward;}
+        if(options.stillCamera) {
+            eye=options.stillCamera->eye;
+            aim=options.stillCamera->forward;
+            viewFov=*options.stillFov;
+        }
         if (adapter)
             adapter->draw_world_fixtures(scene, eye);
         behindTransparentTerrain.vertices.clear();
@@ -2133,6 +2471,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         }
         app::ProjectileVisualFrame projectileFrame{eye};
         for (const auto &projectile : play.game_projectiles()) {
+            if (adapter && adapter->draw_game_projectile(scene, projectile,
+                                                         double(play.time()) + worldRenderAlpha))
+                continue;
             const bool arrow = dangerousItems && projectile.visualTag == birch_demo::dangerous_item_detail::arrowVisual;
             projectileFrame.draw(scene, behindTransparentTerrain, projectile, arrow);
         }
@@ -2159,8 +2500,16 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
 
         }
         finishPhase(frameTiming.distant_lod_ms);
-        const auto hover = playing && !barPointer ?
+        auto hover = playing && !barPointer ?
             (replica ? replicaFrame.focus : play.hover(eye, aim)) : std::nullopt;
+        if (modal && hover) {
+            if (const auto prompt = modal->inspect(play, *hover, false); !prompt.empty()) {
+                hover->interactable = true;
+                hover->detail = prompt;
+            }
+        }
+        if (adapter && playing)
+            adapter->on_focus(eye, hover ? hover->name : std::string_view{});
         finishPhase(frameTiming.hover_ms);
         auto calendar = worldClock.calendar(presentationTick);
         if (fixedSolarHour || replica) {
@@ -2185,24 +2534,30 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         }
         const std::span<const app::WorldMapObjective> mapObjectives{objectiveMarkers.data(), markerCount};
         const Vec3 mapFacing{std::sin(yaw), 0, std::cos(yaw)};
+        const auto mapFeet = replica ? replicaFrame.feet : play.position();
         const bool showMinimap = play.ready() && !paused && playing && playerUi.map && !diagnostics;
         if (play.ready() && !paused && (showMinimap || playerPanel == app::PlayerPanel::map)) {
             const auto mapStart = measureFrame ? Clock::now() : Clock::time_point{};
-            sampleMap(playerMap);
+            sampleMap(playerMap, mapFeet);
             if (measureFrame) frameTiming.map_ms = traceMs(mapStart);
         }
         if (adapter)
             adapter->draw_hud_pre_panels(ui, play, width, height, eye, aim, playing, paused);
         if (paused) {
             ui.rect(0, 0, width, height, app::ui_neutral(.02F, .33F));
-            app::draw_settings(ui, renderer, title, worldDate, settings, editor, fov,
-                               trace.active(), trace.markers(), standalone != nullptr);
+            if (controlsPage && controlsPage->menu_open())
+                controlsPage->draw(ui, {width,height}, primaryMouse() == SDL_BUTTON_RIGHT);
+            else
+                app::draw_settings(ui, renderer, title, worldDate, settings, editor, fov,
+                                   trace.active(), trace.markers(), standalone != nullptr, controlsPage != nullptr);
+        } else if (modalOpen || (gameBag && playerPanel == app::PlayerPanel::bag)) {
+            // Game-owned panels replace the HUD after its final pass.
         } else if (playerPanel != app::PlayerPanel::closed) {
             ui.rect(0, 0, width, height, app::ui_neutral(.02F, .42F));
             if (playerPanel == app::PlayerPanel::map) {
                 if (playerMap.region().cells > 0) {
                     birch::ui::MapPanel{}.draw(ui, {width, height},
-                        playerMap.view(play.position(), mapFacing, mapObjectives));
+                        playerMap.view(mapFeet, mapFacing, mapObjectives));
                 } else {
                     const float x = width * .5F - 82.F, y = height * .5F - 16.F;
                     birch::ui::hud_card(ui, x, y, 164.F, 32.F);
@@ -2220,7 +2575,13 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     adapter->draw_bag_overlays(ui, play, width, height);
             }
         } else if (!console.open) {
-            constexpr Color crosshair{.97F, .98F, .94F, 1};
+            Color crosshair{.97F, .98F, .94F, 1};
+            if (adapter && playing && play.ready() && !barPointer && !diagnostics) {
+                const auto enemies = !replica && encounters ? itemTargets() : std::span<const HitBox>{};
+                if (const auto tint = adapter->draw_aim_feedback(scene, behindTransparentTerrain, play, eye, aim,
+                                                                enemies, dangerHeld))
+                    crosshair = *tint;
+            }
             const birch::ui::HitMarker hitMarker;
             const float hitAlpha = hitMarker.opacity(presentationTick,
                 replica ? replicaFrame.latestHit : play.last_player_hit_tick());
@@ -2256,10 +2617,19 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     }
                 }
             }
-            if (hover && hover->showPrompt)
-                draw_focus(ui, *hover, width, height, lastInputGamepad);
+            if (hover && hover->showPrompt) {
+                const std::string_view interactKey = lastInputGamepad
+                    ? gamepad.button_label(SDL_GAMEPAD_BUTTON_WEST, "X")
+                    : keyName(app::kWorldInteractKey);
+                draw_focus(ui, *hover, width, height, interactKey, controlsPage != nullptr);
+            }
             if (play.water_movement() == WaterMovement::swimming) {
-                const std::string controls = "Hold C to dive  |  Space to rise";
+                const std::string_view diveKey = lastInputGamepad
+                    ? gamepad.button_label(SDL_GAMEPAD_BUTTON_EAST, "B") : keyName(SDL_SCANCODE_C);
+                const std::string_view riseKey = lastInputGamepad
+                    ? gamepad.button_label(SDL_GAMEPAD_BUTTON_SOUTH, "A") : keyName(SDL_SCANCODE_SPACE);
+                const std::string controls = "Hold " + std::string(diveKey) + " to dive  |  " +
+                                             std::string(riseKey) + " to rise";
                 const auto extent = ui.text_width(controls, 1.35F);
                 panel(ui, (width - extent) * .5F, height - 35.F, controls, 1.35F);
             }
@@ -2278,8 +2648,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         }
         if (adapter)
             adapter->draw_death_overlay(ui, play, width, height, paused);
+        const auto vitalsRow = standalone && standalone->vitalsAboveActionBar && playerUi.actionBar && playing
+            ? app::vitals_above_action_bar({width, height}, actionBar, actionBarBottom) : std::nullopt;
         if (travel && !travel->failure.empty() && play.ready())
-            panel(ui, width*.5F-135.F, height-130.F, std::string(travel->failure), 1.5F);
+            panel(ui, width*.5F-135.F, vitalsRow ? vitalsRow->top - 39.F : height-130.F,
+                  std::string(travel->failure), 1.5F);
         if (trace.active())
             panel(ui, 14, height - 30, "REC  F7 marker " + std::to_string(trace.markers()), 1.5F);
         else if (!traceStatus.empty())
@@ -2308,6 +2681,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         if (play.ready() && playing && playerUi.actionBar) {
             const birch::ui::Viewport viewport{width,height};
             actionBar.draw(ui, viewport, worldSlots(), actionBarBottom);
+        if (gameBag && playerPanel==app::PlayerPanel::closed && !paused) gameBag->hud(ui,width,height);
             if (adapter) {
                 std::optional<Vec3> pointer;
                 if (barPointer) {
@@ -2339,15 +2713,16 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             std::optional<app::ResourceMeter> resourceMeter;
             if (adapter)
                 adapter->populate_player_vitals(activeStatuses, resourceMeter);
+            drawnPanelKeys = panelKeys(lastInputGamepad);
             app::draw_player_vitals(ui, width, play, playerUi, hudTool, playerPanel, pointer,
                                   flashlight.has_value() && !barPointer, activeStatuses, resourceMeter,
-                                  replica ? &replicaFrame.vitals : nullptr);
+                                  replica ? &replicaFrame.vitals : nullptr, drawnPanelKeys, vitalsRow);
         }
         std::optional<float> minimapBottom;
         if (showMinimap)
-            minimapBottom = playerMap.draw_minimap(ui, {width, height}, play.position(), mapFacing,
+            minimapBottom = playerMap.draw_minimap(ui, {width, height}, mapFeet, mapFacing,
                 mapObjectives);
-        if (adapter && dangerousItems && play.ready() && playing && !paused && !diagnostics &&
+        if (settings.showHeldDetails && adapter && dangerousItems && play.ready() && playing && !paused && !diagnostics &&
             !console.open && !barPointer && playerPanel == app::PlayerPanel::closed && playerUi.actionBar)
             adapter->draw_held_item_panel(ui, play, *dangerousItems, actionBar.selected_slot(),
                                           width, height, minimapBottom);
@@ -2360,6 +2735,31 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 const auto &caption = tracked->marker->caption;
                 panel(ui, offset(caption), 62.F, caption, 1.20F);
             }
+        }
+        modalInput.presented(modalOpen && !sequencePose && modal->active());
+        if (!paused && !sequencePose && gameBag && playerPanel == app::PlayerPanel::bag) {
+            foreground.vertices.clear();
+            ui.vertices.clear();
+            gameBag->gamepadHints = lastInputGamepad;
+            gameBag->draw(ui, width, height);
+        } else if (modalOpen && !sequencePose) {
+            foreground.vertices.clear();
+            ui.vertices.clear();
+            float mx{}, my{};
+            SDL_GetMouseState(&mx, &my);
+            modal->draw(ui, {width,height}, app::drawable_pointer(renderer,mx,my),
+                lastInputGamepad ? gamepad.button_label(SDL_GAMEPAD_BUTTON_SOUTH, "A") : std::string_view{},
+                lastInputGamepad ? gamepad.button_label(SDL_GAMEPAD_BUTTON_EAST, "B") : std::string_view{});
+        }
+        if(sequencePose) {
+            foreground.vertices.clear();
+            ui.vertices.clear();
+            ui.rect(0,0,width,height*.066F,{0,0,0,1});
+            ui.rect(0,height*.934F,width,height*.066F,{0,0,0,1});
+            if (adapter) adapter->draw_camera_overlay(ui,width,height);
+            const auto skip = std::string(lastInputGamepad ? gamepad.button_label(SDL_GAMEPAD_BUTTON_SOUTH, "A")
+                                                           : keyName(SDL_SCANCODE_SPACE)) + "    Skip";
+            ui.text(width - ui.text_width(skip,1.28F) - 26.F,height*.953F,skip,1.28F,{.87F,.83F,.73F,1});
         }
         if (console.open) {
             const float x = 16.F, y = 103.F;
@@ -2383,7 +2783,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             panel(ui, (width - ui.text_width(status, 1.6F)) * .5F, height * .44F, status, 1.6F);
         }
         if (!play.ready()) {
-            if (travel)
+            if (standalone && standalone->loading)
+                standalone->loading(renderer,travel?travel->destination:title,
+                    replica && replicaFrame.phase==app::ReplicaPhase::loading ? "Joining the party" :
+                    "Preparing ground   /   "+std::to_string(stats.resident_columns)+" columns ready");
+            else if (travel)
                 app::draw_instance_loading(renderer,travel->destination);
             else
                 app::draw_loading(renderer, title, "Loading spawn columns   " +
@@ -2419,16 +2823,31 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     frameTiming.hand_angles = dangerHeld->hand.angles;
                 }
             }
-            renderer.draw({eye, eye + aim, viewFov, distance, app::hazeScale[settings.haze],
-                           atmosphere,
-                           standalone
+            const auto waterMotion=play.definition().water_motion();
+            auto lights = standalone
                                ? standalone->lighting(eye, encounterLight(eye,worldRenderAlpha))
                                : tideglassPlay
                                ? std::optional{birch_demo::tideglass_lighting(eye, tideglassPlay->beacons_lit())}
                                : dangerous ? std::optional{birch_demo::dangerous_lighting(
                                      eye, encounters->cast_light(play, eye, worldRenderAlpha))}
-                                           : play.lighting_volume(),
-                           beam, projectileFrame.light},
+                                           : play.lighting_volume();
+            // Authored underground volumes have solid occluders between
+            // galleries. Sample just short of the source (often on a wall).
+            if (lights && lights->hazeDensity>0.F) {
+                for (auto &lamp:lights->lights) {
+                    if (lamp.radius<=0.F) continue;
+                    const auto to=lamp.position-eye;
+                    const auto d=length(to);
+                    if (d<.55F || d>32.F) continue;
+                    const auto ray=play.terrain().solid_ray(eye,to/d,d-.45F);
+                    if (ray.hit || ray.status!=QueryStatus::complete) lamp.color=lamp.color*.06F;
+                }
+            }
+            const float surfaceTime=(static_cast<float>(presentationTick % (kWorldTicksPerSecond*3600U))+
+                                     worldRenderAlpha)/static_cast<float>(kWorldTicksPerSecond);
+            if(options.cleanStill) {ui.vertices.clear();foreground.vertices.clear();}
+            renderer.draw({eye, eye + aim, viewFov, distance, app::hazeScale[settings.haze],
+                           atmosphere,lights,beam,projectileFrame.light,waterMotion,surfaceTime},
                           scene, ui, flowingWater, cloudVertices, foreground.vertices,
                           behindTransparentTerrain.vertices);
         }
@@ -2552,10 +2971,15 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         if (adapter && adapter->should_stop_for_capture(play))
             running = false;
         const bool sceneFramed = captureScene && !pendingLabShot && stats.pending_jobs == 0;
-        if ((capturePause || sceneFramed || (options.frames && frames >= options.frames)) &&
+        if (!shotWalk.empty() && play.time() > 3600)
+            throw std::runtime_error("Preview walk stalled");
+        const bool shotReady = shotWalk.empty() && (!standalone || !standalone->shot ||
+                               play.time() >= standalone->shot->minimumTicks);
+        if ((capturePause || sceneFramed || (options.frames && frames >= options.frames && shotReady)) &&
             play.ready())
             running = false;
     }
+    editor.finish_trial(renderer.window(), settings, false);
     if (adapter)
         adapter->validate_capture_on_exit();
     if (console.open)
@@ -2585,6 +3009,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
               << " detail_radius=" << tuning.radii.prefetch << " workers=" << tuning.workers
               << " detail_cpu_bytes=" << terrainStats.peak_resident_bytes
               << " detail_gpu_bytes=" << terrainStats.peak_gpu_bytes
+              << " terrain_limit_bytes=" << tuning.gpu_bytes
+              << " local_budget_bytes=" << (videoMemory ? videoMemory->budget_bytes : 0)
+              << " local_usage_at_mount=" << (videoMemory ? videoMemory->usage_bytes : 0)
+              << " pressure_evictions=" << terrainStats.pressure_evictions
+              << " pressure_deferrals=" << terrainStats.pressure_deferrals
               << " liquid_cells=" << terrainStats.liquid_cells
               << " liquid_frontier=" << terrainStats.liquid_frontier
               << " liquid_reached_pond=" << terrainStats.liquid_reached_receiver

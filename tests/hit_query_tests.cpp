@@ -10,6 +10,19 @@
 namespace birch {
 namespace {
 using namespace birch_demo;
+TEST(PointCast, YawedProxyTurnsAboutItsCentreAndKeepsWorldTranslation) {
+    const HitBox box{{1, 1},          8,    {{9.F, 0.F, 2.9F}, {11.F, 1.F, 3.1F}},
+                     {0.F, 2.F, 0.F}, true, 1.5707963F};
+    const auto cast = [&](float y, float z, HitTime time) {
+        return cast_point({9.F, y, z}, {11.F, y, z}, time, {}, std::span{&box, 1});
+    };
+    const auto hit = cast(.5F, 3.8F, HitTime::snapshot);
+    EXPECT_EQ(hit.status, HitStatus::blocked);
+    EXPECT_NEAR(hit.point.x, 9.9F, .0001F);
+    EXPECT_EQ(cast(.5F, 4.2F, HitTime::snapshot).status, HitStatus::clear);
+    EXPECT_EQ(cast(1.5F, 3.8F, HitTime::snapshot).status, HitStatus::clear);
+    EXPECT_EQ(cast(1.5F, 3.8F, HitTime::interval).status, HitStatus::blocked);
+}
 TEST(PointCast, ClosedEndpointAndStartingOverlap) {
     const std::array boxes{HitBox{{1, 1}, 3, {{1, -1, -1}, {2, 1, 1}}, {}, false}};
     const auto contact = cast_point({0, 0, 0}, {1, 0, 0}, HitTime::snapshot, {}, boxes);

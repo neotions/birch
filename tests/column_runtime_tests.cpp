@@ -1,5 +1,7 @@
 #include "../games/birch_demo/demo_world_play.hpp"
 #include "birch/column_runtime.hpp"
+#include "birch/terrain_capacity.hpp"
+#include "../app/terrain_budget.hpp"
 #include "birch/content.hpp"
 #include "birch/world_play.hpp"
 
@@ -149,6 +151,39 @@ void stale_and_retry() {
     check(physics.section_count() == 0 && physics.section_bytes() == 0 && visuals.columns.empty() &&
               visuals.removals == 3,
           "runtime did not release its GPU and Jolt allocations");
+}
+
+void optional_detail_yields_to_movement() {
+    const DemoWorldDefinition definition(WorldMode::mini);
+    PhysicsWorld physics;
+    FakeVisuals visuals;
+    auto config = test_config();
+    config.radii = {0, 1, 1};
+    // Reserve the entire soft budget. Only the required column can publish.
+    config.prefetch_reserve_bytes = config.gpu_bytes;
+    config.worker_delay = 0ms;
+    constexpr CellCoord spawn{kWorldSceneCenter + 16, 33, kWorldSceneCenter + 16},
+        east{kWorldSceneCenter + 80, 33, kWorldSceneCenter + 16};
+    ColumnRuntime runtime(definition, scene_bounds(true), physics, &visuals, config);
+    for (auto point : {spawn, east, spawn}) {
+        runtime.update_observer(point);
+        runtime.pump(); // Backtracking can start on an already-ready retained column.
+        pump_until(runtime, [&] {
+            return runtime.ready_around(point) && runtime.stats().pending_jobs == 0;
+        });
+        std::size_t expected = 0;
+        for (const auto &[key, buffer] : visuals.columns) {
+            check(runtime.resident(key) && buffer.published, "orphaned optional column");
+            expected += buffer.expected * sizeof(DrawVertex);
+        }
+        check(visuals.columns.at(columnOf(point)).published && visuals.columns.size() <= 2 &&
+              runtime.stats().gpu_bytes == expected && runtime.stats().peak_gpu_bytes <= config.gpu_bytes,
+              "prefetch pressure lost required terrain or leaked GPU storage");
+        const auto builds = runtime.stats().accepted_results;
+        for (int i = 0; i < 10; ++i) runtime.pump();
+        check(runtime.stats().accepted_results == builds && runtime.stats().pending_jobs == 0,
+              "optional detail resubmitted without observer movement");
+    }
 }
 
 void spawn_waits_for_visual_ring() {
@@ -364,11 +399,12 @@ void creek_mesh_and_flecks_follow_wet_terrain() {
 
 class WaterFixture final : public WorldSceneProvider {
   public:
-    WaterFixture() {
+    explicit WaterFixture(bool motion = false, bool curtain = false, int width = 1)
+        : motion_(motion), curtain_(curtain), width_(width) {
         rock_ = materials_.add({"fixture:rock", {.2F,.3F,.2F,1.F}, true, true, false, 0});
         water_ = materials_.add({"fixture:water", {.2F,.4F,.6F,.7F}, false, true, true, 0});
     }
-    WorldBounds bounds() const noexcept override { return {{0,0,0},{64,64,64}}; }
+    WorldBounds bounds() const noexcept override { return {{0,0,0},{width_ * kColumnWidth,64,64}}; }
     SceneBiome biome() const noexcept override { return {"water-fixture", "Water fixture"}; }
     const MaterialRegistry &materials() const noexcept override { return materials_; }
     Vec3 spawn() const noexcept override { return at({6,1,8}); }
@@ -379,6 +415,8 @@ class WaterFixture final : public WorldSceneProvider {
     std::optional<LiquidSource> liquid_source() const noexcept override {
         return LiquidSource{{8,42,8},water_,{.2F,.4F,.6F,.7F}};
     }
+    bool water_motion() const noexcept override { return motion_; }
+    Vec3 liquid_current(Vec3) const noexcept override { return {.5F,.2F,.3F}; }
     LiquidSpace liquid_space(CellCoord p) const noexcept override {
         if (p.z == 8 && ((p.x == 8 && p.y >= 7 && p.y <= 42) ||
                          (p.x >= 9 && p.x <= 10 && p.y == 7)))
@@ -392,6 +430,8 @@ class WaterFixture final : public WorldSceneProvider {
             return 0;
         if (p.y == 0 || (p.z == 8 && p.x >= 8 && p.x <= 10 && p.y == 6))
             return rock_;
+        if (curtain_ && p.x == 15 && p.z == 8 && p.y <= 13)
+            return water_;
         if (p.x >= 11 && p.x <= 17 && p.y <= 7 && p.z >= 6 && p.z <= 10)
             return water_;
         return 0;
@@ -400,14 +440,250 @@ class WaterFixture final : public WorldSceneProvider {
                                     std::span<MaterialId> cells) const override {
         for (std::size_t y = 0; y < cells.size(); ++y)
             cells[y] = material({x,static_cast<std::int64_t>(y),z});
-        return {8,{}};
+        return {curtain_ && x == 15 && z == 8 ? 14 : 8,{}};
     }
     DistantSurface navigation_surface(std::int64_t, std::int64_t) const override { return {1,{}}; }
 
   private:
     MaterialRegistry materials_;
     MaterialId rock_{}, water_{};
+    bool motion_{}, curtain_{};
+    int width_;
 };
+
+std::size_t dry_column_bytes(const WorldDefinition &definition) {
+    std::size_t bytes = 0;
+    for (const auto &section : build_column(definition, {1, 0}).sections)
+        bytes += section.indices.size() * sizeof(DrawVertex);
+    return bytes;
+}
+
+void adaptive_terrain_budget() {
+    constexpr std::size_t MiB = 1024U * 1024U;
+    auto config = test_config();
+    config.column_bytes = 48 * MiB;
+    config.gpu_bytes = 512 * MiB;
+    config.radii = {1, 4, 6};
+    check(app::terrain_gpu_budget(config, std::nullopt, 20) == config.gpu_bytes,
+          "unknown adapter did not use the preset");
+    check(app::terrain_gpu_budget(config, LocalVideoMemory{7168 * MiB, 1024 * MiB}, 20) == 2048 * MiB,
+          "terrain budget failed to use available local memory");
+    check(app::terrain_gpu_budget(config, LocalVideoMemory{128 * MiB, 256 * MiB}, 20) ==
+              9 * (config.column_bytes / sizeof(DrawVertex)) * 20,
+          "over-budget adapter underflowed or surrendered primary collision");
+}
+
+void rejected_buffer_reclaims_detail() {
+    // Simulate GPU headroom shrinking independently of the configured limit.
+    struct TightDevice : FakeVisuals {
+        std::size_t limit = 3, rejections{};
+        std::size_t terrain_allocation_bytes(std::size_t count) const noexcept override {
+            return count * 20;
+        }
+        void begin_terrain_column(ColumnCoord key, std::size_t count) override {
+            if (columns.size() >= limit) {
+                ++rejections;
+                throw TerrainCapacityError("test buffer refused");
+            }
+            FakeVisuals::begin_terrain_column(key, count);
+        }
+    } device;
+    const WorldDefinition definition{std::make_shared<const WaterFixture>(false, false, 9)};
+    auto config = test_config();
+    config.radii = {1, 2, 4};
+    config.spawn_visual_radius = 2;
+    config.worker_delay = {};
+    PhysicsWorld physics;
+    ColumnRuntime runtime(definition, definition.bounds(), physics, &device, config);
+    for (int x : {3, 4, 3}) {
+        const CellCoord feet{x * kColumnWidth + 8, 1, 8};
+        runtime.update_observer(feet);
+        runtime.pump();
+        pump_until(runtime, [&] { return runtime.ready_around(feet) && !runtime.stats().pending_jobs; });
+        std::size_t total = 0;
+        for (const auto &[key, column] : device.columns) {
+            check(column.published && runtime.collision_ready(key), "missing mandatory column after rejection");
+            total += device.terrain_allocation_bytes(column.expected);
+        }
+        check(device.columns.size() == 3 && runtime.stats().gpu_bytes == total,
+              "device rejection leaked or double-charged a terrain buffer");
+    }
+    check(device.rejections && runtime.stats().pressure_deferrals && runtime.stats().pressure_evictions,
+          "driver refusal did not trigger bounded reclamation");
+    device.limit = 0;
+    runtime.update_observer({6 * kColumnWidth + 8, 1, 8});
+    bool failed = false;
+    try {
+        pump_until(runtime, [&] { return runtime.collision_ready({6, 0}); });
+    } catch (const TerrainCapacityError &) {
+        failed = true;
+    }
+    check(failed && !runtime.collision_ready({6, 0}), "impossible minimum was silently accepted");
+}
+
+void partial_upload_yields_to_nearby_collision() {
+    const WorldDefinition definition{std::make_shared<const WaterFixture>(false, false, 9)};
+    const auto columnBytes = dry_column_bytes(definition);
+    auto config = test_config();
+    config.radii = {1, 2, 3};
+    config.spawn_visual_radius = config.radii.prefetch;
+    config.gpu_bytes = 4 * columnBytes;
+    config.column_bytes = config.gpu_bytes;
+    config.upload_bytes = columnBytes / 16;
+    config.pending_columns = 5;
+    config.worker_delay = {};
+    // Let all five products finish first. On movement, column 6 must be
+    // available to preempt the upload of 2 regardless of worker scheduling.
+    bool admit = false;
+    config.admit_worker_result = [&](ChunkRequest, const BuiltColumn &) { return admit; };
+    PhysicsWorld physics;
+    FakeVisuals visuals;
+    ColumnRuntime runtime(definition, definition.bounds(), physics, &visuals, config);
+    runtime.update_observer({4 * kColumnWidth + 8, 1, 8});
+    pump_until(runtime, [&] { return runtime.queue_snapshot().done == config.pending_columns; });
+    admit = true;
+    constexpr ColumnCoord partial{2, 0};
+    pump_until(runtime, [&] {
+        const auto it = visuals.columns.find(partial);
+        return it != visuals.columns.end() && it->second.uploaded > 0;
+    });
+    const auto buffer = visuals.columns.at(partial);
+    check(buffer.uploaded < buffer.expected && !buffer.published &&
+              runtime.stats().gpu_bytes == config.gpu_bytes && runtime.stats().loaded_columns == 3,
+          "fixture did not interrupt an optional upload at capacity");
+
+    // Column 2 is still inside retention. Its allocation must yield to 6
+    // before any of the three closer published columns is removed.
+    constexpr CellCoord next{5 * kColumnWidth + 8, 1, 8};
+    runtime.update_observer(next);
+    pump_until(runtime, [&] {
+        check(runtime.stats().gpu_bytes == visuals.columns.size() * columnBytes &&
+                  runtime.stats().peak_gpu_bytes <= config.gpu_bytes,
+              "interrupted upload leaked GPU budget");
+        check(!runtime.resident(partial) && runtime.resident({3, 0}) &&
+                  runtime.resident({4, 0}) && runtime.resident({5, 0}),
+              "interrupted upload displaced closer published terrain");
+        return runtime.ready_around(next) && !runtime.stats().pending_jobs;
+    });
+    check(visuals.removals == 1 && !visuals.columns.contains(partial) &&
+              runtime.stats().pressure_evictions == 1 && runtime.stats().loaded_columns == 4 &&
+              runtime.collision_ready({6, 0}) && visuals.columns.at({6, 0}).published,
+          "mandatory terrain did not reclaim the partial buffer exactly once");
+}
+
+void full_visual_warmup_under_gpu_pressure() {
+    // Clip the fixture to nine identical, dry interior columns. Five fit on the
+    // GPU. The requested visual ring needs four at an edge and seven at center.
+    const WorldDefinition definition{std::make_shared<const WaterFixture>(false, false, 11)};
+    auto bounds = definition.bounds();
+    bounds.min.x += kColumnWidth;
+    bounds.max.x -= kColumnWidth;
+    const auto columnBytes = dry_column_bytes(definition);
+    auto config = test_config();
+    config.radii = {1, 3, 5};
+    config.spawn_visual_radius = config.radii.prefetch;
+    config.gpu_bytes = 5 * columnBytes;
+    config.column_bytes = config.gpu_bytes;
+    config.upload_bytes = columnBytes / 4;
+    config.pending_columns = 3;
+    config.worker_delay = {};
+    PhysicsWorld physics;
+    FakeVisuals visuals;
+    ColumnRuntime runtime(definition, bounds, physics, &visuals, config);
+    bool partial = false;
+    const auto audit = [&] {
+        std::size_t reserved = 0;
+        for (const auto &[key, buffer] : visuals.columns) {
+            reserved += buffer.expected * sizeof(DrawVertex);
+            partial |= buffer.uploaded > 0 && buffer.uploaded < buffer.expected;
+            check(buffer.published || !runtime.resident(key), "partial column became resident");
+        }
+        const auto &stats = runtime.stats();
+        check(stats.gpu_bytes == reserved && reserved <= config.gpu_bytes &&
+                  stats.peak_gpu_bytes <= config.gpu_bytes && stats.collider_bytes == physics.section_bytes(),
+              "GPU pressure lost a staged allocation or corrupted collider accounting");
+    };
+    const auto visit = [&](int x, bool second = false) {
+        const CellCoord point{x * kColumnWidth + 8, 1, 8};
+        runtime.update_observer(point);
+        runtime.pump();
+        pump_until(runtime, [&] {
+            audit();
+            if (!runtime.ready_around(point))
+                return false;
+            for (int i = std::max(1, x - 1); i <= std::min(9, x + 1); ++i)
+                check(runtime.collision_ready({i, 0}), "visual pressure released nearby collision");
+            if (x == 1 || x == 9)
+                check(runtime.resident({x == 1 ? 4 : 6, 0}), "clipped visual warmup did not recover");
+            if (second && (!runtime.collision_ready({8, 0}) || !runtime.collision_ready({9, 0})))
+                return false;
+            return runtime.stats().pending_jobs == 0;
+        });
+        if (!second && x == 5)
+            for (int i = 3; i <= 7; ++i)
+                check(runtime.resident({i, 0}), "distant detail displaced closer terrain");
+        const auto builds = runtime.stats().accepted_results;
+        for (int i = 0; i < 10; ++i) {
+            runtime.pump();
+            audit();
+            check(!second || (runtime.collision_ready({8, 0}) && runtime.collision_ready({9, 0})),
+                  "visual warmup displaced the second observer's collision");
+            check(runtime.stats().pending_jobs == 0 && runtime.stats().accepted_results == builds,
+                  "deferred visual ring rebuilt while stationary");
+        }
+    };
+    visit(1);
+    visit(5);
+    runtime.set_additional_observers(std::array{ColumnCoord{9, 0}});
+    visit(5, true);
+    runtime.set_additional_observers({});
+    visit(9);
+    visit(5);
+    visit(1);
+    check(partial && runtime.stats().peak_gpu_bytes == config.gpu_bytes && visuals.removals > 0,
+          "fixture did not exercise partial uploads at the hard GPU limit");
+}
+
+void liquid_rendering_follows_contact() {
+    const auto contacts = [](bool motion, bool curtain) {
+        const WorldDefinition fixture{std::make_shared<const WaterFixture>(motion, curtain)};
+        return build_column(fixture, {0,0}).liquidContactCount;
+    };
+    check(contacts(true, true) > 0 && contacts(true, false) == 0 && contacts(false, true) == 0,
+          "only an animated static waterfall touching an open pool emits splash rings");
+    const auto scene = std::make_shared<const WaterFixture>(true);
+    auto config = test_config();
+    config.worker_delay = {};
+    WorldPlay play{WorldDefinition{scene}, nullptr, config, {}, scene->bounds()};
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!play.ready()) {
+        check(std::chrono::steady_clock::now() < deadline, "animated waterfall failed to stream");
+        play.pump();
+        std::this_thread::sleep_for(1ms);
+    }
+    const auto settle = [&] {
+        for (int i = 0; i < 1800 && play.terrain().stats().liquid_frontier; ++i)
+            play.tick({});
+        check(!play.terrain().stats().liquid_frontier, "animated fixture exhausted its budget");
+    };
+    settle();
+    std::vector<DrawVertex> wet, dry;
+    play.terrain().append_liquid_vertices(wet, 1.2);
+    check(std::ranges::any_of(wet, [](const DrawVertex &v) { return v.normal.y == -.75F; }),
+          "live falling sides carry a vertical current tag");
+    check(std::ranges::any_of(wet, [](const DrawVertex &v) {
+              return v.normal.y > .9F && v.normal.y < 1.F && v.normal.x > .5F;
+          }), "live supported flow carries downstream direction and turbulence");
+    const auto spray = [](const DrawVertex &v) {
+        return v.normal == kEmissiveWorldNormal && v.position.y < 3.5F;
+    };
+    check(std::ranges::count_if(wet, spray) >= 8 * 6 + 4 * 36, "rings and spray at the wet landing");
+    constexpr std::array gate{CellCoord{8,20,8}};
+    check(play.set_liquid_gates(gate), "close gate above the impact point");
+    settle();
+    play.terrain().append_liquid_vertices(dry, 1.2);
+    check(std::ranges::none_of(dry, spray), "impact foam disappears when the lower shaft dries");
+}
 
 void falling_contact_gate_and_pool_are_distinct() {
     const auto scene = std::make_shared<const WaterFixture>();
@@ -435,6 +711,12 @@ void falling_contact_gate_and_pool_are_distinct() {
     const auto before = play.terrain().stats();
     const auto fall = play.terrain().liquid_sample(shaft);
     const auto bath = play.terrain().liquid_sample(pool);
+    const auto surface = play.terrain().liquid_surface(pool);
+    check(surface.supported() && surface.current.y == 0.F &&
+          std::abs(surface.height - pool.y - bath.pooled_depth) < .0001F &&
+          !play.terrain().liquid_surface(shaft).supported() &&
+          play.terrain().liquid_surface(landing).supported() &&
+          !play.terrain().liquid_surface({-1.e8F,0,0}).available, "resident surface queries");
     check(fall.kind == LiquidKind::falling && fall.wet() && fall.pooled_depth == 0 &&
               fall.direction.y == -1.F && play.terrain().liquid_depth(shaft) > 3.F,
           "tall falling curtain must be wet without becoming pooled water");
@@ -528,9 +810,15 @@ int main() {
         stale_and_retry();
         laboratory_packs_all_visual_columns();
         spawn_waits_for_visual_ring();
+        optional_detail_yields_to_movement();
+        adaptive_terrain_budget();
+        rejected_buffer_reclaims_detail();
+        partial_upload_yields_to_nearby_collision();
+        full_visual_warmup_under_gpu_pressure();
         inlet_survives_streaming_and_replays();
         creek_mesh_and_flecks_follow_wet_terrain();
         falling_contact_gate_and_pool_are_distinct();
+        liquid_rendering_follows_contact();
         guard_preserves_vertical_motion();
         return 0;
     } catch (const std::exception &error) {

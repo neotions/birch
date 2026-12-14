@@ -5,6 +5,14 @@
 namespace birch::app {
 
 inline constexpr float statusHudHeight = 34.F;
+inline constexpr float settingsStep = 33.F;
+inline constexpr int mouseSensitivityRow = 15, stickSensitivityRow = 16;
+inline constexpr int antialiasingRow = 17, showCoordinatesRow = 18, showGameTimeRow = 19;
+inline constexpr int settingRows = 22, cavernHandednessRow = settingRows, heldDetailsRow = settingRows+1;
+inline constexpr int controlsRow = heldDetailsRow + 1;
+inline constexpr int setting_rows(bool standalone, bool controls = false) noexcept {
+    return settingRows + (standalone ? 2 + static_cast<int>(controls) : 0);
+}
 
 // One geometry model for drawing and hit testing. Use drawable pixels here;
 // mouse coordinates are converted from SDL window units at the call site.

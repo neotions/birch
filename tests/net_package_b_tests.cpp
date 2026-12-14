@@ -46,6 +46,28 @@ TEST(BirchNetPackageB, GuestInviteEnforcesValidityUsesAndExpiry) {
     EXPECT_EQ(sched.admit_guest(expiring.token, "Late", 103).status, AdmitStatus::rejected_expired_invite);
 }
 
+TEST(BirchNetPackageB, ReclaimsExpiredInvitesAndDetachedSessionsAcrossThousandsOfJoins) {
+    SessionScheduler scheduler(VisitId{1, 1});
+    const auto initial = scheduler.issue_invite();
+    const auto first = scheduler.admit_guest(initial.token, "Scout", 1);
+    ASSERT_TRUE(first.grant);
+    ASSERT_TRUE(scheduler.detach_permanent(first.grant->session));
+    const auto unredeemed = scheduler.issue_invite(1, 0);
+    for (unsigned i = 0; i < 4100; ++i) {
+        const auto invite = scheduler.issue_invite(1, 1);
+        const auto admitted = scheduler.admit_guest(invite.token, "Scout", 2 + i);
+        ASSERT_TRUE(admitted.grant) << i;
+        ASSERT_TRUE(scheduler.mark_disconnected(admitted.grant->session, 0));
+        (void)scheduler.step_host_tick();
+        (void)scheduler.step_host_tick();
+        ASSERT_EQ(scheduler.session_lifecycle(admitted.grant->session), SessionLifecycle::detached);
+    }
+    EXPECT_EQ(scheduler.admit_guest(initial.token, "Stale", 100).status, AdmitStatus::rejected_invalid_invite);
+    EXPECT_EQ(scheduler.admit_guest(unredeemed.token, "Stale", 100).status, AdmitStatus::rejected_invalid_invite);
+    EXPECT_FALSE(scheduler.session_lifecycle(first.grant->session));
+    EXPECT_TRUE(scheduler.admit_guest(scheduler.issue_invite().token, "Returning", 10000).grant);
+}
+
 TEST(BirchNetPackageB, RotatingResumeRejectsTakeoverPreservesReceiptsAndBlocksStaleController) {
     SessionScheduler sched(VisitId{1, 1});
     unsigned mutations = 0;

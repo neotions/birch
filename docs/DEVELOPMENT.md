@@ -33,7 +33,7 @@ session without permission.
 | Authored terrain and world rules | [Birch Demo](../games/birch_demo) and the pack registration in [world_packs.hpp](../games/birch_demo/world_packs.hpp) |
 | Column selection and lifetimes | [Stream policy](../engine/src/chunk_streamer.cpp) and [owner-thread runtime](../engine/src/column_runtime.cpp) |
 | Run-loop, trace and controls | [Native host](../app/world_main.cpp), [WorldTrace](../app/world_trace.hpp) and [playtest guide](NATIVE_WORLD_PLAYTEST.md) |
-| Shared UI | [Engine components](../engine/include/birch/ui_components.hpp) and [style](../engine/include/birch/ui_style.hpp) |
+| Shared UI | [Engine components](../engine/include/birch/ui_components.hpp), [Loot Panel](../engine/include/birch/loot_panel.hpp) and [style](../engine/include/birch/ui_style.hpp) |
 
 ### Built-in UI components
 
@@ -48,6 +48,10 @@ if (auto request = bar.activate(slots, mappedSlot, {hasFocus, repeatedKey}))
 ```
 
 Use `BagView` for an item and optional meter, and `MapView` for game-sampled tiles, a player heading, and markers. The host maps keys and pointer events to components. Selection and scrolling have no gameplay effect by themselves. Commands identify an offered action. The game checks current ownership and emits `ItemUsed` once after a successful use.
+
+Use [`birch::ui::LootPanel`](../engine/include/birch/loot_panel.hpp) to let a player inspect a container before taking anything. Keep one panel per open container. Pass a `LootView` with up to eight borrowed `LootRow` entries, each with a unique, stable ID, label, quantity and enabled flag. Keep the rows and their strings alive for each call. The optional icon callback draws the game's art. Use `move` for selection and `click` or `activate` for an action. A `LootResult` requests one row, all eligible rows or close. Only the game can change the inventory.
+
+Dangerous Cavern's [loot window](../games/dangerous_cavern/loot_window.hpp) sends the requested row with the offer serial and waits for the next authoritative view. [The game rules](../games/dangerous_cavern/trail_rewards.hpp) check the actor, container, reach, line of sight and capacity again before transferring loot. Keep the remaining rows on the host so closing the window or reconnecting cannot reroll rewards.
 
 `WorldDefinition` supplies authored content. `WorldPlay` owns the live session, inventory, attributes, and event queue. The native World host's `worldUiVisibility` table selects panels per demo without changing the session or its rules. A game can place a known item through `WorldPlay::place_item` even when its world definition places none and its UI is hidden. The browser playtest keeps its existing HUD.
 
@@ -174,6 +178,23 @@ extracts hash-verified development/QA packages into `.tools/sysroot`. It require
 `dpkg-deb` but no root and runs no package maintainer scripts. Do not use that
 Debian prefix on older or incompatible distributions. `--software` explicitly
 selects its Lavapipe driver; otherwise the native GPU selection is retained.
+
+### Linux dedicated campaign
+
+Use Ubuntu 24.04 x86-64 with GCC 13, Ninja, CMake 3.25 or newer and Go 1.24 or newer. The dedicated build needs Jolt, Lua, sol2, yaml-cpp and GTest when testing. It configures without SDL or graphics development packages. The port is qualified independently of the Windows itch release.
+
+```sh
+cmake -S . -B build/linux-dedicated -G Ninja \
+  -DBIRCH_DEDICATED_SERVER=ON -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+  -DBIRCH_CAVERN_APPROVED_PACKS=/path/to/approved/windows/world-packs
+cmake --build build/linux-dedicated --parallel 4 --target \
+  dangerous_cavern_host net_package_b_tests cavern_campaign_network_tests
+ctest --test-dir build/linux-dedicated --output-on-failure
+python3 scripts/package-cavern-linux.py --build build/linux-dedicated \
+  --approved-packs /path/to/approved/windows/world-packs --out artifacts/cavern-linux
+```
+
+Omit the approved pack option to bake test fixtures locally. A release package checks both staged hashes against the supplied approved directory. Keep the archive private. Extract a fresh candidate and run `python3 scripts/smoke-cavern-linux.py` with the path to that directory. Follow the [Linux hosting guide](../games/dangerous_cavern/HOSTING_LINUX.md) for an isolated Windows join and a restart.
 
 ## 2. Bootstrap and offline replay
 

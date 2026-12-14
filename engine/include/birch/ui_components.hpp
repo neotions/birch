@@ -194,6 +194,9 @@ class ActionBar {
     explicit ActionBar(std::size_t count = defaultSlots);
     [[nodiscard]] std::size_t slot_count() const noexcept { return count_; }
     [[nodiscard]] std::size_t selected_slot() const noexcept { return selected_; }
+    // Outer edge of the visible card. Other HUD elements can dock without
+    // duplicating the slot, padding and minimum viewport calculations.
+    [[nodiscard]] std::optional<float> top(Viewport viewport, float bottomInset = 14.F) const noexcept;
     void move_selection(int step, Press press = {}, std::span<const ActionSlotView> slots = {});
     [[nodiscard]] std::optional<ActivateAction> click(Viewport viewport, std::span<const ActionSlotView> slots,
                                                        Vec3 pointer, float bottomInset = 14.F, Press press = {});
@@ -205,6 +208,10 @@ class ActionBar {
 
   private:
     std::size_t count_, selected_{};
+    std::array<std::size_t,maxSlots> order_{};
+  public:
+    // Physical keys and wheel positions map to stable logical actions.
+    bool set_order(std::span<const std::size_t> order);
 };
 
 struct AbilityBadgeView {

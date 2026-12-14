@@ -55,6 +55,9 @@ bool WorldPlay::register_world_item(WorldItemDefinition definition) {
         definition.pickupHalf.y <= 0.F || definition.pickupHalf.z <= 0.F ||
         (definition.light && !definition.emitter) ||
         (definition.releasePrimary && definition.repeatPrimary) ||
+        !definition.stackLimit ||
+        (definition.stackLimit > 1 && (definition.equipmentSlots || definition.emitter ||
+                                       definition.tick || definition.stow || !definition.schema->entries().empty())) ||
         (definition.equipmentSlots & ~allEquipmentSlots) != 0U)
         return false;
     auto id = definition.id;
@@ -63,8 +66,12 @@ bool WorldPlay::register_world_item(WorldItemDefinition definition) {
 
 std::optional<EntityHandle> WorldPlay::spawn_world_item(std::string_view id, Vec3 position) {
     const auto definition = worldItemDefinitions_.find(id);
-    if (definition == worldItemDefinitions_.end() || !finite(position) ||
-        std::abs(position.x) > 100000.F || std::abs(position.y) > 100000.F ||
+    return definition != worldItemDefinitions_.end() && definition->second.stackLimit == 1
+        ? create_world_item(definition->second, position) : std::nullopt;
+}
+
+std::optional<EntityHandle> WorldPlay::create_world_item(const WorldItemDefinition &definition, Vec3 position) {
+    if (!finite(position) || std::abs(position.x) > 100000.F || std::abs(position.y) > 100000.F ||
         std::abs(position.z) > 100000.F)
         return {};
     const auto bounds = definition_.bounds();
@@ -78,8 +85,8 @@ std::optional<EntityHandle> WorldPlay::spawn_world_item(std::string_view id, Vec
         return {};
     const auto handle = entities_.spawn({position});
     try {
-        auto &item = worldItems_.try_emplace(handle, definition->second).first->second;
-        if (definition->second.emitter && !lightEmitters_.attach(handle, projected_item_light(item))) {
+        auto &item = worldItems_.try_emplace(handle, definition).first->second;
+        if (definition.emitter && !lightEmitters_.attach(handle, projected_item_light(item))) {
             worldItems_.erase(handle);
             entities_.destroy(handle);
             return {};
@@ -98,6 +105,12 @@ std::optional<EntityHandle> WorldPlay::grant_world_item(std::string_view id) {
 }
 
 std::optional<EntityHandle> WorldPlay::grant_world_item(EntityHandle actor, std::string_view id) {
+    if (const auto definition = worldItemDefinitions_.find(id);
+        definition != worldItemDefinitions_.end() && definition->second.stackLimit > 1) {
+        const std::array change{ItemStackChange{id, 1}};
+        return change_world_item_stacks(actor, change)
+            ? std::optional{world_item_request(actor, id)->item} : std::nullopt;
+    }
     const auto *entity = entities_.get(actor);
     if (!ready() || !entity || entity_dead(actor) ||
         (actor == player_ ? playerTransferredOut_ : !gameActors_.contains(actor)) ||
@@ -123,12 +136,101 @@ std::vector<OwnedWorldItem> WorldPlay::owned_world_items(EntityHandle actor) con
         return result;
     for (const auto &[handle, item] : worldItems_)
         if (item.owner == actor && entities_.alive(handle))
-            result.push_back({handle, item.definition.id});
+            result.push_back({handle, item.definition.id, item.quantity});
     return result;
 }
 
 std::vector<OwnedWorldItem> WorldPlay::owned_world_items() const {
     return owned_world_items(player_);
+}
+
+unsigned WorldPlay::world_item_stack(EntityHandle actor, std::string_view id) const noexcept {
+    const auto definition = worldItemDefinitions_.find(id);
+    if (definition == worldItemDefinitions_.end() || definition->second.stackLimit == 1)
+        return 0;
+    const auto stack = world_item_request(actor, id);
+    return stack ? worldItems_.find(stack->item)->second.quantity : 0U;
+}
+
+bool WorldPlay::change_world_item_stacks(EntityHandle actor, std::span<const ItemStackChange> changes) {
+    const auto *entity = entities_.get(actor);
+    if (!ready() || !entity || entity_dead(actor) ||
+        (actor == player_ ? playerTransferredOut_ : !gameActors_.contains(actor)) ||
+        changes.empty() || changes.size() > 8)
+        return false;
+    const auto position = entity->position;
+    struct Change {
+        const WorldItemDefinition *definition{};
+        std::optional<EntityHandle> handle;
+        std::uint8_t quantity{};
+        bool created{};
+    };
+    std::array<Change, 8> plan{};
+    auto pending = std::span{plan}.first(changes.size());
+    std::size_t slots{};
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        const auto [id, delta] = changes[i];
+        const auto definition = worldItemDefinitions_.find(id);
+        if (!delta || definition == worldItemDefinitions_.end() || definition->second.stackLimit <= 1 ||
+            std::ranges::find(pending.first(i), &definition->second, &Change::definition) != pending.first(i).end())
+            return false;
+        const auto current = world_item_request(actor, id);
+        const int quantity = current ? worldItems_.at(current->item).quantity : 0;
+        if (delta < -quantity || delta > definition->second.stackLimit - quantity)
+            return false;
+        pending[i] = {&definition->second, current ? std::optional{current->item} : std::nullopt,
+                      static_cast<std::uint8_t>(quantity + delta), false};
+        if (!current)
+            ++slots;
+    }
+    if (slots > entities_.capacity_ - entities_.slots_.size() + entities_.free_.size())
+        return false;
+    const auto rollback = [&] {
+        for (const auto &entry : pending)
+            if (entry.created)
+                (void)destroy_world_item(*entry.handle);
+    };
+    try {
+        for (auto &entry : pending) {
+            if (entry.handle)
+                continue;
+            entry.handle = create_world_item(*entry.definition, position);
+            if (!entry.handle) {
+                rollback();
+                return false;
+            }
+            entry.created = true;
+        }
+    } catch (...) {
+        rollback();
+        throw;
+    }
+    // Every required entity exists. Commit without invoking item actions.
+    for (const auto &entry : pending) {
+        if (!entry.quantity) {
+            (void)destroy_world_item(*entry.handle);
+            continue;
+        }
+        auto &item = worldItems_.at(*entry.handle);
+        item.quantity = entry.quantity;
+        item.owner = actor;
+    }
+    return true;
+}
+
+bool WorldPlay::transfer_world_item_stack(EntityHandle from, EntityHandle to,
+                                          std::string_view id, unsigned quantity) {
+    if (from == to || !quantity || quantity > world_item_stack(from, id))
+        return false;
+    const auto source = world_item_request(from, id)->item;
+    const std::array grant{ItemStackChange{id, static_cast<int>(quantity)}};
+    if (!change_world_item_stacks(to, grant))
+        return false;
+    auto &item = worldItems_.at(source);
+    item.quantity -= static_cast<std::uint8_t>(quantity);
+    if (!item.quantity)
+        (void)destroy_world_item(source);
+    return true;
 }
 
 std::vector<WorldItemPickupView> WorldPlay::world_item_pickups() const {
@@ -598,6 +700,12 @@ std::optional<EntityHandle> WorldPlay::launch_projectile(GameProjectile spec,
     } catch (const std::length_error &) {
         return {};
     }
+}
+
+bool WorldPlay::cancel_projectile(EntityHandle handle) {
+    if (!projectiles_.erase(handle))
+        return false;
+    return entities_.destroy(handle);
 }
 
 std::vector<GameProjectileView> WorldPlay::game_projectiles() const {

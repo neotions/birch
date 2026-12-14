@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dangerous Cavern · Dialogue &amp; Objectives · Design study</title>
+<style>
+@font-face{font-family:Brook;src:url("../web/fonts/atkinson-hyperlegible-next.ttf") format("truetype");font-weight:100 900}
+:root{color-scheme:dark;--mint:#98ebcf;--light:#f3f8f9;--dim:#c1d1d8;--line:#accfd530;--ink:#0d1a21;--base:clamp(15px,min(1.45vw,2.36vh),25px)}
+*{box-sizing:border-box}
+body{margin:0;background:#071016;color:var(--light);font:470 var(--base)/1.32 Brook,Segoe UI,sans-serif}
+main{position:relative;isolation:isolate;height:100svh;overflow:auto}
+#scene,#shade{position:fixed;inset:0;pointer-events:none;z-index:-2}
+#scene{background-size:cover;background-position:center 39%;background-color:#243743}
+#shade{z-index:-1;background:linear-gradient(#09111859,transparent 22%,transparent 45%,#030a10b0),radial-gradient(ellipse at 50% 37%,transparent 27%,#0a111628 62%,#04101872)}
+#view{min-height:100%;display:flex;padding:3.7vh 4vw;flex-direction:column}
+button{display:inline-flex;align-items:center;justify-content:center;gap:.56em;font:inherit;font-weight:650;cursor:pointer;background:none;color:var(--light);padding:0;border:none;border-radius:.32em;white-space:nowrap}
+button:hover{color:#fff;background:#c5f5ff19}
+button:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font-weight:690;line-height:1.09;letter-spacing:-.022em}
+p{line-height:1.37;text-wrap:pretty}
+svg{display:block;flex:none;width:1.2em;height:1.2em}
+kbd{display:inline-grid;place-items:center;font:610 .83em/1 Brook,sans-serif;min-width:1.78em;height:1.8em;padding:0 .34em;background:#ffffff0a;border:1px solid #d5e7ef5e;border-radius:.22em;box-shadow:0 .12em 0 #ffffff1a}
+.eyebrow{font-size:.78em;font-weight:730;letter-spacing:.115em;text-transform:uppercase;color:var(--mint)}
+.row,.actions,.person,.prize,.titleline,.controls{display:flex;align-items:center;gap:.8em}
+.frame{position:relative;border:1px solid #b2d6d858;background:linear-gradient(108deg,#132830fa,#0c1820fc 69%);box-shadow:0 .7em 2em #0005,inset 0 1px #d7fdfa12;border-radius:.58em}
+.actions{justify-content:space-between;margin-top:1.12em;border-top:1px solid var(--line);padding-top:.93em}
+.btn{padding:.63em 1.1em;min-height:2.65em}
+.btn.quiet{color:#d0dbe1;padding-inline:.48em}
+.btn.primary{background:#a4ead6;color:#0b2828;box-shadow:inset 0 1px #effffe99,0 .14em 0 #3e7a71}
+.btn.primary:hover{background:#c3fbe5}
+.primary kbd{background:#0d3e3b15;border-color:#10373368;box-shadow:0 .1em 0 #14493833}
+.btn.alt{border:1px solid #adc5cf69;background:#99d7e00b}
+.btn.alt:hover,.btn.quiet:hover{background:#99d7e01c}
+.btn svg{width:1em;height:1em}
+.dialogue{width:min(90%,52em);margin:auto auto 1.5vh;padding:1.36em 1.68em 1.12em;background:linear-gradient(115deg,#11252bf7,#0b171ffb 68%);border-color:#b8eee85c}
+.dialogue:before{position:absolute;content:"";height:3px;background:linear-gradient(90deg,var(--mint),#5abba98c 45%,transparent);left:1.72em;top:-2px;width:54%}
+.speaker{font-size:1.68em;color:var(--mint)}
+.role{color:#cfdbdf;font-size:.96em;font-weight:490;border-left:1px solid #c2dcdc51;padding-left:.88em}
+.dialogue p{font-size:clamp(21px,min(2vw,3.35vh),33px);font-weight:490;margin-top:.55em;max-width:97%;line-height:1.32;letter-spacing:.003em}
+.pager{margin-left:auto;display:flex;gap:.38em}
+.pager i{height:.38em;width:.38em;background:#56717c;transform:rotate(45deg)}
+.pager i.on{background:var(--mint)}
+.dialogue .actions{padding-top:.79em;margin-top:1em}
+.dialogue .actions .btn.primary{font-size:1.025em;min-width:9em}
+.dialogue .actions .btn.primary svg{width:1.1em;height:1.1em}
+body[data-mode="offer"] #shade{background:linear-gradient(90deg,transparent 25%,#04101830 42%,#040c14c9 100%),linear-gradient(#080f1628,transparent 45%,#070e195e)}
+.offer{width:min(35em,49%);margin:auto 4vw auto auto;overflow:hidden;background:#0d1d24}
+.banner{position:relative;isolation:isolate;min-height:8.5em;background-color:#142733;background-size:cover;background-position:center;display:flex;flex-direction:column;justify-content:flex-end;gap:.45em;padding:1.25em 1.58em}
+.banner:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(0deg,#0d1d24 0%,#0d1d2499 49%,#0d1d2414),linear-gradient(90deg,#071a23aa,transparent 93%)}
+.banner .eyebrow{display:flex;align-items:center;gap:.65em;color:#bcf5e2;text-shadow:0 1px 3px #01100e}
+.banner h1{font-size:2.1em;text-shadow:0 .07em .23em #020d1399}
+.offer .details{padding:.18em 1.58em 1.18em}
+.offer p{font-size:1.13em;line-height:1.39}
+.prize{border:1px solid #a0d0d122;border-radius:.36em;background:linear-gradient(115deg,#24453f90,#1c303862);padding:.8em 1.02em;gap:1em;margin-top:1.25em}
+.prize strong{font-size:1.04em;font-weight:630;display:block;margin-top:.23em}
+.prize svg{width:3.8em;height:3.3em}
+.prize em{display:block;font-size:.93em;font-style:normal;color:#cadad7}
+.reward .prize{margin-top:1em}
+body[data-mode=journal] #scene{filter:blur(4px)}
+body[data-mode=journal] #shade{background:#0311179e}
+.journal{width:min(93vw,63em);margin:auto;display:grid;grid-template-columns:34% 66%;background:#101e26fa;overflow:hidden}
+.journal header{grid-column:span 2;display:flex;align-items:center;border-bottom:1px solid var(--line);padding:0 1.34em;gap:1.2em;background:#0b171ecc}
+.journal header b{font-weight:580;color:var(--dim);display:flex;align-items:center;gap:.52em;padding:1.07em .7em;position:relative}
+.journal header b.active{color:var(--mint)}
+.active:after{content:"";position:absolute;inset:auto 0 -1px;height:.18em;background:var(--mint)}
+.close{margin-left:auto;color:#c7d3d7;font-size:.92em;padding:.4em}
+.journal aside{border-right:1px solid var(--line);padding:1.22em .81em;background:#0b151c50}
+.journal aside h3{padding:.28em .69em .87em;color:#9fb4c1}
+.journal aside h3:not(:first-child){margin-top:1.4em;padding-top:1.4em;border-top:1px solid var(--line)}
+.quest{width:100%;gap:.7em;justify-content:start;text-align:left;padding:.9em .8em;border:1px solid transparent}
+.quest+.quest{margin-top:.26em}
+.quest.chosen{background:#22403f;border-color:#8dddcf7a}
+.quest .symbol{color:#91adaf;font-size:1.2em;display:flex}
+.quest.chosen .symbol,.pin{color:var(--mint)}
+.pin{margin-left:auto}
+.quest strong{font-weight:630;font-size:1.04em;line-height:1.23}
+.quest small{display:block;color:#bdcfd7;font-size:.84em;font-weight:450;margin-top:.15em}
+.entry{background:#0d1d24}
+.entry .banner{min-height:8.1em}
+.entry .banner .eyebrow{color:#dcf5ee}
+.entry .copy{padding:.35em 1.6em 1.28em}
+.entry .current{font-size:1.31em;margin:.35em 0 .3em;line-height:1.16}
+.entry p{font-size:1.02em;color:#e2ebef}
+.entry .found{display:flex;align-items:baseline;gap:.5em;margin-top:.57em;color:#c3d6d9;font-size:.94em}
+.found svg{color:var(--mint);align-self:center}
+.entry .prize{font-size:.95em;margin-top:1em}
+.entry .prize em{display:none}
+body[data-lore=true]{--mint:#d2b7ff}
+body[data-mode=lore] #scene{background-position:center bottom}
+body[data-mode=lore] .frame{background:linear-gradient(108deg,#211f34f7,#111425fa 66%);border-color:#d5bff54d}
+body[data-mode=lore] .primary{background:#e0ceff;box-shadow:0 2px 0 #8372a6;color:#221930}
+body[data-mode=lore] .primary:hover{background:#f0e5ff}
+body[data-mode=lore] .dialogue:before{background:linear-gradient(90deg,#d9baff,transparent)}
+body[data-mode=journal] #demo{top:.3em}
+body[data-mode=journal]:has(#demo:not([hidden])) #view{padding-top:max(3.7vh,3em)}
+#demo[open] nav{max-height:calc(100svh - 4.5em);overflow:auto}
+@media(max-height:600px){body[data-mode=journal] #demo summary{font-size:12px;padding:.4em .63em}}
+@media(max-width:480px){.actions{flex-wrap:wrap}.actions .primary{margin-left:auto}}
+.entry .actions{border-top:none;padding:0;margin-top:1em}
+.entry .actions>span{color:#bdcfd7;font-size:.9em}
+.entry .btn{padding:.55em .86em}
+body[data-mode=field] #shade{background:linear-gradient(180deg,#03132235,transparent 37%)}
+.tracker{align-self:flex-start;padding:1em 1.2em;max-width:23em;background:linear-gradient(110deg,#091920f5,#0c171fe3);border:1px solid #e7fffa45;border-left:.22em solid var(--mint);border-radius:.3em}
+.tracker .titleline{gap:.6em}
+.tracker h2{font-size:1.38em}
+.tracker .titleline svg{color:var(--mint)}
+.tracker p{font-size:1.05em;margin:.43em 0 .55em;max-width:20em}
+.tracker button{color:#c0dbde;font-size:.91em;padding:.2em 0}
+.reticle{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);height:1em;width:1em;filter:drop-shadow(0px 1px 1px #0009)}
+.reticle:before,.reticle:after{content:"";position:absolute;top:50%;left:50%;height:2px;width:.75em;transform:translate(-50%,-50%);background:white}
+.reticle:after{transform:translate(-50%,-50%) rotate(90deg)}
+#demo{position:fixed;top:.8em;left:.75em;z-index:2}
+#demo summary{cursor:pointer;list-style:none;padding:.52em .78em;background:#101c24ca;border:1px solid #ffffff33;display:flex;align-items:center;gap:.55em;border-radius:.32em;font-size:14px}
+#demo nav{background:#101d24;padding:.5em .72em;box-shadow:0 1em 3em #0008;border:1px solid #84969a5e;border-radius:.36em;margin-top:.44em}
+nav a{display:block;padding:.46em .7em;color:white;text-decoration:none;font-size:15px}
+nav a:hover{color:var(--mint);background:#1b3737}
+nav small{color:#afc3ce;display:block;padding:.42em .7em}
+body[data-mode=field] #demo{left:auto;right:.75em}
+@media(max-height:600px) and (min-width:721px){
+ :root{--base:16px}
+ #view{padding:2.8vh 3vw}
+ .dialogue{width:min(89%,51em);padding:1.05em 1.38em .9em;margin-bottom:1.8vh}
+ .dialogue p{margin-top:.43em;font-size:21px}
+ .dialogue .actions,.actions{margin-top:.72em;padding-top:.65em}
+ .offer{margin-right:2.3vw;width:min(50%,31em)}
+ .offer .banner{min-height:7.5em;padding:1em 1.3em}
+ .offer .details{padding:.25em 1.3em 1em}
+ .prize{margin-top:.85em;padding:.68em .84em}
+ .journal{font-size:clamp(14px,3.01vh,16px);width:min(93vw,62em)}
+ .journal header b{padding:.7em}
+ .journal aside{padding:.9em .8em}
+ .entry .banner{min-height:6.15em;padding:.84em 1.4em}
+ .entry .copy{padding:.36em 1.4em 1em}
+ .entry .actions{margin-top:.77em}
+ .entry .prize{margin-top:.8em;padding:.5em .9em}
+ .entry .prize svg{height:3em}
+ .quest{padding:.74em .58em}
+}
+@media(max-width:930px) and (min-width:721px){
+ .journal{grid-template-columns:33% 67%;font-size:14.5px}
+ .journal aside{padding:.9em .45em}
+ .quest{padding:.75em .48em;gap:.42em}
+ .offer{width:53%;margin-right:1vw;font-size:15px}
+ .offer .details{padding:0 1.04em 1em}
+ .offer .btn{padding:.6em .7em}
+}
+@media(max-width:720px){
+ #view{padding:2.5vh 3vw}
+ .dialogue,.offer{width:100%;margin:auto 0 0;padding:1em}
+ .offer{margin-top:max(27vh,8em);padding:0}
+ .offer .banner,.entry .banner{min-height:7em;padding:1em 1.1em}
+ .offer .details,.entry .copy{padding:0 1.1em 1em}
+ .dialogue p{font-size:1.24em}
+ .speaker{font-size:1.48em}
+ .actions{gap:.4em}
+ .btn{font-size:.95em;padding:.53em .68em}
+ .dialogue .actions .btn.primary{font-size:.95em}
+ .role{font-size:.85em}
+ .pager{display:none}
+ .journal{display:block;width:100%;margin-top:2.6em}
+ .journal header{padding:.2em .75em;gap:.55em}
+ .journal header b{padding:.7em .12em}
+ .journal header b svg,.close kbd,.journal aside h3,.entry .actions>span{display:none}
+ .journal aside{display:flex;flex-flow:row wrap;gap:.2em;padding:.5em .62em}
+ .quest{width:auto;font-size:.85em;padding:.4em;gap:.34em}
+ .quest+.quest{margin:0}
+ .quest small{display:none}
+ .entry .actions{justify-content:flex-end}
+ .prize{padding:.68em;gap:.62em}
+ .prize svg{width:3.35em}
+ body[data-mode=offer] #scene{background-position:23% top;background-size:auto 55vh;background-repeat:no-repeat}
+ body[data-mode=dialogue] #scene{background-position:center top;background-size:auto 72vh;background-repeat:no-repeat}
+}
+</style></head>
+<body>
+<main>
+<div id="scene"></div><div id="shade"></div>
+<details id="demo"><summary>Design preview</summary><nav></nav></details>
+<div id="view" aria-live="polite"></div>
+</main>
+<script>
+const images='images/dc-0-4-8/dialogue/'
+const scene=document.getElementById('scene'), view=document.getElementById('view'), demo=document.getElementById('demo')
+const paths={
+ scroll:'M6 18V6a3 3 0 0 0-6 0h4 M3 3h14a3 3 0 0 1 3 3v12 M6 18a3 3 0 0 0 3 3h11a3 3 0 0 1-3-3H6Z M10 8h6m-6 4h4',
+ bag:'M5 7h14l2 13H3L5 7ZM8 8V6a4 4 0 0 1 8 0v2M4 12h16M10 12v3h4v-3',
+ stats:'M3 12h4v9H3zM10 3h4v18h-4zM17 8h4v13h-4z',
+ pin:'M6 4h12v17l-6-4-6 4z',
+ next:'m8 5 7 7-7 7',
+ check:'m4 13 5 5L20 6',
+ done:'M21 11v1a9 9 0 1 1-5-8 M8 11l4 4L22 4',
+ place:'M19.5 10c0 5-7.5 11-7.5 11S4.5 15 4.5 10a7.5 7.5 0 1 1 15 0ZM14.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z',
+ quest:'M12 1 22 12 12 23 2 12Z M12 7v6m0 3v.2',
+ wave:'M1 8c3-4 7 4 11 0s8 4 11 0M1 13c3-4 7 4 11 0s8 4 11 0M1 18c3-4 7 4 11 0s8 4 11 0',
+ fish:'M3 12c3-7 10-7 15 0l4-4v8l-4-4c-5 7-12 7-15 0Zm5-1v.3M13 8l-3-3m3 11-3 3',
+ cavern:'M2 19 5 7l7-4 7 4 3 12h-6l-1-7-3-2-3 2-1 7z',
+ house:'m2 11 10-8 10 8M5 9v11h14V9M10 20v-6h4v6'
+}
+function icon(key){return '<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[key]+'"/></svg>'}
+const preview=new URLSearchParams(location.search)
+if(preview.has('clean'))demo.hidden=true
+const screens={
+ nell:'01  ·  Talk to Nell',offer:'02  ·  Quest offer',track:'03  ·  On the trail',journal:'04  ·  Objectives',
+ clue:'05  ·  Cabin clue',falls:'06  ·  At the prospect',found:'07  ·  The missing crate',turnin:'08  ·  Return the manifest',
+ reward:'09  ·  Quest complete',ned:'10  ·  Talk to Ned',knock:'11  ·  Old Knock',fish:'12  ·  The Fishery',
+ banks:'13  ·  A caught gill',rail:'14  ·  Warm iron',mystery:'15  ·  Between Two Flecks'
+}
+let tracked='water', current='', primary,secondary, journalQuest='water', stage=0
+demo.querySelector('nav').innerHTML=Object.entries(screens).map(([k,v])=>'<a href="#'+k+'" onclick="demo.open=false">'+v+'</a>').join('')+'<small>← / → Browse scenes</small>'
+function sceneAt(mode,file){document.body.dataset.mode=mode;scene.style.backgroundImage='url("'+images+file+'.png")';document.querySelector('main').scrollTop=0}
+function btn(to,label,style='primary',key='F'){return '<button class="btn '+style+'" data-action="'+to+'"><kbd>'+key+'</kbd>'+label+(style==='primary'?icon('next'):'')+'</button>'}
+function choice(to,label,back='leave',cancel='Leave'){primary=to;secondary=back;return '<div class="actions">'+btn(back,cancel,'quiet','Esc')+btn(to,label)+'</div>'}
+const npc={rail:['Warm iron','Hanging Wood','iron-rail'],nell:['Nell','Mill provisioner','nell','offer'],ned:['Ned','Fisherman','fisher','offer-ned']}
+function say(who,line,to,reply,back='leave',later='Leave'){
+ let [name,role,picture]=npc[who]
+ sceneAt(who==='rail'?'lore':'dialogue',picture)
+ return '<article class="dialogue frame"><div class="person"><h2 class="speaker">'+name+'</h2><span class="role">'+role+'</span></div><p>'+line+'</p>'+choice(to,reply,back,later)+'</article>'
+}
+// Small original voxel item studies. A shared projection keeps the bevels and edges crisp.
+function rewardIcon(id){
+ const cube=(x,y,w,h,d,c,t,s)=>'<g><path fill="'+t+'" d="M'+x+' '+y+'l'+d+' -'+d+'h'+w+'l-'+d+' '+d+'z"/><path fill="'+s+'" d="M'+(x+w)+' '+y+'l'+d+' -'+d+'v'+h+'l-'+d+' '+d+'z"/><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'"/></g>'
+ const vial=(x,y,a,b,c)=>cube(x,y+13,18,16,6,a,b,c)+cube(x+4,y+8,10,5,5,'#dce7eb','#fff','#8caab6')+cube(x+5,y+3,8,6,4,'#bd7941','#ffd78b','#82411e')+'<path d="M'+(x+3)+' '+(y+15)+'v6h3v-6z" fill="#ffffffb0"/>'
+ const star=(x,y)=>'<path d="M'+x+' '+y+'h2v3h3v2h-3v3h-2v-3h-3v-2h3z" fill="#ffffe7"/>'
+ const art={
+ water:vial(29,5,'#43d978','#9cffac','#198870')+vial(6,14,'#ee466c','#ffa19c','#a33154')+star(14,4)+star(43,38),
+ fish:'<g transform="rotate(-18 30 30)">'+cube(3,18,11,15,4,'#a66b3d','#ffc869','#735034')+cube(15,15,27,22,6,'#cb7549','#ffa572','#883d27')+cube(20,12,4,25,3,'#ffce85','#fff1ae','#c6702b')+cube(33,12,4,25,3,'#f6c883','#fff1ae','#c6702b')+'</g>'+star(5,6)+star(51,24),
+ cave:cube(11,11,24,24,10,'#8662df','#c6acff','#644cbb')+cube(18,16,11,11,4,'#ce9eff','#fff','#9973f2')+star(6,4)+star(44,33),
+ hearth:cube(10,12,27,22,7,'#bb7845','#ffe49d','#955137')+cube(9,22,29,4,6,'#e5a860','#fff4b4','#c87a4c')+star(47,33)}
+ return '<svg viewBox="0 0 56 47" aria-hidden="true">'+art[id]+'</svg>'
+}
+const Q={
+ rail:{title:'Between Two Flecks',icon:'wave',zone:'Hanging Wood',picture:'iron-rail',headline:'Find the other end of the iron',intro:'Five violet lights turned under my hand. I’ve seen that shape before, between the ribs of the Hart.',track:'Find the other end of the iron.',log:'You touched the warm rail under the inverted birches.'},
+ water:{title:'High Water',offer:'Return the manifest from Nell’s lost crate. Start at the forester’s cabin, past the Wood Troll on the Old Cut trail.',icon:'wave',who:'Nell',zone:'Birch Brook',reward:'1 coin off every potion',duration:'Permanent at Nell’s counter',picture:'cabin',headline:'Search the forester’s strongbox',intro:'Take the Old Cut trail past the Wood Troll. Look inside the cabin for a clue to Nell’s missing crate.',track:'Search the cabin past the Wood Troll on the Old Cut trail.',log:'Nell lost a crate of potions in the flood.'},
+ fish:{title:'The Fishery',offer:'Help Ned free his line from Old Knock’s gills. Start the feed hammer by his hut and follow the silverfin.',icon:'fish',who:'Ned',zone:'Knockwater Cave',reward:'Fisher’s Supper',duration:'+15% damage for one hour',picture:'fishery',headline:'Start the feed hammer',intro:'Strike the hammer beside Ned’s hut. Watch which way the silverfin turn, then open the feed chute.',track:'Start the feed hammer beside Ned’s hut.',log:'Ned’s line is caught in Old Knock’s gills.'},
+ cave:{title:'Knockwater Cave',icon:'cavern',who:'',zone:'Sunken Cathedral',picture:'falls',headline:'Find the far bank',intro:'Follow the foam behind the falls. Free the jammed timber from the other side to bridge the gap.',track:'Follow the foam behind the falls.',log:'You rolled the log aside in the Flutes.'},
+ hearth:{title:'Birch Hearth',icon:'house',who:'',zone:'Birch Brook',picture:'brook',headline:'Ready for the trail',intro:'You collected your supplies in the starter house. The road over the mill bridge leads to the west ridge.',log:'You picked up the wooden shield.',done:true}
+}
+function prize(id,done=false,compact=false){
+ const q=Q[id];if(!q.reward)return ''
+ return '<div class="prize">'+rewardIcon(id)+'<div><div class="eyebrow">'+(done?'Reward earned':'Reward')+'</div><strong>'+(compact&&id==='fish'?q.duration:q.reward)+'</strong><em>'+q.duration+'</em></div></div>'
+}
+function banner(q,label,place=false){return '<div class="banner" style="background-image:url('+images+q.picture+'.png)"><span class="eyebrow">'+icon(place?'place':q.done?'done':'scroll')+label+'</span><h1>'+q.title+'</h1></div>'}
+function completionOptions(){
+ primary=secondary='done'
+ return '<div class="actions">'+btn('complete','View journal','quiet','J')+btn('done','Continue')+'</div>'
+}
+function offer(id,done=false){
+ const q=Q[id], who=id==='water'?'nell':'ned'
+ sceneAt('offer',npc[who][3])
+ const heading=done?'Quest complete':'Quest from '+q.who
+ return '<article class="frame offer '+(done?'reward':'')+'">'+banner({...q,done,picture:done?'brook':q.picture},heading)+'<div class="details"><p>'+(done?'Nell has changed the prices at the mill. Healing Potions now cost 3 coins and Damage Potions cost 5.':q.offer)+'</p>'+prize(id,done)+(done?completionOptions():choice('accept-'+id,'Accept & track','leave','Not now'))+'</div></article>'
+}
+function goal(id){
+ if(id==='water' && stage===1)return {...Q.water,picture:'prospect',headline:'Follow the axe marks',intro:'Leave the cabin and follow the marked trees to the flooded prospect. Search the chest by the waterline.',track:'Follow the axe marks to the flooded prospect.',log:'You found a trail of axe marks at the cabin.'}
+ if(id==='water' && stage===2)return {...Q.water,picture:'falls',headline:'Search behind the falls',intro:'Follow the water out of the prospect. Look behind the waterfall for the stranded supply crate.',track:'Look behind the falls for Nell’s crate.',log:'The waterline led you out of the prospect.'}
+ if(id==='water' && stage===3)return {...Q.water,picture:'brook',headline:'Return the manifest',intro:'Bring the manifest to Nell at the mill counter in Birch Brook. She stands between the potion displays.',track:'Return the manifest to Nell at the mill.',log:'You found the manifest behind the falls.'}
+ if(id==='water' && stage===4)return {...Q.water,picture:'brook',headline:'Shipment accounted for',intro:'Nell has the manifest. Your discount applies to Healing Potions and Damage Potions at the mill.',log:'You recovered the manifest behind the falls.',done:true}
+ if(id==='fish' && stage===5)return {...Q.fish,headline:'Free the second gill',intro:'Sound the east bank stone. Dodge Old Knock’s rush, then use the stone again while his gill is caught.',track:'Sound the east bank stone, then dodge.',log:'You freed one gill on the west bank.'}
+ return Q[id]
+}
+function showField(id,hide=false){
+ sceneAt('field',id==='rail'?'iron-rail':id==='fish'?'fishery':id==='cave'?'timber':stage===1?'cabin':stage===2?'prospect':stage===3?'falls':stage===4?'counter':'brook')
+ const q=goal(id)
+ primary=q.done?'journal-current':id==='rail'?'rail':id==='cave'?'journal-current':id==='fish'?'banks':stage===1?'falls':stage===2?'found':stage===3?'turnin':'clue';secondary=id==='rail'?'rail':id==='fish'?'ned':'nell'
+ return '<div class="reticle"></div>'+(hide||q.done?'':'<section class="tracker"><div class="titleline">'+icon(q.icon)+'<h2>'+q.title+'</h2></div><p>'+q.track+'</p>'+btn('journal-current','Objectives','quiet','J')+'</section>')
+}
+function journal(id){
+ const q=goal(id)
+ sceneAt('journal',q.picture)
+ const row=k=>{
+    const entry=goal(k)
+    return '<button data-action="row-'+k+'" class="quest '+(k===id?'chosen':'')+'"><span class="symbol">'+icon(entry.done?'done':entry.icon)+'</span><span><strong>'+entry.title+'</strong><small>'+entry.zone+'</small></span>'+(tracked===k&&!entry.done?'<span class="pin">'+icon('pin')+'</span>':'')+'</button>'
+ }
+ const ids=stage===6?['rail','fish','cave','hearth']:['water','fish','cave','hearth']
+ const list=done=>ids.filter(k=>Boolean(goal(k).done)===done).map(row).join('')
+ primary=q.done?'back':'toggle'; secondary='back'
+ return '<section class="journal frame"><header><b>'+icon('bag')+'Bag</b><b>'+icon('stats')+'Stats</b><b class="active">'+icon('scroll')+'Objectives</b><button class="close" data-action="back"><kbd>Esc</kbd>Close</button></header><aside><h3 class="eyebrow">In progress</h3>'+list(false)+'<h3 class="eyebrow">Completed</h3>'+list(true)+'</aside><article class="entry">'+banner(q,q.zone+(q.who?' &nbsp; / &nbsp; '+q.who:''),true)+'<div class="copy"><div class="eyebrow">'+(q.done?'Completed':'Next step')+'</div><h2 class="current">'+q.headline+'</h2><p>'+q.intro+'</p><div class="found">'+icon('check')+q.log+'</div>'+prize(id,q.done,true)+'<div class="actions"><span>↑ ↓ &nbsp; Select quest</span>'+(q.done?btn('back','Close','alt','Esc'):btn('toggle',tracked===id?'Stop tracking':'Track quest',tracked===id?'alt':'primary'))+'</div></div></article></section>'
+}
+function render(key){
+ current=key
+ document.body.dataset.lore=String(key==='rail'||key==='mystery'||(key==='journal-current'&&journalQuest==='rail'))
+  if(key==='nell'||key==='offer'||key==='knock'||key==='ned'||key==='fish'||key==='track'||key==='journal')stage=0
+ if(key==='clue')stage=1
+ if(key==='falls')stage=2
+ if(key==='found'||key==='turnin')stage=3
+ if(key==='complete'||key==='reward'||key==='done')stage=4
+ if(key==='banks')stage=5
+ if(key==='rail'||key==='mystery'){stage=6;journalQuest='rail';tracked=key==='rail'?'':'rail'}
+ if(['journal','track','clue','found','falls','turnin'].includes(key))journalQuest=tracked='water'
+ if(key==='banks')journalQuest=tracked='fish'
+ if(['turnin','reward','done'].includes(key))journalQuest='water'
+ if(key==='complete'){journalQuest='water';if(tracked==='water')tracked=''}
+ const screens={
+ nell:()=>say('nell','Last night the brook took a whole crate of potions. This morning the forester found a bottle by his door.','offer','Where’s his cabin?'),
+ offer:()=>offer('water'),
+ ned:()=>say('ned','Hear that? I knock twice. He knocks twice. Now he’s only knocking once, and my line’s gone tight.','knock','What’s down there?'),
+ knock:()=>say('ned','Old Knock. My line’s caught in his gills. I’d cut it, but he’d still be dragging a hook through the dark.','fish','How can I help?'),
+ rail:()=>say('rail','You lift your hand from the warm iron. Five violet lights stay behind, one under each fingertip.','mystery','Read journal','active-field','Step back'),
+ mystery:()=>journal('rail'),
+ fish:()=>offer('fish'),
+ banks:()=>say('ned','That’s the west line loose. Sound the stone on the east bank. Wait for him to rush you, then step aside.','journal-current','See next step','back','Leave'),
+ turnin:()=>say('nell','You found my manifest! Let me see… Six red, six green. I’ll take a coin off every bottle you buy.','reward','Hand it over','back','Not yet'),
+ reward:()=>offer('water',true),
+ journal:()=>journal('water'),
+ complete:()=>journal('water'),
+ 'journal-current':()=>journal(journalQuest),
+ 'active-field':()=>showField(tracked||journalQuest,!tracked),
+ done:()=>showField('water',true),
+ track:()=>showField('water'),clue:()=>journal('water'),falls:()=>journal('water'),found:()=>journal('water'),
+ leave:()=>{sceneAt('field',journalQuest==='fish'?'fisher':'counter'); primary=journalQuest==='fish'?'ned':'nell';secondary=primary;return '<div class="reticle"></div><div style="margin:auto auto 10vh;background:#0c1820ea;border-radius:.32em">'+btn(primary,journalQuest==='fish'?'Talk to Ned':'Talk to Nell','alt')+'</div>'}
+ }
+ if(key==='nell'||key==='offer')journalQuest='water'
+ if(key==='ned'||key==='knock'||key==='fish')journalQuest='fish'
+ if(key==='leave'||key==='nell'||key==='ned'||key==='done')tracked=''
+ view.innerHTML=(screens[key]||screens.nell)()
+}
+function go(key){
+ if(key==='toggle'){tracked=tracked===journalQuest?'':journalQuest;render('journal-current');return}
+ if(key.startsWith('row-')){journalQuest=key.slice(4);render('journal-current');return}
+ if(key.startsWith('accept-')){tracked=journalQuest=key.slice(7);key='active-field'}
+ if(key==='back')key='active-field'
+ if(location.hash==='#'+key)render(key);else location.hash=key
+}
+view.addEventListener('click',e=>{const target=e.target.closest('[data-action]');if(target)go(target.dataset.action)})
+document.addEventListener('keydown',e=>{
+ if(e.repeat||e.ctrlKey||e.metaKey||e.altKey)return
+ if(demo.open){if(e.key==='Escape')demo.open=false;return}
+ const key=e.key.toLowerCase()
+ if(key==='f'||key==='enter'){if(key==='enter'&&document.activeElement.tagName==='BUTTON')return;e.preventDefault();go(primary)}
+ if(key==='escape')go(secondary)
+ if(key==='j'&&current!=='leave'&&['journal','field'].includes(document.body.dataset.mode))go(document.body.dataset.mode==='journal'?'back':'journal-current')
+ if(key==='j'&&current==='reward')go('complete')
+ if(key==='j'&&current==='rail')go('mystery')
+ if(key==='arrowleft'||key==='arrowright'){
+   const all=Object.keys(screens)
+   const base=all.indexOf(current==='active-field'?'track':current==='journal-current'?'journal':current)
+   go(all[(Math.max(0,base)+(key==='arrowright'?1:-1)+all.length)%all.length])
+ }
+ if((key==='arrowup'||key==='arrowdown')&&document.body.dataset.mode==='journal'){
+   const entries=Array.from(view.querySelectorAll('.quest'),el=>el.dataset.action)
+   e.preventDefault();go(entries[(entries.indexOf('row-'+journalQuest)+(key==='arrowdown'?1:-1)+entries.length)%entries.length])
+ }
+})
+addEventListener('hashchange',()=>render(location.hash.slice(1)||'nell'))
+render(location.hash.slice(1)||'nell')
+</script>
+</body>
+</html>

@@ -2,6 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <bcrypt.h>
+#else
+#include <random>
+#endif
 
 namespace birch::net {
 namespace {
@@ -23,19 +31,30 @@ SessionScheduler::SessionScheduler(VisitId initialVisit, SchedulerConfig config)
     : visit_(initialVisit), config_(config) {
     if (config_.tickDivisor == 0)
         config_.tickDivisor = 1;
-    tokenPrng_ ^= (config_.tieBreakSeed * 0xBF58476D1CE4E5B9ULL) ^ 0x94D049BB133111EBULL;
     tickMicrosSamples_.reserve(kMetricSampleCapacity);
     confirmMicrosSamples_.reserve(kMetricSampleCapacity);
 }
 
-std::uint64_t SessionScheduler::next_token() noexcept {
-    // SplitMix64 deterministic token generator for session-local guest/resume proofs.
-    tokenPrng_ += 0x9E3779B97F4A7C15ULL;
-    std::uint64_t z = tokenPrng_;
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    z = z ^ (z >> 31);
-    return z != 0 ? z : 1ULL;
+std::uint64_t SessionScheduler::next_token() const {
+    // Scheduling stays deterministic. Guest invitations and rotating resume
+    // proofs must never be derived from that shared simulation seed.
+    for (;;) {
+        std::uint64_t token{};
+#ifdef _WIN32
+        if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&token), sizeof(token),
+                            BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+            throw std::runtime_error("Could not generate a session proof");
+#else
+        std::random_device source;
+        token = std::uniform_int_distribution<std::uint64_t>{}(source);
+#endif
+        if (token && !invites_.contains(token) &&
+            std::ranges::none_of(retiredInvites_, [token](const auto &entry) { return entry.first == token; }) &&
+            std::ranges::none_of(sessions_, [token](const auto &entry) {
+                return entry.second.activeResumeToken == token;
+            }))
+            return token;
+    }
 }
 
 bool SessionScheduler::register_raw_command(std::uint16_t commandType, ProjectionAudience audience,
@@ -52,27 +71,40 @@ GuestInvite SessionScheduler::issue_invite(std::uint32_t maxUses, GrowthTick ttl
     return inv;
 }
 
+bool SessionScheduler::revoke_invite(std::uint64_t token) {
+    return invites_.erase(token) != 0;
+}
+
+void SessionScheduler::retire_invite(std::uint64_t token, AdmitStatus reason) {
+    if (!invites_.erase(token))
+        return;
+    if (retiredInvites_.size() == retiredHistoryLimit)
+        retiredInvites_.pop_front();
+    retiredInvites_.emplace_back(token, reason);
+}
+
 AdmitOutcome SessionScheduler::admit_guest(std::uint64_t inviteToken, std::string displayName,
                                            std::uint64_t actorId, std::optional<VisitId> visit) {
     const auto invIt = invites_.find(inviteToken);
-    if (invIt == invites_.end())
-        return {AdmitStatus::rejected_invalid_invite, std::nullopt};
+    if (invIt == invites_.end()) {
+        const auto prior = std::ranges::find_if(retiredInvites_, [inviteToken](const auto &entry) {
+            return entry.first == inviteToken;
+        });
+        return {prior == retiredInvites_.end() ? AdmitStatus::rejected_invalid_invite : prior->second,
+                std::nullopt};
+    }
     auto &inv = invIt->second;
-    if (hostTick_ > inv.expiresAtTick)
+    if (hostTick_ > inv.expiresAtTick) {
+        retire_invite(inviteToken, AdmitStatus::rejected_expired_invite);
         return {AdmitStatus::rejected_expired_invite, std::nullopt};
-    if (inv.uses >= inv.maxUses)
-        return {AdmitStatus::rejected_invite_exhausted, std::nullopt};
-
-    std::size_t activeSessions = 0;
-    for (const auto &[_, s] : sessions_)
-        if (s.lifecycle != SessionLifecycle::detached)
-            ++activeSessions;
-    if (activeSessions >= config_.maxSessions)
+    }
+    if (sessionOrder_.size() >= config_.maxSessions)
         return {AdmitStatus::rejected_session_full, std::nullopt};
 
-    ++inv.uses;
-    const SessionId sid{nextSessionId_++};
     const std::uint64_t resumeToken = next_token();
+    if (++inv.uses == inv.maxUses)
+        retire_invite(inviteToken, AdmitStatus::rejected_invite_exhausted);
+    const SessionId sid{nextSessionId_++};
     const VisitId boundVisit = visit.value_or(visit_);
     SessionEntry entry;
     entry.id = sid;
@@ -116,11 +148,14 @@ bool SessionScheduler::detach_permanent(SessionId session) {
     const auto found = sessions_.find(session);
     if (found == sessions_.end() || found->second.lifecycle == SessionLifecycle::detached)
         return false;
-    auto &s = found->second;
-    totalQueued_ -= s.inbox.size();
-    s.inbox.clear();
-    s.lifecycle = SessionLifecycle::detached;
-    s.activeResumeToken = 0;
+    auto &state = found->second;
+    totalQueued_ -= state.inbox.size();
+    state.inbox.clear();
+    state.lifecycle = SessionLifecycle::detached;
+    state.activeResumeToken = 0;
+    if (retiredSessions_.size() == retiredHistoryLimit)
+        retiredSessions_.pop_front();
+    retiredSessions_.push_back(session);
     std::erase(sessionOrder_, session);
     ++snapshotRevision_;
     return true;
@@ -128,8 +163,11 @@ bool SessionScheduler::detach_permanent(SessionId session) {
 
 ResumeOutcome SessionScheduler::resume_session(SessionId session, std::uint64_t resumeToken) {
     const auto found = sessions_.find(session);
-    if (found == sessions_.end())
-        return {ResumeStatus::rejected_unknown_session, std::nullopt};
+    if (found == sessions_.end()) {
+        const auto lifecycle = session_lifecycle(session);
+        return {lifecycle == SessionLifecycle::detached ? ResumeStatus::rejected_permanently_detached
+                                                        : ResumeStatus::rejected_unknown_session, std::nullopt};
+    }
     auto &s = found->second;
     if (s.lifecycle == SessionLifecycle::detached)
         return {ResumeStatus::rejected_permanently_detached, std::nullopt};
@@ -142,8 +180,8 @@ ResumeOutcome SessionScheduler::resume_session(SessionId session, std::uint64_t 
 
     // Rebinding replaces any prior controller, advances control generation,
     // rotates the resume proof, and preserves the receipt window.
-    ++s.controlGeneration;
     s.activeResumeToken = next_token();
+    ++s.controlGeneration;
     s.lifecycle = SessionLifecycle::connected;
     s.graceExpiresAtTick = hostTick_ + config_.defaultGraceTicks;
     totalQueued_ -= s.inbox.size();
@@ -164,18 +202,12 @@ ResumeOutcome SessionScheduler::resume_session(SessionId session, std::uint64_t 
 
 std::size_t SessionScheduler::expire_disconnected_sessions() {
     std::size_t expired = 0;
-    for (auto &[sid, s] : sessions_) {
+    for (const auto &[sid, s] : sessions_) {
         if (s.lifecycle == SessionLifecycle::disconnected_grace && hostTick_ > s.graceExpiresAtTick) {
-            totalQueued_ -= s.inbox.size();
-            s.inbox.clear();
-            s.lifecycle = SessionLifecycle::detached;
-            s.activeResumeToken = 0;
-            std::erase(sessionOrder_, sid);
+            (void)detach_permanent(sid);
             ++expired;
         }
     }
-    if (expired > 0)
-        ++snapshotRevision_;
     return expired;
 }
 
@@ -190,7 +222,11 @@ bool SessionScheduler::set_session_visit(SessionId session, VisitId visit) {
 
 std::optional<SessionLifecycle> SessionScheduler::session_lifecycle(SessionId session) const noexcept {
     const auto found = sessions_.find(session);
-    return found != sessions_.end() ? std::optional{found->second.lifecycle} : std::nullopt;
+    if (found != sessions_.end())
+        return found->second.lifecycle;
+    if (std::ranges::find(retiredSessions_, session) != retiredSessions_.end())
+        return SessionLifecycle::detached;
+    return std::nullopt;
 }
 
 std::optional<std::uint64_t> SessionScheduler::session_actor(SessionId session) const noexcept {
@@ -311,24 +347,35 @@ void SessionScheduler::record_sample(std::vector<double> &ring, std::size_t &cur
 }
 
 std::vector<GameCommandReceipt> SessionScheduler::step_host_tick(const StepCallback &stepSim) {
+    for (auto it = invites_.begin(); it != invites_.end();) {
+        const auto &invite = (it++)->second;
+        if (hostTick_ > invite.expiresAtTick)
+            retire_invite(invite.token, AdmitStatus::rejected_expired_invite);
+    }
     const auto tickStart = std::chrono::steady_clock::now();
     std::vector<GameCommandReceipt> outReceipts;
     (void)expire_disconnected_sessions();
+    // Admission and command callbacks may detach controllers. Retire their
+    // entries at the tick boundary, when no callback holds the prior state.
+    std::erase_if(sessions_, [](const auto &entry) {
+        return entry.second.lifecycle == SessionLifecycle::detached;
+    });
 
     const bool runSimStep = (hostTick_ % config_.tickDivisor) == 0;
     ++hostTick_;
     if (!runSimStep)
         return outReceipts;
 
-    const std::size_t peerCount = sessionOrder_.size();
     std::size_t processed = 0;
-    if (peerCount > 0 && totalQueued_ > 0) {
+    if (!sessionOrder_.empty() && totalQueued_ > 0) {
+        const auto order = sessionOrder_;
+        const auto peerCount = order.size();
         const std::size_t startOffset = static_cast<std::size_t>((simTick_ + config_.tieBreakSeed) % peerCount);
         bool progressed = true;
         while (processed < config_.maxCommandsPerTick && progressed) {
             progressed = false;
             for (std::size_t step = 0; step < peerCount && processed < config_.maxCommandsPerTick; ++step) {
-                const SessionId sid = sessionOrder_[(startOffset + step) % peerCount];
+                const SessionId sid = order[(startOffset + step) % peerCount];
                 auto &state = sessions_.at(sid);
                 if (state.lifecycle != SessionLifecycle::connected || state.inbox.empty())
                     continue;

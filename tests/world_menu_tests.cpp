@@ -1,6 +1,8 @@
 #include "../app/menu_layout.hpp"
+#include "../app/pause_pages.hpp"
 #include "../app/world_console.hpp"
 #include "../app/world_settings.hpp"
+#include "birch/input_actions.hpp"
 #include <array>
 #include <gtest/gtest.h>
 #include <string>
@@ -8,6 +10,97 @@
 namespace {
 using birch::app::MenuLayout;
 using birch::app::WorldSettings;
+
+TEST(WorldMenu, GroupedPauseLeavesTheOriginalWorldMenuAloneAndCoversAllSettings) {
+    using namespace birch::app;
+    PausePages nav;
+    EXPECT_FALSE(nav.enabled);
+    EXPECT_EQ(setting_rows(false), 22);
+    nav.enabled = true;
+    EXPECT_EQ(nav.activate(), 0);
+    nav.move(1);
+    EXPECT_EQ(nav.activate(), -1);
+    EXPECT_TRUE(nav.settings);
+    std::array<int, walkingBobRow + 1> seen{};
+    for (int group = 0; group < PausePages::back; ++group) {
+        nav.select_group(group);
+        EXPECT_EQ(nav.activate(), -1);
+        EXPECT_TRUE(nav.inPage);
+        for (const int action : nav.items(group)) {
+            ASSERT_GE(action, 0);
+            ASSERT_LT(action, static_cast<int>(seen.size()));
+            EXPECT_EQ(nav.activate(), action);
+            ++seen[action];
+            nav.move(1);
+        }
+        EXPECT_EQ(nav.selected[group], 0);
+    }
+    for (int row = 1; row <= walkingBobRow; ++row)
+        EXPECT_EQ(seen[row], row == leaveRow ? 0 : 1);
+    EXPECT_TRUE(nav.reveal(stickSensitivityRow));
+    nav.select_group(1);
+    nav.select_group(3);
+    EXPECT_EQ(nav.activate(), -1);
+    EXPECT_EQ(nav.activate(), stickSensitivityRow);
+    nav.close_page();
+    EXPECT_FALSE(nav.settings);
+    EXPECT_EQ(nav.home, 1);
+    nav.move(1);
+    EXPECT_EQ(nav.activate(), controlsRow);
+    nav.move(1);
+    EXPECT_EQ(nav.activate(), leaveRow);
+    nav.allowClock = false;
+    EXPECT_FALSE(nav.reveal(9));
+    EXPECT_TRUE(nav.reveal(6)); // F6/F7 remain available on the server.
+    EXPECT_EQ(nav.row_of(7), 1);
+    EXPECT_EQ(nav.row_of(9), -1);
+}
+
+TEST(WorldMenu, GroupedRailItemsAndLongestDropdownFitTheDrawable) {
+    using namespace birch::app;
+    PausePages nav;
+    ASSERT_TRUE(nav.reveal(mouseSensitivityRow));
+    for (const auto size : {std::array{640.F, 360.F}, std::array{800.F, 600.F},
+                           std::array{1280.F, 720.F}, std::array{2560.F, 1369.F}}) {
+        const auto menu = nav.layout(size[0], size[1]);
+        EXPECT_GT(menu.x - PausePages::railWidth * menu.scale, 0.F);
+        EXPECT_LT(menu.x + menu.width(), size[0]);
+        EXPECT_GT(menu.y, 0.F);
+        EXPECT_LT(menu.y + menu.height(), size[1]);
+        for (int i = 0; i < menu.rows; ++i) {
+            const float y = menu.rowTop(i) + .5F * menu.rowHeight();
+            EXPECT_EQ(nav.rail_hit(menu, menu.x - 55.F * menu.scale, y), i);
+            EXPECT_EQ(nav.rail_hit(menu, menu.left(), y), -1);
+            EXPECT_EQ(menu.hit(menu.left(), y), i);
+        }
+        const int count = static_cast<int>(WorldSettings::sensitivityPresets.size()) + 1;
+        const DropdownLayout list(menu, nav.row_of(mouseSensitivityRow), count);
+        EXPECT_GE(list.y, menu.y);
+        EXPECT_LE(list.y + list.height(), menu.y + menu.height());
+        for (int i = 0; i < count; ++i)
+            EXPECT_EQ(list.hit(list.x + 1, list.rowTop(i) + .5F * list.step), i);
+    }
+}
+
+TEST(WorldMenu, SparseHardwareModesAndTimedDisplayConfirmation) {
+    using namespace birch::app;
+    using birch::Antialiasing;
+    SampleChoices available;
+    available.filter([](auto mode) { return mode == Antialiasing::msaa4; });
+    ASSERT_EQ(available.count, 2);
+    EXPECT_EQ(available.modes[0], Antialiasing::off);
+    EXPECT_EQ(available.modes[1], Antialiasing::msaa4);
+    EXPECT_EQ(available.index(Antialiasing::msaa2), 0);
+    EXPECT_EQ(available.index(Antialiasing::msaa8), 1);
+    available.filter([](auto) { return false; });
+    EXPECT_EQ(available.count, 1);
+    EXPECT_EQ(available.index(Antialiasing::msaa8), 0);
+    const DisplayTrial trial{{1280, 720}, {1920, 1080}, 21000};
+    EXPECT_EQ(trial.remaining(6000), 15U);
+    EXPECT_EQ(trial.remaining(20999), 1U);
+    EXPECT_EQ(trial.remaining(21000), 0U);
+    EXPECT_EQ(trial.remaining(21871), 0U);
+}
 
 TEST(WorldMenu, AcceptsWholeRenderDistancesOnlyWithinClipRange) {
     EXPECT_EQ(WorldSettings{}.renderDistance, 450);
@@ -24,6 +117,28 @@ TEST(WorldMenu, AcceptsWholeRenderDistancesOnlyWithinClipRange) {
 
 TEST(WorldMenu, DayNightCycleStartsOn) {
     EXPECT_TRUE(WorldSettings{}.dayNight);
+}
+
+TEST(WorldMenu, LookRatesStartUnchangedAndScaleIndependently) {
+    WorldSettings settings;
+    EXPECT_FLOAT_EQ(settings.mouseLookRate(), .0024F);
+    EXPECT_FLOAT_EQ(settings.stickLookRate(), 2.25F);
+    settings.mouseSensitivity = 50;
+    EXPECT_FLOAT_EQ(settings.mouseLookRate(), .0012F);
+    EXPECT_FLOAT_EQ(settings.stickLookRate(), 2.25F);
+    settings.stickSensitivity = 150;
+    EXPECT_FLOAT_EQ(settings.mouseLookRate(), .0012F);
+    EXPECT_FLOAT_EQ(settings.stickLookRate(), 3.375F);
+}
+
+TEST(WorldMenu, AcceptsWholeLookPercentagesOnlyWithinRange) {
+    for (const int value : WorldSettings::sensitivityPresets)
+        EXPECT_EQ(WorldSettings::parseSensitivity(std::to_string(value)), value);
+    EXPECT_EQ(WorldSettings::parseSensitivity("10"), 10);
+    EXPECT_EQ(WorldSettings::parseSensitivity("63"), 63);
+    EXPECT_EQ(WorldSettings::parseSensitivity("400"), 400);
+    for (const char *value : {"", "0", "9", "401", "-10", "52.5", "20%", "9999999999999"})
+        EXPECT_FALSE(WorldSettings::parseSensitivity(value)) << value;
 }
 
 TEST(WorldMenu, TimeConsoleShiftsOnlyTheClockAndResumesFromMorning) {
@@ -101,8 +216,9 @@ TEST(WorldMenu, WorkerPresetsUseAvailableLogicalCoresAndLeaveHeadroom) {
 TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
     for (const auto size : {std::array{640.F, 360.F}, std::array{1280.F, 800.F},
                             std::array{2560.F, 1440.F}, std::array{320.F, 240.F}}) {
-        for (const bool pause : {false, true}) {
-            const MenuLayout menu(size[0], size[1], pause ? 15 : 6, pause ? 36.F : 54.F);
+        for (int rows : {6, birch::app::setting_rows(false), birch::app::setting_rows(true),
+                         birch::app::setting_rows(true, true)}) {
+            const MenuLayout menu(size[0], size[1], rows, rows == 6 ? 54.F : birch::app::settingsStep);
             ASSERT_GE(menu.x, 0);
             ASSERT_GE(menu.y, birch::app::statusHudHeight);
             ASSERT_LE(menu.x + menu.width(), size[0]);
@@ -122,11 +238,16 @@ TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
 }
 
 TEST(WorldMenu, AnchoredDropdownStaysInsideSheetAndUsesSameHitGeometry) {
+    using namespace birch::app;
     for (const auto size :
          {std::array{320.F, 240.F}, std::array{640.F, 360.F}, std::array{1280.F, 800.F}}) {
-        const MenuLayout menu(size[0], size[1], 15, 36.F);
-        for (int row : {2, 3, 4, 5, 8}) {
-            const birch::app::DropdownLayout popup(menu, row, 7);
+        const MenuLayout menu(size[0], size[1], setting_rows(true), settingsStep);
+        for (int row : {2, 3, 4, 5, 8, mouseSensitivityRow, stickSensitivityRow}) {
+            const bool sensitivity = row == mouseSensitivityRow || row == stickSensitivityRow;
+            const int count = sensitivity ? static_cast<int>(WorldSettings::sensitivityPresets.size()) + 1 : 7;
+            const DropdownLayout popup(menu, row, count);
+            if (sensitivity)
+                EXPECT_LE(popup.y + popup.height(), menu.rowTop(row));
             EXPECT_GE(popup.y, menu.y);
             EXPECT_LE(popup.y + popup.height(), menu.y + menu.height());
             const auto x = popup.x + popup.width * .5F;
@@ -155,6 +276,40 @@ TEST(WorldMenu, DropdownStartsAtCurrentValueWrapsAndCancels) {
     EXPECT_EQ(cursor.item, 0);
     cursor.cancel();
     EXPECT_FALSE(cursor.open());
+}
+
+TEST(WorldMenu, BindingChangesRetireTheOldDefaultAndRouteHeldInput) {
+    using Actions = birch::InputActions<char, 2>;
+    Actions keys({Actions::Action{"Interact", 'F'}, Actions::Action{"Forward", 'W'}});
+    const Actions otherPlayer = keys;
+    EXPECT_TRUE(keys.bind(0, 'T'));
+    EXPECT_EQ(keys.physical('F'), 'T');
+    EXPECT_EQ(keys.translate('T'), 'F');
+    EXPECT_EQ(keys.translate('F'), char{});
+    EXPECT_TRUE(keys.held('F', [](char key) { return key == 'T'; }));
+    EXPECT_EQ(keys.translate('1'), '1');
+    EXPECT_EQ(otherPlayer.translate('F'), 'F');
+    EXPECT_FALSE(keys.bind(0, 'W'));
+    EXPECT_EQ(keys.physical('F'), 'T');
+    EXPECT_TRUE(keys.bind(0, 'W', true));
+    EXPECT_EQ(keys.translate('W'), 'F');
+    EXPECT_EQ(keys.translate('T'), 'W');
+}
+
+TEST(WorldMenu, RestoringBindingsRejectsInvalidMapsAsAUnit) {
+    using Actions = birch::InputActions<char, 3>;
+    Actions keys({Actions::Action{"Interact", 'F'}, Actions::Action{"Forward", 'W'},
+                  Actions::Action{"Jump", 'J'}});
+    EXPECT_TRUE(keys.restore({'W', 'J', 'F'}));
+    EXPECT_EQ(keys.translate('W'), 'F');
+    EXPECT_EQ(keys.translate('J'), 'W');
+    EXPECT_EQ(keys.translate('F'), 'J');
+    const auto before = keys.keys();
+    EXPECT_FALSE(keys.restore({'T', 'W', 'W'}));
+    EXPECT_FALSE(keys.restore({'T', 'W', 0}));
+    EXPECT_EQ(keys.keys(), before);
+    keys.reset();
+    EXPECT_EQ(keys.translate('F'), 'F');
 }
 
 } // namespace

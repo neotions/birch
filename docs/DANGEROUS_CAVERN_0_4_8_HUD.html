@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dangerous Cavern · Conversation and objective design</title>
+<style>
+body{margin:0;background:#101011;color:#eee;font:16px system-ui}
+main{max-width:1200px;margin:3vh auto}
+nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:15px 12px}
+nav select{font:inherit;padding:6px;background:#303030;color:inherit;border:1px solid #666;border-radius:5px}
+</style>
+</head>
+<body>
+<main>
+<!-- game study -->
+<style>
+@font-face{font-family:DCStudy;src:url("../web/fonts/atkinson-hyperlegible-next.ttf") format("truetype");font-weight:100 900}
+#dc-talk-study{container-type:inline-size}
+#dc-talk-study .dc-view{--line:rgba(255,255,255,.18);--sub:#d2d2d4;--edge:rgba(150,150,150,.34);color:#fafafa;font:440 clamp(15px,1.83cqw,22px)/1.34 DCStudy,"Segoe UI",sans-serif;position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-height:max(56.25cqw,350px);padding:3.5cqw 2.4cqw;box-sizing:border-box;background:#171718}
+#dc-talk-study .dc-view *{box-sizing:border-box}
+#dc-talk-study .dc-view[hidden]{display:none}
+#dc-talk-study .dc-view:before{content:"";z-index:-1;position:absolute;inset:0;background:var(--shot) center 36% / cover no-repeat}
+#dc-talk-study .dc-view[data-place="nell"]{--shot:url("images/dc-0-4-8/dialogue/nell.png")}
+#dc-talk-study .dc-view[data-place="ned"]{--shot:url("images/dc-0-4-8/dialogue/fisher.png")}
+#dc-talk-study .dc-view[data-place="rail"]{--shot:url("images/dc-0-4-8/dialogue/iron-rail.png")}
+#dc-talk-study .dc-view[data-place="brook"]{--shot:url("images/dc-0-4-8/dialogue/brook.png")}
+#dc-talk-study .dc-card{width:min(78%,37em);padding:.78em 1.03em .63em;border:1px solid var(--edge);border-radius:7px;background:linear-gradient(#111111d1,#111111d1) padding-box,linear-gradient(var(--edge),var(--edge)) border-box}
+#dc-talk-study .dc-head{display:flex;align-items:baseline;justify-content:space-between;gap:.35em;flex-wrap:wrap;padding-bottom:.38em;border-bottom:1px solid var(--line);font-weight:550;font-size:1.13em}
+#dc-talk-study .dc-head small{font-size:.74em;color:var(--sub);font-weight:410}
+#dc-talk-study .dc-line{font-size:1.1em;line-height:1.33;margin:.5em 0 .55em;text-wrap:pretty}
+#dc-talk-study .dc-options{display:flex;gap:.4em 1.15em;align-items:center;flex-wrap:wrap}
+#dc-talk-study button{color:inherit;text-align:left;background:none;cursor:pointer;margin:0;display:inline-flex;align-items:center;font:470 .93em/1.25 DCStudy,"Segoe UI",sans-serif;gap:.54em;border:0;border-radius:4px;padding:.28em 0}
+#dc-talk-study .dc-key{background:#ffffff26;display:inline-grid;place-items:center;min-width:1.68em;padding:.16em .36em;border-radius:3px;color:#fafafa;font-size:.88em;font-weight:540}
+#dc-talk-study .dc-options button+button{color:var(--sub)}
+#dc-talk-study button:hover .dc-key,#dc-talk-study button:focus-visible .dc-key{background:#ffffff40}
+#dc-talk-study button:hover{color:#fff}
+#dc-talk-study .dc-screen{width:100%;display:flex;justify-content:center;flex:1;align-items:flex-end}
+#dc-talk-study [data-mode="objectives"] .dc-screen{align-items:center}
+#dc-talk-study [data-mode="objectives"]:after{position:absolute;inset:0;background:#0003;z-index:-1;content:""}
+#dc-talk-study .dc-book{width:min(86%,32em);padding:.8em 1em .6em}
+#dc-talk-study .dc-book .dc-head{font-size:1.35em;font-weight:500}
+#dc-talk-study .dc-book .dc-row{width:100%;display:flex;justify-content:space-between;font-size:1em;padding:.48em .52em;margin:.18em 0;font-weight:470;gap:.4em}
+#dc-talk-study .dc-row small{font-size:.82em;font-weight:400;color:var(--sub);text-align:right}
+#dc-talk-study .dc-row[aria-expanded=true]{background:#ffffff29}
+#dc-talk-study .dc-row:hover{background:#ffffff21}
+#dc-talk-study .dc-note{margin:.1em .54em .42em;padding:.18em 0 .55em;border-bottom:1px solid var(--line);font-size:1em;line-height:1.35}
+#dc-talk-study .dc-note small{display:block;color:var(--sub);font-size:.88em;margin-top:.52em}
+#dc-talk-study .dc-book .dc-options{margin-top:.3em;padding-top:.4em;border-top:1px solid var(--line)}
+#dc-talk-study [data-mode="field"] .dc-screen{justify-content:flex-start;align-items:flex-start}
+#dc-talk-study .dc-tracker{width:min(19em,85%);font-size:.88em;padding:.58em .75em}
+#dc-talk-study .dc-tracker .dc-head{padding-bottom:.28em;align-items:center}
+#dc-talk-study .dc-tracker .dc-line{margin:.32em 0 .08em;font-size:1.04em}
+#dc-talk-study .dc-tracker button{font-size:.84em;padding:0}
+#dc-talk-study .dc-prompt{width:auto;padding:.28em .72em}
+#dc-talk-study .dc-prompt button{font-size:1em}
+@container (max-width:620px){
+ #dc-talk-study .dc-card:not(.dc-tracker,.dc-prompt){width:96%}
+ #dc-talk-study .dc-view{min-height:max(69cqw,374px);padding:14px 6px}
+ #dc-talk-study .dc-view:before{background-position:center top}
+ #dc-talk-study .dc-view[data-place="rail"]:before{background-position:center bottom}
+ #dc-talk-study .dc-options{gap:.2em .9em}
+ #dc-talk-study .dc-book .dc-head{font-size:1.23em}
+ #dc-talk-study .dc-book .dc-row{font-size:.98em}
+}
+@media(pointer:coarse){#dc-talk-study button{min-height:44px}}
+</style>
+<div class="viz-carousel" id="dc-talk-study" aria-label="Dangerous Cavern dialogue and objectives">
+  <section class="dc-view" data-variant="Nell" data-start="nell" data-place="nell" aria-label="Nell at the mill"><div class="dc-screen" aria-live="polite"></div></section>
+  <section class="dc-view" data-variant="High Water" data-start="offer" data-place="nell" aria-label="High Water offer"><div class="dc-screen" aria-live="polite"></div></section>
+  <section class="dc-view" data-variant="On the trail" data-start="field" data-place="brook" aria-label="Tracked objective"><div class="dc-screen" aria-live="polite"></div></section>
+  <section class="dc-view" data-variant="Objectives" data-start="book" data-place="brook" aria-label="Objectives menu"><div class="dc-screen" aria-live="polite"></div></section>
+  <section class="dc-view" data-variant="Ned" data-start="ned" data-place="ned" aria-label="Ned at the Fishery"><div class="dc-screen" aria-live="polite"></div></section>
+  <section class="dc-view" data-variant="Warm iron" data-start="rail" data-place="rail" aria-label="Discovery in Hanging Wood"><div class="dc-screen" aria-live="polite"></div></section>
+  <section class="dc-view" data-variant="Return to Nell" data-start="return" data-place="nell" aria-label="Return the manifest"><div class="dc-screen" aria-live="polite"></div></section>
+</div>
+<script>
+(()=>{
+ const root=document.getElementById('dc-talk-study')
+ const quests={
+  water:['High Water','Birch Brook','Search the forester’s cabin past the Wood Troll on the Old Cut trail.','Bring Nell the manifest for a permanent one-coin discount on potions.'],
+  fish:['The Fishery','Knockwater Cave','Start the feed hammer by Ned’s hut, then divert the chute.','Free Old Knock from the line. Supper gives you 15% more damage for an hour.'],
+  cave:['Knockwater Cave','Sunken Cathedral','Follow the foam behind the falls. Free the timber from the far bank.','The timber will bridge the gap to Whalefall.'],
+  iron:['Between Two Flecks','Hanging Wood','Find the other end of the iron.','Five lights stayed in the iron when I lifted my hand. Five lights between the Hart’s ribs.'],
+  hearth:['Birch Hearth','Birch Brook','You picked up your shield at Birch Hearth.','']
+ }
+ const lines={
+  nell:['Nell','','The brook took a crate of potions last night. The forester found a bottle by his door this morning.','Where’s his cabin?','offer'],
+  offer:['Nell','High Water','Past the Wood Troll on the Old Cut trail. Bring me the manifest from that crate and I’ll take a coin off every potion.','Accept quest','accept-water','Not now'],
+  ned:['Ned','','Listen. I knock twice and he knocks twice back. Today I got one knock, and my line went tight.','What’s down there?','knock'],
+  knock:['Ned','The Fishery','Old Knock. My line’s caught in his gills. Start the feed hammer for me, will you? The silverfin will show us where he is.','Accept quest','accept-fish','Not now'],
+  rail:['Warm iron','Hanging Wood','You lift your hand. Five violet lights stay in the iron, one under each fingertip.','Read journal','book','Step back'],
+  return:['Nell','High Water','You found the manifest? Let me see which bottles went missing.','Hand it over','reward','Not yet'],
+  reward:['Nell','High Water complete','Six red, six green. A coin off every bottle, like I promised. That’s three for healing and five for damage.','Done','leave']
+ }
+ const key=(k,label,action)=>'<button type="button" data-key="'+k+'" data-action="'+action+'" aria-label="'+(label||'Objectives')+'"><span class="dc-key">'+k+'</span>'+label+'</button>'
+ const heading=(title,sub='')=>'<div class="dc-head">'+title+(sub?'<small>'+sub+'</small>':'')+'</div>'
+ for(const stage of root.querySelectorAll('[data-start]')){
+  const panel=stage.querySelector('.dc-screen')
+  const start=stage.dataset.start
+  const home=stage.dataset.place
+  let selected=home==='rail'?'iron':home==='ned'?'fish':'water'
+  let tracked=['book','field'].includes(start)?'water':''
+  let screen=start
+  function show(next){
+   if(next.startsWith('accept-')){selected=tracked=next.slice(7);next='field'}
+   if(next.startsWith('pick-')){selected=next.slice(5);next='book'}
+   if(next==='toggle'){tracked=tracked===selected?'':selected;next='book'}
+   if(next==='leave'&&screen==='reward')next='paid'
+   screen=next
+   stage.dataset.mode=next==='book'?'objectives':next
+   stage.dataset.place=home
+   if(lines[next]){
+    const [who,topic,text,answer,to,back]=lines[next]
+    const action=key(next==='rail'?'J':'F',answer,to)
+    panel.innerHTML='<div class="dc-card">'+heading(who,topic)+'<div class="dc-line">'+text+'</div><div class="dc-options">'+action+(next==='reward'?'':key('Esc',back||'Leave','leave'))+'</div></div>'
+   }else if(next==='book'){
+    const ids=home==='rail'?['iron','cave','hearth']:home==='ned'?['fish','cave','hearth']:['water','cave','hearth']
+    const rows=ids.map(id=>{
+     const [name,area,task,note]=quests[id]
+     const active=selected===id
+     const status=id==='hearth'?'Completed':tracked===id?'Tracking':area
+     return '<button type="button" class="dc-row" aria-expanded="'+active+'" data-action="pick-'+id+'">'+name+'<small>'+status+'</small></button>'+(active?'<div class="dc-note">'+task+(note?'<small>'+note+'</small>':'')+'</div>':'')
+    }).join('')
+    panel.innerHTML='<div class="dc-card dc-book">'+heading('Objectives')+rows+'<div class="dc-options">'+(selected==='hearth'?'':key('F',tracked===selected?'Stop tracking':'Track objective','toggle'))+key('Esc','Close','field')+'</div></div>'
+   }else if(next==='field'){
+    if(home==='nell'||home==='brook')stage.dataset.place='brook'
+    const open=key('J','Objectives','book')
+    panel.innerHTML=tracked?'<div class="dc-card dc-tracker"><div class="dc-head">'+quests[tracked][0]+key('J','','book')+'</div><div class="dc-line">'+quests[tracked][2]+'</div></div>':'<div class="dc-card dc-prompt">'+open+'</div>'
+   }else{
+    const who=home==='rail'?'Examine iron':home==='ned'?'Talk to Ned':'Talk to Nell'
+    panel.innerHTML='<div class="dc-card dc-prompt">'+key('F',who,next==='paid'?'reward':start==='offer'?'nell':start)+'</div>'
+   }
+  }
+  show(start)
+  panel.addEventListener('click',event=>{
+   const target=event.target.closest('[data-action]')
+   if(target)show(target.dataset.action)
+  })
+  document.addEventListener('keydown',event=>{
+   if(stage.hidden||!stage.getClientRects().length||event.repeat||event.ctrlKey||event.altKey||event.metaKey||event.target.closest('input,select,textarea'))return
+   const k=event.key==='Escape'?'Esc':event.key.toUpperCase()
+   const target=panel.querySelector('[data-key="'+(k==='J'&&screen==='book'?'Esc':(['F','J','Esc'].includes(k)?k:'-'))+'"]')
+   if(target){event.preventDefault();show(target.dataset.action)}
+  })
+ }
+})()
+</script>
+<!-- end game study -->
+<nav><label for="scene">Design preview</label><select id="scene"></select></nav>
+</main>
+<script>
+const menu=document.getElementById('scene')
+const scenes=Array.from(document.querySelectorAll('[data-start]'))
+for(const page of scenes)menu.add(new Option(page.dataset.variant,page.dataset.start))
+function selectScene(){
+ const name=location.hash.slice(1)
+ menu.value=scenes.some(page=>page.dataset.start===name)?name:'nell'
+ for(const page of scenes)page.hidden=page.dataset.start!==menu.value
+}
+menu.onchange=()=>{location.hash=menu.value}
+window.addEventListener('hashchange',selectScene)
+selectScene()
+</script>
+</body>
+</html>

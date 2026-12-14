@@ -10,6 +10,20 @@
 
 namespace dangerous_cavern::campaign {
 
+// A press can arrive between a slot change and its owner snapshot. Remember
+// the edge until release or cancellation, but only repeat a confirmed blade.
+class HeldSlashInput {
+  public:
+    void press() noexcept { pressed_ = true; }
+    void cancel() noexcept { pressed_ = false; }
+    [[nodiscard]] bool sample(bool down, bool equipped) noexcept {
+        if (!down) cancel();
+        return pressed_ && equipped;
+    }
+  private:
+    bool pressed_{};
+};
+
 // Client presentation time in fractional host ticks. Held motion advances on
 // every rendered frame from the last accepted snapshot. The lead is capped so
 // a stalled host freezes cosmetics instead of running ahead, and the clock

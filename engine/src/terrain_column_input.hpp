@@ -60,6 +60,34 @@ struct ColumnField {
     }
 };
 
+// A static curtain can feed an exposed pool across a column seam. Use the
+// same one-cell halo and terrain edits as the visible mesh, without casting
+// rays, querying the streaming cache or growing the simulated liquid domain.
+inline void record_liquid_contact(BuiltColumn &out, CellCoord cell, const ColumnField &field,
+                                  const WorldSceneProvider &source) {
+    const auto &materials = source.materials();
+    if (out.liquidContactCount == out.liquidContacts.size() || cell.y + 2 >= field.height ||
+        materials[field.get(offset(cell, {0,1,0}))].visible)
+        return;
+    for (unsigned face : {0U,1U,4U,5U}) {
+        const auto side = offset(cell, kFaceDirections[face]);
+        if (!materials[field.get(offset(side, {0,1,0}))].liquid ||
+            !materials[field.get(offset(side, {0,2,0}))].liquid)
+            continue;
+        const Vec3 p = Vec3{static_cast<float>(cell.x) + .5F, static_cast<float>(cell.y) + 1.F,
+                            static_cast<float>(cell.z) + .5F} * kWorldVoxelSize;
+        const Vec3 flow = source.liquid_current(p + kFaceNormals[face] * kWorldVoxelSize +
+                                               Vec3{0, .5F * kWorldVoxelSize, 0});
+        if (!finite(flow) || (flow.y <= .15F && flow.x * flow.x + flow.z * flow.z <= .01F))
+            continue;
+        for (std::size_t i = 0; i < out.liquidContactCount; ++i)
+            if (lengthSquared(out.liquidContacts[i]-p) < .55F*.55F)
+                return;
+        out.liquidContacts[out.liquidContactCount++] = p;
+        return;
+    }
+}
+
 // Call once per column, not once per voxel. The game's base sampler is allowed
 // a fast bulk path (e.g. prefilled deep rock); neither the source nor individual
 // cells need virtual dispatch. Palette/tint and optional decorations are inputs
@@ -68,7 +96,8 @@ template<class FillBase, class Tint, class Decorate>
 BuiltColumn compile_column(ColumnCoord key, int worldHeight, int baseSampleHeight,
                            MaterialId deepMaterial, std::size_t plantCapacity,
                            const MaterialRegistry &materials, const TerrainDeltaSnapshot &snapshot,
-                           std::size_t byteLimit, FillBase &&fill, Tint &&tint, Decorate &&decorate) {
+                           std::size_t byteLimit, FillBase &&fill, Tint &&tint, Decorate &&decorate,
+                           const WorldSceneProvider *movingWater = nullptr) {
     const auto changes = snapshot.halo_overrides(key);
     int sampled = baseSampleHeight;
     for (const auto &c : changes) {
@@ -124,7 +153,11 @@ BuiltColumn compile_column(ColumnCoord key, int worldHeight, int baseSampleHeigh
     std::size_t bytes = out.storage_bytes();
     if (bytes > byteLimit) throw std::length_error("column data exceeds slot byte limit");
     const auto exact = [&](CellCoord c) { return field.get(c); };
-    const auto color = [&](CellCoord c, MaterialId m) { return tint(field, c, m); };
+    const auto color = [&](CellCoord c, MaterialId m) {
+        if (movingWater && materials[m].liquid)
+            record_liquid_contact(out, c, field, *movingWater);
+        return tint(field, c, m);
+    };
     for (int sy = 0; sy < sampled / kSectionSize; ++sy) {
         if (sy * kSectionSize >= field.highest || (sy + 1) * kSectionSize < field.uniformBelow)
             continue;

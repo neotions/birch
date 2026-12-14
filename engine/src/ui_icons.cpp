@@ -8,6 +8,14 @@ namespace icon_detail {
 struct IconSegment { float ax, ay, bx, by; };
 #include "lucide_paths.inl"
 
+inline constexpr IconSegment target[]{
+    {8,2,16,2},{16,2,22,8},{22,8,22,16},{22,16,16,22},
+    {16,22,8,22},{8,22,2,16},{2,16,2,8},{2,8,8,2},
+    {10,7,14,7},{14,7,17,10},{17,10,17,14},{17,14,14,17},
+    {14,17,10,17},{10,17,7,14},{7,14,7,10},{7,10,10,7},
+    {11.5F,12,12.5F,12}
+};
+
 inline std::span<const IconSegment> strokes(UiIcon icon) {
     switch (icon) {
     case UiIcon::map: return map;
@@ -18,6 +26,10 @@ inline std::span<const IconSegment> strokes(UiIcon icon) {
     case UiIcon::shield: return shield;
     case UiIcon::flame: return flame;
     case UiIcon::sword: return sword;
+    case UiIcon::target: return target;
+    case UiIcon::packageOpen: return package_open;
+    case UiIcon::chart: return chart_no_axes_column;
+    case UiIcon::scroll: return scroll_text;
     }
     return {};
 }

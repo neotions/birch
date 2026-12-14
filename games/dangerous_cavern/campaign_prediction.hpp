@@ -1,6 +1,7 @@
 #pragma once
 
 #include "campaign_protocol.hpp"
+#include "birch/world_camera_motion.hpp"
 #include "birch/world_play.hpp"
 
 #include <algorithm>
@@ -31,6 +32,20 @@ class LocalMotionPrediction {
     static constexpr double correctionSeconds = .08; // Time constant for easing out a correction.
     static constexpr float snapDistanceSquared = 2.F * 2.F; // Larger errors are teleports.
 
+    // Do not let an old prediction block an authoritative terrain edit or
+    // replay a pre-death input into the next life.
+    void discard(birch::WorldPlay &view) {
+        if (actor_) (void)view.despawn_game_actor(*actor_);
+        actor_.reset();
+        pending_.clear();
+        active_ = false;
+        lastServer_.reset();
+        correction_ = {};
+        camera_ = acknowledgedCamera_ = {};
+        previousOffset_ = 0.F;
+        grounded_ = false;
+    }
+
     // Call with every newly accepted owner snapshot. rebase marks arrival, a
     // resumed controller or a new visit: the authoritative pose is taken as is.
     void reconcile(birch::WorldPlay &view, const OwnerView &owner, bool rebase) {
@@ -48,35 +63,42 @@ class LocalMotionPrediction {
         const bool restart = rebase || !active_;
         std::optional<birch::ActorMotion> predictedAtAck;
         while (!pending_.empty() && pending_.front().input.sequence <= owner.inputAck) {
-            if (pending_.front().input.sequence == owner.inputAck)
+            if (pending_.front().input.sequence == owner.inputAck) {
                 predictedAtAck = pending_.front().motion;
+                acknowledgedCamera_ = pending_.front().camera;
+            }
             pending_.pop_front();
         }
         // Decide whether the host disagrees with what we predicted. Prediction is
         // deterministic, so for the input the host just acknowledged we compare its
         // pose with the pose we computed for that same input; they match unless the
         // host knows something we don't (a wall we haven't streamed, a knockback).
-        bool mismatch = restart;
-        if (!mismatch) {
-            // A new ack is checked against what was predicted for that input.
-            // An unchanged ack with a changed pose means the host moved the
-            // actor without input (knockback, idle gravity, respawn).
-            mismatch = owner.inputAck != lastAck_ ? !predictedAtAck || !close(*predictedAtAck, server)
-                                                  : !lastServer_ || !close(*lastServer_, server);
-        }
+        // With an unchanged ack the host may have moved the actor without
+        // input (knockback, idle gravity, respawn).
+        const auto &expected = owner.inputAck != lastAck_ ? predictedAtAck : lastServer_;
+        const bool mismatch = restart || !expected || !close(*expected, server);
+        const bool snap = restart || !expected ||
+                          lengthSquared(expected->motor.feet - server.motor.feet) >= snapDistanceSquared;
         lastAck_ = owner.inputAck;
         lastServer_ = server;
         if (!mismatch)
             return;
         // Remember where the camera is *drawn* now, so after replaying we can ease
         // from there instead of snapping.
-        const auto before = active_ ? std::optional{render_feet(lastPhase_)} : std::nullopt;
+        const auto before = render_camera_base(lastPhase_);
         if (!view.restore_actor_motion(*actor_, server)) {
             active_ = false;
             return;
         }
         active_ = true;
         previous_ = current_ = server.motor.feet;
+        grounded_ = server.motor.grounded;
+        // Rewind the visual state alongside the motor. Replaying a pending
+        // stair or landing must never add its camera impulse a second time.
+        if (snap)
+            acknowledgedCamera_ = {};
+        camera_ = acknowledgedCamera_;
+        previousOffset_ = camera_.offset();
         // Re-apply every input the host hasn't seen yet on top of its pose. Each
         // step also refreshes that input's recorded prediction for the next check.
         for (auto &entry : pending_)
@@ -84,10 +106,10 @@ class LocalMotionPrediction {
         correction_ = {};
         if (!restart) {
             ++corrections_;
-            if (before) {
+            if (!snap) {
                 // The visible jump we are hiding. A huge one is a teleport or respawn,
                 // which should snap, not slide across the map.
-                const auto offset = *before - render_feet(lastPhase_);
+                const auto offset = before - render_camera_base(lastPhase_);
                 if (lengthSquared(offset) < snapDistanceSquared)
                     correction_ = offset;
             }
@@ -121,13 +143,16 @@ class LocalMotionPrediction {
         const auto eye = view.actor_eye(*actor_);
         if (!body || !eye)
             return {};
-        return render_feet(lastPhase_) + (*eye - body->position);
+        return render_camera_base(lastPhase_) + (*eye - body->position);
     }
 
     [[nodiscard]] std::optional<birch::Vec3> feet() const noexcept {
         return active_ ? std::optional{current_} : std::nullopt;
     }
     [[nodiscard]] bool active() const noexcept { return active_; }
+    [[nodiscard]] float walking_stride() const noexcept {
+        return active_ && onFoot_ ? camera_.walking_stride() : 0.F;
+    }
     [[nodiscard]] std::uint64_t corrections() const noexcept { return corrections_; }
     [[nodiscard]] std::size_t pending() const noexcept { return pending_.size(); }
 
@@ -135,6 +160,7 @@ class LocalMotionPrediction {
     struct Pending {
         InputFrame input;
         std::optional<birch::ActorMotion> motion; // Predicted state after this input.
+        birch::WorldCameraMotion camera{};
     };
 
     // Tolerances are far below anything visible (2 mm, 2 cm/s). Prediction and the
@@ -143,22 +169,32 @@ class LocalMotionPrediction {
     [[nodiscard]] static bool close(const birch::ActorMotion &a, const birch::ActorMotion &b) noexcept {
         return lengthSquared(a.motor.feet - b.motor.feet) <= 2e-3F * 2e-3F &&
                lengthSquared(a.motor.velocity - b.motor.velocity) <= 2e-2F * 2e-2F &&
-               a.motor.lowered == b.motor.lowered;
+               a.motor.lowered == b.motor.lowered && a.motor.grounded == b.motor.grounded;
     }
 
     void step(birch::WorldPlay &view, Pending &entry) {
         previous_ = current_;
-        (void)view.step_actor_motor(*actor_, motor_input(entry.input));
+        previousOffset_ = camera_.offset();
+        const auto input = motor_input(entry.input);
+        (void)view.step_actor_motor(*actor_, input);
         entry.motion = view.actor_motion(*actor_);
-        if (entry.motion)
-            current_ = entry.motion->motor.feet;
+        if (entry.motion) {
+            const auto &motor = entry.motion->motor;
+            current_ = motor.feet;
+            camera_.advance(current_ - previous_, grounded_, motor.grounded, input,
+                            motor.velocity.y, birch::kWorldFixedStep);
+            grounded_ = motor.grounded;
+            onFoot_ = entry.motion->water == birch::WaterMovement::dry && !motor.lowered;
+        }
+        entry.camera = camera_;
     }
 
-    // Feet drawn this frame: between the last two predicted steps by the fraction
-    // of a tick elapsed (so a 240 Hz display doesn't see 120 Hz stair-steps), plus
-    // whatever correction is still easing out.
-    [[nodiscard]] birch::Vec3 render_feet(double phase) const noexcept {
-        return birch::lerp(previous_, current_, static_cast<float>(phase)) + correction_;
+    // Interpolate feet and camera together. The motor and its aim reference
+    // stay at the resolved pose, independent of the displayed frame rate.
+    [[nodiscard]] birch::Vec3 render_camera_base(double phase) const noexcept {
+        const auto t = static_cast<float>(phase);
+        return birch::lerp(previous_, current_, t) +
+               birch::Vec3{0, std::lerp(previousOffset_, camera_.offset(), t), 0} + correction_;
     }
 
     std::optional<birch::EntityHandle> actor_;
@@ -166,8 +202,12 @@ class LocalMotionPrediction {
     std::optional<birch::ActorMotion> lastServer_;
     std::uint32_t lastAck_{};
     birch::Vec3 previous_{}, current_{}, correction_{};
+    birch::WorldCameraMotion camera_{}, acknowledgedCamera_{};
+    float previousOffset_{};
+    bool grounded_{};
     double lastPhase_{1.0};
     bool active_{};
+    bool onFoot_{};
     std::uint64_t corrections_{};
 };
 

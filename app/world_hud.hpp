@@ -248,11 +248,15 @@ void draw_enemy_health_bars(DrawList &hud, ui::Viewport viewport, const CameraVi
             if (sight.status != HitStatus::target || sight.entity != handle)
                 continue;
         }
+        // A standalone game can leave the label empty when it supplies a dedicated bar.
+        const auto name = nameFor(handle);
+        if (compact && name.empty())
+            continue;
         ui::EntityBar bar;
         bar.thin = compact;
         if (compact)
             bar.fill = {.76F,.32F,.32F,1.F};
-        bar.draw(hud, viewport, {*pixel, targeted ? nameFor(handle) : std::string_view{},
+        bar.draw(hud, viewport, {*pixel, targeted ? name : std::string_view{},
                                 *health, range->minimum, range->maximum, targeted && !compact, statuses});
     }
 }

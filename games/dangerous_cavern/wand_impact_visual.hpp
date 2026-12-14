@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../app/projectile_visual.hpp"
+#include "dungeon_items.hpp"
 
 namespace dangerous_cavern {
 
@@ -48,9 +49,15 @@ class WandImpacts {
                 const auto first = opaque.vertices.size();
                 const auto hot = .34F + .09F * static_cast<float>(i % 4U);
                 const auto brightness = .58F + .42F * fade;
+                // Impact tints are lossless on the wire. Only the prismatic
+                // palette splits its core into violet and cyan sparks.
+                const bool prism = b.tint.r == magicWand.accent.r && b.tint.g == magicWand.accent.g &&
+                                   b.tint.b == magicWand.accent.b;
+                const auto tint = prism ? birch_demo::prismColors[i % birch_demo::prismColors.size()] : b.tint;
+                const float white = prism ? .12F : hot;
                 opaque.box(b.center + offset - size * .5F, size,
-                    {std::lerp(b.tint.r,1.F,hot)*brightness,std::lerp(b.tint.g,1.F,hot)*brightness,
-                     std::lerp(b.tint.b,1.F,hot)*brightness,1.F});
+                    {std::lerp(tint.r,1.F,white)*brightness,std::lerp(tint.g,1.F,white)*brightness,
+                     std::lerp(tint.b,1.F,white)*brightness,1.F});
                 for (auto n = first; n < opaque.vertices.size(); ++n)
                     opaque.vertices[n].normal = kEmissiveWorldNormal;
             }

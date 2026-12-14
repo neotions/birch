@@ -19,9 +19,23 @@ COOP = ROOT / "games/dangerous_cavern/campaign_presentation.cpp"
 
 # Hooks that must be thin hand-offs to CavernPresentation in BOTH modes.
 UNIFIED = {
+    "on_focus", "on_interaction_input", "draw_aim_feedback", "arrow_glow",
     "show_clouds", "on_audio_update", "update_aim_fov", "update_sword_glow",
     "primary_mouse_button", "draw_offhand_held", "draw_ability_badge",
-    "populate_player_vitals", "draw_death_overlay",
+    "populate_player_vitals", "draw_death_overlay", "walking_camera_offset",
+}
+
+# These adapters feed the same camera, bindings, input and tool implementations
+# with local or replicated facts. Check the hand-off in both directions.
+SHARED_COMPONENTS = {
+    "modal": "presentation_.modal()",
+    "camera_pose": "camera_.sample(",
+    "draw_camera_overlay": "camera_.draw_title(",
+    "skip_camera": "camera_.skip(",
+    "bindings": "controlsPage_.emplace(",
+    "temporary_tool": "brook::running(",
+    "on_gameplay_event": "equipmentInput_.event(",
+    "cancel_gameplay_input": "equipmentInput_.cancel(",
 }
 
 # Game *rules*. In co-op the host runs them, so the client has nothing to show.
@@ -30,12 +44,13 @@ RULES_RUN_BY_HOST = {
     "on_pre_world_tick", "on_post_world_tick", "on_post_tick_recover", "on_frame_before_sim",
     "run_dev_item_tick", "step_overworld_encounters", "on_first_travel_ready", "on_world_teardown",
     "on_r_key", "on_secondary_mouse_down", "on_gameplay_key_down",
-    "should_stop_for_capture", "validate_capture_on_exit",
+    "should_stop_for_capture", "validate_capture_on_exit", "on_world_departure",
+    "stow_tool", "tool_input",
 }
 
 # Input: each mode submits the player's intent its own way (a local command or a
 # network command). The outcome is still decided by the same rules.
-INPUT_TRANSLATION = {"on_panel_key"}
+INPUT_TRANSLATION = {"on_panel_key", "inventory"}
 
 # The co-op client's network protocol (StandaloneReplica). Solo has no equivalent
 # because it has no host to talk to; none of these draw or decide anything shown.
@@ -49,11 +64,11 @@ CLIENT_PROTOCOL = {
 # CavernPresentation; never add one without telling the owner.
 OPEN = {
     "draw_encounter_fx": "enemy attack effects drawn separately per mode",
-    "draw_figure_override": "world props (chests, stone, mentor) drawn separately per mode",
-    "draw_hud_pre_panels": "enemy bars, cast bar, hit numbers, key count drawn separately per mode",
-    "draw_post_projectiles": "descent landmarks and projectile drawing differ per mode",
-    "draw_world_fixtures": "players, pickups and descent props drawn separately per mode",
-    "sample_encounters": "enemy models built separately per mode",
+    "draw_figure_override": "starter mentor and stock figure suppression still differ per mode",
+    "draw_hud_pre_panels": "regular enemy bars, cast bar and hit numbers still differ per mode",
+    "draw_post_projectiles": "projectile drawing still differs per mode",
+    "draw_world_fixtures": "remote players and pickups still differ per mode",
+    "sample_encounters": "overworld enemies still sampled separately per mode",
     "draw_bag_overlays": "solo only: bag shield line and Dungeon Test help",
     "draw_held_item_panel": "solo only: held item stats panel",
     "enemy_statuses": "solo only: status effects on enemies",
@@ -92,12 +107,24 @@ def main():
                 problems.append(f"{name}: missing in {mode}; it must delegate to CavernPresentation")
             elif not delegates(table[name]):
                 problems.append(f"{name}: {mode} implements it itself; move it into CavernPresentation")
-    known = UNIFIED | RULES_RUN_BY_HOST | INPUT_TRANSLATION | CLIENT_PROTOCOL | set(OPEN)
+    for name, call in SHARED_COMPONENTS.items():
+        for mode, table in (("solo", solo), ("co-op", coop)):
+            if call not in table.get(name, ""):
+                problems.append(f"{name}: {mode} must delegate to {call[:-1]}")
+    # Solo receives engine projectiles one at a time. Co-op iterates the
+    # replicated history. A projectile must go through the same visual either way.
+    for mode, body in (("solo", solo.get("draw_game_projectile", "")),
+                       ("co-op", coop.get("draw_post_projectiles", ""))):
+        if "draw_equipment_projectile(" not in body:
+            problems.append(f"{mode}: missing shared equipment projectile drawing")
+    known = (UNIFIED | RULES_RUN_BY_HOST | INPUT_TRANSLATION | CLIENT_PROTOCOL | set(OPEN)
+             | set(SHARED_COMPONENTS) | {"draw_game_projectile"})
     for name in sorted(set(solo) | set(coop)):
         if name not in known:
             where = "both modes" if name in solo and name in coop else ("solo only" if name in solo else "co-op only")
             problems.append(f"{name}: new hook in {where}, not classified in {Path(__file__).name}")
     print(f"unified into CavernPresentation: {len(UNIFIED)}")
+    print(f"shared component hooks:           {len(SHARED_COMPONENTS)}")
     print(f"game rules (the host runs them):  {len(RULES_RUN_BY_HOST)}")
     print(f"input translation:                {len(INPUT_TRANSLATION)}")
     print(f"co-op network client protocol:    {len(CLIENT_PROTOCOL)}")

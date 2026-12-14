@@ -35,10 +35,10 @@ birch::LightingVolume dangerous_lighting(Vec3 eye, std::optional<PointLight> hel
         const auto position = metres(static_cast<float>(fixture.x)+.5F,
             static_cast<float>(fixture.y)+.5F, static_cast<float>(fixture.z)-.15F);
         const auto score = lengthSquared(eye-position);
-        for (std::size_t i = first; i < volume.lights.size(); ++i) {
+        for (std::size_t i = first; i < distances.size(); ++i) {
             if (score >= distances[i])
                 continue;
-            if (i+1 < volume.lights.size()) {
+            if (i+1 < distances.size()) {
                 distances[i+1] = distances[i];
                 volume.lights[i+1] = volume.lights[i];
             }

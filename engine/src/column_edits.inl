@@ -44,7 +44,7 @@ void cancel_edit(TerrainEditStatus reason) noexcept {
         for (auto &p : edit->products) {
             if (p.built && p.built->has_visual) {
                 visuals->cancel_terrain_replacement(p.key);
-                stats.gpu_bytes -= p.built->result.vertices.size() * sizeof(DrawVertex);
+                stats.gpu_bytes -= p.built->gpu_bytes;
             }
         }
         // Any workers still building this generation are unconditionally joined
@@ -257,7 +257,7 @@ TerrainEditStatus commit_edit(std::span<const Aabb> protectedShapes, std::uint64
             stats.gpu_bytes -= old.gpu_bytes; // Candidate bytes were counted at begin.
         }
         stats.resident_bytes -= old.bytes;
-        old.gpu_bytes = result.vertices.size() * sizeof(DrawVertex);
+        old.gpu_bytes = p.built->gpu_bytes;
         old.data = std::move(result.column);
         old.bytes = old.data.storage_bytes();
         old.publishedTicket = p.ticket;

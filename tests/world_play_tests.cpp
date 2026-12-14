@@ -29,17 +29,22 @@ void wait_for_spawn(WorldPlay &play) {
 
 class ActorStepRoom final : public WorldSceneProvider {
   public:
+    explicit ActorStepRoom(bool planted = false) : planted_(planted) {}
     [[nodiscard]] WorldBounds bounds() const noexcept override { return {{0,0,0},{256,32,64}}; }
     [[nodiscard]] SceneBiome biome() const noexcept override { return {"actor-step", "Actor Step"}; }
     [[nodiscard]] const MaterialRegistry &materials() const noexcept override { return materials_; }
     [[nodiscard]] Vec3 spawn() const noexcept override { return {5.F,.34F,5.F}; }
-    [[nodiscard]] std::size_t plant_capacity() const noexcept override { return 0; }
+    [[nodiscard]] std::size_t plant_capacity() const noexcept override {
+        return planted_ ? kColumnWidth : 0;
+    }
     [[nodiscard]] SceneColumnSample sample_column(std::int64_t x, std::int64_t z,
                                                   std::span<MaterialId> cells) const override {
         if (!bounds().contains({x,0,z}))
             return {};
         const auto top = x == 25 ? 9 : x == 34 ? 0 : 1;
         std::fill_n(cells.begin(),top,solid_);
+        if (planted_ && z == 0)
+            return {top, ScenePlant{{x,top,z}, "Fern"}};
         return {.top=top};
     }
     [[nodiscard]] MaterialId material(CellCoord cell) const override {
@@ -51,9 +56,27 @@ class ActorStepRoom final : public WorldSceneProvider {
         return {1,{.3F,.25F,.25F,1.F}};
     }
   private:
+    bool planted_{};
     MaterialRegistry materials_;
     MaterialId solid_ = materials_.add({"test:actor-step", {.3F,.25F,.25F,1.F}});
 };
+
+void disjoint_observers_keep_both_plant_populations() {
+    ColumnRuntimeConfig config;
+    config.radii = {0, 0, 0};
+    WorldPlay play{WorldDefinition{std::make_shared<ActorStepRoom>(true)}, nullptr, config, {}, {}, {}, 1};
+    wait_for_spawn(play);
+    const auto before = play.entities().size();
+    check(before > kColumnWidth, "primary observer has plants and a player");
+    const std::array<Vec3, 1> remote{Vec3{70.F, .34F, 5.F}};
+    play.stream_actor_positions(remote);
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (play.entities().size() == before && std::chrono::steady_clock::now() < deadline) {
+        play.pump();
+        std::this_thread::sleep_for(1ms);
+    }
+    check(play.entities().size() == before + kColumnWidth, "remote plants fit alongside the primary observer");
+}
 
 void mount_rides_use_the_real_player_and_reject_blocked_exits() {
     WorldPlay play{WorldDefinition{std::make_shared<ActorStepRoom>()}};
@@ -63,8 +86,11 @@ void mount_rides_use_the_real_player_and_reject_blocked_exits() {
     const auto before = play.position();
     constexpr Vec3 firstSeat{6.4F,1.F,5.F};
     constexpr Vec3 firstCarrier = firstSeat+Vec3{0.F,2.F,0.F};
-    const auto carrier = play.spawn_passive_entity(firstCarrier);
-    check(carrier.has_value(),"visual mount has a separate entity");
+    const auto carrier = play.spawn_mount({12.F,3.F,5.F});
+    check(carrier && play.try_reset_unoccupied_mount(*carrier,firstCarrier),
+          "a registered carrier accepts an empty trip before the first rider");
+    check(!play.try_reset_unoccupied_mount(player,firstCarrier),
+          "the carrier API cannot move the player");
     check(!play.try_mount(player,before) && !play.try_mount(*carrier,{17.F,1.F,5.F}),
           "self-mount and out-of-reach seats are rejected");
     check(play.try_mount(*carrier,firstSeat) && play.mounted_on() == carrier,
@@ -338,7 +364,7 @@ void mini_replay() {
     app::WorldTrace trace;
     trace.start(path);
     const WorldAim recent{"Birchwood, west", "See \"lodge\"", {}, {}};
-    trace.frame(true, true, 5, 16, 78, garden.aim(), mini, mini.terrain().stats(), recent);
+    trace.frame(true, true, 5, 16, 78, garden.aim(), mini, mini.terrain().stats(), recent, {}, {});
     trace.stop();
     std::ifstream output(path);
     std::string header, row;
@@ -346,8 +372,8 @@ void mini_replay() {
     std::getline(output, row);
     output.close();
     std::filesystem::remove(path);
-    check(header.ends_with("hover_name,hover_detail") && row.starts_with("mark,1,") &&
-              row.ends_with("\"Birchwood, west\",\"See \"\"lodge\"\"\""),
+    check(header.find(",hover_name,hover_detail,frame_work_ms,") != std::string::npos && row.starts_with("mark,1,") &&
+              row.find(",\"Birchwood, west\",\"See \"\"lodge\"\"\",") != std::string::npos,
           "trace marker captures the current hover with valid CSV quoting");
 }
 
@@ -454,6 +480,7 @@ void garden_replay() {
 
 int main() {
     try {
+        disjoint_observers_keep_both_plant_populations();
         mount_rides_use_the_real_player_and_reject_blocked_exits();
         grounded_actor_steps_are_transactional();
         column_contract();

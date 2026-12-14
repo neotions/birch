@@ -8,14 +8,15 @@
 
 namespace dangerous_cavern {
 
-enum class DungeonWeapon : std::uint8_t { emberWand, cleaver, longbow, iceWand };
+enum class DungeonWeapon : std::uint8_t { emberWand, scimitar, longbow, iceWand };
 
+// The Scimitar inherits the previous blade's slot, unlock bit and saved/network item ID.
 inline constexpr std::array dungeonWeaponIds{
     std::string_view{"cavern:ember_wand"}, std::string_view{"cavern:gate_cleaver"},
     std::string_view{"cavern:ravine_longbow"}, std::string_view{"cavern:ice_wand"}};
 
 inline constexpr std::array dungeonChestWeapons{
-    DungeonWeapon::emberWand, DungeonWeapon::cleaver, DungeonWeapon::longbow};
+    DungeonWeapon::emberWand, DungeonWeapon::scimitar, DungeonWeapon::longbow};
 
 class DungeonRewards {
   public:

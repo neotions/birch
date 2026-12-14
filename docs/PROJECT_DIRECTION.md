@@ -19,10 +19,10 @@ state.
 
 ## Where we are
 
-The current [local Windows release](RELEASE_0_5_8_1.md) is **Birch 0.5.8.1** and
-its first standalone game, **Dangerous Cavern 0.0.2**. Cavern shares terrain,
-items, combat and UI with Birch without becoming a world in the demo picker.
-Session XP and time commands are in place; saved characters, quests, and multiplayer are not.
+The [Between Two Flecks update](DANGEROUS_CAVERN_0_4_8.md) pairs **Birch 0.6.8** with
+**Dangerous Cavern 0.4.8**. Cavern shares terrain, items, combat and UI with
+Birch and has its own launch path. It supports saved solo characters and
+a shared five-player campaign with Discord accounts. The Windows client and host are current. The [Linux dedicated server](../games/dangerous_cavern/HOSTING_LINUX.md) is available for isolated qualification.
 
 The earlier Windows **0.5.6-alpha** showcase demonstrated packed demo worlds, the Lab's
 mechanics, Dangerous Realm combat and Mountain Vista's single-seat plane.
