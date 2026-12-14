@@ -1,11 +1,11 @@
+#include "../shared/identity/discord_oauth.hpp"
 #include "arena.hpp"
+#include "basin.hpp"
 #include "birch/content.hpp"
 #include "birch/path.hpp"
 #include "capture.hpp"
 #include "game.hpp"
-#include "pilot_coop.hpp"
 #include "pause.hpp"
-#include "../shared/identity/discord_oauth.hpp"
 #include "record_store.hpp"
 #include "sound.hpp"
 #include "traversal_checks.hpp"
@@ -13,13 +13,14 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <fstream>
+#include <utility>
 
 #include <algorithm>
-#include <chrono>
+#include <charconv>
 #include <chrono>
 #include <iostream>
-#include <thread>
 #include <stdexcept>
+#include <thread>
 
 namespace bittitan {
 namespace {
@@ -33,6 +34,7 @@ class Controls {
     }
     bool running{true};
     Input pending{};
+    int deployment{-1};
 
     void clear() {
         pending = {};
@@ -54,7 +56,10 @@ class Controls {
             clear();
         } else if (menu.page == Screen::deploy) {
             if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_5) {
-                game.deploy(static_cast<Chassis>(code - SDL_SCANCODE_1));
+                if (game.basin())
+                    deployment = code - SDL_SCANCODE_1;
+                else
+                    game.deploy(static_cast<Chassis>(code - SDL_SCANCODE_1));
                 sound.new_run();
                 menu.open(Screen::play);
                 clear();
@@ -91,10 +96,17 @@ class Controls {
                     sound.new_run();
                 }
                 break;
-            case SDL_SCANCODE_R:
-                if (game.phase() == Phase::active)
+            case SDL_SCANCODE_X:
+                if (game.phase() == Phase::active && game.player().chassis == Chassis::pilot)
                     pending.reload = true;
-                else {
+                break;
+            case SDL_SCANCODE_R:
+                if (game.phase() == Phase::active) {
+                    if (game.player().chassis == Chassis::pilot)
+                        pending.grapple = true;
+                    else
+                        pending.reload = true;
+                } else {
                     pending.restart = true;
                     sound.new_run();
                 }
@@ -129,11 +141,24 @@ class Controls {
 void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &renderer,
             stock::PreferencesStore &prefs) {
     auto *window = renderer.window();
+    // Keep fine aiming proportional to the projected view as
+    // the optics ease in. A normal look is always unscaled.
+    float sensitivity = .0021F;
+    if (game.player().focus.phase() > .001F) {
+        constexpr float halfRad = .008726646F;
+        const float base =
+            game.viewFov - (game.player().chassis == Chassis::aircraft ? 1.F
+                            : game.player().firstPerson || game.player().chassis == Chassis::pilot
+                                ? 0.F
+                                : 6.F);
+        sensitivity *=
+            std::min(1.F, std::tan(game.camera().fov_deg * halfRad) / std::tan(base * halfRad));
+    }
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         const bool wasSelecting = controls.paused();
-        if ((controls.menu.page == Screen::pause || controls.menu.page == Screen::settings) &&
-            event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+        if (controls.menu.panel() && event.type != SDL_EVENT_QUIT &&
+            event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
             event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
             const auto before = prefs.current;
             controls.menu.event(event, renderer, prefs);
@@ -177,9 +202,10 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 break;
             case SDL_EVENT_MOUSE_MOTION:
                 if (!controls.paused() && (!window || SDL_GetWindowRelativeMouseMode(window))) {
-                    controls.pending.yawDelta += event.motion.xrel * .0021F;
+                    controls.pending.yawDelta += event.motion.xrel * sensitivity;
                     controls.pending.pitchDelta -=
-                        event.motion.yrel * (prefs.current.settings.invertY ? -.0021F : .0021F);
+                        event.motion.yrel *
+                        (prefs.current.settings.invertY ? -sensitivity : sensitivity);
                 }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -315,7 +341,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         tick();
         if (!game.sounds().primary || game.player().ammo != game.magazine() - 1)
             throw std::runtime_error("SDL pilot fire");
-        tap(SDL_SCANCODE_R);
+        tap(SDL_SCANCODE_X);
         tick();
         if (!game.player().reloadTicks)
             throw std::runtime_error("SDL pilot reload press");
@@ -357,7 +383,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         birch::DrawList scene, alpha, ui, fg;
         draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height(),
                   keys.menu.page == Screen::deploy);
-        if (keys.menu.page == Screen::pause || keys.menu.page == Screen::settings) {
+        if (keys.menu.panel()) {
             ui.vertices.clear();
             keys.menu.draw(ui, renderer, prefs.current);
         }
@@ -421,7 +447,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
             }
             sendButton(SDL_BUTTON_RIGHT, false);
             advance(14);
-            tap(SDL_SCANCODE_R);
+            tap(SDL_SCANCODE_X);
             tick();
             const int duration = game.reload_duration();
             expect(game.player().reloadTicks > 0, "grip check reload");
@@ -525,6 +551,30 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
            "Gauntlet menu entry");
     reviewGrips(true);
     measure_gauntlet(game, sendKey, tap, tick);
+    tap(SDL_SCANCODE_G);
+    tick();
+    mouse(0, 1.2F);
+    tap(SDL_SCANCODE_R);
+    tick();
+    expect(!game.player().hook.active && !game.player().hook.cooldown, "sky miss spent grapple");
+    const Vec3 pad = course::anchors.front() - game.camera().eye;
+    mouse(0, std::atan2(pad.y, -pad.z));
+    tap(SDL_SCANCODE_R);
+    tick();
+    sendKey(SDL_SCANCODE_A, true);
+    for (int i = 0; i < 19; ++i)
+        tick();
+    sendKey(SDL_SCANCODE_A, false);
+    expect(game.player().hook.active && game.player().velocity.x > 3.F &&
+               game.player().velocity.z < -10.F,
+           "grapple steering");
+    tap(SDL_SCANCODE_SPACE);
+    tick();
+    tap(SDL_SCANCODE_R);
+    tick();
+    expect(!game.player().hook.active && game.player().hook.cooldown &&
+               game.player().velocity.y > 8.F,
+           "jump release or grapple cooldown");
     const auto feedback = [&](int slot, const std::string &name) {
         tap(SDL_SCANCODE_G);
         tick();
@@ -663,15 +713,16 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
              recovery = false, rejoined = false;
         bool firstJump = false, kick = false, secondWall = false, slide = false, bigJump = false,
              doubleJump = false, lastJump = false, firstWall = false;
+        bool hooked = false, released = false;
         std::array<bool, 14> galleries{};
         sendKey(SDL_SCANCODE_LSHIFT, true);
         for (int t = 0; t < 5100 && game.phase() == Phase::active; ++t) {
             auto p = game.player();
             float x = p.feet.x - course::origin, z = p.feet.z;
             if (lap && !p.airborne) {
-                constexpr std::array<float, 14> stands{-1.F,   -36.F,  -53.F,  -80.F,  -103.F,
+                constexpr std::array<float, 14> stands{-1.F,   -36.F,  -56.F,  -80.F,  -103.F,
                                                        -119.F, -145.F, -158.F, -172.F, -199.F,
-                                                       -213.F, -236.F, -259.F, -281.F};
+                                                       -213.F, -236.F, -257.F, -311.F};
                 for (size_t i = 0; i < stands.size(); ++i)
                     if (!galleries[i] && z <= stands[i]) {
                         galleries[i] = true;
@@ -681,7 +732,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
             sendKey(SDL_SCANCODE_W, true);
             float targetX = kick ? -1.68F : lap && !preSpent ? 0.F : 1.68F;
             if (z < -34)
-                targetX = z < -53 ? 2.1F : 0.F;
+                targetX = z < -55 ? 2.1F : 0.F;
             if (z < -99)
                 targetX = z > -121   ? -4.F
                           : z > -137 ? 4.F
@@ -691,6 +742,32 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                           : z > -221 ? 1.F
                           : z > -237 ? -4.F
                                      : 2.8F;
+            if (z < -259 && z > -300)
+                targetX = -3.F;
+            if (lap && !hooked && z < -263.F) {
+                auto delta = course::anchors.back() - game.camera().eye;
+                mouse(std::atan2(delta.x, -delta.z),
+                      std::atan2(delta.y, std::hypot(delta.x, delta.z)));
+                tap(SDL_SCANCODE_R);
+                tick();
+                expect(game.player().hook.active && game.player().hook.anchor.z < -291.F,
+                       "final grapple missed");
+                hooked = true;
+                continue;
+            }
+            if (hooked && !released && z < -278.F) {
+                std::cout << "Skyhook release at " << x << "," << p.feet.y << "," << z << " speed "
+                          << length(p.velocity) << " active " << p.hook.active << "\n";
+                snap("skyhook");
+                expect(p.hook.active && p.feet.y > 9.F, "grapple lost tension");
+                tap(SDL_SCANCODE_R);
+                mouse(0, -.13F);
+                tick();
+                expect(!game.player().hook.active && game.player().velocity.z < -14.F,
+                       "grapple release lost momentum");
+                released = true;
+                continue;
+            }
             sendKey(SDL_SCANCODE_A, x < targetX - .10F);
             sendKey(SDL_SCANCODE_D, x > targetX + .10F);
             if (!firstJump && z < (lap ? -6.F : -10.F)) {
@@ -738,15 +815,15 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                     snap("wall-transfer");
                 secondWall = true;
             }
-            if (z < -45.5F && z > -48 && p.traversal.low && p.traversal.sliding)
+            if (z < -51.5F && z > -54 && p.traversal.low && p.traversal.sliding)
                 passedLow = true;
             if (bigJump && z > -76 && p.traversal.airJumpUsed)
                 usedAirJump = true;
-            if (!slide && z < -42.7F) {
+            if (!slide && z < -48.7F) {
                 tap(SDL_SCANCODE_LCTRL);
                 slide = true;
             }
-            if (p.traversal.sliding && z < -46.F && z > -46.2F && lap)
+            if (p.traversal.sliding && z < -52.F && z > -52.2F && lap)
                 snap("low-passage");
             if (!bigJump && z < -65.25F) {
                 tap(SDL_SCANCODE_SPACE);
@@ -789,7 +866,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                    s.gate == static_cast<int>(course::splits.size()) && firstWall && kick &&
                    secondWall && doubleJump && usedAirJump && passedLow,
                "SDL course finish and transfers");
-        expect(!lap || (wallRefilled && shaftClear && flumeClear),
+        expect(!lap || (wallRefilled && shaftClear && flumeClear && released),
                "fast line missed a physical transfer");
         expect(lap || (recovery && rejoined), "missed flume jump did not recover");
         expect((lap ? s.hits == course::count : s.hits == 0) && s.raw > 0 &&
@@ -834,8 +911,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     const float preSpeed = std::hypot(game.player().velocity.x, game.player().velocity.z);
     tap(SDL_SCANCODE_LCTRL);
     tick();
-    expect(game.player().traversal.low && game.player().traversal.sliding,
-           "sprint slide rejected");
+    expect(game.player().traversal.low && game.player().traversal.sliding, "sprint slide rejected");
     const float boosted = std::hypot(game.player().velocity.x, game.player().velocity.z);
     expect(boosted > preSpeed * 1.08F && boosted < preSpeed * 1.15F,
            "clean sprint entry has no bounded boost");
@@ -855,7 +931,8 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     sendKey(SDL_SCANCODE_W, false);
     sendKey(SDL_SCANCODE_LSHIFT, false);
     std::cout << "PASS SDL sprint slide " << preSpeed << " to " << slideSpeed << " m/s, "
-              << distance << " m before jump, takeoff " << game.player().velocity.y << " m/s; boost " << boosted << " m/s\n";
+              << distance << " m before jump, takeoff " << game.player().velocity.y
+              << " m/s; boost " << boosted << " m/s\n";
     for (int sign : {-1, 1}) {
         deploy(SDL_SCANCODE_5);
         const Key side = sign > 0 ? SDL_SCANCODE_D : SDL_SCANCODE_A;
@@ -877,6 +954,8 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
             if (m.wallSide == sign) {
                 seen = true;
                 ++steps;
+                if (sign > 0 && (steps == 4 || steps == 13))
+                    mouse(steps == 4 ? -.98F : 0.F, 0);
                 if (steps == 14) {
                     snap(sign < 0 ? "wall-left" : "wall-right");
                     expect(m.lean * sign > .08F, "camera bank has wrong sign");
@@ -969,6 +1048,18 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
+    expect(keys.menu.page == Screen::lobby, "multiplayer entry");
+    snap("multiplayer");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1",
+           "local host action");
+    keys.menu.request = {};
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
     expect(!keys.running, "explicit quit did not exit");
     std::cout << "PASS SDL pause, stock settings, deployment back, exact frozen run, Resume and "
                  "explicit Quit\n";
@@ -982,17 +1073,42 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
 }
 
 void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
-          stock::PreferencesStore &prefs, CourseRecord &record) {
-    Game game(arena);
-    game.load_best(record.best());
+          stock::PreferencesStore &prefs, CourseRecord &record, std::string invite) {
+    Game solo(arena);
+    solo.load_best(record.best());
     Sound sound(assets, true);
     Controls controls;
-    apply_view_settings(game, sound, prefs.current);
+    apply_view_settings(solo, sound, prefs.current);
     auto *window = renderer.window();
     if (!window)
         throw std::runtime_error("Interactive play requires a window");
     SDL_SetWindowMinimumSize(window, 800, 550);
-    SDL_SetWindowRelativeMouseMode(window, true);
+    controls.menu.open(Screen::pause);
+    using Request = PauseMenu::Request;
+    auto &menu = controls.menu;
+#if defined(_WIN32) || defined(__linux__)
+    std::unique_ptr<Arena> basin;
+    std::unique_ptr<BasinHost> host;
+    std::jthread worker;
+    std::unique_ptr<BasinClient> client;
+    if (!invite.empty())
+        menu.request = Request::join;
+    auto leave = [&](std::string message) {
+        client.reset();
+        worker = std::jthread{};
+        host.reset();
+        menu.online = menu.hosting = false;
+        controls.clear();
+        controls.deployment = -1;
+        menu.open(message.empty() ? Screen::pause : Screen::lobby);
+        menu.feedback(std::move(message));
+        SDL_SetWindowRelativeMouseMode(window, false);
+        sound.new_run();
+        apply_view_settings(solo, sound, prefs.current);
+    };
+#else
+    (void)invite;
+#endif
     birch::DrawList scene, translucent, ui, foreground;
     using Clock = std::chrono::steady_clock;
     auto previous = Clock::now();
@@ -1003,23 +1119,125 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         previous = now;
         averaged = std::lerp(averaged, elapsed, .06);
         const bool wasSelecting = controls.paused();
-        events(controls, game, sound, renderer, prefs);
+        Game *activeGame = &solo;
+#if defined(_WIN32) || defined(__linux__)
+        if (client && client->ready())
+            activeGame = &client->view;
+#endif
+        auto &game = *activeGame;
+#if defined(_WIN32) || defined(__linux__)
+        if (client && !client->ready()) {
+            // Modal while joining. A second Host action must never replace
+            // the server still owned by the current worker.
+            SDL_Event event;
+            bool cancel = false;
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                    controls.running = false;
+                if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE)
+                    cancel = true;
+            }
+            if (cancel) {
+                leave({});
+                continue;
+            }
+        } else
+#endif
+            events(controls, game, sound, renderer, prefs);
         if (!controls.running)
             break;
-        if (controls.paused() || wasSelecting)
-            accumulated = 0;
-        else
-            accumulated += std::min(.15, elapsed);
-        while (accumulated >= stepSeconds) {
-            const bool active = game.phase() == Phase::active;
-            game.step(controls.consume());
-            if (active && game.gauntlet() && game.phase() == Phase::victory) {
-                if (!record.submit(game.score().adjusted()))
-                    std::cerr << "Gauntlet record could not be saved\n";
-                game.load_best(record.best());
+        auto request = std::exchange(menu.request, Request::none);
+#if defined(_WIN32) || defined(__linux__)
+        try {
+            if (request == Request::leave) {
+                leave({});
+                continue;
             }
-            sound.step(game);
-            accumulated -= stepSeconds;
+            if (request == Request::copy && host)
+                menu.feedback(SDL_SetClipboardText(host->invite().c_str())
+                                  ? "Invite copied."
+                                  : "Clipboard unavailable.");
+            if (request == Request::host || request == Request::join) {
+                if (request == Request::host) {
+                    host = std::make_unique<BasinHost>(menu.address);
+                    invite = host->invite();
+                    worker = std::jthread([server = host.get()](std::stop_token stop) {
+                        try {
+                            server->run(stop);
+                        } catch (const std::exception &error) {
+                            std::cerr << "Basin host: " << error.what() << '\n';
+                        }
+                    });
+                } else if (invite.empty()) {
+                    std::unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(),
+                                                                    SDL_free);
+                    if (text && std::string_view(text.get()).size() <= 128)
+                        invite = text.get();
+                }
+                if (!birch::identity::decode_opaque_invite(invite)) {
+                    invite.clear();
+                    throw std::runtime_error("Copy a BitTitan invite first.");
+                }
+                if (!basin) {
+                    stock::draw_loading(renderer, "Cinder Basin", "Preparing the landing strip...");
+                    basin = std::make_unique<Arena>(Arena::Layout::basin);
+                    upload_arena(renderer, *basin);
+                }
+                client = std::make_unique<BasinClient>(*basin, std::exchange(invite, {}));
+                apply_view_settings(client->view, sound, prefs.current);
+                accumulated = 0;
+            }
+            if (client) {
+                const bool initial = !client->ready();
+                const bool updated = client->poll();
+                if (initial) {
+                    if (!client->ready()) {
+                        stock::draw_loading(renderer, "Cinder Basin", "Connecting...");
+                        SDL_Delay(5);
+                        continue;
+                    }
+                    menu.online = true;
+                    menu.hosting = bool(host);
+                    controls.clear();
+                    menu.open(Screen::play);
+                    SDL_SetWindowRelativeMouseMode(window, true);
+                    sound.new_run();
+                    continue;
+                }
+                if (updated)
+                    sound.step(game, controls.paused());
+                accumulated += std::min(.15, elapsed);
+                while (accumulated >= stepSeconds) {
+                    client->send(controls.paused() ? Input{} : controls.consume(),
+                                 std::exchange(controls.deployment, -1));
+                    accumulated -= stepSeconds;
+                }
+            }
+        } catch (const std::exception &error) {
+            invite.clear();
+            leave(error.what());
+            continue;
+        }
+#else
+        if (request != Request::none)
+            menu.feedback("Multiplayer requires Windows or Linux.");
+#endif
+        if (!menu.online) {
+            if (controls.paused() || wasSelecting)
+                accumulated = 0;
+            else
+                accumulated += std::min(.15, elapsed);
+            while (accumulated >= stepSeconds) {
+                const bool active = game.phase() == Phase::active;
+                game.step(controls.consume());
+                if (active && game.gauntlet() && game.phase() == Phase::victory) {
+                    if (!record.submit(game.score().adjusted()))
+                        std::cerr << "Gauntlet record could not be saved\n";
+                    game.load_best(record.best());
+                }
+                sound.step(game);
+                accumulated -= stepSeconds;
+            }
         }
         auto camera = game.camera();
         scene.vertices.clear();
@@ -1028,7 +1246,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         foreground.vertices.clear();
         draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
                   renderer.height(), controls.menu.page == Screen::deploy);
-        if (controls.menu.page == Screen::pause || controls.menu.page == Screen::settings) {
+        if (controls.menu.panel()) {
             ui.vertices.clear();
             controls.menu.draw(ui, renderer, prefs.current);
         } else if (!controls.paused()) {
@@ -1081,60 +1299,41 @@ int main(int argc, char **argv) {
                       << (discord.configured() ? "discord+guest" : "guest") << "\n";
             return 0;
         }
-#ifdef _WIN32
-        if (argc >= 3 && option == "--coop-host") {
-            const auto reqPort = static_cast<std::uint16_t>(std::stoi(argv[2]));
-            const int maxTicks = argc >= 4 ? std::stoi(argv[3]) : 360;
-            BitTitanPilotCoopHost host;
-            const auto inv = host.issue_match_invite(2, 7200);
-            birch::net::SessionLoopbackServer server(
-                host.scheduler(),
-                [&](std::uint64_t tok, const std::string &name) { return host.join_pilot(tok, name); },
-                [&](birch::net::SessionId sid) { return host.build_wire_snapshot(sid); });
-            if (!server.listen(reqPort)) {
-                std::cerr << "BitTitan --coop-host: failed to bind port " << reqPort << "\n";
-                return 3;
-            }
-            const auto ref = birch::identity::encode_opaque_invite({"127.0.0.1", server.port(), inv.token});
-            std::cout << "BitTitan " BITTITAN_VERSION " coop-host listening=127.0.0.1:" << server.port()
-                      << " invite=" << ref << std::endl;
-            for (int t = 0; t < maxTicks; ++t) {
-                server.pump_and_step([&](birch::GrowthTick) {
-                    const_cast<Game &>(host.game()).step_coop_60hz();
-                });
-                std::this_thread::sleep_for(std::chrono::milliseconds(8));
-            }
-            return 0;
-        }
-        if (argc == 3 && option == "--coop-join") {
-            const auto ref = birch::identity::decode_opaque_invite(argv[2]);
-            if (!ref) {
-                std::cerr << "BitTitan --coop-join: invalid invite URI\n";
+        std::string invite;
+#if defined(_WIN32) || defined(__linux__)
+        if ((argc == 3 || argc == 4) && option == "--coop-host") {
+            std::uint16_t port{};
+            std::string_view number = argv[2];
+            const auto end = number.data() + number.size();
+            auto [ptr, ec] = std::from_chars(number.data(), end, port);
+            if (ec != std::errc{} || ptr != end)
                 return 2;
-            }
-            birch::identity::GuestIdentityProvider guest("Pilot");
-            birch::net::SessionLoopbackClient client;
-            if (!client.connect_to(ref->host, ref->port)) {
-                std::cerr << "BitTitan --coop-join: connect failed\n";
-                return 3;
-            }
-            const auto grant = client.join(ref->inviteToken, guest.current_identity()->displayName);
-            if (!grant) {
-                std::cerr << "BitTitan --coop-join: admission rejected\n";
-                return 4;
-            }
-            std::cout << "BitTitan " BITTITAN_VERSION " coop-joined session=" << grant->session.value
-                      << " actor=" << grant->actorId << " rev=" << grant->snapshotRevision << "\n";
+            BasinHost host(argc == 4 ? argv[3] : "127.0.0.1", port);
+            std::cout << "Cinder Basin invite=" << host.invite() << std::endl;
+            host.run({});
             return 0;
         }
+        if (argc == 3 && option == "--coop-join")
+            invite = argv[2];
 #endif
+#if defined(_WIN32) || defined(__linux__)
+        const bool basinFilm = argc == 3 && option == "--record-basin";
+#else
+        const bool basinFilm = false;
+#endif
+        const bool basinCheck = argc == 3 && option == "--basin-check";
+        const bool overhead = argc == 3 && option == "--overhead";
         const bool record = argc == 3 && option == "--record";
         const bool sweep = argc == 3 && option == "--sweep";
-        const bool capture = argc == 3 && (option == "--capture" || record || sweep);
-        if (argc != 1 && !capture && !check) {
-            std::cerr << "bittitan [--check | --playtest DIR | --playtest-small DIR | --capture "
-                         "DIR | --sweep DIR | "
-                         "--record DIR | --record-gauntlet DIR | --version | --engine-version]\n";
+        const bool capture = argc == 3 && (option == "--capture" || record || sweep || overhead ||
+                                           basinCheck || basinFilm);
+        if (argc != 1 && !capture && !check && invite.empty()) {
+            std::cerr
+                << "bittitan [--check | --playtest DIR | --playtest-small DIR | --capture "
+                   "DIR | --sweep DIR | "
+                   "--coop-host PORT [IPv4] | --coop-join INVITE | --overhead DIR | --basin-check "
+                   "DIR | --record-basin DIR | --record DIR | --record-gauntlet DIR | --version | "
+                   "--engine-version]\n";
             return 2;
         }
         if ((capture || check) &&
@@ -1155,16 +1354,32 @@ int main(int argc, char **argv) {
         stock::PreferencesStore prefs(database, defaults());
         auto size = prefs.current.settings.window;
         birch::Renderer renderer("BitTitan", assets,
-                                 small                    ? 800
-                                 : sweep                  ? 768
-                                 : (record || courseFilm) ? 960
-                                                          : size.width,
-                                 small                    ? 600
-                                 : sweep                  ? 432
-                                 : (record || courseFilm) ? 540
-                                                          : size.height,
+                                 overhead                              ? 1920
+                                 : small                               ? 800
+                                 : sweep                               ? 768
+                                 : (record || courseFilm || basinFilm) ? 960
+                                                                       : size.width,
+                                 overhead                              ? 1920
+                                 : small                               ? 600
+                                 : sweep                               ? 432
+                                 : (record || courseFilm || basinFilm) ? 540
+                                                                       : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+#if defined(_WIN32) || defined(__linux__)
+        if (basinFilm) {
+            record_basin(renderer, birch::path_from_utf8(argv[2]), assets);
+            return 0;
+        }
+        if (basinCheck) {
+            check_basin(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
+#endif
+        if (overhead) {
+            capture_basin(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if (check) {
             if (!run_game_checks())
                 return 1;
@@ -1183,8 +1398,8 @@ int main(int argc, char **argv) {
             capture_run(renderer, arena, birch::path_from_utf8(argv[2]));
         else {
             CourseRecord highScore(
-                database.empty() ? database : database.parent_path() / "course-long-01.sqlite");
-            play(renderer, arena, assets, prefs, highScore);
+                database.empty() ? database : database.parent_path() / "course-skyhook-01.sqlite");
+            play(renderer, arena, assets, prefs, highScore, invite);
         }
         return 0;
     } catch (const std::exception &error) {

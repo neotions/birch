@@ -11,7 +11,29 @@ namespace bittitan {
 
 class Arena {
   public:
-    Arena();
+    enum class Layout { missions, basin, basinHost };
+    explicit Arena(Layout layout = Layout::missions);
+    struct Section {
+        size_t begin, count;
+        birch::Vec3 center;
+    };
+    const auto &sections() const {
+        return sections_;
+    }
+    static constexpr float extent = 4096.F / 6.F;
+    static constexpr int grid = 9;
+    static constexpr float spacing = 2 * extent / grid;
+    static constexpr int steps = 28, intervals = grid * steps;
+    static constexpr float cell = spacing / steps;
+    float ground(float x, float z) const;
+    static float wetness(float x, float z);
+    bool basin() const {
+        return basin_;
+    }
+    static birch::Vec3 outpost(int x, int z);
+    static bool in_bounds(birch::Vec3 p, float margin) {
+        return std::max(std::abs(p.x), std::abs(p.z)) < extent - margin;
+    }
     ~Arena();
     Arena(const Arena &) = delete;
     Arena &operator=(const Arena &) = delete;
@@ -45,6 +67,9 @@ class Arena {
     birch::Vec3 next_waypoint(birch::Vec3 from, birch::Vec3 to) const;
 
   private:
+    std::vector<float> heights_;
+    std::vector<Section> sections_;
+    bool basin_{};
     struct Navigation;
     birch::PhysicsWorld physics_;
     birch::DrawList geometry_, training_;

@@ -38,8 +38,11 @@ void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick) {
             }
             fallSpeed = std::max(fallSpeed, -p.velocity.y);
         }
-        if (!air || launch < 9.9F || (jumps == 1 && (air - top > 17 || apex - base < 1.89F)) ||
-            (jumps == 2 && air - top > 23))
+        // Same launch and apex, with a controlled descent on either jump.
+        const int descent = air - top;
+        if (!air || launch < 9.9F || fallSpeed > 7.55F ||
+            (jumps == 1 && (descent < 30 || descent > 49 || apex - base < 1.89F)) ||
+            (jumps == 2 && (descent < 44 || descent > 64 || apex - base < 3.5F)))
             throw std::runtime_error("Gauntlet flat jump");
         std::cout << "GAUNTLET " << jumps << " jump: launch " << launch << " m/s, apex "
                   << apex - base << " m at " << top << " ticks, descent " << air - top

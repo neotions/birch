@@ -1,0 +1,62 @@
+#pragma once
+#include "arena.hpp"
+#include "birch/net_loopback.hpp"
+#include "game.hpp"
+#include <chrono>
+#include <deque>
+#include <thread>
+
+namespace bittitan {
+#if defined(_WIN32) || defined(__linux__)
+void check_basin(birch::Renderer &renderer, const std::filesystem::path &out);
+class BasinHost {
+  public:
+    explicit BasinHost(std::string_view address, std::uint16_t port = 0);
+    std::string invite() const {
+        return invite_;
+    }
+    void pump();
+    void run(std::stop_token stop);
+    const Game &world() const {
+        return game_;
+    }
+
+  private:
+    birch::net::AdmitOutcome admit(std::uint64_t token, std::string name);
+    void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
+    birch::net::GameSnapshotWire snapshot(birch::net::SessionId id) const;
+    Arena arena_{Arena::Layout::basinHost};
+    Game game_{arena_};
+    birch::net::SessionScheduler scheduler_;
+    birch::net::SessionLoopbackServer server_;
+    std::map<std::uint64_t, birch::net::SessionId> sessions_;
+    std::string invite_;
+    std::uint64_t nextActor_{1};
+    bool publish_{};
+};
+
+class BasinClient {
+  public:
+    explicit BasinClient(Arena &arena, std::string_view invite);
+    Game view;
+    bool ready() const {
+        return received_;
+    }
+    bool poll();
+    void send(Input input, int deployment = -1);
+
+  private:
+    void apply(const birch::net::GameSnapshotWire &snapshot);
+    birch::net::SessionLoopbackClient socket_;
+    std::optional<birch::net::ControlGrant> grant_;
+    std::uint32_t sequence_{};
+    struct Look {
+        std::uint32_t sequence;
+        float yaw, pitch;
+    };
+    std::deque<Look> pending_;
+    bool received_{};
+    std::chrono::steady_clock::time_point last_{std::chrono::steady_clock::now()};
+};
+#endif
+} // namespace bittitan

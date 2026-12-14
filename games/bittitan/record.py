@@ -10,12 +10,15 @@ def main():
     parser.add_argument("game", type=Path)
     parser.add_argument("ffmpeg", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--gauntlet", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--gauntlet", action="store_true")
+    modes.add_argument("--basin", action="store_true")
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="bittitan-", dir=args.output.parent) as directory:
         take = Path(directory)
-        subprocess.run([args.game.resolve(), "--record-gauntlet" if args.gauntlet else "--record", take], check=True)
+        mode = "--record-gauntlet" if args.gauntlet else "--record-basin" if args.basin else "--record"
+        subprocess.run([args.game.resolve(), mode, take], check=True)
         subprocess.run([
             args.ffmpeg.resolve(), "-hide_banner", "-loglevel", "error", "-y",
             "-framerate", "30", "-i", take / "frame-%05d.bmp",

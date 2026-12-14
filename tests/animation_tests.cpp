@@ -4,6 +4,7 @@
 #include "../app/lab_night_shade_visual.hpp"
 #include "../games/birch_demo/lab_burst.hpp"
 #include "birch/script.hpp"
+#include "birch/particles.hpp"
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -528,5 +529,37 @@ TEST(Behavior, AggroEligibilityDropsAnEngagedTargetAndCooldownBeginsAtDrop) {
     EXPECT_FALSE(policySeesTarget);
     runtime.advance(5, active);
     EXPECT_TRUE(policySeesTarget);
+}
+TEST(Particles, SeededGravityExpiryAndCallerBudget) {
+    constexpr ParticleBurst sparks{.count = 6,
+                                   .lifetime = 2,
+                                   .minimumVelocity = {-3, 4, -5},
+                                   .maximumVelocity = {3, 4, 5},
+                                   .acceleration = {0, -10, 0},
+                                   .size = {.5F, .1F},
+                                   .tint = {{1, 1, 0}, {1, 0, 0}}};
+    std::array<ParticleSample, 6> samples{}, replay{};
+    auto result = sample_burst(sparks, {0, 10, 0}, 17, 1, samples);
+    ASSERT_EQ(result.written, 6u);
+    EXPECT_EQ(result.dropped, 0u);
+    EXPECT_FLOAT_EQ(samples[0].position.y, 9);
+    EXPECT_FLOAT_EQ(samples[0].velocity.y, -6);
+    EXPECT_FLOAT_EQ(samples[0].size, .3F);
+    EXPECT_FLOAT_EQ(samples[0].tint.y, .5F);
+    result = sample_burst(sparks, {0, 10, 0}, 17, 1, std::span(replay).first(2));
+    EXPECT_EQ(result.written, 2u);
+    EXPECT_EQ(result.dropped, 4u);
+    EXPECT_EQ(samples[1], replay[1]);
+    EXPECT_EQ(sample_burst(sparks, {0, 10, 0}, 18, 1, replay).written, 6u);
+    EXPECT_NE(samples[0], replay[0]);
+    EXPECT_EQ(sample_burst(sparks, {}, 17, 2, replay).written, 0u);
+    EXPECT_EQ(sample_burst(sparks, {}, 17, -1, replay).written, 0u);
+    EXPECT_EQ(sample_burst(sparks, {}, 17, NAN, replay).written, 0u);
+    std::array<ParticleSample, kMaxBurstParticles + 1> large{};
+    auto saturated = sparks;
+    saturated.count = large.size();
+    EXPECT_EQ(sample_burst(saturated, {}, 0, 0, large).dropped, 1u);
+    saturated.lifetime = 0;
+    EXPECT_EQ(sample_burst(saturated, {}, 0, 0, large).written, 0u);
 }
 } // namespace

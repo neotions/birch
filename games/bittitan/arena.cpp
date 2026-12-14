@@ -272,10 +272,10 @@ void training_floor(Yard &y) {
         }
     }
     // Full-width compression tunnel. Side walls prevent an outside walk-around.
-    y.solid(origin, 1.19F, -47, 12, 3, 3.5F, slate);
+    y.solid(origin, 1.19F, -53, 12, 3, 3.5F, slate);
     for (float side : {-1.F, 1.F}) {
-        y.solid(origin + side * 5.7F, 0, -47, .6F, 4.2F, 5.3F, ink);
-        y.art(origin + side * 2.9F, 1.23F, -45.17F, 5.3F, .2F, .15F, saffron);
+        y.solid(origin + side * 5.7F, 0, -53, .6F, 4.2F, 5.3F, ink);
+        y.art(origin + side * 2.9F, 1.23F, -51.17F, 5.3F, .2F, .15F, saffron);
     }
     // Target stands and distant test-cell ribs give a hard silhouette to the open pits.
     for (auto p : course::plates) {
@@ -409,35 +409,72 @@ void training_floor(Yard &y) {
         girder(y, {origin + side * 10, 4, z}, {origin + side * 7, 10, z}, .36F, .46F, oxide);
     }
     stairs(1.7F, -248, -253, 14, 3.4F, 4.9F, 5);
-    slab(2.5F, 4.9F, -253, -270, 16);
-    stairs(2.7F, -270, -275, 15, 4.9F, 6.4F, 5);
-    slab(2.8F, 6.4F, -275, -300, 17);
+    // Skyhook. The upper route crosses from one side of the press hall to
+    // the other and skips the low fan slalom. Leave headroom under each shelf.
+    slab(-4, 8.3F, -113, -124, 7);
+    slab(4, 8.3F, -141, -151, 7);
+    slab(-4, 8.8F, -229, -240, 7);
+    // Last transfer crosses 22 m of open air and climbs four metres.
+    // A missed swing leads to the switchback stairs below the landing.
+    slab(2.5F, 4.9F, -253, -266, 16);
+    slab(0, 1.6F, -265.9F, -288, 22);
+    stairs(-3, -268, -288, 8, 1.6F, 9.F, 22);
+    slab(-3, 9.F, -288, -304, 15);
+    stairs(0, -304, -310, 12, 9.F, 11.F, 6);
+    slab(3, 11.F, -310, -334, 16);
+    for (float side : {-1.F, 1.F}) {
+        const float x = origin + side * 9.1F;
+        y.solid(x, .5F, -278, .8F, 13.F, 23, marine);
+        for (int i = 0; i < 9; ++i)
+            y.art(x - side * .43F, 8.F + i * .39F, -268.F - 2.5F * i, .12F, .23F, 2.F, mint);
+    }
+    for (auto p : course::anchors) {
+        y.solid(p.x, p.y - 1.25F, p.z, 3.F, 2.5F, .75F, ink);
+        y.art(p.x, p.y + 1.25F, p.z, 4.F, .35F, 1.F, oxide);
+        for (float side : {-1.F, 1.F}) {
+            girder(y, p + Vec3{side * 1.6F, 1.4F, 0}, {origin + side * 12.F, p.y + 3.F, p.z}, .29F,
+                   .38F, slate);
+            y.art(p.x + side * 1.32F, p.y - 1.1F, p.z + .4F, .18F, 2.2F, .09F, mint);
+            for (int i = 0; i < 2; ++i) {
+                auto tip = p + Vec3{0, .82F - i * .85F, .45F};
+                girder(y, tip, tip + Vec3{side * .85F, -.63F, 0}, .21F, .14F, mint);
+            }
+        }
+    }
     for (const auto &s : course::splits)
         if (s.z < -100)
             gate(s.x, s.z, s.minY + .4F, s.halfWidth * 2, petrol);
-    gate(course::finish.x, course::finish.z, 6.4F, 10, mint);
+    gate(course::finish.x, course::finish.z, 11.F, 10, mint);
     for (float side : {-1.F, 1.F}) {
-        for (int j = 0; j < 18; ++j) {
+        for (int j = 0; j < 22; ++j) {
             float z = -103.F - j * 10.8F, x = origin + side * 12.8F;
             y.art(x, -5, z, 1.3F, 13.1F, 10.68F, concrete);
             y.art(x - side * .71F, 6.1F, z, .20F, .48F, 5.8F, j % 4 == 0 ? oxide : marine);
             y.art(x - side * .9F, 3.8F, z - 4.8F, .52F, 8, .55F, ink);
         }
-        for (int j = 0; j < 4; ++j) {
-            float z = -254.F - j * 12;
-            girder(y, {origin + side * 11, 4, z}, {origin + side * 7, 15, z}, .8F, .8F, oxide);
-            y.art(origin, 14.8F, z, 15.6F, .67F, .74F, marine);
-        }
     }
-    for (float x : {-8.F, 10.8F}) {
+    // Keep the overhead truss clear of the entire release arc. The pilot
+    // can be above the catwalk and close to either wall during a swing.
+    for (int j = 0; j < 5; ++j) {
+        const float z = -254.F - j * 12;
+        for (float side : {-1.F, 1.F}) {
+            girder(y, {origin + side * 11.7F, 5, z}, {origin + side * 10.8F, 20, z}, .65F, .65F,
+                   oxide);
+            girder(y, {origin + side * 10.8F, 20, z}, {origin + side * 7, 23, z}, .48F, .48F,
+                   oxide);
+            y.art(origin + side * 6.F, 22.62F, z, 3.F, .36F, .65F, cream);
+        }
+        y.art(origin, 23.F, z, 15.6F, .67F, .74F, marine);
+    }
+    for (float x : {-10.8F, 10.8F}) {
         for (int j = 0; j < 4; ++j) {
             const float z = -256.F - j * 10.5F;
             y.art(origin + x, 8.62F, z, .28F, .32F, 9.3F, marine);
             y.art(origin + x, 6.22F, z + 3.7F, .24F, 2.4F, .25F, oxide);
         }
     }
-    y.art(origin + 2.8F, 4.4F, -300, 18, 12, 1.3F, slate);
-    y.art(origin, -8.8F, -199, 44, 1, 209, ink);
+    y.art(origin + 3.F, 9.F, -334, 18, 12, 1.3F, slate);
+    y.art(origin, -8.8F, -216, 44, 1, 244, ink);
     y.art(origin, -13, -44, 70, .6F, 145, ink);
 }
 // Shade the exposed surface vertices in place. Broad faces receive a bounded
@@ -620,8 +657,333 @@ struct Arena::Navigation {
     }
 };
 
-Arena::Arena() : navigation_(std::make_unique<Navigation>()) {
+// One deterministic layout on the server and every client. Keep the central
+// runway clear and offset the other yards to break up the grid.
+Vec3 Arena::outpost(int x, int z) {
+    if (!x && !z)
+        return feet(0, -36);
+    const unsigned hash =
+        (static_cast<unsigned>(x + 17) * 73856093u ^ static_cast<unsigned>(z + 17) * 19349663u) *
+        2654435761u;
+    return feet(x * spacing + static_cast<float>(hash % 41) - 20,
+                z * spacing + static_cast<float>((hash >> 12) % 49) - 24);
+}
+
+// The same height lattice supplies render triangles, Jolt collision, tree roots,
+// patrol heights and aircraft clearance. Never resample noise at an actor's feet.
+namespace {
+float smooth(float low, float high, float v) {
+    float t = std::clamp((v - low) / (high - low), 0.F, 1.F);
+    return t * t * (3 - 2 * t);
+}
+unsigned scramble(unsigned n) {
+    n ^= n >> 16;
+    n *= 0x7feb352du;
+    n ^= n >> 15;
+    n *= 0x846ca68bu;
+    return n ^ (n >> 16);
+}
+float relief(float x, float z) {
+    const float dz = z + 294;
+    // A shorter southern spur ends just before the runway. Keep the two
+    // valley entrances shallow enough for the heaviest walker.
+    const float r = std::hypot(x * .91F, dz * (dz > 0 ? 1.375F : 1.F));
+    const float a = std::atan2(x, dz);
+    const float ridge = std::sin(5 * a + .013F * r) + .56F * std::sin(9 * a - .024F * r);
+    const float shoulder = std::max(0.F, 1.F - r / 308.F);
+    const float mountain =
+        shoulder * (181 + std::min(r, 95.F) * .18F * ridge * smooth(0, 110, std::abs(x)));
+    const float hills = 10 * std::sin(.017F * x + .009F * z) + 7 * std::cos(.022F * z - .01F * x) +
+                        3.7F * std::sin(.048F * x) * std::cos(.038F * z) +
+                        2 * std::sin(.079F * z + .031F * x);
+    const float rim = 46 * smooth(540, 697, std::max(std::abs(x), std::abs(z)));
+    return mountain + rim + (.93F - .67F * shoulder) * hills * smooth(42, 144, std::hypot(x, z));
+}
+float height_sample(float x, float z) {
+    float h = relief(x, z);
+    // The runway joins the foothills gradually. Keep the slope below the
+    // deck gentle even where the mountain's south ridge faces the strip.
+    const float r = std::hypot(x * 1.23F, z + 7.F);
+    return h * smooth(59, 70, r);
+}
+} // namespace
+float Arena::wetness(float x, float z) {
+    return smooth(-80, 80, x + 26 * std::sin(z * .014F));
+}
+float Arena::ground(float x, float z) const {
+    if (!basin_)
+        return 0;
+    const auto index = [](float p) {
+        return std::clamp((p + extent) / cell, 0.F, float(intervals));
+    };
+    const float a = index(x), b = index(z);
+    const auto i = std::min(static_cast<int>(a), intervals - 1),
+               j = std::min(static_cast<int>(b), intervals - 1);
+    const auto at = [&](int dx, int dz) { return heights_[(j + dz) * (intervals + 1) + i + dx]; };
+    const float u = a - i, v = b - j;
+    return (1 - std::max(u, v)) * at(0, 0) + std::min(u, v) * at(1, 1) +
+           std::abs(u - v) * (u > v ? at(1, 0) : at(0, 1));
+}
+
+namespace {
+Color mix_color(Color a, Color b, float f) {
+    return {std::lerp(a.r, b.r, f), std::lerp(a.g, b.g, f), std::lerp(a.b, b.b, f)};
+}
+Color tone(Color c, float f) {
+    return {c.r * f, c.g * f, c.b * f};
+}
+Color soil(Vec3 p, Vec3 normal, unsigned seed) {
+    float wet = Arena::wetness(p.x, p.z);
+    float band = std::sin(p.x * .033F + p.z * .06F + 3 * std::sin(p.z * .025F)) +
+                 std::cos(p.z * .09F - p.x * .017F);
+    Color sand = mix_color({.74F, .43F, .24F}, {.98F, .77F, .47F}, .55F + .21F * band);
+    Color moss = mix_color({.14F, .27F, .16F}, {.50F, .66F, .27F}, .49F + .24F * band);
+    auto stone = mix_color({.59F, .32F, .21F}, {.33F, .40F, .37F}, wet);
+    const float slope = 1 - normal.y;
+    Color surface = mix_color(mix_color(sand, moss, wet), stone,
+                              std::max(smooth(.04F, .24F, slope), smooth(62, 104, p.y)));
+    surface = mix_color(surface, {.89F, .92F, .89F}, smooth(111, 142, p.y + band * 8 - 74 * slope));
+    return tone(surface, .93F + (seed % 111) * .001F);
+}
+
+void landscape_tile(Arena &arena, Yard &y, int ix, int iz, bool render) {
+    constexpr int n = Arena::steps;
+    birch::SectionMesh tile{};
+    tile.section = {ix, 0, iz};
+    tile.revision = 1;
+    for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) {
+            const float x = ((ix + Arena::grid / 2) * n + i) * Arena::cell - Arena::extent;
+            const float z = ((iz + Arena::grid / 2) * n + j) * Arena::cell - Arena::extent;
+            tile.collisionVertices.push_back({x, arena.ground(x, z), z});
+        }
+    auto face = [&](unsigned a, unsigned b, unsigned c) {
+        tile.collisionIndices.insert(tile.collisionIndices.end(), {a, b, c});
+        if (!render)
+            return;
+        const auto &v = tile.collisionVertices;
+        auto normal = birch::normalized(cross(v[b] - v[a], v[c] - v[a]));
+        const auto seed = scramble(a * 177 + b * 23 + c);
+        for (auto i : {a, b, c})
+            y.mesh.vertices.push_back({v[i], normal, soil(v[i], normal, seed)});
+    };
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            unsigned a = j * (n + 1) + i;
+            face(a, a + n + 1, a + n + 2);
+            face(a, a + n + 2, a + 1);
+        }
+    if (!y.physics.set_section_mesh(tile))
+        throw std::runtime_error("Basin terrain collision failed");
+}
+
+// Timber bunkhouses with a stepped rain roof and elevated fire lookouts.
+void forest_station(Yard &y, Vec3 p, unsigned kind) {
+    constexpr Color timber{.39F, .23F, .14F}, teal{.11F, .29F, .27F}, lamp{.96F, .77F, .35F};
+    const auto [x, h, z] = p;
+    if (kind % 2) {
+        for (float dx : {-3.F, 3.F})
+            for (float dz : {-3.F, 3.F}) {
+                y.solid(x + dx, h - 7, z + dz, .84F, 19, .84F, timber);
+                y.art(x + dx, h + 8, z + dz, 1, 1, 1, cream);
+            }
+        y.solid(x, h + 10, z, 10, 1, 10, teal);
+        y.solid(x, h + 11, z, 6, 3, 6, timber);
+        y.art(x, h + 12, z, 6.05F, 1.2F, 6.05F, lamp);
+        y.solid(x, h + 14, z, 9, .7F, 9, teal);
+        y.solid(x + 1, h + 14.7F, z, .45F, 7, .45F, slate);
+        y.art(x + 1, h + 21.7F, z, .74F, .55F, .74F, saffron);
+    } else {
+        y.solid(x, h - 9, z, 11, 15, 15, timber);
+        for (int i = 0; i < 5; ++i)
+            y.solid(x, h + 6 + .76F * i, z, 13.F - i * 2, .76F, 17, teal);
+        for (int i = -2; i <= 2; ++i) {
+            y.art(x, h + 3, z + i * 2.8F, 11.08F, 1.65F, 1.84F, lamp);
+            y.art(x, h - 1, z + i * 2.8F - 1.2F, 11.2F, 7, .26F, ink);
+        }
+        y.art(x, h, z, 3, 4, 15.1F, marine);
+    }
+}
+// Wind-scoured adobe arches and striped extraction stacks.
+void desert_station(Yard &y, Vec3 p, unsigned kind) {
+    constexpr Color adobe{.79F, .48F, .27F}, ochre{.65F, .31F, .15F}, lime{.92F, .80F, .61F};
+    const auto [x, h, z] = p;
+    if (kind % 2) {
+        for (int i = 0; i < 3; ++i) {
+            float top = 13.F + 5 * i, px = x + (i - 1) * 5;
+            y.solid(px, h - 7, z, 4, top + 7, 5, ochre);
+            for (int j = 0; j < 3; ++j)
+                y.art(px, h + top - 2 - j * 2, z, 4.08F, 1, 5.08F, lime);
+            y.solid(px, h + top, z, 4.8F, 1, 5.8F, ink);
+            y.art(px, h + top + 1, z, 3, .24F, 4, saffron);
+        }
+    } else {
+        for (float s : {-1.F, 1.F}) {
+            y.solid(x, h - 10, z + s * 9, 7, 22, 5, adobe);
+            y.solid(x, h + 10, z + s * 6, 7, 2, 2, ochre);
+            y.art(x, h + 8, z + s * 9, 7.1F, .7F, 5.1F, lime);
+        }
+        y.solid(x, h + 12, z, 7, 3, 23, adobe);
+        y.solid(x, h + 15, z, 8, .8F, 24, lime);
+        for (int i = -3; i <= 3; ++i)
+            y.art(x, h + 13, z + i * 3.F, 7.1F, 1, 1.4F, ink);
+    }
+}
+void post(Yard &yard, const Arena &arena, int ix, int iz, unsigned seed) {
+    const auto site = Arena::outpost(ix, iz);
+    const bool high = std::hypot(site.x, site.z + 294) < 245;
+    const float side = seed & 1 ? 1.F : -1.F;
+    for (float sign : {-1.F, 1.F}) {
+        float x = site.x + sign * 23, z = site.z + sign * side * 11;
+        const auto h = arena.ground(x, z);
+        const bool wet = x > 0;
+        const unsigned kind = (seed >> 3) ^ (sign > 0 ? 1U : 0U);
+        if (!high) {
+            if (wet)
+                forest_station(yard, {x, h, z}, kind);
+            else
+                desert_station(yard, {x, h, z}, kind);
+        }
+        const auto bx = site.x + sign * 14, bz = site.z + 19;
+        const auto base = arena.ground(bx, bz);
+        if (!high) {
+            if (wet) {
+                yard.solid(bx, base - 1.4F, bz, 5, 1.1F, 1.6F, ink);
+                for (int i = 0; i < 3; ++i)
+                    yard.solid(bx, base - .3F + i * .65F, bz, 5, .65F, 1.6F,
+                               i == 1 ? rust : marine);
+            } else {
+                yard.solid(bx, base - 1.35F, bz, 5, 3.1F, 2, rust);
+                yard.art(bx, base + 1.49F, bz, 5.1F, .21F, 2.1F, cream);
+            }
+        }
+    }
+}
+
+void wilds(Yard &y, const Arena &arena, int ix, int iz, unsigned seed, bool render) {
+    const auto site = Arena::outpost(ix, iz);
+    auto random = [&]() {
+        seed = scramble(seed + 331);
+        return (seed & 65535) / 65536.F;
+    };
+    // Preserve approach lanes. Conifers have solid trunks, their crowns
+    // and small surface foliage are non-blocking.
+    for (int n = 0; n < 116; ++n) {
+        const float x = ix * Arena::spacing + (random() - .5F) * 135;
+        const float z = iz * Arena::spacing + (random() - .5F) * 135;
+        const float h = arena.ground(x, z), r = random();
+        if (std::hypot(site.x - x, site.z - z) < 35 || (std::abs(x) < 23 && std::abs(z) < 78) ||
+            h > 118)
+            continue;
+        const bool forest = Arena::wetness(x, z) > .49F;
+        auto box = [&](float dx, float bottom, float dz, float width, float height, float depth,
+                       Color tint) {
+            if (render)
+                y.mesh.box({x + dx - width * .5F, h + bottom, z + dz - depth * .5F},
+                           {width, height, depth}, tint);
+        };
+        if (forest && n < 51 && h < 85) {
+            const float height = 5 + r * 13, w = .32F + r * .48F;
+            y.collide(
+                {{x - w * .5F, h - 1, z - w * .5F}, {x + w * .5F, h + height * .86F, z + w * .5F}});
+            box(0, -1, 0, w, height * .86F + 1, w, {.29F, .18F, .11F});
+            for (int layer = 0; layer < 4; ++layer) {
+                const float size = height * (.36F - .066F * layer);
+                const auto c = tone(Color{.12F, .33F, .21F}, .64F + .21F * layer + .3F * r);
+                box(0, height * (.27F + .17F * layer), 0, size, height * .18F, size, c);
+            }
+        } else if (!forest && n < 12) {
+            const float rise = 1.8F + 11 * r * r, width = rise * .63F + 2;
+            for (int level = 0; level < 3; ++level) {
+                const float w = width * (1 - .21F * level),
+                            bottom = level == 0 ? -3.F : rise * level / 3;
+                const float top = rise * (level + 1) / 3;
+                y.collide({{x - w * .5F, h + bottom, z - w * .39F},
+                           {x + w * .5F, h + top, z + w * .39F}});
+                box(0, bottom, 0, w, top - bottom, w * .78F,
+                    level == 1 ? Color{.90F, .59F, .35F} : Color{.65F, .33F, .19F});
+            }
+        } else if (!forest && n < 27) {
+            const float top = 1.1F + r * 2.2F;
+            const Color sage{.28F, .43F, .22F};
+            box(0, -.35F, 0, .42F, top + .35F, .44F, sage);
+            box(.42F, top * .4F, 0, .53F, .27F, .31F, sage);
+            box(.6F, top * .4F, 0, .28F, top * .4F, .31F, sage);
+        } else {
+            const Color c = forest ? Color{.43F, .63F, .23F} : Color{.68F, .46F, .26F};
+            box(0, -.35F, 0, .74F, .55F + .43F * r, .64F, c);
+            box(.23F, -.21F, .22F, .39F, .63F + r * .48F, .4F, tone(c, 1.17F));
+        }
+    }
+}
+
+void basin_yards(Arena &arena, Yard &yard, std::vector<Arena::Section> &sections, bool render) {
+    constexpr int edge = Arena::grid / 2;
+    for (int x = -edge; x <= edge; ++x)
+        for (int z = -edge; z <= edge; ++z) {
+            const auto begin = yard.mesh.vertices.size();
+            landscape_tile(arena, yard, x, z, render);
+            const unsigned seed = scramble(static_cast<unsigned>((x + 11) * 89 + z + 13));
+            post(yard, arena, x, z, seed);
+            if (render)
+                emit_surfaces(yard.mesh, yard.surfaces, false);
+            yard.surfaces.clear();
+            wilds(yard, arena, x, z, seed, render);
+            if (render) {
+                const float tx = x * Arena::spacing, tz = z * Arena::spacing;
+                sections.push_back(
+                    {begin, yard.mesh.vertices.size() - begin, {tx, arena.ground(tx, tz), tz}});
+            }
+        }
+    if (!render)
+        return;
+    // Bake contact shade once per shared lattice point after all buildings
+    // and trees exist. It stays local to the ground under dense cover.
+    constexpr auto row = Arena::intervals + 1;
+    std::vector<float> shade(row * row, 0);
+    for (const auto &section : sections) {
+        const auto last = section.begin + 6 * Arena::steps * Arena::steps;
+        for (size_t i = section.begin; i < last; ++i) {
+            auto &v = yard.mesh.vertices[i];
+            const auto point = v.position;
+            auto index = [](float pos) { return std::lround((pos + Arena::extent) / Arena::cell); };
+            float &gain = shade[index(point.z) * row + index(point.x)];
+            if (!gain) {
+                const auto origin = point + Vec3{0, .17F, 0};
+                gain = 1.F;
+                for (float side : {-1.F, 1.F}) {
+                    const auto hit = yard.physics.raycast(origin, {side * 6.F, 18.F, 3.F});
+                    if (hit)
+                        gain -= .27F * (1 - .72F * hit->fraction);
+                }
+            }
+            v.color = tone(v.color, gain);
+        }
+    }
+    const auto start = yard.mesh.vertices.size();
+    yard.art(0, 0, 16, 22, .07F, 54, marine);
+    for (float side : {-1.F, 1.F}) {
+        yard.art(side * 9, .07F, 16, .55F, .018F, 54, saffron);
+        for (int i = 0; i < 7; ++i) {
+            yard.art(side * 6, .07F, 39.F - i * 8, 1, .02F, 3, cream);
+            yard.art(side * 10, .07F, 39.F - i * 8, .5F, .15F, 1, mint);
+        }
+    }
+    emit_surfaces(yard.mesh, yard.surfaces, false);
+    sections.push_back({start, yard.mesh.vertices.size() - start, {}});
+}
+} // namespace
+Arena::Arena(Layout layout)
+    : basin_(layout != Layout::missions), navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    if (basin_) {
+        heights_.reserve((intervals + 1) * (intervals + 1));
+        for (int j = 0; j <= intervals; ++j)
+            for (int i = 0; i <= intervals; ++i)
+                heights_.push_back(height_sample(i * cell - extent, j * cell - extent));
+        basin_yards(*this, yard, sections_, layout == Layout::basin);
+        return;
+    }
     foundry(yard);
     emit_surfaces(geometry_, yard.surfaces);
     finish_surfaces(geometry_, 0);
@@ -674,7 +1036,7 @@ void Arena::draw_gates(birch::DrawList &d) const {
     }
 }
 Vec3 Arena::next_waypoint(Vec3 from, Vec3 to) const {
-    return navigation_->waypoint(from, to);
+    return basin_ ? to : navigation_->waypoint(from, to);
 }
 
 } // namespace bittitan

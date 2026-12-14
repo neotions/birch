@@ -38,7 +38,8 @@ inline void subtract_face(std::vector<FaceRect> &pieces, FaceRect cut) {
 inline constexpr std::array<float, 7> tileLuma{1.F, .60F, .36F, .50F, .59F, .46F, .46F};
 inline constexpr std::array<const char *, 6> tileNames{"concrete.png", "paint.png", "steel.png",
                                                        "floor.png",    "oxide.png", "petrol.png"};
-inline void emit_surfaces(birch::DrawList &mesh, const std::vector<SurfaceBox> &boxes) {
+inline void emit_surfaces(birch::DrawList &mesh, const std::vector<SurfaceBox> &boxes,
+                          bool fine = true) {
     const auto vals = [](birch::Vec3 v) { return std::array{v.x, v.y, v.z}; };
     std::vector<FaceRect> pieces;
     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -91,7 +92,7 @@ inline void emit_surfaces(birch::DrawList &mesh, const std::vector<SurfaceBox> &
                     }
                 };
                 for (auto face : pieces) {
-                    if (face.r - face.u < 1.5F || face.t - face.v < 1.5F ||
+                    if (!fine || face.r - face.u < 1.5F || face.t - face.v < 1.5F ||
                         std::abs(plane) > 1200.F || (walk && plane < -3.F) ||
                         (face.r - face.u) * (face.t - face.v) > 5000.F) {
                         quad(face, tint);

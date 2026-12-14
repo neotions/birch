@@ -4,12 +4,12 @@
 #include "sound.hpp"
 namespace bittitan {
 namespace stock = birch::app;
-enum class Screen { play, pause, settings, deploy };
+enum class Screen { play, pause, settings, deploy, lobby };
 inline stock::WorldPreferences defaults() {
     stock::WorldPreferences p;
     p.settings.window = {1280, 720};
     p.fov = 73;
-    p.settings.renderDistance = 260;
+    p.settings.renderDistance = 520;
     p.settings.showFps = p.settings.showCoordinates = p.settings.showGameTime =
         p.settings.dayNight = false;
     p.settings.sound = {.master = .75F, .effects = .67F, .ambience = .35F};
@@ -31,15 +31,22 @@ class PauseMenu {
                                                              "Invert vertical look",
                                                              "Master volume",
                                                              "Effects volume",
-                                                             "Shore ambience",
+                                                             "Ambience",
                                                              "Audio output",
                                                              "Show FPS",
                                                              "Show coordinates",
                                                              "Show mission time",
                                                              "Reset preferences"};
-    static constexpr std::array<std::string_view, 5> pauseLabels{
-        "Resume current run", "Settings", "Sunspire assault", "Pilot\x27s Gauntlet",
-        "Quit BitTitan"};
+    static constexpr std::array<std::string_view, 6> pauseLabels{"Resume current run",
+                                                                 "Settings",
+                                                                 "Sunspire assault",
+                                                                 "Pilot\x27s Gauntlet",
+                                                                 "Multiplayer   /   Cinder Basin",
+                                                                 "Quit BitTitan"};
+    static constexpr std::array<std::string_view, 6> onlineLabels{
+        "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit BitTitan"};
+    static constexpr std::array<std::string_view, 4> lobbyLabels{
+        "Join from clipboard", "Host on this PC", "Host on LAN", "Back"};
     static constexpr int count = static_cast<int>(rows.size());
     int focus{};
     stock::SettingEditor editor;
@@ -154,7 +161,23 @@ class PauseMenu {
 
   public:
     Screen page{Screen::play};
-    bool quit{}, startTraining{};
+    enum class Request { none, host, join, leave, copy };
+    Request request{};
+    bool quit{}, startTraining{}, online{}, hosting{}, editingIp{};
+    std::string address;
+    void feedback(std::string text) {
+        message = std::move(text);
+    }
+    bool panel() const {
+        return page == Screen::pause || page == Screen::lobby || page == Screen::settings;
+    }
+    int row_count() const {
+        if (page == Screen::settings)
+            return count;
+        if (page == Screen::lobby)
+            return static_cast<int>(lobbyLabels.size());
+        return static_cast<int>(pauseLabels.size()) - (online && !hosting ? 1 : 0);
+    }
     void open(Screen screen) {
         page = screen;
         focus = 0;
@@ -169,13 +192,28 @@ class PauseMenu {
         bool enter = k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER;
         auto &s = prefs.current.settings;
         auto &fov = prefs.current.fov;
-        auto menu = stock::menu_layout(
-            r, page == Screen::settings ? count : static_cast<int>(pauseLabels.size()),
-            page == Screen::settings ? 32.F : 45.F);
+        auto menu = stock::menu_layout(r, row_count(), page == Screen::settings ? 32.F : 45.F);
         Vec3 pixel{};
         if (click || motion)
             pixel = stock::drawable_pointer(r, motion ? e.motion.x : e.button.x,
                                             motion ? e.motion.y : e.button.y);
+        if (editingIp) {
+            if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
+                for (char c : std::string_view(e.text.text))
+                    if (((c >= '0' && c <= '9') || c == '.') && address.size() < 15)
+                        address += c;
+            if (k == SDL_SCANCODE_BACKSPACE && !address.empty())
+                address.pop_back();
+            if (k == SDL_SCANCODE_ESCAPE || enter) {
+                if (r.window())
+                    SDL_StopTextInput(r.window());
+                editingIp = false;
+                if (enter && !address.empty())
+                    request = Request::host;
+                message.clear();
+            }
+            return;
+        }
         if (editor.field != stock::EditField::none) {
             if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text && editor.input.size() < 20)
                 editor.input += e.text.text;
@@ -218,10 +256,10 @@ class PauseMenu {
             return;
         }
         if (k == SDL_SCANCODE_ESCAPE) {
-            open(page == Screen::settings ? Screen::pause : Screen::play);
+            open(page == Screen::pause ? Screen::play : Screen::pause);
             return;
         }
-        const int total = page == Screen::pause ? static_cast<int>(pauseLabels.size()) : count;
+        const int total = row_count();
         if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB)
             focus =
                 (focus + total +
@@ -237,7 +275,21 @@ class PauseMenu {
         }
         if (!click && !enter)
             return;
-        if (page == Screen::settings)
+        if (page == Screen::lobby) {
+            if (focus == 0)
+                request = Request::join;
+            else if (focus == 1) {
+                address = "127.0.0.1";
+                request = Request::host;
+            } else if (focus == 2) {
+                address.clear();
+                editingIp = true;
+                if (r.window())
+                    SDL_StartTextInput(r.window());
+                message = "Type this PC's LAN IPv4 address and press Enter.";
+            } else
+                open(Screen::pause);
+        } else if (page == Screen::settings)
             change(rows[focus], r, prefs);
         else if (focus == 0)
             open(Screen::play);
@@ -245,6 +297,15 @@ class PauseMenu {
             open(Screen::settings);
         else if (focus == 2)
             open(Screen::deploy);
+        else if (online) {
+            if (focus == 3)
+                request = Request::leave;
+            else if (focus == 4 && hosting)
+                request = Request::copy;
+            else
+                quit = true;
+        } else if (focus == 4)
+            open(Screen::lobby);
         else if (focus == 3) {
             startTraining = true;
             open(Screen::play);
@@ -254,14 +315,28 @@ class PauseMenu {
     void draw(birch::DrawList &ui, birch::Renderer &r, const stock::WorldPreferences &p) const {
         ui.text_style = birch::DrawList::TextStyle::nunito;
         const bool settings = page == Screen::settings;
-        auto menu = stock::menu_layout(r, settings ? count : static_cast<int>(pauseLabels.size()),
-                                       settings ? 32.F : 45.F);
+        auto menu = stock::menu_layout(r, row_count(), settings ? 32.F : 45.F);
         ui.rect(0, 0, static_cast<float>(r.width()), static_cast<float>(r.height()),
                 {.04F, .06F, .08F, .63F});
-        stock::menu_panel(ui, menu, settings ? "Settings" : "Paused", settings ? "BitTitan" : "");
+        const bool lobby = page == Screen::lobby;
+        stock::menu_panel(ui, menu,
+                          settings          ? "Settings"
+                          : lobby || online ? "Cinder Basin"
+                                            : "BitTitan",
+                          settings ? "BitTitan"
+                          : lobby  ? "Multiplayer   /   1-5 players   /   1.37 km square"
+                          : online ? "Multiplayer   /   The world keeps running"
+                                   : BIRCH_HUD_VERSION);
         for (int i = 0; i < menu.rows; ++i) {
-            auto label = settings ? labels[i] : pauseLabels[i];
+            auto label = settings ? labels[i]
+                         : lobby  ? lobbyLabels[i]
+                         : online ? onlineLabels[!hosting && i == 4 ? 5 : i]
+                                  : pauseLabels[i];
+            if (online && hosting && !settings && i == 3)
+                label = "End world for everyone";
             std::string v = settings ? value(rows[i], p, r) : "";
+            if (lobby && editingIp && i == 2)
+                v = address + "_";
             if (settings && focus == i && editor.field != stock::EditField::none)
                 v = editor.input + "_";
             stock::menu_row(ui, menu, i, label, {}, v, {}, focus == i, false,

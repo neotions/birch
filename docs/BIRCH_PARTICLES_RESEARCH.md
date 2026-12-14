@@ -1,7 +1,21 @@
 # Birch particles API research
 
-Status: proposal, not implemented. Source inspection of the Windows Birch
-checkout; estimates below are byte counts, not benchmark results.
+## Implemented subset on 2026-12-14
+
+[The opt-in CPU burst sampler](../engine/include/birch/particles.hpp) is available
+to games. BitTitan uses it for Titan detonation sparks. The game owns the kill,
+seed, world origin, simulation age in seconds, drawing and expiry. Call
+`birch::sample_burst` with an immutable `ParticleBurst` and caller-owned output.
+It writes up to the smallest of the requested count, span size and 512. Read
+only the returned `written` prefix. The remaining live count is `dropped`.
+Invalid inputs and ages outside the half-open lifetime return zero samples.
+Reusing the seed and age preserves the prefix across different budgets.
+The sampler retains no handles and changes no gameplay or shared save format.
+
+The original research below describes a broader proposal. Continuous emitters,
+GPU instancing and a common rendering pass remain open. The byte counts are
+estimates. Run `Particles.SeededGravityExpiryAndCallerBudget` in
+`animation_tests` to verify the implemented subset.
 
 ## Pass 1: Baseline and options
 

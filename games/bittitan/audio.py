@@ -1,4 +1,4 @@
-"""Render BitTitan's original one-shots as mono PCM for Birch's action slots."""
+"""Build original mono one-shots for the BitTitan mixer."""
 import math
 from pathlib import Path
 import random
@@ -9,38 +9,107 @@ import wave
 RATE = 48000
 
 
-def write(directory, name, duration, tone):
-    rng = random.Random(731)
-    noise = phase = 0.0
-    frames = bytearray()
-    for index in range(round(duration * RATE)):
-        t = index / RATE
-        noise += 0.21 * (rng.uniform(-1, 1) - noise)
-        frequency, tonal, grit = tone(t)
-        phase += math.tau * frequency / RATE
-        sample = tonal * (math.sin(phase) + 0.18 * math.sin(phase * 2)) + grit * noise
-        edge = min(1.0, t * 850, (duration - t) * 100)
-        frames.extend(struct.pack("<h", round(30400 * math.tanh(sample) * edge)))
-    with wave.open(str(directory / (name + ".wav")), "wb") as output:
-        output.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-        output.writeframes(frames)
+class Clip:
+    def __init__(self, name, seconds):
+        self.name = name
+        self.frames = [0.] * round(seconds * RATE)
+        self.rng = random.Random(name)
+
+    def layer(self, delay, decay, gain, hz=0, drop=0, noise=0, attack=.001):
+        """A falling resonator or band-limited burst with an exponential tail."""
+        phase = low = bass = 0.
+        start = round(delay * RATE)
+        for i in range(start, min(len(self.frames), start + round(decay * 7 * RATE))):
+            t = (i - start) / RATE
+            if noise:
+                low += noise * (self.rng.uniform(-1, 1) - low)
+                bass += .015 * (low - bass)
+                sample = low - bass
+            else:
+                phase += math.tau * (hz + drop * math.exp(-t * 6 / decay)) / RATE
+                sample = math.sin(phase)
+            self.frames[i] += sample * gain * math.exp(-t / decay) * min(1., t / attack)
+
+    def save(self, directory):
+        pcm = bytearray()
+        for i, value in enumerate(self.frames):
+            fade = min(1., (len(self.frames) - i) / 720)
+            pcm.extend(struct.pack("<h", round(29200 * math.tanh(value) * fade)))
+        with wave.open(str(directory / (self.name + ".wav")), "wb") as output:
+            output.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+            output.writeframes(pcm)
 
 
 def render(directory):
     directory.mkdir(parents=True, exist_ok=True)
-    exp = math.exp
-    write(directory, "discharge", 0.23, lambda t: (
-        79 + 890 * exp(-75 * t), 1.1 * exp(-22 * t), 3.2 * exp(-36 * t)))
-    write(directory, "rupture", 0.64, lambda t: (
-        42 + 100 * exp(-17 * t), 0.95 * exp(-7 * t), 3.6 * exp(-8 * t)))
-    # Short fractured transient, falling body and two quiet machinery reflections.
-    write(directory, "sniper", 0.48, lambda t: (
-        53 + 105 * exp(-21*t) + 1580 * exp(-240*t),
-        1.12 * exp(-12*t) + (0.13 * exp(-18*(t-.12)) if t>.12 else 0),
-        6.1 * exp(-119*t) + 1.4 * exp(-25*t) +
-        sum(.65 * exp(-34*(t-delay)) for delay in (.091,.164) if t>delay)))
-    write(directory, "confirm", 0.09, lambda t: (
-        1260 if t < 0.028 else 1780, 0.37 * exp(-35 * t), 0.08 * exp(-52 * t)))
+    # Initial crack, chamber resonance, mechanical return and two diffuse reflections.
+    for name, pitch, tail, grit in [
+        ("ar", 95, .055, .69), ("smg", 151, .035, .79), ("sniper", 53, .113, .91),
+        ("lmg", 68, .061, .46), ("dmr", 82, .084, .84), ("rocket", 57, .145, .12),
+        ("wisp", 188, .048, .32), ("rivet", 74, .078, .46), ("bastion", 46, .14, .23),
+        ("kestrel", 125, .06, .55), ("incoming", 138, .08, .38),
+    ]:
+        c = Clip(name, .18 + 4 * tail)
+        c.layer(0, .011, 1.85, noise=grit)
+        c.layer(.001, tail, 1., pitch, 232)
+        c.layer(.003, tail * .92, 2.43, noise=grit * .38)
+        c.layer(.015, tail * .46, .33, pitch * 2.36, pitch * 5)
+        c.layer(.023 + tail * .3, .016, .42, noise=.69)
+        c.layer(.025 + tail * .3, .012, .14, 740 + 3 * pitch)
+        for delay, volume in ((.082, .88), (.157, .51)):
+            c.layer(delay, tail, volume, noise=.14, attack=.006)
+        c.save(directory)
+
+    for name, pitch, length, grit in [
+        ("rupture", 41, .201, .09), ("armor", 116, .064, .32),
+        ("stomp", 56, .097, .12), ("boot", 124, .034, .29),
+    ]:
+        c = Clip(name, 5 * length)
+        c.layer(0, length, .88, pitch, 106)
+        c.layer(.002, length, 3.7, noise=grit)
+        c.layer(.013, length * .77, .29, pitch * 2.42, 39)
+        c.layer(length * .62, length * .35, 1.06, noise=.45)
+        if name == "armor":
+            c.layer(0, .056, .35, 507, 250)
+        if name == "stomp":
+            c.layer(.102, .032, .19, 321, 90)
+        c.save(directory)
+
+    # Pawl strike and a rising whirr as the cable takes load.
+    c = Clip("winch", .48)
+    c.layer(0, .021, 1.34, noise=.61)
+    c.layer(.004, .032, .57, 283, 520)
+    c.layer(.016, .17, .26, 725, -526, attack=.035)
+    c.layer(.025, .12, .79, noise=.17, attack=.024)
+    for tooth in range(7):
+        c.layer(.033 + .025 * tooth, .008, .27, noise=.51)
+    c.save(directory)
+    # Short ascending notes leave room for the impact and hit sound.
+    c = Clip("score", .48)
+    c.layer(0, .012, .26, 1660, 310)
+    for delay, hz in [(.024, 659), (.080, 988), (.136, 1318)]:
+        c.layer(delay, .063, .32, hz, 8, attack=.004)
+        c.layer(delay, .029, .11, hz * 2.01, attack=.005)
+    c.save(directory)
+    c = Clip("pulse", .56)
+    c.layer(0, .126, .72, 73, 945)
+    c.layer(.004, .09, .42, 190, 1870)
+    c.layer(0, .105, 1.78, noise=.23)
+    c.save(directory)
+    c = Clip("reload", .63)
+    for delay, pitch in [(0, 540), (.072, 224), (.318, 147), (.402, 412)]:
+        c.layer(delay, .021, .64, pitch, 370)
+        c.layer(delay, .031, 1.51, noise=.56)
+        c.layer(delay + .011, .016, .32, 1470)
+    c.layer(.204, .061, 1.3, noise=.15, attack=.055)
+    c.save(directory)
+    for name, base, delay in [("confirm", 1220, .014), ("advance", 512, .088)]:
+        c = Clip(name, delay * 6 + .08)
+        c.layer(0, .014, .6, noise=.73)
+        c.layer(0, delay, .43, base, 210)
+        c.layer(delay, delay * 1.7, .36, base * 1.5)
+        c.layer(delay, delay * 1.3, .16, base * 2)
+        c.save(directory)
 
 
 if __name__ == "__main__":

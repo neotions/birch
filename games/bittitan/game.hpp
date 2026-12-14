@@ -49,23 +49,36 @@ const Frame &frame(Chassis chassis);
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
     bool focus{}, fire{}, jump{}, sprint{}, reload{}, toggleCamera{}, restart{};
-    bool slide{};
+    bool slide{}, grapple{};
     int weapon = -1;
     float lift{};
     std::array<bool, 3> ability{};
 };
 struct PilotMotion {
     bool low{}, sliding{}, wallSpent{}, airJumpUsed{};
-    int wallTicks{}, wallSide{};
+    int wallTicks{}, wallSide{}, wallGap{};
     Vec3 wallNormal{}, exitTangent{}, chargedNormal{};
     float chargedPlane{}, wallPlane{};
-    int carryTicks{};
+    int carryTicks{}, ledgeTicks{};
     float lean{}, stance{}, wallSpeed{};
 };
+struct Hook {
+    static constexpr int recharge = 150, maxTicks = 90;
+    Vec3 anchor{};
+    int active{}, cooldown{}, coast{};
+};
+struct Award {
+    int points{}, tick{};
+};
 struct Player {
+    Hook hook{};
+    int points{};
+    std::array<Award, 3> awards{};
     Chassis chassis{};
     Vec3 feet{}, velocity{};
     float aimKick{}, aimDrift{};
+    static constexpr int jetCapacity = 120;
+    int jetFuel{jetCapacity}, jetTicks{};
     int shotIndex{}, jumpPrep{};
     float yaw{}, hullYaw{}, pitch{}, armor{}, stride{}, cruiseHeight{10.F};
     int ammo{}, reloadTicks{}, damageFlash{}, hitFlash{};
@@ -81,6 +94,7 @@ struct Player {
 struct Defender {
     birch::EntityHandle id{};
     Unit unit{};
+    Vec3 home{};
     Vec3 feet{}, waypoint{}, destination{}, lockedAim{}, knockback{}, velocity{};
     float yaw{}, health{}, maxHealth{}, radius{}, height{}, stride{};
     int stateTicks{}, salvo{}, nextPath{}, stunTicks{}, hitFlash{}, maneuvers{};
@@ -89,6 +103,7 @@ struct Defender {
     Tactic tactic{Tactic::maneuver};
     birch::AnimationPlayback brace{9}, guard{13}, recoil{28};
 };
+Defender defender_template(Unit unit);
 enum class ProjectileKind { pulse, hostileShell, rocket, bomb };
 struct Projectile {
     birch::EntityHandle id;
@@ -98,6 +113,19 @@ struct Projectile {
     float damage{}, radius{}, size{};
     int life{};
     birch::EntityHandle source{};
+};
+// One kill event, independent of the retired actor. All views replay its
+// animation from the same age, chassis and seed.
+struct TitanDeath {
+    static constexpr unsigned capacity = 8;
+    Vec3 feet;
+    float yaw;
+    Chassis chassis;
+    bool hostile, explosion;
+    unsigned seed, age{};
+    unsigned duration() const {
+        return explosion ? 87 : 222;
+    }
 };
 struct Burst {
     Vec3 position;
@@ -109,6 +137,11 @@ struct Tracer {
     Vec3 from, to;
     Color color;
     int age{}, life{};
+    // A valid source owns a travelling shot. Secondary arcs are visual only.
+    birch::EntityHandle source{};
+    Weapon payload{};
+    Vec3 previous{};
+    bool lead{};
     float width{}, speed{}, span{};
     Tracer(Vec3 start, Vec3 end, Color tint, int signature, float thickness = .046F)
         : from(start), to(end), color(tint), width(thickness), speed(1.75F + signature * .12F),
@@ -155,6 +188,16 @@ struct CoopPilotState {
     int reloadTicks{};
     float recoilPitch{};
 };
+struct SquadMember {
+    Player player;
+    birch::EntityHandle entity;
+    std::unique_ptr<birch::CharacterMotor> motor;
+    Input input{};
+    TickSounds cues{};
+    int deployment{-1}, idle{}, repairDelay{};
+    unsigned pad{};
+    std::uint32_t sequence{};
+};
 class Game {
   public:
     explicit Game(Arena &arena, Chassis chassis = Chassis::medium);
@@ -177,8 +220,14 @@ class Game {
             score_.best = best;
     }
     void restart(Chassis chassis);
+    bool basin() const;
+    const auto &allies() const {
+        return allies_;
+    }
+    void populate_basin();
+
     void step(const Input &input);
-    float viewFov{73.F}, drawDistance{260.F}, haze{.70F};
+    float viewFov{73.F}, drawDistance{520.F}, haze{.70F};
     bool cycleDay{};
     [[nodiscard]] birch::CameraView camera() const;
     [[nodiscard]] Vec3 muzzle() const;
@@ -196,6 +245,9 @@ class Game {
     }
     [[nodiscard]] const auto &projectiles() const {
         return projectiles_;
+    }
+    [[nodiscard]] const auto &deaths() const {
+        return deaths_;
     }
     [[nodiscard]] const auto &bursts() const {
         return bursts_;
@@ -223,8 +275,8 @@ class Game {
     // real CharacterMotor per pilot, real AR weapon specs, and real defenders_.
     void keep_single_defender_for_coop();
     bool spawn_coop_pilot(std::uint64_t actorId, Vec3 spawnFeet);
-    bool set_coop_pilot_input(std::uint64_t actorId, float forward, float right, float yaw, float pitch,
-                              bool menuOpen);
+    bool set_coop_pilot_input(std::uint64_t actorId, float forward, float right, float yaw,
+                              float pitch, bool menuOpen);
     [[nodiscard]] CoopShotOutcome fire_coop_pilot_ar(std::uint64_t actorId, Vec3 aimDir);
     bool reload_coop_pilot_ar(std::uint64_t actorId);
     void step_coop_60hz();
@@ -232,9 +284,25 @@ class Game {
     [[nodiscard]] const Defender *primary_defender() const noexcept;
 
   private:
+    friend class BasinHost;
+    void step_basin();
+    void add_member(std::uint64_t actor);
+    void remove_member(std::uint64_t actor);
+    friend class BasinClient;
+    void reset_player(Chassis chassis, Vec3 spawn);
+    void exchange(SquadMember &slot);
+    void advance_player(const Input &input);
+    void animate_player();
+    void age_effects();
+    void titan_death(Vec3 feet, float yaw, Chassis chassis, bool hostile, birch::EntityHandle id);
     void deploy_defenders();
+    void spawn_unit(Unit unit, Vec3 feet, int delay);
+    void finish_combat();
+    void hurt_member(SquadMember &slot, birch::EntityHandle source, float amount);
     void update_defenders();
     void update_projectiles();
+    void advance_rounds();
+    void impact(const Tracer &round, const birch::PointHit &hit);
     void fire(unsigned slot);
     void damage(Defender &unit, float amount);
     void hurt(birch::EntityHandle source, float amount);
@@ -245,11 +313,14 @@ class Game {
     void fly(const Input &input);
     void move_pilot(const Input &, Vec3, birch::MotorMovementGuard);
     float body_height() const;
-    Vec3 choose_position(const Defender &unit, bool hide) const;
+    Vec3 choose_position(const Defender &unit, bool hide, Vec3 target) const;
     void enemy_shot(Defender &unit);
 
     [[nodiscard]] birch::PointHit trace(Vec3 from, Vec3 to, bool targetPlayer = false,
-                                        float radius = 0.F) const;
+                                        float radius = 0.F, birch::EntityHandle shooter = {}) const;
+    void award(int points);
+    void hit_player(SquadMember &slot, float amount);
+    void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);
     bool gauntlet_{};
@@ -261,10 +332,19 @@ class Game {
     std::unique_ptr<birch::CharacterMotor> motor_;
     Player player_;
     std::map<std::uint64_t, CoopPilotState> coopPilots_;
+    std::map<std::uint64_t, SquadMember> squad_;
+    std::map<std::uint64_t, Player> allies_;
+    struct Reinforcement {
+        Unit unit;
+        Vec3 home;
+        int tick;
+    };
+    std::vector<Reinforcement> reinforcements_;
     std::vector<Defender> defenders_;
     std::vector<Projectile> projectiles_;
     std::vector<Tracer> tracers_;
     std::vector<Burst> bursts_;
+    std::vector<TitanDeath> deaths_;
     std::vector<birch::GameplayFact> facts_;
     TickSounds sounds_;
     Phase phase_{Phase::active};

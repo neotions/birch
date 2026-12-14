@@ -1,4 +1,88 @@
-# BitTitan 0.4.1
+# BitTitan 0.7.1 on Birch 0.6.8
+
+Launch `build/windows-release/Release/bittitan.exe` and choose **Multiplayer / Cinder Basin**. Sunspire assault and Pilot's Gauntlet remain separate solo modes. Leaving multiplayer returns to the solo menu and preserves your paused run.
+
+## Play together
+
+1. On the host PC choose **Host on LAN**. Enter that PC's local IPv4 address and press Enter. For multiple clients on a single PC choose **Host on this PC** instead.
+2. Once deployed, press **Esc → Copy invite**. Share the invite privately with up to four other players on the same trusted network. Resume to play.
+3. Each player copies the complete invite, opens BitTitan and selects **Multiplayer → Join from clipboard**. Everyone starts in Rivet. Use **Tab**, then **1–5** to redeploy at the strip as a walker, Kestrel or pilot. Press **R** after defeat.
+4. **Esc** stops local input. The world keeps running. A guest can leave and rejoin with the same invite while the host is up. The host's **End world for everyone** closes the session.
+
+This is a guest session using Birch TCP and invites. The invitation grants access for up to 24 hours. Keep it on a trusted network. Traffic is plaintext. There is no public listing, Discord sign-in or saved campaign. Each join creates a new deployment. The host owns the population, shared kill count, movement, damage and ammunition. Closing the host resets the world.
+
+## Cinder Basin
+
+Cinder Basin spans 1,365 metres on each side, half the previous width and length. The summit rises 181 metres above the strip. From deployment, take the left approach past foggy pine groves, timber stations and fire lookouts, or the sunny right approach through sandstone stacks, adobe gates and refineries. The mountain and runway use the same terrain on host and client. The authored population is 243 infantry and 108 Lancer and Bulwark Titans across 81 patrol sites. The radar rotates with your aim. Cyan marks the squad, orange marks Titans and white marks infantry. Each grid interval is 100 metres.
+
+Use 0.7.1 on every PC. The Basin protocol carries the grappling line, wall side and personal awards. Other players can damage you. The host credits **+5** for eliminating a player in any chassis, **+10** for an NPC Titan and **+1** for infantry. Your personal score survives a redeploy and resets on disconnect. The squad counter tracks shared NPC kills only.
+
+### Controls and combat
+
+- **V** switches first and third person on all five deployments. Hold **right mouse** to zoom. Mouse sensitivity follows magnification. Pilot focus releases during reloads and weapon swaps.
+- **Wisp, Rivet and Bastion** keep their short jump on a Space tap. Hold **Space** through liftoff to burn fuel and steer with WASD. Release to coast. A full pack lasts two seconds and refills in one second on the ground.
+- **Pilot** can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to vector the jump kit. Landing or attaching to a fresh wall recharges it. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
+- **Grapple** with R on foot. Aim at a solid surface 3–46 m away, tap R and steer across the pull with WASD. Press R again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. A successful latch starts a 2.5 second cooldown. A miss costs nothing. Pilot reload is X. R still reloads vehicles and redeploys after defeat.
+- **Descent** eases toward 7.5 m/s for pilots and 10.5 m/s for unpowered walkers. Both brake near a landing. In the flat-deck replay, a double jump took 53 ticks to descend from 3.64 m. A full Wisp burn took 247 ticks to descend from 37.1 m. These are 60 Hz simulation measurements.
+- **Kestrel** uses W/S for throttle, A/D to bank and Space/left Ctrl to climb or descend.
+- Rounds check for contact along their visible path. Damage, the hitmarker and confirmation sound share the impact tick. The host chooses a breakup or detonation on a Titan kill. High-altitude deaths above 45 metres always detonate. The debris and light are cosmetic. The mix includes 21 one-shots and four ambient loops.
+
+After six seconds without damage your armor starts to recover. Defeated enemies return after 90 seconds once living players are at least 45 metres from their post. Redeployment resets only your own loadout. The shared NPC kill count lasts for the session.
+
+## Local build and checks
+
+Run these PowerShell commands from the checkout root. The host command runs until stopped. Port 0 chooses an available port. Supply a local IPv4 after the port for LAN play.
+
+```powershell
+& .tools/python/cmake/data/bin/cmake.exe --build --preset windows-release --parallel 1 --target bittitan bittitan_coop_acceptance_tests -- /nodeReuse:false
+& build/windows-release/Release/bittitan.exe --check
+& build/windows-release/Release/bittitan.exe --basin-check artifacts/bittitan-basin
+& build/windows-release/Release/bittitan.exe --overhead artifacts/bittitan-basin
+& build/windows-release/Release/bittitan.exe --coop-host 0
+# In a second terminal, use the invite printed by the host.
+& build/windows-release/Release/bittitan.exe --coop-join '<invite>'
+```
+
+`--basin-check` uses the real TCP server and five nonblocking clients in one process. It exercises all deployments, refusal of a sixth player, shared combat, private ammunition, late joining, flight, damage, redeployment and reinforcements. It also tests jet thrust, camera zoom, shared destruction, summit flight, personal scoring, player damage, respawn and replicated grapple attachment and release. It saves offscreen views. `--overhead` projects the upward triangles from the playable arena with map shadows and deployment markers into `basin.bmp` and `strip.bmp`. It also saves `mist.bmp` and `sun.bmp`. Use `record.py` with `--basin` to record both movement and close views of lethal hits. The older two-process Sunspire CTest still checks the pilot protocol independently.
+
+### Movement comparison
+
+The `--check` flat-deck replay compares the earlier motor tuning with the current combat controls. It measures 60 Hz simulation ticks to 95% forward speed, the first backward movement after reversing, and a stop below 0.1 m/s after release. The pilot sprints and walkers use normal pace. These figures exclude device, network and display latency.
+
+| Deployment | Accelerate | Reverse | Stop |
+| --- | --- | --- | --- |
+| Pilot | 17 → 8 | 17 → 8 | 18 → 8 |
+| Wisp | 46 → 10 | 49 → 11 | 34 → 8 |
+| Rivet | 46 → 14 | 49 → 14 | 34 → 11 |
+| Bastion | 46 → 17 | 49 → 18 | 34 → 13 |
+
+Birch's optional `birch/particles.hpp` samples a seeded burst from simulation age into caller-owned space for up to 512 particles. BitTitan uses a 104-spark preset. Only the host's death event is replicated. Dangerous Cavern keeps its existing effects, motor, saves and network format.
+
+### Skyhook checks on 2026-12-14
+
+BitTitan 0.7.1 passed `--check`, `--playtest`, `--playtest-small`, `--basin-check` and 34 focused CTests including the two-process co-op test and Fabric. The SDL replay completed all ten gates on the recovery route and on a 15-hit run with a 26.5 m/s grapple release. The five-client loopback check confirmed one +5 player award, independent scores, respawn and a visible remote grapple. Both 1280 × 720 and 800 × 600 ran offscreen. The full CTest suite, human input feel and separate LAN machines were not tested for this update.
+
+```powershell
+python games/bittitan/record.py build/windows-release/Release/bittitan.exe .tools/video-0.5.2/ffmpeg.exe artifacts/bittitan-air/Skyhook.mp4 --gauntlet
+```
+
+### Windows verification on 2026-12-14
+
+BitTitan 0.7.0 on Birch 0.6.8 passed `--check`, `--playtest` (1280 × 720), `--playtest-small` (800 × 600), `--capture`, `--overhead` and the five-client `--basin-check`. In the runway encounter the first network confirmation arrived 24 ticks after firing. All five clients agreed on the destruction seed and outcome. Kestrel crossed the 180.6 m summit at 253.9 m. Those figures describe these specific replays.
+
+Run the following from the checkout root to record the native loopback game with its stereo mix. The final four seconds show two close views of Titan kills.
+
+```powershell
+python games/bittitan/record.py build/windows-release/Release/bittitan.exe .tools/video-0.5.2/ffmpeg.exe artifacts/bittitan-basin/Cinder-Basin.mp4 --basin
+```
+
+All 141 selected CTests passed, including particle sampling, animation, Dangerous Cavern, the two-process BitTitan test and Fabric. The full suite was not run. The tests use offscreen rendering and local network sockets. Human input feel, speaker playback, separate LAN machines and distribution packages remain unverified.
+
+### Prior 0.6.0 verification on 2026-12-14
+
+The canonical x64 Release binary reported BitTitan 0.6.0 and Birch 0.6.8. The five-client loopback check passed, including a shared Titan kill and enemy replacement with a fresh entity handle. A second pair of clients exercised the paced worker and confirmed that movement stopped when input stopped. The offscreen menu replay, Sunspire, Gauntlet and offline mixer checks passed at 1280 × 720 and 800 × 600. The 34 focused CTests passed with local TCP enabled, including the original two-process check and Fabric. Captures are under `artifacts/bittitan-basin/` locally. Separate PCs, human input feel, speaker output, the full suite and packaged distribution remain unverified.
+
+## Prior 0.4.1 build
 
 0.4.1 is a Birch compatibility update, with no changes to the two missions or their rules. BitTitan still links the shared Birch physics, renderer, audio and preferences. Its authored arenas do not instantiate the voxel liquid solver. Run the executable with `--engine-version` to identify the linked build configuration, independently of `--version`.
 
@@ -12,7 +96,7 @@ The verified 0.4.0 executable in this checkout is `build/windows-release/Release
 
 **Sunspire assault** crosses an intake trench, a rolling mill and a furnace floor. The two shutter openings sit on opposite sides of the works. Four defenders hold each sector. Clear them and cross its marker to advance. Each of the four Titans and the on-foot pilot can finish the assault.
 
-**Pilot's Gauntlet** starts on foot in a practice bay. Cross the paired green lamps to start the clock. Transfer between shear walls above the inspection shaft, slide under the compression tunnel, then cross the press hall, quench flume and fan gallery to the elevated return gantry. The clock runs for 294 metres along the course axis, up from 98. Nine ordered timing beams prevent shortcuts through the catch floors. Missing a transfer drops the pilot onto a lower deck with stairs back to the running line. The amber plates are scored targets. The practice plate is separate. Each of the 15 scored targets left standing adds two seconds. The finish shows raw and adjusted times. The quickest adjusted time persists across launches in `course-long-01.sqlite` under the BitTitan user profile. The original short course has a separate record. **G** returns directly to staging.
+**Pilot's Gauntlet / Skyhook** starts in a practice bay. Cross the green lamps to start the clock. Transfer between the shear walls and slide under the low tunnel. Aim at the mint chevrons above the course for grapple shortcuts over the press hall and fan gallery. At the last gap, aim up at the hanging pad and swing onto the left deck, then cut right to finish. The lower route has recovery stairs. The run spans 327 metres along its axis with ten ordered gates. Each of the 15 amber targets left standing adds two seconds. The practice plate is separate. The best adjusted time persists in `course-skyhook-01.sqlite` under the BitTitan user profile. Earlier course records remain separate. Press **G** to retry.
 
 The course uses locally authored industrial geometry and graphics. The control mapping and route were checked against EA's manual and a published Gauntlet walkthrough. The supplied Respawn video could not be played during this revision, so exact geometry and timing against the recording are unverified. [EA PC manual](https://eaassets-a.akamaihd.net/eahelp/manuals/titanfall-2-pc-ww.pdf#page=2) · [Prima course walkthrough](https://primagames.com/eguides/titanfall-2-eguide/single-player-campaign/the-pilots-gauntlet/prologue) · [Requested recording](https://www.youtube.com/watch?v=5KJmHAxhPNA)
 
@@ -34,11 +118,12 @@ The course uses locally authored industrial geometry and graphics. The control m
 | W or Space in Kestrel | Begin the takeoff roll |
 | A/D, W/S in flight | Bank to turn, increase or decrease forward speed |
 | Space / Left Ctrl in flight | Climb / descend. Release to hold altitude. Hold Ctrl for touchdown over the deck |
-| R | Reload, or restart the current deployment after the result |
+| R / X on foot | Attach or release grapple / reload |
+| R | Reload in a vehicle, or restart after the result |
 | Esc | Pause during play, back out of settings or deployment, or resume from pause |
 | C or Left Ctrl on foot | Slide while sprinting on the ground. Press Space during the slide to jump |
-| Forward alongside a wall while airborne | Run along the wall. Press Space to kick away. In the Gauntlet, holding a wall run for three ticks restores one air jump. Kicking preserves that jump |
-| Pause menu | Resume current run, Settings, Sunspire assault, Pilot’s Gauntlet, Quit BitTitan |
+| Forward alongside a wall while airborne | Run along the wall. Press Space to kick away. Holding a wall run on a fresh surface for three ticks restores one air jump. Kicking preserves that jump |
+| Pause menu | Resume current run, Settings, Sunspire assault, Pilot’s Gauntlet, Multiplayer, Quit BitTitan |
 
 ## Deployments
 
@@ -75,7 +160,7 @@ BitTitan uses Dangerous Cavern's stock action bar, armor icon, value bars, neutr
 
 Six original opaque tiles use Birch's mipmapped voxel array for concrete, painted and bare steel, deck tread and the two accent finishes. Pour joints, drain slots, rivet marks and scuffs are cuts in the surface mesh. During a wall bank Birch's fixed-up camera requires rotating dynamic geometry, which retains the larger modeled details and uses vertex colors for its fine surface finish.
 
-## Build and reproduce
+## Prior solo build and recording workflow
 
 Build the opt-in target from the checkout root. Keep the adjacent `bittitan-foundry-assets` directory with the executable.
 

@@ -1,7 +1,7 @@
 # Opt-in game. The existing release targets and install components stay independent.
-add_executable(bittitan EXCLUDE_FROM_ALL main.cpp arena.cpp game.cpp visuals.cpp game_checks.cpp capture.cpp sound.cpp)
+add_executable(bittitan EXCLUDE_FROM_ALL main.cpp basin.cpp arena.cpp game.cpp visuals.cpp game_checks.cpp capture.cpp sound.cpp)
 set_target_properties(bittitan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-target_compile_definitions(bittitan PRIVATE BITTITAN_VERSION="0.5.0" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}" BIRCH_VERSION="${BIRCH_RELEASE_VERSION}")
+target_compile_definitions(bittitan PRIVATE BITTITAN_VERSION="0.7.1" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}" BIRCH_VERSION="${BIRCH_RELEASE_VERSION}")
 target_link_libraries(bittitan PRIVATE birch_physics birch_render birch_audio_device birch_preferences birch_sqlite birch_net birch_identity)
 birch_target_options(bittitan)
 
@@ -9,7 +9,8 @@ birch_target_options(bittitan)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(bittitan_assets "${CMAKE_BINARY_DIR}/$<CONFIG>/bittitan-foundry-assets")
 set(bittitan_audio)
-foreach(cue discharge rupture sniper confirm)
+foreach(cue ar smg sniper lmg dmr rocket wisp rivet bastion kestrel incoming
+            rupture armor stomp boot pulse reload confirm advance winch score)
   list(APPEND bittitan_audio "${bittitan_assets}/${cue}.wav")
 endforeach()
 add_custom_command(OUTPUT ${bittitan_audio}

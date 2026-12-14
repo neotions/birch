@@ -1,5 +1,6 @@
 #include "capture.hpp"
 #include "arena.hpp"
+#include "basin.hpp"
 #include "birch/chunk_streamer.hpp"
 #include "birch/content.hpp"
 #include "birch/path.hpp"
@@ -83,14 +84,23 @@ void load_materials(birch::Renderer &renderer, const std::filesystem::path &asse
 }
 void upload_arena(birch::Renderer &renderer, const Arena &arena) {
     for (auto layer : {0, 3}) {
-        renderer.set_terrain_layer(layer);
+        if (arena.basin() && layer == 3)
+            break;
+        renderer.set_terrain_layer(arena.basin() ? 5 : layer);
         const auto &vertices = arena.geometry(layer == 3).vertices;
         float extent = 1.F;
         for (const auto &v : vertices)
             extent = std::max(
                 {extent, std::abs(v.position.x), std::abs(v.position.y), std::abs(v.position.z)});
         renderer.begin_terrain_column({0, 0}, vertices.size());
-        renderer.upload_terrain_section({0, 0}, vertices, {}, extent);
+        if (arena.basin()) {
+            // One static GPU buffer with independently culled outposts.
+            for (auto section : arena.sections())
+                renderer.upload_terrain_section(
+                    {0, 0}, std::span(vertices).subspan(section.begin, section.count),
+                    section.center, Arena::spacing);
+        } else
+            renderer.upload_terrain_section({0, 0}, vertices, {}, extent);
         renderer.publish_terrain_column({0, 0});
     }
     renderer.set_terrain_layer(0);
@@ -199,6 +209,113 @@ void sweep_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::p
               << ", worst frame " << worst << ", near-plane contacts " << nearHits
               << ", banked Gauntlet frames " << bankFrames << "\n";
     require(bankFrames > 15 && !nearHits, "wall sweep coverage or near-plane contact");
+}
+// Orthographic survey. Draw the actual upward triangles back to front,
+// with projected shadows and tactical markers that stay readable at map scale.
+void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::basin);
+    Game game(arena);
+    game.populate_basin();
+    const auto &mesh = arena.geometry().vertices;
+    std::vector<size_t> ground, roofs;
+    for (const auto &section : arena.sections()) {
+        const size_t terrain =
+            section.begin +
+            (&section == &arena.sections().back() ? 0 : 6 * Arena::steps * Arena::steps);
+        for (size_t i = section.begin; i < section.begin + section.count; i += 3) {
+            if (i < terrain)
+                ground.push_back(i);
+            else if (mesh[i].normal.y > 0)
+                roofs.push_back(i);
+        }
+    }
+    std::stable_sort(roofs.begin(), roofs.end(),
+                     [&](size_t a, size_t b) { return mesh[a].position.y < mesh[b].position.y; });
+    constexpr Color ink{.06F, .095F, .12F}, white{.96F, .95F, .86F}, gold{1.F, .69F, .19F},
+        cyan{.24F, 1.F, .93F};
+    for (bool close : {false, true}) {
+        birch::DrawList map;
+        map.text_style = birch::DrawList::TextStyle::modern;
+        const float span = close ? 150.F : Arena::extent * 2, scale = 1760.F / span;
+        auto project = [&](Vec3 v) { return Vec3{960 - v.x * scale, 960 + v.z * scale, 0}; };
+        auto emit = [&](size_t i, bool shadow, bool terrain) {
+            const auto v = mesh[i].position;
+            if (close && (std::abs(v.x) > 101 || std::abs(v.z) > 101))
+                return;
+            const float height = shadow ? v.y - arena.ground(v.x, v.z) : 0;
+            if (shadow && height < 1.F)
+                return;
+            for (size_t k = i; k < i + 3; ++k) {
+                auto p = project(mesh[k].position);
+                auto tint = mesh[k].color;
+                if (shadow) {
+                    p += Vec3{.45F, .56F, 0} * (scale * height);
+                    tint = {.08F, .11F, .15F, .43F};
+                } else if (terrain) {
+                    float gain =
+                        .59F + .57F * std::max(0.F, dot(mesh[k].normal, Vec3{.61F, .66F, -.43F}));
+                    tint = {tint.r * gain, tint.g * gain, tint.b * gain};
+                }
+                map.vertices.push_back({p, {}, tint});
+            }
+        };
+        for (auto i : ground)
+            emit(i, false, true);
+        for (auto i : roofs)
+            emit(i, true, false);
+        for (auto i : roofs)
+            emit(i, false, false);
+        auto mark = [&](Vec3 pos, float radius, Color c) {
+            auto xy = project(pos);
+            map.rect(xy.x - radius - 2, xy.y - radius - 2, radius * 2 + 4, radius * 2 + 4, ink);
+            map.rect(xy.x - radius, xy.y - radius, radius * 2, radius * 2, c);
+        };
+        int titans = 0;
+        for (const auto &u : game.defenders()) {
+            bool titan = u.unit != Unit::rifleman;
+            if (titan)
+                ++titans;
+            if (close || titan)
+                mark(u.feet, close ? (titan ? 17.F : 8.F) : 3.5F, titan ? gold : white);
+        }
+        mark({0, 0, 32}, close ? 17.F : 11.F, cyan);
+        map.rect(0, 0, 1920, 80, ink);
+        map.rect(0, 1840, 1920, 80, ink);
+        map.rect(0, 80, 80, 1760, ink);
+        map.rect(1840, 80, 80, 1760, ink);
+        map.text(80, 24, close ? "BITTITAN    /    CENTRAL STRIP" : "BITTITAN    /    CINDER BASIN",
+                 3.2F, white);
+        map.text(1550, 24, close ? "150 M   x   150 M" : "1.37 KM   x   1.37 KM", 2.35F, white);
+        map.rect(80, 1870, 20, 20, cyan);
+        map.text(120, 1865, "Deployment", 2.55F, white);
+        map.rect(400, 1870, 20, 20, gold);
+        map.text(440, 1865, close ? "Hostile Titan" : std::to_string(titans) + " hostile Titans",
+                 2.55F, white);
+        if (close) {
+            map.rect(790, 1870, 20, 20, white);
+            map.text(830, 1865, "Infantry", 2.55F, white);
+        }
+        const float bar = (close ? 20.F : 200.F) * scale;
+        map.rect(1840 - bar, 1880, bar, 4, white);
+        map.text(1460, 1865, close ? "20 m" : "200 m", 2.55F, white);
+        renderer.draw({{0, 10, 1}, {0, 0, 0}}, {}, map);
+        renderer.capture(out / (close ? "strip.bmp" : "basin.bmp"));
+    }
+    upload_arena(renderer, arena);
+    renderer.set_terrain_layer(5);
+    for (int side : {-1, 1}) {
+        auto site = Arena::outpost(side * 2, -1);
+        Vec3 eye{site.x + side * 54.F, 0, site.z + 39.F};
+        eye.y = std::max(arena.ground(eye.x, eye.z), arena.ground(site.x, site.z)) + 23;
+        birch::CameraView camera{eye, {site.x, eye.y - 6, site.z}, 67.F, 700.F};
+        basin_sky(camera, 1, 0, false);
+        renderer.draw(camera, {}, {});
+        renderer.capture(out / (side < 0 ? "sun.bmp" : "mist.bmp"));
+    }
+    renderer.set_terrain_layer(0);
+    std::cout << "Cinder Basin: " << game.defenders().size() << " defenders, " << mesh.size() / 3
+              << " triangles" << std::endl;
 }
 void capture_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &out) {
     require(renderer.window() == nullptr, "Offscreen capture unexpectedly created a window");
@@ -311,6 +428,127 @@ void capture_run(birch::Renderer &renderer, Arena &arena, const std::filesystem:
               << renderer.antialias_samples() << "x MSAA, " << renderer.triangles()
               << " static triangles\n";
 }
+#if defined(_WIN32) || defined(__linux__)
+// Replay actual client inputs through a loopback host at simulation speed.
+void record_basin(birch::Renderer &renderer, const std::filesystem::path &out,
+                  const std::filesystem::path &assets) {
+    Arena arena(Arena::Layout::basin);
+    upload_arena(renderer, arena);
+    std::filesystem::create_directories(out);
+    Captures captures{renderer, out};
+    std::ofstream audio(out / "audio.f32", std::ios::binary);
+    int image = 0;
+    for (bool pilot : {false, true}) {
+        BasinHost host("127.0.0.1");
+        BasinClient client(arena, host.invite());
+        Sound sound(assets, false);
+        auto step = [&] {
+            host.pump();
+            host.pump();
+            client.poll();
+        };
+        for (int i = 0; i < 300 && !client.ready(); ++i)
+            step();
+        require(client.ready(), "recording failed to join");
+        client.send({}, static_cast<int>(pilot ? Chassis::pilot : Chassis::light));
+        for (int i = 0; i < 12; ++i)
+            step();
+        const Game &game = client.view;
+        for (int t = 0; t < 360; ++t) {
+            Input in;
+            in.forward = t < 264 ? 1.F : 0.F;
+            in.sprint = true;
+            in.right = .36F * std::sin(.026F * t);
+            if (pilot) {
+                in.toggleCamera = t == 0 || t == 203;
+                in.slide = t == 48 || t == 167;
+                in.jump = t == 67 || t == 99 || t == 180 || t == 209;
+                in.focus = t >= 256 && t < 331;
+            } else {
+                in.jump = t == 37;
+                in.lift = t >= 37 && t < 153 ? 1.F : 0.F;
+                in.focus = t >= 75 && t < 132;
+            }
+            if (t >= 45) {
+                auto sight = combat_replay_input(game, arena);
+                if (sight.fire) {
+                    in.yawDelta = std::clamp(sight.yawDelta, -.025F, .025F);
+                    in.pitchDelta = std::clamp(sight.pitchDelta, -.023F, .023F);
+                    in.fire = pilot ? t > 216 : (t > 60 && t < 169) || t > 235;
+                }
+            }
+            client.send(in);
+            step();
+            sound.step(game);
+            std::array<float, 1600> pcm{};
+            sound.render(pcm);
+            audio.write(reinterpret_cast<const char *>(pcm.data()), sizeof(pcm));
+            if (t % 2 == 0)
+                captures.render(game, "frame-" + std::to_string(100000 + image++).substr(1));
+        }
+        std::cout << frame(game.player().chassis).name << " kills " << game.kills() << " armor "
+                  << game.player().armor << "\n";
+    }
+    // Two close views of actual lethal hits. Vary the opening shot tick,
+    // never the result. Keep the original host event and the client mix.
+    std::array<bool, 2> recorded{};
+    for (int take = 0; take < 16 && !(recorded[0] && recorded[1]); ++take) {
+        BasinHost host("127.0.0.1");
+        BasinClient client(arena, host.invite());
+        auto step = [&]() {
+            host.pump();
+            host.pump();
+            client.poll();
+        };
+        for (int i = 0; i < 300 && !client.ready(); ++i)
+            step();
+        require(client.ready(), "destruction replay failed to join");
+        const auto &game = client.view;
+        for (int i = 0; i < 300 && game.deaths().empty(); ++i) {
+            const auto unit = std::ranges::find_if(game.defenders(), [](const auto &d) {
+                return d.unit == Unit::lancer &&
+                       lengthSquared(d.feet - Arena::outpost(0, 0)) < 45 * 45;
+            });
+            if (unit == game.defenders().end())
+                break;
+            const auto delta = unit->feet + Vec3{0, unit->height * .55F, 0} - game.camera().eye;
+            Input in;
+            in.yawDelta =
+                game.player().yaw + game.player().aimDrift * .86F - std::atan2(delta.x, -delta.z);
+            in.pitchDelta = std::atan2(delta.y, std::hypot(delta.x, delta.z)) -
+                            game.player().pitch - game.player().aimKick * .90F;
+            in.fire = i >= 6 + take * 3;
+            client.send(in);
+            step();
+        }
+        if (game.deaths().empty())
+            continue;
+        const auto death = game.deaths().front();
+        if (recorded[death.explosion])
+            continue;
+        recorded[death.explosion] = true;
+        const auto target = death.feet + Vec3{0, death.explosion ? 3.8F : 2.5F, 0};
+        const auto eye = target + Vec3{4, 4, death.explosion ? 19.F : 13.F};
+        Sound sound(assets, false);
+        for (int t = 0; t < (death.explosion ? 90 : 150); ++t) {
+            sound.step(game);
+            std::array<float, 1600> pcm{};
+            sound.render(pcm);
+            audio.write(reinterpret_cast<const char *>(pcm.data()), sizeof(pcm));
+            if (t % 2 == 0)
+                captures.render(game, "frame-" + std::to_string(100000 + image++).substr(1), false,
+                                birch::CameraView{eye, target, 54, 520});
+            client.send({});
+            step();
+        }
+        std::cout << (death.explosion ? "Detonation" : "Breakup") << " through frame " << image
+                  << "\n";
+    }
+    require(recorded[0] && recorded[1], "both live destruction views required");
+    require(bool(audio), "Basin recording audio failed");
+}
+#endif
+
 void record_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &out,
                 const std::filesystem::path &assets) {
     require(!renderer.window(), "recording opened a window");
