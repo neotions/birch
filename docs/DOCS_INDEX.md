@@ -93,6 +93,7 @@ Entries record their own scope; the list is not a claim of public tags or archiv
 
 ## Research and historical shelf
 
+- **Weather:** [Rainwatch Bend solo demo plan](RAINWATCH_BEND.md) · [Cloud measurements, native sky comparisons and weather design](BIRCH_WEATHER_RESEARCH.md).
 - **Dangerous Cavern:** [Knockwater Cave](DANGEROUS_CAVERN_KNOCKWATER_CAVE.html) · [Playtest evidence](KNOCKWATER_PLAYTEST.md) · [Game guide](../games/dangerous_cavern/README.md) · [Host a friend](../games/dangerous_cavern/HOSTING.md)
   proposes a new first dungeon with an optional hunt at the Fishery and a
   deeper boss guarding the Upfall. Includes concept art, route and encounter
@@ -101,11 +102,13 @@ Entries record their own scope; the list is not a claim of public tags or archiv
   [distant terrain experiment](DISTANT_TERRAIN_EXPERIMENT.md), [terrain/noise](TERRAIN_NOISE.md),
   [World expansion](WORLD_EXPANSION.md), [Crossroads and garden](CROSSROADS_GARDEN.md),
   [Hazardous Realm](BIRCH_HAZARDOUS_REALM_RESEARCH.md).
-- **Gameplay and presentation:** [hit queries](BIRCH_HIT_QUERIES_RESEARCH.md),
+- **Gameplay and presentation:** [BitTitan pilot sound, sights and hit feedback](research/bittitan/README.md),
+  [hit queries](BIRCH_HIT_QUERIES_RESEARCH.md),
   [item attribute proposal](BIRCH_ITEM_ATTRIBUTES_RESEARCH.md), [movement slide](BIRCH_MOVEMENT_SLIDE_RESEARCH.md),
   [voxel burst research](BIRCH_VOXEL_BLAST_RESEARCH.md), [mob AI](BIRCH_0_5_3_MOB_AI_RESEARCH.md),
   [sound proposal](RELEASE_0_3_4_PROPOSAL.md), [Descent boss proposal](DANGEROUS_CAVERN_BOSS_PROPOSAL.md), [lighting](LIGHTING.md),
-  [voxel textures](VOXEL_TEXTURES.md), [type shortlist](BIRCH_TYPOGRAPHY.md).
+  [voxel textures](VOXEL_TEXTURES.md), [surface style research](BIRCH_SURFACE_STYLE_RESEARCH.md),
+  [optional shadows, blur and blending](BIRCH_OPTIONAL_EFFECTS_RESEARCH.md), [type shortlist](BIRCH_TYPOGRAPHY.md).
 - **History and portability:** [0.0.1 architecture](ARCHITECTURE_0_0_1.md),
   [0.0.1 verification](VERIFICATION.md), [earlier docs audit](DOCUMENTATION_AUDIT.md),
   [frame manuscript](ANATOMY_OF_A_BIRCH_FRAME.md), [browser adapter](WEB_WORLD.md),

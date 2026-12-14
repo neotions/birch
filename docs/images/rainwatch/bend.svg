@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="rw-land" viewBox="0 75 340 180" width="1020" height="540" role="img" aria-labelledby="bend-title bend-desc">
+  <title id="bend-title">Rainwatch Bend, proposed trail and shelter</title>
+  <desc id="bend-desc">The lookout faces west across the landing and oxbow. The north path winds through Bamboo Gap. The south path crosses the creek and climbs to a shelter twelve metres east of the lookout. The diagram shows the central portion of the level.</desc>
+  <style>
+    .rw-land { --paper:#f4f3df; --ink:#163d35; --canopy:#29644b; --leaf:#5d8d54; --fern:#8eb167; --moss:#bdca83; --clay:#dca568; --water:#57a8a4; --deep:#297a83; --pale:#b3ddd0 }
+    .rw-type text { font:600 7.2px 'Segoe UI', sans-serif; fill:var(--ink); stroke:var(--paper); stroke-linejoin:round; stroke-width:2.3; paint-order:stroke }
+  </style>
+  <defs>
+    <g id="rw-crown">
+      <path fill="var(--ink)" opacity=".29" d="M-8-5H5V-2H9V6H5V9H-6V6H-9V-1H-8Z"/>
+      <path fill="var(--canopy)" d="M-7-6H-3V-9H5V-6H8V-3H10V3H6V7H-4V4H-8V1H-10V-4H-7Z"/>
+      <path fill="var(--leaf)" d="M-6-6H-3V-8H4V-5H7V0H3V3H-4V1H-8V-4H-6Z"/>
+      <path fill="var(--fern)" d="M-5-5H-2V-7H2V-4H0V-2H-6V-4H-5Z"/>
+    </g>
+    <pattern id="rw-grove" width="62" height="46" patternUnits="userSpaceOnUse">
+      <rect width="62" height="46" fill="var(--canopy)"/>
+      <use href="#rw-crown" transform="translate(10 10) scale(.94)"/>
+      <use href="#rw-crown" transform="translate(29 12) scale(1.2)"/>
+      <use href="#rw-crown" transform="translate(50 8) scale(.84)"/>
+      <use href="#rw-crown" transform="translate(14 32) scale(1.36)"/>
+      <use href="#rw-crown" transform="translate(42 31) scale(1.44)"/>
+      <use href="#rw-crown" transform="translate(56 19) scale(.55)"/>
+    </pattern>
+    <pattern id="rw-riffles" width="47" height="24" patternUnits="userSpaceOnUse">
+      <path d="M4 6h9m1 2h3m11 11h13m-17-2h3" fill="none" stroke="var(--pale)" opacity=".45" stroke-width=".8"/>
+    </pattern>
+    <path id="rw-pool" d="M54 98Q65 113 75 118Q85 122 92 139Q107 160 135 151Q161 144 169 120Q179 103 189 102Q183 120 191 139Q198 151 192 165Q190 185 166 195Q128 211 97 190Q80 182 72 165Q61 148 61 130Q62 109 54 98Z"/>
+    <path id="rw-trail" d="M252 165L248 136L232 124L222 108L204 122L207 152L192 165L209 178L202 201L216 222L239 211L257 192L264 165Z"/>
+    <path id="rw-stream" d="M153 196Q177 215 191 210T216 222Q225 237 252 234T289 249L300 258"/>
+  </defs>
+  <g class="rw-land">
+    <path fill="var(--leaf)" d="M0 75H340V255H0Z"/>
+    <path fill="var(--fern)" d="M24 75H236Q281 103 285 144T274 210Q258 256 180 246T63 215Q20 186 43 123Z"/>
+    <path fill="var(--moss)" d="M36 94Q103 108 135 97T220 100Q257 112 265 155T244 214Q202 231 177 219Q61 224 54 166Z"/>
+    <path fill="url(#rw-grove)" d="M0 75H340V255H295L272 231L249 221L271 198L281 163L269 125L239 107L250 95L215 87L202 110L181 88L142 112L101 94L70 104L44 87L51 130L37 162L56 187L89 207L143 217L172 209L206 237L191 255H0Z"/>
+    <path fill="none" stroke="var(--canopy)" opacity=".55" stroke-width=".65" d="M241 87Q268 110 280 137T278 197L268 211M238 98Q263 114 271 141T268 191L251 212M238 110Q251 117 257 146T251 187L234 205M232 128L240 147L239 185L222 203M224 134L228 142L225 180L214 198"/>
+    <use href="#rw-stream" stroke="var(--water)" stroke-width="6" fill="none"/>
+    <use href="#rw-stream" stroke="var(--pale)" stroke-width="1.4" fill="none"/>
+    <use href="#rw-pool" fill="var(--water)" stroke="var(--clay)" stroke-width="3"/>
+    <path fill="var(--deep)" d="M84 149Q119 181 157 150L180 128Q193 181 151 191Q103 206 84 149Z"/>
+    <use href="#rw-pool" fill="url(#rw-riffles)" stroke="var(--pale)" stroke-width="1.4"/>
+    <g>
+      <use href="#rw-crown" x="42" y="143"/><use href="#rw-crown" x="56" y="170"/>
+      <use href="#rw-crown" x="75" y="192"/><use href="#rw-crown" x="100" y="209"/>
+      <use href="#rw-crown" x="103" y="109"/><use href="#rw-crown" x="117" y="122"/>
+      <use href="#rw-crown" x="135" y="111"/><use href="#rw-crown" x="143" y="131"/>
+      <use href="#rw-crown" x="196" y="98"/><use href="#rw-crown" x="200" y="114"/>
+      <use href="#rw-crown" x="223" y="133"/><use href="#rw-crown" x="236" y="100"/>
+      <use href="#rw-crown" x="256" y="116"/><use href="#rw-crown" x="226" y="201"/>
+      <use href="#rw-crown" x="191" y="207"/><use href="#rw-crown" x="249" y="228"/>
+      <use href="#rw-crown" x="269" y="143"/><use href="#rw-crown" x="276" y="181"/>
+    </g>
+    <g fill="none" stroke-linejoin="round">
+      <use href="#rw-trail" stroke="var(--ink)" stroke-width="4.2" opacity=".6"/>
+      <use href="#rw-trail" stroke="var(--clay)" stroke-width="3.3"/>
+      <use href="#rw-trail" stroke="var(--paper)" stroke-width="1.3" stroke-dasharray="3 1.8"/>
+      <path d="M73 165H251" stroke="var(--ink)" stroke-dasharray="2 2" stroke-width=".65"/>
+    </g>
+    <g stroke="var(--ink)" stroke-width=".7" fill="var(--clay)">
+      <path d="M188 161H201V169H188ZM249 159H269V171H249Z"/>
+      <path d="M260 162H268V168H260ZM260 165H268M211 224L221 219M212 226L222 221"/>
+    </g>
+    <g id="rw-overlay"/>
+    <g class="rw-type" text-anchor="middle">
+      <g stroke="var(--ink)" fill="none" stroke-width=".75">
+        <path d="M72 165V147M192 165L175 183M222 108V98M252 165L268 149M264 165L284 186M216 222V236"/>
+        <path d="M20 227V232H70V227" stroke="var(--paper)" stroke-width="1.6"/>
+      </g>
+      <g fill="var(--ink)" stroke="var(--paper)" stroke-width="1.35">
+        <circle cx="72" cy="165" r="2.8"/><circle cx="192" cy="165" r="2.8"/>
+        <circle cx="222" cy="108" r="2.8"/><circle cx="252" cy="165" r="2.8"/>
+        <circle cx="264" cy="165" r="2.8"/><circle cx="216" cy="222" r="2.8"/>
+      </g>
+      <text x="72" y="142">West bank</text>
+      <text x="163" y="193">Landing</text>
+      <text x="222" y="94">Bamboo Gap</text>
+      <text x="279" y="144">Lookout</text>
+      <text x="293" y="197">Shelter</text>
+      <text x="216" y="247">Creek Crossing</text>
+      <text x="45" y="245">50 m</text>
+    </g>
+  </g>
+</svg>
