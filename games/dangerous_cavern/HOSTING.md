@@ -1,6 +1,6 @@
-# Dangerous Cavern 0.4.8.1 · Multiplayer
+# Dangerous Cavern 0.4.9 · Multiplayer
 
-The 0.4.8.1 client and host must match. This patch changes the private inventory snapshot and the commands for quest replies, chest pickup and item deletion. Each player can open a cache, take selected items and return for the rest during the same host session. Disconnecting preserves personal claims. Restarting the host resets them.
+Use the matching 0.4.9 client, host and account helper. The private owner snapshot now includes the incoming damage direction and held item details. Disconnecting preserves personal claims during the same host session. Restarting the host resets them.
 
 Update the client, account bridge, world packs and native host together. Deploy the matching Brook 14 and Knockwater 6 packs. Older builds need the matching client. Character progress is preserved. Back up the private server folder before changing versions. The account service reads DCP1 through DCP6 and writes DCP6 on the next save. It preserves both teleport timers, Strange Matter and the iron rail discoveries. Older multiplayer accounts earn Strange Matter on their next Hollow Hart victory. It records position and facing on disconnect, on travel and at five-second intervals while moving. Players with no saved location begin at the Hearth. A rollback to an older account service needs the original backup.
 

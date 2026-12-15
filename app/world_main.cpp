@@ -36,7 +36,7 @@ int play_world(app::HostOptions options) {
     const bool scripted = options.replay || options.tour || options.frames ||
                           !options.capture.empty() || !options.trace.empty() || !options.hitRecording.empty() ||
                           !options.hazardRecording.empty() || !options.dangerRecording.empty() ||
-                          options.hazardBenchmark;
+                          !options.gullrockRecording.empty() || options.hazardBenchmark;
     auto profile = options.profile;
     if (profile.empty() && !scripted) {
         if (paths.development)
@@ -64,7 +64,8 @@ int play_world(app::HostOptions options) {
     if (options.audioMono) selected.settings.sound.mono = true;
     if (paths.development)
         app::load_development_hud_font(paths.assets);
-    const bool offscreenTour = options.hazardTextureTour || !options.dangerRecording.empty();
+    const bool offscreenTour = options.hazardTextureTour || !options.dangerRecording.empty() ||
+                               !options.gullrockRecording.empty();
     if (offscreenTour || options.frames || options.vistaFlightBenchmark || options.captureMenu == "title")
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     Renderer renderer("Birch " BIRCH_VERSION, shaders,
@@ -83,11 +84,12 @@ int play_world(app::HostOptions options) {
     std::unique_ptr<AudioMixer> audio;
     std::unique_ptr<AudioDevice> device;
     std::uint64_t audioSession = 0;
-    const bool offlineAudio = !options.hazardRecording.empty() || !options.dangerRecording.empty();
+    const bool offlineAudio = !options.hazardRecording.empty() || !options.dangerRecording.empty() ||
+                              !options.gullrockRecording.empty();
     if (!options.audioOff && (offlineAudio || audio_backend_name() != std::string_view{"disabled"})) {
         const std::array actionSounds{
             AudioActionAsset{SoundCue::gameAction1, paths.assets / "games/birch_demo/audio/wand-release.wav"}};
-        audio = std::make_unique<AudioMixer>(paths.assets / "engine/assets", birch_demo::hazardous_audio_loops(),
+        audio = std::make_unique<AudioMixer>(paths.assets / "engine/assets", birch_demo::demo_audio_loops(),
                                              paths.assets / "games/birch_demo/audio/hit-confirm.wav",
                                              actionSounds,
                                              paths.assets / "games/birch_demo/audio/hit-critical.wav");
@@ -114,11 +116,14 @@ int play_world(app::HostOptions options) {
                                                  ? "build" : "device-unavailable") << '\n';
 
     auto mode = options.mode.value_or(WorldMode::peaceful);
-    auto hazardous = options.hazardous;
-    auto dangerous = options.dangerous;
-    auto tideglass = options.tideglass;
-    bool pick = !hazardous && !dangerous && !tideglass && !options.mode && !options.replay && !options.tour &&
-                !options.frames && options.trace.empty() && options.capture.empty();
+    auto scene = options.gullrock    ? DemoSelection::gullrock
+                 : options.rainwatch ? DemoSelection::rainwatch
+                 : options.dangerous ? DemoSelection::dangerous
+                 : options.hazardous ? DemoSelection::hazardous
+                                     : DemoSelection::legacy;
+    bool pick = scene == DemoSelection::legacy && !options.mode && !options.replay &&
+                !options.tour && !options.frames && options.trace.empty() &&
+                options.capture.empty();
     for (;;) {
         if (pick) {
             if (renderer.window()) {
@@ -128,19 +133,21 @@ int play_world(app::HostOptions options) {
             const auto choice = app::choose_mode(renderer, preferences, gamepad);
             if (!choice)
                 return 0;
-            tideglass = choice->tideglass;
-            dangerous = choice->dangerous;
-            hazardous = !dangerous && !tideglass && !choice->legacyMode;
+            scene = choice->scene;
             mode = choice->legacyMode.value_or(WorldMode::peaceful);
         }
         // Session ownership ends before the picker draws another frame.
+        const bool hazardous = scene == DemoSelection::hazardous;
+        options.rainwatch = scene == DemoSelection::rainwatch;
+        options.gullrock = scene == DemoSelection::gullrock;
         const auto hazardContent = hazardous
             ? std::optional{load_player_content(paths.assets / "games/birch_demo/hazardous_content.lua")}
             : std::nullopt;
-        auto mount = load_demo_world_pack(paths.packs, mode, hazardous, dangerous, options.hazardDensity, tideglass);
-        auto run = app::run_world_session(options, renderer, shaders, paths.assets, mode, preferences, gamepad,
-            hazardContent ? *hazardContent : content, audio.get(), ++audioSession,
-            std::move(mount), hazardous, dangerous, tideglass);
+        auto mount = load_demo_world_pack(paths.packs, mode, scene, options.hazardDensity);
+        auto run = app::run_world_session(
+            options, renderer, shaders, paths.assets, mode, preferences, gamepad,
+            hazardContent ? *hazardContent : content, audio.get(), ++audioSession, std::move(mount),
+            hazardous, scene == DemoSelection::dangerous);
         run.resume();
         const auto result = run.result();
         if (audio && options.audioStats)
@@ -169,17 +176,24 @@ int main(int argc, char *argv[]) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout
-                << "world_playtest [--peaceful | --mini | --xtreme | --mountain-vista | --laboratory | --hazardous | --dangerous] [--replay | "
-                   "--sprint-replay | --tour] [--frames N] "
+                << "world_playtest [--peaceful | --mini | --xtreme | --mountain-vista | "
+                   "--laboratory | --hazardous | --dangerous | "
+                   "--gullrock-light | --rainwatch-bend] [--replay | "
+                   "--sprint-replay | --tour] [--frames N] [--weather-second 0-480] "
                    "[--terrain-quality standard|high|ultra] [--haze normal|light|clear|off] "
                    "[--detail-radius 2-8] [--stream-workers 2-16] [--upload-mib 1-8] "
-                   "[--view-distance METRES] [--distant-lod alpha|fine|stepped] [--vista-flight-benchmark] "
+                   "[--view-distance METRES] [--distant-lod alpha|fine|stepped] "
+                   "[--vista-flight-benchmark] "
                    "[--near-only] [--ridge-view | --vista-overlook] "
-                   "[--profile DIRECTORY] [--capture FILE] [--capture-menu picker|pause|distance|confirm] "
-                   "[--capture-pond shore|underwater|creek|creek-later|creek-night|creek-console|creek-console-night|loon-dive] [--capture-resident NAME] "
+                   "[--profile DIRECTORY] [--capture FILE] [--capture-menu "
+                   "picker|pause|distance|confirm] "
+                   "[--capture-pond "
+                   "shore|underwater|creek|creek-later|creek-night|creek-console|creek-console-"
+                   "night|loon-dive] [--capture-resident NAME] "
                    "[--capture-lab hall|leap|breath|dive|overlap|map|bag|jump-lane|basin|shovel] "
                    "[--audio-off] [--audio-mono] [--audio-stats] [--trace FILE] "
-                   "[--record-hit-lane DIRECTORY] [--record-hazardous-textures DIRECTORY] [--record-dangerous DIRECTORY]\n";
+                   "[--record-hit-lane DIRECTORY] [--record-hazardous-textures DIRECTORY] "
+                   "[--record-dangerous DIRECTORY] [--record-gullrock DIRECTORY]\n";
             return 0;
         }
         birch::app::diagnostics::event("load-world");

@@ -92,12 +92,13 @@ inline void record_liquid_contact(BuiltColumn &out, CellCoord cell, const Column
 // a fast bulk path (e.g. prefilled deep rock); neither the source nor individual
 // cells need virtual dispatch. Palette/tint and optional decorations are inputs
 // to the same resolver that supplies the exact material and collider samples.
-template<class FillBase, class Tint, class Decorate>
+template <class FillBase, class Tint, class Decorate>
 BuiltColumn compile_column(ColumnCoord key, int worldHeight, int baseSampleHeight,
                            MaterialId deepMaterial, std::size_t plantCapacity,
                            const MaterialRegistry &materials, const TerrainDeltaSnapshot &snapshot,
                            std::size_t byteLimit, FillBase &&fill, Tint &&tint, Decorate &&decorate,
-                           const WorldSceneProvider *movingWater = nullptr) {
+                           const WorldSceneProvider *movingWater = nullptr,
+                           bool buildRainStops = false) {
     const auto changes = snapshot.halo_overrides(key);
     int sampled = baseSampleHeight;
     for (const auto &c : changes) {
@@ -111,8 +112,11 @@ BuiltColumn compile_column(ColumnCoord key, int worldHeight, int baseSampleHeigh
         throw std::invalid_argument("Terrain producer height is not chunk aligned");
     const auto chunkLayers = static_cast<std::size_t>(worldHeight / kChunkSize);
     const auto sectionCount = static_cast<std::size_t>(sampled / kSectionSize) * 16;
-    const auto storageCeiling = sizeof(BuiltColumn) + sectionCount * sizeof(SectionMesh)
-        + plantCapacity * sizeof(ScenePlant) + 4 * chunkLayers * (sizeof(Chunk) + kChunkVolume * sizeof(MaterialId));
+    const std::size_t stops = buildRainStops ? kColumnWidth * kColumnWidth : 0;
+    const auto storageCeiling =
+        sizeof(BuiltColumn) + stops * sizeof(std::int32_t) + sectionCount * sizeof(SectionMesh) +
+        plantCapacity * sizeof(ScenePlant) +
+        4 * chunkLayers * (sizeof(Chunk) + kChunkVolume * sizeof(MaterialId));
     if (byteLimit < storageCeiling)
         throw std::length_error("column slot cannot cover bounded voxel storage");
     const auto start = std::chrono::steady_clock::now();
@@ -125,6 +129,20 @@ BuiltColumn compile_column(ColumnCoord key, int worldHeight, int baseSampleHeigh
     ColumnField field(base, sampled, worldHeight, deepMaterial);
     fill(field, out.plants);
     field.apply(changes);
+    if (buildRainStops) {
+        out.rainStops.resize(stops);
+        for (int z = 0; z < kColumnWidth; ++z)
+            for (int x = 0; x < kColumnWidth; ++x)
+                for (int y = field.highest - 1; y >= 0; --y) {
+                    const auto &material =
+                        materials[field.cells[ColumnField::index(x + 1, y, z + 1)]];
+                    if (material.solid || material.liquid) {
+                        out.rainStops[static_cast<std::size_t>(z * kColumnWidth + x)] =
+                            material.liquid ? -(y + 1) : y + 1;
+                        break;
+                    }
+                }
+    }
     // An untouched procedural neighbor remains procedural even when its storage
     // chunk contains an explicit air tombstone. The patch never fabricates a
     // dense 'empty' chunk or bypasses the builder's original safety ceilings.

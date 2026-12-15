@@ -1,4 +1,4 @@
-# BitTitan 0.7.1 on Birch 0.6.8
+# BitTitan 0.7.2 on Birch 0.7.0
 
 Launch `build/windows-release/Release/bittitan.exe` and choose **Multiplayer / Cinder Basin**. Sunspire assault and Pilot's Gauntlet remain separate solo modes. Leaving multiplayer returns to the solo menu and preserves your paused run.
 
@@ -15,17 +15,17 @@ This is a guest session using Birch TCP and invites. The invitation grants acces
 
 Cinder Basin spans 1,365 metres on each side, half the previous width and length. The summit rises 181 metres above the strip. From deployment, take the left approach past foggy pine groves, timber stations and fire lookouts, or the sunny right approach through sandstone stacks, adobe gates and refineries. The mountain and runway use the same terrain on host and client. The authored population is 243 infantry and 108 Lancer and Bulwark Titans across 81 patrol sites. The radar rotates with your aim. Cyan marks the squad, orange marks Titans and white marks infantry. Each grid interval is 100 metres.
 
-Use 0.7.1 on every PC. The Basin protocol carries the grappling line, wall side and personal awards. Other players can damage you. The host credits **+5** for eliminating a player in any chassis, **+10** for an NPC Titan and **+1** for infantry. Your personal score survives a redeploy and resets on disconnect. The squad counter tracks shared NPC kills only.
+Use 0.7.2 on every PC. The Basin protocol carries the grappling line, wall side, personal awards and each player's recent hit confirmations. Other players can damage you. The host credits **+5** for eliminating a player in any chassis, **+10** for an NPC Titan and **+1** for infantry. Your personal score survives a redeploy and resets on disconnect. The squad counter tracks shared NPC kills only.
 
 ### Controls and combat
 
-- **V** switches first and third person on all five deployments. Hold **right mouse** to zoom. Mouse sensitivity follows magnification. Pilot focus releases during reloads and weapon swaps.
+- **V** switches first and third person on all five deployments. Hold **right mouse** to zoom. Mouse sensitivity follows magnification. The pilot sees a centered red dot in focus and returns to the normal marks during reloads and weapon swaps.
 - **Wisp, Rivet and Bastion** keep their short jump on a Space tap. Hold **Space** through liftoff to burn fuel and steer with WASD. Release to coast. A full pack lasts two seconds and refills in one second on the ground.
 - **Pilot** can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to vector the jump kit. Landing or attaching to a fresh wall recharges it. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
 - **Grapple** with R on foot. Aim at a solid surface 3–46 m away, tap R and steer across the pull with WASD. Press R again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. A successful latch starts a 2.5 second cooldown. A miss costs nothing. Pilot reload is X. R still reloads vehicles and redeploys after defeat.
 - **Descent** eases toward 7.5 m/s for pilots and 10.5 m/s for unpowered walkers. Both brake near a landing. In the flat-deck replay, a double jump took 53 ticks to descend from 3.64 m. A full Wisp burn took 247 ticks to descend from 37.1 m. These are 60 Hz simulation measurements.
 - **Kestrel** uses W/S for throttle, A/D to bank and Space/left Ctrl to climb or descend.
-- Rounds check for contact along their visible path. Damage, the hitmarker and confirmation sound share the impact tick. The host chooses a breakup or detonation on a Titan kill. High-altitude deaths above 45 metres always detonate. The debris and light are cosmetic. The mix includes 21 one-shots and four ambient loops.
+- Rounds check for contact along their visible path. Each confirmed hit starts a fading outward pulse on the impact tick. The confirmation sound plays on the same outcome. The host chooses a breakup or detonation on a Titan kill. High-altitude deaths above 45 metres always detonate. The debris and light are cosmetic. The mix includes 21 one-shots and four ambient loops.
 
 After six seconds without damage your armor starts to recover. Defeated enemies return after 90 seconds once living players are at least 45 metres from their post. Redeployment resets only your own loadout. The shared NPC kill count lasts for the session.
 
@@ -44,6 +44,15 @@ Run these PowerShell commands from the checkout root. The host command runs unti
 ```
 
 `--basin-check` uses the real TCP server and five nonblocking clients in one process. It exercises all deployments, refusal of a sixth player, shared combat, private ammunition, late joining, flight, damage, redeployment and reinforcements. It also tests jet thrust, camera zoom, shared destruction, summit flight, personal scoring, player damage, respawn and replicated grapple attachment and release. It saves offscreen views. `--overhead` projects the upward triangles from the playable arena with map shadows and deployment markers into `basin.bmp` and `strip.bmp`. It also saves `mist.bmp` and `sun.bmp`. Use `record.py` with `--basin` to record both movement and close views of lethal hits. The older two-process Sunspire CTest still checks the pilot protocol independently.
+
+On Windows, stage the opt-in BitTitan install after building `bittitan`.
+
+```powershell
+& .tools/python/cmake/data/bin/cmake.exe --install build/windows-release --config Release `
+    --component BitTitan --prefix artifacts/birch070/BitTitan
+```
+
+The executable loads the adjacent `bittitan-foundry-assets` directory from any working directory. Its materials are local BitTitan textures. The WAVs are generated by `audio.py` and the SPIR-V files are the shared Birch shaders from this build. Distribution includes the repository license, third-party notices, and dependency lock. The [audio comparison](../../docs/research/bittitan/README.md) is a separate local fixture.
 
 ### Movement comparison
 

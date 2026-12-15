@@ -16,6 +16,9 @@ struct SDL_Window;
 namespace birch {
 struct ColumnCoord;
 struct DistantDrawRange;
+struct ShadowCasterRange {
+    std::size_t first{}, count{};
+};
 struct CameraView {
     Vec3 eye, target;
     float fov_deg = 78;
@@ -27,6 +30,17 @@ struct CameraView {
     std::optional<PointLight> movingLight{};
     bool waterMotion{};
     float surfaceSeconds{}; // World presentation time, independent of sun angle.
+    GraphicsProfile graphics{};
+    // Optional triangle ranges in this draw's scene.vertices. Published opaque
+    // terrain already casts; games supply dynamic casters with this view.
+    std::span<const ShadowCasterRange> shadowCasters{};
+};
+struct GraphicsStatus {
+    GraphicsProfile active{};
+    bool surfaceSupported{}, filtersSupported{}, depthSupported{}, shadowsSupported{};
+    std::string_view failure{};
+    std::size_t cachedTextureBytes{}; // Nominal uncompressed size of optional attachments.
+    unsigned filterPasses{}, depthDraws{}, shadowDraws{};
 };
 struct DrawList {
     enum class TextStyle { legacy, modern, personal, nunito = modern };
@@ -110,6 +124,7 @@ class Renderer {
     // Reset once per app frame. Off means no profiling clocks in renderer hot paths.
     void begin_frame_timing(bool enabled) noexcept;
     [[nodiscard]] RenderFrameTiming frame_timing() const noexcept;
+    [[nodiscard]] GraphicsStatus graphics_status() const noexcept;
     void capture(const std::filesystem::path &file);
     int width() const noexcept;
     int height() const noexcept;

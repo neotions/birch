@@ -1,4 +1,5 @@
 #include "character_save.hpp"
+#include "brook_grass.hpp"
 #include "disciplines.hpp"
 #include "encounter_audio.hpp"
 #include "knockwater_navigation.hpp"
@@ -8,7 +9,7 @@
 #include "solo_place.hpp"
 #include "soundtrack.hpp"
 #include "arrival.hpp"
-#include "class_picker.hpp"
+#include "dungeon_test_menu.hpp"
 #include "field_bag.hpp"
 #include "voxel_textures.hpp"
 #ifdef _WIN32
@@ -176,7 +177,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                           options.hazardBenchmark;
     auto profile = options.profile;
     const bool openingWalk = cavernPreview == "opening-walk";
-    if (options.mode || options.hazardous || options.dangerous || options.tideglass ||
+    if (options.mode || options.hazardous || options.dangerous || options.weather_world() ||
         options.replay || options.tour || options.hazardBenchmark || options.vistaFlightBenchmark ||
         !options.hitRecording.empty() || !options.hazardRecording.empty() || !options.dangerRecording.empty() ||
         !options.captureLab.empty() || !options.capturePond.empty() || !options.captureResident.empty())
@@ -187,11 +188,11 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                        options.captureMenu == "graphics" || options.captureMenu == "motion" ||
                        options.captureMenu == "pause-online" ||
                        options.captureMenu == "controls" || options.captureMenu == "sensitivity" ||
-                       options.captureMenu == "class" || options.captureMenu == "stats" ||
+                       options.captureMenu == "class" || options.captureMenu == "dungeon-test" || options.captureMenu == "credits" || options.captureMenu == "stats" ||
                        options.captureMenu == "bag" || options.captureMenu == "bag-delete" ||
                        options.captureMenu == "bag-potion" || options.captureMenu == "journal" ||
                        options.captureMenu == "shop" || options.captureMenu == "loading" ||
-                       options.captureMenu == "loading-brook";
+                       options.captureMenu == "loading-brook" || options.captureMenu == "loading-dimension";
 #ifdef _WIN32
     menuCapture = menuCapture || options.captureMenu == "feedback" || options.captureMenu == "mismatch" || options.captureMenu == "join" || options.captureMenu == "party";
 #endif
@@ -255,10 +256,16 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     const auto art=paths.assets/"games/dangerous_cavern/art";
     if(!renderer.set_backdrop(1,art/"swallow.png"))
         std::cerr<<"Dangerous Cavern menu art unavailable\n";
+    if (!renderer.set_backdrop(2, art / "dc-strange-shore.png")) {
+        std::cerr << "Strange Dimension loading art unavailable\n";
+        (void)renderer.set_backdrop(2, art / "swallow.png");
+    }
     if (menuCapture) {
         using namespace dangerous_cavern;
-        if (options.captureMenu == "loading" || options.captureMenu == "loading-brook") {
-            const auto labels = options.captureMenu == "loading" ? caveLabels : brookLabels;
+        if (options.captureMenu == "loading" || options.captureMenu == "loading-brook" ||
+            options.captureMenu == "loading-dimension") {
+            const auto labels = options.captureMenu == "loading-dimension" ? realmLabels :
+                                options.captureMenu == "loading" ? caveLabels : brookLabels;
             campaign_arrival(labels.destination)(renderer, labels.caption, "Loading nearby terrain");
         } else if (options.captureMenu == "controls") {
             auto ui = app::make_world_ui();
@@ -266,6 +273,12 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
             controls.open_menu();
             controls.draw(ui, {static_cast<float>(renderer.width()), static_cast<float>(renderer.height())}, false);
             renderer.draw({{0,0,0}, {0,0,1}, 78.F, 48.F}, {}, ui);
+        } else if (options.captureMenu == "dungeon-test" || options.captureMenu == "credits") {
+            DrawList ui;
+            const auto w=float(renderer.width()),h=float(renderer.height());
+            if (options.captureMenu == "credits") upfall::credits(ui,w,h);
+            else dungeon_test::draw(ui,{w,h},{},dungeon_test::start,0.F);
+            renderer.draw({{0,0,0},{0,0,1},78.F,48.F},{},ui);
         } else if (options.captureMenu == "class") {
             DrawList ui;
             const auto w=float(renderer.width()),h=float(renderer.height());
@@ -368,8 +381,8 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         const auto wandAudio = paths.assets / "games/dangerous_cavern/audio";
         const auto actionSounds = dangerous_cavern::wand_audio_assets(wandAudio);
         const auto encounterSounds = dangerous_cavern::encounter_audio_assets(wandAudio);
-        auto loops=birch_demo::hazardous_audio_loops();
-        AudioLoopAsset wheel{4,22.F,std::vector<float>(8U*kAudioRate)};
+        auto loops=birch_demo::valley_audio_loops();
+        AudioLoopAsset wheel{dangerous_cavern::wheelLoop,22.F,std::vector<float>(8U*kAudioRate)};
         for (std::size_t i=0;i<wheel.pcm.size();++i) {
             const float t=static_cast<float>(i)/static_cast<float>(kAudioRate);
             const float u=t-std::floor(t);
@@ -420,7 +433,9 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         },
         progression, award_combat_experience};
     game.loading=dangerous_cavern::arrival;
+    game.minimapSpanScale = minimapSpanScale;
     game.vitalsAboveActionBar = true;
+    game.roundedBars = true;
     if (cavernPreview == "nell" || cavernPreview == "nell-offer" || cavernPreview == "nell-accept" ||
         cavernPreview == "nell-journal") {
         game.shot = app::StandaloneSession::Shot{trail::counter + Vec3{-2.F,.05F,0},1.5707963F,.19F,10,100,30};
@@ -434,13 +449,16 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         const auto feet = trail[0] + forward * .4F + Vec3{0, .35F, 0};
         game.shot = app::StandaloneSession::Shot{feet, std::atan2(forward.x, forward.z), .04F,
                                                   {}, 0, {}, trail.subspan(1)};
-    } else if (const auto shot = cavern.preview(cavernPreview))
+    } else if (const auto shot = cavern.preview(cavernPreview == "brook-rain" ? "brook" : cavernPreview))
         game.shot = app::StandaloneSession::Shot{shot->feet, shot->yaw, shot->pitch, shot->solarHour};
+    if (cavernPreview == "brook-rain")
+        game.shot->weatherOffset = 120 * kWorldTicksPerSecond;
     game.groundSlide = groundSlide;
 
     auto cavernContent = content;
     cavernContent.experience = experienceRange;
     std::optional<CharacterSave> character;
+    dungeon_test::Options testOptions;
     auto titleMode = TitleChoice::play;
     std::optional<Discipline> chosenClass;
     std::optional<DisciplineSlot> savedDiscipline;
@@ -496,16 +514,34 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                 if (!choice) continue;
                 chosenClass = static_cast<Discipline>(choice->value);
             }
+            if (titleMode == TitleChoice::dungeonTest) {
+                bool closed{};
+                if (!dungeon_test::choose(renderer,gamepad,testOptions,closed)) {
+                    if (closed) return 0;
+                    chosenClass.reset();
+                    continue;
+                }
+            }
             cavernContent.experience = title_experience(titleMode);
             break;
         }
+    }
+    // Run the actual cold start for regression captures, without staging a camera shot.
+    if (cavernPreview == "dungeon-test-upfall") {
+        titleMode = TitleChoice::dungeonTest;
+        testOptions.portal = true;
+        chosenClass = Discipline::magic;
+        cavernContent.experience = title_experience(titleMode);
     }
     const bool testMode = titleMode == TitleChoice::dungeonTest;
     const auto characterProfile = character_profile(titleMode, profile);
 
     CavernInstanceConfig overworldCfg;
 #ifdef _WIN32
-    if (presence && presence->enabled()) overworldCfg.activity = &*presence;
+    if (presence && presence->enabled()) {
+        overworldCfg.activity = &*presence;
+        overworldCfg.soloAccess = [&] { return presence->solo_realm_access(); };
+    }
 #endif
     overworldCfg.starterItems = game.starterItems;
     overworldCfg.spawnYaw = game.spawnYaw;
@@ -572,6 +608,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     cavernContent.health = discipline_health(cavernContent.health, overworldCfg.discipline.value_or(Discipline::magic));
 
     auto cave = game;
+    game.drawWeather = brook::WindGrass{};
     cave.shot.reset();
     cave.title = caveLabels.caption;
     cave.navigation = knockwater::navigation();
@@ -584,13 +621,19 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
 
     CavernInstanceConfig caveCfg = overworldCfg;
     caveCfg.dungeon = true;
+    caveCfg.testOptions = testOptions;
     caveCfg.spawnYaw = cave.spawnYaw;
     caveCfg.spawnPitch = cave.spawnPitch;
 
     std::array travel{
         app::TravelSession{0, brookLabels.destination, false, {}, false},
-        app::TravelSession{1, caveLabels.destination, false, {}, testMode}
+        app::TravelSession{1, caveLabels.destination, false, {}, testMode},
+        app::TravelSession{2, realmLabels.destination, false, {}, false}
     };
+    if (testMode && testOptions.portal) {
+        const auto feet=orbs::ledge();
+        travel[1].resume=app::TravelPose{feet,orbs::portal_yaw(feet),orbs::portalPitch};
+    }
     if (location) {
         auto &party = *overworldCfg.expedition;
         travel[0].observe = [&](app::TravelPose pose) {
@@ -612,7 +655,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     }
     // Each run owns its actors, edits and clock. Only the player travels.
     // Keep the source suspended until the destination can actually receive it.
-    std::array<std::optional<app::WorldSessionTask<app::SessionResult>>, 2> runs;
+    std::array<std::optional<app::WorldSessionTask<app::SessionResult>>, 3> runs;
     const bool interactive = !options.frames && options.capture.empty();
     const auto preview = cavernPreview;
     const bool dungeonPreview = !preview.empty() && is_cave_preview(preview);
@@ -710,16 +753,39 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         return std::make_unique<CavernSessionRuntime>(caveCfg);
     };
 
-    std::size_t active = testMode || dungeonPreview || resume.area == 2 ? 1U : 0U;
+    auto realm = cave;
+    realm.title = realmLabels.caption;
+    realm.navigation = {};
+    realm.prefetchReserveBytes = 0;
+    realm.lighting = dimension::lighting;
+    realm.spawnYaw = 0.F;
+    realm.spawnPitch = dimension::pitch;
+    auto realmCfg = caveCfg;
+    realmCfg.realm = true;
+    realmCfg.spawnYaw = realm.spawnYaw;
+    realmCfg.spawnPitch = realm.spawnPitch;
+    const bool realmPreview = preview == "strange-dimension";
+    if (realmPreview) {
+        realmCfg.discipline = Discipline::magic;
+        realmCfg.dungeonTest = true;
+        cavernContent.experience = title_experience(TitleChoice::dungeonTest);
+        realm.shot = app::StandaloneSession::Shot{dimension::landing, 0.F, dimension::pitch, {}};
+        travel[2].seedTestKit = true;
+    }
+    realm.createAdapter = [realmCfg]() -> std::unique_ptr<app::StandaloneGameAdapter> {
+        return std::make_unique<CavernSessionRuntime>(realmCfg);
+    };
+    std::size_t active = realmPreview ? 2U : testMode || dungeonPreview || resume.area == 2 ? 1U : 0U;
     const auto mountSession = [&](std::size_t slot) {
-        auto spec = slot ? app::WorldMount{knockwater::load_pack(paths.packs / knockwater::packName),
-                                            knockwater::bounds}
-                           : app::WorldMount{dangerous_cavern::load(paths.packs / dangerous_cavern::packName),
-                                             dangerous_cavern::playable_bounds()};
+        auto spec = slot == 2 ? app::WorldMount{dimension::world(), dimension::extent}
+                  : slot == 1 ? app::WorldMount{knockwater::load_pack(paths.packs / knockwater::packName),
+                                              knockwater::bounds}
+                              : app::WorldMount{dangerous_cavern::load(paths.packs / dangerous_cavern::packName),
+                                              dangerous_cavern::playable_bounds()};
         runs[slot].emplace(app::run_world_session(
             options, renderer, shaders, paths.assets, birch_demo::WorldMode::peaceful,
             preferences, gamepad, cavernContent, audio.get(), ++audioSession,
-            std::move(spec), false, false, false, slot ? &cave : &game, &travel[slot]));
+            std::move(spec), false, false, slot == 2 ? &realm : slot ? &cave : &game, &travel[slot]));
     };
     const auto select = [&](std::size_t slot) { renderer.set_terrain_layer(travel[slot].layer); };
     travel[active].seedPlayKit = active == 0 || resume.area == 2;
@@ -737,18 +803,20 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         if (current.yielded().stop != app::SessionStop::travel)
             continue;
         const auto orb = std::exchange(*overworldCfg.destination, std::nullopt);
-        const auto next = orb ? (*orb == orbs::Kind::matter ? 1U : 0U) : 1U - active;
+        const auto crossing = std::exchange(*overworldCfg.crossing, upfall::Crossing::none);
+        const auto [next, landing] = SoloTrip::from(active, orb, crossing);
+        const bool passage = !orb && crossing == upfall::Crossing::none;
         if (audio)
             audio->publish({}, selected.settings.sound);
         select(next);
         dangerous_cavern::arrival(renderer, travel[next].destination,
-            !orb ? "Preparing the passage" : next ? "The Upfall" : "Returning home");
+            passage || next == 2 ? "Preparing the passage" : next ? "The Upfall" : "Returning home");
         const bool cold = !runs[next];
         try {
             if (cold) {
                 // Only the initial test session grants its kit.
                 travel[next].seedTestKit = false;
-                if (next == 0 && testMode && !orb) {
+                if (next == 0 && testMode && passage) {
                     const auto route = cave_waypoints();
                     const auto feet = route[route.size() - 2];
                     const auto toward = route.back() - feet;
@@ -763,7 +831,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
             }
             auto *source = current.yielded().world;
             auto *destination = runs[next]->yielded().world;
-            if (!prepare_solo_landing(*destination, next == 1, orb, [] {
+            if (!prepare_solo_landing(*destination, landing, [] {
                     SDL_PumpEvents();
                     SDL_Delay(1);
                 }))
@@ -775,15 +843,20 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                 }
                 travel[active].failure = {};
                 active = next;
-                if (!orb && next == 1)
+                if (passage && next == 1)
                     travel[next].arrivalFacing = app::TravelSession::Facing{cave.spawnYaw, cave.spawnPitch};
-                if (orb) {
+                if (!passage) {
                     const auto feet = destination->position();
-                    const auto yaw = next ? orbs::portal_yaw(feet) : game.spawnYaw;
-                    const auto pitch = next ? orbs::portalPitch : game.spawnPitch;
+                    const auto yaw = next == 2 ? realm.spawnYaw : next ? orbs::portal_yaw(feet) : game.spawnYaw;
+                    const auto pitch = next == 2 ? realm.spawnPitch : next ? orbs::portalPitch : game.spawnPitch;
                     travel[next].arrivalFacing = app::TravelSession::Facing{yaw, pitch};
                     auto &bag = overworldCfg.expedition->supplies.at(1);
-                    orbs::arrived(*orb, bag, reward_time());
+                    if (orb) orbs::arrived(*orb, bag, reward_time());
+                    else if (next == 2) {
+                        bag.tell("Strange Dimension  /  Step into the light behind you to return.");
+                        const auto bank=orbs::ledge();
+                        if (travel[1].observe) travel[1].observe({bank,orbs::portal_yaw(bank),orbs::portalPitch});
+                    }
                     if (travel[next].observe) travel[next].observe({feet, yaw, pitch});
                     if (overworldCfg.purse)
                         overworldCfg.expedition->purseError = !overworldCfg.purse->poll(bag.saved);
@@ -902,8 +975,8 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "dangerous_cavern [--profile DIRECTORY] [--audio-off] "
                          "[--frames N --cavern-preview nell|nell-offer|nell-accept|nell-journal|ned-north|ned-south|warm-iron|loot|loot-coins|loot-all|loot-bag|loot-delete [--preview-size WIDTHxHEIGHT] --capture FILE] "
-                         "[--capture-menu title|class|bag|bag-potion|bag-delete|stats|journal|shop|feedback|loading|loading-brook|pause|pause-online|graphics|motion|controls|sensitivity|join|party|mismatch --capture FILE] "
-                         "[--frames N --capture FILE [--still] [--still-hour H] [--still-camera X Y Z TX TY TZ FOV] --cavern-preview town|arrival-wheel|arrival-hill|arrival-dock|landing|landing-night|landing-bridge|landing-pixel|brook|woods|woods-night|valley|trail-walk|mouth|interior|ridge|swallow|flutes|fishery|bow-aim|bullseye|level-up|old-knock|cathedral|cathedral-pool|cabin|grotto|mill|prospect|whalefall|hanging-wood|iron-rail|matter|flux-bomb|flux-burst|tarn|upfall]\n";
+                         "[--capture-menu title|class|dungeon-test|credits|bag|bag-potion|bag-delete|stats|journal|shop|feedback|loading|loading-brook|loading-dimension|pause|pause-online|graphics|motion|controls|sensitivity|join|party|mismatch --capture FILE] "
+                         "[--frames N --capture FILE [--still] [--still-hour H] [--still-camera X Y Z TX TY TZ FOV] --cavern-preview town|arrival-wheel|arrival-hill|arrival-dock|landing|landing-night|landing-bridge|landing-pixel|brook|brook-rain|woods|woods-night|valley|trail-walk|mouth|interior|ridge|swallow|flutes|fishery|bow-aim|bullseye|level-up|old-knock|cathedral|cathedral-pool|cabin|grotto|mill|prospect|whalefall|hanging-wood|iron-rail|matter|flux-bomb|flux-burst|tarn|upfall|dungeon-test-upfall|strange-dimension]\n";
 #ifdef _WIN32
             std::cout << "Choose Multiplayer and sign in with Discord to join the configured server.\n";
 #endif
@@ -924,13 +997,15 @@ int main(int argc, char *argv[]) {
                         cavernPreview != "arrival-dock" && cavernPreview != "mouth" && cavernPreview != "bank" && cavernPreview != "bend" && cavernPreview != "woods" &&
                         cavernPreview != "interior" && cavernPreview != "town" &&
                         cavernPreview != "ridge" && cavernPreview != "brook" && cavernPreview != "brook-night" &&
+                        cavernPreview != "brook-rain" &&
                         cavernPreview != "landing" && cavernPreview != "landing-night" && cavernPreview != "landing-bridge" && cavernPreview != "landing-pixel" && cavernPreview != "valley" && cavernPreview != "woods-night" && cavernPreview != "trail-walk" &&
                         cavernPreview != "nell" && cavernPreview != "nell-offer" && cavernPreview != "nell-accept" &&
                         cavernPreview != "nell-journal" && cavernPreview != "loot" &&
                         cavernPreview != "loot-coins" && cavernPreview != "loot-all" &&
                         cavernPreview != "loot-bag" && cavernPreview != "loot-delete" &&
                         cavernPreview != "cabin" && cavernPreview != "grotto" && cavernPreview != "mill" &&
-                        cavernPreview != "prospect" && !is_cave_preview(cavernPreview))
+                        cavernPreview != "prospect" && cavernPreview != "strange-dimension" &&
+                        cavernPreview != "dungeon-test-upfall" && !is_cave_preview(cavernPreview))
                         throw std::invalid_argument("Unknown Dangerous Cavern preview");
                     return true;
                 }

@@ -5,9 +5,9 @@ The private server bundle targets Ubuntu 24.04 x86-64. It runs the native campai
 Verify the downloaded checksum and extract the archive. Start with a fresh private data directory for an isolated server. Use the account service as an unprivileged user.
 
 ```sh
-sha256sum -c Dangerous-Cavern-0.4.8.1-linux-x86_64-server.tar.gz.sha256
-tar -xzf Dangerous-Cavern-0.4.8.1-linux-x86_64-server.tar.gz
-cd Dangerous-Cavern-0.4.8.1-linux-x86_64-server
+sha256sum -c Dangerous-Cavern-0.4.9-linux-x86_64-server.tar.gz.sha256
+tar -xzf Dangerous-Cavern-0.4.9-linux-x86_64-server.tar.gz
+cd Dangerous-Cavern-0.4.9-linux-x86_64-server
 state="$HOME/.local/state/dangerous-cavern-test"
 mkdir -m 700 -p "$state"
 ./dangerous_cavern_accounts setup --profile-dir "$state" --config "$PWD/multiplayer.json" --address 127.0.0.1:38120

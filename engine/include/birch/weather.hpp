@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace birch {
@@ -50,6 +51,43 @@ struct WeatherState {
     std::array<float, 3> coverage{.53F, .28F, .36F};
 };
 
+// The world owns this immutable recipe. Seconds are active simulation time,
+// distances and horizontal velocities are in metres and metres per second.
+struct WeatherProfile {
+    unsigned periodSeconds{};
+    std::array<float, 4> cloudPhases{}; // build start/end, clearing start/end
+    std::array<float, 3> bankCoverage{};
+    Vec3 direction{1, 0, 0}; // Horizontal unit direction of the rain front.
+    float cloudSpeed{}, frontSpeed{}, frontOrigin{};
+    float rise{}, hold{}, fade{};
+    Vec3 horizon{}, zenith{}; // Linear-light overcast palette.
+    float keyGain{1}, ambientGain{1}, diskGain{1};
+    // Clouds follow the front's direction unless the world specifies wind aloft.
+    std::optional<Vec3> cloudDirection{};
+    // Zero retains the terrain-derived range. A positive radius in metres
+    // controls only cloud tiles and their fade, independently of terrain.
+    float cloudDistance{};
+    // Horizontal prevailing wind near the ground. A gust adds up to
+    // gustSpeed along this vector. Zero wind keeps the air still.
+    Vec3 wind{};
+    float gustSpeed{};
+    [[nodiscard]] bool valid() const noexcept;
+    bool operator==(const WeatherProfile &) const = default;
+};
+
+struct WeatherSample {
+    WeatherProfile profile;
+    float seconds{}, overcast{};
+    double cloudTravel{}, elapsedSeconds{};
+    [[nodiscard]] float rain_at(Vec3 point) const noexcept;
+    // Open-air velocity in world space. Consumers apply local shelter.
+    [[nodiscard]] Vec3 wind_at(Vec3 point) const noexcept;
+    [[nodiscard]] Atmosphere shade(Atmosphere fair) const noexcept;
+};
+// Requires a validated profile. The rain and coverage envelopes loop.
+// Cloud displacement and wind follow the whole elapsed tick count.
+[[nodiscard]] WeatherSample sample_weather(const WeatherProfile &, std::uint64_t tick) noexcept;
+
 struct CloudSample {
     Vec3 origin;
     unsigned variant;
@@ -68,7 +106,8 @@ class CloudLayer {
   public:
     explicit CloudLayer(WeatherState state = {});
     void append(std::vector<DrawVertex> &out, Vec3 eye, Vec3 aim, float terrainDistance,
-                float fov = 78.F, float aspect = 16.F / 9.F);
+                float fov = 78.F, float aspect = 16.F / 9.F,
+                const WeatherSample *weather = nullptr);
 
   private:
     struct Face {
@@ -78,6 +117,7 @@ class CloudLayer {
     struct Placement {
         CloudSample sample;
         CloudType type;
+        bool bank{};
     };
     struct VisibleFace {
         const Face *face;
@@ -91,6 +131,8 @@ class CloudLayer {
     std::vector<Placement> placements_;
     std::vector<VisibleFace> visible_;
     std::int64_t tileX_{}, tileZ_{};
+    std::int64_t shiftX_{}, shiftZ_{};
+    std::array<float, 3> bankCoverage_{};
     int radius_{-1};
 };
 

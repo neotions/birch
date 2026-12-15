@@ -5,9 +5,12 @@
 #include "campaign_name.hpp"
 #include "campaign_protocol.hpp"
 #include "combat_policy.hpp"
+#include "diagnostics.hpp"
 #include "class_equipment.hpp"
 #include "knockwater_runtime.hpp"
 #include "orb_travel.hpp"
+#include "strange_dimension.hpp"
+#include "upfall.hpp"
 #include "knockwater_enemy_data.hpp"
 #include "disciplines.hpp"
 #include "dungeon_items.hpp"
@@ -192,6 +195,7 @@ struct Zone {
 
     std::span<const HitBox> hit_boxes() {
         if (expedition) return expedition->combat().hit_boxes();
+        if (!training) return {};
         const auto shadeBoxes = shades.hit_boxes(world);
         boxes.assign(shadeBoxes.begin(), shadeBoxes.end());
         if (const auto box = training->hit_box(world)) boxes.push_back(*box);
@@ -219,7 +223,7 @@ struct Zone {
     void step() {
         if (expedition) {
             expedition->pre_tick();
-        } else {
+        } else if (training) {
             const auto time = clock.calendar(world.time());
             world.set_scene_clock(time.solarHour);
             night.sync(world, shades, time, true);
@@ -238,7 +242,7 @@ struct Zone {
         });
         if (expedition) {
             expedition->post_tick();
-        } else {
+        } else if (training) {
             shades.step(world);
             training->step(world);
             troll->step(world);
@@ -254,7 +258,7 @@ struct Guest {
     std::uint64_t id{};
     std::string name;
     std::uint64_t discordId{}; // Host-only, survives world transfers and rotating resume grants.
-    bool wandOwner{};
+    bool wandOwner{}, realmAccess{};
     std::size_t spawnSlot{};
     Area area{Area::brook};
     std::optional<EntityHandle> body;
@@ -281,9 +285,14 @@ struct Guest {
     Aim returnAim{brookAim};
     std::optional<GrowthTick> travelRequested;
     std::optional<orbs::Kind> orb;
+    upfall::Jump jumpArc;
+    upfall::Crossing crossing{};
+    bool skipCredits{};
     GrowthTick lastHitTick{}, lastHurtTick{};
     Vec3 lastHitPoint{};
     float lastHitDamage{}, lastHurtDamage{};
+    std::optional<Vec3> lastHurtOrigin;
+    DiagnosticEncounter encounter;
     bool hitCritical{};
 };
 
@@ -294,7 +303,7 @@ struct AccountTicket {
     std::optional<AccountProgress> saved;
     GrowthTick expiresAtTick{};
     TicketClock::time_point deadline;
-    bool wandOwner{};
+    bool wandOwner{}, realmAccess{};
 };
 
 bool valid_progress(AccountProgress progress) {
@@ -313,6 +322,7 @@ struct LocalHost::Impl {
     knockwater::ExpeditionState state;
     Zone brook;
     Zone cavern;
+    std::unique_ptr<Zone> realm;
     SessionScheduler scheduler{initialVisit, scheduler_config(mode)};
     std::map<SessionId, Guest> guests;
     std::map<std::uint64_t, AccountTicket> tickets;
@@ -342,7 +352,8 @@ struct LocalHost::Impl {
           server(scheduler,
                  [this](auto proof, const auto &name) { return admit(proof, name); },
                  [this](auto session) { return snapshot(session); },
-                 [this](auto session, auto seq, auto data) { receive_motion(session, seq, data); }) {
+                 [this](auto session, auto seq, auto data) { receive_motion(session, seq, data); },
+                 diagnostic_trace::transport) {
         state.showScenes=true;
         using Roster = EncounterParticipants::Roster;
         Roster brookRoster = [this] { return std::span<const EntityHandle>{brook.active}; };
@@ -386,7 +397,10 @@ struct LocalHost::Impl {
         return 0;
     }
 
-    Zone &zone(Area area) { return area == Area::brook ? brook : cavern; }
+    Zone &zone(Area area) {
+        if (area == Area::dimension) return *realm;
+        return area == Area::brook ? brook : cavern;
+    }
     bool ready() const noexcept { return brook.world.ready() && cavern.world.ready(); }
 
     void bind_hit_feedback(Zone &local, Area area) {
@@ -396,9 +410,12 @@ struct LocalHost::Impl {
                 return;
             const auto tick = std::max<GrowthTick>(1, scheduler.simulation_tick());
             const auto *target = entities.get(event.target);
+            const auto *source = entities.get(event.actor);
             for (auto &[_, guest] : guests) {
                 if (guest.area != area || !guest.body) continue;
                 if (*guest.body == event.actor && target && local.hits.is_eligible_target(event.target)) {
+                    if (area == Area::cave && diagnostic_trace::enabled())
+                        guest.encounter.hit(-event.appliedDelta, local.expedition->combat().name(event.target));
                     guest.lastHitTick = tick;
                     state.supplies.at(guest.id).enter_combat();
                     guest.lastHitPoint = target->position + Vec3{0.F, 1.F, 0.F};
@@ -406,9 +423,15 @@ struct LocalHost::Impl {
                     guest.hitCritical = event.proc == HitProc::critical;
                 }
                 if (*guest.body == event.target && event.actor != event.target) {
+                    if (diagnostic_trace::enabled())
+                        guest.encounter.hurt(-event.appliedDelta, area == Area::cave
+                            ? local.expedition->combat().name(event.actor) : std::string_view{});
+                    const bool sameBurst = guest.lastHurtOrigin && source && guest.lastHurtTick &&
+                        tick >= guest.lastHurtTick && tick - guest.lastHurtTick < kWorldTicksPerSecond / 4;
                     guest.lastHurtTick = tick;
                     state.supplies.at(guest.id).enter_combat();
-                    guest.lastHurtDamage = -event.appliedDelta;
+                    guest.lastHurtDamage = (sameBurst ? guest.lastHurtDamage : 0.F) - event.appliedDelta;
+                    guest.lastHurtOrigin = source ? std::optional{source->position} : std::nullopt;
                 }
             }
         });
@@ -433,8 +456,8 @@ struct LocalHost::Impl {
     }
 
     std::optional<GuestInvite> issue_account_ticket(std::uint64_t id, std::string_view name,
-                                                     std::optional<AccountProgress> saved, bool wandOwner) {
-        if (wandOwner && !id) return {};
+                                                     std::optional<AccountProgress> saved, bool wandOwner, bool realmAccess) {
+        if ((wandOwner || realmAccess) && !id) return {};
         constexpr std::size_t maxOutstanding = 32;
         if (mode != AdmissionMode::accountPipe || !server.port() || !valid_player_name(name) ||
             account_in_use(id) || (saved && (!id || !valid_progress(*saved))))
@@ -449,7 +472,7 @@ struct LocalHost::Impl {
         if (tickets.size() >= maxOutstanding) return {};
         const auto invite = scheduler.issue_invite(1, 30 * kWorldTicksPerSecond);
         tickets.emplace(invite.token, AccountTicket{id, std::string{name}, saved, invite.expiresAtTick,
-                                                    TicketClock::now() + std::chrono::seconds(30), wandOwner});
+                                                    TicketClock::now() + std::chrono::seconds(30), wandOwner, realmAccess});
         return invite;
     }
 
@@ -457,7 +480,7 @@ struct LocalHost::Impl {
         if (!ready()) return {AdmitStatus::rejected_session_full};
         std::uint64_t discordId{};
         std::string approvedName;
-        bool wandOwner{};
+        bool wandOwner{}, realmAccess{};
         std::optional<AccountProgress> saved;
         if (mode == AdmissionMode::accountPipe) {
             // No ordinary invite fallback. The private ticket is required
@@ -474,6 +497,7 @@ struct LocalHost::Impl {
             if (account_in_use(discordId)) return {AdmitStatus::rejected_session_full};
             approvedName = ticket->second.name;
             wandOwner = ticket->second.wandOwner;
+            realmAccess = ticket->second.realmAccess;
             saved = ticket->second.saved;
         } else {
             approvedName = valid_player_name(name) ? name : "Adventurer";
@@ -497,6 +521,7 @@ struct LocalHost::Impl {
             }
             Guest guest{nextActor++, result.grant->displayName, discordId};
             guest.wandOwner = wandOwner;
+            guest.realmAccess = realmAccess;
             guest.joinedAt = scheduler.simulation_tick();
             while (std::ranges::any_of(guests, [&](const auto &entry) {
                 return entry.second.spawnSlot == guest.spawnSlot;
@@ -641,7 +666,8 @@ struct LocalHost::Impl {
         // The packed world changed or streaming timed out. Keep the known
         // clear spawn rather than moving through a wall or dropping the user.
         guest.pendingLogin.reset();
-        guest.motion = Motion{guest.area == Area::brook ? brookAim : caveAim};
+        guest.motion = Motion{guest.area == Area::dimension ? Aim{0.F,dimension::pitch} :
+                                  guest.area == Area::brook ? brookAim : caveAim};
     }
 
     void capture_progress(const Guest &guest, bool force = false) {
@@ -654,12 +680,17 @@ struct LocalHost::Impl {
         auto &p = current.place;
         const bool unsafe = world.entity_dead(*guest.body) || world.mounted_on(*guest.body).has_value();
         p = {static_cast<std::uint8_t>(guest.area), 0, entity->position, guest.motion.aim.yaw, guest.motion.aim.pitch};
-        if (guest.area == Area::cave) {
+        // The preview is transient. Rejoin on the bank with a normal cave save.
+        if (guest.area == Area::dimension) {
+            const auto feet=orbs::ledge(guest.spawnSlot);
+            p={static_cast<std::uint8_t>(Area::cave),0,feet,orbs::portal_yaw(feet),orbs::portalPitch};
+        }
+        if (guest.area != Area::brook) {
             p.checkpoint = state.players.at(guest.id).checkpoint;
             p.returnFeet = guest.returnPosition.value_or(brook_spawn(guest));
             p.returnYaw = guest.returnAim.yaw;
             p.returnPitch = guest.returnAim.pitch;
-            if (unsafe) p.feet = knockwater::checkpoints.at(p.checkpoint);
+            if (unsafe && guest.area==Area::cave) p.feet = knockwater::checkpoints.at(p.checkpoint);
         } else if (unsafe) {
             p.feet = brook_spawn(guest);
         }
@@ -711,6 +742,8 @@ struct LocalHost::Impl {
             guest.inputBudget = inputBurst;
             guest.travelRequested.reset();
             guest.orb.reset();
+            guest.crossing = {};
+            guest.jumpArc = {};
             guest.respawnRequested = false;
         }
         if (!connected && guest.connected) capture_progress(guest, true);
@@ -811,6 +844,10 @@ struct LocalHost::Impl {
             if (guest.body) return {rejected_actor_ineligible};
             const auto accepted = choose_discipline(guest, static_cast<Discipline>(intent.slot));
             return {accepted ? committed : rejected_world_not_ready};
+        }
+        if (guest.crossing==upfall::Crossing::credits && intent.action==Action::skip_scene) {
+            guest.skipCredits=true;
+            return {committed};
         }
         if (!guest.body || guest.pendingLogin || guest.travelRequested) return {rejected_actor_ineligible};
         auto &local = zone(guest.area);
@@ -955,12 +992,42 @@ struct LocalHost::Impl {
         guest.travelRequested = scheduler.simulation_tick();
     }
 
+    void check_crossing(Guest &guest, Zone &local) {
+        if (guest.area==Area::brook || !guest.connected || guest.travelRequested || !guest.body) return;
+        const auto motion=local.world.actor_motion(*guest.body);
+        if (!motion) return;
+        const auto &motor=motion->motor;
+        if (guest.area==Area::dimension) {
+            if (!dimension::returning(motor.feet)) return;
+            guest.crossing=upfall::Crossing::returnBank;
+        } else {
+            const bool open=state.view.cleared || (state.supplies.at(guest.id).saved.unlocks & Rewards::strangeMatter);
+            if (!guest.jumpArc.step(motor.feet,motor.grounded,open)) return;
+            guest.crossing=upfall::route(false,guest.realmAccess);
+            if (guest.crossing==upfall::Crossing::dimension && !realm) {
+                realm=std::make_unique<Zone>(dimension::world(),content,dimension::extent,true,shieldRolls,mode);
+                dangerous_cavern::brook::register_supplies(realm->world);
+                realm->bind_targets();
+                bind_hit_feedback(*realm,Area::dimension);
+            }
+        }
+        guest.skipCredits=false;
+        stop_input(guest);
+        local.world.cancel_item_cast(*guest.body);
+        guest.travelRequested=scheduler.simulation_tick();
+    }
+
     static Area destination_area(const Guest &guest) {
+        if (guest.crossing==upfall::Crossing::dimension) return Area::dimension;
+        if (guest.crossing==upfall::Crossing::returnBank) return Area::cave;
         if (guest.orb) return *guest.orb == orbs::Kind::matter ? Area::cave : Area::brook;
         return guest.area == Area::brook ? Area::cave : Area::brook;
     }
 
     Vec3 arrival(const Guest &guest) const {
+        if (guest.crossing==upfall::Crossing::dimension) return dimension::landing;
+        if (guest.crossing==upfall::Crossing::returnBank) return orbs::ledge(guest.spawnSlot);
+        if (guest.crossing==upfall::Crossing::credits) return brook_spawn(guest);
         if (guest.orb)
             return *guest.orb == orbs::Kind::matter ? orbs::ledge(guest.spawnSlot) : brook_spawn(guest);
         if (guest.area == Area::cave) return guest.returnPosition.value_or(brook_spawn(guest));
@@ -979,6 +1046,8 @@ struct LocalHost::Impl {
         auto &bag = state.supplies.at(guest.id);
         const auto abortTravel = [&] {
             if (guest.orb) bag.tell("The way is blocked. Your item is still ready.");
+            if (guest.crossing!=upfall::Crossing::none) bag.tell("The way is blocked.");
+            guest.crossing={};
             guest.orb.reset();
             guest.travelRequested.reset();
         };
@@ -995,6 +1064,8 @@ struct LocalHost::Impl {
             }
             if (age < orbs::gatherTicks) return;
         }
+        if (guest.crossing==upfall::Crossing::credits && !guest.skipCredits && age<6*kWorldTicksPerSecond)
+            return;
         const auto next = destination_area(guest);
         const auto feet = arrival(guest);
         const auto finishOrb = [&] {
@@ -1008,6 +1079,9 @@ struct LocalHost::Impl {
             bag.end_talk();
             bag.end_loot();
             ++guest.life; // Invalidate pre-jump prediction and delayed commands.
+            guest.lastHurtTick = 0;
+            guest.lastHurtDamage = 0.F;
+            guest.lastHurtOrigin.reset();
             guest.appliedInput = guest.queuedInput;
             guest.inputBudget = 1;
             finishOrb();
@@ -1042,16 +1116,26 @@ struct LocalHost::Impl {
         guest.area = next;
         guest.body = target;
         guest.motion = Motion{next == Area::cave ? caveAim : guest.returnAim};
+        if (guest.crossing==upfall::Crossing::dimension) {
+            guest.motion=Motion{Aim{0.F,dimension::pitch}};
+            bag.tell("Strange Dimension  /  Step into the light behind you to return.");
+        } else if (guest.crossing==upfall::Crossing::returnBank) {
+            guest.motion=Motion{Aim{orbs::portal_yaw(feet),orbs::portalPitch}};
+        } else if (guest.crossing==upfall::Crossing::credits) guest.motion=Motion{brookAim};
+        guest.crossing={};
+        guest.jumpArc={};
         if (guest.orb) finishOrb();
         guest.travelRequested.reset();
         guest.lastHitTick = guest.lastHurtTick = 0;
         guest.lastHitDamage = guest.lastHurtDamage = 0.F;
+        guest.lastHurtOrigin.reset();
         (void)scheduler.set_session_visit(session, {static_cast<std::uint64_t>(next), nextVisit++});
     }
 
     std::optional<Vec3> respawn_point(const Guest &guest) {
         if (!guest.respawnRequested) return {};
         if (guest.area == Area::brook) return brook_spawn(guest);
+        if (guest.area == Area::dimension) return dimension::landing;
         return cavern.expedition->respawn(guest.id);
     }
 
@@ -1059,14 +1143,17 @@ struct LocalHost::Impl {
         if (!tickets.empty() && tick % kWorldTicksPerSecond == 0) prune_tickets();
         brook.active.clear();
         cavern.active.clear();
-        std::array<std::vector<Vec3>, 2> observers;
-        std::array<std::vector<Vec3>, 2> destinations;
+        if (realm) realm->active.clear();
+        const auto index_of=[](Area area){ return static_cast<std::size_t>(area)-1; };
+        std::array<std::vector<Vec3>, 3> observers;
+        std::array<std::vector<Vec3>, 3> destinations;
         for (auto it = guests.begin(); it != guests.end();) {
             const auto session = it->first;
             auto &guest = it->second;
             const auto lifecycle = scheduler.session_lifecycle(session);
             auto &local = zone(guest.area);
             if (!lifecycle || *lifecycle == SessionLifecycle::detached) {
+                guest.encounter.finish(tick);
                 capture_progress(guest, true);
                 cavern.expedition->withdraw(guest.id);
                 if (guest.discordId && guest.body) {
@@ -1104,14 +1191,14 @@ struct LocalHost::Impl {
             if (!guest.body) continue;
             const auto *entity = local.world.entities().get(*guest.body);
             if (!entity) continue;
-            const auto index = guest.area == Area::brook ? 0U : 1U;
+            const auto index = index_of(guest.area);
             observe_column(observers[index], entity->position);
             if (guest.pendingLogin)
                 destinations[index].push_back(*guest.pendingLogin);
             else if (guest.connected && !local.world.entity_dead(*guest.body))
                 local.active.push_back(*guest.body);
             if (guest.travelRequested)
-                destinations[destination_area(guest) == Area::brook ? 0U : 1U].push_back(arrival(guest));
+                destinations[index_of(destination_area(guest))].push_back(arrival(guest));
             if (const auto point = respawn_point(guest))
                 destinations[index].push_back(*point);
         }
@@ -1124,6 +1211,10 @@ struct LocalHost::Impl {
         cavern.world.stream_actor_positions(observers[1]);
         brook.world.pump();
         cavern.world.pump();
+        if (realm) {
+            realm->world.stream_actor_positions(observers[2]);
+            realm->world.pump();
+        }
         for (auto &[_, guest] : guests) {
             if (!guest.body) continue;
             auto &local = zone(guest.area);
@@ -1136,10 +1227,14 @@ struct LocalHost::Impl {
                 local.classEquipment.cancel(local.world, *guest.body);
                 stop_input(guest);
                 ++guest.life;
+                guest.lastHurtTick = 0;
+                guest.lastHurtDamage = 0.F;
+                guest.lastHurtOrigin.reset();
                 guest.appliedInput = guest.queuedInput;
                 guest.inputBudget = 1;
                 guest.respawnRequested = false;
-                guest.motion = Motion{guest.area == Area::brook ? brookAim : caveAim};
+                guest.motion = Motion{guest.area == Area::dimension ? Aim{0.F,dimension::pitch} :
+                                  guest.area == Area::brook ? brookAim : caveAim};
                 local.active.push_back(*guest.body);
             }
             if (local.world.entity_dead(*guest.body)) {
@@ -1166,6 +1261,7 @@ struct LocalHost::Impl {
                 input.slide_pressed = input.slide_pressed || std::exchange(guest.slide, false);
                 local.items->set_sword_aim(*guest.body, frame.aim.forward());
                 (void)local.world.step_actor_motor(*guest.body, input);
+                check_crossing(guest,local);
                 guest.appliedInput = frame.sequence;
                 stepped = true;
             }
@@ -1188,10 +1284,12 @@ struct LocalHost::Impl {
                                       std::exchange(guest.slide, false)};
                 local.items->set_sword_aim(*guest.body, guest.motion.aim.forward());
                 (void)local.world.step_actor_motor(*guest.body, idle);
+                check_crossing(guest,local);
             }
         }
         brook.step();
         cavern.step();
+        if (realm && realm->world.ready()) realm->step();
         if(state.shoal) --state.shoal;
         std::erase_if(offers,[&](const auto &o){
             const auto present=[&](auto id){return std::ranges::any_of(guests,[&](const auto &entry){
@@ -1206,6 +1304,14 @@ struct LocalHost::Impl {
                 auto &p=state.supplies.at(guest.id);
                 if(!guest.connected || guest.travelRequested) p.work.stop();
                 dangerous_cavern::brook::tick(zone(guest.area).world,*guest.body,p,guest.area==Area::brook,state.shoal);
+            }
+            if (diagnostic_trace::enabled() && guest.body && guest.connected && !guest.pendingLogin) {
+                const auto &local = zone(guest.area);
+                const auto *body = local.world.entities().get(*guest.body);
+                const auto xp = local.world.entities().attribute(*guest.body, Attribute::experience, local.world.time());
+                if (body && xp)
+                    guest.encounter.sample(tick, guest.area == Area::cave, body->position, *xp,
+                                           static_cast<unsigned>(local.active.size()), state.view);
             }
             travel(session, guest, tick);
             // Observe committed XP in the current world, even on death or
@@ -1247,10 +1353,10 @@ struct LocalHost::Impl {
                 : (box->start.min + box->start.max) * .5F;
             auto name = local.shades.name(actor);
             std::optional<EnemyPose> visual;
-            if (local.training->owns(actor)) {
+            if (local.training && local.training->owns(actor)) {
                 name = TrainingGround::name;
                 visual = local.training->visual_pose(world, 1.F);
-            } else if (local.troll->owns(actor)) {
+            } else if (local.troll && local.troll->owns(actor)) {
                 name = WoodTroll::name;
                 visual = local.troll->visual_pose(world, 1.F);
             } else {
@@ -1307,6 +1413,8 @@ struct LocalHost::Impl {
             }
             owned.health = world.entity_health(actor).value_or(0.F);
             owned.experience = world.entities().attribute(actor, Attribute::experience, world.time()).value_or(0.F);
+            owned.damageBoostTicks = wire_ticks(local.items->actor_damage_boost(actor).remaining(world.time()),
+                birch_demo::dangerous_item_detail::damageBoostSeconds * kWorldTicksPerSecond);
             owned.discipline = static_cast<std::uint8_t>(self.discipline);
             owned.selectedSlot = static_cast<std::uint8_t>(self.selectedSlot);
             if (const auto range = world.entities().attributeRange(actor, Attribute::health))
@@ -1316,9 +1424,11 @@ struct LocalHost::Impl {
             owned.dead = world.entity_dead(actor);
             owned.mounted = world.mounted_on(actor).has_value();
             owned.travelPending = self.pendingLogin.has_value() || self.travelRequested.has_value();
+            owned.credits = self.crossing==upfall::Crossing::credits;
             owned.lastHitTick = self.lastHitTick;
             owned.lastHurtTick = self.lastHurtTick;
             owned.lastHitPoint = self.lastHitPoint;
+            owned.lastHurtOrigin = self.lastHurtOrigin;
             owned.lastHitDamage = self.lastHitDamage;
             owned.lastHurtDamage = self.lastHurtDamage;
             owned.hitCritical = self.hitCritical;
@@ -1351,6 +1461,9 @@ struct LocalHost::Impl {
                 const auto *attributes = world.world_item_attributes(selected->item);
                 owned.held.lit = attributes &&
                     attributes->effective<bool>(birch_demo::dangerous_item_detail::lit).value_or(false);
+                if (attributes && selectedKind && birch_demo::dangerous_item_detail::single_serving(*selectedKind))
+                    if (const auto serving = attributes->scalar_range(birch_demo::dangerous_item_detail::serving))
+                        owned.heldServings = static_cast<std::uint8_t>(serving->current);
             }
             if (const auto cast = world.item_cast(actor)) {
                 owned.castLabel = cast->label;
@@ -1367,6 +1480,7 @@ struct LocalHost::Impl {
                     static_cast<std::uint32_t>(world.time() - use->tick), use->heavy,
                     !selected || use->handle == selected->item};
             owned.ability = local.disciplines.at(actor).view();
+            owned.swordDamageScale = local.disciplines.at(actor).sword_damage_scale();
             owned.equipmentCooldown = ClassEquipment::remaining(world, actor, self.discipline);
             if (self.equipmentReentry > shared.tick)
                 owned.equipmentCooldown = std::max(owned.equipmentCooldown, static_cast<std::uint16_t>(
@@ -1424,7 +1538,10 @@ LocalHost::LocalHost(const std::filesystem::path &packDirectory, const std::file
                      AdmissionMode mode)
     : impl_(std::make_unique<Impl>(packDirectory, assetRoot, mode)) {}
 
-LocalHost::~LocalHost() = default;
+LocalHost::~LocalHost() {
+    for (auto &[_, guest] : impl_->guests)
+        guest.encounter.finish(impl_->scheduler.simulation_tick());
+}
 void LocalHost::pump_loading() { impl_->brook.world.pump(); impl_->cavern.world.pump(); }
 bool LocalHost::ready() const noexcept { return impl_->ready(); }
 bool LocalHost::listen(std::uint16_t port, std::string_view bindAddress,
@@ -1442,8 +1559,8 @@ GuestInvite LocalHost::issue_invite() {
     return impl_->scheduler.issue_invite(1024, 720000);
 }
 std::optional<GuestInvite> LocalHost::issue_account_ticket(std::uint64_t discordId, std::string_view approvedName,
-                                                             std::optional<AccountProgress> saved, bool wandOwner) {
-    return impl_->issue_account_ticket(discordId, approvedName, saved, wandOwner);
+                                                             std::optional<AccountProgress> saved, bool wandOwner, bool realmAccess) {
+    return impl_->issue_account_ticket(discordId, approvedName, saved, wandOwner, realmAccess);
 }
 void LocalHost::flush_progress() {
     for (const auto &[_, guest] : impl_->guests)

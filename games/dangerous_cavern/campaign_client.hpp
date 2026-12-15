@@ -28,6 +28,9 @@ class Client {
     void disconnect();
     [[nodiscard]] bool reconnect();
     void poll(Clock::time_point now = Clock::now());
+    // Read authority state before draining window events. Movement is advanced
+    // separately, with the event and sample timestamps, before prediction.
+    void pump_network(Clock::time_point now = Clock::now());
 
     [[nodiscard]] ClientPhase phase() const noexcept;
     [[nodiscard]] std::string_view error() const noexcept;
@@ -46,12 +49,18 @@ class Client {
     // Held movement for the fixed-tick input stream; ignored and neutral while
     // controls are off.
     void set_motion(Motion motion);
+    struct DirectionKeys {
+        bool forward{}, back{}, right{}, left{};
+    };
+    // The two horizontal axes in this sample contain only the stick. Keep
+    // the physical keys separate to preserve release edges after saturation.
+    void sample_motion(Motion stick, DirectionKeys held, Clock::time_point when = Clock::now());
+    void movement_edge(int forward, int right, bool pressed, Clock::time_point when);
     // One-shot edges carried by the next generated input frame.
     void request_jump();
     void request_slide();
     // Generates and sends one InputFrame per elapsed 120 Hz tick while playing.
-    // poll() calls it too; call it after this frame's input to avoid a frame
-    // of latency.
+    // poll() calls it too; the window calls it after draining input events.
     void pump_inputs(Clock::time_point now = Clock::now());
     // Frames generated since the last call, for a local predictor to apply
     // in the same order the host will.

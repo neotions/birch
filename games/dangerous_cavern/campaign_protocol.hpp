@@ -28,7 +28,7 @@
 
 namespace dangerous_cavern::campaign {
 
-enum class Area : std::uint8_t { brook = 1, cave };
+enum class Area : std::uint8_t { brook = 1, cave, dimension };
 
 inline constexpr std::uint16_t actionCommand = 201;
 inline constexpr std::size_t maxParty = 2;
@@ -212,7 +212,7 @@ struct OwnerView {
     std::uint8_t discipline{}, selectedSlot{};
     float maximumHealth{};
     std::string heldItem;
-    bool shieldEquipped{}, shieldRaised{}, mounted{}, dead{}, travelPending{};
+    bool shieldEquipped{}, shieldRaised{}, mounted{}, dead{}, travelPending{}, credits{};
     std::optional<birch::SpotLight> heldSpot;
     std::string focusName, focusDetail, castLabel;
     birch::PickupAvailability focusPickup{};
@@ -222,6 +222,7 @@ struct OwnerView {
     std::uint32_t resourceCurrent{}, resourceMaximum{};
     std::uint64_t lastHitTick{}, lastHurtTick{};
     birch::Vec3 lastHitPoint{};
+    std::optional<birch::Vec3> lastHurtOrigin;
     float lastHitDamage{}, lastHurtDamage{};
     bool hitCritical{};
     std::optional<MotionView> motion; // Absent while the actor has no motor.
@@ -232,6 +233,9 @@ struct OwnerView {
     bool breathSubmerged{};
     AbilityView ability{};            // Class ability state; discipline matches the field above.
     std::uint16_t equipmentCooldown{};
+    std::uint32_t damageBoostTicks{};
+    float swordDamageScale{1.F};
+    std::optional<std::uint8_t> heldServings;
 };
 
 namespace wire {
@@ -241,7 +245,7 @@ namespace wire {
 // the earlier, flat green must not accept this world snapshot.
 inline constexpr std::uint32_t publicViewV16 = 0x43441001;
 inline constexpr std::uint32_t publicViewV17 = 0x43441101;
-inline constexpr std::uint32_t ownerViewV13 = 0x43440D01;
+inline constexpr std::uint32_t ownerViewV14 = 0x43440E01;
 inline constexpr std::uint32_t inputsV4 = 0x43440403;
 // Fits the transport's 256-byte input payload: 13 header + 16 x 12 bytes.
 inline constexpr std::size_t maxInputBatch = 16;
@@ -644,7 +648,7 @@ inline std::optional<PublicView> decode_public(std::span<const std::byte> bytes)
     view.area = static_cast<Area>(in.u8());
     view.tick = in.u64();
     const auto players = in.u8();
-    if ((view.area != Area::brook && view.area != Area::cave) ||
+    if ((view.area != Area::brook && view.area != Area::cave && view.area != Area::dimension) ||
         players > (view.accountSession ? maxAccountParty : maxParty)) return {};
     const auto verified = view.accountSession ? in.u8() : 0U;
     if (verified >> players) return {};
@@ -770,7 +774,7 @@ inline std::optional<PublicView> decode_public(std::span<const std::byte> bytes)
 
 inline std::vector<std::byte> encode(const OwnerView &view) {
     wire::Writer out;
-    out.u32(wire::ownerViewV13);
+    out.u32(wire::ownerViewV14);
     out.u32(view.life);
     out.u32(view.breathTicks);
     out.u8(view.breathSubmerged);
@@ -836,7 +840,9 @@ inline std::vector<std::byte> encode(const OwnerView &view) {
     out.u8(view.shieldRaised);
     out.u8(view.mounted);
     out.u8(view.dead);
-    out.u8(view.travelPending);
+    // Existing idle and pending bytes are unchanged. The new third value
+    // is private to the jumper, and old readers reject it as an invalid flag.
+    out.u8(view.credits ? 2 : view.travelPending);
     out.u8(view.heldSpot.has_value());
     if (view.heldSpot) {
         out.vec(view.heldSpot->light.position);
@@ -871,6 +877,8 @@ inline std::vector<std::byte> encode(const OwnerView &view) {
     out.u64(view.lastHitTick);
     out.u64(view.lastHurtTick);
     out.vec(view.lastHitPoint);
+    out.u8(view.lastHurtOrigin.has_value());
+    if (view.lastHurtOrigin) out.vec(*view.lastHurtOrigin);
     out.f32(view.lastHitDamage);
     out.f32(view.lastHurtDamage);
     out.u8(view.hitCritical);
@@ -894,12 +902,15 @@ inline std::vector<std::byte> encode(const OwnerView &view) {
         out.u8(view.ability.wardOnBlock);
     }
     out.u32(view.equipmentCooldown);
+    out.u32(view.damageBoostTicks);
+    out.f32(view.swordDamageScale);
+    out.u8(view.heldServings.value_or(2)); // The two potion types each hold one dose.
     return std::move(out.bytes);
 }
 
 inline std::optional<OwnerView> decode_owner(std::span<const std::byte> bytes) {
     wire::Reader in(bytes);
-    if (bytes.size() > wire::payloadBytes || in.u32() != wire::ownerViewV13) return {};
+    if (bytes.size() > wire::payloadBytes || in.u32() != wire::ownerViewV14) return {};
     OwnerView view;
     view.life = in.u32();
     view.breathTicks = in.u32();
@@ -972,7 +983,10 @@ inline std::optional<OwnerView> decode_owner(std::span<const std::byte> bytes) {
     view.shieldRaised = in.flag();
     view.mounted = in.flag();
     view.dead = in.flag();
-    view.travelPending = in.flag();
+    const auto travel = in.u8();
+    if (travel > 2) return {};
+    view.travelPending = travel != 0;
+    view.credits = travel == 2;
     if (in.flag()) {
         view.heldSpot = birch::SpotLight{{in.vec(), in.f32(), in.vec()}, in.vec(), in.f32(), in.f32()};
         const auto &beam = *view.heldSpot;
@@ -1003,6 +1017,7 @@ inline std::optional<OwnerView> decode_owner(std::span<const std::byte> bytes) {
     view.lastHitTick = in.u64();
     view.lastHurtTick = in.u64();
     view.lastHitPoint = in.vec();
+    if (in.flag()) view.lastHurtOrigin = in.vec();
     view.lastHitDamage = in.f32();
     view.lastHurtDamage = in.f32();
     view.hitCritical = in.flag();
@@ -1031,12 +1046,25 @@ inline std::optional<OwnerView> decode_owner(std::span<const std::byte> bytes) {
     if (equipmentCooldown > maxEquipmentCooldown)
         return {};
     view.equipmentCooldown = static_cast<std::uint16_t>(equipmentCooldown);
+    view.damageBoostTicks = in.u32();
+    view.swordDamageScale = in.f32();
+    const auto servings = in.u8();
+    if (servings > 2 || view.damageBoostTicks >
+            birch_demo::dangerous_item_detail::damageBoostSeconds * birch::kWorldTicksPerSecond ||
+        view.swordDamageScale < 1.F || view.swordDamageScale > 2.F)
+        return {};
+    if (servings < 2) {
+        if (!view.held.owned || !birch_demo::dangerous_item_detail::single_serving(
+                static_cast<birch_demo::DangerousItem>(view.held.kind))) return {};
+        view.heldServings = servings;
+    }
     const auto abilityTicks = [](std::uint32_t ticks) { return ticks <= wire::maxAbilityTicks; };
     if (!std::ranges::all_of(view.ability.active, abilityTicks) || !abilityTicks(view.ability.cooldownRemaining) ||
         (view.ability.wardAge && !abilityTicks(*view.ability.wardAge)))
         return {};
     if (!in.done() || view.discipline > 3 || view.selectedSlot >= 10 || view.maximumHealth < view.health ||
         view.lastHitDamage < 0.F || view.lastHurtDamage < 0.F || view.resourceCurrent > view.resourceMaximum ||
+        (view.lastHurtOrigin && (!view.lastHurtTick || view.lastHurtDamage <= 0.F)) ||
         (view.held.kind >= wire::heldKindCount && view.held.kind != wire::noHeldKind) ||
         view.castDuration > wire::maxCastTicks ||
         (view.castDuration == 0 && (view.castElapsed != 0 || view.held.castOnHeld)) ||

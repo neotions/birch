@@ -2,10 +2,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,32 @@ import (
 	"testing"
 	"time"
 )
+
+func TestRelayConnectionNumberDoesNotConsumeOrInterpretGamePayload(t *testing.T) {
+	prefix := []byte{6, 0xb1, 1, 0, 18, 0, 8, 0}
+	const correlation = uint64(25419813)
+	marked := binary.LittleEndian.AppendUint64(prefix, correlation)
+	legacy := []byte{6, 0xb1, 1, 0, 11, 0, 16, 0}
+	legacy = binary.LittleEndian.AppendUint64(legacy, 42)
+	legacy = binary.LittleEndian.AppendUint64(legacy, 6789)
+	for _, tc := range []struct {
+		frame []byte
+		want  uint64
+	}{
+		{append(append([]byte(nil), marked...), legacy...), correlation},
+		{legacy, 0},
+		{marked[:11], 0},
+	} {
+		reader := bufio.NewReader(bytes.NewReader(tc.frame))
+		if got := connectionNumber(reader); got != tc.want {
+			t.Fatalf("connection number: got %d, want %d", got, tc.want)
+		}
+		forwarded, err := io.ReadAll(reader)
+		if err != nil || !bytes.Equal(forwarded, tc.frame) {
+			t.Fatal("checking the marker changed the game stream")
+		}
+	}
+}
 
 // Use the production TLS handshake, client callback, admission protocol and
 // game tunnel. Only Discord and the native ticket issuer are test doubles.

@@ -1,10 +1,11 @@
 #pragma once
 
-#include "world_catalog.hpp"
-#include "dangerous_realm.hpp"
-#include "hazardous_realm.hpp"
-#include "tideglass_atoll.hpp"
 #include "birch/packed_world.hpp"
+#include "dangerous_realm.hpp"
+#include "gullrock_light.hpp"
+#include "hazardous_realm.hpp"
+#include "rainwatch_bend.hpp"
+#include "world_catalog.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +20,7 @@ namespace birch_demo {
 struct DemoPackRecipe {
     std::string_view name;
     WorldMode mode = WorldMode::peaceful;
-    bool hazardous{}, dangerous{}, tideglass{};
+    DemoSelection scene = DemoSelection::legacy;
     RainforestDensity density = RainforestDensity::dense;
 };
 inline constexpr std::array demoPackRecipes{
@@ -28,36 +29,47 @@ inline constexpr std::array demoPackRecipes{
     DemoPackRecipe{"xtreme", WorldMode::xtreme},
     DemoPackRecipe{"mountain-vista", WorldMode::mountainVista},
     DemoPackRecipe{"laboratory", WorldMode::laboratory},
-    DemoPackRecipe{"hazardous", WorldMode::peaceful, true},
-    DemoPackRecipe{"hazardous-medium", WorldMode::peaceful, true, false, false, RainforestDensity::medium},
-    DemoPackRecipe{"hazardous-light", WorldMode::peaceful, true, false, false, RainforestDensity::light},
-    DemoPackRecipe{"dangerous", WorldMode::peaceful, false, true},
-    DemoPackRecipe{"tideglass-atoll", WorldMode::peaceful, false, false, true},
+    DemoPackRecipe{"hazardous", WorldMode::peaceful, DemoSelection::hazardous},
+    DemoPackRecipe{"hazardous-medium", WorldMode::peaceful, DemoSelection::hazardous,
+                   RainforestDensity::medium},
+    DemoPackRecipe{"hazardous-light", WorldMode::peaceful, DemoSelection::hazardous,
+                   RainforestDensity::light},
+    DemoPackRecipe{"dangerous", WorldMode::peaceful, DemoSelection::dangerous},
+    DemoPackRecipe{"gullrock-light", WorldMode::peaceful, DemoSelection::gullrock},
+    DemoPackRecipe{"rainwatch-bend", WorldMode::peaceful, DemoSelection::rainwatch},
 };
 
 // Change this when authored packed data or its material dictionary changes.
 // Stable gameplay rules, names and callbacks are registered by this game.
 inline constexpr std::uint64_t demo_pack_revision(const DemoPackRecipe &recipe) noexcept {
-    if (recipe.tideglass)
-        return 0x00050603;
-    if (recipe.dangerous)
+    if (recipe.scene == DemoSelection::gullrock)
+        return 0x00070003;
+    if (recipe.scene == DemoSelection::rainwatch)
+        return 0x00070002;
+    if (recipe.scene == DemoSelection::dangerous)
         return 0x00050204;
     return recipe.mode == WorldMode::mountainVista ? 0x00050500 : 0x00050000;
 }
 
 inline WorldMount authored_mount(const DemoPackRecipe &recipe) {
-    if (recipe.tideglass) return {WorldDefinition{tideglass_atoll()}};
-    if (recipe.dangerous) return {WorldDefinition{dangerous_realm()}};
-    if (recipe.hazardous) return {WorldDefinition{hazardous_realm(recipe.density)}};
+    if (recipe.scene == DemoSelection::gullrock)
+        return {WorldDefinition{gullrock_light()}};
+    if (recipe.scene == DemoSelection::rainwatch)
+        return {WorldDefinition{rainwatch_bend()}};
+    if (recipe.scene == DemoSelection::dangerous)
+        return {WorldDefinition{dangerous_realm()}};
+    if (recipe.scene == DemoSelection::hazardous)
+        return {WorldDefinition{hazardous_realm(recipe.density)}};
     return mount_world(recipe.mode);
 }
 
 inline PackedCoverage demo_pack_coverage(const DemoPackRecipe &recipe) {
     // XTREME intentionally uses its deterministic recipe outside the baked seed
     // area. Mini preserves its inherited exterior halo but clips collision travel.
-    return !recipe.hazardous && !recipe.dangerous && !recipe.tideglass &&
-        (recipe.mode == WorldMode::xtreme || recipe.mode == WorldMode::mini)
-        ? PackedCoverage::sparse : PackedCoverage::complete;
+    return recipe.scene == DemoSelection::legacy &&
+                   (recipe.mode == WorldMode::xtreme || recipe.mode == WorldMode::mini)
+               ? PackedCoverage::sparse
+               : PackedCoverage::complete;
 }
 
 inline auto demo_pack_path(const std::filesystem::path &directory, const DemoPackRecipe &recipe) {
@@ -105,6 +117,8 @@ inline void verify_demo_world_pack(const std::filesystem::path &directory, std::
     const auto authored = authored_mount(*recipe);
     const auto path = demo_pack_path(directory, *recipe);
     const auto packed = mount_world_pack(path, authored.definition, demo_pack_coverage(*recipe), demo_pack_revision(*recipe));
+    if (packed.weather_profile() != authored.definition.weather_profile())
+        throw std::runtime_error("Packed weather profile mismatch");
     const auto bounds = authored.playableWindow.value_or(authored.definition.bounds());
     std::uint32_t random = 0x0b1c4a05;
     const auto choose = [&](std::int64_t min, std::int64_t max) {
@@ -129,13 +143,11 @@ inline void verify_demo_world_pack(const std::filesystem::path &directory, std::
 }
 
 inline WorldMount load_demo_world_pack(const std::filesystem::path &directory, WorldMode mode,
-                                       bool hazardous, bool dangerous, RainforestDensity density,
-                                       bool tideglass = false) {
+                                       DemoSelection scene, RainforestDensity density) {
     const auto recipe = std::ranges::find_if(demoPackRecipes, [&](const DemoPackRecipe &candidate) {
-        return candidate.hazardous == hazardous && candidate.dangerous == dangerous &&
-               candidate.tideglass == tideglass &&
-               (hazardous ? candidate.density == density
-                          : dangerous || tideglass || candidate.mode == mode);
+        return candidate.scene == scene &&
+               (scene != DemoSelection::hazardous || candidate.density == density) &&
+               (scene != DemoSelection::legacy || candidate.mode == mode);
     });
     if (recipe == demoPackRecipes.end()) throw std::logic_error("No packed world recipe for this choice");
     auto mount = authored_mount(*recipe);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "campaign_protocol.hpp"
-#include "../shared/dangerous/dangerous_items.hpp"
+#include "../../app/dangerous_item_visual.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +9,38 @@
 #include <optional>
 
 namespace dangerous_cavern::campaign {
+
+struct PeerTorch {
+    birch::Vec3 base;
+    std::optional<birch::PointLight> light;
+
+    void draw(birch::DrawList &scene) const {
+        using namespace birch;
+        const auto &parts = app::dangerous_item_visual::torch;
+        for (std::size_t i = 0; i < (light ? parts.size() : 4U); ++i) {
+            const auto &part = parts[i];
+            const auto first = scene.vertices.size();
+            scene.box(base + part.center - part.size * .5F, part.size, i < 4U ? part.cold : part.hot);
+            if (i >= 4U)
+                for (auto &vertex : std::span{scene.vertices}.subspan(first))
+                    vertex.normal = kEmissiveWorldNormal;
+        }
+    }
+};
+
+[[nodiscard]] inline std::optional<PeerTorch> peer_torch(const PlayerView &peer) {
+    using namespace birch;
+    using birch_demo::DangerousItem;
+    if (!peer.connected || peer.dead || peer.mounted || peer.activity != Work::idle ||
+        peer.heldItem != birch_demo::dangerous_item_spec(DangerousItem::torch).id)
+        return {};
+    const auto facing = normalized(Vec3{std::sin(peer.aim.yaw), 0.F, std::cos(peer.aim.yaw)});
+    const Vec3 right{facing.z, 0.F, -facing.x};
+    const auto base = peer.feet + Vec3{0.F, .90F, 0.F} + right * .35F + facing * .37F;
+    constexpr float radius = birch_demo::dangerous_item_detail::torchRadius;
+    return PeerTorch{base, peer.lit ? std::optional<PointLight>{{base + Vec3{0.F, .45F, 0.F}, radius,
+        {2.26F, 1.28F, .55F}, true}} : std::nullopt};
+}
 
 // A press can arrive between a slot change and its owner snapshot. Remember
 // the edge until release or cancellation, but only repeat a confirmed blade.

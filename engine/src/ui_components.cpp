@@ -327,16 +327,23 @@ void CastBar::draw(DrawList &draw, Viewport viewport, std::optional<float> progr
     const auto old = draw.text_style;
     draw.text_style = face;
     const Color edge{.47F,.35F,.20F,1.F};
-    draw.rect(bar.x-2.F*s, bar.y-2.F*s, bar.w+4.F*s, bar.h+4.F*s, surface);
-    draw.rect(bar.x, bar.y, bar.w, bar.h, edge);
-    draw.rect(bar.x+s, bar.y+s, bar.w-2.F*s, bar.h-2.F*s, {.10F,.064F,.036F,.96F});
+    const float radius = rounded ? bar.h * .5F : 0.F;
+    hud_rounded_fill(draw, bar.x-2.F*s, bar.y-2.F*s, bar.w+4.F*s, bar.h+4.F*s,
+                     rounded ? radius + 2.F*s : 0.F, surface);
+    hud_rounded_fill(draw, bar.x, bar.y, bar.w, bar.h, radius, edge);
+    hud_rounded_fill(draw, bar.x+s, bar.y+s, bar.w-2.F*s, bar.h-2.F*s, radius,
+                     {.10F,.064F,.036F,.96F});
     const float width = (bar.w-4.F*s) * std::clamp(*progress, 0.F, 1.F);
     if (width > 0.F) {
-        draw.rect(bar.x+2.F*s, bar.y+2.F*s, width, bar.h-4.F*s, fill);
-        draw.rect(bar.x+2.F*s, bar.y+2.F*s, width, 3.F*s, {1.F,.74F,.29F,.92F});
+        const float height = rounded ? std::min(width, bar.h-4.F*s) : bar.h-4.F*s;
+        const float cap = rounded ? height * .5F : 0.F;
+        const float y = rounded ? bar.y + (bar.h-height)*.5F : bar.y+2.F*s;
+        hud_rounded_fill(draw, bar.x+2.F*s, y, width, height, cap, fill);
+        hud_rounded_fill(draw, bar.x+2.F*s+cap, y, width-2.F*cap, 3.F*s, cap, {1.F,.74F,.29F,.92F});
         const auto shine = std::min(width, 1.6F*s);
-        draw.rect(bar.x+2.F*s+width-shine, bar.y+2.F*s, shine, bar.h-4.F*s,
-                  {1.F,.85F,.52F,.96F});
+        if (!rounded || width >= 2.F * cap + shine)
+            hud_rounded_fill(draw, bar.x+2.F*s+width-shine-cap, y, shine, height, cap,
+                             {1.F,.85F,.52F,.96F});
     }
     char time[24]{};
     if (secondsRemaining && std::isfinite(*secondsRemaining))
@@ -583,11 +590,12 @@ void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSl
     }
 }
 
-void HeldItemPanel::draw(DrawList &draw, Viewport viewport, HeldItemPanelArea area,
-                         std::string_view itemName, std::span<const HeldItemStat> rows) const {
+std::optional<float> HeldItemPanel::draw(DrawList &draw, Viewport viewport, HeldItemPanelArea area,
+                                         std::string_view itemName,
+                                         std::span<const HeldItemStat> rows) const {
     if (itemName.empty() || rows.empty() || !std::isfinite(area.bottomLimit) ||
         !std::isfinite(area.width) || area.width < 120.F)
-        return;
+        return {};
     constexpr float pad = 11.F, header = 30.F, line = 20.F, extraMeter = 8.F;
     rows = rows.first(std::min(rows.size(), maxRows));
     std::array<std::optional<float>, maxRows> meters{};
@@ -601,7 +609,7 @@ void HeldItemPanel::draw(DrawList &draw, Viewport viewport, HeldItemPanelArea ar
     }
     const Rect card{viewport.width - area.rightInset - area.width, area.top, area.width, height};
     if (!full_bar_in_view(viewport, card) || card.y + card.h > area.bottomLimit)
-        return;
+        return {};
 
     const auto previous = draw.text_style;
     draw.text_style = face;
@@ -626,6 +634,7 @@ void HeldItemPanel::draw(DrawList &draw, Viewport viewport, HeldItemPanelArea ar
         y += line;
     }
     draw.text_style = previous;
+    return card.y + card.h;
 }
 
 std::optional<Vec3> AbilityBadge::beside_action_bar(Viewport viewport, const ActionBar &bar,
@@ -742,9 +751,7 @@ void ExperienceBar::draw_below(DrawList &draw, Viewport viewport, const ActionBa
     const auto count = static_cast<float>(bar.slot_count());
     const float width = layout.w * count + barGap * (count - 1.F);
     hud_card(draw, layout.x - barBorder, y, width + 2.F * barBorder, 28.F);
-    draw.rect(layout.x, y + 4.F, width, 4.F, ui_neutral(.29F, .92F));
-    if (*ratio > 0.F)
-        draw.rect(layout.x, y + 4.F, width * *ratio, 4.F, fill);
+    hud_meter(draw, layout.x, y + 4.F, width, 4.F, *ratio, ui_neutral(.29F, .92F), fill, rounded);
     char label[100]{};
     std::snprintf(label, sizeof(label), "LEVEL %u   |   %.0f / %.0f XP", experience.level,
                   static_cast<double>(experience.current), static_cast<double>(experience.next));

@@ -283,7 +283,8 @@ inline std::optional<VitalsRow> vitals_above_action_bar(ui::Viewport viewport, c
 // Keep short-lived effects, breath and tool meters in their original stack.
 // Only the two primary cards move together, and their positions never depend on HP.
 inline float draw_primary_vitals(DrawList &ui, float health, float maximumHealth, bool dead,
-                                 const std::optional<ResourceMeter> &resource, std::optional<VitalsRow> row) {
+                                 const std::optional<ResourceMeter> &resource, std::optional<VitalsRow> row,
+                                 bool rounded = false) {
     const float scale = row ? row->scale : 1.F;
     const float width = row ? row->width : vitalsWidth;
     const float height = row ? row->height : vitalsHeight;
@@ -293,7 +294,8 @@ inline float draw_primary_vitals(DrawList &ui, float health, float maximumHealth
     const auto card = [&](std::string_view name, std::string_view amount, float value, float maximum, Color fill) {
         hud_card(ui, x, y, width, height);
         draw_value_bar(ui, x + inset, y + std::round(7.F * scale), width - 2.F * inset,
-                       name, amount, value, maximum, fill, {.scale = scale, .bar_height = row ? 8.F : 5.F});
+                       name, amount, value, maximum, fill,
+                       {.scale = scale, .bar_height = row ? 8.F : 5.F, .rounded = rounded});
         if (row)
             x += width + vitalsGap;
         else
@@ -315,14 +317,14 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
                                std::optional<Vec3> pointer = {}, bool showItemBattery = false,
                                std::span<const ui::TimedStatusView> activeStatuses = {},
                                std::optional<ResourceMeter> resource = {}, const ReplicaVitals *replica = nullptr,
-                               PanelKeys keys = {}, std::optional<VitalsRow> row = {}) {
+                               PanelKeys keys = {}, std::optional<VitalsRow> row = {}, bool rounded = false) {
     const auto effects = play.player_effects();
     constexpr float inset = 9.F, inner = vitalsWidth - 2.F * inset, x = vitalsX + inset;
     const auto oldStyle = ui.text_style;
     ui.text_style = DrawList::TextStyle::modern;
     float y = draw_primary_vitals(ui, replica ? replica->health : play.health(),
                                   replica ? replica->maximumHealth : play.maximum_health(),
-                                  replica ? replica->dead : play.player_dead(), resource, row);
+                                  replica ? replica->dead : play.player_dead(), resource, row, rounded);
     const auto card = [&] {
         hud_card(ui, vitalsX, y, vitalsWidth, vitalsHeight);
         const float labelY = y + 7.F;
@@ -331,7 +333,7 @@ inline void draw_player_vitals(DrawList &ui, float viewportWidth, const WorldPla
     };
     const auto timer = [&](std::string_view title, GrowthTick current, GrowthTick total, Color color) {
         draw_value_bar(ui, x, card(), inner, title, seconds_label(current) + "/" + seconds_label(total) + "s",
-                       static_cast<float>(current), static_cast<float>(total), color);
+                       static_cast<float>(current), static_cast<float>(total), color, {.rounded = rounded});
     };
     for (const auto &status : activeStatuses)
         if (!status.name.empty() && status.remaining > 0 && status.duration > 0)

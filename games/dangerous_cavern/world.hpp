@@ -8,12 +8,15 @@
 
 namespace dangerous_cavern {
 
+inline constexpr birch::SoundLoopId wheelLoop = 6;
+
 // Cell dimensions are column/chunk aligned. At 1/3 m per cell, this
 // is a 960 m square and 49.4% of Mountain Vista's horizontal area.
 inline constexpr birch::WorldBounds world_bounds{{0, 0, 0}, {2880, 576, 2880}};
 
 [[nodiscard]] std::shared_ptr<const birch::WorldSceneProvider> world();
 [[nodiscard]] birch::WorldBounds playable_bounds() noexcept;
+[[nodiscard]] std::optional<int> grass_floor(int x, int z) noexcept;
 [[nodiscard]] birch::Vec3 cave_entrance() noexcept;
 [[nodiscard]] birch::Vec3 shade_spawn() noexcept;
 [[nodiscard]] std::array<birch::Vec3, 4> night_shade_homes();

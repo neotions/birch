@@ -8,6 +8,27 @@ import (
 	"testing"
 )
 
+func TestRealmUsesVerifiedNameOnly(t *testing.T) {
+	s := newTestProfiles(t)
+	for _, test := range []struct {
+		id, name, provider string
+		allowed            bool
+	}{
+		{discordTestUser, "Explorer", "neotions", true},
+		{discordTestUser, "neotions", "Explorer", false},
+		{discordTestUser, "neotions", "", false},
+		{"0", "neotions", "neotions", false},
+	} {
+		var requests strings.Builder
+		c := newCampaign(&requests, s)
+		c.replies <- "TICKET 123abc"
+		_, err := c.issueVerified(test.id, test.name, test.provider)
+		if err != nil || strings.HasPrefix(requests.String(), "REALM ") != test.allowed {
+			t.Fatalf("wrong realm decision for %+v: %v", test, err)
+		}
+	}
+}
+
 func TestWandRequiresPinnedAccountAndProviderIdentity(t *testing.T) {
 	s := newTestProfiles(t)
 	key, err := s.key(discordTestUser)

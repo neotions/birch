@@ -18,9 +18,11 @@
 | **Mountain Vista** | Take off from the meadow or cross the ravine by zipline. |
 | **The Laboratory** | Try terrain edits, lighting, and the mechanics in isolation. |
 | **Hazardous Realm** | Explore a dense rainforest at night. Bring a flashlight. |
+| **Gullrock Light** | Press **8** for the lighthouse island. **F5** speeds up the storm and day–night cycle. **F12** opens the Graphics Lab. |
+| **Rainwatch Bend** | Press **9** in the picker. Watch a shower cross the river, then step back under the timber roof. |
 | **Dangerous Realm** | Follow the cave route and fight through the encounters. |
 
-Mini and XTREME Mode give the same engine two very different terrain workloads. Tideglass Atoll is an experimental world in the current local alpha.
+Mini and XTREME Mode give the same engine two very different terrain workloads.
 
 **Dangerous Cavern** is the first standalone RPG built on Birch. Explore Birch Brook and the woods beyond, or bring a torch and test the nighttime encounters. It has a separate executable and preferences, not another picker entry. [Dangerous Cavern 0.0.2](games/dangerous_cavern/README.md) · [Birch 0.5.8.1 release record](docs/RELEASE_0_5_8_1.md).
 

@@ -105,8 +105,10 @@ jobs:
       - name: Validate shipped SPIR-V
         if: matrix.preset == 'release'
         run: |
-          spirv-val engine/shaders/scene.vert.spv
-          spirv-val engine/shaders/scene.frag.spv
+          for shader in scene.vert scene.frag scene_world_lighting.frag scene_shadow.frag \
+                        graphics.vert graphics.frag graphics_depth.frag graphics_filter_depth.frag; do
+            spirv-val "engine/shaders/$shader.spv"
+          done
       - name: GPU regression and three views on Mesa's software driver
         if: matrix.preset == 'release'
         run: |

@@ -152,17 +152,29 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 // It cannot create a session. The campaign independently verifies every
 // one-use admission ticket and every rotating resume proof.
 func (p party) tunnel(ctx context.Context, local net.Conn) {
+	var number uint64
+	var source io.Reader = local
+	if relayTrace() != nil {
+		local.SetReadDeadline(time.Now().Add(handshakeTimeout))
+		buffer := bufio.NewReaderSize(local, maxLine)
+		number = connectionNumber(buffer)
+		source = buffer
+		local.SetReadDeadline(time.Time{})
+	}
+	traceRelay("join-relay", number, "attempt")
 	conn, err := p.dial(ctx)
 	if err != nil {
+		traceRelay("join-relay", number, "dial-failed")
 		return
 	}
 	defer conn.Close()
 	conn.SetWriteDeadline(time.Now().Add(handshakeTimeout))
 	if _, err = fmt.Fprintln(conn, "PLAY", p.key); err != nil {
+		traceRelay("join-relay", number, "play-write-failed")
 		return
 	}
 	conn.SetWriteDeadline(time.Time{})
-	relay(local, local, conn)
+	relay(local, source, conn, "join-relay", number)
 }
 
 func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {

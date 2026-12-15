@@ -1,18 +1,24 @@
 #include "world_host.hpp"
+#include "../games/birch_demo/audio/hazardous_audio.hpp"
+#include "../games/birch_demo/berry_objective.hpp"
+#include "../games/birch_demo/dangerous_walkthrough.hpp"
+#include "../games/birch_demo/gullrock_sky.hpp"
+#include "../games/birch_demo/gullrock_visual.hpp"
+#include "../games/birch_demo/gullrock_weather.hpp"
+#include "../games/birch_demo/hazard_rules.hpp"
+#include "../games/birch_demo/hazard_soundscape.hpp"
+#include "../games/birch_demo/hazard_texture_tour.hpp"
+#include "../games/birch_demo/hazard_walkthrough.hpp"
+#include "../games/birch_demo/lab_burst.hpp"
+#include "../games/birch_demo/lab_objective.hpp"
+#include "../games/birch_demo/rainwatch_visual.hpp"
+#include "../games/birch_demo/voxel_textures.hpp"
 #include "../games/birch_demo/world_catalog.hpp"
 #include "../games/birch_demo/world_packs.hpp"
 #include "birch/path.hpp"
-#include "../games/birch_demo/hazard_rules.hpp"
-#include "../games/birch_demo/berry_objective.hpp"
-#include "../games/birch_demo/lab_burst.hpp"
-#include "../games/birch_demo/lab_objective.hpp"
-#include "../games/birch_demo/voxel_textures.hpp"
-#include "../games/birch_demo/hazard_walkthrough.hpp"
-#include "../games/birch_demo/hazard_texture_tour.hpp"
-#include "../games/birch_demo/dangerous_walkthrough.hpp"
-#include "../games/birch_demo/hazard_soundscape.hpp"
+#include "graphics_lab.hpp"
+#include "gullrock_hud.hpp"
 #include "walkthrough_audio.hpp"
-#include "../games/birch_demo/audio/hazardous_audio.hpp"
 #ifdef BIRCH_ALPHA_CONSOLE
 #include "alpha_console.hpp"
 #endif
@@ -32,8 +38,6 @@
 #include "mountain_vista_zipline_visual.hpp"
 #include "mountain_vista_plane_input.hpp"
 #include "mountain_vista_plane_visual.hpp"
-#include "../games/birch_demo/tideglass_atoll_play.hpp"
-#include "tideglass_atoll_visual.hpp"
 #include "projectile_visual.hpp"
 #include "birch/distant_terrain.hpp"
 #include "world_console.hpp"
@@ -215,11 +219,22 @@ Options parse_impl(int argc, char *argv[], bool validateDemoCaptureMenu,
         } else if (option == "--record-dangerous" && i + 1 < argc) {
             options.dangerous = true;
             options.dangerRecording = path_from_utf8(argv[++i]);
-        } else if (option == "--tideglass-atoll") {
-            options.tideglass = true;
-        } else if (option == "--tideglass-shot" && i + 1 < argc) {
-            options.tideglass = true;
-            options.tideglassShot = argv[++i];
+        } else if (option == "--rainwatch-bend") {
+            options.rainwatch = true;
+        } else if (option == "--gullrock-light") {
+            options.gullrock = true;
+        } else if (option == "--record-gullrock" && i + 1 < argc) {
+            options.gullrock = true;
+            options.gullrockRecording = path_from_utf8(argv[++i]);
+            if (options.gullrockRecording.empty())
+                throw std::invalid_argument("--record-gullrock expects a new directory");
+        } else if (option == "--weather-second" && i + 1 < argc) {
+            const std::string_view value = argv[++i];
+            auto &second = options.weatherSecond.emplace();
+            const auto [end, error] =
+                std::from_chars(value.data(), value.data() + value.size(), second);
+            if (error != std::errc{} || end != value.data() + value.size() || second > 480)
+                throw std::invalid_argument("--weather-second expects 0 to 480");
         } else if (option == "--capture-menu" && i + 1 < argc)
             options.captureMenu = argv[++i];
         else if (option == "--capture-pond" && i + 1 < argc)
@@ -243,14 +258,17 @@ Options parse_impl(int argc, char *argv[], bool validateDemoCaptureMenu,
         } else
             throw std::invalid_argument("unknown World option " + std::string(option));
     }
-    if (options.tideglass && (options.hazardous || options.dangerous || options.mode || options.replay ||
-                              options.tour || !options.captureMenu.empty() || !options.capturePond.empty() ||
-                              !options.captureLab.empty() || !options.captureResident.empty() ||
-                              !options.hitRecording.empty()))
-        throw std::invalid_argument("Tideglass Atoll uses its own world and route");
-    if (!options.tideglassShot.empty() && options.tideglassShot != "overlook" &&
-        options.tideglassShot != "grotto" && options.tideglassShot != "glider")
-        throw std::invalid_argument("--tideglass-shot requires overlook, grotto, or glider");
+    if (options.weatherSecond && (!options.weather_world() || !options.frames))
+        throw std::invalid_argument("--weather-second requires a weather world and --frames");
+    if (!options.gullrockRecording.empty() && (options.frames || !options.capture.empty()))
+        throw std::invalid_argument("--record-gullrock needs its own recording run");
+    if (options.weather_world() &&
+        ((options.rainwatch && options.gullrock) || options.hazardous || options.dangerous || options.mode ||
+         options.replay || options.tour || !options.captureMenu.empty() ||
+         !options.capturePond.empty() || !options.captureLab.empty() ||
+         !options.captureResident.empty() || !options.hitRecording.empty() ||
+         !options.dangerRecording.empty() || !options.hazardRecording.empty() || options.stillHour))
+        throw std::invalid_argument("Select one weather world with its own solar angle and route");
     if (options.dangerous && (options.hazardous || options.mode || options.replay || options.tour ||
                               !options.captureMenu.empty() || !options.capturePond.empty() ||
                               !options.captureLab.empty() || !options.captureResident.empty() ||
@@ -308,7 +326,8 @@ Options parse_impl(int argc, char *argv[], bool validateDemoCaptureMenu,
         (!options.frames || options.replay || options.tour || options.mode != WorldMode::mountainVista))
         throw std::invalid_argument("--vista-overlook requires --mountain-vista and --frames");
     if (options.ridgeView &&
-        (!options.frames || options.replay || options.tour ||
+        (!options.frames || options.replay || options.tour || options.hazardous ||
+         options.dangerous || options.weather_world() ||
          (options.mode && options.mode != WorldMode::peaceful)))
         throw std::invalid_argument("--ridge-view requires Peaceful and --frames");
     if (!options.hitRecording.empty()) {
@@ -691,7 +710,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                                 WorldMode mode,
                                 app::PreferencesStore &preferences, app::WorldGamepad &gamepad,
                                 const PlayerContent &content, AudioMixer *audio, std::uint64_t session,
-                                WorldMount mount, bool hazardous, bool dangerous, bool tideglass = false,
+                                WorldMount mount, bool hazardous, bool dangerous,
                                 const StandaloneSession *standalone = nullptr, TravelSession *travel = nullptr) {
     const bool capturePause = !options.captureMenu.empty();
     const bool capturePond = !options.capturePond.empty();
@@ -702,11 +721,16 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     const bool recordHazard = !options.hazardRecording.empty();
     const bool runHazardRoute = recordHazard || options.hazardBenchmark;
     const bool recordDanger = !options.dangerRecording.empty();
-    const bool scripted = options.replay || options.tour || !options.hitRecording.empty() || runHazardRoute || recordDanger;
+    const bool recordIsland = !options.gullrockRecording.empty();
+    const bool scripted = options.replay || options.tour || !options.hitRecording.empty() ||
+                          runHazardRoute || recordDanger || recordIsland;
     const bool demoAuthored = hazardous;
-    const std::string title(standalone ? standalone->title : tideglass ? "Tideglass Atoll" :
-                            dangerous ? "Dangerous Realm" :
-                            hazardous ? "Hazardous Realm" : app::mode_name(mode));
+    const std::string title(standalone          ? standalone->title
+                            : options.gullrock  ? "Gullrock Light"
+                            : options.rainwatch ? "Rainwatch Bend"
+                            : dangerous         ? "Dangerous Realm"
+                            : hazardous         ? "Hazardous Realm"
+                                                : app::mode_name(mode));
     const auto statusTitle = standalone
         ? title + " " + std::string(standalone->version)
         : app::status_title(title, BIRCH_HUD_VERSION);
@@ -728,6 +752,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     constexpr std::size_t MiB = 1024U * 1024U;
     if (demoAuthored)
         tuning.column_bytes = birch_demo::kHazardousColumnWorkerBytes;
+    if (options.weather_world())
+        tuning.column_bytes = 24U * MiB;
     // Cave columns hold both the indexed mesh and the expanded draw stream
     // during staging. Budget for both without changing the other worlds.
     if (dangerous || standalone)
@@ -781,7 +807,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                    arrival.target ? 1U : 0U);
     AdapterTeardown adapterTeardown{adapter.get()};
     std::optional<birch_demo::VistaZipline> vistaZipline;
-    if (!hazardous && !dangerous && !tideglass && mode == WorldMode::mountainVista)
+    if (!hazardous && !dangerous && mode == WorldMode::mountainVista)
         vistaZipline.emplace(play);
     std::optional<birch_demo::VistaPlane> vistaPlane;
     app::VistaPlanePresentation planeArt;
@@ -789,10 +815,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     birch_demo::VistaPlane::Input flightInput;
     if (vistaZipline)
         vistaPlane.emplace(play);
-    std::optional<birch_demo::TideglassAtollPlay> tideglassPlay;
-    app::TideglassGliderPresentation gliderArt;
-    if (tideglass)
-        tideglassPlay.emplace(play);
     std::optional<birch_demo::DangerousEncounters> encounters;
     std::optional<birch_demo::DangerousItems> dangerousItems;
     if (standalone)
@@ -843,16 +865,18 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     birch_demo::HazardRules hazardRules;
     birch_demo::HazardWalkthrough hazardWalk;
     birch_demo::HazardTextureTour textureTour;
-    unsigned hazardFrames = 0, dangerFrames = 0;
+    unsigned hazardFrames = 0, recordedFrames = 0;
     birch_demo::DangerousWalkthrough dangerWalk{recordDanger && SDL_getenv("BIRCH_CAPTURE_PAGE_QA") != nullptr};
     std::optional<birch_demo::HazardSoundscape> hazardSound;
     if (demoAuthored)
         hazardSound.emplace(play.definition());
-    const auto &recordingPath = recordDanger ? options.dangerRecording : options.hazardRecording;
-    if ((recordHazard || recordDanger) && !std::filesystem::create_directory(recordingPath))
+    const auto &recordingPath = recordIsland ? options.gullrockRecording
+                                : recordDanger ? options.dangerRecording
+                                               : options.hazardRecording;
+    if (!recordingPath.empty() && !std::filesystem::create_directory(recordingPath))
         throw std::invalid_argument("Walkthrough needs a new directory");
     std::optional<app::WalkthroughAudio> walkthroughAudio;
-    if ((recordHazard || recordDanger) && audio)
+    if (!recordingPath.empty() && audio)
         walkthroughAudio.emplace(recordingPath / "walkthrough.wav");
     const TerrainViews terrainViews{play.definition()};
     const auto presentation = play.definition().terrain_presentation();
@@ -954,10 +978,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 }
             }
         }
-        if (tideglassPlay && tideglassPlay->owns_torch(play)) {
-            slots[birch_demo::kTideglassTorchSlot].name = birch_demo::kSunstoneTorchName;
-            slots[birch_demo::kTideglassTorchSlot].action.reset();
-        }
         return slots;
     };
     const auto activateAction = [&](birch::ui::ActivateAction action, Vec3 aim) {
@@ -966,7 +986,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     };
     constexpr float actionBarBottom = 48.F;
     bool barPointer = false;
-    const auto playerUi = app::world_ui_visibility(mode);
+    const bool roundedBars = standalone && standalone->roundedBars;
+    const auto playerUi = options.weather_world() ? app::PlayerUiVisibility{false, false, false}
+                                                  : app::world_ui_visibility(mode);
     auto playerPanel = app::PlayerPanel::closed;
     app::ModalInput modalInput;
     auto *const sessionWindow = renderer.window();
@@ -999,32 +1021,13 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 (void)worldClock.set_hour(play.time(), *shot->solarHour);
         }
     }
-    if (tideglass) {
-        // Face northeast from Harbor Pier across the turquoise lagoon toward the Sea Arch & Lighthouse.
-        yaw = 2.42F;
-        pitch = -0.08F;
-        if (options.tideglassShot == "overlook") {
-            play.teleport(Vec3{78.F, 26.2F, 186.F} * kWorldVoxelSize);
-            const Vec3 target = birch_demo::kTideglassBeacons[0].world_position() + Vec3{4.F, 2.F, -5.F};
-            const Vec3 view = target - play.eye();
-            yaw = std::atan2(view.x, view.z);
-            pitch = -std::atan2(view.y, std::hypot(view.x, view.z));
-        } else if (options.tideglassShot == "grotto") {
-            play.teleport(Vec3{67.F, 25.2F, 76.F} * kWorldVoxelSize);
-            const Vec3 target = Vec3{static_cast<float>(birch_demo::kTideglassRuneCell.x) + .5F,
-                                     static_cast<float>(birch_demo::kTideglassRuneCell.y) + 3.2F,
-                                     static_cast<float>(birch_demo::kTideglassRuneCell.z) + .8F} * kWorldVoxelSize;
-            const Vec3 view = target - play.eye();
-            yaw = std::atan2(view.x, view.z);
-            pitch = -std::atan2(view.y, std::hypot(view.x, view.z));
-        } else if (options.tideglassShot == "glider") {
-            play.teleport(Vec3{179.5F, 55.2F, 84.5F} * kWorldVoxelSize);
-            const Vec3 target = tideglassPlay->glider().pose().position - Vec3{1.5F, 0.2F, -1.5F};
-            const Vec3 view = target - play.eye();
-            yaw = std::atan2(view.x, view.z);
-            pitch = -std::atan2(view.y, std::hypot(view.x, view.z));
+    const auto resetWeatherView = [&] {
+        if (options.weather_world()) {
+            yaw = options.gullrock ? birch_demo::gullrock::yaw : -1.57079633F;
+            pitch = options.gullrock ? birch_demo::gullrock::pitch : .11F;
         }
-    }
+    };
+    resetWeatherView();
     if (mode == WorldMode::mountainVista) {
         yaw = app::kVistaDeckYaw;
         pitch = app::kVistaDeckPitch;
@@ -1037,6 +1040,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         }
     }
     if (options.ridgeView) {
+        if (play.definition().landmarks().size() < 3 ||
+            play.definition().landmarks()[2].waypoints.size() < 2)
+            throw std::invalid_argument("--ridge-view requires the Peaceful ridge trail");
         const auto road = play.definition().landmarks()[2].waypoints;
         const auto ridge = app::road_feet(road[road.size() - 2]);
         play.teleport(ridge);
@@ -1049,6 +1055,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     if (options.captureMenu == "confirm")
         editor.returnChoice = 0;
     std::optional<GrowthTick> captureTick;
+    if (options.weatherSecond)
+        captureTick = *options.weatherSecond * kWorldTicksPerSecond;
     std::optional<Vec3> captureEye;
     if (capturePond) {
         auto feet = play.definition().landmarks()[3].position;
@@ -1090,6 +1098,22 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     DrawList flashlightScratch, behindTransparentTerrain, scene, foreground;
     auto ui = app::make_world_ui();
     CloudLayer cloudLayer;
+    birch_demo::gullrock::WeatherClock weatherClock;
+    if (recordIsland)
+        weatherClock.toggle(0);
+    const auto solarTick = [&](GrowthTick playTick) {
+        return options.gullrock ? weatherClock.solar_tick(playTick) : playTick;
+    };
+    const auto weatherProfile = play.definition().weather_profile();
+    const auto weatherSetting = options.gullrock ? birch_demo::rainwatch::Setting::coast
+                              : standalone ? birch_demo::rainwatch::Setting::valley
+                                           : birch_demo::rainwatch::Setting::oxbow;
+    const auto weatherOffset = standalone && standalone->shot ? standalone->shot->weatherOffset : 0U;
+    app::GraphicsLab graphicsLab{standalone ? "DangerousCavern" : "World",
+                                 standalone ? standalone->gameGraphics : GraphicsProfile{},
+                                 standalone && standalone->zoneGraphics ? standalone->zoneGraphics
+                                                                        : mount.graphics,
+                                 options.gullrock};
     std::vector<DrawVertex> cloudVertices;
     float cycleWeight = fixedSolarHour || settings.dayNight ? 1.F : 0.F;
     double maxDistantMs = 0;
@@ -1107,6 +1131,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     auto lastStopTick = tickStart;
     std::size_t lastStop = 0;
     int frames = 0;
+    bool presentedWorld = false;
     bool evicted = false, returned = false;
     bool hadPlot = false;
     ColumnRuntimeStats passStart;
@@ -1224,6 +1249,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             editor.finish_trial(renderer.window(), settings, false);
         bool settingsInput = false;
         bool traceMarker = false;
+        bool inspectPressed = false;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ++frameTiming.events;
@@ -1234,6 +1260,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 break;
             if (scripted || captureLab || options.vistaFlightBenchmark || arrival.target)
                 continue;
+            if ((!paused && !console.open && playerPanel == app::PlayerPanel::closed) ||
+                event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+                if (graphicsLab.event(event))
+                    continue;
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                 (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value)) > 14000))
                 lastInputGamepad = true;
@@ -1301,6 +1331,23 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     continue;
             }
             const bool keyDown = event.type == SDL_EVENT_KEY_DOWN;
+            if (replica && (keyDown || event.type == SDL_EVENT_KEY_UP) && !event.key.repeat &&
+                !sequencePose && !replicaFrame.dead && replicaControls() &&
+                event.key.windowID == windowId) {
+                const auto code = event.key.scancode;
+                const int forwardEdge = (code == SDL_SCANCODE_W) - (code == SDL_SCANCODE_S);
+                const int rightEdge = (code == SDL_SCANCODE_D) - (code == SDL_SCANCODE_A);
+                if (forwardEdge || rightEdge) {
+                    const auto now = Clock::now();
+                    const auto ns = SDL_GetTicksNS();
+                    const auto stamp = event.key.timestamp;
+                    const auto age =
+                        stamp && stamp <= ns ? std::min<Uint64>(ns - stamp, 100'000'000) : 0;
+                    replica->movement_edge(forwardEdge, rightEdge, keyDown,
+                                           now - std::chrono::duration_cast<Clock::duration>(
+                                                     std::chrono::nanoseconds(age)));
+                }
+            }
             if(sequencePose && !paused && (keyDown || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN ||
                 event.type==SDL_EVENT_MOUSE_BUTTON_UP || event.type==SDL_EVENT_MOUSE_MOTION)) {
                 if(keyDown && !event.key.repeat && (event.key.scancode==SDL_SCANCODE_ESCAPE ||
@@ -1318,7 +1365,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 } else if (keyDown && (event.key.scancode == SDL_SCANCODE_RETURN ||
                                        event.key.scancode == SDL_SCANCODE_KP_ENTER)) {
                     if (!event.key.repeat)
-                        console.submit(worldClock, play.time(), fixedSolarHour.has_value());
+                        console.submit(worldClock, solarTick(play.time()), fixedSolarHour.has_value());
                 } else if (keyDown && event.key.scancode == SDL_SCANCODE_BACKSPACE) {
                     console.backspace();
                 } else if (event.type == SDL_EVENT_TEXT_INPUT) {
@@ -1432,8 +1479,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 auto nextPanel = next.panel;
                 auto item = next.action ? std::optional{app::item_request(*next.action)} : std::nullopt;
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                    if (((vistaPlane && vistaPlane->riding(play)) ||
-                         (tideglassPlay && tideglassPlay->glider().riding(play))) &&
+                    if (vistaPlane && vistaPlane->riding(play) &&
                         event.button.button == SDL_BUTTON_RIGHT)
                         continue;
                     const birch::ui::Viewport viewport{static_cast<float>(renderer.width()),
@@ -1441,6 +1487,14 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     const auto pixel = app::drawable_pointer(renderer, event.button.x, event.button.y);
                     const bool focused = (SDL_GetWindowFlags(renderer.window()) & SDL_WINDOW_INPUT_FOCUS) != 0;
                     const bool captured = SDL_GetWindowRelativeMouseMode(renderer.window());
+                    if (adapter && !paused && focused && captured && !barPointer &&
+                        playerPanel == app::PlayerPanel::closed &&
+                        event.button.windowID == windowId &&
+                        event.button.button == SDL_BUTTON_MIDDLE &&
+                        (!replica || replicaControls())) {
+                        inspectPressed = true;
+                        continue;
+                    }
                     if (replica && playerPanel == app::PlayerPanel::closed) {
                         if (barPointer && event.button.button == SDL_BUTTON_LEFT) {
                             const auto previousSlot = actionBar.selected_slot();
@@ -1461,16 +1515,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                         !barPointer && focused && captured &&
                         (event.button.button==SDL_BUTTON_LEFT || event.button.button==SDL_BUTTON_RIGHT) &&
                         adapter->tool_input(play,cameraAim(),true,event.button.button!=primaryMouse())) continue;
-                    if (tideglassPlay && !paused && playerPanel == app::PlayerPanel::closed &&
-                        event.button.button == SDL_BUTTON_LEFT && !barPointer && focused && captured &&
-                        actionBar.selected_slot() == birch_demo::kTideglassTorchSlot &&
-                        tideglassPlay->owns_torch(play)) {
-                        if (auto request = tideglassPlay->primary_use(play, play.eye(), cameraAim())) {
-                            request->aim = cameraAim();
-                            useHeld = request;
-                        }
-                        continue;
-                    }
                     if (adapter && dangerousItems && !paused && playerPanel == app::PlayerPanel::closed &&
                         !barPointer && focused && captured &&
                         (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT) &&
@@ -1558,12 +1602,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                                      orbit,settings.invertY);
                     if (orbit)
                         planeArt.orbit_mouse(event.motion.xrel,event.motion.yrel,settings.invertY);
-                } else if (tideglassPlay && tideglassPlay->glider().riding(play)) {
-                    const bool orbit = (event.motion.state & SDL_BUTTON_RMASK) != 0;
-                    planePilot.mouse(event.motion.xrel, event.motion.yrel,
-                                     tideglassPlay->glider().pose().heading, orbit, settings.invertY);
-                    if (orbit)
-                        gliderArt.orbit_mouse(event.motion.xrel, event.motion.yrel, settings.invertY);
                 } else {
                     if (trace.active()) {
                         frameTiming.look_dx += event.motion.xrel;
@@ -1765,6 +1803,12 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     if (diagnostics && !event.key.repeat)
                         showStreamingWindow = !showStreamingWindow;
                     break;
+                case SDL_SCANCODE_F5:
+                    if (options.gullrock && !paused && play.ready()) {
+                        weatherClock.toggle(play.time());
+                        uiSound = true;
+                    }
+                    break;
                 case SDL_SCANCODE_F6:
                     try {
                         if (trace.active()) {
@@ -1806,6 +1850,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                             yaw, pitch, useAbility))
                         break;
                     play.return_to_spawn();
+                    resetWeatherView();
                     break;
                 default:
                     break;
@@ -1886,13 +1931,13 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             pendingLabShot = false;
         }
         if (captureTick && play.ready()) {
-            while (play.time() < *captureTick)
+            while ((options.gullrock ? weatherClock.at(play.time()) : play.time()) < *captureTick)
                 play.tick({});
             pumpTerrain();
             if (options.capturePond.starts_with("creek-console")) {
                 console.open = true;
                 console.type(options.capturePond == "creek-console-night" ? "time set night" : "time set day");
-                console.submit(worldClock, play.time(), fixedSolarHour.has_value());
+                console.submit(worldClock, solarTick(play.time()), fixedSolarHour.has_value());
             }
             if (captureResident || options.capturePond == "loon-dive") {
                 const auto name = captureResident ? options.captureResident : std::string_view{"Loon"};
@@ -1951,12 +1996,19 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         if (scripted && route)
             aim = route->aim();
         const auto *keys = SDL_GetKeyboardState(nullptr);
-        const float strafe = scripted || sequencePose || barPointer || modalOpen ? 0.F : std::clamp(
-            float(keys[physical(SDL_SCANCODE_D)]) - float(keys[physical(SDL_SCANCODE_A)]) +
-                gamepad.axis(SDL_GAMEPAD_AXIS_LEFTX), -1.F, 1.F);
-        const float forward = scripted || sequencePose || barPointer || modalOpen ? 0.F : std::clamp(
-            float(keys[physical(SDL_SCANCODE_W)]) - float(keys[physical(SDL_SCANCODE_S)]) -
-                gamepad.axis(SDL_GAMEPAD_AXIS_LEFTY), -1.F, 1.F);
+        const auto axis = [&](SDL_Scancode plus, SDL_Scancode minus, float stick) {
+            if (scripted || sequencePose || barPointer || modalOpen)
+                return app::StandaloneReplica::Axis{};
+            return app::StandaloneReplica::Axis{keys[physical(plus)], keys[physical(minus)], stick};
+        };
+        const auto summed = [](app::StandaloneReplica::Axis a) {
+            return std::clamp(float(a.positive) - float(a.negative) + a.stick, -1.F, 1.F);
+        };
+        const auto sideways =
+            axis(SDL_SCANCODE_D, SDL_SCANCODE_A, gamepad.axis(SDL_GAMEPAD_AXIS_LEFTX));
+        const auto ahead =
+            axis(SDL_SCANCODE_W, SDL_SCANCODE_S, -gamepad.axis(SDL_GAMEPAD_AXIS_LEFTY));
+        const float strafe = summed(sideways), forward = summed(ahead);
         Vec3 focus{strafe * std::cos(yaw) + forward * std::sin(yaw), 0,
                          forward * std::cos(yaw) - strafe * std::sin(yaw)};
         if (!shotWalk.empty() && play.ready() && play.time() >= 30) {
@@ -1978,14 +2030,16 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         const bool sprint = keys[physical(SDL_SCANCODE_LSHIFT)] ||
                             (physical(SDL_SCANCODE_LSHIFT) == SDL_SCANCODE_LSHIFT && keys[SDL_SCANCODE_RSHIFT]) ||
                             gamepad.held(SDL_GAMEPAD_BUTTON_LEFT_STICK);
-        const auto beforeDangerFrame = play.time();
+        const auto beforeRecordedFrame = play.time();
         finishPhase(frameTiming.setup_ms);
         if (replica) {
             const bool active = replicaControls();
             replica->controls(active);
             const bool canMove = active && !replicaFrame.dead;
             if (canMove) {
-                replica->move(yaw, pitch, forward, strafe, sequencePose?0.F:float(ascend) - float(dive), sprint, !sequencePose && primaryHeld);
+                replica->move(yaw, pitch, ahead, sideways,
+                              sequencePose ? 0.F : float(ascend) - float(dive), sprint,
+                              !sequencePose && primaryHeld);
                 if (jump) replica->act(app::ReplicaAction::jump, yaw, pitch);
                 if (slidePressed) replica->act(app::ReplicaAction::slide, yaw, pitch);
                 if (use) {
@@ -2038,6 +2092,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     running = false;
                 }
             }
+        } else if (recordIsland) {
+            // Match the offline mixer at 24 fps. Only the weather clock runs fast.
+            if (play.ready() && (play.time() || play.terrain().stats().pending_jobs == 0))
+                for (unsigned i = 0; i < kWorldTicksPerSecond / 24; ++i)
+                    play.tick({});
         } else if (recordDanger) {
             if (play.ready() && (play.time() > 0 || play.terrain().stats().pending_jobs == 0)) {
                 for (unsigned i = 0; i < birch_demo::DangerousWalkthrough::ticksPerFrame &&
@@ -2094,11 +2153,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 combatNumbers.observe(play);
             }
         } else if (play.ready() && (playing || modalOpen) && !captureScene && options.hitRecording.empty()) {
-            const auto equipped = tideglassPlay
-                ? (playerUi.actionBar && actionBar.selected_slot() == birch_demo::kTideglassTorchSlot
-                       ? tideglassPlay->torch_request(play)
-                       : std::nullopt)
-                : dangerousItems
+            const auto equipped = dangerousItems
                 ? dangerousItems->request_for_slot(play, actionBar.selected_slot())
                 : playerUi.actionBar && actionBar.selected_slot() == app::labFlashlightSlot
                     ? birch_demo::flashlight_use(play) : std::nullopt;
@@ -2127,23 +2182,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                         dangerousItems->set_sword_aim(aim);
                     if (vistaZipline)
                         vistaZipline->step(play);
-                    if (tideglassPlay) {
-                        if (use && tideglassPlay->interact(play, play.eye(), aim)) {
-                            use = false;
-                            jump = false;
-                        }
-                        flightInput = {};
-                        if (!tideglassPlay->glider().riding(play)) {
-                            planePilot.reset();
-                        } else if (pilotInputActive) {
-                            flightInput = planePilot.controls(
-                                tideglassPlay->glider().pose().heading, keys[physical(SDL_SCANCODE_W)],
-                                float(keys[physical(SDL_SCANCODE_D)]) - float(keys[physical(SDL_SCANCODE_A)]));
-                        }
-                        const auto mountStart = measureFrame ? Clock::now() : Clock::time_point{};
-                        tideglassPlay->glider().step(play, flightInput);
-                        if (measureFrame) frameTiming.mount_step_ms += traceMs(mountStart);
-                    }
                     if (vistaPlane) {
                         if (use && vistaPlane->interact(play,play.eye(),aim)) {
                             use = false;
@@ -2201,8 +2239,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 syncStandAlone();
                 if ((!adapter || adapter->step_overworld_encounters()) && encounters)
                     encounters->step(play);
-                if (tideglassPlay)
-                    tideglassPlay->step(play);
                 if (demoAuthored) {
                     hazardRules.update(play);
                     if (berryObjective)
@@ -2237,6 +2273,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             }
             continue;
         }
+        const auto presentationTick = replica ? replicaFrame.tick : play.time();
+        const auto weatherTick = options.gullrock ? weatherClock.at(play.time())
+                                                  : presentationTick + weatherOffset;
+        const auto frameWeather = weatherProfile
+            ? std::optional{sample_weather(*weatherProfile, weatherTick)} : std::nullopt;
         if (audio && play.ready()) {
             auto sound = play.sound_snapshot(aim, !playing);
             if (replica) {
@@ -2259,6 +2300,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 hazardSound->append(sound);
             if (dangerous)
                 birch_demo::append_dangerous_ambience(sound);
+            if (frameWeather)
+                birch_demo::rainwatch::ambience(sound, *frameWeather, play.terrain(), weatherSetting);
             audio->publish(sound, settings.sound);
             while (auto cue = play.sound_facts()->pop()) {
                 (void)audio->enqueue(*cue);
@@ -2347,7 +2390,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         const auto selectedCombat = playing && play.ready() && !play.player_dead() && playerUi.actionBar
             ? app::selected_lab_combat(play, actionBar.selected_slot()) : std::nullopt;
         // The animation clock is independent of simulation ticks, but pauses with the world.
-        const bool fixedCapture = runHazardRoute || recordDanger || !options.hitRecording.empty();
+        const bool fixedCapture = runHazardRoute || recordDanger || recordIsland || !options.hitRecording.empty();
         const auto animationSeconds = paused ? 0.0 : (fixedCapture ? 1.0 / 24.0 : elapsed);
         float viewFov = adapter
             ? adapter->update_aim_fov(play, dangerousItems ? &*dangerousItems : nullptr,
@@ -2372,11 +2415,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         if (adapter)
             adapter->draw_offhand_held(foreground, play, dangerHeld, width, height,
                                        playing, barPointer, animationSeconds);
-        if (tideglassPlay && tideglassPlay->owns_torch(play) &&
-            play.equipped_world_item() == tideglassPlay->torch_handle() && playing && !barPointer &&
-            !tideglassPlay->glider().riding(play))
-            app::draw_held_sunstone_torch(foreground, width, height, tideglassPlay->torch_lit(play),
-                                          gliderArt.clock());
         const auto flashlight = animations.flashlight();
         if (flashlight && playing && !barPointer)
             app::draw_held_flashlight(foreground, flashlightScratch, width, height, fov, *flashlight);
@@ -2406,7 +2444,6 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         if (vistaZipline)
             app::draw_vista_zipline(scene,*vistaZipline);
         flowingWater.clear();
-        const auto presentationTick = replica ? replicaFrame.tick : play.time();
         play.terrain().append_liquid_vertices(flowingWater, presentationTick * double{kWorldFixedStep});
         play.terrain().append_liquid_flecks(flowingWater, presentationTick * double{kWorldFixedStep});
         auto eye = replica ? replicaFrame.eye : captureEye.value_or(play.eye());
@@ -2420,26 +2457,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         }
         if (adapter)
             adapter->draw_world_fixtures(scene, eye);
+        if (frameWeather && standalone && standalone->drawWeather && play.ready())
+            standalone->drawWeather(scene, play, *frameWeather, eye, aim);
         behindTransparentTerrain.vertices.clear();
         const auto worldRenderAlpha = static_cast<float>(std::clamp(accumulator / kWorldFixedStep, 0.0, 1.0));
-        const bool planeRiding = (vistaPlane && vistaPlane->riding(play)) ||
-                                 (tideglassPlay && tideglassPlay->glider().riding(play));
-        if (tideglassPlay) {
-            const auto pose = tideglassPlay->glider().sample(worldRenderAlpha);
-            const bool gliderRiding = tideglassPlay->glider().riding(play);
-            const bool orbit = playing && !barPointer && (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) != 0;
-            gliderArt.update(gliderRiding, orbit, paused ? 0.0 : elapsed, flightInput.roll, flightInput.pitch);
-            gliderArt.draw(scene, behindTransparentTerrain, pose);
-            app::draw_tideglass_beacons(scene, behindTransparentTerrain, tideglassPlay->beacons_lit(),
-                                        gliderArt.clock());
-            if (gliderRiding && !captureEye) {
-                const auto shot = gliderArt.camera(play, pose);
-                eye = shot.eye;
-                aim = shot.aim;
-                if (playing && !barPointer)
-                    app::draw_vista_flight_hud(ui, width, height, pose);
-            }
-        }
+        const bool planeRiding = vistaPlane && vistaPlane->riding(play);
         if (vistaPlane) {
             const auto pose = vistaPlane->sample(worldRenderAlpha);
             const bool orbit = playing && !barPointer && (SDL_GetMouseState(nullptr,nullptr) & SDL_BUTTON_RMASK) != 0;
@@ -2511,7 +2533,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         if (adapter && playing)
             adapter->on_focus(eye, hover ? hover->name : std::string_view{});
         finishPhase(frameTiming.hover_ms);
-        auto calendar = worldClock.calendar(presentationTick);
+        auto calendar = worldClock.calendar(solarTick(presentationTick));
         if (fixedSolarHour || replica) {
             calendar.solarHour = replica ? replicaFrame.solarHour : *fixedSolarHour;
             const auto minutes = static_cast<unsigned>(calendar.solarHour * 60.F);
@@ -2606,13 +2628,14 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                         },standalone != nullptr);
                 combatNumbers.draw(ui, viewport, camera, play, subTick);
                 if (const auto cast = play.item_cast()) {
+                    const birch::ui::CastBar castBar{.rounded = roundedBars};
                     if (cast->awaiting_release && play.time() >= cast->completes) {
-                        birch::ui::CastBar{}.draw(ui, viewport, 1.F, "Release");
+                        castBar.draw(ui, viewport, 1.F, "Release");
                     } else {
                         const auto progress = birch::ui::CastBar::progress(
                             play.time(), subTick, cast->started, cast->completes);
                         const float duration = static_cast<float>(cast->completes - cast->started) * kWorldFixedStep;
-                        birch::ui::CastBar{}.draw(ui, viewport, progress, cast->label,
+                        castBar.draw(ui, viewport, progress, cast->label,
                             duration * (1.F - progress.value_or(1.F)));
                     }
                 }
@@ -2675,9 +2698,13 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         // The clock is a player readout, not a weather effect or simulation toggle.
         const auto clockLabel = play.ready() && settings.showGameTime ? std::string_view{worldDate} : std::string_view{};
         const auto debugTitle = standalone && diagnostics ? statusTitle + " | " BIRCH_HUD_VERSION : statusTitle;
-        app::draw_status_hud(ui, width, debugTitle, fpsLabel, coordinates, clockLabel);
-        if (tideglassPlay && play.ready() && playing && !paused)
-            app::draw_tideglass_beacon_hud(ui, width, *tideglassPlay);
+        app::draw_status_hud(ui, width, debugTitle, fpsLabel, coordinates, clockLabel, roundedBars);
+        if (options.gullrock && frameWeather && play.ready() && playing && !diagnostics) {
+            const auto wind = frameWeather->wind_at(eye);
+            const float exposure = birch_demo::rainwatch::wind_exposure(play.terrain(), eye, wind);
+            app::draw_gullrock_hud(ui, width, height, *frameWeather, weatherClock.speed(),
+                                   length(wind) * exposure);
+        }
         if (play.ready() && playing && playerUi.actionBar) {
             const birch::ui::Viewport viewport{width,height};
             actionBar.draw(ui, viewport, worldSlots(), actionBarBottom);
@@ -2696,10 +2723,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 if (const auto xp = replica ? std::optional{replicaFrame.experience}
                                             : play.entities().attribute(play.player_handle(), Attribute::experience,
                                                                         play.time()))
-                    birch::ui::ExperienceBar{}.draw_below(ui, viewport, actionBar, actionBarBottom,
-                        standalone->experience(*xp));
+                    birch::ui::ExperienceBar{.rounded = roundedBars}.draw_below(
+                        ui, viewport, actionBar, actionBarBottom, standalone->experience(*xp));
         }
-        if (play.ready() && !paused && (!diagnostics || !playing || barPointer)) {
+        if (play.ready() && !paused && (!diagnostics || !playing || barPointer) &&
+            (!options.gullrock || play.health() < play.maximum_health() || app::show_breath_card(play))) {
             std::optional<Vec3> pointer;
             if (barPointer || !playing) {
                 float px{}, py{};
@@ -2716,16 +2744,24 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             drawnPanelKeys = panelKeys(lastInputGamepad);
             app::draw_player_vitals(ui, width, play, playerUi, hudTool, playerPanel, pointer,
                                   flashlight.has_value() && !barPointer, activeStatuses, resourceMeter,
-                                  replica ? &replicaFrame.vitals : nullptr, drawnPanelKeys, vitalsRow);
+                                  replica ? &replicaFrame.vitals : nullptr, drawnPanelKeys, vitalsRow, roundedBars);
         }
         std::optional<float> minimapBottom;
         if (showMinimap)
             minimapBottom = playerMap.draw_minimap(ui, {width, height}, mapFeet, mapFacing,
-                mapObjectives);
-        if (settings.showHeldDetails && adapter && dangerousItems && play.ready() && playing && !paused && !diagnostics &&
-            !console.open && !barPointer && playerPanel == app::PlayerPanel::closed && playerUi.actionBar)
-            adapter->draw_held_item_panel(ui, play, *dangerousItems, actionBar.selected_slot(),
-                                          width, height, minimapBottom);
+                mapObjectives, standalone ? standalone->minimapSpanScale : 1.F);
+        if (adapter) {
+            const bool visible =
+                settings.showHeldDetails && play.ready() && playing && !diagnostics &&
+                !barPointer && playerUi.actionBar && !modalOpen && !sequencePose &&
+                (!replica ||
+                 (replicaFrame.phase == app::ReplicaPhase::active && !replicaFrame.dead));
+            const auto targets =
+                visible && !replica && encounters ? itemTargets() : std::span<const HitBox>{};
+            adapter->draw_held_item_panel(ui, play, dangerousItems ? &*dangerousItems : nullptr,
+                                          actionBar.selected_slot(), width, height, minimapBottom,
+                                          eye, aim, targets, inspectPressed && visible, visible);
+        }
         if (play.ready() && playing && !diagnostics && tracked) {
             const std::string titleLine = tracked->state == ObjectiveState::completed
                 ? "Complete: " + tracked->title : tracked->title;
@@ -2799,11 +2835,36 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             cloudVertices.clear();
             const auto distance = static_cast<float>(settings.renderDistance);
             const bool showClouds = !adapter || adapter->show_clouds();
+            const auto &weather = frameWeather;
             if (showClouds)
-                cloudLayer.append(cloudVertices, eye, aim, distance, viewFov, width / std::max(1.F, height));
-            const auto atmosphere = sample_atmosphere(calendar.solarHour, cycleWeight,
-                standalone && standalone->atmosphere ? standalone->atmosphere(calendar.solarHour)
-                                                     : play.definition().atmosphere_lighting());
+                cloudLayer.append(cloudVertices, eye, aim, distance, viewFov,
+                                  width / std::max(1.F, height), weather ? &*weather : nullptr);
+            auto atmosphere = sample_atmosphere(calendar.solarHour, cycleWeight,
+                                                standalone && standalone->atmosphere
+                                                    ? standalone->atmosphere(calendar.solarHour)
+                                                    : play.definition().atmosphere_lighting());
+            const float night = (1.F - atmosphere.ambient[3]) * cycleWeight;
+            if (weather) {
+                if (options.gullrock) {
+                    birch_demo::gullrock::append(scene.vertices, flowingWater, *weather, eye, aim,
+                                               static_cast<double>(play.time()) / kWorldTicksPerSecond,
+                                               night);
+                    birch_demo::gullrock::storm_sky(atmosphere, flowingWater, *weather, eye, night);
+                } else if (standalone) {
+                    // The overcast palette is authored in daylight. Keep night skies dark.
+                    auto local = *weather;
+                    const float sky = std::lerp(.025F, 1.F, atmosphere.ambient[3]);
+                    local.profile.horizon = local.profile.horizon * sky;
+                    local.profile.zenith = local.profile.zenith * sky;
+                    atmosphere = local.shade(atmosphere);
+                } else {
+                    atmosphere = weather->shade(atmosphere);
+                }
+                const auto dropTime = static_cast<float>(presentationTick % (240 * kWorldTicksPerSecond)) /
+                                      static_cast<float>(kWorldTicksPerSecond);
+                birch_demo::rainwatch::append(flowingWater, play.terrain(), *weather, eye, aim,
+                                              weatherSetting, dropTime);
+            }
             if (traceFrame) {
                 const auto sample = Clock::now();
                 frameTiming.pose_sample_ms = trace.elapsed_ms(sample);
@@ -2826,11 +2887,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             const auto waterMotion=play.definition().water_motion();
             auto lights = standalone
                                ? standalone->lighting(eye, encounterLight(eye,worldRenderAlpha))
-                               : tideglassPlay
-                               ? std::optional{birch_demo::tideglass_lighting(eye, tideglassPlay->beacons_lit())}
                                : dangerous ? std::optional{birch_demo::dangerous_lighting(
                                      eye, encounters->cast_light(play, eye, worldRenderAlpha))}
-                                           : play.lighting_volume();
+                                           : options.gullrock ? birch_demo::gullrock::lighting(night)
+                                                              : play.lighting_volume();
             // Authored underground volumes have solid occluders between
             // galleries. Sample just short of the source (often on a wall).
             if (lights && lights->hazeDensity>0.F) {
@@ -2845,24 +2905,36 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             }
             const float surfaceTime=(static_cast<float>(presentationTick % (kWorldTicksPerSecond*3600U))+
                                      worldRenderAlpha)/static_cast<float>(kWorldTicksPerSecond);
-            if(options.cleanStill) {ui.vertices.clear();foreground.vertices.clear();}
+            if (playing)
+                graphicsLab.draw(ui, width, height, fps, renderer.graphics_status());
+            if (options.cleanStill || recordIsland) {
+                ui.vertices.clear();
+                foreground.vertices.clear();
+            }
             renderer.draw({eye, eye + aim, viewFov, distance, app::hazeScale[settings.haze],
-                           atmosphere,lights,beam,projectileFrame.light,waterMotion,surfaceTime},
+                           atmosphere, lights, beam, projectileFrame.light, waterMotion,
+                           surfaceTime, graphicsLab.resolve()},
                           scene, ui, flowingWater, cloudVertices, foreground.vertices,
                           behindTransparentTerrain.vertices);
         }
         finishPhase(frameTiming.draw_ms);
-        if (recordDanger && play.ready() && play.time() > beforeDangerFrame) {
+        if ((recordDanger || recordIsland) && play.ready() && play.time() > beforeRecordedFrame) {
             char filename[32]{};
-            std::snprintf(filename, sizeof(filename), "frame-%04u.bmp", dangerFrames++);
+            std::snprintf(filename, sizeof(filename), "frame-%04u.bmp", recordedFrames++);
             renderer.capture(recordingPath / filename);
             if (walkthroughAudio)
                 walkthroughAudio->frame(*audio);
-            if (dangerWalk.done()) {
+            const bool complete = recordIsland
+                                      ? weatherClock.at(play.time()) >=
+                                            birch_demo::gullrockWeather.periodSeconds * kWorldTicksPerSecond
+                                      : dangerWalk.done();
+            if (complete) {
                 if (walkthroughAudio)
                     walkthroughAudio->finish();
-                std::cout << "Dangerous Realm recording: " << dangerFrames
-                          << " frames, " << dangerWalk.observed_hits() << " confirmed hits\n";
+                std::cout << title << " recording: " << recordedFrames << " frames";
+                if (recordDanger)
+                    std::cout << ", " << dangerWalk.observed_hits() << " confirmed hits";
+                std::cout << '\n';
                 pass = Pass::done;
                 running = false;
             }
@@ -2939,10 +3011,12 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             if (traceFrame) {
                 frameTiming.queue = play.terrain().queue_snapshot();
                 frameTiming.thread = trace_thread_sample();
-                frameTiming.mode_override = tideglass ? "tideglass_atoll"
-                    : dangerous ? "dangerous_realm"
-                    : hazardous ? "hazardous_realm"
-                    : mode == WorldMode::laboratory ? "laboratory" : "";
+                frameTiming.mode_override = options.gullrock                ? "gullrock_light"
+                                            : options.rainwatch               ? "rainwatch_bend"
+                                            : dangerous                     ? "dangerous_realm"
+                                            : hazardous                     ? "hazardous_realm"
+                                            : mode == WorldMode::laboratory ? "laboratory"
+                                                                            : "";
             }
             finishPhase(frameTiming.tail_ms);
             frameTiming.frame_work_ms = std::chrono::duration<double, std::milli>(phaseStart - workStart).count();
@@ -2973,8 +3047,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         const bool sceneFramed = captureScene && !pendingLabShot && stats.pending_jobs == 0;
         if (!shotWalk.empty() && play.time() > 3600)
             throw std::runtime_error("Preview walk stalled");
-        const bool shotReady = shotWalk.empty() && (!standalone || !standalone->shot ||
-                               play.time() >= standalone->shot->minimumTicks);
+        const bool shotReady =
+            (presentedWorld || !graphicsLab.visible()) && shotWalk.empty() &&
+            (!standalone || !standalone->shot || play.time() >= standalone->shot->minimumTicks);
+        presentedWorld = play.ready();
         if ((capturePause || sceneFramed || (options.frames && frames >= options.frames && shotReady)) &&
             play.ready())
             running = false;
@@ -3062,11 +3138,11 @@ WorldSessionTask<SessionResult> run_world_session(
     const std::filesystem::path &shaders, const std::filesystem::path &assets,
     WorldMode mode, PreferencesStore &preferences, WorldGamepad &gamepad,
     const PlayerContent &content, AudioMixer *audio, std::uint64_t session,
-    WorldMount mount, bool hazardous, bool dangerous, bool tideglass,
+    WorldMount mount, bool hazardous, bool dangerous,
     const StandaloneSession *standalone, TravelSession *travel) {
     return ::run_world_session(options, renderer, shaders, assets, mode, preferences, gamepad,
                                content, audio, session, std::move(mount), hazardous, dangerous,
-                               tideglass, standalone, travel);
+                               standalone, travel);
 }
 
 } // namespace birch::app

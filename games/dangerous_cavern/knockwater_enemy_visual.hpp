@@ -3,6 +3,7 @@
 #include "../shared/dangerous/dangerous_encounters.hpp"
 #include "birch/render.hpp"
 #include "creelback_pose.hpp"
+#include "hart_pose.hpp"
 #include "knockwater_enemy_data.hpp"
 #include "knockwater_layout.hpp"
 
@@ -190,41 +191,28 @@ struct Rig {
     void stag() const {
         constexpr Color hide{.23F, .16F, .29F, 1}, haunch{.29F, .20F, .35F, 1},
             grey{.49F, .41F, .44F, 1};
-        const float lowered = e.action == loadRush  ? load
-                              : e.action == rush    ? 1.F
-                              : e.action == recover ? 1.F - e.progress * e.progress
-                                                    : 0.F;
-        const auto lift = .08F * std::abs(step) + .044F * std::sin(time * 2.7F);
-        const float back = 1.7F + lift - .15F * lowered;
-        const Vec3 head{1.27F + .39F * lowered, 2.79F + lift - 1.53F * lowered,
-                        load * .23F - swing * .63F};
+        const HartPose pose{e.action, e.progress, step, time};
+        const float back = pose.back;
+        const auto head = pose.head;
         // The first pass is seen through a wall of hanging leaves.
         const bool crownOnly = !e.phase && (e.action == loadRush || e.action == rush);
         if (!crownOnly) {
-            part({0, back, 0}, {2.05F, .89F, .89F}, hide);
-            part({-.78F, back, 0}, {.81F, 1.11F, .96F}, haunch);
-            part({.79F, back + .07F, 0}, {.86F, 1.18F, 1.04F}, haunch);
-            part({.02F, back + .47F, 0}, {1.55F, .14F, .72F}, haunch);
+            part({0, back, 0}, pose.torsoSize, hide);
+            part({-.78F, back, 0}, pose.hindSize, haunch);
+            part({.79F, back + .07F, 0}, pose.chestSize, haunch);
+            part({.02F, back + .47F, 0}, pose.ridgeSize, haunch);
             link({-1.F, back + .37F, 0}, {-1.42F, back - .04F, .08F * step}, .25F, pale);
             link({-1.37F, back, 0}, {-1.46F, back - .25F, .11F * step}, .18F, cream);
             link({.84F, back + .29F, 0}, head, .59F, hide);
-            part(head, {.66F, .69F, .61F}, hide);
-            part(head + Vec3{.40F, -.14F, 0}, {.42F, .34F, .41F}, haunch);
-            part(head + Vec3{.62F, -.13F, 0}, {.115F, .19F, .35F}, dark);
+            part(head, pose.headSize, hide);
+            part(head + pose.muzzleOffset, pose.muzzleSize, haunch);
+            part(head + pose.noseOffset, pose.noseSize, dark);
             for (float s : {-1.F, 1.F}) {
                 part(head + Vec3{.21F, .061F, s * .297F}, {.16F, .102F, .042F}, violet, true);
                 link(head + Vec3{-.12F, .19F, .26F * s}, head + Vec3{-.27F, .46F, .66F * s}, .17F,
                      haunch);
                 for (float x : {-.78F, .78F}) {
-                    const float walk = x * s < 0 ? step : -step;
-                    const float rise =
-                        std::max(0.F, (x * s < 0 ? 1.F : -1.F) * std::cos(stride)) * motion;
-                    const Vec3 shoulder{x, back - .03F, s * .29F};
-                    const Vec3 knee{x + (x < 0 ? .24F : -.14F) + walk * .24F, .97F + rise * .2F,
-                                    s * .32F};
-                    const Vec3 hock{x + (x < 0 ? -.19F : .01F) + walk * .4F, .47F + rise * .29F,
-                                    s * .33F};
-                    const Vec3 foot{x + walk * .57F, .1F + rise * .4F, s * .33F};
+                    const auto [shoulder, knee, hock, foot] = pose.leg(x, s, step, stride, motion);
                     link(shoulder, knee, .32F, haunch);
                     link(knee, hock, .195F, hide);
                     link(hock, foot, .14F, dark);
@@ -240,30 +228,22 @@ struct Rig {
         }
         // The taller beam is a living birch. Rotate its branches forward as
         // the head lowers, keeping the ram's silhouette closer to the water.
-        const auto antler = [&](float x, float y, float z) {
-            const auto angle = -lowered * 1.08F;
-            return head + Vec3{x * std::cos(angle) - y * std::sin(angle),
-                               x * std::sin(angle) + y * std::cos(angle), z};
-        };
         for (float s : {-1.F, 1.F}) {
-            const auto stem = antler(-.05F, .18F, .13F * s);
-            const auto fork = antler(-.13F, .57F, .40F * s);
-            const auto beam = antler(-.16F, .83F, .86F * s);
-            link(stem, fork, .165F, pale);
-            link(fork, beam, .15F, bark);
-            link(beam, antler(-.17F, 1.17F, .91F * s), .115F, pale);
-            link(fork, antler(.11F, .99F, .54F * s), .10F, bark);
+            const auto branches = pose.antlers(s);
+            for (std::size_t i = 0; i < branches.size(); ++i)
+                link(branches[i].from, branches[i].to, branches[i].width, i % 2U ? bark : pale);
             if (s < 0.F)
                 continue;
-            const auto crown = antler(-.14F, 1.17F, 1.32F);
-            const auto trunk = antler(-.06F, 1.52F, 1.37F);
+            const auto beam = branches[1].to;
+            const auto crown = pose.antler(-.14F, 1.17F, 1.32F);
+            const auto trunk = pose.antler(-.06F, 1.52F, 1.37F);
             link(beam, crown, .165F, pale);
             link(crown, trunk, .145F, pale);
             link(lerp(crown, trunk, .51F), lerp(crown, trunk, .55F), .151F, grey);
             for (int n = 0; n < 3; ++n) {
                 const auto j = static_cast<float>(n) - 1.F;
-                const auto base = antler(-.16F - j * .31F, 1.79F - .13F * j * j, 1.35F + j * .57F);
-                const auto top = antler(-.16F - j * .31F, 2.06F - .13F * j * j, 1.35F + j * .70F);
+                const auto base = pose.antler(-.16F - j * .31F, 1.79F - .13F * j * j, 1.35F + j * .57F);
+                const auto top = pose.antler(-.16F - j * .31F, 2.06F - .13F * j * j, 1.35F + j * .70F);
                 link(trunk, base, .103F, bark);
                 link(base, top, .092F, pale);
                 part(top, {.58F, .22F, .63F}, gold);

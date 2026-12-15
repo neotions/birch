@@ -86,6 +86,9 @@ struct Rewards {
     [[nodiscard]] bool feasting(std::uint64_t now) const {
         return now < feastUntil;
     }
+    [[nodiscard]] std::uint64_t feast_remaining(std::uint64_t now) const noexcept {
+        return feasting(now) ? feastUntil - now : 0U;
+    }
     friend bool operator==(const Rewards &, const Rewards &) = default;
 };
 

@@ -75,7 +75,8 @@ TEST(CavernMenu, PublicActivityUsesOnlyGameFactsAndTracksBothModes) {
 TEST(CavernMenu, LoadingUsesDestinationAndCaptionsFitTheNativeAtlas) {
     EXPECT_EQ(brookLabels.destination, "Birch Brook");
     EXPECT_EQ(caveLabels.destination, "Knockwater Cave");
-    for (const auto labels : {brookLabels, caveLabels}) {
+    EXPECT_EQ(realmLabels.destination, "Strange Dimension");
+    for (const auto labels : {brookLabels, caveLabels, realmLabels}) {
         EXPECT_TRUE(labels.caption.ends_with(labels.destination));
         for (const auto ch : labels.caption)
             EXPECT_TRUE(ch >= ' ' && ch <= '~' && ch != '?');

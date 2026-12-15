@@ -230,6 +230,11 @@ class KnockwaterScene final : public WorldSceneProvider {
     TerrainPresentation terrain_presentation() const noexcept override {
         return {240, false};
     }
+    // All cave flora are residents. Neither sample_column nor pack_ray emits
+    // plant roots, even when a cold arrival streams two neighborhoods.
+    std::size_t plant_capacity() const noexcept override {
+        return 0;
+    }
     std::span<const SceneResident> residents() const noexcept override {
         return life_;
     }

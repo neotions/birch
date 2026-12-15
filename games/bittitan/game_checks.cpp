@@ -100,6 +100,85 @@ void pilot_rack(Arena &arena) {
     require(retained.player().ammo == pilot_gun(0).magazine - 1 && !retained.player().reloadTicks,
             "stowing a partial magazine must cancel and preserve it");
 }
+void pilot_feedback(Arena &arena) {
+    HitPulses pulses;
+    pulses.confirm(12);
+    require(HitPulses::opacity(0) == 1.F && HitPulses::opacity(4) < .4F,
+            "the first hit obscured the second onset");
+    pulses.confirm(16);
+    require(pulses.ticks[0] == 16 && pulses.ticks[1] == 12 &&
+                HitPulses::opacity(16 - pulses.ticks[0]) >
+                    HitPulses::opacity(16 - pulses.ticks[1]) &&
+                HitPulses::opacity(HitPulses::lifetime) == 0.F,
+            "four-tick spacing or multi-tick presentation lost a hit pulse");
+
+    Game game(arena, Chassis::pilot);
+    for (int n = 0; n < 30; ++n)
+        game.step({.forward = 1, .focus = true});
+    const auto centered = [&](int width, int height, bool focused) {
+        constexpr Color core{.99F, .18F, .13F, 1.F};
+        auto camera = game.camera();
+        birch::DrawList scene, alpha, ui, foreground;
+        draw_game(game, camera, scene, alpha, ui, foreground, width, height);
+        float left = static_cast<float>(width), top = static_cast<float>(height), right = 0,
+              bottom = 0;
+        int count = 0;
+        for (const auto &vertex : ui.vertices) {
+            if (vertex.color != core)
+                continue;
+            left = std::min(left, vertex.position.x);
+            top = std::min(top, vertex.position.y);
+            right = std::max(right, vertex.position.x);
+            bottom = std::max(bottom, vertex.position.y);
+            ++count;
+        }
+        require(focused ? count == 6 && std::abs(left + right - width) <= 2.F &&
+                              std::abs(top + bottom - height) <= 2.F
+                        : count == 0,
+                "focus reticle was off center, doubled or left behind");
+    };
+    for (const int height : {720, 1080, 1440})
+        centered(height * 16 / 9, height, true);
+    game.step({.focus = true, .fire = true});
+    game.step({.focus = true, .reload = true});
+    for (int n = 0; n < 10; ++n)
+        game.step({.focus = true});
+    require(game.player().reloadTicks > 0, "reload did not open");
+    centered(1280, 720, false);
+    game.step({.focus = true, .weapon = 2});
+    centered(1920, 1080, false);
+
+    game.start_gauntlet();
+    auto input = aim(game, course::plates.back() + Vec3{0, 1.2F, 0});
+    input.fire = true;
+    game.step(input);
+    require(game.sounds().primary && !game.sounds().hit && !game.player().hits.ticks.front(),
+            "the pilot confirmed the practice shot before impact");
+    game.step({.fire = true});
+    require(!game.sounds().primary, "held input bypassed the pilot fire cooldown");
+    for (int n = 0; n < 24 && !game.score().down.back(); ++n)
+        game.step({});
+    require(game.score().down.back() && game.sounds().hit &&
+                game.player().hits.ticks.front() == game.tick() && game.score().hits == 0,
+            "pilot damage, marker and cue disagreed on the practice contact tick");
+    const int contact = game.tick();
+    input = aim(game, course::plates.back() + Vec3{0, 1.2F, 0});
+    input.fire = true;
+    for (int n = 0; n < 35; ++n) {
+        game.step(n == 0 ? input : Input{.fire = true});
+        require(!game.sounds().hit && game.player().hits.ticks.front() == contact,
+                "a duplicate practice plate shot was confirmed");
+    }
+    auto cover = aim(game, game.player().feet + Vec3{0, -.5F, -2.F});
+    cover.fire = true;
+    for (int n = 0; n < 12; ++n) {
+        game.step(n == 0 ? cover : Input{.fire = true});
+        require(!game.sounds().hit && game.player().hits.ticks.front() == contact,
+                "terrain contact received target confirmation");
+    }
+    std::cout
+        << "PASS focused pilot reticle 720p/1080p/1440p, pulse spacing, contact and rejection\n";
+}
 void motion(Arena &arena) {
     for (auto chassis : {Chassis::pilot, Chassis::light, Chassis::medium, Chassis::heavy}) {
         const auto &spec = frame(chassis);
@@ -211,12 +290,12 @@ void motion(Arena &arena) {
             for (int t = 0; t < 14; ++t)
                 game.step(aim(game, target_point(game.defenders().front())));
             game.step({.fire = true});
-            require(!game.sounds().hit && !game.player().hitFlash &&
+            require(!game.sounds().hit && !game.player().hits.ticks.front() &&
                         game.defenders().front().health == game.defenders().front().maxHealth,
                     "premature damage or hitmarker");
             for (int j = 0; j < 25 && !game.sounds().hit; ++j)
                 game.step({});
-            require(game.player().hitFlash > 0 && !game.tracers().empty() &&
+            require(game.player().hits.ticks.front() == game.tick() && !game.tracers().empty() &&
                         game.tracers().front().life == 1 &&
                         length(game.tracers().front().segment().second -
                                game.tracers().front().to) < .001F,
@@ -357,6 +436,87 @@ Input combat_replay_input(const Game &game, const Arena &arena) {
     return in;
 }
 #if defined(_WIN32) || defined(__linux__)
+static void check_batched_hit_confirmations(Arena &arena) {
+    // Separate match so the extra shots, deployments and ticks cannot affect
+    // the five-client score, patrols or full-length traversal acceptance.
+    BasinHost host("127.0.0.1");
+    BasinClient first(arena, host.invite()), second(arena, host.invite());
+    const std::array clients{&first, &second};
+    auto step = [&](bool pollFirst = true) {
+        host.pump();
+        host.pump();
+        if (pollFirst)
+            first.poll();
+        second.poll();
+        std::this_thread::yield();
+    };
+    for (int i = 0; i < 300 && (!first.ready() || !second.ready()); ++i)
+        step();
+    require(first.ready() && second.ready(), "batched confirmation fixture admission");
+    const auto &view = first.view;
+    const auto &victim = second.view.player();
+
+    const auto readySmg = [&] {
+        for (int i : {0, 1})
+            clients[i]->send({}, static_cast<int>(Chassis::pilot));
+        for (int i = 0; i < 12; ++i)
+            step();
+        auto input = aim(view, victim.feet + Vec3{0, 1, 0});
+        input.weapon = 1;
+        first.send(input);
+        for (int i = 0; i < 15; ++i)
+            step();
+        require(view.player().selected == 1 && !view.player().equipTicks &&
+                    !view.player().hits.ticks.front() &&
+                    victim.armor == frame(Chassis::pilot).armor,
+                "fresh pilots and an equipped SMG for batched confirmations");
+    };
+    const auto fireWhileOwnerWaits = [&](int shotCount) {
+        const int prior = view.tick();
+        int contacts = 0;
+        float armor = victim.armor;
+        for (int i = 0; i < 24 && contacts < shotCount; ++i) {
+            auto input = aim(view, victim.feet + Vec3{0, 1, 0});
+            input.fire = i <= (shotCount - 1) * pilot_gun(1).shot.cooldownTicks;
+            first.send(input);
+            step(false);
+            if (victim.armor < armor) {
+                ++contacts;
+                armor = victim.armor;
+            }
+        }
+        require(view.tick() == prior && contacts == shotCount, "batched test missed a pilot hit");
+    };
+
+    readySmg();
+    fireWhileOwnerWaits(1);
+    for (int i = 0; i < HitPulses::lifetime + 2; ++i) {
+        first.send({});
+        step(false);
+    }
+    require(first.poll() && !view.player().hits.ticks.front() && !view.sounds().hit,
+            "a confirmation delayed past its lifetime played from an intermediate snapshot");
+
+    readySmg();
+    fireWhileOwnerWaits(1);
+    first.send({}, static_cast<int>(Chassis::pilot));
+    for (int i = 0; i < 3; ++i)
+        step(false);
+    require(first.poll() && view.player().selected == 0 && !view.player().hits.ticks.front() &&
+                !view.sounds().hit,
+            "an old deployment played a confirmation after redeploy in the same poll");
+
+    readySmg();
+    fireWhileOwnerWaits(2);
+    first.send({});
+    require(first.poll() && view.sounds().hit == 2 && !victim.hits.ticks.front() &&
+                view.player().hits.ticks[0] - view.player().hits.ticks[1] == 4,
+            "two confirmations four ticks apart were lost or attributed to the wrong owner");
+    first.poll();
+    require(!view.sounds().hit, "a second poll repeated a batched confirmation");
+    std::cout << "PASS batched owner hit audio: expired, redeployed, both fresh and no repeat\n";
+}
+
 void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     BasinHost host("127.0.0.1");
     const auto &population = host.world().defenders();
@@ -373,6 +533,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 .c_str());
     }
     Arena arena(Arena::Layout::basin);
+    check_batched_hit_confirmations(arena);
     const float peak = arena.ground(0, -294);
     auto contact = arena.physics().sweep_sphere({0, 240, -294}, {0, 0, -294}, .1F);
     require(peak > 165 && contact && std::abs(contact->position.y - peak) < 1.F &&
@@ -382,12 +543,12 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     upload_arena(renderer, arena);
     std::filesystem::create_directories(out);
     std::array<std::unique_ptr<BasinClient>, 5> clients;
-    auto step = [&] {
+    auto step = [&](bool pollFirst = true) {
         host.pump();
         host.pump();
-        for (auto &c : clients)
-            if (c)
-                c->poll();
+        for (std::size_t i = pollFirst ? 0U : 1U; i < clients.size(); ++i)
+            if (clients[i])
+                clients[i]->poll();
         std::this_thread::yield();
     };
     auto join = [&](auto &client) {
@@ -536,14 +697,31 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     const auto &victim = clients[1]->view.player();
     require(view.player().points == 10 && victim.armor == frame(Chassis::pilot).armor,
             "redeploy did not keep the score or restore armor");
+
+    bool privatePulse = false;
     for (int i = 0; i < 100 && victim.armor > 0; ++i) {
         auto input = aim(view, victim.feet + Vec3{0, 1, 0});
         input.fire = true;
         first.send(input);
-        step();
+        const auto priorTick = view.tick();
+        const auto priorHit = view.player().hits.ticks.front();
+        step(false);
+        step(false);
+        step(false);
+        first.poll();
+        const auto hit = view.player().hits.ticks.front();
+        if (hit > priorHit && view.tick() >= priorTick + 2) {
+            require(hit <= view.tick() && view.sounds().hit && !victim.hits.ticks.front(),
+                    "coalesced hit confirmations reached the wrong owner");
+            first.poll();
+            require(!view.sounds().hit && view.player().hits.ticks.front() == hit,
+                    "a second poll repeated the previous hit cue");
+            privatePulse = true;
+        }
         if (victim.armor > 0)
             require(view.player().points == 10, "premature player score");
     }
+    require(privatePulse, "no private hit pulse after draining multiple Basin snapshots");
     first.send({});
     for (int i = 0; i < 8; ++i)
         step();
@@ -609,6 +787,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
 bool run_game_checks() {
     Arena arena;
     pilot_rack(arena);
+    pilot_feedback(arena);
     motion(arena);
     flight_checks(arena);
     ai_checks(arena);

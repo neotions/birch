@@ -8,6 +8,7 @@
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -70,6 +71,29 @@ struct Hook {
 struct Award {
     int points{}, tick{};
 };
+struct HitPulses {
+    static constexpr int lifetime = 9; // 150 ms at the game clock's 60 Hz.
+    std::array<int, 4> ticks{};
+
+    void confirm(int tick) noexcept {
+        if (ticks.front() == tick)
+            return;
+        std::move_backward(ticks.begin(), ticks.end() - 1, ticks.end());
+        ticks.front() = tick;
+    }
+
+    [[nodiscard]] unsigned fresh_since(int previousTick, int newestTick) const noexcept {
+        return static_cast<unsigned>(std::ranges::count_if(ticks, [&](int tick) {
+            return tick > previousTick && tick > 0 && tick <= newestTick &&
+                   newestTick - tick < lifetime;
+        }));
+    }
+
+    [[nodiscard]] static float opacity(int age) noexcept {
+        const auto remaining = 1.F - static_cast<float>(std::clamp(age, 0, lifetime)) / lifetime;
+        return remaining * remaining;
+    }
+};
 struct Player {
     Hook hook{};
     int points{};
@@ -81,7 +105,8 @@ struct Player {
     int jetFuel{jetCapacity}, jetTicks{};
     int shotIndex{}, jumpPrep{};
     float yaw{}, hullYaw{}, pitch{}, armor{}, stride{}, cruiseHeight{10.F};
-    int ammo{}, reloadTicks{}, damageFlash{}, hitFlash{};
+    int ammo{}, reloadTicks{}, damageFlash{};
+    HitPulses hits;
     bool firstPerson{}, airborne{};
     int selected{}, previousWeapon{}, equipTicks{};
     std::array<int, pilotSlots> clips{};
@@ -161,7 +186,8 @@ struct Tracer {
     }
 };
 struct TickSounds {
-    bool primary{}, ability{}, blast{}, hit{}, hurt{}, incoming{}, reload{}, advance{}, footfall{};
+    bool primary{}, ability{}, blast{}, hurt{}, incoming{}, reload{}, advance{}, footfall{};
+    unsigned hit{};
     Vec3 hostilePort{};
 };
 

@@ -4,6 +4,7 @@
 
 #include "birch/chunk_streamer.hpp"
 #include "birch/lighting.hpp"
+#include "birch/weather.hpp"
 
 #include <functional>
 #include <memory>
@@ -227,6 +228,9 @@ class WorldSceneProvider {
     [[nodiscard]] virtual bool show_weather_hud() const noexcept { return true; }
     [[nodiscard]] virtual std::optional<float> fixed_solar_hour() const noexcept { return {}; }
     [[nodiscard]] virtual AtmosphereLighting atmosphere_lighting() const noexcept { return {}; }
+    [[nodiscard]] virtual std::optional<WeatherProfile> weather_profile() const noexcept {
+        return {};
+    }
     [[nodiscard]] virtual std::optional<CellCoord> plant_owner(CellCoord, MaterialId) const {
         return {};
     }
@@ -263,6 +267,9 @@ class WorldDefinition {
     [[nodiscard]] bool show_weather_hud() const noexcept { return provider_->show_weather_hud(); }
     [[nodiscard]] std::optional<float> fixed_solar_hour() const noexcept { return provider_->fixed_solar_hour(); }
     [[nodiscard]] AtmosphereLighting atmosphere_lighting() const noexcept { return provider_->atmosphere_lighting(); }
+    [[nodiscard]] std::optional<WeatherProfile> weather_profile() const noexcept {
+        return provider_->weather_profile();
+    }
     [[nodiscard]] TerrainPresentation terrain_presentation() const noexcept { return provider_->terrain_presentation(); }
     [[nodiscard]] bool has_test_fixtures() const noexcept { return provider_->has_test_fixtures(); }
     [[nodiscard]] bool includes_exterior_shell() const noexcept { return provider_->includes_exterior_shell(); }
@@ -307,6 +314,9 @@ struct BuiltColumn {
     std::vector<Chunk> chunks;
     std::vector<SectionMesh> sections;
     std::vector<ScenePlant> plants;
+    // One signed top height per footprint on weather-enabled worlds. A
+    // negative value denotes exposed water. Zero denotes open sky to the base.
+    std::vector<std::int32_t> rainStops;
     double sample_ms{}, mesh_ms{};
     ColumnSourceTiming source_timing{};
     // Budgeted with the column, replaced and evicted with the matching mesh.

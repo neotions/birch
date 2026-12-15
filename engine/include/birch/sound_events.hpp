@@ -57,7 +57,7 @@ class WorldSoundFacts {
     [[nodiscard]] std::uint64_t session() const { return session_; }
     void movement(std::uint64_t tick, Vec3 feet, Vec3 travel, bool grounded, bool wasGrounded,
                   bool wasWet, bool wet, bool swimming, float preVelocity,
-                  SoundCue support);
+                  SoundCue support, unsigned elapsedTicks = 1);
     void hit_confirm(std::uint64_t tick, Vec3 position, bool critical = false);
     void item_action(std::uint64_t tick, Vec3 position, SoundCue cue);
     void game_cue(std::uint64_t tick, Vec3 position, GameSoundId id, float strength = 1.F);

@@ -93,3 +93,11 @@ func TestReport(t *testing.T) {
 	c.count = 4096
 	send(valid, 429)
 }
+
+func TestRelease049(t *testing.T) {
+	report := strings.NewReplacer("0.4.2.1", "0.4.9", "0.6.4.1", "0.7.0",
+		"brook11-knockwater5", "brook14-knockwater6").Replace(valid)
+	if !schema.MatchString(report) || schema.MatchString(strings.Replace(report, "0.7.0", "0.6.8", 1)) {
+		t.Fatal("0.4.9 must identify Birch 0.7.0")
+	}
+}

@@ -33,6 +33,33 @@ PUBLIC_DOCS = frozenset({
 SOURCE_ROOTS = {"app", "engine", "games", "scripts", "tests", "cmake", ".github", "third_party"}
 SOURCE_ENTRY_POINTS = {"CMakeLists.txt", "CMakePresets.json", "README.md", "LICENSE", ".clang-format", ".gitignore"}
 
+# Only these named inputs can enter local candidate provenance before they are tracked.
+CANDIDATE_INPUTS = frozenset({
+    "app/graphics_lab.hpp",
+    "app/gullrock_hud.hpp",
+    "engine/shaders/graphics.frag",
+    "engine/shaders/graphics.frag.spv",
+    "engine/shaders/graphics.vert",
+    "engine/shaders/graphics.vert.spv",
+    "engine/shaders/graphics_depth.frag",
+    "engine/shaders/graphics_depth.frag.spv",
+    "engine/shaders/graphics_filter_depth.frag.spv",
+    "engine/shaders/scene_shadow.frag.spv",
+    "games/birch_demo/gullrock_light.cpp",
+    "games/birch_demo/gullrock_light.hpp",
+    "games/birch_demo/gullrock_sky.hpp",
+    "games/birch_demo/gullrock_visual.cpp",
+    "games/birch_demo/gullrock_visual.hpp",
+    "games/birch_demo/gullrock_weather.hpp",
+    "games/birch_demo/rainwatch_bend.cpp",
+    "games/birch_demo/rainwatch_bend.hpp",
+    "games/birch_demo/rainwatch_visual.hpp",
+    "games/dangerous_cavern/hart_pose.hpp",
+    "tests/gullrock_tests.cpp",
+    "tests/rainwatch_tests.cpp",
+    "tests/wind_tests.cpp",
+})
+
 
 def digest(path: Path) -> str:
     result = hashlib.sha256()
@@ -53,11 +80,11 @@ def capture(command: list[str], *, optional: bool = False) -> str:
 
 
 def source_manifest(root: Path = ROOT) -> dict[str, str]:
-    # A working checkout can contain private notes. Only Git-tracked source,
-    # and explicitly approved docs, participate in public provenance.
+    # Keep private notes out of the manifest. Additional untracked inputs
+    # must be explicitly listed, even when inside an otherwise public tree.
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
     result = {}
-    for name in sorted(set(tracked.decode("utf-8").split("\\0")) - {""}):
+    for name in sorted((set(tracked.decode("utf-8").split("\0")) | CANDIDATE_INPUTS) - {""}):
         relative = Path(name)
         path = root / relative
         if (name in SOURCE_ENTRY_POINTS or name in PUBLIC_DOCS or relative.parts[0] in SOURCE_ROOTS) and path.is_file() and not path.is_symlink():
@@ -74,8 +101,10 @@ def stage_public_docs(package: Path, root: Path = ROOT) -> None:
 
 def source_is_modified(root: Path = ROOT) -> bool:
     # Do not distribute path names from the creator's working tree.
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root).strip():
+        return True
     return bool(subprocess.check_output(
-        ["git", "status", "--porcelain", "--untracked-files=no"], cwd=root
+        ["git", "ls-files", "--others", "--", *sorted(CANDIDATE_INPUTS)], cwd=root
     ).strip())
 
 
@@ -102,13 +131,19 @@ def verify_package(package: Path, system: str, version: str) -> None:
         version_output = subprocess.check_output(
             [str(world), "--version"], cwd=elsewhere, env=native_environment(), text=True
         ).strip()
-        if version_output != f"Birch {version}-alpha | world playtest":
+        if version_output != f"Birch {version} | world playtest":
             raise RuntimeError(f"Packaged World Playtest has unexpected version: {version_output!r}")
         for relative in ("engine/assets/world_items.lua", "engine/assets/loon.wav", "games/birch_demo/audio/hit-confirm.wav", "games/birch_demo/audio/hit-critical.wav", "games/birch_demo/audio/wand-release.wav", "engine/shaders/scene_world_lighting.frag.spv"):
             if not (package / relative).is_file():
                 raise RuntimeError(f"Packaged World Playtest asset missing: {relative}")
         run([str(launcher), "--validate", "--json"], cwd=Path(elsewhere))
         run([str(launcher), "--headless", "--ticks", "120"], cwd=Path(elsewhere))
+        if system == "Windows":
+            for scene, second in (("rainwatch-bend", "120"), ("gullrock-light", "60")):
+                subprocess.run([str(world), "--" + scene, "--frames", "15", "--audio-off",
+                                "--weather-second", second, "--capture", str(Path(elsewhere) / f"{scene}.bmp")],
+                               cwd=elsewhere, env={**native_environment(), "SDL_VIDEO_DRIVER": "offscreen"},
+                               check=True, timeout=120)
 
 
 def archive_package(package: Path, destination: Path, epoch: int) -> None:
@@ -204,14 +239,18 @@ def main() -> int:
         raise RuntimeError("SOURCE_DATE_EPOCH must be in 0..4294967295")
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=OUTPUT) as temporary:
         package = Path(temporary) / name
-        run([cmake, "--build", str(build), "--config", "Release", "--target", "birch_world_packs", "--parallel", "2"])
+        run([cmake, "--build", str(build), "--config", "Release", "--target", "birch_world_packs",
+             "--parallel", "1" if system == "Windows" else "2"])
         run([cmake, "--install", str(build), "--config", "Release", "--prefix", str(package)])
         binary_name = "fabric.exe" if system == "Windows" else "fabric"
-        for required in (binary_name, "games/fabric/game.yaml", "games/fabric/scripts/game.lua", "engine/shaders/scene.vert.spv", "engine/shaders/scene.frag.spv", "engine/shaders/scene_world_lighting.frag.spv", "engine/shaders/scene.metal"):
+        for required in (binary_name, "games/fabric/game.yaml", "games/fabric/scripts/game.lua", "engine/shaders/scene.vert.spv", "engine/shaders/scene.frag.spv", "engine/shaders/scene_world_lighting.frag.spv", "engine/shaders/scene.metal",
+                         "engine/shaders/scene_shadow.frag.spv", "engine/shaders/graphics.vert.spv",
+                         "engine/shaders/graphics.frag.spv", "engine/shaders/graphics_depth.frag.spv",
+                         "engine/shaders/graphics_filter_depth.frag.spv"):
             if not (package / required).is_file():
                 raise RuntimeError(f"Install incomplete: {required}")
         for world_name in ("peaceful", "mini", "xtreme", "mountain-vista", "laboratory", "hazardous",
-                           "hazardous-medium", "hazardous-light", "dangerous", "tideglass-atoll"):
+                           "hazardous-medium", "hazardous-light", "dangerous", "gullrock-light", "rainwatch-bend"):
             if not (package / "world-packs" / f"{world_name}.birchpack").is_file():
                 raise RuntimeError(f"Install incomplete: missing packed world {world_name}")
         for tile in ("dirt.png", "bark.png", "stone.png", "grotto.png", "deck.png"):

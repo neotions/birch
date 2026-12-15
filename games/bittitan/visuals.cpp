@@ -1160,10 +1160,17 @@ void hud(DrawList &d, float w, float h, const Game &g) {
         d.rect(x - 1, y - 1, width + 2, height + 2, {.045F, .06F, .06F, .88F});
         d.rect(x, y, width, height, paper);
     };
-    mark(cx - 13, cy - .6F, 6, 1.2F);
-    mark(cx + 7, cy - .6F, 6, 1.2F);
-    mark(cx - .6F, cy + 7, 1.2F, 5);
-    mark(cx - 1, cy - 1, 2, 2);
+    if (pilot && p.focus.phase() >= .50F) {
+        // The HUD uses the optical center in drawable pixels, independent of
+        // recoil animation, camera roll, and the offset first-person model.
+        d.rect(cx - 2.5F, cy - 2.5F, 5, 5, {.06F, .014F, .012F, 1.F});
+        d.rect(cx - 1.5F, cy - 1.5F, 3, 3, {.99F, .18F, .13F, 1.F});
+    } else {
+        mark(cx - 13, cy - .6F, 6, 1.2F);
+        mark(cx + 7, cy - .6F, 6, 1.2F);
+        mark(cx - .6F, cy + 7, 1.2F, 5);
+        mark(cx - 1, cy - 1, 2, 2);
+    }
     if (pilot && p.traversal.wallSide) {
         // A short turquoise bracket hugs the contact side of the sight.
         const float side = static_cast<float>(p.traversal.wallSide);
@@ -1206,9 +1213,20 @@ void hud(DrawList &d, float w, float h, const Game &g) {
             y -= 34.F;
         }
     }
-    if (p.hitFlash)
-        birch::ui::HitMarker{}.draw(d, {w, h},
-                                    std::min(1.F, static_cast<float>(p.hitFlash) * .20F));
+    int lastPulse = 0, sameTick = 0;
+    for (auto i = p.hits.ticks.rbegin(); i != p.hits.ticks.rend(); ++i) {
+        const int age = g.tick() - *i;
+        if (!*i || age < 0 || age >= HitPulses::lifetime)
+            continue;
+        const auto start = d.vertices.size();
+        birch::ui::HitMarker{}.draw(d, {w, h}, HitPulses::opacity(age));
+        const Vec3 center{cx, cy, 0.F};
+        sameTick = *i == lastPulse ? sameTick + 1 : 0;
+        lastPulse = *i;
+        const float expansion = 1.F + .10F * age + .17F * sameTick;
+        for (auto n = start; n < d.vertices.size(); ++n)
+            d.vertices[n].position = center + (d.vertices[n].position - center) * expansion;
+    }
     if (p.damageFlash > 0) {
         const Color danger{1.F, .30F, .20F, static_cast<float>(p.damageFlash) / 14.F};
         d.rect(0, 0, w, 4, danger);
@@ -1239,8 +1257,9 @@ void basin_sky(birch::CameraView &camera, float haze, int tick, bool cycle) {
     camera.haze_scale = haze * (.30F + veil * w * w * (1.42F + gust));
 }
 
-void draw_game(const Game &game, birch::CameraView &camera, DrawList &scene, DrawList &translucent,
-               DrawList &ui, DrawList &foreground, int width, int height, bool selecting) {
+birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, DrawList &scene,
+                                   DrawList &translucent, DrawList &ui, DrawList &foreground,
+                                   int width, int height, bool selecting) {
     if (game.basin())
         basin_sky(camera, game.haze, game.tick(), game.cycleDay);
     else {
@@ -1258,6 +1277,7 @@ void draw_game(const Game &game, birch::CameraView &camera, DrawList &scene, Dra
         camera.haze_scale = game.haze;
     }
     illumination(camera, game);
+    const auto firstCaster = scene.vertices.size();
     const auto &p = game.player();
     const auto &spec = frame(p.chassis);
     const float gait = std::sin(p.stride * 1.74F) *
@@ -1317,6 +1337,7 @@ void draw_game(const Game &game, birch::CameraView &camera, DrawList &scene, Dra
             mech(scene, u.unit == Unit::lancer ? Chassis::light : Chassis::heavy, u.feet, u.yaw,
                  u.gait, u.recoil.phase() * .41F, 0, u.brace.phase(), true, 0, u.guard.phase());
     }
+    const birch::ShadowCasterRange casters{firstCaster, scene.vertices.size() - firstCaster};
     auto tether = [&](const Player &pilot, bool firstPerson) {
         if (!pilot.hook.active || pilot.armor <= 0)
             return;
@@ -1383,7 +1404,7 @@ void draw_game(const Game &game, birch::CameraView &camera, DrawList &scene, Dra
         eruption(scene, translucent, camera.eye, b);
 
     if (width <= 0 || height <= 0)
-        return;
+        return casters;
     const auto begin = ui.vertices.size();
     const auto oldFace = ui.text_style;
     ui.text_style = DrawList::TextStyle::modern;
@@ -1399,11 +1420,13 @@ void draw_game(const Game &game, birch::CameraView &camera, DrawList &scene, Dra
     for (auto i = begin; i < ui.vertices.size(); ++i)
         ui.vertices[i].position *= scale;
     ui.text_style = oldFace;
+    return casters;
 }
 
 void present(birch::Renderer &renderer, const Game &game, birch::CameraView camera,
              birch::DrawList &scene, birch::DrawList &alpha, const birch::DrawList &ui,
-             birch::DrawList &foreground, bool reverseTerrain) {
+             birch::DrawList &foreground, bool reverseTerrain, birch::ShadowCasterRange actorCasters) {
+    std::array casters{actorCasters, birch::ShadowCasterRange{}};
     const float roll = game.player().traversal.lean;
     renderer.set_terrain_layer(game.basin()      ? 5
                                : game.gauntlet() ? (reverseTerrain ? 4 : 3)
@@ -1417,6 +1440,7 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
             return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.F - c));
         };
         const auto &terrain = game.mission().geometry(game.gauntlet()).vertices;
+        const auto firstTerrainCaster = scene.vertices.size();
         if (game.basin()) {
             // Bound the dynamic wall-bank batch to the local yards.
             for (const auto &section : game.mission().sections()) {
@@ -1431,6 +1455,9 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
                                       terrain.begin() + i);
         } else
             scene.vertices.insert(scene.vertices.end(), terrain.begin(), terrain.end());
+        // While banked, the arena is appended to the rotated dynamic scene
+        // instead of coming from the renderer's static terrain layer.
+        casters[1] = {firstTerrainCaster, scene.vertices.size() - firstTerrainCaster};
         for (auto *batch : {&scene, &alpha})
             for (auto &v : batch->vertices) {
                 v.position = camera.eye + rotate(v.position - camera.eye);
@@ -1447,6 +1474,8 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
         sun[2] = dir.z;
         renderer.set_terrain_layer(1);
     }
+    if (camera.graphics.shadows > 0.F)
+        camera.shadowCasters = casters;
     renderer.draw(camera, scene, ui, alpha.vertices, {}, foreground.vertices);
     if (roll != 0.F || game.basin() || game.gauntlet() || reverseTerrain)
         renderer.set_terrain_layer(0);

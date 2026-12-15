@@ -12,7 +12,13 @@ import (
 // Each game owns one helper through stdin. Only its parent can be the
 // process represented in the local Discord client.
 func runPresence(ctx context.Context, input io.Reader) {
-	shareActivity(ctx, input, os.Getppid(), openDiscord, 10*time.Second, 4*time.Second)
+	shareActivity(ctx, input, os.Getppid(), openDiscord, 10*time.Second, 4*time.Second, func(enabled bool) {
+		if enabled {
+			_, _ = io.WriteString(os.Stdout, "REALM 1\n")
+		} else {
+			_, _ = io.WriteString(os.Stdout, "REALM 0\n")
+		}
+	})
 }
 
 func openDiscord() presencePipe {

@@ -244,12 +244,6 @@ inline void hud(DrawList &out, float w, float h, Vec3, const Provisions &bag,
                 std::uint64_t now) {
     const auto old = out.text_style;
     out.text_style = DrawList::TextStyle::modern;
-    if (bag.saved.feasting(now)) {
-        const auto seconds = bag.saved.feastUntil - now;
-        const auto text = "Fisher's Supper   +15%   " + std::to_string(seconds / 60) +
-                          (seconds % 60 < 10 ? ":0" : ":") + std::to_string(seconds % 60);
-        out.text(20, h * .71F, text, 1.42F, {1, .79F, .39F, 1});
-    }
     std::string text;
     if (bag.messageUntil > now)
         text = bag.message;

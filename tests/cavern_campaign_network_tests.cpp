@@ -121,7 +121,8 @@ class Drive {
   public:
     Client a, b;
 
-    bool start(AdmissionMode mode = AdmissionMode::invites, std::optional<AccountProgress> saved = {}) {
+    bool start(AdmissionMode mode = AdmissionMode::invites, std::optional<AccountProgress> saved = {},
+               bool realmAccess = false) {
         const auto inviteText = private_test_argument("CAVERN_CAMPAIGN_TEST_INVITE");
         std::uint16_t port{};
         std::uint64_t token{}, secondToken{};
@@ -143,7 +144,7 @@ class Drive {
             if (!host_->ready() || !host_->listen(0)) return false;
             port = host_->port();
             if (mode == AdmissionMode::accountPipe) {
-                const auto player = host_->issue_account_ticket(987654321012345678ULL, "Moon Brook", saved);
+                const auto player = host_->issue_account_ticket(987654321012345678ULL, "Moon Brook", saved, false, realmAccess);
                 const auto guest = host_->issue_account_ticket(0, "Stone");
                 if (!player || !guest) return false;
                 token = player->token;
@@ -399,6 +400,250 @@ TEST(CavernCampaignClient, RejectsAnIncompatibleHostBaseline) {
     EXPECT_EQ(client.phase(), ClientPhase::failed);
     EXPECT_FALSE(client.owner_view());
     EXPECT_FALSE(client.send({Action::choose_discipline, {}, 2}));
+}
+
+class ClockedCampaign : public testing::Test {
+  protected:
+    using Clock = campaign::Client::Clock;
+    SessionScheduler scheduler{{1, 1}, {.defaultGraceTicks = 15 * kWorldTicksPerSecond}};
+    std::vector<InputFrame> accepted;
+    SessionId admittedSession{};
+    SessionLoopbackServer listener{
+        scheduler,
+        [this](auto token, const auto &name) {
+            auto result = scheduler.admit_guest(token, name, 1);
+            if (result.grant)
+                admittedSession = result.grant->session;
+            return result;
+        },
+        [this](SessionId) {
+            PublicView shared{.tick = scheduler.simulation_tick()};
+            shared.players.push_back(
+                {.actor = 1, .name = "Fixture", .connected = true, .discipline = 2});
+            OwnerView owned{.actor = 1, .experience = 1371.75F, .discipline = 2};
+            return GameSnapshotWire{
+                scheduler.snapshot_revision(), {1, 1}, encode(shared), encode(owned)};
+        },
+        [this](SessionId, auto, auto bytes) {
+            if (const auto frames = decode_inputs(bytes))
+                accepted.insert(accepted.end(), frames->begin(), frames->end());
+        }};
+    campaign::Client client;
+    Clock::time_point start;
+
+    void SetUp() override {
+        using namespace std::chrono_literals;
+        ASSERT_TRUE(listener.listen(0));
+        const auto address = birch::identity::encode_opaque_invite(
+            {"127.0.0.1", listener.port(), scheduler.issue_invite().token});
+        ASSERT_TRUE(client.connect(address));
+        start = Clock::now();
+        for (unsigned n = 0; n < 120 && client.phase() == ClientPhase::connecting; ++n) {
+            client.pump_network(start);
+            listener.pump_and_step();
+            std::this_thread::sleep_for(1ms);
+        }
+        ASSERT_EQ(client.phase(), ClientPhase::playing) << client.error();
+        client.set_controls(true);
+        client.pump_inputs(start);
+    }
+};
+
+TEST_F(ClockedCampaign, OrdersMotionByObservedTickAndPreservesAShortTap) {
+    using namespace std::chrono_literals;
+    // The first rendered frame arrives late. Only the edge's tick can pick
+    // up the new motion; the two already elapsed ticks stay neutral.
+    client.pump_network(start + 33ms);
+    EXPECT_TRUE(client.take_inputs().empty());
+    client.movement_edge(1, 0, true, start + 20ms);
+    client.movement_edge(1, 0, false, start + 21ms);
+    client.sample_motion({}, {}, start + 33ms);
+    auto frames = client.take_inputs();
+    ASSERT_EQ(frames.size(), 3U);
+    EXPECT_EQ(frames[0].forward, 0);
+    EXPECT_EQ(frames[1].forward, 0);
+    EXPECT_GT(frames[2].forward, 0);
+    client.pump_inputs(start + 42ms);
+    auto released = client.take_inputs();
+    ASSERT_EQ(released.size(), 2U);
+    EXPECT_EQ(released[0].forward, 0);
+    EXPECT_EQ(released[1].forward, 0);
+    frames.insert(frames.end(), released.begin(), released.end());
+    for (unsigned n = 0; n < 100 && accepted.size() < frames.size(); ++n) {
+        listener.pump_and_step();
+        std::this_thread::sleep_for(1ms);
+    }
+    EXPECT_EQ(encode_inputs(accepted), encode_inputs(frames));
+
+    // A tap and one-shot action queued just before a focus change cannot
+    // reappear when the game recaptures the keyboard.
+    client.movement_edge(-1, 0, true, start + 43ms);
+    client.movement_edge(-1, 0, false, start + 44ms);
+    client.request_jump();
+    client.set_controls(false);
+    client.set_controls(true);
+    client.pump_inputs(start + 51ms);
+    released = client.take_inputs();
+    ASSERT_EQ(released.size(), 1U);
+    EXPECT_EQ(released.front().forward, 0);
+    EXPECT_FALSE(released.front().jump);
+}
+
+TEST_F(ClockedCampaign, ReleaseAfterResumingControlsPreservesOnlyTheStick) {
+    using namespace std::chrono_literals;
+    client.set_controls(false);
+    client.set_controls(true);
+    client.sample_motion({.right = .6F}, {.forward = true, .right = true}, start + 1ms);
+    client.movement_edge(1, 0, false, start + 2ms);
+    client.movement_edge(0, 1, false, start + 3ms);
+    client.sample_motion({.right = .6F}, {}, start + 20ms);
+    const auto frames = client.take_inputs();
+    ASSERT_EQ(frames.size(), 2U);
+    for (const auto &frame : frames) {
+        EXPECT_EQ(frame.forward, 0);
+        EXPECT_NEAR(frame.motion().right, .6F, .01F);
+    }
+}
+
+TEST_F(ClockedCampaign, SnapshotTimeoutResumesProgressWithFreshControl) {
+    using namespace std::chrono_literals;
+    const auto generation = client.control_generation();
+    const auto last = client.last_snapshot_poll();
+    client.set_motion({{}, 1.F});
+    client.pump_network(last + 3s);
+    EXPECT_EQ(client.phase(), ClientPhase::playing);
+    client.pump_network(last + 3s + 1ms);
+    ASSERT_EQ(client.phase(), ClientPhase::reconnecting);
+    for (unsigned n = 0; n < 120 && client.phase() == ClientPhase::reconnecting; ++n) {
+        listener.pump_and_step();
+        client.poll(last + 3300ms + n * 1ms);
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_EQ(client.phase(), ClientPhase::playing) << client.error();
+    EXPECT_EQ(client.control_generation(), generation + 1);
+    ASSERT_TRUE(client.owner_view());
+    EXPECT_EQ(client.owner_view()->actor, 1U);
+    EXPECT_FLOAT_EQ(client.owner_view()->experience, 1371.75F);
+    client.pump_inputs(last + 3600ms);
+    const auto fresh = client.take_inputs();
+    ASSERT_FALSE(fresh.empty());
+    EXPECT_EQ(fresh.front().sequence, 1U);
+    EXPECT_TRUE(std::ranges::none_of(fresh, [](const auto &frame) { return frame.forward != 0; }));
+}
+
+TEST_F(ClockedCampaign, EstablishedResumeSurvivesSlowHostReply) {
+    using namespace std::chrono_literals;
+    const auto generation = client.control_generation();
+    ASSERT_TRUE(client.reconnect());
+    // The host consumes the proof before stepping the simulation. Hold
+    // its reply in the send queue while advancing only the client clock.
+    bool delayed = false;
+    for (unsigned i = 0; i < 120 && !delayed; ++i) {
+        client.pump_network(start + 250ms + i * 1ms);
+        listener.pump_and_step([&](GrowthTick) {
+            if (scheduler.session_control_generation(admittedSession) == generation + 1) {
+                delayed = true;
+                client.pump_network(start + 3350ms);
+            }
+        });
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_TRUE(delayed);
+    ASSERT_EQ(client.phase(), ClientPhase::reconnecting);
+    for (unsigned i = 0; i < 120 && client.phase() == ClientPhase::reconnecting; ++i) {
+        listener.pump_and_step();
+        client.pump_network(start + 3351ms + i * 1ms);
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_EQ(client.phase(), ClientPhase::playing) << client.error();
+    EXPECT_EQ(client.control_generation(), generation + 1);
+    ASSERT_TRUE(client.owner_view());
+    EXPECT_EQ(client.owner_view()->actor, 1U);
+    EXPECT_FLOAT_EQ(client.owner_view()->experience, 1371.75F);
+}
+
+TEST_F(ClockedCampaign, SilentReconnectStopsAtTenSeconds) {
+    using namespace std::chrono_literals;
+    ASSERT_TRUE(client.reconnect());
+    // Do not pump the authoritative listener. The TCP handshake can succeed
+    // but it cannot deliver a baseline from a stalled host.
+    client.pump_network(start + 250ms);
+    client.pump_network(start + 3250ms);
+    client.pump_network(start + 6250ms);
+    client.pump_network(start + 9999ms);
+    EXPECT_EQ(client.phase(), ClientPhase::reconnecting);
+    client.pump_network(start + 10s);
+    EXPECT_EQ(client.phase(), ClientPhase::failed);
+    EXPECT_FALSE(client.send({Action::attack}));
+}
+
+TEST(CavernCampaignTransport, KeepsCompleteGrantOnCloseAndCorrelatesWithoutAnIdentity) {
+    using namespace std::chrono_literals;
+    SessionScheduler scheduler({1, 1});
+    const auto invite = scheduler.issue_invite();
+    const auto admit = [&](auto token, const auto &name) {
+        return scheduler.admit_guest(token, name, 1);
+    };
+    std::vector<ConnectionObservation> observed;
+    auto server = std::make_unique<SessionLoopbackServer>(
+        scheduler, admit, SessionLoopbackServer::SnapshotBuilder{},
+        SessionLoopbackServer::InputCallback{},
+        [&](const auto &event) { observed.push_back(event); });
+    ASSERT_TRUE(server->listen(0));
+    SessionLoopbackClient client;
+    ASSERT_TRUE(client.connect_nonblocking("127.0.0.1", server->port()));
+    constexpr std::uint64_t connection = 1834411;
+    ASSERT_TRUE(client.enqueue_connection_number(connection));
+    ASSERT_TRUE(client.enqueue_join(invite.token, "Private name"));
+    for (unsigned n = 0; n < 100 && observed.empty(); ++n) {
+        client.pump_io();
+        server->pump_and_step();
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_EQ(observed.size(), 1U);
+    EXPECT_EQ(observed.front().number, connection);
+    EXPECT_EQ(observed.front().event, ConnectionEvent::admitted);
+    server.reset();
+    for (unsigned n = 0; n < 100 && client.is_connected(); ++n) {
+        client.pump_io();
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_FALSE(client.is_connected());
+    const auto frame = client.poll_frame();
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->type, kMsgControlGrant);
+    const auto grant = decode_control_grant(frame->body);
+    ASSERT_TRUE(grant);
+    EXPECT_EQ(grant->actorId, 1U);
+    EXPECT_FALSE(client.poll_frame());
+}
+
+TEST(CavernCampaignTransport, ResumeProofExpiresAfterFifteenHostSeconds) {
+    constexpr auto grace = 15 * kWorldTicksPerSecond;
+    for (const auto wait : {grace - 1, grace, grace + 1, grace + 2}) {
+        SessionScheduler scheduler({1, 1}, {.defaultGraceTicks = grace});
+        const auto admitted = scheduler.admit_guest(scheduler.issue_invite().token, "Fixture", 19);
+        ASSERT_TRUE(admitted.grant);
+        const auto grant = *admitted.grant;
+        ASSERT_TRUE(scheduler.mark_disconnected(grant.session));
+        for (GrowthTick tick = 0; tick < wait; ++tick)
+            (void)scheduler.step_host_tick();
+        const auto resumed = scheduler.resume_session(grant.session, grant.resumeProof.token);
+        if (wait <= grace) {
+            ASSERT_EQ(resumed.status, ResumeStatus::resumed);
+            ASSERT_TRUE(resumed.grant);
+            EXPECT_EQ(resumed.grant->actorId, grant.actorId);
+            EXPECT_EQ(scheduler.resume_session(grant.session, grant.resumeProof.token).status,
+                      ResumeStatus::rejected_unauthorized);
+        } else {
+            EXPECT_FALSE(resumed.grant);
+            // At the first expired tick resume itself retires the session.
+            // On the following tick the scheduler has already swept it.
+            EXPECT_EQ(resumed.status, wait == grace + 1
+                                          ? ResumeStatus::rejected_expired_grace
+                                          : ResumeStatus::rejected_permanently_detached);
+        }
+    }
 }
 
 TEST(CavernCampaignClient, StopsOnFocusLossAndResumesTheSameActor) {
@@ -988,6 +1233,66 @@ TEST(CavernCampaign, StrangeMatterTakesOnlyOwnerToUpfallThenHomeThroughPackedWor
     EXPECT_EQ(b.own.life, 2U);
 }
 
+TEST(CavernCampaign, PortalRoutesOnlyTheJumperAndPreservesTravelTimers) {
+    for (bool access : {false, true}) {
+        Drive game;
+        ASSERT_TRUE(game.start(AdmissionMode::accountPipe,
+            AccountProgress{2, 81.375F, {7, Rewards::strangeMatter}}, access));
+        auto &a=game.a;
+        auto &b=game.b;
+        ASSERT_TRUE(game.action(b,Action::choose_discipline,{},1));
+        ASSERT_TRUE(game.until([&] {return a.self() && !a.own.travelPending;},2000));
+        const auto spawn=a.self()->feet;
+        ASSERT_TRUE(game.action(a,Action::travel_orb,{},1));
+        ASSERT_TRUE(game.until([&] {return a.self() && a.shared.area==Area::cave && !a.own.travelPending;},2000));
+        const auto deadline=a.own.bag.saved.matterUntil;
+        ASSERT_TRUE(game.walk({477,24,249},{&a}));
+        ASSERT_TRUE(game.walk({477,24,245},{&a}));
+        const auto forward=aimed({1,0,0});
+        ASSERT_TRUE(a.move({forward,1.F}));
+        ASSERT_TRUE(game.action(a,Action::jump,forward));
+        ASSERT_TRUE(game.until([&] {return a.own.credits || a.shared.area==Area::dimension;},2000));
+        ASSERT_TRUE(a.move({}));
+        EXPECT_EQ(a.own.credits,!access);
+        EXPECT_FALSE(b.own.credits);
+        EXPECT_EQ(b.shared.area,Area::brook);
+        if (access) {
+            ASSERT_EQ(a.shared.area,Area::dimension);
+            ASSERT_TRUE(a.move({aimed({0,0,-1}),1.F}));
+            ASSERT_TRUE(game.until([&] {return a.shared.area==Area::cave && a.self();},2000));
+            EXPECT_LT(length(a.self()->feet-orbs::ledge()),.5F);
+        } else {
+            ASSERT_TRUE(game.action(a,Action::skip_scene));
+            ASSERT_TRUE(game.until([&] {return a.shared.area==Area::brook && a.self();},2000));
+            EXPECT_LT(length(a.self()->feet-spawn),.5F);
+        }
+        EXPECT_EQ(a.own.bag.saved.returnUntil,0U);
+        EXPECT_EQ(a.own.bag.saved.matterUntil,deadline);
+        EXPECT_EQ(a.own.bag.saved.coins,7U);
+        EXPECT_FALSE(a.own.personal.eligible);
+    }
+}
+
+TEST(CavernCampaignWire, RealmAndPrivateCreditsRoundTrip) {
+    PublicView shared{.area=Area::dimension};
+    const auto view=decode_public(encode(shared));
+    ASSERT_TRUE(view);
+    EXPECT_EQ(view->area,Area::dimension);
+    shared.area=static_cast<Area>(4);
+    EXPECT_FALSE(decode_public(encode(shared)));
+    OwnerView owner{.actor=7,.health=1.F,.maximumHealth=1.F};
+    owner.travelPending=owner.credits=true;
+    const auto credits=decode_owner(encode(owner));
+    ASSERT_TRUE(credits);
+    EXPECT_TRUE(credits->travelPending);
+    EXPECT_TRUE(credits->credits);
+    owner.credits=false;
+    const auto ordinary=decode_owner(encode(owner));
+    ASSERT_TRUE(ordinary);
+    EXPECT_TRUE(ordinary->travelPending);
+    EXPECT_FALSE(ordinary->credits);
+}
+
 TEST(CavernCampaignWire, RejectsOutOfRangeAndTrailingIntent) {
     const std::array frames{InputFrame::from(7, {.aim = {1.F, .2F}, .forward = 1.01F, .right = -.5F}, true, false),
                             InputFrame::from(8, {.aim = {1.F, .2F}, .sprint = true, .sweepHeld = true}, false, true)};
@@ -1077,6 +1382,29 @@ TEST(CavernCampaignWire, OwnerViewCarriesHeldTimingAndRejectsBadValues) {
     auto stale = owner;
     stale.held.lastUse->age = wire::maxUseAgeTicks + 1;
     EXPECT_FALSE(decode_owner(encode(stale)));
+
+    owner.held.kind = held_item::potion;
+    owner.heldServings = 1;
+    owner.damageBoostTicks = 120;
+    owner.swordDamageScale = 1.75F;
+    owner.lastHurtTick = 20;
+    owner.lastHurtDamage = 7.F;
+    owner.lastHurtOrigin = Vec3{1.F, 2.F, 3.F};
+    const auto effects = decode_owner(encode(owner));
+    ASSERT_TRUE(effects);
+    EXPECT_EQ(effects->heldServings, owner.heldServings);
+    EXPECT_EQ(effects->damageBoostTicks, 120U);
+    EXPECT_FLOAT_EQ(effects->swordDamageScale, 1.75F);
+    ASSERT_TRUE(effects->lastHurtOrigin);
+    EXPECT_FLOAT_EQ(effects->lastHurtOrigin->y, 2.F);
+    owner.lastHurtTick = 0;
+    EXPECT_FALSE(decode_owner(encode(owner)));
+    owner.lastHurtOrigin.reset();
+    owner.damageBoostTicks = 100000;
+    EXPECT_FALSE(decode_owner(encode(owner)));
+    owner.damageBoostTicks = 0;
+    owner.held.kind = held_item::wand;
+    EXPECT_FALSE(decode_owner(encode(owner)));
 }
 
 TEST(CavernCampaignPresentation, SlashPressCanPrecedeTheEquippedSlotSnapshot) {

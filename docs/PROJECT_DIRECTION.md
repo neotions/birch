@@ -19,6 +19,10 @@ state.
 
 ## Where we are
 
+The [0.7.0 Windows candidate](RELEASE_0_7_0.md) adds Rainwatch Bend to Birch Demo,
+optional graphics profiles, Dangerous Cavern 0.4.9 and BitTitan 0.7.2. See the
+[integration plan](RELEASE_0_7_0_PLAN.md) for ownership and remaining play checks.
+
 The [Between Two Flecks update](DANGEROUS_CAVERN_0_4_8.md) pairs **Birch 0.6.8** with
 **Dangerous Cavern 0.4.8**. Cavern shares terrain, items, combat and UI with
 Birch and has its own launch path. It supports saved solo characters and

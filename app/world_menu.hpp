@@ -16,6 +16,7 @@
 #include <stdexcept>
 
 namespace birch::app {
+using birch_demo::DemoSelection;
 using birch_demo::WorldMode;
 inline std::string_view mode_name(WorldMode mode) {
     switch (mode) {
@@ -126,21 +127,40 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
 }
 
 struct DemoWorldChoice {
+    int shortcut;
     std::optional<WorldMode> legacyMode;
     std::string_view title, detail;
-    bool dangerous{};
-    bool tideglass{};
+    DemoSelection scene = DemoSelection::legacy;
 };
 inline constexpr std::array realmModes{
-    DemoWorldChoice{WorldMode::peaceful, "Peaceful Realm", "Woods, paths and the crossroads"},
-    DemoWorldChoice{WorldMode::xtreme, "XTREME Mode", "Amplified terrain to explore"},
-    DemoWorldChoice{WorldMode::mini, "Mini", "The Cove house and its garden"},
-    DemoWorldChoice{WorldMode::mountainVista, "Mountain Vista", "A deck above a trail into the valley"},
-    DemoWorldChoice{WorldMode::laboratory, "The Laboratory", "A suite of engine test chambers"},
-    DemoWorldChoice{std::nullopt, "Hazardous Realm", "A Peruvian rainforest at night"},
-    DemoWorldChoice{std::nullopt, "Dangerous Realm", "Lights in a cavern full of shadows", true},
-    DemoWorldChoice{std::nullopt, "Tideglass Atoll", "Lagoon, sea arch, lighthouse and glider", false, true},
+    DemoWorldChoice{1, WorldMode::peaceful, "Peaceful Realm", "Woods, paths and the crossroads"},
+    DemoWorldChoice{2, WorldMode::xtreme, "XTREME Mode", "Amplified terrain to explore"},
+    DemoWorldChoice{3, WorldMode::mini, "Mini", "The Cove house and its garden"},
+    DemoWorldChoice{4, WorldMode::mountainVista, "Mountain Vista",
+                    "A deck above a trail into the valley"},
+    DemoWorldChoice{5, WorldMode::laboratory, "The Laboratory", "A suite of engine test chambers"},
+    DemoWorldChoice{6, std::nullopt, "Hazardous Realm", "A Peruvian rainforest at night",
+                    DemoSelection::hazardous},
+    DemoWorldChoice{7, std::nullopt, "Dangerous Realm", "Lights in a cavern full of shadows",
+                    DemoSelection::dangerous},
+    DemoWorldChoice{8, std::nullopt, "Gullrock Light", "Sea grass, gulls and a passing squall",
+                    DemoSelection::gullrock},
+    DemoWorldChoice{9, std::nullopt, "Rainwatch Bend", "Watch a shower cross the oxbow",
+                    DemoSelection::rainwatch},
 };
+inline constexpr int world_shortcut_row(SDL_Scancode key) {
+    if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_9) {
+        const int shortcut = 1 + key - SDL_SCANCODE_1;
+        for (std::size_t i = 0; i < realmModes.size(); ++i)
+            if (realmModes[i].shortcut == shortcut)
+                return static_cast<int>(i);
+    }
+    return -1;
+}
+static_assert(realmModes[static_cast<std::size_t>(world_shortcut_row(SDL_SCANCODE_8))].scene ==
+              DemoSelection::gullrock);
+static_assert(realmModes[static_cast<std::size_t>(world_shortcut_row(SDL_SCANCODE_9))].scene ==
+              DemoSelection::rainwatch);
 inline constexpr float realmStep = 54.F, dialogStep = 36.F;
 inline constexpr int qualityPickerRow = static_cast<int>(realmModes.size());
 inline constexpr int workerPickerRow = qualityPickerRow + 1;
@@ -161,8 +181,8 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
     draw_status_hud(ui, static_cast<float>(renderer.width()), BIRCH_HUD_VERSION);
     const int hovered = menu_hover(layout, renderer);
     for (std::size_t i = 0; i < realmModes.size(); ++i)
-        menu_row(ui, layout, static_cast<int>(i), realmModes[i].title, std::to_string(i + 1),
-                 {}, realmModes[i].detail,
+        menu_row(ui, layout, static_cast<int>(i), realmModes[i].title,
+                 std::to_string(realmModes[i].shortcut), {}, realmModes[i].detail,
                  hovered == static_cast<int>(i) || focused == static_cast<int>(i), i == 0);
     menu_row(ui, layout, qualityPickerRow, "Terrain quality", "Q",
              std::string(terrainQualityNames[quality_index(quality)]),
@@ -173,7 +193,7 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
              "CPU cores for terrain builds", hovered == workerPickerRow ||
                  focused == workerPickerRow);
     menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(pickerRows) * realmStep + 8,
-              "1-8 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
+              "1-9 opens a world   |   Q quality   |   W workers", 1.3F, menuMuted);
     renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
 }
 
@@ -210,8 +230,8 @@ inline std::optional<DemoWorldChoice> choose_mode(Renderer &renderer, Preference
                     index = qualityPickerRow;
                 if (key == SDL_SCANCODE_W)
                     index = workerPickerRow;
-                if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_8)
-                    index = key - SDL_SCANCODE_1;
+                if (const int row = world_shortcut_row(key); row >= 0)
+                    index = row;
                 if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB)
                     focused = (focused + rows +
                                ((key == SDL_SCANCODE_UP ||

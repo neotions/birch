@@ -1,5 +1,5 @@
 # Package the already-built Cavern Windows Release for itch. No upload.
-param([string]$Version='0.4.8.1',[ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
+param([string]$Version='0.4.9',[ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
 $ErrorActionPreference='Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$'){throw 'Expected a numeric game version.'}
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -38,7 +38,16 @@ $manifest=@('[[actions]]','name = "play"','path = "dangerous_cavern.exe"','platf
 $utf8=[Text.UTF8Encoding]::new($false)
 [IO.File]::WriteAllLines((Join-Path $folder '.itch.toml'),$manifest,$utf8)
 $game=@('multiplayer.json','dangerous_cavern.exe','dangerous_cavern_accounts.exe','world-packs/dangerous-cavern.birchpack','world-packs/cavern-vertical.birchpack')
-$required=$game+@('games/dangerous_cavern/art/swallow.png','.itch.toml','README.md','third_party/go/GO-LICENSE.txt','LICENSE','engine/assets/world_items.lua','games/dangerous_cavern/audio/wand-flux.wav','games/dangerous_cavern/audio/wand-ice.wav','games/dangerous_cavern/audio/wand-fire.wav','games/dangerous_cavern/audio/music-town.wav','games/dangerous_cavern/audio/music-town-night.wav','games/dangerous_cavern/audio/music-woods-night.wav','games/dangerous_cavern/audio/music-woods.wav','games/dangerous_cavern/audio/music-dungeon.wav','games/dangerous_cavern/audio/enemy-giant.wav','games/dangerous_cavern/audio/enemy-burrower.wav','games/dangerous_cavern/audio/enemy-spore.wav','games/dangerous_cavern/audio/enemy-shade.wav','games/dangerous_cavern/audio/enemy-lightning.wav','games/dangerous_cavern/audio/player-hurt.wav','games/dangerous_cavern/audio/shell-clack.wav','games/dangerous_cavern/audio/level-up.wav','games/dangerous_cavern/audio/skill-bite.wav','games/dangerous_cavern/audio/skill-reel.wav','games/dangerous_cavern/audio/skill-chop.wav','games/dangerous_cavern/audio/skill-sizzle.wav')
+$required=$game+@('games/dangerous_cavern/art/swallow.png','games/dangerous_cavern/art/dc-strange-shore.png','.itch.toml','README.md','third_party/go/GO-LICENSE.txt','LICENSE','engine/assets/world_items.lua','games/dangerous_cavern/audio/wand-flux.wav','games/dangerous_cavern/audio/wand-ice.wav','games/dangerous_cavern/audio/wand-fire.wav','games/dangerous_cavern/audio/music-town.wav','games/dangerous_cavern/audio/music-town-night.wav','games/dangerous_cavern/audio/music-woods-night.wav','games/dangerous_cavern/audio/music-woods.wav','games/dangerous_cavern/audio/music-dungeon.wav','games/dangerous_cavern/audio/enemy-giant.wav','games/dangerous_cavern/audio/enemy-burrower.wav','games/dangerous_cavern/audio/enemy-spore.wav','games/dangerous_cavern/audio/enemy-shade.wav','games/dangerous_cavern/audio/enemy-lightning.wav','games/dangerous_cavern/audio/player-hurt.wav','games/dangerous_cavern/audio/shell-clack.wav','games/dangerous_cavern/audio/level-up.wav','games/dangerous_cavern/audio/skill-bite.wav','games/dangerous_cavern/audio/skill-reel.wav','games/dangerous_cavern/audio/skill-chop.wav','games/dangerous_cavern/audio/skill-sizzle.wav')
+$shaders=@('scene.vert.spv','scene.frag.spv','scene_world_lighting.frag.spv','scene_shadow.frag.spv',
+    'graphics.vert.spv','graphics.frag.spv','graphics_depth.frag.spv','graphics_filter_depth.frag.spv','scene.metal')
+foreach($shader in $shaders){
+    $path="engine/shaders/$shader"
+    $required+=$path
+    if((Get-FileHash -LiteralPath (Join-Path $folder $path)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root $path)).Hash){
+        throw "Installed shader mismatch: $path"
+    }
+}
 foreach($path in $required){
     if(-not (Test-Path -LiteralPath (Join-Path $folder $path) -PathType Leaf)){throw "Missing installed file: $path"}
 }
@@ -51,11 +60,21 @@ $z=[IO.Compression.ZipFile]::OpenRead($zip)
 try{
     $entries=@($z.Entries | ForEach-Object {$_.FullName.Replace('\','/')})
     foreach($path in $required){if($entries -cnotcontains $path){throw "Missing archive root entry: $path"}}
+    foreach($shader in $shaders){
+        $path="engine/shaders/$shader"
+        $stream=$z.Entries[[array]::IndexOf($entries,$path)].Open()
+        try{
+            if((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root $path)).Hash){
+                throw "Archive shader mismatch: $path"
+            }
+        }finally{$stream.Dispose()}
+    }
     if($entries | Where-Object {$_ -match '(?i)\.(ed25519|key|pem|pending|dcp|pdb|lib|ttf|otf|sqlite3|db|cxx|cpp|hpp)$'}){throw 'Unexpected source, debug file, personal font or profile.'}
     if($entries -match "(?i)(?:^|/)(dangerous_cavern_(host|reports)[.]exe|HOSTING[.]md|reports[.]host)$"){throw "Host-only file in the client package."}
     "Verified $($entries.Count) ZIP entries."
 }finally{$z.Dispose()}
-[IO.File]::WriteAllLines((Join-Path $out 'ITCH-RELEASE.md'),@(
+$notes = if ($BuildLabel) { "$name.md" } else { 'ITCH-RELEASE.md' }
+[IO.File]::WriteAllLines((Join-Path $out $notes),@(
     "# Dangerous Cavern $Version",
     '- Developer: Birch Labs',
     '- Platform: Windows x64',

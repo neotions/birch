@@ -22,7 +22,7 @@ UNIFIED = {
     "on_focus", "on_interaction_input", "draw_aim_feedback", "arrow_glow",
     "show_clouds", "on_audio_update", "update_aim_fov", "update_sword_glow",
     "primary_mouse_button", "draw_offhand_held", "draw_ability_badge",
-    "populate_player_vitals", "draw_death_overlay", "walking_camera_offset",
+    "populate_player_vitals", "draw_death_overlay", "walking_camera_offset", "draw_held_item_panel",
 }
 
 # These adapters feed the same camera, bindings, input and tool implementations
@@ -56,7 +56,7 @@ INPUT_TRANSLATION = {"on_panel_key", "inventory"}
 # because it has no host to talk to; none of these draw or decide anything shown.
 CLIENT_PROTOCOL = {
     "poll", "controls", "move", "act", "predict", "replica", "trace_sample", "describe_slots",
-    "draw_bag", "held", "on_replica_pause_key",
+    "draw_bag", "held", "on_replica_pause_key", "movement_edge",
 }
 
 # Presentation that is STILL duplicated or missing in co-op. Each is real work
@@ -70,7 +70,6 @@ OPEN = {
     "draw_world_fixtures": "remote players and pickups still differ per mode",
     "sample_encounters": "overworld enemies still sampled separately per mode",
     "draw_bag_overlays": "solo only: bag shield line and Dungeon Test help",
-    "draw_held_item_panel": "solo only: held item stats panel",
     "enemy_statuses": "solo only: status effects on enemies",
 }
 

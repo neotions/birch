@@ -1,8 +1,8 @@
 # Rainwatch Bend
 
-**Proposed solo world for Birch Demo** · 14 December 2026 · Working title
+**Solo world for Birch Demo 0.7.0** · 14 December 2026
 
-Based on [Birch 0.6.8 at 04fd841](https://github.com/neotions/birch/commit/04fd8414e3396b72c3cb51e4250df49942940b4d), identical to GitHub `main` when checked. See the [native sky comparisons and weather research](BIRCH_WEATHER_RESEARCH.md). The map, weather cycle and controls below are a plan.
+Choose **9** in the world picker or run `world_playtest.exe --rainwatch-bend`. The [weather research](BIRCH_WEATHER_RESEARCH.md) informed the four-minute cycle. The design and acceptance targets below accompany the [native implementation](../games/birch_demo/rainwatch_bend.cpp).
 
 ## The first four minutes
 
@@ -12,11 +12,13 @@ Walk twelve metres back under the open-sided roof. The drops stop at the eaves. 
 
 **The first view is the demo.** Someone who never moves should see the whole passage. Someone who walks can get ahead of the rain, meet it on the water, or hear it pass over a roof. No quest, instructions, fail state or weather control panel is needed.
 
-| Fair afternoon | Rain bank study |
+| Fair afternoon at entry | Same deck at 120 s |
 | --- | --- |
-| ![Current stepped clouds and warm sun, looking west](images/rainwatch/fair.png) | ![The same viewing direction with grey sky, subdued disk and stratus](images/rainwatch/bank.png) |
+| ![Sun above the river viewed through the gap in the timber railing](images/rainwatch/bend-sun.png) | ![The rain has crossed the oxbow and reached the lookout](images/rainwatch/bend-shower.png) |
+| **Jetty at 90 s** | **Under the roof at 120 s** |
+| ![Drops over the edge of the landing](images/rainwatch/bend-jetty.png) | ![Dry boards inside the shelter, with rain beyond the eaves](images/rainwatch/bend-shelter.png) |
 
-These are native offscreen **sky-only** studies using the current renderer. The lower half will be occupied by the basin. Neither image shows a built level, rain or moving clouds.
+These Windows Vulkan captures show the packed world on Current before the crosswind adjustment. Use `--rainwatch-bend --frames 15 --weather-second 120 --still --capture storm.bmp --audio-off` for the rainy deck. The earlier [fair](images/rainwatch/fair.png) and [overcast](images/rainwatch/bank.png) sky studies remain available.
 
 ## A walk with four places to stop
 
@@ -44,6 +46,8 @@ The horizontal polyline is 303 m. At the [tested level walking speed](../tests/w
 
 Use a fixed **16:45 solar angle** for this world so the westward view keeps its warm backlight. Use four minutes of *active simulation* for one repeatable passage. The sky changes smoothly throughout. A player returning to the picker can start it again. Pause freezes it. Respawning at the deck keeps the current weather.
 
+**Watch the cloud just right of the sun.** It moves left across the lookout view in the first five seconds. The [Rainwatch profile](../games/birch_demo/rainwatch_bend.hpp) moves clouds 9.6 m/s north and 2.8 m/s east while the rain front travels 3 m/s east. Cloud tiles fade out at 3,200 m independently of terrain distance. The sky keeps moving across the four-minute repeat.
+
 | Active time | What the player can observe |
 | --- | --- |
 | 0–12 s | Familiar fair sky, gentle drift, insects and creek. Clean reference view at entry. |
@@ -58,7 +62,7 @@ For a first test, move the leading edge east at **3 m/s** from X = −48 m at en
 
 **Why a moving band matters here.** A switch from dry to rainy everywhere would lose the moment when the jetty is wet and the lookout is dry. A single Birch cloud tile is also wider than this entire world. Use broad changes in the sky above the valley and a finer continuous rain field on the ground.
 
-## Build order and stop conditions
+## Acceptance targets
 
 1. **Walk the dry world.** Add a complete packed world in the native picker, working shortcut **9** and proposed flag `--rainwatch-bend`. Check the view at Standard quality before detailing the forest. Test both directions, real stairs, roof collision, shore exits and the western silhouette. Keep the normal movement, pause, settings, diagnostics and return controls. Hide the bag, action bar and map for this short walk. Keep the player's preferences intact.
 2. **Move the sky.** Add an opt-in native weather sample and drive the current clouds and atmosphere from it. Verify the first view against the fair reference, then watch the whole cycle from a stationary camera. At this stage the clouds must move, the sun must soften and the water must follow the sky. Leave all other worlds on their current path.

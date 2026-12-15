@@ -113,9 +113,10 @@ void Sound::step(const Game &game, bool paused) {
     mixer_.publish(snapshot, levels);
     if (paused)
         return;
-    const auto emit = [&](GameSoundId cue, float strength, std::optional<Vec3> source = {}) {
+    const auto emit = [&](GameSoundId cue, float strength, std::optional<Vec3> source = {},
+                          std::optional<std::uint64_t> contact = {}) {
         mixer_.enqueue({.session = session_,
-                        .tick = tick,
+                        .tick = contact.value_or(tick),
                         .position = source.value_or(p.feet),
                         .cue = cue ? SoundCue::none : SoundCue::hitConfirm,
                         .strength = strength,
@@ -164,8 +165,10 @@ void Sound::step(const Game &game, bool paused) {
         emit(armor, .63F);
     if (events.incoming)
         emit(incoming, .73F, events.hostilePort);
-    if (events.hit)
-        emit(0, .71F);
+    // The published count selects the fresh prefix of the newest-first owner
+    // history. Queue in contact order and retain each authoritative tick.
+    for (unsigned hit = events.hit; hit > 0; --hit)
+        emit(0, .71F, {}, static_cast<std::uint64_t>(p.hits.ticks[hit - 1]));
     if (events.reload)
         emit(reload, .65F);
     if (events.advance)

@@ -1068,8 +1068,9 @@ WorldPlay::ResidentPose WorldPlay::resident_pose(const SceneResident &item) cons
         // These short paths stay in the home column. Clock-driven progress
         // lets an evicted actor resume its route with a fresh resident handle.
         const auto leg = item.travelTicks + item.pauseTicks;
-        const bool returning = (tick_ / leg) % 2 != 0;
-        const auto elapsed = static_cast<float>(tick_ % leg);
+        const auto residentTick = residentTick_.value_or(tick_);
+        const bool returning = (residentTick / leg) % 2 != 0;
+        const auto elapsed = static_cast<float>(residentTick % leg);
         const auto delta = plant_feet(item.destination) - point;
         auto progress=std::clamp((elapsed-item.pauseTicks)/item.travelTicks,0.F,1.F);
         float along=returning ? 1.F-progress:progress;

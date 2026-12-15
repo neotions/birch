@@ -20,6 +20,59 @@ using namespace birch;
 namespace kw = dangerous_cavern::knockwater;
 using namespace std::chrono_literals;
 
+TEST(Knockwater, HartHeadAndAntlersFollowTheVisibleWindupAndCharge) {
+    const EntityHandle id{7, 1};
+    for (const auto state : {std::pair{kw::prowl, 0.F}, std::pair{kw::loadRush, .33F},
+                             std::pair{kw::rush, .5F}, std::pair{kw::recover, .62F}, std::pair{kw::sweep, .5F}}) {
+        const auto [action, progress] = state;
+        const auto pose = kw::HartPose::sample(action, progress, .3F);
+        std::vector<HitBox> boxes;
+        kw::append_hit_regions(boxes, id, kw::Species::hart, {}, {1.F, 0.F, 0.F}, action, progress, .3F);
+        const auto nose = pose.head + pose.noseOffset;
+        const auto contact = cast_point(nose + Vec3{.19F, 0.F, 0.F}, nose, HitTime::snapshot, {}, boxes);
+        EXPECT_EQ(contact.status, HitStatus::target);
+        EXPECT_EQ(contact.entity, id);
+        EXPECT_EQ(contact.region, 3U);
+
+        const auto branch = pose.antlers(-1.F)[2].to;
+        const auto antler = cast_point(branch - Vec3{0.F, 0.F, .24F}, branch, HitTime::snapshot, {}, boxes);
+        EXPECT_EQ(antler.status, HitStatus::blocked);
+        EXPECT_EQ(antler.entity, id);
+        EXPECT_EQ(antler.region, 2U);
+
+        // The old wide torso box counted a bolt alongside the visible flank.
+        EXPECT_EQ(cast_point({1.F, pose.back, .8F}, {-1.F, pose.back, .8F}, HitTime::snapshot, {}, boxes).status,
+                  HitStatus::clear);
+    }
+}
+
+TEST(Knockwater, HartContactFollowsTheDroppedHeadAndLeavesRoomToDodge) {
+    const auto raised = kw::HartPose::sample(kw::prowl, 0.F, 0.F);
+    const auto charge = kw::HartPose::sample(kw::rush, .5F, 0.F);
+    const auto sweep = kw::HartPose::sample(kw::sweep, .5F, 0.F);
+    EXPECT_FALSE(kw::hart_contact(raised, false, {1.65F, 0.F, 0.F}));
+    EXPECT_TRUE(kw::hart_contact(charge, true, {2.F, 0.F, 0.F}));
+    EXPECT_FALSE(kw::hart_contact(charge, true, {.45F, 0.F, 1.2F}));
+    EXPECT_TRUE(kw::hart_contact(sweep, false, {2.F, 0.F, -.63F}));
+    EXPECT_FALSE(kw::hart_contact(sweep, false, {2.F, 0.F, .63F}));
+    EXPECT_FALSE(kw::hart_contact(sweep, false, {2.F, 2.1F, -.63F}));
+}
+
+TEST(CavernProgression, CumulativeCurveIsInclusiveAtEveryPaidLevel) {
+    using namespace dangerous_cavern;
+    constexpr std::array costs{166.F, 236.F, 340.F, 480.F, 660.F, 860.F, 1060.F, 1260.F, 1460.F};
+    float total = 0.F;
+    for (std::size_t i = 0; i < costs.size(); ++i) {
+        total += costs[i];
+        EXPECT_EQ(levelThresholds[i + 1U], total);
+        EXPECT_EQ(progression(std::nextafter(total, 0.F)).level, i + 1U);
+        EXPECT_EQ(progression(total).level, i + 2U);
+        EXPECT_EQ(progression(std::nextafter(total, experienceRange.maximum)).level, i + 2U);
+    }
+    EXPECT_EQ(progression(-1.F).level, 1U);
+    EXPECT_EQ(progression(experienceRange.maximum).level, 10U);
+}
+
 ColumnRuntimeConfig hunt_config() {
     ColumnRuntimeConfig cfg;
     cfg.column_bytes = 48U * 1024U * 1024U;

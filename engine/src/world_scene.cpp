@@ -47,6 +47,8 @@ WorldDefinition::WorldDefinition(std::shared_ptr<const WorldSceneProvider> provi
         throw std::invalid_argument("native scene fixed solar hour must be in [0, 24)");
     if (!atmosphere_lighting().valid())
         throw std::invalid_argument("native scene atmosphere gains must be finite and in [0, 4]");
+    if (const auto weather = weather_profile(); weather && !weather->valid())
+        throw std::invalid_argument("invalid weather profile");
 }
 
 const std::array<std::array<Vec3, 6>, 2> &WorldSceneProvider::plant_positions() const noexcept {
@@ -80,6 +82,7 @@ std::optional<CellCoord> WorldDefinition::plant_owner(CellCoord cell, MaterialId
 
 std::size_t BuiltColumn::storage_bytes() const noexcept {
     auto bytes = sizeof(BuiltColumn) + chunks.capacity() * sizeof(Chunk) +
+                 rainStops.capacity() * sizeof(std::int32_t) +
                  sections.capacity() * sizeof(SectionMesh) + plants.capacity() * sizeof(ScenePlant);
     for (const auto &chunk : chunks)
         bytes += chunk.storageBytes();
@@ -185,8 +188,9 @@ BuiltColumn WorldSceneProvider::compile_column(ColumnCoord column, std::size_t b
         if (!liveRoots.empty())
             decorate_packed_section(mesh, liveRoots, [&](CellCoord c, MaterialId id){return tint(f,c,id);}, budget);
     };
-    return detail::compile_column(column, height, height, deep, maxPlants,
-                                  palette, snapshot, byteLimit, fill, tint, decorate, water_motion() ? this : nullptr);
+    return detail::compile_column(column, height, height, deep, maxPlants, palette, snapshot,
+                                  byteLimit, fill, tint, decorate, water_motion() ? this : nullptr,
+                                  weather_profile().has_value());
 }
 
 BuiltColumn build_column(const WorldDefinition &world, ColumnCoord column, std::size_t byteLimit,

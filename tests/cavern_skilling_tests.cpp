@@ -191,6 +191,10 @@ TEST(CavernSkilling, CookingCommitsIngredientsAndPortionsTogether) {
     ASSERT_TRUE(input(play, actor, p, Input::press, {}));
     EXPECT_TRUE(w.held);
     EXPECT_EQ(quantity(play, actor, Supply::silverfin), 2U);
+    ASSERT_TRUE(input(play, actor, p, Input::cancel, {})); // The co-op Bag releases controls.
+    EXPECT_EQ(w.mode, Work::pan);
+    EXPECT_TRUE(w.held);
+    EXPECT_EQ(quantity(play, actor, Supply::pan), cap - 1U);
     EXPECT_FALSE(discard(play, actor, p, supplyCount));
     EXPECT_TRUE(discard_one(play, actor, p, slot(Supply::pan)));
     ASSERT_TRUE(input(play, actor, p, Input::press, {}));
@@ -201,6 +205,17 @@ TEST(CavernSkilling, CookingCommitsIngredientsAndPortionsTogether) {
     EXPECT_EQ(p.saved.skills.xp(Skill::cooking), 140U);
     EXPECT_FALSE(input(play, actor, p, Input::press, {}));
     EXPECT_EQ(p.saved.skills.xp(Skill::cooking), 140U);
+
+    ASSERT_TRUE(discard_one(play, actor, p, slot(Supply::pan)));
+    ASSERT_TRUE(choose_ingredient(play, actor, p, slot(Supply::trout)));
+    station(play, actor, p, 5);
+    w.heat = panGold;
+    ASSERT_TRUE(input(play, actor, p, Input::press, {}));
+    w.heat = .39F; // Ordinary portions use the same name as the Bag result.
+    ASSERT_TRUE(input(play, actor, p, Input::press, {}));
+    EXPECT_EQ(quantity(play, actor, Supply::trout), 0U);
+    EXPECT_EQ(quantity(play, actor, Supply::pan), cap);
+    EXPECT_NE(p.message.find("Pan fish added to the Bag"), std::string::npos);
 }
 
 TEST(CavernSkilling, SmokingRequiresSuppliesAndCommitsTheBatchOnce) {

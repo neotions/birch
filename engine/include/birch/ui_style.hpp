@@ -25,12 +25,18 @@ inline float bounded_fraction(float current, float maximum) {
     return std::clamp(current / maximum, 0.F, 1.F);
 }
 
+// The track and its fill share a silhouette. The optional one-pixel rim sits
+// outside the measured width so it never changes the indicated amount.
+inline void hud_meter(DrawList &draw, float x, float y, float width, float height,
+                      float fraction, Color track, Color fill, bool rounded);
+
 // Value hierarchy can be reused by games without adopting a demo's palette.
 struct ValueStyle {
     DrawList::TextStyle face = DrawList::TextStyle::modern;
     Color label{.79F,.79F,.79F,1.F}, value{.97F,.97F,.97F,1.F}, unit{.73F,.73F,.73F,1.F};
     float label_scale{1.46F}, value_scale{2.16F}, unit_scale{1.42F};
     float scale{1.F}, bar_height{5.F};
+    bool rounded{};
 };
 
 inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::string_view label,
@@ -61,10 +67,8 @@ inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::str
     ui.text(x + width - unitWidth, baseline, unit, unitScale, style.unit);
     const auto barY = y + std::round(21.F * style.scale);
     const auto barHeight = std::round(style.bar_height * style.scale);
-    ui.rect(x, barY, width, barHeight, panelInset);
-    const auto filled = width * bounded_fraction(current, maximum);
-    if (filled > 0.F)
-        ui.rect(x, barY, filled, barHeight, fill);
+    hud_meter(ui, x, barY, width, barHeight, bounded_fraction(current, maximum), panelInset,
+              fill, style.rounded);
     ui.text_style = previous;
 }
 
@@ -104,6 +108,20 @@ inline void hud_rounded_fill(DrawList &ui, float x, float y, float w, float h, f
             previous = next;
         }
     }
+}
+
+inline void hud_meter(DrawList &draw, float x, float y, float width, float height,
+                      float fraction, Color track, Color fill, bool rounded) {
+    if (!(width > 0.F && height > 0.F))
+        return;
+    const float radius = rounded ? height * .5F : 0.F;
+    if (rounded)
+        hud_rounded_fill(draw, x - 1.F, y - 1.F, width + 2.F, height + 2.F, radius + 1.F, panelBorder);
+    hud_rounded_fill(draw, x, y, width, height, radius, track);
+    const float filled = width * bounded_fraction(fraction, 1.F);
+    // A sliver narrower than the cap must also shrink vertically to stay inside it.
+    const float h = rounded ? std::min(height, filled) : height;
+    hud_rounded_fill(draw, x, y + (height - h) * .5F, filled, h, radius, fill);
 }
 
 inline void hud_card(DrawList &ui, float x, float y, float w, float h) {

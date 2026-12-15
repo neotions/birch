@@ -11,6 +11,10 @@ layout(set=2,binding=1) uniform sampler2DArray voxelTiles;
 layout(location=5) flat in int vVoxelLayer;
 #endif
 
+#ifdef BIRCH_SUN_SHADOWS
+layout(set=2,binding=2) uniform sampler2DShadow shadowDepth;
+#endif
+
 #ifdef BIRCH_ATMOSPHERE
 #ifdef BIRCH_WEBGL
 uniform vec4 atSun, atHorizon, atZenith, atKey, atAmbient;
@@ -21,12 +25,20 @@ layout(set=3,binding=0) uniform Atmosphere {
     vec4 spotPosition, spotAxis, spotColor;
     vec4 movingPosition, movingColor;
     vec4 haze, surfaceParams, roof[16];
+    vec4 surfaceStyle, graphicsEffects;
+#ifdef BIRCH_SUN_SHADOWS
+    mat4 shadowVP;
+#endif
 };
 #endif
 #endif
 
 #if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
-vec3 pointDiffuse(vec3 normal, vec4 light, vec3 tint) {
+float bandDirect(float light) {
+    return mix(light, floor(light * 4.0 + 0.5) * 0.25, graphicsEffects.x);
+}
+
+vec3 pointDiffuse(vec3 normal, vec4 light, vec3 tint, bool allowHaze) {
     if (light.w <= 0.0) return vec3(0.0);
     vec3 delta = light.xyz - vWorld;
     float d2 = dot(delta, delta);
@@ -34,7 +46,7 @@ vec3 pointDiffuse(vec3 normal, vec4 light, vec3 tint) {
     if (d2 >= support) return vec3(0.0);
     float falloff = 1.0 - d2 / support;
     float facing = dot(normal, delta * inversesqrt(max(d2, 0.0001)));
-    if (haze.w <= 0.0)
+    if (!allowHaze || haze.w <= 0.0)
         return tint * falloff * falloff * max(0.0, facing);
     // Low-angle scattering and a short halo in the air around a visible
     // fixture. A light behind a closer fragment contributes no halo.
@@ -51,6 +63,26 @@ vec3 pointDiffuse(vec3 normal, vec4 light, vec3 tint) {
 const vec3 horizon = vec3(0.66, 0.82, 0.83);
 const vec3 zenith = vec3(0.20, 0.49, 0.72);
 const vec3 sunDirection = vec3(-0.431, 0.861, -0.267);
+
+#ifdef BIRCH_SUN_SHADOWS
+float directVisibility(vec3 normal, vec3 sunDirection) {
+    float light = max(0.0, dot(normal, sunDirection));
+    if (light <= 0.0) return 1.0;
+    vec3 ndc = (shadowVP * vec4(vWorld + normal * 0.04, 1.0)).xyz;
+    float edge = max(abs(ndc.x), abs(ndc.y));
+    if (edge >= 1.0 || ndc.z <= 0.0 || ndc.z >= 1.0) return 1.0;
+    float fade = (1.0 - smoothstep(0.78, 1.0, edge)) * smoothstep(0.0, 0.06, ndc.z) *
+                 (1.0 - smoothstep(0.94, 1.0, ndc.z));
+    vec2 uv = ndc.xy * vec2(0.5, -0.5) + 0.5;
+    vec2 stepSize = 0.85 / vec2(textureSize(shadowDepth, 0));
+    float z = ndc.z - (0.00025 + 0.00060 * (1.0 - light));
+    float visibility = 0.0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+            visibility += texture(shadowDepth, vec3(uv + vec2(x,y) * stepSize, z));
+    return mix(1.0, visibility / 9.0, graphicsEffects.y * fade);
+}
+#endif
 
 float lattice(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -159,6 +191,14 @@ vec3 surfaceLight(vec3 world, vec4 lamp, vec3 tint) {
     return tint * (0.11 * energy * energy);
 }
 
+vec3 portableSurfaceLight(vec3 world) {
+    vec3 light = vec3(0.0);
+    for (int i = 0; i < int(surfaceParams.z); ++i)
+        if (lightColor[i].w > 0.0)
+            light += surfaceLight(world, lightPosition[i], lightColor[i].rgb);
+    return light;
+}
+
 vec4 movingWater(vec3 world, vec3 eye, vec3 face, vec4 tint, bool interior, float shelter) {
     float seconds = surfaceParams.y;
     bool curtain = face.y < 0.0;
@@ -166,6 +206,8 @@ vec4 movingWater(vec3 world, vec3 eye, vec3 face, vec4 tint, bool interior, floa
     if (interior)
         for (int i = 0; i < int(surfaceParams.z); ++i)
             light += surfaceLight(world, lightPosition[i], lightColor[i].rgb);
+    if (!interior && graphicsEffects.w > 0.0)
+        light += portableSurfaceLight(world);
     if (movingPosition.w > 0.0)
         light += surfaceLight(world, movingPosition, movingColor.rgb);
     if (spotPosition.w > 0.0) {
@@ -270,12 +312,24 @@ void main() {
     // alpha is at most 254/255, below this cutoff.
     if (vColor.a < 0.998 && vNormal.y > 0.9) {
         vec4 surface = water(vWorld.xz, vToEye, vColor);
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+        if (graphicsEffects.w > 0.0)
+            surface.rgb += portableSurfaceLight(vWorld);
+#endif
         outColor = vec4(mix(surface.rgb, atmosphericFog, fog), surface.a);
         return;
     }
 
     vec3 n = normalize(vNormal + vec3(0.0001));
     float sunlight = max(dot(n, sunDirection), 0.0);
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+    if (graphicsEffects.x > 0.0) sunlight = bandDirect(sunlight);
+#endif
+#ifdef BIRCH_SUN_SHADOWS
+    bool receivesSun = !interior || surfaceParams.w > 0.0;
+    if (receivesSun && graphicsEffects.z == 0.0 && sunlight > 0.0)
+        sunlight *= directVisibility(n, sunDirection);
+#endif
     float openness = 0.5 + 0.5 * n.y;
     vec3 ambient = mix(vec3(0.65, 0.69, 0.76), vec3(0.78, 0.81, 0.83), openness);
     vec3 direct = vec3(0.25, 0.21, 0.15) * sunlight;
@@ -293,8 +347,16 @@ void main() {
 #endif
 #ifdef BIRCH_ATMOSPHERE
     if (atSun.a > 0.0) {
+        float sunlightAtTime = max(dot(n, atSun.xyz), 0.0);
+#ifndef BIRCH_WEBGL
+        if (graphicsEffects.x > 0.0) sunlightAtTime = bandDirect(sunlightAtTime);
+#endif
+#ifdef BIRCH_SUN_SHADOWS
+        if (receivesSun && graphicsEffects.z > 0.0 && sunlightAtTime > 0.0)
+            sunlightAtTime *= directVisibility(n, atSun.xyz);
+#endif
         vec3 local = atAmbient.rgb * mix(0.57, 1.0, openness) +
-                     atKey.rgb * max(dot(n, atSun.xyz), 0.0);
+                     atKey.rgb * sunlightAtTime;
         ambient = mix(ambient + direct, displayColor(local), atSun.a);
         direct = vec3(0.0);
     }
@@ -307,13 +369,18 @@ void main() {
         base *= mix(vec3(1.0), mix(vec3(0.91, 0.95, 0.92), vec3(1.13, 1.10, 0.96), variation), green);
     }
     float grey = dot(base, vec3(0.2126, 0.7152, 0.0722));
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+    if (surfaceStyle.x != 1.10)
+        base = clamp(mix(vec3(grey), base, surfaceStyle.x), 0.0, 1.0);
+    else
+#endif
     base = clamp(mix(vec3(grey), base, 1.10), 0.0, 1.0);
     vec3 lit = base * (ambient + direct);
 #if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
     if (interior) {
         vec3 light = vec3(volumeMax.w);
         for (int i = 0; i < int(surfaceParams.z); ++i)
-            light += pointDiffuse(n, lightPosition[i], lightColor[i].rgb);
+            light += pointDiffuse(n, lightPosition[i], lightColor[i].rgb, true);
         if (haze.w > 0.0) {
             // Diffuse wrap toward open faces, preserving baked creases.
             light *= 0.82 + 0.18 * openness;
@@ -327,18 +394,34 @@ void main() {
             lit = displayColor(base * base * light);
         }
     }
+    if (!interior && graphicsEffects.w > 0.0) {
+        vec3 extra = vec3(0.0);
+        for (int i = 0; i < int(surfaceParams.z); ++i)
+            if (lightColor[i].w > 0.0)
+                extra += pointDiffuse(n, lightPosition[i], lightColor[i].rgb, false);
+        if (any(notEqual(extra, vec3(0.0))))
+            lit = displayColor(lit * lit + base * base * extra);
+    }
 #endif
 #if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
     if (movingPosition.w > 0.0) {
-        vec3 extra = pointDiffuse(n, movingPosition, movingColor.rgb);
+        vec3 extra = pointDiffuse(n, movingPosition, movingColor.rgb, true);
         lit = displayColor(lit * lit + base * base * extra);
     }
     if (spotPosition.w > 0.0) {
         vec3 beam = vWorld - spotPosition.xyz;
         float facing = dot(beam * inversesqrt(max(dot(beam, beam), 0.0001)), spotAxis.xyz);
-        vec3 extra = pointDiffuse(n, spotPosition, spotColor.rgb) *
+        vec3 extra = pointDiffuse(n, spotPosition, spotColor.rgb, true) *
                      smoothstep(spotAxis.w, spotColor.w, facing);
         lit = displayColor(lit * lit + base * base * extra);
+    }
+#endif
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+    if (any(notEqual(surfaceStyle.yzw, vec3(0.0)))) {
+        float brightness = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+        float warmth = mix(surfaceStyle.y, surfaceStyle.z, clamp(2.0 * brightness - 0.5, 0.0, 1.0));
+        vec3 c = clamp(lit, 0.0, 1.0);
+        lit += c * (1.0 - c) * (surfaceStyle.w + warmth * vec3(1.0, -0.2, -1.0));
     }
 #endif
     outColor = vec4(mix(lit, atmosphericFog, fog), vColor.a);

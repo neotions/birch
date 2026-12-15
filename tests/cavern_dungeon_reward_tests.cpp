@@ -1,4 +1,6 @@
-#include "../games/dangerous_cavern/dungeon_items.hpp"
+#include "../games/dangerous_cavern/dungeon_test.hpp"
+#include "../games/dangerous_cavern/upfall.hpp"
+#include "../games/dangerous_cavern/strange_dimension.hpp"
 #include "../games/dangerous_cavern/aim_feedback.hpp"
 #include "../games/dangerous_cavern/trail_rewards.hpp"
 #include "../games/dangerous_cavern/quest_rules.hpp"
@@ -397,6 +399,184 @@ TEST(TrailRewards, BetweenTwoFlecksIsPersonalAndDoesNotConsumeTheDrop) {
     EXPECT_FALSE(bag.saved.valid());
 }
 
+TEST(Upfall, TestWeaponsDefaultToFullAndOnlyGrantSelections) {
+    dungeon_test::Options options;
+    std::vector<std::string_view> kit;
+    const auto grant = [&](std::string_view id) { kit.push_back(id); };
+    EXPECT_FALSE(options.portal);
+    EXPECT_TRUE(options.all());
+    EXPECT_EQ(options.grant_kit(Discipline::melee, grant), 4U);
+    EXPECT_EQ(kit.size(), 10U);
+    options.selected.fill(false);
+    kit.clear();
+    EXPECT_EQ(options.grant_kit(Discipline::magic, grant), 5U);
+    EXPECT_EQ(kit.size(), 3U);
+    options.selected[4] = options.selected[6] = true;
+    kit.clear();
+    EXPECT_EQ(options.grant_kit(Discipline::ranged, grant), 1U);
+    ASSERT_EQ(kit.size(), 5U);
+    EXPECT_EQ(kit[3], dungeonWeaponIds[1]);
+    EXPECT_EQ(kit[4], dungeonWeaponIds[3]);
+}
+
+TEST(Upfall, CrossingRequiresAForwardJumpAndChecksOnlyNormalPlay) {
+    using enum upfall::Crossing;
+    EXPECT_EQ(upfall::route(false, false), credits);
+    EXPECT_EQ(upfall::route(false, true), dimension);
+    EXPECT_EQ(upfall::route(true, false), dimension);
+    EXPECT_EQ(upfall::route(true, true), dimension);
+    const auto cross = [](bool open, bool walk, float z, float direction) {
+        upfall::Jump jump;
+        for (int i = -3; i <= 3; ++i)
+            if (jump.step({478.63F + .06F * i * direction, 24.F + .04F * (i + 3), z},
+                          walk || i == -3, open))
+                return true;
+        return false;
+    };
+    EXPECT_TRUE(cross(true, false, 245, 1));
+    EXPECT_FALSE(cross(true, true, 245, 1));
+    EXPECT_FALSE(cross(false, false, 245, 1));
+    EXPECT_FALSE(cross(true, false, 245, -1));
+    EXPECT_FALSE(cross(true, false, 249, 1));
+}
+
+TEST(Upfall, CreditsUseTheOriginalSpawnEvenWithACaveReturnPosition) {
+    const auto credits = SoloTrip::from(1, {}, upfall::Crossing::credits);
+    EXPECT_EQ(credits.destination, 0U);
+    EXPECT_EQ(credits.landing, SoloTrip::Landing::spawn);
+    EXPECT_EQ(SoloTrip::from(1, {}, {}).landing, SoloTrip::Landing::resume);
+    EXPECT_EQ(SoloTrip::from(1, {}, upfall::Crossing::dimension).destination, 2U);
+    EXPECT_EQ(SoloTrip::from(2, {}, upfall::Crossing::returnBank).landing, SoloTrip::Landing::bank);
+    EXPECT_EQ(SoloTrip::from(2, orbs::Kind::home, {}).destination, 0U);
+    EXPECT_EQ(SoloTrip::from(2, orbs::Kind::matter, {}).destination, 1U);
+}
+
+TEST(Upfall, ColdStartReservesBothEntranceAndBankAtStandardDetail) {
+    auto tuning = test_tuning();
+    tuning.radii.prefetch = 4;
+    tuning.radii.retain = 6;
+    auto pack = kw::load_pack(std::filesystem::path{BIRCH_CAVERN_DUNGEON_TEST_PACK});
+    EXPECT_EQ(pack.plant_capacity(), 0U);
+    EXPECT_FALSE(pack.residents().empty());
+    // ColdArrival streams the saved pose as an additional observer.
+    WorldPlay cave{std::move(pack), nullptr, tuning, {}, kw::bounds, std::nullopt, 1U};
+    ASSERT_TRUE(settle(cave));
+    ASSERT_TRUE(prepare_solo_landing(cave, SoloTrip::Landing::bank, [] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }));
+    EXPECT_LT(length(cave.position() - orbs::ledge()), .2F);
+}
+
+TEST(Upfall, ActualMotorCanJumpFromSubmergedStepAndReturnThroughLight) {
+    WorldPlay cave{kw::load_pack(std::filesystem::path{BIRCH_CAVERN_DUNGEON_TEST_PACK}),
+                   nullptr,
+                   test_tuning(),
+                   {},
+                   kw::bounds};
+    cave.teleport(orbs::ledge());
+    ASSERT_TRUE(settle(cave));
+    upfall::Jump jump;
+    // Walk from the exact test spawn to the shallow step. No teleport,
+    // passage interaction or completed hunt is needed to reach the jump.
+    for (const auto target : {Vec3{477, 24, 249}, Vec3{477, 24, 245}}) {
+        for (int i = 0; i < 360; ++i) {
+            auto delta = target - cave.position();
+            delta.y = 0;
+            if (length(delta) < .22F)
+                break;
+            cave.tick({normalized(delta)});
+            ASSERT_FALSE(jump.step(cave.position(), cave.grounded(), true));
+        }
+        ASSERT_LT(length(target - cave.position()), .7F)
+            << cave.position().x << " " << cave.position().z;
+    }
+    bool crossed = false;
+    for (int i = 0; i < 180; ++i) {
+        cave.tick({i < 40 ? Vec3{} : Vec3{1, 0, 0}, i == 46});
+        if (jump.step(cave.position(), cave.grounded(), true)) {
+            crossed = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(crossed) << cave.position().x << " " << cave.position().y;
+    WorldPlay shore{dimension::world(), nullptr, test_tuning(), {}, dimension::extent};
+    ASSERT_TRUE(settle(shore));
+    brook::register_supplies(cave);
+    brook::register_supplies(shore);
+    ASSERT_TRUE(cave.grant_world_item(brook::supply(brook::Supply::timber).id));
+    using birch_demo::DangerousItems;
+    const DangerousItems caveItems{cave, DangerousItems::Placements{}, {},   {},
+                                   true, dungeonWeaponVariants,        false};
+    const DangerousItems shoreItems{shore, DangerousItems::Placements{}, {},   {},
+                                    true,  dungeonWeaponVariants,        false};
+    dungeon_test::Options options;
+    options.selected.fill(false);
+    options.selected.back() = true;
+    EXPECT_EQ(options.grant_kit(Discipline::magic,
+                                [&](auto id) { EXPECT_TRUE(cave.grant_world_item(id)); }),
+              9U);
+    const auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+    ASSERT_TRUE(prepare_solo_landing(shore, SoloTrip::Landing::spawn, wait));
+    ASSERT_EQ(cave.transfer_player_to(shore), PlayerTransferResult::success);
+    EXPECT_LT(length(shore.position() - dimension::landing), .2F);
+    EXPECT_TRUE(shoreItems.request_for_slot(shore, 9));
+    EXPECT_FALSE(shoreItems.request_for_slot(shore, 2));
+    EXPECT_EQ(brook::quantity(shore, shore.player_handle(), brook::Supply::timber), 1U);
+    EXPECT_FALSE(dimension::returning(shore.position()));
+    for (int i = 0; i < 240 && !dimension::returning(shore.position()); ++i)
+        shore.tick({{0, 0, -1}});
+    ASSERT_TRUE(dimension::returning(shore.position()));
+    ASSERT_TRUE(prepare_solo_landing(cave, SoloTrip::Landing::bank, wait));
+    ASSERT_EQ(shore.transfer_player_to(cave), PlayerTransferResult::success);
+    EXPECT_LT(length(cave.position() - orbs::ledge()), .28F);
+    EXPECT_TRUE(caveItems.request_for_slot(cave, 9));
+    EXPECT_FALSE(caveItems.request_for_slot(cave, 2));
+    EXPECT_EQ(brook::quantity(cave, cave.player_handle(), brook::Supply::timber), 1U);
+}
+
+TEST(Upfall, ShoreHasContinuousFootingAndHeadroom) {
+    dimension::Shore shore;
+    int y = 24;
+    for (int z = 30; z <= 210; ++z) {
+        const auto ground = shore.ground_height(127, z);
+        ASSERT_LE(std::abs(ground - y), 1) << z;
+        y = ground;
+        for (int x = 126; x <= 128; ++x) {
+            ASSERT_NE(shore.material({x, y - 1, z}), 0) << z;
+            for (int dy = 0; dy < 6; ++dy)
+                ASSERT_EQ(shore.material({x, y + dy, z}), 0) << z;
+        }
+    }
+}
+
+TEST(Upfall, ShorePlantsHaveRootsAndTheReturnLightIsOpen) {
+    dimension::Shore shore;
+    for (int x = 121; x <= 133; ++x)
+        for (int y = 24; y <= 42; ++y)
+            ASSERT_EQ(shore.material({x, y, 30}), 0);
+    std::array<MaterialId, 128> cells{};
+    int trees = 0;
+    for (int x = 0; x < 256; ++x) {
+        for (int z = 0; z < 256; ++z) {
+            const auto sample = shore.sample_column(x, z, cells);
+            if (!sample.plant) continue;
+            const auto root = sample.plant->root;
+            ASSERT_EQ(shore.plant_owner(root, shore.material(root)), root);
+            EXPECT_GT(root.y, shore.ground_height(x, z));
+            EXPECT_TRUE(shore.materials()[shore.material({x, root.y + 1, z})].solid);
+            ++trees;
+        }
+    }
+    EXPECT_EQ(trees, 3);
+    ASSERT_FALSE(shore.residents().empty());
+    for (const auto &fern : shore.residents()) {
+        const auto [x, y, z] = fern.home;
+        EXPECT_TRUE(fern.plant);
+        EXPECT_TRUE(shore.materials()[shore.material({x, y - 1, z})].solid);
+        EXPECT_EQ(shore.material(fern.home), 0) << x << ", " << z;
+    }
+}
+
 TEST(TrailRewards, StrangeMatterAllFiveLandingsAndTheUnclearedWayHomeAreSafe) {
     ExpeditionFixture run;
     auto &play = run.play;
@@ -424,12 +604,12 @@ TEST(TrailRewards, StrangeMatterThenHomeDoesNotTurnTheCaveMouthIntoAPortal) {
     const auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
     ASSERT_TRUE(settle(cave));
     ASSERT_TRUE(settle(brook));
-    ASSERT_TRUE(prepare_solo_landing(cave, true, orbs::Kind::matter, wait));
+    ASSERT_TRUE(prepare_solo_landing(cave, SoloTrip::Landing::bank, wait));
     ASSERT_LT(length(cave.position() - orbs::ledge()), .28F);
-    ASSERT_TRUE(prepare_solo_landing(brook, false, orbs::Kind::home, wait));
+    ASSERT_TRUE(prepare_solo_landing(brook, SoloTrip::Landing::spawn, wait));
     ASSERT_EQ(cave.transfer_player_to(brook), PlayerTransferResult::success);
     EXPECT_LT(length(brook.position() - brook.definition().spawn()), .28F);
-    ASSERT_TRUE(prepare_solo_landing(cave, true, std::nullopt, wait));
+    ASSERT_TRUE(prepare_solo_landing(cave, SoloTrip::Landing::spawn, wait));
     ASSERT_EQ(brook.transfer_player_to(cave), PlayerTransferResult::success);
     EXPECT_LT(length(cave.position() - kw::spawn), .28F);
 }

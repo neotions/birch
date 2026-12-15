@@ -98,6 +98,7 @@ struct FloatingNumber {
 struct CastBar {
     Color fill{.79F, .59F, .34F, 1.F}, surface{.055F, .05F, .045F, .94F};
     DrawList::TextStyle face = DrawList::TextStyle::modern;
+    bool rounded{};
     // Cast intervals are half-open; rendering between ticks never commits the action.
     [[nodiscard]] static std::optional<float> progress(std::uint64_t tick, float subTick,
                                                        std::uint64_t started,
@@ -131,8 +132,9 @@ struct HeldItemPanel {
     Color meter{.68F,.57F,.83F,1.F};
     // Read-only HUD. The host passes no item when nothing is equipped. The
     // component never queries inventory or stores references across frames.
-    void draw(DrawList &, Viewport, HeldItemPanelArea, std::string_view itemName,
-              std::span<const HeldItemStat>) const;
+    // Returns the bottom edge for stacking related cards, or nothing when hidden.
+    std::optional<float> draw(DrawList &, Viewport, HeldItemPanelArea, std::string_view itemName,
+                              std::span<const HeldItemStat>) const;
 };
 
 struct BagItemView {
@@ -242,6 +244,7 @@ struct ExperienceBarView {
 
 struct ExperienceBar {
     Color fill{.68F,.57F,.83F,1.F};
+    bool rounded{};
     // Presentation only: the game supplies total XP and its current level band.
     void draw_below(DrawList &, Viewport, const ActionBar &, float bottomInset,
                     const ExperienceBarView &) const;

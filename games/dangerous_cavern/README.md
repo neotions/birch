@@ -1,8 +1,14 @@
-# Dangerous Cavern 0.4.8
+# Dangerous Cavern 0.4.9
 
 From the mill bridge, follow the road past the well to the flower terraces.
 The stone steps turn at the garden and lead up to Larkspur Cottage. Another
 lane between the carpenter and the mill climbs to Orchard House.
+
+Weather moves west to east across Birch Brook and the woods on a six-minute
+cycle. Rain reaches the starting house about 78 seconds into the cycle.
+Listen for the wind to quiet under the eaves and watch for ripples on the
+brook. In multiplayer, everyone follows the host's clock. Knockwater and
+Strange Dimension keep their own skies.
 
 **Feedback** on the Windows title screen takes suggestions and bug reports while the server is online. Choose a tab, write up to 800 characters and click **Send** or press **Ctrl + Enter**. No sign-in is required. The host stores the category, message, game version and receipt time. Leave out personal information. An unconfirmed draft stays in memory until you quit.
 
@@ -15,7 +21,11 @@ the report the next time you open the game. Reports are stored under
 automatically. A configured playtest server can offer **S** to send the
 displayed report to a separate collector.
 
-Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.6.8.
+Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.7.0.
+
+Middle-click a creature to inspect its health, role and behavior. The panel closes when you lose sight of it.
+Each active buff shows its effect and remaining time. In Brook, a finished pan waits while you open the Bag
+to free space. Stay by the stove until you collect the Pan fish.
 
 ## Field equipment
 
@@ -37,7 +47,7 @@ Follow the sound of the falls down to the landing. Look for Pixel, the black cat
 
 - **Fishing** · Hold the left mouse button to aim for a ring on open water, then release. Click when the float dips. Hold to reel, easing off when the fish surges. Right-click during the fight to toggle assisted reeling. For a quieter catch, bait the basket and return after 90 seconds.
 - **Woodcutting** · Cross to the timber shed. Time your cut as the mark passes the middle, then take the timber to the splitting block. From level 3, a clean split produces straight stock. Trade one at the bench for a permanent cork float.
-- **Cooking** · Take the steps up to Mara. Click at gold to turn the fish, then again at gold to serve. Right-click to change the heat. Mara lends you a practice fish if you arrive empty-handed. At level 5 you can leave a fish with fuel at the rack and collect it after 75 seconds.
+- **Cooking** · Use Mara's hearth and press Primary when the heat marker reaches gold to turn the fish. Repeat on the second side to collect **Pan fish** in your Bag. Secondary moves the pan between the hot and cool edges. If the Pan fish stack is full, make room in the Bag and press Primary to collect the waiting portions. Mara lends you a practice fish if you arrive empty-handed. At level 5 you can leave a fish with fuel at the rack and collect it after 75 seconds.
 
 Open **B** to see fish by species, wood supplies and prepared food beside your other items. Select a fish and use **Choose for cooking** to pick the ingredient for Mara's hearth or smoker. If that species runs out, the station uses the first fish you have. Select food and press **Enter** to eat out of combat. Press **Backspace**, then **Enter**, to discard one selected supply.
 
@@ -64,6 +74,8 @@ Keep the game and the Discord sign-in helper alongside the assets and world pack
 ## Bag and objectives
 
 Press **B** and use **Tab** to switch between Bag, Stats and Objectives. Stats shows your combat level, weapon damage, catches, skill progress and remaining effects. Open **Settings** from the pause menu to adjust walking motion or hide held item details.
+
+With held details visible, aim at a monster and press the middle mouse button to see its health and role below your weapon. Aim away to close the panel. Active buffs show their effect and remaining time on the left.
 
 Every character carries an **Orb of Returning**. Use it from the Bag outside combat to return to Birch Brook. The **Hollow Hart** drops **Strange Matter** directly into each entrant's Bag, including anyone down when the group wins. It takes you to the dry bank facing the portal. The two items recharge separately in 20 real minutes. They take no space from your supplies. If a fight interrupts the glow, the item stays ready.
 
@@ -119,13 +131,25 @@ Birch’s console. `time set day` jumps to 08:00 and `time set night` jumps to 2
 
 Bring a torch or light your wand before leaving town after dark. Night Shades
 and a highwayman appear beyond the village at 19:00 and leave at 06:00, or
-immediately if you set the clock to day. Each point of damage you actually deal
-awards one XP. Level 2 starts at 166 XP and level 10 at 6,522 XP. Solo
-and multiplayer use the same thresholds. Existing characters keep all
-earned XP, including fractions, so their displayed level may go down
-with the doubled level costs. A chime, gold sparks and a brief
-banner mark each new level through 10. Each level adds 10% of base maximum
-health and direct weapon damage.
+immediately if you set the clock to day. Confirmed damage to an eligible
+enemy awards one XP per point of health lost. Solo and multiplayer use the
+same thresholds. In Knockwater, eligible nearby encounter participants share
+combat XP. Existing characters keep their total earned XP, including fractions.
+A chime, gold sparks and a brief banner mark each new level through 10.
+Each level adds 10% of base maximum health and direct weapon damage.
+
+| Level | XP from previous level | Total XP required |
+| ---: | ---: | ---: |
+| 1 | 0 | 0 |
+| 2 | 166 | 166 |
+| 3 | 236 | 402 |
+| 4 | 340 | 742 |
+| 5 | 480 | 1,222 |
+| 6 | 660 | 1,882 |
+| 7 | 860 | 2,742 |
+| 8 | 1,060 | 3,802 |
+| 9 | 1,260 | 5,062 |
+| 10 | 1,460 | 6,522 |
 
 The west ridge path has a signed **Old Cut** fork to a small birch copse.
 The daytime Wood Troll patrols the clearing and swings a committed club
@@ -149,8 +173,10 @@ speed. Press **Space** to leave the slide with your momentum. You cannot
 stack a new boost until you are back to a normal ground run.
 
 The title menu opens with **Play** focused. Choose a mode with a click or with the arrow keys / D-pad and confirm.
-Choose **Play** for Birch Brook or **Dungeon Test** to start directly in the cavern
-at level 5 with E ready and Strange Matter in the Bag. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
+Choose **Play** for Birch Brook or **Dungeon Test** for a temporary level 5 character.
+After choosing your class, pick **The Swallow** for the entrance or **The Upfall** for the portal bank.
+Toggle any of the seven weapons, or choose **Clear all** to explore with a torch.
+Your shield, potions, class equipment and Strange Matter stay available. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
 Bullseye, Flux Stun, and Special Attack items respectively. **R** still uses
 the chosen class normally. Test inventory and XP are never saved into Play. The Ember Wand is part of that test kit. Its bolt leaves a glowing coal where it lands. A second later the coal bursts for 10 extra damage to exposed enemies within 2.5 metres.
 
@@ -184,9 +210,18 @@ Fallen entrants still share the victory. Active participants get the full
 applied damage as XP for direct hits in a shared encounter. A wipe leaves
 XP, opened routes and the last checkpoint intact.
 
-Defeat the Hart to open the Upfall. Look through the portal for a glimpse
-of the next depths. Crossing into generated dungeons is future work.
-Claim the Ice Wand at the final chest. The deep passage takes you back.
+Defeat the Hart to open the Upfall. Claim the Ice Wand at the final chest.
+At the Upfall, jump forward from the shallow stone step into the opening.
+In **Dungeon Test**, this takes you to **Strange Dimension**. Turn around and walk
+into the violet light to return to the bank. Neither crossing spends an orb charge.
+
+In **Play** and **Multiplayer**, the jump shows credits and returns you to the
+starting hearth in Birch Brook. The preview is also open to neotions in normal play.
+Multiplayer checks the signed-in Discord username. Solo checks the desktop Discord
+username locally when **Discord activity** is on. With activity off or no desktop
+connection, solo shows credits. The game never saves your Discord username.
+
+The deep passage takes you back.
 The entrance bell starts a fresh hunt once everyone there is ready.
 
 ## Character save
@@ -249,7 +284,7 @@ provisions a private key under the host's Windows profile. Retain that key for
 all later builds and keep the complete server folder out of the distribution.
 
 For authored-camera screenshots on the normal renderer, run with
-`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|swallow|flutes|fishery|level-up|old-knock|cathedral|cathedral-pool|cabin|mill|prospect|grotto|whalefall|hanging-wood|tarn|upfall`.
+`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|swallow|flutes|fishery|level-up|old-knock|cathedral|cathedral-pool|cabin|mill|prospect|grotto|whalefall|hanging-wood|tarn|upfall|strange-dimension`.
 
 ### Starting discipline and Birch Hearth
 

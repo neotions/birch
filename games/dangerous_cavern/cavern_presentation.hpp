@@ -14,6 +14,9 @@
 #include "class_equipment_visual.hpp"
 #include "aim_feedback.hpp"
 #include "diagnostics.hpp"
+#include "entity_hud.hpp"
+#include "held_item_stats.hpp"
+#include "incoming_hit.hpp"
 #include "level_up.hpp"
 #include "knockwater_visual.hpp"
 #include "disciplines.hpp"
@@ -237,21 +240,63 @@ class CavernPresentation {
         }
     }
 
+    struct BuffTiming { birch::GrowthTick damageBoost; std::uint64_t supper; bool breathCard; };
+
     void draw_ability_badge(const CavernView &view, birch::DrawList &ui, const birch::ui::Viewport &viewport,
                             const birch::ui::ActionBar &bar, float bottom, bool diagnostics,
-                            const std::optional<birch::Vec3> &pointer, std::string_view key = "R") const {
+                            const std::optional<birch::Vec3> &pointer, std::string_view key, BuffTiming buffs) const {
         const auto &ability = view.ability.value;
         if (!ability || diagnostics || view.dead.value)
             return;
         dangerous_cavern::draw_ability_badge(ui, viewport, bar, bottom, *ability, view.abilityElapsedTicks.value,
                                              view.resource.value, pointer, key);
+        const auto row = birch::app::vitals_above_action_bar(viewport, bar, bottom);
+        const float vitalCards = row ? 0.F : view.resource.value ? 2.F : 1.F;
+        const float top = birch::app::vitalsY + (vitalCards + (buffs.breathCard ? 1.F : 0.F)) *
+            (birch::app::vitalsHeight + birch::app::vitalsGap);
+        draw_active_buffs(ui, active_buffs(ability, view.abilityElapsedTicks.value, buffs.damageBoost, buffs.supper),
+                         top, bar.top(viewport, bottom).value_or(viewport.height) - 6.F);
     }
 
     void populate_player_vitals(const CavernView &view,
-                                std::array<birch::ui::TimedStatusView, 3> &statuses,
                                 std::optional<birch::app::ResourceMeter> &meter) const {
-        if (const auto &ability = view.ability.value)
-            populate_ability_vitals(*ability, view.abilityElapsedTicks.value, view.resource.value, statuses, meter);
+        if (view.ability.value && view.resource.value) {
+            const auto &spec = discipline_spec(view.ability.value->discipline);
+            meter = birch::app::ResourceMeter{spec.resourceName, *view.resource.value, spec.resourceInk};
+        }
+    }
+
+    void draw_incoming_hit(const IncomingHit &hit, birch::DrawList &ui, float width, float height,
+                           birch::Vec3 eye, birch::Vec3 aim, birch::GrowthTick tick) const {
+        hit.draw(ui, width, height, eye, aim, tick);
+    }
+
+    void clear_inspection() noexcept { inspection_.clear(); }
+
+    template<class Describe>
+    void draw_held_item_panel(birch::DrawList &ui, const birch::WorldPlay &play, birch::ui::Viewport viewport,
+                             std::optional<float> minimapBottom, birch::Vec3 eye, birch::Vec3 aim,
+                             std::span<const birch::HitBox> targets, bool pressed, bool visible,
+                             const std::optional<HeldItemStats> &held, Describe describe) {
+        if (!visible) {
+            clear_inspection();
+            return;
+        }
+        std::optional<MonsterStats> target;
+        if (!targets.empty() && (pressed || inspection_.open())) {
+            constexpr float reach = 22.F;
+            const auto end = eye + aim * reach;
+            const auto sight = play.terrain().solid_ray(eye, aim, reach);
+            if (const auto id = inspection_target(eye, end, sight, targets))
+                target = describe(*id);
+        }
+        birch::ui::HeldItemPanelArea area{14.F, minimapBottom ? *minimapBottom + 8.F : 80.F,
+                                         213.F, viewport.height - 98.F};
+        if (held)
+            if (const auto bottom = birch::ui::HeldItemPanel{}.draw(ui, viewport, area, held->name, held->view()))
+                area.top = *bottom + 8.F;
+        if (inspection_.update(pressed, target))
+            draw_monster_stats(ui, viewport, area, *target);
     }
 
     void draw_brook_props(birch::DrawList &scene, birch::Vec3 eye, bool eligible) const {
@@ -283,8 +328,8 @@ class CavernPresentation {
                 " / "+std::to_string(static_cast<int>(e.maximum));
             birch::app::hud_card(ui,x-10.F,y-8.F,size+20.F,41.F);
             ui.text((width-ui.text_width(text,1.45F))*.5F,y,text,1.45F,{.96F,.89F,.73F,1});
-            ui.rect(x,y+20.F,size,6.F,{.14F,.13F,.18F,1});
-            ui.rect(x,y+20.F,size*std::clamp(e.health/e.maximum,0.F,1.F),6.F,final?art::violet:art::warm);
+            birch::ui::hud_meter(ui, x, y + 20.F, size, 6.F, birch::ui::bounded_fraction(e.health, e.maximum),
+                                 {.14F, .13F, .18F, 1}, final ? art::violet : art::warm, true);
             if (final) for (float f : {.3F,.65F}) ui.rect(x+size*f,y+19.F,2.F,8.F,art::silver);
             break;
         }
@@ -342,6 +387,7 @@ class CavernPresentation {
     aim::Feedback feedback_;
     Soundtrack *soundtrack_;
     WandImpacts wandImpacts_{};
+    MonsterInspection inspection_{};
     birch::AnimationPlayback powerStrikeBlade_{24.0};
     birch::AnimationPlayback shieldLift_{18.0};
     birch::AnimationPlayback rangerAim_{24.0};

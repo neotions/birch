@@ -13,12 +13,14 @@ struct CavernActivity {
     Discipline discipline{};
     unsigned level{}, areaPlayers{}; // zero in solo, otherwise connected in the same area
     Work work{};
-    bool cave{}, hart{};
+    bool cave{}, hart{}, realm{};
     friend bool operator==(const CavernActivity &, const CavernActivity &) = default;
 
     [[nodiscard]] std::string details() const {
         if (!level)
             return "At the main menu";
+        if (realm)
+            return "Exploring Strange Dimension";
         if (cave)
             return hart ? "Facing the Hollow Hart" : "Exploring Knockwater Cave";
         switch (work) {

@@ -14,6 +14,17 @@ namespace dangerous_cavern {
 // ward absorb, or the attacker's hit marker. Don't show red for the latter.
 class IncomingHit {
 public:
+    [[nodiscard]] static IncomingHit from_snapshot(std::optional<birch::Vec3> origin,
+                                                   birch::GrowthTick tick, float committedDamage) noexcept {
+        IncomingHit hit;
+        if (origin && tick && committedDamage > 0.F) {
+            hit.origin_ = *origin;
+            hit.tick_ = tick;
+            hit.damage_ = committedDamage;
+        }
+        return hit;
+    }
+
     bool record(const birch::EntityRegistry &entities, const birch::EntityHitConfirmed &hit,
                 birch::EntityHandle player, birch::GrowthTick now) {
         if (hit.target != player || hit.actor == player || hit.attribute != birch::Attribute::health ||

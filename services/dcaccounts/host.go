@@ -119,14 +119,20 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		} else if !h.party.authorize(key) {
 			return
 		}
+		var number uint64
+		if relayTrace() != nil {
+			number = connectionNumber(r)
+		}
+		traceRelay("host-relay", number, "attempt")
 		dialer := net.Dialer{Timeout: 3 * time.Second}
 		game, err := dialer.DialContext(ctx, "tcp4", h.gameAddr)
 		if err != nil {
+			traceRelay("host-relay", number, "dial-failed")
 			return
 		}
 		defer game.Close()
 		conn.SetDeadline(time.Time{})
-		relay(conn, r, game)
+		relay(conn, r, game, "host-relay", number)
 		return
 	}
 	if !h.party.authorize(key) || !validName(name) {

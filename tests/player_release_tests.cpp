@@ -1,20 +1,22 @@
-#include "../games/birch_demo/demo_world_play.hpp"
-#include "../games/dangerous_cavern/controls.hpp"
-#include "../games/dangerous_cavern/class_equipment_input.hpp"
-#include "../app/preferences.hpp"
 #include "../app/choice_form_screen.hpp"
+#include "../app/graphics_lab.hpp"
 #include "../app/player_panels.hpp"
-#include "../app/world_map.hpp"
+#include "../app/preferences.hpp"
 #include "../app/world_gamepad.hpp"
 #include "../app/world_hud.hpp"
+#include "../app/world_map.hpp"
+#include "../games/birch_demo/demo_world_play.hpp"
+#include "../games/dangerous_cavern/class_equipment_input.hpp"
+#include "../games/dangerous_cavern/controls.hpp"
 #include "birch/loot_panel.hpp"
 #include "birch/script.hpp"
-#include "birch/world_play.hpp"
 #include "birch/world_gameplay_rules.hpp"
-#include <sqlite3.h>
+#include "birch/world_play.hpp"
 #include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
+#include <sqlite3.h>
+#include <sstream>
 #include <thread>
 
 using namespace birch;
@@ -710,6 +712,70 @@ TEST(PlayerUiRelease, StatusReadoutsHandleEveryCombinationWithoutStraySeparators
     EXPECT_TRUE(status_readouts({}, {}, {}).empty());
 }
 
+TEST(PlayerUiRelease, RoundedMeterKeepsTheFillInsideBothCapsEvenAtOnePixel) {
+    constexpr Color fill{.8F, .3F, .2F, 1.F};
+    for (const auto fraction : {0.F, .01F, .25F, 1.F, 1.5F}) {
+        SCOPED_TRACE(fraction);
+        DrawList draw;
+        ui::hud_meter(draw, 10.F, 20.F, 100.F, 8.F, fraction, panelInset, fill, true);
+        bool track = false, rim = false, colored = false;
+        float left = 110.F, right = 10.F;
+        for (const auto &vertex : draw.vertices) {
+            const auto p = vertex.position;
+            const bool border = vertex.color == panelBorder;
+            const float radius = border ? 5.F : 4.F;
+            const float cx = std::clamp(p.x, 14.F, 106.F);
+            EXPECT_LE(std::hypot(p.x - cx, p.y - 24.F), radius + .0001F);
+            rim |= border;
+            track |= vertex.color == panelInset;
+            if (vertex.color == fill) {
+                colored = true;
+                left = std::min(left, p.x);
+                right = std::max(right, p.x);
+            }
+        }
+        EXPECT_TRUE(rim && track);
+        EXPECT_EQ(colored, fraction > 0.F);
+        if (colored) {
+            EXPECT_FLOAT_EQ(left, 10.F);
+            EXPECT_FLOAT_EQ(right - left, 100.F * std::min(1.F, fraction));
+        }
+    }
+    DrawList square;
+    ui::hud_meter(square, 10.F, 20.F, 100.F, 8.F, .25F, panelInset, fill, false);
+    EXPECT_EQ(square.vertices.size(), 12U);
+}
+
+TEST(PlayerUiRelease, RoundedPlayerAndExperienceMetersKeepTheirColoredEndsCurved) {
+    constexpr ui::Viewport viewport{1280, 800};
+    const ui::ActionBar bar;
+    const auto row = vitals_above_action_bar(viewport, bar, 48.F);
+    ASSERT_TRUE(row);
+    constexpr ResourceMeter pool{"Flux", {25, 100}, {.67F, .39F, .94F, 1.F}};
+    DrawList draw;
+    draw_primary_vitals(draw, 100.F, 100.F, false, pool, row, true);
+    const ui::ExperienceBar xp{.rounded = true};
+    xp.draw_below(draw, viewport, bar, 48.F, {83.F, 0.F, 166.F, 1});
+    const ui::CastBar cast{.rounded = true};
+    cast.draw(draw, viewport, .5F);
+    for (const Color fill : {Color{.81F, .38F, .32F, 1.F}, pool.fill, xp.fill, cast.fill}) {
+        float left = viewport.width, right = 0.F, top = viewport.height, bottom = 0.F;
+        for (const auto &v : draw.vertices) {
+            if (v.color != fill)
+                continue;
+            left = std::min(left, v.position.x);
+            right = std::max(right, v.position.x);
+            top = std::min(top, v.position.y);
+            bottom = std::max(bottom, v.position.y);
+        }
+        ASSERT_LT(left, right);
+        ASSERT_LT(top, bottom);
+        for (const auto &v : draw.vertices)
+            if (v.color == fill && (v.position.x == left || v.position.x == right))
+                EXPECT_NEAR(v.position.y, (top + bottom) * .5F, .001F);
+    }
+}
+
 TEST(PlayerUiRelease, PrimaryMetersStayCenteredAboveTheActualHotbarAndClearItsShortcuts) {
     const ui::ActionBar bar;
     constexpr ResourceMeter pool{"Focus", {25, 100}, {.31F, .88F, .52F, 1.F}};
@@ -1155,6 +1221,29 @@ TEST(PlayerUiRelease, FocusReportsTheVerbForRegisteredWorldInteractions) {
     EXPECT_EQ(searches, 1U);
 }
 
+TEST(GraphicsLab, ValidatesVersionAndAllFieldsBeforeLoading) {
+    const auto read = [](std::string text) {
+        std::istringstream input(text);
+        return GraphicsLab::parse(input);
+    };
+    const std::string profile = "birch-graphics-1 1.1 -.3 .4 -.15 1 .82 0 .66 .56 .44";
+    ASSERT_TRUE(read(profile));
+    EXPECT_FLOAT_EQ(read(profile)->distanceBlur, .66F);
+    EXPECT_FALSE(read(profile + " unexpected"));
+    EXPECT_FALSE(read("birch-graphics-1 1.1 0 0 0 1 .82 0 .66 .56 1.1"));
+    EXPECT_FALSE(read("birch-graphics-1 1.1 0 0 0 1 .82 0 .66 .56"));
+    EXPECT_FALSE(read("birch-graphics-2 1.1 0 0 0 1 .82 0 .66 .56 .44"));
+}
+
+TEST(GraphicsLab, MountsResolveZoneThenGameAndResetBetweenSessions) {
+    const GraphicsProfile game{.saturation = .8F}, zone{.saturation = .4F};
+    const GraphicsProfile invalid{.lift = 2.F};
+    EXPECT_EQ(GraphicsLab("Fixture", game, zone).resolve(), zone);
+    EXPECT_EQ(GraphicsLab("Fixture", game).resolve(), game);
+    EXPECT_EQ(GraphicsLab("Fixture", game, invalid).resolve(), game);
+    EXPECT_EQ(GraphicsLab("Fixture").resolve(), GraphicsProfile{});
+}
+
 TEST(PlayerUiRelease, HeldItemPanelStaysInItsDockAndHidesWithoutStats) {
     const ui::Viewport viewport{960.F, 600.F};
     const ui::HeldItemPanelArea area{14.F, 268.F, 166.F, 500.F};
@@ -1165,11 +1254,14 @@ TEST(PlayerUiRelease, HeldItemPanelStaysInItsDockAndHidesWithoutStats) {
     DrawList draw;
     const auto previous = draw.text_style;
     const ui::HeldItemPanel panel;
-    panel.draw(draw, viewport, area, "", rows);
-    panel.draw(draw, viewport, area, "Fixture", {});
-    panel.draw(draw, viewport, {14.F, 268.F, 166.F, 288.F}, "Fixture", rows);
+    EXPECT_FALSE(panel.draw(draw, viewport, area, "", rows));
+    EXPECT_FALSE(panel.draw(draw, viewport, area, "Fixture", {}));
+    EXPECT_FALSE(panel.draw(draw, viewport, {14.F, 268.F, 166.F, 288.F}, "Fixture", rows));
     EXPECT_TRUE(draw.vertices.empty());
-    panel.draw(draw, viewport, area, "Fixture with a long title", rows);
+    const auto bottom = panel.draw(draw, viewport, area, "Fixture with a long title", rows);
+    ASSERT_TRUE(bottom);
+    EXPECT_GT(*bottom, 268.F);
+    EXPECT_LE(*bottom, 360.F);
     ASSERT_FALSE(draw.vertices.empty());
     EXPECT_EQ(draw.text_style, previous);
     for (const auto &vertex : draw.vertices) {

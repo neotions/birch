@@ -34,6 +34,19 @@ inline constexpr std::string_view enemy_name(Species species) noexcept {
     }
     return {};
 }
+
+struct EnemyRole {
+    std::string_view name, clue;
+};
+inline constexpr EnemyRole enemy_role(Species species) noexcept {
+    switch (species) {
+    case Species::skipper: return {"Skirmisher", "Leaps across gaps to close in."};
+    case Species::creelback: return {"Defender", "Guards its front. Sweeps up close."};
+    case Species::shade: return {"Harrier", "Pressures distant players with bolts."};
+    case Species::hart: return {"Charger", "Its rush can carry it into the ribs."};
+    default: return {};
+    }
+}
 struct HuntProfile {
     float health, eye, speed, reach, damage;
     unsigned load, recovery;

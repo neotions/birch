@@ -1,5 +1,6 @@
 #include "campaign_client.hpp"
 #include "../shared/identity/identity_provider.hpp"
+#include "diagnostics.hpp"
 
 #include "birch/weather.hpp"
 
@@ -29,7 +30,8 @@ constexpr std::size_t maxPending = 8;
 bool valid_visit(VisitId visit) {
     return visit.incarnation != 0 &&
            (visit.instance == static_cast<std::uint64_t>(Area::brook) ||
-            visit.instance == static_cast<std::uint64_t>(Area::cave));
+            visit.instance == static_cast<std::uint64_t>(Area::cave) ||
+            visit.instance == static_cast<std::uint64_t>(Area::dimension));
 }
 
 Aim bounded_aim(Aim aim) {
@@ -61,7 +63,35 @@ struct Client::Impl {
     ClientPhase phase{ClientPhase::idle};
     std::string error;
     Clock::time_point now{}, deadline{}, lastSnapshot{}, nextAttempt{}, lastInput{};
+    Clock::time_point attemptDeadline{};
+    std::uint64_t connectionNumber{}, reconnectFrom{};
+    unsigned attempts{};
+    bool closeReported{};
     Motion motion{};
+    // Each axis has a positive and negative physical key. Latch a press
+    // until its first tick so a down/up pair inside that tick is retained.
+    struct MovementAxis {
+        unsigned held{}, pressed{};
+        float other{};
+
+        static float direction(unsigned keys) noexcept {
+            return static_cast<float>(keys & 1U) - static_cast<float>((keys >> 1U) & 1U);
+        }
+        float edge(int key, bool down) noexcept {
+            const auto bit = key > 0 ? 1U : 2U;
+            if (down) {
+                held |= bit;
+                pressed |= bit;
+            } else {
+                held &= ~bit;
+            }
+            return std::clamp(other + direction(held), -1.F, 1.F);
+        }
+        float consume(float axis) noexcept {
+            const auto edge = direction(std::exchange(pressed, 0U));
+            return axis == 0.F && held == 0 ? edge : axis;
+        }
+    } forwardKeys, rightKeys;
     std::uint32_t inputSequence{};
     double inputCarry{};
     std::deque<InputFrame> produced;
@@ -70,16 +100,23 @@ struct Client::Impl {
     bool tcpEstablished{};
     bool controls{}, cancelPending{}, awaitingBaseline{}, jumpEdge{}, slideEdge{};
 
+    void clear_edges() {
+        forwardKeys = rightKeys = {};
+        jumpEdge = slideEdge = false;
+    }
+
     void restart_inputs() {
         // A new controller grant numbers its input from one again.
         inputSequence = 0;
         inputCarry = 0.0;
         lastInput = {};
         produced.clear();
-        jumpEdge = slideEdge = false;
+        clear_edges();
     }
 
     void reset() {
+        if (socket.is_connected() || socket.is_connecting())
+            report_close("left");
         socket.disconnect();
         address.reset();
         phase = ClientPhase::idle;
@@ -94,8 +131,27 @@ struct Client::Impl {
         restart_inputs();
         snapshotsReceived = 0;
         lastSnapshot = {};
+        connectionNumber = reconnectFrom = 0;
         controls = cancelPending = awaitingBaseline = false;
         now = Clock::now();
+    }
+
+    void trace(std::string_view event, unsigned code = 0) const {
+        if (!connectionNumber)
+            return;
+        const auto snapshotAge =
+            lastSnapshot == Clock::time_point{}
+                ? -1LL
+                : std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSnapshot).count();
+        diagnostic_trace::record("client", connectionNumber, event, code, snapshotAge, attempts,
+                                 reconnectFrom);
+    }
+
+    void report_close(std::string_view event) {
+        if (closeReported)
+            return;
+        closeReported = true;
+        trace(event, static_cast<unsigned>(socket.close_reason()));
     }
 
     void fail(std::string_view message) {
@@ -131,6 +187,8 @@ struct Client::Impl {
     void rejected(const WireFrame &frame) {
         // Resume and initial admission have different reason enums.
         if (phase == ClientPhase::reconnecting) {
+            if (frame.body.size() == 1)
+                trace("resume-rejected", std::to_integer<unsigned>(frame.body.front()));
             fail("The host refused to resume this session.");
             return;
         }
@@ -157,6 +215,7 @@ struct Client::Impl {
             fail("Enter a Dangerous Cavern invite with a numeric IPv4 address.");
             return false;
         }
+        attempts = 0;
         if (!open()) {
             join_failed();
             return false;
@@ -172,16 +231,28 @@ struct Client::Impl {
     }
 
     bool open() {
-        return address && socket.connect_nonblocking(address->host, address->port);
+        connectionNumber = diagnostic_trace::enabled() ? diagnostic_trace::number() : 0;
+        closeReported = false;
+        trace("attempt");
+        if (address && socket.connect_nonblocking(address->host, address->port) &&
+            (!connectionNumber || socket.enqueue_connection_number(connectionNumber)))
+            return true;
+        report_close("open-failed");
+        socket.disconnect();
+        return false;
     }
 
-    bool reconnect() {
+    bool reconnect(std::string_view cause = "requested") {
         if (!grant || (phase != ClientPhase::playing && phase != ClientPhase::lobby)) return false;
+        report_close(cause);
+        reconnectFrom = connectionNumber;
+        attempts = 0;
         socket.disconnect();
         phase = ClientPhase::reconnecting;
         controls = cancelPending = awaitingBaseline = false;
         motion = Motion{motion.aim};
-        jumpEdge = slideEdge = false;
+        produced.clear();
+        clear_edges();
         nextAttempt = now + reconnectDelay;
         deadline = now + reconnectTimeout;
         latest.reset();
@@ -191,11 +262,28 @@ struct Client::Impl {
 
     void pump_reconnect() {
         if (now >= deadline) {
+            report_close("resume-deadline");
+            trace("resume-timeout");
             fail("The host could not resume this session.");
             return;
         }
-        if (socket.is_connected() || socket.is_connecting() || now < nextAttempt) return;
+        // The host spends the proof on admission. A delayed grant on an
+        // established connection can still succeed until the overall deadline.
+        if (socket.is_connected() && !socket.is_connecting())
+            return;
+        if (socket.is_connecting()) {
+            if (now < attemptDeadline)
+                return;
+            report_close("attempt-timeout");
+            socket.disconnect();
+        } else if (attempts) {
+            report_close("transport-closed");
+        }
+        if (now < nextAttempt)
+            return;
         nextAttempt = now + reconnectDelay;
+        attemptDeadline = now + snapshotTimeout;
+        ++attempts;
         if (!open()) return;
         awaitingBaseline = false;
         if (!socket.enqueue_resume(grant->session, grant->resumeProof.token))
@@ -215,6 +303,7 @@ struct Client::Impl {
             return;
         }
         grant = fresh;
+        trace("grant");
         awaitingBaseline = true;
         restart_inputs();
     }
@@ -250,7 +339,7 @@ struct Client::Impl {
             lastInput = {};
             controls = cancelPending = false;
             motion = Motion{motion.aim};
-            jumpEdge = slideEdge = false;
+            clear_edges();
         }
         // Before the window accepts mouse input, neutral movement packets
         // must carry the authority's saved facing, including after a transfer.
@@ -259,6 +348,8 @@ struct Client::Impl {
             const auto self = std::ranges::find(shared->players, owned->actor, &PlayerView::actor);
             motion.aim = self->aim;
         }
+        if (awaitingBaseline)
+            trace(phase == ClientPhase::reconnecting ? "resume-baseline" : "join-baseline");
         snapshot = Snapshot{packet->visit, packet->revision, std::move(*shared), std::move(*owned)};
         awaitingBaseline = false;
         lastSnapshot = now;
@@ -287,10 +378,9 @@ struct Client::Impl {
         return phase == ClientPhase::playing || phase == ClientPhase::lobby;
     }
 
-    void poll(Clock::time_point time) {
-        now = time;
+    void pump_network(Clock::time_point time) {
+        now = std::max(now, time);
         if (phase == ClientPhase::idle || phase == ClientPhase::failed) return;
-        if (phase == ClientPhase::reconnecting) pump_reconnect();
         socket.pump_io();
         if (phase == ClientPhase::connecting && socket.is_connected() && !socket.is_connecting())
             tcpEstablished = true;
@@ -303,18 +393,23 @@ struct Client::Impl {
         }
         if (phase == ClientPhase::connecting &&
             (now >= deadline || (!socket.is_connected() && !socket.is_connecting()))) {
+            report_close(now >= deadline ? "join-timeout" : "transport-closed");
             join_failed();
             return;
         }
+        if (phase == ClientPhase::reconnecting) {
+            pump_reconnect();
+            socket.pump_io();
+            return;
+        }
         if (playing_or_lobby() && (!socket.is_connected() || now - lastSnapshot > snapshotTimeout)) {
-            (void)reconnect();
+            (void)reconnect(socket.is_connected() ? "snapshot-timeout" : "transport-closed");
             return;
         }
         if (!playing_or_lobby()) return;
         for (auto &request : requests)
             if (request.resend && socket.enqueue_command(request.envelope)) request.resend = false;
         if (cancelPending && send({Action::cancel, motion.aim}, true)) cancelPending = false;
-        pump_inputs(now);
         socket.pump_io();
     }
 
@@ -341,7 +436,9 @@ struct Client::Impl {
                 (void)reconnect();
                 return;
             }
-            const auto held = controls ? motion : Motion{motion.aim};
+            auto held = controls ? motion : Motion{motion.aim};
+            held.forward = forwardKeys.consume(held.forward);
+            held.right = rightKeys.consume(held.right);
             batch.push_back(InputFrame::from(++inputSequence, held, std::exchange(jumpEdge, false),
                                              std::exchange(slideEdge, false)));
             batch.back().life = snapshot->owned.life;
@@ -359,13 +456,44 @@ struct Client::Impl {
         socket.pump_io();
     }
 
+    void set_motion(Motion sample, DirectionKeys held = {}) {
+        if (!controls)
+            return;
+        sample.aim = bounded_aim(sample.aim);
+        const auto axis = [](float value) {
+            return std::isfinite(value) && std::abs(value) <= 1.F;
+        };
+        if (!axis(sample.forward) || !axis(sample.right) || !axis(sample.vertical))
+            return;
+        const auto combine = [](MovementAxis &state, bool positive, bool negative, float stick) {
+            state.held = unsigned(positive) | (unsigned(negative) << 1U);
+            state.other = stick;
+            return std::clamp(stick + MovementAxis::direction(state.held), -1.F, 1.F);
+        };
+        sample.forward = combine(forwardKeys, held.forward, held.back, sample.forward);
+        sample.right = combine(rightKeys, held.right, held.left, sample.right);
+        motion = sample;
+    }
+
+    void movement_edge(int forward, int right, bool pressed, Clock::time_point when) {
+        if (!controls)
+            return;
+        pump_inputs(when);
+        if (!controls)
+            return; // A pump can retire an exhausted controller.
+        if (forward == 1 || forward == -1)
+            motion.forward = forwardKeys.edge(forward, pressed);
+        if (right == 1 || right == -1)
+            motion.right = rightKeys.edge(right, pressed);
+    }
+
     void set_controls(bool enabled) {
         enabled = enabled && phase == ClientPhase::playing && snapshot && !snapshot->owned.travelPending;
         if (controls == enabled) return;
         controls = enabled;
         if (!controls) {
             motion = Motion{motion.aim};
-            jumpEdge = slideEdge = false;
+            clear_edges();
             cancelPending = true;
         }
     }
@@ -405,7 +533,13 @@ Client::~Client() = default;
 bool Client::connect(std::string_view invite, std::string_view name) { return impl_->connect(invite, name); }
 void Client::disconnect() { impl_->reset(); }
 bool Client::reconnect() { return impl_->reconnect(); }
-void Client::poll(Clock::time_point now) { impl_->poll(now); }
+void Client::poll(Clock::time_point now) {
+    pump_network(now);
+    pump_inputs(now);
+}
+void Client::pump_network(Clock::time_point now) {
+    impl_->pump_network(now);
+}
 ClientPhase Client::phase() const noexcept { return impl_->phase; }
 std::string_view Client::error() const noexcept { return impl_->error; }
 const PublicView *Client::public_view() const noexcept {
@@ -420,12 +554,14 @@ VisitId Client::visit() const noexcept { return impl_->snapshot ? impl_->snapsho
 std::uint64_t Client::control_generation() const noexcept { return impl_->grant ? impl_->grant->controlGeneration : 0U; }
 void Client::set_controls(bool enabled) { impl_->set_controls(enabled); }
 void Client::set_motion(Motion motion) {
-    if (!impl_->controls) return;
-    motion.aim = bounded_aim(motion.aim);
-    if (std::isfinite(motion.forward) && std::abs(motion.forward) <= 1.F &&
-        std::isfinite(motion.right) && std::abs(motion.right) <= 1.F &&
-        std::isfinite(motion.vertical) && std::abs(motion.vertical) <= 1.F)
-        impl_->motion = motion;
+    impl_->set_motion(motion);
+}
+void Client::sample_motion(Motion motion, DirectionKeys held, Clock::time_point when) {
+    pump_inputs(when);
+    impl_->set_motion(motion, held);
+}
+void Client::movement_edge(int forward, int right, bool pressed, Clock::time_point when) {
+    impl_->movement_edge(forward, right, pressed, when);
 }
 void Client::request_jump() { if (impl_->controls) impl_->jumpEdge = true; }
 void Client::request_slide() { if (impl_->controls) impl_->slideEdge = true; }

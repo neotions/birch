@@ -130,6 +130,99 @@ std::vector<float> cave() {
     return loop_pcm(std::move(raw));
 }
 
+// A low bed of spray with short, irregular impacts on the canopy.
+std::vector<float> shower() {
+    std::vector<float> raw(loopFrames + seamFrames);
+    Random noise{0x705bd429U};
+    float spray = 0, body = 0, impact = 0;
+    for (float &sample : raw) {
+        spray += .41F * (noise.between(-1.F, 1.F) - spray);
+        body += .032F * (spray - body);
+        impact *= .992F;
+        if (noise.unit() < .003F)
+            impact = noise.between(.03F, .28F);
+        sample = .22F * body + (.079F + impact) * spray;
+    }
+    return loop_pcm(std::move(raw));
+}
+
+// Low rush below a brighter grass rustle. The nearby wind sample controls
+// the level in the mixer, so the bed itself has no baked-in gust cycle.
+std::vector<float> sea_wind() {
+    std::vector<float> raw(loopFrames + seamFrames);
+    Random noise{0x91c938fcU};
+    float grass = 0, air = 0, low = 0;
+    for (float &sample : raw) {
+        grass += .24F * (noise.between(-1.F, 1.F) - grass);
+        air += .035F * (grass - air);
+        low += .006F * (air - low);
+        sample = .63F * (air - low) + .081F * (grass - air);
+    }
+    return loop_pcm(std::move(raw));
+}
+
+std::vector<float> breakers() {
+    std::vector<float> raw(loopFrames + seamFrames);
+    Random noise{0x5bc0fc12U};
+    float spray = 0, wash = 0, low = 0;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        const auto t = static_cast<float>(i) / static_cast<float>(birch::kAudioRate);
+        const float swell = .5F + .5F * std::sin(tau * .27F * t + .54F * std::sin(tau * .4F * t));
+        spray += .47F * (noise.between(-1.F, 1.F) - spray);
+        wash += .062F * (spray - wash);
+        low += .017F * (wash - low);
+        raw[i] = .58F * low + (.11F + .26F * swell) * (wash - low) +
+                 .12F * swell * swell * (spray - wash);
+    }
+    return loop_pcm(std::move(raw));
+}
+
+// The mixer can start a loop at any phase. Keep rolling bass and a rougher
+// midrange present throughout and gate each peal from the weather clock.
+std::vector<float> thunder() {
+    std::vector<float> raw(loopFrames + seamFrames);
+    Random noise{0xe05f198aU};
+    float grit = 0, body = 0, bass = 0, drift = 0;
+    for (float &sample : raw) {
+        grit += .083F * (noise.between(-1.F, 1.F) - grit);
+        body += .027F * (grit - body);
+        bass += .011F * (body - bass);
+        drift += .003F * (bass - drift);
+        sample = std::tanh(5.6F * (bass - drift) + 1.5F * (body - bass) + .45F * (grit - body));
+    }
+    return loop_pcm(std::move(raw));
+}
+
+// A long rising cry, a clipped reply and a more distant double call.
+std::vector<float> gulls() {
+    std::vector<float> raw(loopFrames + seamFrames);
+    Random noise{0x2ca521e4U};
+    const auto cry = [&](float start, float duration, float hz, float gain) {
+        const auto first = static_cast<std::size_t>(start * birch::kAudioRate);
+        const auto count = static_cast<std::size_t>(duration * birch::kAudioRate);
+        float phase = 0, rasp = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto t = static_cast<float>(i) / static_cast<float>(birch::kAudioRate);
+            const float u = t / duration;
+            const float arch = std::sin(std::numbers::pi_v<float> * u);
+            rasp += .13F * (noise.between(-1.F, 1.F) - rasp);
+            const float pitch = hz * (.84F + .29F * arch - .16F * u + .03F * rasp +
+                                      .018F * std::sin(tau * 15.F * t));
+            phase += tau * pitch / birch::kAudioRate;
+            if (phase > tau)
+                phase -= tau;
+            raw[first + i] = gain * arch *
+                             (.61F * std::sin(phase) + .27F * std::sin(2 * phase) +
+                              .14F * std::sin(3 * phase) + .2F * rasp);
+        }
+    };
+    cry(1.73F, .59F, 927.F, .12F);
+    cry(2.42F, .23F, 990.F, .085F);
+    cry(7.25F, .27F, 767.F, .064F);
+    cry(7.68F, .31F, 715.F, .049F);
+    return loop_pcm(std::move(raw));
+}
+
 } // namespace
 
 void append_dangerous_ambience(birch::SoundSnapshot &sound) noexcept {
@@ -147,6 +240,22 @@ std::vector<birch::AudioLoopAsset> hazardous_audio_loops() {
     loops.push_back({kHazardousInsectsLoop, 43.F, insects()});
     loops.push_back({kHazardousFrogsLoop, 28.F, frogs()});
     loops.push_back({kDangerousCaveLoop, 26.F, cave()});
+    return loops;
+}
+
+std::vector<birch::AudioLoopAsset> valley_audio_loops() {
+    auto loops = hazardous_audio_loops();
+    loops.reserve(8);
+    loops.push_back({kRainwatchShowerLoop, 18.F, shower()});
+    loops.push_back({kGullrockWindLoop, 16.F, sea_wind()});
+    return loops;
+}
+
+std::vector<birch::AudioLoopAsset> demo_audio_loops() {
+    auto loops = valley_audio_loops();
+    loops.push_back({kGullrockSurfLoop, 24.F, breakers()});
+    loops.push_back({kGullrockGullsLoop, 38.F, gulls()});
+    loops.push_back({kGullrockThunderLoop, 60.F, thunder()});
     return loops;
 }
 

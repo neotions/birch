@@ -10,12 +10,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -198,18 +201,73 @@ func serve(ctx context.Context, listener net.Listener, allowed func(netip.Addr) 
 	}
 }
 
-// Relay the unchanged game stream. Forward any bytes already buffered while
-// reading the control line, including the first frame of a rapid reconnect.
-func relay(a net.Conn, fromA io.Reader, b net.Conn) {
-	done := make(chan struct{})
+var relayTrace = sync.OnceValue(func() *os.File {
+	dir := os.Getenv("BIRCH_CAVERN_TRACE_DIR")
+	if !filepath.IsAbs(dir) {
+		return nil
+	}
+	file, _ := os.CreateTemp(dir, "relay-*.log")
+	return file
+})
+
+var relayTraceSlots = make(chan struct{}, 4096)
+
+// The optional first frame contains a temporary correlation number. Peek at
+// the header first so a legacy frame's credentials never enter a trace.
+func connectionNumber(r *bufio.Reader) uint64 {
+	header, err := r.Peek(8)
+	if err != nil || binary.LittleEndian.Uint16(header[0:2]) != 0xB106 ||
+		binary.LittleEndian.Uint16(header[2:4]) != 1 || binary.LittleEndian.Uint16(header[4:6]) != 18 ||
+		binary.LittleEndian.Uint16(header[6:8]) != 8 {
+		return 0
+	}
+	frame, err := r.Peek(16)
+	if err != nil {
+		return 0
+	}
+	return binary.LittleEndian.Uint64(frame[8:16])
+}
+
+func traceRelay(edge string, number uint64, event string) {
+	if number == 0 || relayTrace() == nil {
+		return
+	}
+	select {
+	case relayTraceSlots <- struct{}{}:
+		fmt.Fprintf(relayTrace(), "%d %s %d %s\n", time.Now().UnixMilli(), edge, number, event)
+	default:
+	}
+}
+
+func relayEnd(err error) string {
+	switch {
+	case err == nil || errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, net.ErrClosed):
+		return "closed"
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return "timeout"
+	default:
+		return "io"
+	}
+}
+
+// Forward any bytes already buffered while reading the control line or
+// looking for the optional correlation frame. Record the first copy to end
+// before forcing the other one to close.
+func relay(a net.Conn, fromA io.Reader, b net.Conn, edge string, number uint64) {
+	done := make(chan string, 2)
 	go func() {
-		defer close(done)
-		io.Copy(b, fromA)
-		b.Close()
-		a.Close()
+		_, err := io.Copy(b, fromA)
+		done <- "outbound-" + relayEnd(err)
 	}()
-	io.Copy(a, b)
+	go func() {
+		_, err := io.Copy(a, b)
+		done <- "inbound-" + relayEnd(err)
+	}()
+	event := <-done
 	a.Close()
 	b.Close()
+	traceRelay(edge, number, event)
 	<-done
 }

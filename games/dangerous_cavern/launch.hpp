@@ -47,7 +47,9 @@ struct AreaLabels {
     std::string_view destination, caption;
 };
 inline constexpr AreaLabels brookLabels{"Birch Brook", "Dangerous Cavern - Birch Brook"};
+inline constexpr AreaLabels realmLabels{"Strange Dimension", "Dangerous Cavern - Strange Dimension"};
 inline constexpr AreaLabels caveLabels{"Knockwater Cave", "Dangerous Cavern - Knockwater Cave"};
+inline constexpr float minimapSpanScale = 2.5F;
 
 inline constexpr std::string_view packName = "dangerous-cavern.birchpack";
 // Bump when authored cells, materials or terrain views change.

@@ -585,6 +585,9 @@ class PackedSource final : public WorldSceneProvider {
     [[nodiscard]] AtmosphereLighting atmosphere_lighting() const noexcept override {
         return authored_->atmosphere_lighting();
     }
+    [[nodiscard]] std::optional<WeatherProfile> weather_profile() const noexcept override {
+        return authored_->weather_profile();
+    }
     [[nodiscard]] std::optional<CellCoord> plant_owner(CellCoord c, MaterialId m) const override {
         // The source maps overhanging rendered cells to their entity identity.
         // Occupancy is already resolved by the packed source before this query.
@@ -756,8 +759,9 @@ class PackedSource final : public WorldSceneProvider {
                 decorate_packed_section(mesh, activeRoots, tintAt, budget);
             }
         };
-        auto built = detail::compile_column(key, height, packed_sample_height(), deep, rootLimit,
-                                            materials(), snapshot, byteLimit, fill, tint, decorate, water_motion() ? this : nullptr);
+        auto built = detail::compile_column(
+            key, height, packed_sample_height(), deep, rootLimit, materials(), snapshot, byteLimit,
+            fill, tint, decorate, water_motion() ? this : nullptr, weather_profile().has_value());
         built.source_timing = timing;
         return built;
     }

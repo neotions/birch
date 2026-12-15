@@ -1,5 +1,9 @@
 #include "../games/dangerous_cavern/launch.hpp"
+#include "../games/dangerous_cavern/brook_grass.hpp"
+#include "../games/birch_demo/rainwatch_visual.hpp"
 #include "../games/dangerous_cavern/cavern_camera.hpp"
+#include "../games/dangerous_cavern/campaign_prediction.hpp"
+#include "../games/dangerous_cavern/campaign_held_item.hpp"
 #include "birch/path.hpp"
 #include "birch/world_play.hpp"
 
@@ -144,6 +148,112 @@ TEST(BrookLanding, StreetLightingKeepsTheWheelAndUpperStairVisibleFromAcrossTown
     }
 }
 
+TEST(BrookLanding, LampsIlluminateTheTownBeforeTheObserverEntersIt) {
+    const auto lanterns = dangerous_cavern::town_lanterns();
+    const auto &fixture = std::ranges::min_element(lanterns, {}, [](const auto &lamp) {
+        return lamp.light.position.z;
+    })->light;
+    const auto approach = [&](float distance) {
+        const auto lamps = dangerous_cavern::cave_lighting(fixture.position - Vec3{0, 0, distance});
+        if (!lamps) return 0.F;
+        const auto lamp = std::ranges::find(lamps->lights, fixture.position, &PointLight::position);
+        return lamp == lamps->lights.end() ? 0.F : lamp->color.x;
+    };
+    EXPECT_GT(approach(31.F), 0.F);
+    EXPECT_FLOAT_EQ(approach(60.F), 0.F);
+    EXPECT_NEAR(approach(31.00F), approach(31.05F), .03F);
+}
+
+TEST(BrookLanding, PeerTorchOutsideTownUsesAnUnclippedLightWithoutMovingTheShelter) {
+    using namespace dangerous_cavern::campaign;
+    const Vec3 eye{520.F, 44.F, 294.F};
+    const auto town = dangerous_cavern::cave_lighting(eye);
+    ASSERT_TRUE(town);
+    EXPECT_LT(town->bounds.max.x, eye.x);
+    const PointLight cast{eye, 5.F, {1.F, .2F, .1F}};
+    auto lit = dangerous_cavern::cave_lighting(eye, cast);
+    ASSERT_TRUE(lit);
+    PlayerView peer{.actor=2, .feet=eye - Vec3{0.F, 1.6F, 13.F}, .connected=true,
+                    .heldItem="danger_torch", .lit=true};
+    for (unsigned index : {7U, 6U}) {
+        const auto torch = peer_torch(peer);
+        ASSERT_TRUE(torch && torch->light);
+        EXPECT_GT(torch->light->position.x, town->bounds.max.x);
+        lit->lights[index] = *torch->light;
+        peer.feet.z += 26.F;
+        ++peer.actor;
+    }
+    EXPECT_TRUE(lit->lights[7].worldSpace);
+    EXPECT_TRUE(lit->lights[6].worldSpace);
+    EXPECT_EQ(lit->lights[0].radius, cast.radius);
+    EXPECT_EQ(lit->bounds.min, town->bounds.min);
+    EXPECT_EQ(lit->bounds.max, town->bounds.max);
+    peer.lit = false;
+    ASSERT_TRUE(peer_torch(peer));
+    EXPECT_FALSE(peer_torch(peer)->light);
+}
+
+TEST(BrookLanding, TroutAndSilverfinRoutesRemainSubmergedOnThePackedTimberBank) {
+    const auto source = packed_brook();
+    unsigned checked{};
+    for (const auto &fish : source.residents()) {
+        if (fish.name != "Brook trout" && fish.name != "Silverfin") continue;
+        ++checked;
+        const auto from = feet(static_cast<int>(fish.home.x), static_cast<int>(fish.home.y), static_cast<int>(fish.home.z));
+        const auto to = feet(static_cast<int>(fish.destination.x), static_cast<int>(fish.destination.y),
+                             static_cast<int>(fish.destination.z));
+        ASSERT_EQ(columnOf(fish.home), columnOf(fish.destination));
+        for (unsigned n = 0; n <= 20; ++n) {
+            const auto fraction = static_cast<float>(n) / 20.F;
+            const auto center = lerp(from, to, fraction);
+            for (const auto offset : {Vec3{}, Vec3{fish.radius, 0, 0}, Vec3{-fish.radius, 0, 0},
+                                      Vec3{0, 0, fish.radius}, Vec3{0, 0, -fish.radius}}) {
+                const auto point = (center + offset + Vec3{0, fish.height + 4.F * fish.hopHeight * fraction * (1.F - fraction), 0}) /
+                                   kWorldVoxelSize;
+                const CellCoord cell{static_cast<int>(point.x), static_cast<int>(point.y), static_cast<int>(point.z)};
+                EXPECT_TRUE(source.materials()[source.material(cell)].liquid)
+                    << fish.name << " at " << cell.x << ',' << cell.y << ',' << cell.z;
+            }
+        }
+    }
+    EXPECT_EQ(checked, 9U);
+}
+
+TEST(BrookLanding, PackedFootingMakesStepsInSoloAndFromAcceptedCoopMotion) {
+    const auto start = feet(1316, 113, 909);
+    WorldPlay play{packed_brook()};
+    play.teleport(start);
+    ASSERT_TRUE(ready(play, columnOf({1316, 113, 909})));
+    play.enable_sound(31);
+    const auto drain = [&] {
+        unsigned steps = 0;
+        while (const auto sound = play.sound_facts()->pop())
+            steps += sound->cue == SoundCue::wood || sound->cue == SoundCue::dirt || sound->cue == SoundCue::gravel ||
+                     sound->cue == SoundCue::grass;
+        return steps;
+    };
+    for (unsigned i = 0; i < 30; ++i) play.tick({});
+    EXPECT_EQ(drain(), 0U);
+    ASSERT_TRUE(walk(play, feet(1316, 113, 928)));
+    EXPECT_GT(drain(), 0U);
+
+    using namespace dangerous_cavern::campaign;
+    CampaignFootsteps footsteps;
+    std::optional<MotionView> motion{MotionView{.feet=start, .grounded=true}};
+    for (unsigned i = 0; i < 50; ++i) {
+        motion->feet.z = start.z + static_cast<float>(i) * .085F;
+        footsteps.observe(play, 2 * i, motion, false, true);
+    }
+    EXPECT_GT(drain(), 0U);
+    for (unsigned i = 100; i < 140; i += 2)
+        footsteps.observe(play, i, motion, false, true);
+    EXPECT_EQ(drain(), 0U);
+    motion->feet.z += 6.F;
+    footsteps.observe(play, 140, motion, false, true);
+    footsteps.observe(play, 140, motion, false, true);
+    EXPECT_EQ(drain(), 0U);
+}
+
 TEST(BrookLanding, LanternsFillSpareSlotsNearestFirstAndYieldToACast) {
     const auto eye=feet(1360,121,885);
     const PointLight cast{eye,4.F,{.2F,.4F,1.F}};
@@ -160,6 +270,93 @@ TEST(BrookLanding, LanternsFillSpareSlotsNearestFirstAndYieldToACast) {
         last=distance;
         if (i+1<all->lights.size()) EXPECT_EQ(lamp.position,casting->lights[i+1].position);
     }
+}
+
+TEST(BrookWeather, WindGrassFollowsPackedSodAndLeavesTheTrailClear) {
+    using dangerous_cavern::brook::WindGrass;
+    ColumnRuntimeConfig config;
+    config.column_bytes = 48U * 1024U * 1024U;
+    config.resident_bytes = 640U * 1024U * 1024U;
+    WorldPlay play{packed_brook(), nullptr, config, {}, dangerous_cavern::playable_bounds()};
+    const auto woods = dangerous_cavern::Session{}.preview("woods");
+    ASSERT_TRUE(woods);
+    for (const auto point : {play.definition().spawn(), woods->feet}) {
+        play.teleport(point);
+        const auto cell = [](float v) { return static_cast<int>(std::floor(v / kWorldVoxelSize)); };
+        const auto column = columnOf({cell(point.x), cell(point.y), cell(point.z)});
+        ASSERT_TRUE(ready(play, column));
+        const auto roots = play.terrain().column_plants(column);
+        std::vector<birch_demo::gullrock::Tuft> shoots;
+        WindGrass::grow(shoots, play, roots);
+        EXPECT_GT(shoots.size(), std::ranges::count(roots, "Grass tuft", &ScenePlant::name));
+        for (const auto &shoot : shoots) {
+            const int x = cell(shoot.root.x), z = cell(shoot.root.z), y = cell(shoot.root.y);
+            const auto ground = play.terrain().resident_material({x, y, z});
+            ASSERT_TRUE(ground);
+            const auto &name = play.definition().materials()[*ground].name;
+            EXPECT_TRUE(name == "cavern:sunny-sod" || name == "cavern:woodland-sod" || name == "cavern:moss");
+            EXPECT_EQ(play.terrain().resident_material({x, y + 1, z}), MaterialId{});
+            EXPECT_EQ(dangerous_cavern::grass_floor(x, z), y + 1);
+        }
+    }
+    EXPECT_FALSE(dangerous_cavern::grass_floor(1379, 868));
+}
+
+TEST(BrookWeather, ShowerCrossesTheValleyAndClearsBeforeTheNextCycle) {
+    const auto profile = packed_brook().weather_profile();
+    ASSERT_TRUE(profile);
+    ASSERT_TRUE(profile->valid());
+    const auto at = [&](unsigned seconds) {
+        return sample_weather(*profile, seconds * kWorldTicksPerSecond);
+    };
+    const auto hearth = dangerous_cavern::world()->spawn();
+    EXPECT_EQ(at(0).overcast, 0.F);
+    EXPECT_EQ(at(60).rain_at(hearth), 0.F);
+    EXPECT_GT(at(80).rain_at({250, 40, 300}), at(80).rain_at({700, 40, 300}));
+    EXPECT_EQ(at(120).rain_at(hearth), 1.F);
+    EXPECT_GT(length(at(120).wind_at(hearth)), 0.F);
+    EXPECT_EQ(at(300).overcast, 0.F);
+    EXPECT_EQ(at(300).rain_at(hearth), 0.F);
+    EXPECT_EQ(at(120 + profile->periodSeconds).rain_at(hearth), 1.F);
+}
+
+TEST(BrookWeather, HearthRoofSheltersThePlayerAndTheLaneGetsRain) {
+    namespace rain = birch_demo::rainwatch;
+    ColumnRuntimeConfig config;
+    config.column_bytes = 48U * 1024U * 1024U;
+    config.resident_bytes = 640U * 1024U * 1024U;
+    WorldPlay play{packed_brook(), nullptr, config, {}, dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(ready(play, columnOf({1372,116,868})));
+    const auto inside = play.eye();
+    const auto lane = feet(1379,115,885) + Vec3{0,1.65F,0};
+    const auto roof = rain::stop(play.terrain(), inside);
+    const auto road = rain::stop(play.terrain(), lane);
+    ASSERT_TRUE(roof);
+    ASSERT_TRUE(road);
+    EXPECT_GT(roof->height, inside.y);
+    EXPECT_LT(road->height, lane.y);
+    const auto profile = play.definition().weather_profile();
+    ASSERT_TRUE(profile);
+    const auto wet = sample_weather(*profile, 120 * kWorldTicksPerSecond);
+    const auto volume = [&](Vec3 listener) {
+        SoundSnapshot sound{};
+        sound.listener = listener;
+        rain::ambience(sound, wet, play.terrain(), rain::Setting::valley);
+        float shower = 0;
+        for (const auto &s : std::span{sound.sources}.first(sound.count)) {
+            EXPECT_NE(s.loop, dangerous_cavern::wheelLoop);
+            if (s.loop == birch_demo::kRainwatchShowerLoop) shower = s.strength;
+        }
+        return shower;
+    };
+    EXPECT_GT(volume(inside), 0.F);
+    EXPECT_LT(volume(inside), volume(lane));
+    std::vector<DrawVertex> drops;
+    rain::append(drops, play.terrain(), wet, lane, {0,0,1}, rain::Setting::valley);
+    EXPECT_FALSE(drops.empty());
+    drops.clear();
+    rain::append(drops, play.terrain(), sample_weather(*profile, 0), lane, {0,0,1}, rain::Setting::valley);
+    EXPECT_TRUE(drops.empty());
 }
 
 TEST(BrookLanding, AscendFromTheWaterOntoTheDock) {

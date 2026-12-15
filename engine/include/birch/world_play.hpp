@@ -495,6 +495,8 @@ class WorldPlay {
         terrain_.enable_flow_sounds();
     }
     [[nodiscard]] WorldSoundFacts *sound_facts() { return sound_ ? &*sound_ : nullptr; }
+    // Classifies the resident solid support under a grounded motor sample.
+    [[nodiscard]] SoundCue ground_step_sound(Vec3 feet) const;
     [[nodiscard]] SoundSnapshot sound_snapshot(Vec3 forward, bool paused) const;
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] Vec3 position() const;
@@ -508,6 +510,10 @@ class WorldPlay {
     }
     [[nodiscard]] std::optional<Vec3> actor_eye(EntityHandle actor) const noexcept;
     [[nodiscard]] GrowthTick time() const noexcept;
+    [[nodiscard]] std::optional<WeatherSample> weather() const noexcept {
+        if (const auto profile = definition().weather_profile()) return sample_weather(*profile, time());
+        return {};
+    }
     [[nodiscard]] WorldCalendar calendar() const noexcept { return world_calendar(time()); }
     [[nodiscard]] WaterMovement water_movement() const noexcept {
         return waterMovement_;
@@ -529,8 +535,11 @@ class WorldPlay {
 
     // The owner supplies the same solar time as the visible sky. An empty
     // observer span uses the local player, suitable for a single-player world.
-    void set_scene_clock(float hour, std::span<const Vec3> observers={}) noexcept {
+    // A remote view can drive resident poses with its authority's clock.
+    void set_scene_clock(float hour, std::span<const Vec3> observers={},
+                         std::optional<GrowthTick> residentTick = {}) noexcept {
         if (hour>=0 && hour<=24) sceneHour_=hour;
+        residentTick_ = residentTick;
         observerCount_=std::min(observers.size(),observers_.size());
         std::copy_n(observers.begin(),observerCount_,observers_.begin());
     }
@@ -776,6 +785,7 @@ class WorldPlay {
     std::array<bool, 2> watered_{};
     std::vector<WorldFigure> figures_;
     float sceneHour_=12;
+    std::optional<GrowthTick> residentTick_;
     std::array<Vec3,16> observers_{};
     std::size_t observerCount_{};
     std::vector<std::optional<EntityHandle>> residentFigures_;

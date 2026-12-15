@@ -1,4 +1,5 @@
 #include "../shared/identity/discord_oauth.hpp"
+#include "../../app/graphics_lab.hpp"
 #include "arena.hpp"
 #include "basin.hpp"
 #include "birch/content.hpp"
@@ -139,7 +140,7 @@ class Controls {
 };
 
 void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &renderer,
-            stock::PreferencesStore &prefs) {
+            stock::PreferencesStore &prefs, birch::app::GraphicsLab *lab = nullptr) {
     auto *window = renderer.window();
     // Keep fine aiming proportional to the projected view as
     // the optics ease in. A normal look is always unscaled.
@@ -156,6 +157,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
     }
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        if (lab && lab->event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
+            continue;
         const bool wasSelecting = controls.paused();
         if (controls.menu.panel() && event.type != SDL_EVENT_QUIT &&
             event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
@@ -1079,6 +1082,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     Sound sound(assets, true);
     Controls controls;
     apply_view_settings(solo, sound, prefs.current);
+    birch::app::GraphicsLab lab{"BitTitan"};
     auto *window = renderer.window();
     if (!window)
         throw std::runtime_error("Interactive play requires a window");
@@ -1132,6 +1136,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             SDL_Event event;
             bool cancel = false;
             while (SDL_PollEvent(&event)) {
+                if (lab.event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
+                    continue;
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
                     controls.running = false;
                 if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE)
@@ -1143,7 +1149,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             }
         } else
 #endif
-            events(controls, game, sound, renderer, prefs);
+            events(controls, game, sound, renderer, prefs, &lab);
         if (!controls.running)
             break;
         auto request = std::exchange(menu.request, Request::none);
@@ -1240,12 +1246,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             }
         }
         auto camera = game.camera();
+        camera.graphics = lab.resolve();
         scene.vertices.clear();
         translucent.vertices.clear();
         ui.vertices.clear();
         foreground.vertices.clear();
-        draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
-                  renderer.height(), controls.menu.page == Screen::deploy);
+        const auto casters = draw_game(game, camera, scene, translucent, ui, foreground,
+                                       renderer.width(), renderer.height(), controls.menu.page == Screen::deploy);
         if (controls.menu.panel()) {
             ui.vertices.clear();
             controls.menu.draw(ui, renderer, prefs.current);
@@ -1264,7 +1271,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             if (!read.empty())
                 stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "BitTitan", read);
         }
-        present(renderer, game, camera, scene, translucent, ui, foreground);
+        const auto fps = static_cast<float>(1. / std::max(averaged, .001));
+        lab.draw(ui, static_cast<float>(renderer.width()), static_cast<float>(renderer.height()),
+                 fps, renderer.graphics_status());
+        present(renderer, game, camera, scene, translucent, ui, foreground, false, casters);
         if (const int cap = stock::WorldSettings::targets[prefs.current.settings.target]) {
             const double rest =
                 1. / cap - std::chrono::duration<double>(Clock::now() - now).count();
@@ -1341,7 +1351,8 @@ int main(int argc, char **argv) {
             throw std::runtime_error("Could not select offscreen video");
         const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets";
         const auto checkout = assets.parent_path().parent_path().parent_path().parent_path();
-        if (!small && std::filesystem::is_regular_file(checkout / "games/bittitan/CMakeLists.txt"))
+        if (!small && std::filesystem::is_regular_file(assets.parent_path() / "birch-development-root.txt") &&
+            std::filesystem::is_regular_file(checkout / "games/bittitan/CMakeLists.txt"))
             stock::load_development_hud_font(checkout);
         std::filesystem::path database;
         if (!capture && !check) {

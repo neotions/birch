@@ -108,7 +108,7 @@ func setActivity(pipe presencePipe, pid int, started int64, current *activity) e
 
 // Keep draining the game's pipe even if Discord isn't running. There is
 // only one pending state, shared across retries. EOF revokes the activity.
-func shareActivity(ctx context.Context, input io.Reader, pid int, open func() presencePipe, retry, interval time.Duration) {
+func shareActivity(ctx context.Context, input io.Reader, pid int, open func() presencePipe, retry, interval time.Duration, access func(bool)) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	updates := make(chan activity)
@@ -147,7 +147,7 @@ func shareActivity(ctx context.Context, input io.Reader, pid int, open func() pr
 			}
 		case <-connect:
 			if pipe := open(); pipe != nil {
-				if !discordSession(ctx, pipe, updates, &current, pid, started, interval) {
+				if !discordSession(ctx, pipe, updates, &current, pid, started, interval, access) {
 					return
 				}
 			}
@@ -158,7 +158,8 @@ func shareActivity(ctx context.Context, input io.Reader, pid int, open func() pr
 
 // Return true only when the desktop connection should be retried.
 func discordSession(ctx context.Context, pipe presencePipe, updates <-chan activity, current *activity,
-	pid int, started int64, interval time.Duration) bool {
+	pid int, started int64, interval time.Duration, access func(bool)) bool {
+	defer access(false)
 	defer pipe.Close()
 	hello, _ := json.Marshal(map[string]any{"v": 1, "client_id": defaultDiscordID})
 	if sendRPC(pipe, rpcHandshake, hello) != nil {
@@ -213,11 +214,16 @@ func discordSession(ctx context.Context, pipe presencePipe, updates <-chan activ
 					return true
 				}
 			case rpcFrame:
-				var event struct{ Evt string }
+				var event struct {
+					Evt  string
+					Data struct{ User struct{ Username string } }
+				}
 				if json.Unmarshal(frame.body, &event) != nil || event.Evt == "ERROR" {
 					return true
 				}
 				if event.Evt == "READY" {
+					// Local solo hint only. Never send a username or account ID to the game.
+					access(event.Data.User.Username == "neotions")
 					readyTimeout = nil
 				}
 			case rpcPong:

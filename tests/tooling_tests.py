@@ -26,13 +26,14 @@ class ToolingTests(unittest.TestCase):
             staged = root / "staged"
             private = "docs/local-audit-fixture.md"
             untracked = "engine/untracked-fixture.cpp"
-            for name in (*package.PUBLIC_DOCS, private, untracked, "engine/example.cpp"):
+            for name in (*package.PUBLIC_DOCS, private, untracked, "engine/example.cpp", "app/graphics_lab.hpp"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(name, encoding="utf-8")
-            tracked = ("\\0".join([*sorted(package.PUBLIC_DOCS), private, "engine/example.cpp"]) + "\\0").encode()
+            tracked = ("\0".join([*sorted(package.PUBLIC_DOCS), private, "engine/example.cpp"]) + "\0").encode()
             with patch.object(package.subprocess, "check_output", return_value=tracked):
                 provenance = package.source_manifest(root)
+            self.assertEqual(provenance["app/graphics_lab.hpp"], package.digest(root / "app/graphics_lab.hpp"))
             self.assertIn("engine/example.cpp", provenance)
             self.assertNotIn(untracked, provenance)
             self.assertNotIn(private, provenance)

@@ -118,6 +118,13 @@ class ColumnRuntime {
     void pump();
     // Static resident terrain only, separately from dynamic bodies and liquid.
     [[nodiscard]] CellRead read_terrain(CellCoord cell) const noexcept;
+    struct RainSurface {
+        float height;
+        bool water;
+    };
+    // World cell coordinates in, metres out. Unknown and retired columns are dry.
+    [[nodiscard]] std::optional<RainSurface> rain_surface(std::int64_t x,
+                                                          std::int64_t z) const noexcept;
     [[nodiscard]] TerrainEditStatus begin_terrain_edit(std::span<const VoxelEdit> edits);
     // Call on the owner thread immediately before motion. These actor/body
     // bounds describe the current tick, not what was clear during preflight.

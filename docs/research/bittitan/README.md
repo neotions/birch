@@ -1,5 +1,66 @@
 # BitTitan pilot feedback study
 
+## BitTitan 0.7.2 comparison
+
+The 0.7.1 baseline `--playtest` log and images are in `artifacts/birch070/before/bit.log`
+and `artifacts/birch070/before/bit/`. The baseline completed Sunspire as a pilot in
+2,322 ticks and the 15-hit Gauntlet in 2,728 ticks. Its two Gauntlet wall runs and
+air boost, 26.5208 m/s Skyhook release, six weapon slots, and offline stereo mixer
+provide checks against presentation changes. The six 1280 × 720 AR screenshots
+for idle, aiming and aimed in both missions had the same RGB (247, 247, 247) at
+center and at the sampled side marks 11 pixels away from center.
+
+The current comparison uses the shipped AR, SMG and hit assets for A. B layers a
+short synthesized strike made from BitTitan's boot and reload cues onto the same
+shots. C uses B's layered shots and a brief click made from the game's reload and
+confirmation cues. D changes the click alone. Quiet and busy takes each contain
+ten simulated hit/miss pairs, followed by six rapid SMG shots. The busy take uses
+the current spatial incoming cue, footsteps and armor. The mixer checks its cue
+counts and rejects clipping, drops or stale events. The script loudness-matches
+each set of four WAVs using FFmpeg's EBU R128 meter, with headroom for peaks.
+
+```powershell
+& .tools/python/cmake/data/bin/cmake.exe --build --preset windows-release --parallel 1 `
+    --target bittitan_audio_study -- /nodeReuse:false
+python -B docs/research/bittitan/audition.py
+```
+
+The resulting WAVs and answer CSVs are under `artifacts/birch070/bittitan-audio/`.
+Keep each answer sheet out of view during listening. Present the takes in shuffled
+order at a fixed volume, on headphones and on speakers. Require at least nine
+correct pairs out of ten, no decline from A, and a clear listening preference
+before adopting another mix. BitTitan retains A pending those results. These
+offline samples test the synthetic schedule and waveform, while `--playtest` and
+`--basin-check` exercise the game's actual feed into the mixer and HUD.
+
+The Windows Release fixture produced eight 26.5-second stereo takes, all at
+−23.0 LUFS after matching. Every take mixed the scheduled event count, with zero
+clipped samples, drops or stale events.
+
+| Take | Quiet events | Busy events | Quiet peak | Busy peak |
+| --- | ---: | ---: | ---: | ---: |
+| A | 39 | 129 | 0.350 | 0.383 |
+| B | 65 | 155 | 0.385 | 0.396 |
+| C | 65 | 155 | 0.580 | 0.619 |
+| D | 39 | 129 | 0.538 | 0.576 |
+
+The visuals trial a centered focus dot and a short, outward pulse per confirmed
+hit. `--check` samples the focus geometry at 720p, 1080p and 1440p, exercises the
+pilot's practice contact and rejected shots, and checks opacity on consecutive hit
+ticks. `--basin-check` checks private feedback when the shooter drains several
+snapshots in one poll. Use the native replays for movement, combat and pose
+comparisons. Live tracking, latency and listening require a Windows play session.
+
+The Windows Release `--check`, `--playtest` and `--playtest-small` replays passed.
+The center of the red area was (640, 360) in the 1280 × 720 aimed AR captures,
+and (400, 300) at 800 × 600, in both missions. It measured four pixels square
+in the larger captures and two pixels square in the smaller ones. The idle, reload
+and stow captures showed the white center again. The 1080p and 1440p checks used
+HUD vertices. The pilot's Sunspire result remained 2,322 ticks, Gauntlet remained
+2,728 ticks with 15 hits, and the sampled Skyhook release remained 26.5208 m/s.
+
+## Historical 0.5.0 study
+
 14 December 2026 · Research only · Windows x64 · Source `04fd8414` (BitTitan 0.5.0 in
 [CMake](../../../games/bittitan/CMakeLists.txt)). The game README describes earlier builds.
 
@@ -66,7 +127,7 @@ without copying a precision penalty. Two timing conflicts could survive a sound 
 
 ### Listening test
 
-The [offline fixture](mix.cpp) sends the same 14 shots and six confirmations through
+The original offline fixture sent the same 14 shots and six confirmations through
 Birch in each 3.5 s section. First a miss and a hit with the identical shot sample,
 then six AR beats (hits 2 and 5) and six SMG beats (hits 4–6). The rapid section
 deliberately uses the same sound family to expose overlap. Compare A/B for the shot,
@@ -80,7 +141,7 @@ B/C for the hit, and A/D for the cheaper hit-only alternative.
 | 10.5 s · D | Current shot and short click | −22.32 | 0.398 | 19.7% | 66.1% |
 
 The last two columns measure energy fractions of the first isolated miss over 250 ms.
-The [study script](audition.py) matches whole sections to −20 LUFS, within 0.01 LU
+The original study script matched whole sections to −20 LUFS, within 0.01 LU
 after PCM export. B/C move more energy into the attack with a similar low-frequency
 share. They are quieter before matching. Test their gain in a busy scene. These
 numbers describe waveforms, not a listener preference.
@@ -107,25 +168,14 @@ registered game cues, per-cue ranges and offline rendering. Preserve the dry hit
 path when comparing clicks. A shot asset swap in the shared discharge file would
 also change enemy and Titan sounds. Leave Fabric and the shared engine unchanged.
 
-### Reproduction and limits
+### Historical fixture and limits
 
-Use x64 Developer PowerShell for VS 2022 from the repository root. Save the official
-Kenney archive as `artifacts/bittitan-feel/impact.zip`. The script checks its SHA-256.
+The historical fixture references the retired `discharge.wav`. Its source is in the
+repository history. The original run loaded the Kenney archive from
+`artifacts/bittitan-feel/impact.zip` and checked its SHA-256.
 The research-only Python environment used CPython 3.12.14, NumPy 2.3.5, SciPy 1.15.3,
 SoundFile 0.13.1 and pyloudnorm 0.1.1. In this run the extra packages were isolated
 in `artifacts/bittitan-feel/lib` on PYTHONPATH.
-
-```powershell
-New-Item -ItemType Directory -Force build/windows-release/Release | Out-Null
-Push-Location build/windows-release/Release
-cl.exe /nologo /std:c++20 /O2 /EHsc /Gy /I../../.. /I../../../engine/include `
-  ../../../docs/research/bittitan/mix.cpp ../../../engine/src/audio.cpp `
-  ../../../engine/src/audio_output_null.cpp ../../../games/bittitan/sound.cpp `
-  /Fe:feel-study.exe /link /OPT:REF
-Pop-Location
-python -B docs/research/bittitan/audition.py
-python -B tests/tooling_tests.py
-```
 
 MSVC 14.44.35207. The real BitTitan `Sound::check` decoded and mixed all four
 generated cues. All four synthetic schedules mixed 20/20 events with zero clipped

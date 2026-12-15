@@ -58,7 +58,7 @@ class LocalHost {
     // account and chooses the label. An ID of zero authorizes a guest.
     [[nodiscard]] std::optional<birch::net::GuestInvite> issue_account_ticket(
         std::uint64_t discordId, std::string_view approvedName, std::optional<AccountProgress> saved = {},
-        bool wandOwner = false);
+        bool wandOwner = false, bool realmAccess = false);
     // The launcher drains these after step() and owns durable persistence.
     // Multiple changes before a drain produce one latest value per account.
     [[nodiscard]] std::vector<AccountProgressEvent> take_progress_events();

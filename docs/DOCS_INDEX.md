@@ -15,6 +15,8 @@
 | Between Two Flecks, travel items and interface | [DC 0.4.8 and Birch 0.6.8](DANGEROUS_CAVERN_0_4_8.md) · [Interactive UI study](DANGEROUS_CAVERN_0_4_8_UI.html) |
 | Player reports, local fixes and acceptance gaps | [DC 0.4.8 verification checklist](DANGEROUS_CAVERN_0_4_8_CHECKLIST.md) · [Translucent dialogue and objectives preview](DANGEROUS_CAVERN_0_4_8_HUD.html) |
 | Current playtest feedback | [Dangerous Cavern 0.4.9 running list](DANGEROUS_CAVERN_0_4_9.md) |
+| Dangerous Cavern planning | [Strange Dimension · 0.5.0 foundation and 0.5.1 crossing](DANGEROUS_CAVERN_0_5_0_PLAN.md) |
+| Current Windows candidate | [Birch 0.7.0 changes and evidence](RELEASE_0_7_0.md) · [Integration plan](RELEASE_0_7_0_PLAN.md) · [Cavern input timing](CAVERN_INPUT_TIMING.md) |
 | Previous playtest feedback and ideas | [Dangerous Cavern 0.4.6 running list](DANGEROUS_CAVERN_0_4_6.md) |
 | Independent review | [Independent review summary](RELEASE_0_5_6_1.md#independent-review) |
 | Baseline cleanup | [0.5.6.2 source and packaging](RELEASE_0_5_6_2.md) |
@@ -93,7 +95,7 @@ Entries record their own scope; the list is not a claim of public tags or archiv
 
 ## Research and historical shelf
 
-- **Weather:** [Rainwatch Bend solo demo plan](RAINWATCH_BEND.md) · [Cloud measurements, native sky comparisons and weather design](BIRCH_WEATHER_RESEARCH.md).
+- **Weather:** [Rainwatch Bend solo demo](RAINWATCH_BEND.md) · [Cloud measurements, native sky comparisons and weather design](BIRCH_WEATHER_RESEARCH.md).
 - **Dangerous Cavern:** [Knockwater Cave](DANGEROUS_CAVERN_KNOCKWATER_CAVE.html) · [Playtest evidence](KNOCKWATER_PLAYTEST.md) · [Game guide](../games/dangerous_cavern/README.md) · [Host a friend](../games/dangerous_cavern/HOSTING.md)
   proposes a new first dungeon with an optional hunt at the Fishery and a
   deeper boss guarding the Upfall. Includes concept art, route and encounter

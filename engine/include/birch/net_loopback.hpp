@@ -23,6 +23,16 @@ inline constexpr WireMessageType kMsgGameCommand = static_cast<WireMessageType>(
 inline constexpr WireMessageType kMsgGameReceipt = static_cast<WireMessageType>(15);
 inline constexpr WireMessageType kMsgGameSnapshot = static_cast<WireMessageType>(16);
 inline constexpr WireMessageType kMsgActorInput = static_cast<WireMessageType>(17);
+inline constexpr WireMessageType kMsgConnectionNumber = static_cast<WireMessageType>(18);
+
+enum class ConnectionClose { none, eof, read, write, connect, protocol, timeout, replaced };
+enum class ConnectionEvent { admitted, resumed, join_rejected, resume_rejected, closed };
+struct ConnectionObservation {
+    std::uint64_t number{}; // Optional, untrusted correlation only. Never authenticates a peer.
+    ConnectionEvent event{};
+    ConnectionClose close{};
+    std::uint8_t rejection{};
+};
 
 struct ActorInputWire {
     std::uint64_t controlGeneration{};
@@ -82,9 +92,10 @@ class SessionLoopbackServer {
     using AdmitCallback = std::function<AdmitOutcome(std::uint64_t inviteToken, const std::string &displayName)>;
     using SnapshotBuilder = std::function<GameSnapshotWire(SessionId session)>;
     using InputCallback = std::function<void(SessionId session, std::uint32_t sequence, std::span<const std::byte>)>;
+    using ConnectionObserver = std::function<void(const ConnectionObservation &)>;
 
     SessionLoopbackServer(SessionScheduler &scheduler, AdmitCallback onAdmit, SnapshotBuilder onSnapshot,
-                          InputCallback onInput = {});
+                          InputCallback onInput = {}, ConnectionObserver observe = {});
     ~SessionLoopbackServer();
 
     SessionLoopbackServer(const SessionLoopbackServer &) = delete;
@@ -136,6 +147,7 @@ class SessionLoopbackClient {
     // Non-blocking client seam for interactive SDL/Vulkan render loops (never blocks).
     [[nodiscard]] bool connect_nonblocking(std::string_view host, std::uint16_t port);
     [[nodiscard]] bool set_nonblocking(bool enabled);
+    [[nodiscard]] bool enqueue_connection_number(std::uint64_t number);
     [[nodiscard]] bool enqueue_join(std::uint64_t inviteToken, std::string_view displayName);
     [[nodiscard]] bool enqueue_resume(SessionId session, std::uint64_t resumeToken);
     [[nodiscard]] bool enqueue_command(const GameCommandEnvelope &env);
@@ -144,6 +156,7 @@ class SessionLoopbackClient {
     [[nodiscard]] std::optional<WireFrame> poll_frame();
     [[nodiscard]] bool is_connected() const noexcept;
     [[nodiscard]] bool is_connecting() const noexcept;
+    [[nodiscard]] ConnectionClose close_reason() const noexcept;
     [[nodiscard]] std::size_t pending_tx_bytes() const noexcept;
     [[nodiscard]] std::size_t pending_rx_frames() const noexcept;
 

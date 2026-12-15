@@ -760,6 +760,24 @@ CellRead ColumnRuntime::read_terrain(CellCoord cell) const noexcept {
     return {CellStatus::resident, it->second.data.material_at(cell)};
 }
 
+std::optional<ColumnRuntime::RainSurface>
+ColumnRuntime::rain_surface(std::int64_t x, std::int64_t z) const noexcept {
+    const CellCoord cell{x, 0, z};
+    if (!impl_->bounds.contains(cell))
+        return {};
+    const auto it = impl_->columns.find(columnOf(cell));
+    if (it == impl_->columns.end() || it->second.retiring)
+        return {};
+    const auto &stops = it->second.data.rainStops;
+    if (stops.empty())
+        return {};
+    const auto top = stops[static_cast<std::size_t>(floorMod(z, kColumnWidth) * kColumnWidth +
+                                                    floorMod(x, kColumnWidth))];
+    if (!top)
+        return {};
+    return RainSurface{static_cast<float>(std::abs(top)) * kWorldVoxelSize, top < 0};
+}
+
 TerrainEditStatus ColumnRuntime::begin_terrain_edit(std::span<const VoxelEdit> edits) {
     return impl_->begin_edit(edits, false);
 }

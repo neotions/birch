@@ -18,7 +18,7 @@ def main():
     root = parser.parse_args().install.resolve()
     accounts = root / "dangerous_cavern_accounts"
     version = subprocess.check_output([accounts, "--version"], text=True).strip()
-    if version != "0.4.8.1":
+    if version != "0.4.9":
         raise SystemExit("Wrong account-service version.")
     with tempfile.TemporaryDirectory(prefix="cavern-run-") as work:
         work = pathlib.Path(work)

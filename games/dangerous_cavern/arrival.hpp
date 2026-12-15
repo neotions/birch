@@ -1,6 +1,7 @@
 #pragma once
 #include "title_menu.hpp"
 #include "collection_art.hpp"
+#include "launch.hpp"
 
 namespace dangerous_cavern {
 inline void arrival(birch::Renderer &renderer,std::string_view name,std::string_view status) {
@@ -8,7 +9,10 @@ inline void arrival(birch::Renderer &renderer,std::string_view name,std::string_
     DrawList ui;
     const float w=float(renderer.width()),h=float(renderer.height());
     const float time=float(SDL_GetTicks()%20000)*.001F;
-    ui.backdrop=1;
+    const bool dimension = name == realmLabels.destination;
+    ui.backdrop = dimension ? 2 : 1;
+    if (dimension)
+        ui.rect(0, 0, w, h, {.015F, .01F, .045F, .13F});
     title_art::gradient(ui,0,h*.42F,w,h*.58F,{0,0,0,0},{0,0,0,0},
                         {.015F,.03F,.05F,1},{.015F,.03F,.05F,1});
     ui.text_style=DrawList::TextStyle::modern;

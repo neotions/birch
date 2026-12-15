@@ -1325,14 +1325,16 @@ class BrookScene final : public WorldSceneProvider {
         static constexpr std::array trout{
             SceneBox{{0,.06F,0},{.105F,.12F,.42F},{.42F,.64F,.61F,1}},
             SceneBox{{0,.05F,-.24F},{.14F,.086F,.12F},{.65F,.47F,.24F,1},1}};
+        // The north bank shifted with the mill approach. Follow the water
+        // under the mill instead of cutting from the old, dry bank to it.
         for(int i=0;i<4;++i)
-            creatures_.push_back({.name="Brook trout",.home={1430+i,110,925+i%2},
-                .destination={1439+i,110,926},.radius=.26F,.height=.16F,.model=trout,
+            creatures_.push_back({.name="Brook trout",.home={1430+i,creekLevel-2,935+i%2},
+                .destination={1435+i,creekLevel-2,938},.radius=.26F,.height=.16F,.model=trout,
                 .travelTicks=310U+unsigned(i)*31,.pauseTicks=65,.strideTicks=24,.alertRadius=3.2F});
         for(int i=0;i<5;++i)
-            creatures_.push_back({.name="Silverfin",.home={1290+i,110,893+i},
-                .destination={1285+i,110,904+i},.radius=.2F,.height=.16F,.model=trout,
-                .travelTicks=170U+unsigned(i)*21,.pauseTicks=42,.hopHeight=.62F,.strideTicks=18});
+            creatures_.push_back({.name="Silverfin",.home={1289+i,109,904+i%2},
+                .destination={1283+i,109,908+i%2},.radius=.2F,.height=.16F,.model=trout,
+                .travelTicks=170U+unsigned(i)*21,.pauseTicks=42,.strideTicks=18});
         const auto planting=[&](std::string_view name,std::span<const SceneBox> model,int x,int z,float h) {
             creatures_.push_back({.name=name,.home={x,terrain_at(x,z).y,z},
                                   .radius=.18F,.height=h,.model=model,.plant=true});
@@ -1480,10 +1482,10 @@ class BrookScene final : public WorldSceneProvider {
             SoundSource{4,metres(springX,springLevel,springZ),SoundCue::drop,.45F},
             SoundSource{5,metres(1544,129,1187),SoundCue::creek,.36F},
             SoundSource{6,metres(1528,136,1238),SoundCue::creek,.26F},
-            SoundSource{7,metres(1439,114,915),SoundCue::none,.44F,4},
+            SoundSource{7,metres(1439,114,915),SoundCue::none,.44F,wheelLoop},
             SoundSource{8,metres(1863,237,1575),SoundCue::drop,.54F},
             SoundSource{9,metres(1279,113,928),SoundCue::drop,.53F},
-            SoundSource{10,metres(1285,117,925),SoundCue::none,.48F,4}
+            SoundSource{10,metres(1285,117,925),SoundCue::none,.48F,wheelLoop}
         };
         landmarks_={
             SceneLandmark{"birch-brook","Birch Brook",spawn(),{}},
@@ -1528,6 +1530,24 @@ class BrookScene final : public WorldSceneProvider {
         }
     }
     bool show_weather_hud() const noexcept override { return false; }
+    std::optional<WeatherProfile> weather_profile() const noexcept override {
+        // The front crosses the west edge at 40 s, the hearth at 78 s and
+        // the eastern ridge at 120 s. Leave the opening walk in fair weather.
+        return WeatherProfile{.periodSeconds = 360,
+                              .cloudPhases = {24, 80, 198, 269},
+                              .bankCoverage = {.32F, .69F, .24F},
+                              .direction = {1, 0, 0},
+                              .cloudSpeed = 8,
+                              .frontSpeed = 12,
+                              .frontOrigin = -480,
+                              .rise = 18, .hold = 70, .fade = 24,
+                              .horizon = {.26F, .33F, .40F},
+                              .zenith = {.11F, .16F, .23F},
+                              .keyGain = .24F, .ambientGain = .78F, .diskGain = .08F,
+                              .cloudDirection = Vec3{.8F, 0, -.6F},
+                              .cloudDistance = 3200.F,
+                              .wind = {2.8F, 0, -1.6F}, .gustSpeed = 4.F};
+    }
     std::span<const SceneSign> signs() const noexcept override { return signs_; }
     std::span<const SceneNpc> npcs() const noexcept override { return people_; }
     std::span<const SceneResident> residents() const noexcept override { return creatures_; }
@@ -1873,6 +1893,12 @@ std::shared_ptr<const birch::WorldSceneProvider> world() {
     return scene;
 }
 birch::WorldBounds playable_bounds() noexcept { return valleyBounds; }
+std::optional<int> grass_floor(int x, int z) noexcept {
+    const auto grade = terrain_at(x, z);
+    if (grade.trail || grade.water || grade.crossing || yard_path(x, z))
+        return {};
+    return grade.y;
+}
 birch::Vec3 cave_entrance() noexcept { return trailMetres.back(); }
 birch::Vec3 shade_spawn() noexcept { return caveMetres.back(); }
 
@@ -1982,9 +2008,13 @@ std::optional<birch::LightingVolume> cave_lighting(birch::Vec3 eye,
     std::optional<birch::PointLight> cast) noexcept {
     // Lamps on both sides of the old town/landing boundary share a single
     // volume. Keep the covered street's skylight falloff local to the arch.
-    if (eye.x>394.F && eye.x<516.F && eye.z>246.F && eye.z<346.F) {
+    constexpr float townLightRange = 54.F;
+    constexpr Aabb townBounds{metres(1220,88,772),metres(1500,181,1012)};
+    const auto nearestTown = Vec3{std::clamp(eye.x, townBounds.min.x, townBounds.max.x), eye.y,
+                                  std::clamp(eye.z, townBounds.min.z, townBounds.max.z)};
+    if (lengthSquared(eye - nearestTown) < townLightRange * townLightRange) {
         const float open=smooth((eye.x-441.F)/6.F);
-        LightingVolume townLights{{metres(1220,88,772),metres(1500,181,1012)},std::lerp(.48F,1.F,open)};
+        LightingVolume townLights{townBounds,std::lerp(.48F,1.F,open)};
         townLights.skyFalloff=2.7F;
         for (int i=0;i<16;++i) {
             const int z=772+16*i;
@@ -1995,11 +2025,12 @@ std::optional<birch::LightingVolume> cave_lighting(birch::Vec3 eye,
         // Protect the immediate four metres. Beyond that, keep a landmark
         // such as the wheel readable across the water when a cluster of
         // nearer street lights would otherwise take every slot.
-        struct Candidate { float score=24.F, distance=24.F; const TownLantern *lamp{}; };
+        struct Candidate { float score{}, distance{}; const TownLantern *lamp{}; };
         std::array<Candidate,std::tuple_size_v<decltype(townLights.lights)>+1> nearby{};
+        nearby.fill({townLightRange, townLightRange, nullptr});
         for (const auto &lamp:town_lanterns()) {
             const float d2=lengthSquared(eye-lamp.light.position);
-            if (d2>=24.F*24.F) continue;
+            if (d2>=townLightRange*townLightRange) continue;
             const float d=std::sqrt(d2);
             const float score=lamp.landmark?d-std::clamp((d-4.F)*.8F,0.F,9.F):d;
             if (score>=nearby.back().score) continue;
@@ -2018,11 +2049,14 @@ std::optional<birch::LightingVolume> cave_lighting(birch::Vec3 eye,
         const auto count=townLights.lights.size()-first;
         for (std::size_t i=0;i<count && nearby[i].lamp;++i) {
             auto light=nearby[i].lamp->light;
-            light.color=light.color*(smooth((cutoff-nearby[i].score)/.8F)*
-                                     smooth((24.F-nearby[i].distance)/3.F));
+            light.color=light.color*(smooth((cutoff-nearby[i].score)/2.4F)*
+                                     smooth((townLightRange-nearby[i].distance)/10.F));
             townLights.lights[first+i]=light;
         }
-        return townLights;
+        // The expanded observer range only mounts this volume when an
+        // authored fixture can contribute to the town in view.
+        if (nearby.front().lamp)
+            return townLights;
     }
     const Aabb bounds{metres(1840,210,1531),metres(1954,260,1591)};
     if (eye.x<bounds.min.x-45.F || eye.x>bounds.max.x+12.F ||

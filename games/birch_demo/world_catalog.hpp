@@ -1,5 +1,6 @@
 #pragma once
 
+#include "birch/render_settings.hpp"
 #include "demo_world_play.hpp"
 #include "lab_burst.hpp"
 #include "lab_night_shade.hpp"
@@ -9,6 +10,7 @@ namespace birch_demo {
 struct WorldMount {
     WorldDefinition definition;
     std::optional<WorldBounds> playableWindow{};
+    std::optional<GraphicsProfile> graphics{};
 };
 
 // The demo selects content and composes the Lab wings before worker threads

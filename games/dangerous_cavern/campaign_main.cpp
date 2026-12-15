@@ -199,6 +199,8 @@ class AccountPipe {
 
   private:
     [[nodiscard]] bool issue(LocalHost &host, std::string_view line) const {
+        const bool realmAccess = line.starts_with("REALM ");
+        if (realmAccess) line.remove_prefix(6);
         const bool wandOwner = line.starts_with("WAND ");
         if (wandOwner) line.remove_prefix(5);
         const bool travel = line.starts_with("RESTORE6 ");
@@ -253,7 +255,7 @@ class AccountPipe {
             }
         }
         if (!dangerous_cavern::campaign::valid_player_name(name)) return write("ERROR\n");
-        const auto ticket = host.issue_account_ticket(id, name, saved, wandOwner);
+        const auto ticket = host.issue_account_ticket(id, name, saved, wandOwner, realmAccess);
         if (!ticket) return write("ERROR\n");
         char reply[24] = "TICKET ";
         const auto hex = std::to_chars(reply + 7, reply + 23, ticket->token, 16);

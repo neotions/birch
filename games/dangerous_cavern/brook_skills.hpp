@@ -55,6 +55,12 @@ inline bool ready_for_work(WorldPlay &world, EntityHandle actor, const Workshop 
            !world.mounted_on(actor) &&
            lengthSquared(eye - stations[w.site].feet) <= (running_rod(w.mode) ? 196.F : 18.F);
 }
+inline void stow_work(Workshop &work) {
+    // Opening the Bag releases gameplay controls. A ready meal waits at the
+    // hearth while the player makes room, without spending the ingredient.
+    if (work.mode != Work::pan || !work.held)
+        work.stop();
+}
 inline void award(Provisions &p, Skill skill, unsigned amount, std::string result) {
     auto &skills = p.saved.skills;
     const auto level = skills.level(skill), before = skills.xp(skill);
@@ -137,9 +143,9 @@ inline void station(WorldPlay &world, EntityHandle actor, Provisions &p, unsigne
         // ready to enter the bag. Otherwise use Mara's practice fish.
         w.panFish = static_cast<std::uint8_t>(recipe_fish(world, actor, p));
         if (w.panFish == noFish)
-            p.tell("Mara lends a fish for practice.");
+            p.tell("Mara lends a practice fish. Follow the heat meter.");
         else
-            p.tell("Cooking " + std::string(fishNames[w.panFish]));
+            p.tell("Cooking " + std::string(fishNames[w.panFish]) + " for Pan fish.");
         break;
     case 6: {
         if (w.smoker > 1)
@@ -279,8 +285,12 @@ inline bool apply_input(WorldPlay &world, EntityHandle actor, Provisions &p, Inp
     if (!running(w))
         return false;
     const auto eye = world.actor_eye(actor);
-    if (input == Input::cancel || !eye || !ready_for_work(world, actor, w, *eye)) {
+    if (!eye || !ready_for_work(world, actor, w, *eye)) {
         w.stop();
+        return true;
+    }
+    if (input == Input::cancel) {
+        stow_work(w);
         return true;
     }
     if (input == Input::alternate) {
@@ -387,16 +397,14 @@ inline bool apply_input(WorldPlay &world, EntityHandle actor, Provisions &p, Inp
             if (!space(world, actor, p, Supply::pan, static_cast<unsigned>(count)) ||
                 !world.change_world_item_stacks(actor, std::span{changes}.first(practice ? 1U : 2U))) {
                 w.held = true;
+                p.tell("Pan fish ready. Make room in the Bag, then collect.");
                 break;
             }
             award(p, Skill::cooking,
                   practice ? 3U
                   : clean   ? 15U
                             : 10U,
-                  signature   ? "Signature pan fish"
-                  : practice  ? "Mara's practice meal"
-                  : clean     ? "Golden pan fish"
-                              : "Pan fish");
+                  std::to_string(count) + " Pan fish added to the Bag");
             w.stop();
         }
         break;

@@ -68,7 +68,7 @@ def main():
         accounts = stage / "dangerous_cavern_accounts"
         verify_elf(native)
         verify_elf(accounts)
-        version = "0.4.8.1"
+        version = "0.4.9"
         if not args.cross_candidate and (version != run(native, "--version") or
                                          version != run(accounts, "--version")):
             raise SystemExit(f"The staged native host and Go service must both report {version}.")
@@ -88,7 +88,7 @@ def main():
             raise SystemExit("Unexpected or missing server package files.")
         manifest = json.dumps({
             "version": version,
-            "birch": "0.6.8",
+            "birch": "0.7.0",
             "platform": "linux-x86_64",
             "qualification": "pending",
             "crossCompiled": args.cross_candidate,

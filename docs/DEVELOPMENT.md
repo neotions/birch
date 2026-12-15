@@ -5,6 +5,26 @@ secondary. Linux remains useful for regression testing. Use the same Python tool
 and native CMake targets on all three. See [CROSS_PLATFORM.md](CROSS_PLATFORM.md)
 for the Windows MSVC Release and LLVM-MinGW playtests and remaining platform checks.
 
+## Graphics lab
+
+On **Gullrock Light**, press **F12** directly. The panel starts hidden with the normal graphics profile unless a preset was requested at launch.
+
+Set `$env:BIRCH_GRAPHICS_LAB='1'` in the launch shell and press **F12** during play.
+Launch with `Current`, `Meadow`, `Lantern`, `Steel` or `Experimental` in place of
+`1` to open a particular preset immediately. The native world host and BitTitan
+use the same panel. Keep this variable unset during baseline captures.
+
+Use **Page Up/Down** for presets. **Up/Down** selects a slider and **Left/Right**
+adjusts it. Hold **Shift** for larger steps. **Enter** toggles the selected value.
+Hold **backslash** to compare with Current. **Home** returns to the mounted
+defaults. **F9** saves the trial and **F10** loads it from the game's SDL
+preferences directory, `graphics-v1.txt`. Nothing loads automatically. F12 hides
+the panel and leaves the trial active for this session.
+
+The panel shows requested values and the previous frame's active values.
+Unavailable effects show N/A. Memory counts optional textures only. FPS and
+F6 CPU phases cannot measure GPU execution time.
+
 ## Birch World and Mini
 
 Birch Demo is the native `world_playtest` executable. Fabric is the separate
@@ -34,6 +54,23 @@ session without permission.
 | Column selection and lifetimes | [Stream policy](../engine/src/chunk_streamer.cpp) and [owner-thread runtime](../engine/src/column_runtime.cpp) |
 | Run-loop, trace and controls | [Native host](../app/world_main.cpp), [WorldTrace](../app/world_trace.hpp) and [playtest guide](NATIVE_WORLD_PLAYTEST.md) |
 | Shared UI | [Engine components](../engine/include/birch/ui_components.hpp), [Loot Panel](../engine/include/birch/loot_panel.hpp) and [style](../engine/include/birch/ui_style.hpp) |
+
+### Gullrock Light
+
+Press **8** in the picker or run `build/windows-release/Release/world_playtest.exe --gullrock-light`. **9** still selects Rainwatch Bend. Follow the path toward the lighthouse and turn right at the fork for the keeper's covered porch.
+
+The island starts at 08:00. Weather and solar time run at **1.5×** by default, so one day and storm cycle takes **80 seconds** of active play. **F5** switches to a **6×** preview (20 seconds per cycle) and back without skipping ahead. Walking, the beacon, wing beats, individual drops and sound playback keep their usual pace. Pausing stops the cycle. The lower-left strip shows the rate, local wind in metres per second and progress through the storm cycle.
+
+The front crosses from west to east. At the default speed, rain reaches the starting path about 30 seconds into the cycle and clears around 63 seconds. Gusts sweep north through the voxel grass and over the sea, reaching 18 m/s in the squall. The lighthouse beam and trail lamps become more prominent at night. The sea crests and moving tufts are visual effects. Wind does not push the player.
+
+For a reproducible Windows preview after building the demo and packs, run the following in the checkout. The still capture uses weather seconds, so `--weather-second 72` shows the storm 48 seconds into default play. The recording command needs a new directory and writes 480 frames plus stereo audio at the 6× setting. Allow about 1.1 GB for the raw frames.
+
+```powershell
+$release = 'build/windows-release/Release'
+& "$release/birch_pack_worlds.exe" verify "$release/world-packs" gullrock-light
+& "$release/world_playtest.exe" --gullrock-light --frames 15 --weather-second 72 --still --capture storm.bmp --audio-off
+& "$release/world_playtest.exe" --record-gullrock artifacts/gullrock-cycle
+```
 
 ### Built-in UI components
 

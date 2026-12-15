@@ -1,8 +1,11 @@
 #include "campaign_presentation.hpp"
+#include "upfall.hpp"
+#include "strange_dimension.hpp"
 #include "activity.hpp"
 #include "arrival.hpp"
 #include "trail_visual.hpp"
 #include "brook_visual.hpp"
+#include "brook_grass.hpp"
 #include "controls.hpp"
 #include "class_equipment_input.hpp"
 #include "class_equipment_visual.hpp"
@@ -59,6 +62,7 @@ void draw_prism(DrawList &draw, Vec3 start, Vec3 spacing, float size) {
 }
 
 [[nodiscard]] app::WorldMount mount_for(Area area, const app::WorldPaths &paths) {
+    if (area == Area::dimension) return {dimension::world(),dimension::extent};
     if (area == Area::cave)
         return {knockwater::load_pack(paths.packs / knockwater::packName), knockwater::bounds};
     return {load(paths.packs / packName), playable_bounds()};
@@ -105,7 +109,7 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
   public:
     ActivitySink *activity{};
     CampaignPresentation(Client &client, Area area, Soundtrack *soundtrack)
-        : client_(client), area_(area), presentation_(area == Area::cave, soundtrack) {}
+        : client_(client), area_(area), presentation_(area != Area::brook, soundtrack) {}
 
     app::StandaloneReplica *replica() noexcept override { return this; }
 
@@ -131,6 +135,8 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
     }
     bool introSent_{};
     std::optional<birch::CameraPose> camera_pose(WorldPlay &,float dt) override {
+        if (owned_.credits) return upfall::credits_pose();
+        if (area_==Area::dimension) return {};
         const bool cave=area_==Area::cave;
         const bool intro=!cave && !introSent_ && !(owned_.bag.saved.skills.bits&SkillProgress::arrived);
         const auto pose=camera_.sample(dt,cave,owned_.eye,!ready_ || owned_.dead || owned_.bag.work.lockout ||
@@ -140,9 +146,10 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
         return pose;
     }
     void draw_camera_overlay(birch::DrawList &ui, float width, float height) const override {
-        camera_.draw_title(ui, width, height);
+        if (owned_.credits) upfall::credits(ui,width,height);
+        else camera_.draw_title(ui, width, height);
     }
-    void skip_camera() override {if(camera_.skip())(void)client_.send_ui({Action::skip_scene});}
+    void skip_camera() override {if(owned_.credits || camera_.skip())(void)client_.send_ui({Action::skip_scene});}
     std::optional<Controls> controlsPage_;
     std::string_view ability_key_name() const {
         return controlsPage_ ? SDL_GetScancodeName(controlsPage_->key(SDL_SCANCODE_R)) : "R";
@@ -166,7 +173,7 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
         });
     }
     app::ReplicaFrame poll(WorldPlay &play) override {
-        client_.poll();
+        client_.pump_network();
         if (interaction_) {
             if (const auto *ack = client_.receipt(*interaction_)) {
                 app::diagnostics::event(ack->status == net::CommandStatus::committed ?
@@ -218,16 +225,17 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
                 std::size_t count=0;
                 for (const auto &player:shared_.players)
                     if (player.connected && count<viewers.size()) viewers[count++]=player.feet;
-                play.set_scene_clock(shared_.solarHour,std::span{viewers}.first(count));
+                play.set_scene_clock(shared_.solarHour,std::span{viewers}.first(count), shared_.tick);
                 if (activity && owned_.discipline && count) {
                     const auto phase = shared_.expedition.phase;
                     activity->observe({static_cast<Discipline>(owned_.discipline), progression(owned_.experience).level,
                                        static_cast<unsigned>(count), owned_.bag.work.mode, area_ == Area::cave,
-                                       owned_.personal.entered && phase >= 1 && phase <= 3});
+                                       owned_.personal.entered && phase >= 1 && phase <= 3, area_ == Area::dimension});
                 }
                 rebase = rebase || generation != generation_;
                 generation_ = generation;
                 if (rebase) {
+                    presentation_.clear_inspection();
                     history_.reset();
                     prediction_.discard(play);
                     predictedRequest_.reset();
@@ -252,6 +260,8 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
         if (ready_ && layoutChanged) install_layout(play);
         if (received && !pendingEdit_ && openings_ == shared_.expedition.openings)
             prediction_.reconcile(play, owned_, rebase || layoutChanged);
+        footsteps_.observe(play, shared_.tick, owned_.motion, rebase || layoutChanged,
+            ready_ && !reconnecting && !owned_.dead && !owned_.mounted && !owned_.travelPending);
         if (predictedRequest_) {
             if (const auto *receipt = client_.receipt(*predictedRequest_)) {
                 if (receipt->status != net::CommandStatus::committed)
@@ -270,7 +280,7 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
         const bool resetPose = !eye_ || arriving_ || lengthSquared(owned_.eye - *eye_) > 4.F;
         eye_ = resetPose ? owned_.eye : lerp(*eye_, owned_.eye, blend);
         remote_ = history_.sample(presentTick_ - SnapshotHistory::delayTicks);
-        const bool active = play.ready() && !reconnecting && (!owned_.travelPending || self->gather);
+        const bool active = play.ready() && !reconnecting && (!owned_.travelPending || owned_.credits || self->gather);
         const bool resetLook = active && (std::exchange(arriving_, false) || (resetPose && !reconnecting));
         std::optional<WorldAim> focus;
         if (active && !owned_.focusName.empty()) {
@@ -325,11 +335,17 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
         client_.set_controls(enabled);
     }
 
-    void move(float yaw, float pitch, float forward, float right, float vertical,
+    void movement_edge(int forward, int right, bool pressed, Clock::time_point when) override {
+        client_.movement_edge(forward, right, pressed, when);
+    }
+
+    void move(float yaw, float pitch, Axis forward, Axis right, float vertical,
               bool sprint, bool primaryHeld) override {
         const auto aim = input_aim(yaw, pitch);
         const bool down = primaryHeld && !temporary_tool() && !equipmentInput_.aiming();
-        client_.set_motion({aim, forward, right, vertical, sprint, slashInput_.sample(down, holding_scimitar())});
+        client_.sample_motion({aim, forward.stick, right.stick, vertical, sprint,
+                               slashInput_.sample(down, holding_scimitar())},
+                              {forward.positive, forward.negative, right.positive, right.negative});
         const auto item = item_art(owned_.heldItem);
         if (down && item && owned_.heldItem != magicWand.id &&
             item->kind == DangerousItem::wand && owned_.castLabel.empty() &&
@@ -523,7 +539,8 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
 
     void draw_world_fixtures(DrawList &draw, Vec3 eye) override {
         if(area_==Area::brook) brook::fixtures(draw,eye,static_cast<float>(presentTick_)/120.F,owned_.bag);
-        trail::draw(draw,eye,area_==Area::cave,owned_.bag,static_cast<float>(presentTick_)/120.F);
+        if (area_==Area::dimension) dimension::fixtures(draw,static_cast<float>(presentTick_)/120.F);
+        else trail::draw(draw,eye,area_==Area::cave,owned_.bag,static_cast<float>(presentTick_)/120.F);
         if (area_ == Area::brook)
             presentation_.draw_brook_props(draw, eye, owned_.personal.eligible && !owned_.personal.wand);
         for (const auto &player : remote_.players) {
@@ -537,14 +554,15 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
             if (player.gather) travel_art::motes(draw, feet, player.gather);
             if(player.activity!=Work::idle)
                 brook::tackle(draw,feet+Vec3{0,1.5F,0},f,player.activity,player.bobber,static_cast<float>(presentTick_)/120.F);
-            if (player.activity==Work::idle && player.heldItem==magicWand.id && !player.dead && !player.mounted) {
+            if (const auto torch = peer_torch(player)) {
+                torch->draw(draw);
+            } else if (player.activity==Work::idle && player.heldItem==magicWand.id && !player.dead && !player.mounted) {
                 const auto hand = feet+Vec3{.29F,1.01F,0}+f*.47F;
                 draw.box(hand, {.055F,.34F,.055F}, {.27F,.17F,.13F,1.F});
                 draw_prism(draw, hand + Vec3{.028F,.36F,.028F}, {0,.044F,0}, .082F);
             } else if (player.activity==Work::idle && player.lit && !player.dead && !player.mounted) {
                 const auto at=feet+Vec3{0,1.35F,0}+f*.6F;
-                knockwater::art::lamp(draw,at,player.heldItem=="danger_torch" ?
-                                      knockwater::art::warm:knockwater::art::ice);
+                knockwater::art::lamp(draw,at,knockwater::art::ice);
             }
         }
         for (const auto &pickup : shared_.pickups) {
@@ -558,6 +576,43 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
             if (!draw_shield_pickup(draw, prop) && !app::draw_dangerous_item_pickup(draw, prop))
                 app::draw_figures(draw, std::span{&prop, 1U});
         }
+    }
+
+    [[nodiscard]] std::optional<LightingVolume> lighting(Vec3 eye, std::optional<PointLight> cast) const {
+        if (area_==Area::dimension) return dimension::lighting(eye,cast);
+        const bool underground = area_ == Area::cave;
+        auto lamps = underground ? knockwater::lighting(eye, cast) : cave_lighting(eye, cast);
+        std::size_t peers = 0;
+        for (const auto &peer : remote_.players) {
+            if (peers >= 4 || !peer.connected || peer.dead || peer.mounted || peer.activity != Work::idle)
+                continue;
+            std::optional<PointLight> light;
+            if (const auto torch = peer_torch(peer); torch && peer.actor != owned_.actor) {
+                light = torch->light;
+            } else if (const auto item = item_art(peer.heldItem); item && item->kind == DangerousItem::wand &&
+                       (peer.heldItem == magicWand.id || (peer.actor != owned_.actor && peer.lit))) {
+                const auto wand = birch_demo::dangerous_item_detail::wandlight(item->accent);
+                light = PointLight{peer.feet + Vec3{0, 1.34F, 0} + peer.aim.forward() * .64F,
+                                   wand.radius, wand.color};
+            }
+            if (!light) continue;
+            const float fade = std::clamp((24.F - length(eye - light->position)) * .25F, 0.F, 1.F);
+            if (fade <= 0.F) continue;
+            if (!lamps) {
+                // Outside authored interiors, keep normal outdoor shading and
+                // supply a volume large enough for the nearby portable emitters.
+                constexpr Vec3 extent{40.F, 40.F, 40.F};
+                lamps = LightingVolume{{eye - extent, eye + extent}, 1.F};
+                lamps->skyFalloff = 1.F;
+                lamps->roof.fill({0.F, lamps->bounds.min.y - 1.F});
+                if (cast) lamps->lights[0] = *cast;
+            }
+            light->color = light->color * fade;
+            const auto slot = underground ? 4 + peers : lamps->lights.size() - 1 - peers;
+            lamps->lights[slot] = *light;
+            ++peers;
+        }
+        return lamps;
     }
 
     void draw_post_projectiles(DrawList &scene, DrawList &air, const WorldPlay &play, Vec3 eye,
@@ -603,19 +658,29 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
         return fov_;
     }
 
-    void populate_player_vitals(std::array<ui::TimedStatusView,3> &statuses,
+    void populate_player_vitals(std::array<ui::TimedStatusView,3> &,
                                 std::optional<app::ResourceMeter> &resource) const override {
-        presentation_.populate_player_vitals(cavern_view(), statuses, resource);
+        presentation_.populate_player_vitals(cavern_view(), resource);
+    }
+
+    void draw_held_item_panel(DrawList &draw, const WorldPlay &play, const birch_demo::DangerousItems *,
+                              std::size_t slot, float width, float height, std::optional<float> minimapBottom,
+                              Vec3 eye, Vec3 aim, std::span<const HitBox>, bool pressed, bool visible) override {
+        visible = visible && !owned_.dead && !owned_.travelPending && ready_;
+        const auto targets = visible ? remote_hit_boxes() : std::span<const HitBox>{};
+        presentation_.draw_held_item_panel(draw, play, {width, height}, minimapBottom, eye, aim, targets,
+            pressed, visible, visible && !temporary_tool() ? equipped_stats(slot) : std::nullopt,
+            [&](EntityHandle id) -> std::optional<MonsterStats> { return aimMonsters_.at(id.index - 1U); });
     }
 
     void draw_ability_badge(DrawList &ui, const birch::ui::Viewport &viewport, const birch::ui::ActionBar &bar,
                             float bottom, const WorldPlay &, bool diagnostics, bool,
                             const std::optional<Vec3> &pointer) const override {
         presentation_.draw_ability_badge(cavern_view(), ui, viewport, bar, bottom, diagnostics, pointer,
-                                         ability_key_name());
+            ability_key_name(), {owned_.damageBoostTicks, owned_.bag.saved.feast_remaining(owned_.serverSeconds),
+                                 owned_.breathSubmerged});
         if (!diagnostics && !owned_.dead && owned_.discipline) {
-            const auto elapsed = std::max(0.0, presentTick_ - static_cast<double>(shared_.tick));
-            const auto cooldown = static_cast<float>(std::max(0.0, owned_.equipmentCooldown - elapsed));
+            const auto cooldown = static_cast<float>(std::max(0.0, owned_.equipmentCooldown - ability_elapsed()));
             draw_equipment_badge(ui, viewport, bar, bottom, equipment_bag_view(), cooldown,
                                  equipmentInput_.aiming(), pointer);
         }
@@ -623,7 +688,10 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
 
     void draw_hud_pre_panels(DrawList &draw, const WorldPlay &play, float width, float height,
                              Vec3 eye, Vec3 aim, bool playing, bool paused) override {
-        if (!playing || paused || !play.ready() || owned_.dead) return;
+        if (!playing || paused || !play.ready() || client_.phase() != ClientPhase::playing) return;
+        presentation_.draw_incoming_hit(IncomingHit::from_snapshot(owned_.lastHurtOrigin, owned_.lastHurtTick,
+            owned_.lastHurtDamage), draw, width, height, eye, aim, static_cast<GrowthTick>(presentTick_));
+        if (owned_.dead) return;
         brook::hud(draw,width,height,owned_.bag);
         trail::hud(draw,width,height,eye,owned_.bag,owned_.serverSeconds);
         for (const auto &player : shared_.players)
@@ -694,7 +762,7 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
             const auto awaiting = local ? predictedAwaiting_ : owned_.castAwaitingRelease;
             const auto label = awaiting && *fraction >= 1.F ? std::string_view{"Release"}
                 : std::string_view{local ? predictedLabel_ : owned_.castLabel};
-            ui::CastBar{}.draw(draw, viewport, *fraction, label);
+            ui::CastBar{.rounded = true}.draw(draw, viewport, *fraction, label);
         }
         if (owned_.lastHitTick && shared_.tick >= owned_.lastHitTick) {
             const float age = static_cast<float>(shared_.tick - owned_.lastHitTick) * kWorldFixedStep;
@@ -752,17 +820,28 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
     // CavernView has no defaults, so a field added there fails to compile here
     // until co-op supplies it; solo does the same from the live game.
     std::vector<HitBox> aimBoxes_;
+    std::vector<MonsterStats> aimMonsters_;
     std::span<const HitBox> remote_hit_boxes() {
         aimBoxes_.clear();
-        std::uint32_t id = 0;
+        aimMonsters_.clear();
         for (const auto &enemy : remote_.expedition.enemies) {
-            if (enemy.health <= 0.F) continue;
-            knockwater::append_hit_regions(aimBoxes_, {++id,1}, enemy.species, enemy.feet,
-                {std::cos(enemy.yaw),0.F,std::sin(enemy.yaw)}, enemy.action, enemy.progress);
+            const auto live = std::ranges::find(shared_.expedition.enemies, enemy.id, &knockwater::Enemy::id);
+            if (live == shared_.expedition.enemies.end() || live->health <= 0.F ||
+                (enemy.species == knockwater::Species::hart && !enemy.phase)) continue;
+            aimMonsters_.push_back({enemy.id, knockwater::enemy_name(enemy.species), live->health, live->maximum,
+                                   enemy.species});
+            const EntityHandle actor{static_cast<std::uint32_t>(aimMonsters_.size()), 1};
+            knockwater::append_hit_regions(aimBoxes_, actor, enemy.species, enemy.feet,
+                {std::cos(enemy.yaw),0.F,std::sin(enemy.yaw)}, enemy.action, enemy.progress,
+                enemy.frozen ? 0.F : static_cast<float>(presentTick_ * kWorldFixedStep));
         }
         for (const auto &enemy : remote_.enemies) {
-            if (enemy.health <= 0.F) continue;
-            const EntityHandle actor{++id,1};
+            const auto live = std::ranges::find(shared_.enemies, enemy.id, &EnemyView::id);
+            if (live == shared_.enemies.end() || live->health <= 0.F) continue;
+            const auto species = enemy.pose.model == birch_demo::EnemyModel::nightShade ?
+                std::optional{knockwater::Species::shade} : inspect_species(live->name);
+            aimMonsters_.push_back({live->id, live->name, live->health, live->maximumHealth, species});
+            const EntityHandle actor{static_cast<std::uint32_t>(aimMonsters_.size()), 1};
             const auto p = enemy.feet;
             if (enemy.pose.model == birch_demo::EnemyModel::woodTroll)
                 aimBoxes_.push_back(WoodTroll::hit_region(actor,p));
@@ -772,6 +851,26 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
                 aimBoxes_.push_back(birch_demo::shade_hit_box(actor,p));
         }
         return aimBoxes_;
+    }
+
+    std::optional<HeldItemStats> equipped_stats(std::size_t slot) const {
+        const auto item = item_art(owned_.heldItem);
+        if (!owned_.held.inHand || !owned_.held.owned || !item || item->slot != slot ||
+            slot != owned_.selectedSlot || owned_.held.kind != static_cast<std::uint8_t>(item->kind))
+            return {};
+        const auto variant = std::ranges::find(campaignWeaponVariants, owned_.heldItem,
+            &birch_demo::DangerousWeaponVariant::id);
+        const auto elapsed = ability_elapsed();
+        const bool bowPrimed = ability_remaining(owned_.ability.active[0], elapsed) != 0;
+        const bool swordPrimed = ability_remaining(owned_.ability.active[2], elapsed) != 0;
+        std::optional<ui::HeldItemRange> servings;
+        if (owned_.heldServings)
+            servings = ui::HeldItemRange{static_cast<float>(*owned_.heldServings), 0.F, 1.F};
+        return held_item_stats(item->name, item->kind,
+            variant != campaignWeaponVariants.end() ? &*variant : nullptr,
+            level_scale(progression(owned_.experience).level), ability_remaining(owned_.damageBoostTicks, elapsed) != 0,
+            owned_.bag.saved.feasting(owned_.serverSeconds), swordPrimed ? owned_.swordDamageScale : 1.F,
+            bowPrimed ? HitProcs::criticalMultiplier : 1.F, owned_.held.lit, servings);
     }
 
     [[nodiscard]] CavernView cavern_view() const {
@@ -915,6 +1014,7 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
     }
 
     LocalMotionPrediction prediction_;
+    CampaignFootsteps footsteps_;
     ClassEquipmentInput equipmentInput_;
     std::uint64_t generation_{};
     std::optional<net::CommandRequestId> predictedRequest_;
@@ -953,58 +1053,43 @@ ClientWindowResult run_campaign_client(const app::HostOptions &options, Renderer
         if (!shared) return {false, "The host has not supplied the campaign world."};
         const auto area = shared->area;
         const bool underground = area == Area::cave;
-        const auto labels = underground ? caveLabels : brookLabels;
+        const bool realm = area == Area::dimension;
+        const auto labels = realm ? realmLabels : underground ? caveLabels : brookLabels;
+        const CampaignPresentation *presentation{};
         app::StandaloneSession session{
             labels.caption,
-            BIRCH_CAVERN_VERSION, starter_item_positions(), underground ? knockwater::spawnYaw : starterYaw,
-            underground ? 0.F : starterPitch,
-            [&client,underground](Vec3 eye,std::optional<PointLight> cast) {
-                auto lamps=underground ? knockwater::lighting(eye,cast) : cave_lighting(eye,cast);
-                const auto *people=client.public_view();
-                const auto *owner=client.owner_view();
-                if (!lamps || !people || !owner) return lamps;
-                std::size_t slot=4;
-                for (const auto &peer:people->players) {
-                    const bool prism = peer.heldItem == magicWand.id;
-                    if ((!prism && (peer.actor==owner->actor || !peer.lit)) || !peer.connected || peer.dead ||
-                        peer.mounted || slot>=lamps->lights.size()) continue;
-                    const auto at=peer.feet+Vec3{0,1.34F,0}+peer.aim.forward()*.64F;
-                    const float fade=std::clamp((24.F-length(eye-at))*.25F,0.F,1.F);
-                    // Town lights are ordered nearest first. Replace only the most distant ones.
-                    if (fade <= 0.F) continue;
-                    const auto item = item_art(peer.heldItem);
-                    if (!item || (item->kind != DangerousItem::torch && item->kind != DangerousItem::wand))
-                        continue;
-                    const auto index = underground ? slot : lamps->lights.size() - 1 - (slot - 4);
-                    if (item->kind == DangerousItem::torch) {
-                        lamps->lights[index] = {at, 10.F, Vec3{2.24F, 1.18F, .47F} * fade};
-                    } else {
-                        const auto lamp = birch_demo::dangerous_item_detail::wandlight(item->accent);
-                        lamps->lights[index] = {at, lamp.radius, lamp.color * fade};
-                    }
-                    ++slot;
-                }
-                return lamps;
+            BIRCH_CAVERN_VERSION, starter_item_positions(), realm ? 0.F : underground ? knockwater::spawnYaw : starterYaw,
+            realm ? dimension::pitch : underground ? 0.F : starterPitch,
+            [&presentation, underground, realm](Vec3 eye, std::optional<PointLight> cast) {
+                if (realm) return dimension::lighting(eye,cast);
+                if (presentation) return presentation->lighting(eye, cast);
+                return underground ? knockwater::lighting(eye, cast) : cave_lighting(eye, cast);
             }, {},
-            underground ? std::function<AtmosphereLighting(float)>{} : atmosphere_lighting,
+            (underground || realm) ? std::function<AtmosphereLighting(float)>{} : atmosphere_lighting,
             {}, progression, {}};
         session.groundSlide = groundSlide;
         session.vitalsAboveActionBar = true;
+        session.roundedBars = true;
         if (underground) {
             session.navigation = knockwater::navigation();
             session.prefetchReserveBytes = knockwater::prefetchReserveBytes;
         }
         session.loading = campaign_arrival(labels.destination);
-        session.createAdapter = [&client, area, soundtrack, activity] {
+        session.minimapSpanScale = minimapSpanScale;
+        if (area == Area::brook)
+            session.drawWeather = brook::WindGrass{};
+        session.createAdapter = [&client, &presentation, area, soundtrack, activity] {
             auto result = make_presentation(client, area, soundtrack);
             result->activity = activity;
+            // The host calls lighting only within the adapter's session.
+            presentation = result.get();
             return result;
         };
         // The suspended session borrows the shader path through the F6 trace.
         const auto shaders = paths.assets / "engine/shaders";
         auto run = app::run_world_session(options, renderer, shaders, paths.assets,
             birch_demo::WorldMode::peaceful, preferences, gamepad, content, audio, ++audioSession,
-            mount_for(area, paths), false, false, false, &session);
+            mount_for(area, paths), false, false, &session);
         while (!run.done()) run.resume();
         const auto result = run.result();
         if (result == app::SessionResult::remoteWorldChanged) continue;
@@ -1035,7 +1120,7 @@ std::optional<std::string> verify_campaign_presentation(Client &client, const ap
                 owner.items.empty() || !adapter->held() || view.time() != 0)
                 return {};
             std::ostringstream result;
-            result << "presentation area=" << (area == Area::cave ? "knockwater" : "brook")
+            result << "presentation area=" << (area == Area::dimension ? "dimension" : area == Area::cave ? "knockwater" : "brook")
                    << " eye=" << frame.eye.x << ',' << frame.eye.y << ',' << frame.eye.z
                    << " health=" << frame.vitals.health << '/' << frame.vitals.maximumHealth
                    << " xp=" << frame.experience << " items=" << owner.items.size()

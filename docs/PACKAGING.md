@@ -14,7 +14,7 @@ The local packaging script supplies both `world_playtest` and `fabric`.
 Start Birch Demo directly with `world_playtest.exe` on Windows; `run-fabric.cmd`
 (and the PowerShell/POSIX variants) starts only Fabric.
 
-Packages keep the verified shader and game assets, nine world packs,
+Packages keep the verified shader and game assets, eleven demo world packs,
 a small allowlist of public documentation, dependency notices and source/build manifests together.
 Python is a build dependency, not a play dependency. This documents the
 packager's intended output; it is not a claim that a current archive exists
@@ -26,7 +26,18 @@ then runs the actual launcher for validation and headless simulation from anothe
 working directory. After archiving, it extracts into a fresh path containing
 spaces, checks every file hash and runs the extracted launcher again. Only then
 are final outputs replaced. These are same-host relocation checks, not proof of
-clean-machine or native-GPU compatibility.
+clean-machine or native-GPU compatibility. Windows also boots the packed weather
+worlds from a temporary directory and captures Rainwatch Bend at 120 seconds
+and Gullrock Light at 60 seconds.
+
+BitTitan has its own Windows component. Build `bittitan`, then run
+`cmake --install build/windows-release --config Release --component BitTitan --prefix artifacts/BitTitan`.
+The component enumerates the six tiles, eight SPIR-V files and 21 sound clips.
+From a different working directory run the staged executable with `--check`,
+`--playtest DIR`, `--playtest-small DIR` and `--basin-check DIR`.
+
+For Cavern use [the separate deployment instructions](DANGEROUS_CAVERNS_DEPLOYMENT.md).
+Keep the 0.4.9 client and private host together when upgrading a test session.
 
 `--skip-build` reuses a just-built Release binary but still tests and packages it.
 It cannot prove that source files were not edited after the build. `--build-dir`

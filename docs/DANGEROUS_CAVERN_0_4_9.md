@@ -1,6 +1,29 @@
 # Dangerous Cavern 0.4.9 running list
 
-December 13, 2026 · [0.4.8.1 playtest](DANGEROUS_CAVERNS_DEPLOYMENT.md) · All reports are open.
+December 13, 2026 · [0.4.8.1 playtest](DANGEROUS_CAVERNS_DEPLOYMENT.md)
+
+The [0.4.9 candidate record](RELEASE_0_7_0.md#dangerous-cavern-049) separates automated checks from remaining play verification. These checkboxes track final play acceptance.
+
+## Dungeon Test and the Upfall · December 14
+
+These additions are part of **0.4.9**. Keep them separate from the earlier candidate evidence.
+
+- [ ] **Starting gear.** After choosing a class in Dungeon Test, select any combination of the seven test weapons. Default to the existing full kit. Keep the torch, potions, shield, ability kits and Strange Matter available. Check a single weapon, a mixed set and the full kit. Backing out must leave the Play character untouched.
+- [ ] **Starting point.** Choose the Swallow or the Upfall bank facing the portal. Starting on the bank must not spend a travel charge, finish the hunt, change a checkpoint in Play or grant the Hart chest.
+- [ ] **Jump through the Upfall.** In Dungeon Test, anyone can jump into [Strange Dimension](DANGEROUS_CAVERN_0_5_0_PLAN.md) and walk back into the light behind the landing. In Play and Multiplayer, only neotions enters. Show everyone else skippable credits, then return them to the original Birch Brook spawn. Check that walking up to the water, jumping away from the opening and another player crossing have no effect on the observer.
+- [ ] **Identity.** In Multiplayer, use the verified Discord username. A typed name, guest ticket or utility wand grants no access. In Play on Windows, try the local Discord desktop connection with activity enabled, then disable it or disconnect and check the credits fallback. Confirm no username reaches saves or presence output.
+- [ ] **Round trip.** Take the bank, return light and home routes. Rejoin from the preview at the bank. Check the same XP, inventory, timers, rail and hunt flags. Leave another player in the cave throughout.
+
+### Local verification on December 14
+
+**Dungeon Test loading fix.** Starting directly at the Upfall streams the entrance and bank together. Knockwater counted 256 possible plant roots per retained column even though all its flora are already counted as residents. This exceeded the 65,536 entity limit before the first playable frame. Knockwater now reserves zero extra plant roots. The Windows build loaded the bank at Standard, High and Ultra. Use `--cavern-preview dungeon-test-upfall --frames 180 --audio-off` to repeat the menu's spawn path. The older `upfall` preview stages a camera shot and skips that path.
+
+The Windows Release build produced the game, host and account helper at 0.4.9. Use the three together. No public build or host was updated.
+
+- **Gameplay.** All 18 focused tests passed on the revised shore, including six Upfall cases, menu checks, Strange Matter landings, the return to Brook, the rail quest and Hart replay. The movement test walks from the bank, jumps from the shallow step, transfers an Ice Wand and timber and brings both back. Shore checks cover footing, headroom, plant roots and the open return area.
+- **Campaign.** 15 checks passed, including all campaign wire cases. Four loopback tests failed during setup or connection, including the new two-player jump test. This environment denied a separate local TCP connection. Repeat with working loopback to verify the second player stays put, normal credits, the skip command and both timers.
+- **Identity.** 11 account helper tests passed, including the guest and typed-name exclusions, local Discord disconnect and Windows pipe cases. The browser callback test could not connect to the local listener. A real Discord session remains untested.
+- **Rendering.** Captured the setup screen, bank and credits offscreen. After removing the city, road, rail, arch and lightning, captured the new landing, an inverted birch over the water and the violet return light. The play acceptance items above still require hands-on checks.
 
 ## Combat HUD and inspection
 

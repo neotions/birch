@@ -1,14 +1,14 @@
-#include "../app/projectile_visual.hpp"
 #include "../app/dangerous_item_visual.hpp"
-#include "../games/dangerous_cavern/dungeon_items.hpp"
-#include "../app/mountain_vista_zipline_visual.hpp"
 #include "../app/mountain_vista_plane_input.hpp"
 #include "../app/mountain_vista_plane_visual.hpp"
-#include "../games/birch_demo/demo_world_play.hpp"
+#include "../app/mountain_vista_zipline_visual.hpp"
+#include "../app/projectile_visual.hpp"
 #include "../app/world_figures.hpp"
 #include "../app/world_route.hpp"
 #include "../app/world_settings.hpp"
 #include "../app/world_ui.hpp"
+#include "../games/birch_demo/demo_world_play.hpp"
+#include "../games/dangerous_cavern/dungeon_items.hpp"
 #include "birch/distant_terrain.hpp"
 #include "birch/path.hpp"
 #include "birch/render.hpp"
@@ -20,6 +20,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -67,6 +68,296 @@ void quad(DrawList &list, Vec3 origin, float depth, float radius, Color color, b
     for (int index : reversed ? back : front)
         list.vertices.push_back(
             {origin + corners[static_cast<std::size_t>(index)], {0, 0, -1}, color});
+}
+void graphics_contract(const std::filesystem::path &shaders, const std::filesystem::path &out) {
+    constexpr int w = 287, h = 193;
+    Renderer renderer("Birch graphics regression", shaders, w, h, true, Antialiasing::off);
+    renderer.set_antialiasing(Antialiasing::off);
+    require(renderer.width() == w && renderer.height() == h, "odd dimensions are preserved");
+    CameraView camera{{}, {0, 0, 1}, 90.F, 150.F, 0.F};
+    DrawList scene, ui, foreground;
+    const auto world_rect = [&](int x, int y, int width, int height, float depth, Color color,
+                                Vec3 normal = {0, 0, -1}) {
+        const auto project = [](int px, int py, float z) {
+            return Vec3{float(2 * px - w) * z / h, float(h - 2 * py) * z / h, z};
+        };
+        const std::array corners{project(x, y, depth), project(x + width, y, depth),
+                                 project(x + width, y + height, depth),
+                                 project(x, y + height, depth)};
+        for (auto index : {0, 1, 2, 0, 2, 3})
+            scene.vertices.push_back({corners[std::size_t(index)], normal, color});
+    };
+    world_rect(0, 40, w, h - 40, 95.F, {.08F, .08F, .08F, 1});
+    world_rect(20, 85, 46, 53, 5.F, {.55F, .28F, .17F, 1}, {0, 1, 1});
+    // Adjacent geometry puts the paint edge on the same plane without z-fighting.
+    world_rect(195, 67, 19, 80, 75.F, {.55F, .28F, .17F, 1});
+    world_rect(214, 67, 12, 80, 75.F, {.24F, .53F, .30F, 1});
+    world_rect(226, 67, 24, 80, 75.F, {.55F, .28F, .17F, 1});
+    world_rect(143, 65, 2, 2, 3.F, {1, 1, 1, 1}, {0, 0, -2});
+    ui.rect(7, 8, 13, 11, {1, .2F, .6F, 1});
+    foreground.rect(111, 85, 20, 18, {.1F, .8F, .22F, 1});
+    const auto frame = [&](std::string_view name) {
+        renderer.draw(camera, scene, ui, {}, {}, foreground.vertices);
+        return capture(renderer, out / (std::string(name) + ".bmp"));
+    };
+    const auto same = [&](SDL_Surface *reference, SDL_Surface *actual, const char *label) {
+        require(reference->w == actual->w && reference->h == actual->h, label);
+        for (int y = 0; y < reference->h; ++y)
+            for (int x = 0; x < reference->w; ++x)
+                if (pixel(reference, x, y) != pixel(actual, x, y))
+                    throw std::runtime_error(std::string(label) + " at " + std::to_string(x) +
+                                             ", " + std::to_string(y));
+    };
+    const auto protected_pixels = [&](SDL_Surface *reference, SDL_Surface *actual) {
+        expect(actual, 11, 11, pixel(reference, 11, 11), "opaque HUD stays sharp", 0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (pixel(reference, x, y)[3] != pixel(actual, x, y)[3])
+                    throw std::runtime_error("graphics effect changed scene alpha");
+    };
+    const auto current = frame("graphics-current");
+    const auto capabilities = renderer.graphics_status();
+    require(capabilities.surfaceSupported && capabilities.cachedTextureBytes == 0 &&
+                capabilities.filterPasses == 0 && capabilities.depthDraws == 0 &&
+                capabilities.shadowDraws == 0,
+            "Current uses the original render targets and passes");
+    camera.graphics = {.70F, -.30F, -.12F, -.08F};
+    const auto styled = frame("graphics-steel");
+    require(pixel(current.get(), 35, 101) != pixel(styled.get(), 35, 101),
+            "steel changes lit pigments");
+    for (const auto p : {std::array{25, 15}, std::array{143, 65}, std::array{126, 93}})
+        expect(styled.get(), p[0], p[1], pixel(current.get(), p[0], p[1]), "style bypass", 0);
+    protected_pixels(current.get(), styled.get());
+    camera.graphics.saturation = std::numeric_limits<float>::quiet_NaN();
+    auto invalid = frame("graphics-invalid");
+    require(!renderer.graphics_status().failure.empty(),
+            "invalid direct profile exposes a diagnostic");
+    same(current.get(), invalid.get(), "non-finite style reverts to Current");
+    camera.graphics = {};
+    camera.graphics.banding = 1.F;
+    auto banded = frame("graphics-banded");
+    require(pixel(current.get(), 35, 101) != pixel(banded.get(), 35, 101),
+            "banding changes direct light");
+    expect(banded.get(), 143, 65, pixel(current.get(), 143, 65), "banding preserves emissive color",
+           0);
+    if (capabilities.filtersSupported) {
+        camera.graphics = {};
+        camera.graphics.bloom = 1.F;
+        auto bloomed = frame("graphics-bloom");
+        require(renderer.graphics_status().filterPasses == 4,
+                "bloom uses four shared filter passes");
+        require(pixel(bloomed.get(), 146, 66)[0] > pixel(current.get(), 146, 66)[0],
+                "two-pixel emitter blooms into its neighbor");
+        protected_pixels(current.get(), bloomed.get());
+        camera.graphics.bloom = 0.F;
+        camera.graphics.softBlend = 1.F;
+        auto softened = frame("graphics-soft");
+        require(pixel(softened.get(), 143, 65)[0] < pixel(current.get(), 143, 65)[0],
+                "soft blend diffuses a bright source");
+        protected_pixels(current.get(), softened.get());
+    }
+    if (capabilities.depthSupported && capabilities.filtersSupported) {
+        for (auto mode : {Antialiasing::off, Antialiasing::msaa4}) {
+            renderer.set_antialiasing(mode);
+            const int samples = renderer.antialias_samples();
+            const auto suffix = std::to_string(samples);
+            camera.graphics = {};
+            auto base = frame("graphics-depth-current-" + suffix);
+            camera.graphics.distanceBlur = 1.F;
+            auto distance = frame("graphics-distance-" + suffix);
+            expect(distance.get(), 20, 104, pixel(base.get(), 20, 104),
+                   "near edge stays clear with haze off", 0);
+            expect(distance.get(), 114, 92, pixel(base.get(), 114, 92),
+                   "held foreground is protected", 0);
+            require(pixel(distance.get(), 215, 102) != pixel(base.get(), 215, 102),
+                    "far paint softens independently of haze");
+            camera.graphics.distanceBlur = 0.F;
+            camera.graphics.outlines = 1.F;
+            auto ink = frame("graphics-ink-" + suffix);
+            require(pixel(ink.get(), 20, 104)[0] < pixel(base.get(), 20, 104)[0],
+                    "outline sees opaque depth edge");
+            expect(ink.get(), 215, 102, pixel(base.get(), 215, 102),
+                   "outline ignores paint at equal depth", 0);
+            protected_pixels(base.get(), ink.get());
+            require(renderer.graphics_status().depthDraws > 0 &&
+                        renderer.antialias_samples() == samples,
+                    "depth effects preserve the scene MSAA selection");
+            camera.graphics.distanceBlur = .66F;
+            camera.graphics.bloom = .82F;
+            const auto combined = frame("graphics-combined-" + suffix);
+            require(renderer.graphics_status().filterPasses == 9,
+                    "combined filters share the color chain");
+            protected_pixels(base.get(), combined.get());
+        }
+    }
+    renderer.set_antialiasing(Antialiasing::off);
+    camera.graphics = {};
+    same(current.get(), frame("graphics-reset").get(),
+         "reset after optional effects is pixel exact");
+    require(renderer.graphics_status().filterPasses == 0 &&
+                renderer.graphics_status().depthDraws == 0,
+            "reset avoids optional passes with cached attachments");
+
+    if (capabilities.shadowsSupported) {
+        camera = {{0, 2, -6}, {0, 1, 0}, 60.F, 120.F, 0.F};
+        camera.atmosphere = sample_atmosphere(8.F, 1.F);
+        camera.atmosphere.sun = {-.95394F, .30F, 0, 1};
+        camera.atmosphere.ambient = {.32F, .32F, .32F, 1};
+        camera.atmosphere.key = {.9F, .9F, .9F, 1};
+        scene = {};
+        foreground = {};
+        scene.box({-8, -.25F, -4}, {16, .25F, 18}, {.68F, .55F, .40F, 1});
+        const auto withoutCaster = frame("graphics-no-caster");
+        const std::size_t casterFirst = scene.vertices.size();
+        scene.box({-12, 3.7F, 1}, {1.8F, .5F, 3.F}, {.18F, .20F, .23F, 1});
+        const std::array casters{
+            ShadowCasterRange{casterFirst, scene.vertices.size() - casterFirst}};
+        camera.shadowCasters = casters;
+        const auto shadowOff = frame("graphics-shadow-off");
+        same(withoutCaster.get(), shadowOff.get(), "caster remains outside the camera");
+        camera.graphics.shadows = 1.F;
+        const auto shadowed = frame("graphics-shadow");
+        int darkened = 0;
+        for (int y = 70; y < 151; ++y)
+            for (int x = 85; x < 220; ++x)
+                darkened += pixel(shadowOff.get(), x, y)[0] - pixel(shadowed.get(), x, y)[0] > 6;
+        require(darkened > 50 && renderer.graphics_status().shadowDraws == 1,
+                "an off-camera caster blocks the time-varying direct sunlight");
+        camera.atmosphere.sun[0] *= -1.F;
+        const auto moved = frame("graphics-shadow-moved");
+        int restored = 0;
+        for (int y = 70; y < 151; ++y)
+            for (int x = 85; x < 220; ++x)
+                restored += pixel(moved.get(), x, y)[0] - pixel(shadowed.get(), x, y)[0] > 6;
+        require(restored > 50, "the shadow moves as the sun direction changes");
+        const std::array invalidRanges{ShadowCasterRange{casterFirst + 1, 3},
+                                       ShadowCasterRange{0, 9999999}};
+        camera.shadowCasters = invalidRanges;
+        const auto invalidShadow = frame("graphics-invalid-casters");
+        require(renderer.graphics_status().shadowDraws == 0,
+                "malformed caster ranges are rejected");
+        same(moved.get(), invalidShadow.get(), "invalid caster ranges contribute no shadow");
+        camera.atmosphere.sun[0] *= -1.F;
+        camera.shadowCasters = casters;
+        LightingVolume cave{};
+        cave.bounds = {{-20, -1, -6}, {20, 6, 16}};
+        cave.ambient = .21F;
+        cave.lights[0] = {{0, .5F, 2}, 4.F, {.7F, .2F, .1F}};
+        camera.lighting = cave;
+        const auto caveWithMap = frame("graphics-cave-shadow-on");
+        camera.graphics = {};
+        same(caveWithMap.get(), frame("graphics-cave-shadow-off").get(),
+             "enclosed lamp ignores the sun map");
+    }
+    std::cout << "PASS: graphics effects and exact reset at odd resolutions, sample support depth="
+              << capabilities.depthSupported << ", shadows=" << capabilities.shadowsSupported
+              << '\n';
+}
+
+#ifndef SDL_PLATFORM_MACOS
+void graphics_resource_failure_contract(const std::filesystem::path &shaders,
+                                        const std::filesystem::path &out) {
+    const auto basicShaders =
+        out / ("baseline-only-shaders-" +
+               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(basicShaders);
+    for (const auto *file : {"scene.vert.spv", "scene_world_lighting.frag.spv"})
+        std::filesystem::copy_file(shaders / file, basicShaders / file,
+                                   std::filesystem::copy_options::overwrite_existing);
+    Renderer renderer("Birch missing effect resource fixture", basicShaders, 115, 95, true);
+    CameraView camera{{}, {0, 0, 1}, 90.F};
+    renderer.draw(camera, {}, {});
+    const auto before = capture(renderer, out / "graphics-missing-assets-before.bmp");
+    const int samples = renderer.antialias_samples();
+    camera.graphics.shadows = camera.graphics.bloom = camera.graphics.distanceBlur = 1.F;
+    renderer.draw(camera, {}, {});
+    const auto after = capture(renderer, out / "graphics-missing-assets-after.bmp");
+    const auto status = renderer.graphics_status();
+    require(
+        !status.failure.empty() && status.active == GraphicsProfile{} &&
+            status.cachedTextureBytes == 0 && renderer.antialias_samples() == samples,
+        "missing optional shaders fall back without retaining partial resources or changing MSAA");
+    for (int y = 0; y < renderer.height(); ++y)
+        for (int x = 0; x < renderer.width(); ++x)
+            if (pixel(before.get(), x, y) != pixel(after.get(), x, y))
+                throw std::runtime_error("missing optional assets changed Current pixels");
+
+    const auto capabilities = renderer.graphics_status();
+    if (capabilities.filtersSupported && capabilities.depthSupported &&
+        capabilities.shadowsSupported) {
+        for (const auto *file :
+             {"graphics.vert.spv", "graphics.frag.spv", "graphics_depth.frag.spv",
+              "graphics_filter_depth.frag.spv", "scene_shadow.frag.spv"})
+            std::filesystem::copy_file(shaders / file, basicShaders / file,
+                                       std::filesystem::copy_options::overwrite_existing);
+        renderer.draw(camera, {}, {});
+        require(renderer.graphics_status().cachedTextureBytes == 0,
+                "a failed request does not retry resource construction every frame");
+        const auto requested = camera.graphics;
+        camera.graphics = {};
+        renderer.draw(camera, {}, {});
+        camera.graphics = requested;
+        renderer.draw(camera, {}, {});
+        const auto restored = renderer.graphics_status();
+        require(restored.failure.empty() && restored.active == requested &&
+                    restored.filterPasses == 8 && renderer.antialias_samples() == samples,
+                "a new opt-in after reset recovers resources without changing MSAA");
+    }
+}
+#endif
+
+void volume_light_boundary_contract(const std::filesystem::path &shaders,
+                                    const std::filesystem::path &out) {
+    Renderer renderer("Birch light volume boundary regression", shaders, 256, 192, true);
+    CameraView camera{{}, {0, 0, 1}, 90.F, 60.F, 0.F};
+    LightingVolume volume{};
+    volume.bounds = {{-10, -12, -1}, {0, 12, 15}};
+    volume.ambient = .46F;
+    volume.hazeColor = {.12F, .10F, .09F};
+    volume.hazeDensity = .025F;
+    volume.lights[0] = {{-1, .75F, 1.8F}, 5.F, {1.3F, 0, 0}};
+    volume.lights[1] = {{1, .75F, 1.8F}, 5.F, {0, 0, 1.3F}};
+    volume.lights[2] = {{1, .75F, 1.8F}, 5.F, {0, 1.3F, 0}};
+    DrawList wall;
+    quad(wall, {}, 3.F, 5.F, {.38F, .38F, .38F, 1.F}, false);
+    camera.lighting = volume;
+    renderer.draw(camera, wall, {});
+    auto base = capture(renderer, out / "graphics-lights-local.bmp");
+    const int x = renderer.width() / 2, y = renderer.height() / 2;
+    camera.lighting->lights[0].worldSpace = camera.lighting->lights[1].worldSpace = true;
+    renderer.draw(camera, wall, {});
+    auto portable = capture(renderer, out / "graphics-lights-portable.bmp");
+    const auto inside = pixel(base.get(), x - 18, y);
+    expect(portable.get(), x - 18, y, inside, "opt-in keeps the enclosed light sum", 0);
+    const auto outside = pixel(base.get(), x + 18, y);
+    const auto lit = pixel(portable.get(), x + 18, y);
+    require(lit[0] > outside[0] + 8 && lit[2] > outside[2] + 8 && lit[1] == outside[1],
+            "both portable lights cross the boundary, the local green lamp stays enclosed");
+
+    DrawList water;
+    const std::array corners{Vec3{-5, 0, 1}, Vec3{5, 0, 1}, Vec3{5, 0, 8}, Vec3{-5, 0, 8}};
+    for (int index : {0, 1, 2, 0, 2, 3})
+        water.vertices.push_back(
+            {corners[std::size_t(index)], {0, 1, 0}, {.12F, .35F, .46F, .63F}});
+    camera.eye = {0, 3, 0};
+    camera.target = {0, 0, 3};
+    camera.fov_deg = 65.F;
+    for (bool moving : {false, true}) {
+        camera.waterMotion = moving;
+        camera.lighting = volume;
+        renderer.draw(camera, {}, {}, water.vertices);
+        auto local = capture(renderer, out / (moving ? "graphics-moving-water-local.bmp"
+                                                     : "graphics-water-local.bmp"));
+        camera.lighting->lights[0].worldSpace = camera.lighting->lights[1].worldSpace = true;
+        renderer.draw(camera, {}, {}, water.vertices);
+        auto world = capture(renderer, out / (moving ? "graphics-moving-water-portable.bmp"
+                                                     : "graphics-water-portable.bmp"));
+        auto before = pixel(local.get(), x + 18, y);
+        auto after = pixel(world.get(), x + 18, y);
+        require(after[0] > before[0] + 3 && after[2] > before[2] + 3 && after[1] == before[1] &&
+                    after[3] == before[3],
+                "portable lights tint calm and moving water beyond lighting volume bounds");
+    }
 }
 void ui_contract(Renderer &renderer, const std::filesystem::path &output) {
     const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
@@ -1257,14 +1548,26 @@ int main(int argc, char **argv) {
     const bool textureOnly = argc == 4 && std::string_view(argv[3]) == "--voxel-textures";
     const bool vistaOnly = argc == 4 && std::string_view(argv[3]) == "--vista";
     const bool itemsOnly = argc == 4 && std::string_view(argv[3]) == "--held-items";
-    if (argc != 3 && !terrainOnly && !antialiasOnly && !lightingOnly && !textureOnly && !vistaOnly && !itemsOnly) {
-        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY [--terrain-replacement|--antialiasing|--lighting|--voxel-textures|--vista|--held-items]\n";
+    const bool graphicsOnly = argc == 4 && std::string_view(argv[3]) == "--graphics";
+    if (argc != 3 && !terrainOnly && !antialiasOnly && !lightingOnly && !textureOnly &&
+        !vistaOnly && !itemsOnly && !graphicsOnly) {
+        std::cerr << "Usage: render_tests SHADER_DIRECTORY CAPTURE_DIRECTORY "
+                     "[--terrain-replacement|--antialiasing|--lighting|--voxel-textures|--vista|--"
+                     "held-items|--graphics]\n";
         return 2;
     }
     try {
         const auto output = path_from_utf8(argv[2]);
         std::filesystem::create_directories(output);
         const auto shaders = path_from_utf8(argv[1]);
+        if (graphicsOnly) {
+            graphics_contract(shaders, output);
+            volume_light_boundary_contract(shaders, output);
+#ifndef SDL_PLATFORM_MACOS
+            graphics_resource_failure_contract(shaders, output);
+#endif
+            return 0;
+        }
         if (itemsOnly) {
             held_item_contract(shaders, output, true);
             return 0;

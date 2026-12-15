@@ -12,7 +12,7 @@ namespace {
 constexpr VisitId basinVisit{11, 1};
 constexpr unsigned partySize = 5;
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425406;
+constexpr unsigned protocol = 0x425407;
 
 // Both Birch payloads have an independent 4096-byte limit. Only render data
 // crosses this boundary, never native structs, motors or registry pointers.
@@ -274,7 +274,10 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     own.word(p.selected);
     own.word(p.previousWeapon);
     own.word(p.damageFlash);
-    own.word(p.hitFlash);
+    // An owner can receive several snapshots together. Preserve the recent
+    // confirmations on that player's clock through the newest snapshot.
+    for (const auto hit : p.hits.ticks)
+        own.word(game_.tick() - hit < HitPulses::lifetime ? hit : 0);
     own.word(p.hook.cooldown);
     own.word(p.points);
     for (auto a : p.awards) {
@@ -295,8 +298,8 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
             return b.life == b.duration && lengthSquared(b.position - p.feet) < 100 * 100;
         });
     own.word(
-        static_cast<int>(s.primary) | s.ability << 1 | s.hit << 2 | s.hurt << 3 | s.reload << 4 |
-        s.footfall << 5 | (s.blast || localBlast) << 6 |
+        static_cast<int>(s.primary) | s.ability << 1 | (s.hit != 0) << 2 | s.hurt << 3 |
+        s.reload << 4 | s.footfall << 5 | (s.blast || localBlast) << 6 |
         (slot.input.focus && (p.chassis != Chassis::pilot || (!p.reloadTicks && !p.equipTicks)))
             << 7 |
         (game_.sounds_.incoming && lengthSquared(game_.sounds_.hostilePort - p.feet) < 90 * 90)
@@ -348,6 +351,7 @@ BasinClient::BasinClient(Arena &arena, std::string_view invite) : view(arena) {
 }
 bool BasinClient::poll() {
     socket_.pump_io();
+    const auto previousTick = received_ ? view.tick() : -1;
     bool updated = false;
     TickSounds cues{};
     while (auto message = socket_.poll_frame()) {
@@ -368,7 +372,6 @@ bool BasinClient::poll() {
             const auto &s = view.sounds();
             cues.primary |= s.primary;
             cues.ability |= s.ability;
-            cues.hit |= s.hit;
             cues.hurt |= s.hurt;
             cues.blast |= s.blast;
             cues.reload |= s.reload;
@@ -384,6 +387,10 @@ bool BasinClient::poll() {
     if ((!socket_.is_connected() && !socket_.is_connecting()) ||
         std::chrono::steady_clock::now() - last_ > std::chrono::seconds(6))
         throw std::runtime_error("Connection lost. Check the host and invite.");
+    // The final owner history carries the current deployment and its unexpired
+    // confirmations. Intermediate snapshots may describe an older deployment.
+    if (updated && previousTick >= 0)
+        cues.hit = view.player_.hits.fresh_since(previousTick, view.tick());
     view.sounds_ = cues;
     return updated;
 }
@@ -488,7 +495,9 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     p.selected = own.word(pilotSlots - 1);
     p.previousWeapon = own.word(pilotSlots - 1);
     p.damageFlash = own.word(30);
-    p.hitFlash = own.word(30);
+    for (auto &hit : p.hits.ticks)
+        hit = static_cast<int>(own.word(view.tick_));
+    Reader::require(std::ranges::is_sorted(p.hits.ticks, std::greater<>{}));
     p.hook.cooldown = own.word(Hook::recharge);
     p.points = own.word(0x7fffffff);
     for (auto &a : p.awards) {
@@ -507,7 +516,6 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     auto &s = view.sounds_;
     s.primary = bits & 1;
     s.ability = bits & 2;
-    s.hit = bits & 4;
     s.hurt = bits & 8;
     s.reload = bits & 16;
     s.footfall = bits & 32;

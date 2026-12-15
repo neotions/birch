@@ -13,6 +13,7 @@ inline constexpr WorldBounds kWorldSceneBounds{
 inline constexpr WorldBounds kXtremeBounds{{0, 0, 0}, {65536, 512, 65536}};
 inline constexpr WorldBounds kMountainVistaBounds{{0, 0, 0}, {4096, 1024, 4096}};
 inline constexpr WorldBounds kLaboratoryBounds{{0, 0, 0}, {4 * kColumnWidth, 64, 4 * kColumnWidth}};
+enum class DemoSelection { legacy, hazardous, dangerous, rainwatch, gullrock };
 enum class WorldMode { peaceful, mini, xtreme, mountainVista, laboratory };
 inline constexpr ColumnCoord kMiniColumn{kWorldSceneCenter / kColumnWidth,
                                          kWorldSceneCenter / kColumnWidth};

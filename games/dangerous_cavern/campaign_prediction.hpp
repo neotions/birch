@@ -19,6 +19,41 @@ namespace dangerous_cavern::campaign {
             static_cast<birch::WaterMovement>(view.water)};
 }
 
+// Use committed motor samples so reconciliation and lost or replayed inputs
+// cannot play a second step. A long gap or discontinuity establishes a baseline.
+class CampaignFootsteps {
+  public:
+    void observe(birch::WorldPlay &world, birch::GrowthTick tick, const std::optional<MotionView> &motion,
+                 bool rebase, bool active) {
+        auto *sound = world.sound_facts();
+        if (!sound || !motion || !active) {
+            sample_.reset();
+            return;
+        }
+        if (sample_ && tick <= sample_->tick && !rebase)
+            return;
+        const auto previous = std::exchange(sample_, Sample{tick, *motion});
+        if (rebase || !previous || tick - previous->tick > 24U)
+            return;
+        const auto ticks = static_cast<unsigned>(tick - previous->tick);
+        const auto travel = motion->feet - previous->motion.feet;
+        const float longestStep = 14.F * birch::kWorldFixedStep * ticks + .15F;
+        if (std::hypot(travel.x, travel.z) > longestStep)
+            return;
+        using birch::WaterMovement;
+        const auto oldWater = static_cast<WaterMovement>(previous->motion.water);
+        const auto newWater = static_cast<WaterMovement>(motion->water);
+        sound->movement(tick, motion->feet, travel, motion->grounded, previous->motion.grounded,
+            oldWater != WaterMovement::dry, newWater != WaterMovement::dry, newWater == WaterMovement::swimming,
+            previous->motion.velocity.y, motion->grounded ? world.ground_step_sound(motion->feet) : birch::SoundCue::none,
+            ticks);
+    }
+
+  private:
+    struct Sample { birch::GrowthTick tick; MotionView motion; };
+    std::optional<Sample> sample_;
+};
+
 // Client-side prediction of the local player's own movement. Each input frame
 // is applied at once to a local stand-in actor with the same Birch motor and
 // collision the host uses, so the camera moves on the frame the key goes down.

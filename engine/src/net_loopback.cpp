@@ -397,24 +397,38 @@ struct SessionLoopbackServer::Impl {
         std::uint32_t lastInputSeq{0};
         std::chrono::steady_clock::time_point admittedBy{std::chrono::steady_clock::now() + std::chrono::seconds(6)};
         unsigned handshakeAttempts{};
+        std::uint64_t connectionNumber{};
+        ConnectionClose closeReason{};
         bool closed{false};
+
+        void close(ConnectionClose reason) noexcept {
+            if (!closed) closeReason = reason;
+            closed = true;
+        }
     };
 
     SessionScheduler &scheduler;
     AdmitCallback onAdmit;
     SnapshotBuilder onSnapshot;
     InputCallback onInput;
+    ConnectionObserver observe;
     Socket listenSock{invalidSocket};
     in_addr bound{};
     std::optional<in_addr> allowed{};
     std::vector<Peer> peers{};
     std::uint64_t retiredIn{}, retiredOut{};
     std::set<std::uint64_t> dropNextReceiptSessions{};
+
+    void report(const Peer &peer, ConnectionEvent event, std::uint8_t rejection = 0) const {
+        if (observe && peer.connectionNumber)
+            observe({peer.connectionNumber, event, peer.closeReason, rejection});
+    }
 };
 
 SessionLoopbackServer::SessionLoopbackServer(SessionScheduler &scheduler, AdmitCallback onAdmit,
-                                             SnapshotBuilder onSnapshot, InputCallback onInput)
-    : impl_(new Impl{scheduler, std::move(onAdmit), std::move(onSnapshot), std::move(onInput)}) {
+                                             SnapshotBuilder onSnapshot, InputCallback onInput,
+                                             ConnectionObserver observe)
+    : impl_(new Impl{scheduler, std::move(onAdmit), std::move(onSnapshot), std::move(onInput), std::move(observe)}) {
 
 }
 
@@ -488,7 +502,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
     // 2. Non-blocking per-peer reads + framing.
     const auto now = std::chrono::steady_clock::now();
     for (auto &p : impl_->peers) {
-        if (!p.session && now >= p.admittedBy) p.closed = true;
+        if (!p.session && now >= p.admittedBy) p.close(ConnectionClose::timeout);
         if (p.closed)
             continue;
         std::byte buf[4096];
@@ -497,15 +511,15 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
             if (n > 0) {
                 p.bytesIn += static_cast<std::uint64_t>(n);
                 if (!p.rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n)))) {
-                    p.closed = true;
+                    p.close(ConnectionClose::protocol);
                     break;
                 }
             } else if (n == 0) {
-                p.closed = true;
+                p.close(ConnectionClose::eof);
                 break;
             } else {
                 if (!socket_retry()) {
-                    p.closed = true;
+                    p.close(ConnectionClose::read);
                 }
                 break;
             }
@@ -517,12 +531,20 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
             if (st == FrameDecodeStatus::need_more_bytes)
                 break;
             if (st == FrameDecodeStatus::protocol_error) {
-                p.closed = true;
+                p.close(ConnectionClose::protocol);
                 break;
+            }
+            if (frame.type == kMsgConnectionNumber && !p.session && !p.handshakeAttempts && !p.connectionNumber) {
+                Reader reader{frame.body};
+                const auto number = reader.u64();
+                if (number && *number && reader.end()) {
+                    p.connectionNumber = *number;
+                    continue;
+                }
             }
             if (!p.session && (++p.handshakeAttempts > 3 ||
                     (frame.type != kMsgGuestJoin && frame.type != kMsgGuestResume))) {
-                p.closed = true;
+                p.close(ConnectionClose::protocol);
                 break;
             }
             if (frame.type == kMsgGuestJoin && !p.session) {
@@ -531,6 +553,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                                                        : AdmitOutcome{};
                 if (adm.status == AdmitStatus::admitted && adm.grant) {
                     p.session = adm.grant->session;
+                    impl_->report(p, ConnectionEvent::admitted);
                     (void)p.tx.enqueue_frame(encode_wire_frame(kMsgControlGrant, encode_control_grant(*adm.grant)));
                     if (impl_->onSnapshot) {
                         const auto snap = impl_->onSnapshot(*p.session);
@@ -538,6 +561,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                         (void)p.tx.enqueue_frame(encode_wire_frame(kMsgGameSnapshot, encode_game_snapshot(snap)));
                     }
                 } else {
+                    impl_->report(p, ConnectionEvent::join_rejected, static_cast<std::uint8_t>(adm.status));
                     const std::byte code{static_cast<std::uint8_t>(adm.status)};
                     (void)p.tx.enqueue_frame(encode_wire_frame(kMsgSessionReject, std::span<const std::byte>(&code, 1)));
                 }
@@ -550,10 +574,11 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                     for (auto &other : impl_->peers) {
                         if (&other != &p && other.session == res.grant->session) {
                             other.session.reset();
-                            other.closed = true;
+                            other.close(ConnectionClose::replaced);
                         }
                     }
                     p.session = res.grant->session;
+                    impl_->report(p, ConnectionEvent::resumed);
                     (void)p.tx.enqueue_frame(encode_wire_frame(kMsgControlGrant, encode_control_grant(*res.grant)));
                     if (impl_->onSnapshot) {
                         const auto snap = impl_->onSnapshot(*p.session);
@@ -561,6 +586,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                         (void)p.tx.enqueue_frame(encode_wire_frame(kMsgGameSnapshot, encode_game_snapshot(snap)));
                     }
                 } else {
+                    impl_->report(p, ConnectionEvent::resume_rejected, static_cast<std::uint8_t>(res.status));
                     const std::byte code{static_cast<std::uint8_t>(res.status)};
                     (void)p.tx.enqueue_frame(encode_wire_frame(kMsgSessionReject, std::span<const std::byte>(&code, 1)));
                 }
@@ -590,6 +616,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
     const auto reap = [&] {
         std::erase_if(impl_->peers, [&](const auto &p) {
             if (!p.closed) return false;
+            impl_->report(p, ConnectionEvent::closed);
             if (p.session) (void)impl_->scheduler.mark_disconnected(*p.session);
             close_socket(p.sock);
             impl_->retiredIn += p.bytesIn;
@@ -636,7 +663,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                 p.tx.consume(static_cast<std::size_t>(n));
             } else {
                 if (!socket_retry()) {
-                    p.closed = true;
+                    p.close(ConnectionClose::write);
                 }
                 break;
             }
@@ -672,6 +699,17 @@ struct SessionLoopbackClient::Impl {
     std::deque<WireFrame> rxQueue{};
     bool nonblocking{false};
     bool connecting{false};
+    ConnectionClose closeReason{};
+
+    void close(ConnectionClose reason, bool keepFrames = false) {
+        if (sock != invalidSocket) close_socket(sock);
+        sock = invalidSocket;
+        rx = FrameStreamReader{kMaxPeerRxBytes};
+        tx = FrameStreamWriter{kMaxPeerTxBytes};
+        if (!keepFrames) rxQueue.clear();
+        nonblocking = connecting = false;
+        closeReason = reason;
+    }
 };
 
 SessionLoopbackClient::SessionLoopbackClient() : impl_(new Impl{}) {}
@@ -736,15 +774,7 @@ bool SessionLoopbackClient::connect_nonblocking(std::string_view host, std::uint
 }
 
 void SessionLoopbackClient::disconnect() {
-    if (impl_ && impl_->sock != invalidSocket) {
-        close_socket(impl_->sock);
-        impl_->sock = invalidSocket;
-        impl_->rx = FrameStreamReader{kMaxPeerRxBytes};
-        impl_->tx = FrameStreamWriter{kMaxPeerTxBytes};
-        impl_->rxQueue.clear();
-        impl_->nonblocking = false;
-        impl_->connecting = false;
-    }
+    if (impl_) impl_->close(ConnectionClose::none);
 }
 
 bool SessionLoopbackClient::set_nonblocking(bool enabled) {
@@ -760,6 +790,13 @@ bool SessionLoopbackClient::enqueue_join(std::uint64_t inviteToken, std::string_
     if (!impl_ || impl_->sock == invalidSocket) return false;
     return impl_->tx.enqueue_frame(
         encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName)})));
+}
+
+bool SessionLoopbackClient::enqueue_connection_number(std::uint64_t number) {
+    if (!impl_ || impl_->sock == invalidSocket || !number) return false;
+    std::vector<std::byte> body;
+    put_u64(body, number);
+    return impl_->tx.enqueue_frame(encode_wire_frame(kMsgConnectionNumber, body));
 }
 
 bool SessionLoopbackClient::enqueue_resume(SessionId session, std::uint64_t resumeToken) {
@@ -785,7 +822,7 @@ void SessionLoopbackClient::pump_io() {
     if (impl_->connecting) {
         const int ready = await_socket(impl_->sock, true, 0);
         if (ready < 0) {
-            disconnect();
+            impl_->close(ConnectionClose::connect);
             return;
         }
         if (ready == 0)
@@ -794,12 +831,13 @@ void SessionLoopbackClient::pump_io() {
         SocketLength errLen = sizeof(soErr);
         if (getsockopt(impl_->sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&soErr), &errLen) != 0 ||
             soErr != 0) {
-            disconnect();
+            impl_->close(ConnectionClose::connect);
             return;
         }
         impl_->connecting = false;
     }
     // Flush outgoing non-blocking frames.
+    ConnectionClose ended{};
     while (impl_->tx.queued_bytes() > 0) {
         const auto chunk = impl_->tx.pending_chunk();
         const auto n = send(impl_->sock, reinterpret_cast<const char *>(chunk.data()),
@@ -808,43 +846,42 @@ void SessionLoopbackClient::pump_io() {
             impl_->tx.consume(static_cast<std::size_t>(n));
         } else {
             if (!socket_retry()) {
-                disconnect();
-                return;
+                ended = ConnectionClose::write;
             }
             break;
         }
     }
     // Drain incoming non-blocking bytes and decode bounded frames.
     std::byte buf[4096];
-    while (impl_->sock != invalidSocket) {
+    while (true) {
         const auto n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
         if (n > 0) {
             if (!impl_->rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n)))) {
-                disconnect();
+                impl_->close(ConnectionClose::protocol);
                 return;
             }
         } else if (n == 0) {
-            disconnect();
-            return;
+            if (ended == ConnectionClose::none) ended = ConnectionClose::eof;
+            break;
         } else {
-            if (!socket_retry()) {
-                disconnect();
-                return;
-            }
+            if (!socket_retry() && ended == ConnectionClose::none) ended = ConnectionClose::read;
             break;
         }
     }
     WireFrame frame;
-    while (impl_->sock != invalidSocket && impl_->rxQueue.size() < 64) {
+    while (impl_->rxQueue.size() < 64) {
         const auto st = impl_->rx.pop_frame(frame);
         if (st == FrameDecodeStatus::need_more_bytes)
             break;
         if (st == FrameDecodeStatus::protocol_error) {
-            disconnect();
+            impl_->close(ConnectionClose::protocol);
             return;
         }
         impl_->rxQueue.push_back(std::move(frame));
     }
+    // A complete reply immediately followed by FIN still arrived. In
+    // particular, the old resume proof is already spent if this was a grant.
+    if (ended != ConnectionClose::none) impl_->close(ended, true);
 }
 
 std::optional<WireFrame> SessionLoopbackClient::poll_frame() {
@@ -861,6 +898,10 @@ bool SessionLoopbackClient::is_connected() const noexcept {
 
 bool SessionLoopbackClient::is_connecting() const noexcept {
     return impl_ && impl_->sock != invalidSocket && impl_->connecting;
+}
+
+ConnectionClose SessionLoopbackClient::close_reason() const noexcept {
+    return impl_ ? impl_->closeReason : ConnectionClose::none;
 }
 
 std::size_t SessionLoopbackClient::pending_tx_bytes() const noexcept {

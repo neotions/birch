@@ -9,6 +9,7 @@ struct PointLight {
     Vec3 position{};
     float radius{}; // Zero disables the slot.
     Vec3 color{}; // Linear RGB irradiance scale.
+    bool worldSpace{}; // LightingVolume entries may reach past the volume's bounds.
 };
 
 struct SpotLight {

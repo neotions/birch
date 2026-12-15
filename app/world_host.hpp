@@ -22,6 +22,7 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -45,9 +46,12 @@ struct WorldPaths {
 
 struct HostOptions {
     std::optional<WorldMode> mode;
-    bool replay{}, sprintReplay{}, tour{}, diagnostics{}, hazardous{}, dangerous{}, tideglass{}, hazardBenchmark{};
+    bool replay{}, sprintReplay{}, tour{}, diagnostics{}, hazardous{}, dangerous{}, rainwatch{},
+        gullrock{}, hazardBenchmark{};
+    [[nodiscard]] bool weather_world() const noexcept { return rainwatch || gullrock; }
+    std::optional<unsigned> weatherSecond;
     bool audioOff{}, audioMono{}, audioStats{}, hazardTextureTour{}, streamingWindow{};
-    std::string_view captureMenu, capturePond, captureResident, captureLab, tideglassShot;
+    std::string_view captureMenu, capturePond, captureResident, captureLab;
     std::optional<int> renderDistance, detailRadius, streamWorkers, uploadMiB;
     std::optional<DistantLod> distantLod;
     birch_demo::RainforestDensity hazardDensity = birch_demo::RainforestDensity::dense;
@@ -59,7 +63,8 @@ struct HostOptions {
     std::optional<CameraPose> stillCamera;
     std::optional<float> stillFov;
     std::optional<unsigned> stillHour;
-    std::filesystem::path capture, trace, profile, hitRecording, hazardRecording, dangerRecording;
+    std::filesystem::path capture, trace, profile, hitRecording, hazardRecording, dangerRecording,
+        gullrockRecording;
 };
 
 using ExtraOptionParser = std::function<bool(int &index, int argc, char *argv[])>;
@@ -124,8 +129,15 @@ class StandaloneReplica {
     virtual ReplicaFrame poll(WorldPlay &view) = 0;
     [[nodiscard]] virtual ReplicaTrace trace_sample() const { return {}; }
     virtual void controls(bool enabled) = 0;
-    virtual void move(float yaw, float pitch, float forward, float right, float vertical,
-                      bool sprint, bool primaryHeld) = 0;
+    // Movement keys are already translated to their logical bindings. Keep the
+    // original event time so a slow frame cannot erase a complete short tap.
+    virtual void movement_edge(int, int, bool, std::chrono::steady_clock::time_point) {}
+    struct Axis {
+        bool positive{}, negative{};
+        float stick{};
+    };
+    virtual void move(float yaw, float pitch, Axis forward, Axis right, float vertical, bool sprint,
+                      bool primaryHeld) = 0;
     virtual void act(ReplicaAction action, float yaw, float pitch, std::size_t slot = 0) = 0;
     // Called once per frame after this frame's input has been submitted. A
     // replica that predicts its own movement returns the camera eye to present;
@@ -441,9 +453,10 @@ class StandaloneGameAdapter {
     }
 
     virtual void draw_held_item_panel(DrawList &ui, const WorldPlay &play,
-                                      const birch_demo::DangerousItems &items,
+                                      const birch_demo::DangerousItems *items,
                                       std::size_t selectedSlot, float width, float height,
-                                      std::optional<float> minimapBottom) const {
+                                      std::optional<float> minimapBottom, Vec3, Vec3,
+                                      std::span<const HitBox>, bool, bool) {
         (void)ui;
         (void)play;
         (void)items;
@@ -473,6 +486,7 @@ struct StandaloneSession {
         std::optional<GrowthTick> interactAt{};
         std::span<const Vec3> walk{};
         bool holdPrimary{}; // Keep a scripted press held during a capture.
+        GrowthTick weatherOffset{}; // Stage the sky without advancing gameplay.
     };
     std::string_view title, version;
     birch_demo::DangerousItems::Placements starterItems;
@@ -493,6 +507,11 @@ struct StandaloneSession {
     std::function<void(Renderer &,std::string_view,std::string_view)> loading{};
     bool previewSequence{}; // Allow the game camera in a frame-limited sequence capture.
     bool vitalsAboveActionBar{};
+    bool roundedBars{};
+    GraphicsProfile gameGraphics{};
+    std::optional<GraphicsProfile> zoneGraphics{};
+    float minimapSpanScale{1.F}; // Multiplier on visible terrain width, independent of HUD size.
+    std::function<void(DrawList &, const WorldPlay &, const WeatherSample &, Vec3, Vec3)> drawWeather{};
 };
 
 void print_audio_stats(const AudioMixer &mix);
@@ -502,7 +521,7 @@ void print_audio_stats(const AudioMixer &mix);
     const std::filesystem::path &shaders, const std::filesystem::path &assets,
     WorldMode mode, PreferencesStore &preferences, WorldGamepad &gamepad,
     const PlayerContent &content, AudioMixer *audio, std::uint64_t session,
-    WorldMount mount, bool hazardous, bool dangerous, bool tideglass = false,
+    WorldMount mount, bool hazardous, bool dangerous,
     const StandaloneSession *standalone = nullptr, TravelSession *travel = nullptr);
 
 } // namespace birch::app

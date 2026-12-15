@@ -14,10 +14,13 @@ world packs see [Development](DEVELOPMENT.md#birch-world-and-mini).
 | The Laboratory | `--laboratory` | Controlled movement, attribute, item, lighting and terrain test chambers |
 | Hazardous Realm | `--hazardous` | Dense nocturnal rainforest, environmental hazards and the flashlight |
 | Dangerous Realm | `--dangerous` | Cavern encounters, wand, items and the page objective |
+| Gullrock Light | `--gullrock-light` | **8** in the picker. Follow the path to the lighthouse and shelter from the squall on the porch. |
+| Rainwatch Bend | `--rainwatch-bend` | **9** in the picker. Watch a rain front cross the river from the lookout deck. |
 
 | Control | Action |
 | --- | --- |
 | W/A/S/D, mouse | Move and look; hold Shift to sprint |
+| F5 / F12 on Gullrock Light | Switch weather and solar time between 1.5× (default) and 6× / open or hide the [Graphics Lab](DEVELOPMENT.md#graphics-lab) |
 | Space / C | Jump; in water, hold Space to rise or C to dive |
 | F / west face button | Pick up or interact with the aimed target |
 | Left-click, right-click | Primary or contextual/secondary action, as supported by the item |

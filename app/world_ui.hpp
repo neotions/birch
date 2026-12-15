@@ -42,7 +42,7 @@ inline std::string status_readouts(std::string_view fps, std::string_view coordi
 
 inline void draw_status_hud(DrawList &ui, float width, std::string_view title,
                             std::string_view fps = {}, std::string_view coordinates = {},
-                            std::string_view clock = {}) {
+                            std::string_view clock = {}, bool rounded = false) {
     const auto oldStyle = ui.text_style;
     ui.text_style = DrawList::TextStyle::personal;
     const auto readouts = status_readouts(fps, coordinates, clock);
@@ -52,8 +52,8 @@ inline void draw_status_hud(DrawList &ui, float width, std::string_view title,
     const auto available = std::max(1.F, width - 3.F * margin);
     const auto scale = requestedScale * std::min(1.F, available / std::max(1.F, textWidth));
     const auto chip = [&](float x, std::string_view text) {
-        ui.rect(x - 5.F, y - 4.F, ui.text_width(text, scale) + 10.F, 8.F * scale + 8.F,
-                panelBackground);
+        hud_rounded_fill(ui, x - 5.F, y - 4.F, ui.text_width(text, scale) + 10.F,
+                         8.F * scale + 8.F, rounded ? 6.F : 0.F, panelBackground);
         ui.text(x, y, std::string{text}, scale, {.95F, .98F, .93F, 1.F});
     };
     chip(margin, title);

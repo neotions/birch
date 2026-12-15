@@ -1,5 +1,9 @@
 # Dangerous Cavern lore thread
 
+## Strange Dimension · December 14
+
+**Strange Dimension** is the name of the realm beyond the Upfall. The player still encounters Strange Matter first. See the [plan for the preview, the realm and the public crossing](../../docs/DANGEROUS_CAVERN_0_5_0_PLAN.md).
+
 ## Between Two Flecks · December 13
 
 **Strange Dimension** is the working title for the place beyond the Upfall. Keep the name out of the first encounter. The player meets **Strange Matter** first.

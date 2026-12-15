@@ -168,7 +168,7 @@ class WorldMap {
     }
 
     std::optional<float> draw_minimap(DrawList &draw, ui::Viewport viewport, Vec3 feet, Vec3 facing,
-                      std::span<const WorldMapObjective> objectives = {}) const {
+                      std::span<const WorldMapObjective> objectives = {}, float spanScale = 1.F) const {
         constexpr float margin = 14.F, top = 80.F, pad = 6.F;
         // Keep clear of the left vitals column, the right Map/Bag controls and
         // the bottom action bar, rather than squeezing labels into tiny views.
@@ -182,14 +182,14 @@ class WorldMap {
         constexpr float y = top + pad;
         ui::hud_card(draw, x - pad, top, side + 2.F * pad, side + 2.F * pad);
 
-        // Crop the already-sampled terrain at a local zoom. Drawing is bounded
-        // at 16x16 quads regardless of world size and never calls the provider.
-        const float extent = std::clamp(96.F / static_cast<float>(region_.cells), .25F, .75F);
+        // Widen the crop within the cached tile without changing the full map.
+        const float base = std::clamp(96.F / static_cast<float>(region_.cells), .25F, .75F);
+        const float extent = std::min(1.F, base * std::max(1.F, spanScale));
         const float left = std::clamp(player.x - extent * .5F, 0.F, 1.F - extent);
         const float upper = std::clamp(player.y - extent * .5F, 0.F, 1.F - extent);
         const auto local = [=](Vec3 p) { return Vec3{(p.x - left) / extent, (p.y - upper) / extent, 0}; };
         const auto pixel = [=](Vec3 p) { return Vec3{x + p.x * side, y + p.y * side, 0}; };
-        constexpr int grid = 16;
+        const int grid = extent > base ? 32 : 16;
         const float block = side / grid;
         const auto index = [=](float start, int i) {
             const auto at = start + extent * (static_cast<float>(i) + .5F) / grid;

@@ -27,7 +27,9 @@ struct FloorMap {
         for (int row = 0; row < tile.rows; ++row)
             for (int col = 0; col < tile.columns; ++col) {
                 const auto sample = map_surface(layer, tile.cell_x(col), tile.cell_z(row));
-                pixels[next++] = {sample.height, sample.color};
+                // No floor on this tier means solid rock. The default color is white.
+                constexpr birch::Color rock{.075F, .065F, .11F, 1.F};
+                pixels[next++] = {sample.height, sample.height ? sample.color : rock};
             }
     }
 };

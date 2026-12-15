@@ -118,6 +118,41 @@ bool wait_for_spawn(WorldPlay &play) {
     return false;
 }
 
+TEST(CavernReplicas, AuthoredCaveBatResumesFromTheHostTickWithoutAdvancingSimulation) {
+    WorldPlay view{packed_cave(), nullptr, cave_config()};
+    const auto residents = view.definition().residents();
+    const auto bat = std::ranges::find(residents, "Little brown bat", &SceneResident::name);
+    ASSERT_NE(bat, residents.end());
+    const auto observer = Vec3{static_cast<float>(bat->home.x), static_cast<float>(bat->home.y),
+                               static_cast<float>(bat->home.z)} * kWorldVoxelSize;
+    view.set_scene_clock(12.F, {}, 0);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+    do {
+        view.pump_view(observer);
+        if (view.ready()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < deadline);
+    ASSERT_TRUE(view.ready());
+    const auto position = [&]() -> std::optional<Vec3> {
+        const auto figure = std::ranges::find_if(view.figures(), [&](const WorldFigure &fig) {
+            return fig.name == bat->name && lengthSquared(fig.bounds.min - observer) < 25.F;
+        });
+        return figure == view.figures().end() ? std::nullopt : std::optional{figure->bounds.min};
+    };
+    const auto before = position();
+    ASSERT_TRUE(before);
+    const auto movingTick = bat->pauseTicks + bat->travelTicks / 2U;
+    view.set_scene_clock(12.F, {}, movingTick);
+    view.pump_view(observer);
+    const auto moving = position();
+    ASSERT_TRUE(moving);
+    EXPECT_GT(lengthSquared(*before - *moving), .05F);
+    EXPECT_EQ(view.time(), 0U);
+    view.set_scene_clock(12.F);
+    view.pump_view(observer);
+    EXPECT_EQ(position(), before);
+}
+
 bool walk(WorldPlay &play, Vec3 goal, bool climb = false) {
     Vec3 last = play.position();
     for (int i = 0; i < 2400; ++i) {

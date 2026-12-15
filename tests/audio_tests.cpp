@@ -61,13 +61,13 @@ TEST(AudioFacts, RealContactDistanceAndOrderedEvents) {
 }
 
 TEST(AudioFacts, MatchesWalkSprintAndWadeCadence) {
-    const auto check = [](float speed, bool wet, float stepsPerSecond) {
+    const auto check = [](float speed, bool wet, float stepsPerSecond, unsigned elapsedTicks) {
         WorldSoundFacts facts(1);
         std::uint64_t first = 0, last = 0;
         unsigned steps = 0;
-        for (std::uint64_t tick = 1; tick <= 10 * kWorldTicksPerSecond; ++tick) {
-            facts.movement(tick, {}, {speed * kWorldFixedStep, 0, 0}, true, true,
-                           wet, wet, false, 0.F, SoundCue::gravel);
+        for (std::uint64_t tick = elapsedTicks; tick <= 10 * kWorldTicksPerSecond; tick += elapsedTicks) {
+            facts.movement(tick, {}, {speed * kWorldFixedStep * elapsedTicks, 0, 0}, true, true,
+                           wet, wet, false, 0.F, SoundCue::gravel, elapsedTicks);
             if (const auto cue = facts.pop()) {
                 EXPECT_EQ(cue->cue, wet ? SoundCue::wet : SoundCue::gravel);
                 if (!steps)
@@ -80,9 +80,11 @@ TEST(AudioFacts, MatchesWalkSprintAndWadeCadence) {
         const float seconds = static_cast<float>(last - first) * kWorldFixedStep;
         EXPECT_NEAR(static_cast<float>(steps - 1) / seconds, stepsPerSecond, .03F);
     };
-    check(5.6F, false, 2.30F);
-    check(10.15F, false, 3.30F);
-    check(4.62F, true, 1.78F);
+    for (const auto elapsedTicks : {1U, 2U}) {
+        check(5.6F, false, 2.30F, elapsedTicks);
+        check(10.15F, false, 3.30F, elapsedTicks);
+        check(4.62F, true, 1.78F, elapsedTicks);
+    }
 }
 
 
@@ -451,9 +453,9 @@ TEST(AudioMixer, DirtSoftensTheScratchWithoutMutingContact) {
     EXPECT_EQ(world.step_sound(*ground), SoundCue::grass);
     EXPECT_EQ(world.step_sound(*stone), SoundCue::gravel);
 
-    const auto measure = [](SoundCue cue) {
+    const auto measure = [](SoundCue cue, AudioLevels levels = {}) {
         AudioMixer mix(assets);
-        mix.publish(SoundSnapshot{.session = 1}, {});
+        mix.publish(SoundSnapshot{.session = 1}, levels);
         std::vector<float> pcm(2 * kAudioRate / 4);
         mix.render(pcm);
         EXPECT_TRUE(mix.enqueue({1, 0, 0, {}, cue}));
@@ -469,6 +471,8 @@ TEST(AudioMixer, DirtSoftensTheScratchWithoutMutingContact) {
     const auto dirt = measure(SoundCue::dirt);
     EXPECT_GT(dirt.first, gravel.first * .70F);
     EXPECT_LT(dirt.second, gravel.second * .85);
+    EXPECT_FLOAT_EQ(measure(SoundCue::dirt, {.effects=0.F}).first, 0.F);
+    EXPECT_FLOAT_EQ(measure(SoundCue::wood, {.master=0.F}).first, 0.F);
 }
 
 TEST(AudioMixer, CreekIsLocalAndLeavesQuietGaps) {
@@ -532,6 +536,7 @@ TEST(AudioMixer, GameLoopsReuseSpatialAmbienceAndStopAtSessionExit) {
 }
 
 TEST(AudioMixer, GameLoopIDsAndPCMHaveFixedBounds) {
+    constexpr SoundLoopId invalidLoop = kAudioLoopAssets + 1;
     AudioMixer standard(assets);
     AudioMixer mixer(assets, {
         {1, 24.F, std::vector<float>(96, .1F)},
@@ -539,7 +544,7 @@ TEST(AudioMixer, GameLoopIDsAndPCMHaveFixedBounds) {
         {2, 24.F, {0.F, std::numeric_limits<float>::quiet_NaN()}},
         {3, 0.F, {0.F, 1.F}},
         {4, 24.F, std::vector<float>(kAudioLoopMaxFrames + 1, 0.F)},
-        {5, 24.F, {0.F, 1.F}},
+        {invalidLoop, 24.F, {0.F, 1.F}},
     });
     EXPECT_EQ(mixer.decoded_bytes() - standard.decoded_bytes(), 96 * sizeof(float));
     SoundSnapshot snapshot{};
@@ -548,7 +553,7 @@ TEST(AudioMixer, GameLoopIDsAndPCMHaveFixedBounds) {
     snapshot.sources[1] = {2, {}, SoundCue::none, .5F, 2};
     snapshot.sources[2] = {3, {}, SoundCue::none, .5F, 3};
     snapshot.sources[3] = {4, {}, SoundCue::none, .5F, 4};
-    snapshot.sources[4] = {5, {}, SoundCue::none, .5F, 5};
+    snapshot.sources[4] = {5, {}, SoundCue::none, .5F, invalidLoop};
     snapshot.sources[5] = {6, {}, SoundCue::creek, .5F, 1}; // ambiguous selector
     snapshot.count = 6;
     mixer.publish(snapshot, {});

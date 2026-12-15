@@ -415,7 +415,7 @@ void Game::hit_player(SquadMember &slot, float amount) {
         return;
     const auto source = pilot_;
     hurt_member(slot, source, amount);
-    player_.hitFlash = 9;
+    player_.hits.confirm(tick_);
     sounds_.hit = true;
     if (slot.player.armor <= 0)
         award(5);
@@ -429,7 +429,7 @@ void Game::damage(Defender &unit, float amount) {
     if (!entities_.applyHit(pilot_, unit.id, birch::Attribute::health, -amount))
         return;
     unit.health = *entities_.attribute(unit.id, birch::Attribute::health);
-    player_.hitFlash = 9;
+    player_.hits.confirm(tick_);
     if (unit.health <= 0)
         award(unit.unit == Unit::rifleman ? 1 : 10);
     unit.hitFlash = 7;
@@ -460,7 +460,7 @@ void Game::strike_plate(size_t i) {
     score_.down[i] = true;
     if (i < course::count)
         ++score_.hits;
-    player_.hitFlash = 9;
+    player_.hits.confirm(tick_);
     sounds_.hit = true;
     burst(course::plates[i] + Vec3{0, 1.2F, 0}, gold, .55F);
 }
@@ -1408,7 +1408,6 @@ void Game::advance_player(const Input &input) {
     player_.aimDrift *= .86F;
     move_player(input);
     player_.damageFlash = decay(player_.damageFlash);
-    player_.hitFlash = decay(player_.hitFlash);
     for (int &cooldown : player_.cooldown)
         cooldown = decay(cooldown);
     if (player_.reloadTicks && --player_.reloadTicks == 0)

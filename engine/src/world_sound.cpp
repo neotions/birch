@@ -35,7 +35,7 @@ void WorldSoundFacts::reset_contact() {
 
 void WorldSoundFacts::movement(std::uint64_t tick, Vec3 feet, Vec3 travel, bool grounded,
                                bool wasGrounded, bool wasWet, bool wet, bool swimming,
-                               float preVelocity, SoundCue support) {
+                               float preVelocity, SoundCue support, unsigned elapsedTicks) {
     if (!wasWet && wet)
         emit(tick, SoundCue::splash, SoundCue::wet, feet, .65F);
     if (!wasGrounded)
@@ -55,7 +55,7 @@ void WorldSoundFacts::movement(std::uint64_t tick, Vec3 feet, Vec3 travel, bool 
     // Each tick earns a fraction of a step from actual travel. Blend spacing
     // by speed so a change of gait doesn't turn banked travel into a burst.
     constexpr float walkSpeed = 5.6F, sprintSpeed = 10.15F;
-    const float speed = horizontal / kWorldFixedStep;
+    const float speed = horizontal / (kWorldFixedStep * std::max(1U, elapsedTicks));
     const float pace = std::clamp((speed - walkSpeed) / (sprintSpeed - walkSpeed), 0.F, 1.F);
     const float spacing = wet ? 2.60F : std::lerp(2.43F, 3.08F, pace);
     stepPhase_ += horizontal / spacing;
@@ -96,25 +96,24 @@ CellCoord contact_cell(Vec3 at) {
 }
 }
 
+SoundCue WorldPlay::ground_step_sound(Vec3 feet) const {
+    // Edge contacts can use the flat sole's support just off the motor center.
+    const auto sole = feet - Vec3{0, .065F, 0};
+    constexpr std::array samples{Vec3{}, Vec3{.16F, 0, 0}, Vec3{-.16F, 0, 0},
+                                 Vec3{0, 0, .16F}, Vec3{0, 0, -.16F}};
+    for (const auto offset : samples) {
+        const auto material = terrain_.resident_material(contact_cell(sole + offset));
+        if (material && definition_.materials()[*material].solid)
+            return definition_.step_sound(*material);
+    }
+    return SoundCue::none;
+}
+
 void WorldPlay::record_sound_contact(Vec3 current, Vec3 travel, bool wasGrounded, bool wasWet,
                                      float preVelocity) {
     if (!sound_)
         return;
-    SoundCue surface{};
-    if (grounded()) {
-        // Prefer the voxel under the sole. Edge contacts may use the flat
-        // sole's support just to one side of the motor center.
-        const auto sole = current - Vec3{0, .065F, 0};
-        constexpr std::array samples{Vec3{}, Vec3{.16F, 0, 0}, Vec3{-.16F, 0, 0},
-                                     Vec3{0, 0, .16F}, Vec3{0, 0, -.16F}};
-        for (const auto offset : samples) {
-            const auto material = terrain_.resident_material(contact_cell(sole + offset));
-            if (material && definition_.materials()[*material].solid) {
-                surface = definition_.step_sound(*material);
-                break;
-            }
-        }
-    }
+    const auto surface = grounded() ? ground_step_sound(current) : SoundCue::none;
     sound_->movement(tick_, current, travel, grounded(), wasGrounded, wasWet,
                      waterMovement_ != WaterMovement::dry, waterMovement_ == WaterMovement::swimming,
                      preVelocity, surface);

@@ -85,6 +85,40 @@ func readyDiscord(t *testing.T, pipe net.Conn) {
 	}
 }
 
+func TestSoloPreviewFollowsDesktopUserAndDisconnect(t *testing.T) {
+	for _, name := range []string{"neotions", "visitor", ""} {
+		client, peer := net.Pipe()
+		access := make(chan bool, 3)
+		current := activity{"Birch Brook", "Solo", 0}
+		go discordSession(t.Context(), client, nil, &current, 42, 123, time.Second, func(v bool) {
+			access <- v
+		})
+		peer.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := readRPC(peer); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(map[string]any{"evt": "READY", "data": map[string]any{
+			"user": map[string]string{"username": name, "global_name": "neotions"},
+		}})
+		if err := sendRPC(peer, rpcFrame, body); err != nil {
+			t.Fatal(err)
+		}
+		waitActivity(t, peer, "Birch Brook", "Solo", 0)
+		peer.Close()
+		if <-access != (name == "neotions") {
+			t.Fatal("unexpected solo access")
+		}
+		select {
+		case enabled := <-access:
+			if enabled {
+				t.Fatal("preview survived disconnect")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("desktop disconnect was not observed")
+		}
+	}
+}
+
 func TestPresenceRetryActivityCoalescingReconnectionAndClear(t *testing.T) {
 	// These in-memory pipes are isolated from the real Discord desktop app.
 	game, input := io.Pipe()
@@ -107,7 +141,7 @@ func TestPresenceRetryActivityCoalescingReconnectionAndClear(t *testing.T) {
 				return second
 			}
 			return nil
-		}, 5*time.Millisecond, 100*time.Millisecond)
+		}, 5*time.Millisecond, 100*time.Millisecond, func(bool) {})
 	}()
 
 	io.WriteString(input, "42\tBirch Brook\tSolo\t0\n")

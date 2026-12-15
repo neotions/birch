@@ -160,7 +160,7 @@ inline void fixtures(DrawList &draw,Vec3 eye,float time,const Provisions &p) {
     }
     for (const auto &lantern:town_lanterns()) {
         const auto pos=lantern.light.position;
-        if (lengthSquared(eye-pos)>2500.F) continue;
+        if (lengthSquared(eye-pos)>86.F*86.F) continue;
         const float height=pos.y-lantern.anchor.y;
         if (height<0.F) stick(draw,pos+Vec3{0,.19F,0},lantern.anchor,.036F,walnut);
         else if (height>.22F) {
@@ -277,8 +277,10 @@ inline void hud(DrawList &ui,float width,float height,const Provisions &p) {
     case Work::cutting:hint="Cut at the straight grain";value=grain(w);break;
     case Work::split:hint="Split at the center";value=grain(w);break;
     case Work::pan:
-        hint=w.held?"Make room for the portions":w.turned?"Take the fish off at gold":"Turn the fish at gold";
-        footer=w.cool?"Secondary   Hot edge":"Secondary   Cool edge";
+        hint=w.held ? "Pan fish ready" : w.turned ? "Side 2: Primary in gold to collect"
+                                                   : "Side 1: Primary in gold to turn";
+        footer=w.held ? "Make room in Bag, then press Primary"
+                      : w.cool ? "Secondary   Move to hot edge" : "Secondary   Move to cool edge";
         value=w.heat;
         break;
     default:break;

@@ -254,7 +254,8 @@ class Combat {
             for (const auto &a : group.members) {
                 if (!a.body || a.group == wood || (a.group==tarn && state_.view.reveal) || !living(*a.body))
                     continue;
-                append_hit_regions(boxes_, *a.body, a.kind, a.feet, a.facing, a.action, progress(a));
+                append_hit_regions(boxes_, *a.body, a.kind, a.feet, a.facing, a.action, progress(a),
+                                   a.iced ? 0.F : static_cast<float>(world_.time() * birch::kWorldFixedStep));
             }
         return boxes_;
     }
@@ -577,7 +578,7 @@ class Combat {
         const bool ramming = a.action == rush;
         const auto ahead = dot(d, a.facing);
         const auto across = dot(d, right(a.facing));
-        const float width = stag ? crownWidth : leaper ? .72F : 1.2F;
+        const float width = leaper ? .72F : 1.2F;
         bool contact =
             ramming ? ahead >= -.22F && ahead <= (leaper ? 1.1F : 2.1F) && std::abs(across) < width
                     : t - a.started >= 10 && length(flat(d)) <= 3.05F && ahead > -.25F &&
@@ -594,6 +595,16 @@ class Combat {
                     const auto tip =
                         a.feet + a.facing * claw->x + right(a.facing) * claw->z + up(claw->y);
                     contact = clear(a.feet + up(.45F), tip) && clear(tip, p + up(.85F));
+                }
+            }
+        }
+        if (stag) {
+            contact = false;
+            if (!a.hit && (ramming || t - a.started >= 10U)) {
+                const auto pose = HartPose::sample(a.action, progress(a), static_cast<float>(t * birch::kWorldFixedStep));
+                if (const auto point = hart_contact(pose, ramming, {ahead, d.y, across})) {
+                    const auto at = a.feet + a.facing * point->x + right(a.facing) * point->z + up(point->y);
+                    contact = clear(a.feet + up(.83F), at) && clear(at, p + up(.88F));
                 }
             }
         }

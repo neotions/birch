@@ -72,6 +72,24 @@ TEST(WorldMapObjectives, FullAndLocalViewsShareNavigationCacheButNotStaleObjecti
     EXPECT_EQ(source.reads, 2);
 }
 
+TEST(WorldMapObjectives, WiderMinimapBringsDistantObjectiveInsideSameHudCard) {
+    CountingMapSource source;
+    const auto terrain = TerrainViews::from_source(source);
+    const auto feet = at_cells(512, 512);
+    WorldMap map;
+    map.refresh(terrain, terrain.bounds(), feet, 240, {});
+    const auto draw = [&](float distance) {
+        DrawList ui;
+        const std::array targets{WorldMapObjective{at_cells(512 + distance, 512), "Bank"}};
+        const auto bottom = map.draw_minimap(ui, {640, 480}, feet, {0, 0, -1}, targets, 2.5F);
+        EXPECT_EQ(bottom, 246.F);
+        return ui.vertices.size();
+    };
+    EXPECT_EQ(draw(90), draw(20));
+    EXPECT_EQ(draw(145), draw(20) + 6U);
+    EXPECT_EQ(source.reads, 1);
+}
+
 TEST(WorldMapObjectives, PendingPackedReadKeepsOldMapAndDiscardsWrongAreaAfterTeleport) {
     struct GatedMapSource : CountingMapSource {
         mutable std::atomic<int> requests{0};

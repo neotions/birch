@@ -18,7 +18,9 @@
 #include "ability_presentation.hpp"
 #include "cavern_presentation.hpp"
 #include "disciplines.hpp"
-#include "dungeon_items.hpp"
+#include "dungeon_test.hpp"
+#include "upfall.hpp"
+#include "strange_dimension.hpp"
 #include "ember_bursts.hpp"
 #include "encounter_audio.hpp"
 #include "entity_hud.hpp"
@@ -61,6 +63,10 @@ struct CavernInstanceConfig {
     std::shared_ptr<DamageBoost> damageBoost{std::make_shared<DamageBoost>()};
     bool dungeon{};
     bool dungeonTest{};
+    bool realm{};
+    dungeon_test::Options testOptions;
+    std::function<bool()> soloAccess;
+    std::shared_ptr<upfall::Crossing> crossing{std::make_shared<upfall::Crossing>()};
     std::shared_ptr<knockwater::ExpeditionState> expedition{std::make_shared<knockwater::ExpeditionState>()};
     std::shared_ptr<knockwater::ExpeditionSave> save;
     std::shared_ptr<RewardsSave> purse;
@@ -91,7 +97,9 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     explicit CavernSessionRuntime(CavernInstanceConfig config) : config_(std::move(config)) {}
 
     void on_world_teardown() noexcept override {
+        encounterTrace_.finish(encounterTraceTick_);
         combatHitPolicy_.clear_targets();
+        overworldEncounters_ = nullptr;
         embers_ = {};
         emberTargets_ = {};
         expedition_.reset();
@@ -108,12 +116,23 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
                           birch::app::TravelSession *travel) override {
         using namespace birch;
         using namespace birch_demo;
+        overworldEncounters_ = &encounters;
         (void)sync_level_health(play, content.health);
         combatHitPolicy_.attach(play, config_.awardCombatExperience);
         play.on_hit_confirmed([this,&play](const birch::EntityRegistry &,const birch::EntityHitConfirmed &hit,
                                           birch::GameplayRules::Commands &){
-            if(hit.appliedDelta<0 && (hit.actor==play.player_handle() || hit.target==play.player_handle()))
+            if(hit.appliedDelta<0 && (hit.actor==play.player_handle() || hit.target==play.player_handle())) {
                 config_.expedition->supplies.at(1).enter_combat();
+                if (hit.attribute == birch::Attribute::health) {
+                    const auto name = [&](birch::EntityHandle id) {
+                        return expedition_ ? expedition_->combat().name(id) : encounter_name(id, *overworldEncounters_);
+                    };
+                    if (hit.target == play.player_handle() && hit.actor != hit.target)
+                        encounterTrace_.hurt(-hit.appliedDelta, name(hit.actor));
+                    else if (hit.actor == play.player_handle())
+                        encounterTrace_.hit(-hit.appliedDelta, name(hit.target));
+                }
+            }
         });
         if (!config_.dungeon) {
             daytimeTraining_.emplace();
@@ -187,19 +206,20 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             return actor == play.player_handle() ? 1 : 0;
         };
         state.supplies.try_emplace(1);
-        trail::install(play,config_.dungeon,state,identify);
+        if (config_.realm) brook::register_supplies(play);
+        else trail::install(play,config_.dungeon,state,identify);
         travel_ = travel;
         items_ = &*dangerousItems;
         auto leave = [this, travel](EntityHandle) {
             gathering_.reset();
             if (travel) travel->travelRequested = true;
         };
-        if (config_.dungeon) {
+        if (config_.dungeon && !config_.realm) {
             expedition_.emplace(play, state, leave,
                 [this,&play] {
                     return std::span<const EntityHandle>{solo_.data(),play.player_dead() ? 0U : 1U};
                 }, identify, [avoided](EntityHandle) { avoided(); }, true);
-        } else if (travel) {
+        } else if (travel && !config_.realm) {
             knockwater::install_knockwater_entrance(play, leave, state, identify);
         }
         combatHitPolicy_.bind_targets({&encounters,
@@ -379,15 +399,13 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             const auto grant = [&play](std::string_view id) {
                 const auto handle = play.grant_world_item(id);
                 if (!handle)
-                    throw std::logic_error("Dungeon Test inventory could not be initialized");
+                    throw std::logic_error("Dungeon Test could not grant " + std::string(id));
                 return *handle;
             };
-            for (const auto &spec : birch_demo::dangerousItemSpecs) (void)grant(spec.id);
-            for (const auto id : dungeonWeaponIds) (void)grant(id);
+            travel.arrivalSlot = config_.testOptions.grant_kit(
+                config_.discipline.value_or(Discipline::magic), grant);
             for (const auto id : devAbilityIds) (void)grant(id);
             (void)play.set_equipped_world_item(EquipmentSlot::off_hand, grant(StarterShield::id));
-            travel.arrivalSlot = birch_demo::firstDangerousItemSlot +
-                static_cast<std::size_t>(starter_weapon(config_.discipline.value_or(Discipline::magic)));
             if (config_.previewWeapon)
                 travel.arrivalSlot = dungeonWeaponVariants[static_cast<std::size_t>(*config_.previewWeapon)].slot;
             if (config_.captureEmber)
@@ -404,12 +422,47 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         presentation_.on_focus(false, eye, name);
     }
     CavernCamera camera_;
+    upfall::Jump jump_;
+    unsigned creditsLeft_{};
+    void check_crossing(birch::WorldPlay &play) {
+        using enum upfall::Crossing;
+        if (!travel_ || !config_.dungeon || travel_->travelRequested || play.player_dead()) {
+            creditsLeft_=0;
+            jump_={};
+            return;
+        }
+        auto &state=*config_.expedition;
+        auto &bag=state.supplies.at(1);
+        if (config_.realm) {
+            if (!dimension::returning(play.position())) return;
+            *config_.crossing=returnBank;
+        } else if (creditsLeft_) {
+            if (--creditsLeft_) return;
+            *config_.crossing=credits;
+        } else {
+            const bool open=state.view.cleared || (bag.saved.unlocks & Rewards::strangeMatter);
+            if (!jump_.step(play.position(), play.grounded(), open)) return;
+            gathering_.reset();
+            bag.end_loot();
+            bag.end_talk();
+            const auto route=upfall::route(config_.dungeonTest,
+                !config_.dungeonTest && config_.soloAccess && config_.soloAccess());
+            if (route==credits) {
+                creditsLeft_=6*birch::kWorldTicksPerSecond;
+                return;
+            }
+            *config_.crossing=route;
+        }
+        gathering_.reset();
+        travel_->travelRequested=true;
+    }
     float walking_camera_offset(const birch::WorldPlay &play) const override {
         return equipmentInput_.aiming() ? 0.F : presentation_.walk_offset(play.walking_stride());
     }
     std::optional<birch::CameraPose> camera_pose(birch::WorldPlay &play,float dt) override {
         auto &state=*config_.expedition;
-        if(!play.ready() || !state.supplies.contains(1))return {};
+        if(!play.ready() || !state.supplies.contains(1) || config_.realm)return {};
+        if (creditsLeft_) return upfall::credits_pose();
         auto &bag=state.supplies.at(1);
         const bool intro=!config_.dungeon && (config_.purse || config_.arrivalPreview) &&
                          !(bag.saved.skills.bits&SkillProgress::arrived);
@@ -421,10 +474,16 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         return pose;
     }
     void draw_camera_overlay(birch::DrawList &ui, float width, float height) const override {
-        camera_.draw_title(ui, width, height);
+        if (creditsLeft_) upfall::credits(ui,width,height);
+        else camera_.draw_title(ui, width, height);
     }
-    void skip_camera() override {if(camera_.skip())config_.expedition->skipped[1]=true;}
-    void stow_tool() override {if(temporary_tool())config_.expedition->supplies.at(1).work.stop();}
+    void skip_camera() override {
+        if (creditsLeft_) creditsLeft_=1;
+        else if(camera_.skip()) config_.expedition->skipped[1]=true;
+    }
+    void stow_tool() override {
+        if (temporary_tool()) brook::stow_work(config_.expedition->supplies.at(1).work);
+    }
     std::optional<Controls> controlsPage_;
     std::string_view ability_key_name() const {
         return controlsPage_ ? SDL_GetScancodeName(controlsPage_->key(SDL_SCANCODE_R)) : "R";
@@ -506,6 +565,9 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     }
 
     void on_world_departure(birch::WorldPlay &play) override {
+        encounterTrace_.finish(play.time());
+        presentation_.clear_inspection();
+        config_.expedition->supplies.at(1).work.stop();
         config_.expedition->supplies.at(1).end_talk();
         config_.expedition->supplies.at(1).end_loot();
         presentation_.loot.dismiss();
@@ -588,6 +650,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
                 return combatHitPolicy_.equipment_target(caster,target,false);
             });
         if (expedition_) expedition_->post_tick();
+        check_crossing(play);
         auto &state=*config_.expedition;
         brookClock_=static_cast<float>(play.time())/120.F;
         if(state.shoal) --state.shoal;
@@ -612,7 +675,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         if (config_.activity && config_.discipline) {
             const bool hunt = state.view.phase >= 1 && state.view.phase <= 3 && state.players.at(1).entered;
             config_.activity->observe({*config_.discipline, nextLevel, 0, state.supplies.at(1).work.mode,
-                                       config_.dungeon, hunt});
+                                       config_.dungeon, hunt, config_.realm});
         }
         presentation_.advancement.observe(levelBeforeTick_, nextLevel, play.time(), false,
                                            play.sound_facts(), play.eye());
@@ -626,6 +689,9 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         if (woodTroll_)
             woodTroll_->step(play);
         (void)sync_level_health(play, content.health);
+        encounterTraceTick_ = play.time();
+        if (const auto xp = play.entities().attribute(play.player_handle(), birch::Attribute::experience, play.time()))
+            encounterTrace_.sample(play.time(), config_.dungeon, play.position(), *xp, 1U, state.view);
     }
 
     void on_post_tick_recover() override {
@@ -688,6 +754,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
 
     float brookClock_{};
     void draw_world_fixtures(birch::DrawList &scene, birch::Vec3 eye) override {
+        if(config_.realm) return dimension::fixtures(scene,brookClock_);
         if(!config_.dungeon) brook::fixtures(scene,eye,brookClock_,config_.expedition->supplies.at(1));
         trail::draw(scene,eye,config_.dungeon,config_.expedition->supplies.at(1),brookClock_);
         if (!expedition_) {
@@ -736,8 +803,10 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     void draw_hud_pre_panels(birch::DrawList &ui, const birch::WorldPlay &play, float width, float height,
                              birch::Vec3 eye, birch::Vec3 aim, bool playing, bool paused) override {
         if (play.ready() && playing && !paused) {
-            brook::hud(ui,width,height,config_.expedition->supplies.at(1));
-        trail::hud(ui,width,height,eye,config_.expedition->supplies.at(1),reward_time());
+            const auto &bag = config_.expedition->supplies.at(1);
+            const auto now = reward_time();
+            brook::hud(ui,width,height,bag);
+            trail::hud(ui,width,height,eye,bag,now);
             if (gathering_)
                 travel_art::gather(ui, width, height, orbs::effect(*gathering_, play.time() - started_));
             presentation_.advancement.draw(ui, width, height, static_cast<double>(play.time()),
@@ -746,7 +815,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             if (expedition_) presentation_.draw_expedition_hud(cavern_view(&play),ui,width,height);
             if (config_.expedition->savePending)
                 ui.text(18.F, height*.64F, "Saving Knockwater progress... retry on exit", 1.35F, {1.F,.8F,.4F,1.F});
-            combatHitPolicy_.incoming_hit().draw(ui, width, height, eye, aim, play.time());
+            presentation_.draw_incoming_hit(combatHitPolicy_.incoming_hit(), ui, width, height, eye, aim, play.time());
             damageCaptured_ = config_.captureDamage &&
                               combatHitPolicy_.incoming_hit().opacity(play.time()) > .65F;
         }
@@ -799,30 +868,28 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
                             const birch::WorldPlay &play, bool diagnostics, bool,
                             const std::optional<birch::Vec3> &pointer) const override {
         presentation_.draw_ability_badge(cavern_view(&play), ui, viewport, actionBar, actionBarBottom,
-                                         diagnostics, pointer, ability_key_name());
+            diagnostics, pointer, ability_key_name(), {config_.damageBoost->remaining(play.time()),
+                config_.expedition->supplies.at(1).saved.feast_remaining(reward_time()), birch::app::show_breath_card(play)});
         if (!diagnostics && !play.player_dead() && config_.discipline)
             draw_equipment_badge(ui, viewport, actionBar, actionBarBottom, equipment_bag_view(play),
                 static_cast<float>(ClassEquipment::remaining(play, play.player_handle(), *config_.discipline)),
                 equipmentInput_.aiming(), pointer);
     }
 
-    void populate_player_vitals(std::array<birch::ui::TimedStatusView, 3> &activeStatuses,
+    void populate_player_vitals(std::array<birch::ui::TimedStatusView, 3> &,
                                 std::optional<birch::app::ResourceMeter> &resourceMeter) const override {
-        presentation_.populate_player_vitals(cavern_view(nullptr), activeStatuses, resourceMeter);
+        presentation_.populate_player_vitals(cavern_view(nullptr), resourceMeter);
     }
 
     void draw_held_item_panel(birch::DrawList &ui, const birch::WorldPlay &play,
-                              const birch_demo::DangerousItems &items,
-                              std::size_t selectedSlot, float width, float height,
-                              std::optional<float> minimapBottom) const override {
-        const auto swordDamageScale = disciplineActions_ ? disciplineActions_->sword_damage_scale() : 1.F;
-        const bool feasting = config_.expedition->supplies.at(1).saved.feasting(reward_time());
-        const auto bowDamageScale = disciplineActions_ ? disciplineActions_->bow_damage_scale() : 1.F;
-        if (const auto stats = held_item_stats(play, items, selectedSlot, swordDamageScale, feasting, bowDamageScale))
-            birch::ui::HeldItemPanel{}.draw(
-                ui, {width, height},
-                {14.F, minimapBottom ? *minimapBottom + 8.F : 80.F, 166.F, height - 98.F},
-                stats->name, stats->view());
+                              const birch_demo::DangerousItems *items, std::size_t selectedSlot,
+                              float width, float height, std::optional<float> minimapBottom, birch::Vec3 eye,
+                              birch::Vec3 aim, std::span<const birch::HitBox> targets, bool pressed, bool visible) override {
+        visible = visible && !play.player_dead();
+        const auto stats = visible && items && !temporary_tool() ? equipped_stats(play, *items, selectedSlot)
+                                                                  : std::nullopt;
+        presentation_.draw_held_item_panel(ui, play, {width, height}, minimapBottom, eye, aim, targets,
+            pressed, visible, stats, [&](birch::EntityHandle id) { return describe_monster(play, id); });
     }
 
     bool show_clouds() const noexcept override { return presentation_.show_clouds(); }
@@ -861,6 +928,25 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     // What the live game tells the shared presentation. Co-op builds the same
     // CavernView from the host's snapshot. 'play' is null where a hook has no
     // world; those hooks read only fields that need none.
+    std::optional<HeldItemStats> equipped_stats(const birch::WorldPlay &play,
+        const birch_demo::DangerousItems &items, std::size_t slot) const {
+        const auto sword = disciplineActions_ ? disciplineActions_->sword_damage_scale() : 1.F;
+        const auto bow = disciplineActions_ ? disciplineActions_->bow_damage_scale() : 1.F;
+        return held_item_stats(play, items, slot, sword,
+            config_.expedition->supplies.at(1).saved.feasting(reward_time()), bow);
+    }
+
+    std::optional<MonsterStats> describe_monster(const birch::WorldPlay &play, birch::EntityHandle id) const {
+        const auto health = play.entity_health(id);
+        const auto range = play.entities().attributeRange(id, birch::Attribute::health);
+        if (!health || !range) return {};
+        auto name = expedition_ ? expedition_->combat().name(id) : std::string_view{};
+        if (name.empty() && overworldEncounters_)
+            name = encounter_name(id, *overworldEncounters_);
+        return MonsterStats{(std::uint64_t{id.generation} << 32U) | id.index,
+            name, *health, range->maximum, inspect_species(name)};
+    }
+
     [[nodiscard]] CavernView cavern_view(const birch::WorldPlay *play,
                                          const birch_demo::DangerousItems *items = nullptr,
                                          std::size_t selectedSlot = 0, float alpha = 0.F) const {
@@ -887,6 +973,9 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     unsigned levelBeforeTick_{};
     CavernPresentation presentation_{config_.dungeon, config_.soundtrack};
     CombatHitPolicy combatHitPolicy_{};
+    DiagnosticEncounter encounterTrace_{};
+    birch::GrowthTick encounterTraceTick_{};
+    const birch_demo::DangerousEncounters *overworldEncounters_{};
     ClassEquipment classEquipment_;
     ClassEquipmentInput equipmentInput_;
     birch::ProjectileTargets equipmentTargets_;
