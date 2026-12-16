@@ -14,6 +14,7 @@ struct Profile {
 inline constexpr Profile dart{48, 10, 18, 200, .044F, 1.F, 1.2F, 5, 16};
 inline constexpr Profile goliath{28, 8, 12, 250, .021F, .4F, 3, 14, 34};
 inline constexpr float orbitRadius = 112.F;
+inline constexpr float orbitFloor = 90.F;
 inline constexpr float halfPi = std::numbers::pi_v<float> * .5F;
 inline float wrap(float angle) {
     return std::remainder(angle, 4.F * halfPi);
@@ -32,7 +33,7 @@ inline Vec3 district(Vec3 position) {
 // A conservative corridor around the entire hull covers the short chords
 // between samples. The approach and actual motion still use per-tick probes.
 inline bool clear_circle(const Arena &arena, Vec3 center, float altitude) {
-    if (altitude < 90.F)
+    if (altitude < orbitFloor)
         return false;
     center.y = altitude;
     Vec3 from = center + Vec3{orbitRadius, 0, 0};

@@ -130,6 +130,36 @@ bool airspace_checks() {
         expect(victim.player.killCamTicks && victim.player.killGun == gun, "gunship death view");
     }
 
+    for (auto chassis : {Chassis::aircraft, Chassis::goliath}) {
+        deploy(2, chassis);
+        game.exchange(gunner);
+        game.splash(victim.player.feet, big, victim.entity);
+        game.exchange(gunner);
+        expect(victim.player.armor == 0 && victim.player.killGun == 2, "air Titan direct hit");
+    }
+    deploy(1, Chassis::goliath);
+    const auto trade = [&](Chassis walker, int index, bool direct) {
+        deploy(2, walker);
+        const auto &gun = frame(walker).weapons[index];
+        const float before = ship.armor;
+        game.exchange(victim);
+        game.hit_player(gunner, gun.damage, gun.kind, direct);
+        game.exchange(victim);
+        return before - ship.armor;
+    };
+    expect(trade(Chassis::light, 0, true) == 0 && trade(Chassis::medium, 0, true) == 0 &&
+               trade(Chassis::medium, 1, false) == 0 && trade(Chassis::heavy, 0, false) == 0,
+           "high Goliath should resist ordinary fire and near misses");
+    expect(trade(Chassis::heavy, 0, true) == frame(Chassis::heavy).weapons[0].damage * .5F &&
+               trade(Chassis::medium, 1, true) > 0 && trade(Chassis::lynx, 0, true) > 0,
+           "high Goliath ground counters");
+    ship.flight.position.y = 89.F;
+    expect(trade(Chassis::light, 0, true) > 0, "low Goliath should be vulnerable");
+    deploy(1, Chassis::aircraft);
+    ship.flight.position.y = 175.F;
+    for (auto walker : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx})
+        expect(trade(walker, 0, true) > 0, "walker vs Dart");
+
     // A new lifetime must not inherit a lock. Goliath at altitude is still
     // eligible for both Lynx and Sparrow. The pilot must acquire before firing.
     game.remove_member(3);

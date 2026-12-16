@@ -496,7 +496,7 @@ class Game {
     [[nodiscard]] birch::PointHit trace(Vec3 from, Vec3 to, bool targetPlayer = false,
                                         float radius = 0.F, birch::EntityHandle shooter = {}) const;
     void award(int points);
-    void hit_player(SquadMember &slot, float amount, ShotKind kind = ShotKind::ray);
+    void hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true);
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);

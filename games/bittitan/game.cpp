@@ -616,12 +616,27 @@ void Game::award(int points) {
 
 // During an attack the shooter is in player_, with an empty slot in squad_.
 // Save the handle before hurt_member temporarily borrows the victim's state.
-void Game::hit_player(SquadMember &slot, float amount, ShotKind kind) {
+void Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct) {
     if (slot.player.armor <= 0 || slot.player.shieldTicks || slot.entity == pilot_)
         return;
     if (is_aircraft(player_.chassis) && !is_aircraft(slot.player.chassis) &&
         sheltered(slot.player.feet))
         return;
+    // Keep the full walker arsenal against Dart and low passes. In the orbit
+    // band only Lynx has a reliable matchup. A near miss never counts as a
+    // Fuse rocket or Slag cannon hit on a wing.
+    if (slot.player.chassis == Chassis::goliath &&
+        slot.player.flight.position.y >= flight::orbitFloor) {
+        if (player_.chassis == Chassis::light)
+            return;
+        if (player_.chassis == Chassis::medium && (!direct || kind != rocket))
+            return;
+        if (player_.chassis == Chassis::heavy) {
+            if (!direct || kind != shell)
+                return;
+            amount *= .5F;
+        }
+    }
     const auto source = pilot_;
     hurt_member(slot, source, amount);
     player_.hits.confirm(tick_);
@@ -732,8 +747,7 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct) 
             slot.player.shieldTicks = 0;
             continue;
         }
-        if (direct == slot.entity && weapon.kind == colossus && !is_aircraft(p.chassis) &&
-            p.chassis != Chassis::pilot) {
+        if (direct == slot.entity && weapon.kind == colossus && p.chassis != Chassis::pilot) {
             hit_player(slot, p.armor, colossus);
             continue;
         }
@@ -744,7 +758,8 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct) 
         if (direct == slot.entity)
             hit_player(slot, weapon.damage, weapon.kind);
         else if (distance <= weapon.radius && !arena_.physics().raycast(point, delta))
-            hit_player(slot, weapon.damage * (1.F - .45F * distance / weapon.radius), weapon.kind);
+            hit_player(slot, weapon.damage * (1.F - .45F * distance / weapon.radius), weapon.kind,
+                       false);
     }
     for (Drone &d : drones_) {
         if (d.health > 0 && length(d.position - point) <= weapon.radius + d.radius() &&
@@ -938,7 +953,7 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
     const auto &weapon = round.payload;
     const Vec3 impact = hit.point - normalized(round.previous - round.tail) * .09F;
     if (weapon.kind == shell || weapon.kind == snare) {
-        splash(impact, weapon);
+        splash(impact, weapon, hit.entity.value_or(birch::EntityHandle{}));
         return;
     }
     if (!hit.entity) {
@@ -956,7 +971,7 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
     for (auto &[actor, slot] : squad_)
         if (slot.entity == *hit.entity) {
             if (damagesTitans || slot.player.chassis == Chassis::pilot)
-                hit_player(slot, weapon.damage);
+                hit_player(slot, weapon.damage, weapon.kind);
             return;
         }
     auto drone = std::ranges::find(drones_, *hit.entity, &Drone::id);
