@@ -5,7 +5,9 @@
 #include "birch/particles.hpp"
 #include "birch/ui_components.hpp"
 #include "birch/ui_style.hpp"
+#include "birch/vision.hpp"
 #include "game.hpp"
+#include "harbor_flight.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,15 +26,22 @@ constexpr Color iron{.19F, .23F, .25F, 1}, rubber{.085F, .11F, .12F, 1}, steel{.
 constexpr Color bone{.57F, .56F, .50F, 1}, visor{.73F, .87F, .80F, 1};
 constexpr Color paper = birch::ui::ValueStyle{}.value, muted = birch::ui::ValueStyle{}.label;
 constexpr Color inset = birch::ui::panelInset;
-constexpr std::array<Color, 3> paint{
-    {{.24F, .32F, .32F, 1}, {.42F, .36F, .28F, 1}, {.32F, .33F, .32F, 1}}};
-constexpr std::array<Color, 5> signal{{{.44F, .96F, .86F, 1},
-                                       {1.F, .74F, .37F, 1},
-                                       {.99F, .58F, .46F, 1},
-                                       {.35F, .85F, 1, 1},
-                                       {.86F, .96F, .42F, 1}}};
-constexpr std::array<std::string_view, 5> weight{"Light", "Medium", "Heavy", "Fixed wing",
-                                                 "Infantry"};
+constexpr std::array<Color, deploymentCount> paint{{{.24F, .32F, .32F, 1},
+                                                    {.42F, .36F, .28F, 1},
+                                                    {.32F, .33F, .32F, 1},
+                                                    iron,
+                                                    iron,
+                                                    iron,
+                                                    {.33F, .27F, .43F, 1}}};
+constexpr std::array<Color, deploymentCount> signal{{{.44F, .96F, .86F, 1},
+                                                     {1.F, .74F, .37F, 1},
+                                                     {.99F, .58F, .46F, 1},
+                                                     {.35F, .85F, 1, 1},
+                                                     {.86F, .96F, .42F, 1},
+                                                     {1, .71F, .29F, 1},
+                                                     {.76F, .55F, 1, 1}}};
+constexpr std::array<std::string_view, deploymentCount> weight{
+    "Light", "Medium", "Heavy", "Fighter", "Infantry", "Gunship", "Sniper"};
 
 std::size_t index(Chassis c) {
     return static_cast<std::size_t>(c);
@@ -115,7 +124,7 @@ void walker_leg(DrawList &d, Vec3 hip, Vec3 foot, float width, Color armor, floa
 }
 
 // Slender single-keel scout, asymmetric mill carrier and low bridge-frame siege walker.
-void wisp(DrawList &d, float recoil, float pitch) {
+void vector_body(DrawList &d, float recoil, float pitch) {
     brick(d, {0, 1.77F, 0}, {.94F, .32F, .71F}, iron);
     strut(d, {0, 1.88F, .40F}, {0, 2.73F, -.53F}, .61F, .59F, paint[0]);
     brick(d, {.15F, 2.77F, -.50F}, {.48F, .29F, .67F}, iron);
@@ -133,7 +142,7 @@ void wisp(DrawList &d, float recoil, float pitch) {
     brick(d, {-.73F, 2.39F, -.65F + recoil}, {.15F, .07F, .93F}, bone);
     pitch_parts(d, i, {-.73F, 2.24F, 0}, pitch);
 }
-void rivet(DrawList &d, float recoil, float pitch) {
+void orion_body(DrawList &d, float recoil, float pitch) {
     brick(d, {0, 1.62F, 0}, {1.18F, .42F, .91F}, iron);
     brick(d, {.18F, 2.07F, .05F}, {1.28F, .75F, .93F}, paint[1]);
     strut(d, {.28F, 2.40F, .44F}, {.28F, 2.65F, -.67F}, .79F, .37F, steel);
@@ -151,7 +160,7 @@ void rivet(DrawList &d, float recoil, float pitch) {
     brick(d, {-.91F, 2.15F, -1.14F + recoil}, {.27F, .25F, .67F}, steel);
     pitch_parts(d, i, {-.91F, 2.15F, 0}, pitch);
 }
-void bastion(DrawList &d, float recoil, float pitch) {
+void sledge_body(DrawList &d, float recoil, float pitch) {
     brick(d, {0, 1.42F, 0}, {2.33F, .42F, 1.66F}, iron);
     for (float s : {-1.F, 1.F}) {
         brick(d, {s * 1.03F, 1.97F, .16F}, {.68F, .88F, 1.85F}, paint[2]);
@@ -170,6 +179,24 @@ void bastion(DrawList &d, float recoil, float pitch) {
         brick(d, {-.50F + s * .25F, 2.98F, -1.36F + recoil}, {.11F, .28F, .53F}, steel);
     pitch_parts(d, i, {-.50F, 2.98F, 0}, pitch);
 }
+void lynx_body(DrawList &d, float recoil, float pitch) {
+    const auto hull = paint[index(Chassis::lynx)], stripe = signal[index(Chassis::lynx)];
+    brick(d, {0, 1.68F, 0}, {1.15F, .42F, .89F}, iron);
+    strut(d, {0, 1.74F, .21F}, {0, 2.79F, -.25F}, .79F, .77F, hull);
+    brick(d, {0, 2.5F, 0}, {2.05F, .34F, .58F}, iron);
+    brick(d, {0, 2.97F, -.37F}, {.51F, .39F, .78F}, rubber);
+    brick(d, {0, 2.96F, -.78F}, {.18F, .18F, .09F}, stripe, true);
+    for (float side : {-1.F, 1.F}) {
+        strut(d, {side * .23F, 3.F, -.21F}, {side * .36F, 3.34F, -.08F}, .10F, .18F, steel);
+        brick(d, {side * .67F, 2.61F, 0}, {.44F, .46F, .83F}, hull);
+    }
+    const auto first = d.vertices.size();
+    brick(d, {-.82F, 2.84F, -.32F + recoil}, {.43F, .51F, 1.42F}, hull);
+    for (float side : {-1.F, 1.F})
+        brick(d, {-.82F + side * .12F, 2.84F, -1.87F + recoil}, {.115F, .21F, 2.24F}, steel);
+    brick(d, {-.82F, 2.84F, -1.87F + recoil}, {.09F, .085F, 2.25F}, stripe, true);
+    pitch_parts(d, first, {-.82F, 2.84F, 0}, pitch);
+}
 void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, float recoil,
           float pitch = 0, float brace = 0, bool enemy = false, float turretYaw = 0,
           float guard = 0) {
@@ -178,11 +205,13 @@ void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, 
     const float lean = pose.lean * std::max(0.F, std::cos(turretYaw));
     pitch -= lean;
     if (c == Chassis::light)
-        wisp(d, recoil, pitch);
+        vector_body(d, recoil, pitch);
     else if (c == Chassis::medium)
-        rivet(d, recoil, pitch);
+        orion_body(d, recoil, pitch);
+    else if (c == Chassis::lynx)
+        lynx_body(d, recoil, pitch);
     else
-        bastion(d, recoil, pitch);
+        sledge_body(d, recoil, pitch);
     // Recessed service panel hardware and exposed bright edges follow the torso.
     for (float side : {-1.F, 1.F}) {
         const float x = side * (c == Chassis::heavy ? 1.03F : c == Chassis::light ? .49F : .38F);
@@ -296,7 +325,7 @@ void soldier(DrawList &d, const Defender &u, bool friendly = false) {
     transform(d, i0, u.feet, u.yaw, {1, 1, 1});
 }
 void jump_kit(DrawList &d, const Player &p, int tick) {
-    if (p.chassis == Chassis::aircraft)
+    if (is_aircraft(p.chassis))
         return;
     const bool pilot = p.chassis == Chassis::pilot;
     const float scale = frame(p.chassis).height / 3.33F;
@@ -349,6 +378,8 @@ void friendly_pilot(DrawList &scene, const Player &p) {
         pos.y -= std::min(.64F, (pos.y - p.feet.y) * .63F) * p.traversal.stance;
     }
 }
+#include "air_models.inc"
+
 void airframe(DrawList &d, const birch::FlightState &flight) {
     const auto first = d.vertices.size();
     const Color blue{.25F, .29F, .31F, 1}, tip{.52F, .43F, .28F, 1};
@@ -389,18 +420,18 @@ void airframe(DrawList &d, const birch::FlightState &flight) {
         brick(d, {side * .59F, -.11F, 2.82F}, {.46F, .43F, .24F}, bone);
         brick(d, {side * .59F, -.11F, 2.96F}, {.39F, .36F, .09F}, iron);
     }
-    const auto f = birch::flight_frame(flight);
-    for (auto i = first; i < d.vertices.size(); ++i) {
-        auto &v = d.vertices[i];
-        auto rotate = [&](Vec3 p) { return f.right * p.x + f.up * p.y - f.forward * p.z; };
-        v.position = flight.position + rotate(v.position);
-        if (v.normal != kEmissiveWorldNormal)
-            v.normal = rotate(v.normal);
-    }
+    orient_airframe(d, first, flight);
 }
 void projectile(DrawList &d, const Projectile &shot) {
     const auto axis = normalized(shot.velocity);
     const bool small = shot.kind == ProjectileKind::pulse;
+    if (shot.effect == ShotKind::colossus || shot.effect == ShotKind::hammer) {
+        const float size = shot.effect == ShotKind::colossus ? 1.23F : .55F;
+        strut(d, shot.position - axis * (size * 6.F), shot.position, size * .64F, size * .64F,
+              shot.color, true);
+        brick(d, shot.position, {size, size, size}, paper, true);
+        return;
+    }
     strut(d, shot.position - axis * (small ? 1.19F : 1.52F), shot.position, shot.size * .63F,
           shot.size * .63F, shot.color, true);
     brick(d, shot.position, {shot.size, shot.size, shot.size}, small ? paper : iron, small);
@@ -452,8 +483,13 @@ void sonic_wave(DrawList &alpha, const Player &p, const birch::FlightFrame &axes
     }
 }
 
-void flying_kestrel(DrawList &scene, DrawList &alpha, const Player &p,
-                    const birch::CameraView &camera, int tick) {
+void flying_aircraft(DrawList &scene, DrawList &alpha, const Player &p,
+                     const birch::CameraView &camera, int tick) {
+    if (p.chassis == Chassis::goliath) {
+        gunship(scene, p.flight, tick, p.armor / frame(p.chassis).armor);
+        gunship_effects(scene, alpha, p, tick);
+        return;
+    }
     airframe(scene, p.flight);
     const auto axes = birch::flight_frame(p.flight);
     const auto view = normalized(camera.target - camera.eye);
@@ -463,6 +499,11 @@ void flying_kestrel(DrawList &scene, DrawList &alpha, const Player &p,
     if (p.lurch.active)
         sonic_wave(alpha, p, axes);
     for (float s : {-1.F, 1.F}) {
+        if (std::abs(p.flight.bank) > .42F || p.lurch.active) {
+            const Vec3 wing = p.flight.position + axes.transform({s * 4.7F, .12F, -2.F});
+            strut(alpha, wing, wing - axes.forward * (3.F + boost * 7.F), .08F, .08F,
+                  {.85F, .95F, 1, .27F}, true);
+        }
         const auto vent = p.flight.position + axes.transform({s * .59F, -.11F, -3.F});
         const float flicker = .95F + .05F * std::sin(tick * .65F + s);
         const auto flame = -axes.forward * ((.55F + 1.18F * power) * flicker);
@@ -530,7 +571,22 @@ void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) 
                                           {.13F, .64F, .75F}}};
     const float remaining = static_cast<float>(burst.life) / static_cast<float>(burst.duration);
     const float t = 1.F - remaining;
-    const float spread = std::min(3.9F, std::max(.28F, burst.radius * .72F));
+    const float spread = std::min(9.7F, std::max(.28F, burst.radius * .72F));
+    if (burst.radius >= 12) {
+        // The shock front outruns the fragments and fades at the edge of the burst.
+        const auto rim = [&](int step, int axis) {
+            const float a = step * std::numbers::pi_v<float> / 14.F;
+            float x = std::cos(a), y = std::sin(a);
+            return burst.position + (axis == 0   ? Vec3{x, 0, y}
+                                     : axis == 1 ? Vec3{0, x, y}
+                                                 : Vec3{x, y, 0}) *
+                                        (burst.radius * (.14F + t * (2.F - t)));
+        };
+        for (int axis = 0; axis < 3; ++axis)
+            for (int i = 0; i < 28; ++i)
+                strut(translucent, rim(i, axis), rim(i + 1, axis), .18F, .18F,
+                      {.67F, .93F, 1, .67F * remaining}, true);
+    }
     const float core =
         spread * remaining * (.38F + .47F * std::sin(std::min(1.F, t * 3.4F) * 1.5708F));
     const auto center = burst.position + Vec3{0, spread * .22F * t, 0};
@@ -562,11 +618,14 @@ void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) 
 void collapse(DrawList &scene, DrawList &alpha, const Arena &arena, const TitanDeath &death) {
     const auto begin = scene.vertices.size();
     const float seconds = death.age * stepSeconds;
-    if (death.chassis == Chassis::aircraft) {
+    if (is_aircraft(death.chassis)) {
         birch::FlightState flight;
         flight.position = death.feet + Vec3{0, 1.1F, 0};
         flight.heading = death.yaw;
-        airframe(scene, flight);
+        if (death.chassis == Chassis::goliath)
+            gunship(scene, flight, 0);
+        else
+            airframe(scene, flight);
     } else {
         mech(scene, death.chassis, death.feet, death.yaw, {}, 0, 0, 0, death.hostile);
         if (!death.hostile) {
@@ -773,15 +832,17 @@ DrawList flatten(const DrawList &model, Depth depth, Project project) {
 
 const DrawList &portrait(Chassis chassis) {
     static const auto portraits = [] {
-        std::array<DrawList, 5> result;
+        std::array<DrawList, deploymentCount> result;
         const Vec3 toEye = birch::normalized(Vec3{-.66F, .36F, -.73F});
         const auto right = birch::normalized(cross({0, 1, 0}, toEye)), up = cross(toEye, right);
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < deploymentCount; ++i) {
             DrawList model;
             if (i == 3)
                 airframe(model, {});
             else if (i == 4)
                 soldier(model, {});
+            else if (i == static_cast<int>(Chassis::goliath))
+                gunship(model, {}, 0);
             else
                 mech(model, static_cast<Chassis>(i), {}, 0, {}, 0);
             result[i] = flatten(
@@ -990,9 +1051,10 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const int slot = p.equipTicks && equipPhase < .43F ? p.previousWeapon : p.selected;
         const auto &gun = pilot_gun(slot);
         sight = gun.sight;
-        constexpr std::array<float, 6> lengthBySlot{.90F, .52F, 1.64F, 1.23F, 1.26F, .86F};
+        constexpr std::array<float, pilotSlots> lengthBySlot{.90F,  .52F, 1.64F, 1.23F,
+                                                             1.26F, .86F, 1.15F};
         const float tube = lengthBySlot[slot],
-                    thick = slot == 5 ? .29F : (slot == 3 ? .18F : .105F);
+                    thick = slot >= 5 ? .29F : (slot == 3 ? .18F : .105F);
         const float removal =
             ease((reloadPhase - .10F) * 4.F) * (1.F - ease((reloadPhase - .53F) * 4.8F));
         const auto tint = blend(iron, gun.shot.color, .18F);
@@ -1027,12 +1089,18 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             part(.175F, -.239F, .88F, {.237F, .035F, .31F}, ceramic);
             for (int n = 0; n < 5; ++n)
                 part(.115F + n * .034F, -.207F, .99F, {.025F, .04F, .10F}, tint);
-        } else if (slot == 5) {
+        } else if (slot >= 5) {
             for (float z : {.65F, 1.12F, 1.46F})
                 part(.36F, -.29F, z, {.35F, .32F, .061F}, anodized);
             for (float x : {.20F, .52F})
                 part(x, -.29F, .97F, {.049F, .12F, .60F}, ceramic);
             part(.18F, -.17F, 1.25F, {.17F, .10F, .10F}, iron);
+            if (slot == 6) {
+                part(.31F, -.13F, .96F, {.33F, .11F, .33F}, rubber);
+                part(.31F, -.13F, .79F, {.25F, .072F, .013F}, p.lockTicks ? signal[5] : signal[0]);
+                for (int i = 0; i < 3; ++i)
+                    part(.36F, -.28F, 1.63F + i * .14F, {.305F, .305F, .047F}, signal[5]);
+            }
         }
         const bool magnified = sight == PilotSight::scope || sight == PilotSight::prism ||
                                sight == PilotSight::marksman;
@@ -1064,7 +1132,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             part(.356F, -.184F, .84F + j * .07F, {.119F, .012F, .019F}, anodized);
         }
         const float magY = -.47F - removal * .31F, magX = .36F - removal * .11F;
-        if (slot == 5) {
+        if (slot >= 5) {
             part(.36F, -.30F - removal * .13F, .67F - removal * .35F, {.23F, .22F, .45F}, tint);
         } else
             part(magX, magY, slot == 1 ? .80F : 1.02F,
@@ -1075,12 +1143,13 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         struct Grips {
             float rearX, rearZ, frontZ, frontY;
         };
-        constexpr std::array<Grips, 6> grips{{{.413F, .70F, 1.48F, -.39F},
-                                              {.414F, .64F, 1.37F, -.39F},
-                                              {.414F, .72F, 1.72F, -.39F},
-                                              {.424F, .68F, 1.64F, -.45F},
-                                              {.414F, .71F, 1.55F, -.39F},
-                                              {.49F, .79F, 1.52F, -.49F}}};
+        constexpr std::array<Grips, pilotSlots> grips{{{.413F, .70F, 1.48F, -.39F},
+                                                       {.414F, .64F, 1.37F, -.39F},
+                                                       {.414F, .72F, 1.72F, -.39F},
+                                                       {.424F, .68F, 1.64F, -.45F},
+                                                       {.414F, .71F, 1.55F, -.39F},
+                                                       {.49F, .79F, 1.52F, -.49F},
+                                                       {.49F, .79F, 1.58F, -.49F}}};
         const auto grip = grips[slot];
         const Vec3 rearLug{grip.rearX, -.48F, grip.rearZ};
         const Vec3 foreLug{.32F, grip.frontY, grip.frontZ};
@@ -1101,7 +1170,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         hand(rearLug + Vec3{.096F, -.017F, 0}, {.69F, -.67F, .45F}, 1);
         const Vec3 rest = foreLug + Vec3{-.096F, -.017F, 0};
         const Vec3 loader =
-            slot == 5 ? Vec3{.36F - .115F - .054F, -.40F - removal * .13F, .67F - removal * .35F}
+            slot >= 5 ? Vec3{.36F - .115F - .054F, -.40F - removal * .13F, .67F - removal * .35F}
                       : Vec3{magX - (slot == 3 ? .16F : .06F) - .054F, magY - .045F,
                              slot == 1 ? .80F : 1.02F};
         const float reach =
@@ -1164,7 +1233,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             v.position = pose(v.position);
             v.position.y -= drop * v.position.z;
         }
-    } else if (chassis == Chassis::aircraft) {
+    } else if (is_aircraft(chassis)) {
         for (float side : {-1.F, 1.F}) {
             strut(model, {side * .51F, -.57F, .56F}, {side * 1.29F, .83F, 1.51F}, .065F, .065F,
                   iron);
@@ -1188,6 +1257,12 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 part(.58F + .09F * sign, -.41F, 2.40F, {.17F, .18F, .19F}, shell);
             }
             part(.58F, -.25F, 1.34F, {.22F, .065F, .32F}, bone);
+            break;
+        case Chassis::lynx:
+            for (float side : {-1.F, 1.F})
+                part(.59F + side * .09F, -.39F, 2.79F, {.08F, .15F, 2.48F}, steel);
+            part(.59F, -.39F, 2.76F, {.063F, .062F, 2.5F}, p.overcharged ? paper : shell);
+            part(.60F, -.22F, 1.34F, {.17F, .13F, .63F}, iron);
             break;
         case Chassis::heavy:
             part(.57F, -.37F, 1.82F, {.37F, .32F, .52F}, shell);
@@ -1242,47 +1317,58 @@ std::string elapsed(int tick) {
 }
 
 void selection(DrawList &d, float w, float h, const Player &p, bool online, const Prompts &keys) {
-    const float card = (w - 86.F) / 5.F, x = 27.F, y = (h - 290.F) * .5F;
+    const int count = online ? deploymentCount : 5;
+    const float x = 27.F, y = (h - 290.F) * .5F;
+    const float card = (w - 2 * x - (count - 1) * 8.F) / count;
     d.rect(0, 0, w, h, {.035F, .05F, .057F, .78F});
     caption(d, x, y - 42, online ? "Deploy to Cinder Harbor" : "Deploy to Sunspire", 3.1F);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < count; ++i) {
         const auto c = static_cast<Chassis>(i);
         const float left = x + i * (card + 8.F);
         birch::ui::hud_card(d, left, y, card, 282);
         if (c == p.chassis)
             birch::ui::hud_rounded_fill(d, left + 3, y + 3, card - 6, 3, 1, birch::ui::panelAction);
-        keycap(d, left + 10, y + 12, 22, std::to_string(i + 1));
-        caption(d, left + 41, y + 13, weight[i], 1.60F, muted);
+        const auto keyW = std::max(22.F, d.text_width(keys.picks[i], 1.55F) + 8);
+        keycap(d, left + 10, y + 12, keyW, keys.picks[i]);
+        caption(d, left + 18 + keyW, y + 13, weight[i], 1.60F, muted);
         caption(d, left + 11, y + 36, frame(c).name, 2.86F);
-        const float scale = i == 4 ? 39.F : (i == 3 ? 13.F : 11.F);
+        const float scale = c == Chassis::pilot      ? 39.F
+                            : c == Chassis::goliath  ? 4.9F
+                            : c == Chassis::aircraft ? 12.F
+                                                     : 10.6F;
         for (const auto &v : portrait(c).vertices)
             d.vertices.push_back(
-                {v.position * scale + Vec3{left + card * .54F, y + (i == 3 ? 108.F : 145.F), 0},
+                {v.position * scale +
+                     Vec3{left + card * .54F, y + (is_aircraft(c) ? 108.F : 145.F), 0},
                  v.normal, v.color});
         caption(d, left + 11, y + 160, std::to_string(static_cast<int>(frame(c).armor)) + " armor",
                 1.77F);
-        if (i == 4) {
-            caption(d, left + 11, y + 186, keys.slots[0] + " AR    " + keys.slots[1] + " SMG",
-                    1.55F);
-            caption(d, left + 11, y + 207, keys.slots[2] + " Sniper  " + keys.slots[3] + " LMG",
-                    1.55F);
-            caption(d, left + 11, y + 228, keys.slots[4] + " DMR", 1.55F);
-            caption(d, left + 11, y + 249, keys.slots[5] + "  Rocket Launcher", 1.65F);
+        auto line = [&](int row, const std::string &text, Color tint = paper) {
+            const auto fit = (card - 20.F) / std::max(1.F, d.text_width(text, 1.56F));
+            caption(d, left + 11, y + 186 + 21 * row, text, 1.56F * std::min(1.F, fit), tint);
+        };
+        if (c == Chassis::pilot) {
+            line(0, keys.slots[0] + " AR    " + keys.slots[1] + " SMG");
+            line(1, keys.slots[2] + " Sniper  " + keys.slots[3] + " LMG");
+            line(2, keys.slots[4] + " DMR    " + keys.slots[5] + " Rocket");
+            line(3, keys.slots[6] + "  Sparrow", signal[4]);
+        } else if (c == Chassis::goliath) {
+            line(0, keys.gunCycle + "  Cycle guns");
+            line(1, keys.slots[0] + " Flares    " + keys.slots[1] + " Shield");
+            line(2, keys.slots[2] + "  Orbit");
+            line(3, keys.thermal + "  Thermal", signal[5]);
         } else {
             for (size_t j = 0; j < frame(c).weapon_count(); ++j)
-                caption(d, left + 11, y + 186.F + j * 21.F,
-                        (j ? keys.slots[j - 1] : keys.fire) + "  " +
-                            std::string(frame(c).weapons[j].name),
-                        1.52F);
+                line(static_cast<int>(j), (j ? keys.slots[j - 1] : keys.fire) + "  " +
+                                              std::string(frame(c).weapons[j].name));
             if (c == Chassis::aircraft)
-                caption(d, left + 11, y + 249, keys.slots[2] + "/" + keys.boost + "  Sonic boom",
-                        1.52F, signal[3]);
+                line(3, (keys.pad ? keys.boom : keys.slots[2] + "/" + keys.boom) + "  Sonic boom",
+                     signal[3]);
         }
     }
     caption(d, x, y + 298,
-            online
-                ? "1-5   Redeploy at the strip       " + keys.deploy + "   Resume       Esc   Menu"
-                : "1-5   Deploy and restart       " + keys.deploy + "   Resume       Esc   Pause",
+            online ? "Redeploy at the strip       " + keys.deploy + "   Resume       Esc   Menu"
+                   : "Deploy and restart       " + keys.deploy + "   Resume       Esc   Pause",
             1.77F);
 }
 std::string clock_time(int ticks) {
@@ -1307,6 +1393,16 @@ void result(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
                      2.F);
         }
         centered(d, w * .5F, h * .5F + 49, keys.retry + "   Retry       Esc   Menu", 1.8F, muted);
+        return;
+    }
+    if (g.phase() == Phase::defeat && g.player().killCamTicks) {
+        const auto &p = g.player();
+        const auto name = p.killerName.empty() ? "Goliath" : "Goliath    /    " + p.killerName;
+        birch::ui::hud_card(d, w * .5F - 225, h - 105, 450, 82);
+        centered(d, w * .5F, h - 95, name, 2.35F, signal[5]);
+        centered(d, w * .5F, h - 67, gunship_gun(p.killGun).name, 1.72F, paper);
+        centered(d, w * .5F, h - 45, keys.rise + "   Skip      " + keys.reload + "   Redeploy",
+                 1.55F, muted);
         return;
     }
     if (g.phase() == Phase::defeat && g.player().chassis != Chassis::pilot &&
@@ -1374,7 +1470,10 @@ void city_radar(DrawList &d, const Arena &city, Vec3 feet, Vec3 right, Vec3 forw
     }
 }
 
-void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
+#include "air_hud.inc"
+
+void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
+         const birch::CameraView &view) {
     const auto &p = g.player();
     const auto &spec = frame(p.chassis);
     const auto accent = signal[index(p.chassis)];
@@ -1407,20 +1506,47 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
             d.rect(margin + 77 + x / std::max(1.F, limit) - size * .5F,
                    177 + y / std::max(1.F, limit) - size * .5F, size, size, c);
         };
-        for (const auto &u : g.defenders())
+        for (const auto &u : g.defenders()) {
+            if (p.chassis == Chassis::goliath && u.unit == Unit::rifleman)
+                continue;
             dot_at(u.feet, u.unit == Unit::rifleman ? paper : Color{1, .52F, .12F, 1},
                    u.unit == Unit::rifleman ? 3.F : 6.F, false);
+        }
+        for (const auto &drone : g.drones())
+            if (drone.health > 0)
+                dot_at(drone.position, drone.hornet ? signal[2] : signal[5],
+                       drone.hornet ? 5.F : 2.F, false);
+        dot_at(AirRelay::location, g.relay().active() ? signal[3] : signal[0], 6, false);
+        if (p.chassis == Chassis::goliath) {
+            const Vec3 center = p.orbit ? p.orbitCenter : flight::district(p.feet);
+            dot_at(center, signal[5], 5, true);
+            for (int i = 0; i < 48; ++i) {
+                float a = i * std::numbers::pi_v<float> / 24.F;
+                dot_at(center + Vec3{std::cos(a), 0, std::sin(a)} * flight::orbitRadius, signal[5],
+                       2, false);
+            }
+        }
         for (const auto &[id, other] : g.allies()) {
-            if (other.armor <= 0)
+            if (other.armor <= 0 || other.cloakTicks)
                 continue;
-            dot_at(other.feet, cyan, 6, true);
+            // The optical view should not give away an infantry position with
+            // a bright name tag. A visible Wasp mark is the exception.
+            if (p.chassis == Chassis::goliath && other.chassis == Chassis::pilot &&
+                !other.markedTicks)
+                continue;
+            auto body = other.feet + Vec3{0, frame(other.chassis).height * .5F, 0};
+            if ((is_aircraft(p.chassis) || other.markedTicks) &&
+                g.mission().physics().raycast(view.eye, body - view.eye))
+                continue;
+            auto marker = other.markedTicks ? signal[5] : cyan;
+            dot_at(other.feet, marker, 6, true);
             auto at = other.feet + Vec3{0, frame(other.chassis).height + 1.F, 0};
-            if (auto xy = birch::ui::project_world_anchor(g.camera(), {w, h}, at)) {
+            if (auto xy = birch::ui::project_world_anchor(view, {w, h}, at)) {
                 const auto tag =
                     other.callsign.empty() ? "Pilot " + std::to_string(id) : other.callsign;
                 const auto width = d.text_width(tag, 1.5F) + 12;
                 birch::ui::hud_card(d, xy->x - width * .5F, xy->y - 4, width, 21);
-                centered(d, xy->x, xy->y, tag, 1.5F, cyan);
+                centered(d, xy->x, xy->y, tag, 1.5F, marker);
             }
         }
         dot_at(p.feet, cyan, 8, true);
@@ -1453,12 +1579,19 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
         }
     }
     const auto cameraHint = keys.camera + "   Camera    " + keys.aim;
+    const bool gunshipView = p.chassis == Chassis::goliath;
     const std::string status =
-        g.gauntlet()                     ? keys.retry + "   Retry     Esc   Menu"
+        g.gauntlet() ? keys.retry + "   Retry     Esc   Menu"
+        : p.chassis == Chassis::lynx
+            ? keys.optic + (p.selected ? "  8x" : "  3x") + "    " + keys.aim + "  Focus"
+        : gunshipView
+            ? keys.gunCycle + "  Gun    " + keys.night + "  Night    " + keys.aim + "  Zoom"
+        : p.chassis == Chassis::aircraft && g.basin()
+            ? keys.freeLook + "  Look    " + keys.aim + "  Track"
         : p.chassis == Chassis::aircraft ? keys.left + "/" + keys.right + "   Bank    " +
                                                keys.rise + "/" + keys.dive + "   Altitude"
-        : p.chassis == Chassis::pilot ? cameraHint + (p.firstPerson ? "   Aim" : "   Zoom")
-                                      : keys.run + "   Run    " + cameraHint + "   Zoom";
+        : p.chassis == Chassis::pilot    ? cameraHint + (p.firstPerson ? "   Aim" : "   Zoom")
+                                         : keys.run + "   Run    " + cameraHint + "   Zoom";
     const float sw = d.text_width(status, 1.52F) + 20.F;
     birch::ui::hud_card(d, w - margin - sw, 44, sw, 25);
     caption(d, w - margin - sw + 10, 50, status, 1.52F, muted);
@@ -1466,7 +1599,7 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
     birch::ui::hud_card(d, margin, foot, 197, 64);
     birch::ui::draw_icon(d, birch::ui::UiIcon::shield, margin + 9, foot + 6, 16);
     caption(d, margin + 31, foot + 7, spec.name, 1.85F);
-    if (p.chassis == Chassis::aircraft) {
+    if (is_aircraft(p.chassis)) {
         const auto speed = std::lround(std::hypot(p.velocity.x, p.velocity.z));
         caption(d, margin + 114, foot + 8, std::to_string(speed) + " m/s", 1.53F, muted);
     }
@@ -1476,7 +1609,7 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
                               p.armor, spec.armor,
                               p.armor < spec.armor * .24F ? signal[2] : accent);
     const bool pilot = p.chassis == Chassis::pilot;
-    if (p.chassis != Chassis::aircraft && !g.gauntlet()) {
+    if (!is_aircraft(p.chassis) && !g.gauntlet()) {
         birch::ui::hud_card(d, margin, foot - 38, 197, 35);
         birch::ui::draw_value_bar(
             d, margin + 11, foot - 35, 175, pilot ? "Jump kit" : "Jets",
@@ -1504,7 +1637,8 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
         const auto value = std::to_string(ready) + "/" + std::to_string(spec.lurchCharges);
         birch::ui::draw_value_bar(
             d, margin + 11, top + 3, 175,
-            keys.slots[jet ? 2 : 3] + "/" + keys.boost + (jet ? "   Sonic boom" : "   Lurch"),
+            (keys.pad ? keys.boost : keys.slots[jet ? 2 : 3] + "/" + keys.boost) +
+                (jet ? "   Sonic boom" : "   Lurch"),
             value, float(p.lurch.stamina), float(spec.lurchCharges * Lurch::charge),
             p.lurch.active ? paper : signal[3]);
         for (int i = 1; i < spec.lurchCharges; ++i)
@@ -1524,8 +1658,12 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
             slot.name = "Launcher";
         }
         slot.action = birch::ui::ActionId{static_cast<unsigned>(i + 1)};
-        slot.active = p.flareTicks && i == 2;
-        if (!pilot && i && p.cooldown[i])
+        slot.active = gunshipView ? (i == 1 && p.flareTicks) || (i == 2 && p.shieldTicks) ||
+                                        (i == 3 && p.orbit)
+                                  : p.flareTicks && i == 2;
+        if (gunshipView && i == 0)
+            slot.name = gunship_gun(p.selected).name;
+        if (!pilot && i && p.cooldown[i] && spec.weapons[i].cooldownTicks > 0)
             slot.cooldownRemaining =
                 static_cast<float>(p.cooldown[i]) / spec.weapons[i].cooldownTicks;
     }
@@ -1538,28 +1676,34 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
         bar.draw(d, {w, h}, {slots.data(), count}, margin);
     const float ammoX = w - margin - 214;
     birch::ui::hud_card(d, ammoX, foot, 214, 64);
-    if (keys.details)
-        caption(d, ammoX + 11, foot + 7,
-                pilot ? pilot_gun(p.selected).shot.name : spec.weapons[0].name, 1.85F);
-    else
-        caption(d, ammoX + 11, foot + 7, "Ammunition", 1.85F);
-    if (p.reloadTicks) {
-        const float duration = static_cast<float>(g.reload_duration());
-        birch::ui::draw_value_bar(d, ammoX + 11, foot + 29, 192, "Reload",
-                                  decimal_tenth(p.reloadTicks), duration - p.reloadTicks, duration,
-                                  accent);
+    if (gunshipView) {
+        gunship_panel(d, p, keys, foot, ammoX);
     } else {
-        birch::ui::draw_value_bar(d, ammoX + 11, foot + 29, 192, keys.reload + "   Reload",
-                                  std::to_string(p.ammo) + "/" + std::to_string(g.magazine()),
-                                  static_cast<float>(p.ammo), static_cast<float>(g.magazine()),
-                                  accent);
+        if (keys.details)
+            caption(d, ammoX + 11, foot + 7,
+                    pilot ? pilot_gun(p.selected).shot.name : spec.weapons[0].name, 1.85F);
+        else
+            caption(d, ammoX + 11, foot + 7, "Ammunition", 1.85F);
+        if (p.reloadTicks) {
+            const float duration = static_cast<float>(g.reload_duration());
+            birch::ui::draw_value_bar(d, ammoX + 11, foot + 29, 192, "Reload",
+                                      decimal_tenth(p.reloadTicks), duration - p.reloadTicks,
+                                      duration, accent);
+        } else {
+            birch::ui::draw_value_bar(d, ammoX + 11, foot + 29, 192, keys.reload + "   Reload",
+                                      std::to_string(p.ammo) + "/" + std::to_string(g.magazine()),
+                                      static_cast<float>(p.ammo), static_cast<float>(g.magazine()),
+                                      accent);
+        }
     }
+    air_cues(d, w, h, g, keys, view);
     const float cx = w * .5F, cy = h * .5F;
     const auto mark = [&](float x, float y, float width, float height) {
         d.rect(x - 1, y - 1, width + 2, height + 2, {.045F, .06F, .06F, .88F});
         d.rect(x, y, width, height, paper);
     };
-    if (sight == PilotSight::none || sight == PilotSight::launcher) {
+    if ((sight == PilotSight::none || sight == PilotSight::launcher) &&
+        !(g.basin() && is_aircraft(p.chassis) && !p.orbit)) {
         mark(cx - 13, cy - .6F, 6, 1.2F);
         mark(cx + 7, cy - .6F, 6, 1.2F);
         mark(cx - .6F, cy + 7, 1.2F, 5);
@@ -1601,7 +1745,7 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
             caption(d, cx + 50, top, value, scale,
                     {1.F, .84F + .16F * pop, .14F + .68F * pop, alpha});
             const float label = cx + 60 + d.text_width(value, scale);
-            const auto name = a.points == 10 ? "TITAN" : a.points == 5 ? "PLAYER" : "INFANTRY";
+            const auto name = a.points == 10 ? "TITAN" : "NEUTRALIZED";
             caption(d, label + 1, top + 7, name, 1.58F, shadow);
             caption(d, label, top + 6, name, 1.58F, {1.F, .93F, .64F, alpha});
             y -= 34.F;
@@ -1688,7 +1832,7 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
         const bool bulb = lamp.normal == Vec3{};
         const float distance = std::sqrt(d2);
         const float opacity = dusk * std::clamp(1.35F - distance / range, 0.F, 1.F);
-        if (!bulb && (lamp.width < .55F && distance > 240 || distance > 720))
+        if (!bulb && ((lamp.width < .55F && distance > 240) || distance > 720))
             continue;
         // Keep the glow in front of its own fixture at long range, still
         // depth-tested against buildings and other solid cover.
@@ -1712,9 +1856,16 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
 birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, DrawList &scene,
                                    DrawList &translucent, DrawList &ui, DrawList &foreground,
                                    int width, int height, bool selecting, const Prompts &keys) {
+    const auto &p = game.player();
+    const bool liveView = p.chassis == Chassis::goliath && p.armor > 0 && !selecting;
+    const bool thermal = liveView && p.thermalTicks;
+    const auto vision = thermal                     ? birch::VisionMode::thermal
+                        : liveView && p.nightVision ? birch::VisionMode::night
+                                                    : birch::VisionMode::optical;
     if (game.basin()) {
         basin_sky(camera, game.haze, game.tick(), game.harborTime);
-        harbor_lights(camera, game.mission(), translucent);
+        if (!thermal)
+            harbor_lights(camera, game.mission(), translucent);
     } else {
         // Dusk leaves enough ambient fill to distinguish both sides of steelwork while
         // the industrial horizon and local impacts supply the warm light.
@@ -1730,10 +1881,10 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         camera.haze_scale = game.haze;
     }
     illumination(camera, game);
+    birch::apply_vision(camera, vision);
     const auto firstCaster = scene.vertices.size();
-    const auto &p = game.player();
     const auto &spec = frame(p.chassis);
-    const float gait = p.chassis == Chassis::pilot || p.chassis == Chassis::aircraft
+    const float gait = p.chassis == Chassis::pilot || is_aircraft(p.chassis)
                            ? std::sin(p.stride * 1.74F) *
                                  std::clamp(std::hypot(p.velocity.x, p.velocity.z) * .55F, 0.F, 1.F)
                            : -p.gait.compression * (45.F / spec.height);
@@ -1756,34 +1907,44 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             brick(scene, at + Vec3{0, 1.55F, .124F}, {.26F, .075F, .04F}, lamp, true);
         }
     const auto delta = camera.eye - p.feet;
-    if (p.chassis != Chassis::aircraft || p.flight.grounded)
+    if (!is_aircraft(p.chassis) || p.flight.grounded)
         deck_contact(translucent, game.mission(), p.feet, spec.radius);
-    if (p.armor > 0 && !p.firstPerson && std::hypot(delta.x, delta.z) > spec.radius + 1.F) {
+    if (p.armor > 0 && !p.orbit && !p.firstPerson &&
+        std::hypot(delta.x, delta.z) > spec.radius + 1.F) {
         jump_kit(scene, p, game.tick());
         if (p.chassis == Chassis::pilot)
             friendly_pilot(scene, p);
-        else if (p.chassis == Chassis::aircraft)
-            flying_kestrel(scene, translucent, p, camera, game.tick());
+        else if (is_aircraft(p.chassis))
+            flying_aircraft(scene, translucent, p, camera, game.tick());
         else
             mech(scene, p.chassis, p.feet, p.hullYaw, p.gait, recoil, p.pitch + p.aimKick,
                  p.jumpPrep ? .7F : 0.F, false, p.yaw - p.hullYaw);
     }
     Vec3 socket{-.33F, -.24F, .43F};
-    if (p.armor > 0 && p.firstPerson && !selecting) {
+    if (p.armor > 0 && !p.orbit && p.firstPerson && !selecting) {
         const bool running = !p.traversal.sliding && !p.airborne;
         const float walk = p.chassis == Chassis::pilot && !running ? 0.F : gait;
         cockpit(foreground, game, recoil, walk, keys.bob, static_cast<float>(width),
                 static_cast<float>(height), camera.fov_deg, socket);
     }
+    if (game.basin() &&
+        lengthSquared(AirRelay::location - camera.eye) < camera.far_distance * camera.far_distance)
+        relay_model(scene, game.relay());
+    const auto firstHot = scene.vertices.size();
+    for (const auto &drone : game.drones()) {
+        const auto range2 = lengthSquared(drone.position - camera.eye);
+        if (drone.health > 0 && range2 < camera.far_distance * camera.far_distance)
+            drone_model(scene, drone, game.tick(), range2);
+    }
     for (const auto &[id, other] : game.allies()) {
-        if (other.armor <= 0 ||
-            lengthSquared(other.feet - p.feet) > game.drawDistance * game.drawDistance)
+        if (other.armor <= 0 || other.cloakTicks ||
+            lengthSquared(other.feet - camera.eye) > camera.far_distance * camera.far_distance)
             continue;
         jump_kit(scene, other, game.tick());
         if (other.chassis == Chassis::pilot)
             friendly_pilot(scene, other);
-        else if (other.chassis == Chassis::aircraft)
-            flying_kestrel(scene, translucent, other, camera, game.tick());
+        else if (is_aircraft(other.chassis))
+            flying_aircraft(scene, translucent, other, camera, game.tick());
         else
             mech(scene, other.chassis, other.feet, other.hullYaw, other.gait, 0, other.pitch, 0,
                  false, other.yaw - other.hullYaw);
@@ -1796,6 +1957,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             mech(scene, u.unit == Unit::lancer ? Chassis::light : Chassis::heavy, u.feet, u.yaw,
                  u.gait, u.recoil.phase() * .41F, 0, u.brace.phase(), true, 0, u.guard.phase());
     }
+    if (thermal)
+        birch::thermal_signature(std::span{scene.vertices}.subspan(firstHot), .98F);
     const birch::ShadowCasterRange casters{firstCaster, scene.vertices.size() - firstCaster};
     auto tether = [&](const Player &pilot, bool firstPerson) {
         if (!pilot.hook.active || pilot.armor <= 0)
@@ -1850,6 +2013,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     tether(p, p.firstPerson);
     for (const auto &[id, other] : game.allies())
         tether(other, false);
+    const auto firstEffect = scene.vertices.size();
+    const auto firstGlow = translucent.vertices.size();
     for (const auto &shot : game.projectiles())
         projectile(scene, shot);
     for (const auto &t : game.tracers()) {
@@ -1885,7 +2050,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                   {t.color.r, t.color.g, t.color.b, .30F});
     }
     for (const auto &d : game.deaths()) {
-        if (lengthSquared(d.feet - camera.eye) > 240.F * 240.F)
+        if (lengthSquared(d.feet - camera.eye) >
+            (is_aircraft(d.chassis) ? camera.far_distance * camera.far_distance : 240.F * 240.F))
             continue;
         if (d.explosion)
             detonate(scene, translucent, camera.eye, d);
@@ -1895,6 +2061,10 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     for (const auto &b : game.bursts())
         eruption(scene, translucent, camera.eye, b);
 
+    if (thermal) {
+        birch::thermal_signature(std::span{scene.vertices}.subspan(firstEffect), 1.F);
+        birch::thermal_signature(std::span{translucent.vertices}.subspan(firstGlow), 1.F);
+    }
     if (width <= 0 || height <= 0)
         return casters;
     const auto begin = ui.vertices.size();
@@ -1908,7 +2078,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     else if (game.phase() != Phase::active)
         result(ui, w, h, game, keys);
     else
-        hud(ui, w, h, game, keys);
+        hud(ui, w, h, game, keys, camera);
     for (auto i = begin; i < ui.vertices.size(); ++i)
         ui.vertices[i].position *= scale;
     ui.text_style = oldFace;

@@ -28,6 +28,7 @@ class BasinHost {
     std::string invite() const {
         return invite_;
     }
+    static void check_snapshot(Arena &arena);
     void pump();
     void run(std::stop_token stop);
     const Game &world() const {
@@ -66,6 +67,7 @@ class BasinClient {
   public:
     explicit BasinClient(Arena &arena, std::string_view invite);
     Game view;
+    unsigned publicBytes{}, privateBytes{}; // Last accepted snapshot, excluding transport framing.
     bool ready() const {
         return received_;
     }
@@ -73,6 +75,8 @@ class BasinClient {
     void send(Input input, int deployment = -1);
 
   private:
+    friend void BasinHost::check_snapshot(Arena &arena);
+    explicit BasinClient(Arena &arena) : view(arena) {}
     void apply(const birch::net::GameSnapshotWire &snapshot);
     birch::net::SessionLoopbackClient socket_;
     std::optional<birch::net::ControlGrant> grant_;

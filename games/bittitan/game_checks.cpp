@@ -63,6 +63,11 @@ void pilot_rack(Arena &arena) {
             game.step({});
         require(game.player().selected == i && game.player().firstPerson, "pilot selection");
         game.step({.fire = true});
+        if (i == 6) {
+            require(!game.sounds().primary && game.player().ammo == game.magazine(),
+                    "unlocked Sparrow fired");
+            continue;
+        }
         require(game.sounds().primary && game.player().ammo == game.magazine() - 1,
                 "pilot trigger");
         if (i == 5)
@@ -191,10 +196,15 @@ void titan_armor_checks(Arena &arena) {
         auto shot = aim(game, target_point(titan));
         shot.fire = true;
         game.step(shot);
+        if (slot == 6) {
+            require(!game.sounds().primary && game.player().ammo == game.magazine(),
+                    "Sparrow accepted ground target");
+            continue;
+        }
         require(game.sounds().primary && game.player().ammo == game.magazine() - 1,
                 "pilot armor check did not fire");
         // Rockets stay in flight across a slot change. Nearby bullets arrive immediately.
-        if (slot == pilotSlots - 1) {
+        if (slot == 5) {
             game.step({.weapon = 0});
             for (int i = 0; i < 90 && !game.sounds().hit; ++i)
                 game.step({});
@@ -604,7 +614,7 @@ void kestrel_checks(Arena &arena) {
             std::ranges::find(game.bursts(), pos, &Burst::position) != game.bursts().end();
         break;
     }
-    require(intercepted, "Kestrel failed to intercept incoming fire");
+    require(intercepted, "Dart failed to intercept incoming fire");
     std::cout << "PASS Sunbolt five shots per second, missile, defensive flare and cooldowns\n";
 }
 void flight_checks(Arena &arena) {
@@ -634,7 +644,7 @@ void flight_checks(Arena &arena) {
         require(p.feet.z >= Arena::checkpoints[0] + 2.9F && game.sector() == 0 && game.kills() == 0,
                 "aircraft skipped closed gate");
     }
-    std::cout << "Kestrel altitude " << peak << " travel " << travel << " bank " << bank << "\n";
+    std::cout << "Dart altitude " << peak << " travel " << travel << " bank " << bank << "\n";
     require(up && bank && peak > 5 && travel > 65, "aircraft needs lift, bank and forward flight");
     game.restart(Chassis::aircraft);
     bool lifted = false, landed = false;
@@ -649,9 +659,9 @@ void flight_checks(Arena &arena) {
         }
         lifted |= !game.player().flight.grounded;
     }
-    require(landed, "Kestrel landing");
+    require(landed, "Dart landing");
     game.step({.toggleCamera = true});
-    require(game.player().firstPerson, "Kestrel cockpit");
+    require(game.player().firstPerson, "Dart cockpit");
     std::cout << "PASS takeoff, forward translation, bank, approach, touchdown, cockpit and locked "
                  "airspace\n";
 }
@@ -665,7 +675,7 @@ Input combat_replay_input(const Game &game, const Arena &arena) {
     if (target) {
         in = aim(game, target_point(*target));
         if (p.chassis == Chassis::pilot) {
-            in.weapon = target->unit == Unit::rifleman ? 0 : pilotSlots - 1;
+            in.weapon = target->unit == Unit::rifleman ? 0 : 5;
             // A stationary pilot cannot survive the longer launcher reloads.
             // Reverse every 50 ticks so the pilot changes direction mid-glide.
             in.sprint = true;
@@ -908,9 +918,9 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     const auto &shooter = clients[4]->view;
     const auto &bastion = clients[2]->view.player();
     const float armor = frame(Chassis::heavy).armor;
-    require(bastion.armor == armor, "Bastion deployment");
-    for (int slot : {0, pilotSlots - 1}) {
-        const bool launcher = slot == pilotSlots - 1;
+    require(bastion.armor == armor, "Sledge deployment");
+    for (int slot : {0, 5}) {
+        const bool launcher = slot == 5;
         const int fireTick = launcher ? pilot_gun(slot).equip + 2 : 3;
         bool confirmed = false;
         for (int t = 0; t < fireTick + 10; ++t) {
@@ -921,7 +931,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
             step();
             confirmed |= shooter.sounds().hit > 0;
         }
-        std::cout << pilot_gun(slot).shot.name << " vs Bastion, armor " << bastion.armor << ", hit "
+        std::cout << pilot_gun(slot).shot.name << " vs Sledge, armor " << bastion.armor << ", hit "
                   << confirmed << ", ammo " << shooter.player().ammo << "\n";
         require(shooter.player().ammo == pilot_gun(slot).magazine - 1 && confirmed == launcher &&
                     (launcher ? bastion.armor < armor : bastion.armor == armor),
@@ -1040,7 +1050,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 std::ranges::any_of(
                     air.projectiles(),
                     [](const Projectile &p) { return p.kind == ProjectileKind::rocket; }),
-            "network Kestrel actions");
+            "network Dart actions");
     require(std::ranges::any_of(view.allies(),
                                 [](const auto &peer) {
                                     return peer.second.chassis == Chassis::aircraft &&
@@ -1071,8 +1081,8 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     flyFor({}, Lurch::boomTicks - 1);
     const auto coastBoom = startZ - air.player().feet.z;
     require(coastBoom > 95.F && coastBoom < 101.F, "cruise boom must scale with airspeed");
-    std::cout << "PASS Kestrel cruise/full " << cruise << "/" << full << " m/s, boosts "
-              << coastBoom << "/" << distance << " m in " << Lurch::boomTicks / 60.F << " s\n";
+    std::cout << "PASS Dart cruise/full " << cruise << "/" << full << " m/s, boosts " << coastBoom
+              << "/" << distance << " m in " << Lurch::boomTicks / 60.F << " s\n";
     for (int i = 0; i < 600 && view.player().armor == frame(view.player().chassis).armor; ++i)
         step();
     require(view.player().armor < frame(view.player().chassis).armor, "no hostile damage");
@@ -1345,10 +1355,10 @@ bool run_game_checks() {
                     "in-flight encounter bypass");
         require(jet.kills() >= jet.sector() * 4, "air corridor opened early");
     }
-    std::cout << "Kestrel mission tick " << jet.tick() << " kills " << jet.kills() << " sector "
+    std::cout << "Dart mission tick " << jet.tick() << " kills " << jet.kills() << " sector "
               << jet.sector() + 1 << " xyz " << jet.player().feet.x << "," << jet.player().feet.y
               << "," << jet.player().feet.z << " hp " << jet.player().armor << "\n";
-    require(jet.phase() == Phase::victory && jet.kills() == 12, "Kestrel mission completion");
+    require(jet.phase() == Phase::victory && jet.kills() == 12, "Dart mission completion");
     verify_restart(jet);
     return true;
 }

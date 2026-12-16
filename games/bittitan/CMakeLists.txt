@@ -1,5 +1,5 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.8.2")
+set(BITTITAN_VERSION "0.9.0")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_render birch_net birch_identity)
@@ -14,8 +14,10 @@ birch_target_options(bittitan)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(bittitan_assets "${CMAKE_BINARY_DIR}/$<CONFIG>/bittitan-foundry-assets")
 set(bittitan_audio)
-foreach(cue ar ar2 ar3 smg smg2 smg3 sniper lmg lmg2 lmg3 dmr rocket wisp rivet bastion kestrel incoming
-            rupture armor stomp boot boot2 boot3 tread tread2 tread3 pulse reload confirm advance winch score lurch boom)
+foreach(cue ar ar2 ar3 smg smg2 smg3 sniper lmg lmg2 lmg3 dmr rocket vector orion sledge dart incoming
+            rupture armor stomp boot boot2 boot3 tread tread2 tread3 pulse reload confirm advance winch score lurch boom
+            sparrow rattler rattler2 rattler3 rundown hammer colossus thunder longbow
+            acquire locked tracked urgent optics thermal expire spinup)
   list(APPEND bittitan_audio "${bittitan_assets}/${cue}.wav")
 endforeach()
 add_custom_command(OUTPUT ${bittitan_audio}

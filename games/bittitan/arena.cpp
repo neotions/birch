@@ -321,7 +321,7 @@ void training_floor(Yard &y) {
     }
     for (float z = 14; z > -100; z -= 2.73F) {
         float x = 0, level = 0, w = 10;
-        if (z < -13 && z > -32 || z < -66 && z > -76 || z < -86 && z > -89)
+        if ((z < -13 && z > -32) || (z < -66 && z > -76) || (z < -86 && z > -89))
             continue;
         if (z <= -76) {
             x = 2.65F;

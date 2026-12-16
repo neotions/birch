@@ -20,6 +20,20 @@ inline stock::WorldPreferences defaults() {
     p.settings.sound = {.master = .75F, .effects = .67F, .ambience = .35F};
     return p;
 }
+struct AirPopulation {
+    int hornets{}, wasps{};
+    explicit AirPopulation(const Game &game) {
+        for (const auto &drone : game.drones()) {
+            if (drone.health <= 0)
+                continue;
+            if (drone.hornet)
+                ++hornets;
+            else
+                ++wasps;
+        }
+    }
+};
+
 class PauseMenu {
     static constexpr std::array<std::string_view, 7> pauseLabels{"Resume current run",
                                                                  "Settings",
@@ -80,7 +94,9 @@ class PauseMenu {
             }
             markers = 0;
             trace << "elapsed_ms,simulation_tick,frame_ms,x_m,y_m,z_m,speed_mps,fov,online,paused,"
-                     "marker\n";
+                     "marker,chassis,slot,air_hornets,air_wasps,orbit,orbit_blocked,tracking,lock_"
+                     "ticks,"
+                     "warning,night,thermal_ticks,flare_charges,public_bytes,private_bytes\n";
             editor.message = "Recording. F7 marks a frame.";
         }
     }
@@ -198,16 +214,23 @@ class PauseMenu {
 
   public:
     KeyBindings bindings;
+    unsigned publicBytes{}, privateBytes{};
     Screen page{Screen::play};
     void update(birch::Renderer &r, stock::WorldSettings &s, const Game &g, double elapsed) {
         if (editor.trial && editor.trial->remaining(SDL_GetTicks()) == 0)
             editor.finish_trial(r.window(), s, false);
         if (trace.is_open()) {
             const auto &p = g.player();
+            const AirPopulation air(g);
             trace << SDL_GetTicks() << ',' << g.tick() << ',' << elapsed * 1000. << ',' << p.feet.x
                   << ',' << p.feet.y << ',' << p.feet.z << ',' << length(p.velocity) << ','
                   << g.camera().fov_deg << ',' << online << ',' << (page != Screen::play) << ','
-                  << markers << '\n';
+                  << markers << ',' << frame(p.chassis).name << ',' << p.selected + 1 << ','
+                  << air.hornets << ',' << air.wasps << ',' << p.orbit << ',' << p.orbitBlocked
+                  << ',' << p.tracking << ',' << p.lockTicks << ',' << p.warning << ','
+                  << p.nightVision << ',' << p.thermalTicks << ','
+                  << (p.chassis == Chassis::goliath ? p.flare_charges() : 0) << ',' << publicBytes
+                  << ',' << privateBytes << '\n';
         }
     }
     void trace_key(SDL_Scancode k) {

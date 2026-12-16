@@ -6,22 +6,35 @@
 
 namespace bittitan {
 class KeyBindings {
-    static constexpr int size = 19;
+    static constexpr int previousSize = 19;
+    static constexpr int size = previousSize + 6;
     using Map = birch::InputActions<SDL_Scancode, size>;
     using Action = Map::Action;
-    Map bindings{std::array{
-        Action{"Forward / throttle", SDL_SCANCODE_W}, Action{"Back / brake", SDL_SCANCODE_S},
-        Action{"Left / bank left", SDL_SCANCODE_A}, Action{"Right / bank right", SDL_SCANCODE_D},
-        Action{"Jump / jets / climb", SDL_SCANCODE_SPACE},
-        Action{"Slide / descend", SDL_SCANCODE_LCTRL}, Action{"Sprint", SDL_SCANCODE_LSHIFT},
-        Action{"Slide / lurch / sonic boom", SDL_SCANCODE_C}, Action{"Camera", SDL_SCANCODE_V},
-        Action{"Change deployment", SDL_SCANCODE_TAB}, Action{"Retry Gauntlet", SDL_SCANCODE_G},
-        Action{"Reload / redeploy", SDL_SCANCODE_R}, Action{"Grapple", SDL_SCANCODE_E},
-        Action{"Slot 1 / ability 1 / missile", SDL_SCANCODE_1},
-        Action{"Slot 2 / ability 2 / flare", SDL_SCANCODE_2},
-        Action{"Slot 3 / ability 3 / sonic boom", SDL_SCANCODE_3},
-        Action{"Slot 4 / walker lurch", SDL_SCANCODE_4}, Action{"Slot 5", SDL_SCANCODE_5},
-        Action{"Slot 6", SDL_SCANCODE_6}}};
+    Map bindings{std::array{Action{"Forward / throttle", SDL_SCANCODE_W},
+                            Action{"Back / brake", SDL_SCANCODE_S},
+                            Action{"Left / bank left", SDL_SCANCODE_A},
+                            Action{"Right / bank right", SDL_SCANCODE_D},
+                            Action{"Jump / jets / climb / skip", SDL_SCANCODE_SPACE},
+                            Action{"Slide / descend", SDL_SCANCODE_LCTRL},
+                            Action{"Sprint", SDL_SCANCODE_LSHIFT},
+                            Action{"Slide / lurch / boom / thermal", SDL_SCANCODE_C},
+                            Action{"Camera", SDL_SCANCODE_V},
+                            Action{"Change deployment", SDL_SCANCODE_TAB},
+                            Action{"Retry Gauntlet", SDL_SCANCODE_G},
+                            Action{"Reload / redeploy", SDL_SCANCODE_R},
+                            Action{"Grapple", SDL_SCANCODE_E},
+                            Action{"Slot 1 / ability 1 / missile", SDL_SCANCODE_1},
+                            Action{"Slot 2 / ability 2 / flare", SDL_SCANCODE_2},
+                            Action{"Slot 3 / ability 3 / boom / orbit", SDL_SCANCODE_3},
+                            Action{"Slot 4 / walker lurch", SDL_SCANCODE_4},
+                            Action{"Slot 5", SDL_SCANCODE_5},
+                            Action{"Slot 6", SDL_SCANCODE_6},
+                            Action{"Slot 7 / Sparrow", SDL_SCANCODE_7},
+                            Action{"Dart free look", SDL_SCANCODE_LALT},
+                            Action{"Night vision", SDL_SCANCODE_N},
+                            Action{"Track / release", SDL_SCANCODE_F},
+                            Action{"Cycle target", SDL_SCANCODE_Q},
+                            Action{"Cycle gun / optic", SDL_SCANCODE_X}}};
     int focus{};
     bool listening{};
     SDL_Scancode conflict{};
@@ -52,6 +65,8 @@ class KeyBindings {
             return "Ctrl";
         if (k == SDL_SCANCODE_LSHIFT)
             return "Shift";
+        if (k == SDL_SCANCODE_LALT)
+            return "Alt";
         return SDL_GetScancodeName(k);
     }
 
@@ -60,8 +75,27 @@ class KeyBindings {
     Prompts prompts;
     void restore(std::string_view data) {
         bindings.reset();
-        Map::Map keys{};
-        for (auto &key : keys) {
+        auto keys = bindings.keys();
+        for (int i = 0; i < size; ++i) {
+            // Keep the player's pre-airspace bindings, including old actions rebound
+            // to a new default. Give the new action an unused key in that case.
+            if (data.empty() && i == previousSize) {
+                for (int j = i; j < size; ++j) {
+                    const auto used = [&](SDL_Scancode key) {
+                        return std::find(keys.begin(), keys.begin() + j, key) != keys.begin() + j;
+                    };
+                    if (!used(keys[j]))
+                        continue;
+                    for (int k = SDL_SCANCODE_A; k <= SDL_SCANCODE_0; ++k) {
+                        const auto candidate = static_cast<SDL_Scancode>(k);
+                        if (!used(candidate) && !bindings.find(candidate)) {
+                            keys[j] = candidate;
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
             if (data.empty())
                 return;
             int value{};
@@ -70,7 +104,7 @@ class KeyBindings {
             if (parsed.ec != std::errc{} || parsed.ptr == end || *parsed.ptr != ',' || value <= 0 ||
                 value >= SDL_SCANCODE_COUNT || !valid(static_cast<SDL_Scancode>(value)))
                 return;
-            key = static_cast<SDL_Scancode>(value);
+            keys[i] = static_cast<SDL_Scancode>(value);
             data.remove_prefix(parsed.ptr + 1 - data.data());
         }
         if (data.empty())
@@ -83,11 +117,16 @@ class KeyBindings {
         return bindings.translate(key);
     }
     void refresh(const birch::app::WorldSettings &s) {
-        for (int i = 0; i < 6; ++i)
+        for (size_t i = 0; i < prompts.slots.size(); ++i)
             prompts.slots[i] = label(static_cast<SDL_Scancode>(SDL_SCANCODE_1 + i));
+        prompts.freeLook = label(SDL_SCANCODE_LALT);
+        prompts.night = label(SDL_SCANCODE_N);
+        prompts.track = label(SDL_SCANCODE_F);
+        prompts.cycleTarget = label(SDL_SCANCODE_Q);
+        prompts.optic = prompts.gunCycle = label(SDL_SCANCODE_X);
         prompts.reload = label(SDL_SCANCODE_R);
         prompts.grapple = label(SDL_SCANCODE_E);
-        prompts.boost = label(SDL_SCANCODE_C);
+        prompts.thermal = prompts.boom = prompts.boost = label(SDL_SCANCODE_C);
         prompts.camera = label(SDL_SCANCODE_V);
         prompts.retry = label(SDL_SCANCODE_G);
         prompts.run = label(SDL_SCANCODE_LSHIFT);
