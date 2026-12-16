@@ -13,8 +13,7 @@ namespace birch::app {
 struct WorldPreferences {
     WorldSettings settings;
     float fov{78.F};
-    TerrainQuality quality{TerrainQuality::standard};
-    std::size_t workerChoice{};
+    StreamSettings terrain = streamPresets[0].values;
     std::string keyBindings;
 };
 

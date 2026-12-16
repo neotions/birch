@@ -15,6 +15,7 @@ namespace birch::app {
 // itself an action ID once the list has been split into pages.
 inline constexpr int walkingBobRow = controlsRow + 1;
 inline constexpr int windowModeRow = walkingBobRow + 1;
+inline constexpr int streamRow = windowModeRow + 1;
 inline constexpr int leaveRow = 20, resetRow = 21;
 inline constexpr std::array<std::string_view, 6> pauseCategories{
     "Display", "Graphics", "Audio", "Controls", "Interface & motion", "World & diagnostics"};
@@ -25,20 +26,20 @@ struct PausePages {
     static constexpr float railWidth = 202.F;
     static constexpr float step = 52.F;
     bool enabled{}, online{}, allowClock{true};
-    bool settings{}, inPage{}, offerWindowMode{};
+    bool settings{}, inPage{}, offerWindowMode{}, offerStreaming{};
     int home{}, rail{}, page{};
     std::array<int, pauseCategories.size()> selected{};
 
     [[nodiscard]] std::span<const int> items(int group) const {
         static constexpr std::array display{2, 3, 5, windowModeRow};
-        static constexpr std::array graphics{antialiasingRow, 4, 8};
+        static constexpr std::array graphics{antialiasingRow, 4, 8, streamRow};
         static constexpr std::array audio{10, 11, 12, 13};
         static constexpr std::array controls{controlsRow, mouseSensitivityRow, stickSensitivityRow, 14, cavernHandednessRow};
         static constexpr std::array interfaceRows{walkingBobRow, heldDetailsRow, 1, showCoordinatesRow, showGameTimeRow};
         static constexpr std::array world{9, 6, 7, resetRow};
         switch (group) {
         case 0: return std::span{display}.first(offerWindowMode ? 4U : 3U);
-        case 1: return graphics;
+        case 1: return std::span{graphics}.first(offerStreaming ? 4U : 3U);
         case 2: return audio;
         case 3: return controls;
         case 4: return interfaceRows;

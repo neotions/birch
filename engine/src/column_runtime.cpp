@@ -409,7 +409,7 @@ struct ColumnRuntime::Impl {
 
     void update_demand(CellCoord cell) {
         stats.warmup_visual_radius = visuals ? config.spawn_visual_radius : 0;
-        for (const auto key : policy.moveObserver(cell, additional)) {
+        for (const auto key : policy.moveObserver(cell, additional, stats.warmup_visual_radius)) {
             if (blocks_ordinary(key)) cancel_edit(TerrainEditStatus::stale);
             queue_retirement(key);
         }

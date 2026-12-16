@@ -52,10 +52,10 @@ struct HostOptions {
     std::optional<unsigned> weatherSecond;
     bool audioOff{}, audioMono{}, audioStats{}, hazardTextureTour{}, streamingWindow{};
     std::string_view captureMenu, capturePond, captureResident, captureLab;
-    std::optional<int> renderDistance, detailRadius, streamWorkers, uploadMiB;
+    std::optional<int> renderDistance;
     std::optional<DistantLod> distantLod;
     birch_demo::RainforestDensity hazardDensity = birch_demo::RainforestDensity::dense;
-    std::optional<TerrainQuality> terrainQuality;
+    StreamOverrides stream;
     std::optional<std::size_t> haze;
     bool nearOnly{}, ridgeView{}, vistaOverlook{}, vistaFlightBenchmark{};
     int frames{};

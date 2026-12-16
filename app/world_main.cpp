@@ -51,16 +51,9 @@ int play_world(app::HostOptions options) {
     app::WorldPreferences defaults;
     app::PreferencesStore preferences(profile.empty() ? profile : profile / "preferences.sqlite3", defaults);
     auto &selected = preferences.current;
-    if (options.terrainQuality) {
-        selected.quality = *options.terrainQuality;
-        if (scripted) {
-            selected.settings.renderDistance = app::terrainQualityDistance[app::quality_index(selected.quality)];
-            selected.settings.haze = app::quality_index(selected.quality);
-        }
-    }
+    options.stream.apply(selected.terrain);
     if (options.renderDistance) selected.settings.renderDistance = *options.renderDistance;
     if (options.haze) selected.settings.haze = *options.haze;
-    if (options.streamWorkers) selected.workerChoice = static_cast<std::size_t>(*options.streamWorkers);
     if (options.audioMono) selected.settings.sound.mono = true;
     if (paths.development)
         app::load_development_hud_font(paths.assets);
@@ -75,7 +68,7 @@ int play_world(app::HostOptions options) {
     renderer.set_voxel_texture_files(birch_demo::voxel_texture_files(paths.assets));
     if (options.captureMenu == "picker") {
         app::draw_picker(renderer, app::menu_layout(renderer, app::pickerRows, app::realmStep),
-                         selected.quality, selected.workerChoice);
+                         selected.terrain);
         renderer.capture(options.capture);
         return 0;
     }
@@ -180,8 +173,7 @@ int main(int argc, char *argv[]) {
                    "--laboratory | --hazardous | --dangerous | "
                    "--gullrock-light | --rainwatch-bend] [--replay | "
                    "--sprint-replay | --tour] [--frames N] [--weather-second 0-480] "
-                   "[--terrain-quality standard|high|ultra] [--haze normal|light|clear|off] "
-                   "[--detail-radius 2-8] [--stream-workers 2-16] [--upload-mib 1-8] "
+                   "[--haze normal|light|clear|off] " << app::streamHelp <<
                    "[--view-distance METRES] [--distant-lod alpha|fine|stepped|relief] "
                    "[--vista-flight-benchmark] "
                    "[--near-only] [--ridge-view | --vista-overlook] "

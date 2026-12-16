@@ -817,7 +817,7 @@ void atmosphere_contract(Renderer &renderer, const std::filesystem::path &output
 void vista_deck_contract(Renderer &renderer, const std::filesystem::path &output) {
     WorldRenderFixture sink(renderer);
     auto config = birch_demo::demo_streaming_config(WorldMode::mountainVista);
-    config.radii.prefetch = app::terrainDetailRadii[0];
+    config.radii.prefetch = app::streamPresets.front().values.radius;
     config.radii.retain = config.radii.prefetch + 2;
     config.spawn_visual_radius = config.radii.prefetch;
     // Match the lowest native graphics preset rather than the provider-only

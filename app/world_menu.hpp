@@ -174,7 +174,7 @@ inline constexpr std::array settingKeys{
 static_assert(settingKeys.size() == setting_rows(true, true));
 
 inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
-                        TerrainQuality quality = TerrainQuality::standard, std::size_t workerChoice = 0,
+                        StreamSettings stream = streamPresets.front().values,
                         int focused = -1) {
     auto ui = make_world_ui();
     menu_panel(ui, layout, "Choose a world", "");
@@ -185,11 +185,11 @@ inline void draw_picker(Renderer &renderer, const MenuLayout &layout,
                  std::to_string(realmModes[i].shortcut), {}, realmModes[i].detail,
                  hovered == static_cast<int>(i) || focused == static_cast<int>(i), i == 0);
     menu_row(ui, layout, qualityPickerRow, "Terrain quality", "Q",
-             std::string(terrainQualityNames[quality_index(quality)]),
-             "More detailed terrain, longer sightlines", hovered == qualityPickerRow ||
+             std::string(stream_name(stream)),
+             "Edit individual values with P while paused", hovered == qualityPickerRow ||
                  focused == qualityPickerRow);
     menu_row(ui, layout, workerPickerRow, "Terrain workers", "W",
-             workerChoice ? std::to_string(workerChoice) : "Auto",
+             stream.workers ? std::to_string(stream.workers) : "Auto",
              "CPU cores for terrain builds", hovered == workerPickerRow ||
                  focused == workerPickerRow);
     menu_text(ui, layout, 22, MenuLayout::header + static_cast<float>(pickerRows) * realmStep + 8,
@@ -208,8 +208,7 @@ inline void draw_loading(Renderer &renderer, std::string_view title, std::string
 
 inline std::optional<DemoWorldChoice> choose_mode(Renderer &renderer, PreferencesStore &preferences,
                                             WorldGamepad &gamepad) {
-    auto &quality = preferences.current.quality;
-    auto &workerChoice = preferences.current.workerChoice;
+    auto &stream = preferences.current.terrain;
     constexpr int rows = pickerRows;
     int focused = 0;
     while (true) {
@@ -244,14 +243,12 @@ inline std::optional<DemoWorldChoice> choose_mode(Renderer &renderer, Preference
             }
             const auto before = preferences.current;
             if (index == qualityPickerRow) {
-                quality = static_cast<TerrainQuality>((quality_index(quality) + 1) %
-                                                      terrainQualityNames.size());
+                stream = cycle_preset(stream, 1);
                 focused = index;
             } else if (index == workerPickerRow) {
-                const auto it = std::find(terrainWorkerChoices.begin(), terrainWorkerChoices.end(),
-                                          workerChoice);
-                const auto next = static_cast<std::size_t>(it - terrainWorkerChoices.begin()) + 1;
-                workerChoice = terrainWorkerChoices[next % terrainWorkerChoices.size()];
+                constexpr std::array choices{0, 2, 4, 8, 12, 16};
+                const auto next = std::upper_bound(choices.begin(), choices.end(), stream.workers);
+                stream.workers = next == choices.end() ? 0 : *next;
                 focused = index;
             } else if (index >= 0 && index < qualityPickerRow) {
                 return realmModes[static_cast<std::size_t>(index)];
@@ -259,7 +256,7 @@ inline std::optional<DemoWorldChoice> choose_mode(Renderer &renderer, Preference
             if (index == qualityPickerRow || index == workerPickerRow)
                 preferences.persist_changes(before);
         }
-        draw_picker(renderer, layout, quality, workerChoice, focused);
+        draw_picker(renderer, layout, stream, focused);
         SDL_Delay(16);
     }
 }
@@ -616,6 +613,8 @@ inline PauseInput page_input(SettingEditor &editor, const Renderer &renderer, Wo
     if (action == resetRow) {
         editor.resetPending = true;
         editor.returnChoice = 0;
+    } else if (action == streamRow) {
+        return {true, SDL_SCANCODE_P};
     } else if (action == windowModeRow) {
         return {true, SDL_SCANCODE_F10};
     } else if (action == walkingBobRow) {
@@ -906,9 +905,10 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     if (nav.enabled)
         row(walkingBobRow, "Walking bob", "W", std::string(walkingBobNames[static_cast<std::size_t>(settings.walkingBob)]), true);
 
+    if (nav.enabled && nav.offerStreaming) row(streamRow, "Terrain streaming", "P", "Edit...");
     std::string hint = title == mode_name(WorldMode::mini)
                            ? "Mini stays four columns"
-                           : "Distant terrain only; collision stays nearby";
+                           : nav.offerStreaming ? "P   Terrain streaming   /   Next world load" : "Fixed terrain window";
     if (nav.enabled) {
         hint = "Left / Right switch columns    Enter selects    Esc goes back";
         if (nav.page == 1)

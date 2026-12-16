@@ -27,6 +27,7 @@
 #include "../../app/instance_loading.hpp"
 #include "../../app/world_host.hpp"
 #include "../../app/world_menu.hpp"
+#include "../../app/stream_menu.hpp"
 #ifdef BIRCH_ALPHA_CONSOLE
 #include "../../app/alpha_console.hpp"
 #include "report_delivery.hpp"
@@ -188,6 +189,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         throw std::invalid_argument("Cavern preview requires an offscreen --frames run");
     bool menuCapture = options.captureMenu == "title" || options.captureMenu == "pause" ||
                        options.captureMenu == "graphics" || options.captureMenu == "motion" ||
+                       options.captureMenu == "streaming" ||
                        options.captureMenu == "pause-online" ||
                        options.captureMenu == "controls" || options.captureMenu == "sensitivity" ||
                        options.captureMenu == "class" || options.captureMenu == "dungeon-test" ||
@@ -223,16 +225,9 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     app::PreferencesStore preferences(profile.empty() ? profile : profile / "preferences.sqlite3", defaults);
     auto &selected = preferences.current;
     if (previewSize) selected.settings.window = *previewSize;
-    if (options.terrainQuality) {
-        selected.quality = *options.terrainQuality;
-        if (scripted) {
-            selected.settings.renderDistance = app::terrainQualityDistance[app::quality_index(selected.quality)];
-            selected.settings.haze = app::quality_index(selected.quality);
-        }
-    }
+    options.stream.apply(selected.terrain);
     if (options.renderDistance) selected.settings.renderDistance = *options.renderDistance;
     if (options.haze) selected.settings.haze = *options.haze;
-    if (options.streamWorkers) selected.workerChoice = static_cast<std::size_t>(*options.streamWorkers);
     if (options.audioMono) selected.settings.sound.mono = true;
     if (paths.development)
         app::load_development_hud_font(paths.assets);
@@ -371,12 +366,19 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
             auto ui = app::make_world_ui();
             app::SettingEditor editor;
             editor.group_settings(renderer, options.captureMenu == "pause-online", true);
+            editor.pages.offerStreaming = true;
             if (options.captureMenu == "graphics") editor.pages.reveal(app::antialiasingRow);
             if (options.captureMenu == "motion") editor.pages.reveal(app::walkingBobRow);
             if (options.captureMenu == "sensitivity")
                 editor.open_choice(app::mouseSensitivityRow, renderer, selected.settings, selected.fov);
-            app::draw_settings(ui, renderer, "Dangerous Cavern", {}, selected.settings, editor,
-                               selected.fov, false, 0, true, true);
+            if (options.captureMenu == "streaming") {
+                app::StreamMenu streaming;
+                streaming.open(selected.terrain);
+                streaming.draw(ui, renderer);
+            } else {
+                app::draw_settings(ui, renderer, "Dangerous Cavern", {}, selected.settings, editor,
+                                   selected.fov, false, 0, true, true);
+            }
             renderer.draw({{0, 0, 0}, {0, 0, 1}, 78.F, 48.F}, {}, ui);
         }
         renderer.capture(options.capture);
@@ -1009,9 +1011,9 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout << "dangerous_cavern [--profile DIRECTORY] [--audio-off] "
+            std::cout << "dangerous_cavern [--profile DIRECTORY] [--audio-off] [--view-distance METRES] " << birch::app::streamHelp <<
                          "[--frames N --cavern-preview nell|nell-offer|nell-accept|nell-journal|ned-north|ned-south|warm-iron|loot|loot-coins|loot-all|loot-bag|loot-delete [--preview-size WIDTHxHEIGHT] --capture FILE] "
-                         "[--capture-menu title|class|dungeon-test|strange-set|credits|bag|bag-potion|bag-delete|stats|journal|shop|feedback|loading|loading-brook|loading-dimension|pause|pause-online|graphics|motion|controls|sensitivity|join|party|mismatch --capture FILE] "
+                         "[--capture-menu title|class|dungeon-test|strange-set|credits|bag|bag-potion|bag-delete|stats|journal|shop|feedback|loading|loading-brook|loading-dimension|pause|pause-online|graphics|streaming|motion|controls|sensitivity|join|party|mismatch --capture FILE] "
                          "[--distant-lod alpha|fine|stepped|relief] [--frames N --capture FILE [--still] [--still-hour H] [--still-camera X Y Z TX TY TZ FOV] --cavern-preview town|arrival-wheel|arrival-hill|arrival-dock|landing|landing-night|landing-bridge|landing-pixel|brook|brook-rain|woods|marsh|flume|bell|tarn-ice|gullrock-approach|gullrock|gullrock-storm|snowcap|snowcap-storm|rogues-den|woods-night|valley|trail-walk|mouth|interior|ridge|swallow|flutes|fishery|bow-aim|bullseye|level-up|old-knock|cathedral|cathedral-pool|cabin|grotto|mill|prospect|whalefall|hanging-wood|iron-rail|matter|flux-bomb|flux-burst|tarn|upfall|dungeon-test-upfall|strange-dimension|strange-passage|strange-pool|strange-grove|strange-spires] [--dimension-seed N]\n";
 #ifdef _WIN32
             std::cout << "Choose Multiplayer and sign in with Discord to join the configured server.\n";

@@ -30,6 +30,43 @@ std::size_t fill(ChunkStreamer &stream) {
     return loaded;
 }
 
+void groupedDemand() {
+    constexpr WorldBounds signedBounds{{-4096, 0, -4096}, {4096, 512, 4096}};
+    ChunkStreamer region(signedBounds, {1, 12, 16, 256});
+    (void)region.moveObserver({-1, 1, 0});
+    const auto window = region.prefetch_window();
+    check(window && window->min == ColumnCoord{-16, -12} && window->max == ColumnCoord{12, 16},
+          "align negative coordinates to the containing region");
+    const auto center = region.takeRequest();
+    check(center && center->column == ColumnCoord{-1, 0}, "ready column wins over region origin");
+    (void)region.moveObserver({-200, 1, 193});
+    check(region.accepts(*center), "issued ticket survives a move within a region");
+    const auto next = region.takeRequest();
+    check(next && next->column == ColumnCoord{-4, 3}, "ready ring tracks the observer inside a region");
+    region.abandon(*next);
+    region.abandon(*center);
+    check(fill(region) == 784, "region plus radius");
+    check(region.defer_optional({-1, 0}, 1), "shed optional column under pressure");
+    (void)region.moveObserver({-1, 1, 0});
+    check(fill(region) == 1, "restore a previously shed column when collision requires it");
+    check(region.defer_optional({-4, 2}, 1), "warmup candidate can be shed");
+    (void)region.moveObserver({-2, 1, 64}, {}, 4);
+    check(fill(region) == 1, "spawn inside same region recovers warmup demand");
+    (void)region.moveObserver({0, 1, -1});
+    check(fill(region) == 208, "diagonal crosses two region edges");
+    check(region.moveObserver({-1, 1, 0}).empty() && fill(region) == 0, "no diagonal backtrack churn");
+    ChunkStreamer world({{0, 0, 0}, {2880, 576, 2880}}, {1, 44, 50, 256});
+    (void)world.moveObserver({0, 0, 0});
+    check(fill(world) == 2025, "bounded whole-world demand");
+    check(world.moveObserver({2879, 0, 2879}).empty() && !world.takeRequest(), "opposite clipped corner");
+    for (auto invalid : {StreamRadii{1, 4, 6, 96}, StreamRadii{1, 64, 73, 256}}) {
+        bool rejected = false;
+        try { ChunkStreamer bad(bounds, invalid); }
+        catch (const std::invalid_argument &) { rejected = true; }
+        check(rejected, "reject invalid region configuration");
+    }
+}
+
 void demandCounts() {
     ChunkStreamer axis(bounds);
     check(axis.moveObserver(crossroads).empty() && axis.pendingCount() == 81, "initial square");
@@ -164,6 +201,7 @@ void gardenRoundTrip() {
 } // namespace
 
 int main() {
+    groupedDemand();
     demandCounts();
     lateResults();
     inFlightColumnsSurviveABacktrack();

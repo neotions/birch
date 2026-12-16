@@ -1,4 +1,5 @@
 #include "../../app/graphics_lab.hpp"
+#include "../../app/performance_hud.hpp"
 #include "../../app/world_gamepad.hpp"
 #include "../shared/identity/account_join.hpp"
 #include "../shared/identity/discord_oauth.hpp"
@@ -38,6 +39,8 @@ using Key = SDL_Scancode;
 class Controls {
   public:
     PauseMenu menu;
+    bool diagnostics{};
+    stock::MetricHistory frames, speed;
     stock::WorldGamepad *pad{};
     void physical(Key code, bool down, Game &game, Sound &sound) {
         // The deployment picker is a menu with fixed numbered choices.
@@ -271,6 +274,11 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
         if (!controls.paused() && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
             (event.key.scancode == SDL_SCANCODE_F6 || event.key.scancode == SDL_SCANCODE_F7)) {
             controls.menu.trace_key(event.key.scancode);
+            continue;
+        }
+        if (!controls.paused() && event.type == SDL_EVENT_KEY_DOWN &&
+            event.key.scancode == SDL_SCANCODE_F3 && !event.key.repeat) {
+            controls.diagnostics = !controls.diagnostics;
             continue;
         }
         if (lab && lab->event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
@@ -1609,6 +1617,23 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             ui.vertices.clear();
             controls.menu.draw(ui, renderer, prefs.current);
         } else if (!controls.paused()) {
+            controls.frames.add(static_cast<float>(elapsed * 1000));
+            controls.speed.add(length(pilot.velocity));
+            if (controls.diagnostics) {
+                const auto style = ui.text_style;
+                ui.text_style = birch::DrawList::TextStyle::personal;
+                const stock::DebugPanel panel{ui, 12, 45, 302};
+                panel.box(166);
+                panel.frames(controls.frames, elapsed * 1000);
+                char label[120]{};
+                std::snprintf(label, sizeof(label), "SPEED   %.1f m/s    /    0-100 m/s", double(length(pilot.velocity)));
+                panel.line(74, label, stock::debugMint);
+                panel.graph(92, controls.speed, 100.F, stock::debugMint);
+                std::snprintf(label, sizeof(label), "XYZ   %.1f  %.1f  %.1f     View %.0f m",
+                              double(pilot.feet.x), double(pilot.feet.y), double(pilot.feet.z), double(game.drawDistance));
+                panel.line(140, label);
+                ui.text_style = style;
+            }
             auto &currentSettings = prefs.current.settings;
             std::string read = stock::status_readouts(
                 currentSettings.showFps

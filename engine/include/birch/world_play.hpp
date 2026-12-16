@@ -167,6 +167,9 @@ struct WorldItemPickupView {
 // sample the current figures, but never advances or stores their simulation.
 class WorldPlay {
   public:
+    // Limit optional streaming to the retained plant capacity of this mount.
+    static StreamRadii fit_stream_radii(const WorldDefinition &, WorldBounds, StreamRadii,
+                                         std::size_t additionalPlantObservers);
     // Reserve plant handles for independent retained areas at startup. Overlapping
     // actor views may share the primary area, as in a single-camera world.
     explicit WorldPlay(WorldDefinition definition, ColumnVisuals *visuals = nullptr,
