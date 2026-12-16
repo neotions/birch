@@ -201,6 +201,7 @@ class Controls {
         input.right = static_cast<float>(held_[SDL_SCANCODE_D] - held_[SDL_SCANCODE_A]);
         input.lift = static_cast<float>(held_[SDL_SCANCODE_SPACE] - held_[SDL_SCANCODE_LCTRL]);
         input.sprint = held_[SDL_SCANCODE_LSHIFT];
+        input.slideHeld = held_[SDL_SCANCODE_C] || held_[SDL_SCANCODE_LCTRL];
         input.fire |= trigger_;
         input.focus = focusing;
         if (pad) {
@@ -211,6 +212,7 @@ class Controls {
                                         float(pad->held(SDL_GAMEPAD_BUTTON_EAST)),
                                     -1.F, 1.F);
             input.sprint |= pad->held(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+            input.slideHeld |= pad->held(SDL_GAMEPAD_BUTTON_EAST);
             input.fire |= pad->axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > .15F;
             input.focus |= pad->axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > .15F;
         }
@@ -770,11 +772,21 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
            "grapple steering");
     tap(SDL_SCANCODE_SPACE);
     tick();
+    expect(!game.player().hook.active && game.player().hook.charges() == 1 &&
+               game.player().velocity.y > 8.F,
+           "jump release or first grapple charge");
+    const auto again = course::anchors.front() - game.camera().eye;
+    mouse(std::atan2(again.x, -again.z), std::atan2(again.y, std::hypot(again.x, again.z)));
     tap(SDL_SCANCODE_E);
     tick();
-    expect(!game.player().hook.active && game.player().hook.cooldown &&
-               game.player().velocity.y > 8.F,
-           "jump release or grapple cooldown");
+    expect(game.player().hook.active && game.player().hook.charges() == 0,
+           "second latch during recharge");
+    tap(SDL_SCANCODE_E);
+    tick();
+    tap(SDL_SCANCODE_E);
+    tick();
+    expect(!game.player().hook.active && game.player().hook.cooldown > Hook::recharge,
+           "third latch before recharge");
     const auto feedback = [&](int slot, const std::string &name, int rounds = 1) {
         tap(SDL_SCANCODE_G);
         tick();
@@ -1349,6 +1361,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     solo.load_best(record.best());
     Sound sound(assets, true);
     stock::WorldGamepad controller(true);
+    bool wasSliding = false, wasBoosting = false;
     Controls controls;
     controls.pad = &controller;
     controls.menu.bindings.restore(prefs.current.keyBindings);
@@ -1573,6 +1586,16 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 accumulated -= stepSeconds;
             }
         }
+        const auto &pilot = game.player();
+        const bool feedback = !controls.paused() && pilot.armor > 0 &&
+                              pilot.chassis == Chassis::pilot;
+        if (feedback && !wasSliding && pilot.traversal.sliding &&
+            controller.held(SDL_GAMEPAD_BUTTON_EAST))
+            controller.rumble(14500, 6300, 65);
+        if (feedback && !wasBoosting && pilot.jetTicks && controller.held(SDL_GAMEPAD_BUTTON_SOUTH))
+            controller.rumble(8000, 12500, 55);
+        wasSliding = pilot.traversal.sliding;
+        wasBoosting = pilot.jetTicks != 0;
         auto camera = game.camera();
         camera.graphics = lab.resolve();
         scene.vertices.clear();

@@ -86,7 +86,7 @@ const Frame &frame(Chassis chassis);
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
     bool focus{}, fire{}, jump{}, sprint{}, reload{}, toggleCamera{}, restart{};
-    bool slide{}, grapple{}, lurch{};
+    bool slide{}, grapple{}, lurch{}, slideHeld{};
     int weapon = -1;
     float lift{};
     std::array<bool, 3> ability{};
@@ -98,11 +98,32 @@ struct PilotMotion {
     float chargedPlane{}, wallPlane{};
     int carryTicks{}, ledgeTicks{}, glideTicks{};
     float lean{}, stance{}, wallSpeed{};
+    bool landed{}, momentum{};
+    int slideBuffer{}, jumpBuffer{}, slideTicks{}, diveTicks{};
+    float slidePose{};
+
+    bool request_slide(bool grounded, bool pressed, bool held) {
+        // Count from the input edge to the first supported tick, inclusive of tick +8.
+        const bool request = grounded && (pressed || (landed && (held || slideBuffer > 0)));
+        slideBuffer = grounded ? 0 : pressed ? 8 : std::max(0, slideBuffer - 1);
+        return request;
+    }
 };
 struct Hook {
     static constexpr int recharge = 150, maxTicks = 90;
     Vec3 anchor{};
-    int active{}, cooldown{}, coast{};
+    // Debt in ticks. A second latch never restarts the first recharge.
+    static constexpr int capacity = 2 * recharge;
+    int active{}, cooldown{}, latchTick{};
+    float ropeLength{};
+    int charges() const { return (capacity - cooldown) / recharge; }
+    void latch(Vec3 point, float distance, int tick) {
+        anchor = point;
+        active = maxTicks;
+        cooldown += recharge;
+        ropeLength = distance;
+        latchTick = tick;
+    }
 };
 struct Award {
     int points{}, tick{};

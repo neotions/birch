@@ -252,6 +252,11 @@ if(BUILD_TESTING)
   target_link_libraries(identity_discord_tests PRIVATE birch_identity GTest::gtest_main)
   birch_target_options(identity_discord_tests)
   add_test(NAME identity_discord COMMAND identity_discord_tests)
+  add_executable(bittitan_motion_tests tests/bittitan_motion_tests.cpp)
+  target_include_directories(bittitan_motion_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/engine/include)
+  birch_target_options(bittitan_motion_tests)
+  add_test(NAME bittitan_motion COMMAND bittitan_motion_tests)
   add_executable(bittitan_coop_acceptance_tests tests/bittitan_coop_acceptance_tests.cpp
     games/bittitan/arena.cpp games/bittitan/city.cpp games/bittitan/game.cpp)
   target_include_directories(bittitan_coop_acceptance_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

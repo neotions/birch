@@ -949,7 +949,7 @@ void pilot_lens(DrawList &d, PilotSight sight, Vec3 at, float r, float ads, floa
 }
 
 void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, float bobScale,
-             float width, float height, float fov) {
+             float width, float height, float fov, Vec3 &socket) {
     // Hold the foreground rig at a comfortable eye distance through a deep pilot zoom.
     const float itemFov = std::max(fov, 60.F);
     const float focal = height * .5F / std::tan(itemFov * std::numbers::pi_v<float> / 360.F);
@@ -980,7 +980,10 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     };
     const float reloadArc = ease(reloadPhase * 5.F) * ease((1.F - reloadPhase) * 3.4F);
     const float tilt = reloadArc * (1.F - raise);
-    const float roll = tilt * .64F;
+    const float freeHand = (1.F - raise) * (1.F - reloadArc) * (p.equipTicks ? 0.F : 1.F);
+    const float slide = ease(p.traversal.slidePose) * freeHand;
+    const float motion = std::clamp(bobScale, 0.F, 1.F);
+    const float roll = tilt * .64F + slide * (.10F + .16F * motion);
     if (chassis == Chassis::pilot) {
         const float equipPhase =
             1.F - static_cast<float>(p.equipTicks) / pilot_gun(p.selected).equip;
@@ -1106,7 +1109,15 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         Vec3 palm = lerp(rest, loader, reach);
         palm.y -= .18F * 4.F * reach * (1.F - reach);
         palm.x -= .08F * 4.F * reach * (1.F - reach);
-        hand(palm, {-.10F, -.72F, .49F}, -1);
+        // The free hand braces low on a slide and reaches out on a latch.
+        // Keep equip, reload and the seated sight in charge of their own pose.
+        const float line = p.hook.active ? freeHand : 0.F;
+        palm = lerp(palm, {-.26F, -.37F, 1.03F}, slide);
+        palm = lerp(palm, {-.33F, -.20F, .84F}, line);
+        hand(palm, {-.10F - .34F * std::max(slide, line), -.72F, .49F}, -1);
+        const Vec3 cuff = palm + Vec3{-.060F, -.071F, -.077F};
+        if (p.hook.active)
+            brick(model, cuff + Vec3{0, .04F, 0}, {.112F, .04F, .064F}, {1.F, .68F, .03F, 1});
         // Keep the departing sight seated until the reticle hands back to the HUD.
         const float stow =
             (1.F - raise) *
@@ -1124,7 +1135,9 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             // the viewing axis only, so neither walk nor kick moves a sight off it.
             const float z = v.z - setback;
             const float x = v.x + std::lerp(.09F - .105F * (z - .75F), -railX, raise);
-            const float y = v.y + std::lerp(bob - .018F + kick * (z - .65F), -axisY, raise);
+            const float dip = p.jetTicks ? .055F * p.jetTicks / 13.F * motion * freeHand : 0.F;
+            const float y = v.y + std::lerp(bob - .018F + kick * (z - .65F), -axisY, raise)
+                            - .045F * slide - dip;
             const Vec3 q{x - railX, y + .40F, z};
             return Vec3{railX + q.x * c - q.y * s - tilt * .12F,
                         -.40F + q.y * c + q.x * s - stow * .42F + tilt * .06F, q.z + stow * .18F};
@@ -1142,6 +1155,11 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             // Clear the projected receiver before the glass becomes transparent.
             drop = lensRadius * ease(2.F * ads) / focal;
         }
+        // Undo the foreground FOV clamp so the world cable meets the cuff at zoom.
+        socket = pose(cuff + Vec3{0, .06F, 0});
+        socket.y -= drop * socket.z;
+        socket.z *= std::tan(itemFov * std::numbers::pi_v<float> / 360.F) /
+                    std::tan(fov * std::numbers::pi_v<float> / 360.F);
         for (auto &v : model.vertices) {
             v.position = pose(v.position);
             v.position.y -= drop * v.position.z;
@@ -1470,12 +1488,13 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
         const auto &hook = p.hook;
         const float top = foot - (g.gauntlet() ? 38.F : 76.F);
         birch::ui::hud_card(d, margin, top, 197, 35);
+        const auto count = std::to_string(hook.charges()) + "/2";
+        const auto label = hook.active ? "Release " + count
+                           : hook.charges() ? count
+                                            : decimal_tenth(hook.cooldown - Hook::recharge);
         birch::ui::draw_value_bar(d, margin + 11, top + 3, 175, keys.grapple + "   Grapple",
-                                  hook.active     ? "Release"
-                                  : hook.cooldown ? decimal_tenth(hook.cooldown)
-                                                  : "Ready",
-                                  float(Hook::recharge - hook.cooldown), float(Hook::recharge),
-                                  signal[0]);
+                                  label, float(Hook::capacity - hook.cooldown),
+                                  float(Hook::capacity), {1.F, .73F, .05F, 1});
     }
     if (spec.lurchCharges) {
         const bool jet = p.chassis == Chassis::aircraft;
@@ -1749,9 +1768,13 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             mech(scene, p.chassis, p.feet, p.hullYaw, p.gait, recoil, p.pitch + p.aimKick,
                  p.jumpPrep ? .7F : 0.F, false, p.yaw - p.hullYaw);
     }
-    if (p.armor > 0 && p.firstPerson && !selecting)
-        cockpit(foreground, game, recoil, gait, keys.bob, static_cast<float>(width),
-                static_cast<float>(height), camera.fov_deg);
+    Vec3 socket{-.33F, -.24F, .43F};
+    if (p.armor > 0 && p.firstPerson && !selecting) {
+        const bool running = !p.traversal.sliding && !p.airborne;
+        const float walk = p.chassis == Chassis::pilot && !running ? 0.F : gait;
+        cockpit(foreground, game, recoil, walk, keys.bob, static_cast<float>(width),
+                static_cast<float>(height), camera.fov_deg, socket);
+    }
     for (const auto &[id, other] : game.allies()) {
         if (other.armor <= 0 ||
             lengthSquared(other.feet - p.feet) > game.drawDistance * game.drawDistance)
@@ -1780,8 +1803,14 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         const auto end = pilot.hook.anchor;
         const Vec3 left{std::cos(pilot.yaw), 0, std::sin(pilot.yaw)};
         const auto forward = normalized(camera.target - camera.eye);
-        auto start = firstPerson ? camera.eye + forward * .43F + left * .33F + Vec3{0, -.24F, 0}
-                                 : pilot.feet + left * .31F + Vec3{0, 1.22F, 0};
+        const auto right = normalized(cross(Vec3{0, 1, 0}, forward));
+        const auto up = cross(forward, right);
+        const float bank = -pilot.traversal.lean;
+        const auto lateral = right * (socket.x * std::cos(bank) - socket.y * std::sin(bank)) +
+                             up * (socket.x * std::sin(bank) + socket.y * std::cos(bank));
+        auto start = firstPerson ? camera.eye + forward * socket.z + lateral
+                                 : pilot.feet + left * .31F +
+                                       Vec3{0, 1.22F - .54F * pilot.traversal.stance, 0};
         const float near = dot(start - camera.eye, forward);
         const float far = dot(end - camera.eye, forward);
         if (std::max(near, far) < .17F)
@@ -1791,15 +1820,31 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         const auto to = far < .17F ? lerp(start, end, (near - .17F) / (near - far)) : end;
         if (lengthSquared(start - to) < .001F)
             return;
-        strut(scene, start, to, .015F, .015F, signal[0], true);
+        constexpr Color sheath{.012F, .015F, .019F, 1}, yellow{1.F, .72F, .025F, 1};
+        strut(scene, start, to, .021F, .021F, sheath);
         const auto axis = normalized(to - start);
-        for (float offset = float(game.tick() % 8) * .15F; offset < length(to - start) - .15F;
-             offset += 1.2F)
-            strut(scene, start + axis * offset, start + axis * (offset + .14F), .027F, .027F, paper,
-                  true);
+        const auto across = normalized(cross(std::abs(axis.y) < .97F ? Vec3{0, 1, 0}
+                                                                    : Vec3{0, 0, 1}, axis));
+        // Anchor the wrap pattern to the hook, including when clipped at the near plane.
+        const float first = length(end - to), last = length(end - start);
+        for (int i = int(std::ceil(first / .24F)); i * .24F + .10F < last; ++i) {
+            const auto at = end - axis * (i * .24F + .02F);
+            const bool distant = lengthSquared(at - camera.eye) > 100.F;
+            if (distant && i % 4)
+                continue;
+            const float span = distant ? .32F : .072F;
+            if (i * .24F + span + .04F > last)
+                break;
+            const auto begin = scene.vertices.size();
+            strut(scene, at, at - axis * span, .024F, .024F, yellow, true);
+            for (auto j = begin; j < scene.vertices.size(); ++j) {
+                auto &pos = scene.vertices[j].position;
+                pos += axis * dot(pos - at, across);
+            }
+        }
         if (far > .38F) {
             brick(scene, end, {.26F, .26F, .26F}, iron);
-            brick(scene, end - axis * .14F, {.18F, .18F, .18F}, signal[0], true);
+            brick(scene, end - axis * .14F, {.18F, .18F, .18F}, yellow, true);
         }
     };
     tether(p, p.firstPerson);

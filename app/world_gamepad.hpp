@@ -77,6 +77,11 @@ class WorldGamepad {
     bool held(SDL_GamepadButton button) const {
         return gamepad_ && SDL_GetGamepadButton(gamepad_, button);
     }
+    void rumble(Uint16 low, Uint16 high, Uint32 milliseconds) const {
+        if (gamepad_ && SDL_GetBooleanProperty(SDL_GetGamepadProperties(gamepad_),
+                                               SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false))
+            SDL_RumbleGamepad(gamepad_, low, high, milliseconds);
+    }
     bool owns(SDL_JoystickID id) const {
         return gamepad_ && SDL_GetGamepadID(gamepad_) == id;
     }

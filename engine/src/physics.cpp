@@ -587,6 +587,9 @@ Vec3 CharacterMotor::velocity() const {
 bool CharacterMotor::grounded() const {
     return impl_->on_ground;
 }
+Vec3 CharacterMotor::ground_normal() const {
+    return grounded() ? birch_vec(impl_->character->GetGroundNormal()) : Vec3{};
+}
 bool CharacterMotor::sliding() const noexcept { return impl_->slide_remaining > 0.F; }
 bool CharacterMotor::lowered() const noexcept { return impl_->low; }
 float CharacterMotor::height() const noexcept { return impl_->height(); }
@@ -682,6 +685,8 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         throw std::invalid_argument("motor tick duration must be finite and in (0, 1/30] seconds");
     if (!finite3(input.direction))
         throw std::invalid_argument("motor direction must be finite");
+    if (medium.slide_acceleration && !(std::abs(*medium.slide_acceleration) <= 100.F))
+        throw std::invalid_argument("Invalid slide acceleration");
     auto &m = *impl_;
     const auto &c = m.config;
     JPH::Vec3 v = m.character->GetLinearVelocity();
@@ -713,14 +718,23 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         const float desired = c.max_speed * pace * medium.move_multiplier;
         const bool travel_allowed = medium.slide_allowed && !swimming;
         const bool wants_jump = m.buffer_remaining > 0.F;
-        const bool entering = travel_allowed && supported && !wants_jump && m.slide_armed &&
-            !m.low && input.slide_pressed && input.sprint && steering &&
+        const bool catching = medium.catch_slide && speed >= c.max_speed * s.entry_speed;
+        const bool boost = !catching && m.slide_armed && input.sprint && steering &&
             speed >= desired * s.entry_speed && speed <= desired + .08F &&
-            direction.Dot(horizontal) > speed * .28F && m.set_low(true);
+            direction.Dot(horizontal) > speed * .28F;
+        const bool request = travel_allowed && supported && !m.low && input.slide_pressed;
+        // A simultaneous catch and jump skips ground braking and the low pose.
+        // It still uses the ordinary jump and never grants an extra impulse.
+        if (request && catching && wants_jump) {
+            slide_path = true;
+            m.slide_armed = false;
+        }
+        const bool entering = request && !wants_jump && (catching || boost) && m.set_low(true);
         if (entering) {
             m.slide_armed = false;
             m.slide_remaining = s.duration;
-            horizontal *= s.entry_boost;
+            if (boost)
+                horizontal *= s.entry_boost;
         }
         if (m.slide_remaining > 0.F) {
             // Slide jump inherits the actual flat velocity, not a new sprint
@@ -729,13 +743,15 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
             if (!travel_allowed || !supported || speed < c.max_speed * s.stop_speed || wants_jump)
                 m.slide_remaining = 0.F;
             else {
-                m.slide_remaining = std::max(0.F, m.slide_remaining - dt);
+                if (!medium.sustain_slide)
+                    m.slide_remaining = std::max(0.F, m.slide_remaining - dt);
                 if (!entering) {
                     const auto heading = horizontal.NormalizedOr(JPH::Vec3::sZero());
                     const auto blend = steering ? std::min(1.F, s.steering * dt) : 0.F;
                     const auto aim = direction.NormalizedOr(heading);
                     const auto steered = (heading + (aim - heading) * blend).NormalizedOr(heading);
-                    horizontal = steered * std::max(0.F, speed - s.drag * dt);
+                    const float acceleration = medium.slide_acceleration.value_or(-s.drag);
+                    horizontal = steered * std::max(0.F, speed + acceleration * dt);
                 }
             }
         }
@@ -818,6 +834,25 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
                                 m.world.allocator);
     if (groundStep)
         m.finish_flat_step(oldPosition, horizontal, dt, paddedRadius);
+    if (slide_path && medium.slide_acceleration && !jumping && !m.character->IsSupported()) {
+        // At a crest the old normal can still be flat while the new contact
+        // is already below the lowered stair probe. Only follow a walkable
+        // descending plane that reaches back to the previous footprint.
+        const Vec3 feet = position();
+        const auto floor = m.queries.raycast(feet + Vec3{0, .025F, 0},
+                                             {0, -c.step_height - .025F, 0});
+        if (floor && floor->normal.y >= std::cos(JPH::DegreesToRadians(c.max_slope_deg))) {
+            const Vec3 old = birch_vec(JPH::Vec3(oldPosition));
+            const Vec3 travel{feet.x - old.x, 0.F, feet.z - old.z};
+            const float descent = dot(travel, floor->normal);
+            const float gap = dot(old - floor->position, floor->normal);
+            const float reach = paddedRadius * std::hypot(floor->normal.x, floor->normal.z);
+            if (descent > 0.F && gap <= reach + .025F)
+                m.character->StickToFloor(JPH::Vec3(0, -c.step_height, 0),
+                    m.world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
+                    m.world.system.GetDefaultLayerFilter(character_layer), {}, {}, m.world.allocator);
+        }
+    }
     bool rejected = false;
     if (guard.allows) {
         const Vec3 resolved = position();

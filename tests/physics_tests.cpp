@@ -383,6 +383,84 @@ void voxel_collision_materials_and_edits() {
     advance(motor, 120, {{1, 0, 0}, false});
     require(motor.position().x > 8, "removed collision section no longer blocks motion");
 }
+void slide_off_ledge() {
+    PhysicsWorld world;
+    require(world.set_section_mesh(box({-5, -1, -3}, {0, 0, 3})), "slide ledge");
+    require(world.set_section_mesh(box({0, -1, -3}, {5, -.38F, 3}, {1, 0, 0})), "lower floor");
+    CharacterMotor motor(world, MotorConfig{}, {-1, 0, 0}, SlideConfig{});
+    motor.add_impulse({22, 0, 0});
+    bool leftFloor = false;
+    for (int i = 0; i < 7; ++i) {
+        motor.fixed_step({.slide_pressed = i == 0}, 1.F / 60.F, {},
+                         {.catch_slide = true, .slide_acceleration = 0.F});
+        leftFloor |= !motor.grounded();
+    }
+    require(leftFloor && !motor.sliding(), "slide followed a ledge onto a lower floor");
+}
+
+void downhill_slide() {
+    constexpr float dt = 1.F / 60.F;
+    for (float rise : {14.11F, 21.61F}) {
+        PhysicsWorld world;
+        require(world.set_section_mesh(ramp(39.F, rise, {1, 0, 0})), "ramp fixture");
+        MotorConfig tune{};
+        tune.step_height = .45F;
+        CharacterMotor motor(world, tune, {30, rise * 30 / 39 + .5F, 0}, SlideConfig{});
+        for (int i = 0; i < 60 && !motor.grounded(); ++i)
+            motor.fixed_step({}, dt);
+        require(motor.grounded() && motor.ground_normal().x < -.3F, "walkable ramp normal");
+        motor.add_impulse({-22.F, 0, 0});
+        const float height = motor.position().y;
+        for (int tickIndex = 0; tickIndex <= 18; ++tickIndex) {
+            motor.fixed_step({.slide_pressed = tickIndex == 0}, dt, {},
+                             {.catch_slide = true, .sustain_slide = true, .slide_acceleration = 3.5F});
+            require(motor.sliding() && motor.grounded(), "lost downhill contact");
+        }
+        require(motor.position().y < height - 2.F && motor.velocity().x < -22.9F,
+                "steep slide did not descend and accelerate");
+        motor.fixed_step({.jump_pressed = true}, dt);
+        require(!motor.grounded() && motor.velocity().y > 1.F, "slope stuck on jump");
+    }
+}
+
+void catch_slide() {
+    PhysicsWorld world;
+    floor(world);
+    constexpr float dt = 1.F / 60.F;
+    const MotorConfig tune{};
+    const MotorInput request{.slide_pressed = true};
+    const MotorMedium carry{.catch_slide = true, .slide_acceleration = 3.5F};
+    CharacterMotor motor(world, tune, {0, 0, 0}, SlideConfig{});
+    motor.fixed_step(request, dt, {}, carry);
+    require(!motor.sliding(), "stationary catch rejected");
+    motor.add_impulse({22, 0, 0});
+    motor.fixed_step(request, dt, {}, carry);
+    require(motor.sliding() && motor.lowered(), "fast catch without sprint or steering");
+    near(motor.velocity().x, 22.F, .05F, "no free boost on catch");
+    const auto sample = motor.state();
+    for (int i = 0; i < 18; ++i)
+        motor.fixed_step(request, dt, {}, carry);
+    near(motor.velocity().x, 23.05F, .05F, "signed slide acceleration");
+    const auto end = motor.position();
+    require(motor.restore(sample), "restore fast slide");
+    for (int i = 0; i < 18; ++i)
+        motor.fixed_step(request, dt, {}, carry);
+    near(length(motor.position() - end), 0.F, .01F, "fast slide replay");
+    motor.fixed_step({.jump_pressed = true}, dt, {}, carry);
+    near(motor.velocity().x, 23.05F, .05F, "takeoff retained slide speed");
+    require(!motor.grounded() && !motor.sliding(), "jump ended slide");
+    require(motor.teleport({0, 0, 0}), "reset catch");
+    motor.add_impulse({22, 0, 0});
+    motor.fixed_step({.jump_pressed = true, .slide_pressed = true}, dt, {}, carry);
+    require(!motor.grounded() && !motor.lowered() && motor.velocity().y > 0.F,
+            "same-tick catch and jump");
+    near(motor.velocity().x, 22.F, .05F, "catch jump skipped braking and boost");
+    require(motor.teleport({0, 0, 0}), "reset ordinary slide");
+    motor.add_impulse({22, 0, 0});
+    motor.fixed_step({.direction = {1, 0, 0}, .sprint = true, .slide_pressed = true}, dt);
+    require(!motor.sliding(), "ordinary slide still rejects surplus speed");
+}
+
 void shared_slide() {
     PhysicsWorld world;
     floor(world);
@@ -527,6 +605,9 @@ int main() {
         voxel_collision_materials_and_edits();
         repeatability_and_invalid_values();
         shared_slide();
+        catch_slide();
+        downhill_slide();
+        slide_off_ledge();
         restore_replays_identically();
         std::cout << "physics tests passed: floor, acceleration, braking, jump, buffer, coyote, "
                      "seam, wall, step, slopes, ceiling, teleport, camera, revision, voxel "
