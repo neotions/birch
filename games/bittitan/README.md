@@ -81,19 +81,19 @@ After six seconds without damage your armor starts to recover. Defeated enemies 
 
 ### Flight and counterplay
 
-**Dart** takes off from the strip. Hold climb and throttle, then release climb to hold altitude. Cruise is 15 m/s, full throttle 48 m/s and brake 10 m/s. In Harbor the nose marker shows where the Sunbolt fires, even if the camera looks elsewhere. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds, refills in three seconds and briefly lifts the 200 m ceiling to 220 m. Dart's single flare recharges in five seconds.
+**Dart** takes off from the strip. Hold climb and throttle, then release climb to hold altitude. Cruise is 15 m/s, full throttle 48 m/s and brake 10 m/s. In Harbor the nose marker shows where the Sunbolt fires, even if the camera looks elsewhere. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds, refills in three seconds and briefly lifts the 270 m ceiling to 290 m. Dart's single flare recharges in five seconds.
 
 **Air locks.** Hold focus with Dart, Lynx or Sparrow until the lock completes. Dart follows the nose marker. Airborne player aircraft and Hornets are eligible. The lock takes 0.75 seconds, pauses briefly behind cover and never transfers progress to another actor. Dart can also use its first ability without a completed lock. Lynx's first ability and the pilot's Sparrow require a complete lock. Aircraft receive separate **Tracked** and **Incoming** warnings. A flare breaks tracking. A missed seeker cannot turn around for another pass.
 
 **Ground counters.** All four walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker are the main walker counters to Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct hit with the unguided Fuse rocket. Vector can punish Goliath below 90 m. Lynx can cloak for four seconds until it fires or use Overcharge to boost its next Longbow shot by 70%. In the air, Dart and Hornets can challenge Goliath above their own ceilings.
 
-**Hornets and Wasps.** Twelve Hornets patrol the skyline up to 160 m. Four flocks of twelve Wasps fly below 45 m and mark exposed ground players. They ignore aircraft, even low Goliaths. Each Wasp can be destroyed individually. Hit one to scatter the flock, break sight behind a roof or use Lynx's cloak to drop a mark.
+**Hornets and Wasps.** Twelve Hornets patrol the skyline up to 220 m. Four flocks of twelve Wasps fly below 45 m and mark exposed ground players. They ignore aircraft, even low Goliaths. Each Wasp can be destroyed individually. Hit one to scatter the flock, break sight behind a roof or use Lynx's cloak to drop a mark.
 
 **Metro Market relay.** Walk onto the ready pad near X −142, Z 0 to start an eight-second protected crossing. Ground players within its 24 m radius and below its 11 m height are safe from aircraft damage and Wasp marking. Ground combat continues inside. The pad takes 30 seconds to recover after the field closes.
 
 ### Goliath
 
-Goliath enters over the waterfront at an altitude of 175 m. Cruise is 12 m/s, full throttle 28 m/s and the ceiling is 250 m. Guns fire forward in manual flight.
+Goliath enters over the waterfront at an altitude of 260 m. Cruise is 12 m/s, full throttle 28 m/s and the ceiling is 350 m. Guns fire forward in manual flight.
 
 1. Release bank and altitude controls at 90 m or higher, then press **3** to enter orbit. The HUD shows the district selected by your position, Pier Park or Union Stadium. If the circle is blocked, climb or reposition. The aircraft steers onto the route and switches to the side camera. Press 3 again, bank or change altitude to resume manual control.
 2. **Watch a point or follow a Titan.** In orbit, press F near visible Titans or Hornets to follow one. Q cycles through up to three candidates. With no candidate, F holds a visible terrain point. Press F again to release. Cover and the side camera's travel limits can break tracking. Individual pilots and Wasps stay out of the list.

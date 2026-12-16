@@ -2,7 +2,7 @@
 // for formation offsets, but each member has its own live Birch entity.
 namespace {
 constexpr std::array<Vec3, 4> hornetRoutes{
-    {{-144, 129, -80}, {362, 97, 75}, {-438, 112, -96}, {102, 143, -305}}};
+    {{-144, 189, -80}, {362, 157, 75}, {-438, 172, -96}, {102, 203, -305}}};
 constexpr std::array<Vec3, Drone::swarms> waspRoutes{
     {{-Arena::spacing, 9, 0}, {380, 10, 76}, {0, 12, 2 * Arena::spacing}, {-423, 12, 0}}};
 constexpr int waspPeriod = 1200;
@@ -170,7 +170,7 @@ void Game::update_drones() {
         if ((tick_ + d.slot) % 6 == 0) {
             if (d.hornet) {
                 auto goal = hornet_route(d.slot, tick_ + 27);
-                float nearest = 210.F * 210.F;
+                float nearest = 255.F * 255.F;
                 const Player *target = nullptr;
                 for (const auto &[actor, slot] : squad_) {
                     const auto &p = slot.player;

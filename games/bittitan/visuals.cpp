@@ -2051,7 +2051,9 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     }
     for (const auto &d : game.deaths()) {
         if (lengthSquared(d.feet - camera.eye) >
-            (is_aircraft(d.chassis) ? camera.far_distance * camera.far_distance : 240.F * 240.F))
+            (is_aircraft(d.chassis) || is_aircraft(p.chassis)
+                 ? camera.far_distance * camera.far_distance
+                 : 240.F * 240.F))
             continue;
         if (d.explosion)
             detonate(scene, translucent, camera.eye, d);

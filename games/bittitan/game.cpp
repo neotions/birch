@@ -351,11 +351,11 @@ void Game::reset_player(Chassis chassis, Vec3 spawn) {
     player_.flight.position = player_.feet + Vec3{0, 1.1F, 0};
     if (chassis == Chassis::goliath) {
         // Stagger the five possible entries along the waterfront, clear of the runway.
-        player_.flight.position = {-500.F, 175.F, 100.F + spawn.x * 6.F};
+        player_.flight.position = {-500.F, flight::gunshipEntry, 100.F + spawn.x * 6.F};
         player_.feet = player_.flight.position - Vec3{0, 1.1F, 0};
         player_.flight.grounded = false;
         player_.airborne = true;
-        player_.cruiseHeight = 175.F;
+        player_.cruiseHeight = player_.flight.position.y;
         player_.cruiseSpeed = spec.speed;
         player_.velocity = player_.flight.velocity = {0, 0, -spec.speed};
     }
@@ -844,15 +844,17 @@ void Game::fire(unsigned slot) {
     }
     const auto view = camera();
     const bool dart = basin() && player_.chassis == Chassis::aircraft;
-    // Only the dedicated long-range chassis has effortless high-altitude reach.
+    // Extend upward shots for the new flight ceilings. Keep level shots at
+    // their previous range so this does not rebalance street engagements.
+    const float elevation = std::max(0.F, std::sin(player_.pitch));
     const float range = !basin()                 ? reach
                         : weapon.kind == longbow ? 510.F
-                        : weapon.kind == shell   ? 345.F
+                        : weapon.kind == shell   ? 345.F + 60.F * elevation
                         : weapon.kind == rocket || weapon.kind == bomb || weapon.kind == seeker
                             ? 480.F
                         : dart                              ? 350.F
                         : player_.chassis == Chassis::pilot ? reach
-                                                            : 215.F;
+                                                            : 215.F + 100.F * elevation;
     const Vec3 crosshair =
         trace(view.eye, view.eye + normalized(view.target - view.eye) * range).point;
     const Vec3 axis =
@@ -1941,7 +1943,8 @@ void Game::advance_player(const Input &input) {
     if (player_.chassis == Chassis::lynx && (input.weapon == 0 || input.weapon == 1))
         player_.selected = input.weapon;
     player_.yaw = std::remainder(player_.yaw - input.yawDelta, 2.F * std::numbers::pi_v<float>);
-    player_.pitch = std::clamp(player_.pitch + input.pitchDelta, -1.35F, 1.35F);
+    const float pitchMin = player_.orbit ? flight::orbitPitchMin : -1.35F;
+    player_.pitch = std::clamp(player_.pitch + input.pitchDelta, pitchMin, 1.35F);
     const bool onFoot = player_.chassis == Chassis::pilot;
     if (input.toggleCamera)
         player_.firstPerson = !player_.firstPerson;

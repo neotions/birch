@@ -12,7 +12,7 @@ struct Drone {
     bool hornet{};
     int slot{};
     float ceiling() const {
-        return hornet ? 160.F : 45.F;
+        return hornet ? 220.F : 45.F;
     }
     float radius() const {
         return hornet ? 1.65F : .44F;

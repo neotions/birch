@@ -8,13 +8,15 @@ void check_flight(Game &host) {
     host.add_member(1);
     host.exchange(seat);
     auto &p = host.player_;
+    if (p.flight.position.y != 260.F || p.cruiseHeight != p.flight.position.y)
+        throw std::runtime_error("Goliath entry altitude");
     for (bool waterfront : {true, false}) {
         if (!waterfront) {
-            // Approach Union Stadium from its eastern side at cruise altitude.
-            p.flight.position = {492.F, 175.F, Arena::spacing * .5F};
+            // Approach Union Stadium from its eastern side at the flight ceiling.
+            p.flight.position = {492.F, flight::goliath.ceiling, Arena::spacing * .5F};
             p.flight.heading = p.flight.pitch = p.flight.bank = 0;
             p.flight.velocity = {0, 0, -12};
-            p.cruiseHeight = 175;
+            p.cruiseHeight = p.flight.position.y;
         }
         host.advance_player({.ability = {false, false, true}});
         if (!p.orbit || (p.orbitCenter.x < 0) != waterfront)

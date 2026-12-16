@@ -1,4 +1,5 @@
 #include "games/bittitan/basin.hpp"
+#include "games/bittitan/harbor_flight.hpp"
 
 #include <iostream>
 
@@ -155,10 +156,33 @@ bool airspace_checks() {
            "high Goliath ground counters");
     ship.flight.position.y = 89.F;
     expect(trade(Chassis::light, 0, true) > 0, "low Goliath should be vulnerable");
-    deploy(1, Chassis::aircraft);
-    ship.flight.position.y = 175.F;
+    // Exercise actual travel and drop, not just the damage rules. Hold both
+    // players still above the open runway while the host resolves the shot.
+    const auto can_reach = [&](Chassis walker, Chassis target, float height) {
+        deploy(1, target);
+        ship.flight.position = {0, height, -72};
+        ship.feet = ship.flight.position - Vec3{0, 1.1F, 0};
+        ship.flight.grounded = false;
+        deploy(2, walker);
+        game.exchange(victim);
+        game.player_.firstPerson = true;
+        auto delta = ship.flight.position - game.camera().eye;
+        game.player_.pitch = std::atan2(delta.y, -delta.z);
+        if (walker == Chassis::heavy)
+            game.player_.pitch += .013F; // Slag has more drop than the other primaries.
+        game.fire(0);
+        game.exchange(victim);
+        for (int tick = 0; tick < 35; ++tick) {
+            game.advance_rounds();
+            game.age_effects();
+        }
+        return ship.armor < frame(target).armor;
+    };
     for (auto walker : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx})
-        expect(trade(walker, 0, true) > 0, "walker vs Dart");
+        expect(can_reach(walker, Chassis::aircraft, flight::dart.ceiling), "walker vs high Dart");
+    for (auto walker : {Chassis::heavy, Chassis::lynx})
+        expect(can_reach(walker, Chassis::goliath, flight::goliath.ceiling),
+               "walker vs high Goliath");
 
     // A new lifetime must not inherit a lock. Goliath at altitude is still
     // eligible for both Lynx and Sparrow. The pilot must acquire before firing.
@@ -175,7 +199,7 @@ bool airspace_checks() {
             game.fire(0);
             expect(game.projectiles_.empty() && p.ammo == 1, "unlocked Sparrow");
         }
-        ship.flight.position = {0, 125, -24};
+        ship.flight.position = {0, flight::goliath.ceiling, -72};
         ship.feet = ship.flight.position - Vec3{0, 1.1F, 0};
         auto delta = ship.flight.position - game.camera().eye;
         p.pitch = std::atan2(delta.y, -delta.z);

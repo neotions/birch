@@ -11,8 +11,10 @@ struct Profile {
     float throttle, brake, climb, ceiling, response, turnScale;
     float deckClearance, wingClearance, chaseDistance;
 };
-inline constexpr Profile dart{48, 10, 18, 200, .044F, 1.F, 1.2F, 5, 16};
-inline constexpr Profile goliath{28, 8, 12, 250, .021F, .4F, 3, 14, 34};
+inline constexpr Profile dart{48, 10, 18, 270, .044F, 1.F, 1.2F, 5, 16};
+inline constexpr Profile goliath{28, 8, 12, 350, .021F, .4F, 3, 14, 34};
+inline constexpr float gunshipEntry = 260.F;
+inline constexpr float orbitPitchMin = -1.47F;
 inline constexpr float orbitRadius = 112.F;
 inline constexpr float orbitFloor = 90.F;
 inline constexpr float halfPi = std::numbers::pi_v<float> * .5F;
@@ -104,7 +106,7 @@ inline void side_camera(Player &p, float turn) {
         const auto to = p.lockPoint - side_mount(p);
         const float desired = std::atan2(to.x, -to.z);
         const float pitch = std::atan2(to.y, std::hypot(to.x, to.z));
-        if (std::abs(wrap(desired - base)) > traverse || pitch < -1.35F || pitch > .22F) {
+        if (std::abs(wrap(desired - base)) > traverse || pitch < orbitPitchMin || pitch > .22F) {
             p.tracking = p.targetCount = 0;
         } else {
             p.yaw = desired;
@@ -112,7 +114,7 @@ inline void side_camera(Player &p, float turn) {
         }
     }
     p.yaw = wrap(base + std::clamp(wrap(p.yaw - base), -traverse, traverse));
-    p.pitch = std::clamp(p.pitch, -1.35F, .22F);
+    p.pitch = std::clamp(p.pitch, orbitPitchMin, .22F);
 }
 
 inline bool blocked(const Arena &arena, const birch::FlightState &state,
