@@ -75,7 +75,9 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
     else if (key == "render_metres") {
         if (const auto metres = WorldSettings::parseRenderDistance(text)) p.settings.renderDistance = *metres;
     } else if (key == "terrain_quality") {
-        if (const auto quality = parse_terrain_quality(text)) p.quality = *quality;
+        // Old databases store just the preset. Preserve the old Ultra footprint.
+        if (text == "ultra") p.terrain = {12, 2, 64, 2560, 0, 8, 16, 0, 12, 2000};
+        else if (const auto quality = parse_terrain_quality(text)) p.terrain = *quality;
     } else if (key == "haze") {
         const auto it = std::find(hazeKeys.begin(), hazeKeys.end(), text);
         if (it != hazeKeys.end()) p.settings.haze = static_cast<std::size_t>(it - hazeKeys.begin());
@@ -84,9 +86,19 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
                                   text == "unlimited" ? 0 : integer);
         if (it != WorldSettings::targets.end()) p.settings.target = static_cast<std::size_t>(it - WorldSettings::targets.begin());
     } else if (key == "terrain_workers") {
-        if (text == "auto") p.workerChoice = 0;
-        else if (integer > 0 && std::ranges::find(terrainWorkerChoices, static_cast<std::size_t>(integer)) != terrainWorkerChoices.end())
-            p.workerChoice = static_cast<std::size_t>(integer);
+        if (text == "auto") p.terrain.workers = 0;
+        else if (integer > 0 && integer <= 16) p.terrain.workers = integer;
+    } else if (key == "terrain_stream_v1") {
+        auto settings = p.terrain;
+        for (const auto &field : streamFields) {
+            const auto end = text.find(',');
+            if (end == text.npos) return;
+            const auto value = stream_number(field, text.substr(0, end));
+            if (!value) return;
+            settings.*field.member = *value;
+            text.remove_prefix(end + 1);
+        }
+        if (text.empty()) p.terrain = settings;
     } else if (key == "resolution") {
         if (const auto size = WorldSettings::parseSize(text)) p.settings.window = *size;
     }
@@ -95,6 +107,9 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
 
 PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
     const auto &s = p.settings;
+    std::string stream;
+    for (const auto &field : streamFields)
+        stream += std::to_string(p.terrain.*field.member) + ",";
     const auto number = [](auto value) { return std::to_string(value); };
     const auto percent = [](float value) { return std::to_string(std::lround(value * 100.F)); };
     const auto samples = s.antialiasing == Antialiasing::off ? 0
@@ -110,10 +125,9 @@ PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
             {"stick_sensitivity_percent", number(s.stickSensitivity)},
             {"master_percent", percent(s.sound.master)}, {"effects_percent", percent(s.sound.effects)},
             {"ambience_percent", percent(s.sound.ambience)}, {"fov_degrees", number(std::lround(p.fov))},
-            {"render_metres", number(s.renderDistance)}, {"terrain_quality", std::string(terrainQualityKeys.at(quality_index(p.quality)))},
+            {"render_metres", number(s.renderDistance)}, {"terrain_stream_v1", stream},
             {"haze", std::string(hazeKeys.at(s.haze))},
             {"fps_cap", s.target ? number(WorldSettings::targets.at(s.target)) : "unlimited"},
-            {"terrain_workers", p.workerChoice ? number(p.workerChoice) : "auto"},
             {"resolution", number(p.settings.window.width) + "x" + number(p.settings.window.height)}};
 }
 
@@ -150,7 +164,8 @@ PreferencesStore::PreferencesStore(const std::filesystem::path &database, WorldP
             throw std::runtime_error("unsupported preferences schema version " + std::to_string(version));
         }
         auto candidate = current;
-        const auto read = prepare(db_, "SELECT key,value FROM preferences");
+        const auto read = prepare(db_, "SELECT key,value FROM preferences "
+            "ORDER BY CASE key WHEN 'terrain_quality' THEN 0 WHEN 'terrain_workers' THEN 1 ELSE 2 END");
         int result{};
         while ((result = sqlite3_step(read.get())) == SQLITE_ROW)
             decode(candidate, column(read.get(), 0), column(read.get(), 1));

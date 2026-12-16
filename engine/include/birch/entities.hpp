@@ -157,9 +157,10 @@ struct NearbyResult {
 // Single simulation-owner thread; pointers from get() expire on spawn/destroy.
 class EntityRegistry {
   public:
+    static constexpr std::size_t maxCapacity = 65536;
     explicit EntityRegistry(std::size_t capacity = 4096, std::uint64_t hitSeed = 0)
         : capacity_(capacity), hitRandomState_(hitSeed) {
-        if (!capacity || capacity > 65536)
+        if (!capacity || capacity > maxCapacity)
             throw std::invalid_argument("entity capacity must be in [1,65536]");
         slots_.reserve(capacity);
         free_.reserve(capacity);

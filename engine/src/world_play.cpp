@@ -136,6 +136,23 @@ std::size_t scene_entity_capacity(const WorldDefinition &definition, WorldBounds
 }
 } // namespace
 
+StreamRadii WorldPlay::fit_stream_radii(const WorldDefinition &definition, WorldBounds bounds,
+                                        StreamRadii r, std::size_t observers) {
+    const auto fits = [&] {
+        return scene_entity_capacity(definition, bounds, r.retain + r.padding(), observers) <=
+               EntityRegistry::maxCapacity;
+    };
+    // Keep the requested retention margin where possible. Dense scenes can
+    // hit the entity limit well before either terrain byte limit.
+    while (!fits() && r.prefetch > r.ready) {
+        --r.prefetch;
+        --r.retain;
+    }
+    while (!fits() && r.retain > r.prefetch) --r.retain;
+    while (!fits() && r.regionCells > kColumnWidth) r.regionCells /= 2;
+    return r;
+}
+
 WorldPlay::WorldPlay(WorldDefinition definition, ColumnVisuals *visuals, ColumnRuntimeConfig config,
                      PlayerContent content, std::optional<WorldBounds> window, std::optional<SlideConfig> slide,
                      std::size_t additionalPlantObservers)
@@ -145,7 +162,7 @@ WorldPlay::WorldPlay(WorldDefinition definition, ColumnVisuals *visuals, ColumnR
       slideConfig_(slide), pendingSpawn_(definition_.spawn()),
       // terrain_ already validated the radius and mounted bounds.
       entities_(scene_entity_capacity(definition_, window.value_or(definition_.bounds()),
-                                      config.radii.retain, additionalPlantObservers)),
+                                      config.radii.retain + config.radii.padding(), additionalPlantObservers)),
       content_(std::move(content)), residentFigures_(definition_.residents().size()) {
     const auto residents = definition_.residents();
     for (std::size_t i = 0; i < residents.size(); ++i)

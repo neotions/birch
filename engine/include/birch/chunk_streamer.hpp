@@ -1,6 +1,9 @@
 #pragma once
 
 #include "birch/world.hpp"
+#include <map>
+#include <set>
+#include <tuple>
 
 namespace birch {
 
@@ -22,6 +25,10 @@ struct ColumnWindow {
 
 struct StreamRadii {
     int ready = 2, prefetch = 4, retain = 5;
+    // Horizontal demand granularity. Packs, tickets, edits and colliders still use kColumnWidth.
+    int regionCells = kColumnWidth;
+    static constexpr int maxRetain = 72;
+    [[nodiscard]] int padding() const noexcept { return regionCells / kColumnWidth - 1; }
 };
 
 struct ChunkRequest {
@@ -36,7 +43,8 @@ class ChunkStreamer {
   public:
     explicit ChunkStreamer(WorldBounds bounds, StreamRadii radii = {});
     static constexpr std::size_t maxAdditionalObservers = 10;
-    [[nodiscard]] std::vector<ColumnCoord> moveObserver(CellCoord cell, std::span<const ColumnCoord> additional = {});
+    [[nodiscard]] std::vector<ColumnCoord> moveObserver(CellCoord cell,
+        std::span<const ColumnCoord> additional = {}, int warmupRadius = 0);
     [[nodiscard]] std::int64_t distance(ColumnCoord column) const;
     [[nodiscard]] std::int64_t squared_distance(ColumnCoord column) const;
     [[nodiscard]] std::optional<ChunkRequest> takeRequest(std::span<const ColumnCoord> held = {});
@@ -54,18 +62,21 @@ class ChunkStreamer {
 
   private:
     struct Entry {
-        ColumnCoord column;
         std::uint64_t ticket{}; // Zero means queued, not submitted.
         bool resident{};
     };
     [[nodiscard]] bool valid(ColumnCoord column) const;
-    [[nodiscard]] const Entry *find(ColumnCoord column) const;
+    [[nodiscard]] ColumnWindow window(ColumnCoord observer, int radius) const noexcept;
+    [[nodiscard]] bool wanted(ColumnCoord key, int radius) const noexcept;
+    using Priority = std::tuple<bool, std::int64_t, ColumnCoord>;
+    [[nodiscard]] Priority priority(ColumnCoord key) const;
 
     ColumnCoord min_, max_;
     StreamRadii radii_;
     std::optional<ColumnCoord> observer_;
     std::vector<ColumnCoord> additional_;
-    std::vector<Entry> entries_;
+    std::map<ColumnCoord, Entry> entries_;
+    std::set<Priority> queued_;
     std::uint64_t nextTicket_ = 1;
 };
 

@@ -3,6 +3,8 @@
 #include "../app/player_panels.hpp"
 #include "../app/preferences.hpp"
 #include "../app/world_gamepad.hpp"
+#include "../app/stream_menu.hpp"
+#include "../app/performance_hud.hpp"
 #include "../app/world_hud.hpp"
 #include "../app/world_map.hpp"
 #include "../games/birch_demo/demo_world_play.hpp"
@@ -66,6 +68,50 @@ struct DisposableDatabase {
 };
 } // namespace
 
+TEST(ReleasePreferences, StreamEditsAreStagedUntilSave) {
+    StreamMenu menu;
+    auto settings = streamPresets[0].values;
+    menu.open(settings);
+    menu.key(SDL_SCANCODE_RIGHT, settings);
+    menu.key(SDL_SCANCODE_ESCAPE, settings);
+    EXPECT_EQ(settings, streamPresets[0].values);
+    menu.open(settings);
+    menu.key(SDL_SCANCODE_RIGHT, settings);
+    menu.key(SDL_SCANCODE_DOWN, settings);
+    menu.key(SDL_SCANCODE_RIGHT, settings);
+    for (std::size_t i = 0; i < streamFields.size(); ++i) menu.key(SDL_SCANCODE_DOWN, settings);
+    menu.key(SDL_SCANCODE_RETURN, settings);
+    EXPECT_FALSE(menu.active());
+    EXPECT_EQ(settings.radius, streamPresets[1].values.radius + 1);
+    EXPECT_EQ(settings.ramMiB, streamPresets[1].values.ramMiB);
+    EXPECT_EQ(stream_name(settings), "Custom");
+}
+
+TEST(ReleasePreferences, StreamSheetAndFrameGraphFitSmallAndWideDrawables) {
+    for (const auto size : {WorldSettings::Size{640, 360}, {1280, 720}, {1920, 1080}}) {
+        const float w = static_cast<float>(size.width), h = static_cast<float>(size.height);
+        for (const auto &preset : streamPresets) {
+            auto list = make_world_ui();
+            StreamMenu menu;
+            menu.open(preset.values);
+            menu.draw(list, w, h);
+            ASSERT_FALSE(list.vertices.empty());
+            MetricHistory frames;
+            for (int i = 0; i < 130; ++i) frames.add(static_cast<float>(i));
+            list.text_style = DrawList::TextStyle::personal;
+            const DebugPanel panel{list, 10, 40, 296};
+            panel.box(80);
+            panel.frames(frames, 129);
+            for (const auto &v : list.vertices) {
+                ASSERT_GE(v.position.x, 0.F);
+                ASSERT_GE(v.position.y, 0.F);
+                ASSERT_LE(v.position.x, w);
+                ASSERT_LE(v.position.y, h);
+            }
+        }
+    }
+}
+
 TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
     DisposableDatabase database{test_file("roundtrip")};
     {
@@ -88,8 +134,8 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         app.current.settings.window = {1600, 900};
         app.current.settings.sound.master = .25F;
         app.current.settings.sound.mono = true;
-        app.current.quality = TerrainQuality::high;
-        app.current.workerChoice = 4;
+        app.current.terrain = streamPresets[2].values;
+        app.current.terrain.workers = 4;
         app.persist_changes(before);
         ASSERT_TRUE(app.error().empty()) << app.error();
         app.current.settings.renderDistance = 2048; // Current-process CLI override.
@@ -117,8 +163,9 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         EXPECT_FLOAT_EQ(prefs.settings.sound.master, .25F);
         EXPECT_FLOAT_EQ(prefs.settings.sound.ambience, .50F);
         EXPECT_TRUE(prefs.settings.sound.mono);
-        EXPECT_EQ(prefs.quality, TerrainQuality::high);
-        EXPECT_EQ(prefs.workerChoice, 4u);
+        EXPECT_EQ(prefs.terrain.ramMiB, 16384);
+        EXPECT_EQ(prefs.terrain.cells, 256);
+        EXPECT_EQ(prefs.terrain.workers, 4);
         restarted.reset();
     }
     PreferencesStore reset(database.path);

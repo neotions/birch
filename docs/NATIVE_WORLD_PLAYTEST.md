@@ -27,7 +27,8 @@ world packs see [Development](DEVELOPMENT.md#birch-world-and-mini).
 | Number keys or mouse wheel | Select a hotbar slot; hold Left Alt to use the hotbar pointer |
 | M / B | Map / Bag where enabled |
 | Esc, then F8 | Pause, then return to the picker with confirmation; re-entry begins fresh |
-| F3, then F4 | Diagnostics, then toggle the sky outline of the prefetch window |
+| Esc, then P | Edit terrain presets and individual values for the next load |
+| F3, then F4 | Frame, streaming and queue graphs, then toggle the sky outline of the prefetch window |
 | F6 / F7 | Start or save trace / add a marker |
 | Backtick/tilde | Open the in-game console: `time set day` (08:00) or `time set night` (22:00) in worlds without fixed time |
 
@@ -118,9 +119,10 @@ entry point and uses the authored world path.
 
 Peaceful spans 8,192 × 8,192 × 256 cells. Mini covers four 64 × 64
 columns. Chunk storage and mesh sections stay 32³ and 16³ respectively,
-and voxels stay one third of a meter. The ready/prefetch/retain radii are
-1/4/6 in the native Standard preset and 1/12/14 in Ultra. The full detail window
-publishes before play starts. Finer distant terrain covers the next transition.
+and voxels stay one third of a meter. The [streaming controls](STREAMING_PRESETS.md)
+separate request width, visual radius, retention, warmup and budgets. Basic
+retains the original 1/4/6 policy. Larger profiles can continue streaming
+after the initial playable area is ready.
 The separate render-distance setting reaches 8,192 metres. Read the [expansion notes](WORLD_EXPANSION.md) for the new biome,
 structures and wild plants.
 

@@ -99,6 +99,12 @@ publishes first. These are targeted checks, not a full visual or pacing signoff.
 
 ## Shared terrain controls
 
+See [Terrain streaming and F3](STREAMING_PRESETS.md) for the current controls,
+migration and measurements. The 0.7.1 settings below describe the original
+captures.
+
+### Historical controls
+
 In the native world picker, **Q** cycles Terrain quality and **W** cycles
 Terrain workers. Both apply to the world you open next; changing worker count
 does not disturb a live world. **Esc** opens Render distance and Haze while

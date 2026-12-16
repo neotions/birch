@@ -44,6 +44,8 @@
 #include "world_hud.hpp"
 #include "held_click.hpp"
 #include "world_menu.hpp"
+#include "stream_menu.hpp"
+#include "performance_hud.hpp"
 #include "player_panels.hpp"
 #include "held_lab_combat_visual.hpp"
 #include "laboratory_capture.hpp"
@@ -163,21 +165,8 @@ Options parse_impl(int argc, char *argv[], bool validateDemoCaptureMenu,
             options.stillFov=angle;
         } else if (option == "--near-only")
             options.nearOnly = true;
-        else if (option == "--terrain-quality" && i + 1 < argc) {
-            const auto quality = app::parse_terrain_quality(argv[++i]);
-            if (!quality)
-                throw std::invalid_argument("--terrain-quality requires standard, high, or ultra");
-            options.terrainQuality = *quality;
-        } else if ((option == "--detail-radius" || option == "--stream-workers" ||
-                    option == "--upload-mib") && i + 1 < argc) {
-            const auto value = app::WorldSettings::number(argv[++i]);
-            const int minimum = option == "--upload-mib" ? 1 : 2;
-            const int maximum = option == "--stream-workers" ? 16 : 8;
-            if (value < minimum || value > maximum)
-                throw std::invalid_argument(std::string(option) + " is outside the supported range");
-            if (option == "--detail-radius") options.detailRadius = value;
-            else if (option == "--stream-workers") options.streamWorkers = value;
-            else options.uploadMiB = value;
+        else if (i + 1 < argc && options.stream.parse(option, argv[i + 1])) {
+            ++i;
         } else if (option == "--haze" && i + 1 < argc) {
             const std::string_view mode = argv[++i];
             if (mode == "normal") options.haze = 0;
@@ -481,114 +470,97 @@ void draw_streaming_window(DrawList &ui, ColumnWindow window, Vec3 eye, Vec3 aim
         for (const float x : {x0, x1}) segment({x,y-3.F,z}, {x,y+3.F,z}, .8F, tick);
 }
 
-class FrameHistory {
-  public:
-    void add(float ms) {
-        graph_[next_] = ms;
-        next_ = (next_ + 1) % graph_.size();
-    }
-    void draw(DrawList &ui, float x, float y, float width) const {
-        constexpr float height = 38.F, scale = .7F;
-        ui.rect(x, y + height - 16.7F * scale, width, 1, {.56F, .59F, .64F, .6F});
-        const auto stride = width / static_cast<float>(graph_.size());
-        for (std::size_t i = 0; i < graph_.size(); ++i) {
-            const auto ms = graph_[(next_ + i) % graph_.size()];
-            const auto h = std::min(ms * scale, height);
-            if (h > 0)
-                ui.rect(x + static_cast<float>(i) * stride, y + height - h, stride * .65F, h,
-                        ms <= 16.7F ? Color{.55F, .79F, .98F, .95F} : Color{.99F, .65F, .38F, 1});
-        }
-    }
-
-  private:
-    std::array<float, 120> graph_{};
-    std::size_t next_{};
+struct FrameHistory {
+    app::MetricHistory frames, jobs, pump;
 };
 
 void draw_diagnostic(DrawList &ui, const Renderer &renderer, const WorldPlay &play,
                      const ColumnRuntimeStats &stats, const FrameHistory &history,
                      const app::TraceFrameTiming &last, float ms,
                      const ColumnRuntimeConfig &tuning, int drawDistance, std::size_t farPatches,
-                     bool windowVisible, bool recording, bool mounted, const std::string &display) {
-    constexpr float left = 12.F, top = 45.F, gap = 8.F, pad = 12.F;
-    constexpr Color body{.87F, .90F, .94F, 1.F}, accent{.65F, .86F, 1.F, 1.F};
-    const auto w = static_cast<float>(renderer.width());
-    const auto h = static_cast<float>(renderer.height());
-    const bool columns = w >= 760.F || h < 620.F;
-    const float cardW = std::max(80.F, std::min(330.F, columns ? (w - 2 * left - gap) * .5F : w - 2 * left));
-    const float right = columns ? left + cardW + gap : left;
-    const float letter = std::min(1.24F, cardW / 252.F);
-    const auto card = [&](float x, float y, float height, std::string_view title) {
-        app::hud_card(ui, x, y, cardW, height);
-        ui.text(x + pad, y + 10.F, std::string(title), 1.36F * letter, accent);
+                     bool windowVisible, bool recording, bool mounted, const std::string &display,
+                     Vec3 feet, std::string_view preset) {
+    using namespace app;
+    const auto w = static_cast<float>(renderer.width()), h = static_cast<float>(renderer.height());
+    const float width = std::min(332.F, (w - 48.F) * .5F);
+    const float scale = std::clamp((h - 122.F) / 355.F, .72F, 1.12F);
+    DebugPanel left{ui, 10, 40, width, scale}, right{ui, w - width - 10, 40, width, scale};
+    char msg[256]{};
+    left.box(162);
+    left.line(10, "POSITION    /    " + hud_coordinates(feet), menuAccent, 1.47F);
+    const auto cell = [](float v) { return static_cast<std::int64_t>(std::floor(v / kWorldVoxelSize)); };
+    const CellCoord at{cell(feet.x), cell(feet.y), cell(feet.z)};
+    const auto triple = [](auto p) {
+        return std::to_string(p.x) + "   " + std::to_string(p.y) + "   " + std::to_string(p.z);
     };
-    const auto line = [&](float x, float y, const std::string &value) {
-        if (value.empty()) return;
-        const auto natural = ui.text_width(value, letter);
-        const auto scale = natural > cardW - 2 * pad ? letter * (cardW - 2 * pad) / natural : letter;
-        ui.text(x + pad, y, value, scale, body);
+    const auto column = columnOf(at);
+    left.line(31, "Voxel     " + triple(at));
+    left.line(48, "Chunk    " + triple(chunkOf(at)) + "      Local    " + triple(localInChunk(at)));
+    left.line(65, "Column  " + std::to_string(column.x) + "   " + std::to_string(column.z) +
+                      "      Region  " + std::to_string(tuning.radii.regionCells) + " cells");
+    left.line(86, "TERRAIN    /    " + std::string(preset), menuAccent, 1.47F);
+    std::snprintf(msg, sizeof(msg), "Detail %d   Retain %d   View %d m", tuning.radii.prefetch,
+                  tuning.radii.retain, drawDistance);
+    left.line(105, msg);
+    std::snprintf(msg, sizeof(msg), "%zu resident    %zu loaded    %zu retired", stats.resident_columns,
+                  stats.loaded_columns, stats.retired_columns);
+    left.line(122, msg);
+    std::snprintf(msg, sizeof(msg), "%zu stalls    %zu evicted    %zu deferred", stats.collision_stalls,
+                  stats.pressure_evictions, stats.pressure_deferrals);
+    left.line(139, msg, stats.collision_stalls ? debugAmber : menuMuted);
+
+    left.y += 169 * scale;
+    left.box(168);
+    const auto memory = [&](float offset, const char *name, std::size_t bytes, std::size_t cap, Color ink) {
+        std::snprintf(msg, sizeof(msg), "%s    %.0f / %.0f MiB", name, hud_mib(bytes), hud_mib(cap));
+        left.line(offset, msg);
+        const float ratio = bounded_fraction(static_cast<float>(bytes), static_cast<float>(cap));
+        birch::ui::hud_meter(ui, left.x + 11, left.y + (offset + 16) * scale, width - 22, 5 * scale,
+                             ratio, panelInset, ratio > .9F ? debugAmber : ink, true);
     };
-    char msg[420]{};
-    card(left, top, 102.F, "FRAME  /  LAST COMPLETED");
-    std::snprintf(msg, sizeof(msg), "Loop %.1f ms   |   Work %.1f ms", double(ms), last.frame_work_ms);
-    line(left, top + 30, msg);
-    std::snprintf(msg, sizeof(msg), "Terrain pump %.2f   |   LOD %.2f ms", last.pump_ms, last.distant_lod_ms);
-    line(left, top + 47, msg);
-    history.draw(ui, left + pad, top + 57, cardW - 2 * pad);
+    memory(10, "Terrain RAM", stats.resident_bytes, tuning.resident_bytes, debugBlue);
+    memory(41, "Terrain GPU", stats.gpu_bytes, tuning.gpu_bytes, debugMint);
+    std::snprintf(msg, sizeof(msg), "JOBS   %zu / %zu     %zu workers    %.0f MiB/pump",
+                  stats.pending_jobs, tuning.pending_columns, tuning.workers, hud_mib(tuning.upload_bytes));
+    left.line(73, msg, debugMint);
+    left.graph(92, history.jobs, static_cast<float>(tuning.pending_columns), debugMint);
+    left.line(142, std::string("F4  Bounds ") + (windowVisible ? "on" : "off") +
+                       "       F6  Trace " + (recording ? "REC" : "off"), menuMuted);
 
-    const auto streamY = top + 102.F + gap;
-    card(left, streamY, 126.F, "TERRAIN STREAMING");
-    std::snprintf(msg, sizeof(msg), "%zu resident   |   %zu / %zu jobs",
-                  stats.resident_columns, stats.pending_jobs, tuning.pending_columns);
-    line(left, streamY + 30, msg);
-    std::snprintf(msg, sizeof(msg), "CPU %.0f MiB   |   GPU %.0f MiB",
-                  app::hud_mib(stats.resident_bytes), app::hud_mib(stats.gpu_bytes));
-    line(left, streamY + 47, msg);
-    std::snprintf(msg, sizeof(msg), "%zu loaded   |   %zu retired   |   %zu stalls",
-                  stats.loaded_columns, stats.retired_columns, stats.collision_stalls);
-    line(left, streamY + 64, msg);
-    std::snprintf(msg, sizeof(msg), "%d columns radius   |   %zu workers", tuning.radii.prefetch, tuning.workers);
-    line(left, streamY + 81, msg);
-    line(left, streamY + 101, windowVisible ? "F4  Sky window: ON" : "F4  Sky window: OFF");
+    right.box(173);
+    right.frames(history.frames, ms);
+    std::snprintf(msg, sizeof(msg), "CPU work %.2f    Draw %.2f    Wait %.2f ms",
+                  last.frame_work_ms, last.draw_ms, last.render.swapchain_wait_ms);
+    right.line(73, msg);
+    std::snprintf(msg, sizeof(msg), "STREAM   Pump %.2f   LOD %.2f ms", last.pump_ms, last.distant_lod_ms);
+    right.line(93, msg, debugMint);
+    right.graph(111, history.pump, 12.F, debugMint);
+    std::snprintf(msg, sizeof(msg), "Upload %.2f    Submit %.2f ms    %zu patches",
+                  last.render.terrain_upload_ms, last.render.submit_ms, farPatches);
+    right.line(152, msg, menuMuted);
 
-    const auto renderY = columns ? top : streamY + 126.F + gap;
-    card(right, renderY, 120.F, "RENDERER  /  CPU TIMINGS");
-    std::snprintf(msg, sizeof(msg), "%s   |   %dx MSAA   |   %d m", renderer.driver(),
-                  renderer.antialias_samples(), drawDistance);
-    line(right, renderY + 30, msg);
-    std::snprintf(msg, sizeof(msg), "Draw %.2f   |   Swap wait %.2f ms",
-                  last.draw_ms, last.render.swapchain_wait_ms);
-    line(right, renderY + 47, msg);
-    std::snprintf(msg, sizeof(msg), "Upload %.2f   |   Submit %.2f ms",
-                  last.render.terrain_upload_ms, last.render.submit_ms);
-    line(right, renderY + 64, msg);
-    std::snprintf(msg, sizeof(msg), "%zu distant patches   |   F6 trace: %s",
-                  farPatches, recording ? "REC" : "OFF");
-    line(right, renderY + 81, msg);
-
-    line(right, renderY + 98, display.empty() ? "" : "Display  " + display);
-    const auto worldY = renderY + 120.F + gap;
-    const auto lever = app::hud_lever_state(play);
-    const auto lane = app::hud_hit_lane(play);
+    right.y += 180 * scale;
+    const auto lever = hud_lever_state(play), lane = hud_hit_lane(play);
     const bool garden = play.definition().has_garden();
-    const auto worldH = 90.F + (lever.empty() ? 0.F : 16.F) + (lane.empty() ? 0.F : 30.F)
-                        + (garden ? 54.F : 0.F);
-    card(right, worldY, worldH, "WORLD  /  SIMULATION");
-    std::snprintf(msg, sizeof(msg), "Tick %llu   |   Terrain revision %llu",
-                  static_cast<unsigned long long>(play.time()),
-                  static_cast<unsigned long long>(play.terrain().terrain_revision()));
-    line(right, worldY + 30, msg);
-    line(right, worldY + 47, mounted ? "Mounted" : (play.grounded() ? "Grounded" : "Airborne"));
-    line(right, worldY + 64, app::hud_gameplay_event(play));
-    float row = worldY + 81;
-    if (!lever.empty()) { line(right, row, lever); row += 16.F; }
-    if (!lane.empty()) { line(right, row, lane); row += 30.F; }
+    const float extra = (lever.empty() ? 0.F : 17.F) + (lane.empty() ? 0.F : 32.F) + (garden ? 52.F : 0.F);
+    right.box(99 + extra);
+    std::snprintf(msg, sizeof(msg), "%s    %dx MSAA    %s", renderer.driver(), renderer.antialias_samples(),
+                  display.c_str());
+    right.line(10, msg, menuAccent);
+    std::snprintf(msg, sizeof(msg), "Tick %llu    Revision %llu    %s", static_cast<unsigned long long>(play.time()),
+                  static_cast<unsigned long long>(play.terrain().terrain_revision()),
+                  mounted ? "Mounted" : play.grounded() ? "Grounded" : "Airborne");
+    right.line(31, msg);
+    right.line(50, hud_gameplay_event(play));
+    right.line(72, "Frame line 16.7 ms    Stream range 0-12 ms", menuMuted, 1.2F);
+    float row = 91;
+    if (!lever.empty()) { right.line(row, lever); row += 17; }
+    if (!lane.empty()) { right.line(row, lane); row += 32; }
     if (garden) {
-        line(right, row, app::hud_garden(play));
-        line(right, row + 34.F, app::hud_growth_rule());
+        right.line(row, hud_garden(play));
+        right.line(row + 32, hud_growth_rule());
     }
 }
-
 
 void print_frames(std::string_view label, std::vector<float> &samples,
                   const ColumnRuntimeStats &stats, const ColumnRuntimeStats &before,
@@ -614,29 +586,6 @@ void print_frames(std::string_view label, std::vector<float> &samples,
               << " peak_gpu_bytes=" << stats.peak_gpu_bytes << " position=" << play.position().x
               << ',' << play.position().y << ',' << play.position().z << std::endl;
     samples.clear();
-}
-
-ColumnRuntimeConfig terrain_config(WorldMode mode, app::TerrainQuality quality) {
-    auto config = birch_demo::demo_streaming_config(mode);
-    if (mode == WorldMode::mini || mode == WorldMode::laboratory)
-        return config;
-    constexpr std::size_t MiB = 1024U * 1024U;
-    const auto preset = app::quality_index(quality);
-    constexpr std::array<std::size_t, 3> residentMiB{640, 1536, 2560};
-    constexpr std::array<std::size_t, 3> gpuMiB{512, 1024, 2304};
-    constexpr std::array<std::size_t, 3> uploadMiB{2, 4, 8};
-    // Full detail needs time to arrive well outside the collision window.
-    config.radii.prefetch = app::terrainDetailRadii[preset];
-    config.radii.retain = config.radii.prefetch + 2;
-    config.workers = app::terrain_workers(quality, std::thread::hardware_concurrency());
-    config.pending_columns = 2 * config.workers;
-    config.resident_bytes = residentMiB[preset] * MiB;
-    // Vista is the foliage stress world. These are ceilings, not reservations;
-    // size them for the retained area, not just the first neighborhood.
-    constexpr std::array<std::size_t, 3> vistaGpuMiB{768, 1792, 3840};
-    config.gpu_bytes = (mode == WorldMode::mountainVista ? vistaGpuMiB[preset] : gpuMiB[preset]) * MiB;
-    config.upload_bytes = uploadMiB[preset] * MiB;
-    return config;
 }
 
 void print_audio_stats_impl(const AudioMixer &mix) {
@@ -749,9 +698,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     const auto distantLod = options.distantLod.value_or(standalone ? standalone->distantLod : DistantLod::fine);
     TerrainVisuals visuals(renderer, distantLod, standalone && distantLod == DistantLod::relief
         ? standalone->distantStructures : std::span<const DistantStructure>{});
-    const auto quality = preferences.current.quality;
-    const auto workerChoice = preferences.current.workerChoice;
-    auto tuning = terrain_config(mode, quality);
+    const auto requested = preferences.current.terrain;
+    const bool adjustable = mode != WorldMode::mini && mode != WorldMode::laboratory;
+    auto tuning = birch_demo::demo_streaming_config(mode);
     constexpr std::size_t MiB = 1024U * 1024U;
     if (demoAuthored)
         tuning.column_bytes = birch_demo::kHazardousColumnWorkerBytes;
@@ -761,30 +710,17 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     // during staging. Budget for both without changing the other worlds.
     if (dangerous || standalone)
         tuning.column_bytes = 48U * MiB;
-    if (options.detailRadius) {
-        tuning.radii.prefetch = *options.detailRadius;
-        tuning.radii.retain = *options.detailRadius + 1;
-        if (*options.detailRadius > 2) {
-            tuning.resident_bytes = 2048 * MiB;
-            const auto overrideGpuBytes = std::size_t{1536} * MiB;
-            tuning.gpu_bytes = mode == WorldMode::mountainVista
-                ? std::max(tuning.gpu_bytes, overrideGpuBytes) : overrideGpuBytes;
-        }
-    }
-    if (workerChoice) {
-        tuning.workers = workerChoice;
-        tuning.pending_columns = 2 * tuning.workers;
-    }
-    if (options.uploadMiB)
-        tuning.upload_bytes = static_cast<std::size_t>(*options.uploadMiB) * MiB;
     tuning.spawn_visual_radius = tuning.radii.prefetch;
-    if (standalone && standalone->prefetchReserveBytes) {
-        tuning.prefetch_reserve_bytes = standalone->prefetchReserveBytes;
-        tuning.spawn_visual_radius = std::min(tuning.radii.prefetch, 3);
-    }
     const auto videoMemory = local_video_memory();
-    if (!options.detailRadius && mode != WorldMode::mini && mode != WorldMode::laboratory)
-        tuning.gpu_bytes = app::terrain_gpu_budget(tuning, videoMemory, Renderer::terrain_allocation_bytes(1));
+    if (adjustable) {
+        if (standalone && standalone->prefetchReserveBytes)
+            tuning.prefetch_reserve_bytes = standalone->prefetchReserveBytes;
+        tuning.gpu_bytes = (mode == WorldMode::mountainVista ? 768U : 512U) * MiB;
+        app::configure_stream(tuning, requested, std::thread::hardware_concurrency(), videoMemory,
+                              Renderer::terrain_allocation_bytes(1));
+        if (tuning.prefetch_reserve_bytes)
+            tuning.spawn_visual_radius = std::min(tuning.spawn_visual_radius, 3);
+    }
     // The standalone game opts in with its own tuning. Other Birch Demo
     // worlds and mounts keep their original inputs and collision shape.
     const auto slide = standalone ? standalone->groundSlide : std::nullopt;
@@ -806,6 +742,11 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     ColdArrival arrival;
     if (travel && !replica)
         arrival = {travel->resume, travel->fallback};
+    if (adjustable) {
+        tuning.radii = WorldPlay::fit_stream_radii(mount.definition, mountBounds, tuning.radii,
+                                                    arrival.target ? 1U : 0U);
+        tuning.spawn_visual_radius = std::min(tuning.spawn_visual_radius, tuning.radii.prefetch);
+    }
     WorldPlay play(std::move(mount.definition), &visuals, tuning, content, mount.playableWindow, slide,
                    arrival.target ? 1U : 0U);
     AdapterTeardown adapterTeardown{adapter.get()};
@@ -915,6 +856,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     auto &settings = preferences.current.settings;
     auto &fov = preferences.current.fov;
     app::SettingEditor editor;
+    app::StreamMenu streamMenu;
+    editor.pages.offerStreaming = adjustable;
     if (standalone && controlsPage)
         editor.group_settings(renderer, replica != nullptr, !fixedSolarHour.has_value());
     app::WorldConsole console;
@@ -1615,6 +1558,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     pitch = std::clamp(pitch + event.motion.yrel * (settings.invertY ? -look : look), -1.45F, 1.45F);
                 }
             }
+            if (paused && streamMenu.active()) {
+                streamMenu.event(event, renderer, preferences.current.terrain);
+                continue;
+            }
             if (replica && paused && keyDown && !event.key.repeat &&
                 replica->on_replica_pause_key(event.key.scancode, event.key.mod))
                 continue;
@@ -1638,6 +1585,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     gain = gain >= 1.F ? 0.F : std::min(1.F, gain + .25F);
                 };
                 switch (action) {
+                case SDL_SCANCODE_P:
+                    if (paused && adjustable) streamMenu.open(preferences.current.terrain);
+                    break;
                 case SDL_SCANCODE_K:
                     if (paused && controlsPage)
                         controlsPage->open_menu();
@@ -1801,6 +1751,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     break;
                 case SDL_SCANCODE_F3:
                     diagnostics = !diagnostics;
+                    if (diagnostics) history.pump = {};
                     break;
                 case SDL_SCANCODE_F4:
                     if (diagnostics && !event.key.repeat)
@@ -1878,7 +1829,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         const double elapsed = std::chrono::duration<double>(now - previous).count();
         previous = now;
         const auto ms = static_cast<float>(elapsed * 1000);
-        history.add(ms);
+        history.frames.add(ms);
         fps = fps * .94F + .06F * 1000 / std::max(ms, 1.0F);
         const bool traceFrame = trace.active();
         const bool measureFrame = traceFrame || diagnostics;
@@ -2571,7 +2522,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             adapter->draw_hud_pre_panels(ui, play, width, height, eye, aim, playing, paused);
         if (paused) {
             ui.rect(0, 0, width, height, app::ui_neutral(.02F, .33F));
-            if (controlsPage && controlsPage->menu_open())
+            if (streamMenu.active())
+                streamMenu.draw(ui, renderer);
+            else if (controlsPage && controlsPage->menu_open())
                 controlsPage->draw(ui, {width,height}, primaryMouse() == SDL_BUTTON_RIGHT);
             else
                 app::draw_settings(ui, renderer, title, worldDate, settings, editor, fov,
@@ -2661,6 +2614,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 panel(ui, (width - extent) * .5F, height - 35.F, controls, 1.35F);
             }
         }
+        history.jobs.add(static_cast<float>(stats.pending_jobs));
         if (diagnostics && playing && play.ready()) {
             if (showStreamingWindow) {
                 if (const auto window = play.terrain().prefetch_window())
@@ -2670,7 +2624,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             ui.text_style = DrawList::TextStyle::personal;
             draw_diagnostic(ui, renderer, play, stats, history, lastTiming, ms, tuning,
                             settings.renderDistance, visuals.distant.patch_count(),
-                            showStreamingWindow, trace.active(), planeRiding, primaryDisplay);
+                            showStreamingWindow, trace.active(), planeRiding, primaryDisplay,
+                            mapFeet, adjustable ? app::stream_name(requested) : "Fixed");
             ui.text_style = face;
         }
         if (adapter)
@@ -3026,6 +2981,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             }
             finishPhase(frameTiming.tail_ms);
             frameTiming.frame_work_ms = std::chrono::duration<double, std::milli>(phaseStart - workStart).count();
+            history.pump.add(static_cast<float>(frameTiming.pump_ms + frameTiming.distant_lod_ms));
             lastTiming = frameTiming;
         }
         if (traceFrame) {
@@ -3087,7 +3043,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     std::cout << "World " << title << " driver=" << renderer.driver()
               << " msaa_samples=" << renderer.antialias_samples() << " frames=" << frames
               << " triangles=" << renderer.triangles()
-              << " terrain_quality=" << app::terrainQualityKeys[app::quality_index(quality)]
+              << " terrain_quality=" << (adjustable ? app::stream_name(requested) : "Fixed")
+              << " region_cells=" << tuning.radii.regionCells << " retain_radius=" << tuning.radii.retain
+              << " terrain_ram_limit=" << tuning.resident_bytes << " upload_bytes=" << tuning.upload_bytes
+              << " warmup_radius=" << tuning.spawn_visual_radius << " commit_us=" << tuning.commit_budget.count()
               << " detail_columns=" << terrainStats.resident_columns
               << " detail_radius=" << tuning.radii.prefetch << " workers=" << tuning.workers
               << " detail_cpu_bytes=" << terrainStats.peak_resident_bytes

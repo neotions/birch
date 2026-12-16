@@ -1,4 +1,6 @@
 #include "../app/menu_layout.hpp"
+#include "../app/terrain_budget.hpp"
+#include "../app/performance_hud.hpp"
 #include "../app/pause_pages.hpp"
 #include "../app/world_console.hpp"
 #include "../app/world_settings.hpp"
@@ -202,15 +204,65 @@ TEST(WorldMenu, TimeConsoleRejectsOtherCommandsAndRespectsWorldLocks) {
 }
 
 TEST(WorldMenu, WorkerPresetsUseAvailableLogicalCoresAndLeaveHeadroom) {
-    using birch::app::TerrainQuality;
+    using birch::app::streamPresets;
     using birch::app::terrain_workers;
-    EXPECT_EQ(terrain_workers(TerrainQuality::standard, 24), 4u);
-    EXPECT_EQ(terrain_workers(TerrainQuality::standard, 4), 2u);
-    EXPECT_EQ(terrain_workers(TerrainQuality::high, 24), 8u);
-    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 24), 12u);
-    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 128), 16u);
-    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 0), 4u);
-    EXPECT_EQ(terrain_workers(TerrainQuality::ultra, 2), 2u);
+    EXPECT_EQ(terrain_workers(streamPresets[0].values, 24), 4u);
+    EXPECT_EQ(terrain_workers(streamPresets[0].values, 4), 2u);
+    EXPECT_EQ(terrain_workers(streamPresets[1].values, 24), 8u);
+    EXPECT_EQ(terrain_workers(streamPresets[3].values, 24), 12u);
+    EXPECT_EQ(terrain_workers(streamPresets[3].values, 128), 16u);
+    EXPECT_EQ(terrain_workers(streamPresets[3].values, 0), 4u);
+    EXPECT_EQ(terrain_workers(streamPresets[3].values, 2), 2u);
+}
+
+TEST(WorldMenu, PresetsAndManualSettingsShareOnePath) {
+    using namespace birch::app;
+    for (const auto &preset : streamPresets) {
+        ASSERT_EQ(parse_terrain_quality(preset.key), preset.values);
+        EXPECT_EQ(stream_name(preset.values), preset.name);
+        StreamOverrides manual;
+        for (auto field : streamFields)
+            ASSERT_TRUE(manual.parse(field.flag, std::to_string(preset.values.*field.member)));
+        auto value = streamPresets.front().values;
+        manual.apply(value);
+        EXPECT_EQ(value, preset.values);
+    }
+    EXPECT_EQ(parse_terrain_quality("standard"), streamPresets.front().values);
+    EXPECT_EQ(parse_terrain_quality("high")->radius, 8);
+    StreamOverrides CLI;
+    EXPECT_TRUE(CLI.parse("--stream-cells", "128"));
+    EXPECT_TRUE(CLI.parse("--detail-radius", "20"));
+    EXPECT_TRUE(CLI.parse("--terrain-quality", "extreme"));
+    EXPECT_TRUE(CLI.parse("--stream-workers", "7"));
+    EXPECT_TRUE(CLI.parse("--terrain-gpu-mib", "8192"));
+    auto settings = streamPresets.front().values;
+    CLI.apply(settings);
+    EXPECT_EQ(stream_name(settings), "Custom");
+    birch::ColumnRuntimeConfig config;
+    constexpr std::size_t MiB = 1U << 20;
+    configure_stream(config, settings, 8, birch::LocalVideoMemory{5120 * MiB, 1024 * MiB}, 20);
+    EXPECT_EQ(config.resident_bytes, 16384 * MiB);
+    EXPECT_EQ(config.gpu_bytes, 3072 * MiB);
+    EXPECT_EQ(config.radii.regionCells, 128);
+    EXPECT_EQ(config.radii.prefetch, 20);
+    EXPECT_EQ(config.radii.retain, 24);
+    EXPECT_EQ(config.spawn_visual_radius, 4);
+    EXPECT_EQ(config.workers, 7U);
+    EXPECT_EQ(config.pending_columns, 14U);
+    EXPECT_EQ(config.upload_bytes, 16 * MiB);
+    EXPECT_THROW(CLI.parse("--stream-cells", "96"), std::invalid_argument);
+    EXPECT_THROW(CLI.parse("--detail-radius", "65"), std::invalid_argument);
+    EXPECT_THROW(CLI.parse("--terrain-ram-mib", "99999999999"), std::invalid_argument);
+    EXPECT_THROW(CLI.parse("--commit-us", "-100"), std::invalid_argument);
+}
+
+TEST(WorldMenu, GraphWindowSkipsStartupZerosAndExpiresOldSamples) {
+    birch::app::MetricHistory history;
+    history.add(100);
+    EXPECT_EQ(history.p95(), 100);
+    for (int i = 1; i <= 120; ++i) history.add(static_cast<float>(i));
+    EXPECT_EQ(history.count, 120U);
+    EXPECT_EQ(history.p95(), 114);
 }
 
 TEST(WorldMenu, RowsAndGuttersAgreeAtEveryWindowSize) {
