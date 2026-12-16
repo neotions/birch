@@ -425,8 +425,15 @@ void airframe(DrawList &d, const birch::FlightState &flight) {
 void projectile(DrawList &d, const Projectile &shot) {
     const auto axis = normalized(shot.velocity);
     const bool small = shot.kind == ProjectileKind::pulse;
-    if (shot.effect == ShotKind::colossus || shot.effect == ShotKind::hammer) {
-        const float size = shot.effect == ShotKind::colossus ? 1.23F : .55F;
+    if (shot.effect == ShotKind::colossus) {
+        // A narrow hot streak, even when the camera is looking straight down
+        // its path. Keep the tail shorter than the first frame of travel.
+        strut(d, shot.position - axis * 12.F, shot.position, .14F, .14F, shot.color, true);
+        strut(d, shot.position - axis * 2.6F, shot.position, .24F, .24F, paper, true);
+        return;
+    }
+    if (shot.effect == ShotKind::hammer) {
+        constexpr float size = .55F;
         strut(d, shot.position - axis * (size * 6.F), shot.position, size * .64F, size * .64F,
               shot.color, true);
         brick(d, shot.position, {size, size, size}, paper, true);
@@ -573,19 +580,25 @@ void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) 
     const float t = 1.F - remaining;
     const float spread = std::min(9.7F, std::max(.28F, burst.radius * .72F));
     if (burst.radius >= 12) {
-        // The shock front outruns the fragments and fades at the edge of the burst.
-        const auto rim = [&](int step, int axis) {
-            const float a = step * std::numbers::pi_v<float> / 14.F;
-            float x = std::cos(a), y = std::sin(a);
-            return burst.position + (axis == 0   ? Vec3{x, 0, y}
-                                     : axis == 1 ? Vec3{0, x, y}
-                                                 : Vec3{x, y, 0}) *
-                                        (burst.radius * (.14F + t * (2.F - t)));
-        };
-        for (int axis = 0; axis < 3; ++axis)
-            for (int i = 0; i < 28; ++i)
-                strut(translucent, rim(i, axis), rim(i + 1, axis), .18F, .18F,
-                      {.67F, .93F, 1, .67F * remaining}, true);
+        // Throw a single broken pressure ring out along the street, with
+        // darker fragments lagging behind the initial flash.
+        const float radius = burst.radius * (.12F + t * (2.F - t));
+        for (int i = 0; i < 32; ++i) {
+            const float angle = i * std::numbers::pi_v<float> / 16.F;
+            const Vec3 radial{std::cos(angle), 0, std::sin(angle)};
+            const Vec3 tangent{-radial.z, 0, radial.x};
+            const auto edge = burst.position + radial * radius + Vec3{0, .38F, 0};
+            const auto span = tangent * (radius * (.065F + .011F * (i % 4)));
+            strut(translucent, edge - span, edge + span, .36F, .26F,
+                  {1.F, .84F, .57F, .78F * remaining * remaining}, true);
+            if (i % 2 == 0) {
+                const float size = (.4F + 3.8F * t) * (1.F + .11F * (i % 5));
+                const auto dust = burst.position + radial * (radius * .72F) +
+                                  Vec3{0, size * (.5F + .25F * (i % 3)), 0};
+                brick(translucent, dust, {size, size, size},
+                      {.28F, .23F, .19F, .61F * remaining});
+            }
+        }
     }
     const float core =
         spread * remaining * (.38F + .47F * std::sin(std::min(1.F, t * 3.4F) * 1.5708F));
@@ -2015,6 +2028,20 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         tether(other, false);
     const auto firstEffect = scene.vertices.size();
     const auto firstGlow = translucent.vertices.size();
+    if (liveView && p.colossusCooldown > Player::colossusCycle - 4) {
+        const float fade = 1.F - (Player::colossusCycle - p.colossusCooldown) * .25F;
+        const auto forward = normalized(camera.target - camera.eye);
+        const auto right = normalized(cross(Vec3{0, 1, 0}, forward));
+        const auto up = cross(forward, right);
+        // In the side optic the discharge catches the edge of the lens.
+        // Keep the center clear so the player can follow the streak.
+        const float half = std::tan(camera.fov_deg * std::numbers::pi_v<float> / 360.F);
+        const auto origin = p.orbit ? camera.eye + forward - up * half + right * (half * p.orbitSide)
+                                    : game.muzzle() + birch::flight_frame(p.flight).forward * 2.F;
+        const float radius = p.orbit ? half * 1.35F : 2.8F;
+        soft_disc(translucent, origin, right * radius, up * radius,
+                  {1.F, .72F, .31F, .8F * fade});
+    }
     for (const auto &shot : game.projectiles())
         projectile(scene, shot);
     for (const auto &t : game.tracers()) {

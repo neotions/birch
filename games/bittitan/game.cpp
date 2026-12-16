@@ -866,7 +866,7 @@ void Game::fire(unsigned slot) {
         const auto id = entities_.spawn({start});
         const float speed = heavy ? 78.F : guided ? 170.F : 123.F;
         const int life = basin() && player_.chassis != Chassis::pilot ? 205 : guided ? 180 : 80;
-        projectiles_.push_back({id, heavy ? ProjectileKind::bomb : ProjectileKind::rocket, start,
+        projectiles_.push_back({id, heavy ? ProjectileKind::heavyRound : ProjectileKind::rocket, start,
                                 axis * speed, weapon.color, weapon.damage, weapon.radius,
                                 heavy ? .72F : .44F, life, pilot_,
                                 guided ? player_.lockTarget : birch::EntityHandle{}, weapon.kind});
@@ -1960,8 +1960,12 @@ void Game::advance_player(const Input &input) {
     player_.focus.retarget(input.focus &&
                            (!onFoot || (!player_.reloadTicks && !player_.equipTicks)));
     player_.focus.advance(stepSeconds);
-    player_.aimKick *= .90F;
-    player_.aimDrift *= .86F;
+    // Let the side sight settle before the impact even at 6x. The shot
+    // has already left along the pre-kick view and never follows the sight.
+    const bool settling = player_.chassis == Chassis::goliath &&
+                          player_.colossusCooldown > Player::colossusCycle - 14;
+    player_.aimKick *= settling ? .69F : .90F;
+    player_.aimDrift *= settling ? .66F : .86F;
     player_.flareTicks = decay(player_.flareTicks);
     update_systems(input);
     move_player(input);
@@ -1994,7 +1998,7 @@ void Game::perform_attacks(const Input &input) {
         constexpr std::array<float, deploymentCount> titanImpulse{.016F, .027F, .038F, .010F,
                                                                   0.F,   0.F,   .062F};
         const float impulse =
-            player_.chassis == Chassis::goliath ? std::array{.002F, .019F, .097F}[player_.selected]
+            player_.chassis == Chassis::goliath ? std::array{.002F, .019F, .047F}[player_.selected]
             : onFoot                            ? pilotImpulse[player_.selected]
             : sounds_.ability ? .046F
                               : titanImpulse[static_cast<size_t>(player_.chassis)];

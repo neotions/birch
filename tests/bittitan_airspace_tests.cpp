@@ -100,20 +100,29 @@ bool airspace_checks() {
     nearby.pad = 1;
     deploy(3, Chassis::medium);
     const auto &big = gunship_gun(2);
-    auto start = victim.player.feet + Vec3{0, 11, 0};
-    game.projectiles_.push_back({game.entities_.spawn({start}),
-                                 ProjectileKind::bomb,
-                                 start,
-                                 {0, -154, 0},
-                                 big.color,
-                                 big.damage,
-                                 big.radius,
-                                 1.45F,
-                                 196,
-                                 gunner.entity,
-                                 {},
-                                 big.kind});
-    game.step_basin();
+    // Fire from a stationary side view at the standard entry height. A fast
+    // shell must still sweep the target and preserve a distinct travel beat.
+    ship.flight.position = {0, flight::gunshipEntry, 140};
+    ship.flight.heading = -flight::halfPi;
+    ship.orbit = true;
+    ship.orbitSide = 1;
+    ship.selected = 2;
+    ship.yaw = 0;
+    const auto targetOffset = victim.player.feet + Vec3{0, 4, 0} - flight::side_mount(ship);
+    ship.pitch = std::atan2(targetOffset.y, -targetOffset.z);
+    game.exchange(gunner);
+    game.perform_attacks({.fire = true});
+    game.fire(0);
+    game.exchange(gunner);
+    expect(ship.colossusCooldown == 360 && ship.aimKick > 0.F &&
+               std::ranges::count(game.projectiles_, big.kind, &Projectile::effect) == 1,
+           "Colossus must fire once and start its reload");
+    int ticks = 0;
+    while (victim.player.armor > 0 && ticks < 20) {
+        game.update_projectiles();
+        ++ticks;
+    }
+    expect(ticks >= 14 && ticks <= 17, "Colossus side shot timing");
     expect(victim.player.armor == 0 && nearby.player.armor > 0 &&
                nearby.player.armor < frame(Chassis::medium).armor,
            "Colossus direct vs splash");

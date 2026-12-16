@@ -203,6 +203,7 @@ struct Player {
     int tracking{}, targetCount{};
     std::array<Vec3, 3> targets{};
     std::array<birch::EntityHandle, 3> tracked{};
+    static constexpr int colossusCycle = 360;
     int spin{}, lockGrace{}, heat{}, hammerAmmo{12}, hammerDelay{}, hammerReload{},
         colossusCooldown{};
     int flare_charges() const {
@@ -243,7 +244,7 @@ struct Defender {
     birch::AnimationPlayback brace{9}, guard{13}, recoil{28};
 };
 Defender defender_template(Unit unit);
-enum class ProjectileKind { pulse, hostileShell, rocket, bomb };
+enum class ProjectileKind { pulse, hostileShell, rocket, heavyRound };
 struct Projectile {
     birch::EntityHandle id;
     ProjectileKind kind;

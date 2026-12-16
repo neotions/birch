@@ -128,23 +128,29 @@ def airspace(directory):
         c.layer(delay, .024, .39, hz, 355)
     c.save(directory)
 
-    # An immediate discharge, then a ringing fall and late latch. The
-    # much darker impact plays independently from the replicated burst.
-    c = Clip("colossus", 1.23)
-    c.layer(0, .033, 2.56, noise=.31)
-    c.layer(.003, .21, 1.62, 39, 165)
-    c.layer(.001, .116, .76, 182, 1508)
-    c.layer(.018, .21, 4.4, noise=.092, attack=.021)
-    c.layer(.023, .3, .35, 84, 718)
-    for delay, hz in [(.713, 134), (.805, 87)]:
-        c.layer(delay, .028, .93, noise=.43)
-        c.layer(delay, .049, .4, hz, 86)
+    # Close, dry crack and a heavy cabin thump. Leave a gap in the tail
+    # for the separate impact, then a quieter pair of mechanical contacts.
+    c = Clip("colossus", 1.12)
+    c.layer(0, .010, 2.9, noise=.58, attack=.00025)
+    c.layer(.003, .029, 3.9, noise=.24, attack=.0004)
+    c.layer(.004, .074, 1.58, 60, 74)
+    c.layer(.005, .048, .88, 112, 82)
+    c.layer(.008, .083, 5.0, noise=.072)
+    c.layer(.014, .112, .70, 44, 19, attack=.006)
+    for at, gain in [(.027, 1.8), (.052, 1.42), (.089, 1.0)]:
+        c.layer(at, .048, gain, noise=.115, attack=.002)
+    for at, hz in [(.48, 177), (.61, 94)]:
+        c.layer(at, .012, 1.24, noise=.32)
+        c.layer(at + .002, .031, .42, hz, 50)
+        c.layer(at + .008, .038, 1.4, noise=.049)
     c.save(directory)
-    c = Clip("thunder", 1.36)
-    c.layer(.003, .24, 1.16, 47, 89)
-    c.layer(.012, .19, 3.14, noise=.143)
-    c.layer(.092, .27, 3.44, noise=.054, attack=.063)
-    c.layer(.192, .21, .59, 68, -29, attack=.03)
+    c = Clip("thunder", 1.45)
+    c.layer(0, .028, 2.36, noise=.16)
+    c.layer(.006, .139, 1.08, 45, 43)
+    c.layer(.016, .134, 4.10, noise=.073)
+    c.layer(.044, .204, 2.8, noise=.035, attack=.018)
+    for at, gain in [(.087, 1.8), (.166, 1.52), (.258, .88), (.397, .54)]:
+        c.layer(at, .127, gain, noise=.057, attack=.01)
     c.save(directory)
 
     c = Clip("longbow", .88)

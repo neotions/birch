@@ -3,7 +3,7 @@ const Weapon &gunship_gun(int slot) {
     static const std::array<Weapon, 3> guns{{
         frame(Chassis::goliath).weapons[0],
         {"Hammer", hammer, ember, 20, 65.F, 4.5F},
-        {"Colossus", colossus, ice, 360, 360.F, 14.F},
+        {"Colossus", colossus, gold, Player::colossusCycle, 360.F, 14.F},
     }};
     return guns.at(slot);
 }
@@ -191,17 +191,21 @@ void Game::use_gunship(unsigned slot) {
         round.lead = true;
         return;
     }
+    // Fifteen ticks from the standard orbit to the street. Keep the same
+    // reach as Hammer and sweep every segment, including the first tick.
     const bool big = gun.kind == colossus;
+    constexpr float cannonStep = 18.F;
+    constexpr int cannonLife = 28;
     const auto id = entities_.spawn({start});
     projectiles_.push_back({id,
-                            big ? ProjectileKind::bomb : ProjectileKind::rocket,
+                            big ? ProjectileKind::heavyRound : ProjectileKind::rocket,
                             start,
-                            axis * (big ? 154.F : 270.F),
+                            axis * (big ? cannonStep / stepSeconds : 270.F),
                             gun.color,
                             gun.damage,
                             gun.radius,
                             big ? 1.45F : .56F,
-                            big ? 196 : 112,
+                            big ? cannonLife : 112,
                             pilot_,
                             {},
                             gun.kind});
