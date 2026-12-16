@@ -210,6 +210,60 @@ void titan_armor_checks(Arena &arena) {
     }
     std::cout << "PASS five pilot guns blocked by Lancer armor, launcher damage after switching\n";
 }
+void pilot_chain(Arena &arena) {
+    // A short collision fixture matches the 14.11 / 39 Harbor ramp grade.
+    // Start on the staging deck, swing onto its lip, then jump to the overhead pad.
+    birch::SectionMesh ramp;
+    ramp.section = {42, 0, 0};
+    ramp.revision = 1;
+    for (auto [z, height] : {std::pair{5.F, .85F}, std::pair{1.F, .85F}, std::pair{-1.35F, 0.F}}) {
+        ramp.collisionVertices.push_back(course::point(-3, height, z));
+        ramp.collisionVertices.push_back(course::point(3, height, z));
+    }
+    ramp.collisionIndices = {0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4};
+    require(arena.physics().set_section_mesh(ramp), "pilot ramp fixture");
+    Game game(arena, Chassis::pilot);
+    game.start_gauntlet();
+    auto latch = aim(game, game.camera().eye + Vec3{0, -1.5F, -22});
+    latch.grapple = true;
+    game.step(latch);
+    for (int i = 1; i < 23; ++i)
+        game.step({.forward = 1, .right = i < 7 ? .5F : 0.F});
+    const auto &p = game.player();
+    require(p.hook.active && -p.velocity.z > 14.F, "missing swing");
+    game.step({.grapple = true});
+    const auto release = std::hypot(p.velocity.x, p.velocity.z);
+    for (int i = 0; i < 80 && !p.traversal.sliding; ++i)
+        game.step({.forward = 1, .slideHeld = true});
+    require(p.traversal.sliding && p.traversal.low &&
+                std::hypot(p.velocity.x, p.velocity.z) >= .95F * release,
+            "held landing lost grapple speed");
+    const float landingY = p.feet.y;
+    for (int i = 0; i < 9; ++i) {
+        game.step({.forward = 1, .slideHeld = true});
+        require(p.traversal.sliding && !p.airborne, "slide skipped over the crest");
+    }
+    const auto before = std::hypot(p.velocity.x, p.velocity.z);
+    require(p.feet.y < landingY - .3F && before > release, "downhill carry");
+    game.step({.forward = 1, .jump = true});
+    require(p.airborne && !p.traversal.sliding && !p.traversal.airJumpUsed &&
+                std::hypot(p.velocity.x, p.velocity.z) >= .98F * before,
+            "slide takeoff lost speed or consumed the kit");
+    for (int i = 0; i < 15; ++i)
+        game.step({.forward = 1});
+    const auto after = std::hypot(p.velocity.x, p.velocity.z);
+    require(after >= .95F * before, "forward input braked the jump");
+    latch = aim(game, course::anchors.front());
+    latch.grapple = true;
+    game.step(latch);
+    require(p.hook.active && p.hook.charges() == 0 && game.tick() < Hook::recharge,
+            "second anchor missed");
+    arena.physics().remove_section(ramp.section);
+    std::cout << "PASS grapple, downhill slide, jump and second latch at tick " << game.tick()
+              << ", release " << release << ", before jump " << before << ", after " << after
+              << " m/s\n";
+}
+
 void motion(Arena &arena) {
     for (auto chassis : {Chassis::pilot, Chassis::light, Chassis::medium, Chassis::heavy}) {
         const auto &spec = frame(chassis);
@@ -1090,14 +1144,22 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     first.send(grapple);
     for (int i = 0; i < 9; ++i)
         step();
-    require(view.player().hook.active &&
+    require(view.player().hook.active && view.player().hook.charges() == 1 &&
                 std::ranges::any_of(clients[1]->view.allies(),
                                     [](const auto &pair) { return pair.second.hook.active > 0; }),
             "replicated pilot grapple");
     first.send({.grapple = true});
     for (int i = 0; i < 9; ++i)
         step();
-    require(!view.player().hook.active && view.player().hook.cooldown, "network grapple release");
+    require(!view.player().hook.active && view.player().hook.charges() == 1,
+            "network grapple release");
+    auto secondLatch = aim(view, view.player().feet + Vec3{0, -.2F, -17});
+    secondLatch.grapple = true;
+    first.send(secondLatch);
+    for (int i = 0; i < 9; ++i)
+        step();
+    require(view.player().hook.active && !view.player().hook.charges(),
+            "second grapple during network recharge");
     std::cout << "PASS player damage, +5 once, personal score, respawn and replicated grapple\n";
     first.send({}, static_cast<int>(Chassis::light));
     for (int i = 0; i < 10; ++i)
@@ -1154,6 +1216,17 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     require(!view.player().airborne && view.player().jetFuel == Player::jetCapacity,
             "network pilot did not land and recharge");
     std::cout << "PASS replicated jet glide, landing and recharge\n";
+    bool caught = false;
+    for (int t = 0; t < 120 && !caught; ++t) {
+        first.send({.forward = 1, .jump = t == 25, .sprint = true, .slideHeld = t >= 36});
+        step();
+        caught = view.player().traversal.sliding && view.player().traversal.slidePose > 0 &&
+                 std::ranges::any_of(clients[1]->view.allies(), [&](const auto &pair) {
+                     return pair.second.traversal.sliding && pair.second.traversal.low &&
+                            length(pair.second.feet - view.player().feet) < .5F;
+                 });
+    }
+    require(caught, "held slide did not reach owner and observer");
     for (auto &client : clients)
         client.reset();
     for (int t = 0; t < 5500; ++t)
@@ -1207,6 +1280,7 @@ bool run_game_checks() {
     pilot_feedback(arena);
     titan_armor_checks(arena);
     motion(arena);
+    pilot_chain(arena);
     lurch_checks(arena);
     kestrel_checks(arena);
     flight_checks(arena);

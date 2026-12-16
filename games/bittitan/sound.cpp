@@ -84,12 +84,12 @@ auto clips(const std::filesystem::path &assets) {
     return bank;
 }
 
-// Filtered wind, leaf rustle, industrial hum and a flight turbine. Generate once
+// Wind, leaves, industrial hum, turbine and a gritty skid. Generate once
 // at load, leaving only loop levels for the fixed step and the mixer.
 std::vector<birch::AudioLoopAsset> ambience() {
     constexpr int frames = birch::kAudioRate * 6;
     std::vector<birch::AudioLoopAsset> loops;
-    for (birch::SoundLoopId id = 1; id <= 4; ++id) {
+    for (birch::SoundLoopId id = 1; id <= 5; ++id) {
         auto &track = loops.emplace_back();
         track.id = id;
         track.range = 12;
@@ -113,6 +113,10 @@ std::vector<birch::AudioLoopAsset> ambience() {
                 pcm += .103F * std::sin(t * 360) + .027F * std::sin(t * 726);
             if (id == 4)
                 pcm += .21F * std::sin(t * 488) + .067F * std::sin(t * 2630 + 7 * std::sin(t * 5));
+            if (id == 5) {
+                const float grit = .68F + .18F * std::sin(228 * t) + .14F * std::sin(510 * t);
+                pcm = ((rustle - wind) * .78F + wind * 1.7F) * grit * fade;
+            }
             track.pcm[i] = std::clamp(swell * pcm, -1.F, 1.F);
         }
     }
@@ -151,6 +155,10 @@ void Sound::step(const Game &game, bool paused) {
         loop(4, p.flight.grounded ? .26F : .91F);
     if (p.jetTicks && p.armor > 0)
         loop(4, 1.F);
+    if (p.traversal.sliding && p.armor > 0) {
+        const float speed = std::hypot(p.velocity.x, p.velocity.z);
+        loop(5, std::clamp(speed / 19.F, .35F, 1.F));
+    }
     mixer_.publish(snapshot, levels);
     if (paused)
         return;
@@ -181,9 +189,16 @@ void Sound::step(const Game &game, bool paused) {
                 std::min(1.F, std::hypot(p.velocity.x, p.velocity.z) / frame(p.chassis).speed);
             emit(steps.at(footstepIndex_++), steps.gain * std::lerp(.55F, 1.F, pace));
         }
-        if (p.hook.cooldown > 0 &&
-            static_cast<unsigned>(Hook::recharge - p.hook.cooldown) < elapsed)
+        if (p.hook.latchTick > 0 && tick - p.hook.latchTick < elapsed)
             emit(winch, .76F);
+        if (p.chassis == Chassis::pilot && p.armor > 0) {
+            if (p.traversal.sliding && !sliding_)
+                emit(tread2, .26F);
+            if (p.jetTicks && !jetting_)
+                emit(lurch, .30F);
+        }
+        sliding_ = p.traversal.sliding;
+        jetting_ = p.jetTicks != 0;
         const auto award = p.awards.front();
         if (award.points && tick - award.tick < elapsed)
             emit(scoreChime, award.points == 1 ? .48F : .79F);
@@ -293,7 +308,7 @@ bool Sound::check() {
     if (stats.clipping || stats.voiceDrops || stats.queueDrops || peak < .7F)
         return false;
     std::cout << "PASS full-volume pilot magazines with hit confirmations, peak " << peak << "\n";
-    for (birch::SoundLoopId id = 1; id <= 4; ++id) {
+    for (birch::SoundLoopId id = 1; id <= 5; ++id) {
         birch::SoundSnapshot snapshot{.session = ++session_};
         snapshot.sources[0] = {id, {}, SoundCue::none, 1.F, id};
         snapshot.count = 1;
@@ -304,7 +319,7 @@ bool Sound::check() {
             return false;
     }
     std::cout << "PASS " << names.size() + 1
-              << " one-shots and four ambience loops mixed offline\n";
+              << " one-shots and five loops mixed offline\n";
     return mixer_.diagnostics().clipping == 0;
 }
 } // namespace bittitan

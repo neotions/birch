@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "pilot_motion.hpp"
 #include "arena.hpp"
 #include "birch/content.hpp"
 
@@ -1202,14 +1203,12 @@ float Game::body_height() const {
 void Game::grapple(const Input &in, Vec3 steering) {
     auto &hook = player_.hook;
     hook.cooldown = decay(hook.cooldown);
-    hook.coast = decay(hook.coast);
     const Vec3 chest = player_.feet + Vec3{0, 1.12F - .48F * player_.traversal.stance, 0};
     if (hook.active && (in.grapple || in.jump)) {
         hook.active = 0;
-        hook.coast = 22;
         return;
     }
-    if (!hook.active && in.grapple && !hook.cooldown) {
+    if (!hook.active && in.grapple && hook.charges()) {
         const auto view = camera();
         const auto hit =
             arena_.physics().raycast(view.eye, normalized(view.target - view.eye) * 46.F);
@@ -1220,7 +1219,7 @@ void Game::grapple(const Input &in, Vec3 steering) {
         if (lengthSquared(delta) < 3.F * 3.F || lengthSquared(delta) > 46.F * 46.F ||
             arena_.physics().raycast(chest, delta))
             return;
-        hook = {anchor, Hook::maxTicks, Hook::recharge};
+        hook.latch(anchor, length(delta), tick_);
         burst(anchor, ice, .31F);
         if (motor_->grounded())
             motor_->add_impulse({0, 5.6F, 0});
@@ -1232,19 +1231,13 @@ void Game::grapple(const Input &in, Vec3 steering) {
     if (--hook.active == 0 || distance < 2.3F || distance > 49.F ||
         arena_.physics().raycast(chest, delta)) {
         hook.active = 0;
-        hook.coast = 22;
         return;
     }
     const Vec3 line = delta / distance, v = motor_->velocity();
-    const float radial = dot(v, line);
-    if (hook.active < Hook::maxTicks - 12 && radial < -1.F) {
-        hook.active = 0;
-        hook.coast = 22;
-        return;
-    }
-    const Vec3 tangent = steering - line * dot(steering, line);
-    const float pull = std::clamp(23.F - radial, 0.F, 42.F * stepSeconds);
-    auto next = v + line * pull + tangent * (18.F * stepSeconds);
+    // Reel in slack. At the far side of the swing tension removes outward
+    // motion only. Turning past the anchor no longer cuts the line.
+    hook.ropeLength = std::min(hook.ropeLength, distance + .12F);
+    auto next = pilot::tether_velocity(v, steering, line, hook.ropeLength - distance);
     // Forward input toward a high anchor should build a rising arc.
     // Leave a stronger gravity component for low anchors and dives.
     next.y += (launchGravity - 8.F + 7.F * std::clamp(line.y * 3.F, 0.F, 1.F)) * stepSeconds;
@@ -1254,13 +1247,47 @@ void Game::grapple(const Input &in, Vec3 steering) {
 }
 void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard limits) {
     auto &motion = player_.traversal;
-    grapple(in, direction);
     auto &hook = player_.hook;
+    const bool attachedBefore = hook.active != 0;
+    grapple(in, direction);
     const auto velocity = motor_->velocity();
     const auto flat = horizontal(velocity);
-    float speed = length(flat);
+    const float speed = length(flat);
     const float base = frame(Chassis::pilot).speed;
-    bool grounded = motor_->grounded(), jump = in.jump;
+    const bool grounded = motor_->grounded();
+    bool jump = in.jump;
+    const bool requested = motion.request_slide(grounded, in.slide, in.slideHeld);
+    const bool slide = requested || (grounded && motion.jumpBuffer > 0);
+    const bool wasSliding = motor_->sliding();
+    if (grounded || hook.active)
+        motion.momentum = false;
+    else if (attachedBefore)
+        motion.momentum = true;
+    if (grounded) {
+        jump |= motion.jumpBuffer > 0;
+        motion.jumpBuffer = 0;
+    } else if (hook.active || motion.wallSide) {
+        motion.jumpBuffer = 0;
+    } else {
+        // A lip can disappear before touchdown. Give that press back to the
+        // kit when the reservation expires rather than swallowing it.
+        const bool expired = motion.jumpBuffer == 1;
+        jump |= expired;
+        motion.jumpBuffer = decay(motion.jumpBuffer);
+        // Reserve a near-floor press for the ground jump. A normal midair
+        // press, including a grapple release, still vectors the kit immediately.
+        if (jump && !expired && !attachedBefore && velocity.y < 0.F &&
+            (in.slideHeld || motion.slideBuffer)) {
+            constexpr float window = 4 * stepSeconds;
+            const auto floor = arena_.physics().raycast(
+                motor_->position() + Vec3{0, .05F, 0},
+                flat * window + Vec3{0, velocity.y * window - .10F, 0});
+            if (floor && floor->normal.y >= .71F) {
+                motion.jumpBuffer = 4;
+                jump = false;
+            }
+        }
+    }
     birch::MotorMedium medium;
     bool sprint = in.sprint;
     if (sprint)
@@ -1275,7 +1302,14 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
     }
     if (!motor_->sliding())
         direction *= std::min(1.F, pilot_gun(player_.selected).handling);
-    medium.slide_allowed = true;
+    const float sprintSpeed = base * 1.565F;
+    const bool braking = dot(flat, direction) < -.45F * speed;
+    medium.slide_allowed = !hook.active && !braking;
+    medium.catch_slide = medium.slide_allowed && slide &&
+                         (motion.landed || speed > sprintSpeed + .08F) &&
+                         speed >= sprintSpeed * .68F;
+    if (grounded && (slide || wasSliding))
+        pilot::grade_response(medium, flat, motor_->ground_normal(), motion.slideTicks);
     const bool mayRun = !hook.active && !grounded && !motion.low && in.forward > .30F &&
                         speed > (motion.wallSide ? 3.1F : 3.8F);
     int side = 0;
@@ -1323,8 +1357,10 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
     } else
         motion.wallGap = 0;
     constexpr int carryWindow = 15;
-    if (grounded || side || hook.active)
+    if (grounded || side || hook.active) {
         motion.glideTicks = 0;
+        motion.diveTicks = 0;
+    }
     auto detach = [&](Vec3 surface, bool push) {
         motion.exitTangent = normalized(flat - surface * dot(flat, surface));
         const float outward = push ? 6.45F : 2.75F;
@@ -1349,6 +1385,8 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
             motion.wallSpeed = std::clamp(speed, 5.4F, 11.F);
             motion.wallTicks = 0;
         }
+        motion.momentum = false;
+        motion.jumpBuffer = 0;
         motion.wallSide = side;
         motion.wallNormal = normal;
         motion.wallPlane = plane;
@@ -1411,10 +1449,12 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
         if (!motion.airJumpUsed) {
             // A second press vectors the pilot jets. Keep existing forward
             // momentum and the timed Gauntlet's calibrated jump distances.
-            auto boost = Vec3{0, 10.3F - motor_->velocity().y, 0};
+            auto boost = Vec3{0, std::max(0.F, 10.3F - motor_->velocity().y), 0};
             if (!gauntlet_ && lengthSquared(direction) > .001F) {
                 const auto wish = normalized(direction);
-                boost += wish * std::clamp(13.F - dot(flat, wish), 0.F, 7.5F);
+                const auto vectored = flat + wish * std::clamp(13.F - dot(flat, wish), 0.F, 7.5F);
+                const float limit = std::max(27.F, speed);
+                boost += (length(vectored) > limit ? normalized(vectored) * limit : vectored) - flat;
             }
             motor_->add_impulse(boost);
             motion.airJumpUsed = true;
@@ -1430,22 +1470,43 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
         medium.speed_scale = 13.F / base;
     if (hook.active)
         direction = {};
-    else if (hook.coast && !grounded && !motion.wallSide && dot(direction, flat) > 0)
-        medium.speed_scale = std::max(medium.speed_scale, speed / base);
+    else if (motion.momentum && !grounded && !motion.wallSide && !motion.carryTicks) {
+        const Vec3 current = horizontal(motor_->velocity());
+        const float target = base * medium.speed_scale;
+        if (length(current) > target && dot(direction, current) >= -.45F * length(current)) {
+            motor_->add_impulse(pilot::steer(current, direction, target) - current);
+            direction = {}; // Skip the ordinary air target, which would brake the surplus.
+        }
+    }
     if (!hook.active && !grounded && !motion.wallSide && !motion.ledgeTicks &&
         (!jump || motion.glideTicks) && motor_->velocity().y <= 0.F) {
-        cushion_fall(*motor_, arena_, pilot_descent(motion.glideTicks));
+        motion.diveTicks = std::clamp(motion.diveTicks + (in.slideHeld ? 1 : -1), 0, 6);
+        auto fall = pilot_descent(motion.glideTicks);
+        if (fall.glide) {
+            const float dive = float(motion.diveTicks) / 6.F;
+            fall.acceleration = std::lerp(fall.acceleration, pilotFall.acceleration, dive);
+            fall.landing = std::lerp(fall.landing, pilotFall.landing, dive);
+            fall.braking = std::lerp(fall.braking, pilotFall.braking, dive);
+        }
+        cushion_fall(*motor_, arena_, fall);
         motion.glideTicks = decay(motion.glideTicks);
     }
+    if (!motion.glideTicks)
+        motion.diveTicks = 0;
     motor_->fixed_step(
-        {.direction = direction, .jump_pressed = jump, .sprint = sprint, .slide_pressed = in.slide},
+        {.direction = direction, .jump_pressed = jump, .sprint = sprint, .slide_pressed = slide},
         stepSeconds, limits, medium);
+    motion.landed = !grounded && motor_->grounded();
+    if (!motor_->grounded() && (wasSliding || (medium.catch_slide && jump)))
+        motion.momentum = true;
     if (motor_->grounded()) {
         motion.wallSide = 0;
         motion.glideTicks = 0;
     }
     motion.low = motor_->lowered();
-    motion.sliding = motor_->sliding();
+    motion.sliding = motor_->sliding() && motor_->grounded();
+    motion.slideTicks = motion.sliding ? motion.slideTicks + 1 : 0;
+    motion.slidePose = std::clamp(motion.slidePose + (motion.sliding ? .20F : -.16F), 0.F, 1.F);
     motion.lean = std::lerp(motion.lean, static_cast<float>(motion.wallSide) * .115F, .16F);
     if (std::abs(motion.lean) < .001F)
         motion.lean = 0;

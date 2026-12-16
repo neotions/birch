@@ -96,6 +96,10 @@ struct MotorMedium {
     float jump_height_multiplier{1.F};
     bool slide_allowed{true}; // False for a restricted medium or movement mode.
     float bank_reach{}; // Maximum climb from feet to a walkable lip, in metres. Zero disables it.
+    // One supported step can catch existing momentum without granting a sprint boost.
+    bool catch_slide{};
+    bool sustain_slide{}; // Pause the slide timer while supported on a sustained descent.
+    std::optional<float> slide_acceleration{}; // Signed m/s² replacing drag on an active slide.
 };
 
 // Optional ground slide. Speeds are relative to ordinary sprint except drag
@@ -147,6 +151,8 @@ class CharacterMotor {
     [[nodiscard]] Vec3 position() const;
     [[nodiscard]] Vec3 velocity() const;
     [[nodiscard]] bool grounded() const;
+    // Walkable contact from the last resolved step, or zero when unsupported.
+    [[nodiscard]] Vec3 ground_normal() const;
     [[nodiscard]] bool sliding() const noexcept;
     [[nodiscard]] bool lowered() const noexcept;
     [[nodiscard]] float height() const noexcept;

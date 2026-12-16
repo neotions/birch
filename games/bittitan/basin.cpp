@@ -13,8 +13,8 @@ namespace {
 constexpr VisitId basinVisit{11, 1};
 constexpr unsigned partySize = 5;
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x42540f;
-constexpr unsigned namedSquadProtocol = 0x425410;
+constexpr unsigned protocol = 0x425411;
+constexpr unsigned namedSquadProtocol = 0x425412;
 
 // Both Birch payloads have an independent 4096-byte limit. Only render data
 // crosses this boundary, never native structs, motors or registry pointers.
@@ -53,7 +53,9 @@ struct Writer {
         word(p.jetTicks);
         word(p.lurch.active);
         word(p.flareTicks);
-        word(p.airborne);
+        // Reuse the pose flags word so full five-pilot snapshots stay bounded.
+        word(unsigned(p.airborne) | unsigned(p.traversal.sliding) << 1 |
+             unsigned(p.traversal.low) << 2);
         word(p.hook.active);
         if (p.hook.active)
             vec(p.hook.anchor);
@@ -111,7 +113,11 @@ struct Reader {
                               : chassis == Chassis::pilot  ? 0
                                                            : Lurch::dashTicks);
         p.flareTicks = word(chassis == Chassis::aircraft ? Player::flareDuration : 0);
-        const bool airborne = word(1) != 0;
+        const auto movement = word(7);
+        const bool airborne = movement & 1;
+        p.traversal.sliding = movement & 2;
+        p.traversal.low = movement & 4;
+        p.traversal.stance = p.traversal.low ? 1.F : 0.F;
         if (airborne || p.airborne)
             p.gait = {};
         p.airborne = airborne;
@@ -219,7 +225,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.pitchDelta = r.scalar(8);
         i.weapon = static_cast<int>(r.word(pilotSlots)) - 1;
         const int deploy = static_cast<int>(r.word(5)) - 1;
-        auto bits = r.word(4095);
+        auto bits = r.word(8191);
         // Collapse packets in a tick to the latest axes, retaining press edges.
         const auto &prev = slot.input;
         i.fire = (bits & 1) || (!slot.idle && prev.fire);
@@ -230,6 +236,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.grapple = (bits & 1024) || prev.grapple;
         i.lurch = (bits & 2048) || prev.lurch;
         i.slide = (bits & 32) || prev.slide;
+        i.slideHeld = bits & 4096;
         i.toggleCamera = (bits & 64) || prev.toggleCamera;
         for (unsigned j = 0; j < 3; ++j)
             i.ability[j] = (bits & (128u << j)) || prev.ability[j];
@@ -328,6 +335,8 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     for (const auto hit : p.hits.ticks)
         own.word(game_.tick() - hit < HitPulses::lifetime ? hit : 0);
     own.word(p.hook.cooldown);
+    own.word(p.hook.latchTick);
+    own.scalar(p.traversal.slidePose);
     own.word(p.lurch.stamina);
     own.word(p.points);
     for (auto a : p.awards) {
@@ -462,7 +471,7 @@ void BasinClient::send(Input i, int deployment) {
     w.word((i.restart ? static_cast<int>(view.player_.chassis) : deployment) + 1);
     w.word(static_cast<int>(i.fire) | i.focus << 1 | i.sprint << 2 | i.jump << 3 | i.reload << 4 |
            i.slide << 5 | i.toggleCamera << 6 | i.ability[0] << 7 | i.ability[1] << 8 |
-           i.ability[2] << 9 | i.grapple << 10 | i.lurch << 11);
+           i.ability[2] << 9 | i.grapple << 10 | i.lurch << 11 | i.slideHeld << 12);
     if (!socket_.enqueue_actor_input(
             {grant_->controlGeneration, grant_->visit, ++sequence_, std::move(w.bytes)}))
         throw std::runtime_error("Connection too slow.");
@@ -556,7 +565,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     for (auto &hit : p.hits.ticks)
         hit = static_cast<int>(own.word(view.tick_));
     Reader::require(std::ranges::is_sorted(p.hits.ticks, std::greater<>{}));
-    p.hook.cooldown = own.word(Hook::recharge);
+    p.hook.cooldown = own.word(Hook::capacity);
+    p.hook.latchTick = own.word(view.tick_);
+    p.traversal.slidePose = own.scalar(1);
+    Reader::require(p.traversal.slidePose >= 0.F);
     p.lurch.stamina = own.word(frame(p.chassis).lurchCharges * Lurch::charge);
     p.points = own.word(0x7fffffff);
     for (auto &a : p.awards) {
