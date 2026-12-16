@@ -18,10 +18,10 @@ enum Cue : GameSoundId {
     lmg,
     dmr,
     rocket,
-    wisp,
-    rivet,
-    bastion,
-    kestrel,
+    vector,
+    orion,
+    sledge,
+    dart,
     incoming,
     rupture,
     armor,
@@ -44,14 +44,34 @@ enum Cue : GameSoundId {
     tread2,
     tread3,
     lurch,
-    boom
+    boom,
+    sparrow,
+    rotary,
+    rotary2,
+    rotary3,
+    rundown,
+    hammerShot,
+    colossusShot,
+    thunder,
+    longbowShot,
+    acquire,
+    locked,
+    tracked,
+    urgent,
+    optics,
+    thermal,
+    expire,
+    spinUp
 };
-constexpr std::array names{"ar",    "smg",     "sniper",  "lmg",      "dmr",     "rocket", "wisp",
-                           "rivet", "bastion", "kestrel", "incoming", "rupture", "armor",  "stomp",
-                           "boot",  "pulse",   "reload",  "advance",  "winch",   "score",  "ar2",
-                           "ar3",   "smg2",    "smg3",    "lmg2",     "lmg3",    "boot2",  "boot3",
-                           "tread", "tread2",  "tread3",  "lurch",    "boom"};
-static_assert(names.size() == boom && names.size() <= birch::kMaxGameSoundCues);
+constexpr std::array names{
+    "ar",      "smg",     "sniper",   "lmg",      "dmr",      "rocket",  "vector", "orion",
+    "sledge",  "dart",    "incoming", "rupture",  "armor",    "stomp",   "boot",   "pulse",
+    "reload",  "advance", "winch",    "score",    "ar2",      "ar3",     "smg2",   "smg3",
+    "lmg2",    "lmg3",    "boot2",    "boot3",    "tread",    "tread2",  "tread3", "lurch",
+    "boom",    "sparrow", "rattler",  "rattler2", "rattler3", "rundown", "hammer", "colossus",
+    "thunder", "longbow", "acquire",  "locked",   "tracked",  "urgent",  "optics", "thermal",
+    "expire",  "spinup"};
+static_assert(names.size() == spinUp && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -74,25 +94,32 @@ constexpr std::array<PilotShotSound, pilotSlots> pilotShots{{
     {{lmg, lmg2, lmg3}, 1.15F},
     {{dmr, dmr, dmr}, 1.15F},
     {{rocket, rocket, rocket}, 1.22F},
+    {{sparrow, sparrow, sparrow}, 1.1F},
 }};
-constexpr float hitGain = .71F;
+constexpr float hitGain = .71F, rotaryGain = .72F, warningGain = .68F;
+constexpr int urgentInterval = 18;
+constexpr birch::SoundLoopId turbine = 4, skid = 5, heavyEngines = 6, hornet = 7, swarm = 8;
+static_assert(swarm <= birch::kAudioLoopAssets);
+constexpr std::array rotaryShots{rotary, rotary2, rotary3};
 auto clips(const std::filesystem::path &assets) {
     std::array<birch::GameSoundAsset, names.size()> bank;
     for (GameSoundId id = 1; id <= bank.size(); ++id)
         bank[id - 1] = {id, assets / (std::string(names[id - 1]) + ".wav"),
-                        id == incoming ? 105.F : 0.F};
+                        id == incoming  ? 105.F
+                        : id == thunder ? 80.F
+                                        : 0.F};
     return bank;
 }
 
-// Wind, leaves, industrial hum, turbine and a gritty skid. Generate once
-// at load, leaving only loop levels for the fixed step and the mixer.
+// Generate seamless engine and environmental loops at load. Frequencies are
+// whole cycles over the six-second clip so the harmonics survive the wrap.
 std::vector<birch::AudioLoopAsset> ambience() {
     constexpr int frames = birch::kAudioRate * 6;
     std::vector<birch::AudioLoopAsset> loops;
-    for (birch::SoundLoopId id = 1; id <= 5; ++id) {
+    for (birch::SoundLoopId id = 1; id <= swarm; ++id) {
         auto &track = loops.emplace_back();
         track.id = id;
-        track.range = 12;
+        track.range = id >= heavyEngines ? 85.F : id == turbine ? 60.F : 12.F;
         track.pcm.resize(frames);
         unsigned rng = 781U * id;
         float wind = 0, rustle = 0;
@@ -111,16 +138,72 @@ std::vector<birch::AudioLoopAsset> ambience() {
                 pcm += rustle * .32F * fade;
             if (id == 3)
                 pcm += .103F * std::sin(t * 360) + .027F * std::sin(t * 726);
-            if (id == 4)
+            if (id == turbine)
                 pcm += .21F * std::sin(t * 488) + .067F * std::sin(t * 2630 + 7 * std::sin(t * 5));
-            if (id == 5) {
+            if (id == skid) {
                 const float grit = .68F + .18F * std::sin(228 * t) + .14F * std::sin(510 * t);
                 pcm = ((rustle - wind) * .78F + wind * 1.7F) * grit * fade;
+            }
+            if (id == heavyEngines) {
+                // Four close fundamentals beat slowly against one another.
+                pcm *= 1.28F;
+                for (int cycles : {245, 247, 249, 252})
+                    pcm += .105F * std::sin(t * cycles) + .055F * std::sin(t * cycles * 3);
+                pcm += .073F * std::sin(t * 492 + 2 * std::sin(t * 4));
+            }
+            if (id == hornet)
+                pcm += .163F * std::sin(1428 * t + 14 * std::sin(9 * t)) +
+                       .093F * std::sin(3711 * t + 27 * std::sin(11 * t));
+            if (id == swarm) {
+                pcm = .15F * rustle * fade;
+                for (int cycles : {929, 1009, 1160, 1243}) {
+                    const auto blade = cycles * t + 5 * std::sin((cycles % 31) * t);
+                    pcm += .098F * std::sin(blade) + .056F * std::sin(blade * 3);
+                }
             }
             track.pcm[i] = std::clamp(swell * pcm, -1.F, 1.F);
         }
     }
     return loops;
+}
+// One emitter per audible class. As the closest actor changes the mixer
+// keeps the same loop voice, without restarting it for every Wasp.
+struct AirEmitter {
+    Vec3 offset{};
+    float distanceSquared{};
+
+    void consider(Vec3 delta) {
+        if (const float d = lengthSquared(delta); d < distanceSquared) {
+            offset = delta;
+            distanceSquared = d;
+        }
+    }
+};
+
+void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
+    const auto &p = game.player();
+    AirEmitter carrier{{}, 500.F * 500.F}, jet{{}, 250.F * 250.F};
+    AirEmitter interceptor{{}, 150.F * 150.F}, flock{{}, 65.F * 65.F};
+    for (const auto &[_, other] : game.allies()) {
+        if (other.armor > 0 && is_aircraft(other.chassis))
+            (other.chassis == Chassis::goliath ? carrier : jet).consider(other.feet - p.feet);
+    }
+    for (const auto &drone : game.drones())
+        if (drone.health > 0)
+            (drone.hornet ? interceptor : flock).consider(drone.position - p.feet);
+    // The stock attenuation is tuned for nearby sources. Compress distance
+    // along the same bearing for larger and louder craft.
+    auto spatial = [&](const AirEmitter &source, birch::SoundLoopId id, float metres, float gain) {
+        if (source.distanceSquared < metres * metres)
+            snapshot.sources[snapshot.count++] = {id, p.feet + source.offset * (50.F / metres),
+                                                  SoundCue::none, gain, id};
+    };
+    if (p.chassis != Chassis::goliath || p.armor <= 0)
+        spatial(carrier, heavyEngines, 500.F, 1.F);
+    if (p.chassis != Chassis::aircraft && !p.jetTicks)
+        spatial(jet, turbine, 250.F, .86F);
+    spatial(interceptor, hornet, 150.F, .76F);
+    spatial(flock, swarm, 65.F, .84F);
 }
 } // namespace
 Sound::Sound(const std::filesystem::path &assets, bool playback)
@@ -145,22 +228,31 @@ void Sound::step(const Game &game, bool paused) {
     };
     if (game.basin()) {
         const auto wet = Arena::wetness(p.feet.x, p.feet.z);
+        mix_air(game, snapshot);
         loop(1, .43F + .34F * wet);
         loop(3, .28F + .32F * wet);
         if (p.feet.x > 400.F)
             loop(2, .33F);
     } else
         loop(3, .43F);
-    if (p.chassis == Chassis::aircraft)
-        loop(4, p.flight.grounded ? .26F : .91F);
+    const bool heavy = p.chassis == Chassis::goliath;
+    if (p.chassis == Chassis::aircraft && p.armor > 0)
+        loop(turbine, p.flight.grounded ? .26F : p.lurch.active ? 1.F : .91F);
+    if (heavy && p.armor > 0)
+        loop(heavyEngines, p.flight.grounded ? .36F : .9F);
     if (p.jetTicks && p.armor > 0)
-        loop(4, 1.F);
+        loop(turbine, 1.F);
     if (p.traversal.sliding && p.armor > 0) {
         const float speed = std::hypot(p.velocity.x, p.velocity.z);
-        loop(5, std::clamp(speed / 19.F, .35F, 1.F));
+        loop(skid, std::clamp(speed / 19.F, .35F, 1.F));
     }
-    mixer_.publish(snapshot, levels);
-    if (paused)
+    auto mix = levels;
+    if (p.thermalTicks || p.warning)
+        mix.ambience *= .60F;
+    if (p.killCamTicks)
+        mix.effects *= .52F;
+    mixer_.publish(snapshot, mix);
+    if (paused || tick == previousTick_)
         return;
     const auto emit = [&](GameSoundId cue, float strength, std::optional<Vec3> source = {},
                           std::optional<std::uint64_t> contact = {}) {
@@ -175,33 +267,70 @@ void Sound::step(const Game &game, bool paused) {
     // destruction cue once even if the initial snapshot was skipped.
     const auto elapsed =
         tick > previousTick_ ? std::min<std::uint64_t>(tick - previousTick_, 8) : 1;
-    if (tick != previousTick_) {
-        const bool jet = p.chassis == Chassis::aircraft;
-        const auto duration = jet ? Lurch::boomTicks : Lurch::dashTicks;
-        if (p.lurch.active && static_cast<unsigned>(duration - p.lurch.active) < elapsed)
-            emit(jet ? boom : lurch, jet ? .89F : .73F);
-        if (p.flareTicks && static_cast<unsigned>(Player::flareDuration - p.flareTicks) < elapsed)
-            emit(pulse, .76F);
-        if (game.sounds().footfall) {
-            const auto &steps = p.chassis == Chassis::pilot ? boots : treads;
-            // A walker can plant a foot just to turn in place.
-            const float pace =
-                std::min(1.F, std::hypot(p.velocity.x, p.velocity.z) / frame(p.chassis).speed);
-            emit(steps.at(footstepIndex_++), steps.gain * std::lerp(.55F, 1.F, pace));
+    const bool jet = p.chassis == Chassis::aircraft;
+    const auto duration = jet ? Lurch::boomTicks : Lurch::dashTicks;
+    if (p.lurch.active && static_cast<unsigned>(duration - p.lurch.active) < elapsed)
+        emit(jet ? boom : lurch, jet ? .89F : .73F);
+    if (p.flareTicks && static_cast<unsigned>(Player::flareDuration - p.flareTicks) < elapsed)
+        emit(pulse, .76F);
+    if (game.sounds().footfall) {
+        const auto &steps = p.chassis == Chassis::pilot ? boots : treads;
+        // A walker can plant a foot just to turn in place.
+        const float pace =
+            std::min(1.F, std::hypot(p.velocity.x, p.velocity.z) / frame(p.chassis).speed);
+        emit(steps.at(footstepIndex_++), steps.gain * std::lerp(.55F, 1.F, pace));
+    }
+    if (p.hook.latchTick > 0 && tick - p.hook.latchTick < elapsed)
+        emit(winch, .76F);
+    if (p.chassis == Chassis::pilot && p.armor > 0) {
+        if (p.traversal.sliding && !sliding_)
+            emit(tread2, .26F);
+        if (p.jetTicks && !jetting_)
+            emit(lurch, .30F);
+    }
+    sliding_ = p.traversal.sliding;
+    jetting_ = p.jetTicks != 0;
+    const auto award = p.awards.front();
+    if (award.points && tick - award.tick < elapsed)
+        emit(scoreChime, award.points == 1 ? .48F : .79F);
+    if (p.armor <= 0 || tick < previousTick_)
+        air_ = {};
+    else {
+        // Keep warning cadence on the server clock, including after a batch
+        // of snapshots. Never replay every missed beep on the same frame.
+        if (p.warning && (air_.warning != p.warning || tick >= air_.nextWarning)) {
+            emit(p.warning == 2 ? urgent : tracked, warningGain);
+            air_.nextWarning = tick + (p.warning == 2 ? urgentInterval : 39);
         }
-        if (p.hook.latchTick > 0 && tick - p.hook.latchTick < elapsed)
-            emit(winch, .76F);
-        if (p.chassis == Chassis::pilot && p.armor > 0) {
-            if (p.traversal.sliding && !sliding_)
-                emit(tread2, .26F);
-            if (p.jetTicks && !jetting_)
-                emit(lurch, .30F);
-        }
-        sliding_ = p.traversal.sliding;
-        jetting_ = p.jetTicks != 0;
-        const auto award = p.awards.front();
-        if (award.points && tick - award.tick < elapsed)
-            emit(scoreChime, award.points == 1 ? .48F : .79F);
+        air_.warning = p.warning;
+        const int stage = p.lockTicks >= Player::lockTime      ? 3
+                          : p.lockTicks > Player::lockTime / 2 ? 2
+                          : p.lockTicks > 0                    ? 1
+                                                               : 0;
+        if (stage > air_.acquisition)
+            emit(stage == 3 ? locked : acquire, stage == 3 ? .64F : .43F);
+        air_.acquisition = stage;
+        if (heavy) {
+            if (p.spin && !air_.spinning)
+                emit(spinUp, .51F);
+            if (p.nightVision != air_.nightVision)
+                emit(optics, .41F);
+            if (p.thermalTicks && !air_.thermalTicks)
+                emit(thermal, .61F);
+            if (p.thermalTicks <= 45 && air_.thermalTicks > 45)
+                emit(expire, .56F);
+            if (air_.colossusCooldown && !p.colossusCooldown)
+                emit(reload, .52F);
+            if (air_.lastRotary && tick >= air_.lastRotary + 8) {
+                emit(rundown, .57F);
+                air_.lastRotary = 0;
+            }
+        } else
+            air_.lastRotary = 0;
+        air_.spinning = p.spin > 0;
+        air_.nightVision = p.nightVision;
+        air_.thermalTicks = p.thermalTicks;
+        air_.colossusCooldown = p.colossusCooldown;
     }
     previousTick_ = tick;
     for (const auto &death : game.deaths()) {
@@ -218,16 +347,36 @@ void Sound::step(const Game &game, bool paused) {
     const auto &events = game.sounds();
     const bool pilot = p.chassis == Chassis::pilot;
     if (events.primary) {
-        constexpr std::array cannons{wisp, rivet, bastion, kestrel};
         if (pilot) {
             const auto &shot = pilotShots[p.selected];
             emit(shot.variants[shotIndex_++ % shot.variants.size()], shot.gain);
-        } else
+        } else if (heavy) {
+            if (p.selected == 0) {
+                emit(rotaryShots[shotIndex_++ % rotaryShots.size()], rotaryGain);
+                air_.lastRotary = tick;
+            } else
+                emit(p.selected == 1 ? hammerShot : colossusShot, .97F);
+        } else if (p.chassis == Chassis::lynx)
+            emit(longbowShot, .98F);
+        else {
+            constexpr std::array cannons{vector, orion, sledge, dart};
             emit(cannons[static_cast<size_t>(p.chassis)], .79F);
+        }
     }
-    if (events.ability)
+    if (events.ability && !(heavy && p.flareTicks == Player::flareDuration))
         emit(p.chassis == Chassis::aircraft ? rocket : pulse, .85F);
-    if (events.blast)
+    // Host bursts outlive an individual frame. Use the large impact to
+    // carry a low-frequency report farther than the normal local blast.
+    bool heavyImpact = false;
+    for (const auto &b : game.bursts()) {
+        if (b.radius == 14.F && static_cast<unsigned>(b.duration - b.life) < elapsed &&
+            lengthSquared(b.position - p.feet) < 500.F * 500.F) {
+            emit(thunder, 1.F, p.feet + (b.position - p.feet) * .10F);
+            heavyImpact = true;
+            break;
+        }
+    }
+    if (events.blast && !heavyImpact)
         emit(rupture, .73F);
     if (events.hurt)
         emit(armor, .63F);
@@ -308,7 +457,31 @@ bool Sound::check() {
     if (stats.clipping || stats.voiceDrops || stats.queueDrops || peak < .7F)
         return false;
     std::cout << "PASS full-volume pilot magazines with hit confirmations, peak " << peak << "\n";
-    for (birch::SoundLoopId id = 1; id <= 5; ++id) {
+    // Exercise the densest overlap separately from the pilot rack. Even with
+    // an incoming warning, a continuous burst must leave room for hit cues.
+    birch::SoundSnapshot flight{.session = ++session_};
+    flight.sources[flight.count++] = {heavyEngines, {}, SoundCue::none, .9F, heavyEngines};
+    mixer_.publish(flight, {.master = 1, .effects = 1, .ambience = .6F});
+    const auto cadence = frame(Chassis::goliath).weapons[0].cooldownTicks;
+    if (cadence <= 0)
+        return false;
+    for (int t = 0; t < 120; ++t) {
+        if (t % urgentInterval == 0)
+            mixer_.enqueue({.session = session_, .strength = warningGain, .gameCue = urgent});
+        if (t % cadence == 0) {
+            mixer_.enqueue({.session = session_,
+                            .strength = rotaryGain,
+                            .gameCue = rotaryShots[(t / cadence) % rotaryShots.size()]});
+            mixer_.enqueue({.session = session_, .cue = SoundCue::hitConfirm, .strength = hitGain});
+        }
+        mixer_.render(tickPcm);
+    }
+    const auto airStats = mixer_.diagnostics();
+    if (airStats.clipping || airStats.voiceDrops || airStats.queueDrops ||
+        airStats.mixedEvents <= stats.mixedEvents)
+        return false;
+    std::cout << "PASS Goliath rotor, incoming warning and hit mix\n";
+    for (birch::SoundLoopId id = 1; id <= swarm; ++id) {
         birch::SoundSnapshot snapshot{.session = ++session_};
         snapshot.sources[0] = {id, {}, SoundCue::none, 1.F, id};
         snapshot.count = 1;
@@ -318,8 +491,7 @@ bool Sound::check() {
         if (std::ranges::none_of(pcm, [](float sample) { return std::abs(sample) > .001F; }))
             return false;
     }
-    std::cout << "PASS " << names.size() + 1
-              << " one-shots and five loops mixed offline\n";
+    std::cout << "PASS " << names.size() + 1 << " one-shots and eight loops mixed offline\n";
     return mixer_.diagnostics().clipping == 0;
 }
 } // namespace bittitan

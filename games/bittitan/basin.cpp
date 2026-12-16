@@ -4,20 +4,39 @@
 #include "birch/net_tick_pacer.hpp"
 
 #include <bit>
+#include <bitset>
 #include <stdexcept>
+#include <type_traits>
 
 #if defined(_WIN32) || defined(__linux__)
 namespace bittitan {
 using namespace birch::net;
 namespace {
-constexpr VisitId basinVisit{11, 1};
+constexpr VisitId basinVisit{11, 2};
 constexpr unsigned partySize = 5;
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425411;
-constexpr unsigned namedSquadProtocol = 0x425412;
+constexpr unsigned protocol = 0x425413;
+constexpr unsigned namedSquadProtocol = 0x425414;
 
-// Both Birch payloads have an independent 4096-byte limit. Only render data
-// crosses this boundary, never native structs, motors or registry pointers.
+// The two payloads have independent bounds. Reserve every drone slot even for a
+// five-player named session at full combat load. The per-view projectile list
+// travels next to the per-view tracer list to leave the public block room.
+constexpr unsigned payloadLimit = 4096;
+constexpr unsigned maxName = birch::identity::maxPlayerNameLength;
+constexpr unsigned droneBytes = 25;    // Slot, lifetime ID, two fixed-point vectors, health.
+constexpr unsigned maxPoseBytes = 112; // Includes the optional grapple anchor.
+constexpr unsigned publicBudget = 32 + (partySize - 1) * (4 + maxPoseBytes + 4 + maxName) +
+                                  32 * maxUnits + droneBytes * Drone::capacity;
+// 83 fixed owner words include mode timers, full designation slots, feedback
+// and effect counts. The maximum pilot label and pose are budgeted separately.
+constexpr unsigned privateBudget = 83 * 4 + maxPoseBytes + maxName + 36 * (maxShots + maxTracers) +
+                                   24 * maxBursts + 28 * TitanDeath::capacity;
+static_assert(publicBudget <= payloadLimit && privateBudget <= payloadLimit);
+static_assert(Drone::capacity <= 256 && Arena::extent < 1023.F);
+constexpr float interestDistance = 520.F;
+constexpr unsigned timerLimit = 60 * 60;
+
+// Only render data crosses this boundary, never native structs or registry pointers.
 struct Writer {
     std::vector<std::byte> bytes;
     void word(std::uint32_t n) {
@@ -35,6 +54,21 @@ struct Writer {
     void color(Color c) {
         auto channel = [](float f) { return static_cast<unsigned>(std::clamp(f, 0.F, 1.F) * 255); };
         word(channel(c.r) | (channel(c.g) << 8) | (channel(c.b) << 16));
+    }
+    // Signed 1/32 metre samples cover the entire harbor and flight volume.
+    // Each drone retains a full lifetime ID. No extrapolation across respawn.
+    void compact(Vec3 v) {
+        for (float f : {v.x, v.y, v.z}) {
+            const auto n =
+                static_cast<std::uint16_t>(std::lround(std::clamp(f * 32.F, -32768.F, 32767.F)));
+            bytes.push_back(static_cast<std::byte>(n & 255));
+            bytes.push_back(static_cast<std::byte>(n >> 8));
+        }
+    }
+    void name(std::string_view value) {
+        word(static_cast<unsigned>(value.size()));
+        for (char c : value)
+            bytes.push_back(static_cast<std::byte>(c));
     }
     void pose(const Player &p) {
         word(static_cast<unsigned>(p.chassis));
@@ -55,10 +89,42 @@ struct Writer {
         word(p.flareTicks);
         // Reuse the pose flags word so full five-pilot snapshots stay bounded.
         word(unsigned(p.airborne) | unsigned(p.traversal.sliding) << 1 |
-             unsigned(p.traversal.low) << 2);
+             unsigned(p.traversal.low) << 2 | unsigned(p.overcharged) << 3);
+        word(p.shieldTicks);
+        word(p.cloakTicks);
+        word(p.markedTicks);
         word(p.hook.active);
         if (p.hook.active)
             vec(p.hook.anchor);
+    }
+    void instruments(const Player &p) {
+        word(p.flareDebt);
+        word(p.thermalTicks);
+        word(p.thermalCooldown);
+        word(unsigned(p.nightVision) | unsigned(p.orbit) << 1 | unsigned(p.freeLook) << 2);
+        scalar(p.orbitSide);
+        vec(p.orbitCenter);
+        word(p.orbitBlocked);
+        word(p.killCamTicks);
+        word(p.killGun);
+        vec(p.killCamTarget);
+        name(p.killerName);
+        word(p.lockTicks);
+        word(p.warning);
+        word(p.warningTicks);
+        vec(p.lockPoint);
+        vec(p.warningPoint);
+        word(p.tracking);
+        word(p.targetCount);
+        for (int i = 0; i < p.targetCount; ++i)
+            vec(p.targets[i]);
+        word(p.spin);
+        word(p.lockGrace);
+        word(p.heat);
+        word(p.hammerAmmo);
+        word(p.hammerDelay);
+        word(p.hammerReload);
+        word(p.colossusCooldown);
     }
 };
 struct Reader {
@@ -86,10 +152,30 @@ struct Reader {
     }
     Color color() {
         auto n = word();
-        return {(n & 255) / 255.F, ((n >> 8) & 255) / 255.F, ((n >> 16) & 255) / 255.F, 1};
+        auto channel = [](unsigned value) { return static_cast<float>(value & 255) / 255.F; };
+        return {channel(n), channel(n >> 8), channel(n >> 16), 1};
+    }
+    Vec3 compact() {
+        require(bytes.size() >= 6);
+        auto sample = [&]() {
+            const auto n =
+                std::to_integer<unsigned>(bytes[0]) | (std::to_integer<unsigned>(bytes[1]) << 8);
+            bytes = bytes.subspan(2);
+            return static_cast<float>(std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(n))) /
+                   32.F;
+        };
+        return {sample(), sample(), sample()};
+    }
+    std::string name(bool optional = false) {
+        const auto size = word(maxName);
+        require(bytes.size() >= size);
+        std::string result(reinterpret_cast<const char *>(bytes.data()), size);
+        require((optional && result.empty()) || birch::identity::valid_player_name(result));
+        bytes = bytes.subspan(size);
+        return result;
     }
     void pose(Player &p) {
-        auto chassis = static_cast<Chassis>(word(4));
+        auto chassis = static_cast<Chassis>(word(deploymentCount - 1));
         auto feet = vec();
         if (chassis != p.chassis || lengthSquared(p.feet - feet) > 100)
             p = Player{};
@@ -112,8 +198,12 @@ struct Reader {
         p.lurch.active = word(chassis == Chassis::aircraft ? Lurch::boomTicks
                               : chassis == Chassis::pilot  ? 0
                                                            : Lurch::dashTicks);
-        p.flareTicks = word(chassis == Chassis::aircraft ? Player::flareDuration : 0);
-        const auto movement = word(7);
+        p.flareTicks = word(is_aircraft(chassis) ? Player::flareDuration : 0);
+        const auto movement = word(15);
+        p.overcharged = movement & 8;
+        p.shieldTicks = word(timerLimit);
+        p.cloakTicks = word(timerLimit);
+        p.markedTicks = word(timerLimit);
         const bool airborne = movement & 1;
         p.traversal.sliding = movement & 2;
         p.traversal.low = movement & 4;
@@ -126,18 +216,57 @@ struct Reader {
             p.hook.anchor = vec();
         p.gait.advance(p.feet, p.hullYaw, frame(chassis).height, p.velocity,
                        chassis == Chassis::heavy, frame(chassis).speed);
-        if (chassis == Chassis::aircraft) {
+        if (is_aircraft(chassis)) {
             p.thrust.retarget(!p.flight.grounded);
             p.thrust.advance(stepSeconds);
         }
     }
+    void instruments(Player &p) {
+        p.flareDebt = word(2 * Player::flareRecharge);
+        p.thermalTicks = word(timerLimit);
+        p.thermalCooldown = word(timerLimit);
+        const auto flags = word(7);
+        p.nightVision = flags & 1;
+        p.orbit = flags & 2;
+        p.freeLook = flags & 4;
+        p.orbitSide = scalar(1.F);
+        p.orbitCenter = vec();
+        p.orbitBlocked = word(timerLimit);
+        p.killCamTicks = word(timerLimit);
+        p.killGun = word(2);
+        p.killCamTarget = vec();
+        p.killerName = name(true);
+        p.lockTicks = word(Player::lockTime);
+        p.warning = word(2);
+        p.warningTicks = word(timerLimit);
+        p.lockPoint = vec();
+        p.warningPoint = vec();
+        p.tracking = word(2);
+        p.targetCount = word(static_cast<unsigned>(p.targets.size()));
+        p.targets = {};
+        for (int i = 0; i < p.targetCount; ++i)
+            p.targets[i] = vec();
+        p.spin = word(12);
+        p.lockGrace = word(timerLimit);
+        p.heat = word(240);
+        p.hammerAmmo = word(12);
+        p.hammerDelay = word(timerLimit);
+        p.hammerReload = word(timerLimit);
+        p.colossusCooldown = word(timerLimit);
+    }
 };
-template <class Range, class Position>
-auto nearest(const Range &items, Vec3 origin, Position position, unsigned limit) {
+template <class Range, class Position, class Pinned = std::nullptr_t>
+auto nearest(const Range &items, Vec3 origin, Position position, unsigned limit,
+             Pinned pinned = nullptr) {
     std::vector<const typename Range::value_type *> near;
-    auto distance = [&](auto *item) { return lengthSquared(position(*item) - origin); };
+    auto distance = [&](auto *item) {
+        if constexpr (!std::is_same_v<Pinned, std::nullptr_t>)
+            if (pinned(*item))
+                return -1.F;
+        return lengthSquared(position(*item) - origin);
+    };
     for (const auto &item : items)
-        if (distance(&item) < 230.F * 230.F)
+        if (distance(&item) < interestDistance * interestDistance)
             near.push_back(&item);
     if (near.size() > limit) {
         std::nth_element(near.begin(), near.begin() + limit, near.end(),
@@ -205,6 +334,8 @@ AdmitOutcome BasinHost::admit(std::uint64_t token, std::string name) {
         slot.pad = pad;
         slot.deployment = static_cast<int>(Chassis::medium);
         game_.add_member(actor);
+        slot.player.callsign = invite_.empty() ? sessions_.at(actor).pilot.name
+                                              : "Pilot " + std::to_string(actor);
     }
     return result;
 }
@@ -224,10 +355,12 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.yawDelta = r.scalar(8);
         i.pitchDelta = r.scalar(8);
         i.weapon = static_cast<int>(r.word(pilotSlots)) - 1;
-        const int deploy = static_cast<int>(r.word(5)) - 1;
-        auto bits = r.word(8191);
+        const int deploy = static_cast<int>(r.word(deploymentCount)) - 1;
+        auto bits = r.word((1U << 18) - 1);
         // Collapse packets in a tick to the latest axes, retaining press edges.
-        const auto &prev = slot.input;
+        // A deployment changes the recipient of input. Never carry pending edges
+        // (especially a mode toggle) from the previous chassis into it.
+        const Input prev = deploy < 0 ? slot.input : Input{};
         i.fire = (bits & 1) || (!slot.idle && prev.fire);
         i.focus = bits & 2;
         i.sprint = bits & 4;
@@ -237,6 +370,11 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.lurch = (bits & 2048) || prev.lurch;
         i.slide = (bits & 32) || prev.slide;
         i.slideHeld = bits & 4096;
+        i.freeLook = bits & (1U << 13);
+        i.nightVision = (bits & (1U << 14)) || prev.nightVision;
+        i.track = (bits & (1U << 15)) || prev.track;
+        i.cycleTarget = (bits & (1U << 16)) || prev.cycleTarget;
+        i.skipCam = (bits & (1U << 17)) || prev.skipCam;
         i.toggleCamera = (bits & 64) || prev.toggleCamera;
         for (unsigned j = 0; j < 3; ++j)
             i.ability[j] = (bits & (128u << j)) || prev.ability[j];
@@ -283,6 +421,8 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     const auto &slot = game_.squad_.at(actor);
     const auto &p = slot.player;
     Writer pub, own;
+    pub.bytes.reserve(publicBudget);
+    own.bytes.reserve(privateBudget);
     pub.word(invite_.empty() ? namedSquadProtocol : protocol);
     pub.word(game_.tick());
     pub.word(static_cast<unsigned>(game_.harborTime));
@@ -292,15 +432,16 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         if (other != actor) {
             pub.word(static_cast<unsigned>(other));
             pub.pose(member.player);
-            if (invite_.empty()) {
-                const auto &name = sessions_.at(other).pilot.name;
-                pub.word(static_cast<unsigned>(name.size()));
-                for (char c : name)
-                    pub.bytes.push_back(static_cast<std::byte>(c));
-            }
+            if (invite_.empty())
+                pub.name(sessions_.at(other).pilot.name);
         }
-    auto units =
-        nearest(game_.defenders_, p.feet, [](const Defender &u) { return u.feet; }, maxUnits);
+    // Retain the subjects of an orbit camera, even above a crowded district.
+    auto units = nearest(
+        game_.defenders_, p.feet, [](const Defender &u) { return u.feet; }, maxUnits,
+        [&](const Defender &u) {
+            return std::find(p.tracked.begin(), p.tracked.begin() + p.targetCount, u.id) !=
+                   p.tracked.begin() + p.targetCount;
+        });
     pub.word(static_cast<unsigned>(units.size()));
     for (auto *u : units) {
         pub.word(u->id.index);
@@ -311,18 +452,33 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         pub.scalar(u->yaw);
         pub.scalar(u->health);
     }
+    pub.word(game_.relay_.remaining);
+    const auto alive = [](const Drone &d) { return d.health > 0.F; };
+    pub.word(static_cast<unsigned>(std::ranges::count_if(game_.drones_, alive)));
+    for (const auto &d : game_.drones_) {
+        if (!alive(d))
+            continue;
+        pub.bytes.push_back(static_cast<std::byte>(d.slot));
+        pub.word(d.id.index);
+        pub.word(d.id.generation);
+        pub.compact(d.position);
+        pub.compact(d.velocity);
+        pub.scalar(d.health);
+    }
     auto shots = nearest(
-        game_.projectiles_, p.feet, [](const Projectile &s) { return s.position; }, maxShots);
-    pub.word(static_cast<unsigned>(shots.size()));
+        game_.projectiles_, p.feet, [](const Projectile &s) { return s.position; }, maxShots,
+        [&](const Projectile &s) { return s.target == slot.entity || s.source == slot.entity; });
+    own.word(static_cast<unsigned>(shots.size()));
     for (auto *s : shots) {
-        pub.word(static_cast<unsigned>(s->kind));
-        pub.vec(s->position);
-        pub.vec(s->velocity);
-        pub.scalar(s->size);
-        pub.color(s->color);
+        own.word(static_cast<unsigned>(s->kind) | static_cast<unsigned>(s->effect) << 2);
+        own.vec(s->position);
+        own.vec(s->velocity);
+        own.scalar(s->size);
+        own.color(s->color);
     }
     own.word(slot.sequence);
     own.pose(p);
+    own.instruments(p);
     own.word(p.firstPerson);
     own.word(p.ammo);
     own.word(p.reloadTicks);
@@ -390,16 +546,16 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     for (auto *d : deaths) {
         own.vec(d->feet);
         own.scalar(d->yaw);
-        own.word(static_cast<unsigned>(d->chassis) | d->hostile << 2 | d->explosion << 3);
+        own.word(static_cast<unsigned>(d->chassis) | d->hostile << 3 | d->explosion << 4);
         own.word(d->seed);
         own.word(d->age);
     }
-    Reader::require(pub.bytes.size() <= 4096 && own.bytes.size() <= 4096);
+    Reader::require(pub.bytes.size() <= publicBudget && own.bytes.size() <= privateBudget);
     return {static_cast<std::uint64_t>(game_.tick()), basinVisit, std::move(pub.bytes),
             std::move(own.bytes)};
 }
 
-BasinClient::BasinClient(Arena &arena, std::string_view invite) : view(arena) {
+BasinClient::BasinClient(Arena &arena, std::string_view invite) : BasinClient(arena) {
     const auto ref = birch::identity::decode_opaque_invite(invite);
     if (!ref)
         throw std::runtime_error("Copy a BitTitan invite first.");
@@ -426,6 +582,8 @@ bool BasinClient::poll() {
             if (received_ && snap->revision <= static_cast<unsigned>(view.tick()))
                 continue;
             apply(*snap);
+            publicBytes = static_cast<unsigned>(snap->publicPayload.size());
+            privateBytes = static_cast<unsigned>(snap->privatePayload.size());
             // A frame may drain several snapshots when rendering below 60 Hz.
             const auto &s = view.sounds();
             cues.primary |= s.primary;
@@ -471,7 +629,9 @@ void BasinClient::send(Input i, int deployment) {
     w.word((i.restart ? static_cast<int>(view.player_.chassis) : deployment) + 1);
     w.word(static_cast<int>(i.fire) | i.focus << 1 | i.sprint << 2 | i.jump << 3 | i.reload << 4 |
            i.slide << 5 | i.toggleCamera << 6 | i.ability[0] << 7 | i.ability[1] << 8 |
-           i.ability[2] << 9 | i.grapple << 10 | i.lurch << 11 | i.slideHeld << 12);
+           i.ability[2] << 9 | i.grapple << 10 | i.lurch << 11 | i.slideHeld << 12 |
+           i.freeLook << 13 | i.nightVision << 14 | i.track << 15 | i.cycleTarget << 16 |
+           i.skipCam << 17);
     if (!socket_.enqueue_actor_input(
             {grant_->controlGeneration, grant_->visit, ++sequence_, std::move(w.bytes)}))
         throw std::runtime_error("Connection too slow.");
@@ -498,13 +658,8 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         if (allies.contains(id))
             other = allies.at(id);
         pub.pose(other);
-        if (format == namedSquadProtocol) {
-            const auto size = pub.word(birch::identity::maxPlayerNameLength);
-            Reader::require(pub.bytes.size() >= size);
-            other.callsign.assign(reinterpret_cast<const char *>(pub.bytes.data()), size);
-            Reader::require(birch::identity::valid_player_name(other.callsign));
-            pub.bytes = pub.bytes.subspan(size);
-        }
+        if (format == namedSquadProtocol)
+            other.callsign = pub.name();
     }
     std::vector<Defender> units;
     for (auto count = pub.word(maxUnits); count; --count) {
@@ -535,14 +690,34 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         units.push_back(d);
     }
     view.defenders_ = std::move(units);
+    view.relay_.remaining = pub.word(AirRelay::cycle);
+    view.drones_.clear();
+    std::bitset<Drone::capacity> seen;
+    for (auto count = pub.word(Drone::capacity); count; --count) {
+        Drone d{};
+        Reader::require(!pub.bytes.empty());
+        d.slot = std::to_integer<unsigned>(pub.bytes.front());
+        pub.bytes = pub.bytes.subspan(1);
+        Reader::require(d.slot < Drone::capacity && !seen.test(d.slot));
+        seen.set(d.slot);
+        d.hornet = d.slot < Drone::hornets;
+        d.id = {pub.word(), pub.word()};
+        d.position = pub.compact();
+        d.velocity = pub.compact();
+        d.health = pub.scalar(d.max_health());
+        Reader::require(d.id.generation && d.health > 0.F);
+        view.drones_.push_back(d);
+    }
     view.projectiles_.clear();
-    for (auto count = pub.word(maxShots); count; --count) {
+    for (auto count = own.word(maxShots); count; --count) {
         Projectile s{};
-        s.kind = static_cast<ProjectileKind>(pub.word(3));
-        s.position = pub.vec();
-        s.velocity = pub.vec();
-        s.size = pub.scalar(2);
-        s.color = pub.color();
+        const auto kind = own.word((static_cast<unsigned>(ShotKind::orbit) << 2) | 3);
+        s.kind = static_cast<ProjectileKind>(kind & 3);
+        s.effect = static_cast<ShotKind>(kind >> 2);
+        s.position = own.vec();
+        s.velocity = own.vec();
+        s.size = own.scalar(16);
+        s.color = own.color();
         view.projectiles_.push_back(s);
     }
     auto ack = own.word(sequence_);
@@ -550,6 +725,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         pending_.pop_front();
     auto &p = view.player_;
     own.pose(p);
+    own.instruments(p);
     view.phase_ = p.armor <= 0 ? Phase::defeat : Phase::active;
     for (auto delta : pending_) {
         p.yaw -= delta.yaw;
@@ -559,7 +735,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     p.ammo = own.word(100);
     p.reloadTicks = own.word(500);
     p.equipTicks = own.word(100);
-    p.selected = own.word(pilotSlots - 1);
+    p.selected = own.word(p.chassis == Chassis::pilot     ? pilotSlots - 1
+                          : p.chassis == Chassis::goliath ? 2
+                          : p.chassis == Chassis::lynx    ? 1
+                                                          : 0);
     p.previousWeapon = own.word(pilotSlots - 1);
     p.damageFlash = own.word(30);
     for (auto &hit : p.hits.ticks)
@@ -582,7 +761,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     p.traversal.lean = own.scalar(1);
     p.traversal.wallSide = static_cast<int>(own.word(2)) - 1;
     for (auto &cd : p.cooldown)
-        cd = own.word(1000);
+        cd = own.word(timerLimit);
     auto bits = own.word(511);
     auto &s = view.sounds_;
     s.primary = bits & 1;
@@ -601,7 +780,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         auto from = own.vec(), to = own.vec();
         Tracer t(from, to, own.color(), 0);
         t.width = own.scalar(2);
-        t.span = own.scalar(10);
+        t.span = own.scalar(64);
         view.tracers_.push_back(t);
     }
     view.bursts_.clear();
@@ -614,15 +793,18 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         TitanDeath d{};
         d.feet = own.vec();
         d.yaw = own.scalar(1.e8F);
-        const auto flags = own.word(15);
-        d.chassis = static_cast<Chassis>(flags & 3);
-        d.hostile = flags & 4;
-        d.explosion = flags & 8;
+        const auto flags = own.word(31);
+        Reader::require((flags & 7) < deploymentCount &&
+                        (flags & 7) != static_cast<unsigned>(Chassis::pilot));
+        d.chassis = static_cast<Chassis>(flags & 7);
+        d.hostile = flags & 8;
+        d.explosion = flags & 16;
         d.seed = own.word();
         d.age = own.word(d.duration() - 1);
         view.deaths_.push_back(d);
     }
     Reader::require(pub.bytes.empty() && own.bytes.empty());
 }
+#include "snapshot_checks.inc"
 } // namespace bittitan
 #endif

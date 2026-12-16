@@ -15,6 +15,7 @@ class Sound {
         sliding_ = jetting_ = false;
         shotIndex_ = 0;
         footstepIndex_ = 0;
+        air_ = {};
     }
     bool check();
     birch::AudioLevels levels{.master = .75F, .effects = .67F, .ambience = .35F};
@@ -26,6 +27,12 @@ class Sound {
     std::uint64_t session_{1}, previousTick_{};
     unsigned shotIndex_{}, footstepIndex_{};
     bool sliding_{}, jetting_{};
+    // State transitions are evaluated once per new snapshot, never per rendered frame.
+    struct AirCues {
+        int acquisition{}, warning{}, thermalTicks{}, colossusCooldown{};
+        std::uint64_t nextWarning{}, lastRotary{};
+        bool nightVision{}, spinning{};
+    } air_;
     birch::AudioMixer mixer_;
     std::unique_ptr<birch::AudioDevice> device_;
 };

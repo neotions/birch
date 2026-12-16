@@ -1,0 +1,250 @@
+// Host-owned Cinder Harbor traffic. The four flocks have stable member slots
+// for formation offsets, but each member has its own live Birch entity.
+namespace {
+constexpr std::array<Vec3, 4> hornetRoutes{
+    {{-144, 129, -80}, {362, 97, 75}, {-438, 112, -96}, {102, 143, -305}}};
+constexpr std::array<Vec3, Drone::swarms> waspRoutes{
+    {{-Arena::spacing, 9, 0}, {380, 10, 76}, {0, 12, 2 * Arena::spacing}, {-423, 12, 0}}};
+constexpr int waspPeriod = 1200;
+
+int flock_begin(const Drone &d) {
+    return Drone::hornets + (d.slot - Drone::hornets) / Drone::swarmSize * Drone::swarmSize;
+}
+
+int swarm_phase(int flock, int tick) {
+    return (tick % waspPeriod + flock * waspPeriod / Drone::swarms) % waspPeriod;
+}
+
+// A loose flight of three over each district. A full loop takes 24 seconds.
+Vec3 hornet_route(int slot, int tick) {
+    const int group = slot / 3;
+    const float wing = float(slot % 3 - 1);
+    const float angle = float(tick % 1440) * (2.F * std::numbers::pi_v<float> / 1440) +
+                        float(group) * 1.5F - std::abs(wing) * .19F;
+    const float r = 100.F + wing * 13.F;
+    return hornetRoutes[group] +
+           Vec3{r * std::cos(angle), 9 * std::sin(2 * angle), r * std::sin(angle)};
+}
+
+// Shape the patrol into a travelling ribbon, a warning ring and a short
+// stationary perch over Metro's canopy. Routes are still subject to collision.
+Vec3 wasp_route(int slot, int tick, bool scattering) {
+    const int flock = (slot - Drone::hornets) / Drone::swarmSize;
+    const int member = (slot - Drone::hornets) % Drone::swarmSize;
+    const int phase = swarm_phase(flock, tick);
+    const float angle = float(phase) * (2.F * std::numbers::pi_v<float> / waspPeriod);
+    const float offset = float(member) * (2.F * std::numbers::pi_v<float> / Drone::swarmSize);
+    const float travel = std::sin(angle);
+    const float spread = scattering ? 14.F : 3.F + 4.F * std::max(0.F, std::cos(2 * angle));
+    const float width = flock == 1 ? 30.F : 53.F;
+    auto center = waspRoutes[flock];
+    center.x += width * travel;
+    if (flock == 0) {
+        center.y += 19.F * std::clamp(1.45F - 1.7F * std::abs(travel), 0.F, 1.F);
+        if (!scattering && phase < 130)
+            return {-Arena::spacing + (member < 6 ? 7.6F : -7.6F), 20.6F,
+                    (float(member % 6) - 2.5F) * 3};
+    }
+    const float twist = offset + 3 * angle;
+    return center + Vec3{std::cos(twist) * spread, std::sin(offset * 2 + angle) * 2.1F,
+                         std::sin(twist) * spread};
+}
+
+void spawn_drone(Drone &d, birch::EntityRegistry &entities) {
+    d.position = d.home;
+    d.id = entities.spawn({d.position});
+    d.health = d.max_health();
+    entities.attachAttribute(d.id, birch::Attribute::health, {0.F, d.health, d.health});
+    d.velocity = d.steering = {};
+    d.attackTicks = 90 + d.slot * 7;
+    d.scatterTicks = d.respawnTick = 0;
+}
+} // namespace
+
+void Game::populate_drones() {
+    drones_.resize(Drone::capacity);
+    for (int slot = 0; slot < Drone::capacity; ++slot) {
+        auto &d = drones_[slot];
+        d.slot = slot;
+        d.hornet = slot < Drone::hornets;
+        d.home = d.hornet ? hornet_route(slot, 0) : wasp_route(slot, 0, false);
+        // Check from open sky so a new city building cannot enclose a spawn.
+        const auto clear = [&](Vec3 home) {
+            const Vec3 sky{home.x, 260.F, home.z};
+            if (const auto hit = arena_.physics().sweep_sphere(sky, home, d.radius()))
+                home.y = std::lerp(sky.y, home.y, hit->fraction) + .25F;
+            return home;
+        };
+        d.home = clear(d.home);
+        if (d.home.y > d.ceiling())
+            d.home = clear(d.hornet ? hornetRoutes[slot / 3]
+                                    : waspRoutes[(slot - Drone::hornets) / Drone::swarmSize]);
+        if (d.home.y > d.ceiling())
+            throw std::runtime_error("No clear drone spawn below route ceiling");
+        spawn_drone(d, entities_);
+    }
+    relay_ = {};
+}
+
+bool Game::sheltered(Vec3 feet) const {
+    const auto delta = feet - AirRelay::location;
+    return relay_.active() && delta.y < AirRelay::height &&
+           lengthSquared(horizontal(delta)) <= AirRelay::radius * AirRelay::radius;
+}
+
+void Game::damage(Drone &d, float amount) {
+    if (d.health <= 0 || !entities_.applyHit(pilot_, d.id, birch::Attribute::health, -amount))
+        return;
+    d.health = *entities_.attribute(d.id, birch::Attribute::health);
+    player_.hits.confirm(tick_);
+    sounds_.hit = true;
+    if (!d.hornet) {
+        const int first = flock_begin(d);
+        for (int i = first; i < first + Drone::swarmSize; ++i)
+            drones_[i].scatterTicks = 85;
+    }
+    if (d.health > 0)
+        return;
+    burst(d.position, d.hornet ? ember : gold, d.hornet ? 3.3F : .85F);
+    sounds_.blast |= d.hornet;
+    award(d.hornet ? 5 : 1);
+    ++kills_;
+    entities_.destroy(d.id);
+    d.respawnTick = tick_ + 90 * 60;
+}
+
+void Game::update_drones() {
+    const auto &physics = arena_.physics();
+    // A single pressure plate can be claimed by any living ground player.
+    // Resolve before scanning, so slot order cannot affect who gets covered.
+    relay_.remaining = decay(relay_.remaining);
+    for (auto &[actor, slot] : squad_) {
+        const auto &p = slot.player;
+        if (!relay_.remaining && p.armor > 0 && !is_aircraft(p.chassis) &&
+            lengthSquared(p.feet - AirRelay::location) <=
+                AirRelay::triggerRadius * AirRelay::triggerRadius)
+            relay_.remaining = AirRelay::cycle;
+    }
+    for (auto &[actor, slot] : squad_) {
+        auto &p = slot.player;
+        if (p.armor <= 0 || is_aircraft(p.chassis) || p.cloakTicks || sheltered(p.feet)) {
+            p.markedTicks = 0;
+            continue;
+        }
+        p.markedTicks = decay(p.markedTicks);
+        const Vec3 center =
+            raised(p.feet, (slot.motor ? slot.motor->height() : frame(p.chassis).height) * .65F);
+        // Exposure ends immediately under a roof or when the last observer dies.
+        bool observed = false;
+        for (const auto &d : drones_) {
+            if (d.hornet || d.health <= 0 || d.scatterTicks ||
+                lengthSquared(center - d.position) > 42.F * 42.F)
+                continue;
+            const int phase = swarm_phase((d.slot - Drone::hornets) / Drone::swarmSize, tick_);
+            const bool scanning = phase >= 610 && phase < 680;
+            if ((p.markedTicks || scanning) && !physics.raycast(d.position, center - d.position)) {
+                observed = true;
+                if (scanning)
+                    p.markedTicks = 90;
+                break;
+            }
+        }
+        if (!observed)
+            p.markedTicks = 0;
+    }
+
+    for (auto &d : drones_) {
+        if (d.health <= 0) {
+            if (tick_ >= d.respawnTick && std::ranges::none_of(squad_, [&](const auto &member) {
+                    const auto &p = member.second.player;
+                    return p.armor > 0 && lengthSquared(p.feet - d.home) < 45.F * 45.F;
+                }))
+                spawn_drone(d, entities_);
+            continue;
+        }
+
+        d.attackTicks = decay(d.attackTicks);
+        d.scatterTicks = decay(d.scatterTicks);
+        // Stagger steering decisions at 10 Hz. Movement and all hit volumes
+        // continue to advance on every 60 Hz world tick.
+        if ((tick_ + d.slot) % 6 == 0) {
+            if (d.hornet) {
+                auto goal = hornet_route(d.slot, tick_ + 27);
+                float nearest = 210.F * 210.F;
+                const Player *target = nullptr;
+                for (const auto &[actor, slot] : squad_) {
+                    const auto &p = slot.player;
+                    const auto delta = p.flight.position - d.position;
+                    if (p.armor <= 0 || !is_aircraft(p.chassis) || p.flight.grounded ||
+                        p.flight.position.y < 18.F || lengthSquared(delta) >= nearest ||
+                        physics.raycast(d.position, delta))
+                        continue;
+                    target = &p;
+                    nearest = lengthSquared(delta);
+                }
+                if (target) {
+                    const auto delta = target->flight.position - d.position;
+                    const auto axis = normalized(delta);
+                    // Peel away at close range, then return for another pass.
+                    goal = nearest < 36.F * 36.F
+                               ? d.position + normalized(cross(axis, Vec3{0, 1, 0})) * 48.F
+                               : target->flight.position;
+                    // A high Goliath is still contestable when the Hornet
+                    // reaches its lower ceiling and turns across its path.
+                    const bool overhead =
+                        target->flight.position.y > d.ceiling() && d.position.y > d.ceiling() - 4.F;
+                    if (overhead)
+                        goal = d.position + normalized(cross(axis, Vec3{0, 1, 0})) * 28.F;
+                    if (!d.attackTicks && nearest < 150.F * 150.F &&
+                        (overhead || dot(normalized(d.velocity), axis) > .55F)) {
+                        const auto pulse = entities_.spawn({d.position});
+                        projectiles_.push_back({pulse, ProjectileKind::pulse, d.position,
+                                                axis * 118.F, violet, 28.F, 0.F, .38F, 90, d.id});
+                        d.attackTicks = 75;
+                        sounds_.incoming = true;
+                        sounds_.hostilePort = d.position;
+                    }
+                }
+                goal.y = std::clamp(goal.y, 20.F, d.ceiling());
+                d.steering = normalized(goal - d.position) * (target ? 36.F : 27.F);
+            } else {
+                for (const auto &[actor, slot] : squad_) {
+                    const auto &p = slot.player;
+                    if (p.armor > 0 && p.chassis != Chassis::pilot && !is_aircraft(p.chassis) &&
+                        lengthSquared(raised(p.feet, 5.F) - d.position) < 9.F * 9.F)
+                        d.scatterTicks = 70;
+                }
+                auto goal = wasp_route(d.slot, tick_ + 14, d.scatterTicks > 0);
+                // Keep local separation bounded to a single formation, even
+                // when two swarms overlap or a few members are on cooldown.
+                const int first = flock_begin(d);
+                for (int i = first; i < first + Drone::swarmSize; ++i) {
+                    if (i == d.slot || drones_[i].health <= 0)
+                        continue;
+                    const auto diff = d.position - drones_[i].position;
+                    const float near = lengthSquared(diff);
+                    if (near < 4.F)
+                        goal += diff * (4.F - near);
+                }
+                const auto travel = goal - d.position;
+                d.steering = normalized(travel) * std::min(21.F, length(travel) * 3.F);
+            }
+            // Steer away before contact. The shorter sweep below remains
+            // authoritative, including between consecutive steering updates.
+            const auto ahead = d.position + d.steering * .45F;
+            if (physics.sweep_sphere(d.position, ahead, d.radius())) {
+                d.steering = d.steering * .18F + Vec3{0, d.hornet ? 21.F : 12.F, 0};
+            }
+        }
+        d.velocity = lerp(d.velocity, d.steering, d.hornet ? .077F : .17F);
+        auto next = d.position + d.velocity * stepSeconds;
+        next.y = std::clamp(next.y, 1.F, d.ceiling());
+        if (!Arena::in_bounds(next, 4.F) || physics.sweep_sphere(d.position, next, d.radius())) {
+            d.velocity = -d.velocity * .45F;
+            d.steering = normalized(d.home - d.position) * 14.F;
+            continue;
+        }
+        d.position = next;
+        entities_.setPosition(d.id, d.position);
+    }
+}

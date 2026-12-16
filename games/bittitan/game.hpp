@@ -4,6 +4,7 @@
 #include "birch/flight_motion.hpp"
 #include "birch/hit_query.hpp"
 #include "birch/physics.hpp"
+#include "birch/recharge.hpp"
 #include "birch/render.hpp"
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
@@ -23,7 +24,12 @@ using birch::Color;
 using birch::Vec3;
 class Arena;
 inline constexpr int sectorCount = 3;
-enum class Chassis { light, medium, heavy, aircraft, pilot };
+enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx };
+inline constexpr int deploymentCount = 7;
+constexpr bool is_aircraft(Chassis c) {
+    return c == Chassis::aircraft || c == Chassis::goliath;
+}
+#include "air_npcs.hpp"
 enum class HarborTime : unsigned { day, night, cycle };
 inline constexpr std::array<std::string_view, 3> harborTimes{"day", "night", "cycle"};
 inline HarborTime parse_harbor_time(std::string_view name) {
@@ -54,7 +60,16 @@ enum class ShotKind {
     nova,
     bomb,
     shell,
-    flare
+    flare,
+    rattler,
+    hammer,
+    colossus,
+    longbow,
+    seeker,
+    cloak,
+    overcharge,
+    shield,
+    orbit
 };
 struct Weapon {
     std::string_view name;
@@ -72,7 +87,7 @@ struct PilotGun {
     float magnification;
 };
 const PilotGun &pilot_gun(int slot);
-inline constexpr int pilotSlots = 6;
+inline constexpr int pilotSlots = 7;
 struct Frame {
     std::string_view name;
     float armor, speed, radius, height, jump;
@@ -83,6 +98,7 @@ struct Frame {
     }
 };
 const Frame &frame(Chassis chassis);
+const Weapon &gunship_gun(int slot);
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
     bool focus{}, fire{}, jump{}, sprint{}, reload{}, toggleCamera{}, restart{};
@@ -90,6 +106,7 @@ struct Input {
     int weapon = -1;
     float lift{};
     std::array<bool, 3> ability{};
+    bool freeLook{}, nightVision{}, track{}, cycleTarget{}, skipCam{};
 };
 struct PilotMotion {
     bool low{}, sliding{}, wallSpent{}, airJumpUsed{};
@@ -113,14 +130,18 @@ struct Hook {
     static constexpr int recharge = 150, maxTicks = 90;
     Vec3 anchor{};
     // Debt in ticks. A second latch never restarts the first recharge.
-    static constexpr int capacity = 2 * recharge;
+    using Pool = birch::Recharge<2, recharge>;
+    static constexpr int capacity = Pool::capacity;
     int active{}, cooldown{}, latchTick{};
     float ropeLength{};
-    int charges() const { return (capacity - cooldown) / recharge; }
+    int charges() const {
+        return Pool::available(cooldown);
+    }
     void latch(Vec3 point, float distance, int tick) {
         anchor = point;
+        if (!Pool::spend(cooldown))
+            return;
         active = maxTicks;
-        cooldown += recharge;
         ropeLength = distance;
         latchTick = tick;
     }
@@ -163,6 +184,30 @@ struct Player {
     Lurch lurch{};
     static constexpr int flareDuration = 45;
     int flareTicks{};
+    // Host timers use remaining 60 Hz ticks. Debt refills one flare at a time.
+    static constexpr int flareRecharge = 720, lockTime = 45;
+    using Flares = birch::Recharge<2, flareRecharge>;
+    int flareDebt{}, thermalTicks{}, thermalCooldown{}, shieldTicks{}, cloakTicks{}, markedTicks{};
+    bool nightVision{}, overcharged{}, orbit{}, freeLook{};
+    float orbitSide{1.F};
+    Vec3 orbitCenter{};
+    int orbitBlocked{};
+    int killCamTicks{}, killGun{};
+    Vec3 killCamTarget{};
+    std::string killerName;
+    birch::EntityHandle killer{};
+    int lockTicks{}, warning{}, warningTicks{};
+    Vec3 lockPoint{}, warningPoint{};
+    birch::EntityHandle lockTarget{};
+    // 0 free, 1 world point, 2 followed entity
+    int tracking{}, targetCount{};
+    std::array<Vec3, 3> targets{};
+    std::array<birch::EntityHandle, 3> tracked{};
+    int spin{}, lockGrace{}, heat{}, hammerAmmo{12}, hammerDelay{}, hammerReload{},
+        colossusCooldown{};
+    int flare_charges() const {
+        return Flares::available(flareDebt);
+    }
     int points{};
     std::array<Award, 3> awards{};
     Chassis chassis{};
@@ -207,6 +252,8 @@ struct Projectile {
     float damage{}, radius{}, size{};
     int life{};
     birch::EntityHandle source{};
+    birch::EntityHandle target{};
+    ShotKind effect{ShotKind::rocket};
 };
 // One kill event, independent of the retired actor. All views replay its
 // animation from the same age, chassis and seed.
@@ -237,15 +284,16 @@ struct Tracer {
     Vec3 previous{}, tail{};
     bool lead{};
     float width{}, speed{}, span{};
-    static constexpr float instantRange = 60.F, drag = .09F;
+    static constexpr float instantRange = 60.F;
+    float drag{.09F}, drop{.00022F};
     bool long_trail() const {
         return span > 1.2F;
     }
     Tracer(Vec3 start, Vec3 end, Color tint, int signature, float thickness = .046F,
            float trail = 0.F)
         : from(start), to(end), color(tint), life(2), previous(start), tail(start),
-          width(thickness), speed(10.F * (1.75F + signature * .12F)),
-          span(trail > 0 ? trail : .46F + signature * .048F) {}
+          width(thickness), speed(10.F * (1.75F + float(signature) * .12F)),
+          span(trail > 0 ? trail : .46F + float(signature) * .048F) {}
     // The muzzle-to-60 m sweep occurs on the firing tick. Beyond it each
     // successive sweep travels less distance and follows a downward curve.
     Vec3 tip() const {
@@ -253,9 +301,10 @@ struct Tracer {
         const float range = birch::length(axis);
         if (range < .001F)
             return from;
-        const float distance = std::min(range, instantRange + age * speed / (1.F + drag * age));
+        const float distance =
+            std::min(range, instantRange + float(age) * speed / (1.F + drag * float(age)));
         const float extra = std::max(0.F, distance - instantRange);
-        return from + axis * (distance / range) - Vec3{0, .00022F * extra * extra, 0};
+        return from + axis * (distance / range) - Vec3{0, drop * extra * extra, 0};
     }
     std::pair<Vec3, Vec3> segment() const {
         // Replicas and cosmetic arcs only carry the already resolved segment.
@@ -326,6 +375,12 @@ class Game {
     }
     void restart(Chassis chassis);
     bool basin() const;
+    const auto &drones() const {
+        return drones_;
+    }
+    const auto &relay() const {
+        return relay_;
+    }
     const auto &allies() const {
         return allies_;
     }
@@ -391,6 +446,12 @@ class Game {
 
   private:
     friend class BasinHost;
+    std::vector<Drone> drones_;
+    AirRelay relay_{};
+    void populate_drones();
+    void update_drones();
+    void damage(Drone &d, float amount);
+    bool sheltered(Vec3 feet) const;
     void step_basin();
     void add_member(std::uint64_t actor);
     void remove_member(std::uint64_t actor);
@@ -410,9 +471,18 @@ class Game {
     void advance_rounds();
     void impact(const Tracer &round, const birch::PointHit &hit);
     void fire(unsigned slot);
+    void update_systems(const Input &input);
+    void update_locks(const Input &input);
+    void guide(Projectile &p);
+    void use_gunship(unsigned slot);
+    void perform_attacks(const Input &input);
+    void gunship_camera(const Input &input);
+    friend bool airspace_checks();
+    friend void check_flight(Game &host);
+    friend void check_drones(Game &host);
     void damage(Defender &unit, float amount);
     void hurt(birch::EntityHandle source, float amount);
-    void splash(Vec3 point, const Weapon &weapon);
+    void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {});
     void burst(Vec3 point, Color color, float radius);
     void reload();
     void move_player(const Input &input);
@@ -426,7 +496,7 @@ class Game {
     [[nodiscard]] birch::PointHit trace(Vec3 from, Vec3 to, bool targetPlayer = false,
                                         float radius = 0.F, birch::EntityHandle shooter = {}) const;
     void award(int points);
-    void hit_player(SquadMember &slot, float amount);
+    void hit_player(SquadMember &slot, float amount, ShotKind kind = ShotKind::ray);
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);

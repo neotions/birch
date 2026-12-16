@@ -69,6 +69,7 @@ def pilot_shots(directory):
         ("lmg", 65, .046, .114, .51, .054),
         ("dmr", 73, .050, .134, .68, .072),
         ("rocket", 46, .092, .171, .21, .090),
+        ("sparrow", 82, .041, .136, .16, .112),
     ]:
         # Change the texture and timing across a burst without spending extra
         # mixer voices or replaying a single identical sample at high cadence.
@@ -95,13 +96,92 @@ def pilot_shots(directory):
             c.save(directory)
 
 
+def airspace(directory):
+    # Short takes fit inside the rotary gun's rapid cadence. The separate
+    # run-down cue plays only on the trailing edge of the whole burst.
+    for suffix, hz in [("", 111), ("2", 118), ("3", 105)]:
+        c = Clip("rattler" + suffix, .114)
+        c.layer(0, .009, .98, noise=.73)
+        c.layer(.002, .020, .82, hz, 144)
+        c.layer(.004, .018, 1.4, noise=.16)
+        c.layer(.023, .008, .18, 1080 + 2 * hz, 430)
+        c.save(directory)
+
+    c = Clip("spinup", .19)
+    c.layer(0, .18, .47, 548, -443, attack=.026)
+    for at in (.003, .043, .077, .106, .126):
+        c.layer(at, .007, .37, noise=.37)
+    c.save(directory)
+    c = Clip("rundown", .48)
+    c.layer(0, .32, .14, 92, 482)
+    for at in (.003, .039, .081, .138, .218, .334):
+        c.layer(at, .014, .52, noise=.48)
+    c.save(directory)
+
+    c = Clip("hammer", .52)
+    for delay, gain in [(0, 1.), (.088, .24)]:
+        c.layer(delay, .017, 1.71 * gain, noise=.66)
+        c.layer(delay + .002, .067, 1.33 * gain, 59, 141)
+        c.layer(delay + .006, .094, 3.15 * gain, noise=.065)
+    for delay, hz in [(.164, 298), (.230, 173)]:
+        c.layer(delay, .018, 1.23, noise=.49)
+        c.layer(delay, .024, .39, hz, 355)
+    c.save(directory)
+
+    # An immediate discharge, then a ringing fall and late latch. The
+    # much darker impact plays independently from the replicated burst.
+    c = Clip("colossus", 1.23)
+    c.layer(0, .033, 2.56, noise=.31)
+    c.layer(.003, .21, 1.62, 39, 165)
+    c.layer(.001, .116, .76, 182, 1508)
+    c.layer(.018, .21, 4.4, noise=.092, attack=.021)
+    c.layer(.023, .3, .35, 84, 718)
+    for delay, hz in [(.713, 134), (.805, 87)]:
+        c.layer(delay, .028, .93, noise=.43)
+        c.layer(delay, .049, .4, hz, 86)
+    c.save(directory)
+    c = Clip("thunder", 1.36)
+    c.layer(.003, .24, 1.16, 47, 89)
+    c.layer(.012, .19, 3.14, noise=.143)
+    c.layer(.092, .27, 3.44, noise=.054, attack=.063)
+    c.layer(.192, .21, .59, 68, -29, attack=.03)
+    c.save(directory)
+
+    c = Clip("longbow", .88)
+    c.layer(0, .013, 2.48, noise=.87)
+    c.layer(.003, .054, 1.19, 91, 260)
+    c.layer(.002, .14, .51, 378, 3040)
+    c.layer(.012, .21, 1.71, noise=.052)
+    c.layer(.266, .074, .18, 770, -590)
+    c.layer(.341, .019, .94, noise=.51)
+    c.save(directory)
+
+    # Acquisition rises, defender warnings fall. The urgent double chirp
+    # remains distinct from both the sight toggle and the hit confirmation.
+    for name, tones in [
+        ("acquire", (673,)),
+        ("locked", (825, 1238)),
+        ("tracked", (459, 370)),
+        ("urgent", (1024, 775, 1024)),
+        ("optics", (1680, 2180)),
+        ("thermal", (394, 591, 785)),
+        ("expire", (940, 706)),
+    ]:
+        c = Clip(name, .092 + .056 * len(tones))
+        for i, hz in enumerate(tones):
+            c.layer(.056 * i, .034, .53, hz, attack=.004)
+            c.layer(.056 * i, .02, .14, 2 * hz, attack=.006)
+        c.save(directory)
+
+
 def render(directory):
     directory.mkdir(parents=True, exist_ok=True)
     pilot_shots(directory)
     footsteps(directory)
+    airspace(directory)
     for name, pitch, tail, grit in [
-        ("wisp", 188, .048, .32), ("rivet", 74, .078, .46), ("bastion", 46, .14, .23),
-        ("kestrel", 72, .092, .39), ("incoming", 138, .08, .38),
+        ("vector", 188, .048, .32), ("orion", 74, .078, .46), ("sledge", 46, .14, .23),
+        ("dart", 72, .092, .39), ("incoming", 138, .08, .38),
     ]:
         c = Clip(name, .18 + 4 * tail)
         c.layer(0, .011, 1.85, noise=grit)

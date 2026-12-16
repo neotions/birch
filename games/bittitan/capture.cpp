@@ -196,7 +196,7 @@ void sweep_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::p
             if (t % 12 == 0) {
                 const auto name = (training              ? "gauntlet-"
                                    : c == Chassis::pilot ? "pilot-"
-                                                         : "rivet-") +
+                                                         : "orion-") +
                                   std::to_string(t) + ".bmp";
                 std::filesystem::copy_file(out / "forward.bmp", out / name,
                                            std::filesystem::copy_options::overwrite_existing);
