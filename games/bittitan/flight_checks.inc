@@ -8,7 +8,7 @@ void check_flight(Game &host) {
     host.add_member(1);
     host.exchange(seat);
     auto &p = host.player_;
-    if (p.flight.position.y != 360.F || p.cruiseHeight != p.flight.position.y)
+    if (p.flight.position.y != 400.F || p.cruiseHeight != p.flight.position.y)
         throw std::runtime_error("Goliath entry altitude");
     for (bool waterfront : {true, false}) {
         if (!waterfront) {
@@ -21,6 +21,31 @@ void check_flight(Game &host) {
         host.advance_player({.ability = {false, false, true}});
         if (!p.orbit || (p.orbitCenter.x < 0) != waterfront)
             throw std::runtime_error("Goliath failed orbit entry");
+        // Hold a steep point with Rattler, then switch and fire in one tick.
+        host.advance_player({.pitchDelta = -2.F, .weapon = 0});
+        if (p.pitch > -1.49F)
+            throw std::runtime_error("Rattler lost near-vertical aim");
+        const auto view = host.camera();
+        p.lockPoint = view.eye + normalized(view.target - view.eye) * 100.F;
+        p.tracking = 1;
+        host.advance_player({});
+        if (!p.tracking)
+            throw std::runtime_error("Rattler lost steep track");
+        host.advance_player({.pitchDelta = -2.F, .weapon = 2});
+        if (p.tracking || std::abs(p.pitch - flight::colossusPitchMin) > .0001F)
+            throw std::runtime_error("Colossus retained steep track");
+        host.fire(0);
+        if (host.projectiles_.size() != 1)
+            throw std::runtime_error("Missing Colossus shot");
+        const auto &shot = host.projectiles_.front();
+        if (std::abs(normalized(shot.velocity).y + .8660254F) > .0001F ||
+            shot.position.y + shot.velocity.y * float(shot.life) * stepSeconds > 0.F)
+            throw std::runtime_error("Colossus angle or street reach");
+        host.entities_.destroy(shot.id);
+        host.projectiles_.clear();
+        host.advance_player({.pitchDelta = -2.F, .weapon = 1});
+        if (p.pitch > -1.49F)
+            throw std::runtime_error("Hammer lost near-vertical aim");
         float swept{};
         for (int i = 0; i < 6000; ++i) {
             const float previous = p.flight.heading;

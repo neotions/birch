@@ -100,9 +100,8 @@ bool airspace_checks() {
     nearby.pad = 1;
     deploy(3, Chassis::medium);
     const auto &big = gunship_gun(2);
-    // Fire from a stationary side view at the standard entry height. A fast
-    // shell must still sweep the target and preserve a distinct travel beat.
-    ship.flight.position = {0, flight::gunshipEntry, 140};
+    // Use an oblique side view within the Colossus travel limit.
+    ship.flight.position = {0, flight::gunshipEntry, victim.player.feet.z + 235.F};
     ship.flight.heading = -flight::halfPi;
     ship.orbit = true;
     ship.orbitSide = 1;
@@ -118,11 +117,11 @@ bool airspace_checks() {
                std::ranges::count(game.projectiles_, big.kind, &Projectile::effect) == 1,
            "Colossus must fire once and start its reload");
     int ticks = 0;
-    while (victim.player.armor > 0 && ticks < 52) {
+    while (victim.player.armor > 0 && ticks < 60) {
         game.update_projectiles();
         ++ticks;
     }
-    expect(ticks >= 44 && ticks <= 48, "Colossus side shot timing");
+    expect(ticks >= 56 && ticks <= 59, "Colossus side shot timing");
     expect(victim.player.armor == 0 && nearby.player.armor > 0 &&
                nearby.player.armor < frame(Chassis::medium).armor,
            "Colossus direct vs splash");

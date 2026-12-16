@@ -112,6 +112,8 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
         float angle = flight::wrap(p.yaw - p.flight.heading - p.orbitSide * flight::halfPi);
         d.rect(cx - 80, h - 112, 160, 2, muted);
         d.rect(cx - 2 - 70 * angle, h - 115, 4, 8, std::abs(angle) > 1.1F ? signal[2] : signal[0]);
+        if (p.selected == 2 && p.pitch <= flight::colossusPitchMin + .001F)
+            caption_box(cx, cy - 82, "COLOSSUS    /    60 DEG LIMIT", signal[5]);
         if (p.tracking)
             caption_box(cx, cy + 58,
                         std::to_string(std::lround(length(p.lockPoint - view.eye))) + " m", paper);

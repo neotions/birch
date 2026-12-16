@@ -425,7 +425,9 @@ void Game::spawn_unit(Unit unit, Vec3 position, int delay) {
 }
 birch::CameraView Game::camera() const {
     const auto &spec = frame(player_.chassis);
-    const Vec3 forward = look(player_.yaw + player_.aimDrift, player_.pitch + player_.aimKick);
+    const float sightPitch = player_.orbit ? flight::look_pitch(player_, player_.aimKick)
+                                          : player_.pitch + player_.aimKick;
+    const Vec3 forward = look(player_.yaw + player_.aimDrift, sightPitch);
     if (player_.armor <= 0 && player_.killCamTicks > 0) {
         // Keep the eye at the victim so roofs still occlude the flyover.
         const auto pivot = raised(player_.feet, spec.height * .47F);
@@ -1942,7 +1944,9 @@ void Game::step(const Input &input) {
     entities_.drainFacts(facts_);
 }
 void Game::advance_player(const Input &input) {
-    if (player_.chassis == Chassis::lynx && (input.weapon == 0 || input.weapon == 1))
+    // Resolve the selected sight before applying this tick's look and tracking inputs.
+    if (input.weapon >= 0 && ((player_.chassis == Chassis::lynx && input.weapon < 2) ||
+                              (player_.chassis == Chassis::goliath && input.weapon < 3)))
         player_.selected = input.weapon;
     player_.yaw = std::remainder(player_.yaw - input.yawDelta, 2.F * std::numbers::pi_v<float>);
     player_.pitch = basin() ? flight::look_pitch(player_, input.pitchDelta)

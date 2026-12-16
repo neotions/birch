@@ -13,13 +13,20 @@ struct Profile {
 };
 inline constexpr Profile dart{48, 10, 18, 370, .044F, 1.F, 1.2F, 5, 16};
 inline constexpr Profile goliath{28, 8, 12, 450, .021F, .4F, 3, 14, 34};
-inline constexpr float gunshipEntry = 360.F;
-inline constexpr float orbitPitchMin = -1.50F;
+inline constexpr float gunshipEntry = 400.F;
+inline constexpr float colossusPitchMin = -std::numbers::pi_v<float> / 3.F;
+inline constexpr float orbitPitchMax = .22F;
+// At the 450 m ceiling even the steepest Colossus sightline to the street exceeds 500 m.
+inline constexpr float colossusOrbitRange = 560.F;
+inline float orbit_pitch_min(const Player &p) {
+    return p.selected == 2 ? colossusPitchMin : -1.50F;
+}
 
 // Prediction and the host must agree even while a look input is awaiting acknowledgement.
 inline float look_pitch(const Player &p, float delta) {
-    return std::clamp(p.pitch + delta, p.orbit ? orbitPitchMin : -1.35F,
-                      is_aircraft(p.chassis) ? 1.35F : 1.48F);
+    if (p.orbit)
+        return std::clamp(p.pitch + delta, orbit_pitch_min(p), orbitPitchMax);
+    return std::clamp(p.pitch + delta, -1.35F, is_aircraft(p.chassis) ? 1.35F : 1.48F);
 }
 inline constexpr float orbitRadius = 112.F;
 inline constexpr float orbitFloor = 90.F;
@@ -85,7 +92,7 @@ inline void orbit_input(Player &p, const Input &in, const Arena &arena) {
     p.tracking = p.targetCount = 0;
     p.cruiseHeight = p.flight.position.y;
     p.yaw = wrap(p.flight.heading + p.orbitSide * halfPi);
-    p.pitch = -std::atan2(p.flight.position.y, orbitRadius);
+    p.pitch = std::max(orbit_pitch_min(p), -std::atan2(p.flight.position.y, orbitRadius));
 }
 
 // Steer onto the circle from the current pose. Intercept from outside,
@@ -112,7 +119,8 @@ inline void side_camera(Player &p, float turn) {
         const auto to = p.lockPoint - side_mount(p);
         const float desired = std::atan2(to.x, -to.z);
         const float pitch = std::atan2(to.y, std::hypot(to.x, to.z));
-        if (std::abs(wrap(desired - base)) > traverse || pitch < orbitPitchMin || pitch > .22F) {
+        if (std::abs(wrap(desired - base)) > traverse ||
+            pitch < orbit_pitch_min(p) || pitch > orbitPitchMax) {
             p.tracking = p.targetCount = 0;
         } else {
             p.yaw = desired;
@@ -120,7 +128,7 @@ inline void side_camera(Player &p, float turn) {
         }
     }
     p.yaw = wrap(base + std::clamp(wrap(p.yaw - base), -traverse, traverse));
-    p.pitch = std::clamp(p.pitch, orbitPitchMin, .22F);
+    p.pitch = look_pitch(p, 0.F);
 }
 
 inline bool blocked(const Arena &arena, const birch::FlightState &state,

@@ -34,7 +34,6 @@ constexpr unsigned privateBudget = 83 * 4 + maxPoseBytes + maxName + 36 * (maxSh
                                    24 * maxBursts + 28 * TitanDeath::capacity;
 static_assert(publicBudget <= payloadLimit && privateBudget <= payloadLimit);
 static_assert(Drone::capacity <= 256 && Arena::extent < 1023.F);
-constexpr float interestDistance = 520.F;
 constexpr unsigned timerLimit = 60 * 60;
 
 // Only render data crosses this boundary, never native structs or registry pointers.
@@ -257,14 +256,16 @@ struct Reader {
     }
 };
 template <class Range, class Position, class Pinned = std::nullptr_t>
-auto nearest(const Range &items, Vec3 origin, Position position, unsigned limit,
+auto nearest(const Range &items, const Player &viewer, Position position, unsigned limit,
              Pinned pinned = nullptr) {
+    // Include the street and impact effects at the far edge of the orbit sight.
+    const float interestDistance = viewer.orbit ? flight::colossusOrbitRange + 20.F : 520.F;
     std::vector<const typename Range::value_type *> near;
     auto distance = [&](auto *item) {
         if constexpr (!std::is_same_v<Pinned, std::nullptr_t>)
             if (pinned(*item))
                 return -1.F;
-        return lengthSquared(position(*item) - origin);
+        return lengthSquared(position(*item) - viewer.feet);
     };
     for (const auto &item : items)
         if (distance(&item) < interestDistance * interestDistance)
@@ -438,7 +439,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         }
     // Retain the subjects of an orbit camera, even above a crowded district.
     auto units = nearest(
-        game_.defenders_, p.feet, [](const Defender &u) { return u.feet; }, maxUnits,
+        game_.defenders_, p, [](const Defender &u) { return u.feet; }, maxUnits,
         [&](const Defender &u) {
             return std::find(p.tracked.begin(), p.tracked.begin() + p.targetCount, u.id) !=
                    p.tracked.begin() + p.targetCount;
@@ -467,7 +468,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         pub.scalar(d.health);
     }
     auto shots = nearest(
-        game_.projectiles_, p.feet, [](const Projectile &s) { return s.position; }, maxShots,
+        game_.projectiles_, p, [](const Projectile &s) { return s.position; }, maxShots,
         [&](const Projectile &s) { return s.target == slot.entity || s.source == slot.entity; });
     own.word(static_cast<unsigned>(shots.size()));
     for (auto *s : shots) {
@@ -522,7 +523,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
             << 8);
     own.vec(game_.sounds_.hostilePort);
     auto tracers =
-        nearest(game_.tracers_, p.feet, [](const Tracer &t) { return t.from; }, maxTracers);
+        nearest(game_.tracers_, p, [](const Tracer &t) { return t.from; }, maxTracers);
     own.word(static_cast<unsigned>(tracers.size()));
     for (auto *t : tracers) {
         const auto [tail, tip] = t->segment();
@@ -533,7 +534,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         own.scalar(t->span);
     }
     auto bursts =
-        nearest(game_.bursts_, p.feet, [](const Burst &b) { return b.position; }, maxBursts);
+        nearest(game_.bursts_, p, [](const Burst &b) { return b.position; }, maxBursts);
     own.word(static_cast<unsigned>(bursts.size()));
     for (auto *b : bursts) {
         own.vec(b->position);
@@ -542,7 +543,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         own.word(b->life);
     }
     auto deaths = nearest(
-        game_.deaths_, p.feet, [](const TitanDeath &d) { return d.feet; }, TitanDeath::capacity);
+        game_.deaths_, p, [](const TitanDeath &d) { return d.feet; }, TitanDeath::capacity);
     own.word(static_cast<unsigned>(deaths.size()));
     for (auto *d : deaths) {
         own.vec(d->feet);
@@ -728,10 +729,6 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     own.pose(p);
     own.instruments(p);
     view.phase_ = p.armor <= 0 ? Phase::defeat : Phase::active;
-    for (auto delta : pending_) {
-        p.yaw -= delta.yaw;
-        p.pitch = flight::look_pitch(p, delta.pitch);
-    }
     p.firstPerson = own.word(1) != 0;
     p.ammo = own.word(100);
     p.reloadTicks = own.word(500);
@@ -740,6 +737,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
                           : p.chassis == Chassis::goliath ? 2
                           : p.chassis == Chassis::lynx    ? 1
                                                           : 0);
+    for (auto delta : pending_) {
+        p.yaw -= delta.yaw;
+        p.pitch = flight::look_pitch(p, delta.pitch);
+    }
     p.previousWeapon = own.word(pilotSlots - 1);
     p.damageFlash = own.word(30);
     for (auto &hit : p.hits.ticks)
