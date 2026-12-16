@@ -8,7 +8,7 @@ void check_flight(Game &host) {
     host.add_member(1);
     host.exchange(seat);
     auto &p = host.player_;
-    if (p.flight.position.y != 260.F || p.cruiseHeight != p.flight.position.y)
+    if (p.flight.position.y != 360.F || p.cruiseHeight != p.flight.position.y)
         throw std::runtime_error("Goliath entry altitude");
     for (bool waterfront : {true, false}) {
         if (!waterfront) {
@@ -62,6 +62,18 @@ void check_flight(Game &host) {
         host.advance_player({});
     if (p.freeLook || std::abs(p.yaw - p.flight.heading) > .01F)
         throw std::runtime_error("Dart camera failed to recenter");
+    p.cruiseHeight = p.flight.position.y = 369.F;
+    for (int t = 0; t < 10; ++t)
+        host.advance_player({.lift = 1});
+    if (p.cruiseHeight != 370.F)
+        throw std::runtime_error("Dart climb limit");
+    for (int t = 0; t < Lurch::boomTicks; ++t)
+        host.advance_player({.lurch = t == 0, .lift = 1});
+    if (p.cruiseHeight != 390.F || p.flight.position.y <= 370.F)
+        throw std::runtime_error("Dart boom climb");
+    host.advance_player({});
+    if (p.cruiseHeight != 370.F)
+        throw std::runtime_error("Dart boom ceiling did not expire");
     host.exchange(seat);
     host.remove_member(1);
     host.entities_.drainFacts(host.facts_);

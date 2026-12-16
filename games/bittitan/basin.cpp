@@ -2,6 +2,7 @@
 #include "../shared/identity/identity_provider.hpp"
 #include "../shared/identity/player_name.hpp"
 #include "birch/net_tick_pacer.hpp"
+#include "harbor_flight.hpp"
 
 #include <bit>
 #include <bitset>
@@ -639,7 +640,7 @@ void BasinClient::send(Input i, int deployment) {
     // has not yet acknowledged when the next authoritative pose arrives.
     pending_.push_back({sequence_, i.yawDelta, i.pitchDelta});
     view.player_.yaw -= i.yawDelta;
-    view.player_.pitch = std::clamp(view.player_.pitch + i.pitchDelta, -1.35F, 1.35F);
+    view.player_.pitch = flight::look_pitch(view.player_, i.pitchDelta);
     socket_.pump_io();
 }
 void BasinClient::apply(const GameSnapshotWire &snapshot) {
@@ -729,7 +730,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.phase_ = p.armor <= 0 ? Phase::defeat : Phase::active;
     for (auto delta : pending_) {
         p.yaw -= delta.yaw;
-        p.pitch = std::clamp(p.pitch + delta.pitch, -1.35F, 1.35F);
+        p.pitch = flight::look_pitch(p, delta.pitch);
     }
     p.firstPerson = own.word(1) != 0;
     p.ammo = own.word(100);

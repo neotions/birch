@@ -428,7 +428,7 @@ void projectile(DrawList &d, const Projectile &shot) {
     if (shot.effect == ShotKind::colossus) {
         // A narrow hot streak, even when the camera is looking straight down
         // its path. Keep the tail shorter than the first frame of travel.
-        strut(d, shot.position - axis * 12.F, shot.position, .14F, .14F, shot.color, true);
+        strut(d, shot.position - axis * 7.F, shot.position, .14F, .14F, shot.color, true);
         strut(d, shot.position - axis * 2.6F, shot.position, .24F, .24F, paper, true);
         return;
     }

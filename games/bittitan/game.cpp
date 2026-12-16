@@ -849,12 +849,12 @@ void Game::fire(unsigned slot) {
     const float elevation = std::max(0.F, std::sin(player_.pitch));
     const float range = !basin()                 ? reach
                         : weapon.kind == longbow ? 510.F
-                        : weapon.kind == shell   ? 345.F + 60.F * elevation
+                        : weapon.kind == shell   ? 345.F + 160.F * elevation
                         : weapon.kind == rocket || weapon.kind == bomb || weapon.kind == seeker
                             ? 480.F
                         : dart                              ? 350.F
                         : player_.chassis == Chassis::pilot ? reach
-                                                            : 215.F + 100.F * elevation;
+                                                            : 215.F + 200.F * elevation;
     const Vec3 crosshair =
         trace(view.eye, view.eye + normalized(view.target - view.eye) * range).point;
     const Vec3 axis =
@@ -865,7 +865,9 @@ void Game::fire(unsigned slot) {
             weapon.kind == seeker || (dart && player_.lockTicks >= Player::lockTime);
         const auto id = entities_.spawn({start});
         const float speed = heavy ? 78.F : guided ? 170.F : 123.F;
-        const int life = basin() && player_.chassis != Chassis::pilot ? 205 : guided ? 180 : 80;
+        int life = basin() && player_.chassis != Chassis::pilot ? 205 : guided ? 180 : 80;
+        if (basin() && player_.chassis == Chassis::medium && weapon.kind == rocket)
+            life += static_cast<int>(49.F * elevation);
         projectiles_.push_back({id, heavy ? ProjectileKind::heavyRound : ProjectileKind::rocket, start,
                                 axis * speed, weapon.color, weapon.damage, weapon.radius,
                                 heavy ? .72F : .44F, life, pilot_,
@@ -1943,8 +1945,8 @@ void Game::advance_player(const Input &input) {
     if (player_.chassis == Chassis::lynx && (input.weapon == 0 || input.weapon == 1))
         player_.selected = input.weapon;
     player_.yaw = std::remainder(player_.yaw - input.yawDelta, 2.F * std::numbers::pi_v<float>);
-    const float pitchMin = player_.orbit ? flight::orbitPitchMin : -1.35F;
-    player_.pitch = std::clamp(player_.pitch + input.pitchDelta, pitchMin, 1.35F);
+    player_.pitch = basin() ? flight::look_pitch(player_, input.pitchDelta)
+                            : std::clamp(player_.pitch + input.pitchDelta, -1.35F, 1.35F);
     const bool onFoot = player_.chassis == Chassis::pilot;
     if (input.toggleCamera)
         player_.firstPerson = !player_.firstPerson;

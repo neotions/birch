@@ -118,11 +118,11 @@ bool airspace_checks() {
                std::ranges::count(game.projectiles_, big.kind, &Projectile::effect) == 1,
            "Colossus must fire once and start its reload");
     int ticks = 0;
-    while (victim.player.armor > 0 && ticks < 20) {
+    while (victim.player.armor > 0 && ticks < 52) {
         game.update_projectiles();
         ++ticks;
     }
-    expect(ticks >= 14 && ticks <= 17, "Colossus side shot timing");
+    expect(ticks >= 44 && ticks <= 48, "Colossus side shot timing");
     expect(victim.player.armor == 0 && nearby.player.armor > 0 &&
                nearby.player.armor < frame(Chassis::medium).armor,
            "Colossus direct vs splash");
@@ -179,17 +179,23 @@ bool airspace_checks() {
         game.player_.pitch = std::atan2(delta.y, -delta.z);
         if (walker == Chassis::heavy)
             game.player_.pitch += .013F; // Slag has more drop than the other primaries.
-        game.fire(0);
+        const bool fuse = walker == Chassis::medium && target == Chassis::goliath;
+        game.fire(fuse ? 1 : 0);
         game.exchange(victim);
-        for (int tick = 0; tick < 35; ++tick) {
-            game.advance_rounds();
-            game.age_effects();
+        if (fuse) {
+            for (int tick = 0; tick < 260 && !game.projectiles_.empty(); ++tick)
+                game.update_projectiles();
+        } else {
+            for (int tick = 0; tick < 35; ++tick) {
+                game.advance_rounds();
+                game.age_effects();
+            }
         }
         return ship.armor < frame(target).armor;
     };
     for (auto walker : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx})
         expect(can_reach(walker, Chassis::aircraft, flight::dart.ceiling), "walker vs high Dart");
-    for (auto walker : {Chassis::heavy, Chassis::lynx})
+    for (auto walker : {Chassis::medium, Chassis::heavy, Chassis::lynx})
         expect(can_reach(walker, Chassis::goliath, flight::goliath.ceiling),
                "walker vs high Goliath");
 

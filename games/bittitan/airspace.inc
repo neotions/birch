@@ -191,11 +191,11 @@ void Game::use_gunship(unsigned slot) {
         round.lead = true;
         return;
     }
-    // Fifteen ticks from the standard orbit to the street. Keep the same
-    // reach as Hammer and sweep every segment, including the first tick.
+    // Allow about three quarters of a second from entry height to the street.
+    // Keep the same 504 m reach as Hammer.
     const bool big = gun.kind == colossus;
-    constexpr float cannonStep = 18.F;
-    constexpr int cannonLife = 28;
+    constexpr float cannonStep = 8.F;
+    constexpr int cannonLife = static_cast<int>(504.F / cannonStep);
     const auto id = entities_.spawn({start});
     projectiles_.push_back({id,
                             big ? ProjectileKind::heavyRound : ProjectileKind::rocket,

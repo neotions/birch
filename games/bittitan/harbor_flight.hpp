@@ -11,10 +11,16 @@ struct Profile {
     float throttle, brake, climb, ceiling, response, turnScale;
     float deckClearance, wingClearance, chaseDistance;
 };
-inline constexpr Profile dart{48, 10, 18, 270, .044F, 1.F, 1.2F, 5, 16};
-inline constexpr Profile goliath{28, 8, 12, 350, .021F, .4F, 3, 14, 34};
-inline constexpr float gunshipEntry = 260.F;
-inline constexpr float orbitPitchMin = -1.47F;
+inline constexpr Profile dart{48, 10, 18, 370, .044F, 1.F, 1.2F, 5, 16};
+inline constexpr Profile goliath{28, 8, 12, 450, .021F, .4F, 3, 14, 34};
+inline constexpr float gunshipEntry = 360.F;
+inline constexpr float orbitPitchMin = -1.50F;
+
+// Prediction and the host must agree even while a look input is awaiting acknowledgement.
+inline float look_pitch(const Player &p, float delta) {
+    return std::clamp(p.pitch + delta, p.orbit ? orbitPitchMin : -1.35F,
+                      is_aircraft(p.chassis) ? 1.35F : 1.48F);
+}
 inline constexpr float orbitRadius = 112.F;
 inline constexpr float orbitFloor = 90.F;
 inline constexpr float halfPi = std::numbers::pi_v<float> * .5F;
