@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../shared/dangerous/dangerous_dungeon.hpp"
+#include "combat_target.hpp"
 #include "dungeon_world.hpp"
 #include "descent_layout.hpp"
 #include "encounter_audio.hpp"
@@ -244,13 +245,14 @@ class DungeonEncounters {
     [[nodiscard]] std::span<const birch::HitBox> hit_boxes(const World& play) const {
         using namespace birch;
         const auto shadeBoxes=shades_.hit_boxes(play);
-        boxes_.assign(shadeBoxes.begin(),shadeBoxes.end());
+        boxes_.clear();
+        for (const auto &box : shadeBoxes) boxes_.push_back(combat_target(box));
         for (const auto &a:actors_) {
             const auto *body=play.entities().get(a.id);
             if (!body||play.entity_dead(a.id)||play.entities().health(a.id).value_or(0)<=0) continue;
             const auto p=body->position;
             const auto w=radius(a);
-            boxes_.push_back({a.id,0,{p+Vec3{-w,.06F,-w},p+Vec3{w,height(a),w}}});
+            boxes_.push_back(combat_target({a.id,0,{p+Vec3{-w,.06F,-w},p+Vec3{w,height(a),w}}}));
         }
         return boxes_;
     }

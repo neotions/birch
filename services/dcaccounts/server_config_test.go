@@ -18,7 +18,7 @@ import (
 func newTestServerConfig(t *testing.T) (string, string, serverConfig) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "Server")
-	path := filepath.Join(t.TempDir(), "multiplayer.json")
+	path := filepath.Join(t.TempDir(), publicSettings)
 	c, err := prepareServer(dir, path, "")
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +28,11 @@ func newTestServerConfig(t *testing.T) (string, string, serverConfig) {
 
 func TestServerConfigSetupPublishesOnlyThePinnedIdentity(t *testing.T) {
 	dir, path, c := newTestServerConfig(t)
-	if c.Address != "dangerous-cavern.squadserver.net:38120" || c.port() != 38120 || c.ClientID != "1581133885113114736" {
+	want := "dangerous-cavern.squadserver.net:38120"
+	if gameFolder == "BitTitan" {
+		want = "dangerous-cavern.squadserver.net:38121"
+	}
+	if c.Address != want || c.port() != defaultPort || c.ClientID != "1581133885113114736" {
 		t.Fatal("unexpected multiplayer defaults")
 	}
 	seedPath := filepath.Join(dir, serverSeedFile)
@@ -148,12 +152,12 @@ func TestServerConfigResolvesIPv4AndUsesLoopbackOnlyForMatchingHost(t *testing.T
 		return []netip.Addr{netip.IPv6Loopback(), netip.IPv4Unspecified(), netip.MustParseAddr("192.0.2.19")}, nil
 	}
 	local, err := c.resolveWith(context.Background(), dir, dns)
-	if err != nil || local.String() != "127.0.0.1:38120" || queries != 0 {
+	if err != nil || local != netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), defaultPort) || queries != 0 {
 		t.Fatal("matching host must bypass public DNS")
 	}
 	for _, clientDir := range []string{other, filepath.Join(t.TempDir(), "empty")} {
 		remote, err := c.resolveWith(context.Background(), clientDir, dns)
-		if err != nil || remote.String() != "192.0.2.19:38120" {
+		if err != nil || remote != netip.AddrPortFrom(netip.MustParseAddr("192.0.2.19"), defaultPort) {
 			t.Fatal("client must use the public server address")
 		}
 	}

@@ -113,11 +113,13 @@ TEST(AudioMixer, RegisteredGameCuesSupportPositionalCenteredGainAndUnregisteredS
     constexpr GameSoundId kCenteredHurt = 6;
     constexpr GameSoundId kHalfGain = 7;
     constexpr GameSoundId kUnregistered = 12;
+    constexpr GameSoundId kFinalSlot = static_cast<GameSoundId>(kMaxGameSoundCues);
     constexpr GameSoundId kOverflow = static_cast<GameSoundId>(kMaxGameSoundCues + 4U);
     const std::array gameCues{
         GameSoundAsset{kPositional, clip, 24.F, 1.F},
         GameSoundAsset{kCenteredHurt, clip, 0.F, 1.F},
         GameSoundAsset{kHalfGain, clip, 0.F, .5F},
+        GameSoundAsset{kFinalSlot, clip, 0.F, 1.F},
         GameSoundAsset{0U, clip, 0.F, 1.F},         // Reserved ID ignored.
         GameSoundAsset{kOverflow, clip, 0.F, 1.F},  // Overflow ID ignored.
     };
@@ -161,6 +163,7 @@ TEST(AudioMixer, RegisteredGameCuesSupportPositionalCenteredGainAndUnregisteredS
     const auto stock = renderStock(SoundCue::gameAction1, {100.F, 0, 0}, 1.F);
     const auto hurt = renderGame(kCenteredHurt, {100.F, 0, 0}, 1.F);
     EXPECT_EQ(stock, hurt);
+    EXPECT_EQ(hurt, renderGame(kFinalSlot, {100.F, 0, 0}, 1.F));
     EXPECT_GT(hurt[0], .08F);
     EXPECT_FLOAT_EQ(hurt[0], hurt[1]);
     const auto half = renderGame(kHalfGain, {100.F, 0, 0}, 1.F);

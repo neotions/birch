@@ -18,14 +18,11 @@ import (
 	"time"
 )
 
-const (
-	defaultServerAddress = "dangerous-cavern.squadserver.net:38120"
-	serverSeedFile       = "server.ed25519"
-)
+const serverSeedFile = "server.ed25519"
 
 var (
-	errServerConfig = errors.New("Check multiplayer.json beside the game. It must contain the public server address, application ID and fingerprint.")
-	errServerKey    = errors.New("The private server identity is missing or does not match multiplayer.json. Restore the host's original private server folder.")
+	errServerConfig = errors.New("Check " + publicSettings + " beside the game. It must contain the public server address, application ID and fingerprint.")
+	errServerKey    = errors.New("The private server identity is missing or does not match " + publicSettings + ". Restore the host's original private server folder.")
 )
 
 // This is the entire distributable configuration. The host proves ownership

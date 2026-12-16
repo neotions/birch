@@ -53,7 +53,7 @@ inline constexpr float minimapSpanScale = 2.5F;
 
 inline constexpr std::string_view packName = "dangerous-cavern.birchpack";
 // Bump when authored cells, materials or terrain views change.
-inline constexpr std::uint64_t packRevision = 0x0000000EU;
+inline constexpr std::uint64_t packRevision = 0x00000010U;
 
 inline birch::WorldDefinition load(const std::filesystem::path &path) {
     return birch::mount_world_pack(path, birch::WorldDefinition{world()},
@@ -102,6 +102,15 @@ struct Session {
         if (name == "brook" || name == "brook-night")
             return Shot{trail_waypoints()[1] + birch::Vec3{0.F, .14F, 0.F}, -1.48F, .16F,
                         name == "brook-night" ? std::optional<unsigned>{23} : std::nullopt};
+        if (name == "marsh") return Shot{coast_waypoints()[4], -.16F, .095F};
+        // The tower sits just outside Standard's detail window at this bend.
+        if (name == "gullrock-approach") return Shot{coast_waypoints()[3], -1.42F, -.14F};
+        if (name == "gullrock") return Shot{coast_waypoints()[9], -1.02F, -.33F};
+        if (name == "snowcap") return Shot{alpine_waypoints()[9], 1.68F, -.09F};
+        if (name == "rogues-den") return Shot{den_waypoints()[7], 0.F, .04F};
+        if (name == "flume") return Shot{flume_waypoints()[6], -2.2F, -.36F};
+        if (name == "bell") return Shot{bell_waypoints()[6], .10F, -.48F};
+        if (name == "tarn-ice") return Shot{bell_waypoints()[5], 1.23F, -.23F};
         if (name == "ridge") {
             const auto feet = ridge_lookout();
             const auto valley = world()->spawn() - feet;

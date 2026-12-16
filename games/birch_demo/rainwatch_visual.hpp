@@ -58,7 +58,7 @@ inline void ambience(SoundSnapshot &sound, const WeatherSample &weather,
     const auto roof = stop(terrain, sound.listener);
     if (!roof)
         return;
-    const float rain = weather.rain_at(sound.listener);
+    const float rain = weather.rain_at(sound.listener) * (1.F - weather.snow_fraction(sound.listener));
     const bool covered = roof->height > sound.listener.y;
     const auto add = [&](SoundLoopId loop, float gain, Vec3 position) {
         if (gain > .001F && sound.count < sound.sources.size())
@@ -116,10 +116,13 @@ inline void append(std::vector<DrawVertex> &out, const ColumnRuntime &terrain,
     };
     // Both fronts travel east over water at 10 m. The island has exposed
     // shores in all directions, while the oxbow has a narrower view.
-    const float startX = coast ? 4.F : 54.F, startZ = coast ? 0.F : 65.F;
-    const float spanX = coast ? 9.5F : 6.F, spanZ = coast ? 8.5F : 5.F;
-    // These distant curtains are authored for the two demo shorelines.
-    for (int i = 0; !valley && i < 36; ++i) {
+    const float startX = valley ? 88.F : coast ? 4.F : 54.F;
+    const float startZ = valley ? 90.F : coast ? 0.F : 65.F;
+    const float spanX = valley ? 20.F : coast ? 9.5F : 6.F;
+    const float spanZ = valley ? 18.F : coast ? 8.5F : 5.F;
+    const float baseY = valley ? 36.F : 10.F, midY = valley ? 99.F : 49.F;
+    const float topY = valley ? 174.F : 85.F;
+    for (int i = 0; i < 36; ++i) {
         const float x = startX + static_cast<float>(aim.x < 0 ? i : 35 - i) * spanX;
         const float air = std::clamp((std::abs(x - eye.x) - 12) / 24, 0.F, 1.F);
         const float strength = air * weather.rain_at({x, 10, 165});
@@ -128,21 +131,22 @@ inline void append(std::vector<DrawVertex> &out, const ColumnRuntime &terrain,
         // A darker, wind-sheared curtain marks the leading edge from afar.
         // Fade it close to the camera so the foreground stays legible.
         const float front =
-            coast ? std::max(0.F,
+            (coast || valley) ? std::max(0.F,
                              1.F - std::abs(x - weather.profile.frontOrigin -
                                             weather.seconds * weather.profile.frontSpeed + 39.F) /
                                        48.F)
                   : 0.F;
-        const float shear = coast ? -weather.wind_at({x, 10, 165}).z * 1.8F : 0.F;
+        const float shear = (coast || valley) ? -weather.wind_at({x, 10, 165}).z * 1.8F : 0.F;
         for (int j = 0; j < 40; ++j) {
             const float z = startZ + static_cast<float>(j) * spanZ;
+            if (valley && dot(Vec3{x, eye.y, z} - eye, aim) < -spanZ) continue;
             const float alpha = strength * (.037F + .05F * noise(i, j, 23)) * (1.F + 1.3F * front);
             const Color mist =
                 coast ? Color{.29F, .38F, .46F, alpha} : Color{.54F, .64F, .71F, alpha};
             const float middle = z + shear, top = z + shear * 2.F;
-            quad({x, 10, z}, {x, 10, z + spanZ}, {x, 49, middle + spanZ}, {x, 49, middle}, mist,
+            quad({x, baseY, z}, {x, baseY, z + spanZ}, {x, midY, middle + spanZ}, {x, midY, middle}, mist,
                  alpha * .65F);
-            quad({x, 49, middle}, {x, 49, middle + spanZ}, {x, 85, top + spanZ}, {x, 85, top},
+            quad({x, midY, middle}, {x, midY, middle + spanZ}, {x, topY, top + spanZ}, {x, topY, top},
                  {mist.r, mist.g, mist.b, alpha * .65F}, 0);
         }
     }
@@ -170,6 +174,26 @@ inline void append(std::vector<DrawVertex> &out, const ColumnRuntime &terrain,
             const auto surface = stop(terrain, p);
             if (!surface || surface->height > eye.y + 7)
                 continue;
+            // Select a stable subset across the melt band. Snow settles
+            // slowly, flutters, and casts no splash rings. Test the drifted
+            // column too so flakes stay outside overhanging eaves.
+            if (noise(x,z,91) < weather.snow_fraction({p.x,surface->height,p.z})) {
+                const float time = dropTime.value_or(weather.seconds);
+                const float cycle = time * (.14F + .09F * noise(x,z,41)) + noise(x,z,33);
+                const float fall = 10.F * (1.F - (cycle - std::floor(cycle)));
+                const float sway = std::sin(time * 1.6F + p.x + p.z * 3.F);
+                const auto wind = weather.wind_at(p);
+                const auto drift = wind * (.057F * wind_exposure(terrain,p,wind));
+                const auto flake = Vec3{p.x,surface->height + fall,p.z} - drift * fall +
+                                   side * (.32F * sway);
+                const auto head = stop(terrain,flake);
+                if (!head || flake.y <= head->height+.04F || lengthSquared(flake-eye)<.25F)
+                    continue;
+                const float radius = .012F + .017F * noise(x,z,43);
+                const auto w = side * radius, h = Vec3{0,radius*1.4F,0};
+                quad(flake-w,flake-h,flake+w,flake+h,{.87F,.94F,1.F,.86F*wet},.64F*wet);
+                continue;
+            }
             // A faster weather preview advances the front, not the fall speed of a drop.
             const float phase = dropTime.value_or(weather.seconds) * 1.75F + noise(x, z, 33);
             const float t = phase - std::floor(phase);

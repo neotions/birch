@@ -19,6 +19,7 @@
 #include "knockwater_scene.hpp"
 #include "secondary_action.hpp"
 #include "shield.hpp"
+#include "rogues_den.hpp"
 #include "starter_house.hpp"
 #include "birch/net_loopback.hpp"
 #include "birch/script.hpp"
@@ -169,6 +170,16 @@ struct Zone {
                 impacts.push_back({world.time(), hit.point, incoming, knockwater::Combat::shellSpark, true});
                 return true;
             }};
+        if (!underground) {
+            actorCombat.attackTargets = [this](EntityHandle actor) -> DangerousItems::Targets {
+                if (!den_combat::participant(world, actor)) return {};
+                return [this, actor]() -> std::span<const HitBox> {
+                    (void)hit_boxes();
+                    den_combat::append_opponents(world, actor, active, boxes);
+                    return boxes;
+                };
+            };
+        }
         actorCombat.onVariantContact = [this](EntityHandle actor, std::string_view id,
                                                const PointHit &hit, Vec3 incoming) {
             if (id == magicWand.id && disciplines.contains(actor))
@@ -196,11 +207,7 @@ struct Zone {
     std::span<const HitBox> hit_boxes() {
         if (expedition) return expedition->combat().hit_boxes();
         if (!training) return {};
-        const auto shadeBoxes = shades.hit_boxes(world);
-        boxes.assign(shadeBoxes.begin(), shadeBoxes.end());
-        if (const auto box = training->hit_box(world)) boxes.push_back(*box);
-        if (const auto box = troll->hit_box(world)) boxes.push_back(*box);
-        return boxes;
+        return overworld_hit_boxes(world, shades, training, troll, boxes);
     }
 
     void bind_targets() {
@@ -258,7 +265,7 @@ struct Guest {
     std::uint64_t id{};
     std::string name;
     std::uint64_t discordId{}; // Host-only, survives world transfers and rotating resume grants.
-    bool wandOwner{}, realmAccess{};
+    bool wandOwner{};
     std::size_t spawnSlot{};
     Area area{Area::brook};
     std::optional<EntityHandle> body;
@@ -303,7 +310,7 @@ struct AccountTicket {
     std::optional<AccountProgress> saved;
     GrowthTick expiresAtTick{};
     TicketClock::time_point deadline;
-    bool wandOwner{}, realmAccess{};
+    bool wandOwner{};
 };
 
 bool valid_progress(AccountProgress progress) {
@@ -322,6 +329,9 @@ struct LocalHost::Impl {
     knockwater::ExpeditionState state;
     Zone brook;
     Zone cavern;
+    // The host keeps the same trip across hunt resets. Its revision
+    // travels in the public snapshot marker, its seed only in that area.
+    const std::uint32_t dimensionSeed{static_cast<std::uint32_t>(TicketClock::now().time_since_epoch().count())};
     std::unique_ptr<Zone> realm;
     SessionScheduler scheduler{initialVisit, scheduler_config(mode)};
     std::map<SessionId, Guest> guests;
@@ -331,6 +341,7 @@ struct LocalHost::Impl {
     std::map<std::uint64_t, AccountProgress> latestProgress;
     std::set<std::uint64_t> dirtyAccounts;
     struct RunBag {
+        bool inDimension{};
         Provisions bag;
         knockwater::Personal hunt;
         std::uint32_t generation{};
@@ -456,8 +467,8 @@ struct LocalHost::Impl {
     }
 
     std::optional<GuestInvite> issue_account_ticket(std::uint64_t id, std::string_view name,
-                                                     std::optional<AccountProgress> saved, bool wandOwner, bool realmAccess) {
-        if ((wandOwner || realmAccess) && !id) return {};
+                                                     std::optional<AccountProgress> saved, bool wandOwner) {
+        if (wandOwner && !id) return {};
         constexpr std::size_t maxOutstanding = 32;
         if (mode != AdmissionMode::accountPipe || !server.port() || !valid_player_name(name) ||
             account_in_use(id) || (saved && (!id || !valid_progress(*saved))))
@@ -472,7 +483,7 @@ struct LocalHost::Impl {
         if (tickets.size() >= maxOutstanding) return {};
         const auto invite = scheduler.issue_invite(1, 30 * kWorldTicksPerSecond);
         tickets.emplace(invite.token, AccountTicket{id, std::string{name}, saved, invite.expiresAtTick,
-                                                    TicketClock::now() + std::chrono::seconds(30), wandOwner, realmAccess});
+                                                    TicketClock::now() + std::chrono::seconds(30), wandOwner});
         return invite;
     }
 
@@ -480,7 +491,7 @@ struct LocalHost::Impl {
         if (!ready()) return {AdmitStatus::rejected_session_full};
         std::uint64_t discordId{};
         std::string approvedName;
-        bool wandOwner{}, realmAccess{};
+        bool wandOwner{};
         std::optional<AccountProgress> saved;
         if (mode == AdmissionMode::accountPipe) {
             // No ordinary invite fallback. The private ticket is required
@@ -497,7 +508,6 @@ struct LocalHost::Impl {
             if (account_in_use(discordId)) return {AdmitStatus::rejected_session_full};
             approvedName = ticket->second.name;
             wandOwner = ticket->second.wandOwner;
-            realmAccess = ticket->second.realmAccess;
             saved = ticket->second.saved;
         } else {
             approvedName = valid_player_name(name) ? name : "Adventurer";
@@ -506,7 +516,11 @@ struct LocalHost::Impl {
                                                   state.view.complete,
                                                   saved->rewards.unlocks & Rewards::strangeMatter) : LastPlace{};
         const bool underground = place.area == static_cast<std::uint8_t>(Area::cave);
-        const auto visit = underground ? VisitId{static_cast<std::uint64_t>(Area::cave), nextVisit++} : initialVisit;
+        const auto prior = detachedBags.find(discordId);
+        const bool rejoin = underground && realm && prior != detachedBags.end() &&
+                            prior->second.inDimension && (saved->rewards.unlocks & Rewards::strangeMatter);
+        const auto restoredArea = rejoin ? Area::dimension : underground ? Area::cave : Area::brook;
+        const auto visit = underground ? VisitId{static_cast<std::uint64_t>(restoredArea), nextVisit++} : initialVisit;
         auto result = scheduler.admit_guest(proof, std::move(approvedName), nextActor, visit);
         if (result.grant) {
             if (mode == AdmissionMode::accountPipe) {
@@ -521,7 +535,6 @@ struct LocalHost::Impl {
             }
             Guest guest{nextActor++, result.grant->displayName, discordId};
             guest.wandOwner = wandOwner;
-            guest.realmAccess = realmAccess;
             guest.joinedAt = scheduler.simulation_tick();
             while (std::ranges::any_of(guests, [&](const auto &entry) {
                 return entry.second.spawnSlot == guest.spawnSlot;
@@ -538,13 +551,14 @@ struct LocalHost::Impl {
             if (saved) {
                 bag.saved=saved->rewards;
                 if (place.area) {
-                    guest.area = underground ? Area::cave : Area::brook;
+                    guest.area = restoredArea;
                     const auto facing = [](float yaw, float pitch) {
                         constexpr float pi = std::numbers::pi_v<float>;
                         return Aim{std::remainder(yaw, 2.F * pi), std::clamp(pitch, -.5F * pi, .5F * pi)};
                     };
                     guest.motion = Motion{facing(place.yaw, place.pitch)};
-                    guest.pendingLogin = place.feet;
+                    guest.pendingLogin = rejoin ? dimension::landing : place.feet;
+                    if (rejoin) guest.motion = Motion{Aim{0.F, dimension::pitch}};
                     guest.loginDeadline = scheduler.simulation_tick() + travelTimeout;
                     if (underground) {
                         guest.returnPosition = place.returnFeet;
@@ -612,7 +626,8 @@ struct LocalHost::Impl {
 
     bool choose_discipline(Guest &guest, Discipline discipline, float initialXp = experienceRange.initial) {
         auto &local = zone(guest.area);
-        const auto start = guest.area == Area::cave ? knockwater::spawn : brook_spawn(guest);
+        const auto start = guest.area == Area::dimension ? dimension::landing :
+                           guest.area == Area::cave ? knockwater::spawn : brook_spawn(guest);
         const auto actor = prepare_actor(local, start, discipline, initialXp);
         if (!actor) return false;
         try {
@@ -680,7 +695,7 @@ struct LocalHost::Impl {
         auto &p = current.place;
         const bool unsafe = world.entity_dead(*guest.body) || world.mounted_on(*guest.body).has_value();
         p = {static_cast<std::uint8_t>(guest.area), 0, entity->position, guest.motion.aim.yaw, guest.motion.aim.pitch};
-        // The preview is transient. Rejoin on the bank with a normal cave save.
+        // Keep a durable bank checkpoint if the host ends the expedition.
         if (guest.area == Area::dimension) {
             const auto feet=orbs::ledge(guest.spawnSlot);
             p={static_cast<std::uint8_t>(Area::cave),0,feet,orbs::portal_yaw(feet),orbs::portalPitch};
@@ -1001,11 +1016,11 @@ struct LocalHost::Impl {
             if (!dimension::returning(motor.feet)) return;
             guest.crossing=upfall::Crossing::returnBank;
         } else {
-            const bool open=state.view.cleared || (state.supplies.at(guest.id).saved.unlocks & Rewards::strangeMatter);
-            if (!guest.jumpArc.step(motor.feet,motor.grounded,open)) return;
-            guest.crossing=upfall::route(false,guest.realmAccess);
+            const auto route=upfall::route(false,state.supplies.at(guest.id).saved.unlocks & Rewards::strangeMatter);
+            if (!guest.jumpArc.step(motor.feet,motor.grounded,route==upfall::Crossing::dimension)) return;
+            guest.crossing=route;
             if (guest.crossing==upfall::Crossing::dimension && !realm) {
-                realm=std::make_unique<Zone>(dimension::world(),content,dimension::extent,true,shieldRolls,mode);
+                realm=std::make_unique<Zone>(dimension::world(dimensionSeed),content,dimension::extent,true,shieldRolls,mode);
                 dangerous_cavern::brook::register_supplies(realm->world);
                 realm->bind_targets();
                 bind_hit_feedback(*realm,Area::dimension);
@@ -1089,6 +1104,21 @@ struct LocalHost::Impl {
         }
         auto &destination = zone(next);
         const auto target = prepare_actor(destination, feet, guest.discipline);
+        // A cold cave save may predate the valley. A new terrain column can
+        // occupy the old doorway, so validate the whole standing capsule
+        // before transferring any inventory or retiring the cave actor.
+        const bool returning = guest.area == Area::cave && next == Area::brook &&
+                               guest.returnPosition && !guest.orb && guest.crossing == upfall::Crossing::none;
+        if (returning && (target ? !destination.world.relocate_actor(*target, feet)
+                                 : age > travelTimeout / 2)) {
+            if (target) {
+                destination.forget_actor(*target);
+                (void)destination.world.despawn_game_actor(*target);
+            }
+            guest.returnPosition.reset();
+            guest.returnAim = brookAim;
+            return; // Stream the Hearth on the next owner tick.
+        }
         if (!target) return; // Streaming is advanced by the regular owner loop.
 
         const auto previous = *guest.body;
@@ -1118,6 +1148,7 @@ struct LocalHost::Impl {
         guest.motion = Motion{next == Area::cave ? caveAim : guest.returnAim};
         if (guest.crossing==upfall::Crossing::dimension) {
             guest.motion=Motion{Aim{0.F,dimension::pitch}};
+            bag.saved.unlocks |= Rewards::crossedUpfall;
             bag.tell("Strange Dimension  /  Step into the light behind you to return.");
         } else if (guest.crossing==upfall::Crossing::returnBank) {
             guest.motion=Motion{Aim{orbs::portal_yaw(feet),orbs::portalPitch}};
@@ -1158,6 +1189,7 @@ struct LocalHost::Impl {
                 cavern.expedition->withdraw(guest.id);
                 if (guest.discordId && guest.body) {
                     auto &bag=detachedBags[guest.discordId];
+                    bag.inDimension = guest.area == Area::dimension;
                     bag.stock.fill(0);
                     bag.consumables.clear();
                     bag.bag=state.supplies.at(guest.id);
@@ -1325,6 +1357,7 @@ struct LocalHost::Impl {
         auto &local = zone(self.area);
         auto &world = local.world;
         PublicView shared{.area = self.area, .tick = scheduler.simulation_tick()};
+        if (self.area == Area::dimension) shared.dimensionSeed = dimensionSeed;
         shared.equipmentEffects = local.classEquipment.view(world.time());
         shared.accountSession = mode == AdmissionMode::accountPipe;
         for (const auto &[_, guest] : guests) {
@@ -1559,8 +1592,8 @@ GuestInvite LocalHost::issue_invite() {
     return impl_->scheduler.issue_invite(1024, 720000);
 }
 std::optional<GuestInvite> LocalHost::issue_account_ticket(std::uint64_t discordId, std::string_view approvedName,
-                                                             std::optional<AccountProgress> saved, bool wandOwner, bool realmAccess) {
-    return impl_->issue_account_ticket(discordId, approvedName, saved, wandOwner, realmAccess);
+                                                             std::optional<AccountProgress> saved, bool wandOwner) {
+    return impl_->issue_account_ticket(discordId, approvedName, saved, wandOwner);
 }
 void LocalHost::flush_progress() {
     for (const auto &[_, guest] : impl_->guests)

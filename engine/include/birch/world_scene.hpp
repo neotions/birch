@@ -244,6 +244,9 @@ class WorldSceneProvider {
     [[nodiscard]] virtual std::span<const SceneItemPlacement> item_placements() const noexcept {
         return {};
     }
+    // Optional upper bound across the entire scene, including edited columns.
+    // A dense patch need not dictate the population of every retained column.
+    [[nodiscard]] virtual std::optional<std::size_t> total_plant_capacity() const noexcept { return {}; }
 };
 
 // A mount retains its immutable source for the lifetime of every terrain job.
@@ -299,6 +302,9 @@ class WorldDefinition {
     [[nodiscard]] std::string_view laboratory_room(Vec3 feet) const noexcept { return provider_->laboratory_room(feet); }
     [[nodiscard]] std::span<const CellCoord> mountain_return() const noexcept { return provider_->mountain_return(); }
     [[nodiscard]] std::size_t plant_capacity() const noexcept { return provider_->plant_capacity(); }
+    [[nodiscard]] std::optional<std::size_t> total_plant_capacity() const noexcept {
+        return provider_->total_plant_capacity();
+    }
 
   private:
     std::shared_ptr<const WorldSceneProvider> provider_;

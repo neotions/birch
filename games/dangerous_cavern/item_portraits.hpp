@@ -16,7 +16,7 @@ inline constexpr std::array classColors{
 
 // Render the actual held kit once in a presentation pose. Cards and bag
 // thumbnails share this small normalized mesh at any drawable resolution.
-inline DrawList make_portrait(std::size_t slot, bool magic) {
+inline DrawList make_portrait(std::size_t slot, bool magic, bool strange=false) {
     const auto &variants = magic ? campaignWeaponVariants : dungeonWeaponVariants;
     const auto variant = std::ranges::find(variants, slot, &birch_demo::DangerousWeaponVariant::slot);
     birch_demo::DangerousHeldPose pose{};
@@ -27,6 +27,8 @@ inline DrawList make_portrait(std::size_t slot, bool magic) {
     } else {
         pose.kind = static_cast<DangerousItem>(slot-2U);
     }
+    if (const auto *look = strange ? strange_look(slot) : nullptr)
+        pose.silhouette = look->silhouette;
     const bool bow = pose.kind == DangerousItem::bow;
     const bool jar = pose.kind == DangerousItem::damagePotion || pose.kind == DangerousItem::healingPotion;
     pose.hand.position = {0.F, bow ? 0.F : -.2F, 2.8F};
@@ -75,14 +77,19 @@ inline DrawList make_portrait(std::size_t slot, bool magic) {
     return out;
 }
 
-inline void draw(DrawList &out, std::size_t slot, float cx, float cy, float size, bool magic=false) {
+inline void draw(DrawList &out, std::size_t slot, float cx, float cy, float size, bool magic=false,
+                 bool strange=false) {
     static const auto models = [] {
-        std::array<DrawList,11> kit;
+        std::array<DrawList,11 + strangeSet.size()> kit;
         for (std::size_t i=0; i<10; ++i) kit[i]=make_portrait(i,false);
         kit[10]=make_portrait(0,true);
+        for (std::size_t i=0; i<strangeSet.size(); ++i)
+            kit[11+i]=make_portrait(birch_demo::firstDangerousItemSlot + static_cast<std::size_t>(strangeSet[i].item),false,true);
         return kit;
     }();
-    for (auto v : models.at(slot==0 && magic ? 10 : slot).vertices) {
+    const auto *look = strange ? strange_look(slot) : nullptr;
+    const auto index = look ? 11U + (look - strangeSet.data()) : slot==0 && magic ? 10U : slot;
+    for (auto v : models.at(index).vertices) {
         v.position=Vec3{cx,cy,0}+v.position*size;
         out.vertices.push_back(v);
     }

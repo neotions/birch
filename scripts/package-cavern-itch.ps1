@@ -1,5 +1,5 @@
 # Package the already-built Cavern Windows Release for itch. No upload.
-param([string]$Version='0.4.9',[ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
+param([string]$Version='0.5.1',[ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
 $ErrorActionPreference='Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$'){throw 'Expected a numeric game version.'}
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path

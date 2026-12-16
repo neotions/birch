@@ -54,7 +54,7 @@ struct Rewards {
     std::uint8_t unlocks{};
     std::uint64_t feastUntil{}; // UTC seconds, set by the authority
     static constexpr std::uint8_t blade = 1, bow = 2, ice = 4, discount = 8, strangeMatter = 16;
-    static constexpr std::uint8_t touchedRail = 32, turnedRail = 64;
+    static constexpr std::uint8_t touchedRail = 32, turnedRail = 64, crossedUpfall = 128;
     // A position holds a canonical catalog slot. Zero is the legacy, identity layout.
     std::uint64_t layout{};
     SkillProgress skills{};
@@ -77,7 +77,8 @@ struct Rewards {
         if (seen!=1023U || layout>>40) return false;
         constexpr auto latest = 253402300799ULL;
         const bool story = !(unlocks & turnedRail) || ((unlocks & touchedRail) && (unlocks & strangeMatter));
-        return skills.valid() && story && unlocks < 128 && feastUntil <= latest &&
+        const bool crossing = !(unlocks & crossedUpfall) || (unlocks & strangeMatter);
+        return skills.valid() && story && crossing && feastUntil <= latest &&
                returnUntil <= latest && matterUntil <= latest && (!matterUntil || (unlocks & strangeMatter));
     }
     [[nodiscard]] unsigned price(bool damage) const {

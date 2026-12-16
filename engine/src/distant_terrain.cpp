@@ -11,13 +11,17 @@ namespace birch {
 namespace {
 constexpr int patchCells = kDistantPatchSide * kColumnWidth;
 constexpr int refinedStep = kDistantSampleStep / 2;
-constexpr int maxGrid = patchCells / refinedStep + 1;
+constexpr int reliefStep = refinedStep / 2;
+// Relative to the camera. Keep a selected ridge through jumps and small
+// changes in the path's elevation, even when it straddles a patch boundary.
+constexpr float promoteHeight = 24.F;
+constexpr float demoteHeight = 16.F;
 constexpr float patchMetres = patchCells * kWorldVoxelSize;
 // Bound the full square of coarse geometry, including both edge patches.
 constexpr auto maxPatchSide = static_cast<std::size_t>(
     2.F * kMaxTerrainDrawDistance / patchMetres) + 2;
 constexpr auto maxPatches = maxPatchSide * maxPatchSide;
-constexpr std::size_t maxRefined = 9;
+constexpr int regularSide = 3, reliefSide = 4;
 constexpr int retirementsPerFrame = 8;
 constexpr std::array sides{ColumnCoord{-1, 0}, ColumnCoord{1, 0},
                            ColumnCoord{0, -1}, ColumnCoord{0, 1}};
@@ -26,6 +30,8 @@ auto edge_index(int column, int side, int sample, int samplesPerEdge) {
 }
 static_assert(kColumnWidth % kDistantSampleStep == 0);
 static_assert(kDistantSampleStep % refinedStep == 0);
+static_assert(kColumnWidth % reliefStep == 0);
+constexpr int column(int x, int z) { return x + z * kDistantPatchSide; }
 
 using Clock = std::chrono::steady_clock;
 
@@ -112,26 +118,37 @@ void add_riser(Edge here, Edge there, Vec3 across, std::vector<DrawVertex> &out)
 }
 } // namespace
 
-void DistantTerrain::adopt(const TerrainViews &terrain, ColumnCoord key, DistantLod lod) {
+ExteriorSample DistantTerrain::ground(const TerrainViews &terrain, std::int64_t x, std::int64_t z) const {
+    for (const auto &model : structures_)
+        if (model.footprint.contains({x, model.footprint.min.y, z}))
+            return {static_cast<int>(model.footprint.min.y), model.ground};
+    return terrain.exterior(x, z);
+}
+
+void DistantTerrain::adopt(const TerrainViews &terrain, ColumnCoord key, DistantLod lod, float eyeHeight) {
     const auto started = Clock::now();
-    const int step = lod == DistantLod::alpha ? kDistantSampleStep : refinedStep;
+    const bool relief = lod == DistantLod::relief;
+    const bool stepped = relief || lod == DistantLod::stepped;
+    const int step = lod == DistantLod::alpha ? kDistantSampleStep : relief ? reliefStep : refinedStep;
+    const int ratio = kDistantSampleStep / step;
     const int side = patchCells / step;
     const int perColumn = kColumnWidth / step;
     const auto x0 = key.x * kColumnWidth, z0 = key.z * kColumnWidth;
     const auto bounds = terrain.bounds();
     float low = static_cast<float>(bounds.max.y) * kWorldVoxelSize;
     float high = static_cast<float>(bounds.min.y) * kWorldVoxelSize;
-    std::array<SurfaceVertex, maxGrid * maxGrid> grid{};
+    Patch patch;
+    std::vector<SurfaceVertex> grid((side + 1) * (side + 1));
     const auto at = [&](int x, int z) -> SurfaceVertex & {
-        return grid[static_cast<std::size_t>(x + z * maxGrid)];
+        return grid[static_cast<std::size_t>(x + z * (side + 1))];
     };
     const auto sample = [&](int x, int z) {
         // Keep an outer vertex at the asset edge, but sample the last valid
         // cell, not the half-open maximum. Internal patch anchors share a lattice.
         const auto wx = std::clamp(x0 + x, bounds.min.x, bounds.max.x);
         const auto wz = std::clamp(z0 + z, bounds.min.z, bounds.max.z);
-        const auto surface = terrain.exterior(std::min(wx, bounds.max.x - 1),
-                                              std::min(wz, bounds.max.z - 1));
+        const auto surface = ground(terrain, std::min(wx, bounds.max.x - 1),
+                                    std::min(wz, bounds.max.z - 1));
         const float height = static_cast<float>(surface.height) * kWorldVoxelSize;
         low = std::min(low, height);
         high = std::max(high, height);
@@ -139,47 +156,94 @@ void DistantTerrain::adopt(const TerrainViews &terrain, ColumnCoord key, Distant
                               static_cast<float>(wz) * kWorldVoxelSize},
                              surface.color};
     };
+    // A relief sample must stay on the pack's 8-cell projection lattice.
+    // A half-cell read at this density would synchronously decode terrain.
     for (int z = 0; z <= side; ++z)
         for (int x = 0; x <= side; ++x) {
-            // Perimeter anchors are exactly Alpha's. Its midpoint is
-            // reconstructed below, not independently sampled at finer LOD.
-            if (lod != DistantLod::alpha &&
-                (((z == 0 || z == side) && x % 2) || ((x == 0 || x == side) && z % 2)))
+            if (!relief && (((z == 0 || z == side) && x % ratio) ||
+                            ((x == 0 || x == side) && z % ratio)))
                 continue;
             at(x, z) = sample(x * step, z * step);
         }
-    if (lod != DistantLod::alpha)
-        for (int i = 1; i < side; i += 2) {
-            const auto wx = x0 + i * step, wz = z0 + i * step;
-            const auto tx = clipped_fraction(wx, wx - step, wx + step, bounds.min.x, bounds.max.x);
-            const auto tz = clipped_fraction(wz, wz - step, wz + step, bounds.min.z, bounds.max.z);
-            at(i, 0) = interpolate_edge(at(i - 1, 0), at(i + 1, 0), tx);
-            at(i, side) = interpolate_edge(at(i - 1, side), at(i + 1, side), tx);
-            at(0, i) = interpolate_edge(at(0, i - 1), at(0, i + 1), tz);
-            at(side, i) = interpolate_edge(at(side, i - 1), at(side, i + 1), tz);
-        }
+    const auto previous = patches_.find(key);
+    if (relief) {
+        for (int cz = 0; cz < kDistantPatchSide; ++cz)
+            for (int cx = 0; cx < kDistantPatchSide; ++cx) {
+                const int x = cx * perColumn, z = cz * perColumn;
+                if (x0 + x * step >= bounds.max.x || x0 + x * step + kColumnWidth <= bounds.min.x ||
+                    z0 + z * step >= bounds.max.z || z0 + z * step + kColumnWidth <= bounds.min.z)
+                    continue;
+                float peak = -std::numeric_limits<float>::infinity();
+                // Include the rim so both sides of a crest can qualify.
+                for (int dz = 0; dz <= perColumn; ++dz)
+                    for (int dx = 0; dx <= perColumn; ++dx)
+                        peak = std::max(peak, at(x + dx, z + dz).position.y);
+                const auto id = column(cx, cz);
+                const bool wasRaised = previous != patches_.end() && previous->second.raised[id];
+                if (eyeHeight <= peak - (wasRaised ? demoteHeight : promoteHeight)) {
+                    patch.raised.set(id);
+                    patch.demoteAbove = std::min(patch.demoteAbove, peak - demoteHeight);
+                } else {
+                    patch.promoteBelow = std::max(patch.promoteBelow, peak - promoteHeight);
+                }
+            }
+    }
 
-    // The single-cell sloped apron gives both refined formats a watertight
-    // perimeter against an Alpha neighbor, including while patches upgrade.
+    // Match every intermediate vertex to the coarser polyline. This covers
+    // 4:1 patch boundaries, 2:1 column boundaries and clipped world edges.
+    const auto matchEdge = [&](bool alongX, int fixed, int start, int end, int stride) {
+        const auto vertex = [&](int i) -> SurfaceVertex & { return alongX ? at(i, fixed) : at(fixed, i); };
+        const auto origin = alongX ? x0 : z0;
+        const auto lower = alongX ? bounds.min.x : bounds.min.z;
+        const auto upper = alongX ? bounds.max.x : bounds.max.z;
+        for (int i = start; i < end; i += stride)
+            for (int j = 1; j < stride; ++j) {
+                const auto t = clipped_fraction(origin + (i + j) * step, origin + i * step,
+                                                origin + (i + stride) * step, lower, upper);
+                vertex(i + j) = interpolate_edge(vertex(i), vertex(i + stride), t);
+            }
+    };
+    if (ratio > 1)
+        for (int edge : {0, side}) {
+            matchEdge(true, edge, 0, side, ratio);
+            matchEdge(false, edge, 0, side, ratio);
+        }
+    if (relief)
+        for (int cz = 0; cz < kDistantPatchSide; ++cz)
+            for (int cx = 0; cx < kDistantPatchSide; ++cx) {
+                const auto id = column(cx, cz);
+                const int x = cx * perColumn, z = cz * perColumn;
+                if (cx && (!patch.raised[id] || !patch.raised[id - 1]))
+                    matchEdge(false, x, z, z + perColumn, 2);
+                if (cz && (!patch.raised[id] || !patch.raised[id - kDistantPatchSide]))
+                    matchEdge(true, z, x, x + perColumn, 2);
+            }
+
+    // A sloped apron keeps the outer perimeter joined during replacement.
     const auto isCap = [&](int x, int z) {
-        return lod == DistantLod::stepped && x > 0 && z > 0 && x < side - 1 && z < side - 1;
+        return stepped && x > 0 && z > 0 && x < side - 1 && z < side - 1 &&
+               (!relief || patch.raised[column(x / perColumn, z / perColumn)]);
     };
-    std::array<SurfaceVertex, (maxGrid - 1) * (maxGrid - 1)> caps{};
+    std::vector<SurfaceVertex> caps;
     const auto capAt = [&](int x, int z) -> SurfaceVertex & {
-        return caps[static_cast<std::size_t>(x + z * (maxGrid - 1))];
+        return caps[static_cast<std::size_t>(x + z * side)];
     };
-    if (lod == DistantLod::stepped)
+    if (lod == DistantLod::stepped) {
+        caps.resize(side * side);
         for (int z = 1; z < side - 1; ++z)
             for (int x = 1; x < side - 1; ++x)
                 capAt(x, z) = sample(x * step + step / 2, z * step + step / 2);
-    const auto overlaps = [&](int x, int z) {
-        return x0 + x * step < bounds.max.x && x0 + (x + 1) * step > bounds.min.x &&
-               z0 + z * step < bounds.max.z && z0 + (z + 1) * step > bounds.min.z;
+    }
+    const auto overlaps = [&](int x, int z, int stride = 1) {
+        return x0 + x * step < bounds.max.x && x0 + (x + stride) * step > bounds.min.x &&
+               z0 + z * step < bounds.max.z && z0 + (z + stride) * step > bounds.min.z;
     };
-    const auto quad = [&](int x, int z) {
-        auto q = SurfaceQuad{at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z + 1)};
+    const auto quad = [&](int x, int z, int stride = 1) {
+        auto q = SurfaceQuad{at(x, z), at(x, z + stride), at(x + stride, z), at(x + stride, z + stride)};
         if (isCap(x, z)) {
-            const auto cap = capAt(x, z);
+            // Keep the authored material on a distinct ledge instead of
+            // blending rock, snow and ice across one smooth triangle.
+            const auto &cap = relief ? q.a : capAt(x, z);
             for (auto *v : {&q.a, &q.b, &q.c, &q.d}) {
                 v->position.y = cap.position.y;
                 v->color = cap.color;
@@ -188,12 +252,14 @@ void DistantTerrain::adopt(const TerrainViews &terrain, ColumnCoord key, Distant
         return q;
     };
 
-    Patch patch;
     patch.lod = lod;
     patch.edge_step = step;
     patch.edge_heights.resize(static_cast<std::size_t>(kDistantColumnsPerPatch * 4 * perColumn));
     std::vector<DrawVertex> vertices;
-    vertices.reserve(static_cast<std::size_t>(side * side * 6 * (lod == DistantLod::stepped ? 3 : 1)));
+    const auto tiles = relief ? (kDistantColumnsPerPatch - patch.raised.count()) * 16 +
+                                patch.raised.count() * 64 * 3
+                              : static_cast<std::size_t>(side * side * (stepped ? 3 : 1));
+    vertices.reserve(tiles * 6);
     auto first = [&] { return static_cast<std::uint32_t>(vertices.size()); };
     auto span = [&](std::uint32_t begin) { return DistantDrawRange{begin, first() - begin}; };
     const auto triangle = [&](SurfaceVertex a, SurfaceVertex b, SurfaceVertex c) {
@@ -201,8 +267,6 @@ void DistantTerrain::adopt(const TerrainViews &terrain, ColumnCoord key, Distant
         for (const auto &v : {a, b, c})
             vertices.push_back({v.position, normal, v.color});
     };
-    const auto column = [](int x, int z) { return x + z * kDistantPatchSide; };
-    const bool stepped = lod == DistantLod::stepped;
     const auto east = [&](SurfaceQuad here, SurfaceQuad there) {
         add_riser({here.c, here.d}, {there.a, there.b}, {1, 0, 0}, vertices);
     };
@@ -212,29 +276,47 @@ void DistantTerrain::adopt(const TerrainViews &terrain, ColumnCoord key, Distant
     for (int cz = 0; cz < kDistantPatchSide; ++cz)
         for (int cx = 0; cx < kDistantPatchSide; ++cx) {
             const auto begin = first();
-            for (int dz = 0; dz < perColumn; ++dz)
-                for (int dx = 0; dx < perColumn; ++dx) {
+            const int id = column(cx, cz);
+            const int stride = relief && !patch.raised[id] ? 2 : 1;
+            for (int dz = 0; dz < perColumn; dz += stride)
+                for (int dx = 0; dx < perColumn; dx += stride) {
                     const int x = cx * perColumn + dx, z = cz * perColumn + dz;
-                    if (!overlaps(x, z))
+                    if (!overlaps(x, z, stride))
                         continue;
-                    const auto q = quad(x, z);
+                    const auto q = quad(x, z, stride);
                     triangle(q.a, q.b, q.c);
                     triangle(q.c, q.b, q.d);
-                    const int id = column(cx, cz);
                     const auto edge = [&](int face, int t, SurfaceVertex a, SurfaceVertex b) {
-                        patch.edge_heights[edge_index(id, face, t, perColumn)] =
-                            {a.position.y, b.position.y};
+                        const auto index = edge_index(id, face, t, perColumn);
+                        if (stride == 1) {
+                            patch.edge_heights[index] = {a.position.y, b.position.y};
+                        } else {
+                            const auto mid = face < 2 ? at(x + (face == 1 ? stride : 0), z + 1)
+                                                      : at(x + 1, z + (face == 3 ? stride : 0));
+                            patch.edge_heights[index] = {a.position.y, mid.position.y};
+                            patch.edge_heights[index + 1] = {mid.position.y, b.position.y};
+                        }
                     };
                     if (dx == 0) edge(0, dz, q.a, q.b);
-                    if (dx == perColumn - 1) edge(1, dz, q.c, q.d);
+                    if (dx == perColumn - stride) edge(1, dz, q.c, q.d);
                     if (dz == 0) edge(2, dx, q.a, q.c);
-                    if (dz == perColumn - 1) edge(3, dx, q.b, q.d);
-                    if (stepped && dx + 1 < perColumn && overlaps(x + 1, z))
+                    if (dz == perColumn - stride) edge(3, dx, q.b, q.d);
+                    if (stepped && stride == 1 && dx + 1 < perColumn && overlaps(x + 1, z))
                         east(q, quad(x + 1, z));
-                    if (stepped && dz + 1 < perColumn && overlaps(x, z + 1))
+                    if (stepped && stride == 1 && dz + 1 < perColumn && overlaps(x, z + 1))
                         south(q, quad(x, z + 1));
                 }
-            patch.columns[static_cast<std::size_t>(column(cx, cz))] = span(begin);
+            // Put each piece in its owner's range. Publishing either real
+            // column hides precisely that piece, including during eviction.
+            for (const auto &model : structures_) {
+                const auto part = model.columns.find({key.x + cx, key.z + cz});
+                if (part == model.columns.end())
+                    continue;
+                low = std::min(low, static_cast<float>(model.footprint.min.y) * kWorldVoxelSize);
+                high = std::max(high, static_cast<float>(model.footprint.max.y) * kWorldVoxelSize);
+                vertices.insert(vertices.end(), part->second.begin(), part->second.end());
+            }
+            patch.columns[static_cast<std::size_t>(id)] = span(begin);
         }
     if (stepped) {
         patch.seams.reserve(kDistantSeamsPerPatch);
@@ -276,11 +358,13 @@ void DistantTerrain::adopt(const TerrainViews &terrain, ColumnCoord key, Distant
     // and CPU staging. A replacement's byte cost remains visible in uploads.
     if (const auto existing = patches_.find(key); existing != patches_.end()) {
         stats_.resident_bytes -= existing->second.bytes;
+        stats_.raised_columns -= existing->second.raised.count();
         if (existing->second.lod != DistantLod::alpha)
             --stats_.refined_patches;
     }
     if (lod != DistantLod::alpha)
         ++stats_.refined_patches;
+    stats_.raised_columns += patch.raised.count();
     stats_.resident_bytes += patch.bytes;
     stats_.uploaded_bytes += patch.bytes;
     stats_.max_upload_bytes = std::max(stats_.max_upload_bytes, patch.bytes);
@@ -335,6 +419,7 @@ void DistantTerrain::update(const TerrainViews &terrain, Vec3 eye, int distanceM
         } else {
             sink_.remove_distant(it->first);
             stats_.resident_bytes -= it->second.bytes;
+            stats_.raised_columns -= it->second.raised.count();
             if (it->second.lod != DistantLod::alpha)
                 --stats_.refined_patches;
             it = patches_.erase(it);
@@ -342,10 +427,17 @@ void DistantTerrain::update(const TerrainViews &terrain, Vec3 eye, int distanceM
             ++retired;
         }
     }
+    // Center the relief window on the closest patch intersection. With
+    // four patches per axis it reaches at least 256 m in every direction.
+    const bool relief = lod_ == DistantLod::relief;
+    const auto center = relief ? patch_at(eye.x + patchMetres * .5F, eye.z + patchMetres * .5F) : observer;
+    const int width = relief ? reliefSide : regularSide;
+    const auto maxRefined = static_cast<std::size_t>(width * width);
+    const int west = -(width / 2) * kDistantPatchSide;
+    const int east = west + (width - 1) * kDistantPatchSide;
+    const Window refined{{center.x + west, center.z + west}, {center.x + east, center.z + east}};
     const auto refine = [&](ColumnCoord key) {
-        return lod_ != DistantLod::alpha &&
-               std::abs(key.x - observer.x) <= kDistantPatchSide &&
-               std::abs(key.z - observer.z) <= kDistantPatchSide;
+        return lod_ != DistantLod::alpha && refined.contains(key);
     };
     // Fill uncovered terrain first. For the longer range, allow a bounded
     // batch of coarse patches, with fine uploads still limited to one.
@@ -358,7 +450,7 @@ void DistantTerrain::update(const TerrainViews &terrain, Vec3 eye, int distanceM
             const bool fine = refine(key) && stats_.refined_patches < maxRefined;
             if (i > 0 && (fine || Clock::now() >= deadline))
                 break;
-            adopt(terrain, key, fine ? lod_ : DistantLod::alpha);
+            adopt(terrain, key, fine ? lod_ : DistantLod::alpha, eye.y);
             ++next_;
             if (fine)
                 break;
@@ -370,23 +462,28 @@ void DistantTerrain::update(const TerrainViews &terrain, Vec3 eye, int distanceM
     if (stats_.refined_patches) {
         for (const auto &[key, patch] : patches_)
             if (patch.lod != DistantLod::alpha && !refine(key)) {
-                adopt(terrain, key, DistantLod::alpha);
+                adopt(terrain, key, DistantLod::alpha, eye.y);
                 return;
             }
     }
     std::optional<ColumnCoord> best;
-    for (int z = -kDistantPatchSide; z <= kDistantPatchSide; z += kDistantPatchSide)
-        for (int x = -kDistantPatchSide; x <= kDistantPatchSide; x += kDistantPatchSide) {
-            const ColumnCoord key{observer.x + x, observer.z + z};
+    for (int z = west; z <= east; z += kDistantPatchSide)
+        for (int x = west; x <= east; x += kDistantPatchSide) {
+            const ColumnCoord key{center.x + x, center.z + z};
             if (!desired.contains(key))
                 continue;
             const auto it = patches_.find(key);
-            if (it != patches_.end() && it->second.lod != lod_ &&
-                (!best || distance_key(key, observer) < distance_key(*best, observer)))
+            if (it == patches_.end())
+                continue;
+            const auto &patch = it->second;
+            const bool upgrade = patch.lod != lod_ && stats_.refined_patches < maxRefined;
+            const bool reclassify = patch.lod == DistantLod::relief &&
+                (eye.y <= patch.promoteBelow || eye.y > patch.demoteAbove);
+            if ((upgrade || reclassify) && (!best || distance_key(key, observer) < distance_key(*best, observer)))
                 best = key;
         }
-    if (best && stats_.refined_patches < maxRefined)
-        adopt(terrain, *best, lod_);
+    if (best)
+        adopt(terrain, *best, lod_, eye.y);
 }
 
 void DistantTerrain::detail_published(ColumnCoord key) {
@@ -441,7 +538,7 @@ std::span<const DrawVertex> DistantTerrain::detail_bridges(const TerrainViews &t
                     const auto x = x0 + (alongZ ? 0 : i) + std::min<std::int64_t>(0, reverse.x);
                     const auto z = z0 + (alongZ ? i : 0) + std::min<std::int64_t>(0, reverse.z);
                     if (bounds.contains({x, bounds.min.y, z}))
-                        samples[static_cast<std::size_t>(i)] = terrain.exterior(x, z);
+                        samples[static_cast<std::size_t>(i)] = ground(terrain, x, z);
                 }
                 // Insert only after the complete edge has been sampled.
                 profile = detail_profiles_.emplace(edgeKey, std::move(samples)).first;

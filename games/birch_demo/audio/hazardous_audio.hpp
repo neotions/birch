@@ -12,6 +12,8 @@ inline constexpr birch::SoundLoopId kGullrockWindLoop = 5;
 inline constexpr birch::SoundLoopId kGullrockSurfLoop = 6;
 inline constexpr birch::SoundLoopId kGullrockGullsLoop = 7;
 inline constexpr birch::SoundLoopId kGullrockThunderLoop = 8;
+// The mill uses slot 6 in the valley. The island uses slot 8 for thunder.
+inline constexpr birch::SoundLoopId kValleySurfLoop = 8;
 void append_dangerous_ambience(birch::SoundSnapshot &) noexcept;
 
 // Original game content, generated once when the native audio bank is built.

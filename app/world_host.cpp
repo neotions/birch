@@ -193,8 +193,10 @@ Options parse_impl(int argc, char *argv[], bool validateDemoCaptureMenu,
                 options.distantLod = DistantLod::fine;
             else if (mode == "stepped")
                 options.distantLod = DistantLod::stepped;
+            else if (mode == "relief")
+                options.distantLod = DistantLod::relief;
             else
-                throw std::invalid_argument("--distant-lod requires alpha, fine, or stepped");
+                throw std::invalid_argument("--distant-lod requires alpha, fine, stepped, or relief");
         } else if (option == "--view-distance" && i + 1 < argc) {
             options.renderDistance = app::WorldSettings::parseRenderDistance(argv[++i]);
             if (!options.renderDistance)
@@ -744,8 +746,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         app::draw_instance_loading(renderer, travel->destination);
     else
         app::draw_loading(renderer, title, "Preparing terrain");
-    const auto distantLod = options.distantLod.value_or(DistantLod::fine);
-    TerrainVisuals visuals(renderer, distantLod);
+    const auto distantLod = options.distantLod.value_or(standalone ? standalone->distantLod : DistantLod::fine);
+    TerrainVisuals visuals(renderer, distantLod, standalone && distantLod == DistantLod::relief
+        ? standalone->distantStructures : std::span<const DistantStructure>{});
     const auto quality = preferences.current.quality;
     const auto workerChoice = preferences.current.workerChoice;
     auto tuning = terrain_config(mode, quality);
@@ -2302,6 +2305,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                 birch_demo::append_dangerous_ambience(sound);
             if (frameWeather)
                 birch_demo::rainwatch::ambience(sound, *frameWeather, play.terrain(), weatherSetting);
+            if (frameWeather && standalone && standalone->weatherAudio)
+                standalone->weatherAudio(sound, *frameWeather, play.terrain());
             audio->publish(sound, settings.sound);
             while (auto cue = play.sound_facts()->pop()) {
                 (void)audio->enqueue(*cue);
@@ -2457,8 +2462,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
         }
         if (adapter)
             adapter->draw_world_fixtures(scene, eye);
-        if (frameWeather && standalone && standalone->drawWeather && play.ready())
-            standalone->drawWeather(scene, play, *frameWeather, eye, aim);
+
         behindTransparentTerrain.vertices.clear();
         const auto worldRenderAlpha = static_cast<float>(std::clamp(accumulator / kWorldFixedStep, 0.0, 1.0));
         const bool planeRiding = vistaPlane && vistaPlane->riding(play);
@@ -2851,6 +2855,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                                                night);
                     birch_demo::gullrock::storm_sky(atmosphere, flowingWater, *weather, eye, night);
                 } else if (standalone) {
+                    if (standalone->drawWeather && play.ready())
+                        standalone->drawWeather(scene, play, *weather, eye, aim, flowingWater, night);
                     // The overcast palette is authored in daylight. Keep night skies dark.
                     auto local = *weather;
                     const float sky = std::lerp(.025F, 1.F, atmosphere.ambient[3]);
@@ -3074,9 +3080,10 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
     }
     const auto &distantStats = visuals.distant.stats();
     const auto terrainStats = play.terrain().stats();
-    const char *lodName = distantLod == DistantLod::fine      ? "fine"
-                          : distantLod == DistantLod::stepped ? "stepped"
-                                                                       : "alpha";
+    const char *lodName = distantLod == DistantLod::relief  ? "relief"
+                        : distantLod == DistantLod::fine    ? "fine"
+                        : distantLod == DistantLod::stepped ? "stepped"
+                                                            : "alpha";
     std::cout << "World " << title << " driver=" << renderer.driver()
               << " msaa_samples=" << renderer.antialias_samples() << " frames=" << frames
               << " triangles=" << renderer.triangles()
@@ -3095,6 +3102,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
               << " liquid_reached_pond=" << terrainStats.liquid_reached_receiver
               << " distant_lod=" << lodName << " distant_patches=" << visuals.distant.patch_count()
               << " distant_refined_patches=" << distantStats.refined_patches
+              << " distant_raised_columns=" << distantStats.raised_columns
               << " distant_resident_bytes=" << distantStats.resident_bytes
               << " distant_peak_bytes=" << distantStats.peak_resident_bytes
               << " distant_uploaded_bytes=" << distantStats.uploaded_bytes

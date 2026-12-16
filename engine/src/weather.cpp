@@ -144,6 +144,9 @@ bool WeatherProfile::valid() const noexcept {
         return v.y == 0 && std::abs(lengthSquared(v) - 1.F) < .0001F;
     };
     const auto &[a, b, c, d] = cloudPhases;
+    if (snow && (!std::isfinite(snow->starts) || !std::isfinite(snow->full) ||
+                 snow->starts >= snow->full))
+        return false;
     return periodSeconds && periodSeconds <= 86400 && 0 <= a && a < b && b <= c && c < d &&
            d <= static_cast<float>(periodSeconds) && std::ranges::all_of(bankCoverage, unit) &&
            horizontal(direction) && (!cloudDirection || horizontal(*cloudDirection)) &&
@@ -180,6 +183,13 @@ Vec3 WeatherSample::wind_at(Vec3 point) const noexcept {
     const float gust = ramp(-.45F, .92F, wave);
     const float strength = std::lerp(.27F * gust, .3F + .7F * gust, overcast);
     return wind + along * (profile.gustSpeed * strength);
+}
+
+float WeatherSample::snow_fraction(Vec3 point) const noexcept {
+    if (!profile.snow) return 0.F;
+    const auto [starts, full] = *profile.snow;
+    const float t = std::clamp((point.y - starts) / (full - starts), 0.F, 1.F);
+    return t * t * (3.F - 2.F * t);
 }
 
 float WeatherSample::rain_at(Vec3 point) const noexcept {

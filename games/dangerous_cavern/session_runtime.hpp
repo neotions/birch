@@ -65,7 +65,6 @@ struct CavernInstanceConfig {
     bool dungeonTest{};
     bool realm{};
     dungeon_test::Options testOptions;
-    std::function<bool()> soloAccess;
     std::shared_ptr<upfall::Crossing> crossing{std::make_shared<upfall::Crossing>()};
     std::shared_ptr<knockwater::ExpeditionState> expedition{std::make_shared<knockwater::ExpeditionState>()};
     std::shared_ptr<knockwater::ExpeditionSave> save;
@@ -210,6 +209,10 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         else trail::install(play,config_.dungeon,state,identify);
         travel_ = travel;
         items_ = &*dangerousItems;
+        if (config_.dungeonTest) {
+            config_.testOptions.apply_appearance(*dangerousItems);
+            presentation_.bag.set_strange_appearance(config_.testOptions.strange);
+        }
         auto leave = [this, travel](EntityHandle) {
             gathering_.reset();
             if (travel) travel->travelRequested = true;
@@ -231,18 +234,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
     std::span<const birch::HitBox> hit_boxes(const birch::WorldPlay &play,
                                              const birch_demo::DangerousEncounters &encounters) override {
         if (expedition_) return expedition_->combat().hit_boxes();
-        const auto training = daytimeTraining_ ? daytimeTraining_->hit_box(play) : std::nullopt;
-        const auto troll = woodTroll_ ? woodTroll_->hit_box(play) : std::nullopt;
-        if (training || troll) {
-            const auto others = encounters.hit_boxes(play);
-            overworldTargets_.assign(others.begin(), others.end());
-            if (training)
-                overworldTargets_.push_back(*training);
-            if (troll)
-                overworldTargets_.push_back(*troll);
-            return std::span<const birch::HitBox>{overworldTargets_};
-        }
-        return encounters.hit_boxes(play);
+        return overworld_hit_boxes(play, encounters, daytimeTraining_, woodTroll_, overworldTargets_);
     }
 
     std::string_view encounter_name(birch::EntityHandle handle,
@@ -315,7 +307,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
                 case BagIntent::travel: {
                     const auto kind = static_cast<orbs::Kind>(value);
                     if (value <= 1 && travel_ && !travel_->travelRequested && !gathering_ &&
-                        orbs::check(kind, *config_.expedition, 1, play, play.player_handle(), *items_, config_.dungeon)) {
+                        orbs::check(kind, *config_.expedition, 1, play, play.player_handle(), *items_, config_.dungeon && !config_.realm)) {
                         gathering_ = kind;
                         started_ = play.time();
                     }
@@ -440,17 +432,11 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
             if (--creditsLeft_) return;
             *config_.crossing=credits;
         } else {
-            const bool open=state.view.cleared || (bag.saved.unlocks & Rewards::strangeMatter);
-            if (!jump_.step(play.position(), play.grounded(), open)) return;
+            const auto route=upfall::route(config_.dungeonTest, bag.saved.unlocks & Rewards::strangeMatter);
+            if (!jump_.step(play.position(), play.grounded(), route==upfall::Crossing::dimension)) return;
             gathering_.reset();
             bag.end_loot();
             bag.end_talk();
-            const auto route=upfall::route(config_.dungeonTest,
-                !config_.dungeonTest && config_.soloAccess && config_.soloAccess());
-            if (route==credits) {
-                creditsLeft_=6*birch::kWorldTicksPerSecond;
-                return;
-            }
             *config_.crossing=route;
         }
         gathering_.reset();
@@ -658,7 +644,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
         state.supplies.at(1).shoalActive=state.shoal!=0;
         if (gathering_) {
             if (travel_->travelRequested ||
-                !orbs::check(*gathering_, state, 1, play, play.player_handle(), *items_, config_.dungeon)) {
+                !orbs::check(*gathering_, state, 1, play, play.player_handle(), *items_, config_.dungeon && !config_.realm)) {
                 gathering_.reset();
             } else if (play.time() - started_ >= orbs::gatherTicks) {
                 *config_.destination = std::exchange(gathering_, std::nullopt);
@@ -754,7 +740,7 @@ class CavernSessionRuntime final : public birch::app::StandaloneGameAdapter {
 
     float brookClock_{};
     void draw_world_fixtures(birch::DrawList &scene, birch::Vec3 eye) override {
-        if(config_.realm) return dimension::fixtures(scene,brookClock_);
+        if(config_.realm) return dimension::fixtures(scene,eye,brookClock_);
         if(!config_.dungeon) brook::fixtures(scene,eye,brookClock_,config_.expedition->supplies.at(1));
         trail::draw(scene,eye,config_.dungeon,config_.expedition->supplies.at(1),brookClock_);
         if (!expedition_) {

@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace bittitan {
@@ -16,15 +17,33 @@ class Arena {
     struct Section {
         size_t begin, count;
         birch::Vec3 center;
+        float halfSize;
     };
+    // Flat facade lights have a normal. Bulbs face the viewer and can
+    // illuminate nearby surfaces through Birch's world-space light slots.
+    struct Lamp {
+        birch::Vec3 center, normal;
+        birch::Color color;
+        float width, height, radius;
+    };
+    std::span<const Lamp> lamps() const {
+        return lamps_;
+    }
+    enum class Landmark { building, rail, park, water, pier };
+    struct Footprint {
+        float x, z, width, depth;
+        Landmark kind;
+    };
+    std::span<const Footprint> footprints() const {
+        return footprints_;
+    }
     const auto &sections() const {
         return sections_;
     }
     static constexpr float extent = 4096.F / 6.F;
     static constexpr int grid = 9;
     static constexpr float spacing = 2 * extent / grid;
-    static constexpr int steps = 28, intervals = grid * steps;
-    static constexpr float cell = spacing / steps;
+    static std::string_view district(birch::Vec3 pos);
     float ground(float x, float z) const;
     static float wetness(float x, float z);
     bool basin() const {
@@ -67,8 +86,10 @@ class Arena {
     birch::Vec3 next_waypoint(birch::Vec3 from, birch::Vec3 to) const;
 
   private:
-    std::vector<float> heights_;
+    void build_city(bool render);
     std::vector<Section> sections_;
+    std::vector<Footprint> footprints_;
+    std::vector<Lamp> lamps_;
     bool basin_{};
     struct Navigation;
     birch::PhysicsWorld physics_;

@@ -169,9 +169,12 @@ func (d *dashboard) render(h runtimeHistory, now time.Time) []string {
 			lines = append(lines, d.tint(style, strings.TrimRight(fitCell(text, w), " ")))
 		}
 	}
-	title := "  ◆  DANGEROUS CAVERN    /    SERVER"
+	title := "  ◆  " + strings.ToUpper(gameTitle) + "    /    SERVER"
 	if w < 64 {
 		title = " DC  /  SERVER"
+		if !persistentCharacters {
+			title = " BitTitan / SERVER"
+		}
 	}
 	if w >= 72 && v.Event != "legacy" {
 		title += "   " + gameVersion
@@ -193,7 +196,7 @@ func (d *dashboard) render(h runtimeHistory, now time.Time) []string {
 		put(ice, fmt.Sprintf(" %d/5 online   %s", v.Online, clock))
 		put("", fmt.Sprintf(" p99 %s   p95 %s", millis(v.P99), millis(v.P95)))
 		put("", fmt.Sprintf(" Tick %d   Queue max %d", v.Ticks, v.Queue))
-		if v.Event != "legacy" {
+		if persistentCharacters && v.Event != "legacy" {
 			put(lavender, fmt.Sprintf(" Brook %d   Cave %d   Hart %d", v.Brook, v.Cave, v.Phase))
 			put("", fmt.Sprintf(" Saves %d   Drops %d", v.Saves, v.Dropped))
 		}
@@ -218,7 +221,13 @@ func (d *dashboard) render(h runtimeHistory, now time.Time) []string {
 		lines = append(lines, bar+d.tint(style, fitCell(x, left))+bar+d.tint(style, fitCell(y, right))+bar)
 	}
 	border("╭", "┬", "╮")
-	if v.Event == "legacy" {
+	if !persistentCharacters {
+		row(ice, "World", "Cinder Harbor", "Simulation", "60 Hz")
+		border("├", "┼", "┤")
+		row("", "Tick p95", millis(v.P95), "Players", fmt.Sprintf("%d / 5", v.Online))
+		row("", "Tick p99", millis(v.P99), "Host ticks", fmt.Sprint(v.Ticks))
+		row("", "Host clock", "120 Hz", "Output drops", fmt.Sprint(v.Dropped))
+	} else if v.Event == "legacy" {
 		row(ice, "Simulation", "120 Hz", "Heartbeat", "60 s")
 		border("├", "┼", "┤")
 		row("", "Tick p95", millis(v.P95), "Players", fmt.Sprintf("%d / 5", v.Online))
@@ -245,7 +254,7 @@ func (d *dashboard) render(h runtimeHistory, now time.Time) []string {
 		row("", "Ticks", fmt.Sprint(v.Ticks), "Output drops", fmt.Sprint(v.Dropped))
 	}
 	border("╰", "┴", "╯")
-	if v.Event != "legacy" {
+	if persistentCharacters && v.Event != "legacy" {
 		labels := []string{"Log", "Bridge", "Jaw", "Roots", "Portal"}
 		for i, label := range labels {
 			mark := "○"

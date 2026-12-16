@@ -31,12 +31,51 @@ enum Cue : GameSoundId {
     reload,
     advance,
     winch,
-    scoreChime
+    scoreChime,
+    ar2,
+    ar3,
+    smg2,
+    smg3,
+    lmg2,
+    lmg3,
+    boot2,
+    boot3,
+    tread,
+    tread2,
+    tread3,
+    lurch,
+    boom
 };
 constexpr std::array names{"ar",    "smg",     "sniper",  "lmg",      "dmr",     "rocket", "wisp",
                            "rivet", "bastion", "kestrel", "incoming", "rupture", "armor",  "stomp",
-                           "boot",  "pulse",   "reload",  "advance",  "winch",   "score"};
-static_assert(names.size() == scoreChime);
+                           "boot",  "pulse",   "reload",  "advance",  "winch",   "score",  "ar2",
+                           "ar3",   "smg2",    "smg3",    "lmg2",     "lmg3",    "boot2",  "boot3",
+                           "tread", "tread2",  "tread3",  "lurch",    "boom"};
+static_assert(names.size() == boom && names.size() <= birch::kMaxGameSoundCues);
+struct Footsteps {
+    std::array<Cue, 3> variants;
+    float gain;
+
+    Cue at(unsigned step) const {
+        // Vary paired strides without playing the same contact twice in a row.
+        constexpr std::array order{0, 1, 2, 0, 2, 1, 0, 2};
+        return variants[order[step % order.size()]];
+    }
+};
+constexpr Footsteps boots{{boot, boot2, boot3}, .17F}, treads{{tread, tread2, tread3}, .21F};
+struct PilotShotSound {
+    std::array<Cue, 3> variants;
+    float gain;
+};
+constexpr std::array<PilotShotSound, pilotSlots> pilotShots{{
+    {{ar, ar2, ar3}, 1.11F},
+    {{smg, smg2, smg3}, 1.06F},
+    {{sniper, sniper, sniper}, 1.25F},
+    {{lmg, lmg2, lmg3}, 1.15F},
+    {{dmr, dmr, dmr}, 1.15F},
+    {{rocket, rocket, rocket}, 1.22F},
+}};
+constexpr float hitGain = .71F;
 auto clips(const std::filesystem::path &assets) {
     std::array<birch::GameSoundAsset, names.size()> bank;
     for (GameSoundId id = 1; id <= bank.size(); ++id)
@@ -102,8 +141,10 @@ void Sound::step(const Game &game, bool paused) {
     };
     if (game.basin()) {
         const auto wet = Arena::wetness(p.feet.x, p.feet.z);
-        loop(1, .86F - .68F * wet);
-        loop(2, .81F * wet);
+        loop(1, .43F + .34F * wet);
+        loop(3, .28F + .32F * wet);
+        if (p.feet.x > 400.F)
+            loop(2, .33F);
     } else
         loop(3, .43F);
     if (p.chassis == Chassis::aircraft)
@@ -127,6 +168,19 @@ void Sound::step(const Game &game, bool paused) {
     const auto elapsed =
         tick > previousTick_ ? std::min<std::uint64_t>(tick - previousTick_, 8) : 1;
     if (tick != previousTick_) {
+        const bool jet = p.chassis == Chassis::aircraft;
+        const auto duration = jet ? Lurch::boomTicks : Lurch::dashTicks;
+        if (p.lurch.active && static_cast<unsigned>(duration - p.lurch.active) < elapsed)
+            emit(jet ? boom : lurch, jet ? .89F : .73F);
+        if (p.flareTicks && static_cast<unsigned>(Player::flareDuration - p.flareTicks) < elapsed)
+            emit(pulse, .76F);
+        if (game.sounds().footfall) {
+            const auto &steps = p.chassis == Chassis::pilot ? boots : treads;
+            // A walker can plant a foot just to turn in place.
+            const float pace =
+                std::min(1.F, std::hypot(p.velocity.x, p.velocity.z) / frame(p.chassis).speed);
+            emit(steps.at(footstepIndex_++), steps.gain * std::lerp(.55F, 1.F, pace));
+        }
         if (p.hook.cooldown > 0 &&
             static_cast<unsigned>(Hook::recharge - p.hook.cooldown) < elapsed)
             emit(winch, .76F);
@@ -149,18 +203,17 @@ void Sound::step(const Game &game, bool paused) {
     const auto &events = game.sounds();
     const bool pilot = p.chassis == Chassis::pilot;
     if (events.primary) {
-        constexpr std::array guns{ar, smg, sniper, lmg, dmr, rocket};
         constexpr std::array cannons{wisp, rivet, bastion, kestrel};
-        constexpr std::array punch{.74F, .57F, .95F, .74F, .88F, .97F};
-        emit(pilot ? guns[p.selected] : cannons[static_cast<size_t>(p.chassis)],
-             pilot ? punch[p.selected] : .79F);
+        if (pilot) {
+            const auto &shot = pilotShots[p.selected];
+            emit(shot.variants[shotIndex_++ % shot.variants.size()], shot.gain);
+        } else
+            emit(cannons[static_cast<size_t>(p.chassis)], .79F);
     }
     if (events.ability)
-        emit(pulse, .85F);
+        emit(p.chassis == Chassis::aircraft ? rocket : pulse, .85F);
     if (events.blast)
         emit(rupture, .73F);
-    if (events.footfall)
-        emit(pilot ? boot : stomp, pilot ? .34F : .46F);
     if (events.hurt)
         emit(armor, .63F);
     if (events.incoming)
@@ -168,7 +221,7 @@ void Sound::step(const Game &game, bool paused) {
     // The published count selects the fresh prefix of the newest-first owner
     // history. Queue in contact order and retain each authoritative tick.
     for (unsigned hit = events.hit; hit > 0; --hit)
-        emit(0, .71F, {}, static_cast<std::uint64_t>(p.hits.ticks[hit - 1]));
+        emit(0, hitGain, {}, static_cast<std::uint64_t>(p.hits.ticks[hit - 1]));
     if (events.reload)
         emit(reload, .65F);
     if (events.advance)
@@ -191,6 +244,55 @@ bool Sound::check() {
         for (int block = 0; block < 52; ++block)
             mixer_.render(pcm);
     }
+    // Check the contact on its own at normal game levels. Ringing or a long
+    // tail is particularly conspicuous when the next sprint step arrives.
+    for (const auto &steps : {boots, treads}) {
+        mixer_.publish({.session = ++session_}, levels);
+        for (int i = 0; i < 8; ++i)
+            mixer_.render(pcm);
+        for (unsigned i = 0; i < 3; ++i) {
+            mixer_.enqueue({.session = session_, .strength = steps.gain, .gameCue = steps.at(i)});
+            float peak = 0, energy = 0, tail = 0;
+            for (int block = 0; block < 12; ++block) {
+                mixer_.render(pcm);
+                for (float sample : pcm) {
+                    peak = std::max(peak, std::abs(sample));
+                    energy += sample * sample;
+                    if (block >= 4)
+                        tail += sample * sample;
+                }
+            }
+            if (peak < .01F || peak > .055F || tail > .04F * energy)
+                return false;
+        }
+    }
+    std::cout << "PASS quiet pilot and Titan footsteps, three short variants each\n";
+    // Stress the overlapping tails at full effects and master volume. Use each
+    // slot's real cadence and include a simultaneous confirmation on every shot.
+    std::array<float, birch::kAudioRate * birch::kAudioChannels / 60> tickPcm{};
+    float peak = 0;
+    for (int slot = 0; slot < pilotSlots; ++slot) {
+        const auto &gun = pilot_gun(slot);
+        const auto &shot = pilotShots[slot];
+        mixer_.publish({.session = ++session_}, {.master = 1, .effects = 1});
+        for (int t = 0; t < 20; ++t)
+            mixer_.render(tickPcm);
+        for (int i = 0; i < gun.magazine; ++i) {
+            mixer_.enqueue({.session = session_,
+                            .strength = shot.gain,
+                            .gameCue = shot.variants[i % shot.variants.size()]});
+            mixer_.enqueue({.session = session_, .cue = SoundCue::hitConfirm, .strength = hitGain});
+            for (int t = 0; t < gun.shot.cooldownTicks; ++t) {
+                mixer_.render(tickPcm);
+                for (float sample : tickPcm)
+                    peak = std::max(peak, std::abs(sample));
+            }
+        }
+    }
+    const auto stats = mixer_.diagnostics();
+    if (stats.clipping || stats.voiceDrops || stats.queueDrops || peak < .7F)
+        return false;
+    std::cout << "PASS full-volume pilot magazines with hit confirmations, peak " << peak << "\n";
     for (birch::SoundLoopId id = 1; id <= 4; ++id) {
         birch::SoundSnapshot snapshot{.session = ++session_};
         snapshot.sources[0] = {id, {}, SoundCue::none, 1.F, id};

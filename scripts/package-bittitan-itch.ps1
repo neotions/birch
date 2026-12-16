@@ -1,0 +1,100 @@
+# Stage the built Windows client and a separate dedicated server. No upload.
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.8.1',
+      [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$build=Join-Path $root 'build/windows-release'
+$release=Join-Path $build 'Release'
+$cmake=Join-Path $root '.tools/python/cmake/data/bin/cmake.exe'
+if (!(Test-Path -LiteralPath $cmake)) { $cmake=(Get-Command cmake).Source }
+$name="BitTitan-$Version-windows-x64"
+if ($BuildLabel) { $name+="-$BuildLabel" }
+$client=Join-Path $root "artifacts/itch/$name"
+$server=Join-Path $root "artifacts/bittitan-server/$name-server"
+foreach ($dir in @($client,$server)) {
+    foreach ($item in @($dir,"$dir.zip","$dir.zip.sha256")) {
+        if (Test-Path -LiteralPath $item) { throw "Already exists. Use another -BuildLabel to keep $item." }
+    }
+}
+foreach ($exe in @('bittitan.exe','bittitan_host.exe','bittitan_accounts.exe')) {
+    $expected=if ($exe -eq 'bittitan.exe') { "BitTitan $Version" } else { $Version }
+    $actual=& (Join-Path $release $exe) --version
+    if ($LASTEXITCODE -or "$actual" -cne $expected) { throw "Rebuild $exe for $Version." }
+}
+$settings='bittitan-multiplayer.json'
+$config=Get-Content -Raw -LiteralPath (Join-Path $release $settings) | ConvertFrom-Json
+if ((($config.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'address,client_id,fingerprint' -or
+    $config.address -cne 'dangerous-cavern.squadserver.net:38121' -or
+    $config.client_id -cne '1581133885113114736' -or
+    $config.fingerprint -cnotmatch '^[A-Za-z0-9_-]{43}$') { throw 'Unexpected public server settings.' }
+
+& $cmake --install $build --config Release --component BitTitan --prefix $client
+if ($LASTEXITCODE) { throw 'Client install failed.' }
+& $cmake --install $build --config Release --component BitTitanHost --prefix $server
+if ($LASTEXITCODE) { throw 'Host install failed.' }
+$utf8=[Text.UTF8Encoding]::new($false)
+$manifest=@('[[actions]]','name = "play"','path = "bittitan.exe"','platform = "windows"','','[[prereqs]]','name = "vcredist-v14-x64"','')
+[IO.File]::WriteAllLines((Join-Path $client '.itch.toml'),$manifest,$utf8)
+$launcher=@(
+    '@echo off',
+    'setlocal',
+    'echo Cinder Harbor - choose lighting for all players',
+    'choice /C DNC /N /T 15 /D D /M "[D] Day   [N] Night   [C] Cycle (14 min)   "',
+    'if errorlevel 4 exit /b 1',
+    'if not errorlevel 1 exit /b 1',
+    'set "HARBOR_TIME=day"',
+    'if errorlevel 2 set "HARBOR_TIME=night"',
+    'if errorlevel 3 set "HARBOR_TIME=cycle"',
+    '"%~dp0bittitan_accounts.exe" server --headed --log --trace --time %HARBOR_TIME%',
+    'if errorlevel 1 pause'
+)
+[IO.File]::WriteAllLines((Join-Path $server 'Start-BitTitan.cmd'),$launcher,$utf8)
+# Serialize the three approved public values only.
+$public=[ordered]@{address=[string]$config.address;client_id=[string]$config.client_id;fingerprint=[string]$config.fingerprint}
+foreach ($dir in @($client,$server)) {
+    [IO.File]::WriteAllText((Join-Path $dir $settings),($public | ConvertTo-Json),$utf8)
+}
+foreach ($path in @('bittitan_accounts.exe','LICENSE','THIRD_PARTY_NOTICES.md','third_party')) {
+    Copy-Item -LiteralPath (Join-Path $client $path) -Destination $server -Recurse
+}
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Write-BitTitanArchive([string]$dir,[string[]]$files) {
+    $zip="$dir.zip"
+    foreach ($path in $files) {
+        $installed=Join-Path $dir $path
+        if (!(Test-Path -LiteralPath $installed -PathType Leaf)) { throw "Missing $installed" }
+        if ($path -match '\.exe$|^bittitan-foundry-assets/') {
+            if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath (Join-Path $release $path)).Hash) {
+                throw "Release mismatch for $path"
+            }
+        }
+    }
+    $staged=@(Get-ChildItem -LiteralPath $dir -File -Force -Recurse)
+    if ($staged.Count -ne $files.Count) { throw "Unexpected files in $dir" }
+    [IO.Compression.ZipFile]::CreateFromDirectory($dir,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
+    $archive=[IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        if ($archive.Entries.Count -ne $files.Count) { throw "Incorrect archive file count in $zip" }
+        foreach ($entry in $archive.Entries) {
+            $path=$entry.FullName.Replace('\','/')
+            if ($files -cnotcontains $path) { throw "Unexpected archive entry $path" }
+            $stream=$entry.Open()
+            try {
+                if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dir $path)).Hash) {
+                    throw "Archive mismatch for $path"
+                }
+            } finally { $stream.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    $hash=(Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$zip.sha256","$hash  $([IO.Path]::GetFileName($zip))"+[Environment]::NewLine,$utf8)
+    "Verified $($files.Count) files in $zip  SHA256 $hash"
+}
+$common=@('bittitan_accounts.exe',$settings,'LICENSE','THIRD_PARTY_NOTICES.md','third_party/go/GO-LICENSE.txt','third_party/dependencies.lock.json')
+$common+=@('AtkinsonHyperlegibleNext','feather','Jolt','Lua','lucide','miniaudio','SDL3','sol2','stb_image','yaml-cpp') | ForEach-Object { "third_party/licenses/$_.txt" }
+$assets=@('concrete','floor','oxide','paint','petrol','steel') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
+$assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dmr','rocket','wisp','rivet','bastion','kestrel','incoming','rupture','armor','stomp','boot','boot2','boot3','tread','tread2','tread3','pulse','reload','confirm','advance','winch','score','lurch','boom') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
+$assets+=@('graphics.vert','graphics.frag','graphics_depth.frag','graphics_filter_depth.frag','scene.vert','scene.frag','scene_world_lighting.frag','scene_shadow.frag') | ForEach-Object { "bittitan-foundry-assets/$_.spv" }
+Write-BitTitanArchive $client ($common+$assets+@('bittitan.exe','README.md','.itch.toml'))
+Write-BitTitanArchive $server ($common+@('bittitan_host.exe','HOSTING.md','Start-BitTitan.cmd'))

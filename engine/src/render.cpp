@@ -647,8 +647,12 @@ struct Renderer::Impl {
         SDL_GPUFence *fence = nullptr;
         Uint32 capacity = 0;
     };
-    std::array<TerrainUpload, 4> terrainUploads{};
-    std::size_t nextTerrainUpload = 0;
+    // A column arrives in many small sections. Preserve four slots for
+    // large copies, and keep another 3 MiB at most for the small ones.
+    static constexpr std::size_t largeUploadSlots = 4;
+    static constexpr Uint32 smallUploadBytes = 192 * 1024;
+    std::array<TerrainUpload, largeUploadSlots + 16> terrainUploads{};
+    std::size_t nextLargeUpload = 0, nextSmallUpload = 0;
     SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
     SDL_GPUTexture *fontCoverage = nullptr;
     struct Backdrop { SDL_GPUTexture *texture{}; Uint32 w{},h{}; };
@@ -1285,7 +1289,11 @@ struct Renderer::Impl {
         const auto size = static_cast<Uint32>(vertices.size() *
             (packedTerrain ? sizeof(TerrainVertex) : sizeof(DrawVertex)));
         const RenderTimer upload{measure(&RenderFrameTiming::terrain_upload_ms)};
-        auto &staging = terrainUploads[nextTerrainUpload];
+        const bool small = size <= smallUploadBytes;
+        auto slots = std::span{terrainUploads};
+        auto pool = small ? slots.subspan(largeUploadSlots) : slots.first(largeUploadSlots);
+        auto &next = small ? nextSmallUpload : nextLargeUpload;
+        auto &staging = pool[next];
         if (staging.fence) {
             const RenderTimer wait{measure(&RenderFrameTiming::terrain_fence_wait_ms)};
             if (!SDL_WaitForGPUFences(gpu, true, &staging.fence, 1))
@@ -1294,7 +1302,7 @@ struct Renderer::Impl {
             staging.fence = nullptr;
         }
         if (size > staging.capacity) {
-            const auto newCapacity = std::max<Uint32>(size, 1024 * 1024);
+            const auto newCapacity = small ? smallUploadBytes : std::max<Uint32>(size, 1024 * 1024);
             const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
                                                        newCapacity, 0};
             auto *newBuffer = SDL_CreateGPUTransferBuffer(gpu, &info);
@@ -1331,7 +1339,7 @@ struct Renderer::Impl {
         staging.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
         if (!staging.fence)
             fail("terrain upload");
-        nextTerrainUpload = (nextTerrainUpload + 1) % terrainUploads.size();
+        next = (next + 1) % pool.size();
         if (timing_enabled)
             measured.terrain_upload_bytes += size;
     }

@@ -234,25 +234,37 @@ void append_dangerous_ambience(birch::SoundSnapshot &sound) noexcept {
                                        SoundCue::none, .40F, kDangerousCaveLoop};
 }
 
-std::vector<birch::AudioLoopAsset> hazardous_audio_loops() {
+static std::vector<birch::AudioLoopAsset> landscape_loops(bool withFrogs) {
     std::vector<birch::AudioLoopAsset> loops;
     loops.reserve(3);
     loops.push_back({kHazardousInsectsLoop, 43.F, insects()});
-    loops.push_back({kHazardousFrogsLoop, 28.F, frogs()});
+    if (withFrogs)
+        loops.push_back({kHazardousFrogsLoop, 28.F, frogs()});
     loops.push_back({kDangerousCaveLoop, 26.F, cave()});
     return loops;
 }
 
-std::vector<birch::AudioLoopAsset> valley_audio_loops() {
-    auto loops = hazardous_audio_loops();
+std::vector<birch::AudioLoopAsset> hazardous_audio_loops() {
+    return landscape_loops(true);
+}
+
+static std::vector<birch::AudioLoopAsset> weather_audio_loops(bool withFrogs) {
+    auto loops = landscape_loops(withFrogs);
     loops.reserve(8);
     loops.push_back({kRainwatchShowerLoop, 18.F, shower()});
     loops.push_back({kGullrockWindLoop, 16.F, sea_wind()});
     return loops;
 }
 
+std::vector<birch::AudioLoopAsset> valley_audio_loops() {
+    auto loops = weather_audio_loops(false);
+    loops.push_back({kValleySurfLoop, 24.F, breakers()});
+    loops.push_back({kGullrockGullsLoop, 38.F, gulls()});
+    return loops;
+}
+
 std::vector<birch::AudioLoopAsset> demo_audio_loops() {
-    auto loops = valley_audio_loops();
+    auto loops = weather_audio_loops(true);
     loops.push_back({kGullrockSurfLoop, 24.F, breakers()});
     loops.push_back({kGullrockGullsLoop, 38.F, gulls()});
     loops.push_back({kGullrockThunderLoop, 60.F, thunder()});

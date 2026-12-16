@@ -12,7 +12,9 @@ namespace {
 
 class PackFixture final : public WorldSceneProvider {
   public:
-    explicit PackFixture(bool failAuthored = false) : failAuthored_(failAuthored) {}
+    explicit PackFixture(bool failAuthored = false, std::size_t plantLimit = 1)
+        : failAuthored_(failAuthored), plantLimit_(plantLimit) {}
+    std::optional<std::size_t> total_plant_capacity() const noexcept override { return plantLimit_; }
     [[nodiscard]] WorldBounds bounds() const noexcept override { return {{-64, 0, 0}, {64, 32, 64}}; }
     [[nodiscard]] SceneBiome biome() const noexcept override { return {"test:pack", "Pack fixture"}; }
     [[nodiscard]] const MaterialRegistry &materials() const noexcept override { return materials_; }
@@ -47,6 +49,7 @@ class PackFixture final : public WorldSceneProvider {
   private:
     MaterialRegistry materials_ = MaterialRegistry::defaults();
     bool failAuthored_;
+    std::size_t plantLimit_;
 };
 
 struct ScratchPack {
@@ -60,6 +63,13 @@ struct ScratchPack {
 
 WorldDefinition fixture(bool forbidBakedReads = false) {
     return WorldDefinition(std::make_shared<PackFixture>(forbidBakedReads));
+}
+
+TEST(PackedWorld, RejectsAnUnderestimatedScenePlantCapacityBeforePublishing) {
+    ScratchPack scratch;
+    const WorldDefinition scene{std::make_shared<PackFixture>(false, 0)};
+    EXPECT_THROW(write_world_pack(scratch.path, scene), std::runtime_error);
+    EXPECT_FALSE(std::filesystem::exists(scratch.path));
 }
 
 TEST(PackedWorld, CompleteArchivePreservesTerrainViewsPlantsAndTransactionalEdits) {

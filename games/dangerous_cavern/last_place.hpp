@@ -2,6 +2,7 @@
 
 #include "knockwater_layout.hpp"
 #include "world.hpp"
+#include "rogues_den.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -89,6 +90,11 @@ inline LastPlace reachable_place(LastPlace p, unsigned openings, bool cleared, b
                                  bool ownsMatter = false) {
     if (!valid_place(p))
         return {};
+    // A saved position is never consent to a duel. Resume on the
+    // spectator approach, even when returning from a cave save.
+    auto &surface = p.area == 1 ? p.feet : p.returnFeet;
+    if (den_combat::inside(surface))
+        surface = flume_waypoints().back();
     if (p.area == 1)
         return p;
     using namespace knockwater;

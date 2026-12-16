@@ -1,13 +1,34 @@
-# Dangerous Cavern 0.4.9
+# Dangerous Cavern 0.5.1
+
+[From Ice to Sea](../../docs/DANGEROUS_CAVERN_0_5_1_PLAN.md) runs on Birch 0.7.1.
+The new Brook 16 terrain requires a matching host and client. A character carrying
+Strange Matter can jump through the Upfall in solo or multiplayer. Dungeon Test
+still allows anyone to cross without changing the campaign character.
+Follow the shore to reach the [procedural passages](../../docs/DANGEROUS_CAVERN_0_5_0_PLAN.md#procedural-terrain-in-the-050-preview).
+Start a fresh run to roll a new route or pass `--dimension-seed 71` to replay one.
 
 From the mill bridge, follow the road past the well to the flower terraces.
 The stone steps turn at the garden and lead up to Larkspur Cottage. Another
 lane between the carpenter and the mill climbs to Orchard House.
 
+For the coast, follow the river downstream past the Drowned Orchard. The
+planks through the reeds lead to Gullrock Light. Upstream, follow the left
+fork through the trees for Rogue's Den, or stay right for Snowcap and the
+Bell of Winter. The glacial pass is sealed. The Broken Flume leads back
+from the Den to Old Cut.
+
+The white circle at Rogue's Den marks the PvP ring. In multiplayer, direct
+attacks can hit another player only if you release from inside the ring and
+both of you are inside when the hit lands. The paths around the ring and
+the spectator benches are safe from duels.
+
+Player attacks have 25% more room to hit enemies along each axis in solo,
+Dungeon Test and multiplayer. Armor still blocks shots. Player hitboxes,
+attack ranges and damage stay the same.
+
 Weather moves west to east across Birch Brook and the woods on a six-minute
 cycle. Rain reaches the starting house about 78 seconds into the cycle.
-Listen for the wind to quiet under the eaves and watch for ripples on the
-brook. In multiplayer, everyone follows the host's clock. Knockwater and
+The same front sends snow across Snowcap. Listen for the wind to quiet under the eaves and watch for ripples on the brook. In multiplayer, everyone follows the host's clock. Knockwater and
 Strange Dimension keep their own skies.
 
 **Feedback** on the Windows title screen takes suggestions and bug reports while the server is online. Choose a tab, write up to 800 characters and click **Send** or press **Ctrl + Enter**. No sign-in is required. The host stores the category, message, game version and receipt time. Leave out personal information. An unconfirmed draft stays in memory until you quit.
@@ -21,7 +42,7 @@ the report the next time you open the game. Reports are stored under
 automatically. A configured playtest server can offer **S** to send the
 displayed report to a separate collector.
 
-Dangerous Cavern is a standalone game in the Birch monorepo, built on Birch 0.7.0.
+Dangerous Cavern is a standalone game in the Birch monorepo.
 
 Middle-click a creature to inspect its health, role and behavior. The panel closes when you lose sight of it.
 Each active buff shows its effect and remaining time. In Brook, a finished pan waits while you open the Bag
@@ -35,7 +56,7 @@ At combat level 5, tap **E** to throw your class item where you're aiming. Hold 
 | --- | --- | --- | --- |
 | Ranger | Impact Bomb | 30 damage on contact within 3 m | 12 s |
 | Warrior | Stun Bomb | Stops ordinary enemies within 3.5 m for 2 s. Bosses are immune. | 14 s |
-| Mage | Flux Bomb | A glowing orb bursts once after 0.3 s, dealing 40 magic damage within 3 m | 16 s |
+| Mage | Flux Bomb | A glowing orb rests on the ground for 5 s, then bursts once for 40 magic damage within 3 m | 16 s |
 
 If you're in the water, swim toward a low bank. Hold jump as you reach a taller lip to climb out.
 It has its own start menu, overworld, dungeon instance, and preferences. The Birch Demo picker
@@ -121,9 +142,25 @@ village lanes lead to a roughly 300 m outing into the woods. The marked trail le
 the cave is an unmarked discovery on the wooded slope.
 The 960 m square terrain occupies 49.4% of Mountain Vista's horizontal area. The
 playable window ends inside the surrounding ridges, which use Birch's distant terrain
-path. The baked world contains the actual voxel occupancy, not a painted sky backdrop.
+path. On the overworld, [elevation detail](../../docs/DISTANT_TERRAIN_EXPERIMENT.md)
+keeps high ridges stepped and Gullrock's bands visible from the marsh on
+Standard. Launch with `--distant-lod fine` to compare the previous view.
 
-Follow the water uphill and look for the lantern at the mouth of Knockwater Cave.
+On loaded ground, windblown grass keeps its full height as you approach.
+The game draws simpler stalks in the distance and staggers their outer
+edge between 59 and 64 metres. This changes neither collision nor trail clearance.
+
+From the landing, cross Old Cut bridge and follow the boards through the
+Drowned Orchard to Gullrock Light. The other bank leads inland under the
+Broken Flume to Rogue's Den. You can also get there by turning left at the
+Northbank fork above the mill. In multiplayer, enter the chalk circle to duel.
+The path around it is safe for spectators.
+
+Take the right fork across the feeder bridge for the public overlook and the
+climb to Snowcap. Pass the cabins and cross the meltwater bridge to reach the
+Bell of Winter. The glacier beyond the lake seals the upper pass.
+
+Look for the lantern at the mouth of Knockwater Cave.
 Press **F** on a highlighted object to use it. Your equipment and wounds travel with you.
 
 The village runs a full day/night cycle. Press the backtick/tilde key to open
@@ -175,7 +212,10 @@ stack a new boost until you are back to a normal ground run.
 The title menu opens with **Play** focused. Choose a mode with a click or with the arrow keys / D-pad and confirm.
 Choose **Play** for Birch Brook or **Dungeon Test** for a temporary level 5 character.
 After choosing your class, pick **The Swallow** for the entrance or **The Upfall** for the portal bank.
-Toggle any of the seven weapons, or choose **Clear all** to explore with a torch.
+The **Strange Sword**, **Strange Bow** and **Strange Wand** are included by default.
+Choose **Strange only** to start with those three weapons and the usual supplies.
+Turn off **Strange Dimension set** for the original models. You can still toggle
+any of the seven weapons, or choose **Clear all** to explore with a torch.
 Your shield, potions, class equipment and Strange Matter stay available. In Test, **Shift+1**, **Shift+2**, and **Shift+3** use the
 Bullseye, Flux Stun, and Special Attack items respectively. **R** still uses
 the chosen class normally. Test inventory and XP are never saved into Play. The Ember Wand is part of that test kit. Its bolt leaves a glowing coal where it lands. A second later the coal bursts for 10 extra damage to exposed enemies within 2.5 metres.
@@ -212,14 +252,15 @@ XP, opened routes and the last checkpoint intact.
 
 Defeat the Hart to open the Upfall. Claim the Ice Wand at the final chest.
 At the Upfall, jump forward from the shallow stone step into the opening.
-In **Dungeon Test**, this takes you to **Strange Dimension**. Turn around and walk
-into the violet light to return to the bank. Neither crossing spends an orb charge.
+In **Play** or **Multiplayer**, each jumper needs their own Strange Matter.
+The jump works even when the Bag item is recharging. The rail story is optional.
+A friend without Strange Matter stays on the bank. Dungeon Test bypasses the check.
 
-In **Play** and **Multiplayer**, the jump shows credits and returns you to the
-starting hearth in Birch Brook. The preview is also open to neotions in normal play.
-Multiplayer checks the signed-in Discord username. Solo checks the desktop Discord
-username locally when **Discord activity** is on. With activity off or no desktop
-connection, solo shows credits. The game never saves your Discord username.
+Once in **Strange Dimension**, walk into the violet light behind the landing
+to return to the bank for free. You can also use the Orb of Returning outside
+combat. The first crossing is recorded in the Hart journal. A multiplayer
+party shares one route for the host session. A fresh host or solo launch
+recovers a traveller on the Upfall bank.
 
 The deep passage takes you back.
 The entrance bell starts a fresh hunt once everyone there is ready.
@@ -284,7 +325,7 @@ provisions a private key under the host's Windows profile. Retain that key for
 all later builds and keep the complete server folder out of the distribution.
 
 For authored-camera screenshots on the normal renderer, run with
-`--frames 120 --capture path.bmp --cavern-preview town|brook|woods|woods-night|valley|mouth|interior|ridge|swallow|flutes|fishery|level-up|old-knock|cathedral|cathedral-pool|cabin|mill|prospect|grotto|whalefall|hanging-wood|tarn|upfall|strange-dimension`.
+`--frames 120 --capture path.bmp --cavern-preview town|brook|brook-rain|woods|woods-night|valley|marsh|gullrock-approach|gullrock|gullrock-storm|rogues-den|flume|snowcap|snowcap-storm|bell|tarn-ice|mouth|interior|ridge|swallow|flutes|fishery|level-up|old-knock|cathedral|cathedral-pool|cabin|mill|prospect|grotto|whalefall|hanging-wood|tarn|upfall|strange-dimension`.
 
 ### Starting discipline and Birch Hearth
 

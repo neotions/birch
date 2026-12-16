@@ -404,6 +404,7 @@ TEST(Upfall, TestWeaponsDefaultToFullAndOnlyGrantSelections) {
     std::vector<std::string_view> kit;
     const auto grant = [&](std::string_view id) { kit.push_back(id); };
     EXPECT_FALSE(options.portal);
+    EXPECT_TRUE(options.strange);
     EXPECT_TRUE(options.all());
     EXPECT_EQ(options.grant_kit(Discipline::melee, grant), 4U);
     EXPECT_EQ(kit.size(), 10U);
@@ -421,7 +422,7 @@ TEST(Upfall, TestWeaponsDefaultToFullAndOnlyGrantSelections) {
 
 TEST(Upfall, CrossingRequiresAForwardJumpAndChecksOnlyNormalPlay) {
     using enum upfall::Crossing;
-    EXPECT_EQ(upfall::route(false, false), credits);
+    EXPECT_EQ(upfall::route(false, false), none);
     EXPECT_EQ(upfall::route(false, true), dimension);
     EXPECT_EQ(upfall::route(true, false), dimension);
     EXPECT_EQ(upfall::route(true, true), dimension);
@@ -465,6 +466,73 @@ TEST(Upfall, ColdStartReservesBothEntranceAndBankAtStandardDetail) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }));
     EXPECT_LT(length(cave.position() - orbs::ledge()), .2F);
+}
+
+TEST(Upfall, StrangeOnlyKeepsTheSpawnAndStartsWithTheClassWeapon) {
+    for (const auto portal : {false, true}) {
+        for (const auto discipline : {Discipline::magic, Discipline::ranged, Discipline::melee}) {
+            dungeon_test::Options options;
+            options.portal = portal;
+            options.strange = false;
+            options.selected[1] = false;
+            options.select_strange_only();
+            EXPECT_EQ(options.portal, portal);
+            EXPECT_TRUE(options.strange);
+            std::vector<std::string_view> granted;
+            const auto slot = options.grant_kit(discipline, [&](auto id) { granted.push_back(id); });
+            EXPECT_EQ(slot, dungeon_test::starter(starter_weapon(discipline)).slot);
+            EXPECT_EQ(granted.size(), starterTableItems.size() + strangeSet.size());
+            for (const auto &look : strangeSet)
+                EXPECT_EQ(std::ranges::count(granted, dungeon_test::starter(look.item).id), 1);
+            for (const auto &variant : dungeonWeaponVariants)
+                EXPECT_EQ(std::ranges::count(granted, variant.id), 0);
+        }
+    }
+}
+
+TEST(Upfall, StrangeSetFollowsTheTestKitWithoutReplacingOwnedItems) {
+    using birch_demo::DangerousItems;
+    WorldPlay cave{kw::load_pack(std::filesystem::path{BIRCH_CAVERN_DUNGEON_TEST_PACK}),
+                   nullptr, test_tuning(), {}, kw::bounds};
+    cave.teleport(orbs::ledge());
+    WorldPlay shore{dimension::world(), nullptr, test_tuning(), {}, dimension::extent};
+    ASSERT_TRUE(settle(cave));
+    ASSERT_TRUE(settle(shore));
+    DangerousItems a{cave, DangerousItems::Placements{}, {}, {}, true, dungeonWeaponVariants, false};
+    DangerousItems b{shore, DangerousItems::Placements{}, {}, {}, true, dungeonWeaponVariants, false};
+    dungeon_test::Options kit;
+    EXPECT_TRUE(kit.strange);
+    auto classic = kit;
+    classic.strange = false;
+    classic.apply_appearance(a);
+    EXPECT_EQ(a.slot_name(4), "Sword");
+    kit.apply_appearance(a);
+    kit.apply_appearance(b);
+    EXPECT_EQ(a.slot_name(9), "Ice Wand");
+    EXPECT_EQ(a.slot_name(5), "Torch");
+    EXPECT_FALSE(a.request_for_slot(cave, 4));
+    kit.grant_kit(Discipline::magic, [&](auto id) { EXPECT_TRUE(cave.grant_world_item(id)); });
+    const auto check = [](WorldPlay &world, const DangerousItems &items) {
+        for (const auto &look : strangeSet) {
+            const auto slot = dungeon_test::starter(look.item).slot;
+            EXPECT_EQ(items.slot_name(slot), look.name);
+            const auto request = items.request_for_slot(world, slot);
+            ASSERT_TRUE(request);
+            ASSERT_TRUE(world.set_equipped_world_item(request->item));
+            const auto pose = items.held(world, slot);
+            ASSERT_TRUE(pose);
+            EXPECT_EQ(pose->kind, look.item);
+            EXPECT_EQ(pose->silhouette, birch_demo::HeldSilhouette::splitStone);
+            const auto original = DangerousItems::request(world, slot);
+            ASSERT_TRUE(original);
+            EXPECT_EQ(request->item, original->item);
+        }
+    };
+    check(cave, a);
+    ASSERT_EQ(cave.transfer_player_to(shore), PlayerTransferResult::success);
+    check(shore, b);
+    ASSERT_EQ(shore.transfer_player_to(cave), PlayerTransferResult::success);
+    check(cave, a);
 }
 
 TEST(Upfall, ActualMotorCanJumpFromSubmergedStepAndReturnThroughLight) {
@@ -534,6 +602,114 @@ TEST(Upfall, ActualMotorCanJumpFromSubmergedStepAndReturnThroughLight) {
     EXPECT_EQ(brook::quantity(cave, cave.player_handle(), brook::Supply::timber), 1U);
 }
 
+TEST(Upfall, GeneratedBranchesHaveDryFootingAndClearance) {
+    using dimension::Passage;
+    for (unsigned seed = 0; seed < 128; ++seed) {
+        const Passage plan(seed);
+        const dimension::Shore shore(seed);
+        int forks = 0;
+        for (int z = Passage::start; z <= Passage::end; ++z) {
+            const auto &row = plan.at(z);
+            if ((z - Passage::start) % Passage::stride == Passage::span / 2)
+                forks += row.split;
+            for (bool high : {false, true}) {
+                const auto &prev = plan.at(z - 1);
+                const auto before = high ? prev.high : prev.low;
+                const auto track = high ? row.high : row.low;
+                ASSERT_LE(std::abs(track.x - before.x), 3);
+                ASSERT_LE(std::abs(track.y - before.y), 1);
+                for (int x = track.x - 2; x <= track.x + 2; ++x) {
+                    std::array<MaterialId, 128> cells{};
+                    shore.sample_column(x, z, cells);
+                    ASSERT_TRUE(shore.materials()[cells[track.y - 1]].solid) << seed << " " << x << " " << z;
+                    for (int y = track.y; y < track.y + 7; ++y)
+                        ASSERT_EQ(cells[y], 0) << seed << " " << x << " " << y << " " << z;
+                }
+            }
+        }
+        EXPECT_EQ(forks, 2);
+    }
+}
+
+TEST(Upfall, EachSeedConnectsThreeDistinctRoomsWithNarrowMouths) {
+    using dimension::Passage;
+    unsigned firstRooms = 0;
+    for (unsigned seed = 0; seed < 32; ++seed) {
+        const Passage plan(seed);
+        const dimension::Shore shore(seed);
+        firstRooms |= 1U << static_cast<unsigned>(plan.rooms.front().kind);
+        unsigned visited = 0;
+        for (const auto &room : plan.rooms) {
+            visited |= 1U << static_cast<unsigned>(room.kind);
+            const auto [kind, x, z] = room;
+            for (int side : {-1, 1}) {
+                const int mouth = z + side * (Passage::Room::half - 2);
+                EXPECT_EQ(shore.ground_height(x, mouth), 24);
+                EXPECT_EQ(shore.material({x, 30, mouth}), 0);
+                EXPECT_NE(shore.material({x, 42, mouth}), 0);
+                EXPECT_NE(shore.material({x + 15, 26, mouth}), 0);
+                EXPECT_EQ(shore.material({x + 15, 29, z}), 0);
+            }
+            if (kind == Passage::Kind::pool) {
+                EXPECT_LT(shore.ground_height(x, z), 22);
+                EXPECT_EQ(shore.material({x, 21, z}), shore.materials().find("strange:lake"));
+            } else if (kind == Passage::Kind::grove) {
+                EXPECT_EQ(shore.ground_height(x, z), 24);
+                const CellCoord root{x, 71, z};
+                EXPECT_EQ(shore.plant_owner(root, shore.material(root)), root);
+            } else {
+                EXPECT_GT(shore.ground_height(x, z), 50);
+            }
+        }
+        EXPECT_EQ(visited, 7U);
+    }
+    EXPECT_EQ(firstRooms, 7U);
+}
+
+TEST(Upfall, SeedReplaysTerrainAndChangesRoutesBeyondTheShore) {
+    const dimension::Shore a(17), replay(17), b(71);
+    std::array<MaterialId, 128> first{}, again{}, other{};
+    int changed = 0;
+    for (int z = 0; z < dimension::extent.max.z; z += 3)
+        for (int x = 0; x < 256; x += 5) {
+            a.sample_column(x, z, first);
+            b.sample_column(x, z, other);
+            replay.sample_column(x, z, again);
+            ASSERT_EQ(first, again);
+            if (z < 196) ASSERT_EQ(first, other);
+            if (a.ground_height(x, z) != b.ground_height(x, z)) ++changed;
+        }
+    EXPECT_GT(changed, 500);
+}
+
+TEST(Upfall, MotorWalksGeneratedLowRoadAndReturnsOnHighRoad) {
+    using dimension::Passage;
+    constexpr unsigned seed = 17;
+    const Passage plan(seed);
+    WorldPlay play{dimension::world(seed), nullptr, test_tuning(), {}, dimension::extent};
+    ASSERT_TRUE(settle(play));
+    for (int direction : {1, -1}) {
+        for (int z = direction > 0 ? 45 : Passage::end;
+             z >= 30 && z <= Passage::end; z += direction * 2) {
+            const auto &row = plan.at(z);
+            const int x = direction > 0 ? row.low.x : row.high.x;
+            const Vec3 target{(x + .5F) / 3.F, 0, (z + .5F) / 3.F};
+            auto distance = [&] {
+                auto delta = target - play.position();
+                delta.y = 0;
+                return delta;
+            };
+            for (int n = 0; n < 220 && length(distance()) > .18F; ++n) {
+                play.pump();
+                if (n > 60) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                play.tick({normalized(distance())});
+            }
+            ASSERT_LT(length(distance()), .22F) << direction << " at " << x << ", " << z;
+        }
+    }
+    EXPECT_TRUE(dimension::returning(play.position()));
+}
+
 TEST(Upfall, ShoreHasContinuousFootingAndHeadroom) {
     dimension::Shore shore;
     int y = 24;
@@ -557,7 +733,7 @@ TEST(Upfall, ShorePlantsHaveRootsAndTheReturnLightIsOpen) {
     std::array<MaterialId, 128> cells{};
     int trees = 0;
     for (int x = 0; x < 256; ++x) {
-        for (int z = 0; z < 256; ++z) {
+        for (int z = 0; z < dimension::extent.max.z; ++z) {
             const auto sample = shore.sample_column(x, z, cells);
             if (!sample.plant) continue;
             const auto root = sample.plant->root;
@@ -567,7 +743,7 @@ TEST(Upfall, ShorePlantsHaveRootsAndTheReturnLightIsOpen) {
             ++trees;
         }
     }
-    EXPECT_EQ(trees, 3);
+    EXPECT_EQ(trees, 3 + 2 * dimension::Passage::count + 5);
     ASSERT_FALSE(shore.residents().empty());
     for (const auto &fern : shore.residents()) {
         const auto [x, y, z] = fern.home;

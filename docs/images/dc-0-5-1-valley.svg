@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="map-title map-desc">
+  <title id="map-title">From Ice to Sea, proposed Dangerous Cavern 0.5.1 route map</title>
+  <desc id="map-desc">Birch Brook sits below a north fork. Left through the forest is Rogue's Den, connected to Old Cut by the Broken Flume. Right across the river is the climb to Snowcap and the Bell of Winter, with an unmarked spur to Knockwater. A coastal path crosses the Drowned Orchard and marsh to Gullrock Light. Mountains enclose the other three sides. This design map includes secrets omitted from the player map.</desc>
+  <defs>
+    <style>
+      text { font-family:'Segoe UI',Arial,sans-serif; fill:#193b33 }
+      .small { font-size:16px; font-weight:700; letter-spacing:3px }
+      .place { font-family:Georgia,serif; font-size:26px; font-weight:bold; stroke:#f5eed3; stroke-width:6; paint-order:stroke; stroke-linejoin:round }
+      .region { font:italic 24px Georgia,serif; letter-spacing:2px; fill:#274c41 }
+      .town { font:700 29px Georgia,serif; fill:#fff6dc; text-anchor:middle }
+      .paper { fill:#fcf2d5 }
+      .legend { font-weight:600; font-size:19px }
+      .wash { fill:none; stroke:#f4e4ae; stroke-width:2; opacity:.43 }
+    </style>
+    <linearGradient id="ocean" x1="0" x2="1" y1="0" y2=".6">
+      <stop stop-color="#133d4b"/><stop offset="1" stop-color="#317478"/>
+    </linearGradient>
+    <linearGradient id="alpine" x1=".4" x2=".5" y1="1" y2="0">
+      <stop stop-color="#a5b194"/><stop offset=".56" stop-color="#bacdcc"/><stop offset="1" stop-color="#eef0df"/>
+    </linearGradient>
+    <pattern id="waves" width="71" height="43" patternUnits="userSpaceOnUse">
+      <path d="M5 12q6-5 12 0t12 0m10 20q6-5 12 0t12 0" fill="none" stroke="#95c9bc" stroke-width="1.8" opacity=".24"/>
+    </pattern>
+    <g id="fir">
+      <path d="M0 0v-10" stroke="#315744" stroke-width="2"/>
+      <path d="M0-27-7-14h3l-6 10h20l-6-10h3Z" fill="#335e48"/>
+      <path d="M0-27v23h-10l6-10h-3Z" fill="#538061"/>
+    </g>
+    <pattern id="wood" width="106" height="73" patternUnits="userSpaceOnUse">
+      <use xlink:href="#fir" transform="translate(14 37) scale(.97)"/>
+      <use xlink:href="#fir" transform="translate(37 50) scale(.62)"/>
+      <use xlink:href="#fir" transform="translate(68 24) scale(.69)"/>
+      <use xlink:href="#fir" transform="translate(85 69) scale(1.12)"/>
+    </pattern>
+    <pattern id="reeds" width="54" height="40" patternUnits="userSpaceOnUse">
+      <path d="M5 16h21m-10-2-5-8m5 8 1-11m-1 11 6-7m8 29h17m-10-2-3-6m3 6 4-8" stroke="#457465" stroke-width="2" fill="none"/>
+    </pattern>
+    <g id="peak" stroke-linejoin="round">
+      <path d="M-80 12-32-32-23-35 1-85 19-46 28-42 65 2 34-3 17 6-12-3-42 9Z" fill="#7a999a" stroke="#688585" stroke-width="1.7"/>
+      <path d="M-80 12-32-32-23-35 1-85-7-40-22-19-23-4-42 9Z" fill="#c2d3c8"/>
+      <path d="M-32-32-23-35 1-85 19-46 28-42 42-24 16-39 12-28 2-46-11-27-13-38-32-26Z" fill="#fff9e7"/>
+      <path d="M1-74-5-40-13-25M16-35 25-22 41-11M1-38 3-8" fill="none" stroke="#496e76" stroke-width="2"/>
+    </g>
+    <path id="coast" d="M355-22 377 63 354 99 399 121 375 177 314 202 297 234 329 256 301 309 328 322 311 369 260 381 261 419 207 405 175 423 147 461 182 491 265 483 300 510 281 548 308 568 302 614 250 629 224 653 279 676 236 695 224 735 150 754 132 796 78 823 126 902H1470V-22Z"/>
+    <clipPath id="inland"><use xlink:href="#coast"/></clipPath>
+    <path id="forest" d="M312 282Q487 170 594 195T826 209L934 306 858 420 809 438 737 409 689 461 576 482 541 518 461 495 437 420 321 399ZM965 490Q1091 405 1218 460L1335 662 1155 725 969 675 889 584ZM360 810Q444 726 576 757T822 784L980 868H245Z"/>
+    <path id="river" d="M1152 183Q1142 202 1081 209T1015 266Q994 282 931 287T901 354Q952 403 883 471T810 573Q842 605 780 647Q723 689 656 660T536 657Q490 684 429 657T260 654"/>
+    <path id="roads" d="M753 663Q722 590 772 552Q806 526 792 482Q755 457 692 432T664 363Q676 333 625 324T554 270M792 482Q827 457 882 473T994 448L1034 406 960 366 1030 343 1006 312 1060 300 1123 260 1092 219 1047 214 1018 153M753 663Q652 719 544 692T449 640L376 586 336 538 352 502 299 457 204 458"/>
+    <path id="cut" d="M554 270Q488 326 534 365L550 410 508 477 512 547 436 576 376 586M512 547Q617 542 675 608L753 663"/>
+    <g id="town-pin">
+      <circle r="16" fill="#fbf0ce" stroke="#183e33" stroke-width="4"/>
+      <path d="M-10-1 0-10 10-1H7V8H2V1H-2V8H-7V-1Z" fill="#1a4336"/>
+    </g>
+    <g id="landmark">
+      <path d="M0-14 14 0 0 14-14 0Z" fill="#faeec8" stroke="#683320" stroke-width="3"/>
+      <circle r="5" fill="#be502d"/>
+    </g>
+  </defs>
+  <path fill="url(#ocean)" d="M0 0h1440v960H0z"/>
+  <path fill="url(#waves)" d="M0 0h1440v960H0z"/>
+  <use xlink:href="#coast" fill="none" stroke="#6baba2" stroke-width="54" opacity=".42"/>
+  <use xlink:href="#coast" fill="#c4cb96" stroke="#efdfa8" stroke-width="14"/>
+  <g clip-path="url(#inland)">
+    <path fill="#a1b77f" d="M280 340Q380 117 656 133L968 186 1006 431Q916 419 860 490L829 510Q725 493 674 536L481 489 287 447Z"/>
+    <path fill="#90aa7d" d="M826 512Q1020 456 1348 413L1450 885H254L259 767 478 733Q858 762 826 512Z"/>
+    <path fill="url(#alpine)" d="M280-10H1460V860L1236 665 1150 545 1010 521 1044 420 941 376 853 246 747 274 609 144 328 198Z"/>
+    <path fill="#b9cfcc" d="M653 0Q826 119 973 109L1044 57 1199 91 1334 169 1275 325 1380 518 1450 558V0Z"/>
+    <path fill="#dae3d8" d="M714 0 882 79 1040 48 1176 93 1276 185 1215 253 1110 263 968 218 980 273 1170 310 1307 234 1440 351V0Z"/>
+    <path fill="#8aa282" d="M96 756Q360 834 490 790T770 806Q936 723 1093 784L1260 647 1450 571V883H0Z"/>
+    <path fill="#718b77" d="M70 813 248 800 373 849 502 815 693 847 838 796 1058 831 1219 747 1302 765 1440 660V890H0Z"/>
+    <g class="wash">
+      <path d="M277 229Q431 191 511 150T708 180T863 242M279 246Q445 209 523 165T707 197T858 262M327 643Q495 720 633 697T874 622L1004 531M247 710Q416 674 523 727T820 684L929 652"/>
+      <path d="M732 0Q860 126 952 96T1140 82T1311 235L1314 375 1418 493M680 0Q847 151 935 134T1086 151M1231 528Q1390 587 1365 636T1252 729L1183 772M792 826Q878 746 980 779T1174 713T1404 645"/>
+    </g>
+    <use xlink:href="#forest" fill="#7d9d70"/>
+    <use xlink:href="#forest" fill="url(#wood)" opacity=".82"/>
+    <g>
+      <use xlink:href="#peak" transform="translate(391 156) scale(.9 1.22)"/>
+      <use xlink:href="#peak" transform="translate(502 121) scale(1.25 1.02)"/>
+      <use xlink:href="#peak" transform="translate(607 116) scale(.95 1.28)"/>
+      <use xlink:href="#peak" transform="translate(752 138) scale(1.56 1.51)"/>
+      <use xlink:href="#peak" transform="translate(830 179) scale(.77 .72)"/>
+      <use xlink:href="#peak" transform="translate(910 98) scale(1.04 1.12)"/>
+      <use xlink:href="#peak" transform="translate(1057 62) scale(.87 .94)"/>
+      <use xlink:href="#peak" transform="translate(1190 101) scale(1.15 1.08)"/>
+      <use xlink:href="#peak" transform="translate(1324 149) scale(1.51 1.62)"/>
+      <use xlink:href="#peak" transform="translate(1386 255) scale(1.19 1.57)"/>
+      <use xlink:href="#peak" transform="translate(1283 302) scale(.94 1.02)"/>
+      <use xlink:href="#peak" transform="translate(1343 424) scale(1.42 1.72)"/>
+      <use xlink:href="#peak" transform="translate(1427 529) scale(1.28 1.42)"/>
+      <use xlink:href="#peak" transform="translate(1304 616) scale(1.4 1.38)"/>
+      <use xlink:href="#peak" transform="translate(995 541) scale(.57 .74)"/>
+      <use xlink:href="#peak" transform="translate(1195 791) scale(1.12 .88)"/>
+      <use xlink:href="#peak" transform="translate(1308 757) scale(1.37 1.14)"/>
+      <use xlink:href="#peak" transform="translate(1413 715) scale(.94 1.03)"/>
+    </g>
+    <path fill="#abc495" d="M315 491 443 487 488 546 433 604 523 670 405 735 215 672Z"/>
+    <path fill="url(#reeds)" d="M315 491 443 487 488 546 433 604 523 670 405 735 215 672Z"/>
+    <path fill="none" stroke="#5d9d95" stroke-width="10" d="M388 666Q286 566 408 539T319 472M446 664Q412 616 481 589"/>
+    <path d="M1078 170 1131 125 1212 136 1232 170 1177 188 1123 180Z" fill="#8bc0cc" stroke="#f9f6dc" stroke-width="5"/>
+    <path d="m1123 159 34-9 31 3m-40 13 46-5" class="wash"/>
+    <use xlink:href="#river" stroke="#d6e5c0" stroke-width="25" fill="none"/>
+    <use xlink:href="#river" stroke="#448f98" stroke-width="18" fill="none"/>
+    <use xlink:href="#river" stroke="#a5d7cd" stroke-width="2" stroke-dasharray="21 14" fill="none"/>
+    <path d="M293 661Q369 714 407 676M266 643Q360 598 433 652M718 679Q670 617 619 648" stroke="#478e93" stroke-width="9" fill="none"/>
+    <g stroke-linejoin="round" stroke-linecap="round" fill="none">
+      <use xlink:href="#cut" stroke="#fcf1d3" stroke-width="8"/>
+      <use xlink:href="#cut" stroke="#71422f" stroke-width="4" stroke-dasharray="10 10"/>
+      <use xlink:href="#roads" stroke="#fff1c9" stroke-width="11"/>
+      <use xlink:href="#roads" stroke="#ac4c28" stroke-width="5"/>
+      <path d="M1034 406Q1088 432 1178 400" stroke="#4c4148" stroke-width="5" stroke-dasharray="2 10"/>
+    </g>
+  </g>
+  <g fill="#75988a" stroke="#c6cfac" stroke-width="3">
+    <path d="m104 537 28-10 12 14-19 11-37 2Zm88 125 14-21 12 19-12 15-22-4Zm25-299 12-16 19 3-8 19-29 4Zm-42-50 21-13 8 10-14 11Z"/>
+  </g>
+  <g>
+    <text x="48" y="56" class="small paper">DC   /   0.5.1</text>
+    <text x="46" y="115" class="paper" style="font:40px Georgia,serif">From Ice to Sea</text>
+    <path d="M48 139H315" stroke="#b9d2bf"/>
+    <text x="48" y="170" fill="#b9d2bf" class="paper" style="font-size:18px">Route study · Design only</text>
+    <text x="48" y="197" class="paper" style="font-size:18px">North up · Not to scale</text>
+    <text transform="translate(65 682) rotate(-90)" style="font:italic 28px Georgia,serif;letter-spacing:6px;fill:#a6cfc4">Open ocean</text>
+    <g transform="translate(204 458)">
+      <path d="M-20 3H20L11-58H-11Z" fill="#fcf3d7" stroke="#193b33" stroke-width="3"/>
+      <path d="M-14-43H14L16-31H-16ZM-17-19H17L19-7H-19Z" fill="#b74b35"/>
+      <path d="M-14-58V-78H14V-58ZM-19-58H19" fill="#ffd27c" stroke="#193b33" stroke-width="5"/>
+      <path d="M-20-80 0-94 20-80Z" fill="#213c38"/>
+    </g>
+    <text x="202" y="506" text-anchor="middle" class="place">Gullrock Light</text>
+    <text x="265" y="726" class="region" style="stroke:#ecedc9;stroke-width:4;paint-order:stroke">Gullrock Marsh</text>
+    <text x="1139" y="113" class="small" text-anchor="middle">GLACIER</text>
+    <text x="1007" y="179" class="place" text-anchor="end">Bell of Winter</text>
+    <use xlink:href="#landmark" x="1018" y="153"/>
+    <text x="1221" y="206" class="small" style="font-size:13px;letter-spacing:1.5px">CAVE II</text>
+    <text x="1221" y="223" style="font-size:15px">Reserved</text>
+    <path d="m1212 201-22-22" stroke="#274c41" stroke-width="2"/>
+    <use xlink:href="#town-pin" x="1123" y="260"/>
+    <rect x="1147" y="237" width="162" height="46" rx="5" fill="#183e33"/>
+    <text x="1228" y="270" class="town">Snowcap</text>
+    <use xlink:href="#town-pin" x="554" y="270"/>
+    <rect x="444" y="202" width="220" height="46" rx="5" fill="#183e33"/>
+    <text x="554" y="235" class="town">Rogue’s Den</text>
+    <text x="557" y="441" class="place" text-anchor="middle">Broken Flume</text>
+    <use xlink:href="#landmark" x="550" y="410"/>
+    <text x="482" y="539" class="place" style="font-size:21px">Old Cut</text>
+    <text x="371" y="625" class="place" text-anchor="middle">Drowned Orchard</text>
+    <use xlink:href="#landmark" x="376" y="586"/>
+    <text transform="translate(695 397) rotate(-68)" class="region" style="stroke:#bad09b;stroke-width:5;paint-order:stroke">Northbank Woods</text>
+    <circle cx="792" cy="482" r="8" fill="#fff1c9" stroke="#ac4c28" stroke-width="4"/>
+    <text x="776" y="510" class="place" text-anchor="end" style="font-size:21px">Trail fork</text>
+    <text transform="translate(879 702) rotate(-19)" style="font:italic 25px Georgia,serif;letter-spacing:2px;fill:#254e42;stroke:#becd9c;stroke-width:5;paint-order:stroke">Timber slopes</text>
+    <use xlink:href="#town-pin" x="753" y="663"/>
+    <rect x="638" y="685" width="230" height="49" rx="5" fill="#183e33"/>
+    <text x="753" y="719" class="town">Birch Brook</text>
+    <path d="M1164 406q4-30 14-25 10-4 15 25Z" fill="#435054" stroke="#faf1d6" stroke-width="3"/>
+    <text x="1178" y="365" class="place" text-anchor="middle">Knockwater</text>
+    <text x="1178" y="437" class="small" text-anchor="middle" style="font-size:14px;letter-spacing:2px">HIDDEN SPUR</text>
+  </g>
+  <g>
+    <path fill="#f6efd9" d="M0 872h1440v88H0Z"/>
+    <use xlink:href="#town-pin" x="65" y="916"/>
+    <text x="95" y="923" class="legend">Settlement</text>
+    <use xlink:href="#landmark" x="286" y="916"/>
+    <text x="316" y="923" class="legend">New landmark</text>
+    <path d="M535 916h62" stroke="#ac4c28" stroke-width="5"/>
+    <text x="615" y="923" class="legend">Main path</text>
+    <path d="M818 916h62" stroke="#71422f" stroke-width="4" stroke-dasharray="10 10"/>
+    <text x="896" y="923" class="legend">Old Cut loop</text>
+    <path d="M1116 916h62" stroke="#4c4148" stroke-width="5" stroke-dasharray="2 10" stroke-linecap="round"/>
+    <text x="1194" y="923" class="legend">Unmarked route</text>
+  </g>
+</svg>

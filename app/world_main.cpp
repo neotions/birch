@@ -182,7 +182,7 @@ int main(int argc, char *argv[]) {
                    "--sprint-replay | --tour] [--frames N] [--weather-second 0-480] "
                    "[--terrain-quality standard|high|ultra] [--haze normal|light|clear|off] "
                    "[--detail-radius 2-8] [--stream-workers 2-16] [--upload-mib 1-8] "
-                   "[--view-distance METRES] [--distant-lod alpha|fine|stepped] "
+                   "[--view-distance METRES] [--distant-lod alpha|fine|stepped|relief] "
                    "[--vista-flight-benchmark] "
                    "[--near-only] [--ridge-view | --vista-overlook] "
                    "[--profile DIRECTORY] [--capture FILE] [--capture-menu "

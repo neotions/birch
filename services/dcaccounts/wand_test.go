@@ -1,3 +1,5 @@
+//go:build !bittitan
+
 package main
 
 import (
@@ -8,22 +10,21 @@ import (
 	"testing"
 )
 
-func TestRealmUsesVerifiedNameOnly(t *testing.T) {
+func TestTicketsNeverGrantDimensionEntry(t *testing.T) {
 	s := newTestProfiles(t)
 	for _, test := range []struct {
 		id, name, provider string
-		allowed            bool
 	}{
-		{discordTestUser, "Explorer", "neotions", true},
-		{discordTestUser, "neotions", "Explorer", false},
-		{discordTestUser, "neotions", "", false},
-		{"0", "neotions", "neotions", false},
+		{discordTestUser, "Explorer", "neotions"},
+		{discordTestUser, "neotions", "Explorer"},
+		{discordTestUser, "neotions", ""},
+		{"0", "neotions", "neotions"},
 	} {
 		var requests strings.Builder
 		c := newCampaign(&requests, s)
 		c.replies <- "TICKET 123abc"
 		_, err := c.issueVerified(test.id, test.name, test.provider)
-		if err != nil || strings.HasPrefix(requests.String(), "REALM ") != test.allowed {
+		if err != nil || strings.HasPrefix(requests.String(), "REALM ") {
 			t.Fatalf("wrong realm decision for %+v: %v", test, err)
 		}
 	}

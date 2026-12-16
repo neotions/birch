@@ -1,3 +1,5 @@
+#include "birch/distant_terrain.hpp"
+#include "../games/dangerous_cavern/rogues_den.hpp"
 #include "../games/dangerous_cavern/starter_house.hpp"
 #include "../games/dangerous_cavern/incoming_hit.hpp"
 #include "../games/dangerous_cavern/ember_bursts.hpp"
@@ -268,7 +270,11 @@ TEST(DangerousCavern, WorldHasHalfVistaAreaAndAnAuthoredWalkingRoute) {
             const float top = static_cast<float>(source->exterior_surface(x,z).height);
             horizon = std::max(horizon, (top-origin.y)/static_cast<float>(distance));
         }
-        EXPECT_GT(horizon, .065F) << "Missing the distant skyline in this direction";
+        if (section == 12) {
+            EXPECT_LT(horizon, .025F) << "Gullrock Sound must open to the west";
+        } else {
+            EXPECT_GT(horizon, .065F) << "Missing the distant skyline in this direction";
+        }
     }
 }
 
@@ -320,6 +326,55 @@ TEST(DangerousCavern, StarterHouseHasSuppliesMentorAndOnlyTheChosenWeapon) {
 }
 
 
+TEST(DangerousCavern, GullrockKeepsBothStripesAndTheLanternAcrossTwoColumns) {
+    const auto structures = dangerous_cavern::distant_structures();
+    ASSERT_EQ(structures.size(), 1u);
+    const auto &tower = structures.front();
+    EXPECT_EQ(tower.columns.size(), 2u);
+    const auto &materials = dangerous_cavern::world()->materials();
+    const auto red = materials[materials.find("cavern:vermilion").value()].color;
+    const auto glass = materials[materials.find("cavern:honey-window").value()].color;
+    const auto matches = [](Color a, Color b) {
+        return a.r == b.r && a.g == b.g && a.b == b.b;
+    };
+    bool lantern = false;
+    float highest = 0;
+    for (const auto &[key, vertices] : tower.columns) {
+        bool lower = false, upper = false;
+        ASSERT_FALSE(vertices.empty());
+        ASSERT_EQ(vertices.size() % 3, 0u);
+        for (const auto &v : vertices) {
+            const auto x = std::lround(v.position.x / kWorldVoxelSize);
+            const auto z = std::lround(v.position.z / kWorldVoxelSize);
+            ASSERT_GE(x, key.x * kColumnWidth);
+            ASSERT_LE(x, (key.x + 1) * kColumnWidth);
+            ASSERT_GE(z, key.z * kColumnWidth);
+            ASSERT_LE(z, (key.z + 1) * kColumnWidth);
+            highest = std::max(highest, v.position.y);
+            const auto rise = std::lround(v.position.y / kWorldVoxelSize) - tower.footprint.min.y;
+            lower |= matches(v.color, red) && rise >= 17 && rise <= 28;
+            upper |= matches(v.color, red) && rise >= 40 && rise <= 51;
+            lantern |= matches(v.color, glass) && rise >= 72;
+        }
+        EXPECT_TRUE(lower);
+        EXPECT_TRUE(upper);
+    }
+    EXPECT_TRUE(lantern);
+    EXPECT_NEAR(highest, tower.footprint.max.y * kWorldVoxelSize, .001F);
+}
+
+TEST(DangerousCavern, PackedValleyMountsAtHighAndUltraDetail) {
+    const auto valley = dangerous_cavern::load(test_pack());
+    ASSERT_EQ(valley.total_plant_capacity(), dangerous_cavern::world()->total_plant_capacity());
+    for (const int radius : {8, 12}) {
+        auto config = tuning();
+        config.radii.prefetch = radius;
+        config.radii.retain = radius + 2;
+        WorldPlay play{valley, nullptr, config, {}, dangerous_cavern::playable_bounds()};
+        EXPECT_EQ(play.definition().plant_capacity(), valley.plant_capacity());
+    }
+}
+
 TEST(DangerousCavern, ValleyHasReliefAndTheMapDoesNotGiveAwayTheUphillCave) {
     const auto source = dangerous_cavern::world();
     const auto spawn = source->spawn();
@@ -363,6 +418,119 @@ TEST(DangerousCavern, ValleyHasReliefAndTheMapDoesNotGiveAwayTheUphillCave) {
         EXPECT_EQ(sign.object.name.find("Cav"), std::string_view::npos);
         EXPECT_EQ(sign.destination.find("Cav"), std::string_view::npos);
     }
+}
+
+TEST(DangerousCavern, SnowySkylineIsVisibleFromBridgeAndCaveRoad) {
+    const auto world = dangerous_cavern::load(test_pack());
+    const auto road = dangerous_cavern::trail_waypoints();
+    // Inspect the packed summit material and sightline from standing height.
+    // A tall mountain hidden by a roof or the first row of trees doesn't count.
+    const auto visible = [&](Vec3 eye, int x, int z) {
+        const auto top = world.exterior_surface(x,z).height;
+        if (top < 400) return false;
+        const auto &material = world.materials()[world.material({x,top-1,z})];
+        if (material.name != "cavern:snow" && material.name != "cavern:glacial-ice") return false;
+        const Vec3 to = Vec3{x+.5F,static_cast<float>(top)+1.F,z+.5F} * kWorldVoxelSize;
+        const auto direction = normalized(to-eye);
+        for (float d=.3F; d<length(to-eye)-1.F; d+=.2F) {
+            const auto p = (eye + direction*d) / kWorldVoxelSize;
+            if (world.materials()[world.material({int(p.x),int(p.y),int(p.z)})].visible) return false;
+        }
+        return true;
+    };
+    for (const auto i : {1U, 7U, 10U, 12U}) {
+        SCOPED_TRACE(i);
+        const auto eye = road[i] + kWorldEyeOffset;
+        int count = 0;
+        for (const auto [x,z] : {std::pair{1770,1242}, {1932,1410}, {2040,1554},
+                                 {1583,1636}, {1730,1792}, {1527,1510}})
+            if (x > eye.x/kWorldVoxelSize || z > eye.z/kWorldVoxelSize)
+                count += visible(eye,x,z);
+        EXPECT_GE(count, 1);
+    }
+}
+
+TEST(DangerousCavern, ValleyBranchesWalkBothWays) {
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
+                   dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    const auto walk = [&](Vec3 waypoint) {
+        const auto delta = [&] { auto v = waypoint-play.position(); v.y = 0.F; return v; };
+        for (int i = 0; i < 3000 && lengthSquared(delta()) > .3F*.3F; ++i) {
+            play.pump();
+            play.tick(MotorInput{.direction=normalized(delta())*std::min(1.F,.32F+length(delta()))});
+            if (i%16 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ASSERT_LT(lengthSquared(delta()), .3F*.3F) << "toward " << waypoint.x << ", "
+            << waypoint.z << " at " << play.position().x << ", " << play.position().y << ", "
+            << play.position().z;
+        EXPECT_NEAR(play.position().y, waypoint.y, 1.F);
+    };
+    const auto roundTrip = [&](std::span<const Vec3> path) {
+        play.teleport(path.front()+Vec3{0,.15F,0});
+        ASSERT_TRUE(settle(play));
+        for (const auto p : path) ASSERT_NO_FATAL_FAILURE(walk(p));
+        for (auto it=path.rbegin();it!=path.rend();++it) ASSERT_NO_FATAL_FAILURE(walk(*it));
+    };
+    roundTrip(dangerous_cavern::den_waypoints());
+    roundTrip(dangerous_cavern::coast_waypoints());
+    const std::array porch{dangerous_cavern::coast_waypoints().back(),
+                           Vec3{732.5F,132.F,1046.5F}*kWorldVoxelSize,
+                           Vec3{732.5F,132.F,1052.5F}*kWorldVoxelSize,
+                           Vec3{732.5F,132.F,1060.5F}*kWorldVoxelSize};
+    roundTrip(porch);
+    roundTrip(dangerous_cavern::alpine_waypoints());
+    roundTrip(dangerous_cavern::bell_waypoints());
+    roundTrip(dangerous_cavern::flume_waypoints());
+}
+
+TEST(DangerousCavern, RoguesDenOnlyTargetsOtherActiveFightersInsideTheChalk) {
+    using namespace dangerous_cavern;
+    using namespace dangerous_cavern::den_combat;
+    using namespace birch_demo;
+    WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
+                   dangerous_cavern::playable_bounds()};
+    ASSERT_TRUE(settle(play));
+    const auto centre = dangerous_cavern::den_waypoints().back();
+    play.teleport(centre);
+    ASSERT_TRUE(settle(play));
+    const auto attacker = play.spawn_mortal_entity(centre-Vec3{2,0,0}, {0.F,100.F,100.F});
+    ASSERT_TRUE(attacker);
+    ASSERT_TRUE(play.step_actor_motor(*attacker, {}));
+    const auto opponent = play.spawn_mortal_entity(centre+Vec3{2,0,0}, {0.F,100.F,100.F});
+    ASSERT_TRUE(opponent);
+    ASSERT_TRUE(play.step_actor_motor(*opponent, {}));
+    const std::array active{*attacker, *opponent};
+    std::vector<HitBox> boxes;
+    append_opponents(play,active[0],active,boxes);
+    ASSERT_EQ(boxes.size(),1U);
+    EXPECT_EQ(boxes.front().entity,*opponent);
+    const auto &bounds = boxes.front().start;
+    EXPECT_NEAR(bounds.max.x - bounds.min.x, 2.F * MotorConfig{}.radius, .0001F);
+    EXPECT_NEAR(bounds.max.y - bounds.min.y, MotorConfig{}.standing_height, .0001F);
+    ASSERT_TRUE(play.relocate_actor(*attacker,centre-Vec3{.3F,0,0}));
+    const DangerousItems weapons(play, starter_item_positions(), {}, {}, true, {}, false, {}, {},
+        {.active = [&](EntityHandle actor) { return actor==*attacker; },
+         .attackTargets = [&](EntityHandle actor) -> DangerousItems::Targets {
+             if (!participant(play,actor)) return {};
+             return [&,actor]() -> std::span<const HitBox> {
+                 boxes.clear();
+                 append_opponents(play,actor,active,boxes);
+                 return boxes;
+             };
+         }});
+    const auto slot = grant_starter_weapon(play,*attacker,Discipline::melee);
+    const auto request = weapons.request_for_slot(play,*attacker,slot);
+    ASSERT_TRUE(request && play.set_equipped_world_item(*attacker,EquipmentSlot::main_hand,request->item));
+    ASSERT_TRUE(play.use_world_item(*attacker,{request->item,Vec3{1,0,0},WorldItemAction::primary}));
+    for (int i=0;i<60;++i) play.tick({});
+    EXPECT_LT(play.entity_health(*opponent).value_or(100.F),100.F);
+    EXPECT_FLOAT_EQ(play.entity_health(*attacker).value_or(0.F),100.F);
+    boxes.clear();
+    ASSERT_TRUE(play.relocate_actor(*opponent,centre+Vec3{0,0,-10}));
+    append_opponents(play,active[0],active,boxes);
+    append_opponents(play,*opponent,active,boxes);
+    EXPECT_TRUE(boxes.empty());
 }
 
 TEST(DangerousCavern, PackedCaveApproachKeepsASingleStepLane) {
@@ -412,7 +580,7 @@ TEST(DangerousCavern, PackedCaveApproachKeepsASingleStepLane) {
         EXPECT_LT(std::abs(world.ground_height(x, 1591) - world.ground_height(x, 1590)), 7) << x;
 }
 
-TEST(DangerousCavern, TrailGpuBudgetSurvivesPackedWalkAndBacktracking) {
+void verify_trail_budget(std::size_t budgetMiB, bool expectPressure) {
     // Headless motor tests skip render packing. Exercise the real worker,
     // publication and retirement code, replacing only the GPU allocations.
     struct Meter final : ColumnVisuals {
@@ -446,7 +614,7 @@ TEST(DangerousCavern, TrailGpuBudgetSurvivesPackedWalkAndBacktracking) {
     config.workers = 4;
     config.pending_columns = 8;
     config.resident_bytes = 640 * MiB;
-    config.gpu_bytes = 512 * MiB;
+    config.gpu_bytes = budgetMiB * MiB;
     config.upload_bytes = 2 * MiB;
     const auto world = dangerous_cavern::load(test_pack());
     PhysicsWorld physics;
@@ -488,7 +656,15 @@ TEST(DangerousCavern, TrailGpuBudgetSurvivesPackedWalkAndBacktracking) {
             ASSERT_NO_FATAL_FAILURE(segment(trail[i - 1], trail[i]));
         for (auto i = trail.size() - 1; i > trail.size() - 7; --i)
             ASSERT_NO_FATAL_FAILURE(segment(trail[i], trail[i - 1]));
-        EXPECT_GT(stream.stats().pressure_evictions + stream.stats().pressure_deferrals, 0U);
+        // Turn uphill at the fork and keep the lower trail in the retained
+        // rings as the ice faces and cabins enter the detail radius.
+        const auto climb = dangerous_cavern::alpine_waypoints();
+        ASSERT_NO_FATAL_FAILURE(segment(trail[trail.size()-7],climb.front()));
+        for (std::size_t i=1; i<climb.size(); ++i)
+            ASSERT_NO_FATAL_FAILURE(segment(climb[i-1],climb[i]));
+        if (expectPressure) {
+            EXPECT_GT(stream.stats().pressure_evictions + stream.stats().pressure_deferrals, 0U);
+        }
         std::cout << "Packed trail peak=" << meter.peak << " bytes at observer " << meter.atPeak.x << ','
                   << meter.atPeak.z << " loaded=" << stream.stats().loaded_columns
                   << " retired=" << stream.stats().retired_columns
@@ -498,12 +674,23 @@ TEST(DangerousCavern, TrailGpuBudgetSurvivesPackedWalkAndBacktracking) {
     EXPECT_EQ(meter.live, 0U);
 }
 
+TEST(DangerousCavern, TrailGpuBudgetSurvivesPackedWalkAndBacktracking) {
+    verify_trail_budget(512, false);
+}
+
+TEST(DangerousCavern, TrailRetiresColumnsUnderPressureWithoutLosingCollision) {
+    // Brook 16 can finish with both retained rings under the standard
+    // budget. Force pressure independently on exactly the same walk.
+    verify_trail_budget(448, true);
+}
+
 TEST(DangerousCavern, PackedBridgesConnectToDryLandAndWaterMeetsTheBanks) {
     const auto world = dangerous_cavern::load(test_pack());
     struct Bridge { bool alongX; int axis,start,end,deck; };
     const std::array bridges{Bridge{false,1400,902,951,114},
                              Bridge{false,1334,888,940,114},
-                             Bridge{true,1187,1524,1561,133}};
+                             Bridge{true,1187,1524,1561,133},
+                             Bridge{false,1984,1912,1956,326}};
     for (const auto &bridge:bridges) {
         SCOPED_TRACE(bridge.axis);
         int last = bridge.deck;
@@ -598,7 +785,7 @@ TEST(DangerousCavern, NightActorsAreAbsentByDayAndRetiredWithoutAKill) {
 
 TEST(DangerousCavern, DarkForestNeedsABeamAndTheStarterTorchProvidesOne) {
     EXPECT_LT(dangerous_cavern::atmosphere_lighting(22.F).ambientGain, .05F);
-    EXPECT_FLOAT_EQ(dangerous_cavern::atmosphere_lighting(12.F).ambientGain, 1.F);
+    EXPECT_FLOAT_EQ(dangerous_cavern::atmosphere_lighting(12.F).ambientGain, 1.17F);
     WorldPlay play{dangerous_cavern::load(test_pack()), nullptr, tuning(), {},
                    dangerous_cavern::playable_bounds()};
     ASSERT_TRUE(settle(play));
@@ -768,6 +955,16 @@ TEST(DangerousCavern, PackWalksFromTownIntoCaveAndReusesCombatWithoutTheDemoQues
     EXPECT_EQ(play.entities().attribute(play.player_handle(), Attribute::experience), dangerous_cavern::levelTwoXp);
     ASSERT_NO_FATAL_FAILURE(walk(shade));
     EXPECT_TRUE(play.objectives().snapshot().empty());
+}
+
+TEST(DangerousCavern, ALoginOrCaveReturnCannotOptSomeoneIntoADuel) {
+    using namespace dangerous_cavern;
+    const auto ring = den_waypoints().back();
+    const auto outside = flume_waypoints().back();
+    ASSERT_TRUE(den_combat::inside(ring));
+    ASSERT_FALSE(den_combat::inside(outside));
+    EXPECT_EQ(reachable_place({1,0,ring},0,false,false).feet, outside);
+    EXPECT_EQ(reachable_place({2,0,knockwater::spawn,0,0,ring},0,false,false).returnFeet, outside);
 }
 
 TEST(DangerousCavern, SoloPlacePersistsBothSidesOfTheTripWithoutXpOrStaleOverwrites) {
@@ -1663,6 +1860,33 @@ TEST(DangerousCavern, IncomingHitMarksOnlyConfirmedHostileHealthLoss) {
     EXPECT_FLOAT_EQ(incoming.opacity(150),0.F);
 }
 
+TEST(DangerousCavern, EnemyHitsAllowQuarterWiderGrazesWithoutEnlargingArmorOrIgnoringCover) {
+    using namespace dangerous_cavern;
+    const EntityHandle enemy{7, 1};
+    const auto trace = [](const HitBox &box, float x, float y, RayQuery terrain = {}) {
+        return cast_point({x, y, -3.F}, {x, y, 3.F}, HitTime::snapshot, terrain, std::span{&box, 1U});
+    };
+    const auto bramble = TrainingGround::hit_region(enemy, {});
+    EXPECT_EQ(trace(bramble, .64F, .4F).status, HitStatus::target);
+    EXPECT_EQ(trace(bramble, .66F, .4F).status, HitStatus::clear);
+    const auto troll = WoodTroll::hit_region(enemy, {});
+    EXPECT_EQ(trace(troll, .79F, 1.F).status, HitStatus::target);
+    EXPECT_EQ(trace(troll, .81F, 1.F).status, HitStatus::clear);
+    RayQuery cover;
+    cover.hit = RayHit{{}, {.79F, 1.F, -2.F}, {0.F, 0.F, -1.F}, 1.F};
+    EXPECT_EQ(trace(troll, .79F, 1.F, cover).status, HitStatus::blocked);
+
+    std::vector<HitBox> targets;
+    knockwater::append_hit_regions(targets, enemy, knockwater::Species::shade, {}, {1,0,0}, 0, 0.F);
+    ASSERT_EQ(targets.size(), 1U);
+    EXPECT_EQ(trace(targets.front(), .34F, 1.F).status, HitStatus::target);
+    EXPECT_EQ(trace(targets.front(), .36F, 1.F).status, HitStatus::clear);
+    knockwater::append_hit_regions(targets, enemy, knockwater::Species::knock, {}, {1,0,0}, 0, 0.F);
+    ASSERT_TRUE(targets.back().blocker);
+    EXPECT_NEAR(targets.back().start.max.z, .76F, .0001F);
+    EXPECT_NEAR(targets.front().start.max.x, .35F, .0001F);
+}
+
 TEST(DangerousCavern, CombatHitPolicyRoutesEligibilityAlertsAndNoDoubleCredit) {
     using namespace birch;
     using namespace dangerous_cavern;
@@ -1677,6 +1901,17 @@ TEST(DangerousCavern, CombatHitPolicyRoutesEligibilityAlertsAndNoDoubleCredit) {
     overworld.set_standalone_actors(play, shades, highwayman_home());
     ASSERT_FALSE(overworld.hit_boxes(play).empty());
     const EntityHandle nightEnemy = overworld.hit_boxes(play).front().entity;
+    const auto raw = overworld.hit_boxes(play).front().start;
+    std::vector<HitBox> targets;
+    const auto checkOverworld = [&] {
+        const auto boxes = overworld_hit_boxes(play, overworld, {}, {}, targets);
+        ASSERT_FALSE(boxes.empty());
+        const auto &hit = boxes.front().start;
+        EXPECT_NEAR(hit.max.x - hit.min.x, 1.25F * (raw.max.x - raw.min.x), .0001F);
+        EXPECT_NEAR(hit.max.y - hit.min.y, 1.25F * (raw.max.y - raw.min.y), .0001F);
+    };
+    checkOverworld();
+    checkOverworld();
 
     auto wait_column = [&](Vec3 target) {
         const auto col = columnOf(CellCoord{

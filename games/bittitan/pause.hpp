@@ -1,187 +1,246 @@
 #pragma once
 #include "../../app/world_menu.hpp"
+#include "../shared/identity/party_protocol.hpp"
+#include "bindings.hpp"
+#include "birch/path.hpp"
 #include "game.hpp"
 #include "sound.hpp"
+#include <chrono>
+#include <fstream>
 namespace bittitan {
 namespace stock = birch::app;
-enum class Screen { play, pause, settings, deploy, lobby };
+enum class Screen { play, pause, settings, deploy, lobby, timeOfDay };
 inline stock::WorldPreferences defaults() {
     stock::WorldPreferences p;
     p.settings.window = {1280, 720};
     p.fov = 73;
-    p.settings.renderDistance = 520;
+    p.settings.renderDistance = 1024;
     p.settings.showFps = p.settings.showCoordinates = p.settings.showGameTime =
         p.settings.dayNight = false;
     p.settings.sound = {.master = .75F, .effects = .67F, .ambience = .35F};
     return p;
 }
 class PauseMenu {
-    static constexpr int monitor = 20;
-    static constexpr std::array rows{0,  2,  monitor, 3,  4,  5, 8,  9,  15,
-                                     14, 10, 11,      12, 13, 1, 16, 17, 19};
-    static constexpr std::array<std::string_view, 18> labels{"Back",
-                                                             "Resolution",
-                                                             "Display mode",
-                                                             "Frame cap",
-                                                             "Render distance",
-                                                             "Field of view",
-                                                             "Haze",
-                                                             "Day/night cycle",
-                                                             "Anti-aliasing",
-                                                             "Invert vertical look",
-                                                             "Master volume",
-                                                             "Effects volume",
-                                                             "Ambience",
-                                                             "Audio output",
-                                                             "Show FPS",
-                                                             "Show coordinates",
-                                                             "Show mission time",
-                                                             "Reset preferences"};
-    static constexpr std::array<std::string_view, 6> pauseLabels{"Resume current run",
+    static constexpr std::array<std::string_view, 7> pauseLabels{"Resume current run",
                                                                  "Settings",
                                                                  "Sunspire assault",
                                                                  "Pilot\x27s Gauntlet",
-                                                                 "Multiplayer   /   Cinder Basin",
+                                                                 "Multiplayer   /   Cinder Harbor",
+                                                                 "Explore Cinder Harbor",
                                                                  "Quit BitTitan"};
     static constexpr std::array<std::string_view, 6> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit BitTitan"};
-    static constexpr std::array<std::string_view, 4> lobbyLabels{
-        "Join from clipboard", "Host on this PC", "Host on LAN", "Back"};
-    static constexpr int count = static_cast<int>(rows.size());
+    static constexpr std::array<std::string_view, 6> lobbyLabels{
+        "Join with Discord", "Pilot name",  "Join from clipboard",
+        "Host on this PC",   "Host on LAN", "Back"};
+    static constexpr std::array<std::string_view, 4> timeLabels{"Day", "Night", "Day / night cycle",
+                                                                "Back"};
+    Screen hostOrigin{Screen::pause};
+    int hostRow{};
+    void choose_time() {
+        hostOrigin = page;
+        hostRow = focus;
+        open(Screen::timeOfDay);
+        focus = static_cast<int>(launchTime);
+    }
+    void back_from_time() {
+        open(hostOrigin);
+        focus = hostRow;
+    }
+    std::ofstream trace;
+    unsigned markers{};
+    void trace_action(bool mark) {
+        if (mark) {
+            if (trace.is_open()) {
+                ++markers;
+                editor.message = "Marked frame " + std::to_string(markers);
+            } else
+                editor.message = "Start recording a trace first.";
+        } else if (trace.is_open()) {
+            trace.close();
+            editor.message = "Saved trace under Birch/BitTitan/traces.";
+        } else {
+            char *path = SDL_GetPrefPath("Birch", "BitTitan");
+            if (!path) {
+                editor.message = "Cannot open the preferences folder.";
+                return;
+            }
+            auto dir = birch::path_from_utf8(path) / "traces";
+            SDL_free(path);
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            if (!ec)
+                trace.open(dir / ("flight-" +
+                                  std::to_string(
+                                      std::chrono::system_clock::now().time_since_epoch().count()) +
+                                  ".csv"));
+            if (!trace.is_open()) {
+                editor.message = "Cannot open trace file.";
+                return;
+            }
+            markers = 0;
+            trace << "elapsed_ms,simulation_tick,frame_ms,x_m,y_m,z_m,speed_mps,fov,online,paused,"
+                     "marker\n";
+            editor.message = "Recording. F7 marks a frame.";
+        }
+    }
+
     int focus{};
     stock::SettingEditor editor;
     std::string message;
     static bool desktop(SDL_Window *w) {
         return w && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
     }
-    static std::string percent(float v) {
-        return std::to_string(std::lround(v * 100.F)) + "%";
-    }
-    std::string value(int id, const stock::WorldPreferences &p, const birch::Renderer &r) const {
-        const auto &s = p.settings;
-        switch (id) {
-        case 2:
-            return stock::size_label(s.window.width, s.window.height);
-        case monitor:
-            return desktop(r.window()) ? "Current monitor (borderless)" : "Windowed";
-        case 3:
-            return stock::rate_label(s.targets[s.target]);
-        case 4:
-            return std::to_string(s.renderDistance) + " m";
-        case 5:
-            return std::to_string(std::lround(p.fov)) + " deg";
-        case 8:
-            return std::string(stock::hazeNames[s.haze]);
-        case 9:
-            return s.dayNight ? "On" : "Off";
-        case 15:
-            return std::to_string(r.antialias_samples()) + "x active";
-        case 14:
-            return s.invertY ? "On" : "Off";
-        case 10:
-            return percent(s.sound.master);
-        case 11:
-            return percent(s.sound.effects);
-        case 12:
-            return percent(s.sound.ambience);
-        case 13:
-            return s.sound.mono ? "Mono" : "Stereo";
-        case 1:
-            return s.showFps ? "On" : "Off";
-        case 16:
-            return s.showCoordinates ? "On" : "Off";
-        case 17:
-            return s.showGameTime ? "On" : "Off";
-        default:
-            return {};
-        }
-    }
-    void change(int id, birch::Renderer &r, stock::PreferencesStore &prefs) {
+    void settings_event(const SDL_Event &e, birch::Renderer &r, stock::PreferencesStore &prefs) {
         auto &p = prefs.current;
         auto &s = p.settings;
-        auto cycle = [](float &v) { v = v >= .999F ? 0.F : std::min(1.F, v + .25F); };
-        if (stock::choices(id)) {
-            editor.open_choice(id, r, s, p.fov);
+        if (bindings.active) {
+            bindings.event(e, r, p.keyBindings);
             return;
         }
-        switch (id) {
-        case 0:
-            open(Screen::pause);
-            break;
-        case monitor: {
-            auto *w = r.window();
-            if (!w) {
-                message = "Display mode needs a desktop window";
-                break;
-            }
-            if (!desktop(w) && !SDL_SetWindowFullscreenMode(w, nullptr)) {
-                message = SDL_GetError();
-                break;
-            }
-            if (!SDL_SetWindowFullscreen(w, !desktop(w)))
-                message = SDL_GetError();
-            break;
+        auto input = stock::pause_input(editor, r, s, p.fov, e, true, true);
+        if (input.returnToPicker) {
+            quit = true;
+            return;
         }
-        case 1:
+        if (!editor.pages.settings) {
+            open(Screen::pause);
+            return;
+        }
+        auto code = input.action;
+        if (!input.consumed && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
+            code = e.key.scancode;
+        const auto found = std::ranges::find(stock::settingKeys, code);
+        if (found != stock::settingKeys.end()) {
+            const int id = static_cast<int>(found - stock::settingKeys.begin());
+            if (stock::choices(id)) {
+                if (id == 2 && desktop(r.window()) && !SDL_SetWindowFullscreen(r.window(), false)) {
+                    editor.message = SDL_GetError();
+                    return;
+                }
+                editor.open_choice(id, r, s, p.fov);
+                return;
+            }
+        }
+        const auto volume = [](float &v) { v = v >= .999F ? 0.F : std::min(1.F, v + .25F); };
+        switch (code) {
+        case SDL_SCANCODE_1:
             s.showFps = !s.showFps;
             break;
-        case 9:
-            s.dayNight = !s.dayNight;
+        case SDL_SCANCODE_7:
+            if (!online)
+                s.dayNight = !s.dayNight;
             break;
-        case 10:
-            cycle(s.sound.master);
+        case SDL_SCANCODE_8:
+            volume(s.sound.master);
             break;
-        case 11:
-            cycle(s.sound.effects);
+        case SDL_SCANCODE_9:
+            volume(s.sound.effects);
             break;
-        case 12:
-            cycle(s.sound.ambience);
+        case SDL_SCANCODE_0:
+            volume(s.sound.ambience);
             break;
-        case 13:
+        case SDL_SCANCODE_F11:
             s.sound.mono = !s.sound.mono;
             break;
-        case 14:
+        case SDL_SCANCODE_I:
             s.invertY = !s.invertY;
             break;
-        case 16:
+        case SDL_SCANCODE_C:
             s.showCoordinates = !s.showCoordinates;
             break;
-        case 17:
+        case SDL_SCANCODE_T:
             s.showGameTime = !s.showGameTime;
             break;
-        case 19:
+        case SDL_SCANCODE_H:
+            s.cavernWarriorLeftHanded = !s.cavernWarriorLeftHanded;
+            break;
+        case SDL_SCANCODE_V:
+            s.showHeldDetails = !s.showHeldDetails;
+            break;
+        case SDL_SCANCODE_K:
+            bindings.open();
+            break;
+        case SDL_SCANCODE_F6:
+        case SDL_SCANCODE_F7:
+            trace_action(code == SDL_SCANCODE_F7);
+            break;
+        case SDL_SCANCODE_F8:
+            editor.returnChoice = 0;
+            break;
+        case SDL_SCANCODE_F10: {
+            auto *w = r.window();
+            if (!w)
+                editor.message = "Display mode needs a desktop window";
+            else if ((!desktop(w) && !SDL_SetWindowFullscreenMode(w, nullptr)) ||
+                     !SDL_SetWindowFullscreen(w, !desktop(w)))
+                editor.message = SDL_GetError();
+            break;
+        }
+        case SDL_SCANCODE_DELETE:
             prefs.reset();
+            bindings.restore({});
             if (r.window()) {
                 SDL_SetWindowFullscreen(r.window(), false);
                 SDL_SetWindowSize(r.window(), s.window.width, s.window.height);
             }
             break;
+        default:
+            break;
         }
+    }
+    void settings(birch::Renderer &r) {
+        open(Screen::settings);
+        editor.group_settings(r, online, true);
+        editor.pages.offerWindowMode = true;
+        editor.pages.settings = true;
     }
 
   public:
+    KeyBindings bindings;
     Screen page{Screen::play};
-    enum class Request { none, host, join, leave, copy };
+    void update(birch::Renderer &r, stock::WorldSettings &s, const Game &g, double elapsed) {
+        if (editor.trial && editor.trial->remaining(SDL_GetTicks()) == 0)
+            editor.finish_trial(r.window(), s, false);
+        if (trace.is_open()) {
+            const auto &p = g.player();
+            trace << SDL_GetTicks() << ',' << g.tick() << ',' << elapsed * 1000. << ',' << p.feet.x
+                  << ',' << p.feet.y << ',' << p.feet.z << ',' << length(p.velocity) << ','
+                  << g.camera().fov_deg << ',' << online << ',' << (page != Screen::play) << ','
+                  << markers << '\n';
+        }
+    }
+    void trace_key(SDL_Scancode k) {
+        trace_action(k == SDL_SCANCODE_F7);
+    }
+
+    enum class Request { none, host, join, discord, leave, copy };
     Request request{};
-    bool quit{}, startTraining{}, online{}, hosting{}, editingIp{};
+    HarborTime launchTime{HarborTime::day};
+    bool quit{}, startTraining{}, online{}, hosting{}, editingIp{}, editingName{};
+    birch::identity::ServerStatus server;
+    std::string pilotName{"Pilot"}, draft;
     std::string address;
     void feedback(std::string text) {
         message = std::move(text);
     }
     bool panel() const {
-        return page == Screen::pause || page == Screen::lobby || page == Screen::settings;
+        return page == Screen::pause || page == Screen::lobby || page == Screen::settings ||
+               page == Screen::timeOfDay;
     }
     int row_count() const {
-        if (page == Screen::settings)
-            return count;
+        if (page == Screen::timeOfDay)
+            return static_cast<int>(timeLabels.size());
         if (page == Screen::lobby)
             return static_cast<int>(lobbyLabels.size());
-        return static_cast<int>(pauseLabels.size()) - (online && !hosting ? 1 : 0);
+        return online ? static_cast<int>(onlineLabels.size()) - (hosting ? 0 : 1)
+                      : static_cast<int>(pauseLabels.size());
     }
     void open(Screen screen) {
         page = screen;
         focus = 0;
         editor = {};
+        bindings.active = false;
         message.clear();
     }
     void event(const SDL_Event &e, birch::Renderer &r, stock::PreferencesStore &prefs) {
@@ -190,13 +249,45 @@ class PauseMenu {
         bool motion = e.type == SDL_EVENT_MOUSE_MOTION;
         auto k = key ? e.key.scancode : SDL_SCANCODE_UNKNOWN;
         bool enter = k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER;
-        auto &s = prefs.current.settings;
-        auto &fov = prefs.current.fov;
-        auto menu = stock::menu_layout(r, row_count(), page == Screen::settings ? 32.F : 45.F);
+        if (page == Screen::settings) {
+            settings_event(e, r, prefs);
+            return;
+        }
+        if (page == Screen::pause && k == SDL_SCANCODE_K) {
+            settings(r);
+            editor.pages.reveal(stock::controlsRow);
+            bindings.open();
+            return;
+        }
+        auto menu = stock::menu_layout(r, row_count(), 45.F);
         Vec3 pixel{};
         if (click || motion)
             pixel = stock::drawable_pointer(r, motion ? e.motion.x : e.button.x,
                                             motion ? e.motion.y : e.button.y);
+        if (editingName) {
+            if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
+                for (char c : std::string_view(e.text.text))
+                    if (birch::identity::player_name_char(c) &&
+                        draft.size() < birch::identity::maxPlayerNameLength)
+                        draft += c;
+            if (k == SDL_SCANCODE_BACKSPACE && !draft.empty())
+                draft.pop_back();
+            if (k == SDL_SCANCODE_ESCAPE || enter) {
+                if (enter && !birch::identity::valid_player_name(draft)) {
+                    message = "Use 1-16 letters, numbers, single spaces, - or _.";
+                    return;
+                }
+                if (enter) {
+                    pilotName = draft;
+                    focus = 0;
+                }
+                if (r.window())
+                    SDL_StopTextInput(r.window());
+                editingName = false;
+                message.clear();
+            }
+            return;
+        }
         if (editingIp) {
             if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
                 for (char c : std::string_view(e.text.text))
@@ -209,54 +300,16 @@ class PauseMenu {
                     SDL_StopTextInput(r.window());
                 editingIp = false;
                 if (enter && !address.empty())
-                    request = Request::host;
+                    choose_time();
                 message.clear();
             }
             return;
         }
-        if (editor.field != stock::EditField::none) {
-            if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text && editor.input.size() < 20)
-                editor.input += e.text.text;
-            if (k == SDL_SCANCODE_ESCAPE)
-                editor.finish(r.window());
-            else if (k == SDL_SCANCODE_BACKSPACE && !editor.input.empty())
-                editor.input.pop_back();
-            else if (enter)
-                editor.apply(r.window(), s, fov);
-            return;
-        }
-        if (editor.dropdown.open()) {
-            const int options = stock::choices(editor.dropdown.row);
-            if (k == SDL_SCANCODE_ESCAPE) {
-                editor.dropdown.cancel();
-                return;
-            }
-            if (k == SDL_SCANCODE_HOME || k == SDL_SCANCODE_END)
-                editor.dropdown.item = k == SDL_SCANCODE_HOME ? 0 : options - 1;
-            if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_UP)
-                editor.dropdown.move(k == SDL_SCANCODE_DOWN ? 1 : -1, options);
-            if (click || motion) {
-                int item = stock::DropdownLayout(menu, focus, options).hit(pixel.x, pixel.y);
-                if (item >= 0)
-                    editor.dropdown.item = item;
-                else {
-                    if (click)
-                        editor.dropdown.cancel();
-                    return;
-                }
-            }
-            if (enter || click) {
-                if (editor.dropdown.row == 2 && desktop(r.window()) &&
-                    !SDL_SetWindowFullscreen(r.window(), false)) {
-                    message = SDL_GetError();
-                    return;
-                }
-                editor.pick(r.window(), s, fov);
-            }
-            return;
-        }
         if (k == SDL_SCANCODE_ESCAPE) {
-            open(page == Screen::pause ? Screen::play : Screen::pause);
+            if (page == Screen::timeOfDay)
+                back_from_time();
+            else
+                open(page == Screen::pause ? Screen::play : Screen::pause);
             return;
         }
         const int total = row_count();
@@ -275,13 +328,36 @@ class PauseMenu {
         }
         if (!click && !enter)
             return;
-        if (page == Screen::lobby) {
-            if (focus == 0)
-                request = Request::join;
-            else if (focus == 1) {
-                address = "127.0.0.1";
+        if (page == Screen::timeOfDay) {
+            if (focus < static_cast<int>(harborTimes.size())) {
+                launchTime = static_cast<HarborTime>(focus);
                 request = Request::host;
-            } else if (focus == 2) {
+            }
+            back_from_time();
+            return;
+        }
+        if (page == Screen::lobby) {
+            message.clear();
+            if (focus == 0) {
+                if (server.version_mismatch())
+                    message = "Update the full game on itch.io before joining.";
+                else if (server.state == birch::identity::ServerStatus::State::online &&
+                         server.players == server.capacity)
+                    message = "The server is full. Try again when a slot opens.";
+                else
+                    request = Request::discord;
+            } else if (focus == 1) {
+                editingName = true;
+                draft.clear();
+                if (r.window())
+                    SDL_StartTextInput(r.window());
+                message = "Type your pilot name. Enter saves and Esc cancels.";
+            } else if (focus == 2)
+                request = Request::join;
+            else if (focus == 3) {
+                address = "127.0.0.1";
+                choose_time();
+            } else if (focus == 4) {
                 address.clear();
                 editingIp = true;
                 if (r.window())
@@ -289,12 +365,10 @@ class PauseMenu {
                 message = "Type this PC's LAN IPv4 address and press Enter.";
             } else
                 open(Screen::pause);
-        } else if (page == Screen::settings)
-            change(rows[focus], r, prefs);
-        else if (focus == 0)
+        } else if (focus == 0)
             open(Screen::play);
         else if (focus == 1)
-            open(Screen::settings);
+            settings(r);
         else if (focus == 2)
             open(Screen::deploy);
         else if (online) {
@@ -304,6 +378,9 @@ class PauseMenu {
                 request = Request::copy;
             else
                 quit = true;
+        } else if (focus == 5) {
+            address = "127.0.0.1";
+            choose_time();
         } else if (focus == 4)
             open(Screen::lobby);
         else if (focus == 3) {
@@ -314,49 +391,64 @@ class PauseMenu {
     }
     void draw(birch::DrawList &ui, birch::Renderer &r, const stock::WorldPreferences &p) const {
         ui.text_style = birch::DrawList::TextStyle::nunito;
-        const bool settings = page == Screen::settings;
-        auto menu = stock::menu_layout(r, row_count(), settings ? 32.F : 45.F);
+        auto menu = stock::menu_layout(r, row_count(), 45.F);
         ui.rect(0, 0, static_cast<float>(r.width()), static_cast<float>(r.height()),
                 {.04F, .06F, .08F, .63F});
+        if (page == Screen::settings) {
+            if (bindings.active)
+                bindings.draw(ui, r);
+            else
+                stock::draw_settings(ui, r, "BitTitan", {}, p.settings, editor, p.fov,
+                                     trace.is_open(), markers, true, true, "Mouse buttons");
+            return;
+        }
+        if (page == Screen::timeOfDay) {
+            stock::menu_panel(ui, menu, "Cinder Harbor",
+                              "Choose lighting for everyone in this session");
+            for (int i = 0; i < menu.rows; ++i)
+                stock::menu_row(ui, menu, i, timeLabels[i], {}, i == 2 ? "14 minutes" : "", {},
+                                focus == i);
+            return;
+        }
         const bool lobby = page == Screen::lobby;
-        stock::menu_panel(ui, menu,
-                          settings          ? "Settings"
-                          : lobby || online ? "Cinder Basin"
-                                            : "BitTitan",
-                          settings ? "BitTitan"
-                          : lobby  ? "Multiplayer   /   1-5 players   /   1.37 km square"
+        stock::menu_panel(ui, menu, lobby || online ? "Cinder Harbor" : "BitTitan",
+                          lobby    ? "Multiplayer   /   1-5 players   /   1.37 km square"
                           : online ? "Multiplayer   /   The world keeps running"
                                    : BIRCH_HUD_VERSION);
         for (int i = 0; i < menu.rows; ++i) {
-            auto label = settings ? labels[i]
-                         : lobby  ? lobbyLabels[i]
+            auto label = lobby    ? lobbyLabels[i]
                          : online ? onlineLabels[!hosting && i == 4 ? 5 : i]
                                   : pauseLabels[i];
-            if (online && hosting && !settings && i == 3)
+            if (online && hosting && i == 3)
                 label = "End world for everyone";
-            std::string v = settings ? value(rows[i], p, r) : "";
-            if (lobby && editingIp && i == 2)
-                v = address + "_";
-            if (settings && focus == i && editor.field != stock::EditField::none)
-                v = editor.input + "_";
-            stock::menu_row(ui, menu, i, label, {}, v, {}, focus == i, false,
-                            settings && stock::choices(rows[i]) > 0);
-        }
-        const std::string_view feedback = !message.empty() ? message : editor.message;
-        if (!feedback.empty())
-            stock::menu_text(ui, menu, 18, menu.header + menu.rows * menu.step + 4, feedback, 1.28F,
-                             stock::menuMuted);
-        if (editor.dropdown.open()) {
-            const auto id = editor.dropdown.row, n = stock::choices(id);
-            stock::DropdownLayout d(menu, focus, n);
-            stock::menu_sheet(ui, d.x, d.y, d.width, d.height(), d.scale, true);
-            for (int i = 0; i < n; ++i) {
-                if (i == editor.dropdown.item)
-                    ui.rect(d.x, d.rowTop(i), d.width, d.step, {.23F, .30F, .33F, .94F});
-                ui.text(d.x + 8 * d.scale, d.rowTop(i) + 5 * d.scale, stock::choice_label(id, i),
-                        1.62F * d.scale, stock::menuText);
+            std::string v;
+            if (!lobby && i == 1)
+                v = "K   Key bindings";
+            if (lobby && i == 0) {
+                using State = birch::identity::ServerStatus::State;
+                if (server.version_mismatch())
+                    v = "Update required   " + server.version;
+                else if (server.state == State::online)
+                    v = std::to_string(server.players) + " / " + std::to_string(server.capacity) +
+                        " online";
+                else
+                    v = server.state == State::checking ? "Checking..." : "Offline";
             }
+            if (lobby && i == 1)
+                v = editingName ? draft + "_" : pilotName;
+            if (lobby && editingIp && i == 4)
+                v = address + "_";
+            stock::menu_row(ui, menu, i, label, {}, v, {}, focus == i);
         }
+        const std::string_view feedback = !message.empty() ? message
+                                          : lobby          ? server.endpoint
+                                                           : editor.message;
+        if (!feedback.empty())
+            stock::menu_text(ui, menu, 18, menu.header + menu.rows * menu.step + 4, feedback,
+                             std::min(1.28F, (menu.width() - 36 * menu.scale) /
+                                                 std::max(1.F, ui.text_width(std::string(feedback),
+                                                                             menu.scale))),
+                             stock::menuMuted);
     }
 };
 inline void apply_view_settings(Game &game, Sound &sound, const stock::WorldPreferences &p) {

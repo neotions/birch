@@ -94,10 +94,21 @@ func TestReport(t *testing.T) {
 	send(valid, 429)
 }
 
-func TestRelease049(t *testing.T) {
-	report := strings.NewReplacer("0.4.2.1", "0.4.9", "0.6.4.1", "0.7.0",
-		"brook11-knockwater5", "brook14-knockwater6").Replace(valid)
-	if !schema.MatchString(report) || schema.MatchString(strings.Replace(report, "0.7.0", "0.6.8", 1)) {
-		t.Fatal("0.4.9 must identify Birch 0.7.0")
+func TestBirch070Reports(t *testing.T) {
+	current := strings.NewReplacer("0.4.2.1", "0.5.0", "0.6.4.1", "0.7.0",
+		"brook11-knockwater5", "brook15-knockwater6").Replace(valid)
+	if !schema.MatchString(current) || schema.MatchString(strings.Replace(current, "0.5.0", "0.4.9", 1)) {
+		t.Fatal("Brook 15 requires Dangerous Cavern 0.5.0")
+	}
+	valley := strings.NewReplacer("0.5.0", "0.5.1", "0.7.0", "0.7.1", "brook15", "brook16").Replace(current)
+	if !schema.MatchString(valley) || schema.MatchString(strings.Replace(valley, "brook16", "brook15", 1)) {
+		t.Fatal("DC 0.5.1 requires Brook 16")
+	}
+	for _, version := range []string{"0.4.9", "0.5.0"} {
+		report := strings.NewReplacer("0.4.2.1", version, "0.6.4.1", "0.7.0",
+			"brook11-knockwater5", "brook14-knockwater6").Replace(valid)
+		if !schema.MatchString(report) || schema.MatchString(strings.Replace(report, "0.7.0", "0.6.8", 1)) {
+			t.Fatalf("%s must identify Birch 0.7.0", version)
+		}
 	}
 }

@@ -1,5 +1,6 @@
 #include "character_save.hpp"
 #include "brook_grass.hpp"
+#include "landmark_audio.hpp"
 #include "disciplines.hpp"
 #include "encounter_audio.hpp"
 #include "knockwater_navigation.hpp"
@@ -37,6 +38,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <charconv>
 #include <chrono>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -168,7 +170,7 @@ bool is_cave_preview(std::string_view name) {
 }
 
 int play_cavern(app::HostOptions options, std::string_view cavernPreview,
-                std::optional<app::WorldSettings::Size> previewSize) {
+                std::optional<app::WorldSettings::Size> previewSize, std::optional<std::uint32_t> dimensionSeed) {
     const auto paths = app::resolve_world_paths();
     const auto shaders = paths.assets / "engine/shaders";
     const bool scripted = options.replay || options.tour || options.frames ||
@@ -188,7 +190,8 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                        options.captureMenu == "graphics" || options.captureMenu == "motion" ||
                        options.captureMenu == "pause-online" ||
                        options.captureMenu == "controls" || options.captureMenu == "sensitivity" ||
-                       options.captureMenu == "class" || options.captureMenu == "dungeon-test" || options.captureMenu == "credits" || options.captureMenu == "stats" ||
+                       options.captureMenu == "class" || options.captureMenu == "dungeon-test" ||
+                       options.captureMenu == "strange-set" || options.captureMenu == "credits" || options.captureMenu == "stats" ||
                        options.captureMenu == "bag" || options.captureMenu == "bag-delete" ||
                        options.captureMenu == "bag-potion" || options.captureMenu == "journal" ||
                        options.captureMenu == "shop" || options.captureMenu == "loading" ||
@@ -273,11 +276,19 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
             controls.open_menu();
             controls.draw(ui, {static_cast<float>(renderer.width()), static_cast<float>(renderer.height())}, false);
             renderer.draw({{0,0,0}, {0,0,1}, 78.F, 48.F}, {}, ui);
-        } else if (options.captureMenu == "dungeon-test" || options.captureMenu == "credits") {
+        } else if (options.captureMenu == "dungeon-test" || options.captureMenu == "strange-set" ||
+                   options.captureMenu == "credits") {
             DrawList ui;
             const auto w=float(renderer.width()),h=float(renderer.height());
             if (options.captureMenu == "credits") upfall::credits(ui,w,h);
-            else dungeon_test::draw(ui,{w,h},{},dungeon_test::start,0.F);
+            else {
+                dungeon_test::Options kit;
+                if (options.captureMenu == "strange-set") {
+                    kit.portal = true;
+                    kit.select_strange_only();
+                }
+                dungeon_test::draw(ui,{w,h},kit,dungeon_test::start,0.F);
+            }
             renderer.draw({{0,0,0},{0,0,1},78.F,48.F},{},ui);
         } else if (options.captureMenu == "class") {
             DrawList ui;
@@ -391,6 +402,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                 +.055F*creak*creak*std::sin(1240.F*t+18.F*std::sin(6.283185F*u));
         }
         loops.push_back(std::move(wheel));
+        loops.push_back(dangerous_cavern::brook::winter_bell());
         audio = std::make_unique<AudioMixer>(paths.assets / "engine/assets", loops,
                                              paths.assets / "games/birch_demo/audio/hit-confirm.wav",
                                              actionSounds,
@@ -449,9 +461,12 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
         const auto feet = trail[0] + forward * .4F + Vec3{0, .35F, 0};
         game.shot = app::StandaloneSession::Shot{feet, std::atan2(forward.x, forward.z), .04F,
                                                   {}, 0, {}, trail.subspan(1)};
-    } else if (const auto shot = cavern.preview(cavernPreview == "brook-rain" ? "brook" : cavernPreview))
+    } else if (const auto shot = cavern.preview(cavernPreview == "brook-rain" ? "brook" :
+                                                cavernPreview == "snowcap-storm" ? "snowcap" :
+                                                cavernPreview == "gullrock-storm" ? "gullrock" : cavernPreview))
         game.shot = app::StandaloneSession::Shot{shot->feet, shot->yaw, shot->pitch, shot->solarHour};
-    if (cavernPreview == "brook-rain")
+    if (cavernPreview == "brook-rain" || cavernPreview == "snowcap-storm" ||
+        cavernPreview == "gullrock-storm")
         game.shot->weatherOffset = 120 * kWorldTicksPerSecond;
     game.groundSlide = groundSlide;
 
@@ -540,7 +555,6 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
 #ifdef _WIN32
     if (presence && presence->enabled()) {
         overworldCfg.activity = &*presence;
-        overworldCfg.soloAccess = [&] { return presence->solo_realm_access(); };
     }
 #endif
     overworldCfg.starterItems = game.starterItems;
@@ -548,6 +562,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     overworldCfg.spawnPitch = game.spawnPitch;
     overworldCfg.awardCombatExperience = true;
     overworldCfg.dungeonTest = testMode;
+    overworldCfg.testOptions = testOptions;
     if (cavernPreview == "arrival-wheel") overworldCfg.arrivalPreview = 1.25F;
     if (cavernPreview == "arrival-hill") overworldCfg.arrivalPreview = 2.8F;
     if (cavernPreview == "arrival-dock") overworldCfg.arrivalPreview = 4.1F;
@@ -608,7 +623,10 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     cavernContent.health = discipline_health(cavernContent.health, overworldCfg.discipline.value_or(Discipline::magic));
 
     auto cave = game;
+    game.distantLod = DistantLod::relief;
+    game.distantStructures = distant_structures();
     game.drawWeather = brook::WindGrass{};
+    game.weatherAudio = brook::landmark_audio;
     cave.shot.reset();
     cave.title = caveLabels.caption;
     cave.navigation = knockwater::navigation();
@@ -621,7 +639,6 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
 
     CavernInstanceConfig caveCfg = overworldCfg;
     caveCfg.dungeon = true;
-    caveCfg.testOptions = testOptions;
     caveCfg.spawnYaw = cave.spawnYaw;
     caveCfg.spawnPitch = cave.spawnPitch;
 
@@ -693,7 +710,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                 caveCfg.fluxPreview = preview == "flux-bomb" ? CavernInstanceConfig::FluxPreview::tap
                                                             : CavernInstanceConfig::FluxPreview::hold;
             caveCfg.captureDirection = normalized(target - (feet+Vec3{0,1.65F,0}));
-            cave.shot->minimumTicks = caveCfg.captureEmber ? 204U : preview == "flux-bomb" ? 47U : 78U;
+            cave.shot->minimumTicks = caveCfg.captureEmber ? 204U : preview == "flux-bomb" ? 47U : 42U + fluxChargeTicks;
         } else if (preview == "fishery-walk") {
             static constexpr std::array approach{kw::route[16], kw::fishery, Vec3{418,140,99.7F},
                                                   Vec3{418,140,91.F}};
@@ -764,12 +781,29 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     realmCfg.realm = true;
     realmCfg.spawnYaw = realm.spawnYaw;
     realmCfg.spawnPitch = realm.spawnPitch;
-    const bool realmPreview = preview == "strange-dimension";
+    const bool passagePreview = preview == "strange-passage";
+    const auto roomKind = [](std::string_view name) -> std::optional<dimension::Passage::Kind> {
+        if (name == "strange-pool") return dimension::Passage::Kind::pool;
+        if (name == "strange-grove") return dimension::Passage::Kind::grove;
+        if (name == "strange-spires") return dimension::Passage::Kind::spires;
+        return {};
+    }(preview);
+    const bool realmPreview = preview == "strange-dimension" || passagePreview || roomKind;
+    const auto seed = dimensionSeed.value_or(realmPreview ? 0U :
+        static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (realmPreview) {
         realmCfg.discipline = Discipline::magic;
         realmCfg.dungeonTest = true;
         cavernContent.experience = title_experience(TitleChoice::dungeonTest);
-        realm.shot = app::StandaloneSession::Shot{dimension::landing, 0.F, dimension::pitch, {}};
+        Vec3 start = passagePreview ? Vec3{42.5F, 8.F, (dimension::Passage::start + .5F) / 3.F}
+                                    : dimension::landing;
+        if (roomKind) {
+            const dimension::Passage plan(seed);
+            for (const auto &room : plan.rooms)
+                if (room.kind == *roomKind)
+                    start = {(room.x + .5F) / 3.F, 8.F, (room.z - dimension::Passage::Room::half + 5.5F) / 3.F};
+        }
+        realm.shot = app::StandaloneSession::Shot{start, 0.F, dimension::pitch, {}};
         travel[2].seedTestKit = true;
     }
     realm.createAdapter = [realmCfg]() -> std::unique_ptr<app::StandaloneGameAdapter> {
@@ -777,7 +811,8 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
     };
     std::size_t active = realmPreview ? 2U : testMode || dungeonPreview || resume.area == 2 ? 1U : 0U;
     const auto mountSession = [&](std::size_t slot) {
-        auto spec = slot == 2 ? app::WorldMount{dimension::world(), dimension::extent}
+        if (slot == 2) std::cout << "Strange Dimension seed " << seed << '\n';
+        auto spec = slot == 2 ? app::WorldMount{dimension::world(seed), dimension::extent}
                   : slot == 1 ? app::WorldMount{knockwater::load_pack(paths.packs / knockwater::packName),
                                               knockwater::bounds}
                               : app::WorldMount{dangerous_cavern::load(paths.packs / dangerous_cavern::packName),
@@ -853,6 +888,7 @@ int play_cavern(app::HostOptions options, std::string_view cavernPreview,
                     auto &bag = overworldCfg.expedition->supplies.at(1);
                     if (orb) orbs::arrived(*orb, bag, reward_time());
                     else if (next == 2) {
+                        if (!testMode) bag.saved.unlocks |= Rewards::crossedUpfall;
                         bag.tell("Strange Dimension  /  Step into the light behind you to return.");
                         const auto bank=orbs::ledge();
                         if (travel[1].observe) travel[1].observe({bank,orbs::portal_yaw(bank),orbs::portalPitch});
@@ -975,17 +1011,29 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "dangerous_cavern [--profile DIRECTORY] [--audio-off] "
                          "[--frames N --cavern-preview nell|nell-offer|nell-accept|nell-journal|ned-north|ned-south|warm-iron|loot|loot-coins|loot-all|loot-bag|loot-delete [--preview-size WIDTHxHEIGHT] --capture FILE] "
-                         "[--capture-menu title|class|dungeon-test|credits|bag|bag-potion|bag-delete|stats|journal|shop|feedback|loading|loading-brook|loading-dimension|pause|pause-online|graphics|motion|controls|sensitivity|join|party|mismatch --capture FILE] "
-                         "[--frames N --capture FILE [--still] [--still-hour H] [--still-camera X Y Z TX TY TZ FOV] --cavern-preview town|arrival-wheel|arrival-hill|arrival-dock|landing|landing-night|landing-bridge|landing-pixel|brook|brook-rain|woods|woods-night|valley|trail-walk|mouth|interior|ridge|swallow|flutes|fishery|bow-aim|bullseye|level-up|old-knock|cathedral|cathedral-pool|cabin|grotto|mill|prospect|whalefall|hanging-wood|iron-rail|matter|flux-bomb|flux-burst|tarn|upfall|dungeon-test-upfall|strange-dimension]\n";
+                         "[--capture-menu title|class|dungeon-test|strange-set|credits|bag|bag-potion|bag-delete|stats|journal|shop|feedback|loading|loading-brook|loading-dimension|pause|pause-online|graphics|motion|controls|sensitivity|join|party|mismatch --capture FILE] "
+                         "[--distant-lod alpha|fine|stepped|relief] [--frames N --capture FILE [--still] [--still-hour H] [--still-camera X Y Z TX TY TZ FOV] --cavern-preview town|arrival-wheel|arrival-hill|arrival-dock|landing|landing-night|landing-bridge|landing-pixel|brook|brook-rain|woods|marsh|flume|bell|tarn-ice|gullrock-approach|gullrock|gullrock-storm|snowcap|snowcap-storm|rogues-den|woods-night|valley|trail-walk|mouth|interior|ridge|swallow|flutes|fishery|bow-aim|bullseye|level-up|old-knock|cathedral|cathedral-pool|cabin|grotto|mill|prospect|whalefall|hanging-wood|iron-rail|matter|flux-bomb|flux-burst|tarn|upfall|dungeon-test-upfall|strange-dimension|strange-passage|strange-pool|strange-grove|strange-spires] [--dimension-seed N]\n";
 #ifdef _WIN32
             std::cout << "Choose Multiplayer and sign in with Discord to join the configured server.\n";
 #endif
             return 0;
         }
         std::string_view cavernPreview;
+        std::optional<std::uint32_t> dimensionSeed;
         std::optional<birch::app::WorldSettings::Size> previewSize;
         auto options = birch::app::parse_host_options(
             argc, argv, false, [&](int &i, int count, char *args[]) -> bool {
+                if (std::string_view(args[i]) == "--dimension-seed") {
+                    if (++i >= count) throw std::invalid_argument("Missing Strange Dimension seed");
+                    const std::string_view input{args[i]};
+                    std::uint32_t value{};
+                    const auto last = input.data() + input.size();
+                    const auto parsed = std::from_chars(input.data(), last, value);
+                    if (parsed.ec != std::errc{} || parsed.ptr != last)
+                        throw std::invalid_argument("Expected a 32-bit unsigned Strange Dimension seed");
+                    dimensionSeed = value;
+                    return true;
+                }
                 if (std::string_view(args[i]) == "--preview-size" && i + 1 < count) {
                     previewSize = birch::app::WorldSettings::parseSize(args[++i]);
                     if (!previewSize) throw std::invalid_argument("Invalid preview size");
@@ -996,6 +1044,10 @@ int main(int argc, char *argv[]) {
                     if (cavernPreview != "arrival-wheel" && cavernPreview != "arrival-hill" &&
                         cavernPreview != "arrival-dock" && cavernPreview != "mouth" && cavernPreview != "bank" && cavernPreview != "bend" && cavernPreview != "woods" &&
                         cavernPreview != "interior" && cavernPreview != "town" &&
+                        cavernPreview != "gullrock-storm" && cavernPreview != "snowcap-storm" &&
+                        cavernPreview != "flume" && cavernPreview != "bell" && cavernPreview != "tarn-ice" &&
+                        cavernPreview != "marsh" && cavernPreview != "gullrock-approach" && cavernPreview != "gullrock" &&
+                        cavernPreview != "snowcap" && cavernPreview != "rogues-den" &&
                         cavernPreview != "ridge" && cavernPreview != "brook" && cavernPreview != "brook-night" &&
                         cavernPreview != "brook-rain" &&
                         cavernPreview != "landing" && cavernPreview != "landing-night" && cavernPreview != "landing-bridge" && cavernPreview != "landing-pixel" && cavernPreview != "valley" && cavernPreview != "woods-night" && cavernPreview != "trail-walk" &&
@@ -1005,6 +1057,8 @@ int main(int argc, char *argv[]) {
                         cavernPreview != "loot-bag" && cavernPreview != "loot-delete" &&
                         cavernPreview != "cabin" && cavernPreview != "grotto" && cavernPreview != "mill" &&
                         cavernPreview != "prospect" && cavernPreview != "strange-dimension" &&
+                        cavernPreview != "strange-passage" && cavernPreview != "strange-pool" &&
+                        cavernPreview != "strange-grove" && cavernPreview != "strange-spires" &&
                         cavernPreview != "dungeon-test-upfall" && !is_cave_preview(cavernPreview))
                         throw std::invalid_argument("Unknown Dangerous Cavern preview");
                     return true;
@@ -1014,7 +1068,7 @@ int main(int argc, char *argv[]) {
         birch::app::diagnostics::event("load-game");
         for (;;) {
             try {
-                return play_cavern(options, cavernPreview, previewSize);
+                return play_cavern(options, cavernPreview, previewSize, dimensionSeed);
             } catch (const birch::TerrainCapacityError &error) {
                 // Scripted tests must still report failure. Interactive play
                 // gets a clean renderer and can reopen the last saved game.

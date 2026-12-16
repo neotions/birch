@@ -12,6 +12,8 @@ class Sound {
     void new_run() {
         ++session_;
         previousTick_ = 0;
+        shotIndex_ = 0;
+        footstepIndex_ = 0;
     }
     bool check();
     birch::AudioLevels levels{.master = .75F, .effects = .67F, .ambience = .35F};
@@ -21,6 +23,7 @@ class Sound {
 
   private:
     std::uint64_t session_{1}, previousTick_{};
+    unsigned shotIndex_{}, footstepIndex_{};
     birch::AudioMixer mixer_;
     std::unique_ptr<birch::AudioDevice> device_;
 };

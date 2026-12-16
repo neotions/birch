@@ -61,8 +61,8 @@ void draw_prism(DrawList &draw, Vec3 start, Vec3 spacing, float size) {
         draw.vertices[i].normal = kEmissiveWorldNormal;
 }
 
-[[nodiscard]] app::WorldMount mount_for(Area area, const app::WorldPaths &paths) {
-    if (area == Area::dimension) return {dimension::world(),dimension::extent};
+[[nodiscard]] app::WorldMount mount_for(Area area, const app::WorldPaths &paths, std::uint32_t seed) {
+    if (area == Area::dimension) return {dimension::world(seed),dimension::extent};
     if (area == Area::cave)
         return {knockwater::load_pack(paths.packs / knockwater::packName), knockwater::bounds};
     return {load(paths.packs / packName), playable_bounds()};
@@ -539,7 +539,7 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
 
     void draw_world_fixtures(DrawList &draw, Vec3 eye) override {
         if(area_==Area::brook) brook::fixtures(draw,eye,static_cast<float>(presentTick_)/120.F,owned_.bag);
-        if (area_==Area::dimension) dimension::fixtures(draw,static_cast<float>(presentTick_)/120.F);
+        if (area_==Area::dimension) dimension::fixtures(draw,eye,static_cast<float>(presentTick_)/120.F);
         else trail::draw(draw,eye,area_==Area::cave,owned_.bag,static_cast<float>(presentTick_)/120.F);
         if (area_ == Area::brook)
             presentation_.draw_brook_props(draw, eye, owned_.personal.eligible && !owned_.personal.wand);
@@ -848,7 +848,7 @@ class CampaignPresentation final : public app::StandaloneGameAdapter, public app
             else if (enemy.pose.model == birch_demo::EnemyModel::brambleback)
                 aimBoxes_.push_back(TrainingGround::hit_region(actor,p));
             else
-                aimBoxes_.push_back(birch_demo::shade_hit_box(actor,p));
+                aimBoxes_.push_back(combat_target(birch_demo::shade_hit_box(actor,p)));
         }
         return aimBoxes_;
     }
@@ -1076,8 +1076,11 @@ ClientWindowResult run_campaign_client(const app::HostOptions &options, Renderer
         }
         session.loading = campaign_arrival(labels.destination);
         session.minimapSpanScale = minimapSpanScale;
-        if (area == Area::brook)
+        if (area == Area::brook) {
+            session.distantLod = DistantLod::relief;
+            session.distantStructures = distant_structures();
             session.drawWeather = brook::WindGrass{};
+        }
         session.createAdapter = [&client, &presentation, area, soundtrack, activity] {
             auto result = make_presentation(client, area, soundtrack);
             result->activity = activity;
@@ -1089,7 +1092,7 @@ ClientWindowResult run_campaign_client(const app::HostOptions &options, Renderer
         const auto shaders = paths.assets / "engine/shaders";
         auto run = app::run_world_session(options, renderer, shaders, paths.assets,
             birch_demo::WorldMode::peaceful, preferences, gamepad, content, audio, ++audioSession,
-            mount_for(area, paths), false, false, &session);
+            mount_for(area, paths, shared->dimensionSeed), false, false, &session);
         while (!run.done()) run.resume();
         const auto result = run.result();
         if (result == app::SessionResult::remoteWorldChanged) continue;
@@ -1103,7 +1106,7 @@ std::optional<std::string> verify_campaign_presentation(Client &client, const ap
     const auto *shared = client.public_view();
     if (!shared) return {};
     const auto area = shared->area;
-    auto mount = mount_for(area, paths);
+    auto mount = mount_for(area, paths, shared->dimensionSeed);
     ColumnRuntimeConfig cfg;
     cfg.column_bytes = 48U * 1024U * 1024U;
     cfg.resident_bytes = 640U * 1024U * 1024U;

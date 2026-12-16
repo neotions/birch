@@ -52,32 +52,44 @@ std::vector<Tuft> meadow() {
 
 // A stalk is made of solid, overlapping voxel steps. Each step retains its
 // square cross-section and world-space face normals as the wind shifts it.
-void block(Mesh &out, Vec3 base, float width, float height, Color color) {
+void block(Mesh &out, Vec3 base, float width, float height, Color color,
+           const Vec3 *eye = nullptr) {
     const Vec3 x{width * .5F, 0, 0}, z{0, 0, width * .5F}, y = up * height;
     const auto a = base - x - z, b = base + x - z, c = base + x + z, d = base - x + z;
-    quad(out, a, b, b + y, a + y, {0, 0, -1}, color, color);
-    quad(out, b, c, c + y, b + y, {1, 0, 0}, color, color);
-    quad(out, c, d, d + y, c + y, {0, 0, 1}, color, color);
-    quad(out, d, a, a + y, d + y, {-1, 0, 0}, color, color);
-    quad(out, a, b, c, d, -up, color, color);
-    quad(out, a + y, d + y, c + y, b + y, up, color, color);
+    // Distant opaque blocks hide their own back faces. Skip those vertices
+    // before upload. Keep all six faces up close where the camera can clip a stalk.
+    if (!eye || eye->z < a.z)
+        quad(out, a, b, b + y, a + y, {0, 0, -1}, color, color);
+    if (!eye || eye->x > c.x)
+        quad(out, b, c, c + y, b + y, {1, 0, 0}, color, color);
+    if (!eye || eye->z > c.z)
+        quad(out, c, d, d + y, c + y, {0, 0, 1}, color, color);
+    if (!eye || eye->x < a.x)
+        quad(out, d, a, a + y, d + y, {-1, 0, 0}, color, color);
+    if (!eye || eye->y < base.y)
+        quad(out, a, b, c, d, -up, color, color);
+    if (!eye || eye->y > base.y + height)
+        quad(out, a + y, d + y, c + y, b + y, up, color, color);
 }
 
 } // namespace
 
-void append_grass(Mesh &out, std::span<const Tuft> plants, const WeatherSample &weather,
-                  Vec3 eye, Vec3 aim, float time) {
+void append_grass(Mesh &out, std::span<const Tuft> plants, const WeatherSample &weather, Vec3 eye,
+                  Vec3 aim, float time, GrassView view) {
     for (const auto &plant : plants) {
         const auto offset = plant.root - eye;
         const float range2 = lengthSquared(offset);
-        if (range2 > 31 * 31)
+        if (range2 > view.range * view.range)
             continue;
         const float range = std::sqrt(range2);
         if (dot(offset, aim) < .25F * range - 1.6F)
             continue;
-        const float fade =
-            std::clamp((26.F + unit(plant.seed >> 8) * 5.F - range) * .25F, 0.F, 1.F);
-        const float h = plant.height * fade;
+        // Stagger the outer edge by plant so a whole row never switches at once.
+        const float limit = view.range - 5.F + unit(plant.seed >> 8) * 5.F;
+        if (range >= limit)
+            continue;
+        const float h = view.preserveHeight ? plant.height
+                                            : plant.height * std::min(1.F, (limit - range) * .25F);
         if (h < .12F)
             continue;
 
@@ -94,10 +106,20 @@ void append_grass(Mesh &out, std::span<const Tuft> plants, const WeatherSample &
         const auto base = plant.root;
         const float lod = range - unit(plant.seed >> 16) * 4.F;
         const float top = h * (1.F - .19F * bend);
-        // Keep distant clumps volumetric, merging tiers and thinning side shoots.
+        const bool flower = (plant.seed & 3U) == 1U;
+        // The outer band uses one solid stalk. Keep the seed head at the same
+        // height across both transitions when the view calls for full silhouettes.
         if (lod > 14.F) {
-            block(out, base, .28F, h * .40F, green);
-            block(out, base + up * (.39F * h) + step * 1.45F, .22F, top - .39F * h, lime);
+            Vec3 lean{};
+            if (lod > 31.F) {
+                block(out, base, .24F, top, green, &eye);
+            } else {
+                lean = step * 1.45F;
+                block(out, base, .28F, h * .40F, green, &eye);
+                block(out, base + up * (.39F * h) + lean, .22F, top - .39F * h, lime, &eye);
+            }
+            if (flower && view.preserveHeight)
+                block(out, base + up * top + lean, .135F, .22F * h, {1.F, .81F, .36F}, &eye);
             continue;
         }
         const float tier = top * .25F;
@@ -106,7 +128,7 @@ void append_grass(Mesh &out, std::span<const Tuft> plants, const WeatherSample &
         block(out, base + up * (tier * 2) + step * 1.55F, .17F, tier + .01F, lime);
         const auto head = base + step * 2.55F;
         block(out, head + up * (tier * 3), .15F, tier, tip);
-        if ((plant.seed & 3U) == 1U)
+        if (flower)
             block(out, head + up * top, .135F, .22F * h, {1.F, .81F, .36F});
         if (lod > 8.F)
             continue;
@@ -134,12 +156,12 @@ constexpr std::array flights{
     Flight{{154, 34, 133}, 22, 12, -.64F, -.33F}, Flight{{143, 54, 161}, 29, 25, .83F, .25F},
     Flight{{146, 57, 162}, 30, 23, 1.08F, .24F}};
 
-void gulls(Mesh &out, float time) {
+void gulls(Mesh &out, float time, Vec3 offset = {}) {
     constexpr Color white{1.F, .98F, .91F}, pearl{.79F, .85F, .88F}, slate{.38F, .47F, .53F},
         tip{.08F, .105F, .15F}, bill{1.F, .59F, .08F};
     for (const auto &route : flights) {
         const float t = time * route.rate + route.angle;
-        const Vec3 origin = route.center + Vec3{route.rx * std::cos(t), 1.7F * std::sin(2.F * t),
+        const Vec3 origin = route.center + offset + Vec3{route.rx * std::cos(t), 1.7F * std::sin(2.F * t),
                                                 route.rz * std::sin(t)};
         const auto forward = normalized(
             Vec3{-route.rx * std::sin(t), 3.4F * std::cos(2.F * t), route.rz * std::cos(t)} *
@@ -203,7 +225,8 @@ void horizon(Mesh &out) {
 }
 
 void breakers(Mesh &out, const WeatherSample &weather, Vec3 eye, Vec3 aim, float time,
-              float night) {
+              float night, float level = seaLevel, const ColumnRuntime *terrain = nullptr,
+              float surfLimitX = 0) {
     // World-anchored crests cross their cells, fading before the phase wraps.
     // Change their height and brightness with each gust, keeping travel smooth.
     constexpr float spacing = 4.8F;
@@ -213,12 +236,13 @@ void breakers(Mesh &out, const WeatherSample &weather, Vec3 eye, Vec3 aim, float
         for (int x = x0 - 21; x <= x0 + 21; ++x) {
             const unsigned seed = static_cast<unsigned>(
                 CellHash::mix(static_cast<unsigned>(x) * 13523U + static_cast<unsigned>(z)));
-            const Vec3 anchor{(static_cast<float>(x) + unit(seed)) * spacing, seaLevel + .024F,
+            const Vec3 anchor{(static_cast<float>(x) + unit(seed)) * spacing, level + .024F,
                               (static_cast<float>(z) + unit(seed >> 8)) * spacing};
             const auto offset = anchor - eye;
             const float range = std::sqrt(lengthSquared(offset));
             if (range > 98.F || dot(offset, aim) < .22F * range - 5.F)
                 continue;
+            if (terrain && anchor.x > surfLimitX) continue;
             const auto wind = weather.wind_at(anchor);
             const float speed = std::sqrt(lengthSquared(wind));
             if (speed < .1F)
@@ -239,6 +263,16 @@ void breakers(Mesh &out, const WeatherSample &weather, Vec3 eye, Vec3 aim, float
             const auto trail = crest - direction * (.34F + 1.68F * swell);
             const auto front = crest + direction * (.16F + .59F * swell);
             const auto a = crest - span, b = crest + span;
+            if (terrain) {
+                const auto exposed = [terrain,level](Vec3 p) {
+                    const auto surface = terrain->rain_surface(
+                        static_cast<std::int64_t>(std::floor(p.x / kWorldVoxelSize)),
+                        static_cast<std::int64_t>(std::floor(p.z / kWorldVoxelSize)));
+                    return surface && surface->water && std::abs(surface->height-level)<.15F;
+                };
+                if (!exposed(crest) || !exposed(a) || !exposed(b) || !exposed(trail) || !exposed(front))
+                    continue;
+            }
             const auto curl = lip + direction * (.34F * swell) - lift * .12F;
             const Color foam{.93F, .97F, .96F, alpha}, clear{.46F, .81F, .85F, 0};
             const Color deep{.07F, .31F, .38F, alpha}, spray{.75F, .96F, 1.F, alpha * .67F};
@@ -253,7 +287,24 @@ void breakers(Mesh &out, const WeatherSample &weather, Vec3 eye, Vec3 aim, float
     }
 }
 
-void beacon(Mesh &scene, Mesh &out, Vec3 eye, float clouds, float time, float night) {
+} // namespace
+
+void append_coast(Mesh &scene, Mesh &out, const ColumnRuntime &terrain,
+                  const WeatherSample &weather, Vec3 eye, Vec3 aim, float night, WestCoast shore) {
+    const float time=static_cast<float>(weather.elapsedSeconds);
+    const float w=shore.worldWidth;
+    for (int i=-6;i<18;++i) {
+        const float z=w*static_cast<float>(i)/12.F;
+        const Vec3 edge{0,shore.level,z}, step{0,0,w/12.F}, sea{-1.5F*w,0,0};
+        quad(out,edge,edge+step,edge+step+sea,edge+sea,up,seaTint,seaTint);
+    }
+    if (eye.x>shore.surfLimitX+105.F) return;
+    gulls(scene,time,shore.flockOffset);
+    if (eye.y>shore.level)
+        breakers(out,weather,eye,aim,time,night,shore.level,&terrain,shore.surfLimitX);
+}
+
+void append_beacon(Mesh &scene, Mesh &out, Vec3 lens, Vec3 eye, float clouds, float time, float night) {
     constexpr auto unlit = kEmissiveWorldNormal;
     constexpr Color gold{1.F, .73F, .23F}, lamp{1.F, .99F, .80F};
     // A luminous Fresnel lens sits inside the open lantern room. Keep its
@@ -264,7 +315,7 @@ void beacon(Mesh &scene, Mesh &out, Vec3 eye, float clouds, float time, float ni
     for (int i = 1; i <= 16; ++i) {
         const float angle = turn * (static_cast<float>(i) / 16.F);
         const Vec3 next{std::cos(angle) * radius, 0, std::sin(angle) * radius};
-        const auto a = beaconPoint + last + up * .32F, b = beaconPoint + next + up * .32F;
+        const auto a = lens + last + up * .32F, b = lens + next + up * .32F;
         quad(scene, a - up * 1.29F, b - up * 1.29F, b, a, unlit, gold, lamp);
         quad(scene, a, b, b + up * 1.29F, a + up * 1.29F, unlit, lamp, gold);
         last = next;
@@ -273,9 +324,9 @@ void beacon(Mesh &scene, Mesh &out, Vec3 eye, float clouds, float time, float ni
     // The cone is thickest on its axis and fades into the sea air.
     const float spin = time * (turn / 12.F) - 1.73F;
     const Vec3 axis{std::cos(spin), -.045F, std::sin(spin)};
-    const auto across = normalized(cross(axis, eye - beaconPoint));
-    const auto start = beaconPoint + axis * radius + up * .32F;
-    const auto end = beaconPoint + axis * (71.F + 16.F * clouds + 44.F * night);
+    const auto across = normalized(cross(axis, eye - lens));
+    const auto start = lens + axis * radius + up * .32F;
+    const auto end = lens + axis * (71.F + 16.F * clouds + 44.F * night);
     const float power = std::clamp(.33F + clouds * .40F + night * .52F, 0.F, .95F);
     const Color bright{1.F, .94F, .69F, power}, edge{1.F, .76F, .35F, 0};
     for (float sign : {-1.F, 1.F}) {
@@ -291,13 +342,13 @@ void beacon(Mesh &scene, Mesh &out, Vec3 eye, float clouds, float time, float ni
     }
 
     // Light scattered by sea mist intensifies as the rotating lamp faces us.
-    const auto towards = normalized(eye - beaconPoint);
+    const auto towards = normalized(eye - lens);
     const auto right = normalized(cross(towards, up));
     const auto vertical = cross(right, towards);
     const float sweep = std::pow(std::max(0.F, dot(axis, towards)), 9.F);
     const float spread = 2.1F + 2.F * night + sweep * 2.5F;
     const Color halo{1.F, .82F, .34F, .11F + .33F * night + .42F * sweep};
-    const auto center = beaconPoint + up * .42F + towards * 2.75F;
+    const auto center = lens + up * .42F + towards * 2.75F;
     auto previous = center + right * spread;
     for (int i = 1; i <= 24; ++i) {
         const float angle = turn * (static_cast<float>(i) / 24.F);
@@ -306,7 +357,6 @@ void beacon(Mesh &scene, Mesh &out, Vec3 eye, float clouds, float time, float ni
         previous = next;
     }
 }
-} // namespace
 
 void append(Mesh &scene, Mesh &translucent, const WeatherSample &weather, Vec3 eye, Vec3 aim,
             double playSeconds, float night) {
@@ -317,6 +367,6 @@ void append(Mesh &scene, Mesh &translucent, const WeatherSample &weather, Vec3 e
     horizon(translucent);
     if (eye.y > seaLevel)
         breakers(translucent, weather, eye, aim, time, night);
-    beacon(scene, translucent, eye, weather.overcast, time, night);
+    append_beacon(scene, translucent, beaconPoint, eye, weather.overcast, time, night);
 }
 } // namespace birch_demo::gullrock

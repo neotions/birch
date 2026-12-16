@@ -616,6 +616,8 @@ inline PauseInput page_input(SettingEditor &editor, const Renderer &renderer, Wo
     if (action == resetRow) {
         editor.resetPending = true;
         editor.returnChoice = 0;
+    } else if (action == windowModeRow) {
+        return {true, SDL_SCANCODE_F10};
     } else if (action == walkingBobRow) {
         editor.open_choice(action, renderer, settings, fov);
     } else if (action >= 0) {
@@ -786,7 +788,8 @@ inline void draw_settings_rail(DrawList &ui, const Renderer &renderer, const Men
 inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::string &title,
                           std::string_view worldDate, const WorldSettings &settings,
                           const SettingEditor &editor, float fov, bool recording, unsigned markers,
-                          bool standalone = false, bool controls = false) {
+                          bool standalone = false, bool controls = false,
+                          std::string_view mouseButtonsLabel = "Warrior mouse buttons") {
     if (editor.returnChoice) {
         const auto confirm = menu_layout(renderer, 2, dialogStep);
         const int hovered = menu_hover(confirm, renderer);
@@ -851,6 +854,10 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
                                               : size_label(size.width, size.height),
         true);
     row(3, "Frame cap", "3", rate_label(settings.targets[settings.target]), true);
+    if (nav.enabled && nav.offerWindowMode)
+        row(windowModeRow, "Display mode", "F10",
+            renderer.window() && (SDL_GetWindowFlags(renderer.window()) & SDL_WINDOW_FULLSCREEN)
+                ? "Borderless" : "Windowed");
     row(4, "Render distance", "4",
         editor.field == EditField::renderDistance ? editor.input + "_"
                                                   : std::to_string(settings.renderDistance) + " m",
@@ -892,7 +899,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     row(20, standalone ? "Quit game" : "Return to Main Menu", "F8");
     row(21, nav.enabled ? "Reset all preferences" : "Reset preferences", "Del");
     if (standalone)
-        row(cavernHandednessRow, "Warrior mouse buttons", "H",
+        row(cavernHandednessRow, mouseButtonsLabel, "H",
             settings.cavernWarriorLeftHanded ? "Left-handed" : "Right-handed");
     if (standalone) row(heldDetailsRow, "Held item details", "V", settings.showHeldDetails ? "On":"Off");
     if (standalone && controls) row(controlsRow, nav.enabled ? "Key bindings" : "Controls", "K");

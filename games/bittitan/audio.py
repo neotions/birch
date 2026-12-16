@@ -40,14 +40,68 @@ class Clip:
             output.writeframes(pcm)
 
 
+def footsteps(directory):
+    # Short, filtered contacts. Vary the pressure and the delay to the scuff,
+    # keeping the falling pitch and ringing metal of the collapse out of the gait.
+    for suffix, weight, scuff in [("", 1., .025), ("2", .92, .032), ("3", 1.04, .021)]:
+        c = Clip("boot" + suffix, .14)
+        c.layer(0, .015, .49, 116 * weight, attack=.004)
+        c.layer(.002, .019, 2.5, noise=.054, attack=.004)
+        c.layer(.007, .013, .51, noise=.23, attack=.003)
+        c.layer(scuff, .018, .76, noise=.118, attack=.009)
+        c.save(directory)
+
+        c = Clip("tread" + suffix, .24)
+        c.layer(0, .035, .65, 53 * weight, attack=.008)
+        c.layer(.004, .021, .28, 91 * weight, attack=.005)
+        c.layer(.003, .032, 3.1, noise=.032, attack=.006)
+        c.layer(scuff * 1.6, .020, 1.15, noise=.073, attack=.007)
+        c.save(directory)
+
+
+def pilot_shots(directory):
+    # Short, bright attacks survive the mixer's ~3 ms voice fade-in. Keep the
+    # low punch separate from the much longer, scattered outdoor reflections.
+    for name, hz, body, air, edge, return_at in [
+        ("ar", 85, .035, .085, .71, .043),
+        ("smg", 116, .022, .049, .84, .029),
+        ("sniper", 49, .073, .215, .59, .128),
+        ("lmg", 65, .046, .114, .51, .054),
+        ("dmr", 73, .050, .134, .68, .072),
+        ("rocket", 46, .092, .171, .21, .090),
+    ]:
+        # Change the texture and timing across a burst without spending extra
+        # mixer voices or replaying a single identical sample at high cadence.
+        variants = ("", "2", "3") if name in ("ar", "smg", "lmg") else ("",)
+        for suffix in variants:
+            c = Clip(name + suffix, .17 + 4 * air)
+            pitch = hz * c.rng.uniform(.965, 1.035)
+            c.layer(0, .007, 2.3, noise=edge, attack=.0002)
+            c.layer(.003, .011, 2.9, noise=edge * .66, attack=.0003)
+            c.layer(.004, body, 1.40, pitch, pitch * .8)
+            c.layer(.006, body * .57, .74, pitch * 2.12, 84)
+            c.layer(.004, body * .96, 5.1, noise=.081)
+            c.layer(.009, body * .71, 2.0, noise=edge * .37)
+            c.layer(.012, .008, .48, 520 + pitch * 2, 70)
+            # Two hard mechanical contacts, then a much darker wash.
+            at = return_at * c.rng.uniform(.94, 1.06)
+            c.layer(at, .009, .86, noise=.62, attack=.0003)
+            c.layer(at + .002, .008, .21, 930 + pitch * 4)
+            c.layer(at + .011, .006, .58, noise=.37)
+            c.layer(.018, air, 2.7, noise=.035, attack=.014)
+            for delay, gain in ((.033, 1.15), (.078, .82), (.141, .53)):
+                c.layer(delay * c.rng.uniform(.9, 1.1), air * .64, gain,
+                        noise=edge * .22, attack=.003)
+            c.save(directory)
+
+
 def render(directory):
     directory.mkdir(parents=True, exist_ok=True)
-    # Initial crack, chamber resonance, mechanical return and two diffuse reflections.
+    pilot_shots(directory)
+    footsteps(directory)
     for name, pitch, tail, grit in [
-        ("ar", 95, .055, .69), ("smg", 151, .035, .79), ("sniper", 53, .113, .91),
-        ("lmg", 68, .061, .46), ("dmr", 82, .084, .84), ("rocket", 57, .145, .12),
         ("wisp", 188, .048, .32), ("rivet", 74, .078, .46), ("bastion", 46, .14, .23),
-        ("kestrel", 125, .06, .55), ("incoming", 138, .08, .38),
+        ("kestrel", 72, .092, .39), ("incoming", 138, .08, .38),
     ]:
         c = Clip(name, .18 + 4 * tail)
         c.layer(0, .011, 1.85, noise=grit)
@@ -62,7 +116,7 @@ def render(directory):
 
     for name, pitch, length, grit in [
         ("rupture", 41, .201, .09), ("armor", 116, .064, .32),
-        ("stomp", 56, .097, .12), ("boot", 124, .034, .29),
+        ("stomp", 56, .097, .12),
     ]:
         c = Clip(name, 5 * length)
         c.layer(0, length, .88, pitch, 106)
@@ -74,6 +128,20 @@ def render(directory):
         if name == "stomp":
             c.layer(.102, .032, .19, 321, 90)
         c.save(directory)
+
+    # Short pneumatic shove for walkers and a double pressure wave with a low rolling tail.
+    c = Clip("lurch", .42)
+    c.layer(0, .042, .76, 110, 173)
+    c.layer(0, .089, 2.8, noise=.31, attack=.008)
+    c.layer(.045, .081, .35, 320, -202, attack=.026)
+    c.save(directory)
+    c = Clip("boom", 1.24)
+    for delay, gain in [(0, 1.), (.082, .72)]:
+        c.layer(delay, .023, gain * 2.2, noise=.53)
+        c.layer(delay, .16, gain, 47, 127)
+    c.layer(.04, .26, 3.8, noise=.088, attack=.044)
+    c.layer(.08, .27, .38, 78, -33, attack=.08)
+    c.save(directory)
 
     # Pawl strike and a rising whirr as the cable takes load.
     c = Clip("winch", .48)

@@ -56,7 +56,7 @@ class FieldBag final : public birch::app::GameBag {
     std::optional<ClassEquipmentBagView> equipment;
     int lastBag{},lastJournal{};
     int focus{}, dragged=-1, target=-1, tracked=-1, discardPending=-1;
-    bool shield{}, initialized{}, hasMagicWand{};
+    bool shield{}, initialized{}, hasMagicWand{}, strange{};
     float scale=1,x{},y{};
     std::function<void(BagIntent,unsigned)> send;
     void goal(journal_ui::Quest quest,bool known,bool done,journal_ui::Entry entry) {
@@ -143,7 +143,7 @@ class FieldBag final : public birch::app::GameBag {
         else if (i >= gearSlots)
             brook::draw_supply_icon(ui, static_cast<brook::Supply>(i - gearSlots), u, v, size);
         else
-            portraits::draw(ui,static_cast<unsigned>(i),u+size*.5F,v+size*.5F,size,hasMagicWand);
+            portraits::draw(ui,static_cast<unsigned>(i),u+size*.5F,v+size*.5F,size,hasMagicWand,strange);
     }
     void remember_focus() {
         if (page==bag) lastBag=focus;
@@ -154,6 +154,7 @@ class FieldBag final : public birch::app::GameBag {
         page=stats;focus=0;dragged=target=discardPending=-1;
     }
   public:
+    void set_strange_appearance(bool enabled) { strange = enabled; }
     using Quest=journal_ui::Quest;
     void journal_keys(SDL_Scancode interactKey,SDL_Scancode journalKey) {
         interactBinding=interactKey;
@@ -236,7 +237,9 @@ class FieldBag final : public birch::app::GameBag {
         goal(Quest::knockwater,underground||cave.openings||cave.cleared,cave.complete,
              journal_ui::passage(cave,counts[5]!=0));
         goal(Quest::fishery,p.fisheryAccepted||cave.fishery||supper,supper,journal_ui::fishery(cave,supper));
-        goal(Quest::hart,cave.phase||cave.complete||(cave.openings&8),cave.complete,journal_ui::hunt(cave,p.saved));
+        const bool crossed = p.saved.unlocks & Rewards::crossedUpfall;
+        goal(Quest::hart,crossed||cave.phase||cave.complete||(cave.openings&8),
+             cave.complete||(crossed&&!cave.phase),journal_ui::hunt(cave,p.saved));
         goal(Quest::flecks,p.saved.unlocks&Rewards::touchedRail,p.saved.unlocks&Rewards::turnedRail,
              journal_ui::iron(p.saved));
         if (page!=stats && !available(focus)) {
@@ -423,7 +426,10 @@ class FieldBag final : public birch::app::GameBag {
         const auto now=character.now();
         const auto identity=equipment?static_cast<unsigned>(equipment->discipline)-1U:0U;
         const Color accent=equipment?portraits::classColors[identity]:mint;
-        const auto item_name=[&](unsigned id) {return id==0 && hasMagicWand?"Magic Wand":labels.at(id);};
+        const auto item_name=[&](unsigned id) -> std::string_view {
+            if (const auto *look = strange ? strange_look(id) : nullptr) return look->name;
+            return id==0 && hasMagicWand?"Magic Wand":labels.at(id);
+        };
         ui::hud_card(ui,x,y,720*scale,516*scale);
         const auto tab=[&](float a,float w,std::string_view title,Page value,ui::UiIcon symbol) {
             if(page==value) box(a,13,w,38,selected);

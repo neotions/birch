@@ -23,6 +23,7 @@ const loopback = "127.0.0.1"
 const playerLimit = 5
 
 type hostConfig struct {
+	timeOfDay              string
 	runtime                runtimeConfig
 	bind, advertise, allow netip.Addr
 	port                   uint16
@@ -253,6 +254,9 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	childCtx, abort := context.WithCancel(context.Background())
 	defer abort()
 	cmd := exec.CommandContext(childCtx, hostPath, "--account-pipe")
+	if !persistentCharacters && cfg.timeOfDay != "" {
+		cmd.Args = append(cmd.Args, "--time", cfg.timeOfDay)
+	}
 	separateCampaign(cmd)
 	if cfg.runtime.active() {
 		cmd.Args = append(cmd.Args, "--runtime-stats")
@@ -268,7 +272,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		return errors.New("Could not launch the native Dangerous Cavern host beside the account service.")
+		return errors.New("Could not launch the native " + gameTitle + " host beside the account service.")
 	}
 	// Read all queued progress before Wait closes the pipe. Closing stdin
 	// also ends the campaign if the service is forcibly terminated.
@@ -283,7 +287,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	if err != nil || !ok || parseErr != nil || num == 0 {
 		abort()
 		_ = cmd.Wait()
-		return errors.New("The private campaign could not load both worlds.")
+		return errors.New("The private " + gameTitle + " host could not load the world.")
 	}
 	game := newCampaign(in, &profileStore{dir: cfg.profileDir, clientID: cfg.discord.clientID})
 	game.runtime, err = startRecorder(cfg.runtime, cfg.profileDir)
@@ -313,8 +317,12 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	h := accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}
 	h.issueVerified = game.issueVerified
 	if cfg.serverKey != nil {
-		fmt.Fprintf(output, "Dangerous Cavern multiplayer ready on TCP %d. Discord required. Five player slots.\n", p.address.Port())
-		fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
+		fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
+		if persistentCharacters {
+			fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
+		} else {
+			fmt.Fprintf(output, "Cinder Harbor (%s) runs until you press Ctrl+C. Scores last for the session.\n", cfg.timeOfDay)
+		}
 	} else {
 		fmt.Fprintf(output, "Dangerous Cavern account host listening=%s invite=%s\nlocal_invite=%s\n", p.address, p.invite(cfg.advertise)+cfg.loginHint(), p.invite(cfg.bind)+cfg.loginHint())
 		fmt.Fprintln(output, "Send only the first invite privately. Press Ctrl+C to end the campaign.")

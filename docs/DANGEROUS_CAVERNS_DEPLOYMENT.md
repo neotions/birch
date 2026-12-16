@@ -2,6 +2,16 @@
 
 Publish Dangerous Cavern through Butler on the existing [Dangerous Cavern project](https://neotions.itch.io/dangerous-cavern). Use **neotions/dangerous-cavern:windows** for the client. The Windows app updates from that channel. The native host and private data stay on the server PC. Screenshots belong in the itch page editor and are a separate deliverable.
 
+## From Ice to Sea on December 16, 2026
+
+[Windows build 2733149](../artifacts/dc051/itch-deploy/status.log) replaced 2701248 on upload 21326099. Dangerous Cavern 0.5.1 runs on Birch 0.7.1 with Brook 16 and Knockwater 6. The patch was 18.20 MiB. The [client ZIP](../artifacts/itch/Dangerous-Cavern-0.5.1-windows-x64.zip) has SHA-256 `8656fe337331cfb62462562a5786c7d455037eba1786601a30d55072783b6c0d`.
+
+- [The downloaded client](../artifacts/dc051/itch-deploy/verification.log) matched all 79 public files by path and SHA-256. It rendered the arrival, Gullrock approach, Snowcap, Dungeon Test at the Upfall, the Strange Dimension, both loading cards, version warning and title.
+- All 195 game tests passed before the hitbox update. The revised build passed 62 distinct focused game tests and 58 network tests. The account service ran the separate packaged save and restart fixture. The Windows symlink subtest was skipped. The 25% increase applies to enemy damage regions for player attacks. Armor, player hitboxes and movement are unchanged.
+- Verified the 75-file [previous installation](../artifacts/dc051/itch-deploy/previous-install/) and all 12 original private files before the switch. The private rollback copy is a ZIP protected with Windows DPAPI for the current user, stored in the ignored local profile outside the upload directory. All 81 files at the firewall-approved installation matched the server stage. Both server executables reported 0.5.1.
+- The staged host passed [two loopback starts](../artifacts/dc051/itch-deploy/loopback-restart/result.log) with an isolated test profile. The downloaded helper reported ONLINE at 0/5 on both starts. The previous 0.4.8.1 helper reported MISMATCH with 0.5.1.
+- The host was offline before deployment. Startup from the build session failed at the private account directory lock. The [downloaded helper](../artifacts/dc051/itch-deploy/host-status.log) reported OFFLINE. Run [Start-DC-Server.cmd](../artifacts/dc051/itch-deploy/Start-DC-Server.cmd) from the original Windows account to verify a private sibling backup and start the dashboard. Check for ONLINE with the downloaded helper before announcing availability.
+
 ## 0.4.8.1 server monitor update on December 13, 2026
 
 [Butler build 2701248](../artifacts/dc0481/runtime-deploy/status.log) replaced 2700842 on Windows upload 21326099. The 6.47 MiB patch updates the account helper. The game and protocol stay at 0.4.8.1 with Birch 0.6.8. The [runtime client ZIP](../artifacts/itch/Dangerous-Cavern-0.4.8.1-windows-x64-runtime.zip) has SHA-256 `768213717944480994451a33f2be55fafb5a1ca54c13dd8f60e352849c9198cc`.
@@ -84,7 +94,7 @@ $butler = 'C:\Tools\butler\butler.exe'
 $cmake = '.tools/python/cmake/data/bin/cmake.exe'
 $build = 'build/windows-release'
 $release = "$build/Release"
-$version = '0.4.8.1'
+$version = '0.5.1'
 $label = $version
 $target = 'neotions/dangerous-cavern:windows'
 $client = "$PWD/artifacts/itch/Dangerous-Cavern-$version-windows-x64"

@@ -510,8 +510,11 @@ struct StandaloneSession {
     bool roundedBars{};
     GraphicsProfile gameGraphics{};
     std::optional<GraphicsProfile> zoneGraphics{};
+    DistantLod distantLod{DistantLod::fine};
+    std::span<const DistantStructure> distantStructures{};
     float minimapSpanScale{1.F}; // Multiplier on visible terrain width, independent of HUD size.
-    std::function<void(DrawList &, const WorldPlay &, const WeatherSample &, Vec3, Vec3)> drawWeather{};
+    std::function<void(DrawList &, const WorldPlay &, const WeatherSample &, Vec3, Vec3, std::vector<DrawVertex> &, float)> drawWeather{};
+    std::function<void(SoundSnapshot &, const WeatherSample &, const ColumnRuntime &)> weatherAudio{};
 };
 
 void print_audio_stats(const AudioMixer &mix);

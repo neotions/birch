@@ -14,7 +14,7 @@ class DiscordPresence final : public ActivitySink {
     AccountProcess process_;
     std::optional<CavernActivity> sent_;
     Clock::time_point next_{};
-    bool enabled_{}, realmAccess_{};
+    bool enabled_{};
 
   public:
     explicit DiscordPresence(const std::filesystem::path &profile)
@@ -25,17 +25,7 @@ class DiscordPresence final : public ActivitySink {
     [[nodiscard]] bool enabled() const noexcept {
         return enabled_;
     }
-    // This opt-in desktop signal is local to solo play. The account host
-    // makes its own decision from the verified provider response.
-    bool solo_realm_access() {
-        if (!enabled_ || !process_.running()) return false;
-        std::string error;
-        while (const auto line = process_.read_line(error))
-            realmAccess_ = *line == "REALM 1";
-        return error.empty() && realmAccess_;
-    }
     void toggle() {
-        realmAccess_ = false;
         enabled_ = !enabled_;
         if (!enabled_)
             process_.stop();
@@ -56,7 +46,6 @@ class DiscordPresence final : public ActivitySink {
             return;
         next_ = now + std::chrono::seconds(1);
         if (!process_.running()) {
-            realmAccess_ = false;
             process_.stop();
             sent_.reset();
             if (!process_.launch(AccountProcess::Command::presence)) {

@@ -18,6 +18,16 @@ import (
 
 const sampleFields = "7200 215 241 1 1 2 3 4 31 4 1 42 40 2 1 99"
 
+func TestLaunchTime(t *testing.T) {
+	for _, mode := range []string{"day", "night", "cycle", "midday", ""} {
+		err := multiplayerCommand(context.Background(), []string{"server", "--config", filepath.Join(t.TempDir(), "missing.json"), "--time", mode})
+		valid := !persistentCharacters && (mode == "day" || mode == "night" || mode == "cycle")
+		if err == nil || errors.Is(err, errServerConfig) != valid {
+			t.Fatalf("unexpected launch option result for %q: %v", mode, err)
+		}
+	}
+}
+
 func TestRuntimeWire(t *testing.T) {
 	p, ok := parseRuntime(sampleFields)
 	if !ok || p.Ticks != 7200 || p.P99 != 241 || p.Confirm != 99 || p.Openings != 31 || p.Replayed != 1 || p.Cave != 2 {
@@ -46,14 +56,22 @@ func TestRuntimePrivatePipe(t *testing.T) {
 	}
 	game.runtime = r
 	r.send("started", 0, nil)
-	events := "ONLINE 3\nTICKET private-test-ticket\nRUNTIME malformed\nSAVE " + discordTestUser + " 2 83.375 0 0 0 0\nRUNTIME " + sampleFields + "\nONLINE 0\nSTOPPED\n"
+	events := "ONLINE 3\nTICKET private-test-ticket\nRUNTIME malformed\n"
+	var saves uint64
+	if persistentCharacters {
+		events += "SAVE " + discordTestUser + " 2 83.375 0 0 0 0\n"
+		saves = 1
+	}
+	events += "RUNTIME " + sampleFields + "\nONLINE 0\nSTOPPED\n"
 	err = game.readEvents(bufio.NewReader(strings.NewReader(events)))
 	r.send("stopped", 0, nil)
 	r.close()
 	if err != io.EOF || !game.stopped.Load() || <-game.replies != "TICKET private-test-ticket" {
 		t.Fatal(err)
 	}
-	expectProfile(t, store, discordTestUser, profile{Class: 2, XP: 83.375})
+	if persistentCharacters {
+		expectProfile(t, store, discordTestUser, profile{Class: 2, XP: 83.375})
+	}
 	for _, name := range []string{"server.log", "trace.jsonl"} {
 		path := filepath.Join(store.dir, "runtime", name)
 		data, err := os.ReadFile(path)
@@ -66,7 +84,7 @@ func TestRuntimePrivatePipe(t *testing.T) {
 			}
 		}
 		h, err := runtimeTail(path)
-		if err != nil || h.last.Event != "stopped" || h.last.Saves != 1 || h.last.Dropped != 1 || len(h.samples) != 1 || h.samples[0].Openings != 31 || h.samples[0].Online != 3 || h.sparse != (name == "server.log") {
+		if err != nil || h.last.Event != "stopped" || h.last.Saves != saves || h.last.Dropped != 1 || len(h.samples) != 1 || h.samples[0].Openings != 31 || h.samples[0].Online != 3 || h.sparse != (name == "server.log") {
 			t.Fatalf("%s: %+v %v", name, h, err)
 		}
 		if bytes.Count(data, []byte("\n")) != 5 {
@@ -187,7 +205,11 @@ func TestMonitorTableAndHistory(t *testing.T) {
 			}
 		}
 		table := strings.Join(lines, "\n")
-		if w >= 65 && (!strings.Contains(table, "Defeated") || !strings.Contains(table, "● Portal") || !strings.Contains(table, "0.241 ms")) {
+		world := strings.Contains(table, "Defeated") && strings.Contains(table, "● Portal")
+		if !persistentCharacters {
+			world = strings.Contains(table, "Cinder Harbor") && !strings.Contains(table, "Portal")
+		}
+		if w >= 65 && (!world || !strings.Contains(table, "0.241 ms")) {
 			t.Fatal(table)
 		}
 	}

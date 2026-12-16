@@ -171,6 +171,58 @@ inline void strut(DrawList &out, Vec3 a, Vec3 b, float width, float thickness, C
         v.normal = orient(v.normal);
     }
 }
+namespace split_stone {
+inline constexpr Color stone{.17F,.14F,.32F,1}, facet{.32F,.28F,.54F,1},
+    seam{.78F,.49F,1.F,1}, core{.95F,.82F,1.F,1}, plum{.39F,.19F,.38F,1}, band{.22F,.91F,.84F,1};
+inline constexpr std::array grip{
+    Part{{0,0,0},{.051F,.24F,.054F},plum},
+    Part{{0,-.105F,0},{.062F,.029F,.064F},band},
+    Part{{0,.101F,0},{.062F,.024F,.064F},band}};
+inline constexpr std::array fork{
+    Part{{0,.19F,0},{.049F,.15F,.05F},stone},
+    Part{{0,.26F,0},{.085F,.045F,.064F},facet},
+    Part{{0,.288F,0},{.136F,.022F,.057F},seam},
+    Part{{0,.309F,0},{.19F,.03F,.062F},stone},
+    Part{{-.076F,.35F,0},{.038F,.06F,.05F},facet},
+    Part{{.076F,.35F,0},{.038F,.06F,.05F},facet},
+    Part{{0,.469F,0},{.041F,.155F,.041F},seam,core},
+    Part{{0,.469F,0},{.079F,.103F,.079F},facet,seam},
+    Part{{0,.469F,0},{.115F,.046F,.095F},seam,core},
+    Part{{0,.469F,0},{.046F,.061F,.11F},core}};
+// Seven strips cross both seams at staggered heights to form diagonal cuts.
+inline constexpr auto blade = [] {
+    std::array<Part, 4 + 7 * 5> p{};
+    p[0] = {{0,-.137F,0},{.076F,.042F,.075F},stone};
+    p[1] = {{0,.143F,0},{.273F,.047F,.073F},facet};
+    p[2] = {{0,.171F,0},{.213F,.016F,.064F},seam,core};
+    p[3] = {{0,.138F,0},{.069F,.07F,.086F},band};
+    std::size_t n = 4;
+    for (int i=-3; i<=3; ++i) {
+        const int k = i < 0 ? -i : i;
+        const float a=.34F+.018F*i, b=.54F+.018F*i;
+        const float top=.77F-.043F*k, depth=.054F-.009F*k;
+        const auto ink = k==3 || i==0 ? facet : stone;
+        auto strip = [&](float lo, float hi, Color tint, Color hot) {
+            p[n++] = {{.023F*i,(lo+hi)*.5F,0},{.023F,hi-lo,depth},tint,hot};
+        };
+        strip(.179F,a,ink,ink);
+        strip(a,a+.018F,seam,core);
+        strip(a+.018F,b,ink,ink);
+        strip(b,b+.018F,seam,core);
+        strip(b+.018F,top,ink,ink);
+    }
+    return p;
+}();
+inline constexpr std::array limb{
+    StaveJoint{.164F,.045F,.008F,.058F,stone},
+    StaveJoint{.186F,.066F,.013F,.052F,seam},
+    StaveJoint{.276F,.083F,.025F,.056F,facet},
+    StaveJoint{.362F,.021F,.042F,.048F,stone},
+    StaveJoint{.378F,.003F,.045F,.045F,seam},
+    StaveJoint{.458F,-.103F,.066F,.04F,facet},
+    StaveJoint{.51F,-.087F,.077F,.029F,stone},
+    StaveJoint{.528F,-.082F,.081F,.027F,seam}};
+} // namespace split_stone
 inline std::span<const Part> parts(DangerousItem kind) noexcept {
     switch (kind) {
     case DangerousItem::wand: return wand;
@@ -235,6 +287,7 @@ inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
             }
         }
     };
+    const bool split = pose.silhouette == birch_demo::HeldSilhouette::splitStone;
     const bool magic = pose.silhouette == birch_demo::HeldSilhouette::prismatic;
     const bool crystal = wandCorona && pose.kind == DangerousItem::wand;
     const auto tint = magic ? Color{.52F,.42F,1.F,1.F} : pose.accent.value_or(Color{.68F,.32F,1.F,1.F});
@@ -258,7 +311,15 @@ inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
                 halo({0.F,.18F + i*.068F,0.F}, {1.F,.62F,.14F,1.F}, strength);
         }
     }
-    const std::span<const Part> model = magic ? std::span<const Part>(prism)
+    if (split) {
+        for (const auto &part : split_stone::grip)
+            scratch.box(part.center - part.size * .5F, part.size, part.cold);
+    }
+    const std::span<const Part> model = split
+        ? (pose.kind == DangerousItem::sword ? std::span<const Part>(split_stone::blade)
+           : pose.kind == DangerousItem::wand ? std::span<const Part>(split_stone::fork)
+                                              : std::span<const Part>{})
+        : magic ? std::span<const Part>(prism)
         : tallBow ? std::span<const Part>(longbowGrip)
         : curvedBlade ? std::span<const Part>(scimitar) : parts(pose.kind);
     // Held geometry already uses the unlit foreground pass. Animate blade color
@@ -267,7 +328,7 @@ inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
         ? std::clamp(powerStrikeGlow, 0.F, 1.F) : pose.glow;
     for (std::size_t n = 0; n < model.size(); ++n) {
         auto part = model[n];
-        if (crystal && n == (magic ? 3U : 4U)) luminousStart = scratch.vertices.size();
+        if (crystal && n == (split ? 6U : magic ? 3U : 4U)) luminousStart = scratch.vertices.size();
         if (magic && n >= 2U) {
             const float wave = .5F + .5F * std::cos(2.F * std::numbers::pi_v<float> *
                 (pose.prismPhase - .11F * static_cast<float>(n)));
@@ -295,7 +356,7 @@ inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
             size.z *= spread;
         }
         auto ink = color(part, glow);
-        if (crystal && !magic && n >= 2U) {
+        if (crystal && !magic && !split && n >= 2U) {
             // The missile has a near-white core inside a saturated rim.
             // Keep the shaft darker so even a lit wand reads as separate pieces.
             const float core = n == 4U ? .86F : .97F;
@@ -307,15 +368,17 @@ inline void draw_held_dangerous_item(DrawList &foreground, DrawList &scratch,
         scratch.box(part.center - size * .5F, size, ink);
     }
     if (pose.kind == DangerousItem::bow) {
-        const auto string = arrowGlow.value_or(Color{.83F,.74F,.57F,1.F});
+        const auto string = arrowGlow.value_or(split ? split_stone::core : Color{.83F,.74F,.57F,1.F});
         const bool nocked = pose.bowDraw > .03F && pose.bowNocked;
         const Vec3 nock{nocked ? -.039F : 0.F,.035F,(tallBow ? -.124F : -.107F)-.26F*pose.bowDraw};
         if (arrowGlow) halo(nock,*arrowGlow,.53F);
         for (float sign : {-1.F,1.F}) {
             Vec3 end{0, sign * .454F, -.107F};
-            if (tallBow) {
-                end = {0, sign * .17F, .01F};
-                for (const auto &joint : stave) {
+            if (tallBow || split) {
+                end = split ? Vec3{0, sign * .115F, 0} : Vec3{0, sign * .17F, .01F};
+                const auto joints = split ? std::span<const StaveJoint>(split_stone::limb)
+                                          : std::span<const StaveJoint>(stave);
+                for (const auto &joint : joints) {
                     const float flex = joint.flex * pose.bowDraw;
                     const Vec3 next{0, sign * (joint.height - flex * .44F), joint.depth - flex};
                     strut(scratch, end, next, joint.width, joint.width * 1.3F, joint.tint);

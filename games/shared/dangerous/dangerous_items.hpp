@@ -332,7 +332,13 @@ inline std::vector<PointHit> blade_contacts(const ColumnRuntime &terrain, Vec3 o
 
 // Variants inherit their base item's behavior unless they opt into a timing
 // or attack override. A silhouette selects presentation only.
-enum class HeldSilhouette { standard, scimitar, longbow, prismatic };
+enum class HeldSilhouette { standard, scimitar, longbow, prismatic, splitStone };
+
+struct HeldAppearance {
+    DangerousItem item;
+    std::string_view name;
+    HeldSilhouette silhouette;
+};
 inline constexpr std::array prismColors{
     Color{.36F,.21F,.68F,1.F}, Color{.54F,.34F,.95F,1.F}, Color{.53F,.48F,1.F,1.F},
     Color{.40F,.63F,1.F,1.F}, Color{.42F,.87F,1.F,1.F}, Color{.77F,.95F,1.F,1.F}};
@@ -563,6 +569,8 @@ class DangerousItems {
         std::function<bool(const PointHit &, Vec3)> onBlocked;
         std::shared_ptr<DamageBoost> localBoost;
         std::function<void(EntityHandle, std::string_view, const PointHit &, Vec3)> onVariantContact;
+        // Select on release. A projectile keeps this query for its entire flight.
+        std::function<Targets(EntityHandle)> attackTargets;
     };
     using WandContact = std::function<void(const PointHit &, Vec3, Color, GrowthTick)>;
     // Narrow game-supplied wand-cast policy. Games that gate or charge wand casts
@@ -652,6 +660,8 @@ class DangerousItems {
                 return;
             const auto amount = state->boost->remaining(play.time())
                 ? dangerous_item_detail::damageBoostMultiplier : 1.F;
+            const auto query = actors.attackTargets ? actors.attackTargets(event.actor) : Targets{};
+            const auto &attackTargets = query ? query : targets;
             std::vector<PointHit> contacts;
             if (kind == DangerousItem::sword) {
                 if (!event.aim)
@@ -661,11 +671,11 @@ class DangerousItems {
                 const auto origin = event.aim->origin;
                 const auto direction = state->swordAim.value_or(event.aim->direction);
                 const float reach = dangerous_item_detail::swordReach * (variant ? variant->rangeScale : 1.F);
-                const auto boxes = targets ? targets() : std::span<const HitBox>{};
+                const auto boxes = attackTargets ? attackTargets() : std::span<const HitBox>{};
                 contacts = dangerous_item_detail::blade_contacts(play.terrain(), origin, direction, reach,
                     variant && variant->sweepingSlash && event.action == WorldItemAction::primary, boxes, event.actor);
             }
-            out.emplace_back([state, &play, event, kind, amount, contacts=std::move(contacts), targets, modify, actors, alternateWeapons,
+            out.emplace_back([state, &play, event, kind, amount, contacts=std::move(contacts), targets=attackTargets, modify, actors, alternateWeapons,
                               variant, wandContact, wandCastPolicy](EntityRegistry &write) {
                 // Validate-on-commit: a game policy may reject a wand cast if resources
                 // changed during the windup (e.g. an instant ability spent Mana).
@@ -802,11 +812,17 @@ class DangerousItems {
             return variant->base;
         return at_slot(slot);
     }
+    // Session-local cosmetics preserve the owned definition and all action requests.
+    void set_appearance(HeldAppearance look) {
+        appearances_.at(static_cast<std::size_t>(look.item)) = {std::string(look.name), look.silhouette};
+    }
     [[nodiscard]] std::string_view slot_name(std::size_t slot) const noexcept {
         if (const auto variant = slot_variant(slot))
             return variant->name;
         const auto kind = at_slot(slot);
-        return kind ? dangerous_item_name(*kind, alternateWeapons_) : std::string_view{};
+        if (!kind) return {};
+        const auto &look = appearances_[static_cast<std::size_t>(*kind)];
+        return look.name.empty() ? dangerous_item_name(*kind, alternateWeapons_) : std::string_view{look.name};
     }
     [[nodiscard]] std::optional<ItemUseRequest> request_for_slot(const WorldPlay &play, std::size_t slot) const noexcept {
         return request_for_slot(play, play.player_handle(), slot);
@@ -893,7 +909,7 @@ class DangerousItems {
             .accent = slot_variant(selectedSlot) ? std::optional{slot_variant(selectedSlot)->accent}
                                                  : std::nullopt,
             .silhouette = slot_variant(selectedSlot) ? slot_variant(selectedSlot)->silhouette
-                                                     : HeldSilhouette::standard};
+                                                     : appearances_[static_cast<std::size_t>(*kind)].silhouette};
         if (const auto cast = play.item_cast(); active && cast && cast->item == active->item)
             clock.cast = HeldItemClock::Cast{play.time() - cast->started, cast->completes - cast->started};
         if (last)
@@ -941,6 +957,8 @@ class DangerousItems {
     std::shared_ptr<State> state_;
     std::shared_ptr<RemoteStates> remoteStates_;
     std::vector<DangerousWeaponVariant> variants_;
+    struct Appearance { std::string name; HeldSilhouette silhouette{}; };
+    std::array<Appearance, dangerousItemSpecs.size()> appearances_{};
     bool alternateWeapons_{};
     std::uint64_t seen_{};
     double seconds_{2.0};

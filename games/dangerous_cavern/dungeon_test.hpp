@@ -28,9 +28,21 @@ inline constexpr auto weapons = [] {
 
 struct Options {
     bool portal{};
+    bool strange{true};
+    void apply_appearance(birch_demo::DangerousItems &items) const {
+        if (strange)
+            for (const auto &look : strangeSet)
+                items.set_appearance(look);
+    }
     std::array<bool, weapons.size()> selected{};
     constexpr Options() {
         selected.fill(true);
+    }
+
+    void select_strange_only() {
+        strange = true;
+        for (std::size_t i = 0; i < weapons.size(); ++i)
+            selected[i] = strange_look(weapons[i].slot) != nullptr;
     }
 
     bool all() const {

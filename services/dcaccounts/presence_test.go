@@ -85,14 +85,15 @@ func readyDiscord(t *testing.T, pipe net.Conn) {
 	}
 }
 
-func TestSoloPreviewFollowsDesktopUserAndDisconnect(t *testing.T) {
+func TestActivityIsIndependentOfDesktopUser(t *testing.T) {
 	for _, name := range []string{"neotions", "visitor", ""} {
 		client, peer := net.Pipe()
-		access := make(chan bool, 3)
+		done := make(chan struct{})
 		current := activity{"Birch Brook", "Solo", 0}
-		go discordSession(t.Context(), client, nil, &current, 42, 123, time.Second, func(v bool) {
-			access <- v
-		})
+		go func() {
+			defer close(done)
+			discordSession(t.Context(), client, nil, &current, 42, 123, time.Second)
+		}()
 		peer.SetDeadline(time.Now().Add(3 * time.Second))
 		if _, err := readRPC(peer); err != nil {
 			t.Fatal(err)
@@ -105,14 +106,8 @@ func TestSoloPreviewFollowsDesktopUserAndDisconnect(t *testing.T) {
 		}
 		waitActivity(t, peer, "Birch Brook", "Solo", 0)
 		peer.Close()
-		if <-access != (name == "neotions") {
-			t.Fatal("unexpected solo access")
-		}
 		select {
-		case enabled := <-access:
-			if enabled {
-				t.Fatal("preview survived disconnect")
-			}
+		case <-done:
 		case <-time.After(3 * time.Second):
 			t.Fatal("desktop disconnect was not observed")
 		}
@@ -141,7 +136,7 @@ func TestPresenceRetryActivityCoalescingReconnectionAndClear(t *testing.T) {
 				return second
 			}
 			return nil
-		}, 5*time.Millisecond, 100*time.Millisecond, func(bool) {})
+		}, 5*time.Millisecond, 100*time.Millisecond)
 	}()
 
 	io.WriteString(input, "42\tBirch Brook\tSolo\t0\n")

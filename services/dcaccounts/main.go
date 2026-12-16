@@ -1,5 +1,4 @@
-// Command dangerous_cavern_accounts runs for one hosted campaign or one
-// joined client. The host saves class and XP. OAuth tokens stay in memory.
+// One account helper runs per hosted game or joined client. OAuth tokens stay in memory.
 package main
 
 import (
@@ -32,7 +31,7 @@ func parseHost(args []string) (hostConfig, error) {
 	bind := f.String("bind", loopback, "IPv4 interface")
 	advertised := f.String("advertise", "", "friend-facing IPv4")
 	allow := f.String("allow", "", "optional friend's IPv4")
-	port := f.Uint("port", 38120, "TCP port")
+	port := f.Uint("port", defaultPort, "TCP port")
 	applicationID := os.Getenv("BIRCH_DISCORD_CLIENT_ID")
 	if applicationID == "" {
 		applicationID = defaultDiscordID
@@ -61,7 +60,7 @@ func parseHost(args []string) (hostConfig, error) {
 		if err != nil {
 			return c, errors.New("Choose a private account folder with --profile-dir.")
 		}
-		c.profileDir = filepath.Join(root, "Birch", "DangerousCavern", "Server")
+		c.profileDir = filepath.Join(root, "Birch", gameFolder, "Server")
 	}
 	c.port = uint16(*port)
 	return c, nil
@@ -242,7 +241,7 @@ func main() {
 		fmt.Println(serverStatus(ctx, client))
 		return
 	}
-	if len(args) == 1 && args[0] == "presence" {
+	if persistentCharacters && len(args) == 1 && args[0] == "presence" {
 		runPresence(ctx, os.Stdin)
 		return
 	}
@@ -258,12 +257,16 @@ func main() {
 		return
 	}
 	if len(args) == 0 || args[0] == "--help" || (len(args) == 2 && args[1] == "--help") {
-		fmt.Println("Dangerous Cavern multiplayer")
-		fmt.Println("dangerous_cavern_accounts server [--headless | --headed] [--log] [--trace] [--profile-dir DIR] [--config FILE]")
-		fmt.Println("dangerous_cavern_accounts monitor [--profile-dir DIR | --follow FILE] [--once] [--plain]")
+		fmt.Println(gameTitle + " multiplayer")
+		fmt.Println(gameExecutable + "_accounts setup [--address HOST:PORT] [--profile-dir DIR] [--config FILE]")
+		fmt.Println(gameExecutable + "_accounts server [--headless | --headed] [--log] [--trace] [--profile-dir DIR] [--config FILE]")
+		if !persistentCharacters {
+			fmt.Println("Set Cinder Harbor lighting with server --time day|night|cycle. Default is day.")
+		}
+		fmt.Println(gameExecutable + "_accounts monitor [--profile-dir DIR | --follow FILE] [--once] [--plain]")
 		fmt.Println("Headless by default. --log records changes. --trace writes one sample per second to runtime/trace.jsonl.")
 		fmt.Println("Ctrl+C stops a server. Ctrl+C in a separate monitor only closes the display.")
-		fmt.Println("See the hosting guide for setup, TCP 38120, Discord and server saves.")
+		fmt.Printf("See the hosting guide for setup, TCP %d and Discord.\n", defaultPort)
 		return
 	}
 	if args[0] == "monitor" || args[0] == "server" || args[0] == "setup" {
@@ -279,7 +282,7 @@ func main() {
 		}
 		return
 	}
-	if args[0] != "host" {
+	if args[0] != "host" || !persistentCharacters {
 		fmt.Fprintln(os.Stderr, "Expected server. See --help.")
 		os.Exit(2)
 	}

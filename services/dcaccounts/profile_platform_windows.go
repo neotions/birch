@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-const nativeHostExecutable = "dangerous_cavern_host.exe"
+const nativeHostExecutable = gameExecutable + "_host.exe"
 
 func lockProfileDir(path string) (func(), error) {
 	if path == "" || os.MkdirAll(path, 0700) != nil {

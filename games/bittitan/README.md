@@ -1,8 +1,14 @@
-# BitTitan 0.7.2 on Birch 0.7.0
+# BitTitan 0.8.1 on Birch 0.7.1
 
-Launch `build/windows-release/Release/bittitan.exe` and choose **Multiplayer / Cinder Basin**. Sunspire assault and Pilot's Gauntlet remain separate solo modes. Leaving multiplayer returns to the solo menu and preserves your paused run.
+Launch `bittitan.exe`, press **Esc** and choose **Explore Cinder Harbor** to start a private city on this PC. Choose **Day**, **Night** or **Day / night cycle** before launch. For a LAN session or a dedicated server, choose **Multiplayer / Cinder Harbor**. Sunspire assault and Pilot's Gauntlet remain separate solo modes. Leaving multiplayer returns to the solo menu and preserves your paused run.
 
 ## Play together
+
+Use matching 0.8.1 clients and host. The old Cinder Basin server is incompatible with the harbor map. A dedicated Cinder Harbor server has five slots. The menu shows the server address and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **Join with Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. BitTitan uses the same Discord application as Dangerous Cavern and its own pinned server connection on **TCP 38121**.
+
+You start in Rivet. Use Tab and 1–5 to change deployment. Leaving the world frees your slot and resets your personal score. The server keeps running until the operator stops it. Keep the helper and `bittitan-multiplayer.json` beside the game.
+
+### Local guest sessions
 
 1. On the host PC choose **Host on LAN**. Enter that PC's local IPv4 address and press Enter. For multiple clients on a single PC choose **Host on this PC** instead.
 2. Once deployed, press **Esc → Copy invite**. Share the invite privately with up to four other players on the same trusted network. Resume to play.
@@ -11,21 +17,40 @@ Launch `build/windows-release/Release/bittitan.exe` and choose **Multiplayer / C
 
 This is a guest session using Birch TCP and invites. The invitation grants access for up to 24 hours. Keep it on a trusted network. Traffic is plaintext. There is no public listing, Discord sign-in or saved campaign. Each join creates a new deployment. The host owns the population, shared kill count, movement, damage and ammunition. Closing the host resets the world.
 
-## Cinder Basin
+## Cinder Harbor
 
-Cinder Basin spans 1,365 metres on each side, half the previous width and length. The summit rises 181 metres above the strip. From deployment, take the left approach past foggy pine groves, timber stations and fire lookouts, or the sunny right approach through sandstone stacks, adobe gates and refineries. The mountain and runway use the same terrain on host and client. The authored population is 243 infantry and 108 Lancer and Bulwark Titans across 81 patrol sites. The radar rotates with your aim. Cyan marks the squad, orange marks Titans and white marks infantry. Each grid interval is 100 metres.
+The host chooses the lighting at launch. Day holds the city in midafternoon, Night sets it to 22:00, and Cycle runs a full day in 14 minutes starting in midafternoon. Players joining later see the same time. Streetlights, windows, rail stations and the waterfront light up as daylight fades. Solo lighting still follows your settings.
 
-Use 0.7.2 on every PC. The Basin protocol carries the grappling line, wall side, personal awards and each player's recent hit confirmations. Other players can damage you. The host credits **+5** for eliminating a player in any chassis, **+10** for an NPC Titan and **+1** for infantry. Your personal score survives a redeploy and resets on disconnect. The squad counter tracks shared NPC kills only.
+The city spans 1,365 metres on each side. Start on the central strip facing the downtown towers. Fly straight down the avenue for a clear takeoff, then climb over the skybridge. On foot, grapple from the shop canopies to the round tower’s landing rings or the planted terraces across the street. The CINDER sign and twin masts mark the central tower.
+
+Turn right from deployment to reach the elevated Metro Market line, then continue to the observation wheel at Pier Park. Beyond the wheel, cargo cranes overlook container yards, moored ships and a cable bridge along the outer piers. The tracks, station roofs and cranes have solid surfaces. Trains, ships and the observation wheel are stationary. The water covers a shallow bed you can jump out of.
+
+On the other side of downtown, follow the gold Union Line toward the floodlights of Union Stadium. Four open gates connect the field to the streets. The grandstands and canopy form two higher routes around the pitch.
+
+The radar rotates with your aim. Each grid interval is 100 metres. Pale blocks mark buildings, green marks parks and gold lines trace rail and bridge decks. Cyan squares mark squad members, orange squares mark Titans and white squares mark infantry. The host manages 243 infantry and 108 Lancer and Bulwark Titans across 81 patrol sites.
+
+Other players can damage you. The host credits **+5** for eliminating a player in any chassis, **+10** for an NPC Titan and **+1** for infantry. Your personal score survives a redeploy and resets on disconnect. The squad counter tracks shared NPC kills only.
 
 ### Controls and combat
 
-- **V** switches first and third person on all five deployments. Hold **right mouse** to zoom. Mouse sensitivity follows magnification. The pilot sees a centered red dot in focus and returns to the normal marks during reloads and weapon swaps.
-- **Wisp, Rivet and Bastion** keep their short jump on a Space tap. Hold **Space** through liftoff to burn fuel and steer with WASD. Release to coast. A full pack lasts two seconds and refills in one second on the ground.
-- **Pilot** can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to vector the jump kit. Landing or attaching to a fresh wall recharges it. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
-- **Grapple** with R on foot. Aim at a solid surface 3–46 m away, tap R and steer across the pull with WASD. Press R again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. A successful latch starts a 2.5 second cooldown. A miss costs nothing. Pilot reload is X. R still reloads vehicles and redeploys after defeat.
-- **Descent** eases toward 7.5 m/s for pilots and 10.5 m/s for unpowered walkers. Both brake near a landing. In the flat-deck replay, a double jump took 53 ticks to descend from 3.64 m. A full Wisp burn took 247 ticks to descend from 37.1 m. These are 60 Hz simulation measurements.
-- **Kestrel** uses W/S for throttle, A/D to bank and Space/left Ctrl to climb or descend.
-- Rounds check for contact along their visible path. Each confirmed hit starts a fading outward pulse on the impact tick. The confirmation sound plays on the same outcome. The host chooses a breakup or detonation on a Titan kill. High-altitude deaths above 45 metres always detonate. The debris and light are cosmetic. The mix includes 21 one-shots and four ambient loops.
+Press **Esc → Settings → Controls → Key bindings** or press **K** while paused. Select a row and press a key. If it is already assigned, Enter swaps the two actions and Esc cancels. The game saves bindings per Windows account and updates action prompts. The deployment picker still uses 1–5. Controls also includes mouse and stick sensitivity, invert Y and mouse handedness. Interface & motion sets walking bob, held item details, FPS, coordinates and time. Display offers borderless and windowed modes. World & diagnostics records frame timing, position and speed to CSV under the BitTitan preferences folder with F6. F7 marks a sample.
+
+- **R** reloads on every deployment and redeploys after defeat. **1–6** pick pilot weapons. **1–3** trigger walker abilities, **4** dashes. Kestrel uses **1** for missile, **2** for flare and **3** for sonic boom. **C** also triggers lurch or sonic boom.
+- **Bullet travel** is immediate for the first 60 metres. The host checks that whole path for contact on the firing tick. Beyond 60 m bullets slow down and drop, reaching about 1.4 m below the original line by 140 m. Rockets and missiles travel at 123 m/s and heavy torpedoes at 78 m/s.
+
+- **Titan armor** blocks all five pilot guns. Only the pilot’s Rocket Launcher (6) can damage a player or NPC Titan. Gunfire still works against infantry and pilots. Switching weapons after firing does not change the result.
+- **Titan balance** in 0.7.4 gives all four playable Titans and both NPC Titans four times their previous health and three times their previous damage. Lancers have 512 health and Bulwarks have 768.
+- **V** switches first and third person on all five deployments. Hold **right mouse** to aim down sights as a first-person pilot. The AR has a 1.25× red dot, the SMG has open irons at 1.12×, the sniper has a 5× scope, the LMG has a 3× prism sight with a red chevron and the DMR has a compact 1.8× scope. The launcher keeps the open crosshair. These magnifications use the default field of view. Reloading and switching slots lower the sight. Third person and vehicles retain their usual zoom. Mouse sensitivity follows magnification.
+- **Wisp, Rivet and Bastion** walk with WASD. Hold **Shift** to run at 1.85× walking speed. Tap **Space** for a short jump or hold it through liftoff for a low, steerable boost. Release to coast. A full burn lasts one second. A second on the ground refills an empty pack.
+- **Pilot** can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to vector the jump kit. After the boost, the pilot glides briefly at the top, then gains downward speed and brakes near the ground. The assist lasts up to two seconds of descent and ends on landing, wall contact or a grapple. Landing or establishing a run on a fresh wall recharges the kit. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
+- **Grapple** with E on foot. Aim at a solid surface 3–46 m away, tap E and steer across the pull with WASD. Press E again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. A successful latch starts a 2.5 second cooldown. A miss costs nothing.
+- **Descent** on long drops eases toward 7.5 m/s for pilots and 10.5 m/s for unpowered walkers. Both brake near a landing. A full Wisp burn takes 91 ticks to descend from 8.24 m in the 60 Hz flat-deck replay.
+- **Lurch** with 4 or C. Walkers dash in the direction held with WASD, or forward if no direction is held. Wisp stores three charges, Rivet two and Bastion one. The blue meter refills one charge every three seconds, independently of jet fuel. Press C again for each dash. On foot, C still slides.
+- **Kestrel** cruises at 15 m/s with no throttle input. Hold **W** for 48 m/s or **S** to slow to 10 m/s. Use **A/D** to bank, **Space** to climb and **Left Ctrl** to descend and land. The HUD shows horizontal speed.
+- **Sonic boom** uses **3** or **C** in flight. It lasts two seconds and follows your throttle throughout. On a clear straight course it covers about 98 m from steady cruise or 208 m from full throttle. The charge refills in three seconds.
+- **Kestrel loadout** uses left click for the Sunbolt gun, 1 for a missile and 2 for a defensive flare. For 0.75 seconds the flare clears incoming projectiles within 12 metres in line of sight. It leaves gun tracers and your own missile alone. The flare recharges in five seconds.
+- Rounds check for contact along their visible path. Each confirmed hit starts a fading outward pulse and plays a sound on the impact tick. The host chooses a breakup or detonation on a Titan kill. High-altitude deaths above 45 metres always detonate. The debris and light are cosmetic.
+- The mix includes 34 one-shots and four ambient loops. Pilot boots and Titan steps each have three short variations that get quieter at low speed. Titan collapses keep their separate heavy impact. The AR, SMG and LMG each cycle through three synthesized shots during a burst.
 
 After six seconds without damage your armor starts to recover. Defeated enemies return after 90 seconds once living players are at least 45 metres from their post. Redeployment resets only your own loadout. The shared NPC kill count lasts for the session.
 
@@ -35,35 +60,51 @@ Run these PowerShell commands from the checkout root. The host command runs unti
 
 ```powershell
 & .tools/python/cmake/data/bin/cmake.exe --build --preset windows-release --parallel 1 --target bittitan bittitan_coop_acceptance_tests -- /nodeReuse:false
+& build/windows-release/Release/bittitan.exe --engine-version
 & build/windows-release/Release/bittitan.exe --check
+& build/windows-release/Release/bittitan.exe --playtest artifacts/bittitan-pilot
+& build/windows-release/Release/bittitan.exe --playtest-small artifacts/bittitan-pilot-small
 & build/windows-release/Release/bittitan.exe --basin-check artifacts/bittitan-basin
 & build/windows-release/Release/bittitan.exe --overhead artifacts/bittitan-basin
-& build/windows-release/Release/bittitan.exe --coop-host 0
+& build/windows-release/Release/bittitan.exe --city-views artifacts/bittitan-city/views
+& build/windows-release/Release/bittitan.exe --coop-host 0 --time night
 # In a second terminal, use the invite printed by the host.
 & build/windows-release/Release/bittitan.exe --coop-join '<invite>'
 ```
 
-`--basin-check` uses the real TCP server and five nonblocking clients in one process. It exercises all deployments, refusal of a sixth player, shared combat, private ammunition, late joining, flight, damage, redeployment and reinforcements. It also tests jet thrust, camera zoom, shared destruction, summit flight, personal scoring, player damage, respawn and replicated grapple attachment and release. It saves offscreen views. `--overhead` projects the upward triangles from the playable arena with map shadows and deployment markers into `basin.bmp` and `strip.bmp`. It also saves `mist.bmp` and `sun.bmp`. Use `record.py` with `--basin` to record both movement and close views of lethal hits. The older two-process Sunspire CTest still checks the pilot protocol independently.
+`--check` replays pilot input, checks the centered sight and hip crosshair during firing and reload, and mixes full magazines with simultaneous hit confirmations at maximum master and effects volume. The two playtest commands also save offscreen sight transitions and 48 kHz stereo float audio for the pilot shots. The five-client check captures each of the first four sights in Cinder Harbor and switches back to third-person zoom.
 
-On Windows, stage the opt-in BitTitan install after building `bittitan`.
+`--basin-check` uses the real TCP server and five nonblocking clients in one process. It exercises all deployments, refusal of a sixth player, shared combat, private ammunition, late joining, flight, damage, redeployment and reinforcements. It also tests lurches, Kestrel boost and loadout, jet thrust, camera zoom, shared destruction, downtown flight, personal scoring, player damage, respawn and replicated grapple attachment and release. It saves offscreen views. `--overhead` projects the upward triangles from the playable arena with map shadows and deployment markers into `basin.bmp` and `strip.bmp`. `--city-views` saves 1920 × 1080 views including `harbor.bmp`, `downtown.bmp`, `metro.bmp` and `pier.bmp`, plus night views of the runway, harbor, observation wheel, downtown and metro station. Use `record.py` with `--basin` to record both movement and close views of lethal hits. The older two-process Sunspire CTest still checks the pilot protocol independently.
+
+On Windows with Go installed, the BitTitan target builds the matching native host and helper. On the designated hosting PC run `build/windows-release/Release/bittitan_accounts.exe setup` and then `scripts/package-bittitan-itch.ps1`. Only the client in `artifacts/itch` belongs on itch. The separate operator package in `artifacts/bittitan-server` includes HOSTING.md. The following install stages just the game component without configured server settings.
 
 ```powershell
 & .tools/python/cmake/data/bin/cmake.exe --install build/windows-release --config Release `
-    --component BitTitan --prefix artifacts/birch070/BitTitan
+    --component BitTitan --prefix artifacts/birch071/BitTitan
 ```
 
 The executable loads the adjacent `bittitan-foundry-assets` directory from any working directory. Its materials are local BitTitan textures. The WAVs are generated by `audio.py` and the SPIR-V files are the shared Birch shaders from this build. Distribution includes the repository license, third-party notices, and dependency lock. The [audio comparison](../../docs/research/bittitan/README.md) is a separate local fixture.
 
 ### Movement comparison
 
+Both playtest commands save `pilot-jumps.csv` from the Gauntlet staging deck. The replay taps Space on tick 1 and again on tick 25 for the boosted sample. The glide keeps the 3.64 m peak at tick 45. Descent takes 87 ticks (1.45 s), up from 53 ticks (0.88 s). The last airborne sample falls at 2.86 m/s, down from 5.11 m/s. A single jump descends from 1.91 m in 42 ticks. In the separate Sunspire sprint replay, the longer glide extends double-jump travel from 18.97 m to 24.87 m.
+
 The `--check` flat-deck replay compares the earlier motor tuning with the current combat controls. It measures 60 Hz simulation ticks to 95% forward speed, the first backward movement after reversing, and a stop below 0.1 m/s after release. The pilot sprints and walkers use normal pace. These figures exclude device, network and display latency.
 
 | Deployment | Accelerate | Reverse | Stop |
 | --- | --- | --- | --- |
 | Pilot | 17 → 8 | 17 → 8 | 18 → 8 |
-| Wisp | 46 → 10 | 49 → 11 | 34 → 8 |
-| Rivet | 46 → 14 | 49 → 14 | 34 → 11 |
-| Bastion | 46 → 17 | 49 → 18 | 34 → 13 |
+| Wisp | 46 → 7 | 49 → 7 | 34 → 5 |
+| Rivet | 46 → 8 | 49 → 9 | 34 → 6 |
+| Bastion | 46 → 10 | 49 → 11 | 34 → 7 |
+
+The walker replay also holds Shift for 100 ticks, then releases movement. The last two columns measure peak height above the flat deck after tapping Space or holding it through a full burn.
+
+| Titan | Walk (m/s) | Run (m/s) | Run stopping distance (m) | Tap (m) | Full burn (m) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wisp | 7.8 | 14.43 | 0.86 | 1.54 | 8.24 |
+| Rivet | 6.6 | 12.21 | 0.95 | 1.29 | 7.36 |
+| Bastion | 5.5 | 10.18 | 0.98 | 1.05 | 6.50 |
 
 Birch's optional `birch/particles.hpp` samples a seeded burst from simulation age into caller-owned space for up to 512 particles. BitTitan uses a 104-spark preset. Only the host's death event is replicated. Dangerous Cavern keeps its existing effects, motor, saves and network format.
 
@@ -109,20 +150,21 @@ The verified 0.4.0 executable in this checkout is `build/windows-release/Release
 
 The course uses locally authored industrial geometry and graphics. The control mapping and route were checked against EA's manual and a published Gauntlet walkthrough. The supplied Respawn video could not be played during this revision, so exact geometry and timing against the recording are unverified. [EA PC manual](https://eaassets-a.akamaihd.net/eahelp/manuals/titanfall-2-pc-ww.pdf#page=2) · [Prima course walkthrough](https://primagames.com/eguides/titanfall-2-eguide/single-player-campaign/the-pilots-gauntlet/prologue) · [Requested recording](https://www.youtube.com/watch?v=5KJmHAxhPNA)
 
-## Controls
+## Prior 0.4.0 controls
 
 | Input | Action |
 | --- | --- |
 | Mouse / left mouse | Aim / fire the selected weapon |
 | WASD / Shift | Walk / sprint |
-| Q / E / F | Use the three Titan abilities shown on the HUD |
+| Q / E / F | Use walker abilities. Kestrel has Q for a missile and E for a flare |
+| C in a Titan | Lurch in the movement direction or trigger a sonic boom in flight |
 | V | Toggle between shoulder and cockpit cameras on any Titan |
 | Tab | Pause and open deployment, or resume |
 | 1–5 in deployment | Start the mission as Wisp, Rivet, Bastion, Kestrel or the pilot |
 | 1–5 as the pilot | Equip AR, SMG, Sniper, LMG or DMR |
 | 6 as the pilot | Equip the separate Rocket Launcher |
 | Right mouse / Space as the pilot | Focus the sight / jump. Press Space again in open air for one extra jump |
-| Space in Wisp / Rivet / Bastion | Brace and jump. Heavier walkers take longer to launch and cover less ground |
+| Space in Wisp / Rivet / Bastion | Tap to jump or hold to burn jets for up to one second |
 | G in the Gauntlet | Retry from the staging bay |
 | W or Space in Kestrel | Begin the takeoff roll |
 | A/D, W/S in flight | Bank to turn, increase or decrease forward speed |
@@ -138,17 +180,17 @@ The course uses locally authored industrial geometry and graphics. The control m
 
 | Slot | Deployment | Armor | Main weapon | Q / E / F |
 | --- | --- | ---: | --- | --- |
-| 1 | Wisp, light walker | 215 | Pin carbine | Fork arc chains to another defender, Glass fan fires a spread, Leech lance restores armor on a hit |
-| 2 | Rivet, medium walker | 305 | Rivet driver | Fuse rocket, Arc snare temporarily immobilizes defenders, Repulsor pushes nearby defenders |
-| 3 | Bastion, heavy walker | 435 | Slag cannon | Splinter bank, Cinder torpedo, Fault hammer radial blast |
-| 4 | Kestrel, fixed-wing aircraft | 245 | Sunbolt | Flare pod rocket, Prism fan, Flash coil snare |
+| 1 | Wisp, light walker | 860 | Pin carbine | Fork arc chains to another defender, Glass fan fires a spread, Leech lance restores armor on a hit |
+| 2 | Rivet, medium walker | 1220 | Rivet driver | Fuse rocket, Arc snare temporarily immobilizes defenders, Repulsor pushes nearby defenders |
+| 3 | Bastion, heavy walker | 1740 | Slag cannon | Splinter bank, Cinder torpedo, Fault hammer radial blast |
+| 4 | Kestrel, fixed-wing aircraft | 980 | Sunbolt gun | Missile, defensive flare |
 | 5 | Pilot, first person | 90 | AR by default | Five primary slots plus the Rocket Launcher secondary |
 
-Wisp, Rivet and Bastion stand 6.65, 7.55 and 8.45 game metres tall, against the pilot's 1.72. Their nominal movement speeds are 6.4, 4.95 and 3.95 metres per second. Aim responds immediately, the hull turns toward it and each planted foot stays in world space while its partner swings. Bastion uses diagonal pairs. Kestrel uses Birch's flight frame and movement proposal. BitTitan owns its cruise height, wingtip sweeps, runway contacts and encounter boundaries.
+Wisp, Rivet and Bastion stand 6.65, 7.55 and 8.45 game metres tall, against the pilot's 1.72. The legs turn into strafes independently of aim. Steps quicken with travel speed and each planted foot stays in world space while its partner swings. Bastion uses diagonal pairs. Kestrel uses Birch's flight frame and movement proposal. BitTitan owns its cruise height, wingtip sweeps, runway contacts and encounter boundaries.
 
 | Pilot slot | Weapon | Rounds | Behavior |
 | --- | --- | ---: | --- |
-| 1 | AR | 28 | Balanced cadence, vented rail and open sight |
+| 1 | AR | 28 | Balanced cadence, vented rail and red dot |
 | 2 | SMG | 38 | Fastest cycling and quickest equip, compact wire stock |
 | 3 | Sniper | 4 | Strongest single primary hit, longest interval and deepest focus |
 | 4 | LMG | 72 | Sustained fire, side box and visible feed, slowest reload |
@@ -161,9 +203,9 @@ Infantry fire short bursts. Lancers telegraph charged volleys and make a powered
 
 The pilot base speed is 6.85 m/s. Sprint and wall kicks carry momentum through a jump. Ground contact recharges the air jump. In the Gauntlet, an established wall run also recharges it. Releasing forward, reaching the wall edge or kicking lets the pilot carry speed into the next transfer. Shots have an aim impulse layered over mouse input that decays during recovery. Sniper has its own synthesized crack, low body and short reflected tail. The six pilot weapons retain their earlier damage and cadence.
 
-A visible round is a short emissive solid with a local halo. Its artwork advances independently along the resolved shot path. Hits register at the same time as before. Rockets and hostile rounds keep their physical projectile travel.
+The Sunbolt gun fires five times per second with reduced aim kick and long, glowing gold trails. All gun rounds check for impacts along the path of the visible tip. Rockets and hostile rounds keep their physical projectile travel.
 
-The pilot gloves, arm segments and grip lugs share each visible item's transform through aiming, kick, switching and reload. The scope uses a separate foreground projection during deep zoom. World aim, projectile rules and the Sniper sound are shared with the previous release.
+The pilot gloves, arm segments and grip lugs share each visible item's transform through aiming, kick, switching and reload. The scope uses a separate foreground projection during deep zoom. World aim stays aligned with the camera.
 
 BitTitan uses Dangerous Cavern's stock action bar, armor icon, value bars, neutral cards, menu controls and readout style. The Windows development build picks up the same local Berkeley Mono font when available and uses the stock fallback elsewhere. The deployment and race summaries use game-owned layouts.
 

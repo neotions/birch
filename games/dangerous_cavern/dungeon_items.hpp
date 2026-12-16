@@ -41,6 +41,18 @@ inline void ice_wand_impact(birch::EntityRegistry &entities, birch::EntityHandle
         birch::Attribute::move, .25F, freezeTicks}, tick);
 }
 
+inline constexpr std::array strangeSet{
+    birch_demo::HeldAppearance{birch_demo::DangerousItem::sword, "Strange Sword", birch_demo::HeldSilhouette::splitStone},
+    birch_demo::HeldAppearance{birch_demo::DangerousItem::bow, "Strange Bow", birch_demo::HeldSilhouette::splitStone},
+    birch_demo::HeldAppearance{birch_demo::DangerousItem::wand, "Strange Wand", birch_demo::HeldSilhouette::splitStone}
+};
+inline constexpr const birch_demo::HeldAppearance *strange_look(std::size_t slot) {
+    for (const auto &look : strangeSet)
+        if (slot == birch_demo::firstDangerousItemSlot + static_cast<std::size_t>(look.item))
+            return &look;
+    return nullptr;
+}
+
 inline constexpr std::array dungeonWeaponVariants{
     birch_demo::DangerousWeaponVariant{birch_demo::DangerousItem::wand, 0, dungeonWeaponIds[0],
         "Ember Wand", "Ember Bolt", {1.F,.42F,.22F,1.F}, 1.25F, birch::PointLight{{},4.1F,{2.6F,.67F,.24F}}, nullptr, 1.F, 1.F, birch::SoundCue::gameAction3},

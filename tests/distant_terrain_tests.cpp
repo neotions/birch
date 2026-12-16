@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -73,12 +74,12 @@ ColumnCoord containing_patch(Vec3 eye) {
 }
 
 void settle(const TerrainViews &terrain, DistantTerrain &range, PatchRecorder &sink, Vec3 eye,
-            int metres) {
+            int metres, std::size_t refinementLimit = 9) {
     for (int i = 0; i < 100; ++i) {
         const auto before = sink.uploads;
         range.update(terrain, eye, metres);
         EXPECT_LE(sink.uploads - before, 1u);
-        EXPECT_LE(range.stats().refined_patches, 9u);
+        EXPECT_LE(range.stats().refined_patches, refinementLimit);
     }
 }
 
@@ -319,11 +320,11 @@ TEST(DistantTerrain, DetailedEdgeBridgeFollowsPublishedOwnershipAcrossPatchBound
     const ColumnCoord far{near.x + 1, near.z};
     const auto edgeX = far.x * kColumnWidth;
     const auto edgeZ = near.z * kColumnWidth;
-    for (const auto lod : {DistantLod::alpha, DistantLod::stepped}) {
+    for (const auto lod : {DistantLod::alpha, DistantLod::stepped, DistantLod::relief}) {
         PatchRecorder sink;
         sink.stockOnly = false;
         DistantTerrain range(sink, lod);
-        settle(terrain, range, sink, eye, 450);
+        settle(terrain, range, sink, eye, 450, lod == DistantLod::relief ? 16 : 9);
         const auto count_edge = [&] {
             const auto bridges = range.detail_bridges(terrain);
             return std::count_if(bridges.begin(), bridges.end(), [&](const auto &v) {
@@ -396,6 +397,147 @@ struct ElevatedPlot {
     }
     ExteriorSample exterior(std::int64_t, std::int64_t) const { return {6, {}}; }
 };
+
+struct ReliefPlot : ElevatedPlot {
+    WorldBounds bounds() const { return {{-2048, 0, -2048}, {2048, 512, 2048}}; }
+    mutable int reads{}, offGrid{};
+    bool boundary{};
+    ExteriorSample exterior(std::int64_t x, std::int64_t z) const {
+        ++reads;
+        // A point between Fine samples is sufficient to promote its column.
+        // Sampling midway between the baked points would trigger column I/O.
+        if (x % 8 || z % 8)
+            ++offGrid;
+        return {z == 88 && x == (boundary ? 64 : 88) ? 96 : 6, {1, 1, 1, 1}};
+    }
+};
+
+TEST(DistantTerrain, ReliefUsesThePeakAndKeepsItsSelectionDuringSmallHeightChanges) {
+    ReliefPlot plot;
+    const auto terrain = TerrainViews::from_source(plot);
+    PatchRecorder sink;
+    sink.stockOnly = false;
+    sink.keepMeshes = true;
+    DistantTerrain range(sink, DistantLod::relief);
+    const auto at = [&](float height) { range.update(terrain, {80, height, 80}, 24); };
+    at(9); // 32 m crest, 23 m above the camera
+    EXPECT_EQ(range.stats().raised_columns, 0u);
+    EXPECT_EQ(sink.meshes.at({0, 0}).size(), fineVertices);
+    at(7);
+    EXPECT_EQ(range.stats().raised_columns, 1u);
+    const auto &mesh = sink.meshes.at({0, 0});
+    EXPECT_GT(mesh.size(), static_cast<std::size_t>(fineVertices));
+    EXPECT_TRUE(std::ranges::any_of(mesh, [](const DrawVertex &v) {
+        return voxel(v.position.y) == 96 && v.normal.y == 0;
+    }));
+    const auto reads = plot.reads;
+    at(9);
+    at(14);
+    EXPECT_EQ(sink.uploads, 2u);
+    EXPECT_EQ(plot.reads, reads);
+    EXPECT_EQ(plot.offGrid, 0);
+    range.detail_published({1, 1});
+    EXPECT_FALSE(sink.includes({0, 0}, 9 * fineVertices / kDistantColumnsPerPatch));
+    at(17);
+    EXPECT_EQ(range.stats().raised_columns, 0u);
+    EXPECT_EQ(sink.meshes.at({0, 0}).size(), fineVertices);
+    EXPECT_FALSE(sink.includes({0, 0}, 9 * fineVertices / kDistantColumnsPerPatch));
+    range.detail_removed({1, 1});
+    EXPECT_TRUE(sink.includes({0, 0}, 9 * fineVertices / kDistantColumnsPerPatch));
+    at(12);
+    EXPECT_EQ(sink.uploads, 3u);
+    at(7);
+    EXPECT_EQ(range.stats().raised_columns, 1u);
+}
+
+TEST(DistantTerrain, ReliefPromotesBothSidesOfACrestAndDropsThemOnEviction) {
+    ReliefPlot plot;
+    plot.boundary = true;
+    const auto terrain = TerrainViews::from_source(plot);
+    PatchRecorder sink;
+    sink.stockOnly = false;
+    DistantTerrain range(sink, DistantLod::relief);
+    range.update(terrain, {80, 0, 80}, 24);
+    EXPECT_EQ(range.stats().raised_columns, 2u);
+    range.update(terrain, {-80, 0, -80}, 24);
+    EXPECT_EQ(range.stats().raised_columns, 0u);
+    EXPECT_EQ(range.stats().resident_bytes, fineVertices * sizeof(DrawVertex));
+    EXPECT_EQ(sink.retirements, 1u);
+}
+
+TEST(DistantTerrain, ReliefJoinsAllQuarterPointsToCoarseNeighborsAndStaysBounded) {
+    struct Cliff : ElevatedPlot {
+        WorldBounds bounds() const { return {{-4096, 0, -4096}, {4096, 512, 4096}}; }
+        ExteriorSample exterior(std::int64_t, std::int64_t z) const {
+            const int rise = static_cast<int>(floorMod(z, 64));
+            return {100 + rise, {rise / 64.F, 0, 0, 1}};
+        }
+    } cliff;
+    const auto terrain = TerrainViews::from_source(cliff);
+    PatchRecorder sink;
+    sink.stockOnly = false;
+    sink.keepMeshes = true;
+    DistantTerrain range(sink, DistantLod::relief);
+    settle(terrain, range, sink, {1, 0, 1}, 395, 16);
+    ASSERT_EQ(range.stats().refined_patches, 16u);
+    ASSERT_EQ(range.stats().raised_columns, 16u * kDistantColumnsPerPatch);
+    const auto &vertices = sink.meshes.at({kDistantPatchSide, 0});
+    std::map<int, float> edge;
+    for (const auto &v : vertices)
+        if (voxel(v.position.x) == 2 * patchCells)
+            edge[voxel(v.position.z)] = v.position.y;
+    ASSERT_EQ(edge.size(), 65u);
+    for (int z = 0; z < patchCells; z += 32)
+        for (int dz : {8, 16, 24})
+            EXPECT_NEAR(edge.at(z + dz), std::lerp(edge.at(z), edge.at(z + 32), dz / 32.F), .0001F);
+    settle(terrain, range, sink, {220, 0, 0}, 395, 16);
+    EXPECT_EQ(range.stats().raised_columns, 16u * kDistantColumnsPerPatch);
+    std::size_t bytes = 0;
+    for (const auto &[key, size] : sink.counts)
+        bytes += size * sizeof(DrawVertex);
+    EXPECT_EQ(range.stats().resident_bytes, bytes);
+}
+
+TEST(DistantTerrain, AStructureReplacesTheSpikeAndFollowsIndividualColumnPublication) {
+    ReliefPlot plot;
+    plot.boundary = true;
+    const auto terrain = TerrainViews::from_source(plot);
+    DistantStructure model{{{60, 6, 84}, {68, 96, 92}}, {}, {}};
+    const ColumnCoord left{0, 1}, right{1, 1};
+    for (const auto key : {left, right}) {
+        const float x = key == left ? 21.F : 22.F;
+        for (Vec3 p : {Vec3{x, 2, 29}, Vec3{x, 32, 29}, Vec3{x, 2, 30}})
+            model.columns[key].push_back({p, {1, 0, 0}, {1, 0, 0, 1}});
+    }
+    PatchRecorder sink;
+    sink.stockOnly = false;
+    sink.keepMeshes = true;
+    DistantTerrain range(sink, DistantLod::relief, {&model, 1});
+    range.update(terrain, {80, 0, 80}, 24);
+    EXPECT_EQ(range.stats().raised_columns, 0u);
+    const auto &mesh = sink.meshes.at({0, 0});
+    ASSERT_EQ(mesh.size(), fineVertices + 6u);
+    const auto visibleTops = [&] {
+        int count = 0;
+        for (std::uint32_t i = 0; i < mesh.size(); ++i)
+            if (mesh[i].position.y > 2 && sink.includes({0, 0}, i))
+                ++count;
+        return count;
+    };
+    EXPECT_EQ(visibleTops(), 2);
+    EXPECT_EQ(plot.offGrid, 0);
+    range.detail_published(right);
+    EXPECT_EQ(visibleTops(), 1);
+    EXPECT_TRUE(range.detail_bridges(terrain).empty());
+    EXPECT_GT(plot.offGrid, 0); // Published borders use exact, one-cell ground profiles.
+    range.detail_published(left);
+    EXPECT_EQ(visibleTops(), 0);
+    range.detail_removed(right);
+    EXPECT_EQ(visibleTops(), 1);
+    range.detail_removed(left);
+    EXPECT_EQ(visibleTops(), 2);
+    EXPECT_EQ(sink.uploads, 1u);
+}
 
 TEST(DistantTerrain, RebuildsOnlyNewExactEdgesAndKeepsCurrentCoarseOwnership) {
     struct CountingPlot : ElevatedPlot {

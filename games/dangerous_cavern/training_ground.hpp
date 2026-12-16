@@ -1,4 +1,5 @@
 #pragma once
+#include "combat_target.hpp"
 #include "disciplines.hpp"
 #include "encounter_audio.hpp"
 #include "encounter_participants.hpp"
@@ -184,7 +185,7 @@ class TrainingGround {
     [[nodiscard]] bool owns(Entity id) const noexcept {return body_&&*body_==id;}
     void alert(Entity id) noexcept {if (owns(id)) alerted_=true;}
     static birch::HitBox hit_region(Entity actor, Vec p) {
-        return {actor,0,{p+Vec{-.52F,.04F,-.40F},p+Vec{.52F,.83F,.40F}}};
+        return combat_target({actor,0,{p+Vec{-.52F,.04F,-.40F},p+Vec{.52F,.83F,.40F}}});
     }
     [[nodiscard]] std::optional<birch::HitBox> hit_box(const World &play) const {
         if (!body_||play.entity_dead(*body_)||play.entities().health(*body_).value_or(0)<=0.F) return {};

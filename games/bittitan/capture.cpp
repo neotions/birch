@@ -94,11 +94,11 @@ void upload_arena(birch::Renderer &renderer, const Arena &arena) {
                 {extent, std::abs(v.position.x), std::abs(v.position.y), std::abs(v.position.z)});
         renderer.begin_terrain_column({0, 0}, vertices.size());
         if (arena.basin()) {
-            // One static GPU buffer with independently culled outposts.
+            // One static GPU buffer with independently culled city blocks.
             for (auto section : arena.sections())
                 renderer.upload_terrain_section(
                     {0, 0}, std::span(vertices).subspan(section.begin, section.count),
-                    section.center, Arena::spacing);
+                    section.center, section.halfSize);
         } else
             renderer.upload_terrain_section({0, 0}, vertices, {}, extent);
         renderer.publish_terrain_column({0, 0});
@@ -220,18 +220,18 @@ void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) 
     const auto &mesh = arena.geometry().vertices;
     std::vector<size_t> ground, roofs;
     for (const auto &section : arena.sections()) {
-        const size_t terrain =
-            section.begin +
-            (&section == &arena.sections().back() ? 0 : 6 * Arena::steps * Arena::steps);
         for (size_t i = section.begin; i < section.begin + section.count; i += 3) {
-            if (i < terrain)
+            if (mesh[i].normal.y <= 0)
+                continue;
+            if (mesh[i].position.y <= .1F)
                 ground.push_back(i);
-            else if (mesh[i].normal.y > 0)
+            else
                 roofs.push_back(i);
         }
     }
-    std::stable_sort(roofs.begin(), roofs.end(),
-                     [&](size_t a, size_t b) { return mesh[a].position.y < mesh[b].position.y; });
+    auto byElevation = [&](size_t a, size_t b) { return mesh[a].position.y < mesh[b].position.y; };
+    std::stable_sort(ground.begin(), ground.end(), byElevation);
+    std::stable_sort(roofs.begin(), roofs.end(), byElevation);
     constexpr Color ink{.06F, .095F, .12F}, white{.96F, .95F, .86F}, gold{1.F, .69F, .19F},
         cyan{.24F, 1.F, .93F};
     for (bool close : {false, true}) {
@@ -284,8 +284,9 @@ void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) 
         map.rect(0, 1840, 1920, 80, ink);
         map.rect(0, 80, 80, 1760, ink);
         map.rect(1840, 80, 80, 1760, ink);
-        map.text(80, 24, close ? "BITTITAN    /    CENTRAL STRIP" : "BITTITAN    /    CINDER BASIN",
-                 3.2F, white);
+        map.text(80, 24,
+                 close ? "BITTITAN    /    CENTRAL STRIP" : "BITTITAN    /    CINDER HARBOR", 3.2F,
+                 white);
         map.text(1550, 24, close ? "150 M   x   150 M" : "1.37 KM   x   1.37 KM", 2.35F, white);
         map.rect(80, 1870, 20, 20, cyan);
         map.text(120, 1865, "Deployment", 2.55F, white);
@@ -302,20 +303,49 @@ void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) 
         renderer.draw({{0, 10, 1}, {0, 0, 0}}, {}, map);
         renderer.capture(out / (close ? "strip.bmp" : "basin.bmp"));
     }
+    std::cout << "Cinder Harbor: " << game.defenders().size() << " defenders, " << mesh.size() / 3
+              << " triangles" << std::endl;
+}
+void capture_city(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::basin);
     upload_arena(renderer, arena);
     renderer.set_terrain_layer(5);
-    for (int side : {-1, 1}) {
-        auto site = Arena::outpost(side * 2, -1);
-        Vec3 eye{site.x + side * 54.F, 0, site.z + 39.F};
-        eye.y = std::max(arena.ground(eye.x, eye.z), arena.ground(site.x, site.z)) + 23;
-        birch::CameraView camera{eye, {site.x, eye.y - 6, site.z}, 67.F, 700.F};
-        basin_sky(camera, 1, 0, false);
-        renderer.draw(camera, {}, {});
-        renderer.capture(out / (side < 0 ? "sun.bmp" : "mist.bmp"));
-    }
+    std::cout << "Harbor light fixtures and window panels: " << arena.lamps().size() << std::endl;
+    auto view = [&](const char *file, Vec3 eye, Vec3 target, float fov = 69.F,
+                    HarborTime time = HarborTime::day) {
+        birch::CameraView camera{eye, target, fov, 1350.F};
+        basin_sky(camera, .74F, 0, time);
+        birch::DrawList alpha;
+        harbor_lights(camera, arena, alpha);
+        if (time == HarborTime::night)
+            require(!alpha.vertices.empty(), "missing night lighting");
+        else
+            require(alpha.vertices.empty(), "lights remain on at midday");
+        renderer.draw(camera, {}, {}, alpha.vertices);
+        renderer.capture(out / file);
+    };
+    view("harbor-night.bmp", {-673, 102, 111}, {-218, 24, -126}, 45, HarborTime::night);
+    view("downtown-night.bmp", {-248, 154, 84}, {-14, 53, -141}, 61, HarborTime::night);
+    view("metro-night.bmp", {-166, 18, 64}, {-150, 14, 2}, 58, HarborTime::night);
+    view("runway-night.bmp", {2, 6, 66}, {-3, 15, -84}, 71, HarborTime::night);
+    view("wheel-night.bmp", {-535, 24, -25}, {-410, 36, -82}, 62, HarborTime::night);
+    view("harbor.bmp", {-673, 102, 111}, {-218, 24, -126}, 45);
+    view("downtown.bmp", {-248, 154, 84}, {-14, 53, -141}, 61);
+    view("boulevard.bmp", {4, 2.5F, 8}, {-10, 14, -74}, 73);
+    view("metro.bmp", {-166, 18, 64}, {-150, 14, 2}, 58);
+    view("port.bmp", {-620, 27, 107}, {-498, 15, 4}, 63);
+    view("wheel.bmp", {-535, 24, -25}, {-410, 36, -82}, 62);
+    view("pier.bmp", {-620, 61, -34}, {-297, 28, -113}, 54);
+    view("skyline.bmp", {-649, 79, 62}, {-194, 29, -102}, 42);
+    view("waterfront.bmp", {-611, 69, 101}, {-237, 34, -124}, 46);
+    view("promenade.bmp", {-469, 3, -36}, {-414, 31, -76}, 76);
+    view("street.bmp", {-18, 2.8F, 63}, {-17, 9, -31}, 70);
+    view("bay.bmp", {-219, 130, -80}, {-534, 26, 87}, 65);
+    view("stadium.bmp", {516, 101, 148}, {365, 8, 75}, 53);
+    view("pitch.bmp", {403, 6, 101}, {361, 12, 66}, 73);
+    view("rooftops.bmp", {40, 84, 132}, {-55, 54, -173});
     renderer.set_terrain_layer(0);
-    std::cout << "Cinder Basin: " << game.defenders().size() << " defenders, " << mesh.size() / 3
-              << " triangles" << std::endl;
 }
 void capture_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &out) {
     require(renderer.window() == nullptr, "Offscreen capture unexpectedly created a window");
@@ -465,16 +495,19 @@ void record_basin(birch::Renderer &renderer, const std::filesystem::path &out,
                 in.jump = t == 67 || t == 99 || t == 180 || t == 209;
                 in.focus = t >= 256 && t < 331;
             } else {
-                in.jump = t == 37;
-                in.lift = t >= 37 && t < 153 ? 1.F : 0.F;
-                in.focus = t >= 75 && t < 132;
+                // Hold the same camera through a walk, run, full burn and touchdown.
+                in.sprint = t >= 72;
+                in.jump = t == 151;
+                in.lift = t >= 151 && t < 228 ? 1.F : 0.F;
+                in.right = 0;
+                in.focus = t >= 309;
             }
-            if (t >= 45) {
+            if (t >= (pilot ? 45 : 305)) {
                 auto sight = combat_replay_input(game, arena);
                 if (sight.fire) {
                     in.yawDelta = std::clamp(sight.yawDelta, -.025F, .025F);
                     in.pitchDelta = std::clamp(sight.pitchDelta, -.023F, .023F);
-                    in.fire = pilot ? t > 216 : (t > 60 && t < 169) || t > 235;
+                    in.fire = t > 216;
                 }
             }
             client.send(in);
@@ -577,6 +610,8 @@ void record_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::
                 in.forward = t < 96 ? 1.F : 0.F;
                 in.right = t >= 96 && t < 178 ? .65F : t >= 285 && t < 367 ? -.72F : 0.F;
                 in.lift = t < 125 ? .82F : 0.F;
+                in.lurch = t == 86 || t == 340;
+                in.ability[1] = t == 92 || t == 401;
                 if (t > 125) {
                     auto sight = combat_replay_input(game, arena);
                     if (sight.fire) {
@@ -596,6 +631,7 @@ void record_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::
                     in.forward = .8F;
                 }
                 if (chassis == Chassis::medium) {
+                    in.lurch = t == 65;
                     in.ability = {t % 201 == 109, t % 320 == 251, false};
                     if (t > 180 && t < 330)
                         in.forward = .78F;

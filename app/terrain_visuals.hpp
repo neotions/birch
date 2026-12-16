@@ -9,7 +9,8 @@ namespace birch::app {
 class TerrainVisuals final : public ColumnVisuals, public DistantTerrainSink {
     Renderer &renderer_;
   public:
-    TerrainVisuals(Renderer &renderer, DistantLod lod) : renderer_(renderer), distant(*this, lod) {}
+    TerrainVisuals(Renderer &renderer, DistantLod lod, std::span<const DistantStructure> structures = {})
+        : renderer_(renderer), distant(*this, lod, structures) {}
     std::size_t terrain_allocation_bytes(std::size_t vertices) const noexcept override {
         return Renderer::terrain_allocation_bytes(vertices);
     }

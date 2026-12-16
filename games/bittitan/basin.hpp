@@ -11,7 +11,20 @@ namespace bittitan {
 void check_basin(birch::Renderer &renderer, const std::filesystem::path &out);
 class BasinHost {
   public:
-    explicit BasinHost(std::string_view address, std::uint16_t port = 0);
+    // The dedicated child has no LAN invite. Only its parent issues tickets.
+    explicit BasinHost(HarborTime time = HarborTime::day);
+    explicit BasinHost(std::string_view address, std::uint16_t port = 0,
+                       HarborTime time = HarborTime::day);
+    std::optional<std::uint64_t> issue_ticket(std::uint64_t account, std::string_view name);
+    auto port() const {
+        return server_.port();
+    }
+    auto online() const {
+        return sessions_.size();
+    }
+    auto metrics() const {
+        return scheduler_.metrics();
+    }
     std::string invite() const {
         return invite_;
     }
@@ -22,6 +35,7 @@ class BasinHost {
     }
 
   private:
+    BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time);
     birch::net::AdmitOutcome admit(std::uint64_t token, std::string name);
     void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
     birch::net::GameSnapshotWire snapshot(birch::net::SessionId id) const;
@@ -29,7 +43,20 @@ class BasinHost {
     Game game_{arena_};
     birch::net::SessionScheduler scheduler_;
     birch::net::SessionLoopbackServer server_;
-    std::map<std::uint64_t, birch::net::SessionId> sessions_;
+    struct Pilot {
+        std::uint64_t account{};
+        std::string name;
+    };
+    struct Ticket {
+        Pilot pilot;
+        birch::GrowthTick expiry;
+    };
+    struct Session {
+        birch::net::SessionId id;
+        Pilot pilot;
+    };
+    std::map<std::uint64_t, Ticket> pending_;
+    std::map<std::uint64_t, Session> sessions_;
     std::string invite_;
     std::uint64_t nextActor_{1};
     bool publish_{};

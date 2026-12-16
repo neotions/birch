@@ -1,3 +1,5 @@
+//go:build !bittitan
+
 package main
 
 import (

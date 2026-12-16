@@ -1,5 +1,7 @@
-#include "../shared/identity/discord_oauth.hpp"
 #include "../../app/graphics_lab.hpp"
+#include "../../app/world_gamepad.hpp"
+#include "../shared/identity/account_join.hpp"
+#include "../shared/identity/discord_oauth.hpp"
 #include "arena.hpp"
 #include "basin.hpp"
 #include "birch/content.hpp"
@@ -25,11 +27,77 @@
 
 namespace bittitan {
 namespace {
+#ifdef _WIN32
+struct BasinAccounts {
+    static constexpr auto helper = L"bittitan_accounts.exe";
+    static constexpr auto version = BITTITAN_VERSION;
+};
+#endif
 using Key = SDL_Scancode;
 
 class Controls {
   public:
     PauseMenu menu;
+    stock::WorldGamepad *pad{};
+    void physical(Key code, bool down, Game &game, Sound &sound) {
+        // The deployment picker is a menu with fixed numbered choices.
+        if (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_5)
+            code = menu.bindings.translate(code);
+        if (code != SDL_SCANCODE_UNKNOWN)
+            key(code, down, game, sound);
+    }
+    void controller(SDL_GamepadButton button, Game &game, Sound &sound) {
+        Key code{};
+        switch (button) {
+        case SDL_GAMEPAD_BUTTON_START:
+            code = SDL_SCANCODE_ESCAPE;
+            break;
+        case SDL_GAMEPAD_BUTTON_BACK:
+            code = SDL_SCANCODE_TAB;
+            break;
+        case SDL_GAMEPAD_BUTTON_SOUTH:
+            code = SDL_SCANCODE_SPACE;
+            break;
+        case SDL_GAMEPAD_BUTTON_WEST:
+            code = SDL_SCANCODE_R;
+            break;
+        case SDL_GAMEPAD_BUTTON_EAST:
+            code = SDL_SCANCODE_C;
+            break;
+        case SDL_GAMEPAD_BUTTON_NORTH:
+            code = SDL_SCANCODE_V;
+            break;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+            code = SDL_SCANCODE_E;
+            break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+            code = SDL_SCANCODE_1;
+            break;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP:
+            code = SDL_SCANCODE_2;
+            break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+            code = SDL_SCANCODE_3;
+            break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+            code = SDL_SCANCODE_4;
+            break;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+            code = SDL_SCANCODE_5;
+            break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+            code = SDL_SCANCODE_6;
+            break;
+        default:
+            return;
+        }
+        // Held pad state is sampled independently, never retire a keyboard hold.
+        const bool held = held_[code];
+        key(code, true, game, sound);
+        if (!paused())
+            held_[code] = held;
+    }
+
     bool paused() const {
         return menu.page != Screen::play;
     }
@@ -68,12 +136,28 @@ class Controls {
         } else {
             if (code >= 0 && code < SDL_SCANCODE_COUNT)
                 held_[static_cast<std::size_t>(code)] = true;
-            if (game.player().chassis == Chassis::pilot && code >= SDL_SCANCODE_1 &&
-                code <= SDL_SCANCODE_6)
-                pending.weapon = code - SDL_SCANCODE_1;
+            if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_6) {
+                const int index = code - SDL_SCANCODE_1;
+                const auto chassis = game.player().chassis;
+                if (chassis == Chassis::pilot)
+                    pending.weapon = index;
+                else {
+                    const int count = chassis == Chassis::aircraft ? 2 : 3;
+                    if (index < count)
+                        pending.ability[index] = true;
+                    else if (index == count)
+                        pending.lurch = true;
+                }
+                return;
+            }
             switch (code) {
-            case SDL_SCANCODE_LCTRL:
             case SDL_SCANCODE_C:
+                if (game.player().chassis != Chassis::pilot) {
+                    pending.lurch = true;
+                    break;
+                }
+                [[fallthrough]];
+            case SDL_SCANCODE_LCTRL:
                 pending.slide = true;
                 break;
             case SDL_SCANCODE_V:
@@ -82,14 +166,9 @@ class Controls {
             case SDL_SCANCODE_SPACE:
                 pending.jump = true;
                 break;
-            case SDL_SCANCODE_Q:
-                pending.ability[0] = true;
-                break;
             case SDL_SCANCODE_E:
-                pending.ability[1] = true;
-                break;
-            case SDL_SCANCODE_F:
-                pending.ability[2] = true;
+                if (game.phase() == Phase::active && game.player().chassis == Chassis::pilot)
+                    pending.grapple = true;
                 break;
             case SDL_SCANCODE_G:
                 if (game.gauntlet()) {
@@ -97,17 +176,10 @@ class Controls {
                     sound.new_run();
                 }
                 break;
-            case SDL_SCANCODE_X:
-                if (game.phase() == Phase::active && game.player().chassis == Chassis::pilot)
-                    pending.reload = true;
-                break;
             case SDL_SCANCODE_R:
-                if (game.phase() == Phase::active) {
-                    if (game.player().chassis == Chassis::pilot)
-                        pending.grapple = true;
-                    else
-                        pending.reload = true;
-                } else {
+                if (game.phase() == Phase::active)
+                    pending.reload = true;
+                else {
                     pending.restart = true;
                     sound.new_run();
                 }
@@ -128,9 +200,20 @@ class Controls {
         input.forward = static_cast<float>(held_[SDL_SCANCODE_W] - held_[SDL_SCANCODE_S]);
         input.right = static_cast<float>(held_[SDL_SCANCODE_D] - held_[SDL_SCANCODE_A]);
         input.lift = static_cast<float>(held_[SDL_SCANCODE_SPACE] - held_[SDL_SCANCODE_LCTRL]);
-        input.sprint = held_[SDL_SCANCODE_LSHIFT] || held_[SDL_SCANCODE_RSHIFT];
+        input.sprint = held_[SDL_SCANCODE_LSHIFT];
         input.fire |= trigger_;
         input.focus = focusing;
+        if (pad) {
+            input.forward =
+                std::clamp(input.forward - pad->axis(SDL_GAMEPAD_AXIS_LEFTY), -1.F, 1.F);
+            input.right = std::clamp(input.right + pad->axis(SDL_GAMEPAD_AXIS_LEFTX), -1.F, 1.F);
+            input.lift = std::clamp(input.lift + float(pad->held(SDL_GAMEPAD_BUTTON_SOUTH)) -
+                                        float(pad->held(SDL_GAMEPAD_BUTTON_EAST)),
+                                    -1.F, 1.F);
+            input.sprint |= pad->held(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+            input.fire |= pad->axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > .15F;
+            input.focus |= pad->axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > .15F;
+        }
         return input;
     }
 
@@ -140,11 +223,12 @@ class Controls {
 };
 
 void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &renderer,
-            stock::PreferencesStore &prefs, birch::app::GraphicsLab *lab = nullptr) {
+            stock::PreferencesStore &prefs, birch::app::GraphicsLab *lab = nullptr,
+            double elapsed = 0.) {
     auto *window = renderer.window();
     // Keep fine aiming proportional to the projected view as
     // the optics ease in. A normal look is always unscaled.
-    float sensitivity = .0021F;
+    float scale = 1.F;
     if (game.player().focus.phase() > .001F) {
         constexpr float halfRad = .008726646F;
         const float base =
@@ -152,11 +236,41 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                             : game.player().firstPerson || game.player().chassis == Chassis::pilot
                                 ? 0.F
                                 : 6.F);
-        sensitivity *=
+        scale *=
             std::min(1.F, std::tan(game.camera().fov_deg * halfRad) / std::tan(base * halfRad));
+    }
+    const auto &settings = prefs.current.settings;
+    const float sensitivity = .0021F * scale * settings.mouseSensitivity / 100.F;
+    if (controls.pad && !controls.paused()) {
+        const float look =
+            std::clamp(static_cast<float>(elapsed), 0.F, .1F) * settings.stickLookRate() * scale;
+        controls.pending.yawDelta += controls.pad->axis(SDL_GAMEPAD_AXIS_RIGHTX) * look;
+        controls.pending.pitchDelta -=
+            controls.pad->axis(SDL_GAMEPAD_AXIS_RIGHTY) * (settings.invertY ? -look : look);
     }
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        if (controls.pad) {
+            const bool edge = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            if (edge && controls.pad->owns(event.gbutton.which) && !controls.menu.panel()) {
+                const bool paused = controls.paused();
+                controls.controller(static_cast<SDL_GamepadButton>(event.gbutton.button), game,
+                                    sound);
+                if (window && paused != controls.paused())
+                    SDL_SetWindowRelativeMouseMode(window, !controls.paused());
+                if (!paused && controls.paused())
+                    sound.step(game, true);
+                continue;
+            }
+            controls.pad->translate(event, true, true);
+        }
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && controls.menu.bindings.active)
+            controls.menu.bindings.event(event, renderer, prefs.current.keyBindings);
+        if (!controls.paused() && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+            (event.key.scancode == SDL_SCANCODE_F6 || event.key.scancode == SDL_SCANCODE_F7)) {
+            controls.menu.trace_key(event.key.scancode);
+            continue;
+        }
         if (lab && lab->event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
             continue;
         const bool wasSelecting = controls.paused();
@@ -165,17 +279,18 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
             const auto before = prefs.current;
             controls.menu.event(event, renderer, prefs);
-            auto &settings = prefs.current.settings;
-            if (before.settings.antialiasing != settings.antialiasing) {
+            auto &currentSettings = prefs.current.settings;
+            if (before.settings.antialiasing != currentSettings.antialiasing) {
                 try {
-                    renderer.set_antialiasing(settings.antialiasing);
+                    renderer.set_antialiasing(currentSettings.antialiasing);
                 } catch (const std::exception &error) {
                     std::cerr << error.what() << '\n';
-                    settings.antialiasing = before.settings.antialiasing;
+                    currentSettings.antialiasing = before.settings.antialiasing;
                 }
             }
             if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 prefs.persist_changes(before);
+                controls.menu.bindings.refresh(currentSettings);
                 apply_view_settings(game, sound, prefs.current);
                 sound.step(game, true);
             }
@@ -201,7 +316,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP:
                 if (!event.key.repeat)
-                    controls.key(event.key.scancode, event.type == SDL_EVENT_KEY_DOWN, game, sound);
+                    controls.physical(event.key.scancode, event.type == SDL_EVENT_KEY_DOWN, game,
+                                      sound);
                 break;
             case SDL_EVENT_MOUSE_MOTION:
                 if (!controls.paused() && (!window || SDL_GetWindowRelativeMouseMode(window))) {
@@ -213,9 +329,13 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
-                if (!controls.paused() && event.button.button == SDL_BUTTON_LEFT)
+                if (!controls.paused() &&
+                    event.button.button ==
+                        (settings.cavernWarriorLeftHanded ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT))
                     controls.trigger(event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
-                if (!controls.paused() && event.button.button == SDL_BUTTON_RIGHT)
+                if (!controls.paused() &&
+                    event.button.button ==
+                        (settings.cavernWarriorLeftHanded ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT))
                     controls.focusing = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                 break;
             default:
@@ -240,15 +360,15 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
     Controls keys;
     for (auto key :
-         {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V, SDL_SCANCODE_Q,
-          SDL_SCANCODE_E, SDL_SCANCODE_F, SDL_SCANCODE_SPACE, SDL_SCANCODE_R})
+         {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V, SDL_SCANCODE_1,
+          SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_SPACE, SDL_SCANCODE_R, SDL_SCANCODE_C})
         keys.key(key, true, game, sound);
     keys.trigger(true);
     keys.trigger(false);
     const auto first = keys.consume(), second = keys.consume();
-    if (!first.jump || !first.reload || !first.fire || !first.toggleCamera ||
+    if (!first.jump || !first.reload || !first.fire || !first.toggleCamera || !first.lurch ||
         first.ability != std::array{true, true, true} || second.forward != 1 || second.right != 1 ||
-        !second.sprint || second.jump || second.fire || second.toggleCamera ||
+        !second.sprint || second.jump || second.fire || second.toggleCamera || second.lurch ||
         second.ability != std::array<bool, 3>{})
         throw std::runtime_error("held and edge control routing");
     for (auto key :
@@ -331,41 +451,73 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         tap(k);
         tick();
     };
+    // Verify the submitted picture as well as the zoom. A lowered or offset
+    // model with the hip crosshair left on top must fail this replay.
+    const auto checkSight = [&](bool aimed) {
+        auto cam = game.camera();
+        birch::DrawList scene, alpha, ui, fg;
+        draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height());
+        const auto atCenter = [&](const birch::DrawList &list) {
+            return std::ranges::any_of(list.vertices, [&](const birch::DrawVertex &v) {
+                return std::abs(v.position.x - renderer.width() * .5F) < 6 &&
+                       std::abs(v.position.y - renderer.height() * .5F) < 3;
+            });
+        };
+        if (atCenter(ui) == aimed || (aimed && !atCenter(fg)))
+            throw std::runtime_error("pilot sight/crosshair alignment");
+    };
     for (int i = 0; i < pilotSlots; ++i) {
         deploy(SDL_SCANCODE_5);
+        checkSight(false);
         tap(static_cast<Key>(SDL_SCANCODE_1 + i));
         sendButton(SDL_BUTTON_RIGHT, true);
         for (int t = 0; t < 55; ++t)
             tick();
-        if (game.player().selected != i || game.camera().fov_deg >= 72.F)
+        constexpr float halfRad = .008726646F;
+        const float zoom =
+            std::tan(game.viewFov * halfRad) / std::tan(game.camera().fov_deg * halfRad);
+        if (game.player().selected != i || game.camera().fov_deg >= 72.F ||
+            std::abs(zoom - pilot_gun(i).magnification) > .01F)
             throw std::runtime_error("SDL pilot switch/focus");
+        const bool optic = pilot_gun(i).sight != PilotSight::launcher;
+        checkSight(optic);
         sendButton(SDL_BUTTON_LEFT, true);
         sendButton(SDL_BUTTON_LEFT, false);
         tick();
         if (!game.sounds().primary || game.player().ammo != game.magazine() - 1)
             throw std::runtime_error("SDL pilot fire");
-        tap(SDL_SCANCODE_X);
+        checkSight(optic);
+        tap(SDL_SCANCODE_R);
         tick();
         if (!game.player().reloadTicks)
             throw std::runtime_error("SDL pilot reload press");
-        for (int t = 0; t < game.reload_duration(); ++t)
+        for (int t = 0; t < game.reload_duration(); ++t) {
             tick();
+            if (t == 30)
+                checkSight(false);
+        }
         if (game.player().ammo != game.magazine())
             throw std::runtime_error("SDL pilot reload completion");
         sendButton(SDL_BUTTON_RIGHT, false);
         tick();
     }
     deploy(SDL_SCANCODE_4);
+    sendKey(SDL_SCANCODE_LCTRL, true);
+    events(keys, game, sound, renderer, prefs);
+    if (keys.consume().lift != -1)
+        throw std::runtime_error("SDL Ctrl must descend");
+    sendKey(SDL_SCANCODE_LCTRL, false);
     sendKey(SDL_SCANCODE_W, true);
     sendKey(SDL_SCANCODE_SPACE, true);
-    for (int t = 0; t < 100; ++t)
+    // Steer before the faster jet reaches Sunspire's automatic gate turn.
+    for (int t = 0; t < 68; ++t)
         tick();
     if (game.player().flight.grounded || game.player().flight.position.y < 3.F)
         throw std::runtime_error("SDL takeoff");
     sendKey(SDL_SCANCODE_SPACE, false);
     sendKey(SDL_SCANCODE_W, false);
     sendKey(SDL_SCANCODE_D, true);
-    for (int t = 0; t < 55; ++t)
+    for (int t = 0; t < 16; ++t)
         tick();
     if (game.player().flight.bank > -.2F)
         throw std::runtime_error("SDL bank");
@@ -385,7 +537,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         auto cam = game.camera();
         birch::DrawList scene, alpha, ui, fg;
         draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height(),
-                  keys.menu.page == Screen::deploy);
+                  keys.menu.page == Screen::deploy, keys.menu.bindings.prompts);
         if (keys.menu.panel()) {
             ui.vertices.clear();
             keys.menu.draw(ui, renderer, prefs.current);
@@ -403,6 +555,35 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         if (!SDL_PushEvent(&event))
             throw std::runtime_error(SDL_GetError());
     };
+    tap(SDL_SCANCODE_V);
+    tick();
+    snap("kestrel-cruise");
+    mouse(game.player().yaw + .46F, -.20F);
+    tick();
+    sendButton(SDL_BUTTON_LEFT, true);
+    for (int n = 0; n < 4; ++n)
+        tick();
+    sendButton(SDL_BUTTON_LEFT, false);
+    expect(game.player().ammo == game.magazine() - 1, "SDL Sunbolt");
+    snap("kestrel-gun");
+    tap(SDL_SCANCODE_1);
+    tap(SDL_SCANCODE_2);
+    tap(SDL_SCANCODE_3);
+    for (int n = 0; n < 9; ++n)
+        tick();
+    expect(game.player().cooldown[1] && game.player().flareTicks && game.player().lurch.active,
+           "SDL missile, flare or sonic boom");
+    snap("kestrel-boom");
+    deploy(SDL_SCANCODE_2);
+    sendKey(SDL_SCANCODE_D, true);
+    sendKey(SDL_SCANCODE_C, true);
+    for (int n = 0; n < 20; ++n)
+        tick();
+    expect(game.player().feet.x < -5 && !game.player().lurch.active &&
+               game.player().lurch.stamina / Lurch::charge == 1,
+           "SDL one lurch per press");
+    sendKey(SDL_SCANCODE_D, false);
+    sendKey(SDL_SCANCODE_C, false);
     const auto reviewGrips = [&](bool training) {
         if (evidence.empty() || film)
             return;
@@ -450,7 +631,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
             }
             sendButton(SDL_BUTTON_RIGHT, false);
             advance(14);
-            tap(SDL_SCANCODE_X);
+            tap(SDL_SCANCODE_R);
             tick();
             const int duration = game.reload_duration();
             expect(game.player().reloadTicks > 0, "grip check reload");
@@ -518,9 +699,16 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         for (int i = 0; i < 3; ++i) {
             deploy(static_cast<Key>(SDL_SCANCODE_1 + i));
             sendKey(SDL_SCANCODE_W, true);
-            sendKey(SDL_SCANCODE_LSHIFT, true);
-            for (int j = 0; j < 51; ++j)
+            sendKey(SDL_SCANCODE_LSHIFT, false);
+            for (int j = 0; j < 20; ++j)
                 tick();
+            const auto walk = -game.player().velocity.z;
+            sendKey(SDL_SCANCODE_LSHIFT, true);
+            for (int j = 0; j < 31; ++j)
+                tick();
+            expect(walk > 5.F && -game.player().velocity.z > walk * 1.8F, "SDL walker sprint");
+            if (!film)
+                snap("run-" + std::to_string(i + 1));
             tap(SDL_SCANCODE_SPACE);
             float launch = 0, peak = 0;
             int delay = 0;
@@ -537,7 +725,8 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                     break;
             }
             float range = launch - game.player().feet.z;
-            expect(delay == 6 + 3 * i && peak > .85F && range > 1.2F && range < prior,
+            expect(delay == 6 + 3 * i && peak > .85F && peak < 1.7F && range > 1.2F &&
+                       range < prior && game.player().jetFuel == Player::jetCapacity,
                    "walker jump profile");
             prior = range;
             std::cout << "PASS " << frame(game.player().chassis).name << " jump delay " << delay
@@ -553,16 +742,24 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     expect(game.gauntlet() && game.player().chassis == Chassis::pilot && !keys.paused(),
            "Gauntlet menu entry");
     reviewGrips(true);
-    measure_gauntlet(game, sendKey, tap, tick);
+    {
+        std::ofstream jumps;
+        if (!evidence.empty() && !film) {
+            jumps.exceptions(std::ios::failbit | std::ios::badbit);
+            jumps.open(evidence / "pilot-jumps.csv");
+            jumps << "jumps,tick,height_m,vertical_mps,grounded\n";
+        }
+        measure_gauntlet(game, sendKey, tap, tick, jumps.is_open() ? &jumps : nullptr);
+    }
     tap(SDL_SCANCODE_G);
     tick();
     mouse(0, 1.2F);
-    tap(SDL_SCANCODE_R);
+    tap(SDL_SCANCODE_E);
     tick();
     expect(!game.player().hook.active && !game.player().hook.cooldown, "sky miss spent grapple");
     const Vec3 pad = course::anchors.front() - game.camera().eye;
     mouse(0, std::atan2(pad.y, -pad.z));
-    tap(SDL_SCANCODE_R);
+    tap(SDL_SCANCODE_E);
     tick();
     sendKey(SDL_SCANCODE_A, true);
     for (int i = 0; i < 19; ++i)
@@ -573,12 +770,12 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
            "grapple steering");
     tap(SDL_SCANCODE_SPACE);
     tick();
-    tap(SDL_SCANCODE_R);
+    tap(SDL_SCANCODE_E);
     tick();
     expect(!game.player().hook.active && game.player().hook.cooldown &&
                game.player().velocity.y > 8.F,
            "jump release or grapple cooldown");
-    const auto feedback = [&](int slot, const std::string &name) {
+    const auto feedback = [&](int slot, const std::string &name, int rounds = 1) {
         tap(SDL_SCANCODE_G);
         tick();
         tap(static_cast<Key>(SDL_SCANCODE_1 + slot));
@@ -599,7 +796,6 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
             collect();
         }
         sendButton(SDL_BUTTON_LEFT, true);
-        sendButton(SDL_BUTTON_LEFT, false);
         tick();
         collect();
         expect(game.sounds().primary && game.tracers().size() == 1, "first visible round");
@@ -608,19 +804,23 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                            std::asin(normalized(before.target - before.eye).y);
         const auto &tracer = game.tracers().front();
         auto [a, b] = tracer.segment();
-        expect(length(a - tracer.from) < 1.9F && length(b - a) < 1.2F && length(b - a) > .25F &&
-                   tracer.width > .02F,
+        expect(length(a - tracer.from) > 15.F && tracer.speed >= 20.F && length(b - a) < 1.2F &&
+                   length(b - a) > .25F && tracer.width > .02F,
                "short first-frame tracer");
         snap(name + "-first-shot");
-        for (int j = 0; j < 45; ++j) {
+        const int burst = (rounds - 1) * pilot_gun(slot).shot.cooldownTicks;
+        for (int j = 0; j < burst + 45; ++j) {
+            if (j == burst)
+                sendButton(SDL_BUTTON_LEFT, false);
             tick();
             collect();
         }
+        expect(game.player().ammo == game.magazine() - rounds, "pilot sound replay shot count");
         expect(game.player().aimKick < .001F && game.player().aimDrift < .001F,
                "aim did not recover");
         const auto peak =
             std::abs(*std::ranges::max_element(pcm, {}, [](float s) { return std::abs(s); }));
-        expect(peak > .03F && peak < .99F, "mixed audio level");
+        expect(peak > .31F && peak < .99F, "mixed pilot shot level");
         if (!evidence.empty()) {
             std::ofstream file(evidence / (name + ".f32"), std::ios::binary);
             file.write(reinterpret_cast<const char *>(pcm.data()),
@@ -631,6 +831,9 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                   << "\n";
         return kick;
     };
+    feedback(0, "ar", 6);
+    feedback(1, "smg", 9);
+    feedback(3, "lmg", 6);
     auto sniper = feedback(2, "sniper"), dmr = feedback(4, "dmr");
     expect(sniper > dmr * 1.9F && sniper < .13F, "sniper/DMR feedback order");
     // Initial and burst frames on both levels, with the projectiles in camera view.
@@ -645,15 +848,14 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         sendButton(SDL_BUTTON_LEFT, true);
         tick();
         snap(training ? "training-discharge" : "mission-discharge");
-        for (int i = 0; i < 13; ++i)
+        const auto cadence = pilot_gun(0).shot.cooldownTicks;
+        for (int i = 0; i < cadence; ++i)
             tick();
         sendButton(SDL_BUTTON_LEFT, false);
         const auto &traces = game.tracers();
-        expect(traces.size() >= 2, "burst lacks separated rounds");
-        for (size_t i = 1; i < traces.size(); ++i) {
-            const auto front = traces[i - 1].segment(), back = traces[i].segment();
-            expect(length(front.first - back.second) > 1.F, "burst segments touch");
-        }
+        expect(game.sounds().primary && !traces.empty() &&
+                   game.player().ammo == game.magazine() - 2 && traces.back().age == 0,
+               "second fast shot missing");
         snap(training ? "training-burst" : "mission-burst");
     }
     tap(SDL_SCANCODE_ESCAPE);
@@ -751,7 +953,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                 auto delta = course::anchors.back() - game.camera().eye;
                 mouse(std::atan2(delta.x, -delta.z),
                       std::atan2(delta.y, std::hypot(delta.x, delta.z)));
-                tap(SDL_SCANCODE_R);
+                tap(SDL_SCANCODE_E);
                 tick();
                 expect(game.player().hook.active && game.player().hook.anchor.z < -291.F,
                        "final grapple missed");
@@ -763,7 +965,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                           << length(p.velocity) << " active " << p.hook.active << "\n";
                 snap("skyhook");
                 expect(p.hook.active && p.feet.y > 9.F, "grapple lost tension");
-                tap(SDL_SCANCODE_R);
+                tap(SDL_SCANCODE_E);
                 mouse(0, -.13F);
                 tick();
                 expect(!game.player().hook.active && game.player().velocity.z < -14.F,
@@ -1002,20 +1204,47 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     tick();
     expect(keys.menu.page == Screen::settings, "settings unavailable");
     snap("settings");
-    for (int i = 0; i < 3; ++i)
-        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RIGHT);
+    tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(prefs.current.settings.target == 1, "stock frame cap selection");
-    for (int i = 0; i < 2; ++i)
-        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tap(SDL_SCANCODE_HOME);
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(game.viewFov != defaults().fov, "FOV preference not applied to gameplay");
+    tap(SDL_SCANCODE_L);
+    tap(SDL_SCANCODE_HOME);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(prefs.current.settings.mouseSensitivity == 10, "mouse sensitivity choice");
+    tap(SDL_SCANCODE_K);
+    tick();
+    expect(keys.menu.bindings.active, "key bindings page");
+    snap("bindings");
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_R);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    KeyBindings restored;
+    restored.restore(prefs.current.keyBindings);
+    expect(restored.translate(SDL_SCANCODE_R) == SDL_SCANCODE_W &&
+               restored.translate(SDL_SCANCODE_W) == SDL_SCANCODE_R &&
+               keys.menu.bindings.prompts.reload == "W",
+           "remap, conflict swap and persistence");
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_DELETE);
+    tap(SDL_SCANCODE_Y);
+    tick();
+    expect(prefs.current.keyBindings.empty() &&
+               keys.menu.bindings.translate(SDL_SCANCODE_R) == SDL_SCANCODE_R &&
+               prefs.current.settings.mouseSensitivity == 100,
+           "reset preferences and bindings");
+    std::cout << "PASS grouped settings, sensitivity, bindings, conflict swap, restore and reset\n";
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     expect(keys.menu.page == Screen::pause && keys.running, "settings back");
@@ -1052,15 +1281,54 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.page == Screen::lobby, "multiplayer entry");
+    keys.menu.server = {birch::identity::ServerStatus::State::online, "127.0.0.1:38121", 2, 5};
     snap("multiplayer");
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1",
-           "local host action");
+    expect(keys.menu.editingName, "pilot name editor");
+    SDL_Event name{};
+    name.type = SDL_EVENT_TEXT_INPUT;
+    name.text.text = "Sky Pilot";
+    SDL_PushEvent(&name);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.pilotName == "Sky Pilot" && keys.menu.request == PauseMenu::Request::discord,
+           "configured server join action");
+    keys.menu.request = {};
+    keys.menu.server.state = birch::identity::ServerStatus::State::mismatch;
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::none, "version mismatch must block sign-in");
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::timeOfDay && keys.menu.request == PauseMenu::Request::none,
+           "host clock choice");
+    snap("time-of-day");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&
+               keys.menu.launchTime == HarborTime::night,
+           "local night host action");
     keys.menu.request = {};
     tap(SDL_SCANCODE_ESCAPE);
     tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::timeOfDay, "private city clock choice");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&
+               keys.menu.launchTime == HarborTime::cycle,
+           "Explore Cinder Harbor must open a private city");
+    keys.menu.request = {};
+    tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(!keys.running, "explicit quit did not exit");
@@ -1080,7 +1348,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     Game solo(arena);
     solo.load_best(record.best());
     Sound sound(assets, true);
+    stock::WorldGamepad controller(true);
     Controls controls;
+    controls.pad = &controller;
+    controls.menu.bindings.restore(prefs.current.keyBindings);
+    controls.menu.bindings.refresh(prefs.current.settings);
     apply_view_settings(solo, sound, prefs.current);
     birch::app::GraphicsLab lab{"BitTitan"};
     auto *window = renderer.window();
@@ -1094,11 +1366,22 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     std::unique_ptr<Arena> basin;
     std::unique_ptr<BasinHost> host;
     std::jthread worker;
+#ifdef _WIN32
+    birch::identity::AccountJoin<BasinAccounts> account;
+    std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> probe;
+    bool browserOpened{};
+#endif
+    bool signingIn{};
     std::unique_ptr<BasinClient> client;
     if (!invite.empty())
         menu.request = Request::join;
     auto leave = [&](std::string message) {
         client.reset();
+#ifdef _WIN32
+        account.stop();
+        browserOpened = false;
+#endif
+        signingIn = false;
         worker = std::jthread{};
         host.reset();
         menu.online = menu.hosting = false;
@@ -1130,7 +1413,16 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
 #endif
         auto &game = *activeGame;
 #if defined(_WIN32) || defined(__linux__)
-        if (client && !client->ready()) {
+#ifdef _WIN32
+        if (menu.page == Screen::lobby && !signingIn && !client) {
+            if (!probe)
+                probe.emplace();
+            menu.server = probe->poll(5, true);
+        } else {
+            probe.reset();
+        }
+#endif
+        if (signingIn || (client && !client->ready())) {
             // Modal while joining. A second Host action must never replace
             // the server still owned by the current worker.
             SDL_Event event;
@@ -1149,7 +1441,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             }
         } else
 #endif
-            events(controls, game, sound, renderer, prefs, &lab);
+            events(controls, game, sound, renderer, prefs, &lab, elapsed);
+        menu.update(renderer, prefs.current.settings, game, elapsed);
         if (!controls.running)
             break;
         auto request = std::exchange(menu.request, Request::none);
@@ -1159,13 +1452,47 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 leave({});
                 continue;
             }
+#ifdef _WIN32
+            if (request == Request::discord) {
+                std::string error;
+                if (!account.start(birch::identity::PartyLogin::discord,
+                                   birch::identity::configuredServer, menu.pilotName, error))
+                    throw std::runtime_error(error);
+                signingIn = true;
+            }
+            if (signingIn) {
+                std::string url, ticket, error;
+                account.poll(url, ticket, error);
+                if (!error.empty())
+                    throw std::runtime_error(error);
+                if (!url.empty()) {
+                    if (!SDL_OpenURL(url.c_str()))
+                        throw std::runtime_error("Could not open Discord in your browser.");
+                    browserOpened = true;
+                }
+                if (ticket.empty()) {
+                    stock::draw_loading(renderer, "Cinder Harbor",
+                                        browserOpened
+                                            ? "Finish Discord sign-in in your browser. Esc cancels."
+                                            : "Contacting server... Esc cancels.");
+                    SDL_Delay(8);
+                    continue;
+                }
+                signingIn = false;
+                invite = std::move(ticket);
+                request = Request::join;
+            }
+#else
+            if (request == Request::discord)
+                throw std::runtime_error("Discord play requires the Windows build.");
+#endif
             if (request == Request::copy && host)
                 menu.feedback(SDL_SetClipboardText(host->invite().c_str())
                                   ? "Invite copied."
                                   : "Clipboard unavailable.");
             if (request == Request::host || request == Request::join) {
                 if (request == Request::host) {
-                    host = std::make_unique<BasinHost>(menu.address);
+                    host = std::make_unique<BasinHost>(menu.address, 0, menu.launchTime);
                     invite = host->invite();
                     worker = std::jthread([server = host.get()](std::stop_token stop) {
                         try {
@@ -1185,7 +1512,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     throw std::runtime_error("Copy a BitTitan invite first.");
                 }
                 if (!basin) {
-                    stock::draw_loading(renderer, "Cinder Basin", "Preparing the landing strip...");
+                    stock::draw_loading(renderer, "Cinder Harbor",
+                                        "Preparing the landing strip...");
                     basin = std::make_unique<Arena>(Arena::Layout::basin);
                     upload_arena(renderer, *basin);
                 }
@@ -1198,7 +1526,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 const bool updated = client->poll();
                 if (initial) {
                     if (!client->ready()) {
-                        stock::draw_loading(renderer, "Cinder Basin", "Connecting...");
+                        stock::draw_loading(renderer, "Cinder Harbor", "Connecting...");
                         SDL_Delay(5);
                         continue;
                     }
@@ -1251,23 +1579,24 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         translucent.vertices.clear();
         ui.vertices.clear();
         foreground.vertices.clear();
-        const auto casters = draw_game(game, camera, scene, translucent, ui, foreground,
-                                       renderer.width(), renderer.height(), controls.menu.page == Screen::deploy);
+        const auto casters = draw_game(
+            game, camera, scene, translucent, ui, foreground, renderer.width(), renderer.height(),
+            controls.menu.page == Screen::deploy, controls.menu.bindings.prompts);
         if (controls.menu.panel()) {
             ui.vertices.clear();
             controls.menu.draw(ui, renderer, prefs.current);
         } else if (!controls.paused()) {
-            auto &settings = prefs.current.settings;
+            auto &currentSettings = prefs.current.settings;
             std::string read = stock::status_readouts(
-                settings.showFps
+                currentSettings.showFps
                     ? std::to_string(std::lround(1. / std::max(averaged, .001))) + " FPS"
                     : "",
-                settings.showCoordinates
+                currentSettings.showCoordinates
                     ? "XYZ " + std::to_string(std::lround(game.player().feet.x)) + " " +
                           std::to_string(std::lround(game.player().feet.y)) + " " +
                           std::to_string(std::lround(game.player().feet.z))
                     : "",
-                settings.showGameTime ? std::to_string(game.tick() / 60) + " s" : "");
+                currentSettings.showGameTime ? std::to_string(game.tick() / 60) + " s" : "");
             if (!read.empty())
                 stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "BitTitan", read);
         }
@@ -1311,15 +1640,25 @@ int main(int argc, char **argv) {
         }
         std::string invite;
 #if defined(_WIN32) || defined(__linux__)
-        if ((argc == 3 || argc == 4) && option == "--coop-host") {
+        if (argc >= 3 && option == "--coop-host") {
             std::uint16_t port{};
             std::string_view number = argv[2];
             const auto end = number.data() + number.size();
             auto [ptr, ec] = std::from_chars(number.data(), end, port);
             if (ec != std::errc{} || ptr != end)
                 return 2;
-            BasinHost host(argc == 4 ? argv[3] : "127.0.0.1", port);
-            std::cout << "Cinder Basin invite=" << host.invite() << std::endl;
+            int arg = 3;
+            std::string_view address = "127.0.0.1";
+            if (arg < argc && std::string_view(argv[arg]) != "--time")
+                address = argv[arg++];
+            auto time = HarborTime::day;
+            if (arg < argc) {
+                if (arg + 2 != argc || std::string_view(argv[arg]) != "--time")
+                    return 2;
+                time = parse_harbor_time(argv[arg + 1]);
+            }
+            BasinHost host(address, port, time);
+            std::cout << "Cinder Harbor invite=" << host.invite() << std::endl;
             host.run({});
             return 0;
         }
@@ -1333,15 +1672,18 @@ int main(int argc, char **argv) {
 #endif
         const bool basinCheck = argc == 3 && option == "--basin-check";
         const bool overhead = argc == 3 && option == "--overhead";
+        const bool cityViews = argc == 3 && option == "--city-views";
         const bool record = argc == 3 && option == "--record";
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || record || sweep || overhead ||
-                                           basinCheck || basinFilm);
+                                           basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && invite.empty()) {
             std::cerr
                 << "bittitan [--check | --playtest DIR | --playtest-small DIR | --capture "
                    "DIR | --sweep DIR | "
-                   "--coop-host PORT [IPv4] | --coop-join INVITE | --overhead DIR | --basin-check "
+                   "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
+                   "--overhead DIR | --city-views "
+                   "DIR | --basin-check "
                    "DIR | --record-basin DIR | --record DIR | --record-gauntlet DIR | --version | "
                    "--engine-version]\n";
             return 2;
@@ -1351,7 +1693,8 @@ int main(int argc, char **argv) {
             throw std::runtime_error("Could not select offscreen video");
         const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets";
         const auto checkout = assets.parent_path().parent_path().parent_path().parent_path();
-        if (!small && std::filesystem::is_regular_file(assets.parent_path() / "birch-development-root.txt") &&
+        if (!small &&
+            std::filesystem::is_regular_file(assets.parent_path() / "birch-development-root.txt") &&
             std::filesystem::is_regular_file(checkout / "games/bittitan/CMakeLists.txt"))
             stock::load_development_hud_font(checkout);
         std::filesystem::path database;
@@ -1365,12 +1708,13 @@ int main(int argc, char **argv) {
         stock::PreferencesStore prefs(database, defaults());
         auto size = prefs.current.settings.window;
         birch::Renderer renderer("BitTitan", assets,
-                                 overhead                              ? 1920
+                                 (overhead || cityViews)               ? 1920
                                  : small                               ? 800
                                  : sweep                               ? 768
                                  : (record || courseFilm || basinFilm) ? 960
                                                                        : size.width,
                                  overhead                              ? 1920
+                                 : cityViews                           ? 1080
                                  : small                               ? 600
                                  : sweep                               ? 432
                                  : (record || courseFilm || basinFilm) ? 540
@@ -1387,6 +1731,10 @@ int main(int argc, char **argv) {
             return 0;
         }
 #endif
+        if (cityViews) {
+            capture_city(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if (overhead) {
             capture_basin(renderer, birch::path_from_utf8(argv[2]));
             return 0;

@@ -5,6 +5,8 @@
 #include "birch/terrain_views.hpp"
 
 #include <array>
+#include <bitset>
+#include <limits>
 #include <map>
 #include <set>
 #include <utility>
@@ -22,10 +24,12 @@ inline constexpr std::uint32_t kDistantColumnVertices =
 inline constexpr int kDistantColumnsPerPatch = kDistantPatchSide * kDistantPatchSide;
 inline constexpr int kDistantSeamsPerPatch = 2 * kDistantPatchSide * (kDistantPatchSide - 1);
 inline constexpr int kDistantMaxDrawRanges = kDistantColumnsPerPatch + kDistantSeamsPerPatch;
-enum class DistantLod { alpha, fine, stepped };
+// Relief uses the packed 8-voxel exterior lattice to promote raised columns.
+enum class DistantLod { alpha, fine, stepped, relief };
 
 struct DistantTerrainStats {
-    std::size_t refined_patches{}, resident_bytes{}, peak_resident_bytes{};
+    std::size_t refined_patches{}, raised_columns{};
+    std::size_t resident_bytes{}, peak_resident_bytes{};
     std::size_t uploaded_bytes{}, max_upload_bytes{};
     double max_build_ms{}, max_upload_ms{};
 };
@@ -42,12 +46,23 @@ struct DistantTerrainSink {
     virtual void remove_distant(ColumnCoord first) noexcept = 0;
 };
 
+// A raised structure cannot be encoded as one height and color per ray.
+// Its immutable, world-space triangles belong to the same column masks as
+// the ground underneath. The original scene still owns exact occupancy.
+struct DistantStructure {
+    WorldBounds footprint; // Half-open XZ. min.y is the ground under the model.
+    Color ground;
+    std::map<ColumnCoord, std::vector<DrawVertex>> columns;
+};
+
 // Presentation residency only. Knows nothing about physics, sim ticks or the
 // full-detail request queue. All methods are called on the draw-owner thread.
 class DistantTerrain {
   public:
-    explicit DistantTerrain(DistantTerrainSink &sink, DistantLod lod = DistantLod::alpha)
-        : sink_(sink), lod_(lod) {}
+    // Structures are borrowed from the mounted scene for the cache's lifetime.
+    explicit DistantTerrain(DistantTerrainSink &sink, DistantLod lod = DistantLod::alpha,
+                            std::span<const DistantStructure> structures = {})
+        : sink_(sink), lod_(lod), structures_(structures) {}
     ~DistantTerrain();
     DistantTerrain(const DistantTerrain &) = delete;
     DistantTerrain &operator=(const DistantTerrain &) = delete;
@@ -77,6 +92,11 @@ class DistantTerrain {
     struct Patch {
         DistantLod lod{};
         std::size_t bytes{};
+        std::bitset<kDistantColumnsPerPatch> raised;
+        // Remain valid throughout this eye-height interval. No terrain queries
+        // or mesh uploads are needed while the same columns qualify.
+        float promoteBelow{-std::numeric_limits<float>::infinity()};
+        float demoteAbove{std::numeric_limits<float>::infinity()};
         std::array<DistantDrawRange, kDistantColumnsPerPatch> columns{};
         std::vector<Seam> seams;
         // Each coarse edge records its actual rendered endpoints, including
@@ -84,10 +104,12 @@ class DistantTerrain {
         std::vector<std::array<float, 2>> edge_heights;
         int edge_step{};
     };
-    void adopt(const TerrainViews &, ColumnCoord, DistantLod);
+    ExteriorSample ground(const TerrainViews &, std::int64_t x, std::int64_t z) const;
+    void adopt(const TerrainViews &, ColumnCoord, DistantLod, float eyeHeight);
     void refresh_ranges(ColumnCoord first);
     DistantTerrainSink &sink_;
     DistantLod lod_;
+    std::span<const DistantStructure> structures_;
     DistantTerrainStats stats_;
     std::optional<Window> window_;
     std::optional<ColumnCoord> observerPatch_;

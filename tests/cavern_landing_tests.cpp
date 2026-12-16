@@ -1,5 +1,6 @@
 #include "../games/dangerous_cavern/launch.hpp"
 #include "../games/dangerous_cavern/brook_grass.hpp"
+#include "../games/dangerous_cavern/landmark_audio.hpp"
 #include "../games/birch_demo/rainwatch_visual.hpp"
 #include "../games/dangerous_cavern/cavern_camera.hpp"
 #include "../games/dangerous_cavern/campaign_prediction.hpp"
@@ -302,6 +303,47 @@ TEST(BrookWeather, WindGrassFollowsPackedSodAndLeavesTheTrailClear) {
     EXPECT_FALSE(dangerous_cavern::grass_floor(1379, 868));
 }
 
+TEST(BrookWeather, WalkingTowardResidentGrassKeepsItsFullHeight) {
+    using dangerous_cavern::brook::WindGrass;
+    ColumnRuntimeConfig config;
+    config.column_bytes = 48U * 1024U * 1024U;
+    config.resident_bytes = 640U * 1024U * 1024U;
+    WorldPlay play{packed_brook(), nullptr, config, {}, dangerous_cavern::playable_bounds()};
+    const auto spawn = play.definition().spawn() / kWorldVoxelSize;
+    const auto column = columnOf({int(spawn.x), int(spawn.y), int(spawn.z)});
+    ASSERT_TRUE(ready(play, column));
+    std::vector<birch_demo::gullrock::Tuft> shoots;
+    WindGrass::grow(shoots, play, play.terrain().column_plants(column));
+    ASSERT_FALSE(shoots.empty());
+
+    // Keep the same packed column and still air. Only the camera crosses column
+    // boundaries, the former growth band and the transition to detailed stalks.
+    WindGrass grass;
+    DrawList scene;
+    std::vector<DrawVertex> water;
+    for (const bool flower : {false, true}) {
+        const auto it = std::ranges::find_if(
+            shoots, [flower](const auto &shoot) { return ((shoot.seed & 3U) == 1U) == flower; });
+        ASSERT_NE(it, shoots.end());
+        const auto heightAt = [&](float distance) {
+            scene.vertices.clear();
+            water.clear();
+            grass(scene, play, {}, it->root + Vec3{0, 1.6F, distance}, {0, 0, -1}, water, 0.F);
+            float height = 0.F;
+            for (const auto &vertex : scene.vertices) {
+                const auto delta = vertex.position - it->root;
+                if (std::abs(delta.x) < .15F && std::abs(delta.z) < .15F)
+                    height = std::max(height, delta.y);
+            }
+            return height;
+        };
+        const float full = it->height * (flower ? 1.22F : 1.F);
+        for (const float metres : {55.F, 32.F, 29.F, 26.F, 23.F, 13.F, 29.F, 55.F})
+            EXPECT_NEAR(heightAt(metres), full, .0001F) << metres;
+        EXPECT_EQ(heightAt(70.F), 0.F);
+    }
+}
+
 TEST(BrookWeather, ShowerCrossesTheValleyAndClearsBeforeTheNextCycle) {
     const auto profile = packed_brook().weather_profile();
     ASSERT_TRUE(profile);
@@ -318,6 +360,26 @@ TEST(BrookWeather, ShowerCrossesTheValleyAndClearsBeforeTheNextCycle) {
     EXPECT_EQ(at(300).overcast, 0.F);
     EXPECT_EQ(at(300).rain_at(hearth), 0.F);
     EXPECT_EQ(at(120 + profile->periodSeconds).rain_at(hearth), 1.F);
+}
+
+TEST(BrookWeather, TheWinterBellTollsOnceInTheClearingAndFadesBeforeTheNextStorm) {
+    using namespace dangerous_cavern::brook;
+    const auto profile = dangerous_cavern::world()->weather_profile();
+    ASSERT_TRUE(profile);
+    const auto at = [&](unsigned second) {
+        return winter_toll(sample_weather(*profile, second * kWorldTicksPerSecond));
+    };
+    EXPECT_EQ(at(120), 0.F);
+    EXPECT_EQ(at(302), 0.F);
+    EXPECT_GT(at(303), .45F);
+    EXPECT_GT(at(303), at(306));
+    EXPECT_EQ(at(311), 0.F);
+    EXPECT_EQ(at(303), at(303 + profile->periodSeconds));
+    const auto bell = winter_bell();
+    EXPECT_NE(bell.id, dangerous_cavern::wheelLoop);
+    EXPECT_LE(bell.pcm.size(), kAudioLoopMaxFrames);
+    EXPECT_TRUE(std::ranges::all_of(bell.pcm, [](float x) { return std::abs(x) <= 1.F; }));
+    EXPECT_GT(*std::ranges::max_element(bell.pcm), .45F);
 }
 
 TEST(BrookWeather, HearthRoofSheltersThePlayerAndTheLaneGetsRain) {

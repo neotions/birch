@@ -1,5 +1,6 @@
 #include "basin.hpp"
 #include "../shared/identity/identity_provider.hpp"
+#include "../shared/identity/player_name.hpp"
 #include "birch/net_tick_pacer.hpp"
 
 #include <bit>
@@ -12,7 +13,8 @@ namespace {
 constexpr VisitId basinVisit{11, 1};
 constexpr unsigned partySize = 5;
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425407;
+constexpr unsigned protocol = 0x42540f;
+constexpr unsigned namedSquadProtocol = 0x425410;
 
 // Both Birch payloads have an independent 4096-byte limit. Only render data
 // crosses this boundary, never native structs, motors or registry pointers.
@@ -49,6 +51,8 @@ struct Writer {
         word(p.flight.grounded);
         word(p.jetFuel);
         word(p.jetTicks);
+        word(p.lurch.active);
+        word(p.flareTicks);
         word(p.airborne);
         word(p.hook.active);
         if (p.hook.active)
@@ -103,6 +107,10 @@ struct Reader {
         p.flight.grounded = word(1) != 0;
         p.jetFuel = word(Player::jetCapacity);
         p.jetTicks = word(13);
+        p.lurch.active = word(chassis == Chassis::aircraft ? Lurch::boomTicks
+                              : chassis == Chassis::pilot  ? 0
+                                                           : Lurch::dashTicks);
+        p.flareTicks = word(chassis == Chassis::aircraft ? Player::flareDuration : 0);
         const bool airborne = word(1) != 0;
         if (airborne || p.airborne)
             p.gait = {};
@@ -111,7 +119,7 @@ struct Reader {
         if (p.hook.active)
             p.hook.anchor = vec();
         p.gait.advance(p.feet, p.hullYaw, frame(chassis).height, p.velocity,
-                       chassis == Chassis::heavy);
+                       chassis == Chassis::heavy, frame(chassis).speed);
         if (chassis == Chassis::aircraft) {
             p.thrust.retarget(!p.flight.grounded);
             p.thrust.advance(stepSeconds);
@@ -134,7 +142,10 @@ auto nearest(const Range &items, Vec3 origin, Position position, unsigned limit)
 }
 } // namespace
 
-BasinHost::BasinHost(std::string_view address, std::uint16_t port)
+BasinHost::BasinHost(HarborTime time) : BasinHost("127.0.0.1", 0, true, time) {}
+BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime time)
+    : BasinHost(address, port, false, time) {}
+BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time)
     : scheduler_(basinVisit,
                  {.tickDivisor = 2, .maxSessions = partySize, .defaultGraceTicks = 2 * 120}),
       server_(
@@ -143,15 +154,43 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port)
           [this](auto id, auto seq, auto bytes) { input(id, seq, bytes); }) {
     if (!server_.listen(port, address))
         throw std::runtime_error("Cannot bind host. Check local IPv4 and port.");
-    const auto token = scheduler_.issue_invite(10000, 120ULL * 86400).token;
-    invite_ = birch::identity::encode_opaque_invite({std::string(address), server_.port(), token});
+    if (!dedicated) {
+        const auto token = scheduler_.issue_invite(10000, 120ULL * 86400).token;
+        invite_ =
+            birch::identity::encode_opaque_invite({std::string(address), server_.port(), token});
+    }
+    game_.harborTime = time;
     game_.populate_basin();
 }
+
+std::optional<std::uint64_t> BasinHost::issue_ticket(std::uint64_t account, std::string_view name) {
+    if (!invite_.empty() || !account || !birch::identity::valid_player_name(name) ||
+        pending_.size() + sessions_.size() >= partySize)
+        return {};
+    const auto sameAccount = [account](const auto &entry) {
+        return entry.second.pilot.account == account;
+    };
+    if (std::ranges::any_of(pending_, sameAccount) || std::ranges::any_of(sessions_, sameAccount))
+        return {};
+    const auto ticket = scheduler_.issue_invite(1, 120 * 15);
+    pending_.emplace(ticket.token, Ticket{{account, std::string(name)}, ticket.expiresAtTick});
+    return ticket.token;
+}
+
 AdmitOutcome BasinHost::admit(std::uint64_t token, std::string name) {
+    Pilot pilot;
+    if (invite_.empty()) {
+        const auto it = pending_.find(token);
+        if (it == pending_.end() || scheduler_.host_tick() > it->second.expiry)
+            return {};
+        pilot = it->second.pilot;
+        name = pilot.name; // Never trust the game socket for account identity or display name.
+    }
     auto result = scheduler_.admit_guest(token, std::move(name), nextActor_);
     if (result.grant) {
         auto actor = nextActor_++;
-        sessions_[actor] = result.grant->session;
+        pending_.erase(token);
+        sessions_.emplace(actor, Session{result.grant->session, std::move(pilot)});
         unsigned pad = 0;
         while (std::ranges::any_of(game_.squad_,
                                    [&](const auto &entry) { return entry.second.pad == pad; }))
@@ -180,7 +219,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.pitchDelta = r.scalar(8);
         i.weapon = static_cast<int>(r.word(pilotSlots)) - 1;
         const int deploy = static_cast<int>(r.word(5)) - 1;
-        auto bits = r.word(2047);
+        auto bits = r.word(4095);
         // Collapse packets in a tick to the latest axes, retaining press edges.
         const auto &prev = slot.input;
         i.fire = (bits & 1) || (!slot.idle && prev.fire);
@@ -189,6 +228,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.jump = (bits & 8) || prev.jump;
         i.reload = (bits & 16) || prev.reload;
         i.grapple = (bits & 1024) || prev.grapple;
+        i.lurch = (bits & 2048) || prev.lurch;
         i.slide = (bits & 32) || prev.slide;
         i.toggleCamera = (bits & 64) || prev.toggleCamera;
         for (unsigned j = 0; j < 3; ++j)
@@ -208,13 +248,15 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
 }
 
 void BasinHost::pump() {
+    std::erase_if(pending_,
+                  [&](const auto &entry) { return scheduler_.host_tick() > entry.second.expiry; });
     publish_ = !publish_;
     server_.pump_and_step(
         [this](birch::GrowthTick) {
             std::erase_if(sessions_, [&](const auto &entry) {
-                if (scheduler_.session_lifecycle(entry.second) == SessionLifecycle::connected)
+                if (scheduler_.session_lifecycle(entry.second.id) == SessionLifecycle::connected)
                     return false;
-                scheduler_.detach_permanent(entry.second);
+                scheduler_.detach_permanent(entry.second.id);
                 game_.remove_member(entry.first);
                 return true;
             });
@@ -234,14 +276,21 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     const auto &slot = game_.squad_.at(actor);
     const auto &p = slot.player;
     Writer pub, own;
-    pub.word(protocol);
+    pub.word(invite_.empty() ? namedSquadProtocol : protocol);
     pub.word(game_.tick());
+    pub.word(static_cast<unsigned>(game_.harborTime));
     pub.word(game_.kills());
     pub.word(static_cast<unsigned>(game_.squad_.size() - 1));
     for (const auto &[other, member] : game_.squad_)
         if (other != actor) {
             pub.word(static_cast<unsigned>(other));
             pub.pose(member.player);
+            if (invite_.empty()) {
+                const auto &name = sessions_.at(other).pilot.name;
+                pub.word(static_cast<unsigned>(name.size()));
+                for (char c : name)
+                    pub.bytes.push_back(static_cast<std::byte>(c));
+            }
         }
     auto units =
         nearest(game_.defenders_, p.feet, [](const Defender &u) { return u.feet; }, maxUnits);
@@ -279,6 +328,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     for (const auto hit : p.hits.ticks)
         own.word(game_.tick() - hit < HitPulses::lifetime ? hit : 0);
     own.word(p.hook.cooldown);
+    own.word(p.lurch.stamina);
     own.word(p.points);
     for (auto a : p.awards) {
         own.word(a.points);
@@ -309,12 +359,11 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         nearest(game_.tracers_, p.feet, [](const Tracer &t) { return t.from; }, maxTracers);
     own.word(static_cast<unsigned>(tracers.size()));
     for (auto *t : tracers) {
-        own.vec(t->from);
-        own.vec(t->to);
+        const auto [tail, tip] = t->segment();
+        own.vec(tail);
+        own.vec(tip);
         own.color(t->color);
-        own.word(t->age);
         own.scalar(t->width);
-        own.scalar(t->speed);
         own.scalar(t->span);
     }
     auto bursts =
@@ -347,7 +396,7 @@ BasinClient::BasinClient(Arena &arena, std::string_view invite) : view(arena) {
         throw std::runtime_error("Copy a BitTitan invite first.");
     if (!socket_.connect_nonblocking(ref->host, ref->port) ||
         !socket_.enqueue_join(ref->inviteToken, "Pilot"))
-        throw std::runtime_error("Could not reach Cinder Basin.");
+        throw std::runtime_error("Could not reach Cinder Harbor.");
 }
 bool BasinClient::poll() {
     socket_.pump_io();
@@ -413,7 +462,7 @@ void BasinClient::send(Input i, int deployment) {
     w.word((i.restart ? static_cast<int>(view.player_.chassis) : deployment) + 1);
     w.word(static_cast<int>(i.fire) | i.focus << 1 | i.sprint << 2 | i.jump << 3 | i.reload << 4 |
            i.slide << 5 | i.toggleCamera << 6 | i.ability[0] << 7 | i.ability[1] << 8 |
-           i.ability[2] << 9 | i.grapple << 10);
+           i.ability[2] << 9 | i.grapple << 10 | i.lurch << 11);
     if (!socket_.enqueue_actor_input(
             {grant_->controlGeneration, grant_->visit, ++sequence_, std::move(w.bytes)}))
         throw std::runtime_error("Connection too slow.");
@@ -426,8 +475,10 @@ void BasinClient::send(Input i, int deployment) {
 }
 void BasinClient::apply(const GameSnapshotWire &snapshot) {
     Reader pub{snapshot.publicPayload}, own{snapshot.privatePayload};
-    Reader::require(pub.word() == protocol);
+    const auto format = pub.word();
+    Reader::require(format == protocol || format == namedSquadProtocol);
     view.tick_ = pub.word(0x7fffffff);
+    view.harborTime = static_cast<HarborTime>(pub.word(static_cast<unsigned>(HarborTime::cycle)));
     Reader::require(snapshot.revision == static_cast<unsigned>(view.tick_));
     view.kills_ = pub.word(0x7fffffff);
     auto allies = std::move(view.allies_);
@@ -438,6 +489,13 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         if (allies.contains(id))
             other = allies.at(id);
         pub.pose(other);
+        if (format == namedSquadProtocol) {
+            const auto size = pub.word(birch::identity::maxPlayerNameLength);
+            Reader::require(pub.bytes.size() >= size);
+            other.callsign.assign(reinterpret_cast<const char *>(pub.bytes.data()), size);
+            Reader::require(birch::identity::valid_player_name(other.callsign));
+            pub.bytes = pub.bytes.subspan(size);
+        }
     }
     std::vector<Defender> units;
     for (auto count = pub.word(maxUnits); count; --count) {
@@ -499,6 +557,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         hit = static_cast<int>(own.word(view.tick_));
     Reader::require(std::ranges::is_sorted(p.hits.ticks, std::greater<>{}));
     p.hook.cooldown = own.word(Hook::recharge);
+    p.lurch.stamina = own.word(frame(p.chassis).lurchCharges * Lurch::charge);
     p.points = own.word(0x7fffffff);
     for (auto &a : p.awards) {
         a.points = own.word(10);
@@ -529,9 +588,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     for (auto count = own.word(maxTracers); count; --count) {
         auto from = own.vec(), to = own.vec();
         Tracer t(from, to, own.color(), 0);
-        t.age = own.word(500);
         t.width = own.scalar(2);
-        t.speed = own.scalar(10);
         t.span = own.scalar(10);
         view.tracers_.push_back(t);
     }

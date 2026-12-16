@@ -129,8 +129,10 @@ std::size_t scene_entity_capacity(const WorldDefinition &definition, WorldBounds
     const auto grass = definition.has_garden()
         ? (2 * kGrassColumnRadius + 1) * (2 * kGrassColumnRadius + 1) * kMaxGrassTuftsPerColumn
         : 0U;
-    return 64U + columns * definition.plant_capacity() +
-           grass + definition.residents().size();
+    auto plants = columns * definition.plant_capacity() + grass;
+    if (const auto total = definition.total_plant_capacity())
+        plants = std::min(plants, *total);
+    return 64U + plants + definition.residents().size();
 }
 } // namespace
 

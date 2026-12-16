@@ -15,6 +15,7 @@
 | Between Two Flecks, travel items and interface | [DC 0.4.8 and Birch 0.6.8](DANGEROUS_CAVERN_0_4_8.md) · [Interactive UI study](DANGEROUS_CAVERN_0_4_8_UI.html) |
 | Player reports, local fixes and acceptance gaps | [DC 0.4.8 verification checklist](DANGEROUS_CAVERN_0_4_8_CHECKLIST.md) · [Translucent dialogue and objectives preview](DANGEROUS_CAVERN_0_4_8_HUD.html) |
 | Current playtest feedback | [Dangerous Cavern 0.4.9 running list](DANGEROUS_CAVERN_0_4_9.md) |
+| 0.5.1 development build | [DC 0.5.1 · From Ice to Sea](DANGEROUS_CAVERN_0_5_1_PLAN.md) · [Valley route map](images/dc-0-5-1-valley.svg) · [Birch 0.7.1 · Weather from the coast to the snowline](BIRCH_NEXT_ENVIRONMENT_PLAN.md) |
 | Dangerous Cavern planning | [Strange Dimension · 0.5.0 foundation and 0.5.1 crossing](DANGEROUS_CAVERN_0_5_0_PLAN.md) |
 | Current Windows candidate | [Birch 0.7.0 changes and evidence](RELEASE_0_7_0.md) · [Integration plan](RELEASE_0_7_0_PLAN.md) · [Cavern input timing](CAVERN_INPUT_TIMING.md) |
 | Previous playtest feedback and ideas | [Dangerous Cavern 0.4.6 running list](DANGEROUS_CAVERN_0_4_6.md) |

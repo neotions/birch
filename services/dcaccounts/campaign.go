@@ -170,6 +170,9 @@ func (c *campaign) readEvents(stream *bufio.Reader) error {
 			}
 			continue
 		}
+		if !persistentCharacters {
+			return errProtocol
+		}
 		fields := strings.Split(line, " ")
 		travel := fields[0] == "SAVE6"
 		if len(fields) < 7 || (!travel && fields[0] != "SAVE") || !validDiscordID(fields[1]) {
@@ -267,7 +270,7 @@ func (c *campaign) issueVerified(id, name, providerName string) (string, error) 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	request := fmt.Sprintf("ISSUE %s %s\n", id, name)
-	if id != "0" {
+	if persistentCharacters && id != "0" {
 		saved, ok, err := c.profiles.load(id)
 		if err != nil {
 			return "", errAccountData
@@ -291,13 +294,8 @@ func (c *campaign) issueVerified(id, name, providerName string) (string, error) 
 			}
 		}
 	}
-	if id != "0" && c.profiles.wandOwner(id, providerName) {
+	if persistentCharacters && id != "0" && c.profiles.wandOwner(id, providerName) {
 		request = "WAND " + request
-	}
-	// Only the OAuth provider supplies this name. The approved display name
-	// and the utility wand are independent of entry to the preview.
-	if id != "0" && providerName == "neotions" {
-		request = "REALM " + request
 	}
 	if len(request)-1 > maxCampaignLine {
 		return "", errProtocol

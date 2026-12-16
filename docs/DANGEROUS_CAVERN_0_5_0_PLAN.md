@@ -1,4 +1,29 @@
-# Dangerous Cavern 0.5 | Strange Dimension
+# Dangerous Cavern 0.5 | Birch Brook and Strange Dimension
+
+**Current development build** · [DC 0.5.1 · From Ice to Sea](DANGEROUS_CAVERN_0_5_1_PLAN.md)
+and [Birch 0.7.1 · Weather from the coast to the snowline](BIRCH_NEXT_ENVIRONMENT_PLAN.md).
+Brook 16 supersedes the Brook 15 layout below. The 0.5.0 preview documents the earlier assets and restricted crossing. In 0.5.1, each campaign player who owns Strange Matter can cross.
+
+## Birch Brook overworld overhaul
+
+Brook 15 keeps Birch Hearth, the mill, the landing, the original spawn and
+the hidden cave entrance in place. The valley opens west toward the sea.
+
+| Trail | Destination | What to look for |
+| --- | --- | --- |
+| West from Old Cut bridge | Gullrock Light | Follow the boardwalk through reeds and tidal pools to the weather demo’s striped lighthouse. |
+| Left before the feeder crossing | Rogue’s Den | Cross the wooded hill and descend to three timber buildings around the ring. |
+| Right toward Knockwater | Snowcap | Continue past the hidden cave turn to the lookout and climb the snowy switchbacks. Four cabins face a clearing with room to expand. |
+
+In multiplayer the white circle marks the PvP boundary. Entering it opts a
+player into combat with everyone else inside. The host checks the attacker at
+release and checks both players on contact for swords, arrows and wand bolts.
+Normal health and respawn rules apply. Class equipment keeps its existing
+enemy targets. Solo players can visit the ring.
+
+Use `--cavern-preview marsh`, `gullrock`, `rogues-den` or `snowcap` for
+visual checks. Check the routes both ways and try firing across the chalk
+from both sides. Peers need the same Brook pack and campaign snapshot version.
 
 **Planning draft · 14 December 2026**
 
@@ -13,6 +38,58 @@ The [lore thread](../games/dangerous_cavern/LORE_THREAD.md) gives us a reason to
 | **0.4.9 · Portal preview** | Choose test weapons and spawn at the entrance or portal. Jump through in any mode. | Check the private preview and credits routes separately. Nobody else in the party travels. |
 | **0.5.0 · Build the realm** | Use the test start at the Upfall to iterate on the landscape. | Explore the shore, city and way back. Check terrain, atmosphere, navigation and character isolation. |
 | **0.5.1 · Open the Upfall** | Cross from Knockwater with an existing character, explore together, bring something home and return on another visit. | A full campaign trip survives defeat, disconnect, a host restart and an older save. Other players can keep playing in Brook and Knockwater. |
+
+## Equipment in the 0.5.0 development build
+
+Mage E now leaves a Flux Bomb on the ground for five seconds from landing.
+At 120 ticks per second, the orb charges through age 599 and bursts at age 600.
+It checks targets and cover at that instant. The single hit still deals 40 magic
+damage within 3 m. The 16-second cooldown starts when the player throws it.
+See [class equipment](../games/dangerous_cavern/CLASS_COMBAT.md#class-equipment).
+
+### Strange Dimension weapons
+
+The [Strange Bow, Strange Sword and Strange Wand](DANGEROUS_CAVERN_STRANGE_DIMENSION_WEAPONS.md)
+share a Dungeon Test appearance switch. For the first playtest, enable the set,
+select each starter individually, start at the Upfall, and check the held
+model, Bag description and equipped slot on both sides of the crossing.
+Check that returning to Play leaves the saved character's inventory unchanged.
+Keep campaign drops and permanent unlocks separate from this preview.
+
+## Procedural terrain in the 0.5.0 preview
+
+Start Dungeon Test at The Upfall. Jump through, then follow the dry spine
+past the last original ferns, about 54 m from the landing. The map now spans
+704 cells along Z (about 235 m). The gate, first birches and landing stay put.
+
+[Passage](../games/dangerous_cavern/strange_passage.hpp) generates three
+connected stretches of stone across the hanging lakes. Two fork around rock
+spires and reunite on level shelves. One curves up over the water. The seed
+selects their order, bends, heights, widths and meeting points. The
+[shore provider](../games/dangerous_cavern/strange_dimension.hpp) builds
+collision, navigation, foliage and visible terrain from the same rows.
+
+Each stretch ends in a distinct chamber about 21 m long. Each chamber appears
+once per run, in shuffled order. You can walk straight through the narrow rock
+entrances in either direction without loading another map.
+
+| Chamber | What changes on foot | Offscreen preview |
+| --- | --- | --- |
+| Pool | Walk either bank around a sunken pool. | `strange-pool` |
+| Grove | Take the open path under five inverted birches between terraced fern beds. | `strange-grove` |
+| Spires | Choose an aisle between three clusters of blue-veined stone. | `strange-spires` |
+
+Solo and Dungeon Test choose one seed per run. Returning through the portal
+during that run preserves the route. A fresh session rolls again. The mount
+logs the seed. Use `--dimension-seed 17` to replay the single ridge first,
+or `--dimension-seed 71` to start at a fork. For an offscreen comparison use
+`--frames 120 --still --cavern-preview strange-passage --dimension-seed 71 --capture fork.bmp`.
+Offscreen previews default to seed zero. Co-op also uses zero on both sides
+until expedition seeds can travel with the host snapshot.
+
+The last room ends in solid rock. Return on foot to the original light.
+The city, changing exits between landmarks, rewards and persistent
+expedition state below remain design proposals.
 
 ## The world comes first
 

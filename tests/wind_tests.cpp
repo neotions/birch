@@ -34,6 +34,21 @@ TEST(Wind, CalmByDefaultAndRejectsInvalidHorizontalGusts) {
     EXPECT_EQ(sample_weather(recipe, 531).wind_at({35, 0, 2}), recipe.wind);
 }
 
+TEST(Wind, SnowBandBlendsOnlyWhenTheWorldOptsIn) {
+    auto recipe = rainwatchWeather;
+    EXPECT_EQ(sample_weather(recipe, 0).snow_fraction({0,120,0}),0.F);
+    recipe.snow = SnowBand{75,95};
+    ASSERT_TRUE(recipe.valid());
+    const auto storm = sample_weather(recipe, 80*kWorldTicksPerSecond);
+    EXPECT_EQ(storm.snow_fraction({0,40,0}),0.F);
+    EXPECT_FLOAT_EQ(storm.snow_fraction({0,85,0}),.5F);
+    EXPECT_EQ(storm.snow_fraction({0,120,0}),1.F);
+    recipe.snow = SnowBand{95,75};
+    EXPECT_FALSE(recipe.valid());
+    recipe.snow = SnowBand{95,95};
+    EXPECT_FALSE(recipe.valid());
+}
+
 TEST(Wind, CrossesTheIslandAndKeepsMovingAcrossWeatherCycles) {
     constexpr auto second = kWorldTicksPerSecond;
     constexpr auto seam = gullrockWeather.periodSeconds * second;

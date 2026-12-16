@@ -340,7 +340,7 @@ TEST(ClassEquipment, ImpactAndFluxBombsCheckMovingTargetsAndCoverOnTheirOwnDamag
     ASSERT_TRUE(equipment.cast(world, ranger, Discipline::ranged, {1.F, 0.F, 0.F}, targets, eligible));
     ASSERT_TRUE(equipment.cast(world, *mage, Discipline::magic, {1.F, 0.F, 0.F}, targets, eligible));
     unsigned steps{};
-    for (unsigned tick = 0; tick < second; ++tick) {
+    for (unsigned tick = 0; tick < fluxChargeTicks + second; ++tick) {
         world.tick({});
         if (world.entity_health(*leaving) == 70.F && steps < 28U) {
             for (const auto body : {*leaving, *entering})
@@ -674,16 +674,22 @@ TEST(ClassEquipment, FluxBombChargesThenHitsEachBodyOnceAndLeavesNoDamageField) 
     EXPECT_LT(length(effects.front().point - *point), .02F);
     EXPECT_EQ(effects.front().age, 0U);
     EXPECT_EQ(world.entity_health(*dummy), 100.F);
-    const auto cast = world.time();
+    const auto landed = world.time();
     for (unsigned i = 0; i < 7U * second; ++i) {
         world.tick({});
         equipment.step(world, targets, eligible);
-        const auto age = world.time() - cast;
-        if (age == fluxChargeTicks) {
+        const auto age = world.time() - landed;
+        if (age < 5U * second) {
+            const auto charging = equipment.view(world.time());
+            ASSERT_EQ(charging.size(), 1U);
+            EXPECT_EQ(charging.front().point, effects.front().point);
+            EXPECT_EQ(charging.front().age, age);
+        }
+        if (age == 5U * second) {
             arrived = true;
             equipment.step(world, targets, eligible); // Duplicate tick cannot commit another hit.
         }
-        EXPECT_EQ(world.entity_health(*dummy), age >= fluxChargeTicks ? 60.F : 100.F);
+        EXPECT_EQ(world.entity_health(*dummy), age >= 5U * second ? 60.F : 100.F);
         EXPECT_EQ(world.entity_health(*late), 100.F);
         EXPECT_EQ(equipment.view(world.time()).empty(), age >= equipment_effect_duration(kind));
     }
@@ -720,7 +726,7 @@ TEST(ClassEquipment, FluxBombRequiresSupportAndCancelsBeforeTheFlash) {
     EXPECT_NEAR(effects.front().point.y, world.position().y, .12F);
     equipment.cancel(world, actor);
     EXPECT_TRUE(equipment.view(world.time()).empty());
-    for (unsigned i = 0; i < second; ++i) {
+    for (unsigned i = 0; i <= fluxChargeTicks; ++i) {
         world.tick({});
         equipment.step(world, targets, eligible);
     }

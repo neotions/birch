@@ -53,6 +53,13 @@ struct WeatherState {
 
 // The world owns this immutable recipe. Seconds are active simulation time,
 // distances and horizontal velocities are in metres and metres per second.
+// Altitude band in metres with smooth transitions at both limits.
+// A missing band keeps all precipitation liquid.
+struct SnowBand {
+    float starts{}, full{};
+    bool operator==(const SnowBand &) const = default;
+};
+
 struct WeatherProfile {
     unsigned periodSeconds{};
     std::array<float, 4> cloudPhases{}; // build start/end, clearing start/end
@@ -71,6 +78,7 @@ struct WeatherProfile {
     // gustSpeed along this vector. Zero wind keeps the air still.
     Vec3 wind{};
     float gustSpeed{};
+    std::optional<SnowBand> snow{};
     [[nodiscard]] bool valid() const noexcept;
     bool operator==(const WeatherProfile &) const = default;
 };
@@ -79,7 +87,9 @@ struct WeatherSample {
     WeatherProfile profile;
     float seconds{}, overcast{};
     double cloudTravel{}, elapsedSeconds{};
+    // rain_at is the total intensity of the moving front, including snow.
     [[nodiscard]] float rain_at(Vec3 point) const noexcept;
+    [[nodiscard]] float snow_fraction(Vec3 point) const noexcept;
     // Open-air velocity in world space. Consumers apply local shelter.
     [[nodiscard]] Vec3 wind_at(Vec3 point) const noexcept;
     [[nodiscard]] Atmosphere shade(Atmosphere fair) const noexcept;

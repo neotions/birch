@@ -1,5 +1,6 @@
 #pragma once
 
+#include "combat_target.hpp"
 #include "creelback_pose.hpp"
 #include "hart_pose.hpp"
 #include "../shared/dangerous/dangerous_encounters.hpp"
@@ -37,11 +38,11 @@ inline void append_hit_regions(std::vector<birch::HitBox> &boxes, EntityHandle a
     const auto zone = [&](unsigned region, Vec3 offset, Vec3 half,
                           bool blocker = false) {
         const auto p = feet + offset;
-        boxes.push_back({actor, region, {p - half, p + half}, {}, blocker});
+        boxes.push_back(combat_target({actor, region, {p - half, p + half}, {}, blocker}));
     };
     switch (kind) {
     case Species::shade:
-        boxes.push_back(birch_demo::shade_hit_box(actor, feet));
+        boxes.push_back(combat_target(birch_demo::shade_hit_box(actor, feet)));
         break;
     case Species::skipper:
         zone(0, up(.48F), {.47F, .43F, .47F});
@@ -54,7 +55,7 @@ inline void append_hit_regions(std::vector<birch::HitBox> &boxes, EntityHandle a
             const auto p =
                 feet + facing * local.x + right * local.z + up(local.y);
             const auto half = size * .5F;
-            boxes.push_back({actor, region, {p - half, p + half}, {}, armor, yaw});
+            boxes.push_back(combat_target({actor, region, {p - half, p + half}, {}, armor, yaw}));
         };
         part(0, pose.shell(), pose.shellSize, false);
         part(1, pose.basket(), pose.basketSize, true);
@@ -78,7 +79,7 @@ inline void append_hit_regions(std::vector<birch::HitBox> &boxes, EntityHandle a
         const auto part = [&](unsigned region, Vec3 local, Vec3 size, bool armor = false) {
             const auto p = feet + facing * local.x + up(local.y) + right * local.z;
             const auto half = size * .5F;
-            boxes.push_back({actor, region, {p - half, p + half}, {}, armor, yaw});
+            boxes.push_back(combat_target({actor, region, {p - half, p + half}, {}, armor, yaw}));
         };
         // Subdivide diagonal links so an empty gap between them remains a miss.
         const auto link = [&](unsigned region, Vec3 from, Vec3 to, float width, bool armor) {

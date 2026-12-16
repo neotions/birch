@@ -121,8 +121,7 @@ class Drive {
   public:
     Client a, b;
 
-    bool start(AdmissionMode mode = AdmissionMode::invites, std::optional<AccountProgress> saved = {},
-               bool realmAccess = false) {
+    bool start(AdmissionMode mode = AdmissionMode::invites, std::optional<AccountProgress> saved = {}) {
         const auto inviteText = private_test_argument("CAVERN_CAMPAIGN_TEST_INVITE");
         std::uint16_t port{};
         std::uint64_t token{}, secondToken{};
@@ -144,7 +143,7 @@ class Drive {
             if (!host_->ready() || !host_->listen(0)) return false;
             port = host_->port();
             if (mode == AdmissionMode::accountPipe) {
-                const auto player = host_->issue_account_ticket(987654321012345678ULL, "Moon Brook", saved, false, realmAccess);
+                const auto player = host_->issue_account_ticket(987654321012345678ULL, "Moon Brook", saved, false);
                 const auto guest = host_->issue_account_ticket(0, "Stone");
                 if (!player || !guest) return false;
                 token = player->token;
@@ -1200,6 +1199,26 @@ TEST(CavernCampaign, StrangeMatterIsAPersonalHartDropAndNeverResetsItsDeadline) 
     EXPECT_FALSE(decode_intent(encode(Intent{Action::travel_orb, {}, 2})));
 }
 
+TEST(CavernCampaign, BuriedReturnFromAnOlderCaveSaveRescuesTheSameCharacterAtTheHearth) {
+    Drive game;
+    AccountProgress saved{2, 81.375F, {7, Rewards::strangeMatter}};
+    const auto home = dangerous_cavern::world()->spawn();
+    saved.place = {2, 0, knockwater::spawn, knockwater::spawnYaw, 0.F, home - Vec3{0, 5, 0}};
+    ASSERT_TRUE(valid_place(saved.place));
+    ASSERT_TRUE(game.start(AdmissionMode::accountPipe, saved));
+    auto &a = game.a;
+    ASSERT_TRUE(game.until([&] { return a.shared.area == Area::cave && a.self() && !a.own.travelPending; }, 2000));
+    const auto actor = a.own.actor;
+    ASSERT_TRUE(game.use(a, knockwater::exit + Vec3{0.F, 1.23F, 0.F}));
+    ASSERT_TRUE(game.until([&] { return a.shared.area == Area::brook && a.self() && !a.own.travelPending; }, 2300));
+    EXPECT_LT(length(a.self()->feet - home), .5F);
+    EXPECT_EQ(a.own.actor, actor);
+    EXPECT_EQ(a.own.experience, saved.experience);
+    EXPECT_EQ(a.own.bag.saved.coins, 7U);
+    EXPECT_EQ(a.own.bag.saved.unlocks, Rewards::strangeMatter);
+    EXPECT_EQ(a.own.bag.saved.returnUntil, 0U);
+}
+
 TEST(CavernCampaign, StrangeMatterTakesOnlyOwnerToUpfallThenHomeThroughPackedWorlds) {
     Drive game;
     ASSERT_TRUE(game.start(AdmissionMode::accountPipe, AccountProgress{2, 81.375F, {7, Rewards::strangeMatter}}));
@@ -1234,15 +1253,14 @@ TEST(CavernCampaign, StrangeMatterTakesOnlyOwnerToUpfallThenHomeThroughPackedWor
 }
 
 TEST(CavernCampaign, PortalRoutesOnlyTheJumperAndPreservesTravelTimers) {
-    for (bool access : {false, true}) {
+    for (bool home : {false, true}) {
         Drive game;
         ASSERT_TRUE(game.start(AdmissionMode::accountPipe,
-            AccountProgress{2, 81.375F, {7, Rewards::strangeMatter}}, access));
+            AccountProgress{2, 81.375F, {7, Rewards::strangeMatter}}));
         auto &a=game.a;
         auto &b=game.b;
         ASSERT_TRUE(game.action(b,Action::choose_discipline,{},1));
         ASSERT_TRUE(game.until([&] {return a.self() && !a.own.travelPending;},2000));
-        const auto spawn=a.self()->feet;
         ASSERT_TRUE(game.action(a,Action::travel_orb,{},1));
         ASSERT_TRUE(game.until([&] {return a.self() && a.shared.area==Area::cave && !a.own.travelPending;},2000));
         const auto deadline=a.own.bag.saved.matterUntil;
@@ -1253,20 +1271,22 @@ TEST(CavernCampaign, PortalRoutesOnlyTheJumperAndPreservesTravelTimers) {
         ASSERT_TRUE(game.action(a,Action::jump,forward));
         ASSERT_TRUE(game.until([&] {return a.own.credits || a.shared.area==Area::dimension;},2000));
         ASSERT_TRUE(a.move({}));
-        EXPECT_EQ(a.own.credits,!access);
+        EXPECT_FALSE(a.own.credits);
         EXPECT_FALSE(b.own.credits);
         EXPECT_EQ(b.shared.area,Area::brook);
-        if (access) {
-            ASSERT_EQ(a.shared.area,Area::dimension);
+        ASSERT_EQ(a.shared.area,Area::dimension);
+        EXPECT_TRUE(a.own.bag.saved.unlocks & Rewards::crossedUpfall);
+        EXPECT_FALSE(b.own.bag.saved.unlocks & Rewards::crossedUpfall);
+        if (home) {
+            ASSERT_TRUE(game.action(a, Action::travel_orb));
+            ASSERT_TRUE(game.until([&] { return a.shared.area==Area::brook && a.self(); },2000));
+            EXPECT_GT(a.own.bag.saved.returnUntil,0U);
+        } else {
             ASSERT_TRUE(a.move({aimed({0,0,-1}),1.F}));
             ASSERT_TRUE(game.until([&] {return a.shared.area==Area::cave && a.self();},2000));
             EXPECT_LT(length(a.self()->feet-orbs::ledge()),.5F);
-        } else {
-            ASSERT_TRUE(game.action(a,Action::skip_scene));
-            ASSERT_TRUE(game.until([&] {return a.shared.area==Area::brook && a.self();},2000));
-            EXPECT_LT(length(a.self()->feet-spawn),.5F);
+            EXPECT_EQ(a.own.bag.saved.returnUntil,0U);
         }
-        EXPECT_EQ(a.own.bag.saved.returnUntil,0U);
         EXPECT_EQ(a.own.bag.saved.matterUntil,deadline);
         EXPECT_EQ(a.own.bag.saved.coins,7U);
         EXPECT_FALSE(a.own.personal.eligible);
@@ -1274,10 +1294,11 @@ TEST(CavernCampaign, PortalRoutesOnlyTheJumperAndPreservesTravelTimers) {
 }
 
 TEST(CavernCampaignWire, RealmAndPrivateCreditsRoundTrip) {
-    PublicView shared{.area=Area::dimension};
+    PublicView shared{.area=Area::dimension,.dimensionSeed=0xacf73432U};
     const auto view=decode_public(encode(shared));
     ASSERT_TRUE(view);
     EXPECT_EQ(view->area,Area::dimension);
+    EXPECT_EQ(view->dimensionSeed,shared.dimensionSeed);
     shared.area=static_cast<Area>(4);
     EXPECT_FALSE(decode_public(encode(shared)));
     OwnerView owner{.actor=7,.health=1.F,.maximumHealth=1.F};
@@ -1601,7 +1622,7 @@ TEST(CavernCampaignWire, AccountVerificationUsesABoundedPublicBitmapAndSeparateG
     shared.players.push_back({1, {}, {}, "One", true, 1, "sword"});
     shared.players.push_back({2, {}, {}, "Two", true, 2, "wand"});
     const auto ordinary = encode(shared);
-    EXPECT_EQ(wire::Reader{ordinary}.u32(), wire::publicViewV16);
+    EXPECT_EQ(wire::Reader{ordinary}.u32(), wire::publicViewV20);
     auto flatGreen = ordinary;
     flatGreen[1] = std::byte{0x0a};
     EXPECT_FALSE(decode_public(flatGreen));
@@ -1613,7 +1634,7 @@ TEST(CavernCampaignWire, AccountVerificationUsesABoundedPublicBitmapAndSeparateG
     shared.players[1].lit=true;
     auto accounts = encode(shared);
     ASSERT_EQ(accounts.size(), ordinary.size() + 1);
-    EXPECT_EQ(wire::Reader{accounts}.u32(), wire::publicViewV17);
+    EXPECT_EQ(wire::Reader{accounts}.u32(), wire::publicViewV21);
     flatGreen = accounts;
     flatGreen[1] = std::byte{0x0b};
     EXPECT_FALSE(decode_public(flatGreen));
@@ -1976,7 +1997,7 @@ TEST(CavernCampaignWire, FullKnockwaterSnapshotReservesAllThreatsBeforeCosmetics
     EXPECT_EQ(decoded->projectiles.size(), wire::maxProjectiles);
     EXPECT_LT(decoded->pickups.size(), wire::maxPickups);
     view.accountSession = true;
-    view.tick = 120;
+    view.tick = equipment_effect_duration(Discipline::magic);
     view.players.clear();
     for (std::uint64_t actor = 1; actor <= maxAccountParty; ++actor)
         view.players.push_back({actor, {}, {}, std::string(maxPlayerNameLength, 'x'), true, 2, std::string(48, 'i')});
@@ -2006,6 +2027,21 @@ TEST(CavernCampaignWire, FullKnockwaterSnapshotReservesAllThreatsBeforeCosmetics
     EXPECT_FALSE(decode_public(encode(view)));
     expedition.enemies.clear();
     expedition.openings = 32;
+    EXPECT_FALSE(decode_public(encode(view)));
+}
+
+TEST(CavernCampaignWire, FluxBombAgeSurvivesTheFullGroundChargeAndBurst) {
+    PublicView view{};
+    view.tick = 1000;
+    view.equipmentEffects.push_back({{1.F, 2.F, 3.F}, Discipline::magic, 0});
+    for (auto age : {5U * second - 1U, 5U * second, 5U * second + equipmentBurstTicks - 1U}) {
+        view.equipmentEffects.front().age = static_cast<std::uint16_t>(age);
+        const auto decoded = decode_public(encode(view));
+        ASSERT_TRUE(decoded);
+        ASSERT_EQ(decoded->equipmentEffects.size(), 1U);
+        EXPECT_EQ(decoded->equipmentEffects.front().age, age);
+    }
+    view.equipmentEffects.front().age = 5U * second + equipmentBurstTicks;
     EXPECT_FALSE(decode_public(encode(view)));
 }
 
@@ -2270,7 +2306,7 @@ TEST(CavernCampaign, LevelFiveFluxBombReplicatesOneBurstEvenWithAReplayedCommand
     ASSERT_TRUE(mage.socket.enqueue_join(mageTicket->token, "Mage"));
     ASSERT_TRUE(low.socket.enqueue_join(lowTicket->token, "Ranger"));
     const auto wait = [&](auto reached) {
-        for (unsigned n = 0; n < 200 && !reached(); ++n) {
+        for (unsigned n = 0; n < fluxChargeTicks + 200U && !reached(); ++n) {
             mage.poll();
             low.poll();
             host.step();
@@ -2314,7 +2350,8 @@ TEST(CavernCampaign, LevelFiveFluxBombReplicatesOneBurstEvenWithAReplayedCommand
         return low.shared.equipmentEffects.size() == 1U && low.shared.equipmentEffects.front().age >= fluxChargeTicks;
     }));
     ASSERT_TRUE(wait([&] { return low.shared.equipmentEffects.empty() && mage.shared.equipmentEffects.empty(); }));
-    EXPECT_GT(mage.own.equipmentCooldown, 14U * second);
+    EXPECT_GT(mage.own.equipmentCooldown, 9U * second);
+    EXPECT_LE(mage.own.equipmentCooldown, 11U * second);
 }
 
 TEST(CavernCampaign, RCommitsOnTheHostSpendsManaAndArmsOnlyTheCaster) {
@@ -2514,8 +2551,15 @@ TEST(CavernCampaign, TwoSocketsFightInKnockwaterAndKeepProgressAcrossWorlds) {
 
     // Split up. Let the second camp's Night Shade kill A while B stays
     // behind. R restores the same actor and inventory, once, at dry feet.
-    for (unsigned index = 2; index <= 4; ++index)
-        ASSERT_TRUE(game.walk(knockwater::route[index], {&a}, true));
+    ASSERT_TRUE(game.walk(knockwater::route[2], {&a}, true));
+    ASSERT_TRUE(game.walk(knockwater::route[3], {&a}, true));
+    // The shade can land a lethal hit before the runner reaches the
+    // camp center. Stop inside its approach and wait for the actual death.
+    const auto secondCamp = knockwater::camps[1];
+    const auto shadeApproach = lerp(knockwater::route[3], secondCamp, .72F);
+    ASSERT_TRUE(game.walk(shadeApproach, {&a}, true));
+    ASSERT_NE(a.self(), nullptr);
+    ASSERT_LT(length(a.self()->feet - secondCamp), 12.F);
     const auto priorLife = a.own.life;
     ASSERT_TRUE(game.until([&] { return a.own.dead; }, 36U * kWorldTicksPerSecond));
     ASSERT_FALSE(b.own.dead);

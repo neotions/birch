@@ -5,7 +5,8 @@
 #include "travel_orb_art.hpp"
 
 namespace dangerous_cavern::dungeon_test {
-inline constexpr std::size_t toggleAll = 2 + weapons.size(), back = toggleAll + 1, start = back + 1;
+inline constexpr std::size_t toggleAll = 2 + weapons.size(), strangeOnly = toggleAll + 1,
+                             style = strangeOnly + 1, back = style + 1, start = back + 1;
 
 struct Layout {
     float w, h;
@@ -15,6 +16,10 @@ struct Layout {
     picker::Rect button(std::size_t i) const {
         if (i < 2)
             return {x + i * 446 * s, y + 122 * s, 434 * s, 86 * s};
+        if (i == strangeOnly)
+            return {x + 223 * s, y + 220 * s, 211 * s, 48 * s};
+        if (i == style)
+            return {x + 446 * s, y + 220 * s, 434 * s, 48 * s};
         if (i >= back)
             return {x + (i == start ? 596 : 0) * s, y + 564 * s, (i == start ? 284 : 148) * s,
                     54 * s};
@@ -43,7 +48,8 @@ inline void draw(birch::DrawList &ui, Layout l, const Options &options, std::siz
         const auto r = l.button(i);
         const float cx = r.x + r.width * .5F;
         const bool on =
-            i < 2 ? i == std::size_t(options.portal) : i < toggleAll && options.selected[i - 2];
+            i < 2 ? i == std::size_t(options.portal) : i == style ? options.strange
+                                                                 : i < toggleAll && options.selected[i - 2];
         const auto fill = [&](float d, Color c) {
             ui::hud_rounded_fill(ui, r.x + d * s, r.y + d * s, r.width - 2 * d * s,
                                  r.height - 2 * d * s, (10 - d) * s, c);
@@ -64,8 +70,13 @@ inline void draw(birch::DrawList &ui, Layout l, const Options &options, std::siz
             label(r.x + 96 * s, r.y + 49 * s, i ? "Portal bank" : "Dungeon entrance", 1.5F, soft);
         } else if (i < toggleAll) {
             const auto &weapon = weapons[i - 2];
-            portraits::draw(ui, weapon.slot, cx, r.y + 43 * s, 68 * s);
-            label(cx, r.y + 84 * s, weapon.name, 1.72F, on ? gold : soft, true);
+            const auto *look = options.strange ? strange_look(weapon.slot) : nullptr;
+            portraits::draw(ui, weapon.slot, cx, r.y + 43 * s, 68 * s, false, options.strange);
+            label(cx, r.y + 84 * s, look ? look->name : weapon.name, 1.72F, on ? gold : soft, true);
+        } else if (i == strangeOnly) {
+            label(cx, r.y + 12 * s, "Strange only", 1.72F, soft, true);
+        } else if (i == style) {
+            label(cx, r.y + 12 * s, "Strange Dimension set", 1.72F, on ? gold : soft, true);
         } else if (i == toggleAll) {
             label(cx, r.y + 46 * s, options.all() ? "Clear all" : "Select all", 1.8F, soft, true);
         } else
@@ -76,8 +87,8 @@ inline void draw(birch::DrawList &ui, Layout l, const Options &options, std::siz
 }
 
 inline std::size_t navigate(std::size_t i, SDL_Scancode key) {
-    constexpr std::array<std::size_t, 12> down{2, 4, 6, 7, 8, 9, back, back, start, start, 0, 1};
-    constexpr std::array<std::size_t, 12> up{back, start, 0, 0, 1, 1, 2, 3, 4, 5, 6, 8};
+    constexpr std::array<std::size_t, start+1> down{2, style, 6, 7, 8, 9, back, back, start, start, 3, 4, 0, 1};
+    constexpr std::array<std::size_t, start+1> up{back, start, 0, strangeOnly, style, style, 2, 3, 4, 5, 0, 1, 6, 8};
     if (key == SDL_SCANCODE_DOWN)
         return down[i];
     if (key == SDL_SCANCODE_UP)
@@ -134,6 +145,10 @@ inline bool choose(birch::Renderer &renderer, birch::app::WorldGamepad &gamepad,
                 return cursor == start;
             if (cursor < 2)
                 options.portal = cursor == 1;
+            else if (cursor == strangeOnly)
+                options.select_strange_only();
+            else if (cursor == style)
+                options.strange = !options.strange;
             else if (cursor == toggleAll)
                 options.selected.fill(!options.all());
             else

@@ -6,7 +6,7 @@
 namespace dangerous_cavern {
 
 inline constexpr unsigned classEquipmentLevel = 5;
-inline constexpr auto fluxChargeTicks = 3U * second / 10U;
+inline constexpr auto fluxChargeTicks = 5U * second;
 inline constexpr auto equipmentBurstTicks = 48U;
 inline constexpr auto equipmentStunTicks = 2U * second;
 inline constexpr float equipmentRange = 15.F;
@@ -22,7 +22,7 @@ struct ClassEquipmentSpec {
 inline constexpr std::array classEquipmentSpecs{
     ClassEquipmentSpec{"Impact Bomb", "30 damage on contact within 3 m. 12 s cooldown.",
                        {.99F, .65F, .22F, 1.F}, 3.F, 30.F, 12U * second},
-    ClassEquipmentSpec{"Flux Bomb", "After 0.3 s, burst for 40 magic damage within 3 m. 16 s cooldown.",
+    ClassEquipmentSpec{"Flux Bomb", "After 5 s on the ground, burst for 40 magic damage within 3 m. 16 s cooldown.",
                        {.65F, .35F, 1.F, 1.F}, 3.F, 40.F, 16U * second},
     ClassEquipmentSpec{"Stun Bomb", "Stuns ordinary enemies within 3.5 m for 2 s. 14 s cooldown.",
                        {1.F, .88F, .57F, 1.F}, 3.5F, 0.F, 14U * second},

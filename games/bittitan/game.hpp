@@ -10,22 +10,52 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace bittitan {
 using birch::Color;
 using birch::Vec3;
 class Arena;
-inline constexpr float stepSeconds = 1.F / 60.F;
 inline constexpr int sectorCount = 3;
 enum class Chassis { light, medium, heavy, aircraft, pilot };
+enum class HarborTime : unsigned { day, night, cycle };
+inline constexpr std::array<std::string_view, 3> harborTimes{"day", "night", "cycle"};
+inline HarborTime parse_harbor_time(std::string_view name) {
+    for (unsigned i = 0; i < harborTimes.size(); ++i)
+        if (name == harborTimes[i])
+            return static_cast<HarborTime>(i);
+    throw std::invalid_argument("Choose day, night or cycle for --time.");
+}
+inline float harbor_hour(HarborTime mode, int tick) {
+    constexpr int hourTicks = 35 * 60;
+    if (mode == HarborTime::night)
+        return 22.F;
+    if (mode == HarborTime::day)
+        return 15.35F;
+    return std::fmod(15.35F + float(tick % (24 * hourTicks)) / hourTicks, 24.F);
+}
 enum class Phase { active, victory, defeat };
 enum class Unit { rifleman, lancer, bulwark };
 enum class Tactic { maneuver, windup, volley, recover };
-enum class ShotKind { ray, chain, scatter, siphon, rocket, snare, repulse, nova, bomb, shell };
+enum class ShotKind {
+    ray,
+    chain,
+    scatter,
+    siphon,
+    rocket,
+    snare,
+    repulse,
+    nova,
+    bomb,
+    shell,
+    flare
+};
 struct Weapon {
     std::string_view name;
     ShotKind kind;
@@ -33,24 +63,30 @@ struct Weapon {
     int cooldownTicks;
     float damage, radius;
 };
+enum class PilotSight { none, reflex, irons, scope, prism, marksman, launcher };
 struct PilotGun {
     Weapon shot;
     int magazine, reload, equip;
     float handling;
+    PilotSight sight;
+    float magnification;
 };
 const PilotGun &pilot_gun(int slot);
 inline constexpr int pilotSlots = 6;
 struct Frame {
     std::string_view name;
     float armor, speed, radius, height, jump;
-    int magazine, reloadTicks;
+    int magazine, reloadTicks, lurchCharges;
     std::array<Weapon, 4> weapons;
+    size_t weapon_count() const {
+        return std::ranges::count_if(weapons, [](const Weapon &w) { return !w.name.empty(); });
+    }
 };
 const Frame &frame(Chassis chassis);
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
     bool focus{}, fire{}, jump{}, sprint{}, reload{}, toggleCamera{}, restart{};
-    bool slide{}, grapple{};
+    bool slide{}, grapple{}, lurch{};
     int weapon = -1;
     float lift{};
     std::array<bool, 3> ability{};
@@ -60,7 +96,7 @@ struct PilotMotion {
     int wallTicks{}, wallSide{}, wallGap{};
     Vec3 wallNormal{}, exitTangent{}, chargedNormal{};
     float chargedPlane{}, wallPlane{};
-    int carryTicks{}, ledgeTicks{};
+    int carryTicks{}, ledgeTicks{}, glideTicks{};
     float lean{}, stance{}, wallSpeed{};
 };
 struct Hook {
@@ -94,8 +130,18 @@ struct HitPulses {
         return remaining * remaining;
     }
 };
+struct Lurch {
+    // Stamina is measured in fixed ticks. Refill one charge at a time.
+    static constexpr int charge = 180, dashTicks = 15, boomTicks = 120;
+    int stamina{}, active{};
+    Vec3 direction{};
+};
 struct Player {
+    std::string callsign;
     Hook hook{};
+    Lurch lurch{};
+    static constexpr int flareDuration = 45;
+    int flareTicks{};
     int points{};
     std::array<Award, 3> awards{};
     Chassis chassis{};
@@ -104,7 +150,7 @@ struct Player {
     static constexpr int jetCapacity = 120;
     int jetFuel{jetCapacity}, jetTicks{};
     int shotIndex{}, jumpPrep{};
-    float yaw{}, hullYaw{}, pitch{}, armor{}, stride{}, cruiseHeight{10.F};
+    float yaw{}, hullYaw{}, pitch{}, armor{}, stride{}, cruiseHeight{10.F}, cruiseSpeed{};
     int ammo{}, reloadTicks{}, damageFlash{};
     HitPulses hits;
     bool firstPerson{}, airborne{};
@@ -115,6 +161,8 @@ struct Player {
     birch::FlightState flight{};
     birch::AnimationPlayback focus{16}, thrust{12}, kick{32}, impact{18};
     std::array<int, 4> cooldown{};
+
+    [[nodiscard]] float pilot_ads() const;
 };
 struct Defender {
     birch::EntityHandle id{};
@@ -165,24 +213,34 @@ struct Tracer {
     // A valid source owns a travelling shot. Secondary arcs are visual only.
     birch::EntityHandle source{};
     Weapon payload{};
-    Vec3 previous{};
+    Vec3 previous{}, tail{};
     bool lead{};
     float width{}, speed{}, span{};
-    Tracer(Vec3 start, Vec3 end, Color tint, int signature, float thickness = .046F)
-        : from(start), to(end), color(tint), width(thickness), speed(1.75F + signature * .12F),
-          span(.46F + signature * .048F) {
-        life = std::max(1, static_cast<int>(std::ceil((birch::length(to - from) + span) / speed)));
+    static constexpr float instantRange = 60.F, drag = .09F;
+    bool long_trail() const {
+        return span > 1.2F;
+    }
+    Tracer(Vec3 start, Vec3 end, Color tint, int signature, float thickness = .046F,
+           float trail = 0.F)
+        : from(start), to(end), color(tint), life(2), previous(start), tail(start),
+          width(thickness), speed(10.F * (1.75F + signature * .12F)),
+          span(trail > 0 ? trail : .46F + signature * .048F) {}
+    // The muzzle-to-60 m sweep occurs on the firing tick. Beyond it each
+    // successive sweep travels less distance and follows a downward curve.
+    Vec3 tip() const {
+        const auto axis = to - from;
+        const float range = birch::length(axis);
+        if (range < .001F)
+            return from;
+        const float distance = std::min(range, instantRange + age * speed / (1.F + drag * age));
+        const float extra = std::max(0.F, distance - instantRange);
+        return from + axis * (distance / range) - Vec3{0, .00022F * extra * extra, 0};
     }
     std::pair<Vec3, Vec3> segment() const {
-        const auto delta = to - from;
-        const float distance = birch::length(delta);
-        if (distance < .001F)
-            return {from, from};
-        const auto axis = delta / distance;
-        const float clearance = std::min(1.85F, std::max(0.F, distance - span));
-        const float head = clearance + span + age * speed;
-        return {from + axis * std::min(distance, head - span),
-                from + axis * std::min(distance, head)};
+        // Replicas and cosmetic arcs only carry the already resolved segment.
+        if (!source.generation)
+            return {from, to};
+        return {tail, previous};
     }
 };
 struct TickSounds {
@@ -255,6 +313,7 @@ class Game {
     void step(const Input &input);
     float viewFov{73.F}, drawDistance{520.F}, haze{.70F};
     bool cycleDay{};
+    HarborTime harborTime{HarborTime::day};
     [[nodiscard]] birch::CameraView camera() const;
     [[nodiscard]] Vec3 muzzle() const;
     [[nodiscard]] int magazine() const;
@@ -336,6 +395,7 @@ class Game {
     void burst(Vec3 point, Color color, float radius);
     void reload();
     void move_player(const Input &input);
+    void update_lurch(const Input &input, Vec3 direction);
     void fly(const Input &input);
     void move_pilot(const Input &, Vec3, birch::MotorMovementGuard);
     float body_height() const;

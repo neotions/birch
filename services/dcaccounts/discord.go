@@ -163,7 +163,7 @@ func (c *discordCallback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if denied {
 		_, _ = io.WriteString(w, "Discord sign-in cancelled. You can close this tab.")
 	} else {
-		_, _ = io.WriteString(w, "Return to Dangerous Cavern to finish signing in. You can close this tab.")
+		_, _ = io.WriteString(w, "Return to "+gameTitle+" to finish signing in. You can close this tab.")
 	}
 	c.done <- q.Get("code")
 }

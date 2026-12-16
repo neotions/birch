@@ -1,3 +1,4 @@
+#include "../shared/identity/identity_provider.hpp"
 #include "arena.hpp"
 #include "basin.hpp"
 #include "birch/content.hpp"
@@ -116,14 +117,15 @@ void pilot_feedback(Arena &arena) {
     for (int n = 0; n < 30; ++n)
         game.step({.forward = 1, .focus = true});
     const auto centered = [&](int width, int height, bool focused) {
-        constexpr Color core{.99F, .18F, .13F, 1.F};
+        // The AR dot is now the outer rim of a disc in the foreground sight.
+        constexpr Color core{1.F, .04F, .02F, 1.F};
         auto camera = game.camera();
         birch::DrawList scene, alpha, ui, foreground;
         draw_game(game, camera, scene, alpha, ui, foreground, width, height);
         float left = static_cast<float>(width), top = static_cast<float>(height), right = 0,
               bottom = 0;
         int count = 0;
-        for (const auto &vertex : ui.vertices) {
+        for (const auto &vertex : foreground.vertices) {
             if (vertex.color != core)
                 continue;
             left = std::min(left, vertex.position.x);
@@ -132,7 +134,7 @@ void pilot_feedback(Arena &arena) {
             bottom = std::max(bottom, vertex.position.y);
             ++count;
         }
-        require(focused ? count == 6 && std::abs(left + right - width) <= 2.F &&
+        require(focused ? count == 32 && std::abs(left + right - width) <= 2.F &&
                               std::abs(top + bottom - height) <= 2.F
                         : count == 0,
                 "focus reticle was off center, doubled or left behind");
@@ -152,12 +154,11 @@ void pilot_feedback(Arena &arena) {
     auto input = aim(game, course::plates.back() + Vec3{0, 1.2F, 0});
     input.fire = true;
     game.step(input);
-    require(game.sounds().primary && !game.sounds().hit && !game.player().hits.ticks.front(),
-            "the pilot confirmed the practice shot before impact");
-    game.step({.fire = true});
-    require(!game.sounds().primary, "held input bypassed the pilot fire cooldown");
-    for (int n = 0; n < 24 && !game.score().down.back(); ++n)
-        game.step({});
+    require(game.sounds().primary, "missing practice shot");
+    for (int n = 0; n < 6 && !game.score().down.back(); ++n) {
+        game.step({.fire = true});
+        require(!game.sounds().primary, "held input bypassed the pilot fire cooldown");
+    }
     require(game.score().down.back() && game.sounds().hit &&
                 game.player().hits.ticks.front() == game.tick() && game.score().hits == 0,
             "pilot damage, marker and cue disagreed on the practice contact tick");
@@ -178,6 +179,36 @@ void pilot_feedback(Arena &arena) {
     }
     std::cout
         << "PASS focused pilot reticle 720p/1080p/1440p, pulse spacing, contact and rejection\n";
+}
+void titan_armor_checks(Arena &arena) {
+    for (int slot = 0; slot < pilotSlots; ++slot) {
+        Game game(arena, Chassis::pilot);
+        const auto &titan = game.defenders().at(2);
+        require(titan.unit == Unit::lancer && titan.health == 512, "Lancer armor");
+        game.step({.weapon = slot});
+        while (game.player().equipTicks)
+            game.step({});
+        auto shot = aim(game, target_point(titan));
+        shot.fire = true;
+        game.step(shot);
+        require(game.sounds().primary && game.player().ammo == game.magazine() - 1,
+                "pilot armor check did not fire");
+        // Rockets stay in flight across a slot change. Nearby bullets arrive immediately.
+        if (slot == pilotSlots - 1) {
+            game.step({.weapon = 0});
+            for (int i = 0; i < 90 && !game.sounds().hit; ++i)
+                game.step({});
+            require(game.sounds().hit && titan.health < titan.maxHealth, "launcher vs Lancer");
+        } else {
+            const auto &round = game.tracers().at(0);
+            require(round.life == 1 && length(round.to - target_point(titan)) < 3.F &&
+                        titan.health == titan.maxHealth && !game.sounds().hit &&
+                        !game.player().hits.ticks.front() && !titan.hitFlash &&
+                        !game.player().points,
+                    "pilot round bypassed Titan armor or falsely confirmed damage");
+        }
+    }
+    std::cout << "PASS five pilot guns blocked by Lancer armor, launcher damage after switching\n";
 }
 void motion(Arena &arena) {
     for (auto chassis : {Chassis::pilot, Chassis::light, Chassis::medium, Chassis::heavy}) {
@@ -228,32 +259,44 @@ void motion(Arena &arena) {
                   << before[1] << "/" << before[2] << " -> " << after[0] << "/" << after[1] << "/"
                   << after[2] << "\n";
         for (int i = 0; i < 3; ++i)
-            require(after[i] < before[i] && after[i] <= 19, "combat movement responsiveness");
+            require(after[i] < before[i] && after[i] <= 11, "combat movement responsiveness");
         run.restart(chassis);
         for (int n = 0; n < 8; ++n)
             run.step({});
-        float peak = 0, down = 0;
+        float peak = 0, down = 0, approach = 0;
         int apex = 0, landed = 0;
         for (int n = 0; n < 510; ++n) {
             run.step({.jump = n == 0 || (pilot && n == 24), .lift = !pilot && n < 145 ? 1.F : 0.F});
             const auto &p = run.player();
-            if (n == 144 && !pilot)
-                require(p.feet.y > 23 && !p.jetFuel && !p.jetTicks, "jet lift or fuel cap");
+            if (n == 84 && !pilot)
+                require(p.airborne && !p.jetFuel && !p.jetTicks, "jet fuel cap");
+            if (!pilot && p.airborne)
+                require(!run.sounds().footfall, "in-flight footfall");
             if (p.feet.y > peak) {
                 peak = p.feet.y;
                 apex = n;
             }
-            if (p.airborne)
-                down = std::max(down, -p.velocity.y);
+            if (p.airborne) {
+                approach = -p.velocity.y;
+                down = std::max(down, approach);
+                if (pilot && n == apex + 30)
+                    require(peak - p.feet.y < .65F && approach > 1.F && approach < 2.2F,
+                            "pilot jet descent at half a second");
+            }
             if (n > apex && peak > 1.F && !p.airborne) {
                 landed = n;
                 break;
             }
         }
         std::cout << spec.name << " peak " << peak << " m, descent ticks " << (landed - apex)
-                  << ", fastest fall " << down << " m/s\n";
-        require(landed > apex && down <= (pilot ? 7.55F : 10.55F) &&
-                    landed - apex >= (pilot ? 44 : 180),
+                  << ", fastest fall " << down << " m/s, approach " << approach << " m/s\n";
+        if (pilot)
+            require(landed - apex >= 80 && landed - apex <= 94 && down > 4.F && down < 5.F &&
+                        approach > 2.F && approach < 3.1F && !run.player().traversal.glideTicks,
+                    "pilot jet glide or landing flare");
+        else
+            require(peak > 5.F && peak < 8.5F && landed < 175, "walker jet height or hang time");
+        require(landed - apex >= 55 && down <= (pilot ? 7.55F : 10.55F),
                 "uncontrolled fall or no touchdown");
         for (int n = 0; n < 60; ++n)
             run.step({});
@@ -263,13 +306,14 @@ void motion(Arena &arena) {
     float previous = 100.F;
     for (auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy}) {
         Game game(arena, chassis);
-        bool landed = false, planted = false;
+        bool planted = false;
+        int walkSteps = 0;
         float highest = 0;
         for (int t = 0; t < 100; ++t) {
             auto old = game.player();
             game.step({.forward = 1});
             const auto &p = game.player();
-            landed |= game.sounds().footfall;
+            walkSteps += game.sounds().footfall;
             planted |= length(p.feet - old.feet) > .015F && p.gait.sole[0] == old.gait.sole[0] &&
                        p.gait.sole[1] != old.gait.sole[1];
             highest = std::max(highest, p.feet.y);
@@ -280,9 +324,50 @@ void motion(Arena &arena) {
                 "follow camera clipped");
         }
         float dist = Arena::player_spawn().z - game.player().feet.z;
-        require(dist < previous && dist > 2.F && highest < .6F && landed && planted,
+        require(dist < previous && dist > 2.F && highest < .6F && walkSteps && planted,
                 "speed order, grounded gait or contacts");
         previous = dist;
+        game.restart(chassis);
+        int runSteps = 0;
+        bool heelLift = false;
+        for (int t = 0; t < 100; ++t) {
+            const auto old = game.player().gait.sole;
+            game.step({.forward = 1, .sprint = true});
+            const auto &p = game.player();
+            runSteps += game.sounds().footfall;
+            heelLift |= p.gait.solePitch[0] < -.1F;
+            const bool four = chassis == Chassis::heavy;
+            require((old[0] == p.gait.sole[0] && (!four || old[3] == p.gait.sole[3])) ||
+                        (old[1] == p.gait.sole[1] && (!four || old[2] == p.gait.sole[2])),
+                    "sprint lost both planted feet");
+            if (t >= 20)
+                require(!p.airborne && -p.velocity.z > frame(chassis).speed * 1.8F &&
+                            p.gait.lean < -.03F,
+                        "walker failed to reach running speed");
+        }
+        const auto stop = game.player().feet;
+        const auto speed = -game.player().velocity.z;
+        for (int t = 0; t < 60; ++t)
+            game.step({});
+        const auto drift = length(game.player().feet - stop);
+        require(runSteps > walkSteps && heelLift && drift < 1.2F && !game.player().gait.stepping &&
+                    std::abs(game.player().gait.lean) < .001F,
+                "walker stride, braking distance or idle pose");
+        std::cout << frame(chassis).name << " walk/run " << frame(chassis).speed << "/" << speed
+                  << " m/s, contacts " << walkSteps << "/" << runSteps << ", stop " << drift
+                  << " m\n";
+        game.restart(chassis);
+        for (int t = 0; t < 24; ++t)
+            game.step({.forward = 1, .right = 1, .sprint = true});
+        const auto &strafe = game.player();
+        require(std::abs(std::hypot(strafe.velocity.x, strafe.velocity.z) - speed) < .05F &&
+                    strafe.hullYaw < -.65F && std::abs(strafe.yaw) < .001F,
+                "diagonal sprint speed or aim drift");
+        for (int t = 0; t < 14; ++t)
+            game.step({.forward = 1, .right = 1});
+        require(std::abs(std::hypot(strafe.velocity.x, strafe.velocity.z) - frame(chassis).speed) <
+                    .05F,
+                "sprint did not release");
         for (bool fp : {false, true}) {
             game.restart(chassis);
             game.step({.toggleCamera = fp});
@@ -290,10 +375,11 @@ void motion(Arena &arena) {
             for (int t = 0; t < 14; ++t)
                 game.step(aim(game, target_point(game.defenders().front())));
             game.step({.fire = true});
-            require(!game.sounds().hit && !game.player().hits.ticks.front() &&
-                        game.defenders().front().health == game.defenders().front().maxHealth,
+            require(game.sounds().hit ||
+                        (!game.player().hits.ticks.front() &&
+                         game.defenders().front().health == game.defenders().front().maxHealth),
                     "premature damage or hitmarker");
-            for (int j = 0; j < 25 && !game.sounds().hit; ++j)
+            for (int j = 0; j < 6 && !game.sounds().hit; ++j)
                 game.step({});
             require(game.player().hits.ticks.front() == game.tick() && !game.tracers().empty() &&
                         game.tracers().front().life == 1 &&
@@ -366,6 +452,107 @@ void ai_checks(Arena &arena) {
               << game.tick() << " ticks)\n";
     verify_restart(game);
 }
+void lurch_checks(Arena &arena) {
+    int charges = 3;
+    for (auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy}) {
+        Game game(arena, chassis);
+        const auto &p = game.player();
+        require(p.lurch.stamina == charges * Lurch::charge, "class lurch capacity");
+        for (int n = 0; n < charges; ++n) {
+            const auto start = p.feet;
+            const float sign = n % 2 ? -1.F : 1.F;
+            game.step({.right = sign, .lurch = true});
+            require(p.lurch.active == Lurch::dashTicks && p.velocity.x * sign < -30,
+                    "lurch failed to follow strafe");
+            for (int i = 1; i < Lurch::dashTicks; ++i)
+                game.step({.lurch = i == 1});
+            require((start.x - p.feet.x) * sign > 5.F && length(p.velocity) < .1F &&
+                        p.jetFuel == Player::jetCapacity,
+                    "lurch travel, braking or jet fuel");
+        }
+        game.step({.lurch = true});
+        require(!p.lurch.active && p.lurch.stamina == charges * Lurch::dashTicks,
+                "empty lurch or repeated charge");
+        for (int n = game.tick(); n < Lurch::charge; ++n)
+            game.step({});
+        require(p.lurch.stamina == Lurch::charge - 1, "early lurch recharge");
+        game.step({.lurch = true});
+        require(p.lurch.stamina == 0 && p.velocity.z < -30, "forward lurch on recharge");
+        game.restart(chassis);
+        require(!p.lurch.active && p.lurch.stamina == charges * Lurch::charge, "lurch reset");
+        --charges;
+    }
+    Game pilot(arena, Chassis::pilot);
+    pilot.step({.lurch = true});
+    require(!pilot.player().lurch.active && !pilot.player().lurch.stamina, "pilot gained lurch");
+    std::cout << "PASS class lurch charges, direction, braking, exhaustion and recovery\n";
+}
+void kestrel_checks(Arena &arena) {
+    Game game(arena, Chassis::aircraft);
+    const auto &p = game.player();
+    game.step({.lurch = true, .ability = {false, false, true}});
+    require(!p.lurch.active && p.lurch.stamina == Lurch::charge && !p.cooldown[3] &&
+                game.tracers().empty() && !game.sounds().ability,
+            "ground boost or unused slot");
+    for (int i = 0; i < 60; ++i) {
+        game.step({.pitchDelta = i ? 0.F : .38F, .fire = true});
+        require(game.sounds().primary == (i % 12 == 0) && p.aimKick < .016F,
+                "Sunbolt pace or recoil");
+        if (!i) {
+            const auto &round = game.tracers().at(0);
+            require(std::abs(length(round.previous - round.from) -
+                             std::min(Tracer::instantRange, length(round.to - round.from))) < .001F,
+                    "trail length changed the first contact sweep");
+        }
+        if (i == 0) {
+            const auto &tracer = game.tracers().at(0);
+            const auto [a, b] = tracer.segment();
+            require(length(b - a) > 8.F && tracer.width > .1F && b == tracer.previous,
+                    "long Sunbolt trail or sweep");
+        }
+    }
+    require(p.ammo == game.magazine() - 5, "Sunbolt magazine");
+    game.restart(Chassis::aircraft);
+    game.step({.ability = {false, true}});
+    require(p.flareTicks == Player::flareDuration && p.aimKick == 0 && game.projectiles().empty() &&
+                game.tracers().empty(),
+            "flare fired a round");
+    game.step({.pitchDelta = .3F, .ability = {true, true}});
+    require(game.projectiles().size() == 1 &&
+                game.projectiles()[0].kind == ProjectileKind::rocket &&
+                length(game.projectiles()[0].velocity) > 122.F &&
+                p.flareTicks == Player::flareDuration - 1 && p.ammo == game.magazine(),
+            "flare consumed own missile or repeated");
+    for (int i = 0; i < Player::flareDuration; ++i)
+        game.step({.ability = {true, true}});
+    require(p.cooldown[1] && p.cooldown[2] && !p.flareTicks && !game.sounds().ability,
+            "missile or flare cooldown");
+    game.restart(Chassis::aircraft);
+    bool intercepted = false;
+    for (int i = 0; i < 1200 && game.phase() == Phase::active; ++i) {
+        const auto shot = std::ranges::find_if(game.projectiles(), [&](const Projectile &s) {
+            const auto delta = p.flight.position - s.position;
+            return length(delta) < 10 && dot(delta, s.velocity) > 0 &&
+                   !arena.physics().raycast(s.position, delta);
+        });
+        if (shot == game.projectiles().end()) {
+            game.step({});
+            continue;
+        }
+        const auto id = shot->id;
+        const auto pos = shot->position;
+        const float armor = p.armor;
+        game.step({.ability = {false, true}});
+        intercepted =
+            p.armor == armor &&
+            std::ranges::find(game.projectiles(), id, &Projectile::id) ==
+                game.projectiles().end() &&
+            std::ranges::find(game.bursts(), pos, &Burst::position) != game.bursts().end();
+        break;
+    }
+    require(intercepted, "Kestrel failed to intercept incoming fire");
+    std::cout << "PASS Sunbolt five shots per second, missile, defensive flare and cooldowns\n";
+}
 void flight_checks(Arena &arena) {
     Game game(arena, Chassis::aircraft);
     bool up = false, bank = false;
@@ -376,8 +563,15 @@ void flight_checks(Arena &arena) {
         in.forward = t < 100 ? 1.F : 0.F;
         in.right = t > 110 && t < 172 ? .7F : 0.F;
         in.lift = t < 130 ? 1.F : 0.F;
+        in.lurch = t == 85 || t == 86;
         game.step(in);
         const auto &p = game.player();
+        if (t == 86)
+            require(p.lurch.active == Lurch::boomTicks - 1 && p.lurch.stamina == 1 &&
+                        length(p.velocity) > 120.F,
+                    "airborne sonic boom");
+        if (t == 85 + Lurch::boomTicks + 4)
+            require(!p.lurch.active && length(p.velocity) < 23.F, "boom failed to recover");
         up |= !p.flight.grounded;
         bank |= std::abs(p.flight.bank) > .25F;
         peak = std::max(peak, p.feet.y);
@@ -416,6 +610,14 @@ Input combat_replay_input(const Game &game, const Arena &arena) {
     Vec3 goal{gateX, .12F, Arena::checkpoints[game.sector()] - 3.F};
     if (target) {
         in = aim(game, target_point(*target));
+        if (p.chassis == Chassis::pilot) {
+            in.weapon = target->unit == Unit::rifleman ? 0 : pilotSlots - 1;
+            // A stationary pilot cannot survive the longer launcher reloads.
+            // Reverse every 50 ticks so the pilot changes direction mid-glide.
+            in.sprint = true;
+            in.right = game.tick() % 100 < 50 ? 1.F : -1.F;
+            in.jump = !p.airborne || (!p.traversal.airJumpUsed && p.velocity.y < 1.F);
+        }
         in.fire = true;
         in.ability.fill(true);
     } else if (!game.defenders().empty()) {
@@ -518,7 +720,7 @@ static void check_batched_hit_confirmations(Arena &arena) {
 }
 
 void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
-    BasinHost host("127.0.0.1");
+    BasinHost host("127.0.0.1", 0, HarborTime::cycle);
     const auto &population = host.world().defenders();
     require(population.size() == 351 &&
                 std::ranges::count(population, Unit::rifleman, &Defender::unit) == 243,
@@ -533,13 +735,71 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 .c_str());
     }
     Arena arena(Arena::Layout::basin);
+    {
+        BasinHost dedicated(HarborTime::night);
+        require(dedicated.invite().empty() && !dedicated.issue_ticket(0, "Guest") &&
+                    !dedicated.issue_ticket(1, "bad/name"),
+                "dedicated admission policy");
+        auto ticket = [&](std::uint64_t id, std::string_view name) {
+            const auto token = dedicated.issue_ticket(id, name);
+            require(token && !dedicated.issue_ticket(id, name), "duplicate account reservation");
+            return birch::identity::encode_opaque_invite({"127.0.0.1", dedicated.port(), *token});
+        };
+        const auto invite = ticket(1, "Cloud Pilot");
+        BasinClient first(arena, invite), second(arena, ticket(2, "Finch"));
+        auto advance = [&] {
+            dedicated.pump();
+            first.poll();
+            second.poll();
+            std::this_thread::yield();
+        };
+        for (int i = 0; i < 600 && (first.view.allies().empty() || second.view.allies().empty());
+             ++i)
+            advance();
+        require(first.view.harborTime == HarborTime::night &&
+                    second.view.harborTime == HarborTime::night &&
+                    harbor_hour(first.view.harborTime, first.view.tick()) == 22.F,
+                "dedicated night lost on join");
+        require(dedicated.online() == 2 && !dedicated.issue_ticket(1, "Duplicate") &&
+                    !first.view.allies().empty() &&
+                    first.view.allies().begin()->second.callsign == "Finch" &&
+                    !second.view.allies().empty() &&
+                    second.view.allies().begin()->second.callsign == "Cloud Pilot",
+                "dedicated account names");
+        BasinClient replay(arena, invite);
+        bool rejected = false;
+        for (int i = 0; i < 300 && !rejected; ++i) {
+            advance();
+            try {
+                replay.poll();
+            } catch (const std::runtime_error &) {
+                rejected = true;
+            }
+        }
+        require(rejected && !replay.ready() && dedicated.online() == 2, "ticket replay");
+        std::cout << "PASS dedicated Basin names, duplicate accounts and single-use tickets\n";
+    }
     check_batched_hit_confirmations(arena);
-    const float peak = arena.ground(0, -294);
-    auto contact = arena.physics().sweep_sphere({0, 240, -294}, {0, 0, -294}, .1F);
-    require(peak > 165 && contact && std::abs(contact->position.y - peak) < 1.F &&
-                Arena::wetness(300, 0) > .98F && Arena::wetness(-300, 0) < .02F,
-            "mountain or climate mismatch");
-    std::cout << "Summit " << peak << " m above runway, collision confirmed\n";
+    const float z = -Arena::spacing - 44.F;
+    const auto crown = arena.physics().raycast({-44, 235, z}, {0, -235, 0});
+    const auto rail = arena.physics().raycast({-Arena::spacing, 40, 0}, {0, -41, 0});
+    const auto street = arena.physics().raycast({0, 120, -64}, {0, -125, 0});
+    require(crown && crown->position.y > 170 && rail && rail->position.y >= 13.F && street &&
+                std::abs(street->position.y) < .01F,
+            "tower, rail deck or takeoff corridor missing");
+    for (auto p : {Vec3{-414, 100, -Arena::spacing * .5F}, Vec3{-Arena::spacing + 7.6F, 35, 53.5F},
+                   Vec3{2.5F * Arena::spacing + 44, 60, Arena::spacing * .5F}, Vec3{-638, 60, 40},
+                   Vec3{-523, 65, 30}, Vec3{44, 120, -44}, Vec3{-44, 120, -44}}) {
+        auto drop = Vec3{0, -p.y - 2.F, 0};
+        auto clientHit = arena.physics().raycast(p, drop);
+        auto serverHit = host.world().mission().physics().raycast(p, drop);
+        require(clientHit && serverHit && clientHit->position.y > 4 &&
+                    std::abs(clientHit->position.y - serverHit->position.y) < .01F,
+                "harbor landmark missing or client and host surfaces differ");
+    }
+    std::cout << "PASS downtown, stadium, rail access, runway, bridge, port and observation wheel "
+                 "on host "
+                 "and client\n";
     upload_arena(renderer, arena);
     std::filesystem::create_directories(out);
     std::array<std::unique_ptr<BasinClient>, 5> clients;
@@ -590,6 +850,31 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     for (int i = 0; i < 5; ++i)
         require(static_cast<int>(clients[i]->view.player().chassis) == i, "wrong deployment");
     capture(view, "squad.bmp");
+    // Use adjacent pads before the outpost can fire at the stationary test players.
+    const auto &shooter = clients[4]->view;
+    const auto &bastion = clients[2]->view.player();
+    const float armor = frame(Chassis::heavy).armor;
+    require(bastion.armor == armor, "Bastion deployment");
+    for (int slot : {0, pilotSlots - 1}) {
+        const bool launcher = slot == pilotSlots - 1;
+        const int fireTick = launcher ? pilot_gun(slot).equip + 2 : 3;
+        bool confirmed = false;
+        for (int t = 0; t < fireTick + 10; ++t) {
+            auto input = aim(shooter, bastion.feet + Vec3{0, 3, 0});
+            input.weapon = slot;
+            input.fire = t == fireTick;
+            clients[4]->send(input);
+            step();
+            confirmed |= shooter.sounds().hit > 0;
+        }
+        std::cout << pilot_gun(slot).shot.name << " vs Bastion, armor " << bastion.armor << ", hit "
+                  << confirmed << ", ammo " << shooter.player().ammo << "\n";
+        require(shooter.player().ammo == pilot_gun(slot).magazine - 1 && confirmed == launcher &&
+                    (launcher ? bastion.armor < armor : bastion.armor == armor),
+                "pilot damage or hit confirmation against a player Titan");
+    }
+    clients[2]->send({}, static_cast<int>(Chassis::heavy));
+    clients[4]->send({}, static_cast<int>(Chassis::pilot));
     for (int i = 0; i < 36; ++i) {
         clients[1]->send({.focus = true, .jump = i == 0, .lift = 1});
         clients[4]->send({.forward = 1, .jump = i == 0 || i == 26, .toggleCamera = i == 0});
@@ -597,9 +882,10 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     }
     const auto &jumper = clients[1]->view;
     const auto &runner = clients[4]->view;
-    require(jumper.player().jetTicks && jumper.player().feet.y > 3 &&
-                jumper.camera().fov_deg < 46 && !runner.player().firstPerson &&
-                runner.player().jetTicks && runner.player().velocity.z < -10,
+    require(jumper.player().jetTicks && jumper.player().feet.y > 2.5F &&
+                jumper.player().feet.y < 4.F && jumper.camera().fov_deg < 46 &&
+                !runner.player().firstPerson && runner.player().jetTicks &&
+                runner.player().velocity.z < -10,
             "network jets, pilot air boost or zoom");
     capture(jumper, "jets.bmp");
     capture(runner, "pilot.bmp");
@@ -641,7 +927,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                     std::ranges::find(c->view.defenders(), target, &Defender::id) ==
                         c->view.defenders().end(),
                 "shared Titan kill");
-    require(firedAt >= 0 && firstContact > firedAt + 10, "premature network hit feedback");
+    require(firedAt >= 0 && firstContact == firedAt, "unexpected network flight time");
     require(view.player().points == 10 && view.player().awards.front().points == 10 &&
                 clients[1]->view.player().points == 0,
             "private Titan award");
@@ -658,16 +944,81 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     require(view.allies().size() == 3, "ghost player");
     join(clients.back());
     require(clients.back()->view.kills() == 1, "late join lost progress");
+    for (auto &client : clients)
+        require(client->view.harborTime == HarborTime::cycle &&
+                    std::abs(client->view.tick() - host.world().tick()) < 5,
+                "late join lost host clock");
+    require(harbor_hour(HarborTime::cycle, 2100 * 24) == harbor_hour(HarborTime::day, 0) &&
+                harbor_hour(HarborTime::cycle, 2100 * 12) < 4.F,
+            "day/night cycle");
+    std::cout << "PASS dedicated night, synchronized cycle and late join\n";
     for (int i = 0; i < 320; ++i) {
         first.send({.forward = 1, .sprint = true});
         clients[3]->send({.forward = 1, .lift = 1});
         step();
     }
-    require(view.player().feet.z < 0, "no network movement");
+    require(view.player().feet.z < 0 && -view.player().velocity.z > 13.F, "no network sprint");
     require(clients[3]->view.player().feet.z < -35 && clients[3]->view.player().feet.y > 10,
             "flight still gated");
     capture(view, "advance.bmp");
     capture(clients[3]->view, "flight.bmp");
+    auto &air = clients[3]->view;
+    const auto airspeed = [&]() {
+        return std::hypot(air.player().velocity.x, air.player().velocity.z);
+    };
+    const float full = airspeed();
+    require(std::abs(full - 48.F) < .25F, "full throttle airspeed");
+    const float boomStart = air.player().feet.z;
+    clients[3]->send({.forward = 1,
+                      .yawDelta = -.38F,
+                      .pitchDelta = .21F,
+                      .fire = true,
+                      .lurch = true,
+                      .ability = {true, true}});
+    clients[3]->send({.forward = 1});
+    for (int t = 0; t < 3; ++t)
+        step();
+    const auto &jet = air.player();
+    require(jet.lurch.active && jet.lurch.stamina < 12 && jet.flareTicks &&
+                jet.ammo == air.magazine() - 1 && jet.cooldown[1] && jet.cooldown[2] &&
+                std::ranges::any_of(
+                    air.tracers(), [](const Tracer &t) { return t.span > 5.F; }) &&
+                std::ranges::any_of(
+                    air.projectiles(),
+                    [](const Projectile &p) { return p.kind == ProjectileKind::rocket; }),
+            "network Kestrel actions");
+    require(std::ranges::any_of(view.allies(),
+                                [](const auto &peer) {
+                                    return peer.second.chassis == Chassis::aircraft &&
+                                           peer.second.lurch.active && peer.second.flareTicks;
+                                }),
+            "remote sonic boom or flare missing");
+    capture(air, "sonic-boom.bmp");
+    const float peakSpeed = airspeed();
+    for (int t = 3; t < Lurch::boomTicks; ++t) {
+        clients[3]->send({.forward = 1});
+        step();
+    }
+    const float distance = boomStart - air.player().feet.z;
+    require(peakSpeed > 131.F && distance > 204.F && distance < 211.F, "sonic boom travel");
+    const auto flyFor = [&](Input controls, int ticks) {
+        for (int t = 0; t < ticks; ++t) {
+            clients[3]->send(controls);
+            step();
+        }
+        return airspeed();
+    };
+    const float cruise = flyFor({}, 135);
+    require(std::abs(cruise - 15.F) < .15F && air.player().feet.y > 65.F &&
+                !air.player().lurch.active,
+            "release throttle to recover original cruise speed");
+    const float startZ = air.player().feet.z;
+    flyFor({.lurch = true}, 1);
+    flyFor({}, Lurch::boomTicks - 1);
+    const auto coastBoom = startZ - air.player().feet.z;
+    require(coastBoom > 95.F && coastBoom < 101.F, "cruise boom must scale with airspeed");
+    std::cout << "PASS Kestrel cruise/full " << cruise << "/" << full << " m/s, boosts "
+              << coastBoom << "/" << distance << " m in " << Lurch::boomTicks / 60.F << " s\n";
     for (int i = 0; i < 600 && view.player().armor == frame(view.player().chassis).armor; ++i)
         step();
     require(view.player().armor < frame(view.player().chassis).armor, "no hostile damage");
@@ -675,19 +1026,18 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     for (int i = 0; i < 15; ++i)
         step();
     require(view.player().chassis == Chassis::pilot && view.kills() == 1, "redeploy reset match");
-    auto &air = clients[3]->view;
     for (int i = 0; i < 1200 && air.player().feet.z > -295; ++i) {
         clients[3]->send({.forward = 1});
         step();
     }
-    require(air.player().feet.z <= -295 && air.player().feet.y > 180, "summit crossing");
+    require(air.player().feet.z <= -295 && air.player().feet.y > 28, "downtown flythrough");
     require(std::ranges::none_of(view.deaths(),
                                  [&](const TitanDeath &d) { return d.seed == death.seed; }),
             "expired destruction remained in snapshot");
     std::cout << "PASS first network confirmation after " << (firstContact - firedAt)
-              << " ticks, synchronized death, jets, zoom and summit crossing at "
+              << " ticks, synchronized death, jets, zoom and downtown flythrough at "
               << air.player().feet.y << " m\n";
-    capture(air, "summit.bmp");
+    capture(air, "downtown.bmp");
     // Adjacent pads give a clear 6 m shot. Both clients are pilots, and
     // only the attacker's running score should change on the lethal round.
     for (int i : {0, 1})
@@ -701,6 +1051,8 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     bool privatePulse = false;
     for (int i = 0; i < 100 && victim.armor > 0; ++i) {
         auto input = aim(view, victim.feet + Vec3{0, 1, 0});
+        // A single lethal hit avoids racing incoming patrol fire for the final hit.
+        input.weapon = 2;
         input.fire = true;
         first.send(input);
         const auto priorTick = view.tick();
@@ -747,6 +1099,61 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         step();
     require(!view.player().hook.active && view.player().hook.cooldown, "network grapple release");
     std::cout << "PASS player damage, +5 once, personal score, respawn and replicated grapple\n";
+    first.send({}, static_cast<int>(Chassis::light));
+    for (int i = 0; i < 10; ++i)
+        step();
+    first.send({.right = 1, .lurch = true});
+    for (int i = 0; i < 7; ++i)
+        step();
+    require(view.player().feet.x < -2 && view.player().lurch.stamina / Lurch::charge == 2 &&
+                std::ranges::any_of(
+                    clients[1]->view.allies(),
+                    [](const auto &peer) {
+                        return peer.second.chassis == Chassis::light && peer.second.lurch.active;
+                    }),
+            "network strafe lurch");
+    capture(view, "lurch.bmp");
+    for (int i = 0; i < 26; ++i)
+        step();
+    require(!view.player().lurch.active && view.player().lurch.stamina / Lurch::charge == 2,
+            "lurch repeated without fresh press");
+    std::cout << "PASS network lurch, sonic boom, Sunbolt trail, missile and flare\n";
+    first.send({}, static_cast<int>(Chassis::pilot));
+    for (int i = 0; i < 12; ++i)
+        step();
+    constexpr std::array sights{"ads-ar.bmp", "ads-smg.bmp", "ads-sniper.bmp", "ads-lmg.bmp"};
+    for (int slot = 0; slot < static_cast<int>(sights.size()); ++slot) {
+        for (int t = 0; t < pilot_gun(slot).equip + 30; ++t) {
+            first.send({.focus = true, .weapon = slot});
+            step();
+        }
+        require(view.player().selected == slot && view.player().pilot_ads() == 1.F,
+                "Basin pilot sight did not settle after equip");
+        capture(view, sights[slot]);
+    }
+    first.send({.focus = true, .toggleCamera = true});
+    for (int t = 0; t < 8; ++t)
+        step();
+    require(!view.player().firstPerson && view.player().pilot_ads() == 0.F &&
+                view.camera().fov_deg > 60.F && view.camera().fov_deg < view.viewFov,
+            "Basin third person inherited the pilot optic");
+    std::cout << "PASS network pilot ADS, four equipped sights and third-person zoom\n";
+    const auto pad = view.player().feet;
+    for (int t = 0; t < 150; ++t) {
+        first.send({.jump = t == 0 || t == 24});
+        step();
+        if (t == 101)
+            require(view.player().airborne && view.player().feet.y > pad.y + 1.F &&
+                        std::ranges::any_of(clients[1]->view.allies(),
+                                            [&](const auto &pair) {
+                                                return length(pair.second.feet -
+                                                              view.player().feet) < .3F;
+                                            }),
+                    "missing local or remote pilot glide");
+    }
+    require(!view.player().airborne && view.player().jetFuel == Player::jetCapacity,
+            "network pilot did not land and recharge");
+    std::cout << "PASS replicated jet glide, landing and recharge\n";
     for (auto &client : clients)
         client.reset();
     for (int t = 0; t < 5500; ++t)
@@ -778,7 +1185,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     until([&] { return watching.view.tick() > joined + 65; });
     require(length(stopped - watching.view.allies().begin()->second.feet) < .02F,
             "stale input kept moving");
-    std::cout << "PASS Cinder Basin: five clients, sixth refused, all deployments, shared Titan "
+    std::cout << "PASS Cinder Harbor: five clients, sixth refused, all deployments, shared Titan "
                  "kill, private ammo, disconnect and late join, movement, flight, damage, "
                  "redeploy, reinforcement, real-time worker and stale input"
               << std::endl;
@@ -786,9 +1193,22 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
 #endif
 bool run_game_checks() {
     Arena arena;
+    Tracer test({0, 0, 0}, {0, 0, -140}, {1, 1, 1, 1}, 4);
+    auto near = test.tip();
+    test.age = 1;
+    auto mid = test.tip();
+    test.age = 2;
+    auto far = test.tip();
+    require(near.z == -60.F && near.y == 0.F && mid.z < near.z && far.z < mid.z &&
+                mid.z - far.z < near.z - mid.z && mid.y < 0.F && far.y < 2.F * mid.y,
+            "instant range, slowdown and drop");
+    std::cout << "PASS 60 m same-tick sweep, decreasing speed and increasing drop\n";
     pilot_rack(arena);
     pilot_feedback(arena);
+    titan_armor_checks(arena);
     motion(arena);
+    lurch_checks(arena);
+    kestrel_checks(arena);
     flight_checks(arena);
     ai_checks(arena);
     bool shattered = false, exploded = false;

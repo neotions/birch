@@ -6,6 +6,10 @@
 #include <array>
 #include <span>
 
+namespace birch {
+struct DistantStructure;
+}
+
 namespace dangerous_cavern {
 
 inline constexpr birch::SoundLoopId wheelLoop = 6;
@@ -16,6 +20,7 @@ inline constexpr birch::WorldBounds world_bounds{{0, 0, 0}, {2880, 576, 2880}};
 
 [[nodiscard]] std::shared_ptr<const birch::WorldSceneProvider> world();
 [[nodiscard]] birch::WorldBounds playable_bounds() noexcept;
+[[nodiscard]] std::span<const birch::DistantStructure> distant_structures();
 [[nodiscard]] std::optional<int> grass_floor(int x, int z) noexcept;
 [[nodiscard]] birch::Vec3 cave_entrance() noexcept;
 [[nodiscard]] birch::Vec3 shade_spawn() noexcept;
@@ -47,6 +52,12 @@ inline constexpr std::size_t starterItemCount = 6;
 [[nodiscard]] std::span<const birch::Vec3> wood_troll_approach() noexcept;
 [[nodiscard]] std::span<const birch::Vec3> wood_troll_patrol() noexcept;
 [[nodiscard]] std::span<const birch::Vec3> ridge_waypoints() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> coast_waypoints() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> alpine_waypoints() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> den_waypoints() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> flume_waypoints() noexcept;
+[[nodiscard]] std::span<const birch::Vec3> bell_waypoints() noexcept;
+inline constexpr birch::Vec3 gullrockLens{237.F,69.F,1043.F/3.F};
 [[nodiscard]] std::optional<birch::LightingVolume> cave_lighting(
     birch::Vec3 eye, std::optional<birch::PointLight> cast = {}) noexcept;
 

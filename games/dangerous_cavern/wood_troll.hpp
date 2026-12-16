@@ -1,4 +1,5 @@
 #pragma once
+#include "combat_target.hpp"
 #include "encounter_audio.hpp"
 #include "disciplines.hpp"
 #include "encounter_participants.hpp"
@@ -180,7 +181,7 @@ class WoodTroll {
     [[nodiscard]] bool owns(Entity id) const noexcept { return body_ && *body_ == id; }
     void alert(Entity id) noexcept { if (owns(id)) alerted_ = true; }
     static birch::HitBox hit_region(Entity actor, Vec p) {
-        return {actor,0,{p+Vec{-.64F,.05F,-.64F},p+Vec{.64F,bodyHeight,.64F}}};
+        return combat_target({actor,0,{p+Vec{-.64F,.05F,-.64F},p+Vec{.64F,bodyHeight,.64F}}});
     }
     [[nodiscard]] std::optional<birch::HitBox> hit_box(const World &play) const {
         if (!body_ || play.entity_dead(*body_)) return {};

@@ -16,8 +16,8 @@
 #include <random>
 
 namespace dangerous_cavern {
-static_assert(packRevision == 14 && knockwater::packRevision == 6);
-inline constexpr auto diagnosticPacks = "brook14-knockwater6";
+static_assert(packRevision == 16 && knockwater::packRevision == 6);
+inline constexpr auto diagnosticPacks = "brook16-knockwater6";
 
 inline std::string_view room_tag(birch::Vec3 eye) {
     using namespace knockwater;

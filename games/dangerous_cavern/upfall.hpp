@@ -7,8 +7,8 @@
 namespace dangerous_cavern::upfall {
 enum class Crossing { none, dimension, credits, returnBank };
 
-inline constexpr Crossing route(bool dungeonTest, bool neotions) {
-    return dungeonTest || neotions ? Crossing::dimension : Crossing::credits;
+inline constexpr Crossing route(bool dungeonTest, bool ownsMatter) {
+    return dungeonTest || ownsMatter ? Crossing::dimension : Crossing::none;
 }
 
 // Sample the simulated motor each fixed tick. The last step below the

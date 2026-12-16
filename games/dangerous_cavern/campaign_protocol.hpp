@@ -176,6 +176,7 @@ struct PublicView {
     std::vector<ImpactView> impacts;
     std::vector<WandReleaseView> wandReleases;
     std::vector<EquipmentEffectView> equipmentEffects;
+    std::uint32_t dimensionSeed{};
     bool accountSession{}; // Keep the same format even when no players have spawned yet.
 };
 
@@ -241,15 +242,15 @@ struct OwnerView {
 namespace wire {
 // Each payload has its own marker so older clients cannot attach a partial
 // or differently interpreted baseline to a current control grant.
-// Brook 14 changes collision along both lanes. Peers predicting against
-// the earlier, flat green must not accept this world snapshot.
-inline constexpr std::uint32_t publicViewV16 = 0x43441001;
-inline constexpr std::uint32_t publicViewV17 = 0x43441101;
+// Brook 16 changes collision on the new trails. Keep clients with
+// older terrain from predicting movement against this snapshot.
+inline constexpr std::uint32_t publicViewV20 = 0x43441401;
+inline constexpr std::uint32_t publicViewV21 = 0x43441501;
 inline constexpr std::uint32_t ownerViewV14 = 0x43440E01;
-inline constexpr std::uint32_t inputsV4 = 0x43440403;
+inline constexpr std::uint32_t inputsV4 = 0x43440404;
 // Fits the transport's 256-byte input payload: 13 header + 16 x 12 bytes.
 inline constexpr std::size_t maxInputBatch = 16;
-inline constexpr std::uint32_t intentV8 = 0x43440801;
+inline constexpr std::uint32_t intentV8 = 0x43440802;
 inline constexpr std::size_t maxEnemies = 16, maxImpacts = 4;
 inline constexpr std::size_t maxWandReleases = maxParty * 2;
 inline constexpr std::size_t maxAccountWandReleases = maxAccountParty * 2;
@@ -491,9 +492,10 @@ inline std::vector<std::byte> encode(const PublicView &view) {
     wire::Writer out;
     // Account lobbies use v13 before the first verified actor chooses a class.
     const bool accounts = view.accountSession || std::ranges::any_of(view.players, &PlayerView::discordVerified);
-    out.u32(accounts ? wire::publicViewV17 : wire::publicViewV16);
+    out.u32(accounts ? wire::publicViewV21 : wire::publicViewV20);
     out.u8(static_cast<std::uint8_t>(view.area));
     out.u64(view.tick);
+    if (view.area == Area::dimension) out.u32(view.dimensionSeed);
     out.u8(static_cast<std::uint8_t>(view.players.size()));
     if (accounts) {
         static_assert(maxAccountParty <= 8);
@@ -642,11 +644,12 @@ inline std::optional<PublicView> decode_public(std::span<const std::byte> bytes)
     if (bytes.size() > wire::payloadBytes) return {};
     wire::Reader in(bytes);
     const auto version = in.u32();
-    if (version != wire::publicViewV16 && version != wire::publicViewV17) return {};
+    if (version != wire::publicViewV20 && version != wire::publicViewV21) return {};
     PublicView view;
-    view.accountSession = version == wire::publicViewV17;
+    view.accountSession = version == wire::publicViewV21;
     view.area = static_cast<Area>(in.u8());
     view.tick = in.u64();
+    if (view.area == Area::dimension) view.dimensionSeed = in.u32();
     const auto players = in.u8();
     if ((view.area != Area::brook && view.area != Area::cave && view.area != Area::dimension) ||
         players > (view.accountSession ? maxAccountParty : maxParty)) return {};

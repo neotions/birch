@@ -1,5 +1,6 @@
 #pragma once
 
+#include "combat_target.hpp"
 #include "encounter_audio.hpp"
 #include "incoming_hit.hpp"
 #include "launch.hpp"
@@ -9,8 +10,26 @@
 #include "../shared/dangerous/dangerous_encounters.hpp"
 
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace dangerous_cavern {
+
+inline std::span<const birch::HitBox> overworld_hit_boxes(
+    const birch::WorldPlay &play, const birch_demo::DangerousEncounters &encounters,
+    const std::optional<TrainingGround> &training, const std::optional<WoodTroll> &troll,
+    std::vector<birch::HitBox> &boxes) {
+    boxes.clear();
+    for (const auto &box : encounters.hit_boxes(play))
+        boxes.push_back(combat_target(box));
+    if (training) {
+        if (const auto box = training->hit_box(play)) boxes.push_back(*box);
+    }
+    if (troll) {
+        if (const auto box = troll->hit_box(play)) boxes.push_back(*box);
+    }
+    return boxes;
+}
 
 struct CombatHitTargets {
     birch_demo::DangerousEncounters *overworld{};

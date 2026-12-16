@@ -82,7 +82,9 @@ func validProfile(p profile) bool {
 	}
 	const latest = 253402300799
 	story := p.Unlocks&turnedRail == 0 || (p.Unlocks&touchedRail != 0 && p.Unlocks&strangeMatter != 0)
-	return p.Skills>>62 == 0 && story && p.Unlocks < 128 && p.FeastUntil <= latest &&
+	const crossedUpfall = 128
+	crossing := p.Unlocks&crossedUpfall == 0 || p.Unlocks&strangeMatter != 0
+	return p.Skills>>62 == 0 && story && crossing && p.FeastUntil <= latest &&
 		p.ReturnUntil <= latest && p.MatterUntil <= latest && (p.MatterUntil == 0 || p.Unlocks&strangeMatter != 0) &&
 		p.Class >= 1 && p.Class <= 3 && p.XP >= 0 && p.XP <= 10_000_000 && p.Location.valid()
 }

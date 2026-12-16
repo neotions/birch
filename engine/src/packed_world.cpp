@@ -349,6 +349,7 @@ std::size_t ray_index(std::int64_t x, std::int64_t z) noexcept {
 
 struct EncodedFrame {
     Bytes rays, exterior;
+    std::size_t plantCount{};
 };
 
 EncodedFrame encode_frame(const WorldSceneProvider &source, ColumnCoord key, bool projectExterior) {
@@ -441,7 +442,7 @@ EncodedFrame encode_frame(const WorldSceneProvider &source, ColumnCoord key, boo
     result.data.insert(result.data.end(), colorBytes.data.begin(), colorBytes.data.end());
     result.data.insert(result.data.end(), rays.data.begin(), rays.data.end());
     if (result.data.size() > kMaxFrameBytes) corrupt("encoded column exceeds format limit");
-    return {std::move(result), std::move(projection)};
+    return {std::move(result), std::move(projection), roots.size()};
 }
 
 template <class Intern>
@@ -571,6 +572,9 @@ class PackedSource final : public WorldSceneProvider {
         return authored_->mountain_return();
     }
     [[nodiscard]] std::size_t plant_capacity() const noexcept override { return authored_->plant_capacity(); }
+    [[nodiscard]] std::optional<std::size_t> total_plant_capacity() const noexcept override {
+        return authored_->total_plant_capacity();
+    }
     [[nodiscard]] std::size_t packed_root_capacity(ColumnCoord k) const noexcept override {
         return authored_->packed_root_capacity(k);
     }
@@ -900,6 +904,7 @@ void write_world_pack(const std::filesystem::path &path, const WorldDefinition &
         table.data.reserve(tableBytes);
         projection.data.reserve(static_cast<std::size_t>(projectionBytes));
         const auto &source = *authored.authored_provider();
+        auto remainingPlants = source.total_plant_capacity();
         // The workers build a bounded batch in parallel, but both index and
         // payload order are deterministic. Only this thread owns the archive.
         constexpr std::size_t batchSize = 32;
@@ -919,6 +924,11 @@ void write_world_pack(const std::filesystem::path &path, const WorldDefinition &
             for (auto &task : tasks) task.get();
             for (std::size_t i = 0; i < n; ++i) {
                 const auto key = keys[start + i];
+                if (remainingPlants) {
+                    if (frames[i].plantCount > *remainingPlants)
+                        corrupt("source exceeded scene plant capacity");
+                    *remainingPlants -= frames[i].plantCount;
+                }
                 const auto &data = frames[i].rays;
                 const auto &summary = frames[i].exterior.data;
                 projection.data.insert(projection.data.end(), summary.begin(), summary.end());

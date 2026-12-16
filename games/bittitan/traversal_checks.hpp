@@ -7,7 +7,7 @@ namespace bittitan {
 // Each sample starts at staging via normal retry. Approach the first shear wall directly
 // and reach the opposite wall by kicking across the open shaft.
 template <class SendKey, class Tap, class Tick>
-void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick) {
+void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick, std::ostream *samples) {
     const auto fresh = [&] {
         for (auto key : {SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT})
             send(key, false);
@@ -26,6 +26,9 @@ void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick) {
                 tap(SDL_SCANCODE_SPACE);
             tick();
             const auto &p = game.player();
+            if (samples)
+                *samples << jumps << ',' << i << ',' << p.feet.y - base << ',' << p.velocity.y
+                         << ',' << !p.airborne << '\n';
             if (i == 1)
                 launch = p.velocity.y;
             if (p.feet.y > apex) {
@@ -40,9 +43,9 @@ void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick) {
         }
         // Same launch and apex, with a controlled descent on either jump.
         const int descent = air - top;
-        if (!air || launch < 9.9F || fallSpeed > 7.55F ||
-            (jumps == 1 && (descent < 30 || descent > 49 || apex - base < 1.89F)) ||
-            (jumps == 2 && (descent < 44 || descent > 64 || apex - base < 3.5F)))
+        if (!air || launch < 9.9F || fallSpeed > 7.55F || game.player().traversal.glideTicks ||
+            (jumps == 1 && (descent < 40 || descent > 52 || apex - base < 1.89F)) ||
+            (jumps == 2 && (descent < 80 || descent > 94 || std::abs(apex - base - 3.64F) > .05F)))
             throw std::runtime_error("Gauntlet flat jump");
         std::cout << "GAUNTLET " << jumps << " jump: launch " << launch << " m/s, apex "
                   << apex - base << " m at " << top << " ticks, descent " << air - top
@@ -145,6 +148,8 @@ void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick) {
                     continue;
                 }
                 if (p.traversal.wallSide == side && spent) {
+                    if (p.traversal.glideTicks)
+                        throw std::runtime_error("jet glide carried onto wall");
                     if (p.traversal.wallTicks < 3 && !p.traversal.airJumpUsed)
                         throw std::runtime_error("brush restored boost");
                     if (brush) {

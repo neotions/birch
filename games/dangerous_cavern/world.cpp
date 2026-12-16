@@ -1,7 +1,9 @@
 #include "world.hpp"
+#include "../birch_demo/gullrock_tower.hpp"
 #include "../shared/brook_cats.hpp"
 
 #include "voxel_textures.hpp"
+#include "birch/distant_terrain.hpp"
 
 #include <algorithm>
 #include <array>
@@ -33,9 +35,9 @@ struct Waypoint { int x, y, z; };
 // then turns up the wooded eastern spur. Only the public route is on the map.
 constexpr std::array approach{
     Waypoint{1400,115,850}, Waypoint{1400,bridgeDeck,925}, Waypoint{1400,115,960},
-    Waypoint{1414,116,1020}, Waypoint{1460,124,1080}, Waypoint{1500,131,1135},
-    Waypoint{1520,133,1187}, Waypoint{1563,133,1187}, Waypoint{1580,145,1254},
-    Waypoint{1618,154,1305}, Waypoint{1643,165,1369},
+    Waypoint{1391,117,1018}, Waypoint{1430,119,1062}, Waypoint{1439,126,1135},
+    Waypoint{1520,133,1187}, Waypoint{1563,133,1187}, Waypoint{1602,143,1225},
+    Waypoint{1620,155,1307}, Waypoint{1668,164,1350},
     Waypoint{1686,178,1441}, Waypoint{1746,192,1488}
 };
 constexpr std::array outlook{
@@ -185,35 +187,35 @@ constexpr bool rect(int x,int z,int x0,int x1,int z0,int z1) noexcept {
 }
 
 struct Peak { float x,z,sx,sz,h; };
-// Unequal silhouettes, with a recognizable saddle north of the woods.
-// Broad anisotropic shoulders and low-frequency noise are enough for LOD.
+// The watershed has three shelves. At the coast the enclosing cliffs
+// separate to leave a long view down the sound. South-facing ridges
+// overlap the backs of the wooded hills above the settlement.
 constexpr std::array peaks{
-    Peak{335,491,585,450,333}, Peak{440,1030,415,560,263},
-    Peak{245,1670,530,515,357}, Peak{479,2342,590,509,321},
-    Peak{940,2570,567,534,376}, Peak{1460,2694,536,482,229},
-    Peak{1994,2580,500,525,335}, Peak{2541,2360,577,586,409},
-    Peak{2600,1500,547,520,313}, Peak{2635,910,540,477,410},
-    Peak{2280,292,515,460,307}, Peak{1681,219,460,430,247},
-    Peak{1050,180,562,426,336}, Peak{532,172,460,420,288}
+    Peak{511,362,412,344,329}, Peak{356,1544,332,373,239},
+    Peak{735,2080,410,627,315}, Peak{1060,2470,430,412,268},
+    Peak{1460,2550,517,528,378}, Peak{2050,2512,533,485,302},
+    Peak{2530,2112,417,574,406}, Peak{2500,1550,448,480,375},
+    Peak{2370,990,540,397,327}, Peak{2170,390,483,410,370},
+    Peak{1690,284,472,338,289}, Peak{1090,321,430,341,277}
+};
+constexpr std::array valleyForms{
+    Peak{1043,1325,128,270,94}, Peak{1232,1600,274,220,87},
+    Peak{1450,1392,128,166,78}, Peak{1100,1070,86,110,42},
+    Peak{1318,1037,99,120,37}, Peak{1548,802,123,169,78},
+    Peak{1385,620,175,130,102}, Peak{1184,606,125,130,41},
+    Peak{1615,1126,141,133,79}, Peak{1719,1326,223,226,98},
+    Peak{1881,1521,196,230,126}, Peak{2035,1772,380,321,182},
+    Peak{1821,1938,352,382,170}, Peak{1617,1774,259,369,114}
 };
 
-// Inner scale: the settlement occupies a glacial bench, with two open folds
-// below wooded ribs. The longer east lobes tie the cave shoulder into the
-// mountain mass instead of making the cave an isolated bump in the valley.
-constexpr std::array valleyForms{
-    Peak{1245,1040,120,134,49}, Peak{1516,1023,81,93,41},
-    Peak{1569,860,112,108,52}, Peak{1350,708,162,89,32},
-    Peak{1593,1113,107,123,65}, Peak{1435,1260,106,132,46},
-    Peak{1559,1367,136,110,58}, Peak{1690,1250,104,166,67},
-    Peak{1735,1418,121,125,55}, Peak{1694,1577,126,159,64},
-    Peak{1870,1510,164,171,86}, Peak{1927,1616,256,173,129},
-    Peak{2142,1642,312,229,165}, Peak{2314,1572,319,234,175}
-};
 constexpr std::array feeder{
     Waypoint{1458,111,943}, Waypoint{1468,112,990}, Waypoint{1481,116,1044},
     Waypoint{1508,121,1093}, Waypoint{1529,125,1138}, Waypoint{1543,129,1187},
     Waypoint{1524,135,1231}, Waypoint{1542,145,1280}, Waypoint{1560,151,1320},
-    Waypoint{1587,159,1374}
+    Waypoint{1587,159,1374}, Waypoint{1612,167,1434}, Waypoint{1607,176,1490},
+    Waypoint{1642,185,1543}, Waypoint{1652,189,1645}, Waypoint{1680,203,1710},
+    Waypoint{1764,216,1753}, Waypoint{1814,245,1854}, Waypoint{1894,264,1893},
+    Waypoint{1948,311,1901}, Waypoint{2011,326,1968}
 };
 
 float hills(std::span<const Peak> forms,float x,float z) noexcept {
@@ -235,6 +237,102 @@ struct Crossing {
     bool alongX;
     int axis, halfWidth, start, end, deck;
 };
+// The lower trail leaves the north end of the Old Cut bridge. The upper
+// trail climbs from the public lookout, clear of the cave's hidden branch.
+constexpr std::array coastPath{
+    Waypoint{1185,114,939}, Waypoint{1156,115,968}, Waypoint{1101,115,961},
+    Waypoint{1060,114,991}, Waypoint{1002,114,981}, Waypoint{963,114,1036},
+    Waypoint{921,114,1051}, Waypoint{874,114,1027}, Waypoint{844,114,990},
+    Waypoint{808,118,981}, Waypoint{763,127,1011}, Waypoint{747,132,1043}, Waypoint{734,132,1043}
+};
+constexpr std::array alpinePath{
+    outlook.back(), Waypoint{1724,208,1594}, Waypoint{1773,218,1605},
+    Waypoint{1821,229,1651}, Waypoint{1887,245,1647}, Waypoint{1937,261,1701},
+    Waypoint{1910,274,1741}, Waypoint{1858,286,1753}, Waypoint{1877,296,1802},
+    Waypoint{1935,302,1824}, Waypoint{1977,308,1824}, Waypoint{2025,308,1824}
+};
+// Both ends of the timber loop are on public roads, outside the ring.
+constexpr std::array flumePath{
+    Waypoint{1185,114,939}, Waypoint{1200,120,1002}, Waypoint{1230,127,1048},
+    Waypoint{1207,137,1111}, Waypoint{1168,138,1171}, Waypoint{1150,134,1216},
+    Waypoint{1197,146,1260}, Waypoint{1197,151,1319}, Waypoint{1236,160,1370},
+    Waypoint{1284,160,1404}
+};
+constexpr std::array bellPath{
+    alpinePath.back(), Waypoint{2036,308,1837}, Waypoint{2036,308,1875},
+    Waypoint{2009,316,1900}, Waypoint{1984,326,1904}, Waypoint{1984,326,1964},
+    Waypoint{1945,339,1972},
+    Waypoint{1947,355,2011}
+};
+constexpr auto flumeCells=as_cells(flumePath);
+constexpr auto bellCells=as_cells(bellPath);
+constexpr auto flumeMetres=as_metres(flumeCells);
+constexpr auto bellMetres=as_metres(bellCells);
+constexpr auto coastCells = as_cells(coastPath);
+constexpr auto alpineCells = as_cells(alpinePath);
+constexpr auto coastMetres = as_metres(coastCells);
+constexpr auto alpineMetres = as_metres(alpineCells);
+constexpr int lightX = 711, lightZ = 1043, lightFloor = 132;
+constexpr bool keeperYard(int x, int z) {
+    return rect(x,z,723,741,1047,1070);
+}
+constexpr bool headland(int x, int z) {
+    return rect(x,z,lightX-16,lightX+15,lightZ-16,lightZ+15);
+}
+constexpr bool alpineVillage(int x, int z) { return rect(x,z,1975,2090,1765,1884); }
+// The valley opens up along the feeder. Two spurs frame the road, leaving
+// the low saddle between them for the cave trail and the Snowcap climb.
+// Each summit uses two different slopes across/along its tilted rock ribs.
+struct Summit { float x, z, top, across, along, tilt; };
+constexpr std::array summits{
+    Summit{1694,1150,413,2.35F,1.9F, .28F},
+    Summit{1770,1242,529,2.12F,1.68F,-.26F},
+    Summit{1886,1296,435,1.4F,1.85F, .45F},
+    Summit{1932,1410,478,1.83F,2.0F,-.38F},
+    Summit{2040,1554,521,1.66F,1.45F,.22F},
+    Summit{1527,1510,412,1.91F,1.82F,-.29F},
+    Summit{1583,1636,536,2.13F,1.54F,.14F},
+    Summit{1730,1792,466,1.42F,1.96F,.36F},
+    Summit{1807,1962,433,1.22F,1.49F,-.23F},
+    Summit{2156,1687,474,1.45F,1.34F,.32F},
+    Summit{2280,1930,526,1.15F,1.42F,-.25F},
+    Summit{1997,2100,508,1.52F,1.18F,.27F}
+};
+
+float mountain_height(float x, float z, float ground) noexcept {
+    float crest=0;
+    for (const auto &s:summits) {
+        const float dx=x-s.x, dz=z-s.z;
+        const float u=std::abs(dx+s.tilt*dz)*s.across;
+        const float v=std::abs(dz-s.tilt*dx)*s.along;
+        crest=std::max(crest,s.top-std::max(u,v)-.52F*std::min(u,v));
+    }
+    if (crest+54 < ground) return ground;
+    // Offset the shoulders at two scales. Leave summit positions stable
+    // so that the skyline remains legible in the coarse exterior mesh.
+    const float folds=std::abs(noise(.013F*x-.006F*z,.009F*z)-.5F);
+    const float ribs=std::abs(noise(.037F*x+.009F*z,.014F*z)-.5F);
+    const float rock=crest+(108*folds-23)*smooth((520-crest)/120)+
+                     29*ribs+10*(noise(.083F*x,.059F*z)-.5F);
+    const float edge=smooth((x-1390)/85)*smooth((z-985)/105);
+    return std::lerp(ground,std::max(ground,rock),edge);
+}
+
+bool snowline(int x, int z, int y) noexcept {
+    if (x<1390 || z<985 || y<219) return false;
+    const float drift=32*noise(.022F*x,.017F*z)+12*noise(.082F*x,.068F*z);
+    return y>=219+drift;
+}
+constexpr std::array denPath{
+    approach[6], Waypoint{1485,136,1214}, Waypoint{1467,148,1263},
+    Waypoint{1410,169,1296}, Waypoint{1395,182,1347}, Waypoint{1354,184,1373},
+    Waypoint{1308,171,1359}, Waypoint{1284,160,1404}, Waypoint{1284,160,1446}
+};
+constexpr auto denCells = as_cells(denPath);
+constexpr auto denMetres = as_metres(denCells);
+constexpr int denFloor = 160;
+constexpr bool den(int x, int z) { return rect(x,z,1220,1348,1386,1506); }
+
 // A secondary walk from the west woods back to the public ridge road.
 constexpr std::array cutPath{
     Waypoint{1111,124,701}, Waypoint{1079,142,740}, Waypoint{1060,144,782},
@@ -250,7 +348,8 @@ constexpr std::array crossings{
     Crossing{false,1185,3,885,935,114},
     Crossing{false,1400,8,902,951,bridgeDeck},
     Crossing{false,1334,5,888,940,bridgeDeck},
-    Crossing{true,1187,5,1524,1561,133}
+    Crossing{true,1187,5,1524,1561,133},
+    Crossing{false,1984,4,1912,1956,326}
 };
 
 struct BrookBed { float banks, bed; int water; };
@@ -258,21 +357,21 @@ BrookBed brook_at(int x,int z,float fx,float fz) noexcept {
     if (spring(x,z)) return {0.F,static_cast<float>(springLevel-3),springLevel};
     BrookBed out{1.F,0.F,0};
     const auto distance=std::abs(fz-creek_center(fx));
-    if (x>=620&&x<2210&&distance<48.F) {
+    if (x>=620&&x<1630&&distance<48.F) {
         const auto width=creek_width(fx);
         const float bed=106.F+2.5F*noise(fx*.042F,19.F);
         out={smooth((distance-width+.9F)/36.F),
              std::min(110.F,bed+.23F*distance),
              distance<width?creekLevel:0};
     }
-    if (rect(x,z,1445,1607,938,1386)) {
+    if (rect(x,z,1445,2048,938,2008) && x<1580+std::max(30,z-1280)) {
         // A longitudinal grade creates short, supported steps, not a layer of
         // water floating over the uphill terrain. Wide banks shape the ravine;
         // only the small thalweg gets water.
         const auto current=route(feeder,fx,fz);
         const auto d=std::sqrt(current.distance2);
-        const auto width=3.6F+1.9F*noise(fx*.035F,fz*.06F);
-        const auto bankWidth=z<990?9.F:25.F+7.F*noise(fx*.013F,91.F);
+        const auto width=(z<1380 ? 3.6F : 5.F+3.F*smooth((fz-1380)/130))+1.9F*noise(fx*.035F,fz*.06F);
+        const auto bankWidth=z<990?9.F:(z>1380?32.F:25.F)+7.F*noise(fx*.013F,91.F);
         const auto banks=smooth((d-width+.35F)/bankWidth);
         if (banks<out.banks) {
             const auto step=static_cast<int>(std::floor(current.y));
@@ -286,7 +385,7 @@ BrookBed brook_at(int x,int z,float fx,float fz) noexcept {
 }
 
 enum class Zone { meadow, bank, woodland, ravine, upland, crag };
-enum class RouteSkin { none, lane, faint };
+enum class RouteSkin { none, lane, faint, boards };
 struct Grade {
     int y, water;
     Zone zone;
@@ -409,13 +508,20 @@ Grade terrain_at(int x,int z) noexcept {
     if (landing(x,z)) return landing_grade(x,z);
     const float fx=static_cast<float>(x), fz=static_cast<float>(z);
     const auto broad=noise(fx*.008F,fz*.008F);
-    float y=115.F+5.F*broad+3.F*(noise(fx*.028F+15.F,fz*.028F)-.5F);
-    y+=28.F*smooth((fz-1000.F)/700.F);
-    const auto mountains=hills(peaks,fx,fz);
-    const auto inner=rect(x,z,900,2670,610,1990)?hills(valleyForms,fx,fz):0.F;
-    const auto relief=std::max(mountains,inner);
-    y+=relief*(.77F+.29F*noise(fx*.0037F,fz*.0037F+37.F));
-    y+=.13F*relief*(noise(fx*.012F-5.F,fz*.012F+19.F)-.5F);
+    // Fan out from a narrow glacial cut to a low alluvial floor. Bend
+    // the ridges across the fall line and split the open ground into
+    // hayfields, rather than using the same rolling hills in every biome.
+    const float warp = 69.F*(noise(.004F*fx,.005F*fz)-.5F);
+    const float mountains=hills(peaks,fx+warp,fz-warp);
+    const float inner=hills(valleyForms,fx-warp*.45F,fz+warp*.7F);
+    const float uplandRise=smooth((fz-980)/930);
+    const float roughness=noise(fx*.028F+15.F,fz*.028F)-.5F;
+    const float relief=std::max(mountains,inner);
+    float y=114.F+6*broad+roughness*3+41*uplandRise+
+        relief*(.82F+.29F*noise(fx*.004F,fz*.005F+37.F)+.07F*roughness);
+    // Shallow pasture below the hill between the old cut and the fork.
+    const float pasture=smooth(1-sqr((fx-1380)/169)-sqr((fz-1114)/111));
+    y=std::lerp(y,119+6*broad+13*uplandRise,pasture);
 
     // Town retains its level thresholds, but its green, northbank
     // cottages and cultivated edges each settle into a separate leveled bench.
@@ -424,6 +530,31 @@ Grade terrain_at(int x,int z) noexcept {
     const auto apron=std::max(green,northbank);
     if (apron>0.F) y=std::lerp(y,115.F+2.F*smooth((fx-1390.F)/95.F),smooth(apron*3.4F));
 
+    if (x>1390 && z>985) y=mountain_height(fx,fz,y);
+    // The road alternates between a sheltered shoulder and three
+    // open cuts. The icefall breaks the wall behind the frozen tarn.
+    if (rect(x,z,1350,1790,981,1500)) {
+        const float bank=1400+.61F*(fz-982)+23*std::sin(.023F*(fz-982));
+        const float basin=smooth((fz-982)/85)*smooth((1500-fz)/132)*
+                          smooth((128-std::abs(fx-bank))/87);
+        y=std::lerp(y,std::min(y,115+.126F*(fz-982)+11*broad),basin);
+    }
+    if (rect(x,z,1860,2220,1840,2160)) {
+        const float lake=sqr((fx-2051+.21F*(fz-1982))/92)+sqr((fz-1982)/60)+.19F*roughness;
+        const float wall=std::abs(fz-2062+29*(noise(fx*.027F,fz*.012F)-.5F)+.23F*(fx-2060));
+        const float serac=77*std::abs(noise(fx*.055F,fz*.008F)-.5F)+26*broad;
+        const float lip=std::min({fx-1860,2220-fx,fz-1840,2160-fz});
+        y=std::lerp(y,std::max(y,476+serac-wall*1.64F-std::abs(fx-2060)*.91F),smooth(lip/36));
+        y=std::lerp(326.F,y,smooth((lake-1.F)/1.35F));
+    }
+    // The outer edge rises abruptly on the far side of a talus slope.
+    // Keep each collision limit behind solid, continuous terrain.
+    const float rim=std::min({2240-fx,2368-fz,fz-448});
+    if (rim<100 && fx>=640) {
+        const float toe=40+27*broad+13*roughness;
+        const float cliff=smooth((toe-rim)/12);
+        y=std::min(545.F,y+(73+48*broad)*cliff);
+    }
     const auto brook=brook_at(x,z,fx,fz);
     if (brook.banks<1.F) y=std::lerp(brook.bed,y,brook.banks);
     const Crossing *crossing=nullptr;
@@ -438,6 +569,109 @@ Grade terrain_at(int x,int z) noexcept {
             if (skin==RouteSkin::none) skin=finish;
         }
     };
+    // Downstream the brook braids through low salt grass and opens into
+    // the sound. Fade back into the old ridge before the cabin and Old Cut.
+    if (x < 1165 && z > 200 && z < 2020) {
+        const float delta = fz - creek_center(fx);
+        const float widening = smooth((1150.F - fx) / 260.F);
+        const float width = 54 + widening * 142 + 26 * std::sin(fx * .024F);
+        const float sea = smooth((916.F - fx) / 190.F);
+        // Open the sound toward the western horizon. Let the valley walls
+        // descend over a long shoulder instead of shearing off at the water.
+        const float reach = std::max(width, sea * (285 + 32 * std::sin(.025F * fx)));
+        const float shoulder = 88 + 330 * sea;
+        const float south = smooth((fz - 800 + 560 * sea) / (64 + 175 * sea));
+        const float blend = smooth((1165.F - fx) / 65) * south *
+                            smooth((reach + shoulder - std::abs(delta)) / shoulder);
+        if (blend<=0 && x>=640 && x<680) {
+            const float crestX=658+6*std::sin(.042F*fz)+3*std::sin(.15F*fz);
+            y+=65*smooth((10-std::abs(fx-crestX))/8.F);
+        }
+        if (blend > 0) {
+            const float tidal = noise(fx * .034F, fz * .034F) * 7 + 2 * noise(fx * .115F, fz * .115F);
+            const float flats=107.4F+tidal-21*sea;
+            const float braid=std::abs(delta-60*std::sin(fx*.021F)-33);
+            const float channel=103+std::max(0.F,std::min(std::abs(delta),braid)-7)*.48F;
+            float bed=std::min(flats,channel);
+            // An exposed granite tongue hides the base of the lighthouse
+            // until the path rounds the final notch.
+            const float head=std::hypot((fx-lightX)*.83F,fz-lightZ);
+            bed=std::max(bed,132-std::max(0.F,head-27)*.94F);
+            const float knoll=std::hypot((fx-781)*.69F,fz-1046);
+            bed=std::max(bed,152+19*roughness-knoll*1.14F);
+            // Broken skerries protect the cove. The lowest saddle is still
+            // above a swimmer's reach. Deep water continues out to sea.
+            const float reef=658+6*std::sin(.042F*fz)+3*std::sin(.15F*fz);
+            const float crest=121+9*std::sin(.037F*fz)+13*broad;
+            bed=std::max(bed,std::max(123.F,crest)-3.6F*std::abs(fx-reef));
+            // The far horn of the bay is visible over the reef when you
+            // turn north from the mill, leaving the western channel open.
+            const float horn=std::hypot((fx-475)*.7F,fz-1268);
+            bed=std::max(bed,265+26*roughness-horn*1.21F);
+            if (rect(x,z,934,1042,974,1059)) {
+                const float islet=std::hypot(fx-995,fz-1016);
+                bed=std::max(bed,114-std::max(0.F,islet-14)*.44F);
+            }
+            // A single dwelling tucked against the lee of the tower.
+            // The porch meets the last turn on the public trail at grade.
+            const float yard = std::max(std::abs(fx-732.F)-9.F, std::abs(fz-1058.F)-12.F);
+            bed=std::lerp(bed,float(lightFloor),smooth((9.F-yard)/9.F));
+            const auto path = route(coastPath,fx,fz,true);
+            const float distance = std::sqrt(path.distance2);
+            const bool deck = x >= 855 && x <= 1085 && distance <= 4;
+            if (deck) return {114,0,Zone::bank,RouteSkin::boards,true,nullptr};
+            if (distance < 22) {
+                const float edge = smooth(std::max(855.F-fx,fx-1085.F)/12.F);
+                bed = std::lerp(bed,path.y,edge*smooth((22-distance)/17));
+            }
+            y = std::lerp(y, bed, blend);
+            if (distance <= 4 && x < 1115) y = path.y;
+            if (x>=640 && x<680 && blend<1)
+                y+=65*(1-blend)*smooth((10-std::abs(fx-reef))/8.F);
+            if (blend > .999F || (y < creekLevel && !brook.water)) {
+                const int ground = int(std::round(y));
+                const bool wet = ground < creekLevel;
+                const bool road = distance <= 5 && !wet;
+                const bool verge = x < 830 && ground > 114 && distance < 14.F + 6.F*roughness;
+                return {ground,wet ? creekLevel : 0, head < 48 || verge ? Zone::meadow : Zone::bank,
+                        road ? RouteSkin::lane : RouteSkin::none,road || head < 19 || keeperYard(x,z),nullptr};
+            }
+        }
+    }
+    if (x>=640 && x<680 && z>=2020 && !brook.water) {
+        const float reef=658+6*std::sin(.042F*fz)+3*std::sin(.15F*fz);
+        y+=65*smooth((10-std::abs(fx-reef))/8.F);
+    }
+    // Contain the tidal water where it meets the old narrow creek banks.
+    if (x == 1165 && std::abs(fz-creek_center(fx)) < 50 && !brook.water)
+        y = std::max(y, float(creekLevel));
+    if (rect(x,z,1086,1196,932,1002) && !brook.water)
+        groom(route(coastPath,fx,fz,true),4.F,12.F,RouteSkin::lane);
+    if (rect(x,z,1906,2158,1695,1953) && !brook.water) {
+        const float shelf = std::max(std::abs(fx-2032)-62,std::abs(fz-1824)-65);
+        y = std::lerp(308.F,y,smooth(shelf/64));
+        if (shelf < 0) clearPath=true;
+    }
+    if (rect(x,z,1650,2070,1507,1868) && !brook.water)
+        groom(route(alpinePath,fx,fz,true),4.F,31.F,RouteSkin::lane);
+    if (rect(x,z,1880,2100,1810,2070) && !brook.water) {
+        const auto lookout=std::hypot(fx-1947,fz-2011);
+        y=std::lerp(355.F,y,smooth((lookout-16)/31));
+        if (lookout<17) clearPath=true;
+        groom(route(bellPath,fx,fz,true),4.F,17.F,RouteSkin::lane);
+    }
+    if (rect(x,z,1160,1520,1187,1580) && !brook.water) {
+        const float edge = std::hypot(fx-1284,fz-1446)+17.F*(broad-.5F);
+        y += 48 * smooth(1 - sqr((fx-1370)/122) - sqr((fz-1354)/95));
+        y = std::lerp(160.F,y,smooth((edge-58)/69));
+        if (edge < 57) clearPath=true;
+        groom(route(denPath,fx,fz,true),3.5F,15.F,RouteSkin::faint);
+    }
+    if (!brook.water && rect(x,z,1100,1340,937,1450)) {
+        const float cleft=smooth(1-sqr((fz-1250)/72)-sqr((fx-1158)/53));
+        y+=33*smooth(1-sqr((fx-1158)/112)-sqr((fz-1250)/134))-52*cleft;
+        groom(route(flumePath,fx,fz,true),3.5F,13.F,RouteSkin::lane);
+    }
     if (!brook.water && rect(x,z,1360,1775,815,1580))
         groom(route(publicRoute,fx,fz),4.F,25.F,RouteSkin::lane);
     if (!brook.water && rect(x,z,discoveryX.min.x-discoveryMargin,discoveryX.max.x+discoveryMargin,
@@ -545,7 +779,7 @@ Grade terrain_at(int x,int z) noexcept {
     if (brook.water) {
         y=std::min(y,static_cast<float>(brook.water-1));
     } else if ((x>=619 && x<=2210 && std::abs(fz-creek_center(fx))<=12.F) ||
-               (rect(x,z,1444,1608,937,1387) && brook.banks<.14F) ||
+               (rect(x,z,1444,2049,937,2009) && brook.banks<.14F) ||
                rect(x,z,springX-11,springX+11,springZ-15,springZ+15)) {
         // A dry bank must reach the adjoining waterline. The renderer should
         // still draw genuine drops between wet cells in the stepped feeder.
@@ -584,7 +818,7 @@ Grade terrain_at(int x,int z) noexcept {
         skin=RouteSkin::lane;
     }
     auto zone=Zone::woodland;
-    if (mountains>144.F) zone=Zone::crag;
+    if (mountains>144.F || (x>=640 && rim<48)) zone=Zone::crag;
     else if (brook.banks<.44F) zone=Zone::bank;
     else if (brook.banks<.92F && z>=1020) zone=Zone::ravine;
     else if (inner>80.F || mountains>44.F) zone=Zone::upland;
@@ -600,6 +834,7 @@ struct Palette {
     MaterialId plank, beam, plaster, shingles, slate, brick, window, water, barley, bloom;
     MaterialId birchBark, darkBark, mapleLeaves, birchLeaves, beechLeaves, hemlockLeaves, fern, hobblebush;
     MaterialId yellow{}, shell{}, turf{}, greenRoof{}, landingWater{};
+    MaterialId red,white,iron,teal,snow,ice,cedar,reed,seedhead,peat,sea;
     Palette() {
         const auto add=[&](std::string_view id, Color c, VoxelTextureLayer t=0,
                            bool solid=true,bool liquid=false) {
@@ -639,6 +874,17 @@ struct Palette {
         greenRoof=add("lichen-shingles",{.345F,.378F,.195F,1.F},CavernTexture::shinglesDetail);
         landingWater=add("landing-water",{.058F,.30F,.325F,.57F},0,false,true);
         hobblebush=add("hobblebush",{.274F,.433F,.224F,1.F}, CavernTexture::foliageDetail,false);
+        red=add("vermilion",{.96F,.16F,.11F,1});
+        white=add("chalk",{1.F,.977F,.88F,1});
+        iron=add("iron",{.115F,.15F,.195F,1});
+        teal=add("shutters",{.12F,.36F,.37F,1});
+        snow=add("snow",{.93F,.97F,1.F,1});
+        ice=add("glacial-ice",{.51F,.77F,.91F,1},CavernTexture::slateDetail);
+        cedar=add("cedar",{.43F,.245F,.136F,1},CavernTexture::grainDetail);
+        reed=add("reed",{.57F,.61F,.20F,1},CavernTexture::foliageDetail,false);
+        seedhead=add("cattail",{.47F,.25F,.09F,1},0,false);
+        peat=add("peat",{.47F,.51F,.18F,1},CavernTexture::gravelDetail);
+        sea=add("sound",{.075F,.385F,.49F,.82F},0,false,true);
     }
 };
 
@@ -651,6 +897,9 @@ struct House {
     bool slate;
     std::string_view name;
 };
+constexpr std::array lightStation{
+    House{724,740,1055,1069,lightFloor,lightFloor+9,Door::south,true,"Lightkeeper's House"}
+};
 constexpr House hillCottage{1389,1411,787,803,135,145,Door::north,false,"Larkspur Cottage"};
 constexpr House orchardHouse{1470,1488,872,890,130,139,Door::west,true,"Orchard House"};
 constexpr std::array houses{
@@ -661,6 +910,17 @@ constexpr std::array houses{
     House{1330,1348,862,882,116,123,Door::south,true,"Riverside Workshop"},
     House{1364,1386,958,980,116,125,Door::east,true,"Northbank Cottage"},
     House{1424,1444,956,974,117,124,Door::west,false,"Bridgekeeper's Cottage"}
+};
+constexpr std::array cabins{
+    House{1987,2007,1789,1809,308,318,Door::north,true,"Pine Lodge"},
+    House{2020,2044,1780,1802,308,320,Door::north,true,"Snowcap Lodge"},
+    House{2056,2074,1801,1819,308,317,Door::west,true,"Trapper's Cabin"},
+    House{2005,2023,1841,1859,308,317,Door::south,true,"Juniper Cabin"}
+};
+constexpr std::array hideout{
+    House{1239,1257,1414,1431,denFloor,169,Door::east,false,"Lookout's Hut"},
+    House{1311,1331,1453,1473,denFloor,170,Door::west,false,"The Purse"},
+    House{1269,1299,1481,1496,denFloor,170,Door::south,false,"Rogues' Hall"}
 };
 constexpr bool yard_path(int x,int z) noexcept {
     return rect(x,z,1405,1436,879,885) || rect(x,z,1432,1439,843,851) || rect(x,z,1377,1400,866,870) || rect(x,z,1394,1406,841,905) || rect(x,z,1369,1428,846,857) ||
@@ -734,6 +994,213 @@ void draw_house(Ray &ray,const Palette &p,const House &h,int x,int z,int ground)
     }
 }
 
+// The gallery, windows and lantern use the same voxel painter as Gullrock.
+struct LightColumn {
+    Ray &ray;
+    void fill(int a, int b, MaterialId id) { ray.set(a + lightFloor - 60,b + lightFloor - 60,id); }
+    void put(int y, MaterialId id) { fill(y,y+1,id); }
+};
+// Built into the same columns as the walkable terrain. The posts, planks,
+// walls and roof undersides all participate in collision and shelter.
+void valley_detail(Ray &ray,const Palette &p,int x,int z,const Grade &g) {
+    if (rect(x,z,939,1040,948,1060)) {
+        // Rows of pollarded apple trees, one crown left on the high hummock.
+        constexpr std::array rows{std::pair{1017,1007},std::pair{1017,1027},
+            std::pair{996,1007},std::pair{996,1027},std::pair{975,1007},std::pair{975,1027},
+            std::pair{1017,966},std::pair{996,966},std::pair{975,966}};
+        for (const auto &[cx,cz]:rows) {
+            const int dx=x-cx, dz=z-cz;
+            const int d=dx*dx+dz*dz;
+            if (d>40) continue;
+            const bool living=cx==996 && cz==1027;
+            const int top=119+int(hash(cx,cz)%5U);
+            if (!d) ray.set(g.y,top+1,p.darkBark);
+            for (int i=1;i<=4;++i)
+                if ((std::abs(dx)==i && dz==0) || (dx==0 && dz==i))
+                    ray.set(top-4+i,top-2+i,p.darkBark);
+            if (living && d<34) {
+                const int low=top-1+d/16;
+                ray.set(low,top+4-d/10,p.beechLeaves);
+                if (d>6 && hash(x,z)%8==0) ray.set(low-1,low,p.red);
+            }
+        }
+        if (z==1040 && x>=981 && x<1035)
+            ray.set(g.y,115-(x-981)/10+int(hash(x,z)%2U),p.wetGranite);
+        const int dx=x-993, dz=z-1014;
+        if (std::abs(dx)<=4 && std::abs(dz)<=2) {
+            ray.set(g.y-1,115,p.granite);
+            if (std::abs(dx)==4 && dz==0) ray.set(115,123,p.beam);
+            if (!dz) ray.set(122,124,p.cedar);
+            if (!dx && !dz) ray.set(117,126,p.iron);
+            if (!dz && std::abs(dx)<=2) ray.set(125,126,p.beam);
+            if (dx*dx+dz*dz<=5) {
+                ray.set(115,118,p.cedar);
+                ray.set(118,119,p.iron);
+            }
+        }
+    }
+    if (rect(x,z,1157,1171,1185,1340)) {
+        const int dx=std::abs(x-1164);
+        const int deck=163+(z-1185)/6;
+        const int pier=(z-1185)%18;
+        const bool intact=z<1220-dx || z>1256+dx;
+        if (!pier && dx==5) {
+            ray.set(g.y,deck,p.beam);
+            ray.set(deck-3,deck-2,p.iron);
+        }
+        if ((pier==0 && dx<=6) || (pier==1 && dx<=5))
+            ray.set(deck-2,deck,p.cedar);
+        // The breach lines up with the footpath under the trestles.
+        if (dx==5 && pier && intact) {
+            // Diagonal braces provide a silhouette below the empty chute.
+            const int brace=deck-4-std::min(pier,18-pier);
+            ray.set(brace,brace+2,p.beam);
+        }
+        if (intact) {
+            if (dx<=3) ray.set(deck-1,deck+1,p.plank);
+            if (dx==4) ray.set(deck-1,deck+3,p.beam);
+        }
+    }
+    if (rect(x,z,1934,1960,1998,2024)) {
+        const int dx=std::abs(x-1947),dz=std::abs(z-2017);
+        if (dx==6 && dz<=1) {
+            ray.set(355,373,p.cedar);
+            ray.set(355,358,p.granite);
+            ray.set(368,369,p.iron);
+        }
+        if (dx<=8 && dz<=4) {
+            const int top=376-dz;
+            ray.set(top-1,top,p.beam);
+            ray.set(top,top+1,p.snow);
+            if (dz<2) ray.set(371,top,p.beam);
+        }
+        const int d=dx*dx+dz*dz;
+        if (d==0) ray.set(361,372,p.iron);
+        if (d<=4) ray.set(366,370,p.brick);
+        if (d>=3 && d<=10) ray.set(364,368,p.brick);
+        if (d>=7 && d<=17) ray.set(363,365,p.teal);
+        if (d==0) ray.set(361,363,p.brick);
+    }
+    if (alpineVillage(x,z)) {
+        const int dx=x-2014,dz=z-1813;
+        const int d=dx*dx+dz*dz;
+        if (d<=16) ray.set(308,310,d>=9?p.granite:p.darkBark);
+        if (d<=4) ray.set(310,312+int(hash(x,z)%3U),p.window);
+        if (std::abs(dx)<=6 && std::abs(dz)==7)
+            ray.set(308,310,p.beam);
+        // Pairs of skis set against the front of the lodge.
+        if (x==2024 || x==2026) {
+            if (z==1804) ray.set(308,312,p.red);
+            if (z==1803) ray.set(311,316,p.red);
+            if (z==1804) ray.set(315,316,p.red);
+        }
+    }
+}
+
+void keeper_house(Ray &ray,const Palette &p,int x,int z,int ground) {
+    draw_house(ray,p,lightStation.front(),x,z,ground);
+    if (!rect(x,z,726,738,1047,1054)) return;
+    const int dx = std::abs(x-732);
+    if (z >= 1049 || dx <= 2) ray.set(lightFloor-1,lightFloor,p.plank);
+    if (z < 1049) return;
+    // Low red porch roof, a lamp beside the steps and an open aisle.
+    const int roof = lightFloor+8+(z-1049)/4;
+    ray.set(roof,roof+1,p.red);
+    if (z==1049 && (dx==6 || dx==3)) ray.set(lightFloor,roof,p.beam);
+    if (z==1049 && dx>3 && dx<6) ray.set(lightFloor+2,lightFloor+3,p.white);
+    if (dx==4 && z==1050) {
+        ray.set(lightFloor+5,lightFloor+7,p.window);
+        ray.set(lightFloor+7,roof,p.iron);
+    }
+}
+
+void lighthouse(Ray &ray,const Palette &p,int x,int z) {
+    LightColumn column{ray};
+    birch_demo::gullrock::Tower{p.rock,p.granite,p.red,p.white,p.iron,p.snow,p.window,p.teal,p.brick}
+        .paint(column,x-lightX,z-lightZ);
+}
+
+// The path through the snow forks to each porch. Keep the east side
+// of the shelf open for future buildings.
+bool cabin_walk(int x,int z) {
+    return rect(x,z,2018,2056,1822,1826) || rect(x,z,1995,1999,1809,1824) ||
+           rect(x,z,2030,2034,1802,1824) || rect(x,z,2012,2016,1824,1841) ||
+           rect(x,z,2050,2054,1808,1824) || rect(x,z,2052,2056,1808,1812);
+}
+
+void settlement(Ray &ray,const Palette &p,int x,int z,int y) {
+    if (alpineVillage(x,z)) {
+        for (const auto &h: cabins) {
+            const int span=std::abs(h.door==Door::west ? z-(h.z0+h.z1)/2 : x-(h.x0+h.x1)/2);
+            const int out=h.door==Door::west ? h.x0-x : h.door==Door::north ? z-h.z1 : h.z0-z;
+            if (out>=1 && out<=6 && span<=7) {
+                ray.set(y-1,y,p.plank);
+                if (out==5 && span==6) ray.set(y,y+8,p.beam);
+                const int top=y+8+(6-out)/3;
+                ray.set(top,top+1,p.beam);
+                ray.set(top+1,top+2,p.snow);
+                if (out==5 && span>=4) ray.set(y+2,y+3,p.cedar);
+            }
+            if (!rect(x,z,h.x0-1,h.x1+1,h.z0-1,h.z1+1)) continue;
+            draw_house(ray,p,h,x,z,y);
+            const auto roof = h.eave + (h.x1-h.x0)/2 + 1 - std::abs(x-(h.x0+h.x1)/2);
+            for (int i=h.floor;i<roof;++i)
+                if (ray.cells[i] == p.plaster) ray.cells[i] = i%3 ? p.cedar : p.plank;
+            ray.set(roof+1,roof+2,p.snow);
+            if (rect(x,z,h.x0+3,h.x0+5,h.z0+3,h.z0+5)) {
+                const int cap=h.eave+10;
+                ray.set(roof,cap,p.granite);
+                ray.set(cap,cap+1,p.slate);
+                ray.set(cap+1,cap+2,p.snow);
+            }
+        }
+        // Split rails on the lookout side leave the climbing track open.
+        if (x==1978 && (z<=1816 || z>=1832) && z>=1784 && z<=1864) {
+            if ((z-1784)%8==0) ray.set(y,y+4,p.beam);
+            ray.set(y+2,y+3,p.plank);
+            ray.set(y+3,y+4,p.snow);
+        }
+    } else if (den(x,z)) {
+        for (const auto &h: hideout) {
+            if (!rect(x,z,h.x0-1,h.x1+1,h.z0-1,h.z1+1)) continue;
+            draw_house(ray,p,h,x,z,y);
+            for (int i=h.floor; i<=h.eave+(h.x1-h.x0)/2+1; ++i) {
+                if (ray.cells[i]==p.plaster) ray.cells[i] = i<h.floor+2 ? p.granite : p.cedar;
+                if (ray.cells[i]==p.shingles) ray.cells[i] = p.slate;
+            }
+            // Red pennants over the hall echo the ring ropes.
+            if (h.door==Door::south && z==h.z0-1 && std::abs(x-(h.x0+h.x1)/2)<=2)
+                ray.set(h.eave+1+std::abs(x-(h.x0+h.x1)/2),h.eave+7,p.red);
+        }
+        const int dx=x-1284, dz=z-1446;
+        const int d=dx*dx+dz*dz;
+        if (d<=26*26) {
+            ray.set(y-1,y,d>24*24 ? p.beam : d>=23*23 || (d>=16 && d<=25) ? p.white :
+                           (z/4)%2 ? p.plank : p.cedar);
+            if (d>=25*25 && std::min(std::abs(dx),std::abs(dz))>4) {
+                if (dx%7==0 || dz%7==0) ray.set(y,y+4,p.beam);
+                ray.set(y+2,y+3,p.red);
+            }
+        }
+        if (d>=31*31 && d<=36*36 && std::abs(dx)>8 && dz>0)
+            ray.set(y,y+1+(d>33*33),p.beam);
+        // Raised canvas above the spectators with a clear aisle behind.
+        // Leave all four breaks in the arena open, including the Flume exit.
+        const int span=std::abs(dx)-20;
+        if (std::abs(span)<=10 && dz>=21 && dz<=34) {
+            if (std::abs(span)==9 && (dz==22 || dz==33))
+                ray.set(y,y+12,p.darkBark);
+            const int roof=y+12-std::abs(dz-27)/2;
+            ray.set(roof,roof+1,(span+10)%6<2?p.white:p.red);
+            if (dz==21 && (span+10)%3!=0) ray.set(roof-1,roof,p.red);
+        }
+        if (d>37*37 && d<50*50 && dz<-23 && std::abs(dx)>13) {
+            if (dz==-33 && std::abs(dx)<=32) ray.set(y,y+1,p.beam);
+            if (std::abs(dx)==25 && dz<-40) ray.set(y,y+2,p.granite);
+        }
+    }
+}
+
 constexpr int cave_center(int x) noexcept {
     if (x<=1886) return caveZ;
     if (x<=1903) return caveZ-(x-1886)/2;
@@ -786,7 +1253,23 @@ bool clear_root(int x,int z,Grade g) noexcept {
         !cave_footprint(x,z) && !rect(x,z,658,716,460,507) && g.zone!=Zone::crag;
 }
 std::optional<Plant> planted_tree(int x,int z,std::uint32_t seed,Grade g,bool ornamentalTree=false) noexcept {
+    if (rect(x,z,680,850,933,1120)) return {}; // Salt wind keeps the headland open.
+    if ((x<684 && z>590) || (g.y==326 && rect(x,z,1950,2150,1910,2050))) return {};
     if (!clear_root(x,z,g)||(!ornamentalTree&&town(x,z))) return {};
+    if (x<1120 && g.zone==Zone::bank && z>840 && z<1150) return {};
+    if (!ornamentalTree && rect(x,z,1350,1830,968,1548)) {
+        // Keep groups of trees on the sides of the valley, with open
+        // meadows at the bridge, stream crossing and last trail junction.
+        const float lane=1402 + .61F*(z-968);
+        const float width=24 + 42*noise(.006F*x,.018F*z);
+        if (std::abs(x-lane)<width || (z>1435 && x>1650 && seed%10U<8U)) return {};
+    }
+    if (snowline(x,z,g.y)) {
+        if (g.y>318 || seed%100U>38U) return {};
+        return Plant{PlantKind::hemlock,{x,g.y,z},18+int(seed%13),"Eastern hemlock"};
+    }
+    if (rect(x,z,1100,1480,1175,1540) && seed%100U<78U)
+        return Plant{PlantKind::hemlock,{x,g.y,z},25+int(seed%13),"Eastern hemlock"};
     const auto chance=seed%100U;
     if (!ornamentalTree && chance>=(g.zone==Zone::meadow?18U:g.zone==Zone::upland?70U:95U))
         return {};
@@ -809,7 +1292,7 @@ std::optional<Plant> tree_candidate(int gx,int gz,int x,int z) noexcept {
     return planted_tree(rx,rz,h,terrain_at(rx,rz));
 }
 std::optional<Plant> herb_at(int x,int z,const Grade &g) noexcept {
-    if (!clear_root(x,z,g)) return {};
+    if (!clear_root(x,z,g) || snowline(x,z,g.y)) return {};
     // Town flowers and gardens use small SceneResident meshes, rather
     // than making each bloom an entire terrain voxel.
     if (town(x,z)) return {};
@@ -919,6 +1402,20 @@ constexpr std::array logs{
 
 MaterialId surface_material(const Palette &p,int x,int z,const Grade &g) noexcept {
     if (g.water) return p.silt;
+    if (g.route==RouteSkin::boards) return p.plank;
+    if (g.y==326 && rect(x,z,1950,2150,1910,2050)) return p.ice;
+    if (rect(x,z,1950,2160,2012,2100) && g.y>345 && g.y<455) return p.ice;
+    if (snowline(x,z,g.y)) {
+        if (g.trail && g.route!=RouteSkin::none) return p.gravel;
+        if (alpineVillage(x,z)) return cabin_walk(x,z) ? p.gravel : p.snow;
+        // Exposed dark ribs break up the ice faces below the summit snow.
+        const float seams=noise(.037F*x+.009F*z,.014F*z);
+        if (g.y<397 && seams<.23F) return p.ridge;
+        return g.y<449 && seams>.57F ? p.ice : p.snow;
+    }
+    if (x<684 && z>590) return g.y<117?p.wetGranite:p.granite;
+    if (x<1100 && g.zone==Zone::bank && g.route==RouteSkin::none && z>840 && z<1150)
+        return g.y<=114 ? p.peat : p.granite;
     if (green_steps(x,z) || (orchard_walk(x,z) && x>=1452 && x<=1466) ||
         rect(x,z,1433,1438,827,842)) return p.granite;
     if (g.route==RouteSkin::lane||yard_path(x,z))
@@ -1475,6 +1972,13 @@ class BrookScene final : public WorldSceneProvider {
         sign("High bridge","Forge, herb shop and gardens",1250,913);
         sign("Old Cut path","Follow the west bank to the ridge",1250,887);
         sign("Old Cut","Birch copse",1202,789);
+        sign("Gullrock Light","Across the marsh",1177,951);
+        sign("Rogue's Den","West over the wooded hill",1511,1181);
+        sign("Snowcap","Cabins above the treeline",1701,1556);
+        sign("Bell of Winter","Follow the old pass beyond Juniper Cabin",2042,1840);
+        sign("Broken Flume","Footpath to Old Cut below the trestle",1277,1396);
+        sign("Drowned Orchard","High water took the road. Keep to the boards.",1063,987);
+        sign("Sparring ring","Enter the painted circle to fight",1276,1417);
         sounds_={
             SoundSource{1,metres(1398,111,925),SoundCue::creek,.44F},
             SoundSource{2,metres(1439,111,925),SoundCue::creek,.49F},
@@ -1485,12 +1989,21 @@ class BrookScene final : public WorldSceneProvider {
             SoundSource{7,metres(1439,114,915),SoundCue::none,.44F,wheelLoop},
             SoundSource{8,metres(1863,237,1575),SoundCue::drop,.54F},
             SoundSource{9,metres(1279,113,928),SoundCue::drop,.53F},
-            SoundSource{10,metres(1285,117,925),SoundCue::none,.48F,wheelLoop}
+            SoundSource{10,metres(1285,117,925),SoundCue::none,.48F,wheelLoop},
+            SoundSource{11,metres(722,112,1000),SoundCue::shore,.58F},
+            SoundSource{12,metres(765,112,1083),SoundCue::shore,.52F},
+            SoundSource{13,metres(964,111,1005),SoundCue::creek,.28F}
         };
         landmarks_={
             SceneLandmark{"birch-brook","Birch Brook",spawn(),{}},
             SceneLandmark{"birch-brook","Northbank Trail",trailMetres[2],publicCells},
-            SceneLandmark{"birch-brook","West Ridge Lookout",ridge_lookout(),{}}
+            SceneLandmark{"birch-brook","West Ridge Lookout",ridge_lookout(),{}},
+            SceneLandmark{"birch-brook","Gullrock Light",coastMetres.back(),coastCells},
+            SceneLandmark{"birch-brook","Snowcap",alpineMetres.back(),alpineCells},
+            SceneLandmark{"birch-brook","Rogue's Den",denMetres.back(),denCells},
+            SceneLandmark{"birch-brook","Broken Flume",flumeMetres[6],flumeCells},
+            SceneLandmark{"birch-brook","Drowned Orchard",coastMetres[4],{}},
+            SceneLandmark{"birch-brook","Bell of Winter",bellMetres.back(),bellCells}
         };
     }
 
@@ -1510,12 +2023,17 @@ class BrookScene final : public WorldSceneProvider {
             return z>1572 ? Vec3{0,.38F,-1.F} : Vec3{.07F,.025F,-.02F};
         if (z>1100 && z<1143 && x>1245 && x<1285)
             return {0.F,std::abs(z-1122.F)<2.F ? .92F:.23F,-1.F};
-        if (z<936 && z>860) return {1.F,.34F,.17F};
+        if (x<855) return {.44F,.21F,-.14F};
+        if (z<936 && z>860) return {-1.F,.34F,.17F};
+        if (x>1520 && z>=1390) return {-.67F,.46F,-.74F};
         if (x>1445 && x<1610 && z>936 && z<1390) return {-.32F,.55F,-.95F};
         return {};
     }
     MaterialId deep_material() const noexcept override { return p_.rock; }
     std::size_t plant_capacity() const noexcept override { return 184; }
+    // Brook 16 contains 25,018 roots including the unplayable perimeter.
+    // The pack writer checks this bound on every bake.
+    std::optional<std::size_t> total_plant_capacity() const noexcept override { return 32768; }
     void decorate_packed_section(SectionMesh &mesh, std::span<const ScenePlant> roots,
                                  const SceneTintAt &, std::size_t budget) const override {
         constexpr auto cost = 20U * (4U * sizeof(Vertex) + 6U * sizeof(std::uint32_t));
@@ -1543,10 +2061,10 @@ class BrookScene final : public WorldSceneProvider {
                               .rise = 18, .hold = 70, .fade = 24,
                               .horizon = {.26F, .33F, .40F},
                               .zenith = {.11F, .16F, .23F},
-                              .keyGain = .24F, .ambientGain = .78F, .diskGain = .08F,
+                              .keyGain = .12F, .ambientGain = .64F, .diskGain = .08F,
                               .cloudDirection = Vec3{.8F, 0, -.6F},
                               .cloudDistance = 3200.F,
-                              .wind = {2.8F, 0, -1.6F}, .gustSpeed = 4.F};
+                              .wind = {2.8F, 0, -1.6F}, .gustSpeed = 15.F, .snow = SnowBand{73.F,94.F}};
     }
     std::span<const SceneSign> signs() const noexcept override { return signs_; }
     std::span<const SceneNpc> npcs() const noexcept override { return people_; }
@@ -1589,7 +2107,7 @@ class BrookScene final : public WorldSceneProvider {
         if (!bounds().contains(c)) return {};
         const auto x=static_cast<int>(c.x),z=static_cast<int>(c.z);
         const auto g=terrain_at(x,z);
-        if (c.y<g.y-5 && !rect(x,z,1376,1465,809,886) && !landing(x,z) && !rect(x,z,1820,1910,1510,1610) &&
+        if (c.y<g.y-5 && g.route!=RouteSkin::boards && !rect(x,z,1376,1465,809,886) && !landing(x,z) && !rect(x,z,1820,1910,1510,1610) &&
             !cave_footprint(x,z) && !spring(x,z)) return p_.rock;
         std::array<MaterialId,height> cells{};
         const auto ray=sample(x,z,g,cells);
@@ -1598,6 +2116,11 @@ class BrookScene final : public WorldSceneProvider {
     std::optional<CellCoord> plant_owner(CellCoord c,MaterialId id) const override {
         if (!bounds().contains(c)) return {};
         const int x=static_cast<int>(c.x),z=static_cast<int>(c.z),y=static_cast<int>(c.y);
+        if (id==p_.reed || id==p_.seedhead) {
+            const auto g=terrain_at(x,z);
+            if (material(c)==id) return CellCoord{x,g.y,z};
+            return {};
+        }
         if(landing(x,z) && (id==p_.shell || id==p_.darkBark || id==p_.yellow ||
                             id==p_.birchLeaves || id==p_.hemlockLeaves)) {
             std::optional<CellCoord> owner;
@@ -1631,7 +2154,7 @@ class BrookScene final : public WorldSceneProvider {
         if (id==p_.plank || id==p_.beam || id==p_.birchBark || id==p_.darkBark) return SoundCue::wood;
         if (id==p_.granite || id==p_.wetGranite || id==p_.gravel || id==p_.silt ||
             id==p_.rock || id==p_.ridge) return SoundCue::gravel;
-        if (id==p_.water || id==p_.landingWater) return SoundCue::wet;
+        if (id==p_.water || id==p_.landingWater || id==p_.sea) return SoundCue::wet;
         return id==p_.lane||id==p_.loam?SoundCue::dirt:SoundCue::grass;
     }
     int pond_depth(std::int64_t x,std::int64_t z) const noexcept override {
@@ -1676,6 +2199,22 @@ class BrookScene final : public WorldSceneProvider {
                 if (rect(x,z,h.x0,h.x1,h.z0,h.z1))
                     return {h.eave+h.x1-(h.x0+h.x1)/2+1-std::abs(x-(h.x0+h.x1)/2),
                             p_.registry[h.slate?p_.slate:p_.shingles].color};
+        if (headland(x,z)) {
+            std::array<MaterialId,height> cells{};
+            Ray ray{cells};
+            lighthouse(ray,p_,x,z);
+            if (ray.top) return {ray.top,p_.registry[cells[ray.top-1]].color};
+        }
+        const auto roof=[&](const auto &buildings) -> DistantSurface {
+            for (const auto &h: buildings)
+                if (rect(x,z,h.x0,h.x1,h.z0,h.z1))
+                    return {h.eave+(h.x1-h.x0)/2+2-std::abs(x-(h.x0+h.x1)/2),
+                            p_.registry[h.slate?p_.snow:p_.shingles].color};
+            return nav(x,z,g);
+        };
+        if (keeperYard(x,z)) return roof(lightStation);
+        if (alpineVillage(x,z)) return roof(cabins);
+        if (den(x,z)) return roof(hideout);
         auto outside=nav(x,z,g);
         if (stone_shoulder(x,z)||cave_footprint(x,z)) {
             outside.height=g.y;
@@ -1692,12 +2231,27 @@ class BrookScene final : public WorldSceneProvider {
             skin=g.trail&&g.y<=walk_y(x,z,g)+1?p_.moss:
                 noise(static_cast<float>(x)*.072F,static_cast<float>(z)*.054F)>.61F?
                 p_.wetGranite:p_.rock;
-        const auto bottom=std::max(0,g.y-3);
-        // Uniform bedrock and a two-run skin keep background rays compact.
+        const bool frozen=skin==p_.snow || skin==p_.ice;
+        // A thin cap on every steep column creates alternating horizontal
+        // stripes. Carry glacial ice down through the full exposed face.
+        const bool rockFace=g.zone==Zone::crag || (x<850 && z>790 && z<1200);
+        const int depth=frozen ? 32 : rockFace ? 10 : 3;
+        const auto bottom=std::max(0,g.y-depth);
         ray.set(0,bottom,p_.rock);
-        ray.set(bottom,g.y-1,g.zone==Zone::crag||shoulder?p_.rock:p_.loam);
+        const bool stone=g.zone==Zone::crag || shoulder || skin==p_.ridge;
+        ray.set(bottom,g.y-1,frozen ? skin : rockFace ? p_.granite : stone ? p_.rock : p_.loam);
         ray.set(g.y-1,g.y,skin);
-        if (g.water) ray.set(g.y,g.water,landing(x,z)?p_.landingWater:p_.water);
+        if (g.water) ray.set(g.y,g.water,x<855?p_.sea:landing(x,z)?p_.landingWater:p_.water);
+        if (g.route==RouteSkin::boards) {
+            ray.set(108,111,p_.water);
+            ray.set(111,113,{});
+            if (x%8==0 && route(coastPath,float(x),float(z),true).distance2>8)
+                ray.set(108,116,p_.beam);
+        }
+        valley_detail(ray,p_,x,z,g);
+        if (headland(x,z)) lighthouse(ray,p_,x,z);
+        if (keeperYard(x,z)) keeper_house(ray,p_,x,z,g.y);
+        if (den(x,z) || alpineVillage(x,z)) settlement(ray,p_,x,z,g.y);
         const bool voidHere=cave_cut(ray,x,z,g.y);
         if (voidHere) {
             const auto floor=cave_walk_y(x);
@@ -1869,6 +2423,12 @@ class BrookScene final : public WorldSceneProvider {
                 ray.set(y-t,y+t,p_.yellow);
             }
         }
+        if (rect(x,z,855,1090,858,1110) && g.water && g.y>=109 && hash(x,z)%7==0) {
+            const int tip=creekLevel+2+int(hash(z,x)%3);
+            ray.set(g.y,tip,p_.reed);
+            if (hash(x,z)%3==0) ray.set(tip,tip+1,p_.seedhead);
+            rooted=ScenePlant{{x,g.y,z},"Marsh reed"};
+        }
         ray.trim();
         if (!rooted && g.y==ray.top && !g.trail && !g.water && !g.crossing &&
             (skin==p_.grass || skin==p_.deepGrass || skin==p_.moss) && !yard_path(x,z)) {
@@ -1883,16 +2443,56 @@ class BrookScene final : public WorldSceneProvider {
     std::vector<SceneSign> signs_;
     std::vector<SceneResident> creatures_;
     std::vector<SceneNpc> people_;
-    std::array<SoundSource,10> sounds_{};
-    std::array<SceneLandmark,3> landmarks_{};
+    std::array<SoundSource,13> sounds_{};
+    std::array<SceneLandmark,9> landmarks_{};
 };
 } // namespace
+
+std::span<const birch::DistantStructure> distant_structures() {
+    // Mesh the same painted cells once. In particular the glass, gallery and
+    // bands must keep their shapes when the two real columns arrive separately.
+    static const auto tower = [] {
+        const Palette p;
+        World shell{p.registry, kWorldVoxelSize, world_bounds};
+        std::vector<VoxelEdit> cells;
+        int top = lightFloor;
+        for (int z = lightZ - 16; z < lightZ + 16; ++z)
+            for (int x = lightX - 16; x < lightX + 16; ++x) {
+                std::array<MaterialId, height> data{};
+                Ray ray{data};
+                lighthouse(ray, p, x, z);
+                top = std::max(top, ray.top);
+                for (int y = lightFloor; y < ray.top; ++y)
+                    if (data[y])
+                        cells.push_back({{x, y, z}, data[y], {}});
+            }
+        if (const auto result = shell.edit(cells); !result)
+            throw std::runtime_error("Gullrock distant mesh: " + result.error);
+        DistantStructure model{{{lightX - 16, lightFloor, lightZ - 16}, {lightX + 16, top, lightZ + 16}},
+                               p.registry[p.granite].color, {}};
+        static_assert(kColumnWidth % kSectionSize == 0);
+        for (const auto &[section, mesh] : shell.meshes()) {
+            auto &vertices = model.columns[columnOf({section.x * kSectionSize, 0, section.z * kSectionSize})];
+            for (const auto i : mesh.indices) {
+                const auto &v = mesh.vertices[i];
+                vertices.push_back({mesh.origin + v.position, v.normal, v.color});
+            }
+        }
+        return model;
+    }();
+    return {&tower, 1};
+}
 
 std::shared_ptr<const birch::WorldSceneProvider> world() {
     static const auto scene=std::make_shared<const BrookScene>();
     return scene;
 }
 birch::WorldBounds playable_bounds() noexcept { return valleyBounds; }
+std::span<const birch::Vec3> coast_waypoints() noexcept { return coastMetres; }
+std::span<const birch::Vec3> alpine_waypoints() noexcept { return alpineMetres; }
+std::span<const birch::Vec3> den_waypoints() noexcept { return denMetres; }
+std::span<const birch::Vec3> flume_waypoints() noexcept { return flumeMetres; }
+std::span<const birch::Vec3> bell_waypoints() noexcept { return bellMetres; }
 std::optional<int> grass_floor(int x, int z) noexcept {
     const auto grade = terrain_at(x, z);
     if (grade.trail || grade.water || grade.crossing || yard_path(x, z))
@@ -1929,7 +2529,7 @@ birch::AtmosphereLighting atmosphere_lighting(float hour) noexcept {
     // Preserve the warm sky at sunset; once twilight drops out, let a
     // held torch provide the usable light instead of boosting moonlight.
     const float nightWeight = std::max(smooth((hour - 18.6F) / 1.6F), smooth((5.8F - hour) / 1.4F));
-    return {std::lerp(1.F,.035F,nightWeight), std::lerp(1.F,.60F,nightWeight),
+    return {std::lerp(1.17F,.035F,nightWeight), std::lerp(1.F,.60F,nightWeight),
             std::lerp(1.F,.16F,nightWeight)};
 }
 std::span<const birch::Vec3> cave_waypoints() noexcept { return caveMetres; }
@@ -1999,7 +2599,15 @@ std::span<const TownLantern> town_lanterns() noexcept {
         // Upper span and the farm terrace.
         mount(1266,156,945,-7), mount(1275,145,938,2),
         landmark(mount(1295,145,944,2)), mount(1310,145,938,2),
-        mount(1301,157,950,-9), mount(1315,144,957,6)
+        mount(1301,157,950,-9), mount(1315,144,957,6),
+        // Light on the sheltered side of the Den and below the bell.
+        mount(1275,160,1418,6), mount(1293,160,1418,6),
+        mount(1250,160,1444,6), mount(1316,160,1442,6),
+        mount(1941,355,2011,6), mount(1953,355,2011,6),
+        // Snowcap porch pendants and the arrival rail.
+        mount(1993,317,1811,-3), mount(2036,317,1804,-3),
+        mount(2018,317,1839,-3), mount(2054,317,1814,-3),
+        mount(1978,312,1816,3), mount(1978,312,1832,3)
     };
     return fixtures;
 }
@@ -2012,9 +2620,17 @@ std::optional<birch::LightingVolume> cave_lighting(birch::Vec3 eye,
     constexpr Aabb townBounds{metres(1220,88,772),metres(1500,181,1012)};
     const auto nearestTown = Vec3{std::clamp(eye.x, townBounds.min.x, townBounds.max.x), eye.y,
                                   std::clamp(eye.z, townBounds.min.z, townBounds.max.z)};
-    if (lengthSquared(eye - nearestTown) < townLightRange * townLightRange) {
-        const float open=smooth((eye.x-441.F)/6.F);
-        LightingVolume townLights{townBounds,std::lerp(.48F,1.F,open)};
+    constexpr Aabb cabinBounds{metres(1970,290,1758),metres(2098,350,1892)};
+    const auto nearestCabin = Vec3{std::clamp(eye.x,cabinBounds.min.x,cabinBounds.max.x),eye.y,
+                                   std::clamp(eye.z,cabinBounds.min.z,cabinBounds.max.z)};
+    const bool inCabins=lengthSquared(eye-nearestCabin)<townLightRange*townLightRange;
+    constexpr Aabb denBounds{metres(1210,148,1378),metres(1356,194,1514)};
+    constexpr Aabb bellBounds{metres(1912,338,1980),metres(1982,385,2040)};
+    const bool inDen=lengthSquared(eye-denMetres.back())<70.F*70.F;
+    const bool byBell=lengthSquared(eye-bellMetres.back())<38.F*38.F;
+    if (byBell || inDen || inCabins || lengthSquared(eye - nearestTown) < townLightRange * townLightRange) {
+        const float open=(inCabins || inDen || byBell) ? 1.F : smooth((eye.x-441.F)/6.F);
+        LightingVolume townLights{byBell ? bellBounds : inDen ? denBounds : inCabins ? cabinBounds : townBounds,std::lerp(.48F,1.F,open)};
         townLights.skyFalloff=2.7F;
         for (int i=0;i<16;++i) {
             const int z=772+16*i;

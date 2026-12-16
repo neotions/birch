@@ -24,9 +24,9 @@ func serverPaths() (string, string, error) {
 	}
 	dir := ""
 	if err == nil {
-		dir = filepath.Join(root, "Birch", "DangerousCavern", "Server")
+		dir = filepath.Join(root, "Birch", gameFolder, "Server")
 	}
-	return dir, filepath.Join(filepath.Dir(exe), "multiplayer.json"), nil
+	return dir, filepath.Join(filepath.Dir(exe), publicSettings), nil
 }
 
 func serverStatus(ctx context.Context, client string) string {
@@ -96,7 +96,7 @@ func multiplayerEndpoint(ctx context.Context) (party, error) {
 	}
 	config, err := loadServerConfig(path)
 	if err != nil {
-		return party{}, errors.New("Missing or invalid multiplayer.json. Extract the whole game folder and try again.")
+		return party{}, errors.New("Missing or invalid " + publicSettings + ". Extract the whole game folder and try again.")
 	}
 	addr, err := config.resolve(ctx, dir)
 	if err != nil {
@@ -117,9 +117,13 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	var address string
 	var options runtimeConfig
 	var headless bool
+	var timeOfDay string
 	if args[0] == "setup" {
 		flags.StringVar(&address, "address", "", "host:port")
 	} else {
+		if !persistentCharacters {
+			flags.StringVar(&timeOfDay, "time", "day", "Cinder Harbor lighting: day, night or cycle")
+		}
 		flags.BoolVar(&headless, "headless", false, "run without a dashboard (default)")
 		flags.BoolVar(&options.headed, "headed", false, "show the live server monitor")
 		flags.BoolVar(&options.log, "log", false, "write runtime/server.log")
@@ -127,6 +131,9 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	}
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || dir == "" || path == "" {
 		return errors.New("Check the server options in HOSTING.md.")
+	}
+	if !persistentCharacters && args[0] == "server" && timeOfDay != "day" && timeOfDay != "night" && timeOfDay != "cycle" {
+		return errors.New("Choose day, night or cycle for --time.")
 	}
 	if headless && options.headed {
 		return errors.New("Choose either --headed or --headless.")
@@ -140,7 +147,7 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	}
 	cfg, err := loadServerConfig(path)
 	if err != nil {
-		return errors.New("Check multiplayer.json beside the game.")
+		return errServerConfig
 	}
 	key, err := cfg.hostKey(dir)
 	if err != nil {
@@ -150,7 +157,7 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	if address, err := netip.ParseAddrPort(cfg.Address); err == nil && address.Addr().IsLoopback() {
 		bind = address.Addr()
 	}
-	return runHost(ctx, hostConfig{bind: bind, port: cfg.port(), discordOnly: true, discord: discordProvider{clientID: cfg.ClientID}, profileDir: dir, serverKey: key, runtime: options}, os.Stdout)
+	return runHost(ctx, hostConfig{timeOfDay: timeOfDay, bind: bind, port: cfg.port(), discordOnly: true, discord: discordProvider{clientID: cfg.ClientID}, profileDir: dir, serverKey: key, runtime: options}, os.Stdout)
 }
 
 // Only an authenticated helper can reach the private game socket. Its

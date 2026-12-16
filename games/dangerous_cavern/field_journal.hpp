@@ -73,6 +73,8 @@ inline Entry fishery(const knockwater::ExpeditionView &v, bool supper) {
 }
 
 inline Entry hunt(const knockwater::ExpeditionView &v, const Rewards &r) {
+    if ((!v.phase || v.complete) && (r.unlocks & Rewards::crossedUpfall))
+        return {"Strange Dimension", "You crossed the Upfall.", "The lake hung overhead. Somewhere above it I heard our mill turn."};
     const auto stage = knockwater::hart_journal(v, r.unlocks & Rewards::ice);
     if (v.complete)
         return {"The Upfall", stage.next, "The Hollow Hart has fallen. Hunt entrants receive Strange Matter and can open the Hart chest."};

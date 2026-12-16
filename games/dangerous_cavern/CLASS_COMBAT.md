@@ -37,6 +37,6 @@ Reach combat level 5 to unlock your class equipment. Hold **E** or the controlle
 | --- | --- | --- | ---: |
 | Ranger | Impact Bomb | Bursts on contact and deals 30 damage within 3 m | 12 s |
 | Warrior | Stun Bomb | Stops ordinary enemies from moving and attacking for 2 s within 3.5 m | 14 s |
-| Mage | Flux Bomb | A violet orb settles on the ground. After 0.3 s it bursts once for 40 magic damage within 3 m. | 16 s |
+| Mage | Flux Bomb | A violet orb settles on the ground. After 5 s it bursts once for 40 magic damage within 3 m. | 16 s |
 
 Throw up to 15 m. Solid terrain stops the throw and shields enemies from area effects. Old Knock and the Hollow Hart are immune to Stun Bomb. Equipment uses its own cooldown and has no resource cost.
