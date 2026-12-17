@@ -95,7 +95,8 @@ $common=@('bittitan_accounts.exe',$settings,'LICENSE','THIRD_PARTY_NOTICES.md','
 $common+=@('AtkinsonHyperlegibleNext','feather','Jolt','Lua','lucide','miniaudio','SDL3','sol2','stb_image','yaml-cpp') | ForEach-Object { "third_party/licenses/$_.txt" }
 $assets=@('concrete','floor','oxide','paint','petrol','steel') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
 $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dmr','rocket','vector','orion','sledge','dart','incoming','rupture','armor','stomp','boot','boot2','boot3','tread','tread2','tread3','pulse','reload','confirm','advance','winch','score','lurch','boom',
-           'sparrow','rattler','rattler2','rattler3','rundown','hammer','colossus','thunder','longbow','acquire','locked','tracked','urgent','optics','thermal','expire','spinup') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
+           'sparrow','rattler','rattler2','rattler3','rundown','hammer','colossus','thunder','longbow','acquire','locked','tracked','urgent','optics','thermal','expire','spinup',
+           'vector2','vector3','orion2','orion3','sledge2','sledge3','longbow2','longbow3','cab','cabHeavy','chip','strike','sniper2','sniper3') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
 $assets+=@('graphics.vert','graphics.frag','graphics_depth.frag','graphics_filter_depth.frag','scene.vert','scene.frag','scene_world_lighting.frag','scene_shadow.frag') | ForEach-Object { "bittitan-foundry-assets/$_.spv" }
 Write-BitTitanArchive $client ($common+$assets+@('bittitan.exe','README.md','.itch.toml'))
 Write-BitTitanArchive $server ($common+@('bittitan_host.exe','HOSTING.md','Start-BitTitan.cmd'))

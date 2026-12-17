@@ -51,9 +51,11 @@ struct Writer {
         scalar(v.y);
         scalar(v.z);
     }
-    void color(Color c) {
+    // The unused high byte of RGB carries a cosmetic tag. Old readers mask
+    // each channel and old writers send zero (the original visual).
+    void color(Color c, unsigned tag = 0) {
         auto channel = [](float f) { return static_cast<unsigned>(std::clamp(f, 0.F, 1.F) * 255); };
-        word(channel(c.r) | (channel(c.g) << 8) | (channel(c.b) << 16));
+        word(channel(c.r) | (channel(c.g) << 8) | (channel(c.b) << 16) | (tag << 24));
     }
     // Signed 1/32 metre samples cover the entire harbor and flight volume.
     // Each drone retains a full lifetime ID. No extrapolation across respawn.
@@ -150,8 +152,10 @@ struct Reader {
     Vec3 vec() {
         return {scalar(), scalar(), scalar()};
     }
-    Color color() {
+    Color color(unsigned *tag = nullptr) {
         auto n = word();
+        if (tag)
+            *tag = n >> 24;
         auto channel = [](unsigned value) { return static_cast<float>(value & 255) / 255.F; };
         return {channel(n), channel(n >> 8), channel(n >> 16), 1};
     }
@@ -529,7 +533,8 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         const auto [tail, tip] = t->segment();
         own.vec(tail);
         own.vec(tip);
-        own.color(t->color);
+        const bool local = t->source == slot.entity && t->age == 0;
+        own.color(t->color, static_cast<unsigned>(t->trail) | (unsigned(local) << 7));
         own.scalar(t->width);
         own.scalar(t->span);
     }
@@ -538,7 +543,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     own.word(static_cast<unsigned>(bursts.size()));
     for (auto *b : bursts) {
         own.vec(b->position);
-        own.color(b->color);
+        own.color(b->color, static_cast<unsigned>(b->contact));
         own.scalar(b->radius);
         own.word(b->life);
     }
@@ -780,14 +785,22 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.tracers_.clear();
     for (auto count = own.word(maxTracers); count; --count) {
         auto from = own.vec(), to = own.vec();
-        Tracer t(from, to, own.color(), 0);
+        unsigned tag{};
+        Tracer t(from, to, own.color(&tag), 0);
+        t.localLaunch = (tag & 128U) != 0;
+        tag &= 127U;
+        Reader::require(tag <= static_cast<unsigned>(Trail::charged));
+        t.trail = static_cast<Trail>(tag);
         t.width = own.scalar(2);
         t.span = own.scalar(64);
         view.tracers_.push_back(t);
     }
     view.bursts_.clear();
     for (auto count = own.word(maxBursts); count; --count) {
-        Burst b{own.vec(), own.color(), own.scalar(40), static_cast<int>(own.word(22)), 22};
+        unsigned tag{};
+        Burst b{own.vec(), own.color(&tag), own.scalar(40), static_cast<int>(own.word(22)), 22};
+        Reader::require(tag <= static_cast<unsigned>(Contact::spall));
+        b.contact = static_cast<Contact>(tag);
         view.bursts_.push_back(b);
     }
     view.deaths_.clear();

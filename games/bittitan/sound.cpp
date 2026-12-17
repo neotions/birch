@@ -61,17 +61,32 @@ enum Cue : GameSoundId {
     optics,
     thermal,
     expire,
-    spinUp
+    spinUp,
+    vector2,
+    vector3,
+    orion2,
+    orion3,
+    sledge2,
+    sledge3,
+    longbow2,
+    longbow3,
+    cab,
+    cabHeavy,
+    chip,
+    strike,
+    sniper2,
+    sniper3
 };
 constexpr std::array names{
-    "ar",      "smg",     "sniper",   "lmg",      "dmr",      "rocket",  "vector", "orion",
-    "sledge",  "dart",    "incoming", "rupture",  "armor",    "stomp",   "boot",   "pulse",
-    "reload",  "advance", "winch",    "score",    "ar2",      "ar3",     "smg2",   "smg3",
-    "lmg2",    "lmg3",    "boot2",    "boot3",    "tread",    "tread2",  "tread3", "lurch",
-    "boom",    "sparrow", "rattler",  "rattler2", "rattler3", "rundown", "hammer", "colossus",
-    "thunder", "longbow", "acquire",  "locked",   "tracked",  "urgent",  "optics", "thermal",
-    "expire",  "spinup"};
-static_assert(names.size() == spinUp && names.size() <= birch::kMaxGameSoundCues);
+    "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
+    "sledge",   "dart",     "incoming", "rupture",  "armor",    "stomp",   "boot",    "pulse",
+    "reload",   "advance",  "winch",    "score",    "ar2",      "ar3",     "smg2",    "smg3",
+    "lmg2",     "lmg3",     "boot2",    "boot3",    "tread",    "tread2",  "tread3",  "lurch",
+    "boom",     "sparrow",  "rattler",  "rattler2", "rattler3", "rundown", "hammer",  "colossus",
+    "thunder",  "longbow",  "acquire",  "locked",   "tracked",  "urgent",  "optics",  "thermal",
+    "expire",   "spinup",   "vector2",  "vector3",  "orion2",   "orion3",  "sledge2", "sledge3",
+    "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3"};
+static_assert(names.size() == sniper3 && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -83,20 +98,41 @@ struct Footsteps {
     }
 };
 constexpr Footsteps boots{{boot, boot2, boot3}, .17F}, treads{{tread, tread2, tread3}, .21F};
-struct PilotShotSound {
+struct ShotSound {
     std::array<Cue, 3> variants;
     float gain;
 };
-constexpr std::array<PilotShotSound, pilotSlots> pilotShots{{
+constexpr std::array<ShotSound, pilotSlots> pilotShots{{
     {{ar, ar2, ar3}, 1.11F},
     {{smg, smg2, smg3}, 1.06F},
-    {{sniper, sniper, sniper}, 1.25F},
+    {{sniper, sniper2, sniper3}, 1.25F},
     {{lmg, lmg2, lmg3}, 1.15F},
     {{dmr, dmr, dmr}, 1.15F},
     {{rocket, rocket, rocket}, 1.22F},
     {{sparrow, sparrow, sparrow}, 1.1F},
 }};
-constexpr float hitGain = .71F, rotaryGain = .72F, warningGain = .68F;
+struct WalkerSound {
+    ShotSound report;
+    Cue cabin;
+    float cabinGain;
+};
+constexpr WalkerSound walker_sound(Chassis chassis) {
+    switch (chassis) {
+    case Chassis::light:
+        return {{{vector, vector2, vector3}, .94F}, cab, .23F};
+    case Chassis::medium:
+        return {{{orion, orion2, orion3}, .99F}, cab, .29F};
+    case Chassis::heavy:
+        return {{{sledge, sledge2, sledge3}, 1.F}, cabHeavy, .28F};
+    case Chassis::lynx:
+        return {{{longbowShot, longbow2, longbow3}, 1.04F}, cabHeavy, .29F};
+    default:
+        throw std::logic_error("Expected a walker");
+    }
+}
+// Give the report priority over a simultaneous near-field collision.
+constexpr float overlapBlast = .27F, overlapContact = .235F;
+constexpr float hitGain = .53F, rotaryGain = .72F, warningGain = .68F;
 constexpr int urgentInterval = 18;
 constexpr birch::SoundLoopId turbine = 4, skid = 5, heavyEngines = 6, hornet = 7, swarm = 8;
 static_assert(swarm <= birch::kAudioLoopAssets);
@@ -105,9 +141,10 @@ auto clips(const std::filesystem::path &assets) {
     std::array<birch::GameSoundAsset, names.size()> bank;
     for (GameSoundId id = 1; id <= bank.size(); ++id)
         bank[id - 1] = {id, assets / (std::string(names[id - 1]) + ".wav"),
-                        id == incoming  ? 105.F
-                        : id == thunder ? 80.F
-                                        : 0.F};
+                        id == incoming               ? 105.F
+                        : id == thunder              ? 80.F
+                        : id == strike || id == chip ? 140.F
+                                                     : 0.F};
     return bank;
 }
 
@@ -351,7 +388,9 @@ void Sound::step(const Game &game, bool paused) {
     }
     const auto &events = game.sounds();
     const bool pilot = p.chassis == Chassis::pilot;
-    if (events.primary) {
+    const int age = p.walker_shot_age();
+    const bool primary = events.primary || (age >= 0 && static_cast<unsigned>(age) < elapsed);
+    if (primary) {
         if (pilot) {
             const auto &shot = pilotShots[p.selected];
             emit(shot.variants[shotIndex_++ % shot.variants.size()], shot.gain);
@@ -361,15 +400,38 @@ void Sound::step(const Game &game, bool paused) {
                 air_.lastRotary = tick;
             } else if (p.selected == 1)
                 emit(hammerShot, .97F);
-        } else if (p.chassis == Chassis::lynx)
-            emit(longbowShot, .98F);
+        } else if (jet)
+            emit(dart, .79F);
         else {
-            constexpr std::array cannons{vector, orion, sledge, dart};
-            emit(cannons[static_cast<size_t>(p.chassis)], .79F);
+            const auto gun = walker_sound(p.chassis);
+            const auto &takes = gun.report.variants;
+            emit(takes[shotIndex_++ % takes.size()], gun.report.gain);
+            if (p.firstPerson)
+                emit(gun.cabin, gun.cabinGain);
         }
     }
     if (events.ability && !(heavy && p.flareTicks == Player::flareDuration))
-        emit(p.chassis == Chassis::aircraft ? rocket : pulse, .85F);
+        emit(jet ? rocket : p.chassis == Chassis::lynx ? sparrow : pulse, .85F);
+    // Mix at most one fresh contact per step, even in a crowded Harbor.
+    // Nearby contacts carry position. Hit confirmation remains owner-only.
+    const Burst *contact = nullptr;
+    float best = 0;
+    for (const auto &b : game.bursts()) {
+        if (b.contact == Contact::standard || static_cast<unsigned>(b.duration - b.life) >= elapsed)
+            continue;
+        const float distance = length(b.position - p.feet);
+        if (distance < 140.F && b.radius / (8.F + distance) > best) {
+            best = b.radius / (8.F + distance);
+            contact = &b;
+        }
+    }
+    if (contact) {
+        const bool metal =
+            contact->contact == Contact::sparks || contact->contact == Contact::spall;
+        emit(metal ? strike : chip,
+             std::min(primary ? overlapContact : .46F, .13F + .11F * contact->radius),
+             contact->position);
+    }
     // Host bursts outlive an individual frame. Use the large impact to
     // carry a low-frequency report farther than the normal local blast.
     bool heavyImpact = false;
@@ -382,7 +444,7 @@ void Sound::step(const Game &game, bool paused) {
         }
     }
     if (events.blast && !heavyImpact)
-        emit(rupture, .73F);
+        emit(rupture, primary && p.chassis == Chassis::heavy ? overlapBlast : .73F);
     if (events.hurt)
         emit(armor, .63F);
     if (events.incoming)
@@ -462,6 +524,39 @@ bool Sound::check() {
     if (stats.clipping || stats.voiceDrops || stats.queueDrops || peak < .7F)
         return false;
     std::cout << "PASS full-volume pilot magazines with hit confirmations, peak " << peak << "\n";
+    for (Chassis chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx}) {
+        const auto gun = walker_sound(chassis);
+        const auto &spec = frame(chassis);
+        mixer_.publish({.session = ++session_}, {.master = 1, .effects = 1});
+        for (int t = 0; t < 20; ++t)
+            mixer_.render(tickPcm);
+        float maximum = 0;
+        for (int i = 0; i < spec.magazine; ++i) {
+            const auto &takes = gun.report.variants;
+            mixer_.enqueue({.session = session_,
+                            .strength = gun.report.gain,
+                            .gameCue = takes[static_cast<unsigned>(i) % takes.size()]});
+            mixer_.enqueue({.session = session_, .strength = gun.cabinGain, .gameCue = gun.cabin});
+            mixer_.enqueue({.session = session_, .cue = SoundCue::hitConfirm, .strength = hitGain});
+            if (chassis == Chassis::heavy)
+                mixer_.enqueue({.session = session_, .strength = overlapBlast, .gameCue = rupture});
+            else
+                mixer_.enqueue(
+                    {.session = session_, .strength = overlapContact, .gameCue = strike});
+            for (int t = 0; t < spec.weapons[0].cooldownTicks; ++t) {
+                mixer_.render(tickPcm);
+                for (float sample : tickPcm)
+                    maximum = std::max(maximum, std::abs(sample));
+            }
+        }
+        const auto result = mixer_.diagnostics();
+        if (result.clipping || result.voiceDrops || result.queueDrops || maximum < .5F) {
+            std::cerr << spec.name << " peak " << maximum << " clips " << result.clipping << "\n";
+            return false;
+        }
+        std::cout << "PASS " << spec.name << " cockpit magazine with simultaneous contacts, peak "
+                  << maximum << "\n";
+    }
     // Exercise the densest overlap separately from the pilot rack. Even with
     // an incoming warning, a continuous burst must leave room for hit cues.
     birch::SoundSnapshot flight{.session = ++session_};

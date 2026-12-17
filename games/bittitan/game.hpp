@@ -230,6 +230,14 @@ struct Player {
     std::array<int, 4> cooldown{};
 
     [[nodiscard]] float pilot_ads() const;
+
+    // Owner snapshots include the accepted primary's cooldown. Presentation
+    // can recover the phase after missed frames without replaying input.
+    int walker_shot_age() const {
+        if (is_aircraft(chassis) || chassis == Chassis::pilot || !cooldown[0] || armor <= 0)
+            return -1;
+        return frame(chassis).weapons[0].cooldownTicks - cooldown[0];
+    }
 };
 struct Defender {
     birch::EntityHandle id{};
@@ -269,11 +277,15 @@ struct TitanDeath {
         return explosion ? 87 : 222;
     }
 };
+// Cosmetic tags never determine damage, flight or hit confirmation.
+enum class Trail { standard, pilot, vector, orion, sledge, longbow, charged };
+enum class Contact { standard, debris, sparks, fracture, spall };
 struct Burst {
     Vec3 position;
     Color color;
     float radius;
     int life, duration;
+    Contact contact{};
 };
 struct Tracer {
     Vec3 from, to;
@@ -282,6 +294,8 @@ struct Tracer {
     // A valid source owns a travelling shot. Secondary arcs are visual only.
     birch::EntityHandle source{};
     Weapon payload{};
+    Trail trail{};
+    bool localLaunch{}; // First segment belongs to this viewer, including replicas.
     Vec3 previous{}, tail{};
     bool lead{};
     float width{}, speed{}, span{};
@@ -291,10 +305,10 @@ struct Tracer {
         return span > 1.2F;
     }
     Tracer(Vec3 start, Vec3 end, Color tint, int signature, float thickness = .046F,
-           float trail = 0.F)
+           float trailLength = 0.F)
         : from(start), to(end), color(tint), life(2), previous(start), tail(start),
           width(thickness), speed(10.F * (1.75F + float(signature) * .12F)),
-          span(trail > 0 ? trail : .46F + float(signature) * .048F) {}
+          span(trailLength > 0 ? trailLength : .46F + float(signature) * .048F) {}
     // The muzzle-to-60 m sweep occurs on the firing tick. Beyond it each
     // successive sweep travels less distance and follows a downward curve.
     Vec3 tip() const {
@@ -484,7 +498,7 @@ class Game {
     void damage(Defender &unit, float amount);
     void hurt(birch::EntityHandle source, float amount);
     void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {});
-    void burst(Vec3 point, Color color, float radius);
+    void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard);
     void reload();
     void move_player(const Input &input);
     void update_lurch(const Input &input, Vec3 direction);
