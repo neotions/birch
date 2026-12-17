@@ -319,6 +319,11 @@ void Sound::step(const Game &game, bool paused) {
                 emit(thermal, .61F);
             if (p.thermalTicks <= 45 && air_.thermalTicks > 45)
                 emit(expire, .56F);
+            // A network frame can skip the one-tick primary flag. The cycle
+            // edge still identifies the shot, even after switching guns.
+            if (p.colossusCooldown > air_.colossusCooldown &&
+                p.colossusCooldown > Player::colossusCycle - 8)
+                emit(colossusShot, 1.12F);
             if (air_.colossusCooldown && !p.colossusCooldown)
                 emit(reload, .52F);
             if (air_.lastRotary && tick >= air_.lastRotary + 8) {
@@ -354,8 +359,8 @@ void Sound::step(const Game &game, bool paused) {
             if (p.selected == 0) {
                 emit(rotaryShots[shotIndex_++ % rotaryShots.size()], rotaryGain);
                 air_.lastRotary = tick;
-            } else
-                emit(p.selected == 1 ? hammerShot : colossusShot, .97F);
+            } else if (p.selected == 1)
+                emit(hammerShot, .97F);
         } else if (p.chassis == Chassis::lynx)
             emit(longbowShot, .98F);
         else {

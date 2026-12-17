@@ -112,6 +112,8 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
         float angle = flight::wrap(p.yaw - p.flight.heading - p.orbitSide * flight::halfPi);
         d.rect(cx - 80, h - 112, 160, 2, muted);
         d.rect(cx - 2 - 70 * angle, h - 115, 4, 8, std::abs(angle) > 1.1F ? signal[2] : signal[0]);
+        if (p.selected == 2 && p.pitch <= flight::colossusPitchMin + .001F)
+            caption_box(cx, cy - 82, "COLOSSUS    /    60 DEG LIMIT", signal[5]);
         if (p.tracking)
             caption_box(cx, cy + 58,
                         std::to_string(std::lround(length(p.lockPoint - view.eye))) + " m", paper);
@@ -135,12 +137,16 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
         brackets(d, aimX, aimY, 42.F - p.spin * 1.5F, signal[5]);
     if (p.selected == 1)
         brackets(d, aimX, aimY, 24, signal[5]);
-    if (p.selected == 2)
+    if (p.selected == 2) {
+        const int age = Player::colossusCycle - p.colossusCooldown;
+        const float recoil = std::max(0.F, 1.F - age / 12.F);
+        const float r = 36.F + 19.F * recoil * recoil;
         for (int i = 0; i < 28; ++i) {
             const float angle = i * std::numbers::pi_v<float> / 14.F;
-            d.rect(aimX + std::cos(angle) * 36 - 1.5F, aimY + std::sin(angle) * 36 - 1.5F, 3, 3,
-                   signal[3]);
+            d.rect(aimX + std::cos(angle) * r - 1.5F, aimY + std::sin(angle) * r - 1.5F, 3, 3,
+                   p.colossusCooldown ? signal[5] : signal[3]);
         }
+    }
 }
 
 void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float top, float x) {
@@ -179,7 +185,8 @@ void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float top,
                                   p.hammerReload ? 120.F - p.hammerReload : float(p.hammerAmmo),
                                   p.hammerReload ? 120.F : 12.F, signal[5]);
     else
-        birch::ui::draw_value_bar(d, x + 11, top + 29, 192, "Charge",
+        birch::ui::draw_value_bar(d, x + 11, top + 29, 192, "Reload",
                                   p.colossusCooldown ? decimal_tenth(p.colossusCooldown) : "Ready",
-                                  360.F - p.colossusCooldown, 360.F, signal[3]);
+                                  float(Player::colossusCycle - p.colossusCooldown),
+                                  float(Player::colossusCycle), signal[3]);
 }

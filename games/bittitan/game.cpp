@@ -351,11 +351,11 @@ void Game::reset_player(Chassis chassis, Vec3 spawn) {
     player_.flight.position = player_.feet + Vec3{0, 1.1F, 0};
     if (chassis == Chassis::goliath) {
         // Stagger the five possible entries along the waterfront, clear of the runway.
-        player_.flight.position = {-500.F, 175.F, 100.F + spawn.x * 6.F};
+        player_.flight.position = {-500.F, flight::gunshipEntry, 100.F + spawn.x * 6.F};
         player_.feet = player_.flight.position - Vec3{0, 1.1F, 0};
         player_.flight.grounded = false;
         player_.airborne = true;
-        player_.cruiseHeight = 175.F;
+        player_.cruiseHeight = player_.flight.position.y;
         player_.cruiseSpeed = spec.speed;
         player_.velocity = player_.flight.velocity = {0, 0, -spec.speed};
     }
@@ -425,7 +425,9 @@ void Game::spawn_unit(Unit unit, Vec3 position, int delay) {
 }
 birch::CameraView Game::camera() const {
     const auto &spec = frame(player_.chassis);
-    const Vec3 forward = look(player_.yaw + player_.aimDrift, player_.pitch + player_.aimKick);
+    const float sightPitch = player_.orbit ? flight::look_pitch(player_, player_.aimKick)
+                                          : player_.pitch + player_.aimKick;
+    const Vec3 forward = look(player_.yaw + player_.aimDrift, sightPitch);
     if (player_.armor <= 0 && player_.killCamTicks > 0) {
         // Keep the eye at the victim so roofs still occlude the flyover.
         const auto pivot = raised(player_.feet, spec.height * .47F);
@@ -616,12 +618,27 @@ void Game::award(int points) {
 
 // During an attack the shooter is in player_, with an empty slot in squad_.
 // Save the handle before hurt_member temporarily borrows the victim's state.
-void Game::hit_player(SquadMember &slot, float amount, ShotKind kind) {
+void Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct) {
     if (slot.player.armor <= 0 || slot.player.shieldTicks || slot.entity == pilot_)
         return;
     if (is_aircraft(player_.chassis) && !is_aircraft(slot.player.chassis) &&
         sheltered(slot.player.feet))
         return;
+    // Keep the full walker arsenal against Dart and low passes. In the orbit
+    // band only Lynx has a reliable matchup. A near miss never counts as a
+    // Fuse rocket or Slag cannon hit on a wing.
+    if (slot.player.chassis == Chassis::goliath &&
+        slot.player.flight.position.y >= flight::orbitFloor) {
+        if (player_.chassis == Chassis::light)
+            return;
+        if (player_.chassis == Chassis::medium && (!direct || kind != rocket))
+            return;
+        if (player_.chassis == Chassis::heavy) {
+            if (!direct || kind != shell)
+                return;
+            amount *= .5F;
+        }
+    }
     const auto source = pilot_;
     hurt_member(slot, source, amount);
     player_.hits.confirm(tick_);
@@ -732,8 +749,7 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct) 
             slot.player.shieldTicks = 0;
             continue;
         }
-        if (direct == slot.entity && weapon.kind == colossus && !is_aircraft(p.chassis) &&
-            p.chassis != Chassis::pilot) {
+        if (direct == slot.entity && weapon.kind == colossus && p.chassis != Chassis::pilot) {
             hit_player(slot, p.armor, colossus);
             continue;
         }
@@ -744,7 +760,8 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct) 
         if (direct == slot.entity)
             hit_player(slot, weapon.damage, weapon.kind);
         else if (distance <= weapon.radius && !arena_.physics().raycast(point, delta))
-            hit_player(slot, weapon.damage * (1.F - .45F * distance / weapon.radius), weapon.kind);
+            hit_player(slot, weapon.damage * (1.F - .45F * distance / weapon.radius), weapon.kind,
+                       false);
     }
     for (Drone &d : drones_) {
         if (d.health > 0 && length(d.position - point) <= weapon.radius + d.radius() &&
@@ -829,15 +846,17 @@ void Game::fire(unsigned slot) {
     }
     const auto view = camera();
     const bool dart = basin() && player_.chassis == Chassis::aircraft;
-    // Only the dedicated long-range chassis has effortless high-altitude reach.
+    // Extend upward shots for the new flight ceilings. Keep level shots at
+    // their previous range so this does not rebalance street engagements.
+    const float elevation = std::max(0.F, std::sin(player_.pitch));
     const float range = !basin()                 ? reach
                         : weapon.kind == longbow ? 510.F
-                        : weapon.kind == shell   ? 345.F
+                        : weapon.kind == shell   ? 345.F + 160.F * elevation
                         : weapon.kind == rocket || weapon.kind == bomb || weapon.kind == seeker
                             ? 480.F
                         : dart                              ? 350.F
                         : player_.chassis == Chassis::pilot ? reach
-                                                            : 215.F;
+                                                            : 215.F + 200.F * elevation;
     const Vec3 crosshair =
         trace(view.eye, view.eye + normalized(view.target - view.eye) * range).point;
     const Vec3 axis =
@@ -848,8 +867,10 @@ void Game::fire(unsigned slot) {
             weapon.kind == seeker || (dart && player_.lockTicks >= Player::lockTime);
         const auto id = entities_.spawn({start});
         const float speed = heavy ? 78.F : guided ? 170.F : 123.F;
-        const int life = basin() && player_.chassis != Chassis::pilot ? 205 : guided ? 180 : 80;
-        projectiles_.push_back({id, heavy ? ProjectileKind::bomb : ProjectileKind::rocket, start,
+        int life = basin() && player_.chassis != Chassis::pilot ? 205 : guided ? 180 : 80;
+        if (basin() && player_.chassis == Chassis::medium && weapon.kind == rocket)
+            life += static_cast<int>(49.F * elevation);
+        projectiles_.push_back({id, heavy ? ProjectileKind::heavyRound : ProjectileKind::rocket, start,
                                 axis * speed, weapon.color, weapon.damage, weapon.radius,
                                 heavy ? .72F : .44F, life, pilot_,
                                 guided ? player_.lockTarget : birch::EntityHandle{}, weapon.kind});
@@ -938,7 +959,7 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
     const auto &weapon = round.payload;
     const Vec3 impact = hit.point - normalized(round.previous - round.tail) * .09F;
     if (weapon.kind == shell || weapon.kind == snare) {
-        splash(impact, weapon);
+        splash(impact, weapon, hit.entity.value_or(birch::EntityHandle{}));
         return;
     }
     if (!hit.entity) {
@@ -956,7 +977,7 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
     for (auto &[actor, slot] : squad_)
         if (slot.entity == *hit.entity) {
             if (damagesTitans || slot.player.chassis == Chassis::pilot)
-                hit_player(slot, weapon.damage);
+                hit_player(slot, weapon.damage, weapon.kind);
             return;
         }
     auto drone = std::ranges::find(drones_, *hit.entity, &Drone::id);
@@ -1923,10 +1944,13 @@ void Game::step(const Input &input) {
     entities_.drainFacts(facts_);
 }
 void Game::advance_player(const Input &input) {
-    if (player_.chassis == Chassis::lynx && (input.weapon == 0 || input.weapon == 1))
+    // Resolve the selected sight before applying this tick's look and tracking inputs.
+    if (input.weapon >= 0 && ((player_.chassis == Chassis::lynx && input.weapon < 2) ||
+                              (player_.chassis == Chassis::goliath && input.weapon < 3)))
         player_.selected = input.weapon;
     player_.yaw = std::remainder(player_.yaw - input.yawDelta, 2.F * std::numbers::pi_v<float>);
-    player_.pitch = std::clamp(player_.pitch + input.pitchDelta, -1.35F, 1.35F);
+    player_.pitch = basin() ? flight::look_pitch(player_, input.pitchDelta)
+                            : std::clamp(player_.pitch + input.pitchDelta, -1.35F, 1.35F);
     const bool onFoot = player_.chassis == Chassis::pilot;
     if (input.toggleCamera)
         player_.firstPerson = !player_.firstPerson;
@@ -1942,8 +1966,12 @@ void Game::advance_player(const Input &input) {
     player_.focus.retarget(input.focus &&
                            (!onFoot || (!player_.reloadTicks && !player_.equipTicks)));
     player_.focus.advance(stepSeconds);
-    player_.aimKick *= .90F;
-    player_.aimDrift *= .86F;
+    // Let the side sight settle before the impact even at 6x. The shot
+    // has already left along the pre-kick view and never follows the sight.
+    const bool settling = player_.chassis == Chassis::goliath &&
+                          player_.colossusCooldown > Player::colossusCycle - 14;
+    player_.aimKick *= settling ? .69F : .90F;
+    player_.aimDrift *= settling ? .66F : .86F;
     player_.flareTicks = decay(player_.flareTicks);
     update_systems(input);
     move_player(input);
@@ -1976,7 +2004,7 @@ void Game::perform_attacks(const Input &input) {
         constexpr std::array<float, deploymentCount> titanImpulse{.016F, .027F, .038F, .010F,
                                                                   0.F,   0.F,   .062F};
         const float impulse =
-            player_.chassis == Chassis::goliath ? std::array{.002F, .019F, .097F}[player_.selected]
+            player_.chassis == Chassis::goliath ? std::array{.002F, .019F, .047F}[player_.selected]
             : onFoot                            ? pilotImpulse[player_.selected]
             : sounds_.ability ? .046F
                               : titanImpulse[static_cast<size_t>(player_.chassis)];

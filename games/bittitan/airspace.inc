@@ -3,7 +3,7 @@ const Weapon &gunship_gun(int slot) {
     static const std::array<Weapon, 3> guns{{
         frame(Chassis::goliath).weapons[0],
         {"Hammer", hammer, ember, 20, 65.F, 4.5F},
-        {"Colossus", colossus, ice, 360, 360.F, 14.F},
+        {"Colossus", colossus, gold, Player::colossusCycle, 360.F, 14.F},
     }};
     return guns.at(slot);
 }
@@ -16,8 +16,6 @@ void Game::update_systems(const Input &input) {
     if (p.chassis != Chassis::goliath)
         return;
 
-    if (input.weapon >= 0 && input.weapon < 3)
-        p.selected = input.weapon;
     p.flareDebt = decay(p.flareDebt);
     p.shieldTicks = decay(p.shieldTicks);
     if (p.thermalTicks) {
@@ -52,9 +50,12 @@ void Game::gunship_camera(const Input &input) {
     auto &p = player_;
     const auto origin = flight::side_mount(p);
     const auto forward = look(p.yaw, p.pitch);
+    const float range = p.selected == 2 ? flight::colossusOrbitRange : 510.F;
     const auto visible = [&](Vec3 point) {
         const auto delta = point - origin;
-        return lengthSquared(delta) < 510.F * 510.F && !arena_.physics().raycast(origin, delta);
+        const float pitch = std::atan2(delta.y, std::hypot(delta.x, delta.z));
+        return pitch >= flight::orbit_pitch_min(p) && pitch <= flight::orbitPitchMax &&
+               lengthSquared(delta) < range * range && !arena_.physics().raycast(origin, delta);
     };
     if (input.track && p.tracking) {
         p.tracking = p.targetCount = 0;
@@ -97,7 +98,7 @@ void Game::gunship_camera(const Input &input) {
         if (p.targetCount)
             p.tracking = 2;
         else if (input.track) {
-            if (auto result = arena_.physics().raycast(origin, forward * 510.F)) {
+            if (auto result = arena_.physics().raycast(origin, forward * range)) {
                 p.lockPoint = result->position;
                 p.tracking = 1;
             }
@@ -191,17 +192,20 @@ void Game::use_gunship(unsigned slot) {
         round.lead = true;
         return;
     }
+    // Keep the same travel speed and allow for the longer, oblique orbit view.
     const bool big = gun.kind == colossus;
+    constexpr float cannonStep = 8.F;
+    const float cannonRange = p.orbit ? flight::colossusOrbitRange : 504.F;
     const auto id = entities_.spawn({start});
     projectiles_.push_back({id,
-                            big ? ProjectileKind::bomb : ProjectileKind::rocket,
+                            big ? ProjectileKind::heavyRound : ProjectileKind::rocket,
                             start,
-                            axis * (big ? 154.F : 270.F),
+                            axis * (big ? cannonStep / stepSeconds : 270.F),
                             gun.color,
                             gun.damage,
                             gun.radius,
                             big ? 1.45F : .56F,
-                            big ? 196 : 112,
+                            big ? static_cast<int>(cannonRange / cannonStep) : 112,
                             pilot_,
                             {},
                             gun.kind});

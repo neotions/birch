@@ -23,10 +23,10 @@ void check_drones(Game &host) {
     auto &p = member.player;
     // Put a Hornet below a Goliath near the top of its flight band.
     auto &scout = air.front();
-    scout.position = {-508, 159, 0};
+    scout.position = {-508, scout.ceiling() - 1.F, 0};
     scout.attackTicks = 0;
     host.entities_.setPosition(scout.id, scout.position);
-    p.flight.position = {-500, 250, 0};
+    p.flight.position = {-500, flight::goliath.ceiling, 0};
     p.feet = p.flight.position - Vec3{0, 1.1F, 0};
     host.tick_ = 5;
     step();

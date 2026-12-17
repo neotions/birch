@@ -1,4 +1,5 @@
 #include "games/bittitan/basin.hpp"
+#include "games/bittitan/harbor_flight.hpp"
 
 #include <iostream>
 
@@ -99,20 +100,28 @@ bool airspace_checks() {
     nearby.pad = 1;
     deploy(3, Chassis::medium);
     const auto &big = gunship_gun(2);
-    auto start = victim.player.feet + Vec3{0, 11, 0};
-    game.projectiles_.push_back({game.entities_.spawn({start}),
-                                 ProjectileKind::bomb,
-                                 start,
-                                 {0, -154, 0},
-                                 big.color,
-                                 big.damage,
-                                 big.radius,
-                                 1.45F,
-                                 196,
-                                 gunner.entity,
-                                 {},
-                                 big.kind});
-    game.step_basin();
+    // Use an oblique side view within the Colossus travel limit.
+    ship.flight.position = {0, flight::gunshipEntry, victim.player.feet.z + 235.F};
+    ship.flight.heading = -flight::halfPi;
+    ship.orbit = true;
+    ship.orbitSide = 1;
+    ship.selected = 2;
+    ship.yaw = 0;
+    const auto targetOffset = victim.player.feet + Vec3{0, 4, 0} - flight::side_mount(ship);
+    ship.pitch = std::atan2(targetOffset.y, -targetOffset.z);
+    game.exchange(gunner);
+    game.perform_attacks({.fire = true});
+    game.fire(0);
+    game.exchange(gunner);
+    expect(ship.colossusCooldown == 360 && ship.aimKick > 0.F &&
+               std::ranges::count(game.projectiles_, big.kind, &Projectile::effect) == 1,
+           "Colossus must fire once and start its reload");
+    int ticks = 0;
+    while (victim.player.armor > 0 && ticks < 60) {
+        game.update_projectiles();
+        ++ticks;
+    }
+    expect(ticks >= 56 && ticks <= 59, "Colossus side shot timing");
     expect(victim.player.armor == 0 && nearby.player.armor > 0 &&
                nearby.player.armor < frame(Chassis::medium).armor,
            "Colossus direct vs splash");
@@ -130,6 +139,65 @@ bool airspace_checks() {
         expect(victim.player.killCamTicks && victim.player.killGun == gun, "gunship death view");
     }
 
+    for (auto chassis : {Chassis::aircraft, Chassis::goliath}) {
+        deploy(2, chassis);
+        game.exchange(gunner);
+        game.splash(victim.player.feet, big, victim.entity);
+        game.exchange(gunner);
+        expect(victim.player.armor == 0 && victim.player.killGun == 2, "air Titan direct hit");
+    }
+    deploy(1, Chassis::goliath);
+    const auto trade = [&](Chassis walker, int index, bool direct) {
+        deploy(2, walker);
+        const auto &gun = frame(walker).weapons[index];
+        const float before = ship.armor;
+        game.exchange(victim);
+        game.hit_player(gunner, gun.damage, gun.kind, direct);
+        game.exchange(victim);
+        return before - ship.armor;
+    };
+    expect(trade(Chassis::light, 0, true) == 0 && trade(Chassis::medium, 0, true) == 0 &&
+               trade(Chassis::medium, 1, false) == 0 && trade(Chassis::heavy, 0, false) == 0,
+           "high Goliath should resist ordinary fire and near misses");
+    expect(trade(Chassis::heavy, 0, true) == frame(Chassis::heavy).weapons[0].damage * .5F &&
+               trade(Chassis::medium, 1, true) > 0 && trade(Chassis::lynx, 0, true) > 0,
+           "high Goliath ground counters");
+    ship.flight.position.y = 89.F;
+    expect(trade(Chassis::light, 0, true) > 0, "low Goliath should be vulnerable");
+    // Exercise actual travel and drop, not just the damage rules. Hold both
+    // players still above the open runway while the host resolves the shot.
+    const auto can_reach = [&](Chassis walker, Chassis target, float height) {
+        deploy(1, target);
+        ship.flight.position = {0, height, -72};
+        ship.feet = ship.flight.position - Vec3{0, 1.1F, 0};
+        ship.flight.grounded = false;
+        deploy(2, walker);
+        game.exchange(victim);
+        game.player_.firstPerson = true;
+        auto delta = ship.flight.position - game.camera().eye;
+        game.player_.pitch = std::atan2(delta.y, -delta.z);
+        if (walker == Chassis::heavy)
+            game.player_.pitch += .013F; // Slag has more drop than the other primaries.
+        const bool fuse = walker == Chassis::medium && target == Chassis::goliath;
+        game.fire(fuse ? 1 : 0);
+        game.exchange(victim);
+        if (fuse) {
+            for (int tick = 0; tick < 260 && !game.projectiles_.empty(); ++tick)
+                game.update_projectiles();
+        } else {
+            for (int tick = 0; tick < 35; ++tick) {
+                game.advance_rounds();
+                game.age_effects();
+            }
+        }
+        return ship.armor < frame(target).armor;
+    };
+    for (auto walker : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx})
+        expect(can_reach(walker, Chassis::aircraft, flight::dart.ceiling), "walker vs high Dart");
+    for (auto walker : {Chassis::medium, Chassis::heavy, Chassis::lynx})
+        expect(can_reach(walker, Chassis::goliath, flight::goliath.ceiling),
+               "walker vs high Goliath");
+
     // A new lifetime must not inherit a lock. Goliath at altitude is still
     // eligible for both Lynx and Sparrow. The pilot must acquire before firing.
     game.remove_member(3);
@@ -145,7 +213,7 @@ bool airspace_checks() {
             game.fire(0);
             expect(game.projectiles_.empty() && p.ammo == 1, "unlocked Sparrow");
         }
-        ship.flight.position = {0, 125, -24};
+        ship.flight.position = {0, flight::goliath.ceiling, -72};
         ship.feet = ship.flight.position - Vec3{0, 1.1F, 0};
         auto delta = ship.flight.position - game.camera().eye;
         p.pitch = std::atan2(delta.y, -delta.z);

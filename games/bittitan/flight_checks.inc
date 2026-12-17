@@ -8,17 +8,44 @@ void check_flight(Game &host) {
     host.add_member(1);
     host.exchange(seat);
     auto &p = host.player_;
+    if (p.flight.position.y != 400.F || p.cruiseHeight != p.flight.position.y)
+        throw std::runtime_error("Goliath entry altitude");
     for (bool waterfront : {true, false}) {
         if (!waterfront) {
-            // Approach Union Stadium from its eastern side at cruise altitude.
-            p.flight.position = {492.F, 175.F, Arena::spacing * .5F};
+            // Approach Union Stadium from its eastern side at the flight ceiling.
+            p.flight.position = {492.F, flight::goliath.ceiling, Arena::spacing * .5F};
             p.flight.heading = p.flight.pitch = p.flight.bank = 0;
             p.flight.velocity = {0, 0, -12};
-            p.cruiseHeight = 175;
+            p.cruiseHeight = p.flight.position.y;
         }
         host.advance_player({.ability = {false, false, true}});
         if (!p.orbit || (p.orbitCenter.x < 0) != waterfront)
             throw std::runtime_error("Goliath failed orbit entry");
+        // Hold a steep point with Rattler, then switch and fire in one tick.
+        host.advance_player({.pitchDelta = -2.F, .weapon = 0});
+        if (p.pitch > -1.49F)
+            throw std::runtime_error("Rattler lost near-vertical aim");
+        const auto view = host.camera();
+        p.lockPoint = view.eye + normalized(view.target - view.eye) * 100.F;
+        p.tracking = 1;
+        host.advance_player({});
+        if (!p.tracking)
+            throw std::runtime_error("Rattler lost steep track");
+        host.advance_player({.pitchDelta = -2.F, .weapon = 2});
+        if (p.tracking || std::abs(p.pitch - flight::colossusPitchMin) > .0001F)
+            throw std::runtime_error("Colossus retained steep track");
+        host.fire(0);
+        if (host.projectiles_.size() != 1)
+            throw std::runtime_error("Missing Colossus shot");
+        const auto &shot = host.projectiles_.front();
+        if (std::abs(normalized(shot.velocity).y + .8660254F) > .0001F ||
+            shot.position.y + shot.velocity.y * float(shot.life) * stepSeconds > 0.F)
+            throw std::runtime_error("Colossus angle or street reach");
+        host.entities_.destroy(shot.id);
+        host.projectiles_.clear();
+        host.advance_player({.pitchDelta = -2.F, .weapon = 1});
+        if (p.pitch > -1.49F)
+            throw std::runtime_error("Hammer lost near-vertical aim");
         float swept{};
         for (int i = 0; i < 6000; ++i) {
             const float previous = p.flight.heading;
@@ -60,6 +87,18 @@ void check_flight(Game &host) {
         host.advance_player({});
     if (p.freeLook || std::abs(p.yaw - p.flight.heading) > .01F)
         throw std::runtime_error("Dart camera failed to recenter");
+    p.cruiseHeight = p.flight.position.y = 369.F;
+    for (int t = 0; t < 10; ++t)
+        host.advance_player({.lift = 1});
+    if (p.cruiseHeight != 370.F)
+        throw std::runtime_error("Dart climb limit");
+    for (int t = 0; t < Lurch::boomTicks; ++t)
+        host.advance_player({.lurch = t == 0, .lift = 1});
+    if (p.cruiseHeight != 390.F || p.flight.position.y <= 370.F)
+        throw std::runtime_error("Dart boom climb");
+    host.advance_player({});
+    if (p.cruiseHeight != 370.F)
+        throw std::runtime_error("Dart boom ceiling did not expire");
     host.exchange(seat);
     host.remove_member(1);
     host.entities_.drainFacts(host.facts_);

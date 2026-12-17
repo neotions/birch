@@ -188,7 +188,8 @@ Matrix multiply(const Matrix &a, const Matrix &b) {
                 c[col * 4 + row] += a[k * 4 + row] * b[col * 4 + k];
     return c;
 }
-Matrix viewProjection(const CameraView &c, float aspect) {
+enum class DepthOrder { forward, reversed };
+Matrix viewProjection(const CameraView &c, float aspect, DepthOrder order) {
     // SDL GPU uses left-handed clip space: +Y up and depth 0..1. SDL applies
     // Vulkan's viewport Y inversion itself, so neither shader needs a Y flip.
     const Vec3 f = normalized(c.target - c.eye), r = normalized(cross(Vec3{0, 1, 0}, f)),
@@ -213,9 +214,13 @@ Matrix viewProjection(const CameraView &c, float aspect) {
     Matrix p{};
     p[0] = s / aspect;
     p[5] = s;
-    p[10] = farPlane / (farPlane - nearPlane);
+    // Map distant surfaces directly toward zero in the floating-point scene
+    // buffer. Subtracting a conventional projected depth from one would
+    // already have lost the separation between a wall and its window panes.
+    const bool reversed = order == DepthOrder::reversed;
+    p[10] = (reversed ? -nearPlane : farPlane) / (farPlane - nearPlane);
     p[11] = 1;
-    p[14] = -nearPlane * farPlane / (farPlane - nearPlane);
+    p[14] = (reversed ? nearPlane : -nearPlane) * farPlane / (farPlane - nearPlane);
     return multiply(p, v);
 }
 Vec3 skyRay(const CameraView &camera, float aspect, float x, float y) {
@@ -235,7 +240,7 @@ Frustum frustumPlanes(const Matrix &worldVP) {
     for (std::size_t plane = 0; plane < result.size(); ++plane) {
         const std::size_t row = plane / 2;
         const float sign = plane % 2 == 0 ? 1.0F : -1.0F;
-        // SDL GPU depth is 0..w; its near plane is row Z rather than W+Z.
+        // SDL GPU clips to 0..w. Reversing depth swaps the two Z planes.
         auto &p = result[plane];
         for (std::size_t col = 0; col < p.size(); ++col)
             p[col] = (plane == 4 ? 0.0F : worldVP[col * 4 + 3]) + sign * worldVP[col * 4 + row];
@@ -1078,9 +1083,11 @@ struct Renderer::Impl {
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         info.rasterizer_state.enable_depth_clip = true;
         info.multisample_state.sample_count = layer == Pass::ui ? SDL_GPU_SAMPLECOUNT_1 : count;
-        // Flat foreground overlays share z=0 and retain submission order.
-        info.depth_stencil_state.compare_op = layer == Pass::foreground
-            ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_LESS;
+        // The independent shadow and filter maps keep their shader depth convention.
+        // Flat foreground overlays share a depth and retain submission order.
+        info.depth_stencil_state.compare_op = depthOnly ? SDL_GPU_COMPAREOP_LESS
+            : layer == Pass::foreground ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL
+                                         : SDL_GPU_COMPAREOP_GREATER;
         info.depth_stencil_state.enable_depth_test =
             layer == Pass::world || layer == Pass::translucent || layer == Pass::foreground;
         info.depth_stencil_state.enable_depth_write = layer == Pass::world || layer == Pass::foreground;
@@ -1715,7 +1722,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_UploadToGPUBuffer(cp, &from, &to, true);
         SDL_EndGPUCopyPass(cp);
     }
-    FrameUniforms uniform{viewProjection(camera, float(sw) / float(sh)),
+    const float aspect = float(sw) / float(sh);
+    FrameUniforms uniform{viewProjection(camera, aspect, DepthOrder::reversed),
                           {camera.eye.x, camera.eye.y, camera.eye.z, 1},
                           {0, camera.haze_scale, 0, 0}};
     const Matrix worldVP = uniform.vp;
@@ -1779,7 +1787,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     };
     const bool depthEffects = profile.distanceBlur > 0.F || profile.outlines > 0.F;
     if (depthEffects)
-        i.graphicsStatus.depthDraws = drawDepth(i.sceneDepth->map, worldVP, frustum, false);
+        i.graphicsStatus.depthDraws = drawDepth(i.sceneDepth->map,
+            viewProjection(camera, aspect, DepthOrder::forward), frustum, false);
     if (shadow)
         i.graphicsStatus.shadowDraws =
             drawDepth(i.shadows->map, shadow->vp, frustumPlanes(shadow->vp), true);
@@ -1794,7 +1803,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     color.cycle = true;
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = i.depth;
-    depth.clear_depth = 1;
+    depth.clear_depth = 0;
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
     depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -1872,21 +1881,19 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         // and solids gives it an independent far plane and lets land occlude it.
         auto cloudCamera = camera;
         cloudCamera.far_distance = kMaxCloudDistance;
-        uniform.vp = viewProjection(cloudCamera, float(sw) / float(sh));
+        uniform.vp = viewProjection(cloudCamera, aspect, DepthOrder::reversed);
         uniform.params[0] = 4;
         SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
         SDL_DrawGPUPrimitives(pass, Uint32(clouds.size()), 1, Uint32(cloudStart), 0);
     }
-    // The existing D32 float attachment has its finest precision next to zero.
-    // Reserve a disjoint interval for projected models without another MSAA
-    // target, a depth clear, or a change to either projection's clip planes.
-    constexpr float foregroundFar = 0x1p-22F;
+    // Halving reversed depth preserves the D32 mantissa for the world. Keep
+    // the upper half for projected models, with a gap at the near clip plane.
     const auto setDepthRange = [&](float nearZ, float farZ) {
         const SDL_GPUViewport viewport{0, 0, float(sw), float(sh), nearZ, farZ};
         SDL_SetGPUViewport(pass, &viewport);
     };
     if (!foreground.empty())
-        setDepthRange(2.F * foregroundFar, 1.F);
+        setDepthRange(0.F, .5F);
     uniform.vp = worldVP;
     uniform.params[0] = 0;
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
@@ -1923,8 +1930,10 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(translucent.size()), 1, Uint32(translucentStart), 0);
     }
     if (!foreground.empty()) {
-        setDepthRange(0.F, foregroundFar);
+        setDepthRange(.51F, 1.F);
         uniform.vp = ortho(float(sw), float(sh));
+        uniform.vp[10] = -1.F;
+        uniform.vp[14] = 1.F;
         uniform.params[0] = 1;
         SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
         SDL_BindGPUGraphicsPipeline(pass, i.foregroundPipeline);

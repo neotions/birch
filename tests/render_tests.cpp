@@ -510,6 +510,27 @@ void world_contract(Renderer &renderer, const std::filesystem::path &output, boo
     require(skyTop[0] < skyBottom[0] && skyTop[1] < skyBottom[1],
             "sky gradient retains top-to-bottom orientation");
 }
+void facade_depth_contract(Renderer &renderer, const std::filesystem::path &output) {
+    // Harbor glass sits 4 cm ahead of its backing. Moving the camera a
+    // fraction of a metre must never expose the wall through the glass.
+    const Vec3 origin{320.F, 175.F, -440.F};
+    for (int frame = 0; frame < 6; ++frame) {
+        const Vec3 eye = origin + Vec3{frame * .24F, 0, frame * .37F};
+        const CameraView camera{eye, eye + Vec3{0, 0, 1}, 75.F, 1000.F, 0.F};
+        DrawList scene, foreground;
+        quad(scene, origin, 600.F, 100.F, {1, 0, 0, 1}, false);
+        quad(scene, origin, 599.96F, 80.F, {0, 1, 0, 1}, false);
+        if (frame % 2)
+            foreground.rect(0, 0, 8, 8, {0, 0, 1, 1});
+        renderer.draw(camera, scene, {}, {}, {}, foreground.vertices);
+        const auto image = capture(renderer, output / "renderer-facade.bmp");
+        for (int offset : {-5, 0, 5}) {
+            const auto center = pixel(image.get(), renderer.width() / 2 + offset,
+                                      renderer.height() / 2);
+            require(center[1] > center[0] + 100, "distant glass lost depth to backing wall");
+        }
+    }
+}
 void translucent_terrain_contract(Renderer &renderer, const std::filesystem::path &output) {
     const CameraView camera{{0, 0, 0}, {0, 0, 1}, 90};
     const ColumnCoord column{0, 0};
@@ -1619,6 +1640,7 @@ int main(int argc, char **argv) {
             perch_contract(renderer, output);
             world_contract(renderer, output, false);
             world_contract(renderer, output, true);
+            facade_depth_contract(renderer, output);
             translucent_terrain_contract(renderer, output);
             birch::test::terrain_visual_stage_contract(renderer, output);
             reflective_water_contract(renderer, output);
