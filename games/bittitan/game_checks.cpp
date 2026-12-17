@@ -185,6 +185,43 @@ void pilot_feedback(Arena &arena) {
     std::cout
         << "PASS focused pilot reticle 720p/1080p/1440p, pulse spacing, contact and rejection\n";
 }
+void walker_feedback(Arena &arena) {
+    for (const auto &[chassis, trail] :
+         {std::pair{Chassis::light, Trail::vector}, std::pair{Chassis::medium, Trail::orion},
+          std::pair{Chassis::heavy, Trail::sledge}, std::pair{Chassis::lynx, Trail::longbow},
+          std::pair{Chassis::lynx, Trail::charged}}) {
+        Game game(arena, chassis);
+        game.step({.toggleCamera = true});
+        if (trail == Trail::charged)
+            game.step({.ability = {false, false, true}});
+        require(game.player().walker_shot_age() == -1, "false walker recoil on deployment");
+        auto input = aim(game, game.player().feet + Vec3{0, -.5F, -12.F});
+        input.fire = true;
+        game.step(input);
+        const auto &shot = game.tracers().at(0);
+        const auto &spec = frame(chassis).weapons[0];
+        require(game.sounds().primary && game.player().walker_shot_age() == 0 &&
+                    game.player().cooldown[0] == spec.cooldownTicks && shot.trail == trail &&
+                    shot.span > 3.F && shot.life == 1 && !game.sounds().hit &&
+                    shot.payload.damage == spec.damage * (trail == Trail::charged ? 1.7F : 1.F),
+                "walker trail, damage, cooldown or impact mismatch");
+        if (chassis == Chassis::lynx)
+            require(game.bursts().back().contact == Contact::fracture && !game.player().overcharged,
+                    "Longbow missed its distant contact effect");
+        auto camera = game.camera();
+        birch::DrawList scene, alpha, ui, rig;
+        draw_game(game, camera, scene, alpha, ui, rig, 1280, 720);
+        require(camera.movingLight && !rig.vertices.empty(), "walker firing presentation");
+        game.step({.fire = true});
+        require(!game.sounds().primary && game.player().walker_shot_age() == 1 &&
+                    game.player().ammo == game.magazine() - 1,
+                "held trigger restarted recoil");
+        game.restart(chassis);
+        require(game.player().walker_shot_age() == -1 && game.bursts().empty(),
+                "stale walker feedback after restart");
+    }
+    std::cout << "PASS ground Titan shot stages, charged Longbow, terrain and restart\n";
+}
 void titan_armor_checks(Arena &arena) {
     for (int slot = 0; slot < pilotSlots; ++slot) {
         Game game(arena, Chassis::pilot);
@@ -1286,6 +1323,7 @@ bool run_game_checks() {
                 mid.z - far.z < near.z - mid.z && mid.y < 0.F && far.y < 2.F * mid.y,
             "instant range, slowdown and drop");
     std::cout << "PASS 60 m same-tick sweep, decreasing speed and increasing drop\n";
+    walker_feedback(arena);
     pilot_rack(arena);
     pilot_feedback(arena);
     titan_armor_checks(arena);

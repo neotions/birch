@@ -562,8 +562,74 @@ void deck_contact(DrawList &draw, const Arena &arena, Vec3 feet, float radius) {
               {.035F, .045F, .054F, strength * .63F});
 }
 
+struct WalkerKick {
+    float slide{}, mount{}, flash{};
+};
+
+WalkerKick walker_kick(const Player &p) {
+    const int age = p.walker_shot_age();
+    if (age < 0)
+        return {};
+    const bool lynx = p.chassis == Chassis::lynx;
+    const bool heavy = p.chassis == Chassis::heavy;
+    const bool light = p.chassis == Chassis::light;
+    const float stroke = lynx ? .49F : heavy ? .37F : light ? .12F : .23F;
+    const float duration = lynx ? 19.F : heavy ? 13.F : light ? 5.F : 8.F;
+    const float t = static_cast<float>(age) / duration;
+    if (t >= 1.F)
+        return {};
+    // The carriage snaps back first. The heavier cradle follows, then
+    // settles while the carriage runs forward into the return contact.
+    const float slide = 1.F - t * t * (3.F - 2.F * t);
+    const float lag = std::min(1.F, t * 5.F) * (1.F - t) * (1.F - t);
+    return {stroke * slide, stroke * lag, std::max(0.F, 1.F - float(age) / (light ? 2.F : 3.F))};
+}
+
+void contact_debris(DrawList &d, DrawList &alpha, Vec3 eye, const Burst &b) {
+    const bool rail = b.contact == Contact::fracture || b.contact == Contact::spall;
+    const bool sparks = b.contact == Contact::sparks || b.contact == Contact::spall;
+    const float t = 1.F - float(b.life) / float(b.duration);
+    const auto normal = normalized(eye - b.position);
+    auto right = normalized(cross(Vec3{0, 1, 0}, normal));
+    if (right == Vec3{})
+        right = {1, 0, 0};
+    const auto up = cross(normal, right);
+    const float r = b.radius;
+    const auto glow = blend(b.color, paper, .75F);
+    const float heat = std::max(0.F, 1.F - 4.F * t);
+    if (heat > 0) {
+        const float span = r * heat * (rail ? 1.62F : .65F);
+        soft_disc(alpha, b.position, right * span, up * (.26F * span),
+                  {glow.r, glow.g, glow.b, heat});
+        brick(d, b.position, Vec3{.32F, .32F, .32F} * span, glow, true);
+    }
+    // A compact radial shower with a gravity arc and slower dust underneath.
+    const float seed = b.position.x * 3.8F + b.position.z * 1.7F;
+    for (int i = 0; i < (rail ? 14 : 7); ++i) {
+        const float angle = seed + float(i) * 2.4F;
+        const auto dir = right * std::cos(angle) + up * std::sin(angle);
+        const float speed = .71F + .18F * float(i % 5);
+        const auto fragment = b.position + dir * (r * speed * (.07F + 1.7F * t)) +
+                              Vec3{0, r * t * (.47F - 1.08F * t), 0};
+        const float size = r * (1.F - t);
+        if (sparks || (rail && i % 2)) {
+            strut(d, fragment, fragment - dir * (size * .42F), size * .035F, size * .035F,
+                  blend({1.F, .36F, .06F, 1}, paper, 1.F - t), true);
+        } else {
+            brick(d, fragment, Vec3{.13F, .083F, .085F} * size, iron);
+            const auto dust = lerp(b.position, fragment, .43F) + Vec3{0, r * t * .75F, 0};
+            const float puff = r * (.24F + t * .53F);
+            soft_disc(alpha, dust, right * puff, up * puff, {.49F, .44F, .38F, .36F * (1.F - t)});
+        }
+    }
+}
+
 // A stepped incandescent core breaks into individual hot fragments as its light falls away.
 void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) {
+    if (burst.contact != Contact::standard) {
+        contact_debris(d, translucent, eye, burst);
+        return;
+    }
     constexpr std::array<Vec3, 12> spray{{{.91F, .28F, .24F},
                                           {-.83F, .37F, .39F},
                                           {.26F, .43F, -.83F},
@@ -770,7 +836,17 @@ void illumination(birch::CameraView &camera, const Game &game) {
             camera.movingLight = birch::PointLight{center, 4.8F, Vec3{.14F, 3.1F, 8.F} * power};
         }
     };
-    engineLight(game.player());
+    const auto &p = game.player();
+    const auto flash = walker_kick(p).flash;
+    if (flash > 0.F) {
+        const Vec3 center = game.muzzle();
+        const bool rail = p.chassis == Chassis::lynx;
+        const float range = rail || p.chassis == Chassis::heavy ? 8.F : 4.5F;
+        strongest = flash * range * range / (25.F + lengthSquared(camera.eye - center));
+        const Vec3 tint = rail ? Vec3{6.F, 4.F, 14.F} : Vec3{10.F, 5.F, 1.8F};
+        camera.movingLight = birch::PointLight{center, range, tint * flash};
+    }
+    engineLight(p);
     for (const auto &[id, other] : game.allies())
         engineLight(other);
     for (const auto &d : game.deaths()) {
@@ -787,7 +863,9 @@ void illumination(birch::CameraView &camera, const Game &game) {
         }
     }
     for (const auto &b : game.bursts()) {
-        const float decay = static_cast<float>(b.life) / static_cast<float>(b.duration);
+        const float remaining = static_cast<float>(b.life) / static_cast<float>(b.duration);
+        const float decay =
+            b.contact == Contact::standard ? remaining : std::max(0.F, 4.F * remaining - 3.F);
         const float rad = std::clamp(3.F + b.radius * 1.8F, 4.F, 16.F);
         const auto toEye = camera.eye - b.position;
         const float strength = decay * rad * rad / (25.F + birch::lengthSquared(toEye));
@@ -1041,10 +1119,13 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     PilotSight sight{};
     const float bob =
         .008F * walk * bobScale - p.impact.phase() * .046F * (p.damageFlash ? 1.F : bobScale);
+    const auto stroke = walker_kick(p);
     const auto part = [&](float x, float y, float z, Vec3 size, Color color) {
         brick(model,
               {x, y + (chassis == Chassis::pilot ? 0.F : bob),
-               z - (chassis == Chassis::pilot ? 0.F : recoil * .7F)},
+               z - (chassis == Chassis::pilot ? 0.F
+                    : is_aircraft(chassis)    ? recoil * .7F
+                                              : stroke.mount * .32F)},
               size, color);
     };
     const float reloadPhase =
@@ -1254,37 +1335,113 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             part(side * .38F, -.413F, .88F, {.22F, .019F, .12F}, visor);
         }
     } else {
-        part(.62F, -.54F, .93F, {.36F, .34F, .38F}, rubber);
-        part(.60F, -.45F, 1.28F, {.38F, .34F, .55F}, shell);
+        const bool rail = chassis == Chassis::lynx;
+        const bool heavy = chassis == Chassis::heavy;
+        const bool light = chassis == Chassis::light;
+        const float breadth = heavy ? .49F : light ? .30F : .38F;
+        const Color body = blend(iron, paint[index(chassis)], .74F);
+        const Color accent = blend(shell, paper, stroke.flash * .6F);
+        // Layer the aft armor over a recessed mount. Keep the bright chassis
+        // stripe narrow so that cycling light remains legible even at noon.
+        part(.62F, -.54F, .93F, {breadth, .34F, .38F}, iron);
+        part(.62F, -.53F, .89F, {breadth + .02F, .30F, .28F}, body);
+        part(.62F, -.54F, .79F, {breadth + .04F, .31F, .035F}, rubber);
+        part(.62F, -.54F, .84F, {breadth + .04F, .31F, .030F}, steel);
+        part(.62F, -.54F, .90F, {breadth + .04F, .31F, .045F}, accent);
+        part(.60F, -.45F, 1.28F, {breadth, .34F, .55F}, body);
+        part(.60F, -.276F, 1.28F, {breadth, .024F, .55F}, steel);
+        part(.60F, -.259F, 1.28F, {breadth * .82F, .025F, .53F}, rubber);
+        const float ready =
+            1.F - float(p.cooldown[0]) / float(frame(chassis).weapons[0].cooldownTicks);
+        for (int i = 0; i < 5; ++i) {
+            float z = 1.07F + float(i) * .1F;
+            part(.60F - breadth * .43F, -.245F, z, {.036F, .023F, .069F},
+                 ready * 5.F >= float(i + 1) ? accent : iron);
+            part(.60F - breadth * .51F, -.451F, z, {.022F, .125F, .039F}, rubber);
+        }
         part(.59F, -.45F, 1.65F, {.30F, .27F, .31F}, iron);
+        // Fixed rails and moving collar make the stroke readable from the seat.
+        for (float side : {-1.F, 1.F}) {
+            part(.60F + side * .188F, -.376F, 1.54F, {.04F, .054F, .83F}, steel);
+            part(.60F + side * .188F, -.376F, 1.26F, {.073F, .10F, .24F}, rubber);
+        }
+        const auto carriage = model.vertices.size();
         switch (chassis) {
         case Chassis::light:
             part(.56F, -.40F, 1.95F, {.16F, .19F, .70F}, steel);
             part(.56F, -.36F, 2.42F, {.11F, .11F, .46F}, iron);
             part(.56F, -.34F, 2.58F, {.19F, .16F, .18F}, bone);
-            part(.62F, -.265F, 1.26F, {.13F, .04F, .33F}, visor);
+            part(.62F, -.237F, 1.30F, {.13F, .04F, .33F}, visor);
+            for (float z : {1.33F, 1.42F, 1.51F})
+                part(.62F, -.206F, z, {.16F, .038F, .031F}, iron);
             break;
         case Chassis::medium:
             for (const float sign : {-1.F, 1.F}) {
                 part(.58F + .09F * sign, -.41F, 2.03F, {.12F, .15F, .77F}, steel);
                 part(.58F + .09F * sign, -.41F, 2.40F, {.17F, .18F, .19F}, shell);
             }
-            part(.58F, -.25F, 1.34F, {.22F, .065F, .32F}, bone);
+            for (float side : {-1.F, 1.F}) {
+                part(.60F + side * .074F, -.226F, 1.58F, {.118F, .089F, .73F}, iron);
+                part(.60F + side * .074F, -.193F, 1.31F, {.119F, .068F, .12F}, bone);
+            }
             break;
         case Chassis::lynx:
             for (float side : {-1.F, 1.F})
                 part(.59F + side * .09F, -.39F, 2.79F, {.08F, .15F, 2.48F}, steel);
             part(.59F, -.39F, 2.76F, {.063F, .062F, 2.5F}, p.overcharged ? paper : shell);
-            part(.60F, -.22F, 1.34F, {.17F, .13F, .63F}, iron);
+            part(.60F, -.235F, 1.56F, {.17F, .13F, .65F}, iron);
+            part(.60F, -.202F, 1.37F, {.22F, .176F, .18F}, body);
+            part(.60F, -.202F, 1.269F, {.18F, .139F, .028F}, rubber);
+            part(.60F, -.202F, 1.249F, {.13F, .081F, .015F}, p.overcharged ? paper : accent);
+            part(.60F, -.20F, 1.238F, {.096F, .052F, .014F}, iron);
+            for (float z : {1.55F, 1.66F, 1.77F})
+                part(.60F, -.167F, z, {.182F, .036F, .044F}, steel);
             break;
         case Chassis::heavy:
-            part(.57F, -.37F, 1.82F, {.37F, .32F, .52F}, shell);
+            part(.57F, -.37F, 1.82F, {.37F, .32F, .52F}, body);
+            for (float side : {-1.F, 1.F}) {
+                part(.57F + side * .21F, -.31F, 1.94F, {.10F, .27F, .62F}, iron);
+                for (float z : {1.75F, 1.92F, 2.09F})
+                    part(.57F + side * .21F, -.174F, z, {.11F, .037F, .073F}, bone);
+            }
             part(.57F, -.36F, 2.22F, {.23F, .23F, .48F}, steel);
             part(.57F, -.36F, 2.52F, {.34F, .30F, .23F}, iron);
             part(.57F, -.21F, 1.70F, {.19F, .045F, .26F}, bone);
             break;
         default:
             break;
+        }
+        const float tip = rail ? 4.04F : heavy ? 2.64F : chassis == Chassis::light ? 2.68F : 2.5F;
+        const float y = rail ? -.39F : heavy ? -.36F : chassis == Chassis::light ? -.34F : -.41F;
+        const float x = rail ? .59F : heavy ? .57F : chassis == Chassis::light ? .56F : .58F;
+        part(.60F, -.38F, 1.84F, {.45F, .15F, .14F}, iron);
+        part(.60F, -.302F, 1.84F, {.37F, .022F, .064F}, shell);
+        if (rail) {
+            for (float z : {2.19F, 2.34F, 3.49F, 3.86F}) {
+                part(x, y, z, {.33F, .218F, .075F}, iron);
+                part(x, y + .113F, z, {.24F, .018F, .033F}, p.overcharged ? paper : shell);
+            }
+        }
+        socket = {x, y + .024F, tip - stroke.mount * .32F - stroke.slide};
+        socket.y += stroke.slide * .062F * (socket.z - 1.2F) + bob - reloadArc * .09F;
+        socket.z *= std::tan(itemFov * std::numbers::pi_v<float> / 360.F) /
+                    std::tan(fov * std::numbers::pi_v<float> / 360.F);
+        if (stroke.flash > 0) {
+            const auto tint = rail ? Color{.68F, .49F, 1.F, 1} : Color{1, .57F, .17F, 1};
+            const float r = stroke.flash * (rail ? .46F : heavy ? .38F : .22F);
+            const Vec3 origin{x, y + .024F, tip - stroke.mount * .32F};
+            brick(model, origin + Vec3{0, 0, .64F * r}, Vec3{.62F, .6F, 2.7F} * r, paper, true);
+            for (int i = 0; i < 7; ++i) {
+                float angle = float(i) * .898F + float(p.ammo) * .49F;
+                const float extent = (.43F + float(i % 3) * .24F) * r;
+                const auto spread = Vec3{std::cos(angle), std::sin(angle), 1.26F} * extent;
+                strut(model, origin, origin + spread, .118F * r, .107F * r, tint, true);
+            }
+        }
+        for (auto i = carriage; i < model.vertices.size(); ++i) {
+            auto &v = model.vertices[i];
+            v.position.z -= stroke.slide;
+            v.position.y += stroke.slide * .062F * (v.position.z - 1.2F);
         }
         for (int i = 0; i < 3; ++i)
             part(.405F, -.45F, 1.16F + i * .112F, {.032F, .17F, .048F}, steel);
@@ -1901,7 +2058,10 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                            ? std::sin(p.stride * 1.74F) *
                                  std::clamp(std::hypot(p.velocity.x, p.velocity.z) * .55F, 0.F, 1.F)
                            : -p.gait.compression * (45.F / spec.height);
-    const float recoil = p.kick.phase() * .29F + p.aimKick * 3.25F;
+    const auto stroke = walker_kick(p);
+    const float recoil = p.walker_shot_age() >= 0 && !game.sounds().ability
+                             ? stroke.slide
+                             : p.kick.phase() * .29F + p.aimKick * 3.25F;
     if (!game.gauntlet() && !game.basin())
         game.mission().draw_gates(scene);
     if (game.gauntlet())
@@ -2028,6 +2188,16 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         tether(other, false);
     const auto firstEffect = scene.vertices.size();
     const auto firstGlow = translucent.vertices.size();
+    if (!selecting && !p.firstPerson && stroke.flash > 0.F) {
+        const auto port = game.muzzle();
+        const auto direction = normalized(camera.target - camera.eye);
+        const auto side = normalized(cross(direction, Vec3{0, 1, 0}));
+        const auto rise = cross(side, direction);
+        const float r = stroke.flash * (p.chassis == Chassis::light ? .58F : 1.24F);
+        strut(scene, port, port + direction * (2.F * r), r * .32F, r * .32F, paper, true);
+        const auto c = signal[index(p.chassis)];
+        soft_disc(translucent, port, side * r, rise * r, {c.r, c.g, c.b, .86F});
+    }
     if (liveView && p.colossusCooldown > Player::colossusCycle - 4) {
         const float fade = 1.F - (Player::colossusCycle - p.colossusCooldown) * .25F;
         const auto forward = normalized(camera.target - camera.eye);
@@ -2047,6 +2217,16 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     for (const auto &t : game.tracers()) {
         auto [a, b] = t.segment();
         auto dir = normalized(camera.target - camera.eye);
+        // The foreground and the world use different FOVs. Seat a nearby
+        // first-person wake on the projected tip, leaving the swept end intact.
+        if (t.localLaunch && p.firstPerson && !selecting && stroke.flash > 0.F &&
+            t.trail != Trail::standard && lengthSquared(a - camera.eye) < 36.F) {
+            const auto right = normalized(cross(Vec3{0, 1, 0}, dir));
+            const auto port = dir * socket.z + right * socket.x + cross(dir, right) * socket.y;
+            const float depth = dot(b - camera.eye, dir);
+            if (depth > .25F)
+                a = camera.eye + port * std::min(1.F, depth * .65F / socket.z);
+        }
         float near = dot(a - camera.eye, dir), far = dot(b - camera.eye, dir);
         if (std::max(near, far) < .16F || lengthSquared(b - a) < .0001F)
             continue;
@@ -2054,6 +2234,26 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             a = lerp(a, b, (.16F - near) / (far - near));
         else if (far < .16F)
             b = lerp(a, b, (near - .16F) / (near - far));
+        if (t.trail != Trail::standard) {
+            // Taper toward the back and keep the colored light on the wake.
+            // A round billboard on the leading edge reads as a ball in the optic.
+            const bool rail = t.trail == Trail::longbow || t.trail == Trail::charged;
+            const bool pilot = t.trail == Trail::pilot;
+            const float w = t.width * (pilot ? .69F : 1.F);
+            const auto joint = lerp(a, b, .59F);
+            strut(scene, a, joint, w * .42F, w * .42F, blend(t.color, paper, .35F), true);
+            strut(scene, joint, b, w, w, blend(t.color, paper, .88F), true);
+            if (!pilot) {
+                const auto axis = normalized(b - a);
+                const auto across = normalized(cross(axis, camera.eye - a));
+                if (across != Vec3{}) {
+                    const float spread = w * (rail ? 3.4F : 2.35F);
+                    soft_disc(translucent, (a + b) * .5F, across * spread, (b - a) * .50F,
+                              {t.color.r, t.color.g, t.color.b, rail ? .58F : .39F});
+                }
+            }
+            continue;
+        }
         const bool longTrail = t.long_trail();
         strut(scene, a, b, t.width, t.width, blend(t.color, paper, longTrail ? .78F : .56F), true);
         const auto mid = (a + b) * .5F;

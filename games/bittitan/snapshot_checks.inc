@@ -5,12 +5,15 @@ void BasinHost::check_snapshot(Arena &arena) {
     BasinClient client(arena);
     auto &g = host.game_;
     SessionId owner{};
+    birch::EntityHandle shooter{};
     for (unsigned i = 0; i < partySize; ++i) {
         const std::string label(maxName, static_cast<char>('A' + i));
         const auto grant = host.admit(host.issue_ticket(1 + i, label).value(), {}).grant.value();
         auto &p = g.squad_.at(grant.actorId).player;
-        if (!i)
+        if (!i) {
             owner = grant.session;
+            shooter = g.squad_.at(grant.actorId).entity;
+        }
         p.chassis = i ? Chassis::lynx : Chassis::goliath;
         p.lurch = {};
         p.hook.active = Hook::maxTicks;
@@ -33,6 +36,11 @@ void BasinHost::check_snapshot(Arena &arena) {
     g.bursts_.resize(maxBursts);
     for (unsigned i = 0; i < maxTracers; ++i)
         g.tracers_.emplace_back(Vec3{}, Vec3{}, Color{}, 0);
+    g.tracers_.front().trail = Trail::charged;
+    g.tracers_.front().source = shooter;
+    g.tracers_.back().source = shooter;
+    g.tracers_.back().age = 1;
+    g.bursts_.front().contact = Contact::spall;
     g.deaths_.resize(TitanDeath::capacity);
     for (unsigned i = 0; i < TitanDeath::capacity; ++i)
         g.deaths_[i] = {{}, 0, i % 2 ? Chassis::lynx : Chassis::goliath, i % 2 != 0, true, i};
@@ -42,6 +50,10 @@ void BasinHost::check_snapshot(Arena &arena) {
     client.apply(snap);
     const auto &v = client.view;
     const auto &p = v.player();
+    if (std::ranges::count(v.tracers(), true, &Tracer::localLaunch) != 1 ||
+        std::ranges::count(v.tracers(), Trail::charged, &Tracer::trail) != 1 ||
+        std::ranges::count(v.bursts(), Contact::spall, &Burst::contact) != 1)
+        throw std::runtime_error("Ground feedback tags failed to round-trip");
     if (v.drones().size() != Drone::capacity || !v.relay().active() ||
         v.drones().back().id != g.drones_.back().id ||
         length(v.drones().back().position - g.drones_.back().position) > .028F ||

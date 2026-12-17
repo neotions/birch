@@ -17,7 +17,8 @@ set(bittitan_audio)
 foreach(cue ar ar2 ar3 smg smg2 smg3 sniper lmg lmg2 lmg3 dmr rocket vector orion sledge dart incoming
             rupture armor stomp boot boot2 boot3 tread tread2 tread3 pulse reload confirm advance winch score lurch boom
             sparrow rattler rattler2 rattler3 rundown hammer colossus thunder longbow
-            acquire locked tracked urgent optics thermal expire spinup)
+            acquire locked tracked urgent optics thermal expire spinup
+            vector2 vector3 orion2 orion3 sledge2 sledge3 longbow2 longbow3 cab cabHeavy chip strike sniper2 sniper3)
   list(APPEND bittitan_audio "${bittitan_assets}/${cue}.wav")
 endforeach()
 add_custom_command(OUTPUT ${bittitan_audio}

@@ -682,11 +682,11 @@ void Game::hurt(birch::EntityHandle source, float amount) {
         titan_death(player_.feet, player_.yaw, player_.chassis, false, pilot_);
 }
 
-void Game::burst(Vec3 point, Color color, float radius) {
+void Game::burst(Vec3 point, Color color, float radius, Contact contact) {
     constexpr int duration = 22;
     if (bursts_.size() == 32)
         bursts_.erase(bursts_.begin());
-    bursts_.push_back({point, color, radius, duration, duration});
+    bursts_.push_back({point, color, radius, duration, duration, contact});
 }
 
 void Game::strike_plate(size_t i) {
@@ -826,7 +826,8 @@ void Game::fire(unsigned slot) {
         return;
     }
     player_.cloakTicks = 0;
-    if (weapon.kind == longbow && player_.overcharged) {
+    const bool charged = weapon.kind == longbow && player_.overcharged;
+    if (charged) {
         weapon.damage *= 1.7F;
         player_.overcharged = false;
     }
@@ -902,14 +903,43 @@ void Game::fire(unsigned slot) {
         auto &round = tracers_.back();
         round.source = pilot_;
         round.payload = weapon;
+        if (slot == 0 && !is_aircraft(player_.chassis)) {
+            round.localLaunch = !basin();
+            if (onFoot)
+                round.trail = Trail::pilot;
+            else {
+                // Keep speed, drag and the swept interval independent of the visible wake.
+                switch (player_.chassis) {
+                case Chassis::light:
+                    round.trail = Trail::vector;
+                    round.span = 3.8F;
+                    round.width = .044F;
+                    break;
+                case Chassis::medium:
+                    round.trail = Trail::orion;
+                    round.span = 6.F;
+                    round.width = .079F;
+                    break;
+                case Chassis::heavy:
+                    round.trail = Trail::sledge;
+                    round.span = 9.F;
+                    round.width = .135F;
+                    break;
+                case Chassis::lynx:
+                    round.trail = charged ? Trail::charged : Trail::longbow;
+                    round.span = charged ? 42.F : 32.F;
+                    round.width = charged ? .19F : .13F;
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
         if (range > reach) {
             round.drag = .018F;
             round.drop = weapon.kind == shell ? .00016F : .000012F;
-            if (weapon.kind == longbow) {
+            if (weapon.kind == longbow)
                 round.speed = 55.F;
-                round.width = .16F;
-                round.span = 18.F;
-            }
         }
         const float extra = range - Tracer::instantRange;
         // Invert the distance curve to retire a miss at the original range.
@@ -962,8 +992,20 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
         splash(impact, weapon, hit.entity.value_or(birch::EntityHandle{}));
         return;
     }
+    // Only the resolved contact emits debris. An armored deflection can spark
+    // without awarding a hit. Practice plates already have their own feedback.
+    if (round.trail != Trail::standard && !(gauntlet_ && hit.entity)) {
+        const bool rail = round.trail == Trail::longbow || round.trail == Trail::charged;
+        const float size = rail ? (round.trail == Trail::charged ? 3.7F : 2.65F)
+                           : round.trail == Trail::orion  ? 1.12F
+                           : round.trail == Trail::vector ? .76F
+                                                          : .43F;
+        burst(impact, weapon.color, size,
+              hit.entity ? (rail ? Contact::spall : Contact::sparks)
+                         : (rail ? Contact::fracture : Contact::debris));
+    }
     if (!hit.entity) {
-        if (round.lead)
+        if (round.lead && round.trail == Trail::standard)
             burst(impact, weapon.color, .39F);
         return;
     }
@@ -2033,6 +2075,7 @@ void Game::age_effects() {
         --burst.life;
     for (auto &tracer : tracers_) {
         ++tracer.age;
+        tracer.localLaunch = false;
         --tracer.life;
     }
     std::erase_if(bursts_, [](const Burst &b) { return b.life == 0; });

@@ -59,21 +59,93 @@ def footsteps(directory):
         c.save(directory)
 
 
+def mechanism(c, at, size):
+    """A short metal strike with several inharmonic, rapidly damped modes."""
+    c.layer(at, .004, 1.24 * size, noise=.54, attack=.00025)
+    c.layer(at + .002, .013, 1.85 * size, noise=.14)
+    for hz, gain in ((245, .29), (418, .19), (723, .13), (1063, .08)):
+        c.layer(at, .012, gain * size, hz * c.rng.uniform(.93, 1.07))
+    c.layer(at + .014, .009, .94 * size, noise=.27)
+
+
+def walker_shots(directory):
+    # Hz, body and reflection decay (seconds), edge bandwidth, return contact.
+    # Leave the end of the firing interval open, especially on Vector.
+    for name, hz, body, air, edge, reset in [
+        ("vector", 101, .026, .046, .40, .046),
+        ("orion", 77, .048, .085, .32, .088),
+        ("sledge", 49, .105, .175, .21, .192),
+        ("longbow", 62, .076, .238, .52, .308),
+    ]:
+        for suffix in ("", "2", "3"):
+            c = Clip(name + suffix, .18 + 4.5 * air)
+            pitch = hz * c.rng.uniform(.956, 1.044)
+            # Split the leading edge from the slower, turbulent pressure wave.
+            c.layer(0, .005, 2.72, noise=edge, attack=.00025)
+            c.layer(.003, .013, 3.62, noise=edge * .63, attack=.0004)
+            c.layer(.005, body, 1.14, pitch, pitch * .92)
+            c.layer(.006, body * .52, .73, pitch * 2.16, pitch * .53)
+            c.layer(.004, body, 6.5, noise=.068)
+            c.layer(.009, body * .67, 2.68, noise=.137)
+            if name == "longbow":
+                # A split crack and a distant rolling return, no sustained whistle.
+                c.layer(.016, .012, 2.85, noise=.36, attack=.0004)
+                c.layer(.026, .087, 4.3, noise=.052)
+                c.layer(.146, .135, 2.45, noise=.075, attack=.018)
+                mechanism(c, .414, .61)
+            elif name == "sledge":
+                c.layer(.018, .108, .82, 39, 28, attack=.006)
+                c.layer(.049, .083, 4.7, noise=.06)
+                mechanism(c, .268, .64)
+            elif name == "orion":
+                mechanism(c, .024, .76)
+            else:
+                c.layer(.013, .010, 1.32, noise=.26)
+            for delay, gain in ((.43, 2.4), (.86, 1.7), (1.59, 1.25), (2.36, .70)):
+                c.layer(delay * air * c.rng.uniform(.89, 1.11), air * .64, gain,
+                        noise=.081, attack=.004)
+            mechanism(c, reset * c.rng.uniform(.95, 1.05), .87)
+            c.save(directory)
+
+    # The mount is audible only from inside. The delayed contact accompanies
+    # the moving carriage, independent of the external report.
+    for name, decay, seat in [("cab", .036, .055), ("cabHeavy", .105, .15)]:
+        c = Clip(name, .15 + 4 * decay)
+        c.layer(.009, decay, 1.14, 79, 39, attack=.005)
+        c.layer(.013, decay, 4.8, noise=.053)
+        c.layer(.022, decay * .54, .58, 157, 28)
+        mechanism(c, seat, .94)
+        c.save(directory)
+
+    for name, steel in [("chip", False), ("strike", True)]:
+        c = Clip(name, .36)
+        c.layer(0, .012, 2.24, noise=.37)
+        c.layer(.003, .034, 3.57, noise=.094)
+        if steel:
+            mechanism(c, .007, 1.2)
+            for hz in (363, 554, 929):
+                c.layer(.008, .047, .22, hz, 24)
+        else:
+            for at in (.026, .042, .067, .105, .153):
+                c.layer(at, .008, .65, noise=c.rng.uniform(.15, .34))
+        c.save(directory)
+
+
 def pilot_shots(directory):
     # Short, bright attacks survive the mixer's ~3 ms voice fade-in. Keep the
     # low punch separate from the much longer, scattered outdoor reflections.
     for name, hz, body, air, edge, return_at in [
-        ("ar", 85, .035, .085, .71, .043),
-        ("smg", 116, .022, .049, .84, .029),
-        ("sniper", 49, .073, .215, .59, .128),
-        ("lmg", 65, .046, .114, .51, .054),
-        ("dmr", 73, .050, .134, .68, .072),
+        ("ar", 88, .037, .081, .49, .043),
+        ("smg", 121, .021, .044, .58, .029),
+        ("sniper", 58, .068, .228, .47, .128),
+        ("lmg", 66, .048, .110, .35, .054),
+        ("dmr", 75, .049, .129, .44, .072),
         ("rocket", 46, .092, .171, .21, .090),
         ("sparrow", 82, .041, .136, .16, .112),
     ]:
         # Change the texture and timing across a burst without spending extra
         # mixer voices or replaying a single identical sample at high cadence.
-        variants = ("", "2", "3") if name in ("ar", "smg", "lmg") else ("",)
+        variants = ("", "2", "3") if name in ("ar", "smg", "lmg", "sniper") else ("",)
         for suffix in variants:
             c = Clip(name + suffix, .17 + 4 * air)
             pitch = hz * c.rng.uniform(.965, 1.035)
@@ -86,9 +158,17 @@ def pilot_shots(directory):
             c.layer(.012, .008, .48, 520 + pitch * 2, 70)
             # Two hard mechanical contacts, then a much darker wash.
             at = return_at * c.rng.uniform(.94, 1.06)
-            c.layer(at, .009, .86, noise=.62, attack=.0003)
-            c.layer(at + .002, .008, .21, 930 + pitch * 4)
-            c.layer(at + .011, .006, .58, noise=.37)
+            if name in ("rocket", "sparrow"):
+                c.layer(at, .009, .86, noise=.62, attack=.0003)
+                c.layer(at + .002, .008, .21, 930 + pitch * 4)
+                c.layer(at + .011, .006, .58, noise=.37)
+            else:
+                mechanism(c, at, .72)
+                c.layer(.008, body * .68, 2.35, noise=.14)
+                if name == "sniper":
+                    c.layer(.016, .012, 2.38, noise=.27)
+                    c.layer(.094, .152, 2.1, noise=.065, attack=.012)
+                    mechanism(c, .284, .51)
             c.layer(.018, air, 2.7, noise=.035, attack=.014)
             for delay, gain in ((.033, 1.15), (.078, .82), (.141, .53)):
                 c.layer(delay * c.rng.uniform(.9, 1.1), air * .64, gain,
@@ -153,15 +233,6 @@ def airspace(directory):
         c.layer(at, .127, gain, noise=.057, attack=.01)
     c.save(directory)
 
-    c = Clip("longbow", .88)
-    c.layer(0, .013, 2.48, noise=.87)
-    c.layer(.003, .054, 1.19, 91, 260)
-    c.layer(.002, .14, .51, 378, 3040)
-    c.layer(.012, .21, 1.71, noise=.052)
-    c.layer(.266, .074, .18, 770, -590)
-    c.layer(.341, .019, .94, noise=.51)
-    c.save(directory)
-
     # Acquisition rises, defender warnings fall. The urgent double chirp
     # remains distinct from both the sight toggle and the hit confirmation.
     for name, tones in [
@@ -182,11 +253,11 @@ def airspace(directory):
 
 def render(directory):
     directory.mkdir(parents=True, exist_ok=True)
+    walker_shots(directory)
     pilot_shots(directory)
     footsteps(directory)
     airspace(directory)
     for name, pitch, tail, grit in [
-        ("vector", 188, .048, .32), ("orion", 74, .078, .46), ("sledge", 46, .14, .23),
         ("dart", 72, .092, .39), ("incoming", 138, .08, .38),
     ]:
         c = Clip(name, .18 + 4 * tail)
@@ -257,13 +328,20 @@ def render(directory):
         c.layer(delay + .011, .016, .32, 1470)
     c.layer(.204, .061, 1.3, noise=.15, attack=.055)
     c.save(directory)
-    for name, base, delay in [("confirm", 1220, .014), ("advance", 512, .088)]:
-        c = Clip(name, delay * 6 + .08)
-        c.layer(0, .014, .6, noise=.73)
-        c.layer(0, delay, .43, base, 210)
-        c.layer(delay, delay * 1.7, .36, base * 1.5)
-        c.layer(delay, delay * 1.3, .16, base * 2)
-        c.save(directory)
+    # Brief dry double contact. Avoid a repeating pitched note in automatic fire.
+    c = Clip("confirm", .084)
+    c.layer(0, .006, 1.42, noise=.57, attack=.0003)
+    c.layer(.002, .009, .38, 696, 86)
+    c.layer(.012, .008, 1.41, noise=.28, attack=.0003)
+    c.layer(.012, .010, .31, 1045, 92)
+    c.save(directory)
+    base, delay = 512, .088
+    c = Clip("advance", delay * 6 + .08)
+    c.layer(0, .014, .6, noise=.73)
+    c.layer(0, delay, .43, base, 210)
+    c.layer(delay, delay * 1.7, .36, base * 1.5)
+    c.layer(delay, delay * 1.3, .16, base * 2)
+    c.save(directory)
 
 
 if __name__ == "__main__":

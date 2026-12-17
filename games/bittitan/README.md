@@ -79,6 +79,12 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 
 After six seconds without damage your armor starts to recover. Defeated enemies return after 90 seconds once living players are at least 45 metres from their post. Redeployment resets only your own loadout. The shared NPC kill count lasts for the session.
 
+### Ground Titan feedback
+
+Switch between cockpit and chase views with **V**. Each walker cycles through three primary reports. In the cockpit a second, quieter sound follows the mount as it moves. The five lights on the mount fill as the primary recovers. Lynx has a longer return stroke and a wider, brighter wake on Overcharge.
+
+A spark shows contact with an actor, including a deflection on armor. The short double tick and the hit marker indicate confirmed damage or a scored practice plate. Scenery throws dust and fragments. Slag shells keep their explosive impact.
+
 ### Flight and counterplay
 
 **Dart** takes off from the strip. Hold climb and throttle, then release climb to hold altitude. Cruise is 15 m/s, full throttle 48 m/s and brake 10 m/s. In Harbor the nose marker shows where the Sunbolt fires, even if the camera looks elsewhere. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds, refills in three seconds and briefly lifts the 370 m ceiling to 390 m. Dart's single flare recharges in five seconds.
