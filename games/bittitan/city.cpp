@@ -38,12 +38,30 @@ struct Block {
     birch::DrawList *draw;
     std::vector<Arena::Lamp> *lights{};
     birch::SectionMesh shape{};
-    void glow(Vec3 p, Vec3 normal, float w, float h, Color c, float radius = 0) {
+    using Kind = Arena::Lamp::Kind;
+    void glow(Vec3 p, Vec3 normal, float w, float h, Color c, Kind kind = Kind::panel) {
         if (lights)
-            lights->push_back({p, normal, c, w, h, radius});
+            lights->push_back({p, normal, c, w, h, 0, kind});
     }
-    void bulb(Vec3 p, Color c, float size, float radius = 0) {
-        glow(p, {}, size, size, c, radius);
+    void bulb(Vec3 p, Color c, float size, float radius = 0, Kind kind = Kind::bulb) {
+        if (lights)
+            lights->push_back({p, {}, c, size, size, radius, kind});
+    }
+    // Offices share a floor's light temperature. Groups of adjacent bays stay
+    // occupied together, with a few individual desk lights on quieter floors.
+    void window(Vec3 p, Vec3 normal, float w, float h, unsigned floor, unsigned bay) {
+        if (!lights)
+            return;
+        const unsigned row = hash(floor), room = hash(floor + bay * 17);
+        const bool busy = row % 5 < 2;
+        const bool suite = hash(floor + (bay / 3) * 73) % 10 < (busy ? 8U : 2U);
+        if (room % 10 >= (suite ? 8U : 1U))
+            return;
+        constexpr std::array palette{Color{1, .59F, .24F}, Color{1, .76F, .43F},
+                                     Color{1, .87F, .65F}, Color{.42F, .78F, 1},
+                                     Color{.69F, .88F, 1}};
+        const auto c = palette[((room % 7 == 0 ? room : row) >> 8) % palette.size()];
+        glow(p, normal, w, h, tint(c, .67F + .037F * ((room >> 16) % 10)), Kind::window);
     }
     void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color low, Color high, bool solid = false,
               bool visible = true) {
@@ -289,7 +307,8 @@ struct Facade {
                 continue;
             for (float s : {-1.F, 1.F})
                 b.glow(at(x + s * stride * .23F, 2.01F, .15F), normal, stride * .40F, 2.08F,
-                       seed % 2 ? Color{.38F, .73F, 1.F} : Color{1.F, .61F, .29F});
+                       seed % 2 ? Color{.38F, .73F, 1.F} : Color{1.F, .61F, .29F},
+                       Block::Kind::window);
         }
         const auto text =
             std::array{"PORT", "BOLT", "CAFE", "BANK", "TIDE", "CITY", "LIFT", "DOCK"};
@@ -315,17 +334,11 @@ struct Facade {
             for (int k = 0; k < bays; ++k) {
                 const auto n = hash(seed + f * 251 + k * 17);
                 const float x = (k - (bays - 1) * .5F) * step;
+                b.window(at(x, v + 1.98F, .19F), normal, step * (tower ? .84F : .55F),
+                         tower ? 2.35F : 2.12F, seed + f * 251, k);
                 if (tower && n % 5 > 1)
                     continue;
                 const bool lit = n % 13 == 0;
-                if (lit || n % 4 == 0) {
-                    constexpr std::array windows{Color{1, .63F, .24F}, Color{1, .82F, .49F},
-                                                 Color{.46F, .78F, 1}, Color{.94F, .97F, 1}};
-                    const auto lamp =
-                        tint(windows[(n >> 8) % windows.size()], .57F + .05F * ((n >> 14) % 9));
-                    b.glow(at(x, v + 1.98F, .19F), normal, step * (tower ? .84F : .55F),
-                           tower ? 2.35F : 2.12F, lamp);
-                }
                 const auto c = lit ? Color{1, .76F, .4F}
                                    : mix(glass, sky, (.18F + .42F * f / floors) + .028F * (n % 11));
                 if (tower) {
@@ -343,15 +356,18 @@ struct Facade {
         for (int s : {-1, 1}) {
             if (tower)
                 solid(s * (width * .5F - 1.F), y, 1.12F, height + .8F, .28F, .72F, frame);
-            if (tower && seed % 3 == 0)
+            if (tower && seed % 3 == 0) {
                 pane(s * (width * .5F - 1.F), y + .6F, .37F, height - .8F, .69F, accent, foam);
+                b.glow(at(s * (width * .5F - 1.F), y + height * .5F, .74F), normal, .37F,
+                       height - 1.2F, accent);
+            }
         }
     }
 };
 
 // Round offices share the arcaded base. Recessed equipment floors create
 // solid landing rings for grapples at regular intervals up the building.
-void rotunda(Block &b, Vec3 foot, float radius, int floors, Color accent) {
+void rotunda(Block &b, Vec3 foot, float radius, int floors, Color accent, unsigned seed) {
     constexpr int sides = 20;
     const float h = floors * 3.6F;
     b.drum(foot, radius, h, {.19F, .42F, .52F}, true, sides);
@@ -367,8 +383,22 @@ void rotunda(Block &b, Vec3 foot, float radius, int floors, Color accent) {
         const float a = 2.F * std::numbers::pi_v<float> * n / sides;
         auto rib = foot + Vec3{std::cos(a), 0, std::sin(a)} * radius;
         b.bar(rib, rib + up * h, n % 5 == 0 ? .92F : .31F, n % 5 == 0 ? foam : stone);
+        if (b.draw) {
+            constexpr float halfArc = std::numbers::pi_v<float> / sides;
+            const Vec3 face{std::cos(a + halfArc), 0, std::sin(a + halfArc)};
+            const float width = 2.F * radius * std::sin(halfArc);
+            const auto center = foot + face * (radius * std::cos(halfArc) + .09F);
+            for (int i = 0; i < floors; ++i) {
+                b.window(center + up * (i * 3.6F + 2.F), face, width - .56F, 2.14F, seed + i * 251,
+                         n);
+                if (i && i % 6 == 0)
+                    b.glow(center + face * 2.45F + up * (i * 3.6F + .51F), face, width + .72F, .4F,
+                           accent);
+            }
+        }
     }
     auto top = foot + up * h;
+    b.bulb(top + up * 20.65F, vermilion, 1.15F, 0, Block::Kind::beacon);
     b.drum(top, radius + 1, .88F, foam, true, sides);
     b.drum(top + up * .88F, radius * .7F, 4, glass, true, sides);
     b.drum(top + up * 4.88F, radius * .81F, .74F, accent, true, sides);
@@ -390,6 +420,7 @@ void gardens(Block &b, Vec3 origin, float w, float d, int floors, unsigned seed)
             Facade face{b, origin + normal * (depth * .5F), normal, span};
             face.grid(seed + tier, count, 0, chalk, mint, true);
             face.solid(0, count * 3.6F - .24F, span, .27F, .33F, .68F, mint);
+            b.glow(face.at(0, count * 3.6F - .12F, .72F), normal, span, .27F, mint);
         }
         b.box(origin.x, top, origin.z, w + 1, .72F, d + 1, chalk, true);
         for (int side : {-1, 1}) {
@@ -440,7 +471,7 @@ void building(Block &b, float x, float z, float w, float d, int floors, unsigned
         store.shop(shopSeed++, accent, false);
     }
     if (style == Crown::round)
-        return rotunda(b, {x, base, z}, std::min(W, D) * .5F, floors, accent);
+        return rotunda(b, {x, base, z}, std::min(W, D) * .5F, floors, accent, seed);
     if (style == Crown::garden)
         return gardens(b, {x, base, z}, W, D, floors, seed);
     b.box(x, base, z, W, roof - base, D, tower ? iron : frame, true);
@@ -495,7 +526,7 @@ void building(Block &b, float x, float z, float w, float d, int floors, unsigned
                 const float at = x + W * .18F * sign;
                 b.box(at, deck + h, z, 1.1F, h, 1.1F, iron, true);
                 b.box(at, deck + 2 * h, z, 1.3F, 1.1F, 1.3F, vermilion);
-                b.bulb({at, deck + 2 * h + 1.22F, z}, vermilion, 1.65F, 7.F);
+                b.bulb({at, deck + 2 * h + 1.22F, z}, vermilion, 1.65F, 7.F, Block::Kind::beacon);
             }
         } else if (seed % 3 == 0) {
             b.drum({x, deck, z - D * .22F}, 6, .45F, coal, true);
@@ -685,7 +716,8 @@ void road(Block &b, float x, float z, int ix, int iz) {
                 b.bar({a, 8.6F, az}, {a - sign * 2.9F, 9.4F, az}, .16F, iron);
                 b.box(a - sign * 3.35F, 9.15F, az, 1.85F, .24F, .44F, foam);
                 b.bulb({a - sign * 3.35F, 9.06F, az},
-                       ix == -1 ? Color{.49F, .86F, 1.F} : Color{1, .74F, .39F}, .89F, 18.F);
+                       ix == -1 ? Color{.49F, .86F, 1.F} : Color{1, .74F, .39F}, .89F, 18.F,
+                       Block::Kind::street);
             }
             if ((ix == 0 || ix == -1) && iz >= -2 && iz <= 1) {
                 // District banners and pedestrian information at the street corners.

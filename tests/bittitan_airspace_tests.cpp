@@ -55,7 +55,64 @@ static void multiplayer(Arena &arena) {
         expect(client->view.drones().size() == Drone::capacity && client->publicBytes <= 4096 &&
                    client->privateBytes <= 4096,
                "airspace payload bounds");
+
+    // Compare the rendered preview, local prediction and acknowledged pose.
+    // Delay polling and batch several deltas to exercise both replay paths.
+    auto &pilot = *clients[3];
+    const auto &jet = pilot.view.player();
+    for (int i = 0; i < 120; ++i) {
+        pilot.send({.forward = 1, .lift = 1});
+        run(1);
+    }
+    expect(!jet.flight.grounded && jet.armor > 0, "Dart takeoff before aim check");
+    const auto start = jet.yaw;
+    for (int i = 0; i < 6; ++i) {
+        const Input input{.yawDelta = .012F, .pitchDelta = -.006F, .focus = true};
+        const float before = jet.yaw;
+        const auto preview = pilot.view.camera(input);
+        expect(jet.yaw == before, "rendering consumed mouse movement");
+        pilot.send(input);
+        const auto sent = pilot.view.camera();
+        expect(length((preview.target - preview.eye) - (sent.target - sent.eye)) < .0001F,
+               "Dart view jumped on send");
+        if (i % 3 == 2)
+            run(1);
+    }
+    run(12);
+    expect(std::abs(flight::wrap(jet.yaw - start + .072F)) < .0001F,
+           "Dart view jumped on acknowledgement");
+    pilot.send({.pitchDelta = 2.F});
+    const float predicted = jet.pitch;
+    run(6);
+    expect(std::abs(predicted - jet.pitch) < .0001F && std::abs(jet.pitch - 1.03F) < .0001F,
+           "Dart pitch limit differs between client and host");
+    std::cout << "PASS mouse preview, batched flight input, acknowledgement and pitch limit\n";
     std::cout << "PASS five guests, seven deployments and full named snapshots\n";
+
+    // Hold one airborne client's polls for a third of a second of game time.
+    // TCP can deliver more than a receive buffer of valid snapshots at once.
+    const auto delayedPoll = [&](BasinClient &flier) {
+        expect(!flier.view.player().flight.grounded, "expected airborne client");
+        const int before = host.world().tick();
+        constexpr int delay = 20;
+        for (int i = 0; i < delay; ++i) {
+            host.pump();
+            host.pump();
+            for (auto &client : clients)
+                if (client.get() != &flier)
+                    client->poll();
+        }
+        expect(clients[1]->view.tick() > before, "active peer stalled during delayed poll");
+        run(12);
+        expect(host.online() == clients.size() && flier.view.tick() >= before + delay,
+               "delayed client did not catch up");
+        flier.send({}, static_cast<int>(Chassis::pilot));
+        run(12);
+        expect(flier.view.player().chassis == Chassis::pilot, "input lost after delayed poll");
+    };
+    delayedPoll(pilot);
+    delayedPoll(*clients[0]);
+    std::cout << "PASS delayed Dart and Goliath caught up and deployed without reconnecting\n";
 }
 
 bool airspace_checks() {
@@ -72,6 +129,158 @@ bool airspace_checks() {
         game.add_member(seat);
         return slot;
     };
+    for (const auto chassis : {Chassis::aircraft, Chassis::goliath}) {
+        auto &slot = deploy(1, chassis);
+        auto &p = slot.player;
+        const auto spawn = p.feet;
+        const auto original = slot.entity;
+        // Fly west from the open boulevard into the downtown tower.
+        p.flight.position = {0, 72, -Arena::spacing - 44.F};
+        p.feet = p.flight.position - Vec3{0, 1.1F, 0};
+        p.cruiseHeight = p.flight.position.y;
+        p.cruiseSpeed = frame(chassis).speed;
+        p.flight.velocity = {-p.cruiseSpeed, 0, 0};
+        p.flight.grounded = false;
+        p.flight.heading = p.yaw = -flight::halfPi;
+        if (chassis == Chassis::goliath)
+            p.shieldTicks = 180;
+        bool warned = false;
+        for (int t = 0; t < 180 && p.armor > 0; ++t) {
+            slot.input.forward = 1;
+            game.step_basin();
+            warned |= p.collisionWarning;
+        }
+        expect(warned && p.crashed && p.armor == 0 && p.shields.charge == 0 &&
+                   p.wreckTicks == Player::wreckDuration && p.velocity == Vec3{} &&
+                   game.deaths().size() == 1 && game.deaths().front().explosion &&
+                   game.deaths().front().feet == p.feet && !p.points,
+               "building impact must warn and explode once, even through Skyshield");
+        const auto wreck = p.feet;
+        slot.deployment = static_cast<int>(chassis);
+        for (int t = 0; t < Player::wreckDuration + 20; ++t) {
+            slot.input = {.forward = 1, .fire = true, .jump = true};
+            game.step_basin();
+        }
+        expect(!p.wreckTicks && p.feet == wreck && p.armor == 0 && slot.entity == original &&
+                   game.deaths().empty() && game.projectiles().empty() && game.tracers().empty(),
+               "destroyed aircraft flew, fired or automatically respawned");
+        slot.input = {};
+        slot.deployment = static_cast<int>(chassis);
+        game.step_basin();
+        expect(slot.entity != original && p.armor == frame(chassis).armor && !p.crashed &&
+                   !p.wreckTicks && length(p.feet - spawn) < 1.F,
+               "aircraft failed to redeploy at its original entry");
+        const auto &profile = chassis == Chassis::aircraft ? flight::dart : flight::goliath;
+        const auto approach = [&](Vec3 position, float vertical) {
+            p.flight.position = position;
+            p.feet = position - Vec3{0, 1.1F, 0};
+            p.cruiseHeight = position.y;
+            p.flight.grounded = false;
+            p.flight.velocity = {0, vertical, -frame(chassis).speed};
+            p.flight.heading = p.flight.pitch = p.flight.bank = 0;
+        };
+        approach({0, profile.deckClearance + .5F, 32}, -2.F);
+        for (int i = 0; i < 30 && !p.flight.grounded; ++i) {
+            slot.input.lift = -1.F;
+            game.step_basin();
+        }
+        expect(p.flight.grounded && !p.crashed && p.armor == frame(chassis).armor,
+               "ordinary Harbor touchdown counted as a crash");
+        const Vec3 edge{0, 330, -Arena::extent + profile.wingClearance + .01F};
+        approach(edge, 0);
+        slot.input = {};
+        game.step_basin();
+        expect(p.flight.position == edge && p.flight.heading != 0 && !p.crashed &&
+                   p.armor == frame(chassis).armor,
+               "map edge should turn the aircraft instead of destroying it");
+    }
+    std::cout << "PASS Dart and Goliath crash, wreck and explicit redeploy\n";
+    game.restart(Chassis::medium);
+    const auto shooter = deploy(2, Chassis::pilot).entity;
+    for (const auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx,
+                               Chassis::aircraft, Chassis::goliath}) {
+        auto &unit = deploy(1, chassis);
+        auto &p = unit.player;
+        const auto &spec = frame(chassis);
+        p.feet = {0, 275, 0};
+        p.flight = {.position = p.feet + Vec3{0, 1.1F, 0},
+                    .heading = .9F,
+                    .pitch = .31F,
+                    .bank = -.77F,
+                    .grounded = false};
+        const auto axes = birch::flight_frame(p.flight);
+        const bool air = is_aircraft(chassis);
+        const Vec3 up = air ? axes.up : Vec3{0, 1, 0};
+        const auto cab =
+            air ? p.flight.position + axes.forward * (chassis == Chassis::goliath ? 7.5F : 1.18F)
+                : p.feet + up * (spec.height * .8F);
+        const auto top = game.trace(cab + up * 6, cab, true, 0, shooter);
+        const auto base = air ? p.flight.position : p.feet + up * (spec.height * .3F);
+        const auto hull = game.trace(base - up * 6, base, true, 0, shooter);
+        expect(top.entity == unit.entity && hull.entity == unit.entity && top.region &&
+                   hull.region && top.region != hull.region,
+               "cab and hull must follow the deployed vehicle");
+        const float charge = p.shields.charge;
+        expect(game.hurt_member(unit, shooter, 10, top.region) == HitKind::shield &&
+                   p.shields.charge == charge - 10 && !unit.cues.shieldBreak,
+               "canopy bonus applied before shield break");
+        expect(game.hurt_member(unit, shooter, p.shields.charge + 20, top.region) == HitKind::titan &&
+                   p.armor == spec.armor - charge - 30 && unit.cues.shieldBreak,
+               "canopy bonus must apply only to exposed health");
+    }
+    std::cout << "PASS cab and canopy damage through rechargeable shields\n";
+    game.restart(Chassis::medium);
+    // Exercise the actual host timers in a quiet Harbor, including the tick on
+    // which each defense returns. A gunship retains its old repair schedule.
+    auto &fighter = deploy(1, Chassis::aircraft);
+    auto &attacker = deploy(2, Chassis::goliath);
+    game.hurt_member(fighter, attacker.entity, 200.F);
+    game.hurt_member(attacker, fighter.entity, 200.F);
+    const float damaged = fighter.player.armor;
+    fighter.input.ability[1] = true;
+    game.step_basin();
+    expect(fighter.player.flareTicks && fighter.player.cooldown[2] == 600 &&
+               fighter.player.lastDamage == 200 &&
+               fighter.player.damageFlash == Player::airHitDuration - 1,
+           "Dart flare recharge or damage feedback");
+    for (int i = 1; i < 600; ++i) {
+        fighter.input.ability[1] = true;
+        game.step_basin();
+    }
+    expect(!fighter.player.flareTicks && fighter.player.cooldown[2] == 1 &&
+               attacker.player.armor == frame(Chassis::goliath).armor,
+           "early Dart flare or changed gunship repair");
+    fighter.input.ability[1] = true;
+    game.step_basin();
+    expect(fighter.player.flareTicks == Player::flareDuration, "late Dart flare");
+    for (int i = 601; i < 720; ++i)
+        game.step_basin();
+    expect(fighter.player.armor == damaged, "Dart repaired too soon");
+    for (int i = 0; i < 60; ++i)
+        game.step_basin();
+    expect(std::abs(fighter.player.armor - damaged - frame(Chassis::aircraft).armor / 20.F) < .01F,
+           "Dart repair rate");
+    const auto breaks = [&] {
+        return std::ranges::count(game.bursts_, Contact::shieldBreak, &Burst::contact);
+    };
+    game.hurt_member(fighter, attacker.entity, fighter.player.shields.charge + 30.F);
+    game.hurt_member(fighter, attacker.entity, 10.F);
+    expect(breaks() == 1 && fighter.player.shields.charge == 0 &&
+               fighter.player.breakFlash == Burst::breakTicks && fighter.player.armor == 646.F,
+           "shield overflow must damage health and shatter exactly once");
+    for (int i = 0; i < 1100; ++i)
+        game.step_basin();
+    expect(!breaks() && !fighter.player.breakFlash && fighter.player.armor == 940.F &&
+               fighter.player.shields.charge == 294.F,
+           "Dart should regenerate only shields");
+    game.hurt_member(fighter, attacker.entity, 294.F);
+    expect(breaks() == 1 && fighter.player.armor == 646.F, "exact depletion after recharge");
+    deploy(1, Chassis::pilot);
+    game.hurt_member(fighter, attacker.entity, 45.F);
+    expect(breaks() == 1 && !fighter.player.breakFlash && fighter.player.shields.charge == 0.F,
+           "pilot inherited Titan shield");
+    std::cout << "PASS shield overflow, recharge, repeated depletion and pilot deployment\n";
+    game.restart(Chassis::medium);
     auto &gunner = deploy(1, Chassis::goliath);
     gunner.player.callsign = "Cloud";
     gunner.input = {.lurch = true, .ability = {true}, .nightVision = true};
@@ -122,7 +331,7 @@ bool airspace_checks() {
         ++ticks;
     }
     expect(ticks >= 56 && ticks <= 59, "Colossus side shot timing");
-    expect(victim.player.armor == 0 && nearby.player.armor > 0 &&
+    expect(victim.player.armor == 0 && victim.player.breakFlash && nearby.player.armor > 0 &&
                nearby.player.armor < frame(Chassis::medium).armor,
            "Colossus direct vs splash");
     expect(victim.player.killCamTicks == 210 && victim.player.killGun == 2 &&
@@ -139,12 +348,32 @@ bool airspace_checks() {
         expect(victim.player.killCamTicks && victim.player.killGun == gun, "gunship death view");
     }
 
+    deploy(2, Chassis::goliath);
+    victim.player.shieldTicks = 100;
+    game.exchange(gunner);
+    game.splash(victim.player.feet, big, victim.entity);
+    game.exchange(gunner);
+    expect(!victim.player.shieldTicks && victim.player.breakFlash == Burst::breakTicks &&
+               victim.player.armor == frame(Chassis::goliath).armor &&
+               victim.player.shields.charge == 735.F,
+           "a Colossus should break Skyshield without damaging passive shields");
     for (auto chassis : {Chassis::aircraft, Chassis::goliath}) {
         deploy(2, chassis);
         game.exchange(gunner);
         game.splash(victim.player.feet, big, victim.entity);
         game.exchange(gunner);
-        expect(victim.player.armor == 0 && victim.player.killGun == 2, "air Titan direct hit");
+        expect(victim.player.armor == 0 && victim.player.killGun == 2 && !victim.player.crashed &&
+                   victim.player.wreckTicks == Player::wreckDuration &&
+                   game.deaths().back().explosion,
+               "air Titan direct hit");
+        const auto wreck = victim.player.feet;
+        for (int t = 0; t < 225; ++t) {
+            victim.input = {.forward = 1, .fire = true};
+            game.step_basin();
+        }
+        expect(victim.player.armor == 0 && !victim.player.killCamTicks &&
+                   victim.player.feet == wreck && victim.player.velocity == Vec3{},
+               "combat kill revived an aircraft after its kill camera");
     }
     deploy(1, Chassis::goliath);
     const auto trade = [&](Chassis walker, int index, bool direct) {
@@ -199,9 +428,9 @@ bool airspace_checks() {
                "walker vs high Goliath");
 
     // A new lifetime must not inherit a lock. Goliath at altitude is still
-    // eligible for both Lynx and Sparrow. The pilot must acquire before firing.
+    // eligible for Dart, Lynx and Sparrow. The pilot must acquire before firing.
     game.remove_member(3);
-    for (auto chassis : {Chassis::pilot, Chassis::lynx}) {
+    for (auto chassis : {Chassis::pilot, Chassis::lynx, Chassis::aircraft}) {
         deploy(1, Chassis::goliath);
         deploy(2, chassis);
         game.exchange(victim);
@@ -215,6 +444,11 @@ bool airspace_checks() {
         }
         ship.flight.position = {0, flight::goliath.ceiling, -72};
         ship.feet = ship.flight.position - Vec3{0, 1.1F, 0};
+        if (chassis == Chassis::aircraft) {
+            p.flight.position = {0, flight::dart.ceiling, 32};
+            p.flight.grounded = false;
+            p.flight.pitch = std::atan2(ship.flight.position.y - p.flight.position.y, 104.F);
+        }
         auto delta = ship.flight.position - game.camera().eye;
         p.pitch = std::atan2(delta.y, -delta.z);
         for (int i = 0; i < Player::lockTime; ++i)

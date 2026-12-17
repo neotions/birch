@@ -9,6 +9,32 @@ void brackets(DrawList &d, float x, float y, float r, Color color) {
         }
 }
 
+// Fade inwards from the canopy edges. Keep the flight path, optics and all
+// instruments unobscured, including while looking through the side camera.
+void flight_damage_overlay(DrawList &d, float w, float h, const Player &p, int tick) {
+    const bool critical = p.hull_fraction() <= .25F;
+    if (!p.damageFlash && !critical)
+        return;
+    const float hit = float(p.damageFlash) / Player::airHitDuration;
+    const float pulse = critical ? .18F + .06F * std::sin(tick * .12F) : 0.F;
+    auto edge = p.damageFlash && p.shields.charge > 0.F ? shieldInk : Color{1.F, .13F, .04F, 1};
+    edge.a = std::max(pulse, hit * .73F);
+    Color clear = edge;
+    clear.a = 0;
+    const float depth = h * (.10F + .09F * hit);
+    const std::array<Vec3, 4> outer{{{}, {w, 0, 0}, {w, h, 0}, {0, h, 0}}};
+    const std::array<Vec3, 4> inner{{{depth, depth, 0},
+                                     {w - depth, depth, 0},
+                                     {w - depth, h - depth, 0},
+                                     {depth, h - depth, 0}}};
+    for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        const DrawVertex a{outer[i], {0, 0, 1}, edge}, b{outer[j], {0, 0, 1}, edge};
+        const DrawVertex c{inner[j], {0, 0, 1}, clear}, e{inner[i], {0, 0, 1}, clear};
+        d.vertices.insert(d.vertices.end(), {a, b, c, a, c, e});
+    }
+}
+
 void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &keys,
               const birch::CameraView &view) {
     const auto &p = game.player();
@@ -34,7 +60,7 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
                     p.warning == 2 ? signal[2] : signal[5]);
     }
     if (p.markedTicks)
-        caption_box(cx, 103, "WASP MARK    " + decimal_tenth(p.markedTicks), signal[5]);
+        caption_box(cx, 103, "LOCUST MARK    " + decimal_tenth(p.markedTicks), signal[5]);
     if (p.lockTicks) {
         if (auto at = project(p.lockPoint)) {
             float ratio = float(p.lockTicks) / Player::lockTime;
@@ -61,6 +87,29 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
                 }
         }
     }
+    if (is_aircraft(p.chassis)) {
+        constexpr Color red{1.F, .34F, .21F, 1};
+        if (p.collisionWarning) {
+            caption_box(cx, cy - 147.F, "COLLISION AHEAD", red);
+            const auto margin = d.text_width("COLLISION AHEAD", 1.65F) * .5F + 15.F;
+            for (float side : {-1.F, 1.F}) {
+                const float x = cx + margin * side;
+                tri(d, {x, cy - 135.F, 0}, {x + side * 10, cy - 143.F, 0},
+                    {x + side * 10, cy - 127.F, 0}, red);
+            }
+        }
+        if (p.damageFlash && !p.breakFlash) {
+            const bool shield = p.shields.charge > 0.F;
+            const auto label = shield ? "SHIELD HIT    -" : "HULL HIT    -";
+            caption_box(cx, cy - 100.F, label + std::to_string(p.lastDamage),
+                        shield ? shieldInk : red);
+        } else if (!p.breakFlash && p.hull_fraction() <= .25F) {
+            caption_box(cx, cy - 100.F,
+                        "HULL CRITICAL    " +
+                            std::to_string(int(std::ceil(100.F * p.hull_fraction()))) + "%",
+                        red);
+        }
+    }
     if (!game.basin())
         return;
     const auto &relay = game.relay();
@@ -68,7 +117,7 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
         auto text = relay.active() ? "Protected crossing    " + decimal_tenth(relay.active_ticks())
                     : relay.remaining ? "Relay    " + decimal_tenth(relay.remaining)
                                       : "Cross the lit plate for cover";
-        caption_box(cx, h - 126, text, relay.remaining && !relay.active() ? muted : signal[0]);
+        caption_box(cx, h - 176, text, relay.remaining && !relay.active() ? muted : signal[0]);
     }
     if (!is_aircraft(p.chassis))
         return;
@@ -101,19 +150,17 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
     if (p.orbitBlocked)
         caption_box(cx, cy + 90, "Orbit blocked    /    Check altitude and route", signal[2]);
     else if (!p.orbit)
-        caption_box(cx, h - 99, keys.slots[2] + "   Orbit above 90 m", muted);
+        caption_box(cx, h - 140, keys.slots[2] + "   Orbit above 90 m", muted);
     else {
         const char *tracking = p.tracking == 1 ? "POINT HOLD" : p.tracking == 2 ? "TRACK" : "FREE";
-        caption_box(cx, h - 99,
+        caption_box(cx, h - 140,
                     std::string(p.orbitSide > 0 ? "RIGHT" : "LEFT") + "    /    " + tracking +
                         "    /    " + keys.track + (p.tracking ? "  Clear    " : "  Pin    ") +
                         keys.cycleTarget + "  Next",
                     signal[0]);
         float angle = flight::wrap(p.yaw - p.flight.heading - p.orbitSide * flight::halfPi);
-        d.rect(cx - 80, h - 112, 160, 2, muted);
-        d.rect(cx - 2 - 70 * angle, h - 115, 4, 8, std::abs(angle) > 1.1F ? signal[2] : signal[0]);
-        if (p.selected == 2 && p.pitch <= flight::colossusPitchMin + .001F)
-            caption_box(cx, cy - 82, "COLOSSUS    /    60 DEG LIMIT", signal[5]);
+        d.rect(cx - 80, h - 153, 160, 2, muted);
+        d.rect(cx - 2 - 70 * angle, h - 156, 4, 8, std::abs(angle) > 1.1F ? signal[2] : signal[0]);
         if (p.tracking)
             caption_box(cx, cy + 58,
                         std::to_string(std::lround(length(p.lockPoint - view.eye))) + " m", paper);
@@ -149,7 +196,8 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
     }
 }
 
-void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float top, float x) {
+void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float ammoTop, float x,
+                   float top) {
     const float left = 14;
     birch::ui::hud_card(d, left, top - 76, 197, 73);
     const int active = p.thermalTicks;
@@ -170,6 +218,7 @@ void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float top,
                    step < progress * 16 ? signal[5] : iron);
         }
     }
+    top = ammoTop;
     const auto selected = p.selected;
     caption(d, x + 11, top + 7, gunship_gun(selected).name, 1.85F);
     caption(d, x + 139, top + 8, keys.aim + "  " + std::to_string(2 + 2 * selected) + "x", 1.62F,

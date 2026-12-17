@@ -17,7 +17,7 @@ type runtimeConfig struct{ headed, log, trace bool }
 
 func (c runtimeConfig) active() bool { return c.headed || c.log || c.trace }
 
-// Only numeric campaign aggregates leave the private protocol. Never format
+// Only counters and allowlisted labels leave the private protocol. Never format
 // account pipe lines, session tickets, profile data, or player-supplied text.
 type runtimeSample struct {
 	Time      time.Time `json:"utc"`
@@ -41,6 +41,8 @@ type runtimeSample struct {
 	Confirm   uint64    `json:"confirm_p99_us"`
 	Saves     uint64    `json:"saves"`
 	Dropped   uint64    `json:"dropped"`
+
+	Transport *transportRecord `json:"transport,omitempty"`
 }
 
 func parseRuntime(payload string) (runtimeSample, bool) {
@@ -229,6 +231,10 @@ func startRecorder(options runtimeConfig, root string) (*runtimeRecorder, error)
 			return nil, errors.New("Cannot open private runtime/server.log.")
 		}
 		r.log = newRuntimeSink(func(v runtimeSample) error {
+			if v.Transport != nil {
+				_, err := fmt.Fprintf(f, "%s transport %s\n", v.Time.Format(time.RFC3339Nano), v.Transport)
+				return err
+			}
 			_, err := fmt.Fprintf(f, runtimeLogFormat+"\n", v.Time.Format(time.RFC3339), v.Event, v.Ticks, v.Online, v.Brook, v.Cave, v.Hunt, v.Attempt, v.Openings, v.Phase, v.Complete, v.P95, v.P99, v.Queue, v.Rejected, v.Saves, v.Dropped)
 			return err
 		}, func() { _ = f.Close() })
@@ -240,7 +246,17 @@ func startRecorder(options runtimeConfig, root string) (*runtimeRecorder, error)
 			return nil, errors.New("Cannot open private runtime/trace.jsonl.")
 		}
 		enc := json.NewEncoder(f)
-		r.trace = newRuntimeSink(func(v runtimeSample) error { return enc.Encode(v) }, func() { _ = f.Close() })
+		r.trace = newRuntimeSink(func(v runtimeSample) error {
+			if v.Transport != nil {
+				// This is not a heartbeat. Don't imply that the host has zero players.
+				return enc.Encode(struct {
+					Time      time.Time        `json:"utc"`
+					Event     string           `json:"event"`
+					Transport *transportRecord `json:"transport"`
+				}{v.Time, v.Event, v.Transport})
+			}
+			return enc.Encode(v)
+		}, func() { _ = f.Close() })
 	}
 	if options.headed {
 		if err := r.attach(); err != nil {

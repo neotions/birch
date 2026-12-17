@@ -22,9 +22,11 @@ class Arena {
     // Flat facade lights have a normal. Bulbs face the viewer and can
     // illuminate nearby surfaces through Birch's world-space light slots.
     struct Lamp {
+        enum class Kind { panel, window, bulb, street, beacon };
         birch::Vec3 center, normal;
         birch::Color color;
         float width, height, radius;
+        Kind kind;
     };
     std::span<const Lamp> lamps() const {
         return lamps_;

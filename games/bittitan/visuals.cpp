@@ -6,6 +6,7 @@
 #include "birch/ui_components.hpp"
 #include "birch/ui_style.hpp"
 #include "birch/vision.hpp"
+#include "birch/world_glow.hpp"
 #include "game.hpp"
 #include "harbor_flight.hpp"
 
@@ -26,6 +27,7 @@ constexpr Color iron{.19F, .23F, .25F, 1}, rubber{.085F, .11F, .12F, 1}, steel{.
 constexpr Color bone{.57F, .56F, .50F, 1}, visor{.73F, .87F, .80F, 1};
 constexpr Color paper = birch::ui::ValueStyle{}.value, muted = birch::ui::ValueStyle{}.label;
 constexpr Color inset = birch::ui::panelInset;
+constexpr Color healthInk{.81F, .38F, .32F, 1.F}, shieldInk{.23F, .84F, 1.F, 1.F};
 constexpr std::array<Color, deploymentCount> paint{{{.24F, .32F, .32F, 1},
                                                     {.42F, .36F, .28F, 1},
                                                     {.32F, .33F, .32F, 1},
@@ -422,7 +424,18 @@ void airframe(DrawList &d, const birch::FlightState &flight) {
     }
     orient_airframe(d, first, flight);
 }
-void projectile(DrawList &d, const Projectile &shot) {
+// A minimum screen radius keeps distant rounds readable. The upper bound keeps a
+// just-fired round from filling a zoomed sight. Neither affects the host sweep.
+void shot_glow(DrawList &scene, DrawList &alpha, const birch::CameraView &camera, Vec3 at,
+               Color tint, float size, float minHeight) {
+    const float radius = birch::glow_radius(camera, at, size * 4.F, minHeight, .05F);
+    if (radius > 0.F)
+        birch::draw_world_glow(scene, alpha, at, tint, camera.eye,
+                               {std::min(size, radius * .36F), radius, 1.8F});
+}
+
+void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
+                const Projectile &shot) {
     const auto axis = normalized(shot.velocity);
     const bool small = shot.kind == ProjectileKind::pulse;
     if (shot.effect == ShotKind::colossus) {
@@ -430,13 +443,22 @@ void projectile(DrawList &d, const Projectile &shot) {
         // its path. Keep the tail shorter than the first frame of travel.
         strut(d, shot.position - axis * 7.F, shot.position, .14F, .14F, shot.color, true);
         strut(d, shot.position - axis * 2.6F, shot.position, .24F, .24F, paper, true);
+        shot_glow(d, alpha, camera, shot.position, shot.color, .72F, .026F);
         return;
     }
     if (shot.effect == ShotKind::hammer) {
         constexpr float size = .55F;
         strut(d, shot.position - axis * (size * 6.F), shot.position, size * .64F, size * .64F,
               shot.color, true);
-        brick(d, shot.position, {size, size, size}, paper, true);
+        shot_glow(d, alpha, camera, shot.position, shot.color, size, .019F);
+        return;
+    }
+    if (shot.kind == ProjectileKind::rocket || shot.kind == ProjectileKind::heavyRound) {
+        const auto exhaust = shot.position - axis * shot.size;
+        brick(d, shot.position, {shot.size, shot.size, shot.size}, iron);
+        strut(d, exhaust - axis * (shot.size * 4.F), shot.position, shot.size * .46F,
+              shot.size * .46F, shot.color, true);
+        shot_glow(d, alpha, camera, exhaust, shot.color, shot.size, .021F);
         return;
     }
     strut(d, shot.position - axis * (small ? 1.19F : 1.52F), shot.position, shot.size * .63F,
@@ -492,8 +514,9 @@ void sonic_wave(DrawList &alpha, const Player &p, const birch::FlightFrame &axes
 
 void flying_aircraft(DrawList &scene, DrawList &alpha, const Player &p,
                      const birch::CameraView &camera, int tick) {
+    aircraft_damage(alpha, p, tick);
     if (p.chassis == Chassis::goliath) {
-        gunship(scene, p.flight, tick, p.armor / frame(p.chassis).armor);
+        gunship(scene, p.flight, tick, p.hull_fraction());
         gunship_effects(scene, alpha, p, tick);
         return;
     }
@@ -566,6 +589,69 @@ struct WalkerKick {
     float slide{}, mount{}, flash{};
 };
 
+float muzzle_gain(int ticks) {
+    constexpr std::array gains{0.F, .26F, .55F, .78F, .92F, 1.F, 1.F};
+    return gains[std::clamp(ticks, 0, 6)];
+}
+// Recover the stroke from the accepted shot on both the host and the client.
+// The SMG has a shorter cycle but still starts with a full-strength flash.
+float pilot_stroke(const Player &p) {
+    if (!p.muzzleFlash || p.equipTicks || p.armor <= 0)
+        return 0.F;
+    const int ticks = std::min(6, pilot_gun(p.selected).shot.cooldownTicks - 1);
+    const float t = std::clamp(float(p.muzzleFlash) / ticks, 0.F, 1.F);
+    return t * t;
+}
+Color muzzle_tint(Chassis chassis) {
+    return chassis == Chassis::lynx ? Color{.67F, .34F, 1.F, 1.F} : Color{1.F, .41F, .06F, 1.F};
+}
+
+// Follow the rendered barrel. The simulation can shorten a shot's starting
+// offset against cover, which should never move the flash inside the chassis.
+void world_barrel(DrawList &scene, DrawList &alpha, const birch::CameraView &camera,
+                  Chassis chassis, int ticks, Vec3 feet, float yaw, float pitch, float recoil,
+                  const Player *player = nullptr) {
+    if (!ticks)
+        return;
+    const float gain = muzzle_gain(ticks);
+    const Vec3 right{-std::cos(yaw), 0, -std::sin(yaw)};
+    Vec3 direction{std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+                   -std::cos(yaw) * std::cos(pitch)};
+    Vec3 port;
+    float size = 1.F;
+    if (chassis == Chassis::pilot) {
+        const auto y = player ? 1.24F - player->traversal.stance * .64F : 1.33F;
+        port = feet + Vec3{0, y, 0} + right * .14F + cross(Vec3{0, 1, 0}, right) * -.74F;
+        size = .39F;
+    } else if (player && is_aircraft(chassis)) {
+        if (player->orbit)
+            port = flight::side_mount(*player);
+        else {
+            direction = birch::flight_frame(player->flight).forward;
+            port = player->flight.position + direction * (chassis == Chassis::goliath ? 9.3F : 4.F);
+        }
+    } else {
+        const auto scale = frame(chassis).height / 3.33F;
+        const Vec3 mount = chassis == Chassis::heavy   ? Vec3{.5F, 2.98F, 1.65F}
+                           : chassis == Chassis::lynx  ? Vec3{.82F, 2.84F, 3.F}
+                           : chassis == Chassis::light ? Vec3{.73F, 2.24F, 1.475F}
+                                                       : Vec3{.91F, 2.15F, 1.475F};
+        port = feet +
+               (right * mount.x + Vec3{0, mount.y, 0} + direction * (mount.z - 1.28F * recoil)) *
+                   scale;
+        if (player)
+            port = port - right * player->gait.shift - Vec3{0, player->gait.compression, 0};
+        size = chassis == Chassis::light ? .78F : 1.22F;
+    }
+    const auto radius = birch::glow_radius(camera, port, size * 2.2F, .015F, .115F);
+    if (radius <= 0)
+        return;
+    const auto tip = port + direction * (size * gain);
+    strut(scene, port, tip, size * gain * .23F, size * gain * .23F, paper, true);
+    birch::draw_world_glow(scene, alpha, lerp(port, tip, .37F), muzzle_tint(chassis), camera.eye,
+                           {0.F, radius, 2.35F}, gain);
+}
+
 WalkerKick walker_kick(const Player &p) {
     const int age = p.walker_shot_age();
     if (age < 0)
@@ -582,7 +668,7 @@ WalkerKick walker_kick(const Player &p) {
     // settles while the carriage runs forward into the return contact.
     const float slide = 1.F - t * t * (3.F - 2.F * t);
     const float lag = std::min(1.F, t * 5.F) * (1.F - t) * (1.F - t);
-    return {stroke * slide, stroke * lag, std::max(0.F, 1.F - float(age) / (light ? 2.F : 3.F))};
+    return {stroke * slide, stroke * lag, muzzle_gain(p.muzzleFlash)};
 }
 
 void contact_debris(DrawList &d, DrawList &alpha, Vec3 eye, const Burst &b) {
@@ -624,8 +710,66 @@ void contact_debris(DrawList &d, DrawList &alpha, Vec3 eye, const Burst &b) {
     }
 }
 
+// The shell starts closed. Each face peels away from its neighbours, tumbles
+// around a tangent and falls. All clients sample the same committed burst age.
+void shatter_shield(DrawList &d, DrawList &alpha, Vec3 eye, const Burst &b) {
+    const float r = b.radius;
+    if (lengthSquared(eye - b.position) < r * r * 1.1F)
+        return; // Inside the shell, use the cockpit fracture instead.
+    const float fade = float(b.life) / b.duration, t = 1.F - fade;
+    const float flash = std::max(0.F, 1.F - 5.F * t);
+    const auto ring = [](int i, int row) {
+        const float angle = (i + (row ? .5F : 0.F)) * std::numbers::pi_v<float> * .25F;
+        const float width = row ? .74F : 1.F;
+        return Vec3{width * std::cos(angle), row * .67F, width * std::sin(angle)};
+    };
+    int index = 0;
+    const auto shard = [&](Vec3 a, Vec3 b1, Vec3 c) {
+        const int seed = (++index * 17) % 47;
+        const auto center = (a + b1 + c) / 3.F;
+        const auto normal = normalized(center);
+        const auto axis = normalized(b1 - a);
+        const float angle = t * (.14F * seed - 3.F);
+        const float sine = std::sin(angle), cosine = std::cos(angle);
+        const auto offset =
+            center + normal * (t * (.57F + seed * .018F)) + Vec3{0, .28F * t - .83F * t * t, 0};
+        const auto rotate = [&](Vec3 corner) {
+            const auto v = (corner - center) * (fade * (.98F - .54F * t));
+            const auto turn =
+                v * cosine + cross(axis, v) * sine + axis * (dot(axis, v) * (1.F - cosine));
+            return b.position + (offset + turn) * r;
+        };
+        const auto x = rotate(a), y = rotate(b1), z = rotate(c);
+        const Color glass{.06F + flash, .61F + flash, 1.4F, fade * (.14F + .23F * flash)};
+        const Color seam{.33F + flash, 1.42F, 1.85F, fade * .88F};
+        const auto mid = (x + y + z) / 3.F;
+        for (auto point : {x, y, z})
+            alpha.vertices.push_back({point, kEmissiveWorldNormal, glass});
+        for (const auto &[from, to] :
+             std::array{std::pair{x, y}, std::pair{y, z}, std::pair{z, x}}) {
+            const auto u = lerp(from, mid, .065F), v = lerp(to, mid, .065F);
+            for (auto point : {from, to, u, u, to, v})
+                alpha.vertices.push_back({point, kEmissiveWorldNormal, seam});
+        }
+        if (seed % 4 == 0)
+            birch::draw_world_glow(d, alpha, x, b.color, eye, {0, r * .33F, 1.55F}, fade);
+    };
+    for (int side : {-1, 1})
+        for (int i = 0; i < 8; ++i) {
+            auto a = ring(i, 0), next = ring(i + 1, 0);
+            auto upper = ring(i, side), following = ring(i + 1, side);
+            shard(a, next, upper);
+            shard(upper, next, following);
+            shard(upper, following, {0, float(side), 0});
+        }
+}
+
 // A stepped incandescent core breaks into individual hot fragments as its light falls away.
 void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) {
+    if (burst.contact == Contact::shieldBreak) {
+        shatter_shield(d, translucent, eye, burst);
+        return;
+    }
     if (burst.contact != Contact::standard) {
         contact_debris(d, translucent, eye, burst);
         return;
@@ -837,11 +981,13 @@ void illumination(birch::CameraView &camera, const Game &game) {
         }
     };
     const auto &p = game.player();
-    const auto flash = walker_kick(p).flash;
-    if (flash > 0.F) {
+    const auto flash = p.chassis == Chassis::pilot ? pilot_stroke(p) : muzzle_gain(p.muzzleFlash);
+    if (flash > 0.F && p.armor > 0.F && !is_aircraft(p.chassis)) {
         const Vec3 center = game.muzzle();
         const bool rail = p.chassis == Chassis::lynx;
-        const float range = rail || p.chassis == Chassis::heavy ? 8.F : 4.5F;
+        const float range = rail || p.chassis == Chassis::heavy ? 8.F
+                            : p.chassis == Chassis::pilot       ? 4.5F
+                                                                : 5.5F;
         strongest = flash * range * range / (25.F + lengthSquared(camera.eye - center));
         const Vec3 tint = rail ? Vec3{6.F, 4.F, 14.F} : Vec3{10.F, 5.F, 1.8F};
         camera.movingLight = birch::PointLight{center, range, tint * flash};
@@ -1100,6 +1246,33 @@ void pilot_lens(DrawList &d, PilotSight sight, Vec3 at, float r, float ads, floa
     }
 }
 
+void barrel_flare(DrawList &layer, Vec3 port, const Player &p, float height) {
+    const bool pilot = p.chassis == Chassis::pilot;
+    const float gain = pilot ? pilot_stroke(p) * std::max(0.F, 1.F - p.pilot_ads() / .70F)
+                             : muzzle_gain(p.muzzleFlash);
+    if (!gain)
+        return;
+    const float size = pilot ? .078F + .42F * pilot_gun(p.selected).recoil.setback
+                             : p.chassis == Chassis::heavy ? .158F : .13F;
+    const float radius = height * size;
+    const auto tint = muzzle_tint(p.chassis);
+    birch::draw_projected_glow(layer, port, tint, radius, 2.35F, gain);
+    // Asymmetrical tongues open around the bore. Only the accepted shot
+    // changes the pattern, so a held trigger doesn't shimmer between frames.
+    const Color hot = blend(tint, {1.F, .99F, .85F, 1}, .76F);
+    const float reach = radius * gain;
+    for (int i = 0; i < 9; ++i) {
+        const float angle = .69813F * i + .53F * p.ammo;
+        const Vec3 axis{std::cos(angle), std::sin(angle), 0};
+        const auto edge = Vec3{-axis.y, axis.x, 0} * (.074F * reach);
+        const auto tip = port + axis * (reach * (.31F + .12F * ((i * 7 + p.ammo) % 4)));
+        layer.vertices.push_back({port - edge, {0, 0, 1}, hot});
+        layer.vertices.push_back({port + edge, {0, 0, 1}, hot});
+        layer.vertices.push_back({tip, {0, 0, 1}, {tint.r, tint.g, tint.b, .06F}});
+    }
+    birch::draw_projected_glow(layer, port, hot, radius * .46F, 2.F, gain);
+}
+
 void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, float bobScale,
              float width, float height, float fov, Vec3 &socket) {
     // Hold the foreground rig at a comfortable eye distance through a deep pilot zoom.
@@ -1109,7 +1282,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     const auto chassis = p.chassis;
     const auto shell = signal[index(chassis)];
     DrawList model;
-    Vec3 eyepiece{};
+    Vec3 eyepiece{}, barrelTip{};
     float lensRadius = 0.F;
     const auto project = [=](Vec3 v) {
         return Vec3{width * .5F + focal * v.x / v.z, height * .5F - focal * v.y / v.z, 0};
@@ -1210,11 +1383,6 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         if (slot == 3)
             for (float z : {1.44F, 1.58F, 1.72F, 1.86F})
                 part(.36F, -.28F, z, {.24F, .22F, .05F}, rubber);
-        if (p.cooldown[0] > gun.shot.cooldownTicks - 3 && !p.equipTicks) {
-            float flash = slot == 2 ? .29F : slot == 3 ? .22F : .14F;
-            part(.36F, -.28F, 1.46F + tube, {flash, flash, .16F}, tint);
-            part(.36F, -.28F, 1.58F + tube, {flash * .5F, flash * .5F, .17F}, paper);
-        }
         // Serrations and the inspection stripe are part of the held mesh, following recoil and ADS.
         for (int j = 0; j < 5; ++j) {
             part(.36F - thick * .5F - .008F, -.28F, 1.51F + j * .071F, {.020F, .062F, .021F},
@@ -1285,22 +1453,23 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const float stow =
             (1.F - raise) *
             (equipPhase < .43F ? ease(equipPhase / .43F) : 1.F - ease((equipPhase - .43F) / .57F));
-        const float kick = p.kick.phase() * (slot == 2   ? .17F
-                                             : slot == 4 ? .12F
-                                             : slot == 1 ? .041F
-                                                         : .078F);
+        // The receiver hits the shoulder first. The muzzle follows through
+        // as the hands catch it. At full aim only the axial travel remains.
+        const float stroke = pilot_stroke(p);
+        const float shoulder = p.kick.phase() * (p.equipTicks ? 0.F : 1.F);
+        const float travel = gun.recoil.setback * (stroke + .66F * shoulder);
+        const float climb = gun.recoil.rise * (.48F * stroke + 2.95F * shoulder) * (1.F - raise);
         const float axisY = sight == PilotSight::irons ? postY : lensY;
-        const float c = std::cos(roll), s = std::sin(roll);
-        const float setback =
-            std::lerp(std::min(.29F, recoil * .7F + kick), .103F + recoil * .07F, raise);
+        const float cant = roll + climb * (p.ammo % 2 ? -.31F : .19F);
+        const float c = std::cos(cant), s = std::sin(cant);
+        const float cp = std::cos(climb), sp = std::sin(climb);
+        const float setback = std::lerp(travel, .103F + travel * .34F, raise);
         const auto pose = [&](Vec3 v) {
-            // The camera already carries gameplay recoil. At the eye, kick along
-            // the viewing axis only, so neither walk nor kick moves a sight off it.
-            const float z = v.z - setback;
+            const float z = .65F + (v.z - .65F) * cp - (v.y + .34F) * sp - setback;
             const float x = v.x + std::lerp(.09F - .105F * (z - .75F), -railX, raise);
             const float dip = p.jetTicks ? .055F * p.jetTicks / 13.F * motion * freeHand : 0.F;
-            const float y = v.y + std::lerp(bob - .018F + kick * (z - .65F), -axisY, raise)
-                            - .045F * slide - dip;
+            const float y = -.34F + (v.y + .34F) * cp + (v.z - .65F) * sp +
+                            std::lerp(bob - .018F, -axisY, raise) - .045F * slide - dip;
             const Vec3 q{x - railX, y + .40F, z};
             return Vec3{railX + q.x * c - q.y * s - tilt * .12F,
                         -.40F + q.y * c + q.x * s - stow * .42F + tilt * .06F, q.z + stow * .18F};
@@ -1318,12 +1487,18 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             // Clear the projected receiver before the glass becomes transparent.
             drop = lensRadius * ease(2.F * ads) / focal;
         }
+        const auto muzzle = pose({.36F, -.28F, 1.365F + tube});
+        barrelTip = project(muzzle - Vec3{0, drop * muzzle.z, 0});
         // Undo the foreground FOV clamp so the world cable meets the cuff at zoom.
         socket = pose(cuff + Vec3{0, .06F, 0});
         socket.y -= drop * socket.z;
         socket.z *= std::tan(itemFov * std::numbers::pi_v<float> / 360.F) /
                     std::tan(fov * std::numbers::pi_v<float> / 360.F);
         for (auto &v : model.vertices) {
+            // Warm the forward hardware without putting a flare on the optic.
+            if (stroke && v.position.z > 1.25F)
+                v.color = blend(v.color, {1.F, .56F, .18F, 1.F},
+                                stroke * std::min(.52F, (v.position.z - 1.25F) * .55F));
             v.position = pose(v.position);
             v.position.y -= drop * v.position.z;
         }
@@ -1424,20 +1599,9 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         }
         socket = {x, y + .024F, tip - stroke.mount * .32F - stroke.slide};
         socket.y += stroke.slide * .062F * (socket.z - 1.2F) + bob - reloadArc * .09F;
+        barrelTip = project(socket);
         socket.z *= std::tan(itemFov * std::numbers::pi_v<float> / 360.F) /
                     std::tan(fov * std::numbers::pi_v<float> / 360.F);
-        if (stroke.flash > 0) {
-            const auto tint = rail ? Color{.68F, .49F, 1.F, 1} : Color{1, .57F, .17F, 1};
-            const float r = stroke.flash * (rail ? .46F : heavy ? .38F : .22F);
-            const Vec3 origin{x, y + .024F, tip - stroke.mount * .32F};
-            brick(model, origin + Vec3{0, 0, .64F * r}, Vec3{.62F, .6F, 2.7F} * r, paper, true);
-            for (int i = 0; i < 7; ++i) {
-                float angle = float(i) * .898F + float(p.ammo) * .49F;
-                const float extent = (.43F + float(i % 3) * .24F) * r;
-                const auto spread = Vec3{std::cos(angle), std::sin(angle), 1.26F} * extent;
-                strut(model, origin, origin + spread, .118F * r, .107F * r, tint, true);
-            }
-        }
         for (auto i = carriage; i < model.vertices.size(); ++i) {
             auto &v = model.vertices[i];
             v.position.z -= stroke.slide;
@@ -1450,8 +1614,14 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     }
     const auto flat =
         flatten(model, [](Vec3 p, Vec3 n) { return std::pair{-dot(n, p), p.z}; }, project);
+    // The foreground uses painter's order. The receiver, sight and hands
+    // must occlude the pilot's flash even halfway through raising the gun.
+    if (chassis == Chassis::pilot)
+        barrel_flare(foreground, barrelTip, p, height);
     foreground.vertices.insert(foreground.vertices.end(), flat.vertices.begin(),
                                flat.vertices.end());
+    if (chassis != Chassis::pilot && !is_aircraft(chassis))
+        barrel_flare(foreground, barrelTip, p, height);
     if (lensRadius > 0)
         pilot_lens(foreground, sight, eyepiece, lensRadius, ads, roll, width, height);
     if (sight == PilotSight::reflex && ads > seated) {
@@ -1511,8 +1681,13 @@ void selection(DrawList &d, float w, float h, const Player &p, bool online, cons
                 {v.position * scale +
                      Vec3{left + card * .54F, y + (is_aircraft(c) ? 108.F : 145.F), 0},
                  v.normal, v.color});
-        caption(d, left + 11, y + 160, std::to_string(static_cast<int>(frame(c).armor)) + " armor",
-                1.77F);
+        const int total = static_cast<int>(frame(c).armor);
+        const int shield = c == Chassis::pilot ? 0 : int(TitanShield::capacity(frame(c).armor));
+        const auto hp = std::to_string(total - shield) + " HP";
+        const auto protection = shield ? " + " + std::to_string(shield) + " SH" : "";
+        const auto size = std::min(1.77F, (card - 22.F) / d.text_width(hp + protection, 1.F));
+        caption(d, left + 11, y + 160, hp, size, paper);
+        caption(d, left + 11 + d.text_width(hp, size), y + 160, protection, size, shieldInk);
         auto line = [&](int row, const std::string &text, Color tint = paper) {
             const auto fit = (card - 20.F) / std::max(1.F, d.text_width(text, 1.56F));
             caption(d, left + 11, y + 186 + 21 * row, text, 1.56F * std::min(1.F, fit), tint);
@@ -1563,6 +1738,37 @@ void result(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
                      2.F);
         }
         centered(d, w * .5F, h * .5F + 49, keys.retry + "   Retry       Esc   Menu", 1.8F, muted);
+        return;
+    }
+    if (g.basin() && g.phase() == Phase::defeat && is_aircraft(g.player().chassis)) {
+        const auto &p = g.player();
+        const bool watching = p.wreckTicks || p.killCamTicks;
+        const float cx = w * .5F, top = watching ? h - 148.F : h * .5F - 63.F;
+        if (!watching)
+            d.rect(0, 0, w, h, {.035F, .045F, .065F, .54F});
+        constexpr Color red{1.F, .36F, .22F, 1};
+        birch::ui::hud_card(d, cx - 226, top, 452, 122);
+        d.rect(cx - 217, top + 2, 434, 3, red);
+        const auto title = std::string(frame(p.chassis).name) + " destroyed";
+        centered(d, cx, top + 14, title, 3.35F, red);
+        std::string reason = p.crashed ? "Collision" : "Hull destroyed by enemy fire";
+        if (!p.crashed && (p.killCamTicks || !p.killerName.empty())) {
+            reason = p.killerName.empty() ? "Goliath" : p.killerName;
+            reason += "    /    ";
+            reason += gunship_gun(p.killGun).name;
+        }
+        centered(d, cx, top + 54, reason, 1.94F, paper);
+        if (p.wreckTicks) {
+            centered(d, cx, top + 86, "Redeploy available in " + decimal_tenth(p.wreckTicks), 1.72F,
+                     muted);
+            d.rect(cx - 189, top + 110, 378 * (1.F - float(p.wreckTicks) / Player::wreckDuration),
+                   2.F, red);
+        } else {
+            auto actions = keys.reload + "   Redeploy     " + keys.deploy + "   Chassis";
+            if (p.killCamTicks)
+                actions += "     " + keys.rise + "   Skip";
+            centered(d, cx, top + 86, actions, 1.72F, paper);
+        }
         return;
     }
     if (g.phase() == Phase::defeat && g.player().killCamTicks) {
@@ -1642,12 +1848,112 @@ void city_radar(DrawList &d, const Arena &city, Vec3 feet, Vec3 right, Vec3 forw
 
 #include "air_hud.inc"
 
+void vitals(DrawList &d, const Player &p, float center, float top) {
+    const auto total = frame(p.chassis).armor;
+    const bool pilot = p.chassis == Chassis::pilot;
+    const float capacity = pilot ? 0.F : TitanShield::capacity(total);
+    constexpr float width = 228.F, gap = 6.F;
+    const auto card = [&](float x, std::string_view name, float current, float maximum, Color ink) {
+        birch::ui::hud_card(d, x, top, width, 44.F);
+        const auto value =
+            std::to_string(int(std::ceil(current))) + "/" + std::to_string(int(maximum));
+        birch::ui::draw_value_bar(d, x + 9, top + 7, width - 18, name, value, current, maximum, ink,
+                                  {.bar_height = 8.F, .rounded = true});
+    };
+    card(center - (pilot ? width * .5F : width + gap * .5F), "Health", p.armor - p.shields.charge,
+         total - capacity, healthInk);
+    if (pilot)
+        return;
+    const auto x = center + gap * .5F;
+    const auto label = p.shields.delay && p.shields.charge < capacity
+                           ? "Shield  " + decimal_tenth(p.shields.delay)
+                           : "Shield";
+    if (p.breakFlash && !p.shields.charge) {
+        const float fade = float(p.breakFlash) / Burst::breakTicks;
+        const float t = 1.F - fade;
+        // The empty meter splinters upwards, even in first person or an orbit sight.
+        for (int i = 0; i < 15; ++i) {
+            const float speed = 64.F + float((i * 29) % 61);
+            const auto origin = Vec3{x + 9 + 14.F * i + (i - 7) * 6.F * t,
+                                     top + 28.F - speed * t + 39.F * t * t, 0};
+            const auto edge = Vec3{13.F, (i % 2 ? -21.F : 18.F) * t, 0} * fade;
+            tri(d, origin, origin + edge, origin + Vec3{4.F, -9.F, 0} * fade,
+                {.53F, .94F, 1.F, fade});
+        }
+    }
+    card(x, label, p.shields.charge, capacity, shieldInk);
+}
+
+void shield_flash(DrawList &d, float w, float h, const Player &p) {
+    const float fade = float(p.breakFlash) / Burst::breakTicks, t = 1.F - fade;
+    // Leave the reticle clear. Two fans of glass separate at the screen edges.
+    for (int side : {-1, 1})
+        for (int i = 0; i < 12; ++i) {
+            const float y = h * (i + .5F) / 12.F;
+            const float depth = (25.F + float((i * 31) % 62)) * fade;
+            const auto root = Vec3{side < 0 ? 0.F : w, y + 52.F * t * t, 0};
+            const auto tip = root + Vec3{-side * depth, (i % 2 ? 22.F : -22.F) * fade, 0};
+            const auto edge = Vec3{0, h * fade / 24.F, 0};
+            tri(d, root - edge, root + edge, tip, {.10F, .69F, 1.F, .22F * fade});
+            tri(d, root - edge, root - edge + Vec3{0, 3.F, 0}, tip, {.60F, .95F, 1.F, .9F * fade});
+        }
+    const auto name = p.shields.charge > 0.F ? "SKYSHIELD BROKEN" : "SHIELD BROKEN";
+    const auto y = h * .5F - 80.F - 17.F * t;
+    const float alpha = std::min(1.F, 4.F * fade);
+    const float width = d.text_width(name, 2.1F) + 24.F;
+    birch::ui::hud_rounded_fill(d, (w - width) * .5F, y - 5.F, width, 29.F, 5.F,
+                                {.02F, .06F, .10F, .86F * alpha});
+    centered(d, w * .5F + 1, y + 2, name, 2.1F, {.015F, .035F, .07F, alpha});
+    centered(d, w * .5F, y, name, 2.1F, {.48F, .94F, 1.F, alpha});
+}
+
 void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
          const birch::CameraView &view) {
     const auto &p = g.player();
     const auto &spec = frame(p.chassis);
     const auto accent = signal[index(p.chassis)];
     constexpr float margin = 14.F;
+    if (is_aircraft(p.chassis))
+        flight_damage_overlay(d, w, h, p, g.tick());
+    // Limit combat bars to the sight and nearby wounded Titans. Project their
+    // body separately so a high camera cannot stack the bars on the crosshair.
+    std::array<Vec3, 5> labels{};
+    size_t used = 0;
+    const auto combat_bars = [&](Vec3 feet, float height, float total, float maximum, float charge,
+                                 std::string_view name) {
+        const auto body = feet + Vec3{0, height * .53F, 0};
+        const auto range = lengthSquared(body - view.eye);
+        if (total <= 0.F || range > view.far_distance * view.far_distance)
+            return false;
+        const auto at = birch::ui::project_world_anchor(view, {w, h}, body);
+        const float aimRadius = range > 110.F * 110.F ? .073F : .14F;
+        if (!at || (std::hypot(at->x - w * .5F, at->y - h * .5F) > h * aimRadius &&
+                    (total >= maximum || range > 70.F * 70.F)))
+            return false;
+        if (g.mission().physics().raycast(view.eye, body - view.eye))
+            return false;
+        auto anchor = *at;
+        const float scale = std::clamp(h / 800.F, .8F, 1.6F);
+        anchor.y -= 34.F * scale;
+        if (auto head =
+                birch::ui::project_world_anchor(view, {w, h}, feet + Vec3{0, height + .5F, 0}))
+            anchor.y = std::min(anchor.y, head->y);
+        anchor.y = std::max(anchor.y, 40.F * scale);
+        if (used == labels.size() || (p.breakFlash && std::abs(anchor.x - w * .5F) < 138.F &&
+                                      std::abs(anchor.y - (h * .5F - 71.F)) < 37.F))
+            return true;
+        for (size_t i = 0; i < used; ++i)
+            if (std::abs(labels[i].x - anchor.x) < 96.F * scale &&
+                std::abs(labels[i].y - anchor.y) < 39.F * scale)
+                return true;
+        labels[used++] = anchor;
+        const auto capacity = TitanShield::capacity(maximum);
+        birch::ui::EntityBar{healthInk}.draw(d, {w, h},
+                                             {anchor, {}, total - charge, 0.F, maximum - capacity});
+        anchor.y -= 9.F * scale;
+        birch::ui::EntityBar{shieldInk}.draw(d, {w, h}, {anchor, name, charge, 0.F, capacity});
+        return true;
+    };
     birch::ui::hud_card(d, margin, 44.F, 207, 50);
 
     if (g.basin()) {
@@ -1700,20 +2006,25 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
             if (other.armor <= 0 || other.cloakTicks)
                 continue;
             // The optical view should not give away an infantry position with
-            // a bright name tag. A visible Wasp mark is the exception.
+            // a bright name tag. A visible Locust mark is the exception.
             if (p.chassis == Chassis::goliath && other.chassis == Chassis::pilot &&
                 !other.markedTicks)
                 continue;
             auto body = other.feet + Vec3{0, frame(other.chassis).height * .5F, 0};
-            if ((is_aircraft(p.chassis) || other.markedTicks) &&
+            if ((other.chassis != Chassis::pilot || is_aircraft(p.chassis) || other.markedTicks) &&
                 g.mission().physics().raycast(view.eye, body - view.eye))
                 continue;
             auto marker = other.markedTicks ? signal[5] : cyan;
             dot_at(other.feet, marker, 6, true);
-            auto at = other.feet + Vec3{0, frame(other.chassis).height + 1.F, 0};
+            const auto &target = frame(other.chassis);
+            const auto tag =
+                other.callsign.empty() ? "Pilot " + std::to_string(id) : other.callsign;
+            if (other.chassis != Chassis::pilot &&
+                combat_bars(other.feet, target.height, other.armor, target.armor,
+                            other.shields.charge, tag))
+                continue;
+            auto at = other.feet + Vec3{0, target.height + 1.F, 0};
             if (auto xy = birch::ui::project_world_anchor(view, {w, h}, at)) {
-                const auto tag =
-                    other.callsign.empty() ? "Pilot " + std::to_string(id) : other.callsign;
                 const auto width = d.text_width(tag, 1.5F) + 12;
                 birch::ui::hud_card(d, xy->x - width * .5F, xy->y - 4, width, 21);
                 centered(d, xy->x, xy->y, tag, 1.5F, marker);
@@ -1748,6 +2059,10 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
             }
         }
     }
+    for (const auto &u : g.defenders())
+        if (u.unit != Unit::rifleman)
+            combat_bars(u.feet, u.height, u.health, u.maxHealth, u.shields.charge,
+                        u.unit == Unit::lancer ? "Lancer" : "Bulwark");
     const auto cameraHint = keys.camera + "   Camera    " + keys.aim;
     const bool gunshipView = p.chassis == Chassis::goliath;
     const std::string status =
@@ -1765,19 +2080,14 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
     const float sw = d.text_width(status, 1.52F) + 20.F;
     birch::ui::hud_card(d, w - margin - sw, 44, sw, 25);
     caption(d, w - margin - sw + 10, 50, status, 1.52F, muted);
-    const float foot = h - margin - 64;
-    birch::ui::hud_card(d, margin, foot, 197, 64);
+    const float foot = h - margin - 30;
+    birch::ui::hud_card(d, margin, foot, 197, 30);
     birch::ui::draw_icon(d, birch::ui::UiIcon::shield, margin + 9, foot + 6, 16);
     caption(d, margin + 31, foot + 7, spec.name, 1.85F);
     if (is_aircraft(p.chassis)) {
         const auto speed = std::lround(std::hypot(p.velocity.x, p.velocity.z));
         caption(d, margin + 114, foot + 8, std::to_string(speed) + " m/s", 1.53F, muted);
     }
-    birch::ui::draw_value_bar(d, margin + 11, foot + 29, 175, "Armor",
-                              std::to_string(static_cast<int>(std::ceil(p.armor))) + "/" +
-                                  std::to_string(static_cast<int>(spec.armor)),
-                              p.armor, spec.armor,
-                              p.armor < spec.armor * .24F ? signal[2] : accent);
     const bool pilot = p.chassis == Chassis::pilot;
     if (!is_aircraft(p.chassis) && !g.gauntlet()) {
         birch::ui::hud_card(d, margin, foot - 38, 197, 35);
@@ -1844,23 +2154,25 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
                            : PilotSight::none;
     if (sight != PilotSight::scope)
         bar.draw(d, {w, h}, {slots.data(), count}, margin);
-    const float ammoX = w - margin - 214;
-    birch::ui::hud_card(d, ammoX, foot, 214, 64);
+    const auto bottom = sight == PilotSight::scope ? h - margin : bar.top({w, h}, margin).value_or(h - margin);
+    vitals(d, p, w * .5F, bottom - 50.F);
+    const float ammoX = w - margin - 214, ammoTop = h - margin - 64;
+    birch::ui::hud_card(d, ammoX, ammoTop, 214, 64);
     if (gunshipView) {
-        gunship_panel(d, p, keys, foot, ammoX);
+        gunship_panel(d, p, keys, ammoTop, ammoX, foot);
     } else {
         if (keys.details)
-            caption(d, ammoX + 11, foot + 7,
+            caption(d, ammoX + 11, ammoTop + 7,
                     pilot ? pilot_gun(p.selected).shot.name : spec.weapons[0].name, 1.85F);
         else
-            caption(d, ammoX + 11, foot + 7, "Ammunition", 1.85F);
+            caption(d, ammoX + 11, ammoTop + 7, "Ammunition", 1.85F);
         if (p.reloadTicks) {
             const float duration = static_cast<float>(g.reload_duration());
-            birch::ui::draw_value_bar(d, ammoX + 11, foot + 29, 192, "Reload",
+            birch::ui::draw_value_bar(d, ammoX + 11, ammoTop + 29, 192, "Reload",
                                       decimal_tenth(p.reloadTicks), duration - p.reloadTicks,
                                       duration, accent);
         } else {
-            birch::ui::draw_value_bar(d, ammoX + 11, foot + 29, 192, keys.reload + "   Reload",
+            birch::ui::draw_value_bar(d, ammoX + 11, ammoTop + 29, 192, keys.reload + "   Reload",
                                       std::to_string(p.ammo) + "/" + std::to_string(g.magazine()),
                                       static_cast<float>(p.ammo), static_cast<float>(g.magazine()),
                                       accent);
@@ -1921,22 +2233,31 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
             y -= 34.F;
         }
     }
-    int lastPulse = 0, sameTick = 0;
-    for (auto i = p.hits.ticks.rbegin(); i != p.hits.ticks.rend(); ++i) {
-        const int age = g.tick() - *i;
-        if (!*i || age < 0 || age >= HitPulses::lifetime)
+    for (size_t i = p.hits.ticks.size(); i-- > 0;) {
+        const int age = g.tick() - p.hits.ticks[i];
+        if (!p.hits.ticks[i] || age < 0 || age >= HitPulses::lifetime)
             continue;
         const auto start = d.vertices.size();
-        birch::ui::HitMarker{}.draw(d, {w, h}, HitPulses::opacity(age));
+        birch::ui::HitMarker marker;
+        if (p.hits.kinds[i] == HitKind::shield)
+            marker.ink = shieldInk;
+        else if (p.hits.kinds[i] == HitKind::titan)
+            marker.ink = {1.F, .83F, .09F, 1.F};
+        const bool finish = pilot && p.scored_hit(p.hits.ticks[i]);
+        marker.emphasizedInk = {1.F, .32F, .13F, 1.F};
+        marker.draw(d, {w, h}, HitPulses::opacity(age), finish);
         const Vec3 center{cx, cy, 0.F};
-        sameTick = *i == lastPulse ? sameTick + 1 : 0;
-        lastPulse = *i;
-        const float expansion = 1.F + .10F * age + .17F * sameTick;
+        // The brackets close sharply on contact, then fall away between rounds.
+        const float expansion = pilot ? 1.22F + .26F * std::max(0, 2 - age) + .09F * std::max(0, age - 2)
+                                      : 1.F + .10F * age;
         for (auto n = start; n < d.vertices.size(); ++n)
             d.vertices[n].position = center + (d.vertices[n].position - center) * expansion;
     }
-    if (p.damageFlash > 0) {
-        const Color danger{1.F, .30F, .20F, static_cast<float>(p.damageFlash) / 14.F};
+    if (p.breakFlash)
+        shield_flash(d, w, h, p);
+    if (p.damageFlash > 0 && !is_aircraft(p.chassis)) {
+        auto danger = p.shields.charge > 0.F ? shieldInk : Color{1.F, .30F, .20F, 1};
+        danger.a = static_cast<float>(p.damageFlash) / 14.F;
         d.rect(0, 0, w, 4, danger);
         d.rect(0, h - 4, w, 4, danger);
         d.rect(0, 0, 4, h, danger);
@@ -1963,7 +2284,7 @@ void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode)
                            .darkWarmth = -.05F,
                            .lightWarmth = .12F,
                            .shadows = .85F,
-                           .bloom = std::lerp(.36F, .10F, day)};
+                           .bloom = std::lerp(.52F, .10F, day)};
 }
 
 void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alpha) {
@@ -1977,12 +2298,17 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
     std::array<float, lights.lights.size()> ranks{};
     // Large districts have thousands of lit windows, but only nearby
     // fixtures use an irradiance slot. Emissive glass is a single batch.
+    using Kind = Arena::Lamp::Kind;
     const float range = std::min(camera.far_distance, 920.F);
+    const float halfView = std::tan(camera.fov_deg * std::numbers::pi_v<float> / 360.F);
     for (const auto &lamp : arena.lamps()) {
         const auto delta = lamp.center - camera.eye;
         const float d2 = lengthSquared(delta);
         if (d2 > range * range)
             continue;
+        const bool beacon = lamp.kind == Kind::beacon;
+        const float pulse =
+            beacon ? .68F + .32F * std::cos(camera.surfaceSeconds * 3.F + lamp.center.z) : 1.F;
         if (lamp.radius > 0 && d2 < 6.25F * lamp.radius * lamp.radius) {
             const float rank = lamp.radius * lamp.radius / (d2 + 3);
             auto weakest = std::min_element(ranks.begin(), ranks.end());
@@ -1992,31 +2318,53 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
                     std::clamp(1.25F - d2 / (5.F * lamp.radius * lamp.radius), 0.F, 1.F);
                 lights.lights[weakest - ranks.begin()] = {
                     lamp.center, lamp.radius,
-                    Vec3{c.r * c.r, c.g * c.g, c.b * c.b} * (dusk * fade * 3.8F), true};
+                    Vec3{c.r * c.r, c.g * c.g, c.b * c.b} * (dusk * fade * pulse * 5.4F), true};
                 *weakest = rank;
             }
         }
-        if (lamp.width <= 0 || d2 < .001F || dot(delta, facing) < -lamp.width ||
+        const float depth = dot(delta, facing);
+        const float margin = std::max({lamp.width, lamp.height, 12.F});
+        if (lamp.width <= 0 || d2 < .001F || depth < -margin ||
+            std::abs(dot(delta, vertical)) > std::max(0.F, depth) * halfView + margin ||
             dot(delta, lamp.normal) > 0)
             continue;
         const bool bulb = lamp.normal == Vec3{};
         const float distance = std::sqrt(d2);
-        const float opacity = dusk * std::clamp(1.35F - distance / range, 0.F, 1.F);
-        if (!bulb && ((lamp.width < .55F && distance > 240) || distance > 720))
+        const float opacity =
+            dusk * pulse * std::clamp((range - distance) / (range * .18F), 0.F, 1.F);
+        if (!bulb && std::max(lamp.width, lamp.height) < .55F && distance > 240)
             continue;
         // Keep the glow in front of its own fixture at long range, still
         // depth-tested against buildings and other solid cover.
         auto p = lamp.center - delta * (std::min(1.2F, .016F + .000002F * d2) / distance);
         const auto axis = bulb ? right : cross(Vec3{0, 1, 0}, lamp.normal);
-        auto x = axis * (lamp.width * .5F),
-             y = (bulb ? vertical : Vec3{0, 1, 0}) * (lamp.height * .5F);
-        Color c = lamp.color;
-        c.a = opacity * (bulb ? 1.F : .79F);
-        for (auto corner : {p - x - y, p + x - y, p + x + y, p - x - y, p + x + y, p - x + y})
-            alpha.vertices.push_back({corner, kEmissiveWorldNormal, c});
-        if (bulb && distance < 340) {
-            c.a = opacity * .36F;
-            soft_disc(alpha, p, right * (lamp.width * 2.7F), vertical * (lamp.width * 2.7F), c);
+        const float bulbSize = std::max(lamp.width, depth * halfView * .004F);
+        const auto x = axis * ((bulb ? bulbSize : lamp.width) * .5F);
+        const auto y = (bulb ? vertical : Vec3{0, 1, 0}) * ((bulb ? bulbSize : lamp.height) * .5F);
+        // Bright panes still fade into fog, but hold their colour across the bay.
+        const bool window = lamp.kind == Kind::window;
+        const float power = (window ? 1.16F : 1.48F) + .0000038F * d2;
+        auto c = shade(lamp.color, power);
+        c.a = opacity * (window ? .91F : 1.F);
+        const auto sill = window ? shade(c, .69F) : c;
+        const auto corner = [](Vec3 at, Color tint) {
+            return DrawVertex{at, kEmissiveWorldNormal, tint};
+        };
+        const auto a = corner(p - x - y, sill), b = corner(p + x - y, sill);
+        const auto e = corner(p + x + y, c), f = corner(p - x + y, c);
+        alpha.vertices.insert(alpha.vertices.end(), {a, b, e, a, e, f});
+        if (bulb) {
+            const float spread =
+                birch::glow_radius(camera, p, lamp.width * 3.5F, beacon ? .010F : .005F, .095F);
+            c.a = opacity * (beacon ? .8F : .54F);
+            if (spread > 0.F)
+                soft_disc(alpha, p, right * spread, vertical * spread, c);
+        }
+        if (lamp.kind == Kind::street && distance > 25.F) {
+            // The nearest lamps already illuminate the pavement. At distance,
+            // keep their pools on the road without allocating more light slots.
+            c.a = opacity * .34F * std::clamp((distance - 25.F) / 32.F, 0.F, 1.F);
+            soft_disc(alpha, {lamp.center.x, .09F, lamp.center.z}, {7.F, 0, 0}, {0, 0, 11.F}, c);
         }
     }
     if (*std::max_element(ranks.begin(), ranks.end()) > 0)
@@ -2028,6 +2376,12 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                                    int width, int height, bool selecting, const Prompts &keys) {
     const auto &p = game.player();
     const bool liveView = p.chassis == Chassis::goliath && p.armor > 0 && !selecting;
+    if (!selecting && p.armor > 0 && p.damageFlash && p.chassis != Chassis::pilot &&
+        !p.shields.charge) {
+        const int duration = is_aircraft(p.chassis) ? Player::airHitDuration : 12;
+        const float pulse = float(p.damageFlash) / duration;
+        camera.fov_deg *= 1.F + .035F * pulse * pulse;
+    }
     const bool thermal = liveView && p.thermalTicks;
     const auto vision = thermal                     ? birch::VisionMode::thermal
                         : liveView && p.nightVision ? birch::VisionMode::night
@@ -2188,16 +2542,20 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         tether(other, false);
     const auto firstEffect = scene.vertices.size();
     const auto firstGlow = translucent.vertices.size();
-    if (!selecting && !p.firstPerson && stroke.flash > 0.F) {
-        const auto port = game.muzzle();
-        const auto direction = normalized(camera.target - camera.eye);
-        const auto side = normalized(cross(direction, Vec3{0, 1, 0}));
-        const auto rise = cross(side, direction);
-        const float r = stroke.flash * (p.chassis == Chassis::light ? .58F : 1.24F);
-        strut(scene, port, port + direction * (2.F * r), r * .32F, r * .32F, paper, true);
-        const auto c = signal[index(p.chassis)];
-        soft_disc(translucent, port, side * r, rise * r, {c.r, c.g, c.b, .86F});
-    }
+    if (!selecting && !p.orbit && p.armor > 0.F && (!p.firstPerson || is_aircraft(p.chassis)))
+        world_barrel(scene, translucent, camera, p.chassis, p.muzzleFlash, p.feet, p.yaw,
+                     p.pitch + p.aimKick, recoil, &p);
+    for (const auto &[id, other] : game.allies())
+        if (other.armor > 0.F && !other.cloakTicks)
+            world_barrel(scene, translucent, camera, other.chassis, other.muzzleFlash, other.feet,
+                         other.yaw, other.pitch, 0, &other);
+    for (const auto &u : game.defenders())
+        if (u.muzzleFlash)
+            world_barrel(scene, translucent, camera,
+                         u.unit == Unit::rifleman ? Chassis::pilot
+                         : u.unit == Unit::lancer ? Chassis::light
+                                                  : Chassis::heavy,
+                         u.muzzleFlash, u.feet, u.yaw, 0, u.recoil.phase() * .41F);
     if (liveView && p.colossusCooldown > Player::colossusCycle - 4) {
         const float fade = 1.F - (Player::colossusCycle - p.colossusCooldown) * .25F;
         const auto forward = normalized(camera.target - camera.eye);
@@ -2213,7 +2571,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                   {1.F, .72F, .31F, .8F * fade});
     }
     for (const auto &shot : game.projectiles())
-        projectile(scene, shot);
+        projectile(scene, translucent, camera, shot);
     for (const auto &t : game.tracers()) {
         auto [a, b] = t.segment();
         auto dir = normalized(camera.target - camera.eye);
@@ -2267,8 +2625,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             const float radius = t.width * 3.7F;
             soft_disc(translucent, mid + eye * t.width, across * radius,
                       (b - a) * .69F + along * t.width, {1, .39F, .035F, .71F});
-            soft_disc(translucent, b + eye * t.width, across * radius, along * radius,
-                      {1, .75F, .21F, .84F});
+            shot_glow(scene, translucent, camera, b, t.color, t.width * 1.3F, .010F);
             continue;
         }
         // The glow surrounds just the moving slug, even on its first visible tick.

@@ -15,6 +15,11 @@ void BasinHost::check_snapshot(Arena &arena) {
             shooter = g.squad_.at(grant.actorId).entity;
         }
         p.chassis = i ? Chassis::lynx : Chassis::goliath;
+        p.armor = frame(p.chassis).armor - 125.F;
+        p.shields = {TitanShield::capacity(frame(p.chassis).armor) - 125.F, 240};
+        p.breakFlash = 24;
+        p.lastDamage = 125;
+        p.collisionWarning = !i;
         p.lurch = {};
         p.hook.active = Hook::maxTicks;
         p.shieldTicks = 90;
@@ -41,6 +46,7 @@ void BasinHost::check_snapshot(Arena &arena) {
     g.tracers_.back().source = shooter;
     g.tracers_.back().age = 1;
     g.bursts_.front().contact = Contact::spall;
+    g.bursts_.back() = {{}, {}, 4.F, 29, Burst::breakTicks, Contact::shieldBreak};
     g.deaths_.resize(TitanDeath::capacity);
     for (unsigned i = 0; i < TitanDeath::capacity; ++i)
         g.deaths_[i] = {{}, 0, i % 2 ? Chassis::lynx : Chassis::goliath, i % 2 != 0, true, i};
@@ -52,7 +58,12 @@ void BasinHost::check_snapshot(Arena &arena) {
     const auto &p = v.player();
     if (std::ranges::count(v.tracers(), true, &Tracer::localLaunch) != 1 ||
         std::ranges::count(v.tracers(), Trail::charged, &Tracer::trail) != 1 ||
-        std::ranges::count(v.bursts(), Contact::spall, &Burst::contact) != 1)
+        std::ranges::count(v.bursts(), Contact::spall, &Burst::contact) != 1 ||
+        v.bursts().back().contact != Contact::shieldBreak || v.bursts().back().life != 29 ||
+        v.bursts().back().duration != Burst::breakTicks || p.breakFlash != 24 ||
+        p.shields.delay != 240 || p.shields.charge != 610.F || !p.collisionWarning ||
+        p.lastDamage != 125 ||
+        v.allies().at(2).shields.charge != 151.F)
         throw std::runtime_error("Ground feedback tags failed to round-trip");
     if (v.drones().size() != Drone::capacity || !v.relay().active() ||
         v.drones().back().id != g.drones_.back().id ||

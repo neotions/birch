@@ -1,6 +1,6 @@
-# BitTitan 0.9.0 · Cinder Harbor server
+# BitTitan 0.9.2 · Cinder Harbor server
 
-Use the 0.9.0 client and host together. The Harbor protocol now carries seven deployments, aerial NPCs, orbit state and private camera cues. Both guest and named sessions require matching builds. The server still accepts five players.
+Use the 0.9.2 client and host together. The Harbor protocol now carries shield charge, aircraft damage, collision warnings and the delay before redeployment. Both guest and named sessions require matching builds. The server still accepts five players.
 
 Extract the server ZIP on the Windows account used for setup. Open **Start-BitTitan.cmd** and choose the lighting for everyone before the server starts. Press **D** for day, **N** for night or **C** for a continuous 14-minute cycle. The launcher starts in daylight after 15 seconds without input.
 
@@ -8,11 +8,21 @@ For unattended launch, run `.\bittitan_accounts.exe server --time night` from th
 
 The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Both games use the same public Discord app, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe status 0.9.0` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer / Cinder Harbor → Join with Discord** in the game. LAN guest invites are a separate, local mode.
+Run `.\bittitan_accounts.exe status 0.9.2` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer / Cinder Harbor → Join with Discord** in the game. LAN guest invites are a separate, local mode.
 
 ## Airspace checks
 
 The source checkout includes a headless check named `bittitan_airspace_tests`. Build and run instructions are in `games/bittitan/README.md`. To check a running session, join with a matching client and press **F3**. Each public and private payload has an independent 4,096-byte limit. **F6** records the received sizes and local air counts to the client's traces. **F7** marks an event such as joining during an orbit. These client diagnostics are separate from server logs.
+
+## Investigating disconnects
+
+The launcher enables server diagnostics. With `--log`, look in `%APPDATA%\Birch\BitTitan\Server\runtime\server.log`. With `--trace`, the same events appear in `trace.jsonl`. No player recording is required. Match the `transport` entries by `connection` number within one server run. Numbers restart when the server starts. Normal `join` and `leave` lines still describe changes in the total player count.
+
+- The relay records the first operation to end. `first=client_read reason=eof` means the client side closed the stream. This can happen on a menu exit or after a client error. `reset`, `timeout` and `aborted` identify transport errors. `os_code` gives the system error number when available. `host_read` and `host_write` refer to the private link to the native game host.
+- The native host records admission, rejection and closure. Look for `native=protocol`, `native=handshake_timeout`, or a socket error. An EOF here can follow the relay closing the connection. `deployment` uses the menu numbers, including 4 for Dart and 6 for Goliath. `flying=1` indicates an aircraft off the ground. `last_input_seq` is the last accepted game input.
+- Check `input_idle_ms` and `output_idle_ms` for time since the relay last forwarded bytes in each direction. Maximum gaps and client write time cover the whole connection. They measure relay activity, not delivery to the screen. `queued_bytes` and `queue_drops` refer to the native send queue. The heartbeat's `dropped` field counts diagnostic records only.
+
+The connection records omit addresses, player names, account IDs, credentials and packet contents. To run the isolated flight disconnect check from `services/dcaccounts`, set `BITTITAN_TEST_NATIVE_HOST` to the absolute path of the Release `bittitan_host.exe` and run `go test -tags bittitan -count=1 -v -run TestBitTitanNativeFlightDisconnect .`.
 
 ## Updates and backups
 

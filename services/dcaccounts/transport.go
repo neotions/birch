@@ -255,19 +255,36 @@ func relayEnd(err error) string {
 // Forward any bytes already buffered while reading the control line or
 // looking for the optional correlation frame. Record the first copy to end
 // before forcing the other one to close.
-func relay(a net.Conn, fromA io.Reader, b net.Conn, edge string, number uint64) {
-	done := make(chan string, 2)
+func relay(a net.Conn, fromA io.Reader, b net.Conn, edge string, number uint64, stats *relayStats) {
+	type result struct {
+		outbound bool
+		err      error
+	}
+	done := make(chan result, 2)
+	var toA, toB io.Writer = a, b
+	if stats != nil {
+		stats.begin(a, b)
+		toA, toB = &stats.toClient, &stats.toHost
+	}
 	go func() {
-		_, err := io.Copy(b, fromA)
-		done <- "outbound-" + relayEnd(err)
+		_, err := io.Copy(toB, fromA)
+		done <- result{true, err}
 	}()
 	go func() {
-		_, err := io.Copy(a, b)
-		done <- "inbound-" + relayEnd(err)
+		_, err := io.Copy(toA, b)
+		done <- result{false, err}
 	}()
-	event := <-done
+	first := <-done
+	end := time.Now()
 	a.Close()
 	b.Close()
-	traceRelay(edge, number, event)
 	<-done
+	direction := "inbound-"
+	if first.outbound {
+		direction = "outbound-"
+	}
+	traceRelay(edge, number, direction+relayEnd(first.err))
+	if stats != nil {
+		stats.finish(first.outbound, first.err, end)
+	}
 }

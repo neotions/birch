@@ -59,7 +59,6 @@ void gunship(DrawList &d, const birch::FlightState &flight, int tick, float heal
 void gunship_effects(DrawList &d, DrawList &alpha, const Player &p, int tick) {
     const auto axes = birch::flight_frame(p.flight);
     const auto center = p.flight.position;
-    float fraction = p.armor / frame(p.chassis).armor;
     if (p.shieldTicks) {
         for (int i = 0; i < 32; ++i) {
             auto pos = [&](int step) {
@@ -80,16 +79,24 @@ void gunship_effects(DrawList &d, DrawList &alpha, const Player &p, int tick) {
                 strut(d, spark, spark - trail * .14F, .21F, .21F, {1, .84F, .32F}, true);
             }
     }
+}
+
+void aircraft_damage(DrawList &alpha, const Player &p, int tick) {
+    const auto fraction = p.hull_fraction();
     if (fraction > .75F)
         return;
-    for (int j = 0; j < (fraction <= .25F ? 3 : 1); ++j) {
-        const auto source =
-            center + axes.transform({j == 2 ? -10.F : (j ? 6.F : -6.F), .45F, -.93F});
+    const bool dart = p.chassis == Chassis::aircraft;
+    const auto axes = birch::flight_frame(p.flight);
+    const int trails = fraction <= .25F ? (dart ? 2 : 3) : 1;
+    for (int j = 0; j < trails; ++j) {
+        const auto offset = dart ? Vec3{j ? .64F : -.64F, .21F, -2.35F}
+                                 : Vec3{j == 2 ? -10.F : (j ? 6.F : -6.F), .45F, -.93F};
+        const auto source = p.flight.position + axes.transform(offset);
         for (int k = 0; k < (fraction <= .5F ? 12 : 4); ++k) {
             float t = float((tick + k * 7 + j * 3) % 84) / 84.F;
             auto pos = source - p.velocity * (.78F * t) +
                        Vec3{std::sin(13.F * t) * t, 4.F * t * t, std::cos(17.F * t) * t};
-            const float r = .47F + 1.82F * t;
+            const float r = (.47F + 1.82F * t) * (dart ? .63F : 1.F);
             bool fire = t < .19F && fraction <= .25F;
             brick(alpha, pos, {r, r, r},
                   fire ? Color{1, .34F, .05F, .86F} : Color{.13F, .14F, .16F, .64F * (1.F - t)},

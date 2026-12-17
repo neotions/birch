@@ -6,7 +6,7 @@ namespace bittitan {
 // Display names only. Key codes and device handling stay with the client.
 struct Prompts {
     std::array<std::string, 7> picks{"1", "2", "3", "4", "5", "6", "7"};
-    std::array<std::string, 7> slots = picks;
+    std::array<std::string, 9> slots{"1", "2", "3", "4", "5", "6", "7", "8", "9"};
     std::string night{"N"}, freeLook{"Alt"}, track{"F"}, cycleTarget{"Q"};
     std::string thermal{"C"}, boom{"C"}, gunCycle{"X"}, optic{"X"};
     bool pad{};

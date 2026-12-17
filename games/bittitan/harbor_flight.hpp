@@ -11,28 +11,49 @@ struct Profile {
     float throttle, brake, climb, ceiling, response, turnScale;
     float deckClearance, wingClearance, chaseDistance;
 };
-inline constexpr Profile dart{48, 10, 18, 370, .044F, 1.F, 1.2F, 5, 16};
+inline constexpr Profile dart{54, 10, 18, fighterCeiling, .044F, 1.F, 1.2F, 5, 16};
 inline constexpr Profile goliath{28, 8, 12, 450, .021F, .4F, 3, 14, 34};
 inline constexpr float gunshipEntry = 400.F;
-inline constexpr float colossusPitchMin = -std::numbers::pi_v<float> / 3.F;
+// Leave two degrees before vertical so the camera keeps a stable horizontal basis.
+inline constexpr float orbitPitchMin = -88.F * std::numbers::pi_v<float> / 180.F;
 inline constexpr float orbitPitchMax = .22F;
-// At the 450 m ceiling even the steepest Colossus sightline to the street exceeds 500 m.
+// Include the far streets of the district when aiming obliquely from the ceiling.
 inline constexpr float colossusOrbitRange = 560.F;
-inline float orbit_pitch_min(const Player &p) {
-    return p.selected == 2 ? colossusPitchMin : -1.50F;
-}
 
 // Prediction and the host must agree even while a look input is awaiting acknowledgement.
-inline float look_pitch(const Player &p, float delta) {
-    if (p.orbit)
-        return std::clamp(p.pitch + delta, orbit_pitch_min(p), orbitPitchMax);
-    return std::clamp(p.pitch + delta, -1.35F, is_aircraft(p.chassis) ? 1.35F : 1.48F);
+inline float pitch_limit(Chassis chassis) {
+    return chassis == Chassis::goliath ? .38F : 1.03F;
 }
-inline constexpr float orbitRadius = 112.F;
+inline float look_pitch(const Player &p, float delta, bool freeLook = false) {
+    if (p.orbit)
+        return std::clamp(p.pitch + delta, orbitPitchMin, orbitPitchMax);
+    if (!is_aircraft(p.chassis))
+        return std::clamp(p.pitch + delta, -1.35F, 1.48F);
+    const float limit = freeLook ? 1.35F : pitch_limit(p.chassis);
+    return std::clamp(p.pitch + delta, -limit, limit);
+}
+inline constexpr float orbitRadius = 224.F;
 inline constexpr float orbitFloor = 90.F;
 inline constexpr float halfPi = std::numbers::pi_v<float> * .5F;
 inline float wrap(float angle) {
     return std::remainder(angle, 4.F * halfPi);
+}
+
+inline constexpr float traverse = 1.14F;
+inline float side_yaw(const Player &p, float yaw) {
+    const float base = p.flight.heading + p.orbitSide * halfPi;
+    return wrap(base + std::clamp(wrap(yaw - base), -traverse, traverse));
+}
+
+// Use the same limits for unsent frame input and unacknowledged client input.
+// A tracked orbit camera belongs to the host until the pilot releases it.
+struct LookAngles {
+    float yaw, pitch;
+};
+inline LookAngles predict_look(const Player &p, float yaw, float pitch, bool freeLook) {
+    if (p.orbit && p.tracking)
+        return {p.yaw, p.pitch};
+    return {p.orbit ? side_yaw(p, p.yaw - yaw) : wrap(p.yaw - yaw), look_pitch(p, pitch, freeLook)};
 }
 
 inline Vec3 side_mount(const Player &p) {
@@ -45,6 +66,15 @@ inline Vec3 district(Vec3 position) {
                           : Vec3{Arena::spacing * 2.5F, 0, Arena::spacing * .5F};
 }
 
+// During the intercept the nose can turn well away from the district.
+// Measure free aim relative to the district so banking doesn't drag it out to sea.
+inline float orbit_bearing(const Player &p) {
+    const auto delta = p.orbitCenter - side_mount(p);
+    if (std::hypot(delta.x, delta.z) < 1.F)
+        return wrap(p.flight.heading + p.orbitSide * halfPi);
+    return std::atan2(delta.x, -delta.z);
+}
+
 // A conservative corridor around the entire hull covers the short chords
 // between samples. The approach and actual motion still use per-tick probes.
 inline bool clear_circle(const Arena &arena, Vec3 center, float altitude) {
@@ -52,7 +82,7 @@ inline bool clear_circle(const Arena &arena, Vec3 center, float altitude) {
         return false;
     center.y = altitude;
     Vec3 from = center + Vec3{orbitRadius, 0, 0};
-    constexpr int segments = 24;
+    constexpr int segments = 48;
     for (int i = 1; i <= segments; ++i) {
         const float a = 4.F * halfPi * float(i) / segments;
         const auto to = center + Vec3{std::cos(a), 0, std::sin(a)} * orbitRadius;
@@ -91,8 +121,8 @@ inline void orbit_input(Player &p, const Input &in, const Arena &arena) {
     p.orbit = true;
     p.tracking = p.targetCount = 0;
     p.cruiseHeight = p.flight.position.y;
-    p.yaw = wrap(p.flight.heading + p.orbitSide * halfPi);
-    p.pitch = std::max(orbit_pitch_min(p), -std::atan2(p.flight.position.y, orbitRadius));
+    p.yaw = orbit_bearing(p);
+    p.pitch = -std::atan2(p.flight.position.y, orbitRadius);
 }
 
 // Steer onto the circle from the current pose. Intercept from outside,
@@ -111,23 +141,22 @@ inline float orbit_bank(const Player &p, float speed) {
     return std::clamp(error * 2.5F + p.orbitSide * speed / orbitRadius, -1.F, 1.F);
 }
 
-inline void side_camera(Player &p, float turn) {
+inline void side_camera(Player &p, float bearingChange) {
     const auto base = p.flight.heading + p.orbitSide * halfPi;
-    constexpr float traverse = 1.14F;
-    p.yaw += turn;
+    p.yaw += bearingChange;
     if (p.tracking) {
         const auto to = p.lockPoint - side_mount(p);
         const float desired = std::atan2(to.x, -to.z);
         const float pitch = std::atan2(to.y, std::hypot(to.x, to.z));
-        if (std::abs(wrap(desired - base)) > traverse ||
-            pitch < orbit_pitch_min(p) || pitch > orbitPitchMax) {
+        if (std::abs(wrap(desired - base)) > traverse || pitch < orbitPitchMin ||
+            pitch > orbitPitchMax) {
             p.tracking = p.targetCount = 0;
         } else {
             p.yaw = desired;
             p.pitch = pitch;
         }
     }
-    p.yaw = wrap(base + std::clamp(wrap(p.yaw - base), -traverse, traverse));
+    p.yaw = side_yaw(p, p.yaw);
     p.pitch = look_pitch(p, 0.F);
 }
 

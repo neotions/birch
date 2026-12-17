@@ -421,7 +421,9 @@ struct SessionLoopbackServer::Impl {
 
     void report(const Peer &peer, ConnectionEvent event, std::uint8_t rejection = 0) const {
         if (observe && peer.connectionNumber)
-            observe({peer.connectionNumber, event, peer.closeReason, rejection});
+            observe({peer.connectionNumber, event, peer.closeReason, rejection,
+                     peer.session ? scheduler.session_actor(*peer.session) : std::nullopt,
+                     peer.tx.queued_bytes(), peer.tx.backpressure_drops()});
     }
 };
 
@@ -851,11 +853,27 @@ void SessionLoopbackClient::pump_io() {
             break;
         }
     }
-    // Drain incoming non-blocking bytes and decode bounded frames.
+    // A render stall can leave multiple buffers of valid frames waiting in TCP.
+    // Decode as we go and leave excess bytes on the socket for the next pump.
     std::byte buf[4096];
-    while (true) {
-        const auto n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
+    auto remaining = kMaxPeerRxBytes - impl_->rx.buffered_bytes();
+    WireFrame frame;
+    while (impl_->rxQueue.size() < 64) {
+        const auto st = impl_->rx.pop_frame(frame);
+        if (st == FrameDecodeStatus::protocol_error) {
+            impl_->close(ConnectionClose::protocol);
+            return;
+        }
+        if (st == FrameDecodeStatus::complete) {
+            impl_->rxQueue.push_back(std::move(frame));
+            continue;
+        }
+        if (!remaining)
+            break;
+        const auto capacity = static_cast<int>(std::min(sizeof(buf), remaining));
+        const auto n = recv(impl_->sock, reinterpret_cast<char *>(buf), capacity, 0);
         if (n > 0) {
+            remaining -= static_cast<std::size_t>(n);
             if (!impl_->rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n)))) {
                 impl_->close(ConnectionClose::protocol);
                 return;
@@ -867,17 +885,6 @@ void SessionLoopbackClient::pump_io() {
             if (!socket_retry() && ended == ConnectionClose::none) ended = ConnectionClose::read;
             break;
         }
-    }
-    WireFrame frame;
-    while (impl_->rxQueue.size() < 64) {
-        const auto st = impl_->rx.pop_frame(frame);
-        if (st == FrameDecodeStatus::need_more_bytes)
-            break;
-        if (st == FrameDecodeStatus::protocol_error) {
-            impl_->close(ConnectionClose::protocol);
-            return;
-        }
-        impl_->rxQueue.push_back(std::move(frame));
     }
     // A complete reply immediately followed by FIN still arrived. In
     // particular, the old resume proof is already spent if this was a grant.

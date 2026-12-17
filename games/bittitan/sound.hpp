@@ -31,7 +31,7 @@ class Sound {
     struct AirCues {
         int acquisition{}, warning{}, thermalTicks{}, colossusCooldown{};
         std::uint64_t nextWarning{}, lastRotary{};
-        bool nightVision{}, spinning{};
+        bool nightVision{}, spinning{}, collision{}, critical{};
     } air_;
     birch::AudioMixer mixer_;
     std::unique_ptr<birch::AudioDevice> device_;

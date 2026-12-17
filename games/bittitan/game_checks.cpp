@@ -29,7 +29,8 @@ Input aim(const Game &game, Vec3 target) {
     Input input;
     input.yawDelta = std::remainder(game.player().yaw + game.player().aimDrift * .86F - worldYaw,
                                     2.F * std::numbers::pi_v<float>);
-    input.pitchDelta = pitch - game.player().pitch - game.player().aimKick * .90F;
+    input.pitchDelta = pitch - game.player().pitch -
+                       game.player().aimKick * game.player().recoil_retention();
     return input;
 }
 const Defender *nearest_visible(const Game &game, const Arena &arena) {
@@ -211,7 +212,13 @@ void walker_feedback(Arena &arena) {
         auto camera = game.camera();
         birch::DrawList scene, alpha, ui, rig;
         draw_game(game, camera, scene, alpha, ui, rig, 1280, 720);
-        require(camera.movingLight && !rig.vertices.empty(), "walker firing presentation");
+        require(camera.movingLight && game.player().muzzleFlash &&
+                    std::ranges::any_of(rig.vertices,
+                                        [](const auto &v) {
+                                            return v.color.r > 1.F && v.color.a > 0 &&
+                                                   v.normal.z == 1.F;
+                                        }),
+                "walker firing presentation");
         game.step({.fire = true});
         require(!game.sounds().primary && game.player().walker_shot_age() == 1 &&
                     game.player().ammo == game.magazine() - 1,
@@ -836,6 +843,16 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 .c_str());
     }
     Arena arena(Arena::Layout::basin);
+    upload_arena(renderer, arena);
+    std::filesystem::create_directories(out);
+    auto capture = [&](const Game &perspective, const char *file) {
+        auto camera = perspective.camera();
+        birch::DrawList scene, alpha, ui, fg;
+        draw_game(perspective, camera, scene, alpha, ui, fg, renderer.width(), renderer.height(),
+                  false);
+        present(renderer, perspective, camera, scene, alpha, ui, fg);
+        renderer.capture(out / file);
+    };
     {
         BasinHost dedicated(HarborTime::night);
         require(dedicated.invite().empty() && !dedicated.issue_ticket(0, "Guest") &&
@@ -879,6 +896,135 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         }
         require(rejected && !replay.ready() && dedicated.online() == 2, "ticket replay");
         std::cout << "PASS dedicated Basin names, duplicate accounts and single-use tickets\n";
+
+        // Exercise both ends of the night sightline through ordinary client snapshots.
+        first.send({}, static_cast<int>(Chassis::goliath));
+        for (int i = 0; i < 24; ++i)
+            advance();
+        first.send({.weapon = 1, .ability = {false, false, true}});
+        second.send({.pitchDelta = 1.2F, .toggleCamera = true, .ability = {true}});
+        for (int i = 0; i < 16; ++i)
+            advance();
+        require(first.view.player().orbit, "Goliath night orbit");
+        for (int i = 0; i < 150; ++i) {
+            first.send({.fire = true});
+            advance();
+            advance();
+        }
+        require(std::ranges::count(first.view.projectiles(), ShotKind::hammer,
+                                   &Projectile::effect) >= 3,
+                "missing replicated Hammer salvo");
+        capture(first.view, "hammer-night.bmp");
+        second.send({.pitchDelta = -.22F});
+        for (int i = 0; i < 12; ++i)
+            advance();
+        const auto &sky = second.view;
+        const auto rocket =
+            std::ranges::find(sky.projectiles(), ProjectileKind::rocket, &Projectile::kind);
+        require(rocket != sky.projectiles().end() && rocket->position.y > 250.F,
+                "missing high-altitude rocket");
+        capture(sky, "rocket-night.bmp");
+
+        // Show the same break from the shooter's sight and the victim's cockpit.
+        first.send({}, static_cast<int>(Chassis::medium));
+        second.send({}, static_cast<int>(Chassis::light));
+        for (int i = 0; i < 24; ++i)
+            advance();
+        second.send({.toggleCamera = true});
+        const auto &victim = second.view.player();
+        for (int i = 0; i < 90; ++i) {
+            first.send({.forward = -1.F});
+            advance();
+            advance();
+        }
+        for (int i = 0; i < 96 && !victim.breakFlash; ++i) {
+            auto input = aim(first.view, victim.feet + Vec3{0, 3.5F, 0});
+            input.fire = i > 4;
+            first.send(input);
+            advance();
+            advance();
+        }
+        first.send({});
+        for (int i = 0; i < 12; ++i)
+            advance();
+        require(
+            victim.breakFlash && victim.shields.charge == 0.F &&
+                first.view.allies().begin()->second.shields.charge == 0.F &&
+                std::ranges::count(first.view.bursts(), Contact::shieldBreak, &Burst::contact) == 1,
+            "replicated shield break");
+        capture(first.view, "shield-break.bmp");
+        capture(second.view, "shield-cockpit.bmp");
+        first.send({.toggleCamera = true});
+        for (int i = 0; i < 24; ++i)
+            advance();
+        first.send({.fire = true});
+        for (int i = 0; i < 16 && !first.view.player().muzzleFlash; ++i)
+            advance();
+        require(first.view.player().firstPerson && first.view.player().muzzleFlash &&
+                    second.view.allies().begin()->second.muzzleFlash,
+                "replicated muzzle flare");
+        capture(first.view, "barrel-flare.bmp");
+
+        second.send({}, static_cast<int>(Chassis::aircraft));
+        first.send({});
+        for (int i = 0; i < 24; ++i)
+            advance();
+        const auto runTick = [&] {
+            advance();
+            advance();
+        };
+        bool hullHit = false;
+        for (int i = 0; i < 430 && victim.armor > 0; ++i) {
+            auto input = aim(first.view, victim.flight.position);
+            input.fire = i > 3;
+            first.send(input);
+            runTick();
+            if (!hullHit && victim.armor > 0 && !victim.shields.charge && !victim.breakFlash &&
+                victim.lastDamage && victim.damageFlash > 20) {
+                capture(second.view, "dart-hit.bmp");
+                hullHit = true;
+            }
+        }
+        require(hullHit && second.view.phase() == Phase::defeat && victim.wreckTicks &&
+                    !victim.crashed && victim.armor == 0.F,
+                "Dart missing combat damage or destruction");
+        first.send({});
+        second.send({.restart = true});
+        for (int i = 0; i < Player::wreckDuration + 12; ++i) {
+            second.send({.forward = 1, .fire = true});
+            runTick();
+        }
+        require(second.view.phase() == Phase::defeat && !victim.wreckTicks && victim.armor == 0.F,
+                "Dart automatically respawned after combat");
+        capture(second.view, "dart-destroyed.bmp");
+        second.send({.restart = true});
+        for (int i = 0; i < 10; ++i)
+            runTick();
+        require(victim.armor == frame(Chassis::aircraft).armor && victim.flight.grounded,
+                "manual Dart redeploy");
+        bool warned = false;
+        for (int i = 0; i < 230 && victim.armor > 0; ++i) {
+            const bool bank = victim.feet.z < 0.F && victim.flight.heading > -.78F;
+            second.send({.forward = 1, .right = bank ? 1.F : 0.F, .lift = 1});
+            runTick();
+            if (victim.collisionWarning && !warned) {
+                capture(second.view, "dart-warning.bmp");
+                warned = true;
+            }
+        }
+        require(warned && victim.crashed && victim.wreckTicks &&
+                    second.view.phase() == Phase::defeat,
+                "Dart missed the gateway tower or collision warning");
+        for (int i = 0; i < 9; ++i)
+            runTick();
+        capture(second.view, "dart-crash.bmp");
+        require(std::ranges::any_of(first.view.deaths(),
+                                    [&](const TitanDeath &d) {
+                                        return d.explosion && d.chassis == Chassis::aircraft &&
+                                               d.feet == victim.feet;
+                                    }),
+                "peer missed aircraft explosion");
+        std::cout << "PASS network aircraft hits, destruction, manual redeploy and tower crash\n";
     }
     check_batched_hit_confirmations(arena);
     const float z = -Arena::spacing - 44.F;
@@ -901,8 +1047,6 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::cout << "PASS downtown, stadium, rail access, runway, bridge, port and observation wheel "
                  "on host "
                  "and client\n";
-    upload_arena(renderer, arena);
-    std::filesystem::create_directories(out);
     std::array<std::unique_ptr<BasinClient>, 5> clients;
     auto step = [&](bool pollFirst = true) {
         host.pump();
@@ -922,14 +1066,6 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         join(client);
     auto &first = *clients.front();
     auto &view = first.view;
-    auto capture = [&](const Game &perspective, const char *file) {
-        auto camera = perspective.camera();
-        birch::DrawList scene, alpha, ui, fg;
-        draw_game(perspective, camera, scene, alpha, ui, fg, renderer.width(), renderer.height(),
-                  false);
-        present(renderer, perspective, camera, scene, alpha, ui, fg);
-        renderer.capture(out / file);
-    };
     for (int t = 0; t < 10; ++t)
         step();
     require(view.allies().size() == 4, "missing teammates");
@@ -1068,7 +1204,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         return std::hypot(air.player().velocity.x, air.player().velocity.z);
     };
     const float full = airspeed();
-    require(std::abs(full - 48.F) < .25F, "full throttle airspeed");
+    require(std::abs(full - 54.F) < .25F, "full throttle airspeed");
     const float boomStart = air.player().feet.z;
     clients[3]->send({.forward = 1,
                       .yawDelta = -.38F,
@@ -1096,12 +1232,15 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
             "remote sonic boom or flare missing");
     capture(air, "sonic-boom.bmp");
     const float peakSpeed = airspeed();
+    // The mouse now holds the selected bearing. Steer back down the avenue
+    // before measuring the boost along the runway's Z axis.
+    require(std::abs(jet.yaw - .38F) < .0001F, "Dart lost mouse bearing during boost");
     for (int t = 3; t < Lurch::boomTicks; ++t) {
-        clients[3]->send({.forward = 1});
+        clients[3]->send({.forward = 1, .yawDelta = t == 3 ? .38F : 0.F});
         step();
     }
     const float distance = boomStart - air.player().feet.z;
-    require(peakSpeed > 131.F && distance > 204.F && distance < 211.F, "sonic boom travel");
+    require(peakSpeed > 143.F && distance > 224.F && distance < 231.F, "sonic boom travel");
     const auto flyFor = [&](Input controls, int ticks) {
         for (int t = 0; t < ticks; ++t) {
             clients[3]->send(controls);
@@ -1110,14 +1249,14 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         return airspeed();
     };
     const float cruise = flyFor({}, 135);
-    require(std::abs(cruise - 15.F) < .15F && air.player().feet.y > 65.F &&
+    require(std::abs(cruise - 17.F) < .15F && air.player().feet.y > 65.F &&
                 !air.player().lurch.active,
             "release throttle to recover original cruise speed");
     const float startZ = air.player().feet.z;
     flyFor({.lurch = true}, 1);
     flyFor({}, Lurch::boomTicks - 1);
     const auto coastBoom = startZ - air.player().feet.z;
-    require(coastBoom > 95.F && coastBoom < 101.F, "cruise boom must scale with airspeed");
+    require(coastBoom > 101.F && coastBoom < 108.F, "cruise boom must scale with airspeed");
     std::cout << "PASS Dart cruise/full " << cruise << "/" << full << " m/s, boosts " << coastBoom
               << "/" << distance << " m in " << Lurch::boomTicks / 60.F << " s\n";
     for (int i = 0; i < 600 && view.player().armor == frame(view.player().chassis).armor; ++i)
@@ -1164,7 +1303,8 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         first.poll();
         const auto hit = view.player().hits.ticks.front();
         if (hit > priorHit && view.tick() >= priorTick + 2) {
-            require(hit <= view.tick() && view.sounds().hit && !victim.hits.ticks.front(),
+            require(hit <= view.tick() && view.sounds().hit && !victim.hits.ticks.front() &&
+                        view.player().hits.kinds.front() == HitKind::normal,
                     "coalesced hit confirmations reached the wrong owner");
             first.poll();
             require(!view.sounds().hit && view.player().hits.ticks.front() == hit,

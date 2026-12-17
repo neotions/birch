@@ -51,8 +51,7 @@ class Controls {
         labels.details = menu.bindings.prompts.details;
         labels.bob = menu.bindings.prompts.bob;
         labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB"};
-        labels.slots = labels.picks;
-        labels.slots[6] = "RS x2";
+        labels.slots = {"RB", "Up", "Right", "Down", "Left", "RS", "RS x2", "RS x3", "RS x4"};
         labels.deploy = "Back";
         labels.left = "LS";
         labels.right = "LS";
@@ -139,9 +138,10 @@ class Controls {
             break;
         case SDL_GAMEPAD_BUTTON_RIGHT_STICK: {
             const int selected = pending.weapon < 0 ? game.player().selected : pending.weapon;
-            code = gunship                                                    ? SDL_SCANCODE_Q
-                   : !selecting && chassis == Chassis::pilot && selected == 5 ? SDL_SCANCODE_7
-                                                                              : SDL_SCANCODE_6;
+            code = gunship ? SDL_SCANCODE_Q : SDL_SCANCODE_6;
+            if (!selecting && chassis == Chassis::pilot && selected >= 5 &&
+                selected + 1 < pilotSlots)
+                code = static_cast<Key>(SDL_SCANCODE_1 + selected + 1);
             break;
         }
         case SDL_GAMEPAD_BUTTON_LEFT_STICK:
@@ -181,6 +181,8 @@ class Controls {
         if (code == SDL_SCANCODE_ESCAPE) {
             menu.open(menu.page == Screen::pause ? Screen::play : Screen::pause);
             clear();
+        } else if (game.player().wreckTicks && !paused()) {
+            return;
         } else if (code == SDL_SCANCODE_TAB) {
             menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
             clear();
@@ -198,7 +200,7 @@ class Controls {
         } else {
             if (code >= 0 && code < SDL_SCANCODE_COUNT)
                 held_[static_cast<std::size_t>(code)] = true;
-            if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_7) {
+            if (code >= SDL_SCANCODE_1 && code < SDL_SCANCODE_1 + pilotSlots) {
                 const int index = code - SDL_SCANCODE_1;
                 const auto chassis = game.player().chassis;
                 if (chassis == Chassis::pilot)
@@ -271,14 +273,19 @@ class Controls {
         trigger_ = down;
         pending.fire |= down;
     }
-    Input consume() {
+    Input pending_input() const {
         Input input = pending;
+        input.freeLook =
+            held_[SDL_SCANCODE_LALT] || (pad && pad->held(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+        return input;
+    }
+    Input consume() {
+        Input input = pending_input();
         pending = {};
         input.forward = static_cast<float>(held_[SDL_SCANCODE_W] - held_[SDL_SCANCODE_S]);
         input.right = static_cast<float>(held_[SDL_SCANCODE_D] - held_[SDL_SCANCODE_A]);
         input.lift = static_cast<float>(held_[SDL_SCANCODE_SPACE] - held_[SDL_SCANCODE_LCTRL]);
         input.sprint = held_[SDL_SCANCODE_LSHIFT];
-        input.freeLook = held_[SDL_SCANCODE_LALT];
         input.slideHeld = held_[SDL_SCANCODE_C] || held_[SDL_SCANCODE_LCTRL];
         input.fire |= trigger_;
         input.focus = focusing;
@@ -290,7 +297,6 @@ class Controls {
                                         float(pad->held(SDL_GAMEPAD_BUTTON_EAST)),
                                     -1.F, 1.F);
             input.sprint |= pad->held(SDL_GAMEPAD_BUTTON_LEFT_STICK);
-            input.freeLook |= pad->held(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
             input.slideHeld |= pad->held(SDL_GAMEPAD_BUTTON_EAST);
             input.fire |= pad->axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > .15F;
             input.focus |= pad->axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > .15F;
@@ -706,8 +712,19 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     tap(SDL_SCANCODE_V);
     tick();
     snap("dart-cruise");
-    mouse(game.player().yaw + .46F, -.20F);
+    const float oldYaw = game.player().yaw;
+    mouse(oldYaw + .46F, -.20F);
+    events(keys, game, sound, renderer, prefs);
+    const auto preview = game.camera(keys.pending_input());
+    const auto direction = normalized(preview.target - preview.eye);
+    expect(game.player().yaw == oldYaw &&
+               std::abs(std::remainder(std::atan2(direction.x, -direction.z) - oldYaw - .46F,
+                                       6.2831853F)) < .0001F &&
+               std::abs(direction.y - std::sin(-.20F)) < .0001F,
+           "SDL mouse preview between flight ticks");
     tick();
+    expect(keys.pending.yawDelta == 0.F && keys.pending.pitchDelta == 0.F,
+           "SDL flight preview repeated mouse travel");
     sendButton(SDL_BUTTON_LEFT, true);
     for (int n = 0; n < 4; ++n)
         tick();
@@ -1328,7 +1345,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
                     mouse(steps == 4 ? -.98F : 0.F, 0);
                 if (steps == 14) {
                     snap(sign < 0 ? "wall-left" : "wall-right");
-                    expect(m.lean * sign > .08F, "camera bank has wrong sign");
+                    expect(m.lean * sign < -.08F, "camera must lean away from the wall");
                     if (sign < 0)
                         break;
                 }
@@ -1350,6 +1367,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
         for (int t = 0; t < 100; ++t)
             tick();
         expect(!game.player().traversal.wallSide, "unlimited wall contact");
+        expect(game.player().traversal.lean == 0.F, "camera stayed banked after wall run");
         std::cout << "PASS SDL " << (sign < 0 ? "left wall with kick" : "right wall and release")
                   << ", " << steps << " contact ticks\n";
     }
@@ -1519,7 +1537,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     if (!sound.check())
         throw std::runtime_error("audio decode or playback regression");
     std::cout << "PASS key mapping, held movement, tap fire, four Titan deployments, pilot "
-                 "deployment and all seven pilot slots\n";
+                 "deployment and all nine pilot slots\n";
 }
 
 void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
@@ -1720,6 +1738,14 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     sound.new_run();
                     continue;
                 }
+                if (updated && game.player().wreckTicks) {
+                    controls.clear();
+                    controls.deployment = -1;
+                    if (menu.page == Screen::deploy) {
+                        menu.open(Screen::play);
+                        SDL_SetWindowRelativeMouseMode(window, true);
+                    }
+                }
                 if (updated)
                     sound.step(game, controls.paused());
                 accumulated += std::min(.15, elapsed);
@@ -1765,7 +1791,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             controller.rumble(8000, 12500, 55);
         wasSliding = pilot.traversal.sliding;
         wasBoosting = pilot.jetTicks != 0;
-        auto camera = game.camera();
+        auto camera = game.camera(controls.pending_input());
         camera.graphics = lab.resolve();
         scene.vertices.clear();
         translucent.vertices.clear();
@@ -1784,7 +1810,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 const auto style = ui.text_style;
                 ui.text_style = birch::DrawList::TextStyle::personal;
                 const stock::DebugPanel panel{ui, 12, 45, 302};
-                panel.box(game.basin() ? 208 : 166);
+                panel.box(game.basin() ? 208.F : 166.F);
                 panel.frames(controls.frames, elapsed * 1000);
                 char label[120]{};
                 std::snprintf(label, sizeof(label), "SPEED   %.1f m/s    /    0-100 m/s", double(length(pilot.velocity)));
@@ -1795,8 +1821,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 panel.line(140, label);
                 if (game.basin()) {
                     const AirPopulation air(game);
-                    std::snprintf(label, sizeof(label), "AIR   %d Hornets   %d Wasps", air.hornets,
-                                  air.wasps);
+                    std::snprintf(label, sizeof(label), "AIR   %d Hornets   %d Locusts", air.hornets,
+                                  air.locusts);
                     panel.line(160, label, stock::debugMint);
                     std::snprintf(label, sizeof(label), "NET   %u public   %u private   / 4096 B",
                                   menu.publicBytes, menu.privateBytes);

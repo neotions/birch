@@ -54,7 +54,7 @@ void Game::gunship_camera(const Input &input) {
     const auto visible = [&](Vec3 point) {
         const auto delta = point - origin;
         const float pitch = std::atan2(delta.y, std::hypot(delta.x, delta.z));
-        return pitch >= flight::orbit_pitch_min(p) && pitch <= flight::orbitPitchMax &&
+        return pitch >= flight::orbitPitchMin && pitch <= flight::orbitPitchMax &&
                lengthSquared(delta) < range * range && !arena_.physics().raycast(origin, delta);
     };
     if (input.track && p.tracking) {
@@ -178,6 +178,7 @@ void Game::use_gunship(unsigned slot) {
         p.colossusCooldown = gun.cooldownTicks;
     }
     sounds_.primary = true;
+    p.muzzleFlash = gun.kind == rattler ? 2 : 6;
     const auto view = camera();
     const auto start = muzzle();
     const auto axis =

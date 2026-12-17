@@ -75,7 +75,8 @@ enum Cue : GameSoundId {
     chip,
     strike,
     sniper2,
-    sniper3
+    sniper3,
+    shieldBreak
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -85,8 +86,9 @@ constexpr std::array names{
     "boom",     "sparrow",  "rattler",  "rattler2", "rattler3", "rundown", "hammer",  "colossus",
     "thunder",  "longbow",  "acquire",  "locked",   "tracked",  "urgent",  "optics",  "thermal",
     "expire",   "spinup",   "vector2",  "vector3",  "orion2",   "orion3",  "sledge2", "sledge3",
-    "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3"};
-static_assert(names.size() == sniper3 && names.size() <= birch::kMaxGameSoundCues);
+    "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3",
+    "shield-break"};
+static_assert(names.size() == shieldBreak && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -103,13 +105,13 @@ struct ShotSound {
     float gain;
 };
 constexpr std::array<ShotSound, pilotSlots> pilotShots{{
-    {{ar, ar2, ar3}, 1.11F},
-    {{smg, smg2, smg3}, 1.06F},
-    {{sniper, sniper2, sniper3}, 1.25F},
-    {{lmg, lmg2, lmg3}, 1.15F},
-    {{dmr, dmr, dmr}, 1.15F},
-    {{rocket, rocket, rocket}, 1.22F},
-    {{sparrow, sparrow, sparrow}, 1.1F},
+    {{ar, ar2, ar3}, 1.F},
+    {{smg, smg2, smg3}, .99F},
+    {{sniper, sniper2, sniper3}, 1.03F},
+    {{lmg, lmg2, lmg3}, 1.F},
+    {{dmr, dmr, dmr}, 1.03F},
+    {{rocket, rocket, rocket}, 1.08F},
+    {{sparrow, sparrow, sparrow}, 1.06F},
 }};
 struct WalkerSound {
     ShotSound report;
@@ -133,6 +135,8 @@ constexpr WalkerSound walker_sound(Chassis chassis) {
 // Give the report priority over a simultaneous near-field collision.
 constexpr float overlapBlast = .27F, overlapContact = .235F;
 constexpr float hitGain = .53F, rotaryGain = .72F, warningGain = .68F;
+constexpr SoundCue pilotHit = SoundCue::gameAction1, pilotKill = SoundCue::gameAction2;
+constexpr float pilotHitGain = .54F;
 constexpr int urgentInterval = 18;
 constexpr birch::SoundLoopId turbine = 4, skid = 5, heavyEngines = 6, hornet = 7, swarm = 8;
 static_assert(swarm <= birch::kAudioLoopAssets);
@@ -204,7 +208,7 @@ std::vector<birch::AudioLoopAsset> ambience() {
     return loops;
 }
 // One emitter per audible class. As the closest actor changes the mixer
-// keeps the same loop voice, without restarting it for every Wasp.
+// keeps the same loop voice, without restarting it for every Locust.
 struct AirEmitter {
     Vec3 offset{};
     float distanceSquared{};
@@ -244,7 +248,10 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
 }
 } // namespace
 Sound::Sound(const std::filesystem::path &assets, bool playback)
-    : mixer_(assets, ambience(), assets / "confirm.wav", {}, {}, clips(assets)) {
+    : mixer_(assets, ambience(), assets / "confirm.wav",
+             std::array{birch::AudioActionAsset{pilotHit, assets / "pilot-hit.wav"},
+                        birch::AudioActionAsset{pilotKill, assets / "pilot-kill.wav"}},
+             {}, clips(assets)) {
     if (playback) {
         device_ = birch::open_audio_device(mixer_);
         if (!device_)
@@ -286,17 +293,15 @@ void Sound::step(const Game &game, bool paused) {
     auto mix = levels;
     if (p.thermalTicks || p.warning)
         mix.ambience *= .60F;
-    if (p.killCamTicks)
+    if (p.killCamTicks && !p.wreckTicks)
         mix.effects *= .52F;
     mixer_.publish(snapshot, mix);
     if (paused || tick == previousTick_)
         return;
-    const auto emit = [&](GameSoundId cue, float strength, std::optional<Vec3> source = {},
-                          std::optional<std::uint64_t> contact = {}) {
+    const auto emit = [&](GameSoundId cue, float strength, std::optional<Vec3> source = {}) {
         mixer_.enqueue({.session = session_,
-                        .tick = contact.value_or(tick),
+                        .tick = tick,
                         .position = source.value_or(p.feet),
-                        .cue = cue ? SoundCue::none : SoundCue::hitConfirm,
                         .strength = strength,
                         .gameCue = cue});
     };
@@ -328,7 +333,7 @@ void Sound::step(const Game &game, bool paused) {
     sliding_ = p.traversal.sliding;
     jetting_ = p.jetTicks != 0;
     const auto award = p.awards.front();
-    if (award.points && tick - award.tick < elapsed)
+    if (p.chassis != Chassis::pilot && award.points && tick - award.tick < elapsed)
         emit(scoreChime, award.points == 1 ? .48F : .79F);
     if (p.armor <= 0 || tick < previousTick_)
         air_ = {};
@@ -340,6 +345,11 @@ void Sound::step(const Game &game, bool paused) {
             air_.nextWarning = tick + (p.warning == 2 ? urgentInterval : 39);
         }
         air_.warning = p.warning;
+        const bool critical = is_aircraft(p.chassis) && p.hull_fraction() <= .25F;
+        if ((p.collisionWarning && !air_.collision) || (critical && !air_.critical))
+            emit(urgent, warningGain);
+        air_.collision = p.collisionWarning;
+        air_.critical = critical;
         const int stage = p.lockTicks >= Player::lockTime      ? 3
                           : p.lockTicks > Player::lockTime / 2 ? 2
                           : p.lockTicks > 0                    ? 1
@@ -446,13 +456,19 @@ void Sound::step(const Game &game, bool paused) {
     if (events.blast && !heavyImpact)
         emit(rupture, primary && p.chassis == Chassis::heavy ? overlapBlast : .73F);
     if (events.hurt)
-        emit(armor, .63F);
+        emit(armor, is_aircraft(p.chassis) ? .94F : .63F);
+    if (events.shieldBreak)
+        emit(shieldBreak, .85F);
     if (events.incoming)
         emit(incoming, .73F, events.hostilePort);
     // The published count selects the fresh prefix of the newest-first owner
     // history. Queue in contact order and retain each authoritative tick.
-    for (unsigned hit = events.hit; hit > 0; --hit)
-        emit(0, hitGain, {}, static_cast<std::uint64_t>(p.hits.ticks[hit - 1]));
+    for (unsigned hit = events.hit; hit > 0; --hit) {
+        const auto at = p.hits.ticks[hit - 1];
+        const auto cue = !pilot ? SoundCue::hitConfirm : p.scored_hit(at) ? pilotKill : pilotHit;
+        mixer_.enqueue({.session = session_, .tick = static_cast<std::uint64_t>(at),
+                        .cue = cue, .strength = pilot ? pilotHitGain : hitGain});
+    }
     if (events.reload)
         emit(reload, .65F);
     if (events.advance)
@@ -462,11 +478,12 @@ void Sound::step(const Game &game, bool paused) {
 bool Sound::check() {
     mixer_.publish({.session = session_}, {});
     std::array<float, 2048> pcm{};
-    for (GameSoundId id = 0; id <= names.size(); ++id) {
+    for (int id = -2; id <= static_cast<int>(names.size()); ++id) {
         const auto before = mixer_.diagnostics().mixedEvents;
-        if (!mixer_.enqueue({.session = session_,
-                             .cue = id ? SoundCue::none : SoundCue::hitConfirm,
-                             .gameCue = id}))
+        const auto cue = id == -2 ? pilotKill : id == -1 ? pilotHit
+                                              : id == 0 ? SoundCue::hitConfirm : SoundCue::none;
+        if (!mixer_.enqueue({.session = session_, .cue = cue,
+                             .gameCue = static_cast<GameSoundId>(std::max(0, id))}))
             return false;
         mixer_.render(pcm);
         if (mixer_.diagnostics().mixedEvents != before + 1 ||
@@ -512,7 +529,8 @@ bool Sound::check() {
             mixer_.enqueue({.session = session_,
                             .strength = shot.gain,
                             .gameCue = shot.variants[i % shot.variants.size()]});
-            mixer_.enqueue({.session = session_, .cue = SoundCue::hitConfirm, .strength = hitGain});
+            mixer_.enqueue({.session = session_, .cue = i % 2 ? pilotHit : pilotKill,
+                            .strength = pilotHitGain});
             for (int t = 0; t < gun.shot.cooldownTicks; ++t) {
                 mixer_.render(tickPcm);
                 for (float sample : tickPcm)
@@ -591,7 +609,7 @@ bool Sound::check() {
         if (std::ranges::none_of(pcm, [](float sample) { return std::abs(sample) > .001F; }))
             return false;
     }
-    std::cout << "PASS " << names.size() + 1 << " one-shots and eight loops mixed offline\n";
+    std::cout << "PASS " << names.size() + 3 << " one-shots and eight loops mixed offline\n";
     return mixer_.diagnostics().clipping == 0;
 }
 } // namespace bittitan

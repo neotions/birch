@@ -12,6 +12,50 @@
 namespace {
 using bittitan::BasinHost;
 
+// Only the relay's temporary number crosses the diagnostic pipe. Never print
+// a player name, account, invite, session proof or the contents of a packet.
+void report_peer(const birch::net::ConnectionObservation &event,
+                 const bittitan::SquadMember *slot) {
+    using namespace birch::net;
+    const auto reason = [&]() -> std::string_view {
+        switch (event.event) {
+        case ConnectionEvent::admitted:
+            return "admitted";
+        case ConnectionEvent::resumed:
+            return "resumed";
+        case ConnectionEvent::join_rejected:
+            return "join_rejected";
+        case ConnectionEvent::resume_rejected:
+            return "resume_rejected";
+        case ConnectionEvent::closed:
+            break;
+        }
+        switch (event.close) {
+        case ConnectionClose::eof:
+            return "eof";
+        case ConnectionClose::read:
+            return "read_error";
+        case ConnectionClose::write:
+            return "write_error";
+        case ConnectionClose::protocol:
+            return "protocol";
+        case ConnectionClose::timeout:
+            return "handshake_timeout";
+        case ConnectionClose::replaced:
+            return "replaced";
+        default:
+            return "unknown";
+        }
+    }();
+    const auto deployment = slot ? 1 + static_cast<int>(slot->player.chassis) : 0;
+    const bool flying =
+        slot && bittitan::is_aircraft(slot->player.chassis) && !slot->player.flight.grounded;
+    std::cout << "RUNTIME peer " << event.number << ' ' << reason << ' '
+              << unsigned(event.rejection) << ' ' << deployment << ' ' << flying << ' '
+              << (slot ? slot->sequence : 0) << ' ' << event.queuedBytes << ' '
+              << event.backpressureDrops << std::endl;
+}
+
 void issue(BasinHost &host, std::string_view line) {
     if (line.starts_with("ISSUE ")) {
         line.remove_prefix(6);
@@ -38,7 +82,7 @@ int serve(bool runtime, bittitan::HarborTime time) {
     if (GetFileType(input) != FILE_TYPE_PIPE ||
         GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE)
         throw std::runtime_error("Start the server with bittitan_accounts.exe server.");
-    BasinHost host(time);
+    BasinHost host(time, runtime ? report_peer : nullptr);
     std::cout << "READY " << host.port() << std::endl;
     birch::net::HostTickPacer clock(120);
     std::string line;

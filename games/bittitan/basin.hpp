@@ -12,7 +12,9 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out);
 class BasinHost {
   public:
     // The dedicated child has no LAN invite. Only its parent issues tickets.
-    explicit BasinHost(HarborTime time = HarborTime::day);
+    using ConnectionObserver = std::function<void(const birch::net::ConnectionObservation &,
+                                                  const SquadMember *)>;
+    explicit BasinHost(HarborTime time = HarborTime::day, ConnectionObserver observe = {});
     explicit BasinHost(std::string_view address, std::uint16_t port = 0,
                        HarborTime time = HarborTime::day);
     std::optional<std::uint64_t> issue_ticket(std::uint64_t account, std::string_view name);
@@ -36,7 +38,8 @@ class BasinHost {
     }
 
   private:
-    BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time);
+    BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
+              ConnectionObserver observe = {});
     birch::net::AdmitOutcome admit(std::uint64_t token, std::string name);
     void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
     birch::net::GameSnapshotWire snapshot(birch::net::SessionId id) const;
@@ -84,6 +87,8 @@ class BasinClient {
     struct Look {
         std::uint32_t sequence;
         float yaw, pitch;
+        bool freeLook;
+        void apply(Player &player) const;
     };
     std::deque<Look> pending_;
     bool received_{};

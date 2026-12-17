@@ -32,6 +32,9 @@ struct ConnectionObservation {
     ConnectionEvent event{};
     ConnectionClose close{};
     std::uint8_t rejection{};
+    std::optional<std::uint64_t> actor{}; // In-process lookup before the session is detached.
+    std::size_t queuedBytes{};
+    std::uint64_t backpressureDrops{};
 };
 
 struct ActorInputWire {

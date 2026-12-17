@@ -3,24 +3,26 @@
 namespace {
 constexpr std::array<Vec3, 4> hornetRoutes{
     {{-144, 289, -80}, {362, 257, 75}, {-438, 272, -96}, {102, 303, -305}}};
-constexpr std::array<Vec3, Drone::swarms> waspRoutes{
+constexpr std::array<Vec3, Drone::swarms> locustRoutes{
     {{-Arena::spacing, 9, 0}, {380, 10, 76}, {0, 12, 2 * Arena::spacing}, {-423, 12, 0}}};
-constexpr int waspPeriod = 1200;
+constexpr float hornetPatrol = 10.F, hornetPursuit = 14.F, locustSpeed = 10.F;
+constexpr int hornetPeriod = 72 * 60, locustPeriod = 40 * 60, scanPeriod = 20 * 60;
 
 int flock_begin(const Drone &d) {
     return Drone::hornets + (d.slot - Drone::hornets) / Drone::swarmSize * Drone::swarmSize;
 }
 
-int swarm_phase(int flock, int tick) {
-    return (tick % waspPeriod + flock * waspPeriod / Drone::swarms) % waspPeriod;
+int swarm_phase(int flock, int tick, int period) {
+    return (tick % period + flock * period / Drone::swarms) % period;
 }
 
-// A loose flight of three over each district. A full loop takes 24 seconds.
+// Keep the outer wing's route within patrol speed so the formation can keep up.
 Vec3 hornet_route(int slot, int tick) {
     const int group = slot / 3;
     const float wing = float(slot % 3 - 1);
-    const float angle = float(tick % 1440) * (2.F * std::numbers::pi_v<float> / 1440) +
-                        float(group) * 1.5F - std::abs(wing) * .19F;
+    const float angle =
+        float(tick % hornetPeriod) * (2.F * std::numbers::pi_v<float> / hornetPeriod) +
+        float(group) * 1.5F - std::abs(wing) * .19F;
     const float r = 100.F + wing * 13.F;
     return hornetRoutes[group] +
            Vec3{r * std::cos(angle), 9 * std::sin(2 * angle), r * std::sin(angle)};
@@ -28,16 +30,16 @@ Vec3 hornet_route(int slot, int tick) {
 
 // Shape the patrol into a travelling ribbon, a warning ring and a short
 // stationary perch over Metro's canopy. Routes are still subject to collision.
-Vec3 wasp_route(int slot, int tick, bool scattering) {
+Vec3 locust_route(int slot, int tick, bool scattering) {
     const int flock = (slot - Drone::hornets) / Drone::swarmSize;
     const int member = (slot - Drone::hornets) % Drone::swarmSize;
-    const int phase = swarm_phase(flock, tick);
-    const float angle = float(phase) * (2.F * std::numbers::pi_v<float> / waspPeriod);
+    const int phase = swarm_phase(flock, tick, locustPeriod);
+    const float angle = float(phase) * (2.F * std::numbers::pi_v<float> / locustPeriod);
     const float offset = float(member) * (2.F * std::numbers::pi_v<float> / Drone::swarmSize);
     const float travel = std::sin(angle);
     const float spread = scattering ? 14.F : 3.F + 4.F * std::max(0.F, std::cos(2 * angle));
     const float width = flock == 1 ? 30.F : 53.F;
-    auto center = waspRoutes[flock];
+    auto center = locustRoutes[flock];
     center.x += width * travel;
     if (flock == 0) {
         center.y += 19.F * std::clamp(1.45F - 1.7F * std::abs(travel), 0.F, 1.F);
@@ -67,7 +69,7 @@ void Game::populate_drones() {
         auto &d = drones_[slot];
         d.slot = slot;
         d.hornet = slot < Drone::hornets;
-        d.home = d.hornet ? hornet_route(slot, 0) : wasp_route(slot, 0, false);
+        d.home = d.hornet ? hornet_route(slot, 0) : locust_route(slot, 0, false);
         // Check from open sky so a new city building cannot enclose a spawn.
         const auto clear = [&](Vec3 home) {
             const Vec3 sky{home.x, flight::gunshipEntry, home.z};
@@ -78,7 +80,7 @@ void Game::populate_drones() {
         d.home = clear(d.home);
         if (d.home.y > d.ceiling())
             d.home = clear(d.hornet ? hornetRoutes[slot / 3]
-                                    : waspRoutes[(slot - Drone::hornets) / Drone::swarmSize]);
+                                    : locustRoutes[(slot - Drone::hornets) / Drone::swarmSize]);
         if (d.home.y > d.ceiling())
             throw std::runtime_error("No clear drone spawn below route ceiling");
         spawn_drone(d, entities_);
@@ -140,7 +142,8 @@ void Game::update_drones() {
             if (d.hornet || d.health <= 0 || d.scatterTicks ||
                 lengthSquared(center - d.position) > 42.F * 42.F)
                 continue;
-            const int phase = swarm_phase((d.slot - Drone::hornets) / Drone::swarmSize, tick_);
+            const int phase =
+                swarm_phase((d.slot - Drone::hornets) / Drone::swarmSize, tick_, scanPeriod);
             const bool scanning = phase >= 610 && phase < 680;
             if ((p.markedTicks || scanning) && !physics.raycast(d.position, center - d.position)) {
                 observed = true;
@@ -175,7 +178,8 @@ void Game::update_drones() {
                 for (const auto &[actor, slot] : squad_) {
                     const auto &p = slot.player;
                     const auto delta = p.flight.position - d.position;
-                    if (p.armor <= 0 || !is_aircraft(p.chassis) || p.flight.grounded ||
+                    // Hornets contest fighters. Gunships are hunted by player aircraft.
+                    if (p.armor <= 0 || p.chassis != Chassis::aircraft || p.flight.grounded ||
                         p.flight.position.y < 18.F || lengthSquared(delta) >= nearest ||
                         physics.raycast(d.position, delta))
                         continue;
@@ -189,14 +193,8 @@ void Game::update_drones() {
                     goal = nearest < 36.F * 36.F
                                ? d.position + normalized(cross(axis, Vec3{0, 1, 0})) * 48.F
                                : target->flight.position;
-                    // A high Goliath is still contestable when the Hornet
-                    // reaches its lower ceiling and turns across its path.
-                    const bool overhead =
-                        target->flight.position.y > d.ceiling() && d.position.y > d.ceiling() - 4.F;
-                    if (overhead)
-                        goal = d.position + normalized(cross(axis, Vec3{0, 1, 0})) * 28.F;
                     if (!d.attackTicks && nearest < 150.F * 150.F &&
-                        (overhead || dot(normalized(d.velocity), axis) > .55F)) {
+                        dot(normalized(d.velocity), axis) > .55F) {
                         const auto pulse = entities_.spawn({d.position});
                         projectiles_.push_back({pulse, ProjectileKind::pulse, d.position,
                                                 axis * 118.F, violet, 28.F, 0.F, .38F, 90, d.id});
@@ -206,7 +204,9 @@ void Game::update_drones() {
                     }
                 }
                 goal.y = std::clamp(goal.y, 20.F, d.ceiling());
-                d.steering = normalized(goal - d.position) * (target ? 36.F : 27.F);
+                const auto travel = goal - d.position;
+                const float speed = target ? hornetPursuit : hornetPatrol;
+                d.steering = normalized(travel) * std::min(speed, length(travel) * 3.F);
             } else {
                 for (const auto &[actor, slot] : squad_) {
                     const auto &p = slot.player;
@@ -214,7 +214,7 @@ void Game::update_drones() {
                         lengthSquared(raised(p.feet, 5.F) - d.position) < 9.F * 9.F)
                         d.scatterTicks = 70;
                 }
-                auto goal = wasp_route(d.slot, tick_ + 14, d.scatterTicks > 0);
+                auto goal = locust_route(d.slot, tick_ + 14, d.scatterTicks > 0);
                 // Keep local separation bounded to a single formation, even
                 // when two swarms overlap or a few members are on cooldown.
                 const int first = flock_begin(d);
@@ -227,13 +227,14 @@ void Game::update_drones() {
                         goal += diff * (4.F - near);
                 }
                 const auto travel = goal - d.position;
-                d.steering = normalized(travel) * std::min(21.F, length(travel) * 3.F);
+                d.steering = normalized(travel) * std::min(locustSpeed, length(travel) * 3.F);
             }
             // Steer away before contact. The shorter sweep below remains
             // authoritative, including between consecutive steering updates.
             const auto ahead = d.position + d.steering * .45F;
             if (physics.sweep_sphere(d.position, ahead, d.radius())) {
-                d.steering = d.steering * .18F + Vec3{0, d.hornet ? 21.F : 12.F, 0};
+                d.steering =
+                    d.steering * .18F + Vec3{0, (d.hornet ? hornetPatrol : locustSpeed) * .8F, 0};
             }
         }
         d.velocity = lerp(d.velocity, d.steering, d.hornet ? .077F : .17F);
@@ -241,7 +242,7 @@ void Game::update_drones() {
         next.y = std::clamp(next.y, 1.F, d.ceiling());
         if (!Arena::in_bounds(next, 4.F) || physics.sweep_sphere(d.position, next, d.radius())) {
             d.velocity = -d.velocity * .45F;
-            d.steering = normalized(d.home - d.position) * 14.F;
+            d.steering = normalized(d.home - d.position) * (d.hornet ? hornetPatrol : locustSpeed);
             continue;
         }
         d.position = next;

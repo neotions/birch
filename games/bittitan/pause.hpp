@@ -21,7 +21,7 @@ inline stock::WorldPreferences defaults() {
     return p;
 }
 struct AirPopulation {
-    int hornets{}, wasps{};
+    int hornets{}, locusts{};
     explicit AirPopulation(const Game &game) {
         for (const auto &drone : game.drones()) {
             if (drone.health <= 0)
@@ -29,7 +29,7 @@ struct AirPopulation {
             if (drone.hornet)
                 ++hornets;
             else
-                ++wasps;
+                ++locusts;
         }
     }
 };
@@ -94,7 +94,7 @@ class PauseMenu {
             }
             markers = 0;
             trace << "elapsed_ms,simulation_tick,frame_ms,x_m,y_m,z_m,speed_mps,fov,online,paused,"
-                     "marker,chassis,slot,air_hornets,air_wasps,orbit,orbit_blocked,tracking,lock_"
+                     "marker,chassis,slot,air_hornets,air_locusts,orbit,orbit_blocked,tracking,lock_"
                      "ticks,"
                      "warning,night,thermal_ticks,flare_charges,public_bytes,private_bytes\n";
             editor.message = "Recording. F7 marks a frame.";
@@ -226,7 +226,7 @@ class PauseMenu {
                   << ',' << p.feet.y << ',' << p.feet.z << ',' << length(p.velocity) << ','
                   << g.camera().fov_deg << ',' << online << ',' << (page != Screen::play) << ','
                   << markers << ',' << frame(p.chassis).name << ',' << p.selected + 1 << ','
-                  << air.hornets << ',' << air.wasps << ',' << p.orbit << ',' << p.orbitBlocked
+                  << air.hornets << ',' << air.locusts << ',' << p.orbit << ',' << p.orbitBlocked
                   << ',' << p.tracking << ',' << p.lockTicks << ',' << p.warning << ','
                   << p.nightVision << ',' << p.thermalTicks << ','
                   << (p.chassis == Chassis::goliath ? p.flare_charges() : 0) << ',' << publicBytes

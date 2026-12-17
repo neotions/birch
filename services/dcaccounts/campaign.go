@@ -130,6 +130,14 @@ func (c *campaign) readEvents(stream *bufio.Reader) error {
 			continue
 		}
 		if c.runtime != nil && strings.HasPrefix(line, "RUNTIME ") {
+			if payload, ok := strings.CutPrefix(line, "RUNTIME peer "); ok && !persistentCharacters {
+				if peer, valid := parsePeer(payload); valid {
+					c.runtime.transport(peer)
+				} else {
+					c.runtime.skipped++
+				}
+				continue
+			}
 			values, valid := parseRuntime(line[len("RUNTIME "):])
 			if !valid {
 				// Losing a diagnostic must never end a party or prevent a save.

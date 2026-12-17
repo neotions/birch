@@ -12,6 +12,7 @@
 #include "birch/distant_terrain.hpp"
 #include "birch/path.hpp"
 #include "birch/render.hpp"
+#include "birch/world_glow.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
@@ -1478,6 +1479,29 @@ void spotlight_contract(const std::filesystem::path &shaders, const std::filesys
     quad(scene,{},2.F,.8F,{.45F,.49F,.54F,1.F},false);
     require(renderBolt(scene,false,"bolt-wall-base.bmp") == renderBolt(scene,true,"bolt-occluded.bmp"),
             "opaque terrain occludes both the emissive core and the halo");
+
+    // At flight distance the solid voxel covers less than one pixel. Keep a
+    // legible source and a coloured rim even without a light or bloom pass.
+    {
+        CameraView night{{}, {0, 0, 1}, 72.F, 550.F, .18F};
+        night.atmosphere = sample_atmosphere(22.F, 1.F);
+        constexpr Vec3 target{0, 0, 400};
+        const float radius = glow_radius(night, target, 2.F, .021F, .05F);
+        DrawList body, halo;
+        draw_world_glow(body, halo, target, {1, .28F, .07F}, night.eye, {.44F, radius, 1.8F});
+        renderer.draw(night, body, {}, halo.vertices);
+        const auto frame = capture(renderer, output / "distant-glow.bmp");
+        const int x = renderer.width() / 2, y = renderer.height() / 2;
+        const auto tip = pixel(frame.get(), x, y), rim = pixel(frame.get(), x + 2, y);
+        // The translucent rim blends with the blue sky. Measure the light it
+        // adds relative to the sky just outside the four-pixel radius.
+        const auto sky = pixel(frame.get(), x + 6, y);
+        require(tip[0] > 170 && rim[0] > sky[0] + 35 && rim[0] > rim[2] && rim[0] < tip[0],
+                "distant glow lost its hot centre or coloured halo");
+        require(glow_radius(night, -target, 2.F, .021F, .05F) == 0.F &&
+                    glow_radius(night, target * 2.F, 2.F, .021F, .05F) == 0.F,
+                "out-of-view glow acquired a minimum radius");
+    }
 
     // Exercise the actual game model and foreground renderer during the draw.
     DrawList bowRest,bowDrawn,scratch;

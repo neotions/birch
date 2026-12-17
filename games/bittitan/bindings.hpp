@@ -7,7 +7,8 @@
 namespace bittitan {
 class KeyBindings {
     static constexpr int previousSize = 19;
-    static constexpr int size = previousSize + 6;
+    static constexpr int airspaceSize = previousSize + 6;
+    static constexpr int size = airspaceSize + 2;
     using Map = birch::InputActions<SDL_Scancode, size>;
     using Action = Map::Action;
     Map bindings{std::array{Action{"Forward / throttle", SDL_SCANCODE_W},
@@ -34,7 +35,9 @@ class KeyBindings {
                             Action{"Night vision", SDL_SCANCODE_N},
                             Action{"Track / release", SDL_SCANCODE_F},
                             Action{"Cycle target", SDL_SCANCODE_Q},
-                            Action{"Cycle gun / optic", SDL_SCANCODE_X}}};
+                            Action{"Cycle gun / optic", SDL_SCANCODE_X},
+                            Action{"Slot 8 / Heavy AR", SDL_SCANCODE_8},
+                            Action{"Slot 9 / Charge Rifle", SDL_SCANCODE_9}}};
     int focus{};
     bool listening{};
     SDL_Scancode conflict{};
@@ -79,7 +82,7 @@ class KeyBindings {
         for (int i = 0; i < size; ++i) {
             // Keep the player's pre-airspace bindings, including old actions rebound
             // to a new default. Give the new action an unused key in that case.
-            if (data.empty() && i == previousSize) {
+            if (data.empty() && (i == previousSize || i == airspaceSize)) {
                 for (int j = i; j < size; ++j) {
                     const auto used = [&](SDL_Scancode key) {
                         return std::find(keys.begin(), keys.begin() + j, key) != keys.begin() + j;

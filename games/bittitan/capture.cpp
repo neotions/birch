@@ -549,7 +549,7 @@ void record_basin(birch::Renderer &renderer, const std::filesystem::path &out,
             in.yawDelta =
                 game.player().yaw + game.player().aimDrift * .86F - std::atan2(delta.x, -delta.z);
             in.pitchDelta = std::atan2(delta.y, std::hypot(delta.x, delta.z)) -
-                            game.player().pitch - game.player().aimKick * .90F;
+                            game.player().pitch - game.player().aimKick * game.player().recoil_retention();
             in.fire = i >= 6 + take * 3;
             client.send(in);
             step();

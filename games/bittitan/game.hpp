@@ -1,5 +1,6 @@
 #pragma once
 
+inline constexpr float fighterCeiling = 350.F;
 #include "birch/entities.hpp"
 #include "birch/flight_motion.hpp"
 #include "birch/hit_query.hpp"
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -69,7 +71,8 @@ enum class ShotKind {
     cloak,
     overcharge,
     shield,
-    orbit
+    orbit,
+    laser
 };
 struct Weapon {
     std::string_view name;
@@ -79,15 +82,21 @@ struct Weapon {
     float damage, radius;
 };
 enum class PilotSight { none, reflex, irons, scope, prism, marksman, launcher };
+struct PilotRecoil {
+    float impulse, retention; // Pitch in radians, fraction remaining after one 60 Hz tick.
+    float setback, rise;      // First-person shoulder travel and muzzle rotation.
+};
 struct PilotGun {
     Weapon shot;
     int magazine, reload, equip;
     float handling;
     PilotSight sight;
     float magnification;
+    PilotRecoil recoil;
 };
 const PilotGun &pilot_gun(int slot);
-inline constexpr int pilotSlots = 7;
+inline constexpr int heavyARSlot = 7, chargeRifleSlot = 8, pilotSlots = 9;
+inline constexpr int chargeTicks = 45;
 struct Frame {
     std::string_view name;
     float armor, speed, radius, height, jump;
@@ -149,15 +158,22 @@ struct Hook {
 struct Award {
     int points{}, tick{};
 };
+enum class HitKind : unsigned { normal, shield, titan };
 struct HitPulses {
     static constexpr int lifetime = 9; // 150 ms at the game clock's 60 Hz.
     std::array<int, 4> ticks{};
+    std::array<HitKind, 4> kinds{};
 
-    void confirm(int tick) noexcept {
-        if (ticks.front() == tick)
+    void confirm(int tick, HitKind kind = HitKind::normal) noexcept {
+        if (ticks.front() == tick) {
+            // A volley gives one cue. Keep the strongest confirmed result.
+            kinds.front() = std::max(kinds.front(), kind);
             return;
+        }
         std::move_backward(ticks.begin(), ticks.end() - 1, ticks.end());
+        std::move_backward(kinds.begin(), kinds.end() - 1, kinds.end());
         ticks.front() = tick;
+        kinds.front() = kind;
     }
 
     [[nodiscard]] unsigned fresh_since(int previousTick, int newestTick) const noexcept {
@@ -178,6 +194,21 @@ struct Lurch {
     int stamina{}, active{};
     Vec3 direction{};
 };
+// The registry owns total durability. This is the portion that can recharge.
+// Temporary abilities (Skyshield and Bulwark's guard) intercept hits first.
+struct TitanShield {
+    float charge{};
+    int delay{};
+    static float capacity(float durability) {
+        return std::round(durability * .30F);
+    }
+    bool absorb(float loss, bool dart = false) {
+        delay = (dart ? 12 : 6) * 60;
+        const bool broken = charge > 0 && loss >= charge;
+        charge = std::max(0.F, charge - loss);
+        return broken;
+    }
+};
 struct Player {
     std::string callsign;
     Hook hook{};
@@ -189,10 +220,14 @@ struct Player {
     using Flares = birch::Recharge<2, flareRecharge>;
     int flareDebt{}, thermalTicks{}, thermalCooldown{}, shieldTicks{}, cloakTicks{}, markedTicks{};
     bool nightVision{}, overcharged{}, orbit{}, freeLook{};
+    float returningYaw{};
     float orbitSide{1.F};
     Vec3 orbitCenter{};
     int orbitBlocked{};
     int killCamTicks{}, killGun{};
+    static constexpr int wreckDuration = 90, airHitDuration = 30;
+    int wreckTicks{}, lastDamage{};
+    bool crashed{}, collisionWarning{};
     Vec3 killCamTarget{};
     std::string killerName;
     birch::EntityHandle killer{};
@@ -219,10 +254,13 @@ struct Player {
     int shotIndex{}, jumpPrep{};
     float yaw{}, hullYaw{}, pitch{}, armor{}, stride{}, cruiseHeight{10.F}, cruiseSpeed{};
     int ammo{}, reloadTicks{}, damageFlash{};
+    TitanShield shields;
+    int breakFlash{}, muzzleFlash{};
     HitPulses hits;
     bool firstPerson{}, airborne{};
     int selected{}, previousWeapon{}, equipTicks{};
     std::array<int, pilotSlots> clips{};
+    int beamCharge{};
     PilotMotion traversal{};
     WalkerPose gait{};
     birch::FlightState flight{};
@@ -230,6 +268,15 @@ struct Player {
     std::array<int, 4> cooldown{};
 
     [[nodiscard]] float pilot_ads() const;
+    [[nodiscard]] float recoil_retention() const;
+    [[nodiscard]] bool scored_hit(int tick) const {
+        return std::ranges::any_of(awards, [tick](auto a) { return a.points && a.tick == tick; });
+    }
+    [[nodiscard]] float hull_fraction() const {
+        const float maximum = frame(chassis).armor;
+        const float capacity = chassis == Chassis::pilot ? 0.F : TitanShield::capacity(maximum);
+        return std::clamp((armor - shields.charge) / (maximum - capacity), 0.F, 1.F);
+    }
 
     // Owner snapshots include the accepted primary's cooldown. Presentation
     // can recover the phase after missed frames without replaying input.
@@ -245,6 +292,8 @@ struct Defender {
     Vec3 home{};
     Vec3 feet{}, waypoint{}, destination{}, lockedAim{}, knockback{}, velocity{};
     float yaw{}, health{}, maxHealth{}, radius{}, height{}, stride{};
+    TitanShield shields;
+    int muzzleFlash{};
     int stateTicks{}, salvo{}, nextPath{}, stunTicks{}, hitFlash{}, maneuvers{};
     WalkerPose gait{};
     bool shield{};
@@ -278,9 +327,13 @@ struct TitanDeath {
     }
 };
 // Cosmetic tags never determine damage, flight or hit confirmation.
-enum class Trail { standard, pilot, vector, orion, sledge, longbow, charged };
-enum class Contact { standard, debris, sparks, fracture, spall };
+enum class Trail { standard, pilot, vector, orion, sledge, longbow, charged, beam };
+enum class Contact { standard, debris, sparks, fracture, spall, shieldBreak };
 struct Burst {
+    static constexpr int impactTicks = 22, breakTicks = 36;
+    static constexpr int lifetime(Contact type) {
+        return type == Contact::shieldBreak ? breakTicks : impactTicks;
+    }
     Vec3 position;
     Color color;
     float radius;
@@ -288,6 +341,7 @@ struct Burst {
     Contact contact{};
 };
 struct Tracer {
+    static constexpr int beamTicks = 8;
     Vec3 from, to;
     Color color;
     int age{}, life{};
@@ -323,13 +377,14 @@ struct Tracer {
     }
     std::pair<Vec3, Vec3> segment() const {
         // Replicas and cosmetic arcs only carry the already resolved segment.
-        if (!source.generation)
+        if (!source.generation || trail == Trail::beam)
             return {from, to};
         return {tail, previous};
     }
 };
 struct TickSounds {
     bool primary{}, ability{}, blast{}, hurt{}, incoming{}, reload{}, advance{}, footfall{};
+    bool shieldBreak{};
     unsigned hit{};
     Vec3 hostilePort{};
 };
@@ -363,7 +418,7 @@ struct SquadMember {
     std::unique_ptr<birch::CharacterMotor> motor;
     Input input{};
     TickSounds cues{};
-    int deployment{-1}, idle{}, repairDelay{};
+    int deployment{-1}, idle{};
     unsigned pad{};
     std::uint32_t sequence{};
 };
@@ -405,7 +460,7 @@ class Game {
     float viewFov{73.F}, drawDistance{520.F}, haze{.70F};
     bool cycleDay{};
     HarborTime harborTime{HarborTime::day};
-    [[nodiscard]] birch::CameraView camera() const;
+    [[nodiscard]] birch::CameraView camera(const Input &pending = {}) const;
     [[nodiscard]] Vec3 muzzle() const;
     [[nodiscard]] int magazine() const;
     [[nodiscard]] int reload_duration() const;
@@ -480,7 +535,8 @@ class Game {
     void deploy_defenders();
     void spawn_unit(Unit unit, Vec3 feet, int delay);
     void finish_combat();
-    void hurt_member(SquadMember &slot, birch::EntityHandle source, float amount);
+    std::optional<HitKind> hurt_member(SquadMember &slot, birch::EntityHandle source, float amount,
+                                       unsigned region = 0);
     void update_defenders();
     void update_projectiles();
     void advance_rounds();
@@ -495,9 +551,15 @@ class Game {
     friend bool airspace_checks();
     friend void check_flight(Game &host);
     friend void check_drones(Game &host);
-    void damage(Defender &unit, float amount);
-    void hurt(birch::EntityHandle source, float amount);
-    void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {});
+    void damage(Defender &unit, float amount, unsigned region = 0);
+    std::optional<HitKind> hurt(birch::EntityHandle source, float amount, unsigned region = 0);
+    void resolve_damage(bool crash);
+    void break_shield(Player &victim);
+    void recharge(birch::EntityHandle id, TitanShield &shields, float &total, float maximum,
+                  bool dart = false);
+    void repair_player(float amount);
+    void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {},
+                unsigned region = 0);
     void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard);
     void reload();
     void move_player(const Input &input);
@@ -511,7 +573,8 @@ class Game {
     [[nodiscard]] birch::PointHit trace(Vec3 from, Vec3 to, bool targetPlayer = false,
                                         float radius = 0.F, birch::EntityHandle shooter = {}) const;
     void award(int points);
-    void hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true);
+    void hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
+                    unsigned region = 0);
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);

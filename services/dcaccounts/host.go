@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -72,6 +73,9 @@ func validTicket(token string) bool {
 }
 
 type accountHost struct {
+	recorder       *runtimeRecorder
+	nextConnection atomic.Uint64
+
 	online        func() int32
 	config        hostConfig
 	party         party
@@ -121,7 +125,11 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 		var number uint64
-		if relayTrace() != nil {
+		var stats *relayStats
+		if h.recorder != nil {
+			number = h.nextConnection.Add(1)
+			stats = &relayStats{}
+		} else if relayTrace() != nil {
 			number = connectionNumber(r)
 		}
 		traceRelay("host-relay", number, "attempt")
@@ -129,11 +137,27 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		game, err := dialer.DialContext(ctx, "tcp4", h.gameAddr)
 		if err != nil {
 			traceRelay("host-relay", number, "dial-failed")
+			h.recorder.transport(transportRecord{Number: number, First: "host_dial", Reason: "failed"})
 			return
 		}
 		defer game.Close()
+		if stats != nil {
+			// Mark only this private loopback stream. Unmodified clients send
+			// the same join frame and the native host still checks their ticket.
+			if err := markGameConnection(game, number); err != nil {
+				h.recorder.transport(transportRecord{Number: number, First: "host_write", Reason: "marker_failed"})
+				return
+			}
+		}
 		conn.SetDeadline(time.Time{})
-		relay(conn, r, game, "host-relay", number)
+		relay(conn, r, game, "host-relay", number, stats)
+		if stats != nil {
+			stats.record.Number = number
+			if ctx.Err() != nil {
+				stats.record.Reason = "shutdown"
+			}
+			h.recorder.transport(stats.record)
+		}
 		return
 	}
 	if !h.party.authorize(key) || !validName(name) {
@@ -316,6 +340,9 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	defer stopDrain()
 	h := accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}
 	h.issueVerified = game.issueVerified
+	if !persistentCharacters && (cfg.runtime.log || cfg.runtime.trace) {
+		h.recorder = game.runtime
+	}
 	if cfg.serverKey != nil {
 		fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
 		if persistentCharacters {

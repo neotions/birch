@@ -169,11 +169,53 @@ def pilot_shots(directory):
                     c.layer(.016, .012, 2.38, noise=.27)
                     c.layer(.094, .152, 2.1, noise=.065, attack=.012)
                     mechanism(c, .284, .51)
+            # A compact pressure pulse just behind the crack keeps the report
+            # audible on small speakers. Leave space for the breech to return.
+            if name not in ("rocket", "sparrow"):
+                c.layer(.002, .005, 2.65, noise=.83, attack=.00015)
+                c.layer(.005, body * .55, 1.05, pitch * 1.48, 213, attack=.0015)
+                c.layer(.008, body * .38, .61, pitch * 3.19, 109)
+                if name == "smg":
+                    c.layer(.010, .006, 1.94, noise=.59)
+                    c.layer(.022, .006, .37, 464, 220)
+                elif name == "ar":
+                    c.layer(.014, .011, 1.90, noise=.32)
+                    mechanism(c, .065, .62)
+                elif name == "lmg":
+                    c.layer(.014, .037, 1.04, 53, 72)
+                    mechanism(c, .079, 1.16)
+                elif name == "dmr":
+                    c.layer(.013, .009, 2.45, noise=.49)
+                    c.layer(.019, .020, .56, 218, 129)
+                    mechanism(c, .124, .72)
+                else:
+                    c.layer(.011, .071, 1.05, 44, 95)
+                    c.layer(.045, .042, 2.2, noise=.19, attack=.003)
             c.layer(.018, air, 2.7, noise=.035, attack=.014)
             for delay, gain in ((.033, 1.15), (.078, .82), (.141, .53)):
                 c.layer(delay * c.rng.uniform(.9, 1.1), air * .64, gain,
                         noise=edge * .22, attack=.003)
+            if name in ("ar", "smg", "lmg"):
+                # Duck the reflection before the following round of a burst.
+                for i in range(len(c.frames)):
+                    c.frames[i] *= .48 + .52 * math.exp(-max(0., i / RATE - at) / body)
             c.save(directory)
+
+    # Separate the pilot's confirmed contact from the muzzle transient. A
+    # finishing hit releases a second, descending metallic snap in the gap.
+    for name, finish in (("pilot-hit", False), ("pilot-kill", True)):
+        c = Clip(name, .18 if finish else .081)
+        c.layer(.001, .004, 1.67, noise=.77, attack=.00015)
+        c.layer(.003, .010, .51, 358, 257)
+        c.layer(.015, .006, 1.80, noise=.54, attack=.0002)
+        c.layer(.016, .011, .42, 1350, 113)
+        c.layer(.017, .014, .38, 233, 89)
+        if finish:
+            c.layer(.035, .020, 1.45, noise=.31, attack=.0004)
+            c.layer(.037, .033, .66, 116, 176)
+            c.layer(.040, .022, .45, 880, 430)
+            c.layer(.061, .029, .32, 659, 44)
+        c.save(directory)
 
 
 def airspace(directory):
@@ -315,6 +357,16 @@ def render(directory):
     for delay, hz in [(.024, 659), (.080, 988), (.136, 1318)]:
         c.layer(delay, .063, .32, hz, 8, attack=.004)
         c.layer(delay, .029, .11, hz * 2.01, attack=.005)
+    c.save(directory)
+    # A short electrical crack, falling carrier and scattered glassy partials.
+    c = Clip("shield-break", .58)
+    c.layer(0, .023, 1.3, noise=.81)
+    c.layer(.002, .145, .56, 94, 1180)
+    c.layer(.014, .062, .96, noise=.18)
+    for i, frequency in enumerate((2790, 1840, 1270, 905, 610)):
+        start = .008 + i * .022
+        c.layer(start, .047 + .009 * i, .27, frequency, 86, attack=.002)
+        c.layer(start, .011, .38, noise=.69)
     c.save(directory)
     c = Clip("pulse", .56)
     c.layer(0, .126, .72, 73, 945)

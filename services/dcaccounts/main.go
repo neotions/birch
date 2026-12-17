@@ -173,7 +173,7 @@ func (p party) tunnel(ctx context.Context, local net.Conn) {
 		return
 	}
 	conn.SetWriteDeadline(time.Time{})
-	relay(local, source, conn, "join-relay", number)
+	relay(local, source, conn, "join-relay", number, nil)
 }
 
 func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {

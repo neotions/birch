@@ -15,7 +15,7 @@ inline constexpr unsigned kAudioChannels = 2;
 inline constexpr unsigned kAudioVoices = 32;
 inline constexpr std::size_t kAudioLoopAssets = 8;
 inline constexpr std::size_t kAudioLoopMaxFrames = 12U * kAudioRate;
-inline constexpr std::size_t kMaxGameSoundCues = 64;
+inline constexpr std::size_t kMaxGameSoundCues = 65;
 
 struct AudioLoopAsset {
     SoundLoopId id{}; // 1..kAudioLoopAssets; zero is reserved for built-in cues.

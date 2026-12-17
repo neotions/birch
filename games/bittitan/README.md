@@ -1,10 +1,10 @@
-# BitTitan 0.9.0 on Birch 0.7.1
+# BitTitan 0.9.2 on Birch 0.7.1
 
 Launch `bittitan.exe`, press **Esc** and choose **Explore Cinder Harbor** to start a private city on this PC. Choose **Day**, **Night** or **Day / night cycle** before launch. For a LAN session or a dedicated server, choose **Multiplayer / Cinder Harbor**. Sunspire assault and Pilot's Gauntlet remain separate solo modes. Leaving multiplayer returns to the solo menu and preserves your paused run.
 
 ## Play together
 
-Use matching 0.9.0 clients and host. Harbor's air actors, deployment IDs and camera state require the new network format. A dedicated Cinder Harbor server has five slots. The menu shows the server address and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **Join with Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. BitTitan uses the same Discord application as Dangerous Cavern and its own pinned server connection on **TCP 38121**.
+Use matching 0.9.2 clients and host. Harbor now synchronizes shield charge, aircraft damage, collision warnings and the delay before redeployment. A dedicated Cinder Harbor server has five slots. The menu shows the server address and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **Join with Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. BitTitan uses the same Discord application as Dangerous Cavern and its own pinned server connection on **TCP 38121**.
 
 You start in Orion. Use Tab and 1–7 to change deployment. Leaving the world frees your slot and resets your personal score. The server keeps running until the operator stops it. Keep the helper and `bittitan-multiplayer.json` beside the game.
 
@@ -19,7 +19,7 @@ This is a guest session using Birch TCP and invites. The invitation grants acces
 
 ## Cinder Harbor
 
-The host chooses the lighting at launch. Day holds the city in midafternoon, Night sets it to 22:00, and Cycle runs a full day in 14 minutes starting in midafternoon. Players joining later see the same time. Streetlights, windows, rail stations and the waterfront light up as daylight fades. Solo lighting still follows your settings.
+The host chooses the lighting at launch. Day holds the city in midafternoon, Night sets it to 22:00, and Cycle runs a full day in 14 minutes starting in midafternoon. Players joining later see the same time. At dusk, warm and cool office floors light up across the skyline, rooftop beacons pulse and streetlights cast pools of light along the avenues. Rockets, seekers and the gunship's rounds carry a bright core and colored halo visible against the sky. Solo lighting still follows your settings.
 
 The city spans 1,365 metres on each side. Start on the central strip facing the downtown towers. Fly straight down the avenue for a clear takeoff, then climb over the skybridge. On foot, grapple from the shop canopies to the round tower’s landing rings or the planted terraces across the street. The CINDER sign and twin masts mark the central tower.
 
@@ -29,21 +29,29 @@ On the other side of downtown, follow the gold Union Line toward the floodlights
 
 The radar rotates with your aim. Each grid interval is 100 metres. Pale blocks mark buildings, green marks parks and gold lines trace rail and bridge decks. Cyan squares mark squad members, orange squares mark Titans and white squares mark infantry. The host manages 243 infantry and 108 Lancer and Bulwark Titans across 81 patrol sites.
 
-Other players can damage you. The host awards **+10** for an NPC Titan, **+5** for a player or Hornet and **+1** for infantry or a Wasp. Your personal score survives a redeploy and resets on disconnect. The squad counter tracks shared NPC kills only.
+Other players can damage you. The host awards **+10** for an NPC Titan, **+5** for a player or Hornet and **+1** for infantry or a Locust. Your personal score survives a redeploy and resets on disconnect. The squad counter tracks shared NPC kills only.
 
 ### Deployments
 
 Press **Tab** or **Back** on a controller, then choose a deployment. The picker uses fixed keys, even with remapped gameplay controls. Sunspire offers the first five choices. Cinder Harbor adds Goliath and Lynx, including in private Explore. Seven choices share the same five player seats.
 
-| Key | Controller | Deployment | Armor | Primary and abilities in slot order |
-| --- | --- | --- | ---: | --- |
-| 1 | RB | Vector · light | 860 | Pin carbine · Fork arc · Glass fan · Leech lance |
-| 2 | D-pad up | Orion · medium | 1,220 | Rivet driver · Fuse rocket · Arc snare · Repulsor |
-| 3 | D-pad right | Sledge · heavy | 1,740 | Slag cannon · Splinter bank · Cinder torpedo · Fault hammer |
-| 4 | D-pad down | Dart · fighter | 980 | Sunbolt · Missile · Flare · Sonic boom |
-| 5 | D-pad left | Pilot | 90 | Seven weapon slots and a grapple |
-| 6 | Right stick click | Goliath · gunship | 2,450 | Three selectable guns · Flares · Skyshield · Orbit |
-| 7 | LB | Lynx · sniper | 920 | Longbow · Skybreaker · Cloak · Overcharge |
+| Key | Controller | Deployment | Health | Shield | Primary and abilities in slot order |
+| --- | --- | --- | ---: | ---: | --- |
+| 1 | RB | Vector · light | 602 | 258 | Pin carbine · Fork arc · Glass fan · Leech lance |
+| 2 | D-pad up | Orion · medium | 854 | 366 | Rivet driver · Fuse rocket · Arc snare · Repulsor |
+| 3 | D-pad right | Sledge · heavy | 1,218 | 522 | Slag cannon · Splinter bank · Cinder torpedo · Fault hammer |
+| 4 | D-pad down | Dart · fighter | 686 | 294 | Sunbolt · Missile · Flare · Sonic boom |
+| 5 | D-pad left | Pilot | 90 | — | Seven weapon slots and a grapple |
+| 6 | Right stick click | Goliath · gunship | 1,715 | 735 | Three selectable guns · Flares · Skyshield · Orbit |
+| 7 | LB | Lynx · sniper | 644 | 276 | Longbow · Skybreaker · Cloak · Overcharge |
+
+### Health and shields
+
+Each Titan starts with 70% health and 30% shield. The blue shield takes the first hit. When it breaks, luminous fragments scatter and any remaining damage comes off red health. Your meters sit above the abilities. Smaller bars appear over visible Titans near your aim and wounded Titans close by.
+
+Shields start recharging after six seconds without damage and refill from empty in three seconds. Dart waits twelve seconds and refills in six. Health stays damaged until redeployment, a successful Leech lance or a Sunspire sector repair. Pilots have health only and keep their automatic recovery in Cinder Harbor. Goliath's timed Skyshield and the Bulwark guard still protect the rechargeable shield.
+
+A blue hit marker means the shield absorbed the hit. Yellow means you damaged a Titan’s health. Other hits show white. A direct hit on a walker cab or aircraft canopy deals 1.5× damage to the part that gets through the shield. You hear a crack when your own shield breaks.
 
 ### Controls
 
@@ -66,7 +74,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 | Goliath night vision · thermal override | N · C | D-pad left · D-pad down |
 | Pause · deployment | Esc · Tab | Start · Back |
 
-**Pilot slots 1–7** select AR, SMG, sniper, LMG, DMR, Rocket Launcher and Sparrow. On a controller use RB, D-pad up, right, down and left for the first five. Click the right stick to select the Rocket Launcher and click again to switch to Sparrow. Both launchers keep an open crosshair. Titan armor blocks the five ordinary pilot guns, which can still clear Wasps. Slot 6 is unguided. Slot 7 requires an airborne lock.
+**Pilot slots 1–7** select AR, SMG, sniper, LMG, DMR, Rocket Launcher and Sparrow. On a controller use RB, D-pad up, right, down and left for the first five. Click the right stick to select the Rocket Launcher and click again to switch to Sparrow. Both launchers keep an open crosshair. Titan armor blocks the five ordinary pilot guns, which can still clear Locusts. Slot 6 is unguided. Slot 7 requires an airborne lock.
 
 ### Street movement
 
@@ -77,36 +85,44 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 - **Descent** on long drops eases toward 7.5 m/s for pilots and 10.5 m/s for unpowered walkers. Both brake near a landing. A full Vector burn takes 91 ticks to descend from 8.24 m in the 60 Hz flat-deck replay.
 - **Lurch** with 4 or C. Walkers dash in the direction held with WASD, or forward if no direction is held. Vector stores three charges, Orion two, Sledge and Lynx one each. The blue meter refills one charge every three seconds, independently of jet fuel. Press C again for each dash. On foot, C still slides.
 
-After six seconds without damage your armor starts to recover. Defeated enemies return after 90 seconds once living players are at least 45 metres from their post. Redeployment resets only your own loadout. The shared NPC kill count lasts for the session.
+Defeated enemies return after 90 seconds once living players are at least 45 metres from their post. Redeployment resets only your own loadout. The shared NPC kill count lasts for the session.
 
 ### Ground Titan feedback
 
-Switch between cockpit and chase views with **V**. Each walker cycles through three primary reports. In the cockpit a second, quieter sound follows the mount as it moves. The five lights on the mount fill as the primary recovers. Lynx has a longer return stroke and a wider, brighter wake on Overcharge.
+Switch between cockpit and chase views with **V**. Firing produces a short muzzle flare that follows the barrel through recoil. The flare is violet for Lynx and amber for the other walkers. Each walker cycles through three primary reports. In the cockpit a second, quieter sound follows the mount as it moves. The five lights on the mount fill as the primary recovers. Lynx has a longer return stroke and a wider, brighter wake on Overcharge.
 
 A spark shows contact with an actor, including a deflection on armor. The short double tick and the hit marker indicate confirmed damage or a scored practice plate. Scenery throws dust and fragments. Slag shells keep their explosive impact.
 
 ### Flight and counterplay
 
-**Dart** takes off from the strip. Hold climb and throttle, then release climb to hold altitude. Cruise is 15 m/s, full throttle 48 m/s and brake 10 m/s. In Harbor the nose marker shows where the Sunbolt fires, even if the camera looks elsewhere. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds, refills in three seconds and briefly lifts the 370 m ceiling to 390 m. Dart's single flare recharges in five seconds.
+In manual flight, aim with the mouse to set your bearing. The aircraft turns toward your aim. Bank with **A/D** to turn the camera with the aircraft.
+
+**Damage and crashes in Cinder Harbor.** Blue flashes show shield hits. Red flashes show hull damage. The sight shows how much damage the last hit dealt. Aircraft trail smoke as the hull deteriorates and give a critical warning at 25% health. Recharging your shield leaves hull damage intact.
+
+**Collision ahead** warns when your current course puts the fuselage or a wing on a collision path. Striking a building or other solid obstacle destroys Dart or Goliath, even with Skyshield active. Normal runway landings and the automatic turn at the map edge remain safe.
+
+After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You stay down until you press **R** or controller **X** to redeploy, or choose another chassis with **Tab** or **Back**. Dart returns to the runway and Goliath re-enters above the waterfront.
+
+**Dart** takes off from the strip. Hold climb and throttle, then release climb to hold altitude. Cruise is 17 m/s, full throttle 54 m/s and brake 10 m/s. In Harbor the nose marker shows where the Sunbolt fires, even if the camera looks elsewhere. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds and refills in three seconds. The 350 m ceiling applies even during a boost. Dart's single flare recharges in ten seconds.
 
 **Air locks.** Hold focus with Dart, Lynx or Sparrow until the lock completes. Dart follows the nose marker. Airborne player aircraft and Hornets are eligible. The lock takes 0.75 seconds, pauses briefly behind cover and never transfers progress to another actor. Dart can also use its first ability without a completed lock. Lynx's first ability and the pilot's Sparrow require a complete lock. Aircraft receive separate **Tracked** and **Incoming** warnings. A flare breaks tracking. A missed seeker cannot turn around for another pass.
 
-**Ground counters.** All four walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker are the main walker counters to Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct hit with the unguided Fuse rocket. Vector can punish Goliath below 90 m. Lynx can cloak for four seconds until it fires or use Overcharge to boost its next Longbow shot by 70%. In the air, Dart and Hornets can challenge Goliath above their own ceilings.
+**Ground counters.** All four walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker are the main walker counters to Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct hit with the unguided Fuse rocket. Vector can punish Goliath below 90 m. Lynx can cloak for four seconds until it fires or use Overcharge to boost its next Longbow shot by 70%. In the air, watch for player-controlled Darts and other Goliaths.
 
-**Hornets and Wasps.** Twelve Hornets patrol the skyline up to 320 m. Four flocks of twelve Wasps fly below 45 m and mark exposed ground players. They ignore aircraft, even low Goliaths. Each Wasp can be destroyed individually. Hit one to scatter the flock, break sight behind a roof or use Lynx's cloak to drop a mark.
+**Hornets and Locusts.** Twelve Hornets patrol the skyline up to 350 m at 10 m/s. They pursue airborne Darts at 14 m/s and ignore Goliaths. Dart can pull away at cruise speed. Four flocks of twelve Locusts fly below 45 m at up to 10 m/s and mark exposed ground players. They ignore aircraft, even low Goliaths. A direct hit from any rocket or guided missile destroys either drone in one shot. Nearby drones take ordinary splash damage. Hit a Locust to scatter the flock, break sight behind a roof or use Lynx's cloak to drop a mark.
 
-**Metro Market relay.** Walk onto the ready pad near X −142, Z 0 to start an eight-second protected crossing. Ground players within its 24 m radius and below its 11 m height are safe from aircraft damage and Wasp marking. Ground combat continues inside. The pad takes 30 seconds to recover after the field closes.
+**Metro Market relay.** Walk onto the ready pad near X −142, Z 0 to start an eight-second protected crossing. Ground players within its 24 m radius and below its 11 m height are safe from aircraft damage and Locust marking. Ground combat continues inside. The pad takes 30 seconds to recover after the field closes.
 
 ### Goliath
 
 Goliath enters over the waterfront at an altitude of 400 m. Cruise is 12 m/s, full throttle 28 m/s and the ceiling is 450 m. Guns fire forward in manual flight.
 
-1. Release bank and altitude controls at 90 m or higher, then press **3** to enter orbit. The HUD shows the district selected by your position, Pier Park or Union Stadium. If the circle is blocked, climb or reposition. The aircraft steers onto the route and switches to the side camera. Press 3 again, bank or change altitude to resume manual control.
-2. **Watch a point or follow a Titan.** In orbit, press F near visible Titans or Hornets to follow one. Q cycles through up to three candidates. With no candidate, F holds a visible terrain point. Press F again to release. Cover and the side camera's travel limits can break tracking. Individual pilots and Wasps stay out of the list.
-3. **Choose a gun.** Rattler has a short spin-up, 2× zoom and heat limit. Hammer uses 4× zoom and reloads its twelve-shot magazine automatically. Colossus is a single-shot cannon with 6× zoom and a six-second reload. It fires along the side sight in orbit or straight ahead in manual flight. Rattler and Hammer can aim almost straight down. Colossus stops at 60° below the horizon in orbit. Switching to it releases any track below that limit. At 400 m, a street hit near the limit takes about 0.96 seconds. A direct hit destroys any exposed Titan in one shot, including aircraft. Skyshield absorbs one direct hit and breaks. Splash damage falls off. Each gun recovers independently while another is selected.
+1. Release bank and altitude controls at 90 m or higher, then press **3** to enter a 224 m radius orbit. The HUD shows the district selected by your position, Pier Park or Union Stadium. If the circle is blocked, climb or reposition. The side camera faces into the district as the aircraft joins the circle. Press 3 again, bank or change altitude to resume manual control.
+2. **Watch a point or follow a Titan.** In orbit, press F near visible Titans or Hornets to follow one. Q cycles through up to three candidates. With no candidate, F holds a visible terrain point. Press F again to release. Cover and the side camera's travel limits can break tracking. Individual pilots and Locusts stay out of the list.
+3. **Choose a gun.** Rattler has a short spin-up, 2× zoom and heat limit. Hammer uses 4× zoom and reloads its twelve-shot magazine automatically. Colossus is a single-shot cannon with 6× zoom and a six-second reload. All three guns fire along the side sight in orbit and can aim 88° below the horizon. In manual flight they fire straight ahead. A direct Colossus hit destroys any exposed Titan in one shot, including aircraft. Skyshield absorbs one direct hit and breaks. Splash damage falls off. Each gun recovers independently while another is selected.
 4. **Manage visibility and protection.** Night vision toggles freely. Thermal replaces lurch and overrides the current view for ten seconds, then recharges for 25 seconds. Neither mode reveals actors through solid cover. Ability 1 stores two flares. Spend them at least one second apart. One charge returns every twelve seconds without restarting the first recharge. Ability 2 raises Skyshield for three seconds on an eighteen-second cooldown.
 
-Any Goliath weapon that defeats a player starts a 3.5-second camera pan toward the gunship. Press Space or A to skip, then R or X to redeploy.
+Any Goliath weapon that defeats a player starts a 3.5-second kill camera. For aircraft, that includes the opening 1.5-second explosion view. Press Space or A to skip the pan, then R or X to redeploy.
 
 **Diagnostics.** F3 shows air counts and the latest public and private snapshot sizes in Harbor. F6 toggles CSV recording under the BitTitan preferences folder in `traces`. F7 marks a sample. The trace includes position, speed, frame time, deployment, orbit, tracking, warnings, optics, flare charges and both payload sizes.
 
@@ -255,7 +271,7 @@ The course uses locally authored industrial geometry and graphics. The control m
 | R | Reload in a vehicle, or restart after the result |
 | Esc | Pause during play, back out of settings or deployment, or resume from pause |
 | C or Left Ctrl on foot | Slide while sprinting on the ground. Press Space during the slide to jump |
-| Forward alongside a wall while airborne | Run along the wall. Press Space to kick away. Holding a wall run on a fresh surface for three ticks restores one air jump. Kicking preserves that jump |
+| Forward alongside a wall while airborne | Run along the wall. The camera leans away from the wall and a turquoise bracket marks the contact side. Press Space to kick away. Holding a wall run on a fresh surface for three ticks restores one air jump. Kicking preserves that jump |
 | Pause menu | Resume current run, Settings, Sunspire assault, Pilot’s Gauntlet, Multiplayer, Quit BitTitan |
 
 ## Deployments
