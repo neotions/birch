@@ -1,0 +1,301 @@
+//go:build bittitan
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestRelayFirstEnd(t *testing.T) {
+	for _, clientEnds := range []bool{true, false} {
+		client, front := net.Pipe()
+		back, host := net.Pipe()
+		defer client.Close()
+		defer host.Close()
+		client.SetDeadline(time.Now().Add(3 * time.Second))
+		host.SetDeadline(time.Now().Add(3 * time.Second))
+		done := make(chan transportRecord, 1)
+		go func() {
+			var stats relayStats
+			relay(front, front, back, "host-relay", 0, &stats)
+			done <- stats.record
+		}()
+		send := func(from, to net.Conn, body string) {
+			go io.WriteString(from, body)
+			data := make([]byte, len(body))
+			if _, err := io.ReadFull(to, data); err != nil || string(data) != body {
+				t.Fatal("relay corrupted data", err)
+			}
+		}
+		send(client, host, "input")
+		send(host, client, "snapshot")
+		want := "host_read"
+		if clientEnds {
+			client.Close()
+			want = "client_read"
+		} else {
+			host.Close()
+		}
+		select {
+		case v := <-done:
+			if v.First != want || v.Reason != "eof" || v.FromClient != 5 || v.ToClient != 8 {
+				t.Fatalf("wrong first close or totals: %v", v)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("relay did not stop")
+		}
+	}
+}
+
+func TestRelayErrorAttribution(t *testing.T) {
+	for _, tc := range []struct {
+		outbound, write bool
+		err             error
+		first, reason   string
+	}{
+		{false, true, &net.OpError{Op: "write", Err: syscall.Errno(10054)}, "client_write", "reset"},
+		{true, false, os.ErrDeadlineExceeded, "client_read", "timeout"},
+		{true, true, net.ErrClosed, "host_write", "closed"},
+		{false, false, errors.New("sensitive address"), "host_read", "io"},
+	} {
+		var s relayStats
+		s.begin(nil, nil)
+		s.toClient.failed, s.toHost.failed = tc.write, tc.write
+		s.finish(tc.outbound, tc.err, s.start.Add(2*time.Second))
+		v := s.record
+		if v.First != tc.first || v.Reason != tc.reason || v.InputAge != 2000 || v.OutputAge != 2000 || strings.Contains(v.String(), "sensitive") {
+			t.Fatal(v)
+		}
+	}
+}
+
+func TestBitTitanConnectionRecords(t *testing.T) {
+	store := newTestProfiles(t)
+	r, err := startRecorder(runtimeConfig{log: true, trace: true}, store.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	game := newCampaign(io.Discard, store)
+	game.runtime = r
+	events := "RUNTIME peer 12 admitted 0 2 0 0 0 0\nONLINE 1\nRUNTIME peer 12 bad_secret 0 4 1 33 0 0\nRUNTIME peer 12 protocol 0 4 1 33 100 2\nONLINE 0\n"
+	if err := game.readEvents(bufio.NewReader(strings.NewReader(events))); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	r.transport(transportRecord{Number: 12, First: "host_read", Reason: "eof"})
+	r.close()
+	for _, file := range []string{"server.log", "trace.jsonl"} {
+		path := filepath.Join(store.dir, "runtime", file)
+		data, err := os.ReadFile(path)
+		if err != nil || bytes.Contains(data, []byte("bad_secret")) || !bytes.Contains(data, []byte("protocol")) || !bytes.Contains(data, []byte("host_read")) {
+			t.Fatalf("bad diagnostic output for %s", file)
+		}
+		h, err := runtimeTail(path)
+		if err != nil || h.last.Event != "leave" || h.last.Dropped != 1 {
+			t.Fatal("diagnostics changed monitor state", err)
+		}
+	}
+}
+
+func TestHostRelayMarksUnmodifiedClients(t *testing.T) {
+	listener, err := net.Listen("tcp4", loopback+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	trace := &runtimeSink{queue: make(chan runtimeSample, 4)}
+	h := &accountHost{gameAddr: listener.Addr().String(), recorder: &runtimeRecorder{trace: trace}}
+	p := startParty(t, h)
+	c, err := p.dial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err = fmt.Fprintf(c, "PLAY %s\nprivate-game-data", p.key); err != nil {
+		t.Fatal(err)
+	}
+	listener.(*net.TCPListener).SetDeadline(time.Now().Add(3 * time.Second))
+	game, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer game.Close()
+	game.SetDeadline(time.Now().Add(3 * time.Second))
+	reader := bufio.NewReader(game)
+	if connectionNumber(reader) != 1 {
+		t.Fatal("missing private correlation frame")
+	}
+	reader.Discard(16)
+	body := make([]byte, len("private-game-data"))
+	if _, err = io.ReadFull(reader, body); err != nil || string(body) != "private-game-data" {
+		t.Fatal("lost buffered client bytes")
+	}
+	game.Close()
+	select {
+	case sample := <-trace.queue:
+		v := sample.Transport
+		if v == nil || v.Number != 1 || v.First != "host_read" || v.Reason != "eof" || v.FromClient != int64(len(body)) {
+			t.Fatal(v)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no host relay record")
+	}
+}
+
+// Opt-in Windows fixture. Exercise the actual private pipe and public TLS
+// relay with a synthetic account and a legacy client that sends no diagnostics.
+func TestBitTitanNativeFlightDisconnect(t *testing.T) {
+	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")
+	if exe == "" {
+		t.Skip("Set BITTITAN_TEST_NATIVE_HOST to the absolute path of bittitan_host.exe")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--account-pipe", "--runtime-stats")
+	cmd.Dir = t.TempDir()
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); cmd.Wait() }()
+	reader := bufio.NewReader(out)
+	line, err := readLine(reader)
+	port, ok := strings.CutPrefix(line, "READY ")
+	if err != nil || !ok {
+		t.Fatal("private host startup failed")
+	}
+	game := newCampaign(in, newTestProfiles(t))
+	records := make(chan runtimeSample, 32)
+	game.runtime = &runtimeRecorder{trace: &runtimeSink{queue: records}}
+	go game.readEvents(reader)
+	h := &accountHost{gameAddr: net.JoinHostPort(loopback, port), recorder: game.runtime}
+	p := startParty(t, h)
+	ticket, err := game.issue(discordTestUser, "Fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := strconv.ParseUint(ticket, 16, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := p.dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprintf(c, "PLAY %s\n", p.key)
+	le := binary.LittleEndian
+	send := func(kind byte, body []byte) {
+		frame := le.AppendUint16([]byte{6, 0xb1, 1, 0, kind, 0}, uint16(len(body)))
+		if _, err := c.Write(append(frame, body...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receive := func() (byte, []byte) {
+		header := make([]byte, 8)
+		if _, err := io.ReadFull(c, header); err != nil {
+			t.Fatal(err)
+		}
+		body := make([]byte, le.Uint16(header[6:]))
+		if _, err := io.ReadFull(c, body); err != nil {
+			t.Fatal(err)
+		}
+		return header[4], body
+	}
+	send(10, append(le.AppendUint64(nil, token), 1, 0, 'X'))
+	kind, grant := receive()
+	if kind != 12 || len(grant) < 40 {
+		t.Fatal("missing control grant")
+	}
+	// Echo the grant's generation and visit. Request Goliath with input 1.
+	input := le.AppendUint32(grant[16:40:40], 1)
+	input = le.AppendUint16(input, 36)
+	for _, word := range []uint32{0x425415, 0, 0, 0, 0, 0, 0, 6, 0} {
+		input = le.AppendUint32(input, word)
+	}
+	send(17, input)
+	for i := 0; i < 6; i++ {
+		if kind, _ := receive(); kind != 16 {
+			t.Fatal("expected flight snapshot")
+		}
+	}
+	c.Close()
+	var native, relayClosed bool
+	for !native || !relayClosed {
+		select {
+		case event := <-records:
+			v := event.Transport
+			if v == nil {
+				continue
+			}
+			t.Log(v)
+			if v.Number != 1 {
+				t.Fatal("mismatched connection")
+			}
+			if v.First == "native" && (v.Reason == "eof" || v.Reason == "read_error") {
+				native = v.Deployment == 6 && v.Flying == 1 && v.Sequence == 1 && v.Drops == 0
+				if !native {
+					t.Fatal("lost authoritative flight state")
+				}
+			} else if v.First == "client_read" && v.Reason == "eof" {
+				relayClosed = true
+			}
+		case <-ctx.Done():
+			t.Fatal("missing native or relay disconnect record")
+		}
+	}
+
+	// A malformed frame must close from the native side. The second
+	// connection cannot inherit the previous pilot's deployment or inputs.
+	bad, err := p.dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bad.Close()
+	bad.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := fmt.Fprintf(bad, "PLAY %s\nBADFRAME", p.key); err != nil {
+		t.Fatal(err)
+	}
+	native, relayClosed = false, false
+	for !native || !relayClosed {
+		select {
+		case sample := <-records:
+			v := sample.Transport
+			if v == nil || v.Number != 2 {
+				continue
+			}
+			t.Log(v)
+			if v.First == "native" {
+				native = v.Reason == "protocol" && v.Deployment == 0 && v.Sequence == 0
+			} else {
+				relayClosed = v.First == "host_read"
+			}
+		case <-ctx.Done():
+			t.Fatal("missing host protocol rejection")
+		}
+	}
+}
