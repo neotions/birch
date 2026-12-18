@@ -35,10 +35,10 @@ struct AirPopulation {
 };
 
 class PauseMenu {
-    static constexpr std::array<std::string_view, 8> pauseLabels{
+    static constexpr std::array<std::string_view, 9> pauseLabels{
         "Resume current run",          "Settings",     "Sunspire assault",
         "Pilot\x27s Gauntlet",         "Multiplayer",  "Explore Cinder Harbor",
-        "Domination   /   Play vs AI", "Quit BitTitan"};
+        "Domination   /   Play vs AI", "Firing Range", "Quit BitTitan"};
     static constexpr std::array<std::string_view, 6> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit BitTitan"};
     static constexpr std::array<std::string_view, 8> lobbyLabels{"Harbor   /   Discord",
@@ -250,7 +250,8 @@ class PauseMenu {
     static constexpr std::array vehicles{Chassis::light, Chassis::medium,   Chassis::heavy,
                                          Chassis::lynx,  Chassis::aircraft, Chassis::goliath};
     HarborTime launchTime{HarborTime::day};
-    bool quit{}, startTraining{}, online{}, hosting{}, editingIp{}, editingName{};
+    bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
+        editingName{};
     birch::identity::ServerStatus server;
     std::string pilotName{"Pilot"}, draft;
     std::string address;
@@ -439,15 +440,20 @@ class PauseMenu {
             open(Screen::play);
         else if (focus == 1)
             settings(r);
-        else if (focus == 2)
+        else if (focus == 2) {
+            if (!online)
+                leaveRange = true;
             open(online && downtown ? Screen::loadout : Screen::deploy);
-        else if (online) {
+        } else if (online) {
             if (focus == 3)
                 request = Request::leave;
             else if (focus == 4 && hosting)
                 request = Request::copy;
             else
                 quit = true;
+        } else if (focus == 7) {
+            startRange = true;
+            open(Screen::play);
         } else if (focus == 6) {
             downtown = true;
             address = "127.0.0.1";

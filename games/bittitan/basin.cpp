@@ -17,6 +17,7 @@ namespace {
 constexpr VisitId basinVisit{11, 2};
 constexpr unsigned partySize = 5, dominationProtocol = 0x425426;
 constexpr VisitId downtownVisit{11, 3};
+constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
 constexpr unsigned protocol = 0x425424;
 constexpr unsigned namedSquadProtocol = 0x425425;
@@ -321,7 +322,7 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
                      ConnectionObserver observe, bool domination)
     : arena_(domination ? Arena::Layout::downtownHost : Arena::Layout::basinHost),
       scheduler_(domination ? downtownVisit : basinVisit,
-                 {.tickDivisor = 2,
+                 {.tickDivisor = simulationDivisor,
                   .maxSessions = domination ? 12U : partySize,
                   .defaultGraceTicks = domination ? 600U : 240U}),
       server_(
@@ -333,7 +334,9 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
                   return;
               const auto it =
                   event.actor ? game_.squad_.find(seat_for(*event.actor)) : game_.squad_.end();
-              observe(event, it == game_.squad_.end() ? nullptr : &it->second);
+              const auto user = event.actor ? sessions_.find(*event.actor) : sessions_.end();
+              observe(event, it == game_.squad_.end() ? nullptr : &it->second,
+                      user == sessions_.end() ? 0 : user->second.receivedSequence);
           }) {
     if (!server_.listen(port, address))
         throw std::runtime_error("Cannot bind host. Check local IPv4 and port.");
@@ -389,7 +392,8 @@ AdmitOutcome BasinHost::admit(std::uint64_t token, std::string name) {
     if (result.grant) {
         auto actor = nextActor_++;
         pending_.erase(token);
-        sessions_.emplace(actor, Session{result.grant->session, std::move(pilot)});
+        sessions_.emplace(actor, Session{result.grant->session, std::move(pilot), 0,
+                                         result.grant->controlGeneration});
         if (game_.domination()) {
             std::array<int, 2> count{};
             for (const auto &[key, v] : sessions_)
@@ -422,14 +426,31 @@ AdmitOutcome BasinHost::admit(std::uint64_t token, std::string name) {
     }
     return result;
 }
+BasinHost::Session &BasinHost::controller(std::uint64_t actor) {
+    auto &session = sessions_.at(actor);
+    const auto generation = scheduler_.session_control_generation(session.id).value();
+    if (generation != session.generation) {
+        // Resume can replace a live controller between simulation steps. The first
+        // snapshot for the new grant must not include the old grant's input.
+        session.generation = generation;
+        session.receivedSequence = session.resolvedSequence = 0;
+        auto &slot = game_.squad_.at(seat_for(actor));
+        slot.input = {};
+        slot.deployment = -1;
+        slot.idle = 0;
+        if (game_.domination())
+            game_.targets_[session.seat] = {};
+    }
+    return session;
+}
+
 void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte> bytes) {
-    auto actor = scheduler_.session_actor(id);
-    if (actor)
-        actor = seat_for(*actor);
+    const auto actor = scheduler_.session_actor(id);
     const bool dom = game_.domination();
-    if (!actor || !game_.squad_.contains(*actor) || bytes.size() != (dom ? 40 : 36))
+    if (!actor || !game_.squad_.contains(seat_for(*actor)) || bytes.size() != (dom ? 40 : 36))
         return;
-    auto &slot = game_.squad_.at(*actor);
+    auto &session = controller(*actor);
+    auto &slot = game_.squad_.at(seat_for(*actor));
     try {
         Reader r{bytes};
         if (r.word() != (dom ? dominationProtocol : protocol))
@@ -476,21 +497,35 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         if (i.weapon < 0)
             i.weapon = prev.weapon;
         i.yawDelta += prev.yawDelta;
-        i.pitchDelta += prev.pitchDelta;
+        if (!is_aircraft(slot.player.chassis) && deploy < 0 && slot.deployment < 0) {
+            // Clamp each ground look just as the client does. A reversal after
+            // hitting the pitch limit must not cancel against excess travel.
+            const float pitch = flight::look_pitch(slot.player, prev.pitchDelta);
+            i.pitchDelta = flight::ground_pitch(pitch, i.pitchDelta) - slot.player.pitch;
+        } else
+            i.pitchDelta += prev.pitchDelta;
         if (deploy >= 0)
             slot.deployment = deploy;
         slot.input = i;
         slot.idle = 0;
-        slot.sequence = seq;
+        session.receivedSequence = seq;
     } catch (const std::runtime_error &) {
         return;
     }
 }
 
+void BasinHost::step_game() {
+    game_.step_basin();
+    // A completed step has consumed the batch, or explicitly discarded it
+    // (death, bot takeover, intermission). Receipt alone never advances the ACK.
+    for (auto &[actor, session] : sessions_)
+        session.resolvedSequence = session.receivedSequence;
+}
+
 void BasinHost::pump() {
     std::erase_if(pending_,
                   [&](const auto &entry) { return scheduler_.host_tick() > entry.second.expiry; });
-    publish_ = !publish_;
+    const bool simulate = scheduler_.host_tick() % simulationDivisor == 0;
     server_.pump_and_step(
         [this](birch::GrowthTick) {
             if (game_.domination()) {
@@ -508,11 +543,12 @@ void BasinHost::pump() {
                     const bool connected = *life == SessionLifecycle::connected;
                     if (row->connected != connected) {
                         row->ready = row->connected = connected;
-                        session.disconnected = !connected;
-                        auto &slot = game_.squad_.at(session.seat);
-                        game_.targets_[session.seat] = {};
-                        slot.input = {};
-                        slot.sequence = 0;
+                        if (!connected) {
+                            auto &slot = game_.squad_.at(session.seat);
+                            game_.targets_[session.seat] = {};
+                            slot.input = {};
+                            slot.deployment = -1;
+                        }
                         ++lobby_.revision;
                     }
                     auto &seat = game_.match_.roster[session.seat];
@@ -531,7 +567,7 @@ void BasinHost::pump() {
                         return;
                 }
                 if (lobby_.start)
-                    game_.step_basin();
+                    step_game();
                 else
                     ++game_.tick_;
                 return;
@@ -543,9 +579,9 @@ void BasinHost::pump() {
                 game_.remove_member(entry.first);
                 return true;
             });
-            game_.step_basin();
+            step_game();
         },
-        !publish_, true);
+        simulate, true);
 }
 void BasinHost::run(std::stop_token stop) {
     HostTickPacer clock(120);
@@ -554,8 +590,10 @@ void BasinHost::run(std::stop_token stop) {
         pump();
     }
 }
-GameSnapshotWire BasinHost::snapshot(SessionId id) const {
-    const auto actor = seat_for(scheduler_.session_actor(id).value());
+GameSnapshotWire BasinHost::snapshot(SessionId id) {
+    const auto owner = scheduler_.session_actor(id).value();
+    const auto &session = controller(owner);
+    const auto actor = seat_for(owner);
     const auto &slot = game_.squad_.at(actor);
     const auto &p = slot.player;
     Writer pub, own;
@@ -623,7 +661,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         own.scalar(s->size);
         own.color(s->color);
     }
-    own.word(slot.sequence);
+    own.word(session.resolvedSequence);
     own.pose(p);
     own.instruments(p);
 
@@ -834,6 +872,12 @@ void BasinClient::Look::apply(Player &player) const {
 void BasinClient::send(Input i, int deployment) {
     if (!received_ || resuming_)
         return;
+    if (!socket_.enqueue_actor_input(prepare_input(i, deployment)))
+        throw std::runtime_error("Connection too slow.");
+    socket_.pump_io();
+}
+
+ActorInputWire BasinClient::prepare_input(Input i, int deployment) {
     if (pending_.size() >= 360)
         throw std::runtime_error("Host stopped responding.");
     if (!view.domination() && view.phase_ == Phase::defeat && is_aircraft(view.player_.chassis)) {
@@ -859,15 +903,12 @@ void BasinClient::send(Input i, int deployment) {
            i.skipCam << 17 | i.interact << 18 | i.eject << 19);
     if (view.domination())
         w.word(i.loadout + 1);
-    if (!socket_.enqueue_actor_input(
-            {grant_->controlGeneration, grant_->visit, ++sequence_, std::move(w.bytes)}))
-        throw std::runtime_error("Connection too slow.");
     // Local camera response is immediate. Reapply only look deltas the host
     // has not yet acknowledged when the next authoritative pose arrives.
-    pending_.push_back({sequence_, i.yawDelta, i.pitchDelta, i.freeLook});
+    pending_.push_back({++sequence_, i.yawDelta, i.pitchDelta, i.freeLook});
     if (view.player_.armor > 0)
         pending_.back().apply(view.player_);
-    socket_.pump_io();
+    return {grant_->controlGeneration, grant_->visit, sequence_, std::move(w.bytes)};
 }
 void BasinClient::apply(const GameSnapshotWire &snapshot) {
     const int previousTick = view.tick();

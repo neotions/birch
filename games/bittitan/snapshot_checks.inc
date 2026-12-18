@@ -1,3 +1,101 @@
+// Keep the transport out of this test so input arrival can straddle a step exactly.
+void BasinHost::check_turns() {
+    for (bool downtown : {true, false}) {
+        BasinHost host(HarborTime::day, {}, downtown);
+        const auto grant = host.admit(host.issue_ticket(1, "Pilot").value(), {}).grant.value();
+        const auto seat = host.seat_for(grant.actorId);
+        auto &game = host.game_;
+        if (downtown)
+            game.replace_seat(int(seat), "Pilot", Loadout{1, 5});
+        else {
+            game.squad_.at(seat).deployment = int(Chassis::pilot);
+            game.add_member(seat);
+        }
+        BasinClient client(host.arena_);
+        client.grant_ = grant;
+        client.apply(host.snapshot(grant.session));
+        auto receive = [&](const ActorInputWire &msg) {
+            host.input(grant.session, msg.sequence, msg.payload);
+        };
+        auto yaw = [&](Input pending = {}) {
+            const auto camera = client.view.camera(pending);
+            const auto aim = camera.target - camera.eye;
+            return std::atan2(aim.x, -aim.z);
+        };
+        auto check = [](float actual, float expected, const char *message) {
+            if (std::abs(flight::wrap(actual - expected)) > .00015F)
+                throw std::runtime_error(message);
+        };
+        const float start = yaw();
+        check(yaw({.yawDelta = .2F}), start - .2F, "Unsent pilot turn was not previewed");
+        check(yaw(), start, "Preview changed simulation state");
+
+        // Force a snapshot between receipt and simulation, including after yaw wraps.
+        for (int i = 0; i < 40; ++i) {
+            host.pump();
+            const float expected = yaw() - .12F;
+            receive(client.prepare_input({.yawDelta = .12F}, -1));
+            host.pump();
+            client.apply(host.snapshot(grant.session));
+            check(yaw(), expected, "Snapshot rolled back an unprocessed turn");
+            if (client.pending_.size() != 1)
+                throw std::runtime_error("Premature turn acknowledgment");
+            host.pump();
+            client.apply(host.snapshot(grant.session));
+            check(yaw(), expected, "Turn applied twice");
+            if (!client.pending_.empty())
+                throw std::runtime_error("Processed turn was not acknowledged");
+            host.pump();
+        }
+
+        // Constant input, alternating arrival phase, snapshots delayed by one interval.
+        std::optional<GameSnapshotWire> previous;
+        constexpr float turn = std::numbers::pi_v<float> / 60.F;
+        const float base = yaw();
+        for (int i = 0; i < 10; ++i) {
+            auto wire = client.prepare_input({.yawDelta = turn}, -1);
+            if (i % 2)
+                receive(wire);
+            host.pump();
+            if (!(i % 2))
+                receive(wire);
+            host.pump();
+            if (previous)
+                client.apply(*previous);
+            previous = host.snapshot(grant.session);
+            check(yaw(), base - (i + 1) * turn, "Uneven camera steps during constant turn");
+        }
+        client.apply(*previous);
+        check(yaw(), base - 10 * turn, "Delayed turn ended at the wrong angle");
+        receive(client.prepare_input({.pitchDelta = 1.4F}, -1));
+        host.pump();
+        host.pump();
+        receive(client.prepare_input({.pitchDelta = .2F}, -1));
+        receive(client.prepare_input({.pitchDelta = -.2F}, -1));
+        host.pump();
+        client.apply(host.snapshot(grant.session));
+        check(client.view.player().pitch, 1.28F, "Batched pitch reversal lost its clamp");
+        if (!client.pending_.empty())
+            throw std::runtime_error("Turn queue did not drain");
+
+        const auto before = yaw();
+        receive(client.prepare_input({.yawDelta = .25F}, -1));
+        const auto resumed = host.scheduler_.resume_session(grant.session, grant.resumeProof.token);
+        BasinClient replacement(host.arena_);
+        replacement.grant_ = resumed.grant.value();
+        replacement.apply(host.snapshot(grant.session));
+        receive(replacement.prepare_input({.yawDelta = .1F}, -1));
+        host.pump();
+        host.pump();
+        replacement.apply(host.snapshot(grant.session));
+        check(replacement.view.player().yaw, before - .1F, "Resume retained previous controller input");
+        if (!replacement.pending_.empty())
+            throw std::runtime_error("Resume did not acknowledge the new controller");
+        std::cout << "PASS " << (downtown ? "Downtown" : "Cinder Harbor")
+                  << " preview, 40 late turns, delayed sweep, pitch and resume\n";
+    }
+}
+
 // Exercise the actual named projection and reader at every cap simultaneously.
 // Reserve even mutually exclusive fields (a hook, tracked points and kill view).
 void BasinHost::check_snapshot(Arena &arena) {

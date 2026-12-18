@@ -1695,6 +1695,91 @@ bool run_game_checks() {
               << "," << jet.player().feet.z << " hp " << jet.player().armor << "\n";
     require(jet.phase() == Phase::victory && jet.kills() == 12, "Dart mission completion");
     verify_restart(jet);
+
+    // Health normalization, 3-4-5 damage falloff, Pistol, and Firing Range regression checks.
+    require(frame(Chassis::pilot).armor == 100.F, "normalized pilot health 100");
+    require(pilot_gun(pistolSlot).shot.id == WeaponId::pistol &&
+                weapon_name(WeaponId::pistol) == "Pistol",
+            "pistol weapon registration");
+    const auto approx = [](float a, float b) { return std::abs(a - b) < .01F; };
+    require(approx(pilot_weapon_damage(WeaponId::pistol, 33.4F, 10.F), 33.4F) &&
+                approx(pilot_weapon_damage(WeaponId::pistol, 33.4F, 10.1F), 25.F),
+            "pistol falloff");
+    require(approx(pilot_weapon_damage(WeaponId::ar, 25.F, 40.F), 25.F) &&
+                approx(pilot_weapon_damage(WeaponId::ar, 25.F, 40.1F), 20.F),
+            "AR falloff");
+    require(approx(pilot_weapon_damage(WeaponId::lmg, 33.4F, 5.F), 33.4F) &&
+                approx(pilot_weapon_damage(WeaponId::lmg, 33.4F, 150.F), 33.4F),
+            "LMG flat damage");
+    require(approx(pilot_weapon_damage(WeaponId::sniper, 100.F, 5.F), 100.F) &&
+                approx(pilot_weapon_damage(WeaponId::sniper, 100.F, 200.F), 100.F),
+            "Sniper flat damage");
+    require(approx(pilot_weapon_damage(WeaponId::dmr, 50.F, 100.F), 50.F) &&
+                approx(pilot_weapon_damage(WeaponId::dmr, 50.F, 100.1F), 33.4F),
+            "DMR falloff");
+    require(approx(pilot_weapon_damage(WeaponId::smg, 25.F, 10.F), 25.F) &&
+                approx(pilot_weapon_damage(WeaponId::smg, 25.F, 25.F), 20.F) &&
+                approx(pilot_weapon_damage(WeaponId::smg, 25.F, 40.F), 20.F) &&
+                approx(pilot_weapon_damage(WeaponId::smg, 25.F, 40.1F), 16.7F),
+            "SMG falloff");
+    require(approx(pilot_weapon_damage(WeaponId::heavyAr, 33.4F, 50.F), 33.4F) &&
+                approx(pilot_weapon_damage(WeaponId::heavyAr, 33.4F, 50.1F), 25.F),
+            "Heavy AR falloff");
+
+    Arena rangeArena(Arena::Layout::range);
+    Game range(rangeArena, Chassis::pilot);
+    require(range.firing_range() && !range.basin() && range.open_airspace(), "firing range flags");
+    // Verify all 6 Titan types + 6x20m Pilot/Grunt targets exist and stay stationary & non-firing.
+    std::array<bool, deploymentCount> seenChassis{};
+    int gruntTargets = 0, pilotTargets = 0;
+    std::map<std::uint64_t, Vec3> initialPositions;
+    for (const auto &[id, target] : range.allies()) {
+        seenChassis[static_cast<size_t>(target.chassis)] = true;
+        initialPositions[id] = target.feet;
+        if (target.chassis == Chassis::pilot) {
+            if (target.callsign == "Grunt") {
+                require(approx(target.armor, 80.F), "firing range grunt health 80");
+                ++gruntTargets;
+            } else {
+                require(approx(target.armor, 100.F), "firing range pilot health 100");
+                ++pilotTargets;
+            }
+        }
+    }
+    for (int c = 0; c < deploymentCount; ++c)
+        require(seenChassis[c], "every chassis present downrange in firing range");
+    require(pilotTargets == 6 && gruntTargets == 6, "20m interval pilot and grunt targets");
+    for (int t = 0; t < 30; ++t)
+        range.step({});
+    require(range.player().armor == 100.F, "firing range targets never fire at player");
+    for (const auto &[id, target] : range.allies())
+        require(lengthSquared(target.feet - initialPositions[id]) < 1.e-6F,
+                "firing range targets never move");
+    // Deploy into every Titan chassis in Firing Range and confirm it works.
+    for (auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx,
+                         Chassis::aircraft, Chassis::goliath, Chassis::pilot}) {
+        range.deploy(chassis);
+        range.step({});
+        require(range.player().chassis == chassis && range.player().armor > 0.F,
+                "firing range deploy every chassis");
+    }
+    // Shoot the 20m Pilot target with Pistol (beyond 10m -> 25 damage) and verify hit damage pulse.
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = pistolSlot});
+    for (int t = 0; t < pilot_gun(pistolSlot).equip + 2; ++t)
+        range.step({});
+    const Vec3 pilot20 = {-14.F, .12F + frame(Chassis::pilot).height * .6F, -20.F};
+    const Vec3 aim = pilot20 - range.camera().eye;
+    const float desiredYaw = std::atan2(aim.x, -aim.z);
+    const float desiredPitch = std::atan2(aim.y, std::hypot(aim.x, aim.z));
+    range.step({.yawDelta = range.player().yaw - desiredYaw,
+                .pitchDelta = desiredPitch - range.player().pitch});
+    range.step({.fire = true});
+    for (int t = 0; t < 10 && !range.player().hits.ticks[0]; ++t)
+        range.step({});
+    require(range.player().hits.ticks[0] > 0 && approx(range.player().hits.damages[0], 25.F),
+            "firing range records exact shot damage next to hit marker");
+    std::cout << "PASS weapon rebalance, Pistol, and Firing Range checks\n";
     return true;
 }
 } // namespace bittitan

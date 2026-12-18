@@ -85,9 +85,11 @@ void load_materials(birch::Renderer &renderer, const std::filesystem::path &asse
 }
 void upload_arena(birch::Renderer &renderer, const Arena &arena) {
     for (auto layer : {0, 3}) {
-        if (arena.basin() && layer == 3)
+        if ((arena.basin() || arena.range()) && layer == 3)
             break;
-        renderer.set_terrain_layer(arena.basin() ? 5 : layer);
+        renderer.set_terrain_layer(arena.basin()   ? 5
+                                   : arena.range() ? 6
+                                                   : layer);
         const auto &vertices = arena.geometry(layer == 3).vertices;
         float extent = 1.F;
         for (const auto &v : vertices)

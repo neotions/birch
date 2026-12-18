@@ -18,11 +18,9 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
         flankLegs_[id] = 0;
     targets_[id] = {};
     auto &slot = squad_[id];
-    const auto seq = slot.sequence;
     if (entities_.alive(slot.entity))
         entities_.destroy(slot.entity);
     slot = {};
-    slot.sequence = seq;
     exchange(slot);
     reset_player(type, feet);
     auto &p = player_;
@@ -32,8 +30,8 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
     p.yaw = p.hullYaw = -side * flight::halfPi;
     if (Match::grunt(id)) {
         p.callsign = "Grunt";
-        entities_.changeHealth(pilot_, 30.F - p.armor);
-        p.armor = 30;
+        entities_.changeHealth(pilot_, 80.F - p.armor);
+        p.armor = 80;
     } else {
         auto &seat = match_.roster[Match::owner(id)];
         p.callsign = seat.name;
@@ -90,7 +88,6 @@ void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit) {
         entities_.destroy(passengers_[id].entity);
     passengers_[id] = {};
     spawn_actor(id, Chassis::pilot, home_pad(id));
-    squad_.at(id).sequence = 0;
 }
 void Game::start_match() {
     const auto previous = std::move(match_);
@@ -201,7 +198,6 @@ void Game::board(int id) {
     targets_[id] = {};
     auto &s = match_.roster[id];
     auto &slot = squad_.at(id);
-    const auto seq = slot.sequence;
     passengers_[id] = std::move(slot);
     passengers_[id].player.hook = {};
     passengers_[id].player.beamCharge = 0;
@@ -214,7 +210,6 @@ void Game::board(int id) {
         slot.player.actor = id;
     }
     auto &mounted = squad_.at(id);
-    mounted.sequence = seq;
     mounted.input = {};
     mounted.deployment = -1;
     mounted.cues.ability = true;
@@ -244,7 +239,6 @@ bool Game::dismount(int id, bool eject) {
     if (!found)
         return false;
     targets_[id] = {};
-    const auto seq = slot.sequence;
     const auto yaw = p.yaw;
     if (eject) {
         // Critical vehicles already paid out on the disabling hit. A voluntary
@@ -271,7 +265,6 @@ bool Game::dismount(int id, bool eject) {
     slot.player.feet = exit;
     slot.player.velocity = slot.motor->velocity();
     entities_.setPosition(slot.entity, exit);
-    slot.sequence = seq;
     slot.input = {};
     slot.deployment = -1;
     s.board = 0;
@@ -340,7 +333,8 @@ void Game::step_control(int id) {
     }
     const bool foot = p.chassis == Chassis::pilot;
     if (foot) {
-        if (in.weapon != seat.current.primary && in.weapon != seat.current.anti)
+        if (in.weapon != seat.current.primary && in.weapon != seat.current.anti &&
+            in.weapon != pistolSlot)
             in.weapon = -1;
         if (deploy >= 0 && deploy < deploymentCount && deploy != int(Chassis::pilot) &&
             seat.can_call()) {
@@ -664,19 +658,21 @@ void Game::step_domination() {
             continue;
         if (seat.ready)
             seat.next = kit;
-        else {
-            const auto seq = slot.sequence;
+        else
             replace_seat(id, seat.name, kit);
-            slot.sequence = seq;
-        }
     }
-    if (match_.intermission) {
-        if (!--match_.intermission)
+    if (match_.intermission ||
+        !std::ranges::any_of(match_.roster, [](const auto &s) { return s.human && s.ready; })) {
+        // Loadouts were handled above. Never carry a turn or action across an inactive round.
+        for (int id = 1; id <= Match::seats; ++id) {
+            auto &slot = squad_.at(id);
+            slot.input = {};
+            slot.deployment = -1;
+        }
+        if (match_.intermission && !--match_.intermission)
             start_match();
         return;
     }
-    if (!std::ranges::any_of(match_.roster, [](const auto &s) { return s.human && s.ready; }))
-        return;
     ++match_.elapsed;
     for (int id = 1; id <= 40; ++id) {
         if (id > 12 && id <= 24)

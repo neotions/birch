@@ -658,8 +658,14 @@ struct Arena::Navigation {
 };
 
 Arena::Arena(Layout layout)
-    : basin_(layout != Layout::missions), navigation_(std::make_unique<Navigation>()) {
+    : range_(layout == Layout::range),
+      basin_(layout != Layout::missions && layout != Layout::range),
+      navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    if (range_) {
+        build_range();
+        return;
+    }
     if (basin_) {
         downtown_ = layout == Layout::downtown || layout == Layout::downtownHost;
         if (downtown_)
@@ -678,6 +684,34 @@ Arena::Arena(Layout layout)
     training_floor(training);
     emit_surfaces(training_, training.surfaces);
     finish_surfaces(training_, course::origin);
+}
+
+void Arena::build_range() {
+    Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    // Wide flat deck supports ground walkers, pilot movement, and open-sky aircraft tests.
+    yard.solid(0.F, -2.F, -80.F, 480.F, 2.F, 480.F, concrete);
+    // Firing line apron and lane dividers.
+    yard.art(0.F, .01F, 4.F, 72.F, .04F, 12.F, slate);
+    yard.art(0.F, .02F, 0.F, 72.F, .04F, .45F, saffron);
+    for (float x : {-36.F, -8.F, 36.F})
+        yard.art(x, .015F, -75.F, .35F, .03F, 150.F, cream);
+    // Painted distance lines and stepped side posts every 20 m from the firing line (z = 0).
+    for (int step = 1; step <= 6; ++step) {
+        const float z = -20.F * static_cast<float>(step);
+        yard.art(0.F, .015F, z, 72.F, .03F, .35F, step % 2 ? cream : saffron);
+        for (float side : {-37.5F, 37.5F}) {
+            yard.solid(side, 0.F, z, .7F, 2.4F, .7F, ink);
+            for (int bar = 0; bar < step; ++bar)
+                yard.art(side, .35F + bar * .32F, z, .78F, .16F, .78F, saffron);
+        }
+    }
+    // Concrete backstop and low flank berms keep the range framed while leaving airspace open.
+    yard.solid(0.F, 0.F, -168.F, 164.F, 14.F, 8.F, slate);
+    yard.art(0.F, 13.6F, -164.F, 164.F, .6F, .5F, saffron);
+    for (float side : {-82.F, 82.F})
+        yard.solid(side, 0.F, -64.F, 6.F, 5.F, 212.F, marine);
+    emit_surfaces(geometry_, yard.surfaces);
+    finish_surfaces(geometry_, 0);
 }
 
 Arena::~Arena() = default;

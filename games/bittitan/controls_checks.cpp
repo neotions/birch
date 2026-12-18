@@ -35,10 +35,10 @@ void ControlReplay::check_bindings() {
     keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
     if (keys.consume().weapon != 6)
         throw std::runtime_error("gamepad Sparrow selection");
-    for (int clicks : {3, 4, 5}) {
+    for (int clicks : {3, 4, 5, 6}) {
         for (int i = 0; i < clicks; ++i)
             keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
-        if (keys.consume().weapon != (clicks == 5 ? 5 : clicks + 4))
+        if (keys.consume().weapon != (clicks == 6 ? 5 : clicks + 4))
             throw std::runtime_error("gamepad pilot weapon cycle");
     }
     Player gunship;
@@ -356,20 +356,21 @@ void ControlReplay::check_pause_and_settings() {
                keys.menu.bindings.prompts.reload == "W",
            "remap, conflict swap and persistence");
     // Old layouts may already use a newly added weapon's default key.
-    for (int count : {19, 25}) {
+    for (int count : {19, 25, 27}) {
         auto oldMap = prefs.current.keyBindings;
         size_t end = 0;
         for (int i = 0; i < count; ++i)
             end = oldMap.find(',', end) + 1;
         oldMap.resize(end);
-        const Key used = count == 19 ? SDL_SCANCODE_N : SDL_SCANCODE_8;
+        const Key used = count == 19 ? SDL_SCANCODE_N : count == 25 ? SDL_SCANCODE_8 : SDL_SCANCODE_0;
         oldMap.replace(0, oldMap.find(','), std::to_string(used));
         restored.restore(oldMap);
         restored.refresh(prefs.current.settings);
         expect(restored.translate(used) == SDL_SCANCODE_W &&
                    restored.translate(SDL_SCANCODE_W) == SDL_SCANCODE_R &&
-                   (count == 19 ? restored.prompts.night != "N"
-                                : restored.prompts.slots[heavyARSlot] != "8"),
+                   (count == 19   ? restored.prompts.night != "N"
+                    : count == 25 ? restored.prompts.slots[heavyARSlot] != "8"
+                                  : restored.prompts.slots[pistolSlot] != "0"),
                "legacy bindings migrated without duplicate shortcuts");
     }
     tap(SDL_SCANCODE_ESCAPE);
@@ -455,6 +456,7 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.page == Screen::timeOfDay, "private city clock choice");
@@ -472,6 +474,12 @@ void ControlReplay::check_pause_and_settings() {
            "local Domination menu");
     keys.menu.request = {};
     tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.startRange && !keys.paused(), "Firing Range menu entry");
+    keys.menu.startRange = false;
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(!keys.running, "explicit quit did not exit");

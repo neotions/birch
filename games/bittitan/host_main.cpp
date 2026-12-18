@@ -15,7 +15,7 @@ using bittitan::BasinHost;
 // Only the relay's temporary number crosses the diagnostic pipe. Never print
 // a player name, account, invite, session proof or the contents of a packet.
 void report_peer(const birch::net::ConnectionObservation &event,
-                 const bittitan::SquadMember *slot) {
+                 const bittitan::SquadMember *slot, std::uint32_t receivedSequence) {
     using namespace birch::net;
     const auto reason = [&]() -> std::string_view {
         switch (event.event) {
@@ -52,7 +52,7 @@ void report_peer(const birch::net::ConnectionObservation &event,
         slot && bittitan::is_aircraft(slot->player.chassis) && !slot->player.flight.grounded;
     std::cout << "RUNTIME peer " << event.number << ' ' << reason << ' '
               << unsigned(event.rejection) << ' ' << deployment << ' ' << flying << ' '
-              << (slot ? slot->sequence : 0) << ' ' << event.queuedBytes << ' '
+              << receivedSequence << ' ' << event.queuedBytes << ' '
               << event.backpressureDrops << std::endl;
 }
 
@@ -142,6 +142,10 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination) {
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--turn-check") {
+            BasinHost::check_turns();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--domination-check") {
             bittitan::check_domination();
             std::cout << "PASS Domination" << std::endl;

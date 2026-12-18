@@ -16,7 +16,7 @@ class BasinHost {
   public:
     // The dedicated child has no LAN invite. Only its parent issues tickets.
     using ConnectionObserver = std::function<void(const birch::net::ConnectionObservation &,
-                                                  const SquadMember *)>;
+                                                  const SquadMember *, std::uint32_t)>;
     explicit BasinHost(HarborTime time = HarborTime::day, ConnectionObserver observe = {},
                        bool domination = false);
     explicit BasinHost(std::string_view address, std::uint16_t port = 0,
@@ -35,6 +35,7 @@ class BasinHost {
         return invite_;
     }
     static void check_snapshot(Arena &arena);
+    static void check_turns();
     void pump();
     void run(std::stop_token stop);
     const Game &world() const {
@@ -46,7 +47,8 @@ class BasinHost {
               ConnectionObserver observe = {}, bool domination = false);
     birch::net::AdmitOutcome admit(std::uint64_t token, std::string name);
     void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
-    birch::net::GameSnapshotWire snapshot(birch::net::SessionId id) const;
+    birch::net::GameSnapshotWire snapshot(birch::net::SessionId id);
+    void step_game();
     friend void check_domination();
     friend struct DominationControlsCheck;
     birch::net::LobbySnapshot lobby_{};
@@ -67,13 +69,14 @@ class BasinHost {
         birch::net::SessionId id;
         Pilot pilot;
         int seat{};
-        bool disconnected{};
+        std::uint64_t generation{};
+        std::uint32_t receivedSequence{}, resolvedSequence{};
     };
+    Session &controller(std::uint64_t actor);
     std::map<std::uint64_t, Ticket> pending_;
     std::map<std::uint64_t, Session> sessions_;
     std::string invite_;
     std::uint64_t nextActor_{1};
-    bool publish_{};
 };
 
 class BasinClient {
@@ -90,7 +93,9 @@ class BasinClient {
   private:
     friend void check_domination();
     friend void BasinHost::check_snapshot(Arena &arena);
+    friend void BasinHost::check_turns();
     explicit BasinClient(Arena &arena) : view(arena) {}
+    birch::net::ActorInputWire prepare_input(Input input, int deployment);
     void apply(const birch::net::GameSnapshotWire &snapshot);
     birch::net::SessionLoopbackClient socket_;
     std::optional<birch::net::ControlGrant> grant_;

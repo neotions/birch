@@ -134,8 +134,8 @@ bool airspace_checks() {
     expect(frame(Chassis::light).armor == 1075.F && frame(Chassis::medium).armor == 1525.F &&
                frame(Chassis::heavy).armor == 2175.F && frame(Chassis::aircraft).armor == 1225.F &&
                frame(Chassis::lynx).armor == 1150.F && frame(Chassis::goliath).armor == 2000.F &&
-               frame(Chassis::pilot).armor == 90.F,
-           "Titan durability and unchanged pilot health");
+               frame(Chassis::pilot).armor == 100.F,
+           "Titan durability and normalized 100 HP pilot health");
     for (const auto chassis : {Chassis::aircraft, Chassis::goliath}) {
         auto &slot = deploy(1, chassis);
         auto &p = slot.player;

@@ -1347,12 +1347,15 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const int slot = p.equipTicks && equipPhase < .43F ? p.previousWeapon : p.selected;
         const auto &gun = pilot_gun(slot);
         sight = gun.sight;
-        constexpr std::array<float, pilotSlots> lengthBySlot{.90F,  .52F, 1.64F, 1.23F,
-                                                             1.26F, .86F, 1.15F, 1.18F, 1.52F};
+        constexpr std::array<float, pilotSlots> lengthBySlot{.90F,  .52F, 1.64F, 1.23F, 1.26F,
+                                                             .86F, 1.15F, 1.18F, 1.52F, .34F};
         const bool launcher = sight == PilotSight::launcher;
         const float tube = lengthBySlot[slot];
-        const float thick = launcher ? .29F : slot == heavyARSlot ? .15F
-                           : slot == 3 || slot == chargeRifleSlot ? .18F : .105F;
+        const float thick = launcher                              ? .29F
+                            : slot == heavyARSlot                 ? .15F
+                            : slot == 3 || slot == chargeRifleSlot ? .18F
+                            : slot == pistolSlot                  ? .082F
+                                                                  : .105F;
         const float removal =
             ease((reloadPhase - .10F) * 4.F) * (1.F - ease((reloadPhase - .53F) * 4.8F));
         const auto tint = blend(iron, gun.shot.color, .18F);
@@ -1477,7 +1480,8 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                                                        {.49F, .79F, 1.52F, -.49F},
                                                        {.49F, .79F, 1.58F, -.49F},
                                                        {.422F, .71F, 1.58F, -.433F},
-                                                       {.421F, .71F, 1.67F, -.43F}}};
+                                                       {.421F, .71F, 1.67F, -.43F},
+                                                       {.412F, .68F, 1.18F, -.41F}}};
         const auto grip = grips[slot];
         const Vec3 rearLug{grip.rearX, -.48F, grip.rearZ};
         const Vec3 foreLug{.32F, grip.frontY, grip.frontZ};
@@ -1776,7 +1780,8 @@ void selection(DrawList &d, float w, float h, const Player &p, bool online, cons
             line(1, keys.slots[2] + " Sniper  " + keys.slots[3] + " LMG");
             line(2, keys.slots[4] + " DMR    " + keys.slots[5] + " Rocket");
             line(3, keys.slots[6] + " Sparrow  " + keys.slots[heavyARSlot] + " Heavy AR");
-            line(4, keys.slots[chargeRifleSlot] + " Charge Rifle", pilot_gun(chargeRifleSlot).shot.color);
+            line(4, keys.slots[chargeRifleSlot] + " Charge  " + keys.slots[pistolSlot] + " Pistol",
+                 pilot_gun(chargeRifleSlot).shot.color);
         } else if (c == Chassis::goliath) {
             line(0, keys.gunCycle + "  Cycle guns");
             line(1, keys.slots[0] + " Flares    " + keys.slots[1] + " Shield");
@@ -2295,7 +2300,7 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
     }
     const bool paired = pilot && g.domination();
     const auto &kit = g.match().roster[g.match().local].current;
-    const size_t count = paired                          ? 2
+    const size_t count = paired                          ? 3
                          : gunshipView && g.domination() ? 3
                          : pilot                         ? pilotSlots
                                                          : spec.weapon_count();
@@ -2308,14 +2313,15 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
         slot.keyLabel = pilot ? keys.slots[i] : (i ? keys.slots[i - 1] : keys.fire);
         slot.name = pilot ? pilot_gun(static_cast<int>(i)).shot.name : spec.weapons[i].name;
         // Use both stock text rows for the full secondary label at small resolutions.
-        if (pilot && i == 5) {
+        if (pilot && !paired && i == 5) {
             slot.keyLabel = launcher;
             slot.name = "Launcher";
-        } else if (pilot && i == chargeRifleSlot) {
+        } else if (pilot && !paired && i == chargeRifleSlot) {
             slot.keyLabel = charge;
             slot.name = "Rifle";
         }
-        if(paired) slot.name=pilot_gun(i?kit.anti:kit.primary).shot.name;
+        if (paired)
+            slot.name = pilot_gun(i == 0 ? kit.primary : i == 1 ? kit.anti : pistolSlot).shot.name;
         slot.action = birch::ui::ActionId{static_cast<unsigned>(i + 1)};
         slot.active = gunshipView ? (i == 1 && p.flareTicks) || (i == 2 && p.shieldTicks) ||
                                         (i == 3 && p.orbit)
@@ -2327,7 +2333,10 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
                 static_cast<float>(p.cooldown[i]) / spec.weapons[i].cooldownTicks;
     }
     if (pilot)
-        bar.move_selection(paired?int(p.selected==kit.anti):p.selected);
+        bar.move_selection(paired ? (p.selected == kit.primary ? 0
+                                     : p.selected == kit.anti  ? 1
+                                                               : 2)
+                                  : p.selected);
     const auto sight = p.pilot_ads() > seated
                            ? pilot_gun(p.equipTicks ? p.previousWeapon : p.selected).sight
                            : PilotSight::none;
@@ -2450,6 +2459,26 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
                                       : 1.F + .10F * age;
         for (auto n = start; n < d.vertices.size(); ++n)
             d.vertices[n].position = center + (d.vertices[n].position - center) * expansion;
+    }
+    if (g.firing_range() && p.hits.ticks[0] > 0 && p.hits.damages[0] > 0.F) {
+        const int age = g.tick() - p.hits.ticks[0];
+        if (age >= 0 && age < HitPulses::damageLifetime) {
+            const float dmg = p.hits.damages[0];
+            char text[16]{};
+            if (std::abs(dmg - std::round(dmg)) < .05F)
+                std::snprintf(text, sizeof(text), "%.0f", static_cast<double>(dmg));
+            else
+                std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(dmg));
+            const float t = static_cast<float>(age) / HitPulses::damageLifetime;
+            const float alpha = 1.F - t * t;
+            Color ink = p.hits.kinds[0] == HitKind::shield ? shieldInk
+                        : p.hits.kinds[0] == HitKind::titan ? Color{1.F, .83F, .09F, 1.F}
+                                                            : paper;
+            ink.a = alpha;
+            const Color shadow{.04F, .04F, .04F, alpha * .85F};
+            caption(d, cx + 23.F, cy - 10.F, text, 1.55F, shadow);
+            caption(d, cx + 22.F, cy - 11.F, text, 1.55F, ink);
+        }
     }
     if (p.breakFlash)
         shield_flash(d, w, h, p);
@@ -2617,7 +2646,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     const float recoil = p.walker_shot_age() >= 0 && !game.sounds().ability
                              ? stroke.slide
                              : p.kick.phase() * .29F + p.aimKick * 3.25F;
-    if (!game.gauntlet() && !game.basin())
+    if (!game.gauntlet() && !game.basin() && !game.firing_range())
         game.mission().draw_gates(scene);
     if (game.gauntlet())
         for (size_t i = 0; i < course::plates.size(); ++i) {
@@ -2675,15 +2704,17 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             continue;
         if (other.chassis == Chassis::pilot) {
             const auto &visible = boarding_pose(game, other, rider) ? rider : other;
-            if (!DominationMatch::grunt(other.actor))
+            if (!DominationMatch::grunt(other.actor) && other.callsign != "Grunt")
                 jump_kit(scene, visible, game.tick());
             friendly_pilot(scene, visible,
-                           !game.domination() || DominationMatch::team(other.actor) == 0);
+                           !game.firing_range() &&
+                               (!game.domination() || DominationMatch::team(other.actor) == 0));
         } else if (is_aircraft(other.chassis))
             flying_aircraft(scene, translucent, other, camera, game.tick());
         else
             mech(scene, other.chassis, other.feet, other.hullYaw, other.gait, 0, other.pitch, 0,
-                 game.domination() && DominationMatch::team(other.actor) == 1,
+                 game.firing_range() ||
+                     (game.domination() && DominationMatch::team(other.actor) == 1),
                  other.yaw - other.hullYaw);
         if (other.critical) {
             const Vec3 at = other.feet + Vec3{0, frame(other.chassis).height * .73F, 0};
@@ -2912,7 +2943,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         if (!keys.scoreboard && !game.match().intermission)
             damage_arcs(ui, w, h, p, game.tick(), camera);
     } else if (selecting)
-        selection(ui, w, h, p, game.basin(), keys);
+        selection(ui, w, h, p, game.open_airspace(), keys);
     else if (game.phase() != Phase::active)
         result(ui, w, h, game, keys);
     else
@@ -2928,13 +2959,14 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
              const birch::DrawList &foreground, bool reverseTerrain,
              birch::ShadowCasterRange actorCasters) {
     // Camera roll keeps the city in its culled static layer during wall runs.
-    renderer.set_terrain_layer(game.basin()      ? 5
-                               : game.gauntlet() ? (reverseTerrain ? 4 : 3)
-                                                 : (reverseTerrain ? 2 : 0));
+    renderer.set_terrain_layer(game.basin()          ? 5
+                               : game.firing_range() ? 6
+                               : game.gauntlet()     ? (reverseTerrain ? 4 : 3)
+                                                     : (reverseTerrain ? 2 : 0));
     if (camera.graphics.shadows > 0.F)
         camera.shadowCasters = {&actorCasters, 1};
     renderer.draw(camera, scene, ui, alpha.vertices, {}, foreground.vertices);
-    if (game.basin() || game.gauntlet() || reverseTerrain)
+    if (game.basin() || game.firing_range() || game.gauntlet() || reverseTerrain)
         renderer.set_terrain_layer(0);
 }
 } // namespace bittitan

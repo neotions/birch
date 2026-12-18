@@ -46,6 +46,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     sound.step(solo, true);
     using Request = PauseMenu::Request;
     auto &menu = controls.menu;
+    std::unique_ptr<Arena> rangeArena;
+    std::unique_ptr<Game> rangeGame;
+    bool inRange{};
 #if defined(_WIN32) || defined(__linux__)
     std::unique_ptr<Arena> basin;
     std::unique_ptr<BasinHost> host;
@@ -92,7 +95,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         previous = now;
         averaged = std::lerp(averaged, elapsed, .06);
         const bool wasSelecting = controls.paused();
-        Game *activeGame = &solo;
+        Game *activeGame = inRange && rangeGame ? rangeGame.get() : &solo;
 #if defined(_WIN32) || defined(__linux__)
         if (client && client->ready())
             activeGame = &client->view;
@@ -134,6 +137,42 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         } else
 #endif
             events(controls, game, sound, renderer, prefs, &lab, elapsed);
+        if (menu.startRange) {
+            menu.startRange = false;
+            if (!rangeArena) {
+                rangeArena = std::make_unique<Arena>(Arena::Layout::range);
+                upload_arena(renderer, *rangeArena);
+            }
+            if (!rangeGame)
+                rangeGame = std::make_unique<Game>(*rangeArena, Chassis::pilot);
+            else
+                rangeGame->deploy(Chassis::pilot);
+            apply_view_settings(*rangeGame, sound, prefs.current);
+            inRange = true;
+            sound.new_run();
+            controls.clear();
+            accumulated = 0;
+            continue;
+        }
+        if (menu.leaveRange) {
+            menu.leaveRange = false;
+            if (inRange) {
+                inRange = false;
+                apply_view_settings(solo, sound, prefs.current);
+                accumulated = 0;
+                continue;
+            }
+        }
+        if (menu.startTraining && inRange) {
+            menu.startTraining = false;
+            inRange = false;
+            solo.start_gauntlet();
+            apply_view_settings(solo, sound, prefs.current);
+            sound.new_run();
+            controls.clear();
+            accumulated = 0;
+            continue;
+        }
         menu.update(renderer, prefs.current.settings, game, elapsed);
         if (game.domination()) {
             menu.locked = !game.match().available(DominationMatch::team(game.match().local));

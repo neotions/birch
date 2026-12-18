@@ -106,6 +106,7 @@ enum class WeaponId : std::uint8_t {
     colossus,
     longbow,
     skybreaker,
+    pistol,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -133,7 +134,8 @@ struct PilotGun {
     PilotRecoil recoil;
 };
 const PilotGun &pilot_gun(int slot);
-inline constexpr int heavyARSlot = 7, chargeRifleSlot = 8, pilotSlots = 9;
+[[nodiscard]] float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept;
+inline constexpr int heavyARSlot = 7, chargeRifleSlot = 8, pistolSlot = 9, pilotSlots = 10;
 inline constexpr int chargeTicks = 60;
 struct Frame {
     std::string_view name;
@@ -211,19 +213,24 @@ struct DamageBearing {
 enum class HitKind : unsigned { normal, shield, titan };
 struct HitPulses {
     static constexpr int lifetime = 9; // 150 ms at the game clock's 60 Hz.
+    static constexpr int damageLifetime = 36; // 600 ms readability window in Firing Range.
     std::array<int, 4> ticks{};
     std::array<HitKind, 4> kinds{};
+    std::array<float, 4> damages{};
 
-    void confirm(int tick, HitKind kind = HitKind::normal) noexcept {
+    void confirm(int tick, HitKind kind = HitKind::normal, float amount = 0.F) noexcept {
         if (ticks.front() == tick) {
-            // A volley gives one cue. Keep the strongest confirmed result.
+            // A volley gives one cue. Keep the strongest confirmed result and sum damage.
             kinds.front() = std::max(kinds.front(), kind);
+            damages.front() += amount;
             return;
         }
         std::move_backward(ticks.begin(), ticks.end() - 1, ticks.end());
         std::move_backward(kinds.begin(), kinds.end() - 1, kinds.end());
+        std::move_backward(damages.begin(), damages.end() - 1, damages.end());
         ticks.front() = tick;
         kinds.front() = kind;
+        damages.front() = amount;
     }
 
     [[nodiscard]] unsigned fresh_since(int previousTick, int newestTick) const noexcept {
@@ -501,7 +508,6 @@ struct SquadMember {
     TickSounds cues{};
     int deployment{-1}, idle{};
     unsigned pad{};
-    std::uint32_t sequence{};
 };
 class Game {
   public:
@@ -531,6 +537,10 @@ class Game {
     }
     void restart(Chassis chassis);
     bool basin() const;
+    bool firing_range() const;
+    bool open_airspace() const {
+        return basin() || firing_range();
+    }
     const auto &drones() const {
         return drones_;
     }
@@ -639,6 +649,9 @@ class Game {
     void damage(Drone &d, float amount);
     bool sheltered(Vec3 feet) const;
     void step_basin();
+    void populate_range();
+    void step_firing_range();
+    void spawn_range_target(size_t index);
     void add_member(std::uint64_t actor);
     void remove_member(std::uint64_t actor);
     friend class BasinClient;
@@ -713,6 +726,15 @@ class Game {
         Vec3 home;
         int tick;
     };
+    struct RangeTarget {
+        std::uint64_t actor{};
+        Chassis chassis{Chassis::pilot};
+        Vec3 feet{};
+        float yaw{}, maxHealth{};
+        std::string_view callsign;
+        int respawn{};
+    };
+    std::vector<RangeTarget> rangeTargets_;
     std::vector<Reinforcement> reinforcements_;
     std::vector<Defender> defenders_;
     std::vector<Projectile> projectiles_;

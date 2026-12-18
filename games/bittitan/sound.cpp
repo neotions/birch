@@ -85,7 +85,10 @@ enum Cue : GameSoundId {
     discharge,
     capacitor,
     capacitor2,
-    capacitor3
+    capacitor3,
+    pistol,
+    pistol2,
+    pistol3
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -96,8 +99,9 @@ constexpr std::array names{
     "thunder",  "longbow",  "acquire",  "locked",   "tracked",  "urgent",  "optics",  "thermal",
     "expire",   "spinup",   "vector2",  "vector3",  "orion2",   "orion3",  "sledge2", "sledge3",
     "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3",
-    "shield-break", "heavy-ar", "heavy-ar2", "heavy-ar3", "discharge", "capacitor", "capacitor2", "capacitor3"};
-static_assert(names.size() == capacitor3 && names.size() <= birch::kMaxGameSoundCues);
+    "shield-break", "heavy-ar", "heavy-ar2", "heavy-ar3", "discharge", "capacitor", "capacitor2",
+    "capacitor3", "pistol", "pistol2", "pistol3"};
+static_assert(names.size() == pistol3 && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -123,6 +127,7 @@ constexpr std::array<ShotSound, pilotSlots> pilotShots{{
     {{sparrow, sparrow, sparrow}, 1.06F},
     {{heavyAr, heavyAr2, heavyAr3}, .98F},
     {{discharge, discharge, discharge}, 1.F},
+    {{pistol, pistol2, pistol3}, .96F},
 }};
 struct WalkerSound {
     ShotSound report;

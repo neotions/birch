@@ -114,7 +114,7 @@ void Game::damage(Drone &d, float amount) {
     if (d.health <= 0 || !entities_.applyHit(pilot_, d.id, birch::Attribute::health, -amount))
         return;
     d.health = *entities_.attribute(d.id, birch::Attribute::health);
-    player_.hits.confirm(tick_);
+    player_.hits.confirm(tick_, HitKind::normal, amount);
     sounds_.hit = true;
     if (!d.hornet) {
         const int first = flock_begin(d);

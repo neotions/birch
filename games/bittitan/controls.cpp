@@ -13,7 +13,7 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.details = menu.bindings.prompts.details;
     labels.bob = menu.bindings.prompts.bob;
     labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB"};
-    labels.slots = {"RB", "Up", "Right", "Down", "Left", "RS", "RS x2", "RS x3", "RS x4"};
+    labels.slots = {"RB", "Up", "Right", "Down", "Left", "RS", "RS x2", "RS x3", "RS x4", "RS x5"};
     labels.deploy = "Back";
     labels.left = "LS";
     labels.right = "LS";
@@ -175,11 +175,13 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             return;
         }
         if (game.player().chassis == Chassis::pilot && code >= SDL_SCANCODE_1 &&
-            code <= SDL_SCANCODE_9) {
+            code <= SDL_SCANCODE_0) {
             if (code == SDL_SCANCODE_1)
                 pending.weapon = state.current.primary;
             if (code == SDL_SCANCODE_2)
                 pending.weapon = state.current.anti;
+            if (code == SDL_SCANCODE_3)
+                pending.weapon = pistolSlot;
             return;
         }
     }
@@ -192,7 +194,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
         clear();
     } else if (menu.page == Screen::deploy) {
-        if (code >= SDL_SCANCODE_1 && code <= (game.basin() ? SDL_SCANCODE_7 : SDL_SCANCODE_5)) {
+        if (code >= SDL_SCANCODE_1 &&
+            code <= (game.open_airspace() ? SDL_SCANCODE_7 : SDL_SCANCODE_5)) {
             if (game.basin())
                 deployment = code - SDL_SCANCODE_1;
             else
@@ -421,7 +424,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 apply_view_settings(game, sound, prefs.current);
                 sound.step(game, true);
             }
-            if (controls.menu.startTraining) {
+            if (controls.menu.startTraining && !game.firing_range()) {
                 controls.menu.startTraining = false;
                 game.start_gauntlet();
                 sound.new_run();

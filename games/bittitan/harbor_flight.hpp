@@ -24,11 +24,14 @@ inline constexpr float colossusOrbitRange = 560.F;
 inline float pitch_limit(Chassis chassis) {
     return chassis == Chassis::goliath ? .38F : 1.03F;
 }
+inline float ground_pitch(float pitch, float delta) {
+    return std::clamp(pitch + delta, -1.35F, 1.48F);
+}
 inline float look_pitch(const Player &p, float delta, bool freeLook = false) {
     if (p.orbit)
         return std::clamp(p.pitch + delta, orbitPitchMin, orbitPitchMax);
     if (!is_aircraft(p.chassis))
-        return std::clamp(p.pitch + delta, -1.35F, 1.48F);
+        return ground_pitch(p.pitch, delta);
     const float limit = freeLook ? 1.35F : pitch_limit(p.chassis);
     return std::clamp(p.pitch + delta, -limit, limit);
 }

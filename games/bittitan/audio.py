@@ -143,10 +143,11 @@ def pilot_shots(directory):
         ("dmr", 75, .049, .129, .44, .072),
         ("rocket", 46, .092, .171, .21, .090),
         ("sparrow", 82, .041, .136, .16, .112),
+        ("pistol", 142, .022, .052, .62, .036),
     ]:
         # Change the texture and timing across a burst without spending extra
         # mixer voices or replaying a single identical sample at high cadence.
-        variants = ("", "2", "3") if name in ("ar", "smg", "lmg", "sniper", "heavy-ar") else ("",)
+        variants = ("", "2", "3") if name in ("ar", "smg", "lmg", "sniper", "heavy-ar", "pistol") else ("",)
         for suffix in variants:
             c = Clip(name + suffix, .17 + 4 * air)
             pitch = hz * c.rng.uniform(.965, 1.035)
@@ -189,6 +190,10 @@ def pilot_shots(directory):
                 elif name == "lmg":
                     c.layer(.014, .037, 1.04, 53, 72)
                     mechanism(c, .079, 1.16)
+                elif name == "pistol":
+                    c.layer(.008, .006, 2.05, noise=.64)
+                    c.layer(.018, .009, .46, 540, 260)
+                    mechanism(c, .042, .52)
                 elif name == "dmr":
                     c.layer(.013, .009, 2.45, noise=.49)
                     c.layer(.019, .020, .56, 218, 129)
