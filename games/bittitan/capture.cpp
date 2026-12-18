@@ -4,6 +4,7 @@
 #include "birch/chunk_streamer.hpp"
 #include "birch/content.hpp"
 #include "birch/path.hpp"
+#include "birch/ui_components.hpp"
 #include "sound.hpp"
 #include "surface_mesh.hpp"
 #include "visuals.hpp"
@@ -306,6 +307,81 @@ void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) 
     std::cout << "Cinder Harbor: " << game.defenders().size() << " defenders, " << mesh.size() / 3
               << " triangles" << std::endl;
 }
+#if defined(_WIN32) || defined(__linux__)
+void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::downtown);
+    upload_arena(renderer, arena);
+    BasinHost host("127.0.0.1", 0, HarborTime::day, true);
+    BasinClient client(arena, host.invite());
+    for (int n = 0; n < 180 && !client.ready(); ++n) {
+        host.pump();
+        client.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(client.ready(), "downtown connection");
+    for (int n = 0; n < 250; ++n) {
+        Input in;
+        if (n == 0)
+            in.loadout = 78;
+        in.sprint = true;
+        in.forward = 1;
+        client.send(in);
+        host.pump();
+        host.pump();
+        client.poll();
+    }
+    auto &game = client.view;
+    require(game.player().selected == heavyARSlot && game.match().elapsed > 0, "loadout wire");
+    const auto street = game.camera();
+    const auto visible = std::ranges::count_if(game.drones(), [&](const Drone &d) {
+        const auto line = d.position - street.eye;
+        return !d.hornet && d.health > 0 && lengthSquared(line) < 70.F * 70.F &&
+               birch::ui::project_world_anchor(
+                   street, {float(renderer.width()), float(renderer.height())}, d.position) &&
+               !arena.physics().raycast(street.eye, line);
+    });
+    require(visible >= 6, "no visible Locust flock on the approach to A");
+    std::cout << "PASS " << visible << " Locusts in street view on the approach to A\n";
+    // At this point the pilot is running past teammates toward the flags. Looking
+    // up from the same spot must not move or remove any HUD geometry.
+    const auto street_hud = [&](birch::CameraView camera, bool scoreboard) {
+        birch::DrawList scene, alpha, ui, gun;
+        draw_game(game, camera, scene, alpha, ui, gun, renderer.width(), renderer.height(),
+                  false, {.scoreboard = scoreboard});
+        return ui;
+    };
+    auto sky = street;
+    sky.target = sky.eye + Vec3{.1F, 1.F, 0.F};
+    const auto hud = street_hud(street, false);
+    require(!hud.vertices.empty() &&
+                std::ranges::equal(hud.vertices, street_hud(sky, false).vertices, {},
+                                   &birch::DrawVertex::position, &birch::DrawVertex::position),
+            "floating HUD labels on the Domination approach");
+    require(street_hud(street, true).vertices.size() > hud.vertices.size(),
+            "Domination scoreboard did not open");
+    std::cout << "PASS clear Domination approach and Tab scoreboard\n";
+    for (bool night : {false, true}) {
+        game.harborTime = night ? HarborTime::night : HarborTime::day;
+        for (int j = 0; j < 3; ++j) {
+            auto camera = game.camera();
+            if (j == 1)
+                camera = {{-38, 7, 3}, {12, 4, 15}, 75, 960};
+            if (j == 2)
+                camera = {{-224, 400, 0}, {0, 0, 0}, 73, 1100};
+            birch::DrawList scene, alpha, ui, gun;
+            auto span = draw_game(game, camera, scene, alpha, ui, gun, renderer.width(),
+                                  renderer.height(), false, {});
+            if (j) {
+                gun.vertices.clear();
+                ui.vertices.clear();
+            }
+            present(renderer, game, camera, scene, alpha, ui, gun, false, span);
+            renderer.capture(out / ((night ? "night-" : "day-") + std::to_string(j) + ".bmp"));
+        }
+    }
+}
+#endif
 void capture_city(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
     Arena arena(Arena::Layout::basin);

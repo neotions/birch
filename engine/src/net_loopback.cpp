@@ -646,9 +646,11 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
         for (auto &p : impl_->peers) {
             if (p.closed || !p.session || (!forceSnapshot && p.lastSentRevision >= currentRev))
                 continue;
+            if (impl_->scheduler.session_lifecycle(*p.session) == SessionLifecycle::detached)
+                continue;
             const auto snap = impl_->onSnapshot(*p.session);
-            p.lastSentRevision = snap.revision;
-            (void)p.tx.enqueue_frame(encode_wire_frame(kMsgGameSnapshot, encode_game_snapshot(snap)));
+            if (p.tx.enqueue_frame(encode_wire_frame(kMsgGameSnapshot, encode_game_snapshot(snap))))
+                p.lastSentRevision = snap.revision;
         }
     }
 
@@ -670,6 +672,10 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                 break;
             }
         }
+        // A permanent leave can commit inside the scheduler. Give the final
+        // receipt one nonblocking flush, then retire the socket with its seat.
+        if (p.session && impl_->scheduler.session_lifecycle(*p.session) == SessionLifecycle::detached)
+            p.close(ConnectionClose::none);
     }
     reap();
 }

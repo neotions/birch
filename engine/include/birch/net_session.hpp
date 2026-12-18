@@ -144,6 +144,8 @@ class SessionScheduler {
     [[nodiscard]] GrowthTick host_tick() const noexcept { return hostTick_; }
     [[nodiscard]] GrowthTick simulation_tick() const noexcept { return simTick_; }
     [[nodiscard]] std::uint64_t snapshot_revision() const noexcept { return snapshotRevision_; }
+    // Owner-side changes outside a committed command also need publication.
+    void mark_snapshot_dirty() noexcept { ++snapshotRevision_; }
 
     // Typed command registration seam (same contract as AuthoritativeHost::host_command).
     template <typename Payload, typename Decoder, typename Handler>
@@ -167,6 +169,10 @@ class SessionScheduler {
 
     // Package B: private guest invite proof & separate rotating resume proof.
     [[nodiscard]] GuestInvite issue_invite(std::uint32_t maxUses = 1, GrowthTick ttlTicks = 3600);
+    // Admission owns use counts and expiry. A host can bound outstanding
+    // invitations and seal its room without keeping another copy of the proofs.
+    [[nodiscard]] std::size_t outstanding_invites() const noexcept { return invites_.size(); }
+    void revoke_all_invites() noexcept { invites_.clear(); }
     // Explicit withdrawal when an external authority retires the proof.
     [[nodiscard]] bool revoke_invite(std::uint64_t token);
     [[nodiscard]] AdmitOutcome admit_guest(std::uint64_t inviteToken, std::string displayName,

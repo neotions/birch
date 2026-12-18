@@ -9,7 +9,7 @@
 #include <fstream>
 namespace bittitan {
 namespace stock = birch::app;
-enum class Screen { play, pause, settings, deploy, lobby, timeOfDay };
+enum class Screen { play, pause, settings, deploy, lobby, timeOfDay, loadout, titan };
 inline stock::WorldPreferences defaults() {
     stock::WorldPreferences p;
     p.settings.window = {1280, 720};
@@ -35,18 +35,20 @@ struct AirPopulation {
 };
 
 class PauseMenu {
-    static constexpr std::array<std::string_view, 7> pauseLabels{"Resume current run",
-                                                                 "Settings",
-                                                                 "Sunspire assault",
-                                                                 "Pilot\x27s Gauntlet",
-                                                                 "Multiplayer   /   Cinder Harbor",
-                                                                 "Explore Cinder Harbor",
-                                                                 "Quit BitTitan"};
+    static constexpr std::array<std::string_view, 8> pauseLabels{
+        "Resume current run",          "Settings",     "Sunspire assault",
+        "Pilot\x27s Gauntlet",         "Multiplayer",  "Explore Cinder Harbor",
+        "Domination   /   Play vs AI", "Quit BitTitan"};
     static constexpr std::array<std::string_view, 6> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit BitTitan"};
-    static constexpr std::array<std::string_view, 6> lobbyLabels{
-        "Join with Discord", "Pilot name",  "Join from clipboard",
-        "Host on this PC",   "Host on LAN", "Back"};
+    static constexpr std::array<std::string_view, 8> lobbyLabels{"Harbor   /   Discord",
+                                                                 "Pilot name",
+                                                                 "Join from clipboard",
+                                                                 "Host on this PC",
+                                                                 "Host on LAN",
+                                                                 "Domination   /   Discord",
+                                                                 "Domination   /   Play vs AI",
+                                                                 "Back"};
     static constexpr std::array<std::string_view, 4> timeLabels{"Day", "Night", "Day / night cycle",
                                                                 "Back"};
     Screen hostOrigin{Screen::pause};
@@ -239,6 +241,14 @@ class PauseMenu {
 
     enum class Request { none, host, join, discord, leave, copy };
     Request request{};
+    bool downtown{}, locked{};
+    int preview{-1}, submit{-1};
+    Loadout kit{};
+    birch::identity::ServerStatus downtownServer;
+    static constexpr std::array mainGuns{0, 1, 2, 3, 4, heavyARSlot};
+    static constexpr std::array heavyGuns{5, chargeRifleSlot, 6};
+    static constexpr std::array vehicles{Chassis::light, Chassis::medium,   Chassis::heavy,
+                                         Chassis::lynx,  Chassis::aircraft, Chassis::goliath};
     HarborTime launchTime{HarborTime::day};
     bool quit{}, startTraining{}, online{}, hosting{}, editingIp{}, editingName{};
     birch::identity::ServerStatus server;
@@ -248,10 +258,14 @@ class PauseMenu {
         message = std::move(text);
     }
     bool panel() const {
-        return page == Screen::pause || page == Screen::lobby || page == Screen::settings ||
-               page == Screen::timeOfDay;
+        return page == Screen::loadout || page == Screen::titan || page == Screen::pause ||
+               page == Screen::lobby || page == Screen::settings || page == Screen::timeOfDay;
     }
     int row_count() const {
+        if (page == Screen::loadout)
+            return 4;
+        if (page == Screen::titan)
+            return 7;
         if (page == Screen::timeOfDay)
             return static_cast<int>(timeLabels.size());
         if (page == Screen::lobby)
@@ -349,6 +363,34 @@ class PauseMenu {
                 return;
             focus = hit;
         }
+        if (page == Screen::loadout || page == Screen::titan) {
+            const bool left = k == SDL_SCANCODE_LEFT;
+            if (!click && !enter && !left && k != SDL_SCANCODE_RIGHT)
+                return;
+            if (page == Screen::loadout) {
+                const auto cycle = [left](auto choices, int &slot) {
+                    const auto n = int(choices.size());
+                    const int index = int(std::ranges::find(choices, slot) - choices.begin());
+                    slot = choices[(index + (left ? n - 1 : 1)) % n];
+                };
+                if (focus == 0)
+                    cycle(mainGuns, kit.primary);
+                if (focus == 1)
+                    cycle(heavyGuns, kit.anti);
+                if (focus == 2 && (enter || click)) {
+                    submit = kit.primary * 10 + kit.anti;
+                    open(Screen::play);
+                }
+                if (focus == 3 && (enter || click))
+                    open(Screen::pause);
+            } else if (enter || click) {
+                if (focus == 5 && locked)
+                    return;
+                preview = focus == 6 ? -1 : int(vehicles[focus]);
+                open(Screen::play);
+            }
+            return;
+        }
         if (!click && !enter)
             return;
         if (page == Screen::timeOfDay) {
@@ -361,11 +403,16 @@ class PauseMenu {
         }
         if (page == Screen::lobby) {
             message.clear();
-            if (focus == 0) {
-                if (server.version_mismatch())
+            downtown = focus == 5 || focus == 6;
+            if (focus == 6) {
+                address = "127.0.0.1";
+                request = Request::host;
+            } else if (focus == 0 || focus == 5) {
+                const auto &state = downtown ? downtownServer : server;
+                if (state.version_mismatch())
                     message = "Update the full game on itch.io before joining.";
-                else if (server.state == birch::identity::ServerStatus::State::online &&
-                         server.players == server.capacity)
+                else if (state.state == birch::identity::ServerStatus::State::online &&
+                         state.players == state.capacity)
                     message = "The server is full. Try again when a slot opens.";
                 else
                     request = Request::discord;
@@ -393,7 +440,7 @@ class PauseMenu {
         else if (focus == 1)
             settings(r);
         else if (focus == 2)
-            open(Screen::deploy);
+            open(online && downtown ? Screen::loadout : Screen::deploy);
         else if (online) {
             if (focus == 3)
                 request = Request::leave;
@@ -401,7 +448,12 @@ class PauseMenu {
                 request = Request::copy;
             else
                 quit = true;
+        } else if (focus == 6) {
+            downtown = true;
+            address = "127.0.0.1";
+            request = Request::host;
         } else if (focus == 5) {
+            downtown = false;
             address = "127.0.0.1";
             choose_time();
         } else if (focus == 4)
@@ -433,15 +485,42 @@ class PauseMenu {
                                 focus == i);
             return;
         }
+        if (page == Screen::loadout) {
+            stock::menu_panel(ui, menu, "Domination    /    Loadout",
+                              "Downtown    /    Left or Right to change    /    Applies on spawn");
+            stock::menu_row(ui, menu, 0, "Primary", {}, pilot_gun(kit.primary).shot.name, "",
+                            focus == 0);
+            stock::menu_row(ui, menu, 1, "Anti-Titan", {}, pilot_gun(kit.anti).shot.name, "",
+                            focus == 1);
+            stock::menu_row(ui, menu, 2, "Confirm loadout", {}, "Enter", {}, focus == 2);
+            stock::menu_row(ui, menu, 3, "Back", {}, "Esc", {}, focus == 3);
+            return;
+        }
+        if (page == Screen::titan) {
+            stock::menu_panel(ui, menu, "Titan ready", "20 points    /    Choose your deployment");
+            for (int i = 0; i < 6; ++i)
+                stock::menu_row(ui, menu, i, frame(vehicles[i]).name, {},
+                                i == 5   ? (locked ? "In service" : "Auto orbit")
+                                : i == 4 ? "Air launch"
+                                         : "Target drop",
+                                {}, focus == i);
+            stock::menu_row(ui, menu, 6, "Cancel", {}, "", {}, focus == 6);
+            return;
+        }
         const bool lobby = page == Screen::lobby;
-        stock::menu_panel(ui, menu, lobby || online ? "Cinder Harbor" : "BitTitan",
-                          lobby    ? "Multiplayer   /   1-5 players   /   1.37 km square"
+        stock::menu_panel(ui, menu,
+                          lobby    ? "Multiplayer"
+                          : online ? (downtown ? "Domination" : "Cinder Harbor")
+                                   : "BitTitan",
+                          lobby ? "Cinder Harbor   /   5 players     -     Domination   /   6 vs 6"
                           : online ? "Multiplayer   /   The world keeps running"
                                    : BIRCH_HUD_VERSION);
         for (int i = 0; i < menu.rows; ++i) {
             auto label = lobby    ? lobbyLabels[i]
                          : online ? onlineLabels[!hosting && i == 4 ? 5 : i]
                                   : pauseLabels[i];
+            if (online && downtown && i == 2)
+                label = "Edit loadout";
             if (online && hosting && i == 3)
                 label = "End world for everyone";
             std::string v;
@@ -456,6 +535,14 @@ class PauseMenu {
                         " online";
                 else
                     v = server.state == State::checking ? "Checking..." : "Offline";
+            }
+            if (lobby && i == 5) {
+                const auto &state = downtownServer;
+                using State = birch::identity::ServerStatus::State;
+                v = state.state == State::online ? std::to_string(state.players) + " / 12 online"
+                    : state.version_mismatch()   ? "Update required"
+                    : state.state == State::checking ? "Checking..."
+                                                     : "Offline";
             }
             if (lobby && i == 1)
                 v = editingName ? draft + "_" : pilotName;

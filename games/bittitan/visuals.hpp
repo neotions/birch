@@ -20,7 +20,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera,
                                    int height, bool selecting = false, const Prompts &keys = {});
 
 void present(birch::Renderer &renderer, const Game &game, birch::CameraView camera,
-             birch::DrawList &scene, birch::DrawList &alpha, const birch::DrawList &ui,
-             birch::DrawList &foreground, bool reverseTerrain = false,
+             const birch::DrawList &scene, const birch::DrawList &alpha, const birch::DrawList &ui,
+             const birch::DrawList &foreground, bool reverseTerrain = false,
              birch::ShadowCasterRange actorCasters = {});
 } // namespace bittitan

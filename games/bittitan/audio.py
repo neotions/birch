@@ -135,6 +135,7 @@ def pilot_shots(directory):
     # Short, bright attacks survive the mixer's ~3 ms voice fade-in. Keep the
     # low punch separate from the much longer, scattered outdoor reflections.
     for name, hz, body, air, edge, return_at in [
+        ("heavy-ar", 63, .058, .104, .38, .063),
         ("ar", 88, .037, .081, .49, .043),
         ("smg", 121, .021, .044, .58, .029),
         ("sniper", 58, .068, .228, .47, .128),
@@ -145,7 +146,7 @@ def pilot_shots(directory):
     ]:
         # Change the texture and timing across a burst without spending extra
         # mixer voices or replaying a single identical sample at high cadence.
-        variants = ("", "2", "3") if name in ("ar", "smg", "lmg", "sniper") else ("",)
+        variants = ("", "2", "3") if name in ("ar", "smg", "lmg", "sniper", "heavy-ar") else ("",)
         for suffix in variants:
             c = Clip(name + suffix, .17 + 4 * air)
             pitch = hz * c.rng.uniform(.965, 1.035)
@@ -181,6 +182,10 @@ def pilot_shots(directory):
                 elif name == "ar":
                     c.layer(.014, .011, 1.90, noise=.32)
                     mechanism(c, .065, .62)
+                elif name == "heavy-ar":
+                    c.layer(.014, .046, 1.35, 52, 145)
+                    c.layer(.019, .023, 1.94, noise=.27)
+                    mechanism(c, .098, 1.18)
                 elif name == "lmg":
                     c.layer(.014, .037, 1.04, 53, 72)
                     mechanism(c, .079, 1.16)
@@ -200,6 +205,29 @@ def pilot_shots(directory):
                 for i in range(len(c.frames)):
                     c.frames[i] *= .48 + .52 * math.exp(-max(0., i / RATE - at) / body)
             c.save(directory)
+
+    # Overlap short, rising sweeps so a cancelled charge dies away quickly.
+    for name, pitch in (("capacitor", 260), ("capacitor2", 460), ("capacitor3", 760)):
+        c = Clip(name, .132)
+        c.layer(0, .126, .69, pitch, -pitch * .38, attack=.013)
+        c.layer(.004, .089, .48, pitch * 2.01, -pitch * .69, attack=.018)
+        c.layer(.002, .029, .9, noise=.18)
+        c.layer(.049, .035, .24, pitch * 3, -pitch, attack=.009)
+        c.save(directory)
+
+    c = Clip("discharge", .74)
+    c.layer(.001, .016, 2.98, noise=.61, attack=.0003)
+    c.layer(.004, .078, 1.53, 58, 392)
+    c.layer(.008, .132, .64, 117, 46)
+    c.layer(.031, .071, 2.82, noise=.08)
+    c.layer(.122, .099, .55, 66, 173, attack=.010)
+    c.layer(.004, .057, 1.23, 235, 1870)
+    c.layer(.008, .091, .76, 463, 2310)
+    c.layer(.015, .098, 1.94, noise=.175)
+    c.layer(.072, .15, 1.98, noise=.044, attack=.025)
+    c.layer(.118, .117, .32, 275, 580, attack=.007)
+    mechanism(c, .233, .82)
+    c.save(directory)
 
     # Separate the pilot's confirmed contact from the muzzle transient. A
     # finishing hit releases a second, descending metallic snap in the gap.

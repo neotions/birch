@@ -4,6 +4,7 @@ void BasinHost::check_snapshot(Arena &arena) {
     BasinHost host(HarborTime::night);
     BasinClient client(arena);
     auto &g = host.game_;
+    g.tick_ = 100;
     SessionId owner{};
     birch::EntityHandle shooter{};
     for (unsigned i = 0; i < partySize; ++i) {
@@ -19,6 +20,12 @@ void BasinHost::check_snapshot(Arena &arena) {
         p.shields = {TitanShield::capacity(frame(p.chassis).armor) - 125.F, 240};
         p.breakFlash = 24;
         p.lastDamage = 125;
+        if (!i) {
+            p.record_damage({0, 0, 1}, 92);
+            p.record_damage({1, 0, 0}, 96);
+            p.record_damage({0, 0, -1}, 98);
+            p.record_damage({0, 0, -1}, 100);
+        }
         p.collisionWarning = !i;
         p.lurch = {};
         p.hook.active = Hook::maxTicks;
@@ -32,6 +39,12 @@ void BasinHost::check_snapshot(Arena &arena) {
         p.nightVision = true;
         p.selected = i ? 1 : 2;
         p.warning = 2;
+        if (i == 3) {
+            p.chassis = Chassis::pilot;
+            p.armor = frame(p.chassis).armor;
+            p.shields = {};
+            p.beamCharge = chargeTicks - 1;
+        }
     }
     g.relay_.remaining = AirRelay::cycle;
     for (auto &d : g.defenders_)
@@ -43,6 +56,8 @@ void BasinHost::check_snapshot(Arena &arena) {
         g.tracers_.emplace_back(Vec3{}, Vec3{}, Color{}, 0);
     g.tracers_.front().trail = Trail::charged;
     g.tracers_.front().source = shooter;
+    g.tracers_[1].trail = Trail::beam;
+    g.tracers_[1].life = Tracer::beamTicks - 2;
     g.tracers_.back().source = shooter;
     g.tracers_.back().age = 1;
     g.bursts_.front().contact = Contact::spall;
@@ -56,14 +71,20 @@ void BasinHost::check_snapshot(Arena &arena) {
     client.apply(snap);
     const auto &v = client.view;
     const auto &p = v.player();
+    if (p.incoming[0].tick != 100 || p.incoming[0].direction != Vec3{0, 0, -1} ||
+        p.incoming[1].tick != 96 || p.incoming[2].tick != 92 || v.allies().at(2).incoming[0].tick)
+        throw std::runtime_error("Private crossfire directions or burst grouping");
+    const auto beam = std::ranges::find(v.tracers(), Trail::beam, &Tracer::trail);
+    if (beam == v.tracers().end() || beam->life != Tracer::beamTicks - 2 ||
+        v.allies().at(4).beamCharge != chargeTicks - 1)
+        throw std::runtime_error("Pilot charge and beam failed to round-trip");
     if (std::ranges::count(v.tracers(), true, &Tracer::localLaunch) != 1 ||
         std::ranges::count(v.tracers(), Trail::charged, &Tracer::trail) != 1 ||
         std::ranges::count(v.bursts(), Contact::spall, &Burst::contact) != 1 ||
         v.bursts().back().contact != Contact::shieldBreak || v.bursts().back().life != 29 ||
         v.bursts().back().duration != Burst::breakTicks || p.breakFlash != 24 ||
-        p.shields.delay != 240 || p.shields.charge != 610.F || !p.collisionWarning ||
-        p.lastDamage != 125 ||
-        v.allies().at(2).shields.charge != 151.F)
+        p.shields.delay != 240 || p.shields.charge != 475.F || !p.collisionWarning ||
+        p.lastDamage != 125 || v.allies().at(2).shields.charge != 220.F)
         throw std::runtime_error("Ground feedback tags failed to round-trip");
     if (v.drones().size() != Drone::capacity || !v.relay().active() ||
         v.drones().back().id != g.drones_.back().id ||
@@ -89,4 +110,8 @@ void BasinHost::check_snapshot(Arena &arena) {
     reject(std::move(duplicate));
     snap.privatePayload.pop_back();
     reject(std::move(snap));
+    g.tick_ += DamageBearing::lifetime;
+    client.apply(host.snapshot(owner));
+    if (v.player().incoming.front().tick)
+        throw std::runtime_error("Expired incoming fire in late snapshot");
 }

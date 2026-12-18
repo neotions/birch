@@ -63,6 +63,21 @@ void pilot_rack(Arena &arena) {
         for (int t = 0; t < pilot_gun(i).equip; ++t)
             game.step({});
         require(game.player().selected == i && game.player().firstPerson, "pilot selection");
+        if (i == chargeRifleSlot) {
+            for (int t = 0; t < 12; ++t)
+                game.step({.fire = true});
+            require(game.player().beamCharge == 12 && game.tracers().size() == 1 &&
+                        game.tracers().front().trail == Trail::targeting && !game.sounds().hit,
+                    "charge did not project a harmless targeting line");
+            game.step({});
+            require(!game.player().beamCharge && game.player().ammo == game.magazine() &&
+                        game.tracers().empty(), "released a partial beam");
+            for (int t = 1; t < chargeTicks; ++t) {
+                game.step({.fire = true});
+                require(!game.sounds().primary && game.player().beamCharge == t &&
+                            game.player().ammo == game.magazine(), "charge fired early");
+            }
+        }
         game.step({.fire = true});
         if (i == 6) {
             require(!game.sounds().primary && game.player().ammo == game.magazine(),
@@ -99,6 +114,21 @@ void pilot_rack(Arena &arena) {
             require(std::abs(zoom.camera().fov_deg - before) < .1F, "zoom did not release");
         }
     }
+    Game beam(arena, Chassis::pilot);
+    beam.start_gauntlet();
+    beam.step({.pitchDelta = .7F, .weapon = chargeRifleSlot});
+    while (beam.player().equipTicks)
+        beam.step({});
+    for (int t = 0; t < chargeTicks; ++t)
+        beam.step({.fire = true});
+    const auto [start, end] = beam.tracers().at(0).segment();
+    require(std::abs(length(end - start) - 420.F) < .01F, "instant laser range in open sky");
+    for (int t = 0; t < pilot_gun(chargeRifleSlot).shot.cooldownTicks + 5; ++t)
+        beam.step({.fire = true});
+    require(beam.player().beamCharge > 0, "charge did not resume after cooldown");
+    beam.step({.fire = true, .weapon = heavyARSlot});
+    require(!beam.player().beamCharge && beam.player().clips[chargeRifleSlot] == 3,
+            "weapon swap retained charge or consumed a second round");
     Game retained(arena, Chassis::pilot);
     retained.step({.fire = true});
     retained.step({.reload = true});
@@ -140,6 +170,13 @@ void pilot_feedback(Arena &arena) {
             bottom = std::max(bottom, vertex.position.y);
             ++count;
         }
+        if (game.sounds().primary) {
+            const bool flare = std::ranges::any_of(foreground.vertices, [](const auto &v) {
+                return v.color.r > 1.F;
+            });
+            require(camera.movingLight && flare != focused,
+                    "pilot muzzle flash missing at hip or covering the raised sight");
+        }
         require(focused ? count == 32 && std::abs(left + right - width) <= 2.F &&
                               std::abs(top + bottom - height) <= 2.F
                         : count == 0,
@@ -148,6 +185,7 @@ void pilot_feedback(Arena &arena) {
     for (const int height : {720, 1080, 1440})
         centered(height * 16 / 9, height, true);
     game.step({.focus = true, .fire = true});
+    centered(1280, 720, true);
     game.step({.focus = true, .reload = true});
     for (int n = 0; n < 10; ++n)
         game.step({.focus = true});
@@ -161,6 +199,7 @@ void pilot_feedback(Arena &arena) {
     input.fire = true;
     game.step(input);
     require(game.sounds().primary, "missing practice shot");
+    centered(1280, 720, false);
     for (int n = 0; n < 6 && !game.score().down.back(); ++n) {
         game.step({.fire = true});
         require(!game.sounds().primary, "held input bypassed the pilot fire cooldown");
@@ -233,10 +272,13 @@ void titan_armor_checks(Arena &arena) {
     for (int slot = 0; slot < pilotSlots; ++slot) {
         Game game(arena, Chassis::pilot);
         const auto &titan = game.defenders().at(2);
-        require(titan.unit == Unit::lancer && titan.health == 512, "Lancer armor");
+        require(titan.unit == Unit::lancer && titan.health == 640, "Lancer armor");
         game.step({.weapon = slot});
         while (game.player().equipTicks)
             game.step({});
+        if (slot == chargeRifleSlot)
+            for (int t = 1; t < chargeTicks; ++t)
+                game.step({.fire = true});
         auto shot = aim(game, target_point(titan));
         shot.fire = true;
         game.step(shot);
@@ -253,6 +295,15 @@ void titan_armor_checks(Arena &arena) {
             for (int i = 0; i < 90 && !game.sounds().hit; ++i)
                 game.step({});
             require(game.sounds().hit && titan.health < titan.maxHealth, "launcher vs Lancer");
+        } else if (slot == chargeRifleSlot) {
+            const float remaining = titan.health;
+            require(game.sounds().hit && remaining == titan.maxHealth - pilot_gun(slot).shot.damage &&
+                        !game.player().beamCharge && game.tracers().at(0).trail == Trail::beam,
+                    "charge rifle must damage a Titan on the discharge tick");
+            for (int i = 0; i < Tracer::beamTicks; ++i)
+                game.step({});
+            require(titan.health == remaining && game.tracers().empty(),
+                    "beam afterglow persisted or dealt repeat damage");
         } else {
             const auto &round = game.tracers().at(0);
             require(round.life == 1 && length(round.to - target_point(titan)) < 3.F &&
@@ -262,7 +313,7 @@ void titan_armor_checks(Arena &arena) {
                     "pilot round bypassed Titan armor or falsely confirmed damage");
         }
     }
-    std::cout << "PASS five pilot guns blocked by Lancer armor, launcher damage after switching\n";
+    std::cout << "PASS Lancer blocks six pilot guns, takes rocket and instant beam damage\n";
 }
 void pilot_chain(Arena &arena) {
     // A short collision fixture matches the 14.11 / 39 Harbor ramp grade.
@@ -717,10 +768,12 @@ Input combat_replay_input(const Game &game, const Arena &arena) {
     const float gateX = Arena::gateX[game.sector()];
     Vec3 goal{gateX, .12F, Arena::checkpoints[game.sector()] - 3.F};
     if (target) {
-        in = aim(game, target_point(*target));
+        const bool antiTitan = p.chassis == Chassis::pilot && target->unit != Unit::rifleman;
+        in = aim(game, antiTitan ? target->feet + Vec3{0, target->height * .91F, 0}
+                                 : target_point(*target));
         if (p.chassis == Chassis::pilot) {
-            in.weapon = target->unit == Unit::rifleman ? 0 : 5;
-            // A stationary pilot cannot survive the longer launcher reloads.
+            in.weapon = antiTitan ? chargeRifleSlot : 0;
+            // Stay mobile while charging the anti-Titan shot.
             // Reverse every 50 ticks so the pilot changes direction mid-glide.
             in.sprint = true;
             in.right = game.tick() % 100 < 50 ? 1.F : -1.F;
@@ -746,7 +799,41 @@ Input combat_replay_input(const Game &game, const Arena &arena) {
     return in;
 }
 #if defined(_WIN32) || defined(__linux__)
-static void check_batched_hit_confirmations(Arena &arena) {
+static void check_damage_arc(const Game &victim) {
+    const auto &hit = victim.player().incoming.front();
+    require(hit.visible(victim.tick()), "missing incoming damage on victim");
+    auto camera = victim.camera();
+    // Rotate the rendered view around the same confirmed hit. Check the
+    // arrowhead in actual HUD pixels, including Birch's screen-right sign.
+    const auto front = normalized(Vec3{hit.direction.x, 0, hit.direction.z});
+    const auto right = cross(Vec3{0, 1, 0}, front);
+    for (int i = 0; i < 4; ++i) {
+        camera.target = camera.eye + std::array{front, right, -front, -right}[i];
+        birch::DrawList scene, alpha, ui, gun;
+        draw_game(victim, camera, scene, alpha, ui, gun, 1280, 720, false);
+        const std::array<Vec3, 4> expected{{{0, -1, 0}, {-1, 0, 0}, {0, 1, 0}, {1, 0, 0}}};
+        Vec3 tip{};
+        int count = 0;
+        bool pointed = false;
+        for (const auto &vertex : ui.vertices) {
+            const auto ink = vertex.color;
+            if (ink.r == 1.F && ink.g == .12F && ink.b == .06F && ink.a > 0.F) {
+                tip += vertex.position - Vec3{640, 360, 0};
+                if (++count % 3 == 0) {
+                    pointed |= dot(normalized(tip), expected[i]) > .99F;
+                    tip = {};
+                }
+            }
+        }
+        // A patrol may be firing at the same time as the other player.
+        const auto visible = std::ranges::count_if(
+            victim.player().incoming, [&](const auto &h) { return h.visible(victim.tick()); });
+        require(count == 3 * visible && pointed,
+                "damage indicator missing or on the wrong side of the reticle");
+    }
+}
+
+static void check_batched_hit_confirmations(Arena &arena, const auto &capture) {
     // Separate match so the extra shots, deployments and ticks cannot affect
     // the five-client score, patrols or full-length traversal acceptance.
     BasinHost host("127.0.0.1");
@@ -777,7 +864,7 @@ static void check_batched_hit_confirmations(Arena &arena) {
         for (int i = 0; i < 15; ++i)
             step();
         require(view.player().selected == 1 && !view.player().equipTicks &&
-                    !view.player().hits.ticks.front() &&
+                    !view.player().hits.ticks.front() && !victim.incoming.front().tick &&
                     victim.armor == frame(Chassis::pilot).armor,
                 "fresh pilots and an equipped SMG for batched confirmations");
     };
@@ -800,6 +887,12 @@ static void check_batched_hit_confirmations(Arena &arena) {
 
     readySmg();
     fireWhileOwnerWaits(1);
+    require(dot(victim.incoming.front().direction, normalized(view.player().feet - victim.feet)) >
+                    .98F &&
+                !view.player().incoming.front().tick,
+            "wrong pilot damage direction or recipient");
+    check_damage_arc(second.view);
+    capture(second.view, "pilot-incoming.bmp");
     for (int i = 0; i < HitPulses::lifetime + 2; ++i) {
         first.send({});
         step(false);
@@ -952,6 +1045,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 first.view.allies().begin()->second.shields.charge == 0.F &&
                 std::ranges::count(first.view.bursts(), Contact::shieldBreak, &Burst::contact) == 1,
             "replicated shield break");
+        check_damage_arc(second.view);
         capture(first.view, "shield-break.bmp");
         capture(second.view, "shield-cockpit.bmp");
         first.send({.toggleCamera = true});
@@ -981,6 +1075,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
             runTick();
             if (!hullHit && victim.armor > 0 && !victim.shields.charge && !victim.breakFlash &&
                 victim.lastDamage && victim.damageFlash > 20) {
+                check_damage_arc(second.view);
                 capture(second.view, "dart-hit.bmp");
                 hullHit = true;
             }
@@ -1026,7 +1121,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 "peer missed aircraft explosion");
         std::cout << "PASS network aircraft hits, destruction, manual redeploy and tower crash\n";
     }
-    check_batched_hit_confirmations(arena);
+    check_batched_hit_confirmations(arena, capture);
     const float z = -Arena::spacing - 44.F;
     const auto crown = arena.physics().raycast({-44, 235, z}, {0, -235, 0});
     const auto rail = arena.physics().raycast({-Arena::spacing, 40, 0}, {0, -41, 0});
@@ -1335,6 +1430,27 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 std::ranges::any_of(clients[1]->view.allies(),
                                     [](const auto &pair) { return pair.second.hook.active > 0; }),
             "replicated pilot grapple");
+    // Render the replicated grapple into a banked Crown District view. Copying
+    // the local city mesh to this frame used to exceed the dynamic vertex budget.
+    const auto savedTime = view.harborTime;
+    for (auto lighting : {HarborTime::day, HarborTime::night}) {
+        view.harborTime = lighting;
+        const bool night = lighting == HarborTime::night;
+        auto cam = view.camera();
+        cam.eye = {0.F, 13.45F, -220.F};
+        cam.target = cam.eye + Vec3{0, 0, 1};
+        cam.roll = night ? .07F : -.07F;
+        birch::DrawList scene, alpha, ui, fg;
+        const auto casters = draw_game(view, cam, scene, alpha, ui, fg, renderer.width(),
+                                       renderer.height());
+        present(renderer, view, cam, scene, alpha, ui, fg, false, casters);
+        renderer.capture(out / (night ? "rope-night.bmp" : "rope-day.bmp"));
+        std::cout << "PASS banked Harbor grapple " << (night ? "night" : "day") << ", "
+                  << scene.vertices.size() + alpha.vertices.size() + ui.vertices.size() +
+                         fg.vertices.size()
+                  << " dynamic vertices\n";
+    }
+    view.harborTime = savedTime;
     first.send({.grapple = true});
     for (int i = 0; i < 9; ++i)
         step();
@@ -1414,6 +1530,50 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                  });
     }
     require(caught, "held slide did not reach owner and observer");
+    // Return to the neighboring pads before the exposed sliding pilot is killed.
+    first.send({}, static_cast<int>(Chassis::pilot));
+    clients[2]->send({}, static_cast<int>(Chassis::heavy));
+    clients[4]->send({}, static_cast<int>(Chassis::heavy));
+    for (int t = 0; t < 12; ++t)
+        step();
+    for (int slot : {heavyARSlot, chargeRifleSlot}) {
+        for (int t = 0; t < pilot_gun(slot).equip + 30; ++t) {
+            auto input = aim(view, bastion.feet + Vec3{0, 3, 0});
+            input.focus = true;
+            input.weapon = slot;
+            first.send(input);
+            step();
+        }
+        require(view.player().selected == slot && view.player().pilot_ads() == 1.F,
+                "network pilot could not raise new weapon");
+        if (slot == heavyARSlot)
+            capture(view, "ads-heavy-ar.bmp");
+    }
+    const float beforeBeam = bastion.armor, behindBeam = clients[4]->view.player().armor;
+    bool charging = false, discharged = false;
+    for (int t = 0; t < chargeTicks + 12 && !discharged; ++t) {
+        first.send({.focus = true, .fire = true});
+        step();
+        charging |= view.player().beamCharge > 0 && bastion.armor == beforeBeam &&
+                    std::ranges::any_of(clients[1]->view.tracers(), [](const auto &tracer) {
+                        return tracer.trail == Trail::targeting && !tracer.localLaunch;
+                    }) &&
+                    std::ranges::any_of(clients[1]->view.allies(), [](const auto &peer) {
+                        return peer.second.beamCharge > 0;
+                    });
+        discharged = view.player().ammo == pilot_gun(chargeRifleSlot).magazine - 1 &&
+                     std::ranges::any_of(view.tracers(), [](const auto &tracer) {
+                         return tracer.localLaunch && tracer.trail == Trail::beam;
+                     });
+    }
+    const float damage = pilot_gun(chargeRifleSlot).shot.damage;
+    require(charging && discharged && view.player().hits.ticks.front() == view.tick() &&
+                bastion.armor == beforeBeam - damage,
+            "network pilot charge, discharge or player Titan hit missing");
+    require(clients[4]->view.player().armor == behindBeam - damage,
+            "beam failed to penetrate the first Titan");
+    capture(view, "ads-charge-rifle.bmp");
+    std::cout << "PASS network Heavy AR, visible targeting line and beam through two Titans\n";
     for (auto &client : clients)
         client.reset();
     for (int t = 0; t < 5500; ++t)

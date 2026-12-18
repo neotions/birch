@@ -1,6 +1,7 @@
 #pragma once
 #include "arena.hpp"
 #include "birch/net_loopback.hpp"
+#include "birch/net_lobby.hpp"
 #include "game.hpp"
 #include <chrono>
 #include <deque>
@@ -8,15 +9,17 @@
 
 namespace bittitan {
 #if defined(_WIN32) || defined(__linux__)
+void check_domination();
 void check_basin(birch::Renderer &renderer, const std::filesystem::path &out);
 class BasinHost {
   public:
     // The dedicated child has no LAN invite. Only its parent issues tickets.
     using ConnectionObserver = std::function<void(const birch::net::ConnectionObservation &,
                                                   const SquadMember *)>;
-    explicit BasinHost(HarborTime time = HarborTime::day, ConnectionObserver observe = {});
+    explicit BasinHost(HarborTime time = HarborTime::day, ConnectionObserver observe = {},
+                       bool domination = false);
     explicit BasinHost(std::string_view address, std::uint16_t port = 0,
-                       HarborTime time = HarborTime::day);
+                       HarborTime time = HarborTime::day, bool domination = false);
     std::optional<std::uint64_t> issue_ticket(std::uint64_t account, std::string_view name);
     auto port() const {
         return server_.port();
@@ -39,10 +42,13 @@ class BasinHost {
 
   private:
     BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
-              ConnectionObserver observe = {});
+              ConnectionObserver observe = {}, bool domination = false);
     birch::net::AdmitOutcome admit(std::uint64_t token, std::string name);
     void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
     birch::net::GameSnapshotWire snapshot(birch::net::SessionId id) const;
+    friend void check_domination();
+    birch::net::LobbySnapshot lobby_{};
+    std::uint64_t seat_for(std::uint64_t actor) const;
     Arena arena_{Arena::Layout::basinHost};
     Game game_{arena_};
     birch::net::SessionScheduler scheduler_;
@@ -58,6 +64,8 @@ class BasinHost {
     struct Session {
         birch::net::SessionId id;
         Pilot pilot;
+        int seat{};
+        bool disconnected{};
     };
     std::map<std::uint64_t, Ticket> pending_;
     std::map<std::uint64_t, Session> sessions_;
@@ -78,12 +86,17 @@ class BasinClient {
     void send(Input input, int deployment = -1);
 
   private:
+    friend void check_domination();
     friend void BasinHost::check_snapshot(Arena &arena);
     explicit BasinClient(Arena &arena) : view(arena) {}
     void apply(const birch::net::GameSnapshotWire &snapshot);
     birch::net::SessionLoopbackClient socket_;
     std::optional<birch::net::ControlGrant> grant_;
     std::uint32_t sequence_{};
+    std::string address_;
+    std::uint16_t port_{};
+    bool resuming_{};
+    std::chrono::steady_clock::time_point retry_{};
     struct Look {
         std::uint32_t sequence;
         float yaw, pitch;

@@ -8,6 +8,35 @@ const Weapon &gunship_gun(int slot) {
     return guns.at(slot);
 }
 
+namespace {
+constexpr int rattlerSignature = 6;
+constexpr float hammerSpeed = 270.F, cannonStep = 8.F;
+constexpr float downtownTurn = flight::goliath.throttle * stepSeconds / flight::orbitRadius;
+
+// Both teams use the round clock so even a late deployment faces its opponent.
+float downtown_heading(int actor, int elapsed) {
+    const float angle = flight::wrap(float(elapsed) * downtownTurn);
+    return DominationMatch::team(actor) ? flight::wrap(angle + 2 * flight::halfPi) : angle;
+}
+
+Vec3 downtown_position(float heading) {
+    return {-flight::orbitRadius * std::cos(heading), flight::gunshipEntry,
+            -flight::orbitRadius * std::sin(heading)};
+}
+
+// Lead the sight only. Rounds still fly straight and must hit the moving hull.
+Vec3 downtown_intercept(const Player &target, Vec3 origin, int gun) {
+    if (target.critical)
+        return target.flight.position;
+    const float distance = length(target.flight.position - origin);
+    const float ticks = gun == 0 ? std::max(0.F, distance - Tracer::instantRange) /
+                                       Tracer::speed_for(rattlerSignature)
+                        : gun == 1 ? distance / (hammerSpeed * stepSeconds)
+                                   : distance / cannonStep;
+    return downtown_position(target.flight.heading + ticks * downtownTurn);
+}
+} // namespace
+
 void Game::update_systems(const Input &input) {
     auto &p = player_;
     p.cloakTicks = decay(p.cloakTicks);
@@ -86,7 +115,8 @@ void Game::gunship_camera(const Input &input) {
     if (acquire) {
         for (auto &[actor, slot] : squad_) {
             const auto &other = slot.player;
-            if (other.armor > 0 && other.chassis != Chassis::pilot && !other.cloakTicks)
+            if (!p.friendly(other) && other.armor > 0 && other.chassis != Chassis::pilot &&
+                !other.cloakTicks)
                 consider(slot.entity, raised(other.feet, frame(other.chassis).height * .5F));
         }
         for (const auto &d : defenders_)
@@ -112,10 +142,14 @@ void Game::gunship_camera(const Input &input) {
             p.tracking = 0;
         return;
     }
+    const Player *trackedShip = nullptr;
     const auto find = [&](birch::EntityHandle id) -> std::optional<Vec3> {
         for (const auto &[actor, slot] : squad_)
-            if (slot.entity == id && slot.player.armor > 0 && !slot.player.cloakTicks)
+            if (slot.entity == id && slot.player.armor > 0 && !slot.player.cloakTicks) {
+                if (domination() && id == p.tracked.front() && slot.player.orbit)
+                    trackedShip = &slot.player;
                 return raised(slot.player.feet, frame(slot.player.chassis).height * .5F);
+            }
         for (const auto &d : defenders_)
             if (d.id == id && d.health > 0)
                 return center(d);
@@ -137,7 +171,8 @@ void Game::gunship_camera(const Input &input) {
     }
     p.targetCount = kept;
     if (p.tracking == 2)
-        p.lockPoint = p.targets.front();
+        p.lockPoint =
+            trackedShip ? downtown_intercept(*trackedShip, origin, p.selected) : p.targets.front();
 }
 
 void Game::use_gunship(unsigned slot) {
@@ -184,7 +219,7 @@ void Game::use_gunship(unsigned slot) {
     const auto axis =
         p.orbit ? normalized(view.target - view.eye) : birch::flight_frame(p.flight).forward;
     if (gun.kind == rattler) {
-        tracers_.emplace_back(start, start + axis * 500.F, gun.color, 6, .12F, 7.F);
+        tracers_.emplace_back(start, start + axis * 500.F, gun.color, rattlerSignature, .12F, 7.F);
         auto &round = tracers_.back();
         round.payload = gun;
         round.source = pilot_;
@@ -195,13 +230,12 @@ void Game::use_gunship(unsigned slot) {
     }
     // Keep the same travel speed and allow for the longer, oblique orbit view.
     const bool big = gun.kind == colossus;
-    constexpr float cannonStep = 8.F;
     const float cannonRange = p.orbit ? flight::colossusOrbitRange : 504.F;
     const auto id = entities_.spawn({start});
     projectiles_.push_back({id,
                             big ? ProjectileKind::heavyRound : ProjectileKind::rocket,
                             start,
-                            axis * (big ? cannonStep / stepSeconds : 270.F),
+                            axis * (big ? cannonStep / stepSeconds : hammerSpeed),
                             gun.color,
                             gun.damage,
                             gun.radius,
@@ -248,8 +282,8 @@ void Game::update_locks(const Input &input) {
     };
     for (auto &[actor, slot] : squad_) {
         const auto &other = slot.player;
-        if (other.armor > 0 && is_aircraft(other.chassis) && !other.flareTicks &&
-            !other.flight.grounded)
+        if (!p.friendly(other) && other.armor > 0 && is_aircraft(other.chassis) &&
+            !other.flareTicks && !other.flight.grounded)
             consider(slot.entity, other.flight.position);
     }
     for (const auto &d : drones_)

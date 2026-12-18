@@ -122,6 +122,10 @@ void drone_model(DrawList &d, const Drone &u, int tick, float distanceSquared) {
     } else if (distanceSquared < 115.F * 115.F) {
         brick(d, {}, {.52F, .46F, .47F}, rubber);
         brick(d, {0, 0, -.23F}, {.29F, .23F, .12F}, amber, true);
+        // A pulsing band around the underside stays visible from the street
+        // even when the front sensor is pointing away.
+        brick(d, {0, -.18F, 0}, {.55F, .085F, .51F}, amber, true);
+        brick(d, {0, -.235F, 0}, {.21F, .06F, .21F}, {1, .86F, .45F}, true);
         for (float s : {-1.F, 1.F}) {
             brick(d, {s * .27F, 0, .03F}, {.11F, .34F, .39F}, bone);
             strut(d, {s * .3F, .04F, 0}, {s * .57F, .1F + .16F * std::sin(phase * 4.F), .21F},

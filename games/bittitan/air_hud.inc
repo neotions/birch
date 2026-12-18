@@ -87,33 +87,20 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
                 }
         }
     }
-    if (is_aircraft(p.chassis)) {
+    if (is_aircraft(p.chassis) && p.collisionWarning) {
         constexpr Color red{1.F, .34F, .21F, 1};
-        if (p.collisionWarning) {
-            caption_box(cx, cy - 147.F, "COLLISION AHEAD", red);
-            const auto margin = d.text_width("COLLISION AHEAD", 1.65F) * .5F + 15.F;
-            for (float side : {-1.F, 1.F}) {
-                const float x = cx + margin * side;
-                tri(d, {x, cy - 135.F, 0}, {x + side * 10, cy - 143.F, 0},
-                    {x + side * 10, cy - 127.F, 0}, red);
-            }
-        }
-        if (p.damageFlash && !p.breakFlash) {
-            const bool shield = p.shields.charge > 0.F;
-            const auto label = shield ? "SHIELD HIT    -" : "HULL HIT    -";
-            caption_box(cx, cy - 100.F, label + std::to_string(p.lastDamage),
-                        shield ? shieldInk : red);
-        } else if (!p.breakFlash && p.hull_fraction() <= .25F) {
-            caption_box(cx, cy - 100.F,
-                        "HULL CRITICAL    " +
-                            std::to_string(int(std::ceil(100.F * p.hull_fraction()))) + "%",
-                        red);
+        caption_box(cx, cy - 147.F, "COLLISION AHEAD", red);
+        const auto margin = d.text_width("COLLISION AHEAD", 1.65F) * .5F + 15.F;
+        for (float side : {-1.F, 1.F}) {
+            const float x = cx + margin * side;
+            tri(d, {x, cy - 135.F, 0}, {x + side * 10, cy - 143.F, 0},
+                {x + side * 10, cy - 127.F, 0}, red);
         }
     }
     if (!game.basin())
         return;
     const auto &relay = game.relay();
-    if (lengthSquared(p.feet - AirRelay::location) < 55 * 55) {
+    if (!game.domination() && lengthSquared(p.feet - AirRelay::location) < 55 * 55) {
         auto text = relay.active() ? "Protected crossing    " + decimal_tenth(relay.active_ticks())
                     : relay.remaining ? "Relay    " + decimal_tenth(relay.remaining)
                                       : "Cross the lit plate for cover";
@@ -146,7 +133,8 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
     Vec3 route = p.orbit ? p.orbitCenter : flight::district(p.flight.position);
     const char *district = route.x < 0 ? "Pier Park" : "Union Stadium";
     auto mode = p.thermalTicks ? "WHITE HOT" : p.nightVision ? "NIGHT" : "OPTICAL";
-    caption_box(cx, 42, std::string(mode) + "    /    " + district, signal[5]);
+    if (!game.domination())
+        caption_box(cx, 42, std::string(mode) + "    /    " + district, signal[5]);
     if (p.orbitBlocked)
         caption_box(cx, cy + 90, "Orbit blocked    /    Check altitude and route", signal[2]);
     else if (!p.orbit)
@@ -221,8 +209,8 @@ void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float ammo
     top = ammoTop;
     const auto selected = p.selected;
     caption(d, x + 11, top + 7, gunship_gun(selected).name, 1.85F);
-    caption(d, x + 139, top + 8, keys.aim + "  " + std::to_string(2 + 2 * selected) + "x", 1.62F,
-            muted);
+    caption(d, x + 139, top + 8, keys.aim + "  " + std::to_string(gunshipZoom.at(selected)) + "x",
+            1.62F, muted);
     if (selected == 0)
         birch::ui::draw_value_bar(d, x + 11, top + 29, 192, p.cooldown[0] > 6 ? "Cooling" : "Heat",
                                   std::to_string(100 * p.heat / 240) + "%", float(p.heat), 240.F,

@@ -1,8 +1,10 @@
-// Host-owned Cinder Harbor traffic. The four flocks have stable member slots
+// Host-owned air traffic. The flocks have stable member slots
 // for formation offsets, but each member has its own live Birch entity.
 namespace {
 constexpr std::array<Vec3, 4> hornetRoutes{
     {{-144, 289, -80}, {362, 257, 75}, {-438, 272, -96}, {102, 303, -305}}};
+constexpr std::array<Vec3, 4> downtownRoutes{
+    {{-145, 166, -112}, {145, 166, 112}, {-118, 238, 118}, {118, 238, -118}}};
 constexpr std::array<Vec3, Drone::swarms> locustRoutes{
     {{-Arena::spacing, 9, 0}, {380, 10, 76}, {0, 12, 2 * Arena::spacing}, {-423, 12, 0}}};
 constexpr float hornetPatrol = 10.F, hornetPursuit = 14.F, locustSpeed = 10.F;
@@ -17,25 +19,36 @@ int swarm_phase(int flock, int tick, int period) {
 }
 
 // Keep the outer wing's route within patrol speed so the formation can keep up.
-Vec3 hornet_route(int slot, int tick) {
+Vec3 hornet_route(int slot, int tick, bool downtown) {
     const int group = slot / 3;
     const float wing = float(slot % 3 - 1);
     const float angle =
         float(tick % hornetPeriod) * (2.F * std::numbers::pi_v<float> / hornetPeriod) +
         float(group) * 1.5F - std::abs(wing) * .19F;
     const float r = 100.F + wing * 13.F;
-    return hornetRoutes[group] +
+    return (downtown ? downtownRoutes : hornetRoutes)[group] +
            Vec3{r * std::cos(angle), 9 * std::sin(2 * angle), r * std::sin(angle)};
 }
 
-// Shape the patrol into a travelling ribbon, a warning ring and a short
-// stationary perch over Metro's canopy. Routes are still subject to collision.
-Vec3 locust_route(int slot, int tick, bool scattering) {
+// Each city's route is still subject to collision.
+Vec3 locust_route(int slot, int tick, bool scattering, bool downtown) {
     const int flock = (slot - Drone::hornets) / Drone::swarmSize;
     const int member = (slot - Drone::hornets) % Drone::swarmSize;
+    const float offset = float(member) * (2.F * std::numbers::pi_v<float> / Drone::swarmSize);
+    if (downtown) {
+        // Mirror the two flocks along the open boulevard from each approach
+        // to the park. Keep low enough to be seen from street level.
+        const float side = flock ? 1.F : -1.F;
+        constexpr int period = 76 * 60;
+        const float t = (tick % period) * (2.F * std::numbers::pi_v<float> / period);
+        const float spread = scattering ? 11.F : 5.F;
+        return {side * (117.F + 106.F * std::cos(t) + spread * std::cos(offset + t * 3)),
+                11.F + 2.5F * std::sin(offset * 2 + t * 5),
+                side * (3.F * std::sin(t * 4) + spread * std::sin(offset + t * 3))};
+    }
+    // Harbor has a travelling ribbon, a warning ring and a short perch at Metro.
     const int phase = swarm_phase(flock, tick, locustPeriod);
     const float angle = float(phase) * (2.F * std::numbers::pi_v<float> / locustPeriod);
-    const float offset = float(member) * (2.F * std::numbers::pi_v<float> / Drone::swarmSize);
     const float travel = std::sin(angle);
     const float spread = scattering ? 14.F : 3.F + 4.F * std::max(0.F, std::cos(2 * angle));
     const float width = flock == 1 ? 30.F : 53.F;
@@ -64,12 +77,15 @@ void spawn_drone(Drone &d, birch::EntityRegistry &entities) {
 } // namespace
 
 void Game::populate_drones() {
-    drones_.resize(Drone::capacity);
-    for (int slot = 0; slot < Drone::capacity; ++slot) {
+    const bool downtown = domination();
+    const int count = downtown ? Drone::downtownCount : Drone::capacity;
+    drones_.resize(count);
+    for (int slot = 0; slot < count; ++slot) {
         auto &d = drones_[slot];
         d.slot = slot;
         d.hornet = slot < Drone::hornets;
-        d.home = d.hornet ? hornet_route(slot, 0) : locust_route(slot, 0, false);
+        d.home =
+            d.hornet ? hornet_route(slot, 0, downtown) : locust_route(slot, 0, false, downtown);
         // Check from open sky so a new city building cannot enclose a spawn.
         const auto clear = [&](Vec3 home) {
             const Vec3 sky{home.x, flight::gunshipEntry, home.z};
@@ -78,7 +94,7 @@ void Game::populate_drones() {
             return home;
         };
         d.home = clear(d.home);
-        if (d.home.y > d.ceiling())
+        if (!downtown && d.home.y > d.ceiling())
             d.home = clear(d.hornet ? hornetRoutes[slot / 3]
                                     : locustRoutes[(slot - Drone::hornets) / Drone::swarmSize]);
         if (d.home.y > d.ceiling())
@@ -109,23 +125,29 @@ void Game::damage(Drone &d, float amount) {
         return;
     burst(d.position, d.hornet ? ember : gold, d.hornet ? 3.3F : .85F);
     sounds_.blast |= d.hornet;
-    award(d.hornet ? 5 : 1);
-    ++kills_;
+    if (!domination()) {
+        award(d.hornet ? 5 : 1);
+        ++kills_;
+    }
     entities_.destroy(d.id);
     d.respawnTick = tick_ + 90 * 60;
 }
 
 void Game::update_drones() {
     const auto &physics = arena_.physics();
+    const bool downtown = domination();
+    const int patrolTick = downtown ? match_.elapsed : tick_;
     // A single pressure plate can be claimed by any living ground player.
     // Resolve before scanning, so slot order cannot affect who gets covered.
-    relay_.remaining = decay(relay_.remaining);
-    for (auto &[actor, slot] : squad_) {
-        const auto &p = slot.player;
-        if (!relay_.remaining && p.armor > 0 && !is_aircraft(p.chassis) &&
-            lengthSquared(p.feet - AirRelay::location) <=
-                AirRelay::triggerRadius * AirRelay::triggerRadius)
-            relay_.remaining = AirRelay::cycle;
+    if (!downtown) {
+        relay_.remaining = decay(relay_.remaining);
+        for (auto &[actor, slot] : squad_) {
+            const auto &p = slot.player;
+            if (!relay_.remaining && p.armor > 0 && !is_aircraft(p.chassis) &&
+                lengthSquared(p.feet - AirRelay::location) <=
+                    AirRelay::triggerRadius * AirRelay::triggerRadius)
+                relay_.remaining = AirRelay::cycle;
+        }
     }
     for (auto &[actor, slot] : squad_) {
         auto &p = slot.player;
@@ -142,8 +164,9 @@ void Game::update_drones() {
             if (d.hornet || d.health <= 0 || d.scatterTicks ||
                 lengthSquared(center - d.position) > 42.F * 42.F)
                 continue;
-            const int phase =
-                swarm_phase((d.slot - Drone::hornets) / Drone::swarmSize, tick_, scanPeriod);
+            // The two Downtown approaches have matching scan windows.
+            const int flock = (d.slot - Drone::hornets) / Drone::swarmSize;
+            const int phase = swarm_phase(downtown ? 0 : flock, patrolTick, scanPeriod);
             const bool scanning = phase >= 610 && phase < 680;
             if ((p.markedTicks || scanning) && !physics.raycast(d.position, center - d.position)) {
                 observed = true;
@@ -172,7 +195,7 @@ void Game::update_drones() {
         // continue to advance on every 60 Hz world tick.
         if ((tick_ + d.slot) % 6 == 0) {
             if (d.hornet) {
-                auto goal = hornet_route(d.slot, tick_ + 27);
+                auto goal = hornet_route(d.slot, patrolTick + 27, downtown);
                 float nearest = 255.F * 255.F;
                 const Player *target = nullptr;
                 for (const auto &[actor, slot] : squad_) {
@@ -214,7 +237,7 @@ void Game::update_drones() {
                         lengthSquared(raised(p.feet, 5.F) - d.position) < 9.F * 9.F)
                         d.scatterTicks = 70;
                 }
-                auto goal = locust_route(d.slot, tick_ + 14, d.scatterTicks > 0);
+                auto goal = locust_route(d.slot, patrolTick + 14, d.scatterTicks > 0, downtown);
                 // Keep local separation bounded to a single formation, even
                 // when two swarms overlap or a few members are on cooldown.
                 const int first = flock_begin(d);
@@ -240,7 +263,7 @@ void Game::update_drones() {
         d.velocity = lerp(d.velocity, d.steering, d.hornet ? .077F : .17F);
         auto next = d.position + d.velocity * stepSeconds;
         next.y = std::clamp(next.y, 1.F, d.ceiling());
-        if (!Arena::in_bounds(next, 4.F) || physics.sweep_sphere(d.position, next, d.radius())) {
+        if (!arena_.inside(next, 4.F) || physics.sweep_sphere(d.position, next, d.radius())) {
             d.velocity = -d.velocity * .45F;
             d.steering = normalized(d.home - d.position) * (d.hornet ? hornetPatrol : locustSpeed);
             continue;

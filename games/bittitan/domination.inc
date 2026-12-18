@@ -1,0 +1,715 @@
+// The controller lives in slots 1..12. A parked walker uses id + 12.
+// Mounted pilots retain their own entity, health, clips and traversal state.
+using Match = DominationMatch;
+bool Game::domination() const {
+    return arena_.downtown();
+}
+
+void Game::retire_actor(int id) {
+    const auto it = squad_.find(id);
+    if (it == squad_.end())
+        return;
+    if (entities_.alive(it->second.entity))
+        entities_.destroy(it->second.entity);
+    squad_.erase(it);
+}
+void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
+    if (id <= Match::seats)
+        flankLegs_[id] = 0;
+    targets_[id] = {};
+    auto &slot = squad_[id];
+    const auto seq = slot.sequence;
+    if (entities_.alive(slot.entity))
+        entities_.destroy(slot.entity);
+    slot = {};
+    slot.sequence = seq;
+    exchange(slot);
+    reset_player(type, feet);
+    auto &p = player_;
+    const int team = Match::team(id);
+    const float side = team ? 1.F : -1.F;
+    p.actor = id;
+    p.yaw = p.hullYaw = -side * flight::halfPi;
+    if (Match::grunt(id)) {
+        p.callsign = "Grunt";
+        entities_.changeHealth(pilot_, 30.F - p.armor);
+        p.armor = 30;
+    } else {
+        auto &seat = match_.roster[Match::owner(id)];
+        p.callsign = seat.name;
+        if (type == Chassis::pilot) {
+            seat.current = seat.next;
+            p.selected = seat.current.primary;
+            p.ammo = p.clips[p.selected];
+        }
+    }
+    if (is_aircraft(type)) {
+        p.airborne = true;
+        p.flight.grounded = false;
+        if (type == Chassis::goliath) {
+            p.orbit = true;
+            p.orbitSide = 1;
+            p.flight.heading = downtown_heading(id, match_.elapsed);
+            p.flight.position = downtown_position(p.flight.heading);
+            p.yaw = flight::orbit_bearing(p);
+            p.pitch = -std::atan2(flight::gunshipEntry, flight::orbitRadius);
+            p.cruiseSpeed = flight::goliath.throttle;
+        } else {
+            p.flight.heading = p.yaw;
+            p.flight.position = {side * 282.F, 254.F, (id - 6.5F) * 23.F};
+            p.cruiseSpeed = 54.F;
+        }
+        p.cruiseHeight = p.flight.position.y;
+        p.velocity = p.flight.velocity = look(p.flight.heading) * p.cruiseSpeed;
+        p.feet = p.flight.position - Vec3{0, 1.1F, 0};
+        entities_.setPosition(pilot_, p.feet);
+    }
+    exchange(slot);
+}
+
+static Vec3 home_pad(int id) {
+    const float side = Match::team(id) ? 1.F : -1.F;
+    if (Match::grunt(id))
+        return {side * (258.F + float((id - 25) / 8) * 9), .12F,
+                (float(((id - 25) / 2) % 4) - 1.5F) * 2.F};
+    return {side * (279.F + float((id - 1) / 6) * 9.F), .12F,
+            (float((id - 1) / 2 % 3) - 1.F) * 4.F};
+}
+void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit) {
+    auto &s = match_.roster[id];
+    s = {};
+    s.human = !name.empty();
+    s.ready = !s.human || kit.has_value();
+    if (kit)
+        s.next = *kit;
+    s.name = s.human ? name : "CPU " + std::to_string(id);
+    if (!s.human)
+        s.next = {((id - 1) / 2) % 5, id % 3 ? 5 : chargeRifleSlot};
+    retire_actor(id + 12);
+    if (entities_.alive(passengers_[id].entity))
+        entities_.destroy(passengers_[id].entity);
+    passengers_[id] = {};
+    spawn_actor(id, Chassis::pilot, home_pad(id));
+    squad_.at(id).sequence = 0;
+}
+void Game::start_match() {
+    const auto previous = std::move(match_);
+    const auto clock = tick_;
+    restart(Chassis::pilot);
+    tick_ = clock;
+    match_ = {};
+    passengers_ = {};
+    targets_ = {};
+    harborTime = (std::random_device{}() & 1) ? HarborTime::night : HarborTime::day;
+    for (int id = 1; id <= 12; ++id) {
+        const auto &old = previous.roster[id];
+        replace_seat(id, old.human ? old.name : "",
+                     old.human && old.ready ? std::optional{old.next} : std::nullopt);
+    }
+    for (int id = 25; id <= 40; ++id)
+        spawn_actor(id, Chassis::pilot, home_pad(id));
+    populate_drones();
+}
+void Game::grant_points(int id, int victim, int value) {
+    if (victim) {
+        std::move_backward(match_.feed.begin(), match_.feed.end() - 1, match_.feed.end());
+        match_.feed.front() = {id, victim, value, tick_};
+    }
+    if (Match::grunt(id))
+        return;
+    auto &s = match_.roster[Match::owner(id)];
+    if (victim)
+        ++s.kills;
+    else
+        ++s.captures;
+    if (!s.owns() && id <= 12)
+        s.meter = std::min(Match::cost, s.meter + value);
+}
+void Game::capture_flags() {
+    for (int k = 0; k < 3; ++k) {
+        auto &f = match_.flags[k];
+        std::array<int, 2> strength{}, infantry{};
+        std::array<bool, 13> present{};
+        for (const auto &[actor, slot] : squad_) {
+            const int id = int(actor);
+            const auto &p = slot.player;
+            const auto d = p.feet - Match::flag(k);
+            if ((id > 12 && id <= 24) || p.armor <= 0 || p.critical || is_aircraft(p.chassis) ||
+                std::abs(d.y) > 3.F || d.x * d.x + d.z * d.z > 144.F)
+                continue;
+            const int t = Match::team(id);
+            if (Match::grunt(id))
+                ++infantry[t];
+            else {
+                strength[t] += p.chassis == Chassis::pilot ? 5 : 10;
+                present[id] = true;
+            }
+        }
+        if (f.step(strength[0] + std::min(4, infantry[0]), strength[1] + std::min(4, infantry[1])))
+            for (int id = 1; id <= 12; ++id)
+                if (present[id] && Match::team(id) == f.owner) {
+                    grant_points(id, 0, 5);
+                    auto &slot = squad_.at(id);
+                    exchange(slot);
+                    award(5);
+                    exchange(slot);
+                }
+    }
+    if (match_.elapsed % 300 == 0)
+        match_.score_tick();
+}
+
+std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
+    const auto origin = raised(p.feet, 1.5F);
+    const auto aim = look(p.yaw, p.pitch);
+    auto hit = arena_.physics().raycast(origin, aim * 95.F);
+    Vec3 base = hit ? hit->position : p.feet + look(p.yaw) * 18.F;
+    if (hit && hit->normal.y < .85F)
+        return {};
+    const float r = frame(type).radius + .65F;
+    for (int n = 0; n <= 16; ++n) {
+        auto at = base + look(float(n) * .78539816F) * (n == 0 ? 0.F : n <= 8 ? 1.F : 2.F);
+        if (!arena_.inside(at, r))
+            continue;
+        auto ground = arena_.physics().raycast(raised(at, 1.F), {0, -450, 0});
+        if (!ground || ground->normal.y < .94F || ground->position.y > 1.F)
+            continue;
+        at = ground->position;
+        if (arena_.physics().sweep_sphere(raised(at, 300.F), raised(at, r + .12F), r))
+            continue;
+        const auto blocks = [&](const Player &other) {
+            const float distance = r + frame(other.chassis).radius;
+            return other.armor > 0 && !is_aircraft(other.chassis) &&
+                   lengthSquared(horizontal(other.feet - at)) < distance * distance;
+        };
+        bool clear = !blocks(p);
+        for (const auto &[key, other] : squad_)
+            if (blocks(other.player))
+                clear = false;
+        for (const auto &[key, other] : allies_)
+            if (blocks(other))
+                clear = false;
+        for (const auto &s : match_.roster)
+            if (s.drop && lengthSquared(horizontal(s.landing - at)) < 36.F)
+                clear = false;
+        if (clear)
+            return raised(at, .12F);
+    }
+    return {};
+}
+void Game::board(int id) {
+    targets_[id] = {};
+    auto &s = match_.roster[id];
+    auto &slot = squad_.at(id);
+    const auto seq = slot.sequence;
+    passengers_[id] = std::move(slot);
+    passengers_[id].player.hook = {};
+    passengers_[id].player.beamCharge = 0;
+    if (is_aircraft(s.vehicle)) {
+        slot = {};
+        spawn_actor(id, s.vehicle, {});
+    } else {
+        slot = std::move(squad_.at(id + 12));
+        squad_.erase(id + 12);
+        slot.player.actor = id;
+    }
+    auto &mounted = squad_.at(id);
+    mounted.sequence = seq;
+    mounted.input = {};
+    mounted.deployment = -1;
+    mounted.cues.ability = true;
+    s.board = 0;
+}
+bool Game::dismount(int id, bool eject) {
+    auto &s = match_.roster[id];
+    auto &slot = squad_.at(id);
+    auto &p = slot.player;
+    auto &rider = passengers_[id];
+    if (!rider.motor)
+        return false;
+    const auto &spec = frame(p.chassis);
+    Vec3 exit{};
+    bool found = false;
+    for (int i = 0; i < 9 && !found; ++i) {
+        if (!eject && !i)
+            continue;
+        exit =
+            !i ? raised(p.feet, spec.height + 1.F)
+               : raised(p.feet, .25F) + look(p.yaw + float(i) * .78539816F) * (spec.radius + 1.65F);
+        if (!arena_.inside(exit, .5F) ||
+            arena_.physics().sweep_sphere(raised(p.feet, 1.F), raised(exit, 1.F), .45F))
+            continue;
+        found = rider.motor->teleport(exit);
+    }
+    if (!found)
+        return false;
+    targets_[id] = {};
+    const auto seq = slot.sequence;
+    const auto yaw = p.yaw;
+    if (eject) {
+        titan_death(p.feet, p.yaw, p.chassis, false, slot.entity);
+        entities_.destroy(slot.entity);
+        rider.motor->add_impulse({0, 23, 0});
+        s.vehicle = Chassis::pilot;
+    } else {
+        p.actor = id + 12;
+        p.cloakTicks = p.muzzleFlash = 0;
+        p.velocity = {};
+        squad_[id + 12] = std::move(slot);
+    }
+    slot = std::move(rider);
+    rider = {};
+    slot.player.yaw = yaw;
+    slot.player.feet = exit;
+    slot.player.velocity = slot.motor->velocity();
+    entities_.setPosition(slot.entity, exit);
+    slot.sequence = seq;
+    slot.input = {};
+    slot.deployment = -1;
+    s.board = 0;
+    return true;
+}
+
+void Game::step_control(int id) {
+    auto &seat = match_.roster[id];
+    auto &slot = squad_.at(id);
+    auto &p = slot.player;
+    auto &in = slot.input;
+    int deploy = std::exchange(slot.deployment, -1);
+    seat.rejected = decay(seat.rejected);
+    if (seat.drop && !--seat.drop) {
+        spawn_actor(id + 12, seat.vehicle, seat.landing);
+        burst(seat.landing, gold, 7, Contact::debris);
+        sounds_.blast = true;
+    }
+    auto parked = squad_.find(id + 12);
+    if (parked != squad_.end() && parked->second.player.armor <= 0) {
+        retire_actor(id + 12);
+        seat.vehicle = Chassis::pilot;
+        seat.board = 0;
+        parked = squad_.end();
+    }
+    if (parked != squad_.end()) {
+        auto &walker = parked->second;
+        auto &idle = walker.player;
+        idle.damageFlash = decay(idle.damageFlash);
+        idle.breakFlash = decay(idle.breakFlash);
+        for (auto &timer : idle.cooldown)
+            timer = decay(timer);
+        recharge(walker.entity, idle.shields, idle.armor, frame(idle.chassis).armor);
+        if (idle.reloadTicks && !--idle.reloadTicks)
+            idle.ammo = frame(idle.chassis).magazine;
+    }
+    if (p.armor <= 0) {
+        p.wreckTicks = decay(p.wreckTicks);
+        p.killCamTicks = in.skipCam ? 0 : decay(p.killCamTicks);
+        if (!seat.respawn) {
+            ++seat.deaths;
+            seat.respawn = 300;
+            seat.board = 0;
+            if (p.chassis != Chassis::pilot) {
+                seat.vehicle = Chassis::pilot;
+                if (entities_.alive(passengers_[id].entity))
+                    entities_.destroy(passengers_[id].entity);
+                passengers_[id] = {};
+            }
+        } else if (!--seat.respawn)
+            spawn_actor(id, Chassis::pilot, home_pad(id));
+        in = {};
+        return;
+    }
+    if (p.critical) {
+        if (in.eject && dismount(id, true))
+            return;
+        if (!--p.critical) {
+            entities_.changeHealth(slot.entity, -p.armor);
+            p.armor = 0;
+            titan_death(p.feet, p.yaw, p.chassis, false, slot.entity);
+        }
+        return;
+    }
+    const bool foot = p.chassis == Chassis::pilot;
+    if (foot) {
+        if (in.weapon != seat.current.primary && in.weapon != seat.current.anti)
+            in.weapon = -1;
+        if (deploy >= 0 && deploy < deploymentCount && deploy != int(Chassis::pilot) &&
+            !seat.owns() && seat.meter == Match::cost) {
+            const auto type = Chassis(deploy);
+            if (type == Chassis::goliath && !match_.available(Match::team(id))) {
+                seat.rejected = 90;
+                return;
+            }
+            if (!is_aircraft(type)) {
+                const auto at = drop_site(type, p);
+                if (!at) {
+                    seat.rejected = 90;
+                    return;
+                }
+                seat.landing = *at;
+                seat.drop = 150;
+            }
+            seat.vehicle = type;
+            seat.meter = 0;
+            if (is_aircraft(type)) {
+                board(id);
+                return;
+            }
+        }
+    }
+    const bool canBoard =
+        foot && parked != squad_.end() && lengthSquared(parked->second.player.feet - p.feet) < 36 &&
+        !arena_.physics().raycast(raised(p.feet, 1.F), parked->second.player.feet - p.feet);
+    if (!in.interact)
+        seat.releaseInteract = false;
+    const bool gunship = p.chassis == Chassis::goliath;
+    if (in.interact && !seat.releaseInteract &&
+        (canBoard || (!foot && p.chassis != Chassis::aircraft))) {
+        in.fire = in.focus = in.jump = in.grapple = false;
+        in.ability = {};
+        in.forward = in.right = 0;
+        if (++seat.board >= 48) {
+            seat.releaseInteract = true;
+            if (foot)
+                board(id);
+            else if (!dismount(id, gunship)) {
+                seat.board = 0;
+                seat.rejected = 90;
+            }
+        }
+    } else
+        seat.board = 0;
+}
+
+namespace {
+struct PilotEngagement {
+    float range;
+    int reactionTicks;
+    bool automatic;
+};
+constexpr PilotEngagement pilot_engagement(int weapon) {
+    switch (weapon) {
+    case 1: // SMG
+        return {35.F, 21, true};
+    case 2: // Sniper
+        return {80.F, 39, false};
+    case 4: // DMR
+        return {65.F, 21, false};
+    case 0: // AR
+    case 3: // LMG
+    case heavyARSlot:
+        return {55.F, 21, true};
+    default: // Leave the trigger held for the Charge Rifle's full wind-up.
+        return {135.F, 21, false};
+    }
+}
+
+bool in_ground_view(Vec3 facing, Vec3 delta) {
+    constexpr float halfViewCos = .57357644F; // 55 degrees either side of the sight.
+    const auto flat = horizontal(delta);
+    return dot(facing, flat) >= halfViewCos * length(flat);
+}
+} // namespace
+
+// Stagger full searches, but never let a ground bot track through cover
+// between searches. An actor number can outlive the pilot occupying it.
+const Player *Game::bot_target(int id, Vec3 eye) {
+    const auto &p = squad_.at(id).player;
+    auto &target = targets_[id];
+    const bool grunt = Match::grunt(id);
+    const bool air = is_aircraft(p.chassis);
+    const bool ship = p.chassis == Chassis::goliath;
+    const auto facing = look(p.yaw);
+    const auto &hit = p.incoming.front();
+    if (!air && hit.visible(tick_) && !in_ground_view(facing, hit.direction)) {
+        target = {};
+        return nullptr;
+    }
+    float best = ship ? 496.F : air ? 350.F : grunt ? 48.F : 135.F;
+    const auto visible = [&](const Player &e) {
+        if (e.armor <= 0 || p.friendly(e) || e.cloakTicks || (grunt && e.chassis != Chassis::pilot))
+            return false;
+        const auto delta = raised(e.feet, frame(e.chassis).height * .56F) - eye;
+        const float d = length(delta);
+        if (d >= best || (!air && !in_ground_view(facing, delta)))
+            return false;
+        if (!grunt && p.chassis == Chassis::pilot) {
+            const auto &kit = match_.roster[id].current;
+            const int weapon = e.chassis == Chassis::pilot ? kit.primary : kit.anti;
+            if (d > pilot_engagement(weapon).range)
+                return false;
+        }
+        if (ship &&
+            dot(normalized(horizontal(delta)), look(p.flight.heading + flight::halfPi)) < .44F)
+            return false;
+        if (arena_.physics().raycast(eye, delta))
+            return false;
+        best = d;
+        return true;
+    };
+    if ((tick_ + id) % 12 == 0) {
+        const SquadMember *nearest = nullptr;
+        for (const auto &[key, enemy] : squad_)
+            if (visible(enemy.player))
+                nearest = &enemy;
+        if (nearest) {
+            if (nearest->entity != target.entity || nearest->player.actor != target.actor)
+                target = {nearest->player.actor, tick_, nearest->entity};
+            return &nearest->player;
+        }
+    } else if (target.actor) {
+        const auto it = squad_.find(target.actor);
+        if (it != squad_.end() && it->second.entity == target.entity) {
+            const auto &e = it->second.player;
+            if (air ? e.armor > 0 && !e.cloakTicks : visible(e))
+                return &e;
+        }
+    }
+    target = {};
+    return nullptr;
+}
+
+// Squad orders use the district's east-west boulevards.
+Input Game::bot_input(int id) {
+    auto &slot = squad_.at(id);
+    const auto &p = slot.player;
+    const bool grunt = Match::grunt(id);
+    const int team = Match::team(id);
+    auto &seat = match_.roster[grunt ? 0 : id];
+    Input i;
+    if (p.armor <= 0)
+        return i;
+    if (p.critical) {
+        i.eject = p.critical < 105;
+        return i;
+    }
+    const bool foot = p.chassis == Chassis::pilot;
+    const bool air = is_aircraft(p.chassis);
+    const bool ship = p.chassis == Chassis::goliath;
+    const int home = team ? 2 : 0;
+    const int group = grunt ? (id - 25) / 8 : (id - 1) / 2;
+    int flag = 1;
+    if (group == 0 && (match_.flags[home].owner != team || grunt || match_.flags[home].contested))
+        flag = home;
+    else if (group >= 3 && match_.flags[home].owner != team)
+        flag = home;
+    else if (!grunt && group >= 2 && match_.flags[1].owner == team)
+        flag = 2 - home;
+    // Leave two sentries behind once the home point is secure. The other
+    // pair pushes toward the park and comes back if the point is contested.
+    if (grunt && group == 0 && id >= 29 && match_.flags[home].owner == team &&
+        !match_.flags[home].contested)
+        flag = 1;
+    Vec3 goal = Match::flag(flag);
+    goal.z += float((id / 2) % 5 - 2) * 1.6F;
+    goal.x += float((id / 2) % 3 - 1) * 3.F;
+    // A pair of pilots on each side take opposite service lanes into
+    // the park. Use the center of each boulevard to clear the corner lots.
+    bool flanking = false;
+    if (!grunt && foot && !seat.owns() && (group == 2 || group == 5)) {
+        const float side = team ? 1.F : -1.F;
+        const float lane = (group == 2 ? -.5F : .5F) * Match::spacing;
+        const std::array<Vec3, 4> route{Match::flag(home), Vec3{side * Match::spacing, 0, lane},
+                                        Vec3{0, 0, lane}, Match::flag(1)};
+        auto &leg = flankLegs_[id];
+        if (leg < int(route.size()) && lengthSquared(horizontal(route[leg] - p.feet)) < 12.F)
+            ++leg;
+        if (leg < int(route.size())) {
+            goal = route[leg];
+            flanking = true;
+        }
+    }
+    const auto parked = squad_.find(id + 12);
+    const bool boarding = foot && !grunt && parked != squad_.end();
+    if (boarding || seat.drop) {
+        goal = boarding ? parked->second.player.feet : seat.landing;
+        i.interact = boarding;
+    } else if (foot && !grunt && !flanking && !seat.owns() && seat.meter >= Match::cost &&
+               !seat.rejected) {
+        bool human = false;
+        for (int j = team + 1; j <= 12; j += 2)
+            human |= match_.roster[j].human;
+        constexpr std::array options{Chassis::medium, Chassis::light,    Chassis::heavy,
+                                     Chassis::lynx,   Chassis::aircraft, Chassis::medium};
+        slot.deployment = int(!human && match_.available(team) ? Chassis::goliath : options[group]);
+    }
+    const Vec3 eye = raised(p.feet, foot ? 1.5F : frame(p.chassis).height * .7F);
+    const auto *enemy = bot_target(id, eye);
+    const bool locked = enemy != nullptr;
+    const bool duel = ship && locked && enemy->orbit;
+    const bool onTask = !air && !boarding && !seat.drop && !flanking;
+    const auto toFlag = horizontal(Match::flag(flag) - p.feet);
+    const bool holding = onTask && lengthSquared(toFlag) < 11.F * 11.F;
+    const auto &hit = p.incoming.front();
+    const bool underFire = hit.visible(tick_);
+    // Use staggered, reachable posts inside the capture ring. Face down the
+    // avenue while patrolling rather than staring into the middle of the ring.
+    const int patrol = (tick_ + id * 73) / (grunt ? 143 : 105);
+    if (holding) {
+        const float angle = id * 2.4F + patrol * 1.94F;
+        goal = Match::flag(flag) + Vec3{6.F * std::cos(angle), 0, 4.F * std::sin(angle)};
+    }
+    const auto path = horizontal(goal - p.feet);
+    Vec3 aim = path;
+    if (holding)
+        aim = {team ? -1.F : 1.F, 0, .56F * std::sin(tick_ * .026F + id * 2.4F)};
+    if (!air && underFire)
+        aim = hit.direction;
+    bool trigger = true;
+    if (locked) {
+        const auto &e = *enemy;
+        const auto center = raised(e.feet, frame(e.chassis).height * .55F);
+        aim = center - eye;
+        if (foot && !grunt) {
+            i.weapon = e.chassis == Chassis::pilot ? seat.current.primary : seat.current.anti;
+            const auto tuning = pilot_engagement(i.weapon);
+            auto &target = targets_[id];
+            const int age = tick_ - target.acquired;
+            aim = target.track(center, age) - eye;
+            constexpr int burstTicks = 24, pauseTicks = 18;
+            const int firing = age - tuning.reactionTicks;
+            trigger = firing >= 0 &&
+                      (!tuning.automatic || firing % (burstTicks + pauseTicks) < burstTicks);
+        }
+        if (ship) {
+            i.weapon = e.chassis == Chassis::pilot ? 1 : 2;
+            if (duel) {
+                const auto mount = flight::side_mount(p);
+                aim = downtown_intercept(e, mount, i.weapon) - mount;
+            }
+        }
+        i.focus = true;
+        if (!foot && (tick_ + id) % 90 == 0)
+            i.ability[0] = true;
+    } else if (ship)
+        aim = Vec3{} - eye;
+    else if (air)
+        aim = Vec3{0, 220, 0} - eye;
+    float yaw = std::atan2(aim.x, -aim.z);
+    float pitch = std::atan2(aim.y, std::max(.1F, length(horizontal(aim))));
+    const bool aimingPilot = locked && foot && !grunt;
+    if (aimingPilot) {
+        // Smooth angular error in radians. Vary it by seat and simulation time
+        // so pilots don't all miss in the same direction on the same tick.
+        const float error = std::lerp(.003F, .016F, std::min(1.F, length(aim) / 80.F));
+        const float phase = tick_ * .11F + id * 2.4F;
+        yaw += error * (.6F * std::sin(phase) + .4F * std::sin(phase * 1.73F));
+        pitch += error * .7F * std::cos(phase * .83F);
+    }
+    const float diff = flight::wrap(p.yaw - yaw);
+    i.yawDelta = std::clamp(diff, -.09F, .09F);
+    if (!aimingPilot)
+        i.yawDelta += (grunt ? .022F : .005F) * std::sin((tick_ + id) * .11F);
+    i.pitchDelta = std::clamp(pitch - p.pitch, -.08F, .08F);
+    // At the far side of the circle, wait for the sight to finish slewing.
+    i.fire = locked && trigger && std::abs(diff) < (duel ? .02F : .12F) &&
+             std::abs(pitch - p.pitch) < (duel ? .02F : .13F) &&
+             (!grunt || (tick_ + id * 9) % 82 < 16);
+    if (air) {
+        if (!ship) {
+            i.forward = .45F;
+            i.lift = std::clamp((225.F - p.feet.y) * .04F, -1.F, 1.F);
+            i.ability[1] = p.warning > 0;
+        }
+    } else {
+        Vec3 way = length(path) > (boarding || seat.drop ? 3.2F : 1.7F) ? path : Vec3{};
+        if (std::abs(p.feet.z) > 5 && std::abs(path.x) > 14 && onTask)
+            way = {0, 0, -p.feet.z};
+        Vec3 drive = lengthSquared(way) > 0.F ? normalized(way) : Vec3{};
+        if (onTask && (locked || underFire)) {
+            // Step across the line of fire in short bursts, but stay on the
+            // objective and keep moving toward it during a firefight.
+            const int phase = (tick_ + id * 37) % 144;
+            if (phase % 72 < 41 || underFire) {
+                const auto dodge = screen_right(yaw) * (phase < 72 ? 1.F : -1.F);
+                drive = drive * .66F + dodge * (underFire ? .95F : .62F);
+                if (holding && lengthSquared(toFlag) > 64.F && dot(drive, toFlag) < 0)
+                    drive = normalized(toFlag);
+            }
+        }
+        if (grunt)
+            drive *= underFire ? .95F : .66F;
+        i.forward = dot(drive, look(p.yaw - i.yawDelta));
+        i.right = dot(drive, screen_right(p.yaw - i.yawDelta));
+        i.sprint = !grunt && !locked && !holding;
+        i.jump = !grunt && lengthSquared(way) > 0 && lengthSquared(p.velocity) < 1 &&
+                 (tick_ + id) % 36 == 0;
+    }
+    return i;
+}
+
+void Game::step_domination() {
+    ++tick_;
+    sounds_ = {};
+    age_effects();
+    // A late join reserves a seat immediately. AI plays it until the pilot
+    // confirms a valid kit, even when another player is still in the menu.
+    for (int id = 1; id <= Match::seats; ++id) {
+        auto &slot = squad_.at(id);
+        auto &seat = match_.roster[id];
+        const int selection = std::exchange(slot.input.loadout, -1);
+        if (!seat.human || selection < 0)
+            continue;
+        Loadout kit{selection / 10, selection % 10};
+        if (!kit.valid())
+            continue;
+        if (seat.ready)
+            seat.next = kit;
+        else {
+            const auto seq = slot.sequence;
+            replace_seat(id, seat.name, kit);
+            slot.sequence = seq;
+        }
+    }
+    if (match_.intermission) {
+        if (!--match_.intermission)
+            start_match();
+        return;
+    }
+    if (!std::ranges::any_of(match_.roster, [](const auto &s) { return s.human && s.ready; }))
+        return;
+    ++match_.elapsed;
+    for (int id = 1; id <= 40; ++id) {
+        if (id > 12 && id <= 24)
+            continue;
+        const bool grunt = Match::grunt(id);
+        if (grunt && squad_.at(id).player.armor <= 0 && match_.elapsed % 900 == 0)
+            spawn_actor(id, Chassis::pilot, home_pad(id));
+        auto &slot = squad_.at(id);
+        slot.cues = {};
+        if (grunt || !match_.roster[id].human || !match_.roster[id].ready) {
+            slot.deployment = -1;
+            slot.input = bot_input(id);
+        }
+        if (!grunt)
+            step_control(id);
+        if (slot.player.armor <= 0 || slot.player.critical)
+            continue;
+        exchange(slot);
+        advance_player(slot.input);
+        exchange(slot);
+    }
+    update_drones();
+    for (auto &[id, slot] : squad_) {
+        if (id > 12 && id <= 24)
+            continue;
+        if (slot.player.armor > 0 && !slot.player.critical) {
+            exchange(slot);
+            perform_attacks(slot.input);
+            animate_player();
+            exchange(slot);
+        }
+        auto &in = slot.input;
+        in.yawDelta = in.pitchDelta = 0;
+        in.ability = {};
+        in.jump = in.toggleCamera = in.slide = in.reload = in.grapple = in.lurch = false;
+        in.nightVision = in.track = in.cycleTarget = in.skipCam = in.eject = false;
+        in.weapon = in.loadout = -1;
+        if (++slot.idle >= 12) {
+            in = {};
+            slot.idle = 12;
+        }
+    }
+    finish_combat();
+    capture_flags();
+    entities_.drainFacts(facts_);
+}

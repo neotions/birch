@@ -67,6 +67,11 @@ func parseHost(args []string) (hostConfig, error) {
 }
 
 func (p *party) requestTicket(ctx context.Context, mode, name string, open func(string) error) (string, error) {
+	prefix := ""
+	if mode == "domination" && !persistentCharacters && p.key == "server" {
+		prefix = "DOM "
+		mode = "discord"
+	}
 	if (mode != "discord" && mode != "guest") || !validName(name) {
 		return "", errInvite
 	}
@@ -82,7 +87,7 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 	if p.key == "server" && mode == "discord" {
 		op += "@" + gameVersion
 	}
-	if _, err = fmt.Fprintln(conn, op, p.key, name); err != nil {
+	if _, err = fmt.Fprintln(conn, prefix+op, p.key, name); err != nil {
 		return "", errConnect
 	}
 	r := bufio.NewReaderSize(conn, maxLine)
@@ -94,7 +99,7 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 		return "", fmt.Errorf("Wrong client version. Client %s. Server %s. Check for updates on itch.io.", gameVersion, version)
 	}
 	if line == "FULL" {
-		return "", errors.New("The server is full. All five players are online.")
+		return "", errors.New("The server is full. All player slots are occupied.")
 	}
 	if mode == "discord" {
 		if line == "DISABLED" {
@@ -150,7 +155,8 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 // Keep this private listener alive across the game's own resume attempts.
 // It cannot create a session. The campaign independently verifies every
 // one-use admission ticket and every rotating resume proof.
-func (p party) tunnel(ctx context.Context, local net.Conn) {
+func (p party) tunnel(ctx context.Context, local net.Conn) { p.tunnelMode(ctx, local, "") }
+func (p party) tunnelMode(ctx context.Context, local net.Conn, prefix string) {
 	var number uint64
 	var source io.Reader = local
 	if relayTrace() != nil {
@@ -168,7 +174,7 @@ func (p party) tunnel(ctx context.Context, local net.Conn) {
 	}
 	defer conn.Close()
 	conn.SetWriteDeadline(time.Now().Add(handshakeTimeout))
-	if _, err = fmt.Fprintln(conn, "PLAY", p.key); err != nil {
+	if _, err = fmt.Fprintln(conn, prefix+"PLAY", p.key); err != nil {
 		traceRelay("join-relay", number, "play-write-failed")
 		return
 	}
@@ -184,12 +190,20 @@ func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {
 	}
 	mode, rest, _ := strings.Cut(line, " ")
 	uri, name, _ := strings.Cut(rest, " ")
+	prefix := ""
+	if uri == "domination" && !persistentCharacters {
+		prefix = "DOM "
+		uri = "server"
+	}
 	var p party
 	if uri == "server" {
 		if mode != "discord@"+gameVersion {
 			return errors.New("Game and account helper versions differ. Update the full game on itch.io.")
 		}
 		mode = "discord"
+		if prefix != "" {
+			mode = "domination"
+		}
 		p, err = multiplayerEndpoint(ctx)
 	} else {
 		p, err = parseParty(uri)
@@ -218,7 +232,7 @@ func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {
 	if _, err := fmt.Fprintf(output, "READY birch-invite://v1/%s/%s\n", listener.Addr(), ticket); err != nil {
 		return errProtocol
 	}
-	return serve(ctx, listener, nil, 4, func(c net.Conn) { p.tunnel(ctx, c) })
+	return serve(ctx, listener, nil, 4, func(c net.Conn) { p.tunnelMode(ctx, c, prefix) })
 }
 
 func main() {
@@ -229,7 +243,7 @@ func main() {
 		fmt.Println(gameVersion)
 		return
 	}
-	if (len(args) == 1 || len(args) == 2) && args[0] == "status" {
+	if (len(args) == 1 || len(args) == 2) && (args[0] == "status" || !persistentCharacters && args[0] == "domination-status") {
 		client := ""
 		if len(args) == 2 {
 			client = args[1]
@@ -238,7 +252,7 @@ func main() {
 				return
 			}
 		}
-		fmt.Println(serverStatus(ctx, client))
+		fmt.Println(serverStatus(ctx, client, args[0] == "domination-status"))
 		return
 	}
 	if persistentCharacters && len(args) == 1 && args[0] == "presence" {

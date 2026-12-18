@@ -14,5 +14,7 @@ struct Prompts {
         retry{"G"}, run{"Shift"}, deploy{"Tab"}, left{"A"}, right{"D"}, rise{"Space"}, dive{"Ctrl"};
     float bob{1.F};
     bool details{true};
+    bool scoreboard{};
+    int preview{-1};
 };
 } // namespace bittitan

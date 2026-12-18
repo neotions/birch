@@ -39,6 +39,7 @@ struct Block {
     std::vector<Arena::Lamp> *lights{};
     birch::SectionMesh shape{};
     using Kind = Arena::Lamp::Kind;
+    bool downtown{};
     void glow(Vec3 p, Vec3 normal, float w, float h, Color c, Kind kind = Kind::panel) {
         if (lights)
             lights->push_back({p, normal, c, w, h, 0, kind});
@@ -55,7 +56,7 @@ struct Block {
         const unsigned row = hash(floor), room = hash(floor + bay * 17);
         const bool busy = row % 5 < 2;
         const bool suite = hash(floor + (bay / 3) * 73) % 10 < (busy ? 8U : 2U);
-        if (room % 10 >= (suite ? 8U : 1U))
+        if (room % 10 >= (downtown ? (suite ? 10U : 4U) : (suite ? 8U : 1U)))
             return;
         constexpr std::array palette{Color{1, .59F, .24F}, Color{1, .76F, .43F},
                                      Color{1, .87F, .65F}, Color{.42F, .78F, 1},
@@ -1267,6 +1268,191 @@ std::string_view Arena::district(Vec3 pos) {
         return "Metro Market";
     return "Crown District";
 }
+// Five city blocks across, with open axial routes shared by both teams.
+// Detail and collision are authored together even on the headless host.
+void Arena::build_downtown(bool render) {
+    for (int ix = -2; ix <= 2; ++ix)
+        for (int iz = -2; iz <= 2; ++iz) {
+            const auto begin = geometry_.vertices.size();
+            Block b{render ? &geometry_ : nullptr, render ? &lamps_ : nullptr};
+            b.downtown = true;
+            const float x = ix * block, z = iz * block;
+            const bool park = !ix && !iz;
+            const float apron = downtownExtent - 2.5F * block;
+            const float dx = std::abs(ix) == 2 ? apron : 0.F, dz = std::abs(iz) == 2 ? apron : 0.F;
+            b.plane(x + ix * dx * .25F, 0, z + iz * dz * .25F, block + dx, block + dz,
+                    park ? pine : asphalt, true);
+            if (park) {
+                footprints_.push_back({0, 0, block, block, Landmark::park});
+                // A pair of winding promenades, with low planting beds between
+                // the park entrances and the covered flanking routes.
+                for (float side : {-1.F, 1.F}) {
+                    for (int i = -12; i < 12; ++i) {
+                        const float at = i * 6.F;
+                        const auto bend = [&](float a) {
+                            return Vec3{a, .025F, side * (28.F + 6.F * std::sin(a * .13F))};
+                        };
+                        const auto a = bend(at), c = bend(at + 6);
+                        const auto lip = north * 2.4F;
+                        b.quad(a - lip, a + lip, c + lip, c - lip, stone, chalk);
+                        if (std::abs(i) < 2 || i % 2)
+                            continue;
+                        const auto seed = hash(i + 79);
+                        const auto foot = a + north * (side * 4.F);
+                        tree(b, foot.x, foot.z, 6.F + seed % 5, seed);
+                        b.drum(foot, 1.85F, .57F, stone, true);
+                        b.drum(foot + up * .56F, 1.65F, .34F, pine);
+                        b.bulb(foot + up * 1.4F, amber, .42F, 7);
+                    }
+                    b.plane(0, .02F, side * 38, block, 8, stone);
+                    b.plane(side * 38, .022F, 0, 8, block, stone);
+                    for (int j = -5; j <= 5; ++j) {
+                        for (Vec3 at : {Vec3{side * 8, 0, j * 14.F}, Vec3{j * 14.F, 0, side * 8}}) {
+                            b.box(at.x, 0, at.z, .22F, 3.8F, .22F, coal);
+                            b.box(at.x, 3.8F, at.z, .64F, .42F, .64F, foam);
+                            b.bulb(at + up * 4.F, {1, .77F, .42F}, 1.F, 14, Block::Kind::street);
+                        }
+                    }
+                    // Twin fountains and covered colonnades off the main crossing.
+                    const float f = side * 24;
+                    b.drum({0, 0, f}, 6, .86F, stone, true, 24);
+                    b.drum({0, .87F, f}, 5.5F, .07F, mint, false, 24);
+                    b.drum({0, .93F, f}, 1, 3, foam, true);
+                    b.drum({0, 2.42F, f}, 2.18F, .24F, stone);
+                    b.drum({0, 2.68F, f}, 1.96F, .06F, mint);
+                    for (int k = 0; k < 16; ++k) {
+                        const auto angle = k * .39269908F;
+                        const Vec3 dir{std::sin(angle), 0, std::cos(angle)};
+                        const Vec3 at{0, 0, f};
+                        for (int j = 0; j < 6; ++j) {
+                            const auto spray = [&](float t) {
+                                return at + dir * (2.F + 2.7F * t) +
+                                       up * (2.7F + 2.F * t - 3.8F * t * t);
+                            };
+                            b.bar(spray(j / 6.F), spray((j + 1) / 6.F), .105F, {.4F, .74F, .88F});
+                        }
+                        b.bulb(at + dir * 4.8F + up * 1.05F, mint, .36F, 3.F);
+                    }
+                    b.bulb({0, 4, f}, mint, 2.2F, 12);
+                    for (float s : {-1.F, 1.F}) {
+                        for (int i = 0; i < 12; ++i) {
+                            const float a = side * (15.F + 8 * (i % 3) + (i >= 6 ? 32.F : 0.F));
+                            const float c = s * (i % 6 < 3 ? 52.F : 65.F);
+                            tree(b, a, c, 7.F + float(i % 5), hash(i + 32));
+                        }
+                        for (float k : {15.F, 30.F, 51.F}) {
+                            b.box(side * k, 0, s * 10, 7, 1.4F, 1.25F, stone, true);
+                            b.box(side * k, 1.4F, s * 10, 6.5F, .36F, 1, pine);
+                            b.box(side * k, 0, s * 16, 4, .56F, 1, iron, true);
+                            for (int j = 0; j < 5; ++j)
+                                b.box(side * k, .56F, s * (15.58F + j * .2F), 4.16F, .1F, .16F,
+                                      {.59F, .36F, .22F});
+                            b.box(side * k, .66F, s * 16.46F, 4.16F, .59F, .15F,
+                                  {.59F, .36F, .22F});
+                            for (float n : {-1.F, 1.F})
+                                b.box(side * k + n * 1.98F, .59F, s * 16, .12F, .37F, 1, coal);
+                        }
+                        const float a = side * 54, c = s * 24;
+                        for (float px : {-8.F, 8.F})
+                            for (float pz : {-6.F, 6.F})
+                                b.box(a + px, 0, c + pz, .68F, 7, .68F, stone, true);
+                        b.box(a, 7, c, 19, .72F, 15, iron, true);
+                        for (int j = 0; j < 6; ++j)
+                            b.box(a, 7.72F + j * .31F, c, 19.F - j * 1.4F, .32F, 15.F - j * 1.7F,
+                                  j % 2 ? iron : glass);
+                        for (float n : {-1.F, 1.F})
+                            b.box(a + n * 4, 0, c, 5, 1.24F, 2, stone, true);
+                        b.bulb({a, 6.5F, c}, foam, 1.6F, 16);
+                        b.glow({a, 7.4F, c - s * 7.55F}, north * (-s), 19, .3F, mint);
+                    }
+                }
+                b.plane(0, .035F, 0, block, 13, chalk);
+                b.plane(0, .04F, 0, 13, block, chalk);
+                b.drum({}, 13, .06F, stone, false, 32);
+            } else {
+                road(b, x, z, ix, iz);
+                for (int sx : {-1, 1})
+                    for (int sz : {-1, 1}) {
+                        const unsigned seed = hash((ix + 10) * 7853 + (iz + 7) * 87 + sx * 5 + sz);
+                        const float a = x + sx * 44.F, c = z + sz * 44.F;
+                        const bool plazaLot =
+                            (iz == 0 && std::abs(ix) == 1 && sx == ix && sz == ix) ||
+                            seed % 17 == 0;
+                        if (plazaLot) {
+                            plaza(b, a, c, seed);
+                            footprints_.push_back({a, c, 52, 52, Landmark::park});
+                            continue;
+                        }
+                        const bool landmark = std::abs(ix) == 1 && !iz && sx == -ix && sz == -ix;
+                        const auto style = landmark                   ? Crown::beacon
+                                           : ix < 0 && seed % 3 == 1  ? Crown::garden
+                                           : ix >= 0 && seed % 5 == 0 ? Crown::round
+                                                                      : Crown::flat;
+                        const int floors =
+                            landmark ? 32 : (ix < 0 ? 5 + int(seed % 10) : 7 + int(seed % 17));
+                        building(b, a, c, 44, 42, floors, seed, style);
+                        footprints_.push_back({a, c, 44, 42, Landmark::building});
+                        const auto light = ix < 0 ? amber : mint;
+                        for (float k : {-1.F, 1.F}) {
+                            b.bulb({a + 19 * k, 4.F + floors * 3.6F, c + 19 * k}, light, 1.38F, 8);
+                            b.bulb({a + 20 * k, 5.F, c - sz * 23}, light, .9F, 15);
+                        }
+                    }
+                if (iz == -1) {
+                    viaduct(b, x, z, true, ix == -1, ix == -1);
+                    footprints_.push_back({x, z, block, 10, Landmark::rail});
+                }
+                if (!iz && std::abs(ix) == 1) {
+                    skybridge(b, x, ix * 44.F, 18.F, 58);
+                    for (float s : {-1.F, 1.F}) {
+                        b.box(x + s * 5.3F, 0, s * 7, 5, 1.4F, 1.8F, iron, true);
+                        b.bulb({x + s * 5.3F, 1.65F, s * 7}, foam, .75F, 9);
+                    }
+                }
+            }
+            finish(b, *this, sections_, begin, ix, iz);
+        }
+    if (!render)
+        return;
+    // Continue the skyline well beyond the flight boundary. Distant office
+    // floors are lit in strips so the view from 400 m stays inexpensive.
+    for (int ix = -6; ix <= 6; ++ix)
+        for (int iz = -6; iz <= 6; ++iz) {
+            if (std::abs(ix) <= 2 && std::abs(iz) <= 2)
+                continue;
+            const auto begin = geometry_.vertices.size();
+            Block b{&geometry_, &lamps_};
+            const float x = ix * block, z = iz * block;
+            b.plane(x, -.10F, z, block, block, asphalt);
+            b.plane(x, -.08F, z, block, 16, coal);
+            b.plane(x, -.07F, z, 16, block, coal);
+            for (float side : {-1.F, 1.F})
+                for (float sign : {-1.F, 1.F}) {
+                    const auto seed = hash(277 * (ix + 10) + 19 * (iz + 7) + int(side * 7 + sign));
+                    const float a = x + side * 38.F, c = z + sign * 38.F;
+                    const float height = 12.F + float(seed % 83);
+                    const float width = 29.F + float((seed >> 7) % 15);
+                    const Color tintColor =
+                        (seed & 1) ? Color{.42F, .70F, .96F} : Color{.97F, .64F, .28F};
+                    b.box(a, -.12F, c, width, height, width, seed % 3 ? glass : iron);
+                    b.box(a, height - .12F, c, 12, 3, 14, coal);
+                    for (int j = 1; j * 7.F < height; ++j) {
+                        const Vec3 center{a, j * 7.F, c};
+                        const auto dir = std::abs(x) > std::abs(z) ? east * (ix < 0 ? 1.F : -1.F)
+                                                                   : north * (iz < 0 ? 1.F : -1.F);
+                        const auto face = center + dir * (width * .5F + .24F);
+                        b.panel(face, dir, width - 3, 2, iron, stone);
+                        if (hash(seed + j) % 4)
+                            b.glow(face + dir * .12F, dir, width - 3, 2, tintColor,
+                                   Block::Kind::window);
+                    }
+                    b.bulb({a, height + 3.4F, c}, vermilion, .87F, 0, Block::Kind::beacon);
+                    b.bulb({x + side * 6, 5, c}, tintColor, 1.1F);
+                }
+            finish(b, *this, sections_, begin, ix, iz);
+        }
+}
+
 void Arena::build_city(bool render) {
     constexpr int edge = grid / 2;
     if (render)

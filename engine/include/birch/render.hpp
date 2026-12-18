@@ -4,6 +4,7 @@
 #include "birch/world.hpp"
 #include "birch/weather.hpp"
 #include "birch/lighting.hpp"
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <filesystem>
@@ -18,6 +19,9 @@ struct ColumnCoord;
 struct DistantDrawRange;
 struct ShadowCasterRange {
     std::size_t first{}, count{};
+};
+struct CameraAxes {
+    Vec3 forward, right, up;
 };
 struct CameraView {
     Vec3 eye, target;
@@ -34,6 +38,17 @@ struct CameraView {
     // Optional triangle ranges in this draw's scene.vertices. Published opaque
     // terrain already casts; games supply dynamic casters with this view.
     std::span<const ShadowCasterRange> shadowCasters{};
+    float roll{}; // Radians. A positive bank tips the camera's right edge down.
+
+    [[nodiscard]] CameraAxes axes() const noexcept {
+        const auto forward = normalized(target - eye);
+        const auto right = normalized(cross(Vec3{0, 1, 0}, forward));
+        const auto up = cross(forward, right);
+        if (roll == 0.F)
+            return {forward, right, up};
+        const float c = std::cos(roll), s = std::sin(roll);
+        return {forward, right * c - up * s, up * c + right * s};
+    }
 };
 struct GraphicsStatus {
     GraphicsProfile active{};

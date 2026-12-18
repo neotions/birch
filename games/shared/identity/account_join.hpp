@@ -111,7 +111,7 @@ class AccountProcess {
         pending_.clear();
     }
 
-    bool launch(Command commandType) {
+    bool launch(Command commandType, bool alternate = false) {
         const auto executable = helper_path();
         if (executable.empty())
             return false;
@@ -119,7 +119,11 @@ class AccountProcess {
         const auto argument = commandType == Command::join ? L"join" :
                               status ? L"status" :
                               commandType == Command::feedback ? L"feedback" : L"presence";
-        auto command = L"\"" + executable.native() + L"\" " + argument;
+        auto command = L"\"" + executable.native() + L"\" ";
+        if constexpr (requires { Game::alternateStatus; })
+            command += alternate && status ? Game::alternateStatus : argument;
+        else
+            command += argument;
         if (commandType == Command::clientStatus) {
             command += L' ';
             for (char c : std::string_view{Game::version})
@@ -209,7 +213,7 @@ class AccountJoin {
     [[nodiscard]] bool active() const noexcept { return process_.active(); }
 
     [[nodiscard]] bool start(PartyLogin login, std::string_view invite, std::string_view name,
-                             std::string &error) {
+                             std::string &error, bool alternate = false) {
         stop();
         const bool validDestination = invite == configuredServer ? login == PartyLogin::discord
                                                                  : valid_party_invite(invite);
@@ -226,6 +230,9 @@ class AccountJoin {
         deadline_ = Clock::now() + std::chrono::seconds(login == PartyLogin::discord ? 180 : 30);
         std::string line = invite == configuredServer ? "discord@" + std::string(Game::version) + " " :
                            login == PartyLogin::discord ? "discord " : "guest ";
+        if constexpr (requires { Game::alternateRoom; })
+            if (alternate && invite == configuredServer)
+                invite = Game::alternateRoom;
         line.append(invite).append(" ").append(name).append("\n");
         if (!process_.write_request(line)) {
             stop();
@@ -281,12 +288,15 @@ class ServerStatusProbe {
   public:
     // Retain the last result during a refresh to avoid flicker. The menu
     // owns this probe and can close it at any time, including during launch.
-    [[nodiscard]] const ServerStatus &poll(std::size_t maxPlayers, bool checkVersion = false) {
+    [[nodiscard]] const ServerStatus &poll(std::size_t maxPlayers, bool checkVersion = false,
+                                           bool alternate = false) {
         const auto now = Clock::now();
         if (!process_.active() && now >= refresh_) {
             refresh_ = now + std::chrono::seconds(12);
             deadline_ = now + std::chrono::seconds(8);
-            if (!process_.launch(checkVersion ? AccountProcess::Command::clientStatus : AccountProcess::Command::status)) {
+            if (!process_.launch(checkVersion ? AccountProcess::Command::clientStatus
+                                              : AccountProcess::Command::status,
+                                 alternate)) {
                 offline();
                 return status_;
             }

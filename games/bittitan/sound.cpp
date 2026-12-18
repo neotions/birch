@@ -76,7 +76,14 @@ enum Cue : GameSoundId {
     strike,
     sniper2,
     sniper3,
-    shieldBreak
+    shieldBreak,
+    heavyAr,
+    heavyAr2,
+    heavyAr3,
+    discharge,
+    capacitor,
+    capacitor2,
+    capacitor3
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -87,8 +94,8 @@ constexpr std::array names{
     "thunder",  "longbow",  "acquire",  "locked",   "tracked",  "urgent",  "optics",  "thermal",
     "expire",   "spinup",   "vector2",  "vector3",  "orion2",   "orion3",  "sledge2", "sledge3",
     "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3",
-    "shield-break"};
-static_assert(names.size() == shieldBreak && names.size() <= birch::kMaxGameSoundCues);
+    "shield-break", "heavy-ar", "heavy-ar2", "heavy-ar3", "discharge", "capacitor", "capacitor2", "capacitor3"};
+static_assert(names.size() == capacitor3 && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -112,6 +119,8 @@ constexpr std::array<ShotSound, pilotSlots> pilotShots{{
     {{dmr, dmr, dmr}, 1.03F},
     {{rocket, rocket, rocket}, 1.08F},
     {{sparrow, sparrow, sparrow}, 1.06F},
+    {{heavyAr, heavyAr2, heavyAr3}, .98F},
+    {{discharge, discharge, discharge}, 1.F},
 }};
 struct WalkerSound {
     ShotSound report;
@@ -309,6 +318,15 @@ void Sound::step(const Game &game, bool paused) {
     // destruction cue once even if the initial snapshot was skipped.
     const auto elapsed =
         tick > previousTick_ ? std::min<std::uint64_t>(tick - previousTick_, 8) : 1;
+    if (p.critical && tick / 24 != previousTick_ / 24)
+        emit(urgent, warningGain);
+    if (game.domination()) {
+        const auto &seat = game.match().roster[game.match().local];
+        if (seat.board && unsigned(seat.board - 1) < elapsed)
+            emit(winch, .8F);
+        if (seat.drop && unsigned(150 - seat.drop) < elapsed)
+            emit(thunder, .7F, seat.landing);
+    }
     const bool jet = p.chassis == Chassis::aircraft;
     const auto duration = jet ? Lurch::boomTicks : Lurch::dashTicks;
     if (p.lurch.active && static_cast<unsigned>(duration - p.lurch.active) < elapsed)
@@ -325,6 +343,16 @@ void Sound::step(const Game &game, bool paused) {
     if (p.hook.latchTick > 0 && tick - p.hook.latchTick < elapsed)
         emit(winch, .76F);
     if (p.chassis == Chassis::pilot && p.armor > 0) {
+        if (p.beamCharge) {
+            // Overlapping 132 ms sweeps keep the wind-up responsive to release.
+            // Catch the latest sweep when the network batches several ticks.
+            constexpr std::array ramps{capacitor, capacitor2, capacitor3};
+            const int age = p.beamCharge - 1;
+            if (static_cast<unsigned>(age % 6) < elapsed) {
+                const int stage = age * 3 / chargeTicks;
+                emit(ramps[stage], .31F + .19F * age / chargeTicks);
+            }
+        }
         if (p.traversal.sliding && !sliding_)
             emit(tread2, .26F);
         if (p.jetTicks && !jetting_)
@@ -399,7 +427,11 @@ void Sound::step(const Game &game, bool paused) {
     const auto &events = game.sounds();
     const bool pilot = p.chassis == Chassis::pilot;
     const int age = p.walker_shot_age();
-    const bool primary = events.primary || (age >= 0 && static_cast<unsigned>(age) < elapsed);
+    const bool pilotShot =
+        pilot && p.muzzleFlash && p.armor > 0 &&
+        static_cast<unsigned>(pilot_gun(p.selected).shot.cooldownTicks - p.cooldown[0]) < elapsed;
+    const bool primary =
+        events.primary || pilotShot || (age >= 0 && static_cast<unsigned>(age) < elapsed);
     if (primary) {
         if (pilot) {
             const auto &shot = pilotShots[p.selected];
@@ -478,12 +510,13 @@ void Sound::step(const Game &game, bool paused) {
 bool Sound::check() {
     mixer_.publish({.session = session_}, {});
     std::array<float, 2048> pcm{};
-    for (int id = -2; id <= static_cast<int>(names.size()); ++id) {
+    constexpr std::array confirmations{pilotKill, pilotHit, SoundCue::hitConfirm};
+    for (size_t i = 0; i < confirmations.size() + names.size(); ++i) {
         const auto before = mixer_.diagnostics().mixedEvents;
-        const auto cue = id == -2 ? pilotKill : id == -1 ? pilotHit
-                                              : id == 0 ? SoundCue::hitConfirm : SoundCue::none;
+        const auto cue = i < confirmations.size() ? confirmations[i] : SoundCue::none;
+        const auto id = i < confirmations.size() ? 0 : i + 1 - confirmations.size();
         if (!mixer_.enqueue({.session = session_, .cue = cue,
-                             .gameCue = static_cast<GameSoundId>(std::max(0, id))}))
+                             .gameCue = static_cast<GameSoundId>(id)}))
             return false;
         mixer_.render(pcm);
         if (mixer_.diagnostics().mixedEvents != before + 1 ||
@@ -609,7 +642,7 @@ bool Sound::check() {
         if (std::ranges::none_of(pcm, [](float sample) { return std::abs(sample) > .001F; }))
             return false;
     }
-    std::cout << "PASS " << names.size() + 3 << " one-shots and eight loops mixed offline\n";
+    std::cout << "PASS " << names.size() + confirmations.size() << " one-shots and eight loops mixed offline\n";
     return mixer_.diagnostics().clipping == 0;
 }
 } // namespace bittitan

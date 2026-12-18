@@ -1,14 +1,16 @@
-# BitTitan 0.9.2 · Cinder Harbor server
+# BitTitan 0.10.1 · Cinder Harbor and Domination
 
-Use the 0.9.2 client and host together. The Harbor protocol now carries shield charge, aircraft damage, collision warnings and the delay before redeployment. Both guest and named sessions require matching builds. The server still accepts five players.
+Update the client and both native hosts together. The build with directional damage indicators changes the private player snapshot in both modes. Earlier 0.10.0 builds cannot join an updated host.
 
-Extract the server ZIP on the Windows account used for setup. Open **Start-BitTitan.cmd** and choose the lighting for everyone before the server starts. Press **D** for day, **N** for night or **C** for a continuous 14-minute cycle. The launcher starts in daylight after 15 seconds without input.
+Use matching 0.10.1 client and server bundles. One account service starts two native hosts on loopback. Cinder Harbor has five human slots. Domination has twelve pilot seats, filled by bots between human visits. The two rooms have separate admission tickets, occupancy and simulation state. Domination chooses day or night at the start of each round. The launcher's lighting setting and the headed Harbor monitor apply to Cinder Harbor.
+
+Extract the server ZIP on the Windows account used for setup. Open **Start-BitTitan.cmd** and choose Harbor lighting before the server starts. Press **D** for day, **N** for night or **C** for a continuous 14-minute cycle. The launcher starts in daylight after 15 seconds without input.
 
 For unattended launch, run `.\bittitan_accounts.exe server --time night` from this directory. Valid modes are `day` (default), `night` and `cycle`. Add `--headed --log --trace` for the same diagnostics as the launcher. The host broadcasts the mode and simulation tick to all clients, including late joins. Ctrl+C stops the host. Restarting resets the match and clock.
 
 The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Both games use the same public Discord app, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe status 0.9.2` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer / Cinder Harbor → Join with Discord** in the game. LAN guest invites are a separate, local mode.
+Run `.\bittitan_accounts.exe status 0.10.1` and `.\bittitan_accounts.exe domination-status 0.10.1` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer → Harbor / Discord** or **Multiplayer → Domination / Discord** in the game. LAN guest invites are a separate, local mode.
 
 ## Airspace checks
 

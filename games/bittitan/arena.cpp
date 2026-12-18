@@ -661,7 +661,11 @@ Arena::Arena(Layout layout)
     : basin_(layout != Layout::missions), navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
     if (basin_) {
-        build_city(layout == Layout::basin);
+        downtown_ = layout == Layout::downtown || layout == Layout::downtownHost;
+        if (downtown_)
+            build_downtown(layout == Layout::downtown);
+        else
+            build_city(layout == Layout::basin);
         return;
     }
     foundry(yard);

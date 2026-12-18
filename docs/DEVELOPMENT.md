@@ -55,6 +55,57 @@ session without permission.
 | Run-loop, trace and controls | [Native host](../app/world_main.cpp), [WorldTrace](../app/world_trace.hpp) and [playtest guide](NATIVE_WORLD_PLAYTEST.md) |
 | Shared UI | [Engine components](../engine/include/birch/ui_components.hpp), [Loot Panel](../engine/include/birch/loot_panel.hpp) and [style](../engine/include/birch/ui_style.hpp) |
 
+### Headless multiplayer lobby
+
+Link `birch_net` and include [`birch/net_lobby.hpp`](../engine/include/birch/net_lobby.hpp).
+The [runnable example](../examples/lobby.cpp) creates one host and two independent
+clients on an ephemeral localhost TCP port. It needs no game assets, window,
+account helper or graphics device. Run these commands from the Windows checkout.
+
+```powershell
+py -3 scripts/native_env.py -- cmake --preset windows-release
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target birch_lobby_example net_lobby_tests
+& build/windows-release/Release/birch_lobby_example.exe
+py -3 scripts/native_env.py -- ctest --preset windows-release -R '^net_lobby(_example)?$' --output-on-failure
+```
+
+The example exits successfully with `PASS` only after both clients see the same
+members, ready votes, room identity and start tick as the host. A mismatch or
+timeout exits nonzero. Windows and Linux use the existing nonblocking IPv4 transport.
+
+1. Call `LobbyHost::create()` for one room. The host process occupies no player slot.
+   Defaults are two players required, eight seats, a 3,600-tick invite lifetime
+   and 600 ticks of reconnect grace. Choose `1 <= minPlayers <= capacity <= 32`.
+   The default listener uses `127.0.0.1` and port zero. For a trusted LAN, pass a
+   specific local IPv4 address. Traffic is plaintext. Keep invites and resume
+   proofs private and keep the listener off the public internet.
+2. Share `host.issue_invite()` only with intended players. Its use count defaults to
+   capacity. Pass `1` for a single-use invite. An empty result indicates a closed
+   room, a start with late joins disabled, or 64 outstanding invites. Each client calls
+   `join(invite, name)`. Names are cosmetic, with 1–32 printable ASCII characters
+   and no leading or trailing spaces. Identify members by room and member ID.
+3. Drive `host.pump()` once per fixed tick (normally 120 Hz) and `client.poll()`
+   regularly, using one owner thread per object. Check every `LobbyError`.
+   `none` on a request means it was queued. Wait for `joined` and read
+   `snapshot().members` for the authoritative result of `set_ready(true)` or
+   `set_ready(false)`. Only one client command can be pending at a time.
+4. When `host.snapshot().can_start()` is true, call `host.start()`. The next pump
+   checks the revision after processing client input. If it returns `not_ready`,
+   review the roster before requesting another start. By default a successful start closes
+   admission and publishes `snapshot().start` with the frozen roster and host tick.
+   Copy the result before the next mutation. Game code owns the transition to play.
+   The example ends at agreement on this result.
+   Set `LobbyConfig::joinInProgress` to allow new members after start while
+   keeping the original start roster intact. When embedding the lobby in an
+   existing authenticated game connection, use `LobbySnapshot::accepts_member()`
+   and `begin(tick)` on the host. The game still handles admission, validates
+   readiness and replicates the live roster. BitTitan Domination uses this path.
+5. A dropped connection or `disconnect()` clears the vote and reserves the slot
+   during grace. Use `reconnect()` on that same client to resume and vote again.
+   To release a connected player's slot immediately, call `leave()` and poll until
+   `idle`. Closing a client without completing the leave can hold the slot for grace.
+   `host.close()` ends the room and releases its listener.
+
 ### Gullrock Light
 
 Press **8** in the picker or run `build/windows-release/Release/world_playtest.exe --gullrock-light`. **9** still selects Rainwatch Bend. Follow the path toward the lighthouse and turn right at the fork for the keeper's covered porch.

@@ -133,8 +133,7 @@ std::optional<Vec3> project_world_anchor(const CameraView &camera, Viewport view
         !(camera.fov_deg > 0.F && camera.fov_deg < 180.F))
         return {};
     // Match the perspective and +Y-up basis used for the rendered frame.
-    const auto forward = normalized(camera.target - camera.eye);
-    const auto right = normalized(cross(Vec3{0.F, 1.F, 0.F}, forward));
+    const auto [forward, right, up] = camera.axes();
     const auto delta = anchor - camera.eye;
     const auto depth = dot(forward, delta);
     if (right == Vec3{} || !(depth >= .07F && depth <= camera.far_distance))
@@ -142,7 +141,7 @@ std::optional<Vec3> project_world_anchor(const CameraView &camera, Viewport view
     const float pixelsPerMetre = .5F * viewport.height /
         (depth * std::tan(camera.fov_deg * .00872664626F));
     const Vec3 point{viewport.width * .5F + dot(right, delta) * pixelsPerMetre,
-                     viewport.height * .5F - dot(cross(forward, right), delta) * pixelsPerMetre,
+                     viewport.height * .5F - dot(up, delta) * pixelsPerMetre,
                      depth};
     if (!finite(point) || point.x < 0.F || point.x > viewport.width ||
         point.y < 0.F || point.y > viewport.height)

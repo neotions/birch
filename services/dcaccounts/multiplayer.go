@@ -29,7 +29,7 @@ func serverPaths() (string, string, error) {
 	return dir, filepath.Join(filepath.Dir(exe), publicSettings), nil
 }
 
-func serverStatus(ctx context.Context, client string) string {
+func serverStatus(ctx context.Context, client string, dom ...bool) string {
 	dir, path, err := serverPaths()
 	if err != nil {
 		return "OFFLINE"
@@ -38,14 +38,20 @@ func serverStatus(ctx context.Context, client string) string {
 	if err != nil {
 		return "OFFLINE"
 	}
-	return queryStatusFor(ctx, cfg, dir, client)
+	return queryStatusFor(ctx, cfg, dir, client, dom...)
 }
 
 func queryStatus(ctx context.Context, cfg serverConfig, dir string) string {
 	return queryStatusFor(ctx, cfg, dir, gameVersion)
 }
 
-func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string) string {
+func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string, dom ...bool) string {
+	request := "STATUS\n"
+	limit := playerLimit
+	if len(dom) > 0 && dom[0] && !persistentCharacters {
+		request = "DOM STATUS\n"
+		limit = 12
+	}
 	offline := "OFFLINE " + cfg.Address
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -60,17 +66,17 @@ func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string) s
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	conn.SetDeadline(deadline)
-	if _, err = io.WriteString(conn, "STATUS\n"); err != nil {
+	if _, err = io.WriteString(conn, request); err != nil {
 		return offline
 	}
 	r := bufio.NewReaderSize(conn, maxLine)
 	line, err := readLine(r)
 	fields := strings.Split(line, " ")
-	if err != nil || len(fields) != 3 || fields[0] != "ONLINE" || fields[2] != strconv.Itoa(playerLimit) {
+	if err != nil || len(fields) != 3 || fields[0] != "ONLINE" || fields[2] != strconv.Itoa(limit) {
 		return offline
 	}
 	n, err := strconv.ParseUint(fields[1], 10, 8)
-	if err != nil || n > playerLimit {
+	if err != nil || n > uint64(limit) {
 		return offline
 	}
 	if client != "" {
@@ -86,7 +92,7 @@ func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string) s
 			return "MISMATCH " + cfg.Address + " " + version
 		}
 	}
-	return fmt.Sprintf("ONLINE %s %d %d", cfg.Address, n, playerLimit)
+	return fmt.Sprintf("ONLINE %s %d %d", cfg.Address, n, limit)
 }
 
 func multiplayerEndpoint(ctx context.Context) (party, error) {

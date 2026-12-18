@@ -5,6 +5,7 @@
 struct Drone {
     static constexpr int hornets = 12, swarms = 4, swarmSize = 12;
     static constexpr int capacity = hornets + swarms * swarmSize;
+    static constexpr int downtownCount = hornets + 2 * swarmSize;
 
     birch::EntityHandle id{};
     Vec3 position{}, velocity{};

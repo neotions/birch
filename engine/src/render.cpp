@@ -192,8 +192,7 @@ enum class DepthOrder { forward, reversed };
 Matrix viewProjection(const CameraView &c, float aspect, DepthOrder order) {
     // SDL GPU uses left-handed clip space: +Y up and depth 0..1. SDL applies
     // Vulkan's viewport Y inversion itself, so neither shader needs a Y flip.
-    const Vec3 f = normalized(c.target - c.eye), r = normalized(cross(Vec3{0, 1, 0}, f)),
-               u = cross(f, r);
+    const auto [f, r, u] = c.axes();
     const Matrix v = {r.x,
                       u.x,
                       f.x,
@@ -224,9 +223,7 @@ Matrix viewProjection(const CameraView &c, float aspect, DepthOrder order) {
     return multiply(p, v);
 }
 Vec3 skyRay(const CameraView &camera, float aspect, float x, float y) {
-    const auto forward = normalized(camera.target - camera.eye);
-    const auto right = normalized(cross(Vec3{0, 1, 0}, forward));
-    const auto up = cross(forward, right);
+    const auto [forward, right, up] = camera.axes();
     const auto span = std::tan(camera.fov_deg * pi / 360);
     return forward + right * (x * span * aspect) + up * (y * span);
 }

@@ -22,6 +22,7 @@ const maxCampaignLine = 512 // Native account pipe limit, excluding line endings
 // The native simulation is the only producer of SAVE records. No game socket
 // or browser request supplies a class or an experience value.
 type campaign struct {
+	limit      int
 	mu         sync.Mutex
 	in         io.Writer
 	profiles   *profileStore
@@ -33,7 +34,7 @@ type campaign struct {
 }
 
 func newCampaign(in io.Writer, profiles *profileStore) *campaign {
-	return &campaign{in: in, profiles: profiles, replies: make(chan string, 1)}
+	return &campaign{limit: playerLimit, in: in, profiles: profiles, replies: make(chan string, 1)}
 }
 
 func (c *campaign) lastPlayer() time.Time {
@@ -115,7 +116,7 @@ func (c *campaign) readEvents(stream *bufio.Reader) error {
 		}
 		if count, ok := strings.CutPrefix(line, "ONLINE "); ok {
 			n, err := strconv.ParseUint(count, 10, 8)
-			if err != nil || n > playerLimit {
+			if err != nil || n > uint64(c.limit) {
 				return errProtocol
 			}
 			previous := c.online.Swap(int32(n))

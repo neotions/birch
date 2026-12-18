@@ -12,7 +12,7 @@ namespace bittitan {
 
 class Arena {
   public:
-    enum class Layout { missions, basin, basinHost };
+    enum class Layout { missions, basin, basinHost, downtown, downtownHost };
     explicit Arena(Layout layout = Layout::missions);
     struct Section {
         size_t begin, count;
@@ -55,6 +55,14 @@ class Arena {
     static bool in_bounds(birch::Vec3 p, float margin) {
         return std::max(std::abs(p.x), std::abs(p.z)) < extent - margin;
     }
+    static constexpr float downtownExtent = 395.F;
+    bool downtown() const {
+        return downtown_;
+    }
+    bool inside(birch::Vec3 p, float margin) const {
+        return std::max(std::abs(p.x), std::abs(p.z)) <
+               (downtown_ ? downtownExtent : extent) - margin;
+    }
     ~Arena();
     Arena(const Arena &) = delete;
     Arena &operator=(const Arena &) = delete;
@@ -88,6 +96,8 @@ class Arena {
     birch::Vec3 next_waypoint(birch::Vec3 from, birch::Vec3 to) const;
 
   private:
+    bool downtown_{};
+    void build_downtown(bool render);
     void build_city(bool render);
     std::vector<Section> sections_;
     std::vector<Footprint> footprints_;

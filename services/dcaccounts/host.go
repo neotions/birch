@@ -73,6 +73,7 @@ func validTicket(token string) bool {
 }
 
 type accountHost struct {
+	domination     *accountHost
 	recorder       *runtimeRecorder
 	nextConnection atomic.Uint64
 
@@ -93,9 +94,18 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 	if err != nil {
 		return
 	}
+	limit := playerLimit
+	if strings.HasPrefix(first, "DOM ") {
+		if h.domination == nil {
+			return
+		}
+		h = h.domination
+		limit = 12
+		first = strings.TrimPrefix(first, "DOM ")
+	}
 	if first == "STATUS" && h.config.serverKey != nil && h.online != nil {
 		// Older status probes and feedback read only the first line.
-		fmt.Fprintf(conn, "ONLINE %d %d\nVERSION %s\n", h.online(), playerLimit, gameVersion)
+		fmt.Fprintf(conn, "ONLINE %d %d\nVERSION %s\n", h.online(), limit, gameVersion)
 		return
 	}
 	if request, ok := strings.CutPrefix(first, "FEEDBACK "); ok {
@@ -172,7 +182,7 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		}
 		op = "discord"
 	}
-	if h.online != nil && h.online() >= playerLimit {
+	if h.online != nil && h.online() >= int32(limit) {
 		fmt.Fprintln(conn, "FULL")
 		return
 	}
@@ -233,6 +243,56 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	fmt.Fprintln(conn, "TICKET", ticket)
+}
+
+// Run the second simulation behind the same authenticated TLS endpoint.
+// Each world has its own loopback listener, one-use tickets and tunnel grants.
+func startDomination(ctx context.Context, path string, cfg hostConfig, p party, cancel context.CancelFunc) (*accountHost, func(), error) {
+	child, stop := context.WithCancel(ctx)
+	cmd := exec.CommandContext(child, path, "--account-pipe", "--domination")
+	separateCampaign(cmd)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		stop()
+		return nil, nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		in.Close()
+		stop()
+		return nil, nil, err
+	}
+	cmd.Stderr = os.Stderr
+	if err = cmd.Start(); err != nil {
+		in.Close()
+		stop()
+		return nil, nil, err
+	}
+	stream := bufio.NewReaderSize(out, maxLine)
+	deadline := time.AfterFunc(45*time.Second, stop)
+	line, err := readLine(stream)
+	deadline.Stop()
+	port, ok := strings.CutPrefix(line, "READY ")
+	n, parseErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || !ok || parseErr != nil || n == 0 {
+		stop()
+		in.Close()
+		_ = cmd.Wait()
+		return nil, nil, errors.New("Domination could not load downtown.")
+	}
+	game := newCampaign(in, &profileStore{dir: cfg.profileDir, clientID: cfg.discord.clientID})
+	game.limit = 12
+	game.operations = io.Discard
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = game.readEvents(stream)
+		stop()
+		_ = cmd.Wait()
+		cancel()
+	}()
+	closeRoom := func() { stop(); in.Close(); <-done }
+	return &accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}, closeRoom, nil
 }
 
 func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
@@ -340,14 +400,25 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	defer stopDrain()
 	h := accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}
 	h.issueVerified = game.issueVerified
+	if !persistentCharacters && cfg.serverKey != nil {
+		room, closeRoom, startErr := startDomination(ctx, hostPath, cfg, p, cancel)
+		if startErr != nil {
+			abort()
+			_ = cmd.Wait()
+			return startErr
+		}
+		defer closeRoom()
+		h.domination = room
+	}
 	if !persistentCharacters && (cfg.runtime.log || cfg.runtime.trace) {
 		h.recorder = game.runtime
 	}
 	if cfg.serverKey != nil {
-		fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
 		if persistentCharacters {
+			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
 			fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
 		} else {
+			fmt.Fprintf(output, "BitTitan multiplayer ready on TCP %d. Discord required. Harbor 5 / Domination 12.\n", p.address.Port())
 			fmt.Fprintf(output, "Cinder Harbor (%s) runs until you press Ctrl+C. Scores last for the session.\n", cfg.timeOfDay)
 		}
 	} else {
@@ -371,7 +442,11 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 		}
 		finished <- err
 	}()
-	err = serve(ctx, tls.NewListener(listener, tlsCfg), cfg.allows, 20, func(c net.Conn) { h.handle(ctx, c) })
+	connectionLimit := 20
+	if h.domination != nil {
+		connectionLimit = 40
+	}
+	err = serve(ctx, tls.NewListener(listener, tlsCfg), cfg.allows, connectionLimit, func(c net.Conn) { h.handle(ctx, c) })
 	cancel()
 	stopErr := game.stop()
 	in.Close()

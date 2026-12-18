@@ -1115,6 +1115,16 @@ TEST(PlayerUiRelease, WorldAnchorUsesDrawablePerspectiveAndRejectsInvisiblePoint
     EXPECT_FALSE(ui::project_world_anchor(camera, viewport, {10.F, 2.F, 2.F}));
     EXPECT_FALSE(ui::project_world_anchor(camera, viewport, {10.F, 2.F, 24.F}));
     EXPECT_FALSE(ui::project_world_anchor(camera, viewport, {50.F, 2.F, 13.F}));
+
+    auto banked = camera;
+    for (float sign : {-1.F, 1.F}) {
+        banked.roll = sign * 1.57079633F;
+        const auto side = ui::project_world_anchor(banked, viewport, {15.F, 2.F, 13.F});
+        ASSERT_TRUE(side);
+        EXPECT_NEAR(side->x, 320.F, .001F);
+        EXPECT_NEAR(side->y, 240.F - sign * 120.F, .001F);
+        EXPECT_EQ(ui::project_world_anchor(banked, viewport, {10.F, 2.F, 13.F}), center);
+    }
 }
 
 TEST(PlayerUiRelease, EntityBarClampsSignedBoundsAndDrawsOneCompactMeter) {

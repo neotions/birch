@@ -5,6 +5,7 @@
 #include "harbor_flight.hpp"
 
 #include <bit>
+#include <iostream>
 #include <bitset>
 #include <stdexcept>
 #include <type_traits>
@@ -14,10 +15,11 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5;
+constexpr unsigned partySize = 5, dominationProtocol = 0x425423;
+constexpr VisitId downtownVisit{11, 3};
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425419;
-constexpr unsigned namedSquadProtocol = 0x42541a;
+constexpr unsigned protocol = 0x425421;
+constexpr unsigned namedSquadProtocol = 0x425422;
 
 // The two payloads have independent bounds. Reserve every drone slot even for a
 // five-player named session at full combat load. The per-view projectile list
@@ -30,8 +32,10 @@ constexpr unsigned publicBudget = 32 + (partySize - 1) * (4 + maxPoseBytes + 4 +
                                   32 * maxUnits + droneBytes * Drone::capacity;
 // 91 fixed owner words include mode timers, full designation slots, feedback
 // and effect counts. The maximum pilot label and pose are budgeted separately.
-constexpr unsigned privateBudget = 91 * 4 + maxPoseBytes + maxName + 36 * (maxShots + maxTracers) +
-                                   24 * maxBursts + 28 * TitanDeath::capacity;
+constexpr unsigned bearingBytes = 16 * std::tuple_size_v<decltype(Player::incoming)>;
+constexpr unsigned privateBudget = 91 * 4 + maxPoseBytes + maxName + bearingBytes +
+                                   36 * (maxShots + maxTracers) + 24 * maxBursts +
+                                   28 * TitanDeath::capacity;
 static_assert(publicBudget <= payloadLimit && privateBudget <= payloadLimit);
 static_assert(Drone::capacity <= 256 && Arena::extent < 1023.F);
 constexpr unsigned timerLimit = 60 * 60;
@@ -305,14 +309,18 @@ auto nearest(const Range &items, const Player &viewer, Position position, unsign
 }
 } // namespace
 
-BasinHost::BasinHost(HarborTime time, ConnectionObserver observe)
-    : BasinHost("127.0.0.1", 0, true, time, std::move(observe)) {}
-BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime time)
-    : BasinHost(address, port, false, time) {}
+#include "domination_wire.inc"
+BasinHost::BasinHost(HarborTime time, ConnectionObserver observe, bool domination)
+    : BasinHost("127.0.0.1", 0, true, time, std::move(observe), domination) {}
+BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime time, bool domination)
+    : BasinHost(address, port, false, time, {}, domination) {}
 BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
-                     ConnectionObserver observe)
-    : scheduler_(basinVisit,
-                 {.tickDivisor = 2, .maxSessions = partySize, .defaultGraceTicks = 2 * 120}),
+                     ConnectionObserver observe, bool domination)
+    : arena_(domination ? Arena::Layout::downtownHost : Arena::Layout::basinHost),
+      scheduler_(domination ? downtownVisit : basinVisit,
+                 {.tickDivisor = 2,
+                  .maxSessions = domination ? 12U : partySize,
+                  .defaultGraceTicks = domination ? 600U : 240U}),
       server_(
           scheduler_, [this](auto token, const auto &name) { return admit(token, name); },
           [this](auto id) { return snapshot(id); },
@@ -320,7 +328,8 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
           [this, observe = std::move(observe)](const ConnectionObservation &event) {
               if (!observe)
                   return;
-              const auto it = event.actor ? game_.squad_.find(*event.actor) : game_.squad_.end();
+              const auto it =
+                  event.actor ? game_.squad_.find(seat_for(*event.actor)) : game_.squad_.end();
               observe(event, it == game_.squad_.end() ? nullptr : &it->second);
           }) {
     if (!server_.listen(port, address))
@@ -331,12 +340,26 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
             birch::identity::encode_opaque_invite({std::string(address), server_.port(), token});
     }
     game_.harborTime = time;
-    game_.populate_basin();
+    if (domination) {
+        lobby_.room = downtownVisit;
+        lobby_.minPlayers = 1;
+        lobby_.capacity = 12;
+        lobby_.joinInProgress = true;
+        game_.start_match();
+    } else
+        game_.populate_basin();
+}
+
+std::uint64_t BasinHost::seat_for(std::uint64_t actor) const {
+    if (!game_.domination())
+        return actor;
+    const auto it = sessions_.find(actor);
+    return it == sessions_.end() ? 0 : it->second.seat;
 }
 
 std::optional<std::uint64_t> BasinHost::issue_ticket(std::uint64_t account, std::string_view name) {
     if (!invite_.empty() || !account || !birch::identity::valid_player_name(name) ||
-        pending_.size() + sessions_.size() >= partySize)
+        pending_.size() + sessions_.size() >= (game_.domination() ? 12U : partySize))
         return {};
     const auto sameAccount = [account](const auto &entry) {
         return entry.second.pilot.account == account;
@@ -357,11 +380,32 @@ AdmitOutcome BasinHost::admit(std::uint64_t token, std::string name) {
         pilot = it->second.pilot;
         name = pilot.name; // Never trust the game socket for account identity or display name.
     }
+    if (game_.domination() && !lobby_.accepts_member())
+        return {};
     auto result = scheduler_.admit_guest(token, std::move(name), nextActor_);
     if (result.grant) {
         auto actor = nextActor_++;
         pending_.erase(token);
         sessions_.emplace(actor, Session{result.grant->session, std::move(pilot)});
+        if (game_.domination()) {
+            std::array<int, 2> count{};
+            for (const auto &[key, v] : sessions_)
+                if (v.seat)
+                    ++count[DominationMatch::team(v.seat)];
+            int seat = count[0] <= count[1] ? 1 : 2;
+            while (game_.match_.roster[seat].human)
+                seat += 2;
+            auto &session = sessions_.at(actor);
+            session.seat = seat;
+            const auto label =
+                invite_.empty() ? session.pilot.name : "Pilot " + std::to_string(seat);
+            game_.replace_seat(seat, label);
+            // Authenticated admission readies the transport. The game keeps
+            // a bot on duty until this pilot confirms their loadout.
+            lobby_.members.push_back({actor, label, true, true});
+            ++lobby_.revision;
+            return result;
+        }
         unsigned pad = 0;
         while (std::ranges::any_of(game_.squad_,
                                    [&](const auto &entry) { return entry.second.pad == pad; }))
@@ -377,12 +421,15 @@ AdmitOutcome BasinHost::admit(std::uint64_t token, std::string name) {
 }
 void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte> bytes) {
     auto actor = scheduler_.session_actor(id);
-    if (!actor || !game_.squad_.contains(*actor) || bytes.size() != 36)
+    if (actor)
+        actor = seat_for(*actor);
+    const bool dom = game_.domination();
+    if (!actor || !game_.squad_.contains(*actor) || bytes.size() != (dom ? 40 : 36))
         return;
     auto &slot = game_.squad_.at(*actor);
     try {
         Reader r{bytes};
-        if (r.word() != protocol)
+        if (r.word() != (dom ? dominationProtocol : protocol))
             return;
         Input i;
         i.forward = r.scalar(1);
@@ -392,11 +439,20 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.pitchDelta = r.scalar(8);
         i.weapon = static_cast<int>(r.word(pilotSlots)) - 1;
         const int deploy = static_cast<int>(r.word(deploymentCount)) - 1;
-        auto bits = r.word((1U << 18) - 1);
+        auto bits = r.word((1U << (dom?20:18)) - 1);
         // Collapse packets in a tick to the latest axes, retaining press edges.
         // A deployment changes the recipient of input. Never carry pending edges
         // (especially a mode toggle) from the previous chassis into it.
         const Input prev = deploy < 0 ? slot.input : Input{};
+        if (dom) {
+            i.interact = (bits & (1 << 18)) != 0;
+            i.eject = (bits & (1 << 19)) || prev.eject;
+            i.loadout = int(r.word(79)) - 1;
+            if (i.loadout < 0)
+                i.loadout = prev.loadout;
+            else if (!Loadout{i.loadout / 10, i.loadout % 10}.valid())
+                return;
+        }
         i.fire = (bits & 1) || (!slot.idle && prev.fire);
         i.focus = bits & 2;
         i.sprint = bits & 4;
@@ -434,6 +490,49 @@ void BasinHost::pump() {
     publish_ = !publish_;
     server_.pump_and_step(
         [this](birch::GrowthTick) {
+            if (game_.domination()) {
+                for (auto it = sessions_.begin(); it != sessions_.end();) {
+                    auto &[actor, session] = *it;
+                    auto life = scheduler_.session_lifecycle(session.id);
+                    auto row = std::ranges::find(lobby_.members, actor, &LobbyMember::id);
+                    if (!life || *life == SessionLifecycle::detached) {
+                        game_.replace_seat(session.seat, {});
+                        lobby_.members.erase(row);
+                        ++lobby_.revision;
+                        it = sessions_.erase(it);
+                        continue;
+                    }
+                    const bool connected = *life == SessionLifecycle::connected;
+                    if (row->connected != connected) {
+                        row->ready = row->connected = connected;
+                        session.disconnected = !connected;
+                        auto &slot = game_.squad_.at(session.seat);
+                        game_.targets_[session.seat] = {};
+                        slot.input = {};
+                        slot.sequence = 0;
+                        ++lobby_.revision;
+                    }
+                    auto &seat = game_.match_.roster[session.seat];
+                    if (!connected && seat.ready)
+                        game_.squad_.at(session.seat).input = game_.bot_input(session.seat);
+                    ++it;
+                }
+                if (sessions_.empty() && lobby_.start) {
+                    lobby_.start.reset();
+                    game_.start_match();
+                }
+                if (!lobby_.start && lobby_.can_start()) {
+                    // Handoff on the existing authenticated game stream.
+                    const auto start = lobby_.begin(scheduler_.host_tick());
+                    if (start != LobbyError::none)
+                        return;
+                }
+                if (lobby_.start)
+                    game_.step_basin();
+                else
+                    ++game_.tick_;
+                return;
+            }
             std::erase_if(sessions_, [&](const auto &entry) {
                 if (scheduler_.session_lifecycle(entry.second.id) == SessionLifecycle::connected)
                     return false;
@@ -453,24 +552,29 @@ void BasinHost::run(std::stop_token stop) {
     }
 }
 GameSnapshotWire BasinHost::snapshot(SessionId id) const {
-    const auto actor = scheduler_.session_actor(id).value();
+    const auto actor = seat_for(scheduler_.session_actor(id).value());
     const auto &slot = game_.squad_.at(actor);
     const auto &p = slot.player;
     Writer pub, own;
     pub.bytes.reserve(publicBudget);
     own.bytes.reserve(privateBudget);
-    pub.word(invite_.empty() ? namedSquadProtocol : protocol);
+    const bool dom = game_.domination();
+    pub.word(dom ? dominationProtocol : invite_.empty() ? namedSquadProtocol : protocol);
     pub.word(game_.tick());
     pub.word(static_cast<unsigned>(game_.harborTime));
     pub.word(game_.kills());
-    pub.word(static_cast<unsigned>(game_.squad_.size() - 1));
-    for (const auto &[other, member] : game_.squad_)
-        if (other != actor) {
-            pub.word(static_cast<unsigned>(other));
-            pub.pose(member.player);
-            if (invite_.empty())
-                pub.name(sessions_.at(other).pilot.name);
-        }
+    if (dom)
+        write_match(pub, game_.match_, int(actor), game_.squad_);
+    else {
+        pub.word(static_cast<unsigned>(game_.squad_.size() - 1));
+        for (const auto &[other, member] : game_.squad_)
+            if (other != actor) {
+                pub.word(static_cast<unsigned>(other));
+                pub.pose(member.player);
+                if (invite_.empty())
+                    pub.name(sessions_.at(other).pilot.name);
+            }
+    }
     // Retain the subjects of an orbit camera, even above a crowded district.
     auto units = nearest(
         game_.defenders_, p, [](const Defender &u) { return u.feet; }, maxUnits,
@@ -519,6 +623,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     own.word(slot.sequence);
     own.pose(p);
     own.instruments(p);
+
     own.word(p.firstPerson);
     own.word(p.ammo);
     own.word(p.reloadTicks);
@@ -528,6 +633,11 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     own.word(p.damageFlash);
     own.word(p.breakFlash);
     own.word(p.shields.delay);
+    for (const auto &hit : p.incoming) {
+        const bool visible = hit.visible(game_.tick());
+        own.word(visible ? hit.tick : 0);
+        own.vec(visible ? hit.direction : Vec3{});
+    }
     // An owner can receive several snapshots together. Preserve the recent
     // confirmations on that player's clock through the newest snapshot.
     for (size_t i = 0; i < p.hits.ticks.size(); ++i) {
@@ -574,9 +684,11 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         const auto [tail, tip] = t->segment();
         own.vec(tail);
         own.vec(tip);
-        const bool local = t->source == slot.entity && t->age == 0;
-        const auto life = t->trail == Trail::beam ? unsigned(t->life) : 0U;
-        own.color(t->color, static_cast<unsigned>(t->trail) | life << 3 | unsigned(local) << 7);
+        const bool local = t->source == slot.entity && (t->age == 0 || t->trail == Trail::beam);
+        // Four trail bits, three for the remaining beam frames and one for ownership.
+        static_assert(Tracer::beamTicks <= 8 && static_cast<unsigned>(Trail::targeting) < 16);
+        const auto life = t->trail == Trail::beam ? unsigned(t->life - 1) : 0U;
+        own.color(t->color, static_cast<unsigned>(t->trail) | life << 4 | unsigned(local) << 7);
         own.scalar(t->width);
         own.scalar(t->span);
     }
@@ -599,15 +711,18 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
         own.word(d->seed);
         own.word(d->age);
     }
-    Reader::require(pub.bytes.size() <= publicBudget && own.bytes.size() <= privateBudget);
-    return {static_cast<std::uint64_t>(game_.tick()), basinVisit, std::move(pub.bytes),
-            std::move(own.bytes)};
+    Reader::require(pub.bytes.size() <= (dom ? payloadLimit : publicBudget) &&
+                    own.bytes.size() <= privateBudget);
+    return {static_cast<std::uint64_t>(game_.tick()), dom ? downtownVisit : basinVisit,
+            std::move(pub.bytes), std::move(own.bytes)};
 }
 
 BasinClient::BasinClient(Arena &arena, std::string_view invite) : BasinClient(arena) {
     const auto ref = birch::identity::decode_opaque_invite(invite);
     if (!ref)
         throw std::runtime_error("Copy a BitTitan invite first.");
+    address_=ref->host;
+    port_=ref->port;
     if (!socket_.connect_nonblocking(ref->host, ref->port) ||
         !socket_.enqueue_join(ref->inviteToken, "Pilot"))
         throw std::runtime_error("Could not reach Cinder Harbor.");
@@ -622,11 +737,12 @@ bool BasinClient::poll() {
             throw std::runtime_error("Invite invalid, expired or squad full.");
         if (message->type == kMsgControlGrant) {
             grant_ = decode_control_grant(message->body);
-            if (!grant_ || grant_->visit != basinVisit)
+            resuming_ = false;
+            if (!grant_ || grant_->visit != (view.domination() ? downtownVisit : basinVisit))
                 throw std::runtime_error("Wrong game or version.");
         } else if (message->type == kMsgGameSnapshot) {
             auto snap = decode_game_snapshot(message->body);
-            if (!grant_ || !snap || snap->visit != basinVisit)
+            if (!grant_ || !snap || snap->visit != grant_->visit)
                 throw std::runtime_error("Invalid host update.");
             if (received_ && snap->revision <= static_cast<unsigned>(view.tick()))
                 continue;
@@ -654,6 +770,19 @@ bool BasinClient::poll() {
     if (!socket_.is_connected() && !socket_.is_connecting()) {
         if (socket_.close_reason() == ConnectionClose::protocol)
             throw std::runtime_error("Connection lost. Invalid network frame.");
+        const auto now = std::chrono::steady_clock::now();
+        if (view.domination() && grant_ && now - last_ < std::chrono::seconds(5)) {
+            pending_.clear();
+            resuming_ = true;
+            if (now >= retry_) {
+                retry_ = now + std::chrono::milliseconds(200);
+                socket_.disconnect();
+                if (socket_.connect_nonblocking(address_, port_) &&
+                    !socket_.enqueue_resume(grant_->session, grant_->resumeProof.token))
+                    socket_.disconnect();
+            }
+            return false;
+        }
         if (socket_.close_reason() == ConnectionClose::eof)
             throw std::runtime_error("Connection to Cinder Harbor closed.");
         throw std::runtime_error("Connection lost. Check the host and invite.");
@@ -675,17 +804,17 @@ void BasinClient::Look::apply(Player &player) const {
 }
 
 void BasinClient::send(Input i, int deployment) {
-    if (!received_)
+    if (!received_ || resuming_)
         return;
     if (pending_.size() >= 360)
         throw std::runtime_error("Host stopped responding.");
-    if (view.phase_ == Phase::defeat && is_aircraft(view.player_.chassis)) {
+    if (!view.domination() && view.phase_ == Phase::defeat && is_aircraft(view.player_.chassis)) {
         if (view.player_.wreckTicks)
             deployment = -1;
         i = {.restart = i.restart && !view.player_.wreckTicks, .skipCam = i.skipCam};
     }
     Writer w;
-    w.word(protocol);
+    w.word(view.domination() ? dominationProtocol : protocol);
     w.scalar(i.forward);
     w.scalar(i.right);
     w.scalar(i.lift);
@@ -699,7 +828,9 @@ void BasinClient::send(Input i, int deployment) {
            i.slide << 5 | i.toggleCamera << 6 | i.ability[0] << 7 | i.ability[1] << 8 |
            i.ability[2] << 9 | i.grapple << 10 | i.lurch << 11 | i.slideHeld << 12 |
            i.freeLook << 13 | i.nightVision << 14 | i.track << 15 | i.cycleTarget << 16 |
-           i.skipCam << 17);
+           i.skipCam << 17 | i.interact << 18 | i.eject << 19);
+    if (view.domination())
+        w.word(i.loadout + 1);
     if (!socket_.enqueue_actor_input(
             {grant_->controlGeneration, grant_->visit, ++sequence_, std::move(w.bytes)}))
         throw std::runtime_error("Connection too slow.");
@@ -713,22 +844,28 @@ void BasinClient::send(Input i, int deployment) {
 void BasinClient::apply(const GameSnapshotWire &snapshot) {
     Reader pub{snapshot.publicPayload}, own{snapshot.privatePayload};
     const auto format = pub.word();
-    Reader::require(format == protocol || format == namedSquadProtocol);
+    if (view.domination() ? format != dominationProtocol
+                          : (format != protocol && format != namedSquadProtocol))
+        throw std::runtime_error("Incompatible match. Use the same BitTitan build as the host.");
     view.tick_ = pub.word(0x7fffffff);
     view.harborTime = static_cast<HarborTime>(pub.word(static_cast<unsigned>(HarborTime::cycle)));
     Reader::require(snapshot.revision == static_cast<unsigned>(view.tick_));
     view.kills_ = pub.word(0x7fffffff);
     auto allies = std::move(view.allies_);
     view.allies_.clear();
-    for (auto count = pub.word(partySize - 1); count; --count) {
-        auto id = pub.word();
-        auto &other = view.allies_[id];
-        if (allies.contains(id))
-            other = allies.at(id);
-        pub.pose(other);
-        if (format == namedSquadProtocol)
-            other.callsign = pub.name();
-    }
+    int critical = 0;
+    if (view.domination())
+        critical = read_match(pub, view.match_, view.allies_, allies);
+    else
+        for (auto count = pub.word(partySize - 1); count; --count) {
+            auto id = pub.word();
+            auto &other = view.allies_[id];
+            if (allies.contains(id))
+                other = allies.at(id);
+            pub.pose(other);
+            if (format == namedSquadProtocol)
+                other.callsign = pub.name();
+        }
     std::vector<Defender> units;
     for (auto count = pub.word(maxUnits); count; --count) {
         birch::EntityHandle id{pub.word(), pub.word()};
@@ -767,12 +904,13 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.relay_.remaining = pub.word(AirRelay::cycle);
     view.drones_.clear();
     std::bitset<Drone::capacity> seen;
-    for (auto count = pub.word(Drone::capacity); count; --count) {
+    const auto maxDrones = view.domination() ? Drone::downtownCount : Drone::capacity;
+    for (auto count = pub.word(maxDrones); count; --count) {
         Drone d{};
         Reader::require(!pub.bytes.empty());
         d.slot = std::to_integer<unsigned>(pub.bytes.front());
         pub.bytes = pub.bytes.subspan(1);
-        Reader::require(d.slot < Drone::capacity && !seen.test(d.slot));
+        Reader::require(d.slot < maxDrones && !seen.test(d.slot));
         seen.set(d.slot);
         d.hornet = d.slot < Drone::hornets;
         d.id = {pub.word(), pub.word()};
@@ -800,6 +938,11 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     auto &p = view.player_;
     own.pose(p);
     own.instruments(p);
+    if (view.domination()) {
+        p.actor = view.match_.local;
+        p.critical = critical;
+        p.callsign = view.match_.roster[p.actor].name;
+    }
     view.phase_ = p.armor <= 0 ? Phase::defeat : Phase::active;
     p.firstPerson = own.word(1) != 0;
     p.ammo = own.word(100);
@@ -816,6 +959,14 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     p.damageFlash = own.word(30);
     p.breakFlash = own.word(Burst::breakTicks);
     p.shields.delay = own.word(12 * 60);
+    for (auto &hit : p.incoming) {
+        hit.tick = own.word(view.tick_);
+        hit.direction = own.vec();
+        Reader::require(hit.tick ? hit.visible(view.tick_) &&
+                                       std::abs(lengthSquared(hit.direction) - 1.F) < .001F
+                                 : hit.direction == Vec3{});
+    }
+    Reader::require(std::ranges::is_sorted(p.incoming, std::greater<>{}, &DamageBearing::tick));
     for (size_t i = 0; i < p.hits.ticks.size(); ++i) {
         p.hits.ticks[i] = static_cast<int>(own.word(view.tick_));
         p.hits.kinds[i] = static_cast<HitKind>(own.word(static_cast<unsigned>(HitKind::titan)));
@@ -859,13 +1010,12 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         unsigned tag{};
         Tracer t(from, to, own.color(&tag), 0);
         t.localLaunch = (tag & 128U) != 0;
-        const auto life = (tag >> 3) & 15U;
-        t.trail = static_cast<Trail>(tag & 7U);
-        if (t.trail == Trail::beam) {
-            Reader::require(life > 0 && life <= Tracer::beamTicks);
-            t.life = life;
-        } else
-            Reader::require(life == 0);
+        const auto life = (tag >> 4) & 7U;
+        t.trail = static_cast<Trail>(tag & 15U);
+        Reader::require(t.trail <= Trail::targeting && life < Tracer::beamTicks &&
+                        (t.trail == Trail::beam || life == 0));
+        if (t.laser())
+            t.life = life + 1;
         t.width = own.scalar(2);
         t.span = own.scalar(64);
         view.tracers_.push_back(t);
@@ -897,6 +1047,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     }
     Reader::require(pub.bytes.empty() && own.bytes.empty());
 }
+#include "domination_checks.inc"
 #include "snapshot_checks.inc"
 } // namespace bittitan
 #endif

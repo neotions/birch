@@ -17,9 +17,11 @@ inline constexpr float fighterCeiling = 350.F;
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace bittitan {
 using birch::Color;
@@ -96,7 +98,7 @@ struct PilotGun {
 };
 const PilotGun &pilot_gun(int slot);
 inline constexpr int heavyARSlot = 7, chargeRifleSlot = 8, pilotSlots = 9;
-inline constexpr int chargeTicks = 45;
+inline constexpr int chargeTicks = 60;
 struct Frame {
     std::string_view name;
     float armor, speed, radius, height, jump;
@@ -108,11 +110,15 @@ struct Frame {
 };
 const Frame &frame(Chassis chassis);
 const Weapon &gunship_gun(int slot);
+inline constexpr std::array<int, 3> gunshipZoom{6, 4, 2};
+#include "domination.hpp"
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
     bool focus{}, fire{}, jump{}, sprint{}, reload{}, toggleCamera{}, restart{};
     bool slide{}, grapple{}, lurch{}, slideHeld{};
     int weapon = -1;
+    int loadout{-1};
+    bool interact{}, eject{};
     float lift{};
     std::array<bool, 3> ability{};
     bool freeLook{}, nightVision{}, track{}, cycleTarget{}, skipCam{};
@@ -158,6 +164,14 @@ struct Hook {
 struct Award {
     int points{}, tick{};
 };
+struct DamageBearing {
+    static constexpr int lifetime = 54;
+    Vec3 direction{};
+    int tick{};
+    bool visible(int now) const {
+        return tick > 0 && now >= tick && now - tick < lifetime;
+    }
+};
 enum class HitKind : unsigned { normal, shield, titan };
 struct HitPulses {
     static constexpr int lifetime = 9; // 150 ms at the game clock's 60 Hz.
@@ -202,6 +216,9 @@ struct TitanShield {
     static float capacity(float durability) {
         return std::round(durability * .30F);
     }
+    static float hull(float durability) {
+        return durability - capacity(durability);
+    }
     bool absorb(float loss, bool dart = false) {
         delay = (dart ? 12 : 6) * 60;
         const bool broken = charge > 0 && loss >= charge;
@@ -210,6 +227,11 @@ struct TitanShield {
     }
 };
 struct Player {
+    int actor{}, critical{};
+    bool friendly(const Player &other) const {
+        return actor && other.actor &&
+               DominationMatch::team(actor) == DominationMatch::team(other.actor);
+    }
     std::string callsign;
     Hook hook{};
     Lurch lurch{};
@@ -257,6 +279,8 @@ struct Player {
     TitanShield shields;
     int breakFlash{}, muzzleFlash{};
     HitPulses hits;
+    std::array<DamageBearing, 3> incoming{};
+    void record_damage(Vec3 toward, int tick);
     bool firstPerson{}, airborne{};
     int selected{}, previousWeapon{}, equipTicks{};
     std::array<int, pilotSlots> clips{};
@@ -327,7 +351,7 @@ struct TitanDeath {
     }
 };
 // Cosmetic tags never determine damage, flight or hit confirmation.
-enum class Trail { standard, pilot, vector, orion, sledge, longbow, charged, beam };
+enum class Trail { standard, pilot, vector, orion, sledge, longbow, charged, beam, targeting };
 enum class Contact { standard, debris, sparks, fracture, spall, shieldBreak };
 struct Burst {
     static constexpr int impactTicks = 22, breakTicks = 36;
@@ -349,11 +373,17 @@ struct Tracer {
     birch::EntityHandle source{};
     Weapon payload{};
     Trail trail{};
-    bool localLaunch{}; // First segment belongs to this viewer, including replicas.
+    bool localLaunch{}; // Anchor the launch to the local view model, including on replicas.
+    bool laser() const {
+        return trail == Trail::beam || trail == Trail::targeting;
+    }
     Vec3 previous{}, tail{};
     bool lead{};
     float width{}, speed{}, span{};
     static constexpr float instantRange = 60.F;
+    static constexpr float speed_for(int signature) {
+        return 10.F * (1.75F + float(signature) * .12F);
+    }
     float drag{.09F}, drop{.00022F};
     bool long_trail() const {
         return span > 1.2F;
@@ -361,7 +391,7 @@ struct Tracer {
     Tracer(Vec3 start, Vec3 end, Color tint, int signature, float thickness = .046F,
            float trailLength = 0.F)
         : from(start), to(end), color(tint), life(2), previous(start), tail(start),
-          width(thickness), speed(10.F * (1.75F + float(signature) * .12F)),
+          width(thickness), speed(speed_for(signature)),
           span(trailLength > 0 ? trailLength : .46F + float(signature) * .048F) {}
     // The muzzle-to-60 m sweep occurs on the firing tick. Beyond it each
     // successive sweep travels less distance and follows a downward curve.
@@ -377,7 +407,7 @@ struct Tracer {
     }
     std::pair<Vec3, Vec3> segment() const {
         // Replicas and cosmetic arcs only carry the already resolved segment.
-        if (!source.generation || trail == Trail::beam)
+        if (!source.generation || laser())
             return {from, to};
         return {tail, previous};
     }
@@ -424,6 +454,11 @@ struct SquadMember {
 };
 class Game {
   public:
+    const DominationMatch &match() const {
+        return match_;
+    }
+    bool domination() const;
+    std::optional<Vec3> drop_site(Chassis type, const Player &pilot) const;
     explicit Game(Arena &arena, Chassis chassis = Chassis::medium);
     void deploy(Chassis chassis) {
         gauntlet_ = false;
@@ -516,6 +551,34 @@ class Game {
 
   private:
     friend class BasinHost;
+    friend void check_domination();
+    DominationMatch match_;
+    std::array<SquadMember, 13> passengers_{};
+    struct BotTarget {
+        int actor{}, acquired{};
+        birch::EntityHandle entity{};
+        std::array<Vec3, 4> sightings{};
+
+        Vec3 track(Vec3 position, int age) {
+            auto &oldest = sightings[age % sightings.size()];
+            const auto previous = std::exchange(oldest, position);
+            return age < int(sightings.size()) ? position : previous;
+        }
+    };
+    std::array<BotTarget, DominationMatch::lastActor + 1> targets_{};
+    std::array<int, 13> flankLegs_{};
+    void start_match();
+    void spawn_actor(int id, Chassis type, Vec3 feet);
+    void replace_seat(int id, std::string name, std::optional<Loadout> kit = {});
+    void retire_actor(int id);
+    void step_domination();
+    void step_control(int id);
+    void board(int id);
+    bool dismount(int id, bool eject);
+    void grant_points(int id, int victim, int value);
+    const Player *bot_target(int id, Vec3 eye);
+    Input bot_input(int id);
+    void capture_flags();
     std::vector<Drone> drones_;
     AirRelay relay_{};
     void populate_drones();
@@ -536,12 +599,13 @@ class Game {
     void spawn_unit(Unit unit, Vec3 feet, int delay);
     void finish_combat();
     std::optional<HitKind> hurt_member(SquadMember &slot, birch::EntityHandle source, float amount,
-                                       unsigned region = 0);
+                                       unsigned region = 0, Vec3 incoming = {});
     void update_defenders();
     void update_projectiles();
     void advance_rounds();
     void impact(const Tracer &round, const birch::PointHit &hit);
     void fire(unsigned slot);
+    void cast_laser(const Weapon &weapon);
     void update_systems(const Input &input);
     void update_locks(const Input &input);
     void guide(Projectile &p);
@@ -552,14 +616,15 @@ class Game {
     friend void check_flight(Game &host);
     friend void check_drones(Game &host);
     void damage(Defender &unit, float amount, unsigned region = 0);
-    std::optional<HitKind> hurt(birch::EntityHandle source, float amount, unsigned region = 0);
+    std::optional<HitKind> hurt(birch::EntityHandle source, float amount, unsigned region,
+                                Vec3 incoming);
     void resolve_damage(bool crash);
     void break_shield(Player &victim);
     void recharge(birch::EntityHandle id, TitanShield &shields, float &total, float maximum,
                   bool dart = false);
     void repair_player(float amount);
     void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {},
-                unsigned region = 0);
+                unsigned region = 0, Vec3 incoming = {});
     void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard);
     void reload();
     void move_player(const Input &input);
@@ -571,10 +636,11 @@ class Game {
     void enemy_shot(Defender &unit);
 
     [[nodiscard]] birch::PointHit trace(Vec3 from, Vec3 to, bool targetPlayer = false,
-                                        float radius = 0.F, birch::EntityHandle shooter = {}) const;
+                                        float radius = 0.F, birch::EntityHandle shooter = {},
+                                        std::span<const birch::EntityHandle> pierced = {}) const;
     void award(int points);
     void hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
-                    unsigned region = 0);
+                    unsigned region = 0, Vec3 incoming = {});
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);
