@@ -207,7 +207,7 @@ void ControlReplay::check_movement_and_grapple() {
     tap(SDL_SCANCODE_SPACE);
     tick();
     expect(!game.player().hook.active && game.player().hook.charges() == 1 &&
-               game.player().velocity.y > 8.F,
+               game.player().velocity.y > 7.5F,
            "jump release or first grapple charge");
     const auto again = course::anchors.front() - game.camera().eye;
     mouse(std::atan2(again.x, -again.z), std::atan2(again.y, std::hypot(again.x, again.z)));
@@ -390,7 +390,7 @@ void ControlReplay::check_gauntlet() {
                 passedLow = true;
             if (bigJump && z > -76 && p.traversal.airJumpUsed)
                 usedAirJump = true;
-            if (!slide && z < -48.7F) {
+            if (!slide && z < -49.5F) {
                 tap(SDL_SCANCODE_LCTRL);
                 slide = true;
             }

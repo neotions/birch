@@ -15,11 +15,11 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x425423;
+constexpr unsigned partySize = 5, dominationProtocol = 0x425426;
 constexpr VisitId downtownVisit{11, 3};
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425421;
-constexpr unsigned namedSquadProtocol = 0x425422;
+constexpr unsigned protocol = 0x425424;
+constexpr unsigned namedSquadProtocol = 0x425425;
 
 // The two payloads have independent bounds. Reserve every drone slot even for a
 // five-player named session at full combat load. The per-view projectile list
@@ -118,7 +118,7 @@ struct Writer {
         word(p.wreckTicks);
         word(p.lastDamage);
         word(p.killCamTicks);
-        word(p.killGun);
+        word(unsigned(p.killGun) | (unsigned(p.killWeapon) << 8));
         vec(p.killCamTarget);
         name(p.killerName);
         word(p.lockTicks);
@@ -263,7 +263,10 @@ struct Reader {
         p.lastDamage = word(static_cast<unsigned>(frame(p.chassis).armor));
         require((!p.crashed && !p.wreckTicks) || (is_aircraft(p.chassis) && p.armor == 0.F));
         p.killCamTicks = word(timerLimit);
-        p.killGun = word(2);
+        const auto killBits = word((weaponCount << 8) - 1);
+        p.killGun = killBits & 255U;
+        p.killWeapon = static_cast<WeaponId>(killBits >> 8);
+        require(p.killGun <= 2 && static_cast<unsigned>(p.killWeapon) < weaponCount);
         p.killCamTarget = vec();
         p.killerName = name(true);
         p.lockTicks = word(Player::lockTime);
@@ -678,8 +681,32 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
             << 8 |
         s.shieldBreak << 9);
     own.vec(game_.sounds_.hostilePort);
-    auto tracers =
-        nearest(game_.tracers_, p, [](const Tracer &t) { return t.from; }, maxTracers);
+    std::vector<const Tracer *> tracers;
+    constexpr float tracerInterestSq = 820.F * 820.F;
+    const auto tracer_distance_sq = [&](const Tracer &t) {
+        const auto [a, b] = t.segment();
+        const auto ab = b - a;
+        const float lenSq = lengthSquared(ab);
+        const float u =
+            lenSq > 1.e-6F ? std::clamp(dot(p.feet - a, ab) / lenSq, 0.F, 1.F) : 0.F;
+        return lengthSquared((a + ab * u) - p.feet);
+    };
+    const auto tracer_rank = [&](const Tracer *t) {
+        const int tier = t->source == slot.entity              ? 0
+                         : (t->source.generation || t->laser()) ? 1
+                                                                : 2;
+        return std::pair{tier, tracer_distance_sq(*t)};
+    };
+    for (const auto &t : game_.tracers_)
+        if (t.source == slot.entity || tracer_distance_sq(t) < tracerInterestSq)
+            tracers.push_back(&t);
+    if (tracers.size() > maxTracers) {
+        std::nth_element(tracers.begin(), tracers.begin() + maxTracers, tracers.end(),
+                         [&](const Tracer *a, const Tracer *b) {
+                             return tracer_rank(a) < tracer_rank(b);
+                         });
+        tracers.resize(maxTracers);
+    }
     own.word(static_cast<unsigned>(tracers.size()));
     for (auto *t : tracers) {
         const auto [tail, tip] = t->segment();

@@ -110,10 +110,10 @@ void Game::start_match() {
         spawn_actor(id, Chassis::pilot, home_pad(id));
     populate_drones();
 }
-void Game::grant_points(int id, int victim, int value) {
+void Game::grant_points(int id, int victim, int value, WeaponId weapon) {
     if (victim) {
         std::move_backward(match_.feed.begin(), match_.feed.end() - 1, match_.feed.end());
-        match_.feed.front() = {id, victim, value, tick_};
+        match_.feed.front() = {id, victim, value, tick_, weapon};
     }
     if (Match::grunt(id))
         return;
@@ -252,7 +252,7 @@ bool Game::dismount(int id, bool eject) {
         if (!p.critical && p.lastAttacker.generation && tick_ - p.attackedAt <= 5 * 60)
             for (const auto &[actor, attacker] : squad_)
                 if (attacker.entity == p.lastAttacker) {
-                    grant_points(int(actor), id, 10);
+                    grant_points(int(actor), id, 10, p.lastAttackWeapon);
                     break;
                 }
         titan_death(p.feet, p.yaw, p.chassis, false, slot.entity);
@@ -332,6 +332,8 @@ void Game::step_control(int id) {
         if (!--p.critical) {
             entities_.changeHealth(slot.entity, -p.armor);
             p.armor = 0;
+            if (p.killer.generation)
+                p.killCamTicks = is_aircraft(p.chassis) ? 210 - Player::wreckDuration : 210;
             titan_death(p.feet, p.yaw, p.chassis, false, slot.entity);
         }
         return;

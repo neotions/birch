@@ -2,8 +2,8 @@
 const Weapon &gunship_gun(int slot) {
     static const std::array<Weapon, 3> guns{{
         frame(Chassis::goliath).weapons[0],
-        {"Hammer", hammer, ember, 20, 65.F, 4.5F},
-        {"Colossus", colossus, gold, Player::colossusCycle, 360.F, 14.F},
+        {"Hammer", hammer, ember, 20, 65.F, 4.5F, WeaponId::hammer},
+        {"Colossus", colossus, gold, Player::colossusCycle, 360.F, 14.F, WeaponId::colossus},
     }};
     return guns.at(slot);
 }
@@ -219,12 +219,14 @@ void Game::use_gunship(unsigned slot) {
     const auto axis =
         p.orbit ? normalized(view.target - view.eye) : birch::flight_frame(p.flight).forward;
     if (gun.kind == rattler) {
-        tracers_.emplace_back(start, start + axis * 500.F, gun.color, rattlerSignature, .12F, 7.F);
+        constexpr float rattlerRange = 700.F;
+        tracers_.emplace_back(start, start + axis * rattlerRange, gun.color, rattlerSignature,
+                              .12F, 7.F);
         auto &round = tracers_.back();
         round.payload = gun;
         round.source = pilot_;
         round.drag = round.drop = 0.F;
-        round.life = 1 + static_cast<int>(std::ceil((500.F - Tracer::instantRange) / round.speed));
+        round.life = round.flight_ticks(rattlerRange);
         round.lead = true;
         return;
     }
@@ -243,14 +245,15 @@ void Game::use_gunship(unsigned slot) {
                             big ? static_cast<int>(cannonRange / cannonStep) : 112,
                             pilot_,
                             {},
-                            gun.kind});
+                            gun.kind,
+                            gun.id});
 }
 
 void Game::update_locks(const Input &input) {
     auto &p = player_;
     const bool dart = p.chassis == Chassis::aircraft;
-    const bool eligible =
-        dart || p.chassis == Chassis::lynx || (p.chassis == Chassis::pilot && p.selected == 6);
+    const bool sparrow = p.chassis == Chassis::pilot && p.selected == 6;
+    const bool eligible = dart || p.chassis == Chassis::lynx || sparrow;
     const auto clear = [&] {
         p.lockTicks = p.lockGrace = 0;
         p.lockTarget = {};
@@ -266,14 +269,14 @@ void Game::update_locks(const Input &input) {
     birch::EntityHandle candidate;
     Vec3 point{};
     float best = .978F;
-    const auto consider = [&](birch::EntityHandle id, Vec3 pos) {
+    const auto consider = [&](birch::EntityHandle id, Vec3 pos, float maxRange) {
         // Hold the current selection through crossings. No silent transfer
         // of progress to an adjacent actor, or to a recycled entity ID.
         if (p.lockTarget.generation && p.lockTarget != id)
             return;
         const auto delta = pos - origin;
         const float score = dot(axis, normalized(delta));
-        if (score > best && lengthSquared(delta) < 465.F * 465.F &&
+        if (score > best && lengthSquared(delta) < maxRange * maxRange &&
             !arena_.physics().raycast(origin, delta)) {
             candidate = id;
             point = pos;
@@ -284,11 +287,12 @@ void Game::update_locks(const Input &input) {
         const auto &other = slot.player;
         if (!p.friendly(other) && other.armor > 0 && is_aircraft(other.chassis) &&
             !other.flareTicks && !other.flight.grounded)
-            consider(slot.entity, other.flight.position);
+            consider(slot.entity, other.flight.position,
+                     sparrow && other.chassis == Chassis::goliath ? 720.F : 465.F);
     }
     for (const auto &d : drones_)
         if (d.hornet && d.health > 0)
-            consider(d.id, d.position);
+            consider(d.id, d.position, 465.F);
     if (!candidate.generation) {
         if (p.lockGrace) {
             --p.lockGrace;

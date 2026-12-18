@@ -1,7 +1,9 @@
 #include "games/bittitan/basin.hpp"
 #include "games/bittitan/harbor_flight.hpp"
 
+#include <cmath>
 #include <iostream>
+#include <numbers>
 
 namespace bittitan {
 #include "games/bittitan/air_npcs_checks.inc"
@@ -530,6 +532,556 @@ bool airspace_checks() {
     }
     game.exchange(cannon);
     std::cout << "PASS Colossus against shielded and exposed Titans\n";
+    // === 0.10.3 Acceptance Checks (Items 1-6) ===
+    // 1. Sparrow vs airborne enemy Goliath in Downtown (near & far passes > 465 m,
+    //    45-tick lock, flares, friendly exclusion, cover, landed exclusion, other seekers).
+    {
+        Arena domArena(Arena::Layout::downtownHost);
+        Game dom(domArena, Chassis::pilot);
+
+        const auto aim_at = [&](Player &p, Vec3 eye, Vec3 target) {
+            const auto d = target - eye;
+            p.yaw = std::atan2(d.x, -d.z);
+            p.pitch = std::clamp(std::atan2(d.y, std::hypot(d.x, d.z)), -1.35F, 1.48F);
+        };
+
+        struct PassCase {
+            const char *name;
+            Vec3 pilotPos;
+            int elapsed;
+            bool expectBeyond465;
+        };
+        const std::array<PassCase, 3> passes{{
+            {"Flag A near pass", DominationMatch::flag(0) + Vec3{0, .12F, 0}, 1508, false},
+            {"Flag A far pass", DominationMatch::flag(0) + Vec3{0, .12F, 0}, 0, true},
+            {"Spawn far pass", {-279.F, .12F, -4.F}, 0, true},
+        }};
+        for (const auto &c : passes) {
+            dom.start_match();
+            dom.match_.roster[1].human = dom.match_.roster[1].ready = true;
+            dom.match_.roster[1].next = {0, 6}; // AR + Sparrow
+            dom.match_.roster[2].human = dom.match_.roster[2].ready = true;
+            dom.match_.elapsed = c.elapsed;
+            dom.spawn_actor(1, Chassis::pilot, c.pilotPos);
+            dom.spawn_actor(2, Chassis::goliath, {});
+            auto &pilotSlot = dom.squad_.at(1);
+            auto &shipSlot = dom.squad_.at(2);
+            pilotSlot.player.selected = 6;
+            pilotSlot.player.ammo = pilot_gun(6).magazine;
+            pilotSlot.player.equipTicks = 0;
+
+            const float startDist =
+                length(shipSlot.player.flight.position - (pilotSlot.player.feet + Vec3{0, 1.5F, 0}));
+            expect(c.expectBeyond465 ? startDist > 520.F : startDist < 465.F,
+                   "Sparrow pass geometry");
+
+            for (int t = 0; t < Player::lockTime; ++t) {
+                dom.exchange(pilotSlot);
+                aim_at(dom.player_, dom.camera().eye, shipSlot.player.flight.position);
+                dom.update_locks({.focus = true});
+                if (t == Player::lockTime - 2) {
+                    dom.fire(0);
+                    expect(dom.projectiles_.empty(), "Sparrow fired before 45-tick lock");
+                }
+                dom.exchange(pilotSlot);
+            }
+            expect(pilotSlot.player.lockTicks == Player::lockTime &&
+                       pilotSlot.player.lockTarget == shipSlot.entity,
+                   "Sparrow failed 45-tick lock on airborne Goliath");
+            dom.exchange(pilotSlot);
+            aim_at(dom.player_, dom.camera().eye, shipSlot.player.flight.position);
+            dom.fire(0);
+            dom.exchange(pilotSlot);
+            expect(dom.projectiles_.size() == 1 && dom.projectiles_.front().weapon == WeaponId::sparrow,
+                   "Sparrow did not launch with stable weapon ID");
+            const float beforeArmor = shipSlot.player.armor;
+            for (int t = 0; t < 340 && shipSlot.player.armor == beforeArmor; ++t) {
+                ++dom.match_.elapsed;
+                dom.exchange(shipSlot);
+                dom.advance_player({});
+                dom.exchange(shipSlot);
+                dom.update_projectiles();
+            }
+            expect(shipSlot.player.armor == beforeArmor - pilot_gun(6).shot.damage,
+                   "Sparrow missed airborne Goliath on clear pass");
+        }
+
+        // Negative & preservation cases: flares, friendly exclusion, cover, landed aircraft, Lynx 465 m.
+        dom.start_match();
+        dom.match_.roster[1].human = dom.match_.roster[1].ready = true;
+        dom.match_.roster[1].next = {0, 6};
+        dom.match_.elapsed = 0;
+        dom.spawn_actor(1, Chassis::pilot, DominationMatch::flag(0) + Vec3{0, .12F, 0});
+        dom.spawn_actor(2, Chassis::goliath, {});
+        dom.spawn_actor(3, Chassis::goliath, {}); // Friendly team 0
+        auto &pSlot = dom.squad_.at(1);
+        auto &enemyShip = dom.squad_.at(2);
+        auto &allyShip = dom.squad_.at(3);
+        pSlot.player.selected = 6;
+        pSlot.player.equipTicks = 0;
+
+        dom.exchange(pSlot);
+        aim_at(dom.player_, dom.camera().eye, allyShip.player.flight.position);
+        dom.update_locks({.focus = true});
+        expect(!dom.player_.lockTicks, "Sparrow locked friendly Goliath");
+
+        enemyShip.player.flareTicks = Player::flareDuration;
+        aim_at(dom.player_, dom.camera().eye, enemyShip.player.flight.position);
+        dom.update_locks({.focus = true});
+        expect(!dom.player_.lockTicks, "Sparrow locked flaring Goliath");
+        enemyShip.player.flareTicks = 0;
+
+        enemyShip.player.flight.grounded = true;
+        aim_at(dom.player_, dom.camera().eye, enemyShip.player.flight.position);
+        dom.update_locks({.focus = true});
+        expect(!dom.player_.lockTicks, "Sparrow locked landed Goliath");
+        enemyShip.player.flight.grounded = false;
+
+        const Vec3 eye = dom.camera().eye;
+        const Vec3 roofCenter = eye + normalized(enemyShip.player.flight.position - eye) * 4.F;
+        {
+            birch::SolidBox cover(domArena.physics(),
+                                  {roofCenter - Vec3{3.F, 1.F, 3.F}, roofCenter + Vec3{3.F, 1.F, 3.F}});
+            aim_at(dom.player_, eye, enemyShip.player.flight.position);
+            dom.update_locks({.focus = true});
+            expect(!dom.player_.lockTicks, "Sparrow locked through cover");
+        }
+        dom.exchange(pSlot);
+
+        dom.spawn_actor(1, Chassis::lynx, DominationMatch::flag(0) + Vec3{0, .12F, 0});
+        dom.exchange(dom.squad_.at(1));
+        aim_at(dom.player_, dom.camera().eye, enemyShip.player.flight.position);
+        dom.update_locks({.focus = true});
+        expect(!dom.player_.lockTicks, "Lynx exceeded 465 m seeker lock limit");
+        dom.exchange(dom.squad_.at(1));
+        std::cout << "PASS Sparrow near/far Goliath lock (>465 m), hit, flares, friendly, cover, "
+                     "landed and seeker preservation\n";
+    }
+
+    // 2. Bullet travel & tracers: distant hit beyond former cutoff + blocked shot for all 3 classes,
+    //    safe retirement math, and multiplayer 32-tracer segment priority & remote visibility.
+    {
+        Tracer extreme({0, 0, 0}, {0, 0, -2000}, {1, 1, 1, 1}, 3);
+        extreme.drag = .09F;
+        expect(extreme.flight_ticks(2000.F) == Tracer::maxLife, "asymptote retirement overflow");
+
+        const auto test_ballistic = [&](Chassis shooterChassis, float dist, int pilotSlot = 0) {
+            game.restart(Chassis::medium);
+            auto &shooter = deploy(1, shooterChassis);
+            auto &target = deploy(2, shooterChassis == Chassis::pilot ? Chassis::pilot
+                                                                      : Chassis::heavy);
+            const bool air = is_aircraft(shooterChassis);
+            const float y = air ? 260.F : .12F;
+            shooter.player.feet = {0.F, y, 0.F};
+            shooter.player.flight.position = shooter.player.feet + Vec3{0, 1.1F, 0};
+            shooter.player.flight.grounded = !air;
+            shooter.player.flight.heading = 0.F;
+            shooter.player.yaw = 0.F;
+            shooter.player.firstPerson = true;
+            if (shooterChassis == Chassis::pilot) {
+                shooter.player.selected = pilotSlot;
+                shooter.player.ammo = pilot_gun(pilotSlot).magazine;
+            }
+            if (shooterChassis == Chassis::goliath) {
+                shooter.player.selected = 0;
+                shooter.player.spin = 12;
+            }
+            target.player.feet = {0.F, y, -dist};
+            target.player.flight.position = target.player.feet + Vec3{0, 1.1F, 0};
+            const float targetH = frame(target.player.chassis).height;
+
+            const auto fire_and_step = [&](bool addCover) {
+                std::optional<birch::SolidBox> blocker;
+                if (addCover)
+                    blocker.emplace(arena.physics(),
+                                    birch::Aabb{{-4.F, y - 2.F, -dist * .5F - 1.F},
+                                                {4.F, y + 12.F, -dist * .5F + 1.F}});
+                const float startHp = target.player.armor;
+                game.exchange(shooter);
+                const float extra = std::max(0.F, dist - Tracer::instantRange);
+                const float dropRate = shooterChassis == Chassis::goliath ? 0.F
+                                       : shooterChassis == Chassis::pilot && pilotSlot != 2
+                                           ? .000018F
+                                           : .000012F;
+                const Vec3 aimPoint =
+                    target.player.feet + Vec3{0, targetH * .5F + dropRate * extra * extra, 0};
+                const Vec3 delta = aimPoint - game.camera().eye;
+                game.player_.yaw = std::atan2(delta.x, -delta.z);
+                game.player_.pitch = std::atan2(delta.y, std::hypot(delta.x, delta.z));
+                if (air) {
+                    game.player_.flight.heading = game.player_.yaw;
+                    game.player_.flight.pitch = game.player_.pitch;
+                }
+                game.fire(0);
+                game.exchange(shooter);
+                for (int t = 0; t < 60 && !game.tracers_.empty(); ++t) {
+                    game.advance_rounds();
+                    game.age_effects();
+                }
+                return startHp - target.player.armor;
+            };
+            expect(fire_and_step(false) > 0.F, "distant ballistic shot missed beyond former cutoff");
+            shooter.player.cooldown = {};
+            if (shooterChassis == Chassis::goliath)
+                shooter.player.spin = 12;
+            expect(fire_and_step(true) == 0.F, "ballistic shot penetrated cover");
+        };
+        test_ballistic(Chassis::pilot, 280.F, 0);
+        test_ballistic(Chassis::pilot, 420.F, 2);
+        test_ballistic(Chassis::light, 320.F);
+        test_ballistic(Chassis::aircraft, 450.F);
+        test_ballistic(Chassis::goliath, 560.F);
+
+        BasinHost mpHost("127.0.0.1");
+        BasinClient shooterClient(arena, mpHost.invite()), observerClient(arena, mpHost.invite());
+        const auto mpStep = [&] {
+            mpHost.pump();
+            mpHost.pump();
+            shooterClient.poll();
+            observerClient.poll();
+        };
+        for (int i = 0; i < 80 && (!shooterClient.ready() || !observerClient.ready()); ++i)
+            mpStep();
+        shooterClient.send({}, int(Chassis::pilot));
+        observerClient.send({}, int(Chassis::pilot));
+        for (int i = 0; i < 12; ++i)
+            mpStep();
+        auto &srv = const_cast<Game &>(mpHost.world());
+        for (int k = 0; k < 36; ++k) {
+            Tracer noise({260.F, 1.F, 260.F}, {265.F, 1.F, 260.F}, {1, 1, 1, 1}, 4);
+            noise.life = 10;
+            srv.tracers_.push_back(noise);
+        }
+        const Vec3 obsFeet = observerClient.view.player().feet;
+        Tracer incoming({obsFeet.x + 2.F, obsFeet.y + 1.5F, obsFeet.z - 600.F},
+                        {obsFeet.x + 2.F, obsFeet.y + 1.5F, obsFeet.z + 80.F}, {1, .5F, .1F, 1},
+                        10, .1F, 4.F);
+        incoming.source = srv.squad_.at(1).entity;
+        incoming.trail = Trail::pilot;
+        incoming.drag = .012F;
+        incoming.drop = 0.F;
+        incoming.age = 23;
+        incoming.previous = incoming.tip();
+        incoming.tail = incoming.previous - Vec3{0, 0, 4.F};
+        incoming.life = 8;
+        srv.tracers_.push_back(incoming);
+        mpHost.pump();
+        mpHost.pump();
+        observerClient.poll();
+        expect(observerClient.privateBytes <= 4096 &&
+                   observerClient.view.tracers().size() == 32 &&
+                   std::ranges::any_of(observerClient.view.tracers(),
+                                       [&](const Tracer &tr) {
+                                           return tr.trail == Trail::pilot &&
+                                                  length(tr.segment().second -
+                                                         (obsFeet + Vec3{2.F, 1.5F, 0.F})) < 35.F;
+                                       }),
+               "remote client missed prioritized long-range travelling tracer segment");
+        std::cout << "PASS bullet travel (>140/215/350/500 m), cover block, asymptote bound and "
+                     "32-tracer segment priority\n";
+    }
+
+    // 3 & 4. Kill feed & Death camera in Domination (direct kill, weapon swap before impact,
+    //        critical/ejection credit, wire replication, camera direction over time, fixed point,
+    //        no replacement-occupant tracking, delayed critical death, skip, ejection, no-attacker).
+    {
+        BasinHost domHost("127.0.0.1", 0, HarborTime::day, true);
+        Arena domClientArena(Arena::Layout::downtown);
+        BasinClient c1(domClientArena, domHost.invite()), c2(domClientArena, domHost.invite());
+        const auto domStep = [&] {
+            domHost.pump();
+            domHost.pump();
+            c1.poll();
+            c2.poll();
+        };
+        for (int i = 0; i < 120 && (!c1.ready() || !c2.ready()); ++i)
+            domStep();
+        expect(c1.ready() && c2.ready(), "Domination killfeed/deathcam clients");
+        c1.send({.loadout = 5});  // AR + Rocket Launcher
+        c2.send({.loadout = 16}); // SMG + Sparrow
+        for (int i = 0; i < 12; ++i)
+            domStep();
+
+        auto &dg = const_cast<Game &>(domHost.world());
+        dg.spawn_actor(1, Chassis::pilot, {-20.F, .12F, 0.F});
+        dg.spawn_actor(2, Chassis::pilot, {20.F, .12F, 0.F});
+        auto &s1 = dg.squad_.at(1);
+        auto &s2 = dg.squad_.at(2);
+        s1.player.selected = 2; // Sniper
+        s1.player.ammo = 4;
+        s1.player.equipTicks = 0;
+        const Vec3 attackerPos = s1.player.feet + Vec3{0, frame(Chassis::pilot).height * .65F, 0};
+        s2.player.yaw = 0.F;
+        dg.exchange(s1);
+        const Vec3 d = (s2.player.feet + Vec3{0, 1.F, 0}) - dg.camera().eye;
+        dg.player_.yaw = std::atan2(d.x, -d.z);
+        dg.player_.pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+        dg.fire(0);
+        dg.exchange(s1);
+        dg.advance_rounds();
+        expect(s2.player.armor <= 0 && dg.match_.feed[0].source == 1 &&
+                   dg.match_.feed[0].victim == 2 && dg.match_.feed[0].weapon == WeaponId::sniper &&
+                   s2.player.killCamTicks == 210 &&
+                   length(s2.player.killCamTarget - attackerPos) < .01F,
+               "direct kill feed weapon or non-Goliath death camera capture");
+
+        dg.exchange(s2);
+        const auto cam0 = dg.camera();
+        const Vec3 dir0 = normalized(cam0.target - cam0.eye);
+        const Vec3 toTarget = normalized(attackerPos - cam0.eye);
+        expect(dot(dir0, toTarget) < .2F, "death camera started already snapped to attacker");
+        dg.exchange(s2);
+        // Move attacker & replace occupant at seat 1.
+        dg.spawn_actor(1, Chassis::pilot, {150.F, .12F, 150.F});
+        for (int k = 0; k < 57; ++k)
+            s2.player.killCamTicks = std::max(0, s2.player.killCamTicks - 1);
+        dg.exchange(s2);
+        const auto camMid = dg.camera();
+        const Vec3 dirMid = normalized(camMid.target - camMid.eye);
+        expect(dot(dirMid, toTarget) > dot(dir0, toTarget) + .3F && dot(dirMid, toTarget) < .98F,
+               "death camera did not ease smoothly at mid-pan");
+        dg.exchange(s2);
+        for (int k = 0; k < 35; ++k)
+            s2.player.killCamTicks = std::max(0, s2.player.killCamTicks - 1);
+        dg.exchange(s2);
+        const auto camEnd = dg.camera();
+        const Vec3 dirEnd = normalized(camEnd.target - camEnd.eye);
+        expect(dot(dirEnd, toTarget) > .999F &&
+                   length(dg.player_.killCamTarget - attackerPos) < .01F,
+               "death camera missed fixed attacker point or followed replacement occupant");
+        dg.exchange(s2);
+
+        domHost.pump();
+        domHost.pump();
+        c1.poll();
+        c2.poll();
+        expect(c1.publicBytes <= 4096 && c1.privateBytes <= 4096 &&
+                   c1.view.match().feed[0].weapon == WeaponId::sniper &&
+                   c2.view.player().killCamTicks > 0,
+               "Domination kill feed / death cam snapshot replication or budget");
+
+        // Weapon swap before delayed projectile impact cannot rewrite the kill.
+        dg.spawn_actor(1, Chassis::pilot, {-30.F, .12F, 0.F});
+        dg.spawn_actor(2, Chassis::pilot, {30.F, .12F, 0.F});
+        s1.player.selected = 5; // Rocket Launcher
+        s1.player.ammo = 1;
+        s1.player.equipTicks = 0;
+        dg.exchange(s1);
+        const Vec3 d2 = (s2.player.feet + Vec3{0, 1.F, 0}) - dg.camera().eye;
+        dg.player_.yaw = std::atan2(d2.x, -d2.z);
+        dg.player_.pitch = std::atan2(d2.y, std::hypot(d2.x, d2.z));
+        dg.fire(0);
+        dg.player_.selected = 1; // Swap to SMG before impact!
+        dg.exchange(s1);
+        for (int t = 0; t < 45 && s2.player.armor > 0; ++t)
+            dg.update_projectiles();
+        expect(s2.player.armor <= 0 && dg.match_.feed[0].weapon == WeaponId::rocketLauncher,
+               "weapon swap before impact rewrote kill feed weapon");
+
+        // Delayed critical death retains disabling attacker's fixed position + single award.
+        dg.match_.roster[2].vehicle = Chassis::medium;
+        dg.spawn_actor(14, Chassis::medium, {10.F, .12F, 0.F});
+        dg.spawn_actor(2, Chassis::pilot, {10.F, .12F, 4.F});
+        dg.board(2);
+        dg.spawn_actor(1, Chassis::pilot, {-40.F, .12F, 0.F});
+        const int killsBefore = dg.match_.roster[1].kills;
+        const int pointsBefore = dg.match_.roster[1].points;
+        const Vec3 disablerPos = s1.player.feet + Vec3{0, frame(Chassis::pilot).height * .65F, 0};
+        dg.exchange(s1);
+        dg.hit_player(s2, 5000.F, ShotKind::laser, true, 0, {1, 0, 0}, WeaponId::chargeRifle);
+        dg.exchange(s1);
+        expect(s2.player.critical == 180 && !s2.player.killCamTicks &&
+                   dg.match_.feed[0].weapon == WeaponId::chargeRifle &&
+                   dg.match_.roster[1].kills == killsBefore + 1 &&
+                   dg.match_.roster[1].points == pointsBefore + 10,
+               "critical disabling hit weapon or single award");
+        dg.spawn_actor(1, Chassis::pilot, {200.F, .12F, 200.F});
+        for (int t = 0; t < 185 && s2.player.armor > 0; ++t)
+            dg.step_control(2);
+        expect(s2.player.armor <= 0 && s2.player.killCamTicks == 210 &&
+                   length(s2.player.killCamTarget - disablerPos) < .01F &&
+                   dg.match_.roster[1].kills == killsBefore + 1 &&
+                   dg.match_.roster[1].points == pointsBefore + 10,
+               "delayed critical death lost disabling attacker position or double-awarded");
+        s2.input.skipCam = true;
+        dg.step_control(2);
+        expect(!s2.player.killCamTicks && dg.match_.roster[2].respawn > 0,
+               "death camera skip or respawn timing broken");
+
+        // Successful ejection gets NO pan; voluntary Goliath bailout under fire preserves captured weapon.
+        dg.match_.roster[2].vehicle = Chassis::goliath;
+        dg.spawn_actor(2, Chassis::pilot, {0.F, .12F, 0.F});
+        dg.board(2);
+        dg.spawn_actor(1, Chassis::pilot, {-20.F, .12F, 0.F});
+        const int killsBeforeEject = dg.match_.roster[1].kills;
+        dg.exchange(s1);
+        dg.hit_player(s2, 155.F, ShotKind::seeker, true, 0, {1, 0, 0}, WeaponId::sparrow);
+        s1.player.selected = 0;
+        dg.exchange(s1);
+        expect(!s2.player.critical && dg.dismount(2, true), "voluntary Goliath ejection");
+        expect(s2.player.armor > 0 && !s2.player.killCamTicks &&
+                   dg.match_.feed[0].weapon == WeaponId::sparrow &&
+                   dg.match_.roster[1].kills == killsBeforeEject + 1,
+               "ejection credit weapon or unwanted death camera pan");
+        std::cout << "PASS kill feed (direct, swap, critical, ejection) and death camera (pan, "
+                     "fixed point, delayed critical, skip, ejection)\n";
+    }
+
+    // 6. Pilot jump kit & gravity: normal jump, boosted jump, ledge drop, grapple release,
+    //    Domination ejection; solo vs multiplayer equality & pure -29 m/s^2 post-boost gravity.
+    {
+        Arena soloArena;
+        const auto run_jump_compare = [&](bool boosted) {
+            Game solo(soloArena, Chassis::pilot);
+            for (int i = 0; i < 6; ++i)
+                solo.step({});
+            const float soloBase = solo.player().feet.y;
+
+            BasinHost mpHost("127.0.0.1");
+            BasinClient mpClient(arena, mpHost.invite());
+            const auto mpStep = [&] {
+                mpHost.pump();
+                mpHost.pump();
+                mpClient.poll();
+            };
+            for (int i = 0; i < 60 && !mpClient.ready(); ++i)
+                mpStep();
+            mpClient.send({}, int(Chassis::pilot));
+            for (int i = 0; i < 12; ++i)
+                mpStep();
+            const float mpBase = mpClient.view.player().feet.y;
+
+            float prevVy = 0.F;
+            for (int t = 1; t <= 90; ++t) {
+                Input in{};
+                if (t == 1 || (boosted && t == 25))
+                    in.jump = true;
+                solo.step(in);
+                mpClient.send(in);
+                mpStep();
+                const auto &sp = solo.player();
+                const auto &np = mpClient.view.player();
+                expect(std::abs((sp.feet.y - soloBase) - (np.feet.y - mpBase)) < .002F &&
+                           std::abs(sp.velocity.y - np.velocity.y) < .005F,
+                       "solo vs multiplayer pilot vertical mismatch");
+                if (boosted && t >= 26 && t <= 34)
+                    expect(std::abs((sp.velocity.y - prevVy) / stepSeconds + 14.5F) < .1F,
+                           "gravity did not act during pilot brief boost");
+                if (boosted && t >= 35 && sp.airborne && prevVy != 0.F && sp.feet.y > soloBase + .5F)
+                    expect(std::abs((sp.velocity.y - prevVy) / stepSeconds + 29.F) < .1F,
+                           "post-boost pilot acceleration deviated from -29 m/s^2");
+                if (!boosted && t >= 23 && sp.airborne && sp.feet.y > soloBase + .5F)
+                    expect(std::abs((sp.velocity.y - prevVy) / stepSeconds + 29.F) < .1F,
+                           "normal jump descent deviated from -29 m/s^2");
+                prevVy = sp.velocity.y;
+            }
+        };
+        run_jump_compare(false);
+        run_jump_compare(true);
+
+        {
+            birch::SolidBox ledge(soloArena.physics(), {{-3.F, 11.F, 19.F}, {3.F, 12.F, 25.F}});
+            Game g(soloArena, Chassis::pilot);
+            g.reset_player(Chassis::pilot, {0.F, 12.05F, 22.F});
+            for (int i = 0; i < 10; ++i)
+                g.step({});
+            int dropTick = -1, checked = 0;
+            float prevVy = 0.F;
+            bool prevAir = false;
+            for (int t = 1; t <= 120; ++t) {
+                g.step({.forward = 1.F, .sprint = true});
+                const auto &p = g.player();
+                if (dropTick < 0 && p.airborne)
+                    dropTick = t;
+                if (dropTick >= 0 && t > dropTick + 3 && prevAir && p.airborne && p.feet.y > 1.F) {
+                    expect(std::abs((p.velocity.y - prevVy) / stepSeconds + 29.F) < .1F,
+                           "ledge drop received passive jet assistance");
+                    ++checked;
+                }
+                if (dropTick >= 0 && !p.airborne)
+                    break;
+                prevVy = p.velocity.y;
+                prevAir = p.airborne;
+            }
+            expect(checked >= 35, "ledge drop did not sample free fall");
+        }
+
+        {
+            Game g(soloArena, Chassis::pilot);
+            g.start_gauntlet();
+            const auto delta = course::anchors.front() - g.camera().eye;
+            g.step({.yawDelta = g.player().yaw - std::atan2(delta.x, -delta.z),
+                    .pitchDelta =
+                        std::atan2(delta.y, std::hypot(delta.x, delta.z)) - g.player().pitch,
+                    .grapple = true});
+            for (int i = 0; i < 18; ++i)
+                g.step({.forward = 1.F});
+            g.step({.grapple = true});
+            float prevVy = g.player().velocity.y;
+            int checked = 0;
+            for (int t = 0; t < 60 && g.player().airborne; ++t) {
+                g.step({});
+                if (g.player().airborne && g.player().feet.y > .6F) {
+                    expect(std::abs((g.player().velocity.y - prevVy) / stepSeconds + 29.F) < .1F,
+                           "grapple release received passive jet assistance");
+                    ++checked;
+                }
+                prevVy = g.player().velocity.y;
+            }
+            expect(checked >= 20, "grapple release did not sample ballistic descent");
+        }
+
+        {
+            Arena domArena(Arena::Layout::downtownHost);
+            Game g(domArena, Chassis::pilot);
+            g.start_match();
+            g.match_.roster[1].human = g.match_.roster[1].ready = true;
+            g.match_.roster[1].vehicle = Chassis::medium;
+            g.spawn_actor(13, Chassis::medium, {0, .12F, 0});
+            g.board(1);
+            auto &slot = g.squad_.at(1);
+            slot.player.critical = 180;
+            slot.input.eject = true;
+            g.step_domination();
+            float prevVy = slot.player.velocity.y;
+            int checked = 0;
+            for (int t = 0; t < 130 && slot.player.airborne; ++t) {
+                slot.input = {};
+                g.step_domination();
+                if (slot.player.airborne && slot.player.feet.y > 1.F) {
+                    expect(std::abs((slot.player.velocity.y - prevVy) / stepSeconds + 29.F) < .15F,
+                           "ejection received passive jet assistance");
+                    ++checked;
+                }
+                prevVy = slot.player.velocity.y;
+            }
+            expect(checked >= 90, "ejection did not sample full rise and descent");
+        }
+        // Goliath 400 m ejection free fall past -100 m/s: air-jump and grapple must not throw!
+        {
+            Arena domArena(Arena::Layout::downtownHost);
+            Game g(domArena, Chassis::pilot);
+            g.start_match();
+            g.match_.roster[1].human = g.match_.roster[1].ready = true;
+            g.match_.roster[1].vehicle = Chassis::goliath;
+            g.spawn_actor(1, Chassis::pilot, {0, .12F, 0});
+            g.board(1);
+            auto &slot = g.squad_.at(1);
+            expect(g.dismount(1, true) && slot.player.feet.y > 395.F, "high Goliath eject");
+            for (int t = 0; t < 290 && slot.player.velocity.y > -105.F; ++t) {
+                slot.input = {};
+                g.step_domination();
+            }
+            expect(slot.player.airborne && slot.player.velocity.y <= -105.F,
+                   "pilot did not exceed 100 m/s downward speed after 400 m Goliath eject");
+            slot.input = {.jump = true};
+            g.step_domination();
+            expect(slot.player.velocity.y > 0.F, "high-speed air-jump failed to arrest fall");
+        }
+        std::cout << "PASS pilot jump kit & gravity (normal, boost, ledge, grapple, eject; solo == "
+                     "MP)\n";
+    }
+
     multiplayer(arena);
     return true;
 }

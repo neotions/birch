@@ -18,7 +18,8 @@ void write_match(Writer &w, const Match &m, int local,
         w.word(f.owner + 1 + 4 * int(f.contested));
     }
     for (auto &event : m.feed) {
-        w.word(event.source | event.victim << 8 | event.value << 16);
+        w.word(unsigned(event.source) | unsigned(event.victim) << 8 | unsigned(event.value) << 16 |
+               unsigned(event.weapon) << 24);
         w.word(event.tick);
     }
     for (int id = 1; id <= 12; ++id) {
@@ -68,8 +69,12 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     }
     for (auto &e : m.feed) {
         const auto bits = r.word();
-        e = {int(bits & 255), int(bits >> 8 & 255), int(bits >> 16), int(r.word(INT_MAX))};
-        Reader::require(e.source <= 40 && e.victim <= 40 && e.value <= 10);
+        const unsigned weapon = bits >> 24;
+        Reader::require(weapon < weaponCount);
+        e = {int(bits & 255), int((bits >> 8) & 255), int((bits >> 16) & 255),
+             int(r.word(INT_MAX)), static_cast<WeaponId>(weapon)};
+        Reader::require(e.source <= 40 && e.victim <= 40 && e.value <= 10 &&
+                        (e.source ? e.victim > 0 : !e.victim && !e.value && !e.tick && !weapon));
     }
     int critical = 0;
     for (int id = 1; id <= 12; ++id) {

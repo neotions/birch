@@ -332,7 +332,7 @@ void pilot_chain(Arena &arena) {
     auto latch = aim(game, game.camera().eye + Vec3{0, -1.5F, -22});
     latch.grapple = true;
     game.step(latch);
-    for (int i = 1; i < 23; ++i)
+    for (int i = 1; i < 33; ++i)
         game.step({.forward = 1, .right = i < 7 ? .5F : 0.F});
     const auto &p = game.player();
     require(p.hook.active && -p.velocity.z > 14.F, "missing swing");
@@ -438,9 +438,6 @@ void motion(Arena &arena) {
             if (p.airborne) {
                 approach = -p.velocity.y;
                 down = std::max(down, approach);
-                if (pilot && n == apex + 30)
-                    require(peak - p.feet.y < .65F && approach > 1.F && approach < 2.2F,
-                            "pilot jet descent at half a second");
             }
             if (n > apex && peak > 1.F && !p.airborne) {
                 landed = n;
@@ -450,13 +447,14 @@ void motion(Arena &arena) {
         std::cout << spec.name << " peak " << peak << " m, descent ticks " << (landed - apex)
                   << ", fastest fall " << down << " m/s, approach " << approach << " m/s\n";
         if (pilot)
-            require(landed - apex >= 80 && landed - apex <= 94 && down > 4.F && down < 5.F &&
-                        approach > 2.F && approach < 3.1F && !run.player().traversal.glideTicks,
-                    "pilot jet glide or landing flare");
-        else
+            require(landed - apex >= 28 && landed - apex <= 34 && down > 13.F &&
+                        approach > 13.F && !run.player().traversal.glideTicks,
+                    "pilot boosted jump descent or unassisted gravity");
+        else {
             require(peak > 5.F && peak < 8.5F && landed < 175, "walker jet height or hang time");
-        require(landed - apex >= 55 && down <= (pilot ? 7.55F : 10.55F),
-                "uncontrolled fall or no touchdown");
+            require(landed - apex >= 55 && down <= 10.55F,
+                    "uncontrolled walker fall or no touchdown");
+        }
         for (int n = 0; n < 60; ++n)
             run.step({});
         require(!run.player().airborne && run.player().jetFuel == Player::jetCapacity,
@@ -774,9 +772,8 @@ Input combat_replay_input(const Game &game, const Arena &arena) {
         if (p.chassis == Chassis::pilot) {
             in.weapon = antiTitan ? chargeRifleSlot : 0;
             // Stay mobile while charging the anti-Titan shot.
-            // Reverse every 50 ticks so the pilot changes direction mid-glide.
             in.sprint = true;
-            in.right = game.tick() % 100 < 50 ? 1.F : -1.F;
+            in.right = game.tick() % 64 < 32 ? 1.F : -1.F;
             in.jump = !p.airborne || (!p.traversal.airJumpUsed && p.velocity.y < 1.F);
         }
         in.fire = true;
@@ -1504,21 +1501,21 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
             "Basin third person inherited the pilot optic");
     std::cout << "PASS network pilot ADS, four equipped sights and third-person zoom\n";
     const auto pad = view.player().feet;
-    for (int t = 0; t < 150; ++t) {
+    for (int t = 0; t < 110; ++t) {
         first.send({.jump = t == 0 || t == 24});
         step();
-        if (t == 101)
-            require(view.player().airborne && view.player().feet.y > pad.y + 1.F &&
+        if (t == 45)
+            require(view.player().airborne && view.player().feet.y > pad.y + 3.F &&
                         std::ranges::any_of(clients[1]->view.allies(),
                                             [&](const auto &pair) {
                                                 return length(pair.second.feet -
                                                               view.player().feet) < .3F;
                                             }),
-                    "missing local or remote pilot glide");
+                    "missing local or remote pilot air boost");
     }
     require(!view.player().airborne && view.player().jetFuel == Player::jetCapacity,
             "network pilot did not land and recharge");
-    std::cout << "PASS replicated jet glide, landing and recharge\n";
+    std::cout << "PASS replicated pilot air boost, ballistic landing and recharge\n";
     bool caught = false;
     for (int t = 0; t < 120 && !caught; ++t) {
         first.send({.forward = 1, .jump = t == 25, .sprint = true, .slideHeld = t >= 36});

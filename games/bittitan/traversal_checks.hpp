@@ -41,11 +41,13 @@ void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick, std::ostream
             }
             fallSpeed = std::max(fallSpeed, -p.velocity.y);
         }
-        // Same launch and apex, with a controlled descent on either jump.
+        // Ballistic normal jump and brief second-jump boost under full post-boost gravity.
         const int descent = air - top;
-        if (!air || launch < 9.9F || fallSpeed > 7.55F || game.player().traversal.glideTicks ||
-            (jumps == 1 && (descent < 40 || descent > 52 || apex - base < 1.89F)) ||
-            (jumps == 2 && (descent < 80 || descent > 94 || std::abs(apex - base - 3.64F) > .05F)))
+        if (!air || launch < 9.9F || game.player().traversal.glideTicks ||
+            (jumps == 1 &&
+             (descent < 20 || descent > 25 || apex - base < 1.89F || fallSpeed < 9.5F)) ||
+            (jumps == 2 && (descent < 28 || descent > 34 || std::abs(apex - base - 3.57F) > .10F ||
+                            fallSpeed < 13.F)))
             throw std::runtime_error("Gauntlet flat jump");
         std::cout << "GAUNTLET " << jumps << " jump: launch " << launch << " m/s, apex "
                   << apex - base << " m at " << top << " ticks, descent " << air - top
@@ -177,7 +179,7 @@ void measure_gauntlet(Game &game, SendKey send, Tap tap, Tick tick, std::ostream
                         float raised = game.player().velocity.y;
                         tap(SDL_SCANCODE_SPACE);
                         tick();
-                        if (!game.player().traversal.airJumpUsed || raised < 9 ||
+                        if (!game.player().traversal.airJumpUsed || raised < 7.5F ||
                             game.player().velocity.y >= raised)
                             throw std::runtime_error("restored charge consumption");
                         success = true;

@@ -32,6 +32,7 @@ void BasinHost::check_snapshot(Arena &arena) {
         p.shieldTicks = 90;
         p.killerName = label;
         p.killGun = 2;
+        p.killWeapon = WeaponId::colossus;
         p.killCamTicks = 210;
         p.targetCount = 3;
         p.targets.back() = {-100, 20, 42};
@@ -94,7 +95,8 @@ void BasinHost::check_snapshot(Arena &arena) {
         v.projectiles().at(0).effect != ShotKind::colossus || p.chassis != Chassis::goliath ||
         p.selected != 2 || !p.nightVision || p.warning != 2 || p.flare_charges() != 0 ||
         p.targetCount != 3 || p.targets.back().z != 42 || p.killerName.size() != maxName ||
-        !p.killCamTicks || p.killGun != 2 || v.allies().size() != partySize - 1 ||
+        !p.killCamTicks || p.killGun != 2 || p.killWeapon != WeaponId::colossus ||
+        v.allies().size() != partySize - 1 ||
         v.allies().begin()->second.chassis != Chassis::lynx)
         throw std::runtime_error("Airspace snapshot failed to round-trip");
     auto reject = [&](GameSnapshotWire bad) {
@@ -108,6 +110,9 @@ void BasinHost::check_snapshot(Arena &arena) {
     auto duplicate = snap;
     duplicate.publicPayload[duplicate.publicPayload.size() - droneBytes] = std::byte{0};
     reject(std::move(duplicate));
+    auto badProtocol = snap;
+    badProtocol.publicPayload[0] = std::byte{0x22}; // 0.10.2 protocol word must be rejected
+    reject(std::move(badProtocol));
     snap.privatePayload.pop_back();
     reject(std::move(snap));
     g.tick_ += DamageBearing::lifetime;

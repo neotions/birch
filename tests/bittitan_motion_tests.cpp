@@ -29,16 +29,29 @@ void landing_intent() {
 
 void swing_and_recharge() {
     Hook hook;
+    require(Hook::recharge == 300 && Hook::capacity == 600, "5-second grapple recharge");
     require(hook.charges() == 2, "fresh grapple");
     hook.latch({0, 12, 0}, 12, 1);
+    require(hook.charges() == 1 && hook.cooldown == 300, "first grapple spend");
     hook.cooldown -= 96;
-    require(hook.charges() == 1, "grapple unavailable during first recharge");
+    require(hook.charges() == 1 && hook.cooldown == 204,
+            "grapple unavailable during first recharge");
     hook.latch({15, 0, 0}, 15, 97);
-    require(hook.charges() == 0 && hook.cooldown == 204, "grapple recharge restarted");
-    hook.cooldown -= 54;
-    require(hook.charges() == 1, "first charge not restored");
-    hook.cooldown -= 150;
-    require(hook.charges() == 2, "second charge not restored");
+    require(hook.charges() == 0 && hook.cooldown == 504, "grapple recharge restarted");
+    // Cooldown display uses (cooldown - recharge) when empty and (capacity - cooldown) / capacity.
+    require(hook.cooldown - Hook::recharge == 204, "grapple cooldown readout");
+    hook.active = 0;
+    hook.latch({20, 0, 0}, 20, 98);
+    require(!hook.active && hook.charges() == 0 && hook.cooldown == 504,
+            "third grapple latch accepted while empty");
+    hook.cooldown -= 203;
+    require(hook.charges() == 0 && hook.cooldown == 301, "first charge restored early");
+    hook.cooldown -= 1;
+    require(hook.charges() == 1 && hook.cooldown == 300, "first charge not restored at boundary");
+    hook.cooldown -= 299;
+    require(hook.charges() == 1 && hook.cooldown == 1, "second charge restored early");
+    hook.cooldown -= 1;
+    require(hook.charges() == 2 && hook.cooldown == 0, "second charge not restored at boundary");
 
     const Vec3 v{22, -6, 0};
     const auto taut = pilot::tether_velocity(v, {}, {0, 1, 0}, 0);

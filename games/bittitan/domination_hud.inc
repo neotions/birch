@@ -121,7 +121,10 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
     float y = 85;
     for (const auto &kill : m.feed)
         if (kill.source && g.tick() - kill.tick < 225) {
-            const auto text = who(kill.source) + "  >  " + who(kill.victim);
+            const auto gun = weapon_name(kill.weapon);
+            const auto text = gun.empty() ? who(kill.source) + "  >  " + who(kill.victim)
+                                          : who(kill.source) + "  [" + std::string(gun) + "]  " +
+                                                who(kill.victim);
             const float width = d.text_width(text, 1.42F);
             birch::ui::hud_card(d, w - 31 - width, y - 4, width + 16, 20);
             caption(d, w - 23 - width, y, text, 1.42F,

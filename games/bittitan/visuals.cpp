@@ -1833,9 +1833,14 @@ void result(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
         centered(d, cx, top + 14, title, 3.35F, red);
         std::string reason = p.crashed ? "Collision" : "Hull destroyed by enemy fire";
         if (!p.crashed && (p.killCamTicks || !p.killerName.empty())) {
-            reason = p.killerName.empty() ? "Goliath" : p.killerName;
+            const auto gun = weapon_name(p.killWeapon);
+            const bool gunship = p.killWeapon == WeaponId::none ||
+                                 p.killWeapon == WeaponId::rattler ||
+                                 p.killWeapon == WeaponId::hammer ||
+                                 p.killWeapon == WeaponId::colossus;
+            reason = p.killerName.empty() ? (gunship ? "Goliath" : "Enemy") : p.killerName;
             reason += "    /    ";
-            reason += gunship_gun(p.killGun).name;
+            reason += gun.empty() ? gunship_gun(p.killGun).name : gun;
         }
         centered(d, cx, top + 54, reason, 1.94F, paper);
         if (p.wreckTicks) {
@@ -1853,10 +1858,17 @@ void result(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
     }
     if (g.phase() == Phase::defeat && g.player().killCamTicks) {
         const auto &p = g.player();
-        const auto name = p.killerName.empty() ? "Goliath" : "Goliath    /    " + p.killerName;
+        const auto gun = weapon_name(p.killWeapon);
+        const bool gunship = p.killWeapon == WeaponId::none ||
+                             p.killWeapon == WeaponId::rattler ||
+                             p.killWeapon == WeaponId::hammer ||
+                             p.killWeapon == WeaponId::colossus;
+        const auto name = gunship ? (p.killerName.empty() ? "Goliath"
+                                                          : "Goliath    /    " + p.killerName)
+                                  : (p.killerName.empty() ? "Enemy" : p.killerName);
         birch::ui::hud_card(d, w * .5F - 225, h - 105, 450, 82);
         centered(d, w * .5F, h - 95, name, 2.35F, signal[5]);
-        centered(d, w * .5F, h - 67, gunship_gun(p.killGun).name, 1.72F, paper);
+        centered(d, w * .5F, h - 67, gun.empty() ? gunship_gun(p.killGun).name : gun, 1.72F, paper);
         centered(d, w * .5F, h - 45, keys.rise + "   Skip      " + keys.reload + "   Redeploy",
                  1.55F, muted);
         return;

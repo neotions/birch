@@ -76,12 +76,48 @@ enum class ShotKind {
     orbit,
     laser
 };
+enum class WeaponId : std::uint8_t {
+    none = 0,
+    ar,
+    smg,
+    sniper,
+    lmg,
+    dmr,
+    rocketLauncher,
+    sparrow,
+    heavyAr,
+    chargeRifle,
+    pinCarbine,
+    forkArc,
+    glassFan,
+    leechLance,
+    rivetDriver,
+    fuseRocket,
+    arcSnare,
+    repulsor,
+    slagCannon,
+    splinterBank,
+    cinderTorpedo,
+    faultHammer,
+    sunboltGun,
+    missile,
+    rattler,
+    hammer,
+    colossus,
+    longbow,
+    skybreaker,
+    count
+};
+inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
+std::string_view weapon_name(WeaponId id);
+
 struct Weapon {
     std::string_view name;
     ShotKind kind;
     Color color;
     int cooldownTicks;
     float damage, radius;
+    WeaponId id{WeaponId::none};
 };
 enum class PilotSight { none, reflex, irons, scope, prism, marksman, launcher };
 struct PilotRecoil {
@@ -145,7 +181,7 @@ struct PilotMotion {
     }
 };
 struct Hook {
-    static constexpr int recharge = 150, maxTicks = 90;
+    static constexpr int recharge = 300, maxTicks = 90;
     Vec3 anchor{};
     // Debt in ticks. A second latch never restarts the first recharge.
     using Pool = birch::Recharge<2, recharge>;
@@ -230,6 +266,7 @@ struct Player {
     int actor{}, critical{};
     birch::EntityHandle lastAttacker{};
     int attackedAt{};
+    WeaponId lastAttackWeapon{WeaponId::none};
     bool friendly(const Player &other) const {
         return actor && other.actor &&
                DominationMatch::team(actor) == DominationMatch::team(other.actor);
@@ -249,6 +286,7 @@ struct Player {
     Vec3 orbitCenter{};
     int orbitBlocked{};
     int killCamTicks{}, killGun{};
+    WeaponId killWeapon{WeaponId::none};
     static constexpr int wreckDuration = 90, airHitDuration = 30;
     int wreckTicks{}, lastDamage{};
     bool crashed{}, collisionWarning{};
@@ -338,6 +376,7 @@ struct Projectile {
     birch::EntityHandle source{};
     birch::EntityHandle target{};
     ShotKind effect{ShotKind::rocket};
+    WeaponId weapon{WeaponId::none};
 };
 // One kill event, independent of the retired actor. All views replay its
 // animation from the same age, chassis and seed.
@@ -383,10 +422,20 @@ struct Tracer {
     bool lead{};
     float width{}, speed{}, span{};
     static constexpr float instantRange = 60.F;
+    static constexpr int maxLife = 120;
     static constexpr float speed_for(int signature) {
         return 10.F * (1.75F + float(signature) * .12F);
     }
     float drag{.09F}, drop{.00022F};
+    int flight_ticks(float range) const {
+        const float extra = std::max(0.F, range - instantRange);
+        if (extra <= 0.F)
+            return 1;
+        const float denom = speed - drag * extra;
+        if (denom <= .001F)
+            return maxLife;
+        return std::clamp(1 + static_cast<int>(std::ceil(extra / denom)), 1, maxLife);
+    }
     bool long_trail() const {
         return span > 1.2F;
     }
@@ -579,7 +628,7 @@ class Game {
     void step_control(int id);
     void board(int id);
     bool dismount(int id, bool eject);
-    void grant_points(int id, int victim, int value);
+    void grant_points(int id, int victim, int value, WeaponId weapon = WeaponId::none);
     const Player *bot_target(int id, Vec3 eye);
     Input bot_input(int id);
     void capture_flags();
@@ -644,7 +693,7 @@ class Game {
                                         std::span<const birch::EntityHandle> pierced = {}) const;
     void award(int points);
     void hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
-                    unsigned region = 0, Vec3 incoming = {});
+                    unsigned region = 0, Vec3 incoming = {}, WeaponId weapon = WeaponId::none);
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);
