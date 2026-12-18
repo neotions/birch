@@ -36,15 +36,16 @@ Vec3 locust_route(int slot, int tick, bool scattering, bool downtown) {
     const int member = (slot - Drone::hornets) % Drone::swarmSize;
     const float offset = float(member) * (2.F * std::numbers::pi_v<float> / Drone::swarmSize);
     if (downtown) {
-        // Mirror the two flocks along the open boulevard from each approach
-        // to the park. Keep low enough to be seen from street level.
+        // Mirror the two flocks along the open central approaches between each
+        // staging depot and the Exchange plazas, following local terrace grade.
         const float side = flock ? 1.F : -1.F;
         constexpr int period = 76 * 60;
         const float t = (tick % period) * (2.F * std::numbers::pi_v<float> / period);
         const float spread = scattering ? 11.F : 5.F;
-        return {side * (117.F + 106.F * std::cos(t) + spread * std::cos(offset + t * 3)),
-                11.F + 2.5F * std::sin(offset * 2 + t * 5),
-                side * (3.F * std::sin(t * 4) + spread * std::sin(offset + t * 3))};
+        const float rx = side * (162.F + 88.F * std::cos(t) + spread * std::cos(offset + t * 3));
+        const float rz = side * (3.F * std::sin(t * 4) + spread * std::sin(offset + t * 3));
+        return {rx, Arena::downtown_ground(rx, rz) + 13.5F + 2.2F * std::sin(offset * 2 + t * 5),
+                rz};
     }
     // Harbor has a travelling ribbon, a warning ring and a short perch at Metro.
     const int phase = swarm_phase(flock, tick, locustPeriod);

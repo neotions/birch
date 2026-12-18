@@ -5,10 +5,15 @@ void check_titan_kits() {
     Arena arena(Arena::Layout::downtownHost);
     Game game(arena);
     auto &p = game.player_;
+    // Use the open Market Quarter lane so the strike and its targets share the same ground.
+    constexpr float laneZ = DominationMatch::spacing;
+    const auto lane = [](float x, float lift = .12F) {
+        return Vec3{x, Arena::downtown_ground(x, laneZ) + lift, laneZ};
+    };
     const auto deploy = [&](Chassis chassis) {
         game.restart(chassis);
         game.match_ = {};
-        game.reset_player(chassis, {-35, .12F, 0});
+        game.reset_player(chassis, lane(-35));
         p.actor = 1;
         p.pitch = 0;
         p.yaw = p.hullYaw = std::numbers::pi_v<float> / 2;
@@ -103,7 +108,7 @@ void check_titan_kits() {
             "Escalation survived destruction");
 
     deploy(Chassis::medium);
-    game.spawn_actor(2, Chassis::light, {-15, .12F, 0});
+    game.spawn_actor(2, Chassis::light, lane(-15));
     auto &victim = game.squad_.at(2);
     p.firstPerson = true;
     game.hurt(victim.entity, 600, 0, {});
@@ -166,8 +171,8 @@ void check_titan_kits() {
                 p.flareDebt == 600 && !p.coreCharge && !p.cloakTicks,
             "Dart bomb, flares or Core");
     fire(60, 5, 60);
-    game.spawn_actor(2, Chassis::heavy, {-15, .12F, 0});
-    game.add_field(FieldKind::napalm, {-29, .25F, 0});
+    game.spawn_actor(2, Chassis::heavy, lane(-15));
+    game.add_field(FieldKind::napalm, lane(-29, .25F));
     for (int second = 1; second <= 10; ++second) {
         game.tick_ += 60;
         game.update_fields();
@@ -196,7 +201,7 @@ void check_titan_kits() {
         tick({.cancelStrike = true});
         require(!p.targeting && p.core_ready(), "cancelled strike spent Core");
         tick({.core = true});
-        tick({.confirmStrike = true, .strikeX = -15, .strikeZ = 0});
+        tick({.confirmStrike = true, .strikeX = -15, .strikeZ = laneZ});
         require(!p.targeting && !p.coreCharge && game.effects_.size() == 1,
                 "valid strike did not commit");
         if (type == Chassis::heavy) {
@@ -207,9 +212,9 @@ void check_titan_kits() {
         return game.effects_.front().start;
     };
     const int warning = strike(Chassis::heavy);
-    game.spawn_actor(2, Chassis::heavy, {-10, .12F, 0});
-    game.spawn_actor(3, Chassis::pilot, {-25, .12F, 0});
-    game.spawn_actor(4, Chassis::medium, {40, .12F, 0});
+    game.spawn_actor(2, Chassis::heavy, lane(-10));
+    game.spawn_actor(3, Chassis::pilot, lane(-25));
+    game.spawn_actor(4, Chassis::medium, lane(40));
     const auto hp = [&](int id) { return game.squad_.at(id).player.armor; };
     game.tick_ = warning + 479;
     game.update_fields();
@@ -218,7 +223,7 @@ void check_titan_kits() {
     game.update_fields();
     require(!hp(1) && !hp(2) && !game.squad_.at(2).player.critical && hp(3) == 100 && hp(4) == 3000,
             "TACTICAL NUKE lethality, emergency bypass, ally exemption or radius");
-    game.spawn_actor(2, Chassis::heavy, {-10, .12F, 0});
+    game.spawn_actor(2, Chassis::heavy, lane(-10));
     for (int second = 1; second <= 120; ++second) {
         game.tick_ += 60;
         game.update_fields();

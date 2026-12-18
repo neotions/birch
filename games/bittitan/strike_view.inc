@@ -85,7 +85,7 @@ void strike_view(const Game &g, birch::CameraView &view, DrawList &ui, int width
                 strike_footprint(ui, {at->x, at->y, 0}, focal / at->z, field.kind,
                                  g.tick() - field.start);
     if (g.domination())
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < DominationMatch::flagCount; ++i)
             if (const auto flag = project(DominationMatch::flag(i)))
                 ring({flag->x, flag->y, 0}, 8 * scale, team_color(g.match().flags[i].owner));
     if (const auto here = project(p.feet)) {

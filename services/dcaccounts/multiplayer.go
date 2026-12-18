@@ -50,7 +50,7 @@ func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string, d
 	limit := playerLimit
 	if len(dom) > 0 && dom[0] && !persistentCharacters {
 		request = "DOM STATUS\n"
-		limit = 12
+		limit = dominationLimit
 	}
 	offline := "OFFLINE " + cfg.Address
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)

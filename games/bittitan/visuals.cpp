@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <initializer_list>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -34,16 +35,18 @@ constexpr std::array<Color, deploymentCount> paint{{{.24F, .32F, .32F, 1},
                                                     iron,
                                                     iron,
                                                     iron,
-                                                    {.33F, .27F, .43F, 1}}};
+                                                    {.33F, .27F, .43F, 1},
+                                                    {.51F, .18F, .115F, 1}}};
 constexpr std::array<Color, deploymentCount> signal{{{.44F, .96F, .86F, 1},
                                                      {1.F, .74F, .37F, 1},
                                                      {.99F, .58F, .46F, 1},
                                                      {.35F, .85F, 1, 1},
                                                      {.86F, .96F, .42F, 1},
                                                      {1, .71F, .29F, 1},
-                                                     {.76F, .55F, 1, 1}}};
+                                                     {.76F, .55F, 1, 1},
+                                                     {1.F, .68F, .14F, 1}}};
 constexpr std::array<std::string_view, deploymentCount> weight{
-    "Light", "Medium", "Heavy", "Fighter", "Infantry", "Gunship", "Sniper"};
+    "Light", "Medium", "Heavy", "Fighter", "Infantry", "Gunship", "Sniper", "Heavy"};
 
 std::size_t index(Chassis c) {
     return static_cast<std::size_t>(c);
@@ -205,14 +208,59 @@ void lynx_body(DrawList &d, float recoil, float pitch) {
     brick(d, {-.82F, 2.84F, -1.87F + recoil}, {.09F, .085F, 2.25F}, stripe, true);
     pitch_parts(d, first, {-.82F, 2.84F, 0}, pitch);
 }
+float rotor_angle(const Player *pilot, int tick) {
+    if (!pilot || !pilot->muzzleFlash)
+        return 0;
+    return float(tick % 60) * (pilot->infinite_belt() ? .418879F : .20944F);
+}
+
+void ares_body(DrawList &d, float pitch, const Player *pilot, int tick) {
+    const Color hull = paint[index(Chassis::ares)], trim = signal[index(Chassis::ares)];
+    const Color light = pilot && pilot->ares.overshield > 0 ? shieldInk : trim;
+    brick(d, {0, 1.83F, 0}, {1.34F, .66F, 1.15F}, iron);
+    brick(d, {0, 2.44F, 0}, {1.57F, 1.12F, 1.51F}, hull);
+    brick(d, {0, 2.87F, -.29F}, {1.04F, .72F, 1.19F}, rubber);
+    brick(d, {0, 2.92F, -.90F}, {.88F, .17F, .08F}, light, true);
+    brick(d, {0, 3.21F, -.27F}, {1.23F, .21F, 1.46F}, hull);
+    for (float s : {-1.F, 1.F}) {
+        brick(d, {s * .91F, 2.84F, .07F}, {.71F, .84F, 1.37F}, hull);
+        brick(d, {s * .94F, 3.25F, .12F}, {.75F, .13F, 1.41F}, steel);
+        brick(d, {s * .93F, 2.76F, -.65F}, {.61F, .15F, .08F}, light, true);
+        brick(d, {s * .53F, 2.24F, -.81F}, {.42F, .56F, .18F}, iron);
+        for (int i = 0; i < 3; ++i)
+            brick(d, {s * .52F, 2.11F + i * .14F, -.92F}, {.31F, .06F, .06F}, steel);
+        brick(d, {s * .48F, 2.45F, .9F}, {.64F, 1.26F, .48F}, iron);
+        for (int i = 0; i < 5; ++i)
+            brick(d, {s * .48F, 2.08F + .19F * i, 1.15F}, {.48F, .08F, .06F}, light, true);
+    }
+    // Feed box, linked brass belt and a six-barrel rotor on the right arm.
+    const auto first = d.vertices.size();
+    brick(d, {-1.06F, 2.2F, -.13F}, {.85F, .74F, 1.34F}, iron);
+    brick(d, {-1.46F, 2.2F, .17F}, {.42F, .84F, .86F}, hull);
+    for (int i = 0; i < 6; ++i)
+        brick(d, {-1.56F + .085F * i, 2.46F, -.29F}, {.068F, .25F, .13F}, trim);
+    for (int i = 0; i < 6; ++i) {
+        const float angle = rotor_angle(pilot, tick) + i * 1.047198F;
+        const float x = -1.06F + .245F * std::cos(angle), y = 2.20F + .245F * std::sin(angle);
+        brick(d, {x, y, -1.65F}, {.15F, .15F, 1.91F}, steel);
+        brick(d, {x, y, -2.61F}, {.10F, .10F, .03F}, rubber);
+    }
+    for (float v : {-.85F, -1.43F, -2.38F})
+        brick(d, {-1.06F, 2.2F, v}, {.73F, .73F, .15F}, v == -1.43F ? hull : iron);
+    pitch_parts(d, first, {-1.06F, 2.2F, 0}, pitch);
+}
+
 void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, float recoil,
           float pitch = 0, float brace = 0, bool enemy = false, float turretYaw = 0,
-          float guard = 0, bool leftBarrel = false, bool defender = false) {
+          float guard = 0, bool leftBarrel = false, bool defender = false,
+          const Player *pilot = nullptr, int tick = 0) {
     const auto i0 = d.vertices.size();
     const float scale = frame(c).height / 3.33F;
     const float lean = pose.lean * std::max(0.F, std::cos(turretYaw));
     pitch -= lean;
-    if (c == Chassis::light)
+    if (c == Chassis::ares)
+        ares_body(d, pitch, pilot, tick);
+    else if (c == Chassis::light)
         vector_body(d, recoil, pitch, !defender, leftBarrel);
     else if (c == Chassis::medium)
         orion_body(d, recoil, pitch);
@@ -277,6 +325,19 @@ void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, 
     if (std::abs(turretYaw) > .0001F)
         transform(d, i0, {}, turretYaw, {1, 1, 1});
     const bool four = c == Chassis::heavy;
+    if (c == Chassis::ares && pilot && (pilot->ares.deployed || pilot->ares.transition)) {
+        const float t = float(pilot->ares.transition) / AresKit::transitionDuration;
+        const float extension = pilot->ares.deployed ? 1.F - t : t;
+        for (float side : {-1.F, 1.F}) {
+            for (float end : {-1.F, 1.F}) {
+                const Vec3 shoe{side * (.52F + extension * .44F), 1.27F - extension * 1.17F,
+                                end * (.35F + .59F * extension)};
+                strut(d, {side * .47F, 1.64F, end * .26F}, shoe, .21F, .24F, steel);
+                brick(d, shoe, {.48F, .20F, .63F}, rubber);
+                brick(d, shoe + Vec3{0, .13F, 0}, {.44F, .11F, .51F}, signal[index(c)]);
+            }
+        }
+    }
     for (int i = 0; i < (four ? 4 : 2); ++i) {
         const float x = (i % 2 ? 1.F : -1.F) * (four ? .72F : .55F);
         const float z = four ? (i / 2 ? .48F : -.48F) : 0.F;
@@ -668,6 +729,7 @@ void world_barrel(DrawList &scene, DrawList &alpha, const birch::CameraView &cam
         const auto scale = frame(chassis).height / 3.33F;
         const float vectorX = player && player->leftBarrel ? -.73F : .73F;
         const Vec3 mount = chassis == Chassis::heavy   ? Vec3{.5F, 2.98F, 1.65F}
+                           : chassis == Chassis::ares  ? Vec3{1.06F, 2.2F, 2.62F}
                            : chassis == Chassis::lynx  ? Vec3{.82F, 2.84F, 3.F}
                            : chassis == Chassis::light ? Vec3{vectorX, 2.24F, 1.475F}
                                                        : Vec3{.91F, 2.15F, 1.475F};
@@ -699,7 +761,8 @@ WalkerKick walker_kick(const Player &p) {
     const bool lynx = p.chassis == Chassis::lynx;
     const bool heavy = p.chassis == Chassis::heavy;
     const bool light = p.chassis == Chassis::light;
-    const float stroke = lynx ? .49F : heavy ? .37F : light ? .12F : .23F;
+    const float stroke = p.chassis == Chassis::ares ? .034F :
+                         lynx ? .49F : heavy ? .37F : light ? .12F : .23F;
     const float duration = lynx ? 19.F : heavy ? 13.F : light ? 5.F : 8.F;
     const float t = static_cast<float>(age) / duration;
     if (t >= 1.F)
@@ -1782,6 +1845,17 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         }
         const auto carriage = model.vertices.size();
         switch (chassis) {
+        case Chassis::ares:
+            for (int i = 0; i < 6; ++i) {
+                const float angle = rotor_angle(&p, game.tick()) + i * 1.047198F;
+                part(.58F + .132F * std::cos(angle), -.41F + .132F * std::sin(angle),
+                     2.32F, {.084F, .084F, 1.12F}, i % 2 ? steel : iron);
+            }
+            for (float v : {1.91F, 2.31F, 2.76F})
+                part(.58F, -.41F, v, {.37F, .37F, .09F}, v == 2.31F ? body : rubber);
+            for (int i = 0; i < 7; ++i)
+                part(.31F + .035F * i, -.36F, 1.36F, {.029F, .14F, .12F}, shell);
+            break;
         case Chassis::light:
             part(.56F, -.40F, 1.95F, {.16F, .19F, .70F}, steel);
             part(.56F, -.36F, 2.42F, {.11F, .11F, .46F}, iron);
@@ -1826,7 +1900,8 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         default:
             break;
         }
-        const float tip = rail ? 4.04F : heavy ? 2.64F : chassis == Chassis::light ? 2.68F : 2.5F;
+        const float tip = chassis == Chassis::ares ? 2.88F :
+                          rail ? 4.04F : heavy ? 2.64F : chassis == Chassis::light ? 2.68F : 2.5F;
         const float y = rail ? -.39F : heavy ? -.36F : chassis == Chassis::light ? -.34F : -.41F;
         const float x = rail ? .59F : heavy ? .57F : chassis == Chassis::light ? .56F : .58F;
         part(.60F, -.38F, 1.84F, {.45F, .15F, .14F}, iron);
@@ -1927,21 +2002,24 @@ std::string elapsed(int tick) {
 }
 
 void selection(DrawList &d, float w, float h, const Player &p, bool online, const Prompts &keys) {
-    const int count = online ? deploymentCount : 5;
+    const int count = online ? deploymentCount : 6;
     const float x = 27.F, y = (h - 290.F) * .5F;
     const float card = (w - 2 * x - (count - 1) * 8.F) / count;
     d.rect(0, 0, w, h, {.035F, .05F, .057F, .78F});
     caption(d, x, y - 42, online ? "Deploy to Cinder Harbor" : "Deploy to Sunspire", 3.1F);
     for (int i = 0; i < count; ++i) {
-        const auto c = static_cast<Chassis>(i);
+        const auto c = !online && i == 5 ? Chassis::ares : static_cast<Chassis>(i);
+        const auto choice = index(c);
         const float left = x + i * (card + 8.F);
         birch::ui::hud_card(d, left, y, card, 282);
         if (c == p.chassis)
             birch::ui::hud_rounded_fill(d, left + 3, y + 3, card - 6, 3, 1, birch::ui::panelAction);
-        const auto keyW = std::max(22.F, d.text_width(keys.picks[i], 1.55F) + 8);
-        keycap(d, left + 10, y + 12, keyW, keys.picks[i]);
-        caption(d, left + 18 + keyW, y + 13, weight[i], 1.60F, muted);
-        caption(d, left + 11, y + 36, frame(c).name, 2.86F);
+        const auto keyW = std::max(22.F, d.text_width(keys.picks[choice], 1.55F) + 8);
+        keycap(d, left + 10, y + 12, keyW, keys.picks[choice]);
+        const float weightFit = (card - keyW - 24.F) / d.text_width(weight[choice], 1.F);
+        caption(d, left + 18 + keyW, y + 13, weight[choice], std::min(1.60F, weightFit), muted);
+        caption(d, left + 11, y + 36, frame(c).name,
+                std::min(2.86F, (card - 20.F) / d.text_width(frame(c).name, 1.F)));
         const float scale = c == Chassis::pilot      ? 39.F
                             : c == Chassis::goliath  ? 4.9F
                             : c == Chassis::aircraft ? 12.F
@@ -1976,7 +2054,7 @@ void selection(DrawList &d, float w, float h, const Player &p, bool online, cons
             if (c == Chassis::aircraft)
                 line(4, keys.boom + " Sonic boom   " + keys.flare + " Flares", signal[3]);
             else
-                line(4, keys.slots[3] + "  " + std::string(frame(c).coreName), signal[i]);
+                line(4, keys.slots[3] + "  " + std::string(frame(c).coreName), signal[choice]);
         }
     }
     caption(d, x, y + 298,
@@ -2161,7 +2239,8 @@ void vitals(DrawList &d, const Player &p, float center, float top) {
                 {.53F, .94F, 1.F, fade});
         }
     }
-    card(x, label, p.shields.charge, capacity, shieldInk);
+    card(x, label, p.shields.charge + p.ares.overshield,
+         capacity + (p.ares.overshield > 0 ? AresKit::capacity : 0.F), shieldInk);
 }
 
 void shield_flash(DrawList &d, float w, float h, const Player &p) {
@@ -2222,10 +2301,11 @@ void damage_arcs(DrawList &d, float w, float h, const Player &p, int tick,
     }
 }
 
+#include "award_hud.inc"
 #include "domination_hud.inc"
 #include "strike_view.inc"
 #include "titan_effects.inc"
-void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
+void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Prompts &keys,
          const birch::CameraView &view) {
     const auto &p = g.player();
     const auto &spec = frame(p.chassis);
@@ -2335,7 +2415,7 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
                 dot_at(drone.position, drone.hornet ? signal[2] : signal[5],
                        drone.hornet ? 5.F : 2.F, false);
         if (g.domination()) {
-            for (int k = 0; k < 3; ++k)
+            for (int k = 0; k < DominationMatch::flagCount; ++k)
                 dot_at(DominationMatch::flag(k), team_color(g.match().flags[k].owner), 8, true);
         } else
             dot_at(AirRelay::location, g.relay().active() ? signal[3] : signal[0], 6, false);
@@ -2384,8 +2464,10 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
             if (!g.domination())
                 tag = other.callsign.empty() ? "Pilot " + std::to_string(id) : other.callsign;
             if (other.chassis != Chassis::pilot &&
-                combat_bars(other.feet, target.height, other.armor, target.armor,
-                            other.shields.charge, target.shield, tag))
+                combat_bars(other.feet, target.height, other.armor + other.ares.overshield,
+                            target.armor + (other.ares.overshield > 0 ? AresKit::capacity : 0.F),
+                            other.shields.charge + other.ares.overshield,
+                            target.shield + (other.ares.overshield > 0 ? AresKit::capacity : 0.F), tag))
                 continue;
             if (tag.empty())
                 continue;
@@ -2531,8 +2613,11 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
         }
         slot.active =
             (i == 1 && p.salvoTicks) ||
-            (i == 2 && (p.dashBoostTicks || p.scanTicks || p.thermalTicks)) ||
-            (i == 3 && (p.conversionTicks || p.barrierTicks || p.cloakTicks || p.shieldTicks));
+            (i == 2 && (p.dashBoostTicks || p.scanTicks || p.thermalTicks || p.ares.deployed)) ||
+            (i == 3 && (p.conversionTicks || p.barrierTicks || p.cloakTicks || p.shieldTicks ||
+                        p.ares.overshield > 0));
+        if (i == 2 && p.ares.transition)
+            slot.cooldownRemaining = float(p.ares.transition) / AresKit::transitionDuration;
         if (gunshipView && i == 0)
             slot.name = gunship_gun(p.selected).name;
         if (gunshipView && i == 2 && p.thermalCooldown)
@@ -2571,7 +2656,11 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
                     pilot ? pilot_gun(p.selected).shot.name : spec.weapons[0].name, 1.85F);
         else
             caption(d, ammoX + 11, ammoTop + 7, "Ammunition", 1.85F);
-        if (p.reloadTicks) {
+        if (p.infinite_belt()) {
+            birch::ui::draw_value_bar(d, ammoX + 11, ammoTop + 29, 192, spec.coreName,
+                                      decimal_tenth(p.coreTicks), float(p.coreTicks),
+                                      float(AresKit::coreDuration), accent);
+        } else if (p.reloadTicks) {
             const float duration = static_cast<float>(g.reload_duration());
             birch::ui::draw_value_bar(d, ammoX + 11, ammoTop + 29, 192, "Reload",
                                       decimal_tenth(p.reloadTicks), duration - p.reloadTicks,
@@ -2628,28 +2717,7 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
             birch::ui::hud_card(d, w - margin - scoreW, 73, scoreW, 26);
             caption(d, w - margin - scoreW + 10, 78, score, 1.75F, paper);
         }
-        float y = cy - 37.F;
-        for (const auto &a : p.awards) {
-            const int age = g.tick() - a.tick;
-            const int duration = g.domination() ? 120 : 68;
-            if (!a.points || age < 0 || age >= duration)
-                continue;
-            const float alpha = std::min(1.F, (duration - age) / 20.F);
-            const float pop = std::max(0.F, 1.F - age / 12.F);
-            const float scale = 2.85F + 1.25F * pop * pop;
-            const float t = float(age) / duration;
-            const float top = y - 18.F * t * (2.F - t);
-            const auto value = "+" + std::to_string(a.points);
-            const Color shadow{.045F, .031F, .012F, alpha};
-            caption(d, cx + 52, top + 2, value, scale, shadow);
-            caption(d, cx + 50, top, value, scale,
-                    {1.F, .84F + .16F * pop, .14F + .68F * pop, alpha});
-            const float label = cx + 60 + d.text_width(value, scale);
-            const auto name = a.points == 10 ? "TITAN" : g.domination() ? "POINTS" : "NEUTRALIZED";
-            caption(d, label + 1, top + 7, name, 1.58F, shadow);
-            caption(d, label, top + 6, name, 1.58F, {1.F, .93F, .64F, alpha});
-            y -= 34.F;
-        }
+        draw_awards(d, cx, cy, hudScale, g);
     }
     for (size_t i = p.hits.ticks.size(); i-- > 0;) {
         const int age = g.tick() - p.hits.ticks[i];
@@ -2900,7 +2968,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             flying_aircraft(scene, translucent, p, camera, game.tick());
         else
             mech(scene, p.chassis, p.feet, p.hullYaw, p.gait, recoil, p.pitch + p.aimKick,
-                 p.jumpPrep ? .7F : 0.F, false, p.yaw - p.hullYaw, 0, p.leftBarrel);
+                 p.jumpPrep ? .7F : 0.F, false, p.yaw - p.hullYaw, 0, p.leftBarrel, false, &p,
+                 game.tick());
     }
     Vec3 socket{-.33F, -.24F, .43F}, pilotTip{};
     if (!boarding && p.armor > 0 && !p.orbit && p.firstPerson && !selecting) {
@@ -2952,7 +3021,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                  other.chassis == Chassis::light && other.muzzleFlash ? .12F : 0.F, other.pitch, 0,
                  game.firing_range() ||
                      (game.domination() && DominationMatch::team(other.actor) == 1),
-                 other.yaw - other.hullYaw, 0, other.leftBarrel);
+                 other.yaw - other.hullYaw, 0, other.leftBarrel, false, &other, game.tick());
         if (hostile)
             scan.reveal(scene, first, other.feet, other.chassis, flight);
         if (other.critical) {
@@ -3187,7 +3256,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     const float w = static_cast<float>(width) / scale, h = static_cast<float>(height) / scale;
     if (game.domination()) {
         if (p.armor > 0)
-            hud(ui, w, h, game, keys, camera);
+            hud(ui, w, h, scale, game, keys, camera);
         domination_hud(ui, w, h, game, keys);
         if (!keys.scoreboard && !game.match().intermission)
             damage_arcs(ui, w, h, p, game.tick(), camera);
@@ -3196,7 +3265,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     else if (game.phase() != Phase::active)
         result(ui, w, h, game, keys);
     else
-        hud(ui, w, h, game, keys, camera);
+        hud(ui, w, h, scale, game, keys, camera);
     for (auto i = begin; i < ui.vertices.size(); ++i)
         ui.vertices[i].position *= scale;
     ui.text_style = oldFace;

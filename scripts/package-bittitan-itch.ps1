@@ -1,5 +1,5 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
-param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.11.0',
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.13.1',
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path

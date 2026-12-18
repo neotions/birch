@@ -28,8 +28,9 @@ using birch::Color;
 using birch::Vec3;
 class Arena;
 inline constexpr int sectorCount = 3;
-enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx };
-inline constexpr int deploymentCount = 7;
+enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx, ares };
+inline constexpr int deploymentCount = static_cast<int>(Chassis::ares) + 1;
+static_assert(deploymentCount <= 8); // Three chassis bits on the wire.
 constexpr bool is_aircraft(Chassis c) {
     return c == Chassis::aircraft || c == Chassis::goliath;
 }
@@ -86,6 +87,9 @@ enum class ShotKind {
     refresh,
     thermal,
     cycle,
+    impactEmp,
+    lockdown,
+    shieldOvercharge,
     count
 };
 enum class WeaponId : std::uint8_t {
@@ -128,6 +132,7 @@ enum class WeaponId : std::uint8_t {
     mortar,
     napalm,
     emp,
+    minigun,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -300,14 +305,26 @@ struct TitanShield {
     static float hull(float durability) {
         return durability - capacity(durability);
     }
-    bool absorb(float loss, bool dart = false) {
-        delay = (dart ? 12 : 6) * 60;
+    bool absorb(float loss, bool aircraft = false) {
+        delay = (aircraft ? 12 : 6) * 60;
         const bool broken = charge > 0 && loss >= charge;
         charge = std::max(0.F, charge - loss);
         return broken;
     }
 };
+struct AresKit {
+    static constexpr int transitionDuration = 180, overDuration = 600, coreDuration = 600;
+    static constexpr float capacity = 1500.F;
+    int transition{}, overTicks{};
+    float anchor{}, overshield{};
+    bool deployed{};
+};
 struct Player {
+    AresKit ares;
+    int empSlow{};
+    bool infinite_belt() const {
+        return chassis == Chassis::ares && coreTicks > 0;
+    }
     int actor{}, critical{};
     std::uint64_t harborOwner{};
     birch::EntityHandle lastAttacker{};
@@ -447,7 +464,7 @@ struct Defender {
     TitanShield shields;
     int muzzleFlash{};
     int lastRadiation{-60};
-    int stateTicks{}, salvo{}, nextPath{}, stunTicks{}, hitFlash{}, maneuvers{};
+    int stateTicks{}, salvo{}, nextPath{}, stunTicks{}, hitFlash{}, maneuvers{}, empSlow{};
     WalkerPose gait{};
     bool shield{};
     Tactic tactic{Tactic::maneuver};
@@ -705,7 +722,7 @@ class Game {
     friend void check_pilot_timing(Arena &arena);
     friend struct DominationControlsCheck;
     DominationMatch match_;
-    std::array<SquadMember, 13> passengers_{};
+    std::array<SquadMember, DominationMatch::seats + 1> passengers_{};
     struct BotTarget {
         int actor{}, acquired{};
         birch::EntityHandle entity{};
@@ -718,13 +735,13 @@ class Game {
         }
     };
     std::array<BotTarget, DominationMatch::lastActor + 1> targets_{};
-    std::array<int, 13> flankLegs_{};
+    std::array<int, DominationMatch::seats + 1> flankLegs_{};
     void start_match();
     void spawn_actor(int id, Chassis type, Vec3 feet);
     void replace_seat(int id, std::string name, std::optional<Loadout> kit = {});
     void retire_actor(int id);
     std::vector<FieldEffect> effects_;
-    std::array<int, 13> seatGeneration_{};
+    std::array<int, DominationMatch::seats + 1> seatGeneration_{};
     void step_domination();
     void core_input(const Input &input);
     void update_kit(const Input &input);
@@ -740,6 +757,7 @@ class Game {
                             birch::PointHit *contact = nullptr) const;
     void secondary_splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct);
     void shield_lance(const Weapon &weapon);
+    void emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle direct);
     void launch_salvo();
     void critical_input(SquadMember &slot);
     void tick_abilities(Player &p);
@@ -797,7 +815,7 @@ class Game {
     void resolve_damage(bool crash, bool lethal = false);
     void break_shield(Player &victim);
     void recharge(birch::EntityHandle id, TitanShield &shields, float &total, float maximum,
-                  bool dart = false, float playerCapacity = -1.F);
+                  bool aircraft = false, float playerCapacity = -1.F);
     void repair_player(float amount);
     void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {},
                 unsigned region = 0, Vec3 incoming = {});
@@ -824,7 +842,7 @@ class Game {
     course::Score score_;
     std::array<birch::EntityHandle, course::plates.size()> plates_{};
     Arena &arena_;
-    birch::EntityRegistry entities_{96};
+    birch::EntityRegistry entities_{256};
     birch::EntityHandle pilot_;
     std::unique_ptr<birch::CharacterMotor> motor_;
     Player player_;

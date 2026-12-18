@@ -147,6 +147,8 @@ constexpr WalkerSound walker_sound(Chassis chassis) {
         return {{{orion, orion2, orion3}, .9F}, cab, .29F};
     case Chassis::heavy:
         return {{{sledge, sledge2, sledge3}, 1.F}, cabHeavy, .28F};
+    case Chassis::ares:
+        return {{{rotary, rotary2, rotary3}, .55F}, cabHeavy, .26F};
     case Chassis::lynx:
         return {{{longbowShot, longbow2, longbow3}, 1.04F}, cabHeavy, .29F};
     default:
@@ -563,7 +565,8 @@ void Sound::step(const Game &game, bool paused) {
         events.primary || pilotShot || (age >= 0 && static_cast<unsigned>(age) < elapsed);
     // Bound overlapping mechanical tails even under rapid fire or large Orion
     // bonuses. Confirmations still follow individual simulation results.
-    const bool rapid = p.coreTicks || (p.escalated && p.primary_cycle() < 6);
+    const bool minigun = p.chassis == Chassis::ares;
+    const bool rapid = minigun || p.coreTicks || (p.escalated && p.primary_cycle() < 6);
     const bool detail = !rapid || tick >= titan_.nextDetail;
     if (primary && rapid && detail)
         titan_.nextDetail = tick + 6;
@@ -579,7 +582,7 @@ void Sound::step(const Game &game, bool paused) {
                 emit(hammerShot, .97F);
         } else if (jet)
             emit(dart, .79F);
-        else if (!p.escalated || tick >= titan_.nextReport) {
+        else if ((!p.escalated && !minigun) || tick >= titan_.nextReport) {
             const auto gun = walker_sound(p.chassis);
             const auto &takes = gun.report.variants;
             const Cue report = takes[shotIndex_++ % takes.size()];
@@ -589,8 +592,10 @@ void Sound::step(const Game &game, bool paused) {
                                   side * (p.leftBarrel ? -.23F : .23F);
                 emit(report, p.coreTicks ? .50F : gun.report.gain, port);
             } else {
-                emit(report, rapid ? .71F : gun.report.gain);
-                if (p.escalated)
+                emit(report, rapid && !minigun ? .71F : gun.report.gain);
+                if (minigun)
+                    titan_.nextReport = tick + (p.infinite_belt() ? 2 : 4);
+                else if (p.escalated)
                     titan_.nextReport = tick + 4;
             }
             if (p.firstPerson && detail)

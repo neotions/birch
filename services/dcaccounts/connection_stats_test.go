@@ -45,7 +45,7 @@ func TestDominationAndHarborShareTLS(t *testing.T) {
 	for _, dom := range []bool{false, true} {
 		want := "ONLINE " + settings.Address + " 5 5"
 		if dom {
-			want = "ONLINE " + settings.Address + " 0 12"
+			want = "ONLINE " + settings.Address + " 0 20"
 		}
 		if got := queryStatusFor(ctx, settings, t.TempDir(), gameVersion, dom); got != want {
 			t.Fatalf("status %s, wanted %s", got, want)
@@ -85,7 +85,8 @@ func TestDominationAndHarborShareTLS(t *testing.T) {
 		if _, err = io.ReadFull(c, body); err != nil {
 			t.Fatal(err)
 		}
-		if kind == 16 && !bytes.Contains(body, le.AppendUint32(nil, 0x425423)) {
+		// Snapshot revision, visit ID and public payload length precede the mode.
+		if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x42542a) {
 			t.Fatal("wrong game mode")
 		}
 	}
@@ -301,12 +302,35 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 	if kind != 12 || len(grant) < 40 {
 		t.Fatal("missing control grant")
 	}
-	// Echo the grant's generation and visit. Request Goliath with input 1.
+	// A deployment must target the entity granted in the first Harbor snapshot.
+	kind, snap := receive()
+	if kind != 16 || len(snap) < 30 || le.Uint32(snap[26:]) != 0x425428 {
+		t.Fatal("missing named Harbor snapshot")
+	}
+	private := 26 + int(le.Uint16(snap[24:]))
+	if private+2 > len(snap) || private+2+int(le.Uint16(snap[private:])) != len(snap) {
+		t.Fatal("bad private snapshot length")
+	}
+	own := snap[private+2:]
+	// Skip the variable-length fields and projectiles, then the input acknowledgement.
+	if len(own) < 4 {
+		t.Fatal("missing fields")
+	}
+	shots := 4 + 14*int(le.Uint32(own))
+	if shots+4 > len(own) {
+		t.Fatal("missing projectile count")
+	}
+	entity := shots + 4 + 24*int(le.Uint32(own[shots:])) + 4
+	if entity+8 > len(own) {
+		t.Fatal("missing controlled entity")
+	}
 	input := le.AppendUint32(grant[16:40:40], 1)
-	input = le.AppendUint16(input, 36)
-	for _, word := range []uint32{0x425421, 0, 0, 0, 0, 0, 0, 6, 0} {
+	input = le.AppendUint16(input, 52)
+	for _, word := range []uint32{0x425427, 0, 0, 0, 0, 0, 0, 6, 0} {
 		input = le.AppendUint32(input, word)
 	}
+	input = append(input, own[entity:entity+8]...)
+	input = append(input, make([]byte, 8)...) // No strike target.
 	send(17, input)
 	for i := 0; i < 6; i++ {
 		if kind, _ := receive(); kind != 16 {

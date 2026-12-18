@@ -2,15 +2,16 @@ void check_pilot_timing(Arena &arena) {
     Game sim(arena);
     sim.restart(Chassis::pilot);
     sim.match_ = {};
-    sim.spawn_actor(1, Chassis::pilot, {-35, .12F, 0});
-    sim.spawn_actor(2, Chassis::pilot, {-15, .12F, 0});
+    const float y = Arena::downtown_ground(-25.F, 0.F) + .12F;
+    sim.spawn_actor(1, Chassis::pilot, {-35, y, 0});
+    sim.spawn_actor(2, Chassis::pilot, {-15, y, 0});
     sim.tick_ = 11; // Pilot 1 searches on this tick.
     for (int age = 0; age <= 90; ++age, ++sim.tick_) {
         const auto in = sim.bot_input(1);
         if (!in.focus || in.fire != ((age >= 42 && age < 57) || age == 90))
             throw std::runtime_error("pilot reaction or burst timing");
     }
-    sim.spawn_actor(2, Chassis::pilot, {-15, .12F, 0});
+    sim.spawn_actor(2, Chassis::pilot, {-15, y, 0});
     if (sim.bot_input(1).focus)
         throw std::runtime_error("new occupant inherited stale tracking");
     while ((sim.tick_ + 1) % 12)
@@ -38,19 +39,22 @@ void check_domination() {
     BasinHost host("127.0.0.1", 0, HarborTime::day, true);
     check_pilot_timing(host.arena_);
     {
-        // Isolate two actors on the park crossing. Tick 11 is a scheduled
-        // search for both pilot 1 and grunt 25, who spawn facing east.
+        // Isolate two actors on the flat Market Quarter boulevard (Z = +spacing, Y = 0).
+        // Tick 11 is a scheduled search for pilot 1 and grunt 41, who spawn facing east.
         Game sim(host.arena_);
+        constexpr float laneZ = Match::spacing;
+        constexpr int firstGrunt = Match::parkedLast + 1;
         const auto duel = [&](int weapon, float distance, int id = 1,
                               Chassis type = Chassis::pilot) {
             sim.restart(Chassis::pilot);
             sim.match_ = {};
             sim.match_.roster[1].next.primary = weapon;
-            sim.spawn_actor(id, type, {-35, .12F, 0});
-            sim.spawn_actor(2, Chassis::pilot, {distance - 35, .12F, 0});
+            sim.spawn_actor(id, type, {-35, .12F, laneZ});
+            sim.spawn_actor(2, Chassis::pilot, {distance - 35, .12F, laneZ});
             sim.tick_ = 11;
         };
-        for (const auto [id, type] : {std::pair{1, Chassis::pilot}, std::pair{25, Chassis::pilot},
+        for (const auto [id, type] : {std::pair{1, Chassis::pilot},
+                                      std::pair{firstGrunt, Chassis::pilot},
                                       std::pair{1, Chassis::medium}}) {
             duel(0, -15, id, type);
             auto &bot = sim.squad_.at(id);
@@ -80,7 +84,7 @@ void check_domination() {
             check(!sim.bot_input(1).focus, "pilot tracked beyond primary range");
         }
         duel(1, 100);
-        sim.spawn_actor(2, Chassis::medium, {65, .12F, 0});
+        sim.spawn_actor(2, Chassis::medium, {65, .12F, laneZ});
         check(sim.bot_input(1).weapon == 5, "SMG range restricted anti-Titan fire");
         duel(0, 25);
         auto &watch = sim.squad_.at(1).player;
@@ -89,22 +93,17 @@ void check_domination() {
         ++sim.tick_;
         watch.yaw = flight::halfPi * .37F;
         check(!sim.bot_input(1).focus, "target outside peripheral vision tracked");
-        // Move the sight line across the solid center of the park fountain.
-        duel(0, 20);
-        sim.squad_.at(1).player.feet = {-10, 0, 20};
-        sim.squad_.at(2).player.feet = {10, 0, 20};
-        check(sim.bot_input(1).focus, "clear sight beside fountain");
+        // Move the sight line across the solid wall of the Central Station South CQC Wing.
+        duel(0, 10);
+        sim.squad_.at(1).player.feet = {8, 6.12F, 15};
+        sim.squad_.at(2).player.feet = {18, 6.12F, 15};
+        check(sim.bot_input(1).focus, "clear sight inside station court");
         ++sim.tick_;
-        sim.squad_.at(2).player.feet.z = 28;
-        check(!sim.bot_input(1).focus, "bot tracked through cover between searches");
+        sim.squad_.at(2).player.feet.z = 21;
+        check(!sim.bot_input(1).focus, "bot tracked through CQC wall between searches");
 
-        std::cout << "PASS ground vision, rear hits, cover and primary ranges\n";
+        std::cout << "PASS ground vision, rear hits, CQC cover and primary ranges\n";
 
-        // Replay first shots with identical aim phases. Hold the shooter still
-        // and move the victim with the pilot motor. Count actual damage, including
-        // a sniper round's travel beyond the first 60 metres.
-        // A scoped shot at 70 m lands only a few times in 48 attempts.
-        // Sample more of the slow aim cycle before comparing the two rates.
         const auto firstHits = [&](int weapon, float distance, bool strafe, int trials = 48) {
             int hits = 0;
             const int delay = weapon == 2 ? 60 : 42;
@@ -150,7 +149,7 @@ void check_domination() {
         }
 
         duel(0, 20, 1, Chassis::medium);
-        sim.spawn_actor(2, Chassis::medium, {-15, .12F, 0});
+        sim.spawn_actor(2, Chassis::medium, {-15, .12F, laneZ});
         auto &orion = sim.squad_.at(1).player;
         orion.shields.charge -= 400;
         auto order = sim.bot_input(1);
@@ -170,7 +169,7 @@ void check_domination() {
         check(sim.bot_input(1).eject, "bot missed emergency ejection");
 
         duel(0, 20, 1, Chassis::lynx);
-        sim.spawn_actor(2, Chassis::medium, {-15, .12F, 0});
+        sim.spawn_actor(2, Chassis::medium, {-15, .12F, laneZ});
         auto &lynx = sim.squad_.at(1).player;
         lynx.coreCharge = Player::coreCapacity;
         sim.squad_.at(2).player.cloakTicks = 90;
@@ -182,7 +181,8 @@ void check_domination() {
         lynx.targeting = true;
         ++sim.tick_;
         order = sim.bot_input(1);
-        check(order.confirmStrike && !order.fire && order.strikeX == -15 && order.strikeZ == 0,
+        check(order.confirmStrike && !order.fire && order.strikeX == -15 &&
+                  std::abs(order.strikeZ - laneZ) < .01F,
               "bot failed to confirm mortar coordinates");
         lynx.scanTicks = 0;
         check(sim.bot_input(1).cancelStrike, "bot retained a vanished strike target");
@@ -192,10 +192,61 @@ void check_domination() {
             check(sim.bot_input(1).flare, "aircraft bot failed to flare");
         }
         std::cout << "PASS bot abilities, critical Core, scanned strikes and flares\n";
+
+        // Verify multi-elevation Titan drops (+20 m North Citadel, +4 m Exchange, -6 m South Basin)
+        // and rejection of elevated building rooftops.
+        for (const auto [px, py, pz] :
+             {std::tuple{-18.F, 20.12F, -2.F * Match::spacing},
+              std::tuple{-235.F, 4.12F, 0.F},
+              std::tuple{-235.F, -5.88F, 265.F}}) {
+            sim.spawn_actor(1, Chassis::pilot, {px, py, pz});
+            sim.squad_.at(1).player.pitch = -.18F;
+            const auto site = sim.drop_site(Chassis::medium, sim.squad_.at(1).player);
+            check(site.has_value() && std::abs(site->y - py) < 1.8F,
+                  "Titan drop failed on valid topographic terrace");
+        }
+        sim.spawn_actor(1, Chassis::pilot, {-42.F, 10.6F, Match::spacing + 27.F});
+        sim.squad_.at(1).player.pitch = -.45F;
+        check(!sim.drop_site(Chassis::medium, sim.squad_.at(1).player).has_value(),
+              "Titan drop unexpectedly accepted an elevated CQC roof");
+
+        // Verify flush CQC alley wall-running (continuous run with zero trim snags).
+        const float alleyZ = Match::spacing + 42.F - 3.35F;
+        sim.spawn_actor(1, Chassis::pilot, {-60.F, 4.3F, alleyZ});
+        auto &runner = sim.squad_.at(1);
+        runner.player.yaw = flight::halfPi;
+        runner.motor->add_impulse({9.8F, .4F, 0.F});
+        int maxWallTicks = 0;
+        // Traversing 12 m at the pilot's initial 9.8 m/s takes over 73 ticks.
+        for (int k = 0; k < 84; ++k, ++sim.tick_) {
+            sim.exchange(runner);
+            sim.advance_player({.forward = 1.F, .sprint = true});
+            sim.exchange(runner);
+            maxWallTicks = std::max(maxWallTicks, runner.player.traversal.wallTicks);
+        }
+        check(maxWallTicks >= 72 && runner.player.feet.x > -48.F,
+              "CQC alley facade snagged or dropped wall-run");
+
+        // Verify unobstructed street-to-upper-tower grapple climb (no cornice/awning snap).
+        const float towerX = -Match::spacing + 44.F;
+        sim.spawn_actor(1, Chassis::pilot, {towerX, 4.12F, -5.F});
+        auto &climber = sim.squad_.at(1);
+        climber.player.yaw = 0.F;
+        climber.player.pitch = .78F;
+        // Give the winch a second to accelerate the pilot up the facade.
+        for (int k = 0; k < 60; ++k, ++sim.tick_) {
+            sim.exchange(climber);
+            sim.advance_player({.forward = 1.F, .grapple = k == 0});
+            sim.exchange(climber);
+            check(climber.player.hook.active > 0,
+                  k == 0 ? "grapple missed tower" : "upward grapple severed by facade overhang");
+        }
+        check(climber.player.feet.y > 11.F, "grapple failed to lift pilot above street level");
+        std::cout << "PASS multi-elevation Titan drops, flush CQC wall-run and grapple climb\n";
     }
     auto &g = host.game_;
     std::vector<std::unique_ptr<BasinClient>> clients;
-    for (int id = 0; id < 12; ++id) {
+    for (int id = 0; id < Match::seats; ++id) {
         clients.emplace_back(std::make_unique<BasinClient>(host.arena_, host.invite()));
         for (int k = 0; k < 120 && !clients.back()->ready(); ++k) {
             host.pump();
@@ -213,7 +264,7 @@ void check_domination() {
                 c->poll();
         }
     }
-    check(host.online() == 12 && host.lobby_.start && g.match_.elapsed > 0, "late joins");
+    check(host.online() == Match::seats && host.lobby_.start && g.match_.elapsed > 0, "late joins");
     for (const auto &client : clients) {
         const auto &air = client->view.drones();
         check(air.size() == Drone::downtownCount &&
@@ -236,16 +287,16 @@ void check_domination() {
             c->poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    check(clients[0]->grant_->controlGeneration > prior && host.online() == 12,
+    check(clients[0]->grant_->controlGeneration > prior && host.online() == Match::seats,
           "resume pilot seat");
     // Five friendly grunts count as four against a single hostile pilot.
-    for (int id : {25, 27, 29, 31, 33, 2})
-        g.squad_.at(id).player.feet = Match::flag(1);
+    for (int id : {41, 43, 45, 47, 49, 2})
+        g.squad_.at(id).player.feet = Match::flag(2);
     g.capture_flags();
-    check(g.match_.flags[1].progress == -1, "grunt capture cap");
-    for (int id : {25, 27, 29, 31, 33, 2})
+    check(g.match_.flags[2].progress == -1, "grunt capture cap");
+    for (int id : {41, 43, 45, 47, 49, 2})
         g.squad_.at(id).player.feet = g.squad_.at(id).motor->position();
-    g.match_.flags[1] = {};
+    g.match_.flags[2] = {};
     auto &ally = g.squad_.at(3);
     const auto hp = ally.player.armor;
     g.exchange(slot);
@@ -254,11 +305,12 @@ void check_domination() {
     check(ally.player.armor == hp && !s.meter && !ally.player.incoming.front().tick,
           "friendly fire or false damage direction");
     // Observe a real sentry over several changes of post, without nearby enemies.
-    g.spawn_actor(25, Chassis::pilot, Match::flag(0) + Vec3{0, .12F, 0});
-    const auto &guard = g.squad_.at(25).player;
+    g.spawn_actor(41, Chassis::pilot, Match::flag(0) + Vec3{0, .12F, 0});
+    const auto &guard = g.squad_.at(41).player;
     for (int k = 0; k < 360; ++k) {
         g.step_domination();
-        check(length(guard.feet - Match::flag(0)) < 12.F, "sentry abandoned its point");
+        const auto offset = guard.feet - Match::flag(0);
+        check(std::hypot(offset.x, offset.z) < 12.F, "sentry abandoned its point");
     }
     check(guard.stride > 10 && !g.relay_.remaining, "idle sentry or hidden Harbor relay");
     g.grant_points(1, 0, 5);
@@ -268,12 +320,17 @@ void check_domination() {
     slot.input.loadout = 15;
     g.step_domination();
     check(s.current.primary == 7 && s.next.primary == 1, "deferred loadout");
+    // Position seat 1 on the clear West Exchange approach before requesting a Walker drop.
+    check(slot.motor->teleport({-235.F, 4.12F, 0.F}), "position for drop");
+    slot.player.feet = slot.motor->position();
+    slot.player.yaw = flight::halfPi;
+    slot.player.pitch = -.15F;
     slot.deployment = int(Chassis::medium);
     g.step_domination();
     check(s.drop == 150 && !s.meter, "drop");
     for (int k = 0; k < 150; ++k)
         g.step_domination();
-    check(g.squad_.contains(13), "land");
+    check(g.squad_.contains(1 + Match::seats), "land");
     check(slot.motor->teleport(s.landing + Vec3{0, 0, 4}), "move");
     slot.player.feet = slot.motor->position();
     for (int k = 0; k < 48; ++k) {
@@ -284,29 +341,37 @@ void check_domination() {
     check(g.dismount(1, false), "park");
     g.grant_points(1, 0, 10);
     check(!s.meter, "parked meter");
-    g.squad_.at(13).player.cooldown[0] = 10;
+    g.squad_.at(1 + Match::seats).player.cooldown[0] = 10;
     g.step_domination();
-    check(g.squad_.at(13).player.cooldown[0] == 9, "parked cooldown");
+    check(g.squad_.at(1 + Match::seats).player.cooldown[0] == 9, "parked cooldown");
     g.board(1);
     auto enemy = g.squad_.at(2).entity;
     check(bool(g.hurt_member(slot, enemy, 3000)) && slot.player.critical == 180, "emergency");
     slot.input.eject = true;
     g.step_domination();
     check(slot.player.chassis == Chassis::pilot && !s.owns(), "eject");
-    for (int id : {1, 3}) {
+    for (int id : {1, 2, 3}) {
         g.match_.roster[id].meter = 20;
         g.squad_.at(id).deployment = int(Chassis::goliath);
     }
     g.step_domination();
-    check(slot.player.orbit && g.match_.roster[3].meter == 20, "orbit cap");
-    // Launch the opponent half a circuit later, when a fixed entry point
-    // would put both gunships on top of each other.
+    check(slot.player.orbit && !g.match_.goliath_available(), "Goliath slot claimed");
+    for (int id : {2, 3}) {
+        const auto &seat = g.match_.roster[id];
+        check(seat.rejected && !seat.owns() && seat.meter == Match::cost,
+              "Goliath cap must cover both teams without spending points");
+    }
     for (int k = 0; k < 1508; ++k)
         g.step_domination();
     auto &second = g.squad_.at(2);
-    g.match_.roster[2].meter = 20;
     second.deployment = int(Chassis::goliath);
     g.step_domination();
+    check(g.match_.roster[2].rejected && !second.player.orbit &&
+              g.match_.roster[2].meter == Match::cost, "opposing Goliath admitted late");
+    // Keep the weapon tracking fixture independent of the deployment limit.
+    g.match_.roster[2].vehicle = Chassis::goliath;
+    g.match_.roster[2].meter = 0;
+    g.board(2);
     const auto separation = length(slot.player.feet - second.player.feet);
     check(second.player.orbit && std::abs(separation - 2 * flight::orbitRadius) < .01F,
           "late Goliath must enter opposite its opponent");
@@ -351,7 +416,7 @@ void check_domination() {
     for (int k = 0; k < 60 && !second.player.critical; ++k)
         g.step_domination();
     check(second.player.critical == 180, "shieldless aircraft must enter emergency");
-    std::cout << "PASS staggered Goliath launches, mutual hits and shieldless emergency\n";
+    std::cout << "PASS shared Goliath slot, mutual hits and shieldless emergency\n";
     for (int k = 0; k < 181; ++k)
         g.step_domination();
     check(second.player.armor <= 0 && g.match_.roster[2].respawn == 300, "emergency timeout");
@@ -380,43 +445,44 @@ void check_domination() {
         g.step_domination();
     }
     check(slot.player.chassis == Chassis::pilot && slot.player.armor > 0 && !s.owns() &&
-              s.deaths == deaths && g.match_.available(0),
-          "Goliath exit must return a live pilot and release the team slot");
-    for (int id = 4; id <= 12; ++id) {
+              s.deaths == deaths && g.match_.goliath_available(),
+          "Goliath exit must return a live pilot and release the shared slot");
+    for (int id = 1; id <= Match::seats; ++id) {
         auto &seat = g.match_.roster[id];
         seat.vehicle = Chassis::heavy;
-        seat.landing = Vec3{float(id * 10), 0, 0};
-        g.spawn_actor(id + 12, seat.vehicle, seat.landing);
+        const float lx = -120.F + float(id * 11);
+        seat.landing = Vec3{lx, Arena::downtown_ground(lx, Match::spacing) + .12F, Match::spacing};
+        g.spawn_actor(id + Match::seats, seat.vehicle, seat.landing);
     }
     for (int k = 0; k < 20; ++k) {
         host.pump();
         for (auto &c : clients)
             c->poll();
     }
-    check(clients[0]->view.allies().size() == 36 && clients[0]->publicBytes <= 4096, "roster wire");
+    check(clients[0]->view.allies().size() == Match::lastActor - 1 &&
+              clients[0]->publicBytes <= 4096 && clients[0]->privateBytes <= 4096,
+          "roster wire");
     const auto &air = clients[0]->view.drones();
     check(air.size() == initialAir.size() &&
               length(air.front().position - initialAir.front().position) > 20 &&
               length(air.back().position - initialAir.back().position) > 20,
           "stationary or missing multiplayer patrols");
     std::cout << "PASS sentry patrol, " << air.size() << " moving Downtown drones, "
-              << clients[0]->publicBytes << " public bytes with parked walkers\n";
+              << clients[0]->publicBytes << " public bytes with 20 parked walkers\n";
     clients.pop_back();
     for (int k = 0; k < 620; ++k) {
         host.pump();
         for (auto &c : clients)
             c->poll();
     }
-    check(host.online() == 11 && !g.match_.roster[12].human, "bot return");
-    // Exercise the complete local match without waiting on a wall clock.
-    for (int id = 2; id <= 12; ++id)
+    check(host.online() == Match::seats - 1 && !g.match_.roster[Match::seats].human, "bot return");
+    // Exercise the complete 10v10 local match across all five objectives.
+    for (int id = 2; id <= Match::seats; ++id)
         g.replace_seat(id, {});
     g.start_match();
-    bool captured = false, deployed = false;
+    bool capturedNorth = false, capturedCenter = false, capturedSouth = false, deployed = false;
     int firstHit = 0;
-    for (int k = 0; k < 72000 && !g.match_.intermission; ++k) {
-        // Sprint down the boulevard toward B until the first hit, then let
-        // the bots play out the round. The local seat keeps its human input.
+    for (int k = 0; k < 90000 && !g.match_.intermission; ++k) {
         auto &local = g.squad_.at(1);
         if (!firstHit)
             local.input = {.forward = 1.F, .sprint = true};
@@ -425,20 +491,25 @@ void check_domination() {
             firstHit = g.match_.elapsed;
             local.input = {};
         }
+        capturedNorth |= g.match_.flags[1].owner >= 0;
+        capturedCenter |= g.match_.flags[2].owner >= 0;
+        capturedSouth |= g.match_.flags[3].owner >= 0;
         if (k % 120 == 0) {
-            for (int id = 2; id <= Match::seats; ++id) {
-                captured |= g.match_.roster[id].captures > 0;
+            for (int id = 2; id <= Match::seats; ++id)
                 deployed |= g.squad_.at(id).player.chassis != Chassis::pilot;
-            }
             auto data = host.snapshot(host.sessions_.begin()->second.id);
             clients[0]->apply(data);
         }
     }
-    check(firstHit && captured && deployed, "missing bot combat, capture or deployment");
-    std::cout << "PASS approach to B, first damage at tick " << firstHit
-              << ", bot captures and vehicle deployment\n";
+    std::cout << "Round at tick " << g.match_.elapsed << ": first hit " << firstHit
+              << ", captures B/C/D " << capturedNorth << '/' << capturedCenter << '/'
+              << capturedSouth << ", vehicle deployed " << deployed << '\n';
+    check(firstHit && capturedNorth && capturedCenter && capturedSouth && deployed,
+          "missing multi-front combat, capture or deployment");
+    std::cout << "PASS multi-front captures (North B, Center C, South D), first damage at tick "
+              << firstHit << " and vehicle deployment\n";
     check(g.match_.winner >= 0, "AI match did not finish");
-    std::cout << "PASS 12 clients, resume, vehicle transfers, bot fill, final " << g.match_.score[0]
+    std::cout << "PASS 20 clients, resume, vehicle transfers, bot fill, final " << g.match_.score[0]
               << "-" << g.match_.score[1] << " after " << g.match_.elapsed / 60 << " s. Snapshot "
               << clients[0]->publicBytes << " + " << clients[0]->privateBytes << " bytes\n";
     for (int k = 0; k < 600; ++k)
@@ -448,7 +519,7 @@ void check_domination() {
           "missing drone population after rematch");
 
     // No opponent is in acquisition range at spawn. React to the shot itself.
-    auto &patrol = g.squad_.at(25);
+    auto &patrol = g.squad_.at(Match::parkedLast + 1);
     check(bool(g.hurt_member(patrol, g.squad_.at(2).entity, 1.F, 0, {0, 0, 1})),
           "grunt took no damage");
     for (int k = 0; k < 24; ++k)

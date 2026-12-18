@@ -46,6 +46,7 @@ class Arena {
     static constexpr int grid = 9;
     static constexpr float spacing = 2 * extent / grid;
     static std::string_view district(birch::Vec3 pos);
+    static float downtown_ground(float x, float z) noexcept;
     float ground(float x, float z) const;
     static float wetness(float x, float z);
     bool basin() const {

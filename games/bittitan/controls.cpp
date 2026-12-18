@@ -12,7 +12,7 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.pad = true;
     labels.details = menu.bindings.prompts.details;
     labels.bob = menu.bindings.prompts.bob;
-    labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB"};
+    labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y"};
     labels.slots = {"RB", "Up", "Right", "Down", "Left", "RS", "RS x2", "RS x3", "RS x4", "RS x5"};
     labels.deploy = "Back";
     labels.left = "LS";
@@ -51,7 +51,7 @@ void Controls::physical(Key code, bool down, Game &game, Sound &sound) {
     // The deployment picker is a menu with fixed numbered choices.
     const bool matchKey = game.domination() && (code == SDL_SCANCODE_T || code == SDL_SCANCODE_L);
     if (!matchKey &&
-        (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_7))
+        (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_8))
         code = menu.bindings.translate(code);
     if (code != SDL_SCANCODE_UNKNOWN)
         key(code, down, game, sound);
@@ -87,7 +87,7 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
         code = SDL_SCANCODE_C;
         break;
     case SDL_GAMEPAD_BUTTON_NORTH:
-        code = game.player().critical ? SDL_SCANCODE_X : SDL_SCANCODE_V;
+        code = selecting ? SDL_SCANCODE_8 : game.player().critical ? SDL_SCANCODE_X : SDL_SCANCODE_V;
         break;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
         code = selecting     ? SDL_SCANCODE_7
@@ -211,8 +211,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
         clear();
     } else if (menu.page == Screen::deploy) {
-        if (code >= SDL_SCANCODE_1 &&
-            code <= (game.open_airspace() ? SDL_SCANCODE_7 : SDL_SCANCODE_5)) {
+        if (code == SDL_SCANCODE_8 || (code >= SDL_SCANCODE_1 &&
+            code <= (game.open_airspace() ? SDL_SCANCODE_7 : SDL_SCANCODE_5))) {
             if (game.basin())
                 deployment = code - SDL_SCANCODE_1;
             else

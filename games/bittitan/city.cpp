@@ -40,6 +40,7 @@ struct Block {
     birch::SectionMesh shape{};
     using Kind = Arena::Lamp::Kind;
     bool downtown{};
+    float floorY{};
     void glow(Vec3 p, Vec3 normal, float w, float h, Color c, Kind kind = Kind::panel) {
         if (lights)
             lights->push_back({p, normal, c, w, h, 0, kind});
@@ -101,8 +102,9 @@ struct Block {
         quad({b, y, r}, {b, y, l}, {b, t, l}, {b, t, r}, foot, color, solid);
         quad({a, y, l}, {a, y, r}, {a, t, r}, {a, t, l}, foot, color, solid);
         plane(x, t, z, w, d, tint(color, 1.06F), solid);
-        if (y > .12F || solid)
-            quad({a, y, l}, {b, y, l}, {b, y, r}, {a, y, r}, foot, foot, solid, y > .12F);
+        const bool underside = y > floorY + .12F;
+        if (underside || solid)
+            quad({a, y, l}, {b, y, l}, {b, y, r}, {a, y, r}, foot, foot, solid, underside);
     }
     void bar(Vec3 a, Vec3 b, float width, Color color, bool solid = false) {
         if (!draw && !solid)
@@ -282,6 +284,10 @@ struct Facade {
                bool physical = false) const {
         const auto p = at(x, y, depth);
         b.box(p.x, p.y, p.z, normal.x ? thick : w, h, normal.x ? w : thick, c, physical);
+    }
+    // Raised trim on axis-aligned walls. The back is buried in the existing wall.
+    void relief(float x, float y, float w, float h, float projection, Color color) const {
+        solid(x, y, w, h, projection * .5F, projection, color);
     }
     void shop(unsigned seed, Color accent, bool station) const {
         const int bays = static_cast<int>(width / 6);
@@ -1229,9 +1235,396 @@ void finish(Block &b, Arena &arena, std::vector<Arena::Section> &sections, size_
     sections.push_back(
         {begin, v.size() - begin, (lo + hi) * .5F, std::max({size.x, size.y, size.z}) + .1F});
 }
+
+constexpr float row_grade(int iz) noexcept {
+    switch (iz) {
+    case -2:
+        return 16.F;
+    case -1:
+        return 8.F;
+    case 0:
+        return 4.F;
+    case 1:
+        return 0.F;
+    default:
+        return iz < -2 ? 16.F : -6.F;
+    }
+}
+
+void ramp_z(Block &b, float x0, float x1, float z0, float z1, float yNorth, float ySouth,
+            float floorY, Color c) {
+    // SW -> SE -> NE -> NW always yields an upward normal when x0 < x1 and z0 < z1.
+    const Vec3 sw{x0, ySouth, z1}, se{x1, ySouth, z1}, ne{x1, yNorth, z0}, nw{x0, yNorth, z0};
+    b.quad(sw, se, ne, nw, tint(c, .94F), c, true);
+    const Vec3 swf{x0, floorY, z1}, sef{x1, floorY, z1}, nef{x1, floorY, z0}, nwf{x0, floorY, z0};
+    b.quad(nwf, swf, sw, nw, tint(stone, .82F), stone, true);
+    b.quad(sef, nef, ne, se, tint(stone, .82F), stone, true);
+}
+
+void ramp_x(Block &b, float x0, float x1, float z0, float z1, float yWest, float yEast,
+            float floorY, Color c) {
+    const Vec3 sw{x0, yWest, z1}, se{x1, yEast, z1}, ne{x1, yEast, z0}, nw{x0, yWest, z0};
+    b.quad(sw, se, ne, nw, tint(c, .94F), c, true);
+    const Vec3 swf{x0, floorY, z1}, sef{x1, floorY, z1}, nef{x1, floorY, z0}, nwf{x0, floorY, z0};
+    b.quad(swf, sef, se, sw, tint(stone, .82F), stone, true);
+    b.quad(nef, nwf, nw, ne, tint(stone, .82F), stone, true);
+}
+
+void wallrun_strip(Block &b, Vec3 center, Vec3 normal, float span, Color accent) {
+    if (!b.draw)
+        return;
+    b.panel(center + normal * .045F, normal, span, .26F, coal, iron);
+    b.panel(center + up * .05F + normal * .065F, normal, span - .4F, .14F, accent, foam);
+    b.glow(center + up * .12F + normal * .09F, normal, span - .6F, .16F, accent);
+}
+
+#include "downtown_detail.inc"
+
+// Flush exterior collision planes keep wall-runs and upward grapple lines free of
+// protruding ledges, while all mullions, shop glazing and signs remain visual-only.
+void flush_tower(Block &b, float x, float z, float y, float w, float d, int floors, unsigned seed,
+                 bool beacon) {
+    constexpr std::array accents{vermilion, amber, mint, Color{.13F, .49F, .8F},
+                                 Color{.92F, .38F, .19F}};
+    constexpr std::array walls{Color{.64F, .53F, .42F}, Color{.53F, .36F, .30F},
+                               Color{.66F, .71F, .70F}, Color{.35F, .45F, .53F},
+                               Color{.66F, .62F, .54F}};
+    const Color frame = beacon ? foam : walls[seed % walls.size()];
+    const Color accent = beacon ? amber : accents[(seed / 11) % accents.size()];
+    const float street = 5.2F;
+    const float height = street + floors * 3.6F;
+    const float roof = y + height;
+    b.box(x, y, z, w, height, d, floors >= 12 ? iron : frame, true);
+
+    int side = 0;
+    for (auto normal : {east, -east, north, -north}) {
+        const float span = normal.x ? d : w, depth = normal.x ? w : d;
+        Facade face{b, Vec3{x, y, z} + normal * (depth * .5F), normal, span};
+        const int bays = std::max(2, int(span / 6.2F));
+        const float stride = (span - 1.2F) / bays;
+        for (int i = 0; i < bays; ++i) {
+            const float bx = (i - (bays - 1) * .5F) * stride;
+            face.pane(bx, .28F, stride - .38F, 3.65F, .035F, coal, glass);
+            face.pane(bx, .55F, stride - .72F, 3.05F, .062F, tint(glass, .84F),
+                      (seed + i) % 2 ? Color{.42F, .66F, .76F} : Color{.86F, .62F, .34F});
+            if ((seed + i) % 3 != 0)
+                b.glow(face.at(bx, 2.02F, .10F), normal, stride * .72F, 2.0F,
+                       (seed + i) % 2 ? Color{.38F, .73F, 1.F} : Color{1.F, .61F, .29F},
+                       Block::Kind::window);
+        }
+        wallrun_strip(b, face.at(0, 4.35F, 0.F), normal, span - 1.4F, accent);
+        constexpr std::array names{"PORT", "BOLT", "CAFE", "CITY", "APEX", "GRID", "NOVA", "LINE"};
+        lettering(b, face.at(0, 4.68F, .05F), normal,
+                  beacon ? "CINDER" : names[(seed + side) % names.size()], .12F, foam);
+        face.grid(seed + side * 61, floors, street, frame, accent, floors >= 11);
+        if (b.draw)
+            tower_front(face, bays, stride, height, accent, frame, seed + side, beacon);
+        if (beacon && b.draw) {
+            face.pane(0, height - 6.2F, span * .64F, 4.2F, .08F, coal, coal);
+            lettering(b, face.at(0, height - 5.6F, .14F), normal, "CINDER", .56F, accent);
+        }
+        ++side;
+    }
+    // Stepped-inward crown: convex silhouette never overhangs the lower wall.
+    if (floors >= 12) {
+        const float crownH = beacon ? 18.F : 7.F;
+        b.box(x, roof, z, w * .62F, crownH, d * .62F, glass, true);
+        b.bulb({x, roof + crownH + 1.4F, z}, vermilion, 1.45F, 6.F, Block::Kind::beacon);
+        if (beacon)
+            for (float s : {-1.F, 1.F}) {
+                b.box(x + s * w * .18F, roof + crownH, z, 1.1F, 10.F, 1.1F, iron, true);
+                b.bulb({x + s * w * .18F, roof + crownH + 10.5F, z}, vermilion, 1.6F, 7.F,
+                       Block::Kind::beacon);
+            }
+    } else {
+        b.box(x + w * .16F, roof, z + d * .15F, w * .28F, 2.8F, d * .28F, stone, true);
+    }
+    if (b.draw)
+        tower_roof(b, x, roof, z, w, d, floors, beacon, accent);
+}
+
+// Eight wide flat panels (>=13 m each) satisfy the coplanar wall-run probe while
+// inward-stepped tiers provide snag-free grapple landing ledges up the tower.
+void octagon_tower(Block &b, float x, float z, float y, float radius, int floors, Color accent,
+                   unsigned seed) {
+    constexpr int sides = 8;
+    float curY = y, curR = radius;
+    int remaining = floors;
+    for (int tier = 0; tier < 3 && remaining > 0; ++tier) {
+        const int count = tier == 2 ? remaining : std::min(6, remaining);
+        remaining -= count;
+        const float h = count * 3.6F;
+        b.drum({x, curY, z}, curR, h, {.20F, .40F, .50F}, true, sides);
+        if (b.draw) {
+            constexpr float halfArc = std::numbers::pi_v<float> / sides;
+            const float faceW = 2.F * curR * std::sin(halfArc);
+            const float apothem = curR * std::cos(halfArc);
+            for (int n = 0; n < sides; ++n) {
+                const float a = 2.F * std::numbers::pi_v<float> * n / sides;
+                const Vec3 face{std::cos(a + halfArc), 0, std::sin(a + halfArc)};
+                const Vec3 base = Vec3{x, curY, z} + face * apothem;
+                wallrun_strip(b, base + up * 2.8F, face, faceW - 1.2F, accent);
+                for (int f = 0; f < count; ++f) {
+                    const auto sill = base + up * (f * 3.6F);
+                    b.panel(sill + up * .74F + face * .04F, face, faceW - 1.F, 2.5F, coal, glass);
+                    const Vec3 edge = cross(face, up) * (faceW * .5F);
+                    const auto rib = sill + face * .14F + up * .27F;
+                    b.bar(rib - edge, rib + edge, .36F, f ? stone : accent);
+                    b.window(base + face * .12F + up * (f * 3.6F + 2.0F), face, faceW - 1.6F, 2.1F,
+                             seed + tier * 97 + f * 251, n);
+                }
+                for (float s : {-1.F, 0.F, 1.F}) {
+                    const auto post = base + cross(face, up) * (s * (faceW * .5F - .26F)) +
+                                      face * .16F;
+                    b.bar(post, post + up * h, s ? .48F : .22F, s ? chalk : iron);
+                }
+            }
+        }
+        curY += h;
+        if (remaining > 0) {
+            b.drum({x, curY, z}, curR, .45F, chalk, true, sides);
+            curY += .45F;
+            curR -= 2.2F;
+        }
+    }
+    b.drum({x, curY, z}, curR * .65F, 4.2F, glass, true, sides);
+    b.bulb({x, curY + 5.2F, z}, vermilion, 1.3F, 5.F, Block::Kind::beacon);
+}
+
+// Walk-in multi-room CQC hall with flush outer wall-run planes, Pilot-sized portals
+// (or optional Titan through-bays), interior cover baffles, interior stair-ramps and
+// a walkable roof terrace with flush cover parapets.
+void cqc_hall(Block &b, float x, float z, float y, float w, float d, int stories, Color accent,
+              unsigned seed, bool titanBay = false) {
+    const float storyH = 5.0F;
+    const float H = stories * storyH;
+    const float wallT = .64F;
+    const auto style = hall_style(z, seed, accent);
+    const Color body = style.wall;
+    const Color inner = tint(stone, .88F);
+    b.plane(x, y + .028F, z, w - .4F, d - .4F, tint(iron, 1.18F));
+
+    auto portal_wall = [&](bool alongX, float fixed, float span, bool wideGate, Vec3 outward) {
+        const float doorW = wideGate ? std::min(10.6F, span * .44F) : 4.2F;
+        const float doorH = wideGate ? std::min(9.4F, H - .8F) : 3.85F;
+        const float wing = std::max(1.2F, (span - doorW) * .5F);
+        const float off = (doorW + wing) * .5F;
+        for (float s : {-1.F, 1.F}) {
+            if (alongX)
+                b.box(x + s * off, y, fixed, wing, H, wallT, body, true);
+            else
+                b.box(fixed, y, z + s * off, wallT, H, wing, body, true);
+        }
+        if (H > doorH + .15F) {
+            if (alongX)
+                b.box(x, y + doorH, fixed, doorW, H - doorH, wallT, body, true);
+            else
+                b.box(fixed, y + doorH, z, wallT, H - doorH, doorW, body, true);
+        }
+        if (!b.draw)
+            return;
+        const Vec3 faceCenter =
+            alongX ? Vec3{x, y, fixed + outward.z * (wallT * .5F)}
+                   : Vec3{fixed + outward.x * (wallT * .5F), y, z};
+        wallrun_strip(b, faceCenter + up * (doorH + .48F), outward, span - 1.2F, accent);
+        Facade face{b, faceCenter, outward, span};
+        hall_front(face, doorW, doorH, H, style, seed + (alongX ? 3 : 0));
+        const Facade inside{b, faceCenter - outward * wallT, -outward, span};
+        hall_lining(inside, doorW, doorH, H, style);
+        for (int f = 1; f < stories; ++f) {
+            const float fy = f * storyH + .9F;
+            const int wins = std::max(2, int(span / 7.F));
+            const float step = (span - 2.4F) / wins;
+            for (int k = 0; k < wins; ++k) {
+                const float wx = (k - (wins - 1) * .5F) * step;
+                if (fy < doorH && std::abs(wx) < (doorW + step) * .5F)
+                    continue;
+                face.pane(wx, fy, step * .72F, 2.35F, .04F, coal, glass);
+                face.pane(wx, fy + .16F, step * .66F, 2.0F, .075F, glass, style.glazing);
+                face.relief(wx, fy - .18F, step * .77F, .25F, .31F, style.trim);
+                face.relief(wx, fy, .17F, 2.35F, .15F, iron);
+                b.window(face.at(wx, fy + 1.15F, .11F), outward, step * .66F, 2.0F,
+                         seed + f * 131, k);
+            }
+        }
+    };
+
+    portal_wall(true, z - d * .5F + wallT * .5F, w, false, -north);
+    portal_wall(true, z + d * .5F - wallT * .5F, w, false, north);
+    portal_wall(false, x - w * .5F + wallT * .5F, d - 2 * wallT, titanBay, -east);
+    portal_wall(false, x + w * .5F - wallT * .5F, d - 2 * wallT, titanBay, east);
+
+    // Interior CQC cover baffles, lighting and stair-ramps up to upper floors & roof.
+    if (!titanBay) {
+        const float baffleW = std::clamp(w * .24F, 4.5F, 11.F);
+        b.box(x - w * .15F, y, z - d * .12F, baffleW, 2.75F, .55F, inner, true);
+        b.box(x + w * .15F, y, z + d * .12F, baffleW, 2.75F, .55F, inner, true);
+        b.box(x, y, z, 2.4F, 1.25F, 3.6F, coal, true);
+        if (b.draw)
+            hall_fittings(b, x, y, z, w, d, baffleW, style);
+    }
+    for (float sx : {-1.F, 1.F})
+        b.bulb({x + sx * w * .24F, y + storyH - .45F, z}, {1.F, .86F, .64F}, .75F, 15.F);
+
+    // Second-story CQC gallery and interior ramp (slope ~25 deg, walkable by Pilots).
+    if (stories >= 2 && w >= 22.F && d >= 18.F) {
+        const float galY = y + storyH;
+        const float galD = std::min(5.6F, d * .26F);
+        b.box(x, galY - .38F, z - d * .5F + wallT + galD * .5F, w - 2 * wallT - 3.8F, .38F, galD,
+              inner, true);
+        const float rX = x + w * .5F - wallT - 1.85F;
+        const float rZ0 = z - d * .5F + wallT + galD, rZ1 = z + d * .32F;
+        b.quad({rX - 1.5F, y, rZ1}, {rX + 1.5F, y, rZ1}, {rX + 1.5F, galY, rZ0},
+               {rX - 1.5F, galY, rZ0}, stone, chalk, true);
+        b.quad({rX + 1.5F, y, rZ1}, {rX - 1.5F, y, rZ1}, {rX - 1.5F, galY - .32F, rZ0},
+               {rX + 1.5F, galY - .32F, rZ0}, iron, iron, true);
+
+        // Roof slab with stairwell opening on the west end and ramp from gallery to roof.
+        const float openW = 3.8F;
+        b.box(x + openW * .5F, y + H - .42F, z, w - 2 * wallT - openW, .42F, d - 2 * wallT, stone,
+              true);
+        const float uX = x - w * .5F + wallT + 1.85F;
+        const float roofTop = y + H;
+        b.quad({uX - 1.5F, roofTop, rZ1}, {uX + 1.5F, roofTop, rZ1}, {uX + 1.5F, galY, rZ0},
+               {uX - 1.5F, galY, rZ0}, stone, chalk, true);
+        b.quad({uX + 1.5F, roofTop - .32F, rZ1}, {uX - 1.5F, roofTop - .32F, rZ1},
+               {uX - 1.5F, galY, rZ0}, {uX + 1.5F, galY, rZ0}, iron, iron, true);
+        if (b.draw) {
+            stair_treads(b, rX, rZ0, rZ1, galY, y, 3.F, style.stripe);
+            stair_treads(b, uX, rZ0, rZ1, galY, roofTop, 3.F, style.stripe);
+            const Facade gallery{b, {x, galY - .38F, rZ0}, north, w - 2 * wallT - 3.8F};
+            gallery.relief(0, 0, gallery.width, .28F, .12F, iron);
+            gallery.relief(0, .17F, gallery.width, .08F, .14F, style.stripe);
+        }
+    } else {
+        b.box(x, y + H - .42F, z, w - 2 * wallT, .42F, d - 2 * wallT, stone, true);
+    }
+
+    // Flush roof cover parapets (zero outward overhang) with centered skybridge gaps.
+    const float roofY = y + H;
+    const float gap = 4.6F;
+    const float wxWing = std::max(1.F, (w - gap) * .5F);
+    const float wzWing = std::max(1.F, (d - 2 * wallT - gap) * .5F);
+    for (float s : {-1.F, 1.F}) {
+        b.box(x + s * (gap + wxWing) * .5F, roofY, z - d * .5F + .28F, wxWing, 1.08F, .56F, body,
+              true);
+        b.box(x + s * (gap + wxWing) * .5F, roofY, z + d * .5F - .28F, wxWing, 1.08F, .56F, body,
+              true);
+        b.box(x - w * .5F + .28F, roofY, z + s * (gap + wzWing) * .5F, .56F, 1.08F, wzWing, body,
+              true);
+        b.box(x + w * .5F - .28F, roofY, z + s * (gap + wzWing) * .5F, .56F, 1.08F, wzWing, body,
+              true);
+    }
+    b.bulb({x, roofY + 1.35F, z}, accent, .85F, 10.F);
+    if (b.draw)
+        hall_roof(b, x, roofY, z, w, d, style, seed);
+}
+
+void skywalk(Block &b, Vec3 a, Vec3 c, float width, Color accent) {
+    const Vec3 mid = (a + c) * .5F;
+    const bool alongX = std::abs(c.x - a.x) >= std::abs(c.z - a.z);
+    const float span = alongX ? std::abs(c.x - a.x) : std::abs(c.z - a.z);
+    const float y = mid.y;
+    if (b.draw)
+        bridge_detail(b, mid, width, span, alongX, accent);
+    if (alongX) {
+        b.box(mid.x, y - .42F, mid.z, span, .42F, width, iron, true);
+        for (float s : {-1.F, 1.F}) {
+            b.box(mid.x, y, mid.z + s * (width * .5F - .18F), span, 1.05F, .36F, stone, true);
+            b.glow({mid.x, y + .35F, mid.z + s * (width * .5F + .05F)}, north * s, span, .22F,
+                   accent);
+        }
+    } else {
+        b.box(mid.x, y - .42F, mid.z, width, .42F, span, iron, true);
+        for (float s : {-1.F, 1.F}) {
+            b.box(mid.x + s * (width * .5F - .18F), y, mid.z, .36F, 1.05F, span, stone, true);
+            b.glow({mid.x + s * (width * .5F + .05F), y + .35F, mid.z}, east * s, span, .22F,
+                   accent);
+        }
+    }
+}
+
+void downtown_viaduct(Block &b, float x, float z, float groundY, bool station) {
+    constexpr float deck = 22.F;
+    if (b.draw)
+        rail_detail(b, x, z, groundY, deck, station);
+    b.box(x, deck - 1.4F, z, block, 1.4F, 10.F, stone, true);
+    for (float side : {-1.F, 1.F}) {
+        b.box(x, deck, z + 4.72F * side, block, 1.05F, .56F, iron, true);
+        b.glow({x, deck - .35F, z + 5.06F * side}, north * side, block, .28F, amber);
+    }
+    for (int i : {-2, -1, 1, 2}) {
+        const float at = x + i * 32.F;
+        b.box(at, groundY, z, 2.6F, deck - 1.4F - groundY, 2.24F, stone, true);
+        b.box(at, deck - 2.65F, z, 3.3F, 1.25F, 8.8F, iron, true);
+    }
+    if (!station)
+        return;
+    for (float side : {-1.F, 1.F}) {
+        const float pz = z + 7.6F * side;
+        b.box(x, deck - .75F, pz, 66.F, 1.4F, 5.4F, stone, true);
+        b.box(x, deck + 5.6F, pz, 68.F, .42F, 6.8F, foam, true);
+        for (int i = -2; i <= 2; ++i)
+            b.box(x + i * 13.F, deck + .65F, pz + 1.8F * side, .48F, 4.95F, .48F, iron, true);
+        for (int light = -2; light <= 2; ++light)
+            b.bulb({x + 13.F * light, deck + 5.3F, pz}, amber, .8F, 12.F);
+        // Street ramp down to the +8 m Midtown terrace (wound with upward normal).
+        const float rx0 = std::min(x + side * 33.F, x + side * 70.F);
+        const float rx1 = std::max(x + side * 33.F, x + side * 70.F);
+        const float yW = side > 0 ? deck + .65F : groundY + .04F;
+        const float yE = side > 0 ? groundY + .04F : deck + .65F;
+        ramp_x(b, rx0, rx1, pz - 1.9F, pz + 1.9F, yW, yE, groundY, stone);
+    }
+}
 } // namespace
 
+float Arena::downtown_ground(float x, float z) noexcept {
+    const int iz = std::clamp(int(std::floor((z + half) / block)), -2, 2);
+    const int ix = std::clamp(int(std::lround(x / block)), -2, 2);
+    const float z0 = iz == -2 ? -downtownExtent : iz * block - half;
+    float y = row_grade(iz);
+    if (iz > -2) {
+        const float dx = std::abs(x - ix * block);
+        if (dx <= 13.F && z < z0 + 24.F)
+            return std::lerp(row_grade(iz - 1), y, std::clamp((z - z0) / 24.F, 0.F, 1.F));
+        if (std::abs(dx - 48.F) <= 2.8F && z < z0 + 14.F)
+            return std::lerp(row_grade(iz - 1), y, std::clamp((z - z0) / 14.F, 0.F, 1.F));
+    }
+    if (iz == -2) {
+        if (std::abs(x) <= 64.F && z >= -362.F && z <= -250.F)
+            return 20.F;
+        if (std::abs(x) > 64.F && std::abs(x) <= 78.F && std::abs(z + 2.F * block) <= 8.F)
+            return std::lerp(20.F, 16.F, (std::abs(x) - 64.F) / 14.F);
+        if (std::abs(x) <= 8.F && z > -250.F && z <= -236.F)
+            return std::lerp(20.F, 16.F, (z + 250.F) / 14.F);
+    } else if (iz == 0 && ix == 0) {
+        if (std::abs(x) <= 46.F && std::abs(z) <= 38.F)
+            return 6.F;
+        if (std::abs(x) <= 13.F && std::abs(z) > 38.F && std::abs(z) <= 52.F)
+            return std::lerp(6.F, 4.F, (std::abs(z) - 38.F) / 14.F);
+        if (std::abs(x) > 46.F && std::abs(x) <= 64.F && std::abs(z) >= 18.F && std::abs(z) <= 36.F)
+            return std::lerp(6.F, 4.F, (std::abs(x) - 46.F) / 18.F);
+        if (std::abs(x) > 46.F && std::abs(x) <= half && std::abs(z) < 16.F)
+            return std::lerp(-6.F, 4.F, (std::abs(x) - 46.F) / (half - 46.F));
+    } else if (iz == 2) {
+        const float zc = 2.F * block;
+        if (std::abs(z - zc) <= 13.F) {
+            const float ax = std::abs(x);
+            if (ax <= 18.F || std::abs(ax - block) <= 13.F || std::abs(ax - 2.F * block) <= 13.F)
+                return -6.F;
+            if (ax <= 34.F)
+                return std::lerp(-6.F, -10.F, (ax - 18.F) / 16.F);
+            if (std::abs(ax - block) <= 29.F)
+                return std::lerp(-6.F, -10.F, (std::abs(ax - block) - 13.F) / 16.F);
+            return -10.F;
+        }
+    }
+    return y;
+}
+
 float Arena::ground(float x, float z) const {
+    if (downtown_)
+        return downtown_ground(x, z);
     if (!basin_ || x >= quay)
         return 0.F;
     const float offset = std::abs(std::remainder(z, block));
@@ -1268,154 +1661,328 @@ std::string_view Arena::district(Vec3 pos) {
         return "Metro Market";
     return "Crown District";
 }
-// Five city blocks across, with open axial routes shared by both teams.
-// Detail and collision are authored together even on the headless host.
+// Five city blocks across, stepped from +20 m North Citadel down to -10 m South Canal.
+// Flush exterior skins keep wall-runs and grapple lines snag-free while CQC interiors
+// and 8 m bounce alleys fill each district.
 void Arena::build_downtown(bool render) {
+    if (render)
+        geometry_.vertices.reserve(2800000);
+    const auto mark = [&](float fx, float fz, float fw, float fd, Landmark kind) {
+        if (render)
+            footprints_.push_back({fx, fz, fw, fd, kind});
+    };
+    const auto cqc_lot = [&](Block &b, float cx, float cz, float cy, float cw, float cd,
+                             int stories, Color accent, unsigned seed, bool titanBay = false) {
+        cqc_hall(b, cx, cz, cy, cw, cd, stories, accent, seed, titanBay);
+        mark(cx, cz, cw, cd, Landmark::building);
+    };
+    const auto tower_lot = [&](Block &b, float cx, float cz, float cy, float cw, float cd,
+                               int floors, unsigned seed, bool beacon = false) {
+        flush_tower(b, cx, cz, cy, cw, cd, floors, seed, beacon);
+        mark(cx, cz, cw, cd, Landmark::building);
+    };
+
     for (int ix = -2; ix <= 2; ++ix)
         for (int iz = -2; iz <= 2; ++iz) {
             const auto begin = geometry_.vertices.size();
             Block b{render ? &geometry_ : nullptr, render ? &lamps_ : nullptr};
             b.downtown = true;
             const float x = ix * block, z = iz * block;
-            const bool park = !ix && !iz;
-            const float apron = downtownExtent - 2.5F * block;
-            const float dx = std::abs(ix) == 2 ? apron : 0.F, dz = std::abs(iz) == 2 ? apron : 0.F;
-            b.plane(x + ix * dx * .25F, 0, z + iz * dz * .25F, block + dx, block + dz,
-                    park ? pine : asphalt, true);
-            if (park) {
-                footprints_.push_back({0, 0, block, block, Landmark::park});
-                // A pair of winding promenades, with low planting beds between
-                // the park entrances and the covered flanking routes.
-                for (float side : {-1.F, 1.F}) {
-                    for (int i = -12; i < 12; ++i) {
-                        const float at = i * 6.F;
-                        const auto bend = [&](float a) {
-                            return Vec3{a, .025F, side * (28.F + 6.F * std::sin(a * .13F))};
-                        };
-                        const auto a = bend(at), c = bend(at + 6);
-                        const auto lip = north * 2.4F;
-                        b.quad(a - lip, a + lip, c + lip, c - lip, stone, chalk);
-                        if (std::abs(i) < 2 || i % 2)
-                            continue;
-                        const auto seed = hash(i + 79);
-                        const auto foot = a + north * (side * 4.F);
-                        tree(b, foot.x, foot.z, 6.F + seed % 5, seed);
-                        b.drum(foot, 1.85F, .57F, stone, true);
-                        b.drum(foot + up * .56F, 1.65F, .34F, pine);
-                        b.bulb(foot + up * 1.4F, amber, .42F, 7);
+            const float x0 = ix == -2 ? -downtownExtent : x - half;
+            const float x1 = ix == 2 ? downtownExtent : x + half;
+            const float z0 = iz == -2 ? -downtownExtent : z - half;
+            const float z1 = iz == 2 ? downtownExtent : z + half;
+            const float bw = x1 - x0, bd = z1 - z0;
+            const float cx = (x0 + x1) * .5F, cz = (z0 + z1) * .5F;
+            const float y = row_grade(iz);
+            b.floorY = iz == 2 ? -10.5F : (!ix && !iz ? -6.5F : y - .5F);
+            const Color accent = ix < 0 ? amber : (ix > 0 ? mint : Color{.38F, .82F, .98F});
+
+            // 1. Topographic floor, sunken cuts and inter-tier retaining cliffs/ramps.
+            if (!ix && !iz) {
+                // Split-level center: +4 m outer terrace, -6 m Subway CQC trench, +6 m Station deck.
+                b.plane(cx, 4.F, (z0 - 16.F) * .5F, bw, -16.F - z0, asphalt, true);
+                b.plane(cx, 4.F, (16.F + z1) * .5F, bw, z1 - 16.F, asphalt, true);
+                b.plane(0, -6.F, 0, 92.F, 32.F, coal, true);
+                ramp_x(b, x0, -46.F, -16.F, 16.F, 4.F, -6.F, -6.2F, asphalt);
+                ramp_x(b, 46.F, x1, -16.F, 16.F, -6.F, 4.F, -6.2F, asphalt);
+                for (float sz : {-1.F, 1.F}) {
+                    // Subway side walls (-6 m -> +4 m) with open stair portals at X = +-39.5 m.
+                    const float wz = sz * 16.25F;
+                    b.box(0, -6.F, wz, 75.F, 10.F, .5F, stone, true);
+                    for (float sx : {-1.F, 1.F}) {
+                        b.box(sx * 58.5F, -6.F, wz, 34.F, 10.F, .5F, stone, true);
+                        // Unobstructed stairwell from -6 m Subway floor up to +6 m Station deck.
+                        if (sz < 0)
+                            ramp_z(b, sx * 39.5F - 2.F, sx * 39.5F + 2.F, -34.F, -16.F, 6.F, -6.F,
+                                   -6.2F, chalk);
+                        else
+                            ramp_z(b, sx * 39.5F - 2.F, sx * 39.5F + 2.F, 16.F, 34.F, -6.F, 6.F,
+                                   -6.2F, chalk);
                     }
-                    b.plane(0, .02F, side * 38, block, 8, stone);
-                    b.plane(side * 38, .022F, 0, 8, block, stone);
-                    for (int j = -5; j <= 5; ++j) {
-                        for (Vec3 at : {Vec3{side * 8, 0, j * 14.F}, Vec3{j * 14.F, 0, side * 8}}) {
-                            b.box(at.x, 0, at.z, .22F, 3.8F, .22F, coal);
-                            b.box(at.x, 3.8F, at.z, .64F, .42F, .64F, foam);
-                            b.bulb(at + up * 4.F, {1, .77F, .42F}, 1.F, 14, Block::Kind::street);
-                        }
-                    }
-                    // Twin fountains and covered colonnades off the main crossing.
-                    const float f = side * 24;
-                    b.drum({0, 0, f}, 6, .86F, stone, true, 24);
-                    b.drum({0, .87F, f}, 5.5F, .07F, mint, false, 24);
-                    b.drum({0, .93F, f}, 1, 3, foam, true);
-                    b.drum({0, 2.42F, f}, 2.18F, .24F, stone);
-                    b.drum({0, 2.68F, f}, 1.96F, .06F, mint);
-                    for (int k = 0; k < 16; ++k) {
-                        const auto angle = k * .39269908F;
-                        const Vec3 dir{std::sin(angle), 0, std::cos(angle)};
-                        const Vec3 at{0, 0, f};
-                        for (int j = 0; j < 6; ++j) {
-                            const auto spray = [&](float t) {
-                                return at + dir * (2.F + 2.7F * t) +
-                                       up * (2.7F + 2.F * t - 3.8F * t * t);
-                            };
-                            b.bar(spray(j / 6.F), spray((j + 1) / 6.F), .105F, {.4F, .74F, .88F});
-                        }
-                        b.bulb(at + dir * 4.8F + up * 1.05F, mint, .36F, 3.F);
-                    }
-                    b.bulb({0, 4, f}, mint, 2.2F, 12);
-                    for (float s : {-1.F, 1.F}) {
-                        for (int i = 0; i < 12; ++i) {
-                            const float a = side * (15.F + 8 * (i % 3) + (i >= 6 ? 32.F : 0.F));
-                            const float c = s * (i % 6 < 3 ? 52.F : 65.F);
-                            tree(b, a, c, 7.F + float(i % 5), hash(i + 32));
-                        }
-                        for (float k : {15.F, 30.F, 51.F}) {
-                            b.box(side * k, 0, s * 10, 7, 1.4F, 1.25F, stone, true);
-                            b.box(side * k, 1.4F, s * 10, 6.5F, .36F, 1, pine);
-                            b.box(side * k, 0, s * 16, 4, .56F, 1, iron, true);
-                            for (int j = 0; j < 5; ++j)
-                                b.box(side * k, .56F, s * (15.58F + j * .2F), 4.16F, .1F, .16F,
-                                      {.59F, .36F, .22F});
-                            b.box(side * k, .66F, s * 16.46F, 4.16F, .59F, .15F,
-                                  {.59F, .36F, .22F});
-                            for (float n : {-1.F, 1.F})
-                                b.box(side * k + n * 1.98F, .59F, s * 16, .12F, .37F, 1, coal);
-                        }
-                        const float a = side * 54, c = s * 24;
-                        for (float px : {-8.F, 8.F})
-                            for (float pz : {-6.F, 6.F})
-                                b.box(a + px, 0, c + pz, .68F, 7, .68F, stone, true);
-                        b.box(a, 7, c, 19, .72F, 15, iron, true);
-                        for (int j = 0; j < 6; ++j)
-                            b.box(a, 7.72F + j * .31F, c, 19.F - j * 1.4F, .32F, 15.F - j * 1.7F,
-                                  j % 2 ? iron : glass);
-                        for (float n : {-1.F, 1.F})
-                            b.box(a + n * 4, 0, c, 5, 1.24F, 2, stone, true);
-                        b.bulb({a, 6.5F, c}, foam, 1.6F, 16);
-                        b.glow({a, 7.4F, c - s * 7.55F}, north * (-s), 19, .3F, mint);
-                    }
+                    wallrun_strip(b, {0, -2.8F, sz * 16.F}, -north * sz, 70.F, mint);
                 }
-                b.plane(0, .035F, 0, block, 13, chalk);
-                b.plane(0, .04F, 0, 13, block, chalk);
-                b.drum({}, 13, .06F, stone, false, 32);
+                // Subway CQC cover pillars and ceiling lighting.
+                for (float sx : {-16.F, 0.F, 16.F}) {
+                    b.box(sx, -6.F, 0, 2.4F, 10.9F, 4.6F, iron, true);
+                    b.bulb({sx, 4.4F, -7.F}, mint, .85F, 16.F);
+                    b.bulb({sx, 4.4F, 7.F}, amber, .85F, 16.F);
+                }
+                // +6 m Station Deck spanning over the -6 m Subway, notched around all 4 stairwells.
+                b.box(0, 4.9F, 0, 75.F, 1.1F, 76.F, stone, true);
+                b.box(0, 4.9F, 0, 92.F, 1.1F, 32.F, stone, true);
+                for (float sx : {-1.F, 1.F}) {
+                    b.box(sx * 43.75F, 4.9F, 0, 4.5F, 1.1F, 76.F, stone, true);
+                    for (float sz : {-1.F, 1.F})
+                        b.box(sx * 39.5F, 4.9F, sz * 36.F, 4.F, 1.1F, 4.F, stone, true);
+                }
+                b.plane(0, 6.03F, 0, 88.F, 16.F, chalk);
+                ramp_z(b, -13.F, 13.F, -52.F, -38.F, 4.F, 6.F, 4.F, stone);
+                ramp_z(b, -13.F, 13.F, 38.F, 52.F, 6.F, 4.F, 4.F, stone);
+                for (float sz : {-1.F, 1.F}) {
+                    ramp_x(b, -64.F, -46.F, sz > 0 ? 18.F : -36.F, sz > 0 ? 36.F : -18.F, 4.F, 6.F,
+                           4.F, stone);
+                    ramp_x(b, 46.F, 64.F, sz > 0 ? 18.F : -36.F, sz > 0 ? 36.F : -18.F, 6.F, 4.F,
+                           4.F, stone);
+                }
+                mark(0, 0, 92, 76, Landmark::park);
+            } else if (iz == 2) {
+                // South Foundry Basin (-6 m) cut by the -10 m Storm-Canal Wall-Run Trench.
+                const float c0 = z - 13.F, c1 = z + 13.F;
+                b.plane(cx, -6.F, (z0 + c0) * .5F, bw, c0 - z0, asphalt, true);
+                b.plane(cx, -6.F, (c1 + z1) * .5F, bw, z1 - c1, asphalt, true);
+                b.plane(cx, -10.F, z, bw, 26.F, coal, true);
+                b.box(cx, -10.F, c0 - .25F, bw, 4.F, .5F, stone, true);
+                b.box(cx, -10.F, c1 + .25F, bw, 4.F, .5F, stone, true);
+                wallrun_strip(b, {cx, -7.4F, c0}, north, bw - 4.F, mint);
+                wallrun_strip(b, {cx, -7.4F, c1}, -north, bw - 4.F, mint);
+                mark(cx, z, bw, 26.F, Landmark::water);
+
+                const float bridgeHalf = !ix ? 18.F : 13.F;
+                b.box(x, -10.F, z, bridgeHalf * 2.F, 4.F, 26.6F, iron, true);
+                b.plane(x, -5.97F, z, bridgeHalf * 2.F - 1.F, 26.F, asphalt);
+                if (std::abs(ix) <= 1) {
+                    ramp_x(b, x - bridgeHalf - 16.F, x - bridgeHalf, c0 + .4F, c1 - .4F, -10.F,
+                           -6.F, -10.1F, stone);
+                    ramp_x(b, x + bridgeHalf, x + bridgeHalf + 16.F, c0 + .4F, c1 - .4F, -6.F,
+                           -10.F, -10.1F, stone);
+                }
             } else {
-                road(b, x, z, ix, iz);
-                for (int sx : {-1, 1})
-                    for (int sz : {-1, 1}) {
-                        const unsigned seed = hash((ix + 10) * 7853 + (iz + 7) * 87 + sx * 5 + sz);
-                        const float a = x + sx * 44.F, c = z + sz * 44.F;
-                        const bool plazaLot =
-                            (iz == 0 && std::abs(ix) == 1 && sx == ix && sz == ix) ||
-                            seed % 17 == 0;
-                        if (plazaLot) {
-                            plaza(b, a, c, seed);
-                            footprints_.push_back({a, c, 52, 52, Landmark::park});
-                            continue;
-                        }
-                        const bool landmark = std::abs(ix) == 1 && !iz && sx == -ix && sz == -ix;
-                        const auto style = landmark                   ? Crown::beacon
-                                           : ix < 0 && seed % 3 == 1  ? Crown::garden
-                                           : ix >= 0 && seed % 5 == 0 ? Crown::round
-                                                                      : Crown::flat;
-                        const int floors =
-                            landmark ? 32 : (ix < 0 ? 5 + int(seed % 10) : 7 + int(seed % 17));
-                        building(b, a, c, 44, 42, floors, seed, style);
-                        footprints_.push_back({a, c, 44, 42, Landmark::building});
-                        const auto light = ix < 0 ? amber : mint;
-                        for (float k : {-1.F, 1.F}) {
-                            b.bulb({a + 19 * k, 4.F + floors * 3.6F, c + 19 * k}, light, 1.38F, 8);
-                            b.bulb({a + 20 * k, 5.F, c - sz * 23}, light, .9F, 15);
-                        }
-                    }
-                if (iz == -1) {
-                    viaduct(b, x, z, true, ix == -1, ix == -1);
-                    footprints_.push_back({x, z, block, 10, Landmark::rail});
+                b.plane(cx, y, cz, bw, bd, asphalt, true);
+            }
+
+            // Inter-tier retaining cliff wall, 26 m Titan avenue ramp and twin Pilot cliff stairs.
+            if (iz > -2) {
+                const float yNorth = row_grade(iz - 1);
+                const float drop = yNorth - y;
+                ramp_z(b, x - 13.F, x + 13.F, z0, z0 + 24.F, yNorth, y, y, asphalt);
+                const float leftW = (x - 13.F) - x0, rightW = x1 - (x + 13.F);
+                if (leftW > .5F) {
+                    b.box(x0 + leftW * .5F, y, z0 + .3F, leftW, drop, .6F, stone, true);
+                    wallrun_strip(b, {x0 + leftW * .5F, y + drop * .55F, z0 + .6F}, north,
+                                  leftW - 3.F, accent);
                 }
-                if (!iz && std::abs(ix) == 1) {
-                    skybridge(b, x, ix * 44.F, 18.F, 58);
+                if (rightW > .5F) {
+                    b.box(x1 - rightW * .5F, y, z0 + .3F, rightW, drop, .6F, stone, true);
+                    wallrun_strip(b, {x1 - rightW * .5F, y + drop * .55F, z0 + .6F}, north,
+                                  rightW - 3.F, accent);
+                }
+                for (float s : {-1.F, 1.F}) {
+                    const float sx = x + s * 48.F;
+                    if (sx - 2.8F > x0 && sx + 2.8F < x1)
+                        ramp_z(b, sx - 2.8F, sx + 2.8F, z0, z0 + 14.F, yNorth, y, y, chalk);
+                }
+            }
+
+            if (render)
+                streets(b, ix, iz, x, y, z, x0, x1, z0, z1, accent);
+
+            // 2. District-specific CQC interiors, 8 m Pilot bounce alleys and flush skyline towers.
+            const unsigned seed = hash((ix + 11) * 7853 + (iz + 9) * 193);
+            if (iz == -2) {
+                if (!ix) {
+                    // Flag B: +20 m Citadel Acropolis Courtyard & Walk-In Bunker Halls.
+                    b.box(0, 16.F, -306.F, 128.F, 4.F, 112.F, stone, true);
+                    b.plane(0, 20.03F, -303.4F, 64.F, 56.F, tint(chalk, .92F));
+                    ramp_x(b, -78.F, -64.F, z - 8.F, z + 8.F, 16.F, 20.F, 16.F, stone);
+                    ramp_x(b, 64.F, 78.F, z - 8.F, z + 8.F, 20.F, 16.F, 16.F, stone);
+                    ramp_z(b, -8.F, 8.F, -250.F, -236.F, 20.F, 16.F, 16.F, stone);
+                    mark(0, -306.F, 128.F, 112.F, Landmark::park);
+
+                    cqc_lot(b, 0, -344.F, 20.F, 84.F, 22.F, 2, amber, seed + 1);
                     for (float s : {-1.F, 1.F}) {
-                        b.box(x + s * 5.3F, 0, s * 7, 5, 1.4F, 1.8F, iron, true);
-                        b.bulb({x + s * 5.3F, 1.65F, s * 7}, foam, .75F, 9);
+                        cqc_lot(b, s * 47.F, z, 20.F, 22.F, 46.F, 2, s < 0 ? amber : mint,
+                                seed + (s > 0 ? 3 : 2));
+                        cqc_lot(b, s * 33.F, -261.F, 20.F, 34.F, 18.F, 2, s < 0 ? amber : mint,
+                                seed + (s > 0 ? 5 : 4));
+                        b.box(s * 11.F, 20.F, z + s * 9.F, 5.5F, 2.2F, 1.6F, iron, true);
                     }
+                } else if (std::abs(ix) == 1) {
+                    const float s = float(ix);
+                    tower_lot(b, x + s * 44.F, -346.F, y, 42.F, 42.F, 18, seed + 7);
+                    // Twin CQC Archive Halls separated by an 8 m E-W Pilot wall-run alley!
+                    cqc_lot(b, x - s * 36.F, -352.F, y, 50.F, 26.F, 2, accent, seed + 11);
+                    cqc_lot(b, x - s * 36.F, -318.F, y, 50.F, 26.F, 2, accent, seed + 13);
+                    skywalk(b, {x - s * 36.F, y + 10.F, -339.F}, {x - s * 36.F, y + 10.F, -331.F},
+                            4.2F, accent);
+                    // Cliffside halls separated by an 8 m N-S Pilot wall-run alley!
+                    cqc_lot(b, x - s * 36.F, -262.F, y, 50.F, 36.F, 3, accent, seed + 17);
+                    cqc_lot(b, x + s * 39.F, -262.F, y, 42.F, 36.F, 2, accent, seed + 19);
+                } else {
+                    const float s = ix < 0 ? -1.F : 1.F;
+                    tower_lot(b, x + s * 46.F, -352.F, y, 42.F, 40.F, 14, seed + 23);
+                    cqc_lot(b, x - s * 34.F, -260.F, y, 48.F, 36.F, 2, accent, seed + 29);
                 }
+            } else if (iz == -1) {
+                if (!ix) {
+                    for (float s : {-1.F, 1.F}) {
+                        octagon_tower(b, s * 46.F, z - 44.F, y, 18.5F, 15, s < 0 ? amber : mint,
+                                      seed + (s > 0 ? 31 : 37));
+                        mark(s * 46.F, z - 44.F, 37.F, 37.F, Landmark::building);
+                        cqc_lot(b, s * 39.F, z + 43.F, y, 48.F, 36.F, 3, s < 0 ? amber : mint,
+                                seed + (s > 0 ? 41 : 43));
+                    }
+                } else if (std::abs(ix) == 1) {
+                    const float s = float(ix);
+                    tower_lot(b, x + s * 43.F, z - 44.F, y, 42.F, 40.F, 22, seed + 47);
+                    cqc_lot(b, x - s * 36.F, z - 44.F, y, 50.F, 38.F, 3, accent, seed + 53);
+                    // South pair split by an 8 m N-S Pilot alley feeding Flags A & E!
+                    cqc_lot(b, x - s * 36.F, z + 43.F, y, 50.F, 36.F, 2, accent, seed + 59);
+                    cqc_lot(b, x + s * 39.F, z + 43.F, y, 42.F, 36.F, 3, accent, seed + 61);
+                } else {
+                    const float s = ix < 0 ? -1.F : 1.F;
+                    tower_lot(b, x + s * 45.F, z - 44.F, y, 42.F, 40.F, 13, seed + 67);
+                    cqc_lot(b, x - s * 36.F, z + 43.F, y, 48.F, 36.F, 2, accent, seed + 71);
+                }
+                // Symmetrical Dual-Station +22 m Skyrail Viaduct across Midtown!
+                downtown_viaduct(b, x, z, y, std::abs(ix) == 1);
+                mark(x, z, block, 10.F, Landmark::rail);
+            } else if (iz == 0) {
+                if (!ix) {
+                    // Flag C: Covered Sky-Park Station CQC Wings (+6 m) & Overhead Canopy (+16.4 m).
+                    for (float sz : {-1.F, 1.F}) {
+                        cqc_lot(b, 0, sz * 27.F, 6.F, 68.F, 18.F, 2, mint,
+                                seed + (sz > 0 ? 73 : 79));
+                    }
+                    // Overhead station canopy blocks Goliath bombardment while leaving E-W open.
+                    b.box(0, 16.F, 0, 56.F, .55F, 38.F, glass, true);
+                    for (float sx : {-24.F, 24.F})
+                        for (float sz : {-16.F, 16.F})
+                            b.box(sx, 6.F, sz, 1.1F, 10.F, 1.1F, iron, true);
+                    for (float sx : {-18.F, 18.F})
+                        for (float sz : {-11.F, 11.F})
+                            b.box(sx, 6.F, sz, 5.2F, 1.85F, 1.2F, stone, true);
+                    b.bulb({0, 15.4F, 0}, foam, 1.8F, 24.F);
+                } else if (std::abs(ix) == 1) {
+                    const float s = float(ix);
+                    // Flags A & E (-175 / +175, +4, 0): Enclosed Exchange CQC Halls!
+                    const float fx = s * 182.F;
+                    cqc_lot(b, fx, -34.F, y, 50.F, 24.F, 2, accent, seed + 83);
+                    cqc_lot(b, fx, 34.F, y, 50.F, 24.F, 2, accent, seed + 89);
+                    skywalk(b, {fx, y + 10.F, -22.F}, {fx, y + 10.F, 22.F}, 4.2F, accent);
+                    for (float sz : {-1.F, 1.F})
+                        b.box(s * 196.F, y, sz * 8.F, 2.2F, 2.4F, 6.5F, iron, true);
+                    mark(s * 175.F, 0, 40.F, 42.F, Landmark::park);
+
+                    // Inner Rift pair: Landmark 26F Flush Beacon Spire + 3F CQC Lofts + 8 m alley!
+                    const float innerX = x + (-s) * 44.F;
+                    tower_lot(b, innerX, -42.F, y, 42.F, 42.F, 26, seed + 97, true);
+                    cqc_lot(b, innerX, 42.F, y, 42.F, 42.F, 3, accent, seed + 101);
+                } else {
+                    const float s = ix < 0 ? -1.F : 1.F;
+                    cqc_lot(b, x - s * 34.F, -42.F, y, 44.F, 38.F, 3, accent, seed + 103);
+                    cqc_lot(b, x - s * 34.F, 42.F, y, 44.F, 38.F, 3, accent, seed + 107);
+                    tower_lot(b, x + s * 46.F, -44.F, y, 40.F, 38.F, 11, seed + 109);
+                    tower_lot(b, x + s * 46.F, 44.F, y, 40.F, 38.F, 11, seed + 113);
+                }
+            } else if (iz == 1) {
+                // CQC Market Quarter (0 m): Twin Bazaar CQC Halls split by 8 m Wall-Run Alleys!
+                if (!ix) {
+                    for (float sx : {-1.F, 1.F}) {
+                        for (float sz : {-1.F, 1.F}) {
+                            const float qx = sx * 42.F, qz = z + sz * 42.F;
+                            cqc_lot(b, qx, qz - 15.F, y, 48.F, 22.F, 2, sx < 0 ? amber : mint,
+                                    seed + int((sx + 2) * 17 + (sz + 2) * 7));
+                            cqc_lot(b, qx, qz + 15.F, y, 48.F, 22.F, 2, sx < 0 ? amber : mint,
+                                    seed + int((sx + 2) * 23 + (sz + 2) * 11));
+                            skywalk(b, {qx, y + 10.F, qz - 4.F}, {qx, y + 10.F, qz + 4.F}, 4.F,
+                                    sx < 0 ? amber : mint);
+                        }
+                    }
+                    skywalk(b, {-18.F, y + 10.F, z - 27.F}, {18.F, y + 10.F, z - 27.F}, 4.4F, foam);
+                    skywalk(b, {-18.F, y + 10.F, z + 27.F}, {18.F, y + 10.F, z + 27.F}, 4.4F, foam);
+                } else if (std::abs(ix) == 1) {
+                    const float s = float(ix);
+                    // Inner quadrants: 4 Bazaar CQC halls separated by 8 m E-W bounce alleys!
+                    for (float sz : {-1.F, 1.F}) {
+                        const float qx = x - s * 36.F, qz = z + sz * 42.F;
+                        cqc_lot(b, qx, qz - 15.F, y, 50.F, 22.F, 2, accent,
+                                seed + (sz > 0 ? 127 : 131));
+                        cqc_lot(b, qx, qz + 15.F, y, 50.F, 22.F, 2, accent,
+                                seed + (sz > 0 ? 137 : 139));
+                        skywalk(b, {qx, y + 10.F, qz - 4.F}, {qx, y + 10.F, qz + 4.F}, 4.F, accent);
+                    }
+                    // Outer quadrants: 17F Flush Tower + 3F Canal-Rim CQC Hall + 8 m N-S alley!
+                    tower_lot(b, x + s * 41.F, z - 42.F, y, 42.F, 40.F, 17, seed + 149);
+                    cqc_lot(b, x + s * 41.F, z + 42.F, y, 42.F, 38.F, 3, accent, seed + 151);
+                } else {
+                    const float s = ix < 0 ? -1.F : 1.F;
+                    tower_lot(b, x + s * 45.F, z - 42.F, y, 42.F, 40.F, 11, seed + 157);
+                    cqc_lot(b, x - s * 36.F, z + 42.F, y, 48.F, 36.F, 2, accent, seed + 163);
+                }
+            } else {
+                // South Foundry Basin (-6 m) & Storm-Canal Lockhouse (Flag D at 0, -6, +303.4).
+                if (!ix) {
+                    for (float s : {-1.F, 1.F}) {
+                        cqc_lot(b, s * 40.F, z - 41.F, y, 46.F, 26.F, 2, s < 0 ? amber : mint,
+                                seed + (s > 0 ? 167 : 173));
+                        for (int k = 0; k < 2; ++k)
+                            container(b, s * 52.F, y + k * 2.65F, z + 44.F, seed + k + int(s + 3));
+                    }
+                    cqc_lot(b, 0, z + 44.F, y, 76.F, 28.F, 2, mint, seed + 179, true);
+                    // Overhead Lockhouse Gantry Canopy (+4 m) sheltering Flag D!
+                    b.box(0, 3.6F, z, 28.F, .55F, 24.F, iron, true);
+                    for (float sx : {-12.F, 12.F})
+                        for (float sz : {-10.F, 10.F})
+                            b.box(sx, y, z + sz, .95F, 9.6F, .95F, coal, true);
+                    for (float sx : {-8.F, 8.F})
+                        b.box(sx, y, z, 1.4F, 2.0F, 5.2F, stone, true);
+                    b.bulb({0, 3.0F, z}, amber, 1.6F, 22.F);
+                } else if (std::abs(ix) == 1) {
+                    const float s = float(ix);
+                    cqc_lot(b, x - s * 36.F, z - 42.F, y, 50.F, 32.F, 2, accent, seed + 181, true);
+                    for (int row = 0; row < 2; ++row)
+                        container(b, x + s * 40.F, y, z - 46.F + row * 8.F, seed + row * 19);
+                    cqc_lot(b, x - s * 36.F, z + 44.F, y, 50.F, 36.F, 2, accent, seed + 191);
+                    octagon_tower(b, x + s * 42.F, z + 44.F, y, 17.5F, 10, accent, seed + 193);
+                    mark(x + s * 42.F, z + 44.F, 35.F, 35.F, Landmark::building);
+                    // Upper Pilot truss overpass (+3 m) spanning the -10 m Storm-Canal!
+                    skywalk(b, {x, 3.F, z - 24.F}, {x, 3.F, z + 24.F}, 4.8F, accent);
+                    for (float sz : {-1.F, 1.F})
+                        ramp_z(b, x - 2.2F, x + 2.2F, sz < 0 ? z - 42.F : z + 24.F,
+                               sz < 0 ? z - 24.F : z + 42.F, sz < 0 ? y : 3.F, sz < 0 ? 3.F : y, y,
+                               iron);
+                } else {
+                    const float s = ix < 0 ? -1.F : 1.F;
+                    cqc_lot(b, x - s * 34.F, z - 42.F, y, 48.F, 32.F, 2, accent, seed + 197, true);
+                    tower_lot(b, x + s * 45.F, z + 44.F, y, 42.F, 40.F, 12, seed + 199);
+                }
+            }
+            if (render) {
+                if (iz == 2)
+                    lock_detail(b, x, z, x0, x1, ix == 0);
+                if (!ix && !iz)
+                    station_detail(b);
+                if (!ix && iz == -2)
+                    citadel_detail(b, z);
+                if (iz != 2 && (ix || iz == 1 || iz == -1))
+                    avenue_trees(b, x, y, z, seed);
             }
             finish(b, *this, sections_, begin, ix, iz);
         }
     if (!render)
         return;
-    // Continue the skyline well beyond the flight boundary. Distant office
-    // floors are lit in strips so the view from 400 m stays inexpensive.
+    // Continue the skyline well beyond the flight boundary, matching each row's terrace height.
     for (int ix = -6; ix <= 6; ++ix)
         for (int iz = -6; iz <= 6; ++iz) {
             if (std::abs(ix) <= 2 && std::abs(iz) <= 2)
@@ -1423,31 +1990,38 @@ void Arena::build_downtown(bool render) {
             const auto begin = geometry_.vertices.size();
             Block b{&geometry_, &lamps_};
             const float x = ix * block, z = iz * block;
-            b.plane(x, -.10F, z, block, block, asphalt);
-            b.plane(x, -.08F, z, block, 16, coal);
-            b.plane(x, -.07F, z, 16, block, coal);
+            const float base = row_grade(std::clamp(iz, -2, 2)) - .10F;
+            b.floorY = base - .5F;
+            b.plane(x, base, z, block, block, asphalt);
+            b.plane(x, base + .02F, z, block, 16, coal);
+            b.plane(x, base + .03F, z, 16, block, coal);
             for (float side : {-1.F, 1.F})
                 for (float sign : {-1.F, 1.F}) {
                     const auto seed = hash(277 * (ix + 10) + 19 * (iz + 7) + int(side * 7 + sign));
                     const float a = x + side * 38.F, c = z + sign * 38.F;
-                    const float height = 12.F + float(seed % 83);
+                    const float height = 14.F + float(seed % 78);
                     const float width = 29.F + float((seed >> 7) % 15);
                     const Color tintColor =
                         (seed & 1) ? Color{.42F, .70F, .96F} : Color{.97F, .64F, .28F};
-                    b.box(a, -.12F, c, width, height, width, seed % 3 ? glass : iron);
-                    b.box(a, height - .12F, c, 12, 3, 14, coal);
+                    b.box(a, base - .02F, c, width, height, width, seed % 3 ? glass : iron);
+                    const auto dir = std::abs(x) > std::abs(z) ? east * (ix < 0 ? 1.F : -1.F)
+                                                               : north * (iz < 0 ? 1.F : -1.F);
+                    if (std::max(std::abs(ix), std::abs(iz)) == 3) {
+                        skyline_detail(b, {a, base, c}, dir, width, height, tintColor, seed);
+                    } else {
+                        b.box(a, base + height - .02F, c, 12, 3, 14, coal);
+                        b.bulb({a, base + height + 3.4F, c}, vermilion, .87F, 0,
+                               Block::Kind::beacon);
+                    }
                     for (int j = 1; j * 7.F < height; ++j) {
-                        const Vec3 center{a, j * 7.F, c};
-                        const auto dir = std::abs(x) > std::abs(z) ? east * (ix < 0 ? 1.F : -1.F)
-                                                                   : north * (iz < 0 ? 1.F : -1.F);
+                        const Vec3 center{a, base + j * 7.F, c};
                         const auto face = center + dir * (width * .5F + .24F);
                         b.panel(face, dir, width - 3, 2, iron, stone);
                         if (hash(seed + j) % 4)
                             b.glow(face + dir * .12F, dir, width - 3, 2, tintColor,
                                    Block::Kind::window);
                     }
-                    b.bulb({a, height + 3.4F, c}, vermilion, .87F, 0, Block::Kind::beacon);
-                    b.bulb({x + side * 6, 5, c}, tintColor, 1.1F);
+                    b.bulb({x + side * 6, base + 5, c}, tintColor, 1.1F);
                 }
             finish(b, *this, sections_, begin, ix, iz);
         }

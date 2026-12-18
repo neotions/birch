@@ -22,6 +22,7 @@ import (
 
 const loopback = "127.0.0.1"
 const playerLimit = 5
+const dominationLimit = 20
 
 type hostConfig struct {
 	timeOfDay              string
@@ -100,7 +101,7 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 		h = h.domination
-		limit = 12
+		limit = dominationLimit
 		first = strings.TrimPrefix(first, "DOM ")
 	}
 	if first == "STATUS" && h.config.serverKey != nil && h.online != nil {
@@ -281,7 +282,7 @@ func startDomination(ctx context.Context, path string, cfg hostConfig, p party, 
 		return nil, nil, errors.New("Domination could not load downtown.")
 	}
 	game := newCampaign(in, &profileStore{dir: cfg.profileDir, clientID: cfg.discord.clientID})
-	game.limit = 12
+	game.limit = dominationLimit
 	game.operations = io.Discard
 	done := make(chan struct{})
 	go func() {
@@ -418,7 +419,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
 			fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
 		} else {
-			fmt.Fprintf(output, "BitTitan multiplayer ready on TCP %d. Discord required. Harbor 5 / Domination 12.\n", p.address.Port())
+			fmt.Fprintf(output, "BitTitan multiplayer ready on TCP %d. Discord required. Harbor 5 / Domination 20.\n", p.address.Port())
 			fmt.Fprintf(output, "Cinder Harbor (%s) runs until you press Ctrl+C. Scores last for the session.\n", cfg.timeOfDay)
 		}
 	} else {
@@ -444,7 +445,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	}()
 	connectionLimit := 20
 	if h.domination != nil {
-		connectionLimit = 40
+		connectionLimit = 60
 	}
 	err = serve(ctx, tls.NewListener(listener, tlsCfg), cfg.allows, connectionLimit, func(c net.Conn) { h.handle(ctx, c) })
 	cancel()

@@ -15,8 +15,8 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x425429;
-constexpr VisitId downtownVisit{11, 3};
+constexpr unsigned partySize = 5, dominationProtocol = 0x42542a;
+constexpr VisitId downtownVisit{11, 4};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
 constexpr unsigned protocol = 0x425427;
@@ -55,6 +55,27 @@ struct Writer {
         for (unsigned shift = 0; shift < 32; shift += 8)
             bytes.push_back(static_cast<std::byte>((n >> shift) & 255));
     }
+    void byte(unsigned n) {
+        bytes.push_back(static_cast<std::byte>(n & 255));
+    }
+    void half(unsigned n) {
+        byte(n);
+        byte(n >> 8);
+    }
+    void angle(float radians) {
+        const auto wrapped = flight::wrap(radians);
+        const auto q = static_cast<std::int16_t>(
+            std::lround(std::clamp(wrapped * 8192.F, -32767.F, 32767.F)));
+        half(static_cast<std::uint16_t>(q));
+    }
+    void hp(float value) {
+        half(static_cast<std::uint16_t>(std::lround(std::clamp(value * 8.F, 0.F, 65535.F))));
+    }
+    void short_name(std::string_view value) {
+        byte(static_cast<unsigned>(value.size()));
+        for (char c : value)
+            bytes.push_back(static_cast<std::byte>(c));
+    }
     void scalar(float v) {
         word(std::bit_cast<std::uint32_t>(v));
     }
@@ -84,6 +105,17 @@ struct Writer {
         for (char c : value)
             bytes.push_back(static_cast<std::byte>(c));
     }
+    // All three defenses are chassis-exclusive. Reuse this word to stay within
+    // the full 20-player snapshot budget.
+    void protections(const Player &p) {
+        if (p.chassis == Chassis::ares) {
+            const auto &kit = p.ares;
+            word(unsigned(std::ceil(kit.overshield)) | unsigned(kit.overTicks) << 11 |
+                 unsigned(kit.transition) << 21 | unsigned(kit.deployed) << 29);
+        } else {
+            word(unsigned(p.conversionTicks) | unsigned(p.barrierTicks) << 16);
+        }
+    }
     void pose(const Player &p) {
         word(static_cast<unsigned>(p.chassis));
         vec(p.feet);
@@ -105,7 +137,7 @@ struct Writer {
              unsigned(p.traversal.low) << 2 | unsigned(p.leftBarrel) << 3 |
              unsigned(p.muzzleFlash) << 4 | unsigned(p.orbit) << 7 |
              unsigned(p.orbitSide < 0) << 8 | unsigned(p.beamCharge) << 9);
-        word(unsigned(p.conversionTicks) | unsigned(p.barrierTicks) << 16);
+        protections(p);
         word(p.shieldTicks);
         word(p.cloakTicks);
         word(p.markedTicks);
@@ -115,8 +147,11 @@ struct Writer {
     }
     void instruments(const Player &p) {
         word(unsigned(p.coreCharge) | unsigned(p.coreTicks) << 16);
-        word(unsigned(p.dashBoostTicks) | unsigned(p.scanTicks) << 16);
-        word(unsigned(p.salvoTicks) | unsigned(p.flareLock) << 16);
+        if (p.chassis == Chassis::ares)
+            scalar(p.ares.anchor);
+        else
+            word(unsigned(p.dashBoostTicks) | unsigned(p.scanTicks) << 16);
+        word(unsigned(p.salvoTicks) | unsigned(p.flareLock) << 16 | unsigned(p.empSlow) << 24);
         word(p.orionKills);
         word(unsigned(p.escalated) | unsigned(p.targeting) << 1);
         vec(p.strikePoint);
@@ -167,6 +202,40 @@ struct Reader {
         require(n <= limit);
         return n;
     }
+    unsigned byte(unsigned limit = 255) {
+        require(!bytes.empty());
+        const auto n = std::to_integer<unsigned>(bytes.front());
+        bytes = bytes.subspan(1);
+        require(n <= limit);
+        return n;
+    }
+    unsigned half(unsigned limit = 65535) {
+        require(bytes.size() >= 2);
+        const auto n =
+            std::to_integer<unsigned>(bytes[0]) | (std::to_integer<unsigned>(bytes[1]) << 8);
+        bytes = bytes.subspan(2);
+        require(n <= limit);
+        return n;
+    }
+    float angle(float limit = 4.F) {
+        const auto raw = static_cast<std::int16_t>(static_cast<std::uint16_t>(half()));
+        const float f = static_cast<float>(raw) / 8192.F;
+        require(std::abs(f) <= limit);
+        return f;
+    }
+    float hp(float maximum) {
+        const float f = static_cast<float>(half()) / 8.F;
+        require(f <= maximum + .13F);
+        return std::min(f, maximum);
+    }
+    std::string short_name() {
+        const auto size = byte(maxName);
+        require(bytes.size() >= size);
+        std::string result(reinterpret_cast<const char *>(bytes.data()), size);
+        require(birch::identity::valid_player_name(result));
+        bytes = bytes.subspan(size);
+        return result;
+    }
     float scalar(float limit = 10000.F) {
         auto f = std::bit_cast<float>(word());
         require(std::isfinite(f) && std::abs(f) <= limit);
@@ -200,6 +269,25 @@ struct Reader {
         require((optional && result.empty()) || birch::identity::valid_player_name(result));
         bytes = bytes.subspan(size);
         return result;
+    }
+    void protections(Player &p) {
+        const auto bits = word();
+        if (p.chassis == Chassis::ares) {
+            auto &kit = p.ares;
+            kit.overshield = float(bits & 2047);
+            kit.overTicks = (bits >> 11) & 1023;
+            kit.transition = (bits >> 21) & 255;
+            kit.deployed = (bits >> 29) & 1;
+            require(!(bits >> 30) && kit.overshield <= AresKit::capacity &&
+                    kit.overTicks <= AresKit::overDuration &&
+                    kit.transition <= AresKit::transitionDuration &&
+                    (kit.overTicks || !kit.overshield));
+            return;
+        }
+        p.conversionTicks = bits & 65535;
+        p.barrierTicks = bits >> 16;
+        require(p.conversionTicks <= (p.chassis == Chassis::light ? 240 : 0) &&
+                p.barrierTicks <= (p.chassis == Chassis::heavy ? 420 : 0));
     }
     void pose(Player &p) {
         auto chassis = static_cast<Chassis>(word(deploymentCount - 1));
@@ -242,11 +330,7 @@ struct Reader {
         p.orbitSide = (movement & 256) ? -1.F : 1.F;
         require(p.muzzleFlash <= 6 && (!p.orbit || chassis == Chassis::goliath));
         p.leftBarrel = movement & 8;
-        const auto protections = word();
-        p.conversionTicks = protections & 65535;
-        p.barrierTicks = protections >> 16;
-        require(p.conversionTicks <= (chassis == Chassis::light ? 240 : 0) &&
-                p.barrierTicks <= (chassis == Chassis::heavy ? 420 : 0));
+        protections(p);
         p.shieldTicks = word(timerLimit);
         p.cloakTicks = word(timerLimit);
         p.markedTicks = word(timerLimit);
@@ -271,19 +355,26 @@ struct Reader {
         const auto core = word();
         p.coreCharge = core & 65535;
         p.coreTicks = core >> 16;
-        const auto tactical = word();
-        p.dashBoostTicks = tactical & 65535;
-        p.scanTicks = tactical >> 16;
+        if (p.chassis == Chassis::ares) {
+            p.ares.anchor = scalar(3.142F);
+        } else {
+            const auto tactical = word();
+            p.dashBoostTicks = tactical & 65535;
+            p.scanTicks = tactical >> 16;
+        }
         const auto weapons = word();
         p.salvoTicks = weapons & 65535;
-        p.flareLock = weapons >> 16;
+        p.flareLock = (weapons >> 16) & 255;
+        p.empSlow = weapons >> 24;
         p.orionKills = word(INT_MAX);
         const auto modes = word(3);
         p.escalated = modes & 1;
         p.targeting = modes & 2;
         p.strikePoint = vec();
         require(p.coreCharge <= Player::coreCapacity &&
-                p.coreTicks <= (p.chassis == Chassis::light ? 900 : 0) &&
+                p.coreTicks <= (p.chassis == Chassis::light ? 900 :
+                                p.chassis == Chassis::ares ? AresKit::coreDuration : 0) &&
+                p.empSlow <= 180 &&
                 p.dashBoostTicks <= (p.chassis == Chassis::light ? 600 : 0) &&
                 p.scanTicks <= (p.chassis == Chassis::lynx ? 480 : 0) &&
                 p.salvoTicks <= (p.chassis == Chassis::medium ? 31 : 0) &&
@@ -366,7 +457,7 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
     : arena_(domination ? Arena::Layout::downtownHost : Arena::Layout::basinHost),
       scheduler_(domination ? downtownVisit : basinVisit,
                  {.tickDivisor = simulationDivisor,
-                  .maxSessions = domination ? 12U : partySize,
+                  .maxSessions = domination ? unsigned(DominationMatch::seats) : partySize,
                   .defaultGraceTicks = domination ? 600U : 240U}),
       server_(
           scheduler_, [this](auto token, const auto &name) { return admit(token, name); },
@@ -392,7 +483,7 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
     if (domination) {
         lobby_.room = downtownVisit;
         lobby_.minPlayers = 1;
-        lobby_.capacity = 12;
+        lobby_.capacity = DominationMatch::seats;
         lobby_.joinInProgress = true;
         game_.start_match();
     } else
@@ -408,7 +499,8 @@ std::uint64_t BasinHost::seat_for(std::uint64_t actor) const {
 
 std::optional<std::uint64_t> BasinHost::issue_ticket(std::uint64_t account, std::string_view name) {
     if (!invite_.empty() || !account || !birch::identity::valid_player_name(name) ||
-        pending_.size() + sessions_.size() >= (game_.domination() ? 12U : partySize))
+        pending_.size() + sessions_.size() >=
+            (game_.domination() ? unsigned(DominationMatch::seats) : partySize))
         return {};
     const auto sameAccount = [account](const auto &entry) {
         return entry.second.pilot.account == account;

@@ -609,7 +609,7 @@ bool airspace_checks() {
         const std::array<PassCase, 3> passes{{
             {"Flag A near pass", DominationMatch::flag(0) + Vec3{0, .12F, 0}, 1508, false},
             {"Flag A far pass", DominationMatch::flag(0) + Vec3{0, .12F, 0}, 0, true},
-            {"Spawn far pass", {-279.F, .12F, -4.F}, 0, true},
+            {"Spawn far pass", {-324.F, Arena::downtown_ground(-324.F, -4.F) + .12F, -4.F}, 0, true},
         }};
         for (const auto &c : passes) {
             dom.start_match();
@@ -858,8 +858,13 @@ bool airspace_checks() {
             domStep();
 
         auto &dg = const_cast<Game &>(domHost.world());
-        dg.spawn_actor(1, Chassis::pilot, {-20.F, .12F, 0.F});
-        dg.spawn_actor(2, Chassis::pilot, {20.F, .12F, 0.F});
+        // Use a clear line of fire on the Market Quarter street, away from the subway pillars.
+        const auto lane = [](float x, float offset = 0.F) {
+            const float z = DominationMatch::spacing + offset;
+            return Vec3{x, Arena::downtown_ground(x, z) + .12F, z};
+        };
+        dg.spawn_actor(1, Chassis::pilot, lane(-20));
+        dg.spawn_actor(2, Chassis::pilot, lane(20));
         auto &s1 = dg.squad_.at(1);
         auto &s2 = dg.squad_.at(2);
         s1.player.selected = 2; // Sniper
@@ -887,7 +892,7 @@ bool airspace_checks() {
         expect(dot(dir0, toTarget) < .2F, "death camera started already snapped to attacker");
         dg.exchange(s2);
         // Move attacker & replace occupant at seat 1.
-        dg.spawn_actor(1, Chassis::pilot, {150.F, .12F, 150.F});
+        dg.spawn_actor(1, Chassis::pilot, lane(150));
         for (int k = 0; k < 57; ++k)
             s2.player.killCamTicks = std::max(0, s2.player.killCamTicks - 1);
         dg.exchange(s2);
@@ -916,8 +921,8 @@ bool airspace_checks() {
                "Domination kill feed / death cam snapshot replication or budget");
 
         // Weapon swap before delayed projectile impact cannot rewrite the kill.
-        dg.spawn_actor(1, Chassis::pilot, {-30.F, .12F, 0.F});
-        dg.spawn_actor(2, Chassis::pilot, {30.F, .12F, 0.F});
+        dg.spawn_actor(1, Chassis::pilot, lane(-30));
+        dg.spawn_actor(2, Chassis::pilot, lane(30));
         s1.player.selected = 5; // Rocket Launcher
         s1.player.ammo = 1;
         s1.player.equipTicks = 0;
@@ -935,10 +940,10 @@ bool airspace_checks() {
 
         // Delayed critical death retains disabling attacker's fixed position + single award.
         dg.match_.roster[2].vehicle = Chassis::medium;
-        dg.spawn_actor(14, Chassis::medium, {10.F, .12F, 0.F});
-        dg.spawn_actor(2, Chassis::pilot, {10.F, .12F, 4.F});
+        dg.spawn_actor(DominationMatch::seats + 2, Chassis::medium, lane(10));
+        dg.spawn_actor(2, Chassis::pilot, lane(10, 4));
         dg.board(2);
-        dg.spawn_actor(1, Chassis::pilot, {-40.F, .12F, 0.F});
+        dg.spawn_actor(1, Chassis::pilot, lane(-40));
         const int killsBefore = dg.match_.roster[1].kills;
         const int pointsBefore = dg.match_.roster[1].points;
         const Vec3 disablerPos = s1.player.feet + Vec3{0, frame(Chassis::pilot).height * .65F, 0};
@@ -950,7 +955,7 @@ bool airspace_checks() {
                    dg.match_.roster[1].kills == killsBefore + 1 &&
                    dg.match_.roster[1].points == pointsBefore + 10,
                "critical disabling hit weapon or single award");
-        dg.spawn_actor(1, Chassis::pilot, {200.F, .12F, 200.F});
+        dg.spawn_actor(1, Chassis::pilot, lane(200));
         for (int t = 0; t < 185 && s2.player.armor > 0; ++t)
             dg.step_control(2);
         expect(s2.player.armor <= 0 && s2.player.killCamTicks == 210 &&
@@ -965,9 +970,9 @@ bool airspace_checks() {
 
         // Successful ejection gets NO pan; voluntary Goliath bailout under fire preserves captured weapon.
         dg.match_.roster[2].vehicle = Chassis::goliath;
-        dg.spawn_actor(2, Chassis::pilot, {0.F, .12F, 0.F});
+        dg.spawn_actor(2, Chassis::pilot, lane(0));
         dg.board(2);
-        dg.spawn_actor(1, Chassis::pilot, {-20.F, .12F, 0.F});
+        dg.spawn_actor(1, Chassis::pilot, lane(-20));
         const int killsBeforeEject = dg.match_.roster[1].kills;
         dg.exchange(s1);
         dg.hit_player(s2, 155.F, ShotKind::seeker, true, 0, {1, 0, 0}, WeaponId::sparrow);
@@ -1092,7 +1097,9 @@ bool airspace_checks() {
             g.start_match();
             g.match_.roster[1].human = g.match_.roster[1].ready = true;
             g.match_.roster[1].vehicle = Chassis::medium;
-            g.spawn_actor(13, Chassis::medium, {0, .12F, 0});
+            // Measure the full ballistic arc on an open street, clear of the station canopy.
+            g.spawn_actor(DominationMatch::seats + 1, Chassis::medium,
+                          {0, .12F, DominationMatch::spacing});
             g.board(1);
             auto &slot = g.squad_.at(1);
             slot.player.critical = 180;
@@ -1119,7 +1126,7 @@ bool airspace_checks() {
             g.start_match();
             g.match_.roster[1].human = g.match_.roster[1].ready = true;
             g.match_.roster[1].vehicle = Chassis::goliath;
-            g.spawn_actor(1, Chassis::pilot, {0, .12F, 0});
+            g.spawn_actor(1, Chassis::pilot, DominationMatch::flag(2) + Vec3{0, .12F, 0});
             g.board(1);
             auto &slot = g.squad_.at(1);
             expect(g.dismount(1, true) && slot.player.feet.y > 395.F, "high Goliath eject");

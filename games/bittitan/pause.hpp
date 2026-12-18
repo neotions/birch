@@ -250,7 +250,9 @@ class PauseMenu {
     static constexpr std::array mainGuns{0, 1, 2, 3, 4, heavyARSlot};
     static constexpr std::array heavyGuns{5, chargeRifleSlot, 6};
     static constexpr std::array vehicles{Chassis::light, Chassis::medium,   Chassis::heavy,
-                                         Chassis::lynx,  Chassis::aircraft, Chassis::goliath};
+                                         Chassis::lynx,  Chassis::aircraft, Chassis::goliath,
+                                         Chassis::ares};
+    static constexpr int cancelTitan = int(vehicles.size());
     HarborTime launchTime{HarborTime::day};
     bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
         editingName{};
@@ -268,7 +270,7 @@ class PauseMenu {
         if (page == Screen::loadout)
             return 4;
         if (page == Screen::titan)
-            return 7;
+            return cancelTitan + 1;
         if (page == Screen::timeOfDay)
             return static_cast<int>(timeLabels.size());
         if (page == Screen::lobby)
@@ -387,9 +389,10 @@ class PauseMenu {
                 if (focus == 3 && (enter || click))
                     open(Screen::pause);
             } else if (enter || click) {
-                if ((focus != 6 && titanPoints < DominationMatch::cost) || (focus == 5 && locked))
+                if (focus != cancelTitan && (titanPoints < DominationMatch::cost ||
+                                             (vehicles[focus] == Chassis::goliath && locked)))
                     return;
-                preview = focus == 6 ? -1 : int(vehicles[focus]);
+                preview = focus == cancelTitan ? -1 : int(vehicles[focus]);
                 open(Screen::play);
             }
             return;
@@ -509,13 +512,13 @@ class PauseMenu {
             stock::menu_panel(ui, menu, ready ? "Titan ready" : "Titan",
                               std::to_string(titanPoints) + " / 20" +
                                   (ready ? "    /    Choose your deployment" : ""));
-            for (int i = 0; i < 6; ++i)
+            for (int i = 0; i < cancelTitan; ++i)
                 stock::menu_row(ui, menu, i, frame(vehicles[i]).name, {},
-                                !ready ? "" : i == 5   ? (locked ? "In service" : "Auto orbit")
-                                : i == 4 ? "Air launch"
+                                !ready ? "" : vehicles[i] == Chassis::goliath ? (locked ? "In service" : "Auto orbit")
+                                : vehicles[i] == Chassis::aircraft ? "Air launch"
                                          : "Target drop",
                                 {}, focus == i);
-            stock::menu_row(ui, menu, 6, "Cancel", {}, "", {}, focus == 6);
+            stock::menu_row(ui, menu, cancelTitan, "Cancel", {}, "", {}, focus == cancelTitan);
             return;
         }
         const bool lobby = page == Screen::lobby;
@@ -523,7 +526,7 @@ class PauseMenu {
                           lobby    ? "Multiplayer"
                           : online ? (downtown ? "Domination" : "Cinder Harbor")
                                    : "BitTitan",
-                          lobby ? "Cinder Harbor   /   5 players     -     Domination   /   6 vs 6"
+                          lobby ? "Cinder Harbor   /   5 players     -     Domination   /   10 vs 10"
                           : online ? "Multiplayer   /   The world keeps running"
                                    : BIRCH_HUD_VERSION);
         for (int i = 0; i < menu.rows; ++i) {
@@ -550,7 +553,9 @@ class PauseMenu {
             if (lobby && i == 5) {
                 const auto &state = downtownServer;
                 using State = birch::identity::ServerStatus::State;
-                v = state.state == State::online ? std::to_string(state.players) + " / 12 online"
+                v = state.state == State::online
+                        ? std::to_string(state.players) + " / " +
+                              std::to_string(DominationMatch::seats) + " online"
                     : state.version_mismatch()   ? "Update required"
                     : state.state == State::checking ? "Checking..."
                                                      : "Offline";

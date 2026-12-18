@@ -51,7 +51,7 @@ void objective_ring(DrawList &scene, Vec3 at, float radius, Color c) {
 }
 void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     const auto &m = g.match();
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < DominationMatch::flagCount; ++k) {
         const auto tint = team_color(m.flags[k].owner);
         const auto center = DominationMatch::flag(k);
         objective_ring(scene, center, 12, tint);
@@ -66,7 +66,7 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
         if (const auto at = g.drop_site(Chassis(keys.preview), g.player()))
             objective_ring(scene, *at, frame(Chassis(keys.preview)).radius + 1.F,
                            team_color(DominationMatch::team(m.local)));
-    for (int id = 1; id <= 12; ++id) {
+    for (int id = 1; id <= DominationMatch::seats; ++id) {
         const auto &s = m.roster[id];
         if (!s.drop)
             continue;
@@ -91,28 +91,29 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         birch::ui::hud_card(d, cx - size * .5F, y - 6, size, 28);
         centered(d, cx, y, text, 1.8F, ink);
     };
-    birch::ui::hud_card(d, cx - 188, 12, 376, 59);
+    birch::ui::hud_card(d, cx - 234, 12, 468, 59);
     for (int j = 0; j < 2; ++j) {
         const float side = j ? 1.F : -1.F;
         const auto tint = team_color(j);
-        const float x = cx + side * 137;
+        const float x = cx + side * 182;
         centered(d, x, 21, std::to_string(m.score[j]), 2.5F, tint);
         d.rect(x - 39, 49, 78, 4, rubber);
-        d.rect(x - 39, 49, 78 * std::min(1.F, m.score[j] / 200.F), 4, tint);
+        d.rect(x - 39, 49, 78 * std::min(1.F, float(m.score[j]) / DominationMatch::target), 4,
+               tint);
         if (team == j)
             centered(d, x, 55, "YOUR TEAM", .95F, tint);
     }
-    for (int k = 0; k < 3; ++k) {
-        const float x = cx + (k - 1) * 59;
+    for (int k = 0; k < DominationMatch::flagCount; ++k) {
+        const float x = cx + (k - 2) * 53;
         const auto &flag = m.flags[k];
         const auto tint = team_color(flag.owner);
         const auto label = std::string(1, char('A' + k));
-        centered(d, x, 22, label, 2.15F, tint);
+        centered(d, x, 22, label, 2.05F, tint);
         const float progress = float(flag.progress) / DominationMatch::full;
-        d.rect(x - 23, 49, 46, 4, rubber);
-        d.rect(x - 23, 49, 46 * std::abs(progress), 4, progress >= 0 ? teamBlue : teamRed);
+        d.rect(x - 20, 49, 40, 4, rubber);
+        d.rect(x - 20, 49, 40 * std::abs(progress), 4, progress >= 0 ? teamBlue : teamRed);
         if (flag.contested)
-            centered(d, x, 55, "CONTEST", 1.F, neutral);
+            centered(d, x, 55, "CONTEST", .95F, neutral);
     }
     const auto who = [&](int id) {
         return DominationMatch::grunt(id) ? std::string("Grunt")
@@ -158,33 +159,33 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         banner(h * .5F + 68, p.chassis == Chassis::pilot ? "Boarding" : "Disembarking", paper);
         d.rect(cx - 55, h * .5F + 93, 110.F * s.board / 48.F, 4, teamBlue);
     } else if (s.owns() && p.chassis == Chassis::pilot) {
-        const auto parked = g.allies().find(m.local + 12);
+        const auto parked = g.allies().find(m.local + DominationMatch::seats);
         if (parked != g.allies().end() && lengthSquared(parked->second.feet - p.feet) < 36)
             banner(h * .5F + 68, "Hold F    Board Titan", teamBlue);
     }
     if (!keys.scoreboard && !m.intermission)
         return;
-    birch::ui::hud_card(d, cx - 392, h * .5F - 160, 784, 320);
+    birch::ui::hud_card(d, cx - 392, h * .5F - 202, 784, 404);
     const auto title = m.intermission ? (m.winner == team ? "VICTORY" : "DEFEAT") : "DOMINATION";
-    centered(d, cx, h * .5F - 140, title, 2.7F, m.intermission ? team_color(m.winner) : paper);
+    centered(d, cx, h * .5F - 184, title, 2.55F, m.intermission ? team_color(m.winner) : paper);
     for (int t = 0; t < 2; ++t) {
         const float x = cx - 365 + 380 * t;
-        caption(d, x, h * .5F - 100, t ? "RED" : "BLUE", 1.8F, team_color(t));
-        caption(d, x + 195, h * .5F - 100, "K          D          CAP", 1.5F, muted);
-        for (int row = 0; row < 6; ++row) {
+        caption(d, x, h * .5F - 148, t ? "RED" : "BLUE", 1.75F, team_color(t));
+        caption(d, x + 195, h * .5F - 148, "K          D          CAP", 1.45F, muted);
+        for (int row = 0; row < DominationMatch::seats / 2; ++row) {
             const int id = row * 2 + t + 1;
             const auto &a = m.roster[id];
-            const float line = h * .5F - 68 + row * 29;
+            const float line = h * .5F - 120 + row * 28;
             if (id == m.local)
-                d.rect(x - 6, line - 4, 337, 24, {.36F, .55F, .72F, .33F});
-            caption(d, x, line, a.name, 1.65F, paper);
-            centered(d, x + 201, line, std::to_string(a.kills), 1.65F, paper);
-            centered(d, x + 254, line, std::to_string(a.deaths), 1.65F, paper);
-            centered(d, x + 308, line, std::to_string(a.captures), 1.65F, paper);
+                d.rect(x - 6, line - 3, 337, 22, {.36F, .55F, .72F, .33F});
+            caption(d, x, line, a.name, 1.55F, paper);
+            centered(d, x + 201, line, std::to_string(a.kills), 1.55F, paper);
+            centered(d, x + 254, line, std::to_string(a.deaths), 1.55F, paper);
+            centered(d, x + 308, line, std::to_string(a.captures), 1.55F, paper);
         }
     }
-    centered(d, cx, h * .5F + 124,
+    centered(d, cx, h * .5F + 170,
              m.intermission ? "Next round in " + decimal_tenth(m.intermission)
-                            : "Downtown    /    First to 200",
-             1.65F, muted);
+                            : "Downtown    /    First to 300",
+             1.6F, muted);
 }

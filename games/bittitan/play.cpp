@@ -109,7 +109,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             menu.server = probe->poll(5, true);
             if (!downtownProbe)
                 downtownProbe.emplace();
-            menu.downtownServer = downtownProbe->poll(12, true, true);
+            menu.downtownServer = downtownProbe->poll(DominationMatch::seats, true, true);
         } else {
             probe.reset();
             downtownProbe.reset();
@@ -175,7 +175,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         }
         menu.update(renderer, prefs.current.settings, game, elapsed);
         if (game.domination()) {
-            menu.locked = !game.match().available(DominationMatch::team(game.match().local));
+            menu.locked = !game.match().goliath_available();
             const auto &seat = game.match().roster[game.match().local];
             menu.titanPoints = seat.meter;
         }
@@ -253,9 +253,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     stock::draw_loading(renderer, menu.downtown ? "Domination" : "Cinder Harbor",
                                         menu.downtown ? "Building Downtown..."
                                                       : "Preparing the landing strip...");
-                    basin = std::make_unique<Arena>(menu.downtown ? Arena::Layout::downtown
-                                                                  : Arena::Layout::basin);
-                    upload_arena(renderer, *basin);
+                    // A failed upload must not cache the new collision world alongside
+                    // the old city's streets. Commit the pair before admitting the client.
+                    auto next = std::make_unique<Arena>(menu.downtown ? Arena::Layout::downtown
+                                                                       : Arena::Layout::basin);
+                    upload_arena(renderer, *next);
+                    basin = std::move(next);
                 }
                 client = std::make_unique<BasinClient>(*basin, std::exchange(invite, {}));
                 apply_view_settings(client->view, sound, prefs.current);

@@ -47,6 +47,10 @@ void Game::tick_abilities(Player &p) {
     for (int &time : p.cooldown)
         time = decay(time);
     p.coreTicks = decay(p.coreTicks);
+    if (p.ares.overTicks && !--p.ares.overTicks)
+        p.ares.overshield = 0;
+    if (p.ares.transition && !--p.ares.transition)
+        p.ares.deployed = !p.ares.deployed;
     p.dashBoostTicks = decay(p.dashBoostTicks);
     p.conversionTicks = decay(p.conversionTicks);
     p.barrierTicks = decay(p.barrierTicks);
@@ -113,6 +117,11 @@ void Game::core_input(const Input &in) {
         p.cloakTicks = 0;
     } else if (in.core) {
         switch (p.chassis) {
+        case Chassis::ares:
+            p.coreTicks = AresKit::coreDuration;
+            p.reloadTicks = 0;
+            p.cooldown[0] = 0;
+            break;
         case Chassis::light:
             p.coreTicks = 900;
             p.cooldown[0] = std::min(p.cooldown[0], 1);
@@ -153,6 +162,20 @@ void Game::update_kit(const Input &in) {
     auto &p = player_;
     if (!p.escalated && !frame(p.chassis).coreName.empty())
         p.coreCharge = std::min(p.coreCharge + 1, Player::coreCapacity);
+    if (p.chassis == Chassis::ares) {
+        if (in.ability[1] && !p.ares.transition && (p.ares.deployed || motor_->grounded())) {
+            if (!p.ares.deployed)
+                p.ares.anchor = p.yaw;
+            p.ares.transition = AresKit::transitionDuration;
+            p.jumpPrep = p.jetTicks = p.lurch.active = 0;
+            motor_->add_impulse(-motor_->velocity());
+            sounds_.ability = true;
+        }
+        if (p.ares.transition) {
+            p.actionLockTick = tick_;
+            return;
+        }
+    }
     core_input(in);
     if (p.actionLockTick == tick_)
         return;
@@ -169,7 +192,7 @@ void Game::update_kit(const Input &in) {
     // Interception and concealment are active before any actor fires this tick.
     if (in.ability[2] && p.chassis != Chassis::medium)
         fire(3);
-    if (in.ability[1])
+    if (in.ability[1] && p.chassis != Chassis::ares)
         fire(2); // A simultaneous Napalm Bomb still breaks Cloak.
 }
 
@@ -181,11 +204,11 @@ void Game::critical_input(SquadMember &slot) {
     p.muzzleFlash = decay(p.muzzleFlash);
     core_input(in);
     if (p.coreTicks || p.escalated) {
-        p.yaw = flight::wrap(p.yaw - in.yawDelta);
+        p.yaw = flight::walker_yaw(p, in.yawDelta);
         p.pitch = flight::ground_pitch(p.pitch, in.pitchDelta);
         if (p.reloadTicks && !--p.reloadTicks)
             p.ammo = magazine();
-        if (in.reload)
+        if (in.reload && !p.infinite_belt())
             reload();
     }
     exchange(slot);
@@ -214,6 +237,40 @@ void Game::launch_salvo() {
                             rocket,
                             w.id});
     sounds_.ability = true;
+}
+
+void Game::emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle direct) {
+    burst(point, weapon.color, weapon.radius * .68F);
+    sounds_.blast = true;
+    const auto inside = [&](birch::EntityHandle id, Vec3 center, float radius) {
+        if (id == direct)
+            return true;
+        const auto delta = center - point;
+        return length(delta) <= weapon.radius + radius && !arena_.physics().raycast(point, delta) &&
+               !blocked_by_barrier(point, center, pilot_);
+    };
+    for (auto &[actor, slot] : squad_) {
+        auto &target = slot.player;
+        const auto &spec = frame(target.chassis);
+        if (slot.entity == pilot_ || target.armor <= 0 || player_.friendly(target) ||
+            target.chassis == Chassis::pilot || target.shieldTicks ||
+            !inside(slot.entity, raised(target.feet, spec.height * .5F), spec.radius))
+            continue;
+        if (!is_aircraft(target.chassis))
+            target.empSlow = 180;
+        // No damage passes through to the hull, even when only one shield point remains.
+        const float amount = std::min(weapon.damage, target.shields.charge + target.ares.overshield);
+        if (amount > 0)
+            hit_player(slot, amount, impactEmp, false, 0, point - target.feet, weapon.id);
+    }
+    for (auto &unit : defenders_) {
+        if (unit.health <= 0 || unit.unit == Unit::rifleman ||
+            !inside(unit.id, center(unit), unit.radius))
+            continue;
+        unit.empSlow = 180;
+        if (unit.shields.charge > 0)
+            damage(unit, std::min(weapon.damage, unit.shields.charge));
+    }
 }
 
 void Game::shield_lance(const Weapon &weapon) {

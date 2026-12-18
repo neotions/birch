@@ -8,10 +8,23 @@ struct Loadout {
     }
 };
 struct DominationMatch {
-    static constexpr int seats = 12, lastActor = 40, target = 200, cost = 20, full = 6 * 60 * 5;
+    static constexpr int seats = 20, parkedLast = 2 * seats, gruntCount = 20;
+    static constexpr int lastActor = parkedLast + gruntCount;
+    static constexpr int flagCount = 5, target = 300, cost = 20, full = 6 * 60 * 5;
     static constexpr float spacing = 4096.F / 27.F;
     static constexpr Vec3 flag(int index) {
-        return {(index - 1) * spacing, 0, 0};
+        switch (index) {
+        case 0:
+            return {-175.F, 4.F, 0.F};
+        case 1:
+            return {0.F, 20.F, -2.F * spacing};
+        case 2:
+            return {0.F, 6.F, 0.F};
+        case 3:
+            return {0.F, -6.F, 2.F * spacing};
+        default:
+            return {175.F, 4.F, 0.F};
+        }
     }
     static constexpr int team(int actor) {
         return (actor - 1) & 1;
@@ -19,8 +32,11 @@ struct DominationMatch {
     static constexpr int owner(int actor) {
         return (actor - 1) % seats + 1;
     }
+    static constexpr bool parked(int actor) {
+        return actor > seats && actor <= parkedLast;
+    }
     static constexpr bool grunt(int actor) {
-        return actor > 24;
+        return actor > parkedLast;
     }
     struct Flag {
         int owner{-1}, progress{};
@@ -65,12 +81,12 @@ struct DominationMatch {
     };
     std::array<Kill, 4> feed{};
     std::array<Seat, seats + 1> roster{};
-    std::array<Flag, 3> flags{};
+    std::array<Flag, flagCount> flags{};
     std::array<int, 2> score{};
     int local{}, elapsed{}, winner{-1}, intermission{};
-    bool available(int teamId) const {
+    bool goliath_available() const {
         for (int id = 1; id <= seats; ++id)
-            if (team(id) == teamId && roster[id].vehicle == Chassis::goliath)
+            if (roster[id].vehicle == Chassis::goliath)
                 return false;
         return true;
     }

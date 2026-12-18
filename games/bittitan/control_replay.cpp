@@ -97,11 +97,58 @@ void ControlReplay::mouse(float yaw, float pitch) {
         throw std::runtime_error(SDL_GetError());
 }
 
+static void check_award_feedback(birch::Renderer &renderer, const std::filesystem::path &evidence,
+                                 Arena &arena) {
+    Game game(arena, Chassis::medium);
+    const auto sample = [&](const char *name) {
+        auto camera = game.camera();
+        birch::DrawList scene, alpha, ui, gun;
+        const int w = renderer.width(), h = renderer.height();
+        draw_game(game, camera, scene, alpha, ui, gun, w, h);
+        if (name && !evidence.empty()) {
+            std::filesystem::create_directories(evidence);
+            present(renderer, game, camera, scene, alpha, ui, gun);
+            renderer.capture(evidence / name);
+        }
+        // Measure the gold figures to the right of the sight, excluding the hit marker.
+        float top = float(h), bottom = 0;
+        for (const auto &v : ui.vertices) {
+            const float x = v.position.x, y = v.position.y;
+            if (x < w * .52F || x > w * .62F || y < h * .41F || y > h * .5F || v.color.r != 1.F ||
+                v.color.g < .8F || v.color.b > .55F)
+                continue;
+            ControlReplay::expect(std::abs(x - std::round(x)) < .001F &&
+                                      std::abs(y - std::round(y)) < .001F,
+                                  "fractional score geometry");
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+        return std::max(0.F, bottom - top);
+    };
+    ControlReplay::expect(sample(nullptr) == 0.F, "score before a confirmed award");
+    for (int t = 0; t < 1200 && game.player().awards.front().points != 10; ++t)
+        game.step(combat_replay_input(game, arena));
+    ControlReplay::expect(game.player().awards.front().points == 10, "missing Titan award");
+    const int awarded = game.tick();
+    const auto at = [&](int age, const char *name = nullptr) {
+        for (int i = game.tick() - awarded; i < age; ++i)
+            game.step({});
+        return sample(name);
+    };
+    const float start = at(0), peak = at(2, "award-impact.bmp");
+    const float settled = at(10, "award-settled.bmp");
+    ControlReplay::expect(settled > 0 && start > settled && peak > start &&
+                              peak > settled * 1.25F && at(25) == settled && at(68) == 0.F,
+                          "score did not pop, settle and expire");
+    std::cout << "PASS pixel-aligned score " << peak << " to " << settled << " px\n";
+}
+
 void check_controls(birch::Renderer &renderer, const std::filesystem::path &evidence, bool film) {
     stock::PreferencesStore prefs({}, defaults());
     prefs.current.settings.window = {renderer.width(), renderer.height()};
     Arena arena;
     upload_arena(renderer, arena);
+    check_award_feedback(renderer, evidence, arena);
     Game game(arena);
     Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
     Controls keys;

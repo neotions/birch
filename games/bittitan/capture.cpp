@@ -84,26 +84,61 @@ void load_materials(birch::Renderer &renderer, const std::filesystem::path &asse
     renderer.set_voxel_texture_files(files);
 }
 void upload_arena(birch::Renderer &renderer, const Arena &arena) {
+    if (arena.basin()) {
+        // Harbor and Downtown alternate in the single city column. Stage the
+        // whole replacement before releasing the previously published mesh.
+        const auto previousLayer = renderer.terrain_layer();
+        renderer.set_terrain_layer(5);
+        const auto vertices = std::span(arena.geometry().vertices);
+        const bool replace = renderer.triangles() != 0;
+        bool staged = false;
+        try {
+            if (replace)
+                renderer.begin_terrain_replacement({0, 0}, vertices.size());
+            else
+                renderer.begin_terrain_column({0, 0}, vertices.size());
+            staged = true;
+            size_t uploaded = 0;
+            for (const auto &section : arena.sections()) {
+                require(section.begin == uploaded && section.count <= vertices.size() - uploaded,
+                        "Invalid city terrain section");
+                const auto mesh = vertices.subspan(section.begin, section.count);
+                if (replace)
+                    renderer.upload_terrain_replacement_section({0, 0}, mesh, section.center,
+                                                                section.halfSize);
+                else
+                    renderer.upload_terrain_section({0, 0}, mesh, section.center, section.halfSize);
+                uploaded += section.count;
+            }
+            require(uploaded && uploaded == vertices.size(), "Incomplete city terrain");
+            if (replace)
+                renderer.publish_terrain_replacement({0, 0});
+            else
+                renderer.publish_terrain_column({0, 0});
+        } catch (...) {
+            if (staged) {
+                if (replace)
+                    renderer.cancel_terrain_replacement({0, 0});
+                else
+                    renderer.remove_terrain_column({0, 0});
+            }
+            renderer.set_terrain_layer(previousLayer);
+            throw;
+        }
+        renderer.set_terrain_layer(previousLayer);
+        return;
+    }
     for (auto layer : {0, 3}) {
-        if ((arena.basin() || arena.range()) && layer == 3)
+        if (arena.range() && layer == 3)
             break;
-        renderer.set_terrain_layer(arena.basin()   ? 5
-                                   : arena.range() ? 6
-                                                   : layer);
+        renderer.set_terrain_layer(arena.range() ? 6 : layer);
         const auto &vertices = arena.geometry(layer == 3).vertices;
         float extent = 1.F;
         for (const auto &v : vertices)
             extent = std::max(
                 {extent, std::abs(v.position.x), std::abs(v.position.y), std::abs(v.position.z)});
         renderer.begin_terrain_column({0, 0}, vertices.size());
-        if (arena.basin()) {
-            // One static GPU buffer with independently culled city blocks.
-            for (auto section : arena.sections())
-                renderer.upload_terrain_section(
-                    {0, 0}, std::span(vertices).subspan(section.begin, section.count),
-                    section.center, section.halfSize);
-        } else
-            renderer.upload_terrain_section({0, 0}, vertices, {}, extent);
+        renderer.upload_terrain_section({0, 0}, vertices, {}, extent);
         renderer.publish_terrain_column({0, 0});
     }
     renderer.set_terrain_layer(0);
@@ -365,12 +400,14 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
     std::cout << "PASS clear Domination approach and Tab scoreboard\n";
     for (bool night : {false, true}) {
         game.harborTime = night ? HarborTime::night : HarborTime::day;
-        for (int j = 0; j < 3; ++j) {
+        for (int j = 0; j < 4; ++j) {
             auto camera = game.camera();
             if (j == 1)
-                camera = {{-38, 7, 3}, {12, 4, 15}, 75, 960};
+                camera = {{-40, 10.2F, 3}, {14, 7.6F, 12}, 75, 960};
             if (j == 2)
                 camera = {{-224, 400, 0}, {0, 0, 0}, 73, 1100};
+            if (j == 3)
+                camera = {{-144, 34, -242}, {16, 12, -76}, 73, 1100};
             birch::DrawList scene, alpha, ui, gun;
             auto span = draw_game(game, camera, scene, alpha, ui, gun, renderer.width(),
                                   renderer.height(), false, {});

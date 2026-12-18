@@ -53,10 +53,17 @@ inline float side_yaw(const Player &p, float yaw) {
 struct LookAngles {
     float yaw, pitch;
 };
+inline float walker_yaw(const Player &p, float delta) {
+    if (!p.ares.deployed)
+        return wrap(p.yaw - delta);
+    // Clamp incremental motion in the deployed frame even when it straddles north.
+    const float relative = wrap(p.yaw - p.ares.anchor);
+    return wrap(p.ares.anchor + std::clamp(relative - delta, -halfPi, halfPi));
+}
 inline LookAngles predict_look(const Player &p, float yaw, float pitch, bool freeLook) {
-    if (p.orbit && p.tracking)
+    if ((p.orbit && p.tracking) || p.ares.transition)
         return {p.yaw, p.pitch};
-    return {p.orbit ? side_yaw(p, p.yaw - yaw) : wrap(p.yaw - yaw), look_pitch(p, pitch, freeLook)};
+    return {p.orbit ? side_yaw(p, p.yaw - yaw) : walker_yaw(p, yaw), look_pitch(p, pitch, freeLook)};
 }
 
 inline Vec3 side_mount(const Player &p) {
