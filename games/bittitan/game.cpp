@@ -257,11 +257,11 @@ const PilotGun &pilot_gun(int slot) {
          {{"SMG", ray, ice, 4, 25.F, 0, WeaponId::smg}, 38, 57, 11, 1.12F, PilotSight::irons, 1.12F,
           {.018F, .75F, .084F, .051F}},
          {{"Sniper", ray, violet, 58, 100.F, 0, WeaponId::sniper}, 4, 122, 34, .82F,
-          PilotSight::scope, 5.F, {.108F, .89F, .215F, .143F}},
+          PilotSight::scope, 5.F, {.108F, .89F, .215F, .143F}, true},
          {{"LMG", ray, ember, 8, 33.4F, 0, WeaponId::lmg}, 72, 151, 38, .74F, PilotSight::prism, 3.F,
           {.038F, .87F, .163F, .095F}},
-         {{"DMR", ray, acid, 21, 50.F, 0, WeaponId::dmr}, 12, 84, 22, .94F, PilotSight::marksman,
-          1.8F, {.053F, .84F, .153F, .102F}},
+         {{"DMR", ray, acid, 24, 50.F, 0, WeaponId::dmr}, 12, 84, 22, .94F, PilotSight::marksman,
+          1.8F, {.053F, .84F, .153F, .102F}, true},
          {{"Rocket Launcher", rocket, ember, 42, 108, 7.8F, WeaponId::rocketLauncher},
           1,
           103,
@@ -276,8 +276,8 @@ const PilotGun &pilot_gun(int slot) {
           PilotSight::reflex, 1.45F, {.046F, .86F, .172F, .108F}},
          {{"Charge Rifle", laser, {1.F, .045F, .017F, 1.F}, 54, 390, 0, WeaponId::chargeRifle}, 4,
           126, 30, .83F, PilotSight::prism, 2.5F, {.086F, .85F, .21F, .064F}},
-         {{"Pistol", ray, gold, 12, 33.4F, 0, WeaponId::pistol}, 12, 54, 8, 1.2F,
-          PilotSight::irons, 1.12F, {.024F, .78F, .072F, .058F}}}};
+         {{"Pistol", ray, gold, 1, 33.4F, 0, WeaponId::pistol}, 12, 54, 8, 1.2F,
+          PilotSight::irons, 1.12F, {.024F, .78F, .072F, .058F}, true}}};
     return rack.at(slot);
 }
 
@@ -1184,7 +1184,7 @@ void Game::fire(unsigned slot) {
     }
     if (slot == 0) {
         --player_.ammo;
-        player_.muzzleFlash = std::min(6, weapon.cooldownTicks - 1);
+        player_.muzzleFlash = std::max(2, std::min(6, weapon.cooldownTicks - 1));
         sounds_.primary = true;
     } else
         sounds_.ability = true;
@@ -2480,10 +2480,13 @@ void Game::perform_attacks(const Input &input) {
     const bool onFoot = player_.chassis == Chassis::pilot;
     if (open_airspace())
         update_locks(input);
+    const bool firePressed = input.fire && !player_.triggerHeld;
+    player_.triggerHeld = input.fire;
+    const bool semi = onFoot && pilot_gun(player_.selected).semiAuto;
     if (!input.fire || player_.equipTicks || player_.reloadTicks ||
         player_.selected != chargeRifleSlot)
         player_.beamCharge = 0;
-    if (input.fire && !player_.equipTicks)
+    if (input.fire && (!semi || firePressed) && !player_.equipTicks)
         fire(0);
     if (player_.ammo == 0)
         reload();

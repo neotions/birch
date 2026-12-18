@@ -1779,7 +1779,45 @@ bool run_game_checks() {
         range.step({});
     require(range.player().hits.ticks[0] > 0 && approx(range.player().hits.damages[0], 25.F),
             "firing range records exact shot damage next to hit marker");
-    std::cout << "PASS weapon rebalance, Pistol, and Firing Range checks\n";
+
+    // Semi-auto trigger checks: Pistol (no trigger-finger limit), DMR (resistant), Sniper.
+    for (int slot : {pistolSlot, 4, 2}) {
+        range.deploy(Chassis::pilot);
+        range.step({.weapon = slot});
+        for (int t = 0; t < pilot_gun(slot).equip + 2; ++t)
+            range.step({});
+        const int mag = range.player().ammo;
+        for (int t = 0; t < 70; ++t)
+            range.step({.fire = true});
+        require(range.player().ammo == mag - 1, "semi-auto holds fire to one shot per pull");
+    }
+    // Pistol trigger-finger: rapid click/release fires every pull with no artificial cap.
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = pistolSlot});
+    for (int t = 0; t < pilot_gun(pistolSlot).equip + 2; ++t)
+        range.step({});
+    const int pistolMag = range.player().ammo;
+    for (int shot = 0; shot < 5; ++shot) {
+        range.step({.fire = true});
+        range.step({.fire = false});
+    }
+    require(range.player().ammo == pistolMag - 5, "pistol trigger-finger has no artificial cap");
+    // DMR trigger resistance: fresh click before cooldownTicks does not fire, after does.
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = 4});
+    for (int t = 0; t < pilot_gun(4).equip + 2; ++t)
+        range.step({});
+    const int dmrMag = range.player().ammo;
+    range.step({.fire = true});
+    for (int t = 0; t < 10; ++t)
+        range.step({.fire = false});
+    range.step({.fire = true});
+    require(range.player().ammo == dmrMag - 1, "DMR resists rapid re-fire");
+    for (int t = 0; t < pilot_gun(4).shot.cooldownTicks; ++t)
+        range.step({.fire = false});
+    range.step({.fire = true});
+    require(range.player().ammo == dmrMag - 2, "DMR fires again after cooldown");
+    std::cout << "PASS weapon rebalance, Pistol, semi-auto triggers, and Firing Range checks\n";
     return true;
 }
 } // namespace bittitan

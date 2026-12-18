@@ -617,7 +617,8 @@ bool Sound::check() {
                             .gameCue = shot.variants[i % shot.variants.size()]});
             mixer_.enqueue({.session = session_, .cue = i % 2 ? pilotHit : pilotKill,
                             .strength = pilotHitGain});
-            for (int t = 0; t < gun.shot.cooldownTicks; ++t) {
+            const int cadence = std::max(gun.shot.cooldownTicks, 5);
+            for (int t = 0; t < cadence; ++t) {
                 mixer_.render(tickPcm);
                 for (float sample : tickPcm)
                     peak = std::max(peak, std::abs(sample));

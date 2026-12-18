@@ -132,6 +132,7 @@ struct PilotGun {
     PilotSight sight;
     float magnification;
     PilotRecoil recoil;
+    bool semiAuto{};
 };
 const PilotGun &pilot_gun(int slot);
 [[nodiscard]] float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept;
@@ -328,7 +329,7 @@ struct Player {
     HitPulses hits;
     std::array<DamageBearing, 3> incoming{};
     void record_damage(Vec3 toward, int tick);
-    bool firstPerson{}, airborne{};
+    bool firstPerson{}, airborne{}, triggerHeld{};
     int selected{}, previousWeapon{}, equipTicks{};
     std::array<int, pilotSlots> clips{};
     int beamCharge{};
