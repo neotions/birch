@@ -28,6 +28,7 @@ class Controls {
     void trigger(bool down);
     Input pending_input() const;
     Input network_input(const Game &game);
+    Input combat_input(const Game &game);
     Input consume(bool gunship = false);
 
     bool running{true};
@@ -39,6 +40,7 @@ class Controls {
     Prompts padPrompts_;
     std::array<bool, SDL_SCANCODE_COUNT> held_{};
     bool trigger_{};
+    bool releaseFire_{}, releaseAim_{};
 };
 
 void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &renderer,

@@ -1,8 +1,8 @@
-# BitTitan 0.10.3 · Cinder Harbor and Domination
+# BitTitan 0.11.0 · Cinder Harbor and Domination
 
 Update the client and both native hosts together. The account service requires matching client and server versions for both rooms.
 
-Use matching 0.10.3 client and server bundles. One account service starts two native hosts on loopback. Cinder Harbor has five human slots. Domination has twelve pilot seats, filled by bots between human visits. The two rooms have separate admission tickets, occupancy and simulation state. Domination chooses day or night at the start of each round. The launcher's lighting setting and the headed Harbor monitor apply to Cinder Harbor.
+Use matching 0.11.0 client and server bundles. One account service starts two native hosts on loopback. Cinder Harbor has five human slots. Domination has twelve pilot seats, filled by bots between human visits. The two rooms have separate admission tickets, occupancy and simulation state. Domination chooses day or night at the start of each round. The launcher's lighting setting and the headed Harbor monitor apply to Cinder Harbor.
 
 Extract the server ZIP on the Windows account used for setup. Open **Start-BitTitan.cmd** and choose Harbor lighting before the server starts. Press **D** for day, **N** for night or **C** for a continuous 14-minute cycle. The launcher starts in daylight after 15 seconds without input.
 
@@ -10,7 +10,7 @@ For unattended launch, run `.\bittitan_accounts.exe server --time night` from th
 
 The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Both games use the same public Discord app, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe status 0.10.3` and `.\bittitan_accounts.exe domination-status 0.10.3` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer → Harbor / Discord** or **Multiplayer → Domination / Discord** in the game. LAN guest invites are a separate, local mode.
+Run `.\bittitan_accounts.exe status 0.11.0` and `.\bittitan_accounts.exe domination-status 0.11.0` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer → Harbor / Discord** or **Multiplayer → Domination / Discord** in the game. LAN guest invites are a separate, local mode.
 
 ## Airspace checks
 

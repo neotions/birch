@@ -1,0 +1,263 @@
+// Included by game_checks.cpp. Exercise the host combat stages without a
+// renderer, network or live bot match. Count rounds leaving the muzzle, so
+// cover, travel time and weak points cannot skew the firing-rate checks.
+void check_titan_kits() {
+    Arena arena(Arena::Layout::downtownHost);
+    Game game(arena);
+    auto &p = game.player_;
+    const auto deploy = [&](Chassis chassis) {
+        game.restart(chassis);
+        game.match_ = {};
+        game.reset_player(chassis, {-35, .12F, 0});
+        p.actor = 1;
+        p.pitch = 0;
+        p.yaw = p.hullYaw = std::numbers::pi_v<float> / 2;
+    };
+    const auto tick = [&](const Input &in) {
+        ++game.tick_;
+        game.sounds_ = {};
+        game.tick_abilities(p);
+        game.update_kit(in);
+        game.perform_attacks(in);
+    };
+    const auto fire = [&](int ticks, int rounds, float damage) {
+        game.tracers_.clear();
+        for (int k = 0; k < ticks; ++k)
+            tick({.fire = true});
+        require(int(game.tracers_.size()) == rounds, "Titan primary cadence");
+        for (const auto &shot : game.tracers_)
+            require(shot.payload.damage == damage, "Titan primary damage");
+    };
+    const auto durability = [&](Chassis chassis, float hull, float shield) {
+        deploy(chassis);
+        require(p.armor == hull + shield && p.shields.charge == shield &&
+                    frame(chassis).hull() == hull && p.hull_fraction() == 1.F,
+                "Titan hull and shield at deployment");
+    };
+
+    durability(Chassis::light, 1500, 500);
+    require(p.ammo == 48 && p.lurch.stamina == 3 * Lurch::charge, "Vector starting kit");
+    fire(60, 20, 15);
+    const auto &rounds = game.tracers_;
+    require(length(rounds[0].from - rounds[1].from) > .5F &&
+                length(rounds[0].from - rounds[2].from) < .1F,
+            "Vector did not alternate muzzles");
+    game.tracers_.clear();
+    const auto attacker = game.entities_.spawn({Vec3{0, 5, 0}});
+    game.hurt(attacker, 750, 0, {});
+    tick({.ability = {true, true, true}});
+    require(game.tracers_.size() == 12 && p.dashBoostTicks == 600 && p.conversionTicks == 240,
+            "Vector Ordinance, Tactical and Defensive");
+    game.hurt(attacker, 300, 0, {1, 0, 0});
+    require(p.shields.charge == 300 && p.armor == 1550, "Conversion repaired hull");
+    game.hurt(attacker, 800, 0, {-1, 0, 0});
+    require(p.shields.charge == 500 && p.armor == 1750, "Conversion overflow");
+    for (int i = 0; i < 240; ++i)
+        game.tick_abilities(p);
+    game.hurt(attacker, 100, 0, {});
+    require(p.shields.charge == 400 && p.dashBoostTicks == 360, "Conversion expiry");
+
+    deploy(Chassis::light);
+    game.credit_titan();
+    require(p.coreCharge == 600, "Core Titan kill credit");
+    for (int i = 0; i < 6599; ++i)
+        game.update_kit({});
+    require(!p.core_ready(), "Core charged early");
+    tick({.core = true});
+    require(p.coreTicks == 900 && !p.coreCharge, "Overdrive charge or duration");
+    fire(48, 48, 15);
+    require(!p.ammo && p.reloadTicks == 76, "Overdrive bypassed magazine or reload");
+    for (int i = 48; i < 900; ++i)
+        game.tick_abilities(p);
+    require(!p.coreTicks && p.primary_cycle() == 3, "Overdrive expiry");
+
+    durability(Chassis::medium, 2000, 1000);
+    require(p.magazine() == 30, "Orion magazine");
+    fire(60, 10, 30);
+    tick({.ability = {true, false, true}});
+    for (int i = 0; i < 30; ++i)
+        tick({});
+    require(game.projectiles_.size() == 6 && p.cooldown[1] && p.cooldown[3], "Orion salvo");
+    p.lurch.stamina = 0;
+    tick({.ability = {false, true}});
+    require(!p.cooldown[1] && !p.cooldown[3] && p.cooldown[2] && !p.lurch.stamina && p.ammo == 20,
+            "Instant Reload changed primary, dash or wrong cooldown");
+    deploy(Chassis::medium);
+    p.coreCharge = Player::coreCapacity;
+    tick({.core = true});
+    require(p.escalated && p.magazine() == 35 && !p.coreCharge && !p.orionKills,
+            "Escalation base capacity");
+    fire(120, 23, 30);
+    game.credit_titan();
+    require(p.orionKills == 1 && p.magazine() == 36, "Escalation first credited kill");
+    for (int i = 1; i < 50; ++i)
+        game.credit_titan();
+    require(p.magazine() == 110, "Escalation prematurely capped");
+    p.ammo = p.magazine();
+    for (int i = 0; i < 10; ++i)
+        game.tick_abilities(p);
+    fire(120, 73, 30);
+    game.entities_.changeHealth(game.pilot_, -p.armor);
+    game.resolve_damage(false, true);
+    require(!p.escalated && !p.orionKills && p.magazine() == 30 && p.ammo <= 30,
+            "Escalation survived destruction");
+
+    deploy(Chassis::medium);
+    game.spawn_actor(2, Chassis::light, {-15, .12F, 0});
+    auto &victim = game.squad_.at(2);
+    p.firstPerson = true;
+    game.hurt(victim.entity, 600, 0, {});
+    game.fire(3);
+    require(p.shields.charge == 800 && p.armor == 2800 && victim.player.shields.charge == 100,
+            "Shield Lance did not transfer actual shield damage");
+    victim.player.coreCharge = Player::coreCapacity - 1;
+    game.hit_player(victim, 2000, ShotKind::ray);
+    require(p.coreCharge == 600 && victim.player.critical == 180, "Titan disabling hit credit");
+    victim.input.core = true;
+    game.step_control(2);
+    require(!victim.player.coreTicks && victim.player.coreCharge == Player::coreCapacity - 1,
+            "critical state continued charging");
+    victim.player.coreCharge = Player::coreCapacity;
+    game.step_control(2);
+    require(victim.player.coreTicks == 900 && victim.player.critical == 178,
+            "critical Core activation paused or failed");
+    game.hit_player(victim, 500, ShotKind::ray);
+    require(!victim.player.armor && !victim.player.coreTicks && p.coreCharge == 600,
+            "finishing hit repeated credit or retained Core");
+
+    durability(Chassis::heavy, 3500, 1500);
+    fire(180, 5, 240);
+    tick({.ability = {true, false, true}});
+    require(game.projectiles_.size() == 1 && game.projectiles_[0].effect == ShotKind::cluster &&
+                p.barrierTicks == 420,
+            "Sledge cluster and barrier");
+    const Vec3 front = barrier_center(p) + barrier_normal(p) * 10;
+    const Vec3 back = barrier_center(p) - barrier_normal(p) * 10;
+    const Vec3 above{0, 5, 0};
+    require(game.blocked_by_barrier(front, back, {}) && !game.blocked_by_barrier(back, front, {}) &&
+                !game.blocked_by_barrier(front + above, back + above, {}) &&
+                !game.blocked_by_barrier(front, back, game.pilot_),
+            "Weapon Shield facing, bounds or self-interception");
+    deploy(Chassis::heavy);
+    game.fire(2);
+    require(game.effects_.size() == 2, "Sledge mine pair");
+    const auto mine = game.effects_.front().point;
+    game.spawn_actor(2, Chassis::pilot, mine);
+    game.tick_ += 60;
+    game.update_fields();
+    require(game.effects_.size() == 2 && game.squad_.at(2).player.armor == 100,
+            "pilot triggered a Titan mine");
+    game.spawn_actor(2, Chassis::light, mine);
+    ++game.tick_;
+    game.update_fields();
+    require(game.effects_.size() == 1 && game.squad_.at(2).player.armor == 1500,
+            "armed mine failed to deal 500 damage");
+
+    durability(Chassis::lynx, 1500, 1000);
+    tick({.ability = {true, true, true}});
+    require(game.projectiles_.empty() && p.scanTicks == 480 && p.cloakTicks == 360,
+            "Lynx unlocked missile, scan or cloak");
+    fire(120, 2, 400);
+    require(!p.cloakTicks, "Longbow did not break cloak");
+    durability(Chassis::aircraft, 1500, 1000);
+    p.flight.grounded = false;
+    tick({.ability = {false, true, true}, .core = true, .flare = true});
+    require(game.projectiles_.size() == 1 && game.projectiles_.front().effect == ShotKind::napalm &&
+                p.flareDebt == 600 && !p.coreCharge && !p.cloakTicks,
+            "Dart bomb, flares or Core");
+    fire(60, 5, 60);
+    game.spawn_actor(2, Chassis::heavy, {-15, .12F, 0});
+    game.add_field(FieldKind::napalm, {-29, .25F, 0});
+    for (int second = 1; second <= 10; ++second) {
+        game.tick_ += 60;
+        game.update_fields();
+        require(game.squad_.at(2).player.armor == 5000 - 40 * second,
+                "Napalm fire radius or damage");
+    }
+    require(game.effects_.empty(), "Napalm fire exceeded ten seconds");
+    durability(Chassis::goliath, 3500, 1500);
+    game.populate_drones();
+    game.drones_[0].position = p.flight.position + Vec3{120, -160, 0};
+    game.drones_[1].position = p.flight.position + Vec3{120, -161, 0};
+    game.drones_[Drone::hornets].position = p.flight.position + Vec3{0, -100, 0};
+    p.coreCharge = Player::coreCapacity;
+    game.core_input({.core = true});
+    require(!game.drones_[0].health && game.drones_[1].health > 0 &&
+                !game.drones_[Drone::hornets].health && !p.coreCharge,
+            "EMP 200 m sphere or mixed drone destruction");
+
+    const auto strike = [&](Chassis type) {
+        deploy(type);
+        p.coreCharge = Player::coreCapacity;
+        tick({.core = true});
+        tick({.fire = true, .confirmStrike = true, .strikeX = Arena::downtownExtent + 1});
+        require(p.targeting && p.core_ready() && game.tracers_.empty() && game.effects_.empty(),
+                "invalid strike consumed charge or fired a weapon");
+        tick({.cancelStrike = true});
+        require(!p.targeting && p.core_ready(), "cancelled strike spent Core");
+        tick({.core = true});
+        tick({.confirmStrike = true, .strikeX = -15, .strikeZ = 0});
+        require(!p.targeting && !p.coreCharge && game.effects_.size() == 1,
+                "valid strike did not commit");
+        if (type == Chassis::heavy) {
+            // Same ground, same detonation time. Survivors receive a single dose.
+            game.add_field(FieldKind::fallout, game.effects_.front().point);
+        }
+        game.exchange(game.squad_[1]);
+        return game.effects_.front().start;
+    };
+    const int warning = strike(Chassis::heavy);
+    game.spawn_actor(2, Chassis::heavy, {-10, .12F, 0});
+    game.spawn_actor(3, Chassis::pilot, {-25, .12F, 0});
+    game.spawn_actor(4, Chassis::medium, {40, .12F, 0});
+    const auto hp = [&](int id) { return game.squad_.at(id).player.armor; };
+    game.tick_ = warning + 479;
+    game.update_fields();
+    require(hp(1) == 5000 && hp(2) == 5000, "TACTICAL NUKE landed early");
+    ++game.tick_;
+    game.update_fields();
+    require(!hp(1) && !hp(2) && !game.squad_.at(2).player.critical && hp(3) == 100 && hp(4) == 3000,
+            "TACTICAL NUKE lethality, emergency bypass, ally exemption or radius");
+    game.spawn_actor(2, Chassis::heavy, {-10, .12F, 0});
+    for (int second = 1; second <= 120; ++second) {
+        game.tick_ += 60;
+        game.update_fields();
+        require(hp(2) == 5000 - 5 * second && hp(3) == 100, "radiation damage or teams");
+    }
+    require(game.effects_.empty(), "radiation expiry");
+
+    const int barrage = strike(Chassis::lynx);
+    game.retire_actor(1);
+    int impacts = 0;
+    for (int age = 1; age <= 2880; ++age) {
+        game.tick_ = barrage + age;
+        game.sounds_ = {};
+        game.update_fields();
+        if (game.sounds_.blast) {
+            require(age == 180 + 30 * impacts, "Mortar Barrage timing");
+            ++impacts;
+        }
+    }
+    require(impacts == 90 && game.effects_.empty(), "Mortar Barrage lifetime after death");
+    Arena range(Arena::Layout::range);
+    Game practice(range);
+    practice.restart(Chassis::heavy);
+    practice.player_.coreCharge = Player::coreCapacity;
+    practice.step({.core = true});
+    {
+        auto overhead = practice.camera();
+        birch::DrawList scene, alpha, ui, foreground;
+        draw_game(practice, overhead, scene, alpha, ui, foreground, 1280, 720);
+        require(!ui.vertices.empty() && foreground.vertices.empty() &&
+                    overhead.eye.y > 500.F &&
+                    birch::ui::project_world_anchor(overhead, {1280, 720}, practice.player_.feet),
+                "overhead targeting missing map, locator or projection");
+    }
+    practice.step({.cancelStrike = true});
+    practice.add_field(FieldKind::fallout, practice.player_.feet);
+    practice.tick_ += 479;
+    practice.step({});
+    require(practice.phase() == Phase::defeat && !practice.player_.armor,
+            "TACTICAL NUKE left an active wreck at the firing range");
+    std::cout << "PASS Titan durability, firing rates, abilities, Core and strike timing\n";
+}

@@ -19,17 +19,17 @@ class KeyBindings {
                             Action{"Jump / jets / climb / skip", SDL_SCANCODE_SPACE},
                             Action{"Slide / descend", SDL_SCANCODE_LCTRL},
                             Action{"Sprint", SDL_SCANCODE_LSHIFT},
-                            Action{"Slide / lurch / boom / thermal", SDL_SCANCODE_C},
+                            Action{"Slide / dash / boom / orbit", SDL_SCANCODE_C},
                             Action{"Camera", SDL_SCANCODE_V},
                             Action{"Change deployment", SDL_SCANCODE_TAB},
                             Action{"Retry Gauntlet", SDL_SCANCODE_G},
                             Action{"Reload / redeploy", SDL_SCANCODE_R},
                             Action{"Grapple", SDL_SCANCODE_E},
-                            Action{"Slot 1 / ability 1 / missile", SDL_SCANCODE_1},
-                            Action{"Slot 2 / ability 2 / flare", SDL_SCANCODE_2},
-                            Action{"Slot 3 / ability 3 / boom / orbit", SDL_SCANCODE_3},
-                            Action{"Slot 4 / walker lurch", SDL_SCANCODE_4},
-                            Action{"Slot 5", SDL_SCANCODE_5},
+                            Action{"Slot 1 / Ordinance / cycle gun", SDL_SCANCODE_1},
+                            Action{"Slot 2 / Tactical", SDL_SCANCODE_2},
+                            Action{"Slot 3 / Defensive", SDL_SCANCODE_3},
+                            Action{"Slot 4 / Core", SDL_SCANCODE_4},
+                            Action{"Slot 5 / aircraft flares", SDL_SCANCODE_5},
                             Action{"Slot 6", SDL_SCANCODE_6},
                             Action{"Slot 7 / Sparrow", SDL_SCANCODE_7},
                             Action{"Dart free look", SDL_SCANCODE_LALT},
@@ -131,7 +131,9 @@ class KeyBindings {
         prompts.optic = prompts.gunCycle = label(SDL_SCANCODE_X);
         prompts.reload = label(SDL_SCANCODE_R);
         prompts.grapple = label(SDL_SCANCODE_E);
-        prompts.thermal = prompts.boom = prompts.boost = label(SDL_SCANCODE_C);
+        prompts.orbit = prompts.boom = prompts.boost = label(SDL_SCANCODE_C);
+        prompts.thermal = prompts.slots[1];
+        prompts.flare = prompts.slots[4];
         prompts.camera = label(SDL_SCANCODE_V);
         prompts.retry = label(SDL_SCANCODE_G);
         prompts.run = label(SDL_SCANCODE_LSHIFT);

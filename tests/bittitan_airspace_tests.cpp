@@ -43,15 +43,16 @@ static void multiplayer(Arena &arena) {
     const auto &ship = clients[0]->view.player();
     const auto &lynx = clients[1]->view.player();
     expect(ship.chassis == Chassis::goliath && lynx.chassis == Chassis::lynx, "new deployments");
-    clients[0]->send(
-        {.lurch = true, .weapon = 2, .ability = {true, true, true}, .nightVision = true});
-    clients[1]->send({.weapon = 1, .ability = {false, true, false}});
+    clients[0]->send({.weapon = 2, .ability = {false, true, true}, .nightVision = true,
+                      .flare = true, .orbit = true});
+    clients[1]->send({.weapon = 1, .ability = {false, true, true}});
     clients[4]->send({.weapon = 6});
     run(15);
     expect(ship.orbit && ship.thermalTicks && ship.nightVision && ship.flare_charges() == 1 &&
                ship.shieldTicks && ship.selected == 2,
            "gunship mode replication");
-    expect(lynx.cloakTicks && lynx.selected == 1 && clients[4]->view.player().selected == 6,
+    expect(lynx.cloakTicks && lynx.scanTicks && lynx.selected == 1 &&
+               clients[4]->view.player().selected == 6,
            "scope, cloak and Sparrow selection");
     for (auto &client : clients)
         expect(client->view.drones().size() == Drone::capacity && client->publicBytes <= 4096 &&
@@ -131,11 +132,18 @@ bool airspace_checks() {
         game.add_member(seat);
         return slot;
     };
-    expect(frame(Chassis::light).armor == 1075.F && frame(Chassis::medium).armor == 1525.F &&
-               frame(Chassis::heavy).armor == 2175.F && frame(Chassis::aircraft).armor == 1225.F &&
-               frame(Chassis::lynx).armor == 1150.F && frame(Chassis::goliath).armor == 2000.F &&
-               frame(Chassis::pilot).armor == 100.F,
-           "Titan durability and normalized 100 HP pilot health");
+    const auto durability = [](Chassis chassis, float hp, float shield) {
+        const auto &spec = frame(chassis);
+        expect(spec.hull() == hp && spec.shield == shield && spec.armor == hp + shield,
+               "wrong chassis health or shield");
+    };
+    durability(Chassis::light, 1500, 500);
+    durability(Chassis::medium, 2000, 1000);
+    durability(Chassis::heavy, 3500, 1500);
+    durability(Chassis::aircraft, 1500, 1000);
+    durability(Chassis::lynx, 1500, 1000);
+    durability(Chassis::goliath, 3500, 1500);
+    durability(Chassis::pilot, 100, 0);
     for (const auto chassis : {Chassis::aircraft, Chassis::goliath}) {
         auto &slot = deploy(1, chassis);
         auto &p = slot.player;
@@ -236,6 +244,44 @@ bool airspace_checks() {
                "canopy bonus must apply only to exposed health");
     }
     std::cout << "PASS cab and canopy damage through rechargeable shields\n";
+    // Resolve each weapon against the specific actor struck, even after a
+    // weapon switch. Only exposed hull gets the weak-point multiplier.
+    for (const int slot : {5, 6, chargeRifleSlot}) {
+        const auto &shot = pilot_gun(slot).shot;
+        const float directHit = slot == 5 ? 600.F : slot == 6 ? 500.F : 400.F;
+        expect(shot.damage == (slot == 5 ? 108.F : slot == 6 ? 155.F : 390.F),
+               "anti-Titan damage leaked into the base payload");
+        for (bool weak : {false, true}) {
+            auto &target = deploy(1, Chassis::heavy);
+            auto &pilot = game.squad_.at(2);
+            auto &other = deploy(3, Chassis::heavy);
+            const auto origin = Vec3{0, 300, 0};
+            target.player.feet = other.player.feet = origin;
+            const auto point = origin + Vec3{0, 4, 0};
+            const auto region = game.trace(origin + Vec3{0, weak ? 16.F : -6.F, 0}, point, true,
+                                           0, pilot.entity).region;
+            expect(region == (weak ? 1U : 2U), "anti-Titan fixture missed the cab or hull");
+            game.hurt_member(target, pilot.entity, 1300.F);
+            const auto before = target.player.armor;
+            game.exchange(pilot);
+            if (slot == chargeRifleSlot) {
+                Tracer beam{point + Vec3{0, 0, 20}, point, shot.color, 0};
+                beam.payload = shot;
+                beam.previous = point;
+                game.impact(beam, {.point = point, .entity = target.entity, .region = region});
+            } else {
+                game.splash(point, shot, target.entity, region);
+            }
+            game.exchange(pilot);
+            const float expected = 200.F + (directHit - 200.F) * (weak ? 1.5F : 1.F);
+            expect(!target.player.shields.charge && before - target.player.armor == expected,
+                   "anti-Titan direct hit or weak point used the wrong damage");
+            expect(other.player.armor == 5000.F - (slot == chargeRifleSlot ? 0.F : shot.damage),
+                   "direct Titan override applied to splash");
+            game.remove_member(3);
+        }
+    }
+    std::cout << "PASS anti-Titan direct hits, weak points, shield overflow and splash\n";
     game.restart(Chassis::medium);
     // Exercise the actual host timers in a quiet Harbor, including the tick on
     // which each defense returns. A gunship retains its old repair schedule.
@@ -244,20 +290,21 @@ bool airspace_checks() {
     game.hurt_member(fighter, attacker.entity, 200.F);
     game.hurt_member(attacker, fighter.entity, 200.F);
     const float damaged = fighter.player.armor;
-    fighter.input.ability[1] = true;
+    fighter.input.flare = true;
     game.step_basin();
-    expect(fighter.player.flareTicks && fighter.player.cooldown[2] == 600 &&
+    expect(fighter.player.flareTicks && fighter.player.flareDebt == 600 &&
+               !fighter.player.cooldown[2] &&
                fighter.player.lastDamage == 200 &&
                fighter.player.damageFlash == Player::airHitDuration - 1,
            "Dart flare recharge or damage feedback");
     for (int i = 1; i < 600; ++i) {
-        fighter.input.ability[1] = true;
+        fighter.input.flare = true;
         game.step_basin();
     }
-    expect(!fighter.player.flareTicks && fighter.player.cooldown[2] == 1 &&
+    expect(!fighter.player.flareTicks && fighter.player.flareDebt == 1 &&
                attacker.player.armor == frame(Chassis::goliath).armor,
            "early Dart flare or changed gunship repair");
-    fighter.input.ability[1] = true;
+    fighter.input.flare = true;
     game.step_basin();
     expect(fighter.player.flareTicks == Player::flareDuration, "late Dart flare");
     for (int i = 601; i < 720; ++i)
@@ -265,7 +312,7 @@ bool airspace_checks() {
     expect(fighter.player.armor == damaged, "Dart repaired too soon");
     for (int i = 0; i < 60; ++i)
         game.step_basin();
-    expect(std::abs(fighter.player.armor - damaged - frame(Chassis::aircraft).armor / 20.F) < .01F,
+    expect(std::abs(fighter.player.armor - damaged - frame(Chassis::aircraft).shield / 6.F) < .01F,
            "Dart repair rate");
     const auto breaks = [&] {
         return std::ranges::count(game.bursts_, Contact::shieldBreak, &Burst::contact);
@@ -273,15 +320,15 @@ bool airspace_checks() {
     game.hurt_member(fighter, attacker.entity, fighter.player.shields.charge + 30.F);
     game.hurt_member(fighter, attacker.entity, 10.F);
     expect(breaks() == 1 && fighter.player.shields.charge == 0 &&
-               fighter.player.breakFlash == Burst::breakTicks && fighter.player.armor == 817.F,
+               fighter.player.breakFlash == Burst::breakTicks && fighter.player.armor == 1460.F,
            "shield overflow must damage health and shatter exactly once");
     for (int i = 0; i < 1100; ++i)
         game.step_basin();
-    expect(!breaks() && !fighter.player.breakFlash && fighter.player.armor == 1185.F &&
-               fighter.player.shields.charge == 368.F,
+    expect(!breaks() && !fighter.player.breakFlash && fighter.player.armor == 2460.F &&
+               fighter.player.shields.charge == 1000.F,
            "Dart should regenerate only shields");
-    game.hurt_member(fighter, attacker.entity, 368.F);
-    expect(breaks() == 1 && fighter.player.armor == 817.F, "exact depletion after recharge");
+    game.hurt_member(fighter, attacker.entity, 1000.F);
+    expect(breaks() == 1 && fighter.player.armor == 1460.F, "exact depletion after recharge");
     deploy(1, Chassis::pilot);
     game.hurt_member(fighter, attacker.entity, 45.F);
     expect(breaks() == 1 && !fighter.player.breakFlash && fighter.player.shields.charge == 0.F,
@@ -290,14 +337,14 @@ bool airspace_checks() {
     game.restart(Chassis::medium);
     auto &gunner = deploy(1, Chassis::goliath);
     gunner.player.callsign = "Cloud";
-    gunner.input = {.lurch = true, .ability = {true}, .nightVision = true};
+    gunner.input = {.ability = {false, true}, .nightVision = true, .flare = true};
     game.step_basin();
     auto &ship = gunner.player;
     expect(ship.thermalTicks == 600 && ship.nightVision && ship.flare_charges() == 1,
            "thermal and first flare");
     for (int i = 0; i < 59; ++i)
         game.step_basin();
-    gunner.input.ability[0] = true;
+    gunner.input.flare = true;
     game.step_basin();
     expect(ship.flare_charges() == 0 && ship.flareDebt == 1380, "second flare reset progress");
     for (int i = 0; i < 660; ++i)
@@ -338,7 +385,7 @@ bool airspace_checks() {
         ++ticks;
     }
     expect(ticks >= 56 && ticks <= 59, "Colossus side shot timing");
-    expect(victim.player.armor == 653.F && !victim.player.shields.charge &&
+    expect(victim.player.armor == 1500.F && !victim.player.shields.charge &&
                victim.player.breakFlash && !victim.player.killCamTicks && !ship.points &&
                nearby.player.armor >= frame(Chassis::medium).armor - big.damage &&
                nearby.player.armor < frame(Chassis::medium).armor,
@@ -364,13 +411,21 @@ bool airspace_checks() {
     bullet.payload = gunship_gun(0);
     bullet.previous = feet;
     game.impact(bullet, {.point = feet + Vec3{2, 0, 0}});
-    game.impact(bullet, {.point = nearby.player.feet});
     expect(victim.player.armor == armor && nearby.player.armor == titanArmor,
-           "Rattler fragments reached a distant pilot or a Titan");
+           "Rattler fragments reached a distant pilot or Titan");
+    game.impact(bullet, {.point = nearby.player.feet + Vec3{0, 3.F, 0}});
+    expect(nearby.player.armor < titanArmor && nearby.player.armor >= titanArmor - 3,
+           "Rattler failed to splash a nearby Titan from terrain");
     game.impact(bullet, {.point = feet});
     const float wounded = victim.player.armor;
     expect(armor - wounded > 0 && armor - wounded <= 3, "Rattler splash at pilot feet");
-    game.impact(bullet, {.point = feet, .entity = victim.entity});
+    const auto oldFeet = nearby.player.feet;
+    nearby.player.feet = feet;
+    const auto beforeSplash = nearby.player.armor;
+    game.impact(bullet, {.point = feet + Vec3{0, 1.F, 0}, .entity = victim.entity});
+    expect(nearby.player.armor < beforeSplash && nearby.player.armor >= beforeSplash - 3,
+           "Rattler direct hit omitted secondary Titan splash");
+    nearby.player.feet = oldFeet;
     expect(wounded - victim.player.armor == bullet.payload.damage, "Rattler doubled direct damage");
     game.exchange(gunner);
     for (int gun = 0; gun < 2; ++gun) {
@@ -386,7 +441,7 @@ bool airspace_checks() {
     direct();
     expect(!victim.player.shieldTicks && victim.player.breakFlash == Burst::breakTicks &&
                victim.player.armor == frame(Chassis::goliath).armor &&
-               victim.player.shields.charge == 600.F,
+               victim.player.shields.charge == 1500.F,
            "a Colossus should break Skyshield without damaging passive shields");
     for (auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx,
                          Chassis::aircraft, Chassis::goliath}) {
@@ -602,7 +657,7 @@ bool airspace_checks() {
                 dom.exchange(shipSlot);
                 dom.update_projectiles();
             }
-            expect(shipSlot.player.armor == beforeArmor - pilot_gun(6).shot.damage,
+            expect(shipSlot.player.armor == beforeArmor - 500.F,
                    "Sparrow missed airborne Goliath on clear pass");
         }
 

@@ -88,7 +88,12 @@ enum Cue : GameSoundId {
     capacitor3,
     pistol,
     pistol2,
-    pistol3
+    pistol3,
+    geiger,
+    siren,
+    emp,
+    mortar,
+    napalm
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -100,8 +105,8 @@ constexpr std::array names{
     "expire",   "spinup",   "vector2",  "vector3",  "orion2",   "orion3",  "sledge2", "sledge3",
     "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3",
     "shield-break", "heavy-ar", "heavy-ar2", "heavy-ar3", "discharge", "capacitor", "capacitor2",
-    "capacitor3", "pistol", "pistol2", "pistol3"};
-static_assert(names.size() == pistol3 && names.size() <= birch::kMaxGameSoundCues);
+    "capacitor3", "pistol", "pistol2", "pistol3", "geiger", "siren", "emp", "mortar", "napalm"};
+static_assert(names.size() == napalm && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -137,9 +142,9 @@ struct WalkerSound {
 constexpr WalkerSound walker_sound(Chassis chassis) {
     switch (chassis) {
     case Chassis::light:
-        return {{{vector, vector2, vector3}, .94F}, cab, .23F};
+        return {{{vector, vector2, vector3}, .81F}, cab, .23F};
     case Chassis::medium:
-        return {{{orion, orion2, orion3}, .99F}, cab, .29F};
+        return {{{orion, orion2, orion3}, .9F}, cab, .29F};
     case Chassis::heavy:
         return {{{sledge, sledge2, sledge3}, 1.F}, cabHeavy, .28F};
     case Chassis::lynx:
@@ -162,7 +167,9 @@ auto clips(const std::filesystem::path &assets) {
     for (GameSoundId id = 1; id <= bank.size(); ++id)
         bank[id - 1] = {id, assets / (std::string(names[id - 1]) + ".wav"),
                         id == incoming               ? 105.F
-                        : id == thunder              ? 80.F
+                        : id == thunder || id == siren || id == emp || id == mortar ||
+                              id == napalm           ? 80.F
+                        : id == vector || id == vector2 || id == vector3 ? 15.F
                         : id == strike || id == chip ? 140.F
                                                      : 0.F};
     return bank;
@@ -242,7 +249,7 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
     AirEmitter carrier{{}, 500.F * 500.F}, jet{{}, 250.F * 250.F};
     AirEmitter interceptor{{}, 150.F * 150.F}, flock{{}, 65.F * 65.F};
     for (const auto &[_, other] : game.allies()) {
-        if (other.armor > 0 && is_aircraft(other.chassis))
+        if (other.armor > 0 && !other.cloakTicks && is_aircraft(other.chassis))
             (other.chassis == Chassis::goliath ? carrier : jet).consider(other.feet - p.feet);
     }
     for (const auto &drone : game.drones())
@@ -371,6 +378,75 @@ void Sound::step(const Game &game, bool paused) {
     // destruction cue once even if the initial snapshot was skipped.
     const auto elapsed =
         tick > previousTick_ ? std::min<std::uint64_t>(tick - previousTick_, 8) : 1;
+    if (tick < previousTick_)
+        titan_ = {};
+    // Listen to the nearest event of each class. Several simultaneous strikes
+    // cannot consume the entire one-shot pool or drown out the closest warning.
+    AirEmitter alarm{{}, 190.F * 190.F}, blast{{}, 1300.F * 1300.F}, pulseWave{{}, 500.F * 500.F};
+    AirEmitter whistle{{}, 125.F * 125.F}, fire{{}, 100.F * 100.F}, shells{{}, 160.F * 160.F};
+    float exposure = 0.F;
+    for (const auto &field : game.effects()) {
+        const int age = game.tick() - field.start;
+        const auto crossed = [&](int since) {
+            return since >= 0 && static_cast<unsigned>(since) < elapsed;
+        };
+        const Vec3 delta = field.point - p.feet;
+        if (age < 0)
+            continue;
+        if (field.kind == FieldKind::fallout) {
+            if (age < 480) {
+                if (crossed(age % 60))
+                    alarm.consider(delta);
+            } else {
+                if (crossed(age - 480))
+                    blast.consider(delta);
+                const float vertical = std::max(0.F, std::abs(delta.y) - 12.F);
+                const float range = std::hypot(delta.x, delta.z);
+                const float pressure = std::clamp((75.F - range) / 60.F, 0.F, 1.F);
+                exposure = std::max(exposure, pressure * std::max(0.F, 1.F - vertical / 18.F));
+            }
+        } else if (field.kind == FieldKind::barrage) {
+            if (age < 180 && crossed(age % 60))
+                alarm.consider(delta);
+            if (age >= 153 && age < 2853 && crossed((age - 153) % 30))
+                whistle.consider(field_impact(field, (age - 153) / 30) - p.feet);
+            if (age >= 180 && age < 2880 && crossed((age - 180) % 30))
+                shells.consider(field_impact(field, (age - 180) / 30) - p.feet);
+        } else if (field.kind == FieldKind::emp && crossed(age))
+            pulseWave.consider(delta);
+        else if (field.kind == FieldKind::napalm && crossed(age % 60))
+            fire.consider(delta);
+    }
+    const auto spatialCue = [&](const AirEmitter &source, Cue cue, float range, float strength) {
+        if (source.distanceSquared < range * range)
+            emit(cue, strength, p.feet + source.offset * (50.F / range));
+    };
+    spatialCue(alarm, siren, 190.F, .85F);
+    spatialCue(blast, thunder, 1300.F, 1.05F);
+    spatialCue(pulseWave, emp, 500.F, .88F);
+    spatialCue(whistle, mortar, 125.F, .63F);
+    spatialCue(shells, thunder, 160.F, .57F);
+    spatialCue(fire, napalm, 100.F, .61F);
+    if (exposure > 0.F && tick >= titan_.nextClick) {
+        emit(geiger, .22F + exposure * .59F);
+        const auto jitter = float((tick * 2654435761U >> 22) & 1023U) / 1024.F;
+        const float interval = std::lerp(31.F, 4.F, std::sqrt(exposure)) * (.58F + jitter);
+        titan_.nextClick = tick + static_cast<unsigned>(interval);
+    }
+    const bool shielding = p.conversionTicks || p.barrierTicks || p.shieldTicks;
+    if (p.cloakTicks && !titan_.cloak)
+        emit(optics, .54F);
+    if (p.scanTicks && !titan_.scan)
+        emit(thermal, .61F);
+    if (shielding && !titan_.shield)
+        emit(pulse, .71F);
+    if ((p.coreTicks && !titan_.overdrive) || (p.escalated && !titan_.escalation))
+        emit(spinUp, .75F);
+    titan_.cloak = p.cloakTicks > 0;
+    titan_.scan = p.scanTicks > 0;
+    titan_.shield = shielding;
+    titan_.overdrive = p.coreTicks > 0;
+    titan_.escalation = p.escalated;
     if (p.critical && tick / 24 != previousTick_ / 24)
         emit(urgent, warningGain);
     if (game.domination()) {
@@ -485,6 +561,12 @@ void Sound::step(const Game &game, bool paused) {
         static_cast<unsigned>(pilot_gun(p.selected).shot.cooldownTicks - p.cooldown[0]) < elapsed;
     const bool primary =
         events.primary || pilotShot || (age >= 0 && static_cast<unsigned>(age) < elapsed);
+    // Bound overlapping mechanical tails even under rapid fire or large Orion
+    // bonuses. Confirmations still follow individual simulation results.
+    const bool rapid = p.coreTicks || (p.escalated && p.primary_cycle() < 6);
+    const bool detail = !rapid || tick >= titan_.nextDetail;
+    if (primary && rapid && detail)
+        titan_.nextDetail = tick + 6;
     if (primary) {
         if (pilot) {
             const auto &shot = pilotShots[p.selected];
@@ -497,16 +579,34 @@ void Sound::step(const Game &game, bool paused) {
                 emit(hammerShot, .97F);
         } else if (jet)
             emit(dart, .79F);
-        else {
+        else if (!p.escalated || tick >= titan_.nextReport) {
             const auto gun = walker_sound(p.chassis);
             const auto &takes = gun.report.variants;
-            emit(takes[shotIndex_++ % takes.size()], gun.report.gain);
-            if (p.firstPerson)
+            const Cue report = takes[shotIndex_++ % takes.size()];
+            if (p.chassis == Chassis::light) {
+                const Vec3 side{snapshot.forward.z, 0, -snapshot.forward.x};
+                const auto port = p.feet + snapshot.forward * .72F +
+                                  side * (p.leftBarrel ? -.23F : .23F);
+                emit(report, p.coreTicks ? .50F : gun.report.gain, port);
+            } else {
+                emit(report, rapid ? .71F : gun.report.gain);
+                if (p.escalated)
+                    titan_.nextReport = tick + 4;
+            }
+            if (p.firstPerson && detail)
                 emit(gun.cabin, gun.cabinGain);
         }
     }
-    if (events.ability && !(heavy && p.flareTicks == Player::flareDuration))
-        emit(jet ? rocket : p.chassis == Chassis::lynx ? sparrow : pulse, .85F);
+    if (events.ability && p.flareTicks != Player::flareDuration) {
+        const auto &weapons = frame(p.chassis).weapons;
+        if (p.cooldown[1] && p.cooldown[1] == weapons[1].cooldownTicks && !heavy)
+            emit(p.chassis == Chassis::light ? hammerShot
+                 : p.chassis == Chassis::lynx ? sparrow : rocket, .81F);
+        else if (p.chassis == Chassis::medium && p.cooldown[3] == weapons[3].cooldownTicks)
+            emit(discharge, .82F);
+        else if (!shielding && !p.cloakTicks && !p.scanTicks && !p.coreTicks)
+            emit(pulse, .63F);
+    }
     // Mix at most one fresh contact per step, even in a crowded Harbor.
     // Nearby contacts carry position. Hit confirmation remains owner-only.
     const Burst *contact = nullptr;
@@ -520,7 +620,7 @@ void Sound::step(const Game &game, bool paused) {
             contact = &b;
         }
     }
-    if (contact) {
+    if (contact && detail) {
         const bool metal =
             contact->contact == Contact::sparks || contact->contact == Contact::spall;
         emit(metal ? strike : chip,

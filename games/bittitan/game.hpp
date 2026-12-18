@@ -74,7 +74,19 @@ enum class ShotKind {
     overcharge,
     shield,
     orbit,
-    laser
+    laser,
+    salvo,
+    cluster,
+    napalm,
+    drain,
+    dashBoost,
+    conversion,
+    barrier,
+    scan,
+    refresh,
+    thermal,
+    cycle,
+    count
 };
 enum class WeaponId : std::uint8_t {
     none = 0,
@@ -107,6 +119,15 @@ enum class WeaponId : std::uint8_t {
     longbow,
     skybreaker,
     pistol,
+    shotgun,
+    salvo,
+    drain,
+    cluster,
+    mine,
+    tacticalNuke,
+    mortar,
+    napalm,
+    emp,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -143,6 +164,11 @@ struct Frame {
     float armor, speed, radius, height, jump;
     int magazine, reloadTicks, lurchCharges;
     std::array<Weapon, 4> weapons;
+    float shield{};
+    std::string_view coreName{};
+    float hull() const {
+        return armor - shield;
+    }
     size_t weapon_count() const {
         return std::ranges::count_if(weapons, [](const Weapon &w) { return !w.name.empty(); });
     }
@@ -164,6 +190,16 @@ struct Input {
     float lift{};
     std::array<bool, 3> ability{};
     bool freeLook{}, nightVision{}, track{}, cycleTarget{}, skipCam{};
+    bool core{}, flare{}, orbit{}, confirmStrike{}, cancelStrike{};
+    float strikeX{}, strikeZ{};
+    void clear_edges() {
+        yawDelta = pitchDelta = 0;
+        ability = {};
+        jump = toggleCamera = slide = reload = grapple = lurch = eject = false;
+        nightVision = track = cycleTarget = skipCam = false;
+        core = flare = orbit = confirmStrike = cancelStrike = false;
+        weapon = loadout = -1;
+    }
 };
 struct PilotMotion {
     bool low{}, sliding{}, wallSpent{}, airJumpUsed{};
@@ -251,6 +287,7 @@ struct Lurch {
     static constexpr int charge = 180, dashTicks = 15, boomTicks = 120;
     int stamina{}, active{};
     Vec3 direction{};
+    bool doubled{};
 };
 // The registry owns total durability. This is the portion that can recharge.
 // Temporary abilities (Skyshield and Bulwark's guard) intercept hits first.
@@ -272,6 +309,7 @@ struct TitanShield {
 };
 struct Player {
     int actor{}, critical{};
+    std::uint64_t harborOwner{};
     birch::EntityHandle lastAttacker{};
     int attackedAt{};
     WeaponId lastAttackWeapon{WeaponId::none};
@@ -288,7 +326,23 @@ struct Player {
     static constexpr int flareRecharge = 720, lockTime = 45;
     using Flares = birch::Recharge<2, flareRecharge>;
     int flareDebt{}, thermalTicks{}, thermalCooldown{}, shieldTicks{}, cloakTicks{}, markedTicks{};
-    bool nightVision{}, overcharged{}, orbit{}, freeLook{};
+    bool nightVision{}, orbit{}, freeLook{};
+    static constexpr int coreCapacity = 7200, killCharge = 600;
+    int coreCharge{}, coreTicks{}, conversionTicks{}, barrierTicks{}, dashBoostTicks{}, scanTicks{},
+        salvoTicks{}, orionKills{}, rateRemainder{}, flareLock{};
+    bool escalated{}, leftBarrel{}, targeting{};
+    int actionLockTick{-1}, lastRadiation{-60};
+    Vec3 strikePoint{};
+    bool core_ready() const {
+        return coreCharge == coreCapacity && !escalated && !frame(chassis).coreName.empty();
+    }
+    int magazine() const;
+    int primary_cycle() const;
+    void reset_core() {
+        coreCharge = coreTicks = orionKills = rateRemainder = 0;
+        targeting = escalated = false;
+        ammo = std::min(ammo, magazine());
+    }
     float returningYaw{};
     float orbitSide{1.F};
     Vec3 orbitCenter{};
@@ -346,7 +400,7 @@ struct Player {
     }
     [[nodiscard]] float hull_fraction() const {
         const float maximum = frame(chassis).armor;
-        const float capacity = chassis == Chassis::pilot ? 0.F : TitanShield::capacity(maximum);
+        const float capacity = frame(chassis).shield;
         return std::clamp((armor - shields.charge) / (maximum - capacity), 0.F, 1.F);
     }
 
@@ -355,9 +409,35 @@ struct Player {
     int walker_shot_age() const {
         if (is_aircraft(chassis) || chassis == Chassis::pilot || !cooldown[0] || armor <= 0)
             return -1;
-        return frame(chassis).weapons[0].cooldownTicks - cooldown[0];
+        return std::max(0, primary_cycle() - cooldown[0]);
     }
 };
+inline birch::Aabb weak_point(Chassis chassis, float radius, float height) {
+    if (!is_aircraft(chassis)) {
+        const float r = radius * .64F;
+        return {{-r, height * .78F, -r}, {r, height, r}};
+    }
+    const bool ship = chassis == Chassis::goliath;
+    const Vec3 center = ship ? Vec3{0, 1.25F, 7.5F} : Vec3{0, .55F, 1.18F};
+    const Vec3 half = ship ? Vec3{1.75F, .62F, 1.15F} : Vec3{.51F, .32F, .91F};
+    return {center - half, center + half};
+}
+Vec3 barrier_center(const Player &);
+Vec3 barrier_normal(const Player &);
+
+enum class FieldKind { mine, cluster, napalm, fallout, barrage, emp };
+struct FieldEffect {
+    static constexpr unsigned capacity = 96;
+    FieldKind kind{};
+    Vec3 point{};
+    int start{};
+    unsigned seed{};
+    birch::EntityHandle entity{}, source{};
+    int actor{}, generation{};
+    std::uint64_t owner{};
+    std::string callsign;
+};
+Vec3 field_impact(const FieldEffect &effect, int index);
 struct Defender {
     birch::EntityHandle id{};
     Unit unit{};
@@ -366,6 +446,7 @@ struct Defender {
     float yaw{}, health{}, maxHealth{}, radius{}, height{}, stride{};
     TitanShield shields;
     int muzzleFlash{};
+    int lastRadiation{-60};
     int stateTicks{}, salvo{}, nextPath{}, stunTicks{}, hitFlash{}, maneuvers{};
     WalkerPose gait{};
     bool shield{};
@@ -385,6 +466,7 @@ struct Projectile {
     birch::EntityHandle target{};
     ShotKind effect{ShotKind::rocket};
     WeaponId weapon{WeaponId::none};
+    std::optional<FieldEffect> pendingField;
 };
 // One kill event, independent of the retired actor. All views replay its
 // animation from the same age, chassis and seed.
@@ -542,6 +624,12 @@ class Game {
     bool open_airspace() const {
         return basin() || firing_range();
     }
+    std::array<float, 4> strike_bounds() const;
+    std::optional<Vec3> field_site(const FieldEffect &e, int index) const;
+    std::optional<Vec3> strike_site(float x, float z) const;
+    const auto &effects() const {
+        return effects_;
+    }
     const auto &drones() const {
         return drones_;
     }
@@ -635,7 +723,28 @@ class Game {
     void spawn_actor(int id, Chassis type, Vec3 feet);
     void replace_seat(int id, std::string name, std::optional<Loadout> kit = {});
     void retire_actor(int id);
+    std::vector<FieldEffect> effects_;
+    std::array<int, 13> seatGeneration_{};
     void step_domination();
+    void core_input(const Input &input);
+    void update_kit(const Input &input);
+    void update_fields();
+    void add_field(FieldKind kind, Vec3 point);
+    FieldEffect field_source(FieldKind kind, Vec3 point) const;
+    void apply_field(const FieldEffect &field, Vec3 point, float radius, float damage,
+                     WeaponId weapon);
+    void credit_titan();
+    void restore_shield(float amount);
+    bool drop_mines();
+    bool blocked_by_barrier(Vec3 from, Vec3 to, birch::EntityHandle shooter, float padding = 0,
+                            birch::PointHit *contact = nullptr) const;
+    void secondary_splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct);
+    void shield_lance(const Weapon &weapon);
+    void launch_salvo();
+    void critical_input(SquadMember &slot);
+    void tick_abilities(Player &p);
+    int fieldReservations_{};
+    friend void check_titan_kits();
     void step_control(int id);
     void board(int id);
     bool dismount(int id, bool eject);
@@ -685,10 +794,10 @@ class Game {
     void damage(Defender &unit, float amount, unsigned region = 0);
     std::optional<HitKind> hurt(birch::EntityHandle source, float amount, unsigned region,
                                 Vec3 incoming);
-    void resolve_damage(bool crash);
+    void resolve_damage(bool crash, bool lethal = false);
     void break_shield(Player &victim);
     void recharge(birch::EntityHandle id, TitanShield &shields, float &total, float maximum,
-                  bool dart = false);
+                  bool dart = false, float playerCapacity = -1.F);
     void repair_player(float amount);
     void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {},
                 unsigned region = 0, Vec3 incoming = {});
@@ -706,8 +815,8 @@ class Game {
                                         float radius = 0.F, birch::EntityHandle shooter = {},
                                         std::span<const birch::EntityHandle> pierced = {}) const;
     void award(int points);
-    void hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
-                    unsigned region = 0, Vec3 incoming = {}, WeaponId weapon = WeaponId::none);
+    float hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
+                     unsigned region = 0, Vec3 incoming = {}, WeaponId weapon = WeaponId::none);
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);
@@ -748,5 +857,6 @@ class Game {
     int sector_{}, kills_{}, tick_{};
 };
 
+void check_titan_kits();
 bool run_game_checks();
 } // namespace bittitan

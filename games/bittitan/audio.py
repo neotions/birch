@@ -72,13 +72,14 @@ def walker_shots(directory):
     # Hz, body and reflection decay (seconds), edge bandwidth, return contact.
     # Leave the end of the firing interval open, especially on Vector.
     for name, hz, body, air, edge, reset in [
-        ("vector", 101, .026, .046, .40, .046),
+        ("vector", 101, .018, .029, .40, .033),
         ("orion", 77, .048, .085, .32, .088),
         ("sledge", 49, .105, .175, .21, .192),
         ("longbow", 62, .076, .238, .52, .308),
     ]:
         for suffix in ("", "2", "3"):
-            c = Clip(name + suffix, .18 + 4.5 * air)
+            # Six or fewer live carbine tails even at 60 rounds per second.
+            c = Clip(name + suffix, .092 if name == "vector" else .18 + 4.5 * air)
             pitch = hz * c.rng.uniform(.956, 1.044)
             # Split the leading edge from the slower, turbulent pressure wave.
             c.layer(0, .005, 2.72, noise=edge, attack=.00025)
@@ -110,7 +111,7 @@ def walker_shots(directory):
     # The mount is audible only from inside. The delayed contact accompanies
     # the moving carriage, independent of the external report.
     for name, decay, seat in [("cab", .036, .055), ("cabHeavy", .105, .15)]:
-        c = Clip(name, .15 + 4 * decay)
+        c = Clip(name, .19 if name == "cab" else .15 + 4 * decay)
         c.layer(.009, decay, 1.14, 79, 39, attack=.005)
         c.layer(.013, decay, 4.8, noise=.053)
         c.layer(.022, decay * .54, .58, 157, 28)
@@ -118,7 +119,7 @@ def walker_shots(directory):
         c.save(directory)
 
     for name, steel in [("chip", False), ("strike", True)]:
-        c = Clip(name, .36)
+        c = Clip(name, .25)
         c.layer(0, .012, 2.24, noise=.37)
         c.layer(.003, .034, 3.57, noise=.094)
         if steel:
@@ -326,12 +327,50 @@ def airspace(directory):
         c.save(directory)
 
 
+def titan_effects(directory):
+    # Dry, irregular GM tube clicks. The mixer schedules these by exposure.
+    c = Clip("geiger", .041)
+    c.layer(.0004, .002, 1.9, noise=.90, attack=.00012)
+    c.layer(.0007, .003, .35, 2630, 940, attack=.0001)
+    c.layer(.003, .004, .62, noise=.41, attack=.00015)
+    c.save(directory)
+
+    # Two beating siren harmonics give way to a short, lower echo.
+    c = Clip("siren", .96)
+    for hz in (546, 552, 816):
+        c.layer(0, .38, .55, hz, -275, attack=.084)
+        c.layer(.32, .23, .35, hz * .71, 162, attack=.065)
+    c.save(directory)
+
+    c = Clip("emp", .83)
+    c.layer(0, .024, 1.84, noise=.87, attack=.0003)
+    c.layer(.005, .19, .8, 51, 274)
+    c.layer(.012, .24, .4, 237, 1670)
+    for _ in range(18):
+        c.layer(c.rng.uniform(.01, .41), .011, .58, noise=.59, attack=.0003)
+    c.save(directory)
+
+    c = Clip("mortar", .48)
+    c.layer(0, .44, .65, 342, 1310, attack=.23)
+    c.layer(.004, .42, .34, 338, 1440, attack=.25)
+    c.layer(.18, .24, 2.45, noise=.06, attack=.17)
+    c.save(directory)
+
+    c = Clip("napalm", .64)
+    c.layer(0, .19, 4.8, noise=.082, attack=.024)
+    c.layer(.03, .14, .84, 45, 91)
+    for _ in range(25):
+        c.layer(c.rng.uniform(.076, .54), .009, .5, noise=.62)
+    c.save(directory)
+
+
 def render(directory):
     directory.mkdir(parents=True, exist_ok=True)
     walker_shots(directory)
     pilot_shots(directory)
     footsteps(directory)
     airspace(directory)
+    titan_effects(directory)
     for name, pitch, tail, grit in [
         ("dart", 72, .092, .39), ("incoming", 138, .08, .38),
     ]:

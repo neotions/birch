@@ -7,13 +7,15 @@ namespace bittitan {
 void ControlReplay::check_bindings() {
     for (auto key :
          {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V, SDL_SCANCODE_1,
-          SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_SPACE, SDL_SCANCODE_R, SDL_SCANCODE_C})
+          SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_SPACE, SDL_SCANCODE_R,
+          SDL_SCANCODE_C})
         keys.key(key, true, game, sound);
     keys.trigger(true);
     keys.trigger(false);
     const auto first = keys.consume(), second = keys.consume();
     if (!first.jump || !first.reload || !first.fire || !first.toggleCamera || !first.lurch ||
-        first.ability != std::array{true, true, true} || second.forward != 1 || second.right != 1 ||
+        !first.core || second.core || first.ability != std::array{true, true, true} ||
+        second.forward != 1 || second.right != 1 ||
         !second.sprint || second.jump || second.fire || second.toggleCamera || second.lurch ||
         second.ability != std::array<bool, 3>{})
         throw std::runtime_error("held and edge control routing");
@@ -62,6 +64,53 @@ void ControlReplay::check_bindings() {
     keys.cycle_equipment(game.player(), 1);
     if (keys.consume().weapon != -1)
         throw std::runtime_error("Goliath control leaked to pilot");
+    {
+        Arena range(Arena::Layout::range);
+        Game ship(range, Chassis::goliath);
+        Controls pad;
+        pad.controller(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_DPAD_UP, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_DPAD_DOWN, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_LEFT_STICK, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, ship, sound);
+        const auto guns = pad.combat_input(ship);
+        expect(guns.weapon == 1 && guns.ability == std::array{false, true, true} && guns.core &&
+                   guns.flare && guns.orbit && !guns.lurch,
+               "independent Goliath weapon, Thermal, Skyshield, EMP, flare and orbit");
+        ship.deploy(Chassis::aircraft);
+        pad.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_DPAD_DOWN, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, ship, sound);
+        pad.controller(SDL_GAMEPAD_BUTTON_LEFT_STICK, ship, sound);
+        const auto jet = pad.combat_input(ship);
+        expect(jet.lurch && jet.flare && jet.ability[2] && !jet.core && !jet.track,
+               "Dart boom, flare and cloak are independent, Core unavailable");
+        ship.deploy(Chassis::heavy);
+        for (int t = 0; t < 7200; ++t)
+            ship.step({});
+        pad.trigger(true);
+        pad.key(SDL_SCANCODE_4, true, ship, sound);
+        ship.step(pad.combat_input(ship));
+        expect(ship.player().targeting && !pad.combat_input(ship).confirmStrike,
+               "held fire confirmed a strike on entry");
+        pad.trigger(false);
+        pad.key(SDL_SCANCODE_ESCAPE, true, ship, sound);
+        ship.step(pad.combat_input(ship));
+        expect(!pad.paused() && !ship.player().targeting && ship.player().core_ready(),
+               "Escape must cancel targeting without pausing or spending Core");
+        pad.controller(SDL_GAMEPAD_BUTTON_DPAD_DOWN, ship, sound);
+        ship.step(pad.combat_input(ship));
+        pad.trigger(true);
+        const auto strike = pad.combat_input(ship);
+        expect(strike.confirmStrike && !strike.fire && strike.strikeX == ship.player().strikePoint.x &&
+                   strike.strikeZ == ship.player().strikePoint.z,
+               "confirm the displayed strike location");
+        ship.step(strike);
+        expect(!ship.player().targeting && !ship.player().core_ready() &&
+                   !pad.combat_input(ship).fire,
+               "confirmation must not fire the primary on return");
+    }
     for (int i = 0; i < pilotSlots; ++i) {
         keys.key(static_cast<Key>(SDL_SCANCODE_1 + i), true, game, sound);
         game.step(keys.consume());
@@ -188,8 +237,8 @@ void ControlReplay::check_weapons_and_flight() {
     expect(game.player().ammo == game.magazine() - 1, "SDL Sunbolt");
     snap("dart-gun");
     tap(SDL_SCANCODE_1);
-    tap(SDL_SCANCODE_2);
-    tap(SDL_SCANCODE_3);
+    tap(SDL_SCANCODE_5);
+    tap(SDL_SCANCODE_C);
     for (int n = 0; n < 9; ++n)
         tick();
     expect(game.player().cooldown[1] && game.player().flareTicks && game.player().lurch.active,

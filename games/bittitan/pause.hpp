@@ -231,7 +231,9 @@ class PauseMenu {
                   << air.hornets << ',' << air.locusts << ',' << p.orbit << ',' << p.orbitBlocked
                   << ',' << p.tracking << ',' << p.lockTicks << ',' << p.warning << ','
                   << p.nightVision << ',' << p.thermalTicks << ','
-                  << (p.chassis == Chassis::goliath ? p.flare_charges() : 0) << ',' << publicBytes
+                  << (p.chassis == Chassis::goliath ? p.flare_charges()
+                                                    : int(p.chassis == Chassis::aircraft && !p.flareDebt))
+                  << ',' << publicBytes
                   << ',' << privateBytes << '\n';
         }
     }

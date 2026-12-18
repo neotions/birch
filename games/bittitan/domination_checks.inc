@@ -103,10 +103,12 @@ void check_domination() {
         // Replay first shots with identical aim phases. Hold the shooter still
         // and move the victim with the pilot motor. Count actual damage, including
         // a sniper round's travel beyond the first 60 metres.
-        const auto firstHits = [&](int weapon, float distance, bool strafe) {
+        // A scoped shot at 70 m lands only a few times in 48 attempts.
+        // Sample more of the slow aim cycle before comparing the two rates.
+        const auto firstHits = [&](int weapon, float distance, bool strafe, int trials = 48) {
             int hits = 0;
             const int delay = weapon == 2 ? 60 : 42;
-            for (int trial = 0; trial < 48; ++trial) {
+            for (int trial = 0; trial < trials; ++trial) {
                 duel(weapon, distance);
                 sim.tick_ += 12 * trial;
                 auto &bot = sim.squad_.at(1);
@@ -138,12 +140,58 @@ void check_domination() {
         };
         check(firstHits(0, 10, false) >= 40, "ineffective close-range pilot");
         for (const auto [weapon, range] : {std::pair{0, 35.F}, {2, 70.F}}) {
-            const int still = firstHits(weapon, range, false);
-            const int moving = firstHits(weapon, range, true);
+            const int trials = weapon == 2 ? 480 : 48;
+            const int still = firstHits(weapon, range, false, trials);
+            const int moving = firstHits(weapon, range, true, trials);
             std::cout << "Pilot " << pilot_gun(weapon).shot.name << " at " << range
-                      << " m: " << still << "/48 stationary, " << moving << "/48 strafing\n";
-            check(moving < still && (weapon != 2 || still < 48), "pilot tracking too precise");
+                      << " m: " << still << "/" << trials << " stationary, " << moving << "/"
+                      << trials << " strafing\n";
+            check(moving < still && (weapon != 2 || still < trials), "pilot tracking too precise");
         }
+
+        duel(0, 20, 1, Chassis::medium);
+        sim.spawn_actor(2, Chassis::medium, {-15, .12F, 0});
+        auto &orion = sim.squad_.at(1).player;
+        orion.shields.charge -= 400;
+        auto order = sim.bot_input(1);
+        check(order.ability[0] && order.ability[2] && !order.ability[1],
+              "Orion bot missed salvo and lance");
+        orion.cooldown[1] = orion.cooldown[3] = 360;
+        orion.salvoTicks = 12;
+        check(!sim.bot_input(1).ability[1], "Orion bot interrupted its own salvo");
+        orion.salvoTicks = 0;
+        check(sim.bot_input(1).ability[1], "Orion bot failed to refresh both powers");
+        orion.coreCharge = Player::coreCapacity;
+        orion.critical = 120;
+        order = sim.bot_input(1);
+        check(order.core && order.fire && !order.ability[1] && !order.eject,
+              "critical bot did not switch to its weapon Core");
+        orion.critical = 104;
+        check(sim.bot_input(1).eject, "bot missed emergency ejection");
+
+        duel(0, 20, 1, Chassis::lynx);
+        sim.spawn_actor(2, Chassis::medium, {-15, .12F, 0});
+        auto &lynx = sim.squad_.at(1).player;
+        lynx.coreCharge = Player::coreCapacity;
+        sim.squad_.at(2).player.cloakTicks = 90;
+        order = sim.bot_input(1);
+        check(!order.focus && !order.core && order.ability[1],
+              "bot saw cloaked contact before scanning");
+        lynx.scanTicks = 120;
+        check(sim.bot_input(1).core, "bot ignored scanned Titan");
+        lynx.targeting = true;
+        ++sim.tick_;
+        order = sim.bot_input(1);
+        check(order.confirmStrike && !order.fire && order.strikeX == -15 && order.strikeZ == 0,
+              "bot failed to confirm mortar coordinates");
+        lynx.scanTicks = 0;
+        check(sim.bot_input(1).cancelStrike, "bot retained a vanished strike target");
+        for (auto type : {Chassis::aircraft, Chassis::goliath}) {
+            duel(0, 20, 1, type);
+            sim.squad_.at(1).player.warning = 2;
+            check(sim.bot_input(1).flare, "aircraft bot failed to flare");
+        }
+        std::cout << "PASS bot abilities, critical Core, scanned strikes and flares\n";
     }
     auto &g = host.game_;
     std::vector<std::unique_ptr<BasinClient>> clients;
@@ -271,8 +319,7 @@ void check_domination() {
         g.step_domination();
     for (auto *ship : {&slot, &second}) {
         const auto &p = ship->player;
-        check(p.armor == TitanShield::capacity(frame(p.chassis).armor) && !p.shields.charge &&
-                  !p.critical && p.orbit,
+        check(p.armor == frame(p.chassis).shield && !p.shields.charge && !p.critical && p.orbit,
               "both shielded Goliaths must survive a direct Colossus hit");
         check(p.incoming.front().visible(g.tick()) &&
                   dot(p.incoming.front().direction, normalized(Vec3{-p.feet.x, 0, -p.feet.z})) >

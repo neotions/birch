@@ -18,7 +18,7 @@ void check_flight(Game &host) {
             p.flight.velocity = {0, 0, -12};
             p.cruiseHeight = p.flight.position.y;
         }
-        host.advance_player({.ability = {false, false, true}});
+        host.advance_player({.orbit = true});
         if (!p.orbit || (p.orbitCenter.x < 0) != waterfront ||
             std::abs(p.pitch + std::atan2(p.flight.position.y, 224.F)) > .001F)
             throw std::runtime_error("Goliath failed orbit entry");
@@ -72,7 +72,7 @@ void check_flight(Game &host) {
             throw std::runtime_error("Goliath manual takeover lost momentum");
     }
     p.cruiseHeight = p.flight.position.y = 78.F;
-    host.advance_player({.ability = {false, false, true}});
+    host.advance_player({.orbit = true});
     if (p.orbit || !p.orbitBlocked)
         throw std::runtime_error("Low orbit accepted");
 

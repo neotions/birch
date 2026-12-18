@@ -42,10 +42,15 @@ void write_match(Writer &w, const Match &m, int local,
     for (const auto &[id, slot] : actors)
         if (id > 12) {
             const auto &p = slot.player;
-            w.word(unsigned(id) | unsigned(p.chassis) << 8 | unsigned(p.muzzleFlash) << 12);
+            // Parked walkers retain active defenses. Preserve pitch as well
+            // as yaw so a Sledge's barrier still matches the host hitbox.
+            w.word(unsigned(id) | unsigned(p.chassis) << 8 | unsigned(p.muzzleFlash) << 12 |
+                   unsigned(p.leftBarrel) << 15 | unsigned(p.conversionTicks + p.barrierTicks) << 16);
             w.compact(p.feet);
             w.compact(p.velocity);
             w.scalar(p.yaw);
+            if (id <= 24)
+                w.scalar(p.pitch);
             w.scalar(p.armor);
             w.scalar(p.shields.charge);
             w.scalar(p.stride);
@@ -112,7 +117,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         }
     }
     for (auto count = r.word(28); count; --count) {
-        const int bits = r.word(32767);
+        const auto bits = r.word((1u << 25) - 1);
         const int id = bits & 255;
         Reader::require(id > 12 && id <= 40 && !actors.contains(id) &&
                         ((bits >> 8) & 15) < deploymentCount);
@@ -121,15 +126,25 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
             p = previous.at(id);
         p.actor = id;
         p.chassis = Chassis((bits >> 8) & 15);
-        p.muzzleFlash = bits >> 12;
+        p.muzzleFlash = (bits >> 12) & 7;
+        p.leftBarrel = bits & (1u << 15);
+        const auto defense = bits >> 16;
+        Reader::require(defense <= (p.chassis == Chassis::light   ? 240U
+                                    : p.chassis == Chassis::heavy ? 420U
+                                                                  : 0U));
+        p.conversionTicks = p.chassis == Chassis::light ? defense : 0;
+        p.barrierTicks = p.chassis == Chassis::heavy ? defense : 0;
         p.feet = r.compact();
         p.velocity = r.compact();
         p.yaw = p.hullYaw = r.scalar();
-        p.armor = r.scalar(frame(p.chassis).armor);
-        p.shields.charge = r.scalar(p.armor);
+        p.pitch = id <= 24 ? r.scalar(2.F) : 0.F;
+        const auto &spec = frame(p.chassis);
+        p.armor = r.scalar(spec.armor);
+        p.shields.charge = r.scalar(spec.shield);
+        Reader::require(p.shields.charge >= 0.F && p.shields.charge <= p.armor &&
+                        p.armor - p.shields.charge <= spec.armor - spec.shield + .01F);
         p.stride = r.scalar(1.e8F);
         p.callsign = id <= 24 ? "Parked" : "Grunt";
-        const auto &spec = frame(p.chassis);
         p.gait.advance(p.feet, p.hullYaw, spec.height, p.velocity, p.chassis == Chassis::heavy,
                        spec.speed);
     }

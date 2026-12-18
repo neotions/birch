@@ -99,6 +99,7 @@ class BasinClient {
     void apply(const birch::net::GameSnapshotWire &snapshot);
     birch::net::SessionLoopbackClient socket_;
     std::optional<birch::net::ControlGrant> grant_;
+    birch::EntityHandle controlled_{};
     std::uint32_t sequence_{};
     std::string address_;
     std::uint16_t port_{};
@@ -108,6 +109,7 @@ class BasinClient {
         std::uint32_t sequence;
         float yaw, pitch;
         bool freeLook;
+        birch::EntityHandle controlled;
         void apply(Player &player) const;
     };
     std::deque<Look> pending_;

@@ -313,7 +313,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 accumulated += std::min(.15, elapsed);
             while (accumulated >= stepSeconds) {
                 const bool active = game.phase() == Phase::active;
-                game.step(controls.consume());
+                game.step(controls.combat_input(game));
                 if (active && game.gauntlet() && game.phase() == Phase::victory) {
                     if (!record.submit(game.score().adjusted()))
                         std::cerr << "Gauntlet record could not be saved\n";

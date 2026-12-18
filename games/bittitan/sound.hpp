@@ -17,6 +17,7 @@ class Sound {
         shotIndex_ = 0;
         footstepIndex_ = 0;
         air_ = {};
+        titan_ = {};
     }
     bool check();
     bool check_output();
@@ -39,6 +40,10 @@ class Sound {
         std::uint64_t nextWarning{}, lastRotary{};
         bool nightVision{}, spinning{}, collision{}, critical{};
     } air_;
+    struct TitanCues {
+        std::uint64_t nextClick{}, nextDetail{}, nextReport{};
+        bool cloak{}, scan{}, shield{}, overdrive{}, escalation{};
+    } titan_;
     birch::AudioMixer mixer_;
     std::unique_ptr<birch::AudioDevice> device_;
 };

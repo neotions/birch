@@ -1,0 +1,362 @@
+// Ability visuals are rebuilt from the authoritative age even for a late join.
+// None of these meshes participate in collision or target selection.
+constexpr float turn = 2.F * std::numbers::pi_v<float>;
+
+void field_ring(DrawList &alpha, Vec3 at, Vec3 x, Vec3 z, float radius, float width, Color tint,
+                int sides = 48) {
+    const auto edge = [&](int i, float size) {
+        const float a = turn * i / sides;
+        return DrawVertex{at + (x * std::cos(a) + z * std::sin(a)) * size, kEmissiveWorldNormal,
+                          tint};
+    };
+    for (int i = 0; i < sides; ++i) {
+        const auto a = edge(i, radius), b = edge(i + 1, radius);
+        const auto c = edge(i, radius + width), d = edge(i + 1, radius + width);
+        alpha.vertices.insert(alpha.vertices.end(), {a, b, c, c, b, d});
+    }
+}
+
+void shield_field(DrawList &alpha, const Player &p, int tick) {
+    if (p.armor <= 0)
+        return;
+    if (p.barrierTicks) {
+        const auto at = barrier_center(p);
+        const auto normal = barrier_normal(p);
+        const auto x = normalized(cross(Vec3{0, 1, 0}, normal)), y = cross(normal, x);
+        const auto pane = [&](float u, float v) {
+            return DrawVertex{at + x * u + y * v, kEmissiveWorldNormal, {.11F, .68F, 1.F, .14F}};
+        };
+        const auto a = pane(-3.5F, -3.5F), b = pane(3.5F, -3.5F);
+        const auto c = pane(-3.5F, 3.5F), d = pane(3.5F, 3.5F);
+        alpha.vertices.insert(alpha.vertices.end(), {a, b, c, c, b, d});
+        for (float s : {-3.5F, 3.5F}) {
+            strut(alpha, at + x * s - y * 3.5F, at + x * s + y * 3.5F, .06F, .06F, shieldInk, true);
+            strut(alpha, at + y * s - x * 3.5F, at + y * s + x * 3.5F, .06F, .06F, shieldInk, true);
+        }
+        const auto sweep = at + y * (7.F * (tick % 90) / 90.F - 3.5F);
+        strut(alpha, sweep - x * 3.5F, sweep + x * 3.5F, .01F, .055F, {.4F, .92F, 1, .23F}, true);
+    }
+    if (p.conversionTicks) {
+        const auto at = p.feet + Vec3{0, frame(p.chassis).height * .5F, 0};
+        // The rising bands contract towards each pole of the conversion field.
+        for (int j = 0; j < 9; ++j) {
+            const float t = (tick * 2 + j * 20) % 180 / 180.F;
+            const float arc = std::sin(t * turn * .5F);
+            field_ring(alpha, at + Vec3{0, 3.9F * std::cos(t * turn * .5F), 0}, {1, 0, 0},
+                       {0, 0, 1}, 3.8F * arc, .08F, {.16F, .95F, .89F, arc * .65F}, 24);
+        }
+    }
+}
+
+void cloaked_model(DrawList &alpha, const Player &p, const birch::CameraView &view, int tick,
+                   bool thermal) {
+    const auto first = alpha.vertices.size();
+    if (is_aircraft(p.chassis))
+        airframe(alpha, p.flight);
+    else
+        mech(alpha, p.chassis, p.feet, p.hullYaw, p.gait, 0, p.pitch, 0, false, p.yaw - p.hullYaw);
+
+    // Keep this out of the shadow pass, including when a thermal observer sees it.
+    // Thin glancing faces and the moving interference band still obey world depth.
+    const auto toEye = normalized(view.eye - p.feet);
+    for (size_t i = first; i < alpha.vertices.size(); ++i) {
+        auto &v = alpha.vertices[i];
+        const float wave = std::sin(3.2F * v.position.y - tick * .13F + v.position.x);
+        const float rim = 1.F - std::clamp(std::abs(dot(v.normal, toEye)), 0.F, 1.F);
+        v.color = thermal ? Color{.98F, .98F, .98F, .90F}
+                          : Color{.59F, .87F, .91F, .003F + rim * rim * (.031F + wave * .014F)};
+        v.normal = kEmissiveWorldNormal;
+    }
+}
+
+// Project the animated actor's silhouette into the scan overlay. Only the owner
+// of an active scan gets this pass. Cover still occludes the original mesh.
+struct ReconOverlay {
+    DrawList &ui;
+    const birch::CameraView &camera;
+    const Player &scanner;
+    float w, h;
+    size_t remaining{60000};
+
+    void reveal(const DrawList &model, size_t first, Vec3 at, Chassis c,
+                const birch::FlightState *flight = nullptr, float height = 0, float radius = 0) {
+        if (!scanner.scanTicks || !remaining || lengthSquared(scanner.feet - at) > 250.F * 250.F)
+            return;
+        const auto axes = camera.axes();
+        const float focal = .5F * h / std::tan(camera.fov_deg * .00872664626F);
+        const auto project = [&](Vec3 point) {
+            const auto delta = point - camera.eye;
+            const float z = dot(axes.forward, delta), size = focal / std::max(.05F, z);
+            return Vec3{.5F * w + size * dot(axes.right, delta),
+                        .5F * h - size * dot(axes.up, delta), z};
+        };
+        const auto blip = project(at);
+        if (blip.z <= .1F || blip.x < -h || blip.x > w + h || blip.y < -h || blip.y > 2 * h)
+            return;
+        const auto silhouette = [&](const auto &mesh, size_t start, Color shade) {
+            for (size_t i = start; i + 2 < mesh.size() && remaining >= 3; i += 3) {
+                auto a = project(mesh[i].position), b = project(mesh[i + 1].position);
+                auto d = project(mesh[i + 2].position);
+                if (std::min({a.z, b.z, d.z}) < .12F || std::max({a.x, b.x, d.x}) < 0 ||
+                    std::min({a.x, b.x, d.x}) > w || std::max({a.y, b.y, d.y}) < 0 ||
+                    std::min({a.y, b.y, d.y}) > h)
+                    continue;
+                a.z = b.z = d.z = 0;
+                if (cross(b - a, d - a).z > .015F) {
+                    tri(ui, a, b, d, shade);
+                    remaining -= 3;
+                }
+            }
+        };
+        silhouette(model.vertices, first, {1.F, .28F, .08F, .39F});
+        if (c == Chassis::pilot)
+            return;
+        if (height <= 0) {
+            height = frame(c).height;
+            radius = frame(c).radius;
+        }
+        const auto bounds = weak_point(c, radius, height);
+        DrawList cab;
+        brick(cab, (bounds.max + bounds.min) * .5F, bounds.max - bounds.min, paper);
+        if (flight) {
+            const auto basis = birch::flight_frame(*flight);
+            for (auto &v : cab.vertices)
+                v.position = flight->position + basis.transform(v.position);
+        } else {
+            for (auto &v : cab.vertices)
+                v.position += at;
+        }
+        silhouette(cab.vertices, 0, {1.F, .96F, .22F, .82F});
+    }
+};
+
+namespace fields {
+constexpr Vec3 east{1, 0, 0}, north{0, 0, -1}, vertical{0, 1, 0};
+
+void warning_area(DrawList &alpha, Vec3 at, float radius, float remaining, int tick) {
+    const float pulse = .5F + .5F * std::sin(.23F * tick);
+    const Color hot{1, .18F, .024F, .46F + .48F * pulse};
+    at.y += .22F;
+    field_ring(alpha, at, east, north, radius - .6F, .6F, hot);
+    field_ring(alpha, at, east, north, radius * remaining, .22F, hot);
+    soft_disc(alpha, at, east * radius, north * radius, {1, .16F, .025F, .24F + .18F * pulse});
+    // The perimeter beacons remain visible above uneven roads at eye level.
+    for (int i = 0; i < 24; ++i) {
+        const float a = i * turn / 24.F;
+        const auto foot = at + Vec3{std::cos(a), 0, std::sin(a)} * radius;
+        strut(alpha, foot - vertical, foot + vertical * (2 + 2 * pulse), .15F, .15F, hot, true);
+    }
+    strut(alpha, at, at + vertical * 130, .65F, .65F, {1, .36F, .08F, .48F}, true);
+}
+
+void fire_field(DrawList &alpha, Vec3 at, int age, unsigned seed, bool nearby) {
+    const float fade = std::clamp((600 - age) / 55.F, 0.F, 1.F);
+    soft_disc(alpha, at + vertical * .14F, east * 15.F, north * 15.F, {1, .19F, .01F, .78F * fade});
+    const int pieces = nearby ? 57 : 19;
+    for (int i = 0; i < pieces; ++i) {
+        const float a = i * 2.399963F + (seed & 255u);
+        const float r = 14.F * std::sqrt((i + .5F) / pieces);
+        const Vec3 origin = at + Vec3{std::cos(a) * r, .13F, std::sin(a) * r};
+        const float phase = (age + 17 * i) % 60 / 60.F;
+        const float wave = std::sin(.14F * age + a * 4);
+        const auto rising = origin + Vec3{.57F * phase + wave * .2F, 3.9F * phase, 0};
+        const float size = (nearby ? 1.75F : 3.3F) * (1.F - .70F * phase);
+        brick(alpha, rising, {size, size * 1.4F, size},
+              {1.F, .12F + .77F * (1 - phase), .018F, .91F * fade * (1 - phase)}, true);
+        if (nearby && !(i % 2)) {
+            const float drift = (age + 47 * i) % 180 / 180.F;
+            const auto ember = origin + Vec3{2.F * drift + .7F * wave, 10.F * drift, .5F * wave};
+            brick(alpha, ember, {.12F, .24F, .12F}, {1, .63F, .06F, fade * (1 - drift)}, true);
+            brick(alpha, ember + vertical * 2, Vec3{1, 1, 1} * (1.1F + drift * 2.2F),
+                  {.16F, .15F, .14F, fade * .24F * (1 - drift)}, true);
+        }
+    }
+}
+
+// As in Dangerous Cavern's cloud banks, combine noisy lobes and keep only
+// exposed voxel faces. The moving column and shock front are separate meshes.
+const std::vector<DrawVertex> &cloud_cap() {
+    static const auto cap = [] {
+        const auto inside = [](Vec3 v) {
+            const float r = std::hypot(v.x, v.z);
+            const float rim = std::sin(8 * std::atan2(v.z, v.x));
+            const float grain = std::sin(13 * v.x + 23 * v.y + 31 * v.z);
+            return r * r / 58.F + v.y * v.y / 10.F < 1.F + .16F * rim + .10F * grain;
+        };
+        std::vector<DrawVertex> result;
+        DrawList cube;
+        brick(cube, {}, {1, 1, 1}, paper);
+        for (int y = -3; y <= 3; ++y)
+            for (int x = -8; x <= 8; ++x)
+                for (int z = -8; z <= 8; ++z) {
+                    const Vec3 p{float(x), float(y), float(z)};
+                    if (!inside(p))
+                        continue;
+                    const float grain = .92F + .08F * std::sin(x * 23.F + z * 17.F + y);
+                    for (size_t i = 0; i < cube.vertices.size(); i += 6) {
+                        if (inside(p + cube.vertices[i].normal))
+                            continue;
+                        for (size_t j = i; j < i + 6; ++j) {
+                            auto v = cube.vertices[j];
+                            v.position += p;
+                            v.color = shade(
+                                blend({.24F, .20F, .18F, 1}, {.79F, .74F, .66F, 1}, (y + 3) / 6.F),
+                                grain * (.85F + .15F * v.normal.y));
+                            result.push_back(v);
+                        }
+                    }
+                }
+        return result;
+    }();
+    return cap;
+}
+
+void mushroom_cloud(DrawList &alpha, const birch::CameraView &camera, Vec3 origin, int age) {
+    const auto axes = camera.axes();
+    if (age < 90) {
+        const float t = age / 90.F;
+        const auto center = origin + vertical * (16 + t * 25);
+        soft_disc(alpha, center, axes.right * 102.F, axes.up * 102.F, {1, .89F, .64F, 1 - t});
+        field_ring(alpha, origin + vertical * .9F, east, north, 94 * std::sqrt(t), 5 * (1 - t),
+                   {1, .72F, .35F, 1 - t}, 64);
+        for (int i = 0; i < 28; ++i) {
+            const auto out = Vec3{std::cos(2.4F * i), 0, std::sin(2.4F * i)};
+            const auto position = [&](float s) {
+                return origin + out * (s * (i % 7 + 4) * 10) + vertical * (4 + 128 * s * (1 - s));
+            };
+            strut(alpha, position(t), position(t + .09F), .58F, .58F, {1, .55F, .11F, 1 - t}, true);
+        }
+    }
+    const float rise = 1.F - std::exp(-age / 175.F);
+    const float fade = std::clamp((1200 - age) / 480.F, 0.F, 1.F);
+    const float hot = std::exp(-age / 130.F);
+    const float height = 14.F + rise * 108.F + .014F * age;
+    const auto ash = [&](Color c, float amount) {
+        auto tint = blend(c, {1, .45F, .08F, 1}, hot * amount);
+        tint.a = .88F * fade;
+        return tint;
+    };
+    for (int i = 0; i < 26; ++i) {
+        const float t = (i * 17 + age) % 442 / 442.F;
+        const float size = (11 + 6 * std::cos(6 * t)) * (1 + rise * .48F);
+        const Vec3 drift{std::cos(i * 2.4F) * 6, t * height, std::sin(i * 2.4F) * 6};
+        brick(alpha, origin + drift, {size, size, size}, ash(shade(iron, 1.F + t), .96F), true);
+        const auto edge = Vec3{std::cos(i * 2.4F), 0, std::sin(i * 2.4F)} * (12.F + rise * 34);
+        const float billow = 12.F + 4.F * std::sin(i * 11.F + age * .016F);
+        brick(alpha, origin + edge, {13, billow, 13}, ash(bone, .66F), true);
+    }
+    const auto top = origin + vertical * height;
+    for (auto v : cloud_cap()) {
+        v.color = ash(v.color, std::clamp(1.1F - v.position.y * .18F, .2F, 1.F));
+        v.position = top + v.position * (2.2F + 5.7F * rise);
+        v.normal = kEmissiveWorldNormal;
+        alpha.vertices.push_back(v);
+    }
+}
+
+void fallout_field(DrawList &alpha, Vec3 at, int age, bool detailed) {
+    const float fade = std::min(1.F, (7200.F - age) / 90.F);
+    const float pulse = fade * (.64F + .18F * std::sin(age * .11F));
+    const Color hazard{.82F, 1, .07F, pulse};
+    at.y += .24F;
+    field_ring(alpha, at, east, north, 49, 1, hazard);
+    soft_disc(alpha, at, east * 50, north * 50, {.68F, .86F, .08F, fade * .5F});
+    if (!detailed)
+        return;
+    for (int i = 0; i < 67; ++i) {
+        const Vec3 out{std::cos(i * 2.4F), 0, std::sin(i * 2.4F)};
+        const auto spot = at + out * (i < 27 ? 49.7F : float(11 * i % 49));
+        const float t = (age + 23 * i) % 178 / 178.F;
+        brick(alpha, spot + vertical * (6 * t), {.16F, .28F, .16F}, {.85F, 1, .17F, fade * (1 - t)},
+              true);
+        if (i < 27) {
+            const auto across = cross(out, vertical) * 6;
+            soft_disc(alpha, spot + vertical * 1.5F, across, vertical * 5,
+                      {.70F, .92F, .05F, pulse * .45F});
+        }
+    }
+}
+
+void submunitions(const Game &game, DrawList &alpha, const FieldEffect &field, int age) {
+    const bool mortar = field.kind == FieldKind::barrage;
+    const int travel = mortar ? 90 : 15, step = mortar ? 30 : 15;
+    const int start = mortar ? 180 : 15, count = mortar ? 90 : 6;
+    if (mortar && age < start)
+        warning_area(alpha, field.point, 30, 1.F - float(age) / start, game.tick());
+    for (int i = std::max(0, (age - start) / step); i < count; ++i) {
+        const int remaining = start + i * step - age;
+        if (remaining > travel)
+            break;
+        if (remaining < 1)
+            continue;
+        const auto hit = game.field_site(field, i);
+        if (!hit)
+            continue;
+        const auto site = *hit;
+        // A high arc enters from beyond the map and becomes nearly vertical
+        // as it reaches the same roof or ground point used by impact damage.
+        const auto position = [&](float t) {
+            if (!mortar)
+                return lerp(site, field.point, t) + vertical * (t * (1 - t) * 21);
+            const float offset = (field.seed % 2 ? 1.F : -1.F) * (Arena::extent + 110) - site.x;
+            return site + east * (offset * t * t * t) + vertical * (t * (515 - 120 * t));
+        };
+        const float t = float(remaining) / travel;
+        const auto now = position(t);
+        strut(alpha, now, position(t + 2.F / travel), .19F, .19F, {1, .47F, .08F, .92F}, true);
+        brick(alpha, now, {.43F, .43F, .43F}, paper, true);
+        if (mortar && remaining < 30)
+            field_ring(alpha, site + vertical * .18F, east, north, 2.4F, .24F, signal[2], 16);
+    }
+}
+} // namespace fields
+
+void world_fields(const Game &game, DrawList &scene, DrawList &alpha,
+                  const birch::CameraView &view) {
+    using namespace fields;
+    const auto first = alpha.vertices.size();
+    for (const auto &effect : game.effects()) {
+        const int age = game.tick() - effect.start;
+        const auto at = effect.point;
+        const auto range = lengthSquared(at - view.eye);
+        if (age < 0 || range > (view.far_distance + 200) * (view.far_distance + 200))
+            continue;
+        // Reduce particles before dropping a critical warning or a boundary.
+        const bool detailed = alpha.vertices.size() - first < 100000;
+        switch (effect.kind) {
+        case FieldKind::mine: {
+            brick(scene, at + vertical * .09F, {1.25F, .18F, .87F}, rubber);
+            brick(scene, at + vertical * .21F, {.91F, .14F, .76F}, steel);
+            const auto lamp =
+                age < 60 ? signal[1] : blend(teamRed, paper, .28F * std::sin(.22F * age) + .28F);
+            for (int side : {-1, 1})
+                brick(scene, at + Vec3{side * .48F, .24F, 0}, {.12F, .17F, .69F}, lamp, true);
+            break;
+        }
+        case FieldKind::cluster:
+        case FieldKind::barrage:
+            submunitions(game, alpha, effect, age);
+            break;
+        case FieldKind::napalm:
+            fire_field(alpha, at, age, effect.seed, detailed && range < 180 * 180);
+            break;
+        case FieldKind::fallout:
+            if (age < 480)
+                warning_area(alpha, at, 50.F, 1.F - age / 480.F, game.tick());
+            else {
+                if (age < 1680 && detailed)
+                    mushroom_cloud(alpha, view, at, age - 480);
+                fallout_field(alpha, at, age - 480, detailed && range < 300 * 300);
+            }
+            break;
+        case FieldKind::emp: {
+            const auto r = age * (200.F / 60.F);
+            Color pulse{.25F, .82F, 1, 1.F - age / 60.F};
+            field_ring(alpha, at, east, north, r, 3, pulse);
+            field_ring(alpha, at, east, vertical, r, 3, pulse);
+            field_ring(alpha, at, north, vertical, r, 3, pulse);
+            break;
+        }
+        }
+    }
+}

@@ -91,6 +91,42 @@ void BasinHost::check_turns() {
         check(replacement.view.player().yaw, before - .1F, "Resume retained previous controller input");
         if (!replacement.pending_.empty())
             throw std::runtime_error("Resume did not acknowledge the new controller");
+        // A confirmation is a press, not held fire. Tie it to the controller's
+        // actual body and discard its map deltas on the camera replay path.
+        auto &slot = game.squad_.at(seat);
+        const auto sledge = [&] {
+            if (downtown)
+                game.spawn_actor(int(seat), Chassis::heavy, {});
+            else {
+                slot.deployment = int(Chassis::heavy);
+                game.add_member(seat);
+            }
+            slot.player.coreCharge = Player::coreCapacity;
+            slot.player.targeting = true;
+            slot.player.strikePoint = {24.F, 1.F, -30.F};
+            slot.input = {};
+        };
+        sledge();
+        replacement.apply(host.snapshot(grant.session));
+        if (!replacement.view.player().targeting || !replacement.view.player().core_ready() ||
+            replacement.view.player().strikePoint != slot.player.strikePoint)
+            throw std::runtime_error("Target selection state lost");
+        const auto click = replacement.prepare_input(
+            {.yawDelta = .12F, .fire = true, .confirmStrike = true, .strikeX = 24.F, .strikeZ = -30.F},
+            -1);
+        receive(click);
+        receive(replacement.prepare_input({}, -1));
+        if (!replacement.pending_.empty() || slot.input.fire || !slot.input.confirmStrike ||
+            slot.input.strikeX != 24.F || slot.input.strikeZ != -30.F)
+            throw std::runtime_error("Lost or replayed map input");
+        receive(replacement.prepare_input({.cancelStrike = true}, -1));
+        if (!slot.input.cancelStrike || slot.input.confirmStrike)
+            throw std::runtime_error("Cancellation did not supersede confirmation");
+        const auto delayed = replacement.prepare_input({.confirmStrike = true}, -1);
+        sledge();
+        receive(delayed);
+        if (slot.input.confirmStrike)
+            throw std::runtime_error("New deployment inherited strike confirmation");
         std::cout << "PASS " << (downtown ? "Downtown" : "Cinder Harbor")
                   << " preview, 40 late turns, delayed sweep, pitch and resume\n";
     }
@@ -115,7 +151,8 @@ void BasinHost::check_snapshot(Arena &arena) {
         }
         p.chassis = i ? Chassis::lynx : Chassis::goliath;
         p.armor = frame(p.chassis).armor - 125.F;
-        p.shields = {TitanShield::capacity(frame(p.chassis).armor) - 125.F, 240};
+        p.shields = {frame(p.chassis).shield - 125.F, 240};
+        p.ammo = frame(p.chassis).magazine;
         p.breakFlash = 24;
         p.lastDamage = 125;
         if (!i) {
@@ -138,7 +175,14 @@ void BasinHost::check_snapshot(Arena &arena) {
         p.nightVision = true;
         p.selected = i ? 1 : 2;
         p.warning = 2;
-        if (i == 3) {
+        if (i == 2 || i == 4) {
+            p.chassis = i == 2 ? Chassis::light : Chassis::heavy;
+            p.armor = frame(p.chassis).armor;
+            p.shields = {frame(p.chassis).shield, 0};
+            p.leftBarrel = i == 2;
+            p.conversionTicks = i == 2 ? 240 : 0;
+            p.barrierTicks = i == 4 ? 420 : 0;
+        } else if (i == 3) {
             p.chassis = Chassis::pilot;
             p.armor = frame(p.chassis).armor;
             p.shields = {};
@@ -182,8 +226,10 @@ void BasinHost::check_snapshot(Arena &arena) {
         std::ranges::count(v.bursts(), Contact::spall, &Burst::contact) != 1 ||
         v.bursts().back().contact != Contact::shieldBreak || v.bursts().back().life != 29 ||
         v.bursts().back().duration != Burst::breakTicks || p.breakFlash != 24 ||
-        p.shields.delay != 240 || p.shields.charge != 475.F || !p.collisionWarning ||
-        p.lastDamage != 125 || v.allies().at(2).shields.charge != 220.F)
+        p.shields.delay != 240 || p.shields.charge != 1375.F || !p.collisionWarning ||
+        p.lastDamage != 125 || v.allies().at(2).shields.charge != 875.F ||
+        !v.allies().at(3).leftBarrel || v.allies().at(3).conversionTicks != 240 ||
+        v.allies().at(5).barrierTicks != 420)
         throw std::runtime_error("Ground feedback tags failed to round-trip");
     if (v.drones().size() != Drone::capacity || !v.relay().active() ||
         v.drones().back().id != g.drones_.back().id ||
@@ -209,7 +255,7 @@ void BasinHost::check_snapshot(Arena &arena) {
     duplicate.publicPayload[duplicate.publicPayload.size() - droneBytes] = std::byte{0};
     reject(std::move(duplicate));
     auto badProtocol = snap;
-    badProtocol.publicPayload[0] = std::byte{0x22}; // 0.10.2 protocol word must be rejected
+    badProtocol.publicPayload[0] = std::byte{0x25}; // 0.10.4 named protocol
     reject(std::move(badProtocol));
     snap.privatePayload.pop_back();
     reject(std::move(snap));
@@ -229,4 +275,39 @@ void BasinHost::check_snapshot(Arena &arena) {
     client.apply(host.snapshot(owner));
     if (v.sounds().incoming)
         throw std::runtime_error("Repeated remote gunfire from a single shot");
+
+    // A late join during overlapping strikes sees every active hazard, even
+    // with full projectile, death, tracer and burst lists. Preserve long ages.
+    g.tick_ = 8000;
+    auto &orion = g.squad_.at(1).player;
+    orion.chassis = Chassis::medium;
+    orion.armor = frame(orion.chassis).armor;
+    orion.shields.charge = frame(orion.chassis).shield;
+    orion.selected = 0;
+    orion.escalated = true;
+    orion.orionKills = 50;
+    orion.ammo = orion.magazine();
+    for (unsigned i = 0; i < FieldEffect::capacity; ++i) {
+        FieldEffect field{};
+        field.kind = i ? static_cast<FieldKind>(i % 6) : FieldKind::fallout;
+        field.start = i ? g.tick_ - 15 : g.tick_ - 7679;
+        field.point = {float(i), 2.F, 51.F};
+        field.seed = 0x80000000u + i;
+        g.effects_.push_back(field);
+    }
+    auto full = host.snapshot(owner);
+    client.apply(full);
+    if (full.privatePayload.size() > payloadLimit || v.effects().size() != FieldEffect::capacity ||
+        v.effects().front().start != g.effects_.front().start ||
+        v.effects().back().seed != g.effects_.back().seed ||
+        v.effects().back().point != g.effects_.back().point ||
+        v.tracers().size() != maxTracers - trim_pairs(FieldEffect::capacity) ||
+        v.bursts().size() != maxBursts - trim_pairs(FieldEffect::capacity) ||
+        !p.escalated || p.orionKills != 50 || p.ammo != orion.ammo || p.ammo <= 100)
+        throw std::runtime_error("Field priority, age or enhanced capacity lost on the wire");
+    auto unknownField = full;
+    unknownField.privatePayload[4] = std::byte{0xff};
+    reject(std::move(unknownField));
+    full.privatePayload[0] = static_cast<std::byte>(FieldEffect::capacity + 1);
+    reject(std::move(full));
 }

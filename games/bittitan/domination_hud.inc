@@ -140,8 +140,8 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
                teamRed);
     else if (p.critical) {
         banner(h * .5F - 68, "X     EJECT     /     " + decimal_tenth(p.critical), teamRed);
-        const auto max = frame(p.chassis).armor;
-        const float hp = p.armor / ((max - TitanShield::capacity(max)) * .2F);
+        const auto &spec = frame(p.chassis);
+        const float hp = p.armor / ((spec.armor - spec.shield) * .2F);
         d.rect(cx - 130, h * .5F - 42, 260, 10, rubber);
         d.rect(cx - 130, h * .5F - 42, 260 * std::clamp(hp, 0.F, 1.F), 10, teamRed);
     } else if (keys.preview >= 0 && !is_aircraft(Chassis(keys.preview))) {

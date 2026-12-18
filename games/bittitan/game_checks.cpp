@@ -5,6 +5,7 @@
 #include "birch/ui_components.hpp"
 #include "capture.hpp"
 #include "game.hpp"
+#include "harbor_flight.hpp"
 #include "visuals.hpp"
 
 #include <algorithm>
@@ -228,12 +229,9 @@ void pilot_feedback(Arena &arena) {
 void walker_feedback(Arena &arena) {
     for (const auto &[chassis, trail] :
          {std::pair{Chassis::light, Trail::vector}, std::pair{Chassis::medium, Trail::orion},
-          std::pair{Chassis::heavy, Trail::sledge}, std::pair{Chassis::lynx, Trail::longbow},
-          std::pair{Chassis::lynx, Trail::charged}}) {
+          std::pair{Chassis::heavy, Trail::sledge}, std::pair{Chassis::lynx, Trail::longbow}}) {
         Game game(arena, chassis);
         game.step({.toggleCamera = true});
-        if (trail == Trail::charged)
-            game.step({.ability = {false, false, true}});
         require(game.player().walker_shot_age() == -1, "false walker recoil on deployment");
         auto input = aim(game, game.player().feet + Vec3{0, -.5F, -12.F});
         input.fire = true;
@@ -243,10 +241,10 @@ void walker_feedback(Arena &arena) {
         require(game.sounds().primary && game.player().walker_shot_age() == 0 &&
                     game.player().cooldown[0] == spec.cooldownTicks && shot.trail == trail &&
                     shot.span > 3.F && shot.life == 1 && !game.sounds().hit &&
-                    shot.payload.damage == spec.damage * (trail == Trail::charged ? 1.7F : 1.F),
+                    shot.payload.damage == spec.damage,
                 "walker trail, damage, cooldown or impact mismatch");
         if (chassis == Chassis::lynx)
-            require(game.bursts().back().contact == Contact::fracture && !game.player().overcharged,
+            require(game.bursts().back().contact == Contact::fracture,
                     "Longbow missed its distant contact effect");
         auto camera = game.camera();
         birch::DrawList scene, alpha, ui, rig;
@@ -266,7 +264,7 @@ void walker_feedback(Arena &arena) {
         require(game.player().walker_shot_age() == -1 && game.bursts().empty(),
                 "stale walker feedback after restart");
     }
-    std::cout << "PASS ground Titan shot stages, charged Longbow, terrain and restart\n";
+    std::cout << "PASS ground Titan shot stages, Longbow, terrain and restart\n";
 }
 void titan_armor_checks(Arena &arena) {
     for (int slot = 0; slot < pilotSlots; ++slot) {
@@ -297,7 +295,7 @@ void titan_armor_checks(Arena &arena) {
             require(game.sounds().hit && titan.health < titan.maxHealth, "launcher vs Lancer");
         } else if (slot == chargeRifleSlot) {
             const float remaining = titan.health;
-            require(game.sounds().hit && remaining == titan.maxHealth - pilot_gun(slot).shot.damage &&
+            require(game.sounds().hit && remaining == titan.maxHealth - 400.F &&
                         !game.player().beamCharge && game.tracers().at(0).trail == Trail::beam,
                     "charge rifle must damage a Titan on the discharge tick");
             for (int i = 0; i < Tracer::beamTicks; ++i)
@@ -647,10 +645,10 @@ void lurch_checks(Arena &arena) {
 void kestrel_checks(Arena &arena) {
     Game game(arena, Chassis::aircraft);
     const auto &p = game.player();
-    game.step({.lurch = true, .ability = {false, false, true}});
+    game.step({.lurch = true, .ability = {false, true, false}});
     require(!p.lurch.active && p.lurch.stamina == Lurch::charge && !p.cooldown[3] &&
                 game.tracers().empty() && !game.sounds().ability,
-            "ground boost or unused slot");
+            "ground boost or napalm");
     for (int i = 0; i < 60; ++i) {
         game.step({.pitchDelta = i ? 0.F : .38F, .fire = true});
         require(game.sounds().primary == (i % 12 == 0) && p.aimKick < .016F,
@@ -670,19 +668,19 @@ void kestrel_checks(Arena &arena) {
     }
     require(p.ammo == game.magazine() - 5, "Sunbolt magazine");
     game.restart(Chassis::aircraft);
-    game.step({.ability = {false, true}});
+    game.step({.flare = true});
     require(p.flareTicks == Player::flareDuration && p.aimKick == 0 && game.projectiles().empty() &&
                 game.tracers().empty(),
             "flare fired a round");
-    game.step({.pitchDelta = .3F, .ability = {true, true}});
+    game.step({.pitchDelta = .3F, .ability = {true}, .flare = true});
     require(game.projectiles().size() == 1 &&
                 game.projectiles()[0].kind == ProjectileKind::rocket &&
                 length(game.projectiles()[0].velocity) > 122.F &&
                 p.flareTicks == Player::flareDuration - 1 && p.ammo == game.magazine(),
             "flare consumed own missile or repeated");
     for (int i = 0; i < Player::flareDuration; ++i)
-        game.step({.ability = {true, true}});
-    require(p.cooldown[1] && p.cooldown[2] && !p.flareTicks && !game.sounds().ability,
+        game.step({.ability = {true}, .flare = true});
+    require(p.cooldown[1] && p.flareDebt && !p.flareTicks && !game.sounds().ability,
             "missile or flare cooldown");
     game.restart(Chassis::aircraft);
     bool intercepted = false;
@@ -699,7 +697,7 @@ void kestrel_checks(Arena &arena) {
         const auto id = shot->id;
         const auto pos = shot->position;
         const float armor = p.armor;
-        game.step({.ability = {false, true}});
+        game.step({.flare = true});
         intercepted =
             p.armor == armor &&
             std::ranges::find(game.projectiles(), id, &Projectile::id) ==
@@ -991,7 +989,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         first.send({}, static_cast<int>(Chassis::goliath));
         for (int i = 0; i < 24; ++i)
             advance();
-        first.send({.weapon = 1, .ability = {false, false, true}});
+        first.send({.weapon = 1, .orbit = true});
         second.send({.pitchDelta = 1.2F, .toggleCamera = true, .ability = {true}});
         for (int i = 0; i < 16; ++i)
             advance();
@@ -1065,7 +1063,9 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
             advance();
         };
         bool hullHit = false;
-        for (int i = 0; i < 430 && victim.armor > 0; ++i) {
+        // Orion starts with a partial magazine. Allow 84 hits and three reloads
+        // against Dart's 2,500 total durability plus acquisition and travel time.
+        for (int i = 0; i < 900 && victim.armor > 0; ++i) {
             auto input = aim(first.view, victim.flight.position);
             input.fire = i > 3;
             first.send(input);
@@ -1097,7 +1097,8 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         bool warned = false;
         for (int i = 0; i < 230 && victim.armor > 0; ++i) {
             const bool bank = victim.feet.z < 0.F && victim.flight.heading > -.78F;
-            second.send({.forward = 1, .right = bank ? 1.F : 0.F, .lift = 1});
+            // Follow the original 18 m/s collision course at Dart's new climb rate.
+            second.send({.forward = 1, .right = bank ? 1.F : 0.F, .lift = 18.F / flight::dart.climb});
             runTick();
             if (victim.collisionWarning && !warned) {
                 capture(second.view, "dart-warning.bmp");
@@ -1303,13 +1304,14 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                       .pitchDelta = .21F,
                       .fire = true,
                       .lurch = true,
-                      .ability = {true, true}});
+                      .ability = {true},
+                      .flare = true});
     clients[3]->send({.forward = 1});
     for (int t = 0; t < 3; ++t)
         step();
     const auto &jet = air.player();
     require(jet.lurch.active && jet.lurch.stamina < 12 && jet.flareTicks &&
-                jet.ammo == air.magazine() - 1 && jet.cooldown[1] && jet.cooldown[2] &&
+                jet.ammo == air.magazine() - 1 && jet.cooldown[1] && jet.flareDebt &&
                 std::ranges::any_of(
                     air.tracers(), [](const Tracer &t) { return t.span > 5.F; }) &&
                 std::ranges::any_of(
@@ -1385,7 +1387,9 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         auto input = aim(view, victim.feet + Vec3{0, 1, 0});
         // A single lethal hit avoids racing incoming patrol fire for the final hit.
         input.weapon = 2;
-        input.fire = true;
+        // A semi-auto press while equipping is intentionally ignored.
+        input.fire = view.player().selected == 2 && !view.player().equipTicks &&
+                     !view.player().cooldown[0];
         first.send(input);
         const auto priorTick = view.tick();
         const auto priorHit = view.player().hits.ticks.front();
@@ -1546,9 +1550,14 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
         if (slot == heavyARSlot)
             capture(view, "ads-heavy-ar.bmp");
     }
-    const float beforeBeam = bastion.armor, behindBeam = clients[4]->view.player().armor;
+    const float beforeBeam = bastion.armor;
+    auto &rear = clients[4]->view.player();
+    float behindBeam = rear.armor;
     bool charging = false, discharged = false;
     for (int t = 0; t < chargeTicks + 12 && !discharged; ++t) {
+        // Patrols can hit the rear walker during the one-second wind-up.
+        // Measure penetration on the discharge tick, just like the leading hit.
+        behindBeam = rear.armor;
         first.send({.focus = true, .fire = true});
         step();
         charging |= view.player().beamCharge > 0 && bastion.armor == beforeBeam &&
@@ -1563,12 +1572,13 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                          return tracer.localLaunch && tracer.trail == Trail::beam;
                      });
     }
-    const float damage = pilot_gun(chargeRifleSlot).shot.damage;
+    const float damage = 400.F;
     require(charging && discharged && view.player().hits.ticks.front() == view.tick() &&
                 bastion.armor == beforeBeam - damage,
             "network pilot charge, discharge or player Titan hit missing");
-    require(clients[4]->view.player().armor == behindBeam - damage,
-            "beam failed to penetrate the first Titan");
+    require(rear.armor == behindBeam - damage,
+            ("beam penetration damage " + std::to_string(behindBeam - rear.armor) +
+             " expected " + std::to_string(damage)).c_str());
     capture(view, "ads-charge-rifle.bmp");
     std::cout << "PASS network Heavy AR, visible targeting line and beam through two Titans\n";
     for (auto &client : clients)
@@ -1608,7 +1618,9 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
               << std::endl;
 }
 #endif
+#include "titan_checks.inc"
 bool run_game_checks() {
+    check_titan_kits();
     Arena arena;
     Tracer test({0, 0, 0}, {0, 0, -140}, {1, 1, 1, 1}, 4);
     auto near = test.tip();

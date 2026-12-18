@@ -77,8 +77,6 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
     if (p.chassis == Chassis::lynx) {
         if (p.cloakTicks)
             caption_box(cx, cy + 83, "CLOAK    " + decimal_tenth(p.cloakTicks), signal[6]);
-        if (p.overcharged)
-            caption_box(cx, cy + 110, "OVERCHARGED", signal[6]);
         if (p.focus.phase() > .65F) {
             for (int k = -4; k <= 4; ++k)
                 if (k) {
@@ -138,7 +136,7 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
     if (p.orbitBlocked)
         caption_box(cx, cy + 90, "Orbit blocked    /    Check altitude and route", signal[2]);
     else if (!p.orbit)
-        caption_box(cx, h - 140, keys.slots[2] + "   Orbit above 90 m", muted);
+        caption_box(cx, h - 140, keys.orbit + "   Orbit above 90 m", muted);
     else {
         const char *tracking = p.tracking == 1 ? "POINT HOLD" : p.tracking == 2 ? "TRACK" : "FREE";
         caption_box(cx, h - 140,
@@ -195,7 +193,7 @@ void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float ammo
     birch::ui::draw_value_bar(d, left + 11, top - 71, 175, keys.thermal + "   Thermal", status,
                               active ? float(active) : 1500.F - p.thermalCooldown,
                               active ? 600.F : 1500.F, active ? signal[0] : paper);
-    caption(d, left + 11, top - 33, keys.slots[0] + "   Flares", 1.61F);
+    caption(d, left + 11, top - 33, keys.flare + "   Flares", 1.61F);
     for (int slot = 0; slot < 2; ++slot) {
         const float progress =
             std::clamp(2.F - float(p.flareDebt) / Player::flareRecharge - slot, 0.F, 1.F);

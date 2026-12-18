@@ -28,7 +28,7 @@ void ControlReplay::tick() {
     events(keys, game, sound, renderer, prefs);
     if (!keys.paused()) {
         const auto feet = game.player().feet;
-        game.step(keys.consume());
+        game.step(keys.combat_input(game));
         if (game.gauntlet() && game.score().started >= 0) {
             auto delta = game.player().feet - feet;
             runDistance += std::hypot(delta.x, delta.z);

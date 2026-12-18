@@ -11,7 +11,7 @@ struct Profile {
     float throttle, brake, climb, ceiling, response, turnScale;
     float deckClearance, wingClearance, chaseDistance;
 };
-inline constexpr Profile dart{54, 10, 18, fighterCeiling, .044F, 1.F, 1.2F, 5, 16};
+inline constexpr Profile dart{54, 10, 40, fighterCeiling, .044F, 1.F, 1.2F, 5, 16};
 inline constexpr Profile goliath{28, 8, 12, 450, .021F, .4F, 3, 14, 34};
 inline constexpr float gunshipEntry = 400.F;
 // Leave two degrees before vertical so the camera keeps a stable horizontal basis.
@@ -107,11 +107,11 @@ inline void orbit_input(Player &p, const Input &in, const Arena &arena) {
     p.orbitBlocked = std::max(0, p.orbitBlocked - 1);
     const bool manual = std::abs(in.right) > .15F || std::abs(in.lift) > .15F;
     if (p.orbit) {
-        if (in.ability[2] || manual)
+        if (in.orbit || manual)
             leave_orbit(p);
         return;
     }
-    if (!in.ability[2] || manual || p.orbitBlocked)
+    if (!in.orbit || manual || p.orbitBlocked)
         return;
     const auto center = district(p.flight.position);
     if (p.flight.grounded || !clear_circle(arena, center, p.flight.position.y)) {

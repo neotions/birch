@@ -4,7 +4,7 @@ namespace {
 constexpr std::array<Vec3, 4> hornetRoutes{
     {{-144, 289, -80}, {362, 257, 75}, {-438, 272, -96}, {102, 303, -305}}};
 constexpr std::array<Vec3, 4> downtownRoutes{
-    {{-145, 166, -112}, {145, 166, 112}, {-118, 238, 118}, {118, 238, -118}}};
+    {{-145, 166, -112}, {145, 166, 112}, {-118, 330, 118}, {118, 330, -118}}};
 constexpr std::array<Vec3, Drone::swarms> locustRoutes{
     {{-Arena::spacing, 9, 0}, {380, 10, 76}, {0, 12, 2 * Arena::spacing}, {-423, 12, 0}}};
 constexpr float hornetPatrol = 10.F, hornetPursuit = 14.F, locustSpeed = 10.F;
@@ -202,7 +202,7 @@ void Game::update_drones() {
                     const auto &p = slot.player;
                     const auto delta = p.flight.position - d.position;
                     // Hornets contest fighters. Gunships are hunted by player aircraft.
-                    if (p.armor <= 0 || p.chassis != Chassis::aircraft || p.flight.grounded ||
+                    if (p.armor <= 0 || p.cloakTicks || p.chassis != Chassis::aircraft || p.flight.grounded ||
                         p.flight.position.y < 18.F || lengthSquared(delta) >= nearest ||
                         physics.raycast(d.position, delta))
                         continue;

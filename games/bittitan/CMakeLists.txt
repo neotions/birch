@@ -1,5 +1,5 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.10.4")
+set(BITTITAN_VERSION "0.11.0")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_render birch_net birch_identity)
@@ -23,7 +23,7 @@ foreach(cue ar ar2 ar3 smg smg2 smg3 sniper lmg lmg2 lmg3 dmr rocket vector orio
             acquire locked tracked urgent optics thermal expire spinup
             vector2 vector3 orion2 orion3 sledge2 sledge3 longbow2 longbow3 cab cabHeavy chip strike sniper2 sniper3
             shield-break pilot-hit pilot-kill heavy-ar heavy-ar2 heavy-ar3 discharge capacitor capacitor2 capacitor3
-            pistol pistol2 pistol3)
+            pistol pistol2 pistol3 geiger siren emp mortar napalm)
   list(APPEND bittitan_audio "${bittitan_assets}/${cue}.wav")
 endforeach()
 add_custom_command(OUTPUT ${bittitan_audio}

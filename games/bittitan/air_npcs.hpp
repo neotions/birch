@@ -25,7 +25,7 @@ struct Drone {
     // Slots are stable within the server's route table, while the actual ID
     // changes on respawn. Never retain a slot as a target across lives.
     Vec3 home{}, steering{};
-    int respawnTick{}, scatterTicks{}, attackTicks{};
+    int respawnTick{}, scatterTicks{}, attackTicks{}, lastRadiation{-60};
 };
 
 struct AirRelay {

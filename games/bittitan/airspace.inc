@@ -39,22 +39,12 @@ Vec3 downtown_intercept(const Player &target, Vec3 origin, int gun) {
 
 void Game::update_systems(const Input &input) {
     auto &p = player_;
-    p.cloakTicks = decay(p.cloakTicks);
+
     if (p.warningTicks && !--p.warningTicks)
         p.warning = 0;
     if (p.chassis != Chassis::goliath)
         return;
 
-    p.flareDebt = decay(p.flareDebt);
-    p.shieldTicks = decay(p.shieldTicks);
-    if (p.thermalTicks) {
-        if (!--p.thermalTicks)
-            p.thermalCooldown = 25 * 60;
-    } else {
-        p.thermalCooldown = decay(p.thermalCooldown);
-        if (input.lurch && !p.thermalCooldown)
-            p.thermalTicks = 10 * 60;
-    }
     if (input.nightVision)
         p.nightVision = !p.nightVision;
     if (p.hammerReload && !--p.hammerReload)
@@ -178,16 +168,15 @@ void Game::gunship_camera(const Input &input) {
 void Game::use_gunship(unsigned slot) {
     auto &p = player_;
     if (slot) {
-        // Orbit is handled with the flight controls, including cancellation.
-        if (slot == 3 || p.cooldown[slot])
-            return;
-        if (slot == 1) {
-            if (!Player::Flares::spend(p.flareDebt))
-                return;
-            p.flareTicks = Player::flareDuration;
-        } else
+        if (slot == 1)
+            p.selected = (p.selected + 1) % 3;
+        else if (slot == 2 && !p.thermalTicks && !p.thermalCooldown)
+            p.thermalTicks = 10 * 60;
+        else if (slot == 3 && !p.cooldown[3]) {
             p.shieldTicks = 180;
-        p.cooldown[slot] = frame(p.chassis).weapons[slot].cooldownTicks;
+            p.cooldown[3] = frame(p.chassis).weapons[3].cooldownTicks;
+        } else
+            return;
         sounds_.ability = true;
         return;
     }
@@ -286,7 +275,7 @@ void Game::update_locks(const Input &input) {
     for (auto &[actor, slot] : squad_) {
         const auto &other = slot.player;
         if (!p.friendly(other) && other.armor > 0 && is_aircraft(other.chassis) &&
-            !other.flareTicks && !other.flight.grounded)
+            !other.flareTicks && !other.cloakTicks && !other.flight.grounded)
             consider(slot.entity, other.flight.position,
                      sparrow && other.chassis == Chassis::goliath ? 720.F : 465.F);
     }
@@ -294,7 +283,10 @@ void Game::update_locks(const Input &input) {
         if (d.hornet && d.health > 0)
             consider(d.id, d.position, 465.F);
     if (!candidate.generation) {
-        if (p.lockGrace) {
+        const bool hidden = std::ranges::any_of(squad_, [&](const auto &entry) {
+            return entry.second.entity == p.lockTarget && entry.second.player.cloakTicks;
+        });
+        if (p.lockGrace && !hidden) {
             --p.lockGrace;
             p.lockTicks = std::min(p.lockTicks, Player::lockTime - 1);
         } else
