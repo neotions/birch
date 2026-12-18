@@ -1,10 +1,13 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.10.1")
+set(BITTITAN_VERSION "0.10.2")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_render birch_net birch_identity)
 birch_target_options(bittitan_basin)
-add_executable(bittitan EXCLUDE_FROM_ALL main.cpp visuals.cpp game_checks.cpp capture.cpp sound.cpp)
+add_executable(bittitan EXCLUDE_FROM_ALL
+  main.cpp play.cpp controls.cpp visuals.cpp capture.cpp sound.cpp
+  game_checks.cpp control_replay.cpp controls_checks.cpp course_checks.cpp
+  domination_controls_check.cpp)
 set_target_properties(bittitan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_definitions(bittitan PRIVATE BITTITAN_VERSION="${BITTITAN_VERSION}" BIRCH_HUD_VERSION="${BIRCH_HUD_VERSION}" BIRCH_VERSION="${BIRCH_RELEASE_VERSION}")
 target_link_libraries(bittitan PRIVATE bittitan_basin birch_audio_device birch_preferences birch_sqlite)

@@ -1,4 +1,4 @@
-# BitTitan 0.10.1 on Birch 0.7.1
+# BitTitan 0.10.2 on Birch 0.7.1
 
 Launch `bittitan.exe`, press **Esc** and choose **Explore Cinder Harbor** to start a private city on this PC. Choose **Day**, **Night** or **Day / night cycle** before launch. For a LAN session or a dedicated server, choose **Multiplayer**. Sunspire assault and Pilot's Gauntlet remain separate solo modes. Leaving multiplayer returns to the solo menu and preserves your paused run.
 
@@ -9,7 +9,7 @@ Choose **Esc → Domination / Play vs AI** to run a private match on this PC. Fo
 - Choose a primary and an anti-Titan weapon, then **Confirm loadout**. Use **1** and **2** to switch. **L** edits your next spawn. Hold **Tab** for names and scores. Use the radar to locate objectives and the top strip to check who holds them. Names and objective distances stay out of the aiming view.
 - Hold A, B and C to earn one team point per held objective every five seconds. First to 200 wins. A tie plays on until one team leads. The next round starts after ten seconds.
 - Stay within the 12 m ring at street level. A lone pilot takes six seconds to neutralize an enemy point and six more to claim it. Opposing strength cancels. An occupied walker counts twice. Each grunt contributes one fifth of a pilot, up to four per side on each point. Parked walkers and aircraft cannot capture.
-- On foot, earn **1** for a grunt, **5** for a pilot or capture and **10** for a vehicle. Death keeps your progress. Respawn takes five seconds. At **20**, press **T** to choose a deployment. Earning pauses while you own a vehicle, including a parked walker.
+- Earn **1** for a grunt, **5** for a pilot or capture and **10** for a vehicle. The host awards the vehicle points when you force it into critical condition, even if its pilot ejects. Your score and Titan meter survive death. Respawn takes five seconds. **T** opens the deployment menu on foot. Deployment costs **20** meter points. The meter stops filling while you own a vehicle, including a parked walker.
 - For a walker, aim at clear ground and press **Fire** to confirm or **Aim** to cancel. The drop takes 2.5 seconds. Hold **F** near your walker to board. Hold **F** inside it to get out. Only its owner can board it.
 - Dart launches in flight. Each team can field one Goliath. The two gunships circle Downtown on opposite sides, even if they launch at different times. Aim at the other Goliath and press **F** to track it. The sight leads the target for the selected gun. Blue squares mark visible teammates, including grunts. Hold **E** or controller **X** for 0.8 seconds to eject from a healthy Goliath. This gives up the gunship and returns you to your pilot in midair.
 - Press **X** during the three-second emergency warning to eject before the remaining hull gives out. A crash destroys the aircraft immediately.
@@ -18,15 +18,15 @@ Grunts patrol inside a captured ring. Two stay to guard the home point while the
 
 Ground bots see 55° to either side of their aim. You can flank them or break their sight line with cover. Hits make them turn toward the shot, but they have to see you before they can return fire.
 
-On foot, AI pilots engage infantry up to 35 m with an SMG, 55 m with an AR, Heavy AR or LMG, 65 m with a DMR and 80 m with a sniper rifle. They wait at least 0.35 seconds after spotting you, or 0.65 seconds with a sniper rifle. Strafing makes you harder to hit. Automatic fire comes in 0.4-second bursts with 0.3-second pauses. These limits apply to bots on both teams in private and shared matches.
+On foot, AI pilots engage infantry up to 35 m with an SMG, 55 m with an AR, Heavy AR or LMG, 65 m with a DMR and 80 m with a sniper rifle. They wait at least 0.7 seconds after spotting you, or 1 second with a sniper rifle. Strafing makes you harder to hit. Automatic fire comes in 0.25-second bursts with 0.55-second pauses. These limits apply to bots on both teams in private and shared matches.
 
 Look above the boulevard on your way to A or C. Two flocks of 12 Locusts fly low between the approaches and the park. They can mark exposed ground units. Twelve Hornets patrol above the rooftops and hunt airborne Darts. Shooting drones clears the threat without adding team points or filling the Titan meter.
 
-From a Windows Release build, run `bittitan_host.exe --domination-check` for the local multiplayer and round check, or `bittitan.exe --domination-views DIRECTORY` to render the district, park and aerial views in both lighting modes.
+From a Windows Release build, `bittitan.exe --domination-controls-check` checks AI firing cadence, next-spawn loadouts, ejection credit, incoming hit feedback and Titan deployment over loopback without saving images. Run `bittitan_host.exe --domination-check` for the local multiplayer and round check, or `bittitan.exe --domination-views DIRECTORY` to render the district, park and aerial views in both lighting modes.
 
 ## Play together in Cinder Harbor
 
-Use matching 0.10.1 clients and host. Harbor synchronizes the Charge Rifle wind-up and beam. The new weapon slots require this version on both ends. A dedicated Cinder Harbor server has five slots. The menu shows the server address and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **Harbor / Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. BitTitan uses the same Discord application as Dangerous Cavern and its own pinned server connection on **TCP 38121**.
+Use matching 0.10.2 clients and host. Harbor synchronizes the Charge Rifle wind-up and beam. The new weapon slots require this version on both ends. A dedicated Cinder Harbor server has five slots. The menu shows the server address and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **Harbor / Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. BitTitan uses the same Discord application as Dangerous Cavern and its own pinned server connection on **TCP 38121**.
 
 You start in Orion. Use Tab and 1–7 to change deployment. Leaving the world frees your slot and resets your personal score. The server keeps running until the operator stops it. Keep the helper and `bittitan-multiplayer.json` beside the game.
 
@@ -73,7 +73,7 @@ Each Titan starts with 70% health and 30% shield. The blue shield takes the firs
 
 Shields start recharging after six seconds without damage and refill from empty in three seconds. Dart waits twelve seconds and refills in six. Health stays damaged until redeployment, a successful Leech lance or a Sunspire sector repair. Pilots have health only and keep their automatic recovery in Cinder Harbor. Goliath's timed Skyshield and the Bulwark guard still protect the rechargeable shield.
 
-Red arcs around your crosshair point toward incoming fire on foot, in a Titan and in flight. An arc above the crosshair means ahead, below means behind. The arcs turn as you look around and fade over 0.9 seconds. You can see up to three incoming directions at once, including hits absorbed by your rechargeable shield.
+Red arcs around your crosshair point toward incoming fire on foot, in a Titan and in flight. An arc above the crosshair means ahead, below means behind. The arcs turn as you look around and fade over 1.5 seconds. You can see up to three incoming directions at once, including hits absorbed by your rechargeable shield.
 
 A blue hit marker means the shield absorbed the hit. Yellow means you damaged a Titan’s health. Other hits show white. Except for Colossus, a direct hit on a walker cab or aircraft canopy deals 1.5× damage to the part that gets through the shield. You hear a crack when your own shield breaks.
 

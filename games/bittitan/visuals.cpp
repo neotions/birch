@@ -2000,7 +2000,7 @@ void damage_arcs(DrawList &d, float w, float h, const Player &p, int tick,
         const float age = float(tick - hit.tick) / DamageBearing::lifetime;
         const float flash = std::max(0.F, 1.F - age * 6.F);
         const float alpha = std::min(1.F, (1.F - age) * 1.6F);
-        const float radius = h * .19F + 6.F * flash;
+        const float radius = h * .17F + 6.F * flash;
         const auto point = [&](float t, float depth) {
             const float angle = bearing - view.roll + t * .46F;
             const float taper = 1.F - t * t;
@@ -2015,8 +2015,8 @@ void damage_arcs(DrawList &d, float w, float h, const Player &p, int tick,
                 tri(d, v2, v3, v0, ink);
             }
         };
-        band(-2, 12, {.19F, .008F, .01F, .82F * alpha});
-        band(0, 10, {.99F, .055F, .03F, .97F * alpha});
+        band(-3, 17, {.19F, .008F, .01F, .88F * alpha});
+        band(0, 14, {.99F, .055F, .03F, .97F * alpha});
         band(0, 2, {1.F, .48F + .44F * flash, .32F + .51F * flash, alpha});
         tri(d, point(-.14F, 0), point(0, -9), point(.14F, 0), {1, .12F, .06F, alpha});
     }
@@ -2078,13 +2078,14 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
             const auto label = seat.owns() ? (p.chassis == Chassis::pilot ? "Titan deployed"
                                               : is_aircraft(p.chassis)    ? "In flight"
                                                                           : "Hold F   Exit")
-                               : seat.meter >= 20
-                                   ? "T   Titan ready"
-                                   : "Titan   " + std::to_string(seat.meter) + " / 20";
+                               : seat.can_call() ? "T   Titan ready  20/20"
+                                                 : "T   Titan   " + std::to_string(seat.meter) + " / 20";
             caption(d, margin + 12, 50, label, 1.85F,
                     team_color(DominationMatch::team(g.match().local)));
-            caption(d, margin + 12, 72, "L   Loadout     Tab   Scores", 1.43F, muted);
-            d.rect(margin + 11, 89, 184 * seat.meter / 20.F, 3, teamBlue);
+            caption(d, margin + 12, 72, "L   Loadout", 1.43F, muted);
+            const auto score = std::to_string(p.points) + " pts";
+            caption(d, margin + 195 - d.text_width(score, 1.6F), 70, score, 1.6F, paper);
+            d.rect(margin + 11, 87, 184 * seat.meter / 20.F, 5, teamBlue);
         } else {
             caption(d, margin + 13, 51, Arena::district(p.feet), 1.9F);
             caption(d, margin + 13, 73,
@@ -2249,7 +2250,7 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
         birch::ui::hud_card(d, margin, foot - 38, 197, 35);
         birch::ui::draw_value_bar(
             d, margin + 11, foot - 35, 175, pilot ? "Jump kit" : "Jets",
-            pilot ? (p.jetFuel ? "Ready" : "Spent")
+            pilot && !g.domination() ? (p.jetFuel ? "Ready" : "Spent")
                   : std::to_string(100 * p.jetFuel / Player::jetCapacity) + "%",
             float(p.jetFuel), float(Player::jetCapacity), p.jetTicks ? signal[3] : accent);
     }
@@ -2398,12 +2399,13 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
         float y = cy - 37.F;
         for (const auto &a : p.awards) {
             const int age = g.tick() - a.tick;
-            if (!a.points || age < 0 || age >= 68)
+            const int duration = g.domination() ? 120 : 68;
+            if (!a.points || age < 0 || age >= duration)
                 continue;
-            const float alpha = std::min(1.F, (68 - age) / 20.F);
+            const float alpha = std::min(1.F, (duration - age) / 20.F);
             const float pop = std::max(0.F, 1.F - age / 12.F);
             const float scale = 2.85F + 1.25F * pop * pop;
-            const float t = age / 68.F;
+            const float t = float(age) / duration;
             const float top = y - 18.F * t * (2.F - t);
             const auto value = "+" + std::to_string(a.points);
             const Color shadow{.045F, .031F, .012F, alpha};
@@ -2447,7 +2449,8 @@ void hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
         d.rect(0, 0, 4, h, danger);
         d.rect(w - 4, 0, 4, h, danger);
     }
-    damage_arcs(d, w, h, p, g.tick(), view);
+    if (!g.domination())
+        damage_arcs(d, w, h, p, g.tick(), view);
 }
 } // namespace
 
@@ -2894,6 +2897,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         if (p.armor > 0)
             hud(ui, w, h, game, keys, camera);
         domination_hud(ui, w, h, game, keys);
+        if (!keys.scoreboard && !game.match().intermission)
+            damage_arcs(ui, w, h, p, game.tick(), camera);
     } else if (selecting)
         selection(ui, w, h, p, game.basin(), keys);
     else if (game.phase() != Phase::active)

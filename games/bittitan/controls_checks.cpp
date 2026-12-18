@@ -1,0 +1,481 @@
+#include "control_replay.hpp"
+#include "visuals.hpp"
+#include <iostream>
+#include <stdexcept>
+
+namespace bittitan {
+void ControlReplay::check_bindings() {
+    for (auto key :
+         {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V, SDL_SCANCODE_1,
+          SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_SPACE, SDL_SCANCODE_R, SDL_SCANCODE_C})
+        keys.key(key, true, game, sound);
+    keys.trigger(true);
+    keys.trigger(false);
+    const auto first = keys.consume(), second = keys.consume();
+    if (!first.jump || !first.reload || !first.fire || !first.toggleCamera || !first.lurch ||
+        first.ability != std::array{true, true, true} || second.forward != 1 || second.right != 1 ||
+        !second.sprint || second.jump || second.fire || second.toggleCamera || second.lurch ||
+        second.ability != std::array<bool, 3>{})
+        throw std::runtime_error("held and edge control routing");
+    for (auto key :
+         {SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5}) {
+        keys.key(SDL_SCANCODE_TAB, true, game, sound);
+        keys.key(key, true, game, sound);
+        if (keys.paused() || game.player().chassis != static_cast<Chassis>(key - SDL_SCANCODE_1) ||
+            game.player().firstPerson != (key == SDL_SCANCODE_5) || keys.consume().forward != 0)
+            throw std::runtime_error("chassis deploy control");
+    }
+    keys.key(SDL_SCANCODE_TAB, true, game, sound);
+    keys.key(SDL_SCANCODE_6, true, game, sound);
+    keys.key(SDL_SCANCODE_7, true, game, sound);
+    if (!keys.paused() || game.player().chassis != Chassis::pilot)
+        throw std::runtime_error("Harbor deployment escaped into Sunspire");
+    keys.key(SDL_SCANCODE_TAB, true, game, sound);
+    keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
+    keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
+    if (keys.consume().weapon != 6)
+        throw std::runtime_error("gamepad Sparrow selection");
+    for (int clicks : {3, 4, 5}) {
+        for (int i = 0; i < clicks; ++i)
+            keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
+        if (keys.consume().weapon != (clicks == 5 ? 5 : clicks + 4))
+            throw std::runtime_error("gamepad pilot weapon cycle");
+    }
+    Player gunship;
+    gunship.chassis = Chassis::goliath;
+    keys.cycle_equipment(gunship, -1);
+    if (keys.consume().weapon != 2)
+        throw std::runtime_error("Goliath reverse gun wrap");
+    keys.cycle_equipment(gunship, 1);
+    keys.cycle_equipment(gunship, 1);
+    if (keys.consume().weapon != 2 || keys.consume().weapon != -1)
+        throw std::runtime_error("Goliath cycle edge accumulation");
+    Player lynxPlayer;
+    lynxPlayer.chassis = Chassis::lynx;
+    keys.cycle_equipment(lynxPlayer, 1);
+    if (keys.consume().weapon != 1)
+        throw std::runtime_error("Lynx scope selection");
+    lynxPlayer.selected = 1;
+    keys.cycle_equipment(lynxPlayer, 1);
+    if (keys.consume().weapon != 0)
+        throw std::runtime_error("Lynx scope wrap");
+    keys.cycle_equipment(game.player(), 1);
+    if (keys.consume().weapon != -1)
+        throw std::runtime_error("Goliath control leaked to pilot");
+    for (int i = 0; i < pilotSlots; ++i) {
+        keys.key(static_cast<Key>(SDL_SCANCODE_1 + i), true, game, sound);
+        game.step(keys.consume());
+        if (game.player().selected != i)
+            throw std::runtime_error("pilot slot key");
+    }
+}
+
+void ControlReplay::check_weapons_and_flight() {
+    // Verify the submitted picture as well as the zoom. A lowered or offset
+    // model with the hip crosshair left on top must fail this replay.
+    const auto checkSight = [&](bool aimed) {
+        auto cam = game.camera();
+        birch::DrawList scene, alpha, ui, fg;
+        draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height());
+        const auto atCenter = [&](const birch::DrawList &list) {
+            return std::ranges::any_of(list.vertices, [&](const birch::DrawVertex &v) {
+                return std::abs(v.position.x - renderer.width() * .5F) < 6 &&
+                       std::abs(v.position.y - renderer.height() * .5F) < 3;
+            });
+        };
+        if (atCenter(ui) == aimed || (aimed && !atCenter(fg)))
+            throw std::runtime_error("pilot sight/crosshair alignment");
+    };
+    for (int i = 0; i < pilotSlots; ++i) {
+        deploy(SDL_SCANCODE_5);
+        checkSight(false);
+        tap(static_cast<Key>(SDL_SCANCODE_1 + i));
+        sendButton(SDL_BUTTON_RIGHT, true);
+        for (int t = 0; t < 55; ++t)
+            tick();
+        constexpr float halfRad = .008726646F;
+        const float zoom =
+            std::tan(game.viewFov * halfRad) / std::tan(game.camera().fov_deg * halfRad);
+        if (game.player().selected != i || game.camera().fov_deg >= 72.F ||
+            std::abs(zoom - pilot_gun(i).magnification) > .01F)
+            throw std::runtime_error("SDL pilot switch/focus");
+        const bool optic = pilot_gun(i).sight != PilotSight::launcher;
+        checkSight(optic);
+        sendButton(SDL_BUTTON_LEFT, true);
+        if (i == chargeRifleSlot)
+            for (int t = 0; t < chargeTicks; ++t)
+                tick();
+        sendButton(SDL_BUTTON_LEFT, false);
+        if (i != chargeRifleSlot)
+            tick();
+        if (i == 6) {
+            // Sunspire has no airborne lock candidates.
+            if (game.sounds().primary || game.player().ammo != game.magazine() ||
+                game.player().lockTicks)
+                throw std::runtime_error("Sparrow fired without a lock");
+            sendButton(SDL_BUTTON_RIGHT, false);
+            tick();
+            continue;
+        }
+        if (!game.sounds().primary || game.player().ammo != game.magazine() - 1)
+            throw std::runtime_error("SDL pilot fire");
+        checkSight(optic);
+        tap(SDL_SCANCODE_R);
+        tick();
+        if (!game.player().reloadTicks)
+            throw std::runtime_error("SDL pilot reload press");
+        for (int t = 0; t < game.reload_duration(); ++t) {
+            tick();
+            if (t == 30)
+                checkSight(false);
+        }
+        if (game.player().ammo != game.magazine())
+            throw std::runtime_error("SDL pilot reload completion");
+        sendButton(SDL_BUTTON_RIGHT, false);
+        tick();
+    }
+    deploy(SDL_SCANCODE_4);
+    sendKey(SDL_SCANCODE_LALT, true);
+    events(keys, game, sound, renderer, prefs);
+    if (!keys.consume().freeLook || !keys.consume().freeLook)
+        throw std::runtime_error("Dart free look must be held");
+    sendKey(SDL_SCANCODE_LALT, false);
+    sendKey(SDL_SCANCODE_LCTRL, true);
+    events(keys, game, sound, renderer, prefs);
+    const auto descend = keys.consume();
+    if (descend.lift != -1 || descend.freeLook)
+        throw std::runtime_error("SDL Ctrl must descend, Alt release must exit free look");
+    sendKey(SDL_SCANCODE_LCTRL, false);
+    sendKey(SDL_SCANCODE_W, true);
+    sendKey(SDL_SCANCODE_SPACE, true);
+    // Steer before the faster jet reaches Sunspire's automatic gate turn.
+    for (int t = 0; t < 68; ++t)
+        tick();
+    if (game.player().flight.grounded || game.player().flight.position.y < 3.F)
+        throw std::runtime_error("SDL takeoff");
+    sendKey(SDL_SCANCODE_SPACE, false);
+    sendKey(SDL_SCANCODE_W, false);
+    sendKey(SDL_SCANCODE_D, true);
+    for (int t = 0; t < 16; ++t)
+        tick();
+    if (game.player().flight.bank > -.2F)
+        throw std::runtime_error("SDL bank");
+    sendKey(SDL_SCANCODE_D, false);
+    tap(SDL_SCANCODE_V);
+    tick();
+    if (!game.player().firstPerson)
+        throw std::runtime_error("SDL aircraft cockpit");
+    tap(SDL_SCANCODE_V);
+    tick();
+    snap("dart-cruise");
+    const float oldYaw = game.player().yaw;
+    mouse(oldYaw + .46F, -.20F);
+    events(keys, game, sound, renderer, prefs);
+    const auto preview = game.camera(keys.pending_input());
+    const auto direction = normalized(preview.target - preview.eye);
+    expect(game.player().yaw == oldYaw &&
+               std::abs(std::remainder(std::atan2(direction.x, -direction.z) - oldYaw - .46F,
+                                       6.2831853F)) < .0001F &&
+               std::abs(direction.y - std::sin(-.20F)) < .0001F,
+           "SDL mouse preview between flight ticks");
+    tick();
+    expect(keys.pending.yawDelta == 0.F && keys.pending.pitchDelta == 0.F,
+           "SDL flight preview repeated mouse travel");
+    sendButton(SDL_BUTTON_LEFT, true);
+    for (int n = 0; n < 4; ++n)
+        tick();
+    sendButton(SDL_BUTTON_LEFT, false);
+    expect(game.player().ammo == game.magazine() - 1, "SDL Sunbolt");
+    snap("dart-gun");
+    tap(SDL_SCANCODE_1);
+    tap(SDL_SCANCODE_2);
+    tap(SDL_SCANCODE_3);
+    for (int n = 0; n < 9; ++n)
+        tick();
+    expect(game.player().cooldown[1] && game.player().flareTicks && game.player().lurch.active,
+           "SDL missile, flare or sonic boom");
+    snap("dart-boom");
+    deploy(SDL_SCANCODE_2);
+    sendKey(SDL_SCANCODE_D, true);
+    sendKey(SDL_SCANCODE_C, true);
+    for (int n = 0; n < 20; ++n)
+        tick();
+    expect(game.player().feet.x < -5 && !game.player().lurch.active &&
+               game.player().lurch.stamina / Lurch::charge == 1,
+           "SDL one lurch per press");
+    sendKey(SDL_SCANCODE_D, false);
+    sendKey(SDL_SCANCODE_C, false);
+}
+
+void ControlReplay::check_weapon_feedback() {
+    const auto feedback = [&](int slot, const std::string &name, int rounds = 1) {
+        tap(SDL_SCANCODE_G);
+        tick();
+        tap(static_cast<Key>(SDL_SCANCODE_1 + slot));
+        mouse(0, .26F);
+        for (int j = 0; j < 40; ++j)
+            tick();
+        const auto before = game.camera();
+        Sound mix(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
+        std::vector<float> pcm;
+        auto collect = [&] {
+            mix.step(game);
+            std::array<float, 1600> block{};
+            mix.render(block);
+            pcm.insert(pcm.end(), block.begin(), block.end());
+        };
+        for (int j = 0; j < 8; ++j) {
+            tick();
+            collect();
+        }
+        sendButton(SDL_BUTTON_LEFT, true);
+        if (slot == chargeRifleSlot) {
+            for (int t = 1; t < chargeTicks; ++t) {
+                tick();
+                collect();
+            }
+            snap(name + "-charging");
+        }
+        tick();
+        collect();
+        expect(game.sounds().primary && game.tracers().size() == 1, "first visible round");
+        auto after = game.camera();
+        const float kick = std::asin(normalized(after.target - after.eye).y) -
+                           std::asin(normalized(before.target - before.eye).y);
+        const auto &tracer = game.tracers().front();
+        auto [a, b] = tracer.segment();
+        if (slot == chargeRifleSlot)
+            expect(tracer.trail == Trail::beam && length(b - course::anchors.front()) < 1.5F,
+                   "laser crossed the grapple anchor");
+        else
+            expect(length(a - tracer.from) > 15.F && tracer.speed >= 20.F && length(b - a) < 1.2F &&
+                       length(b - a) > .25F && tracer.width > .02F,
+                   "short first-frame tracer");
+        snap(name + "-first-shot");
+        const int burst = (rounds - 1) * pilot_gun(slot).shot.cooldownTicks;
+        for (int j = 0; j < burst + 45; ++j) {
+            if (j == burst)
+                sendButton(SDL_BUTTON_LEFT, false);
+            tick();
+            collect();
+        }
+        expect(game.player().ammo == game.magazine() - rounds, "pilot sound replay shot count");
+        expect(game.player().aimKick < .001F && game.player().aimDrift < .001F,
+               "aim did not recover");
+        const auto peak =
+            std::abs(*std::ranges::max_element(pcm, {}, [](float s) { return std::abs(s); }));
+        expect(peak > .31F && peak < .99F, "mixed pilot shot level");
+        if (!evidence.empty()) {
+            std::ofstream file(evidence / (name + ".f32"), std::ios::binary);
+            file.write(reinterpret_cast<const char *>(pcm.data()),
+                       static_cast<std::streamsize>(pcm.size() * sizeof(float)));
+            expect(bool(file), "audio evidence write");
+        }
+        std::cout << "PASS " << name << " aim impulse " << kick << " rad, mixer peak " << peak
+                  << "\n";
+        return kick;
+    };
+    const auto arKick = feedback(0, "ar", 6);
+    expect(feedback(heavyARSlot, "heavy-ar", 5) > arKick * 1.3F, "heavy AR kick");
+    feedback(chargeRifleSlot, "charge-rifle");
+    feedback(1, "smg", 9);
+    feedback(3, "lmg", 6);
+    auto sniper = feedback(2, "sniper"), dmr = feedback(4, "dmr");
+    expect(sniper > dmr * 1.9F && sniper < .13F, "sniper/DMR feedback order");
+    // Initial and burst frames on both levels, with the projectiles in camera view.
+    for (bool training : {true, false}) {
+        if (training) {
+            tap(SDL_SCANCODE_G);
+            tick();
+        } else
+            deploy(SDL_SCANCODE_5);
+        mouse(0, .12F);
+        tick();
+        sendButton(SDL_BUTTON_LEFT, true);
+        tick();
+        snap(training ? "training-discharge" : "mission-discharge");
+        const auto cadence = pilot_gun(0).shot.cooldownTicks;
+        for (int i = 0; i < cadence; ++i)
+            tick();
+        sendButton(SDL_BUTTON_LEFT, false);
+        const auto &traces = game.tracers();
+        expect(game.sounds().primary && !traces.empty() &&
+                   game.player().ammo == game.magazine() - 2 && traces.back().age == 0,
+               "second fast shot missing");
+        snap(training ? "training-burst" : "mission-burst");
+    }
+}
+
+void ControlReplay::check_pause_and_settings() {
+    deploy(SDL_SCANCODE_2);
+    sendButton(SDL_BUTTON_LEFT, true);
+    sendButton(SDL_BUTTON_LEFT, false);
+    tick();
+    const auto before = game.player();
+    const auto savedTick = game.tick(), savedKills = game.kills(), savedSector = game.sector();
+    const auto savedEnemy = game.defenders().front();
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::pause, "Escape failed to pause");
+    snap("pause");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::settings, "settings unavailable");
+    snap("settings");
+    tap(SDL_SCANCODE_RIGHT);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(prefs.current.settings.target == 1, "stock frame cap selection");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_HOME);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(game.viewFov != defaults().fov, "FOV preference not applied to gameplay");
+    tap(SDL_SCANCODE_L);
+    tap(SDL_SCANCODE_HOME);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(prefs.current.settings.mouseSensitivity == 10, "mouse sensitivity choice");
+    tap(SDL_SCANCODE_K);
+    tick();
+    expect(keys.menu.bindings.active, "key bindings page");
+    snap("bindings");
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_R);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    KeyBindings restored;
+    restored.restore(prefs.current.keyBindings);
+    expect(restored.translate(SDL_SCANCODE_R) == SDL_SCANCODE_W &&
+               restored.translate(SDL_SCANCODE_W) == SDL_SCANCODE_R &&
+               keys.menu.bindings.prompts.reload == "W",
+           "remap, conflict swap and persistence");
+    // Old layouts may already use a newly added weapon's default key.
+    for (int count : {19, 25}) {
+        auto oldMap = prefs.current.keyBindings;
+        size_t end = 0;
+        for (int i = 0; i < count; ++i)
+            end = oldMap.find(',', end) + 1;
+        oldMap.resize(end);
+        const Key used = count == 19 ? SDL_SCANCODE_N : SDL_SCANCODE_8;
+        oldMap.replace(0, oldMap.find(','), std::to_string(used));
+        restored.restore(oldMap);
+        restored.refresh(prefs.current.settings);
+        expect(restored.translate(used) == SDL_SCANCODE_W &&
+                   restored.translate(SDL_SCANCODE_W) == SDL_SCANCODE_R &&
+                   (count == 19 ? restored.prompts.night != "N"
+                                : restored.prompts.slots[heavyARSlot] != "8"),
+               "legacy bindings migrated without duplicate shortcuts");
+    }
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_DELETE);
+    tap(SDL_SCANCODE_Y);
+    tick();
+    expect(prefs.current.keyBindings.empty() &&
+               keys.menu.bindings.translate(SDL_SCANCODE_R) == SDL_SCANCODE_R &&
+               prefs.current.settings.mouseSensitivity == 100,
+           "reset preferences and bindings");
+    std::cout << "PASS grouped settings, sensitivity, bindings, conflict swap, restore and reset\n";
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::pause && keys.running, "settings back");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::deploy, "pause deployment selection");
+    snap("deployment");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::pause && keys.running, "selection back");
+    for (int i = 0; i < 40; ++i)
+        tick();
+    expect(game.tick() == savedTick && game.kills() == savedKills && game.sector() == savedSector &&
+               game.player().feet == before.feet && game.player().ammo == before.ammo &&
+               game.player().armor == before.armor &&
+               game.defenders().front().id == savedEnemy.id &&
+               game.defenders().front().feet == savedEnemy.feet,
+           "pause changed live run");
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::play && game.tick() == savedTick + 1 && keys.running,
+           "resume current run");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(keys.menu.page == Screen::play && keys.running, "Escape closed game");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    for (int i = 0; i < 4; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::lobby, "multiplayer entry");
+    keys.menu.server = {birch::identity::ServerStatus::State::online, "127.0.0.1:38121", 2, 5};
+    snap("multiplayer");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.editingName, "pilot name editor");
+    SDL_Event name{};
+    name.type = SDL_EVENT_TEXT_INPUT;
+    name.text.text = "Sky Pilot";
+    SDL_PushEvent(&name);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.pilotName == "Sky Pilot" && keys.menu.request == PauseMenu::Request::discord,
+           "configured server join action");
+    keys.menu.request = {};
+    keys.menu.server.state = birch::identity::ServerStatus::State::mismatch;
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::none, "version mismatch must block sign-in");
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::timeOfDay && keys.menu.request == PauseMenu::Request::none,
+           "host clock choice");
+    snap("time-of-day");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&
+               keys.menu.launchTime == HarborTime::night,
+           "local night host action");
+    keys.menu.request = {};
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.page == Screen::timeOfDay, "private city clock choice");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&
+               keys.menu.launchTime == HarborTime::cycle,
+           "Explore Cinder Harbor must open a private city");
+    keys.menu.request = {};
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.downtown,
+           "local Domination menu");
+    keys.menu.request = {};
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(!keys.running, "explicit quit did not exit");
+    std::cout << "PASS SDL pause, stock settings, deployment back, exact frozen run, Resume and "
+                 "explicit Quit\n";
+}
+} // namespace bittitan

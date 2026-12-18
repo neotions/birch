@@ -1,6 +1,7 @@
 #pragma once
 
 #include "birch/audio.hpp"
+#include <chrono>
 
 namespace bittitan {
 class Game;
@@ -18,12 +19,17 @@ class Sound {
         air_ = {};
     }
     bool check();
+    bool check_output();
     birch::AudioLevels levels{.master = .75F, .effects = .67F, .ambience = .35F};
     void render(std::span<float> pcm) {
         mixer_.render(pcm);
     }
 
   private:
+    bool ensure_output();
+    bool playback_{};
+    std::chrono::steady_clock::time_point nextCheck_{};
+    std::uint32_t callbacks_{};
     std::uint64_t session_{1}, previousTick_{};
     unsigned shotIndex_{}, footstepIndex_{};
     bool sliding_{}, jetting_{};

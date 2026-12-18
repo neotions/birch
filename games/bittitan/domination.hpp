@@ -47,11 +47,16 @@ struct DominationMatch {
         bool human{}, ready{}, releaseInteract{};
         Loadout current{}, next{};
         int meter{}, kills{}, captures{}, deaths{}, respawn{}, drop{}, board{}, rejected{};
+        int points{};
+        std::array<Award, 3> awards{};
         Chassis vehicle{Chassis::pilot};
         Vec3 landing{};
         std::string name;
         bool owns() const {
             return vehicle != Chassis::pilot;
+        }
+        bool can_call() const {
+            return ready && !owns() && meter == cost;
         }
     };
     struct Kill {

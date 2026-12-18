@@ -111,6 +111,9 @@ struct Frame {
 const Frame &frame(Chassis chassis);
 const Weapon &gunship_gun(int slot);
 inline constexpr std::array<int, 3> gunshipZoom{6, 4, 2};
+struct Award {
+    int points{}, tick{};
+};
 #include "domination.hpp"
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
@@ -161,11 +164,8 @@ struct Hook {
         latchTick = tick;
     }
 };
-struct Award {
-    int points{}, tick{};
-};
 struct DamageBearing {
-    static constexpr int lifetime = 54;
+    static constexpr int lifetime = 90;
     Vec3 direction{};
     int tick{};
     bool visible(int now) const {
@@ -228,6 +228,8 @@ struct TitanShield {
 };
 struct Player {
     int actor{}, critical{};
+    birch::EntityHandle lastAttacker{};
+    int attackedAt{};
     bool friendly(const Player &other) const {
         return actor && other.actor &&
                DominationMatch::team(actor) == DominationMatch::team(other.actor);
@@ -552,12 +554,14 @@ class Game {
   private:
     friend class BasinHost;
     friend void check_domination();
+    friend void check_pilot_timing(Arena &arena);
+    friend struct DominationControlsCheck;
     DominationMatch match_;
     std::array<SquadMember, 13> passengers_{};
     struct BotTarget {
         int actor{}, acquired{};
         birch::EntityHandle entity{};
-        std::array<Vec3, 4> sightings{};
+        std::array<Vec3, 7> sightings{};
 
         Vec3 track(Vec3 position, int age) {
             auto &oldest = sightings[age % sightings.size()];

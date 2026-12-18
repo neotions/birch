@@ -1,0 +1,367 @@
+#include "play.hpp"
+#include "../../app/graphics_lab.hpp"
+#include "../shared/identity/account_join.hpp"
+#include "../shared/identity/discord_oauth.hpp"
+#include "arena.hpp"
+#include "basin.hpp"
+#include "capture.hpp"
+#include "controls.hpp"
+#include "record_store.hpp"
+#include "visuals.hpp"
+#include <chrono>
+#include <iostream>
+#include <thread>
+#include <utility>
+
+namespace bittitan {
+namespace {
+#ifdef _WIN32
+struct BasinAccounts {
+    static constexpr auto alternateStatus = L"domination-status";
+    static constexpr auto alternateRoom = "domination";
+    static constexpr auto helper = L"bittitan_accounts.exe";
+    static constexpr auto version = BITTITAN_VERSION;
+};
+#endif
+} // namespace
+
+void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
+          stock::PreferencesStore &prefs, CourseRecord &record, std::string invite) {
+    Game solo(arena);
+    solo.load_best(record.best());
+    Sound sound(assets, true);
+    stock::WorldGamepad controller(true);
+    bool wasSliding = false, wasBoosting = false;
+    Controls controls;
+    controls.pad = &controller;
+    controls.menu.bindings.restore(prefs.current.keyBindings);
+    controls.menu.bindings.refresh(prefs.current.settings);
+    apply_view_settings(solo, sound, prefs.current);
+    birch::app::GraphicsLab lab{"BitTitan"};
+    auto *window = renderer.window();
+    if (!window)
+        throw std::runtime_error("Interactive play requires a window");
+    SDL_SetWindowMinimumSize(window, 800, 550);
+    controls.menu.open(Screen::pause);
+    sound.step(solo, true);
+    using Request = PauseMenu::Request;
+    auto &menu = controls.menu;
+#if defined(_WIN32) || defined(__linux__)
+    std::unique_ptr<Arena> basin;
+    std::unique_ptr<BasinHost> host;
+    std::jthread worker;
+#ifdef _WIN32
+    birch::identity::AccountJoin<BasinAccounts> account;
+    std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> probe;
+    std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> downtownProbe;
+    bool browserOpened{};
+#endif
+    bool signingIn{};
+    std::unique_ptr<BasinClient> client;
+    if (!invite.empty())
+        menu.request = Request::join;
+    auto leave = [&](std::string message) {
+        client.reset();
+#ifdef _WIN32
+        account.stop();
+        browserOpened = false;
+#endif
+        signingIn = false;
+        worker = std::jthread{};
+        host.reset();
+        menu.online = menu.hosting = menu.downtown = false;
+        menu.preview = menu.submit = -1;
+        controls.clear();
+        controls.deployment = -1;
+        menu.open(message.empty() ? Screen::pause : Screen::lobby);
+        menu.feedback(std::move(message));
+        SDL_SetWindowRelativeMouseMode(window, false);
+        sound.new_run();
+        apply_view_settings(solo, sound, prefs.current);
+    };
+#else
+    (void)invite;
+#endif
+    birch::DrawList scene, translucent, ui, foreground;
+    using Clock = std::chrono::steady_clock;
+    auto previous = Clock::now();
+    double accumulated = 0, averaged = .016;
+    while (controls.running) {
+        const auto now = Clock::now();
+        const auto elapsed = std::chrono::duration<double>(now - previous).count();
+        previous = now;
+        averaged = std::lerp(averaged, elapsed, .06);
+        const bool wasSelecting = controls.paused();
+        Game *activeGame = &solo;
+#if defined(_WIN32) || defined(__linux__)
+        if (client && client->ready())
+            activeGame = &client->view;
+#endif
+        auto &game = *activeGame;
+#if defined(_WIN32) || defined(__linux__)
+#ifdef _WIN32
+        if (menu.page == Screen::lobby && !signingIn && !client) {
+            if (!probe)
+                probe.emplace();
+            menu.server = probe->poll(5, true);
+            if (!downtownProbe)
+                downtownProbe.emplace();
+            menu.downtownServer = downtownProbe->poll(12, true, true);
+        } else {
+            probe.reset();
+            downtownProbe.reset();
+        }
+#endif
+        menu.publicBytes = client ? client->publicBytes : 0;
+        menu.privateBytes = client ? client->privateBytes : 0;
+        if (signingIn || (client && !client->ready())) {
+            // Modal while joining. A second Host action must never replace
+            // the server still owned by the current worker.
+            SDL_Event event;
+            bool cancel = false;
+            while (SDL_PollEvent(&event)) {
+                if (lab.event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
+                    continue;
+                if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                    controls.running = false;
+                if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE)
+                    cancel = true;
+            }
+            if (cancel) {
+                leave({});
+                continue;
+            }
+        } else
+#endif
+            events(controls, game, sound, renderer, prefs, &lab, elapsed);
+        menu.update(renderer, prefs.current.settings, game, elapsed);
+        if (game.domination()) {
+            menu.locked = !game.match().available(DominationMatch::team(game.match().local));
+            const auto &seat = game.match().roster[game.match().local];
+            menu.titanPoints = seat.meter;
+        }
+        if (!controls.running)
+            break;
+        auto request = std::exchange(menu.request, Request::none);
+#if defined(_WIN32) || defined(__linux__)
+        try {
+            if (request == Request::leave) {
+                leave({});
+                continue;
+            }
+#ifdef _WIN32
+            if (request == Request::discord) {
+                std::string error;
+                if (!account.start(birch::identity::PartyLogin::discord,
+                                   birch::identity::configuredServer, menu.pilotName, error,
+                                   menu.downtown))
+                    throw std::runtime_error(error);
+                signingIn = true;
+            }
+            if (signingIn) {
+                std::string url, ticket, error;
+                account.poll(url, ticket, error);
+                if (!error.empty())
+                    throw std::runtime_error(error);
+                if (!url.empty()) {
+                    if (!SDL_OpenURL(url.c_str()))
+                        throw std::runtime_error("Could not open Discord in your browser.");
+                    browserOpened = true;
+                }
+                if (ticket.empty()) {
+                    stock::draw_loading(renderer, menu.downtown ? "Domination" : "Cinder Harbor",
+                                        browserOpened
+                                            ? "Finish Discord sign-in in your browser. Esc cancels."
+                                            : "Contacting server... Esc cancels.");
+                    SDL_Delay(8);
+                    continue;
+                }
+                signingIn = false;
+                invite = std::move(ticket);
+                request = Request::join;
+            }
+#else
+            if (request == Request::discord)
+                throw std::runtime_error("Discord play requires the Windows build.");
+#endif
+            if (request == Request::copy && host)
+                menu.feedback(SDL_SetClipboardText(host->invite().c_str())
+                                  ? "Invite copied."
+                                  : "Clipboard unavailable.");
+            if (request == Request::host || request == Request::join) {
+                if (request == Request::host) {
+                    host = std::make_unique<BasinHost>(menu.address, 0, menu.launchTime,
+                                                       menu.downtown);
+                    invite = host->invite();
+                    worker = std::jthread([server = host.get()](std::stop_token stop) {
+                        try {
+                            server->run(stop);
+                        } catch (const std::exception &error) {
+                            std::cerr << "Basin host: " << error.what() << '\n';
+                        }
+                    });
+                } else if (invite.empty()) {
+                    std::unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(),
+                                                                    SDL_free);
+                    if (text && std::string_view(text.get()).size() <= 128)
+                        invite = text.get();
+                }
+                if (!birch::identity::decode_opaque_invite(invite)) {
+                    invite.clear();
+                    throw std::runtime_error("Copy a BitTitan invite first.");
+                }
+                if (!basin || basin->downtown() != menu.downtown) {
+                    stock::draw_loading(renderer, menu.downtown ? "Domination" : "Cinder Harbor",
+                                        menu.downtown ? "Building Downtown..."
+                                                      : "Preparing the landing strip...");
+                    basin = std::make_unique<Arena>(menu.downtown ? Arena::Layout::downtown
+                                                                  : Arena::Layout::basin);
+                    upload_arena(renderer, *basin);
+                }
+                client = std::make_unique<BasinClient>(*basin, std::exchange(invite, {}));
+                apply_view_settings(client->view, sound, prefs.current);
+                accumulated = 0;
+            }
+            if (client) {
+                const bool initial = !client->ready();
+                const bool updated = client->poll();
+                if (initial) {
+                    if (!client->ready()) {
+                        stock::draw_loading(renderer,
+                                            menu.downtown ? "Domination" : "Cinder Harbor",
+                                            "Connecting...");
+                        SDL_Delay(5);
+                        continue;
+                    }
+                    menu.online = true;
+                    menu.hosting = bool(host) && !menu.downtown;
+                    controls.clear();
+                    menu.open(menu.downtown ? Screen::loadout : Screen::play);
+                    SDL_SetWindowRelativeMouseMode(window, !menu.downtown);
+                    sound.new_run();
+                    continue;
+                }
+                if (updated && game.player().wreckTicks) {
+                    controls.clear();
+                    controls.deployment = -1;
+                    if (menu.page == Screen::deploy) {
+                        menu.open(Screen::play);
+                        SDL_SetWindowRelativeMouseMode(window, true);
+                    }
+                }
+                if (updated)
+                    sound.step(game, controls.paused());
+                accumulated += std::min(.15, elapsed);
+                while (accumulated >= stepSeconds) {
+                    auto intent = controls.network_input(game);
+                    client->send(intent, std::exchange(controls.deployment, -1));
+                    accumulated -= stepSeconds;
+                }
+            }
+        } catch (const std::exception &error) {
+            invite.clear();
+            leave(error.what());
+            continue;
+        }
+#else
+        if (request != Request::none)
+            menu.feedback("Multiplayer requires Windows or Linux.");
+#endif
+        if (!menu.online) {
+            if (controls.paused() || wasSelecting)
+                accumulated = 0;
+            else
+                accumulated += std::min(.15, elapsed);
+            while (accumulated >= stepSeconds) {
+                const bool active = game.phase() == Phase::active;
+                game.step(controls.consume());
+                if (active && game.gauntlet() && game.phase() == Phase::victory) {
+                    if (!record.submit(game.score().adjusted()))
+                        std::cerr << "Gauntlet record could not be saved\n";
+                    game.load_best(record.best());
+                }
+                sound.step(game);
+                accumulated -= stepSeconds;
+            }
+        }
+        const auto &pilot = game.player();
+        const bool feedback =
+            !controls.paused() && pilot.armor > 0 && pilot.chassis == Chassis::pilot;
+        if (feedback && !wasSliding && pilot.traversal.sliding &&
+            controller.held(SDL_GAMEPAD_BUTTON_EAST))
+            controller.rumble(14500, 6300, 65);
+        if (feedback && !wasBoosting && pilot.jetTicks && controller.held(SDL_GAMEPAD_BUTTON_SOUTH))
+            controller.rumble(8000, 12500, 55);
+        wasSliding = pilot.traversal.sliding;
+        wasBoosting = pilot.jetTicks != 0;
+        auto camera = game.camera(controls.pending_input());
+        camera.graphics = lab.resolve();
+        scene.vertices.clear();
+        translucent.vertices.clear();
+        ui.vertices.clear();
+        foreground.vertices.clear();
+        auto prompts = controls.prompts(pilot.chassis);
+        prompts.preview = menu.preview;
+        prompts.scoreboard = controls.scoreboard();
+        const auto casters =
+            draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
+                      renderer.height(), controls.menu.page == Screen::deploy, prompts);
+        if (controls.menu.panel()) {
+            ui.vertices.clear();
+            controls.menu.draw(ui, renderer, prefs.current);
+        } else if (!controls.paused()) {
+            controls.frames.add(static_cast<float>(elapsed * 1000));
+            controls.speed.add(length(pilot.velocity));
+            if (controls.diagnostics) {
+                const auto style = ui.text_style;
+                ui.text_style = birch::DrawList::TextStyle::personal;
+                const stock::DebugPanel panel{ui, 12, 45, 302};
+                panel.box(game.basin() ? 208.F : 166.F);
+                panel.frames(controls.frames, elapsed * 1000);
+                char label[120]{};
+                std::snprintf(label, sizeof(label), "SPEED   %.1f m/s    /    0-100 m/s",
+                              double(length(pilot.velocity)));
+                panel.line(74, label, stock::debugMint);
+                panel.graph(92, controls.speed, 100.F, stock::debugMint);
+                std::snprintf(label, sizeof(label), "XYZ   %.1f  %.1f  %.1f     View %.0f m",
+                              double(pilot.feet.x), double(pilot.feet.y), double(pilot.feet.z),
+                              double(game.drawDistance));
+                panel.line(140, label);
+                if (game.basin()) {
+                    const AirPopulation air(game);
+                    std::snprintf(label, sizeof(label), "AIR   %d Hornets   %d Locusts",
+                                  air.hornets, air.locusts);
+                    panel.line(160, label, stock::debugMint);
+                    std::snprintf(label, sizeof(label), "NET   %u public   %u private   / 4096 B",
+                                  menu.publicBytes, menu.privateBytes);
+                    panel.line(180, label);
+                }
+                ui.text_style = style;
+            }
+            auto &currentSettings = prefs.current.settings;
+            std::string read = stock::status_readouts(
+                currentSettings.showFps
+                    ? std::to_string(std::lround(1. / std::max(averaged, .001))) + " FPS"
+                    : "",
+                currentSettings.showCoordinates
+                    ? "XYZ " + std::to_string(std::lround(game.player().feet.x)) + " " +
+                          std::to_string(std::lround(game.player().feet.y)) + " " +
+                          std::to_string(std::lround(game.player().feet.z))
+                    : "",
+                currentSettings.showGameTime ? std::to_string(game.tick() / 60) + " s" : "");
+            if (!read.empty())
+                stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "BitTitan", read);
+        }
+        const auto fps = static_cast<float>(1. / std::max(averaged, .001));
+        lab.draw(ui, static_cast<float>(renderer.width()), static_cast<float>(renderer.height()),
+                 fps, renderer.graphics_status());
+        present(renderer, game, camera, scene, translucent, ui, foreground, false, casters);
+        if (const int cap = stock::WorldSettings::targets[prefs.current.settings.target]) {
+            const double rest =
+                1. / cap - std::chrono::duration<double>(Clock::now() - now).count();
+            if (rest > 0)
+                SDL_DelayNS(static_cast<Uint64>(rest * 1.e9));
+        }
+    }
+}
+} // namespace bittitan

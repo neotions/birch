@@ -10,6 +10,7 @@
 namespace bittitan {
 #if defined(_WIN32) || defined(__linux__)
 void check_domination();
+void check_pilot_timing(Arena &arena);
 void check_basin(birch::Renderer &renderer, const std::filesystem::path &out);
 class BasinHost {
   public:
@@ -47,6 +48,7 @@ class BasinHost {
     void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
     birch::net::GameSnapshotWire snapshot(birch::net::SessionId id) const;
     friend void check_domination();
+    friend struct DominationControlsCheck;
     birch::net::LobbySnapshot lobby_{};
     std::uint64_t seat_for(std::uint64_t actor) const;
     Arena arena_{Arena::Layout::basinHost};

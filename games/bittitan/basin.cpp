@@ -650,8 +650,9 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) const {
     own.word(p.hook.latchTick);
     own.scalar(p.traversal.slidePose);
     own.word(p.lurch.stamina);
-    own.word(p.points);
-    for (auto a : p.awards) {
+    const auto *score = dom ? &game_.match_.roster[actor] : nullptr;
+    own.word(score ? score->points : p.points);
+    for (auto a : score ? score->awards : p.awards) {
         own.word(a.points);
         own.word(a.tick);
     }
@@ -842,6 +843,7 @@ void BasinClient::send(Input i, int deployment) {
     socket_.pump_io();
 }
 void BasinClient::apply(const GameSnapshotWire &snapshot) {
+    const int previousTick = view.tick();
     Reader pub{snapshot.publicPayload}, own{snapshot.privatePayload};
     const auto format = pub.word();
     if (view.domination() ? format != dominationProtocol
@@ -1003,6 +1005,25 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     s.incoming = bits & 256;
     s.shieldBreak = bits & 512;
     s.hostilePort = own.vec();
+    // Remote players and grunts replicate muzzle flashes, not the owner's
+    // trigger cue. Pick the closest new shot and ignore a fading flash.
+    const int elapsed = view.tick() - previousTick;
+    if (!s.incoming && elapsed > 0 && elapsed <= 12) {
+        float nearest = 105.F * 105.F;
+        for (const auto &[id, other] : view.allies_) {
+            if (!other.muzzleFlash || other.armor <= 0)
+                continue;
+            const auto old = allies.find(id);
+            if (old == allies.end() || other.muzzleFlash <= old->second.muzzleFlash - elapsed)
+                continue;
+            const float distance = lengthSquared(other.feet - p.feet);
+            if (distance < nearest) {
+                nearest = distance;
+                s.incoming = true;
+                s.hostilePort = other.feet;
+            }
+        }
+    }
     view.animate_player();
     view.tracers_.clear();
     for (auto count = own.word(maxTracers); count; --count) {

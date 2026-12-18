@@ -1,0 +1,485 @@
+#include "controls.hpp"
+#include "../../app/graphics_lab.hpp"
+#include <algorithm>
+#include <iostream>
+#include <utility>
+
+namespace bittitan {
+const Prompts &Controls::prompts(Chassis chassis) {
+    if (!usingPad || !pad)
+        return menu.bindings.prompts;
+    auto &labels = padPrompts_;
+    labels.pad = true;
+    labels.details = menu.bindings.prompts.details;
+    labels.bob = menu.bindings.prompts.bob;
+    labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB"};
+    labels.slots = {"RB", "Up", "Right", "Down", "Left", "RS", "RS x2", "RS x3", "RS x4"};
+    labels.deploy = "Back";
+    labels.left = "LS";
+    labels.right = "LS";
+    labels.run = "LS";
+    labels.optic = "Left";
+    labels.gunCycle = "LS";
+    labels.reload = pad->button_label(SDL_GAMEPAD_BUTTON_WEST, "X");
+    labels.camera = pad->button_label(SDL_GAMEPAD_BUTTON_NORTH, "Y");
+    labels.rise = pad->button_label(SDL_GAMEPAD_BUTTON_SOUTH, "A");
+    labels.dive = pad->button_label(SDL_GAMEPAD_BUTTON_EAST, "B");
+    labels.thermal = "Down";
+    labels.boom = "Right";
+    labels.boost = chassis == Chassis::aircraft ? labels.boom : labels.dive;
+    labels.grapple = labels.freeLook = labels.track = "LB";
+    labels.cycleTarget = "RS";
+    labels.night = "Left";
+    labels.fire = "RT";
+    labels.aim = "LT";
+    return labels;
+}
+
+void Controls::cycle_equipment(const Player &player, int direction) {
+    const int count = player.chassis == Chassis::goliath ? 3
+                      : player.chassis == Chassis::lynx  ? 2
+                                                         : 0;
+    if (paused() || !count || !direction)
+        return;
+    const int current = pending.weapon < 0 ? player.selected : pending.weapon;
+    pending.weapon = (current + count + direction) % count;
+}
+
+void Controls::physical(Key code, bool down, Game &game, Sound &sound) {
+    // The deployment picker is a menu with fixed numbered choices.
+    const bool matchKey = game.domination() && (code == SDL_SCANCODE_T || code == SDL_SCANCODE_L);
+    if (!matchKey &&
+        (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_7))
+        code = menu.bindings.translate(code);
+    if (code != SDL_SCANCODE_UNKNOWN)
+        key(code, down, game, sound);
+}
+
+void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
+    usingPad = true;
+    const auto chassis = game.player().chassis;
+    const bool selecting = menu.page == Screen::deploy;
+    const bool gunship = !selecting && chassis == Chassis::goliath;
+    Key code{};
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_START:
+        code = SDL_SCANCODE_ESCAPE;
+        break;
+    case SDL_GAMEPAD_BUTTON_BACK:
+        if (game.domination()) {
+            const auto &seat = game.match().roster[game.match().local];
+            code = seat.can_call() && game.player().armor > 0 ? SDL_SCANCODE_T : SDL_SCANCODE_L;
+        } else
+            code = SDL_SCANCODE_TAB;
+        break;
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+        code = SDL_SCANCODE_SPACE;
+        break;
+    case SDL_GAMEPAD_BUTTON_WEST:
+        code = SDL_SCANCODE_R;
+        break;
+    case SDL_GAMEPAD_BUTTON_EAST:
+        // Holding descend must not also activate boom or thermal.
+        if (is_aircraft(chassis))
+            return;
+        code = SDL_SCANCODE_C;
+        break;
+    case SDL_GAMEPAD_BUTTON_NORTH:
+        code = game.player().critical ? SDL_SCANCODE_X : SDL_SCANCODE_V;
+        break;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        code = selecting ? SDL_SCANCODE_7 : gunship ? SDL_SCANCODE_F : SDL_SCANCODE_E;
+        break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        code = SDL_SCANCODE_1;
+        break;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+        code = SDL_SCANCODE_2;
+        break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+        code = SDL_SCANCODE_3;
+        break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+        code = gunship ? SDL_SCANCODE_C : SDL_SCANCODE_4;
+        break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+        code = gunship                                  ? SDL_SCANCODE_N
+               : !selecting && chassis == Chassis::lynx ? SDL_SCANCODE_X
+                                                        : SDL_SCANCODE_5;
+        break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: {
+        if (game.domination() && !is_aircraft(chassis))
+            return;
+        const int selected = pending.weapon < 0 ? game.player().selected : pending.weapon;
+        code = gunship ? SDL_SCANCODE_Q : SDL_SCANCODE_6;
+        if (!selecting && chassis == Chassis::pilot && selected >= 5 && selected + 1 < pilotSlots)
+            code = static_cast<Key>(SDL_SCANCODE_1 + selected + 1);
+        break;
+    }
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+        if (!gunship)
+            return;
+        code = SDL_SCANCODE_X;
+        break;
+    default:
+        return;
+    }
+    // Held pad state is sampled independently, never retire a keyboard hold.
+    const bool held = held_[code];
+    key(code, true, game, sound);
+    if (!paused())
+        held_[code] = held;
+}
+
+bool Controls::paused() const {
+    return menu.page != Screen::play;
+}
+
+bool Controls::scoreboard() const {
+    return held_[SDL_SCANCODE_TAB];
+}
+
+void Controls::clear() {
+    pending = {};
+    held_.fill(false);
+    trigger_ = false;
+    focusing = false;
+}
+
+void Controls::key(Key code, bool down, Game &game, Sound &sound) {
+    if (!down) {
+        if (code >= 0 && code < SDL_SCANCODE_COUNT)
+            held_[static_cast<std::size_t>(code)] = false;
+        return;
+    }
+    if (game.domination() && !paused()) {
+        const auto &state = game.match().roster[game.match().local];
+        if (code == SDL_SCANCODE_TAB) {
+            held_[SDL_SCANCODE_TAB] = true;
+            return;
+        }
+        if (code == SDL_SCANCODE_L || code == SDL_SCANCODE_T) {
+            if (code == SDL_SCANCODE_T &&
+                (!state.ready || state.owns() || game.player().armor <= 0))
+                return;
+            menu.titanPoints = state.meter;
+            if (menu.submit < 0)
+                menu.kit = state.next;
+            menu.preview = -1;
+            menu.open(code == SDL_SCANCODE_L ? Screen::loadout : Screen::titan);
+            clear();
+            return;
+        }
+        if (code == SDL_SCANCODE_X && game.player().critical) {
+            pending.eject = true;
+            return;
+        }
+        if (game.player().chassis == Chassis::pilot && code >= SDL_SCANCODE_1 &&
+            code <= SDL_SCANCODE_9) {
+            if (code == SDL_SCANCODE_1)
+                pending.weapon = state.current.primary;
+            if (code == SDL_SCANCODE_2)
+                pending.weapon = state.current.anti;
+            return;
+        }
+    }
+    if (code == SDL_SCANCODE_ESCAPE) {
+        menu.open(menu.page == Screen::pause ? Screen::play : Screen::pause);
+        clear();
+    } else if (game.player().wreckTicks && !paused()) {
+        return;
+    } else if (code == SDL_SCANCODE_TAB) {
+        menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
+        clear();
+    } else if (menu.page == Screen::deploy) {
+        if (code >= SDL_SCANCODE_1 && code <= (game.basin() ? SDL_SCANCODE_7 : SDL_SCANCODE_5)) {
+            if (game.basin())
+                deployment = code - SDL_SCANCODE_1;
+            else
+                game.deploy(static_cast<Chassis>(code - SDL_SCANCODE_1));
+            sound.new_run();
+            menu.open(Screen::play);
+            clear();
+        }
+    } else {
+        if (code >= 0 && code < SDL_SCANCODE_COUNT)
+            held_[static_cast<std::size_t>(code)] = true;
+        if (code >= SDL_SCANCODE_1 && code < SDL_SCANCODE_1 + pilotSlots) {
+            const int index = code - SDL_SCANCODE_1;
+            const auto chassis = game.player().chassis;
+            if (chassis == Chassis::pilot)
+                pending.weapon = index;
+            else {
+                const int count = chassis == Chassis::aircraft ? 2 : 3;
+                if (index < count)
+                    pending.ability[index] = true;
+                else if (index == count && chassis != Chassis::goliath)
+                    pending.lurch = true;
+            }
+            return;
+        }
+        switch (code) {
+        case SDL_SCANCODE_C:
+            if (game.player().chassis != Chassis::pilot) {
+                pending.lurch = true;
+                break;
+            }
+            [[fallthrough]];
+        case SDL_SCANCODE_LCTRL:
+            pending.slide = true;
+            break;
+        case SDL_SCANCODE_V:
+            pending.toggleCamera = true;
+            break;
+        case SDL_SCANCODE_N:
+            pending.nightVision = game.player().chassis == Chassis::goliath;
+            break;
+        case SDL_SCANCODE_F:
+            pending.track = game.player().chassis == Chassis::goliath;
+            break;
+        case SDL_SCANCODE_Q:
+            pending.cycleTarget = game.player().chassis == Chassis::goliath;
+            break;
+        case SDL_SCANCODE_X:
+            cycle_equipment(game.player(), 1);
+            break;
+        case SDL_SCANCODE_SPACE:
+            if (game.player().killCamTicks > 0)
+                pending.skipCam = true;
+            else
+                pending.jump = true;
+            break;
+        case SDL_SCANCODE_E:
+            if (game.phase() == Phase::active && game.player().chassis == Chassis::pilot)
+                pending.grapple = true;
+            break;
+        case SDL_SCANCODE_G:
+            if (game.gauntlet()) {
+                pending.restart = true;
+                sound.new_run();
+            }
+            break;
+        case SDL_SCANCODE_R:
+            if (game.phase() == Phase::active)
+                pending.reload = true;
+            else {
+                pending.restart = true;
+                sound.new_run();
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+void Controls::trigger(bool down) {
+    trigger_ = down;
+    pending.fire |= down;
+}
+
+Input Controls::pending_input() const {
+    Input input = pending;
+    input.freeLook =
+        held_[SDL_SCANCODE_LALT] || (pad && pad->held(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+    return input;
+}
+
+Input Controls::network_input(const Game &game) {
+    auto intent = paused() ? Input{} : consume(game.player().chassis == Chassis::goliath);
+    if (!game.domination()) {
+        intent.interact = false;
+        return intent;
+    }
+    const auto &seat = game.match().roster[game.match().local];
+    // Retain the request until the host echoes the selected next-spawn kit.
+    if (seat.ready && menu.submit == seat.next.primary * 10 + seat.next.anti)
+        menu.submit = -1;
+    intent.loadout = menu.submit;
+    if (menu.preview >= 0 && !paused()) {
+        if (intent.focus || game.player().armor <= 0)
+            menu.preview = -1;
+        else if (is_aircraft(Chassis(menu.preview)) || intent.fire) {
+            deployment = std::exchange(menu.preview, -1);
+            trigger(false);
+        }
+        intent.fire = false;
+    }
+    return intent;
+}
+
+Input Controls::consume(bool gunship) {
+    Input input = pending_input();
+    pending = {};
+    input.forward = static_cast<float>(held_[SDL_SCANCODE_W] - held_[SDL_SCANCODE_S]);
+    input.right = static_cast<float>(held_[SDL_SCANCODE_D] - held_[SDL_SCANCODE_A]);
+    input.lift = static_cast<float>(held_[SDL_SCANCODE_SPACE] - held_[SDL_SCANCODE_LCTRL]);
+    input.sprint = held_[SDL_SCANCODE_LSHIFT];
+    input.slideHeld = held_[SDL_SCANCODE_C] || held_[SDL_SCANCODE_LCTRL];
+    input.fire |= trigger_;
+    input.focus = focusing;
+    // F and right stick already control target tracking in the gunship.
+    input.interact = held_[gunship ? SDL_SCANCODE_E : SDL_SCANCODE_F];
+    if (pad) {
+        input.forward = std::clamp(input.forward - pad->axis(SDL_GAMEPAD_AXIS_LEFTY), -1.F, 1.F);
+        input.right = std::clamp(input.right + pad->axis(SDL_GAMEPAD_AXIS_LEFTX), -1.F, 1.F);
+        input.lift = std::clamp(input.lift + float(pad->held(SDL_GAMEPAD_BUTTON_SOUTH)) -
+                                    float(pad->held(SDL_GAMEPAD_BUTTON_EAST)),
+                                -1.F, 1.F);
+        input.sprint |= pad->held(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        input.slideHeld |= pad->held(SDL_GAMEPAD_BUTTON_EAST);
+        input.interact |=
+            pad->held(gunship ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        input.fire |= pad->axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > .15F;
+        input.focus |= pad->axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > .15F;
+    }
+    return input;
+}
+
+void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &renderer,
+            stock::PreferencesStore &prefs, birch::app::GraphicsLab *lab, double elapsed) {
+    auto *window = renderer.window();
+    // Keep fine aiming proportional to the projected view as
+    // the optics ease in. A normal look is always unscaled.
+    float scale = 1.F;
+    if (game.player().focus.phase() > .001F) {
+        constexpr float halfRad = .008726646F;
+        const float base = game.viewFov - (is_aircraft(game.player().chassis) ? 1.F
+                                           : game.player().firstPerson ||
+                                                   game.player().chassis == Chassis::pilot ||
+                                                   game.player().chassis == Chassis::lynx
+                                               ? 0.F
+                                               : 6.F);
+        scale *=
+            std::min(1.F, std::tan(game.camera().fov_deg * halfRad) / std::tan(base * halfRad));
+    }
+    const auto &settings = prefs.current.settings;
+    const float sensitivity = .0021F * scale * settings.mouseSensitivity / 100.F;
+    if (controls.pad && !controls.paused()) {
+        const float look =
+            std::clamp(static_cast<float>(elapsed), 0.F, .1F) * settings.stickLookRate() * scale;
+        controls.pending.yawDelta += controls.pad->axis(SDL_GAMEPAD_AXIS_RIGHTX) * look;
+        controls.pending.pitchDelta -=
+            controls.pad->axis(SDL_GAMEPAD_AXIS_RIGHTY) * (settings.invertY ? -look : look);
+    }
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_WHEEL ||
+            event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_MOTION)
+            controls.usingPad = false;
+        if (controls.pad) {
+            if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+                controls.pad->owns(event.gaxis.which) && std::abs(int(event.gaxis.value)) > 7000)
+                controls.usingPad = true;
+            if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
+                controls.usingPad = false;
+            const bool edge = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            if (edge && controls.pad->owns(event.gbutton.which) && !controls.menu.panel()) {
+                const bool paused = controls.paused();
+                controls.controller(static_cast<SDL_GamepadButton>(event.gbutton.button), game,
+                                    sound);
+                if (window && paused != controls.paused())
+                    SDL_SetWindowRelativeMouseMode(window, !controls.paused());
+                if (!paused && controls.paused())
+                    sound.step(game, true);
+                continue;
+            }
+            controls.pad->translate(event, true, true);
+        }
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && controls.menu.bindings.active)
+            controls.menu.bindings.event(event, renderer, prefs.current.keyBindings);
+        if (!controls.paused() && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+            (event.key.scancode == SDL_SCANCODE_F6 || event.key.scancode == SDL_SCANCODE_F7)) {
+            controls.menu.trace_key(event.key.scancode);
+            continue;
+        }
+        if (!controls.paused() && event.type == SDL_EVENT_KEY_DOWN &&
+            event.key.scancode == SDL_SCANCODE_F3 && !event.key.repeat) {
+            controls.diagnostics = !controls.diagnostics;
+            continue;
+        }
+        if (lab && lab->event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
+            continue;
+        const bool wasSelecting = controls.paused();
+        if (controls.menu.panel() && event.type != SDL_EVENT_QUIT &&
+            event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+            event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
+            const auto before = prefs.current;
+            controls.menu.event(event, renderer, prefs);
+            auto &currentSettings = prefs.current.settings;
+            if (before.settings.antialiasing != currentSettings.antialiasing) {
+                try {
+                    renderer.set_antialiasing(currentSettings.antialiasing);
+                } catch (const std::exception &error) {
+                    std::cerr << error.what() << '\n';
+                    currentSettings.antialiasing = before.settings.antialiasing;
+                }
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                prefs.persist_changes(before);
+                controls.menu.bindings.refresh(currentSettings);
+                apply_view_settings(game, sound, prefs.current);
+                sound.step(game, true);
+            }
+            if (controls.menu.startTraining) {
+                controls.menu.startTraining = false;
+                game.start_gauntlet();
+                sound.new_run();
+                controls.clear();
+            }
+            if (controls.menu.quit)
+                controls.running = false;
+        } else
+            switch (event.type) {
+            case SDL_EVENT_QUIT:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                controls.running = false;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                if (!controls.paused())
+                    controls.menu.open(Screen::pause);
+                controls.clear();
+                break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
+                if (!event.key.repeat)
+                    controls.physical(event.key.scancode, event.type == SDL_EVENT_KEY_DOWN, game,
+                                      sound);
+                break;
+            case SDL_EVENT_MOUSE_MOTION:
+                if (!controls.paused() && (!window || SDL_GetWindowRelativeMouseMode(window))) {
+                    controls.pending.yawDelta += event.motion.xrel * sensitivity;
+                    controls.pending.pitchDelta -=
+                        event.motion.yrel *
+                        (prefs.current.settings.invertY ? -sensitivity : sensitivity);
+                }
+                break;
+            case SDL_EVENT_MOUSE_WHEEL: {
+                const auto y = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y
+                                                                               : event.wheel.y;
+                controls.cycle_equipment(game.player(), (y < 0.F) - (y > 0.F));
+                break;
+            }
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (!controls.paused() &&
+                    event.button.button ==
+                        (settings.cavernWarriorLeftHanded ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT))
+                    controls.trigger(event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+                if (!controls.paused() &&
+                    event.button.button ==
+                        (settings.cavernWarriorLeftHanded ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT))
+                    controls.focusing = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                break;
+            default:
+                break;
+            }
+        if (wasSelecting != controls.paused()) {
+            if (window)
+                SDL_SetWindowRelativeMouseMode(window, !controls.paused());
+            if (controls.paused())
+                sound.step(game, true);
+        }
+    }
+}
+} // namespace bittitan

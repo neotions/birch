@@ -114,4 +114,16 @@ void BasinHost::check_snapshot(Arena &arena) {
     client.apply(host.snapshot(owner));
     if (v.player().incoming.front().tick)
         throw std::runtime_error("Expired incoming fire in late snapshot");
+    auto &other = g.squad_.at(2).player;
+    other.feet = v.player().feet + Vec3{6, 0, 0};
+    other.muzzleFlash = 5;
+    ++g.tick_;
+    client.apply(host.snapshot(owner));
+    if (!v.sounds().incoming || v.sounds().hostilePort != other.feet)
+        throw std::runtime_error("Nearby gunfire silent on observer");
+    --other.muzzleFlash;
+    ++g.tick_;
+    client.apply(host.snapshot(owner));
+    if (v.sounds().incoming)
+        throw std::runtime_error("Repeated remote gunfire from a single shot");
 }

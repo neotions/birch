@@ -242,7 +242,7 @@ class PauseMenu {
     enum class Request { none, host, join, discord, leave, copy };
     Request request{};
     bool downtown{}, locked{};
-    int preview{-1}, submit{-1};
+    int preview{-1}, submit{-1}, titanPoints{};
     Loadout kit{};
     birch::identity::ServerStatus downtownServer;
     static constexpr std::array mainGuns{0, 1, 2, 3, 4, heavyARSlot};
@@ -384,7 +384,7 @@ class PauseMenu {
                 if (focus == 3 && (enter || click))
                     open(Screen::pause);
             } else if (enter || click) {
-                if (focus == 5 && locked)
+                if ((focus != 6 && titanPoints < DominationMatch::cost) || (focus == 5 && locked))
                     return;
                 preview = focus == 6 ? -1 : int(vehicles[focus]);
                 open(Screen::play);
@@ -497,10 +497,13 @@ class PauseMenu {
             return;
         }
         if (page == Screen::titan) {
-            stock::menu_panel(ui, menu, "Titan ready", "20 points    /    Choose your deployment");
+            const bool ready = titanPoints == DominationMatch::cost;
+            stock::menu_panel(ui, menu, ready ? "Titan ready" : "Titan",
+                              std::to_string(titanPoints) + " / 20" +
+                                  (ready ? "    /    Choose your deployment" : ""));
             for (int i = 0; i < 6; ++i)
                 stock::menu_row(ui, menu, i, frame(vehicles[i]).name, {},
-                                i == 5   ? (locked ? "In service" : "Auto orbit")
+                                !ready ? "" : i == 5   ? (locked ? "In service" : "Auto orbit")
                                 : i == 4 ? "Air launch"
                                          : "Target drop",
                                 {}, focus == i);

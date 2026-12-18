@@ -1,3 +1,26 @@
+void check_pilot_timing(Arena &arena) {
+    Game sim(arena);
+    sim.restart(Chassis::pilot);
+    sim.match_ = {};
+    sim.spawn_actor(1, Chassis::pilot, {-35, .12F, 0});
+    sim.spawn_actor(2, Chassis::pilot, {-15, .12F, 0});
+    sim.tick_ = 11; // Pilot 1 searches on this tick.
+    for (int age = 0; age <= 90; ++age, ++sim.tick_) {
+        const auto in = sim.bot_input(1);
+        if (!in.focus || in.fire != ((age >= 42 && age < 57) || age == 90))
+            throw std::runtime_error("pilot reaction or burst timing");
+    }
+    sim.spawn_actor(2, Chassis::pilot, {-15, .12F, 0});
+    if (sim.bot_input(1).focus)
+        throw std::runtime_error("new occupant inherited stale tracking");
+    while ((sim.tick_ + 1) % 12)
+        ++sim.tick_;
+    const auto fresh = sim.bot_input(1);
+    if (!fresh.focus || fresh.fire)
+        throw std::runtime_error("new target skipped reaction delay");
+    std::cout << "PASS AI pilot reaction, burst, pause and reacquisition\n";
+}
+
 void check_domination() {
     const auto check = [](bool ok, const char *what) {
         if (!ok)
@@ -13,6 +36,7 @@ void check_domination() {
         f.step(0, 10);
     check(f.owner == 1, "walker flip");
     BasinHost host("127.0.0.1", 0, HarborTime::day, true);
+    check_pilot_timing(host.arena_);
     {
         // Isolate two actors on the park crossing. Tick 11 is a scheduled
         // search for both pilot 1 and grunt 25, who spawn facing east.
@@ -74,26 +98,14 @@ void check_domination() {
         sim.squad_.at(2).player.feet.z = 28;
         check(!sim.bot_input(1).focus, "bot tracked through cover between searches");
 
-        duel(0, 20);
-        for (int age = 0; age <= 63; ++age, ++sim.tick_) {
-            const auto in = sim.bot_input(1);
-            check(in.focus && in.fire == ((age >= 21 && age < 45) || age == 63),
-                  "pilot reaction or burst timing");
-        }
-        sim.spawn_actor(2, Chassis::pilot, {-15, .12F, 0});
-        check(!sim.bot_input(1).focus, "new occupant inherited stale tracking");
-        while ((sim.tick_ + 1) % 12)
-            ++sim.tick_;
-        const auto fresh = sim.bot_input(1);
-        check(fresh.focus && !fresh.fire, "new target skipped reaction delay");
-        std::cout << "PASS ground vision, rear hits, cover, primary ranges and burst timing\n";
+        std::cout << "PASS ground vision, rear hits, cover and primary ranges\n";
 
         // Replay first shots with identical aim phases. Hold the shooter still
         // and move the victim with the pilot motor. Count actual damage, including
         // a sniper round's travel beyond the first 60 metres.
         const auto firstHits = [&](int weapon, float distance, bool strafe) {
             int hits = 0;
-            const int delay = weapon == 2 ? 39 : 21;
+            const int delay = weapon == 2 ? 60 : 42;
             for (int trial = 0; trial < 48; ++trial) {
                 duel(weapon, distance);
                 sim.tick_ += 12 * trial;

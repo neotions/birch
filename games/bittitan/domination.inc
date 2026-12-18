@@ -118,6 +118,10 @@ void Game::grant_points(int id, int victim, int value) {
     if (Match::grunt(id))
         return;
     auto &s = match_.roster[Match::owner(id)];
+    // Match points belong to the seat, even when the pilot changes bodies.
+    s.points += value;
+    std::move_backward(s.awards.begin(), s.awards.end() - 1, s.awards.end());
+    s.awards.front() = {value, tick_};
     if (victim)
         ++s.kills;
     else
@@ -149,10 +153,6 @@ void Game::capture_flags() {
             for (int id = 1; id <= 12; ++id)
                 if (present[id] && Match::team(id) == f.owner) {
                     grant_points(id, 0, 5);
-                    auto &slot = squad_.at(id);
-                    exchange(slot);
-                    award(5);
-                    exchange(slot);
                 }
     }
     if (match_.elapsed % 300 == 0)
@@ -247,6 +247,14 @@ bool Game::dismount(int id, bool eject) {
     const auto seq = slot.sequence;
     const auto yaw = p.yaw;
     if (eject) {
+        // Critical vehicles already paid out on the disabling hit. A voluntary
+        // bailout under fire must not deny the last attacker the vehicle kill.
+        if (!p.critical && p.lastAttacker.generation && tick_ - p.attackedAt <= 5 * 60)
+            for (const auto &[actor, attacker] : squad_)
+                if (attacker.entity == p.lastAttacker) {
+                    grant_points(int(actor), id, 10);
+                    break;
+                }
         titan_death(p.feet, p.yaw, p.chassis, false, slot.entity);
         entities_.destroy(slot.entity);
         rider.motor->add_impulse({0, 23, 0});
@@ -333,7 +341,7 @@ void Game::step_control(int id) {
         if (in.weapon != seat.current.primary && in.weapon != seat.current.anti)
             in.weapon = -1;
         if (deploy >= 0 && deploy < deploymentCount && deploy != int(Chassis::pilot) &&
-            !seat.owns() && seat.meter == Match::cost) {
+            seat.can_call()) {
             const auto type = Chassis(deploy);
             if (type == Chassis::goliath && !match_.available(Match::team(id))) {
                 seat.rejected = 90;
@@ -389,17 +397,17 @@ struct PilotEngagement {
 constexpr PilotEngagement pilot_engagement(int weapon) {
     switch (weapon) {
     case 1: // SMG
-        return {35.F, 21, true};
+        return {35.F, 42, true};
     case 2: // Sniper
-        return {80.F, 39, false};
+        return {80.F, 60, false};
     case 4: // DMR
-        return {65.F, 21, false};
+        return {65.F, 42, false};
     case 0: // AR
     case 3: // LMG
     case heavyARSlot:
-        return {55.F, 21, true};
+        return {55.F, 42, true};
     default: // Leave the trigger held for the Charge Rifle's full wind-up.
-        return {135.F, 21, false};
+        return {135.F, 42, false};
     }
 }
 
@@ -565,7 +573,7 @@ Input Game::bot_input(int id) {
             auto &target = targets_[id];
             const int age = tick_ - target.acquired;
             aim = target.track(center, age) - eye;
-            constexpr int burstTicks = 24, pauseTicks = 18;
+            constexpr int burstTicks = 15, pauseTicks = 33;
             const int firing = age - tuning.reactionTicks;
             trigger = firing >= 0 &&
                       (!tuning.automatic || firing % (burstTicks + pauseTicks) < burstTicks);
@@ -590,7 +598,7 @@ Input Game::bot_input(int id) {
     if (aimingPilot) {
         // Smooth angular error in radians. Vary it by seat and simulation time
         // so pilots don't all miss in the same direction on the same tick.
-        const float error = std::lerp(.003F, .016F, std::min(1.F, length(aim) / 80.F));
+        const float error = std::lerp(.007F, .028F, std::min(1.F, length(aim) / 80.F));
         const float phase = tick_ * .11F + id * 2.4F;
         yaw += error * (.6F * std::sin(phase) + .4F * std::sin(phase * 1.73F));
         pitch += error * .7F * std::cos(phase * .83F);

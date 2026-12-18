@@ -3,9 +3,11 @@
 #include "game.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <numbers>
+#include <thread>
 
 namespace bittitan {
 using birch::SoundCue;
@@ -257,18 +259,64 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
 }
 } // namespace
 Sound::Sound(const std::filesystem::path &assets, bool playback)
-    : mixer_(assets, ambience(), assets / "confirm.wav",
+    : playback_(playback), mixer_(assets, ambience(), assets / "confirm.wav",
              std::array{birch::AudioActionAsset{pilotHit, assets / "pilot-hit.wav"},
                         birch::AudioActionAsset{pilotKill, assets / "pilot-kill.wav"}},
              {}, clips(assets)) {
-    if (playback) {
-        device_ = birch::open_audio_device(mixer_);
-        if (!device_)
-            std::cerr << "Audio output unavailable. Continuing silently.\n";
+    ensure_output();
+}
+
+bool Sound::ensure_output() {
+    if (!playback_)
+        return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (now < nextCheck_)
+        return bool(device_);
+    nextCheck_ = now + std::chrono::seconds(2);
+    const auto count = mixer_.diagnostics().callbacks;
+    if (device_ && count != callbacks_) {
+        callbacks_ = count;
+        return true;
     }
+    // A disconnected endpoint can stop consuming PCM without destroying
+    // the device. Join its callback before reopening the current default.
+    device_.reset();
+    callbacks_ = mixer_.diagnostics().callbacks;
+    device_ = birch::open_audio_device(mixer_);
+    if (!device_)
+        std::cerr << "Audio output unavailable. Retrying.\n";
+    return bool(device_);
+}
+
+bool Sound::check_output() {
+    if (!device_)
+        return false;
+    const auto format = device_->device_format();
+    std::cout << "Playback " << device_->driver() << " " << format.rate << " Hz, "
+              << format.channels << " channels\n";
+    // Exercise the same pilot and device callback as live play. Never call
+    // render from this thread while the device owns the mixer.
+    Arena arena;
+    Game game(arena, Chassis::pilot);
+    levels.master = std::min(levels.master, .12F);
+    // Simulate a lost endpoint and let the gameplay path recover it.
+    device_.reset();
+    nextCheck_ = {};
+    const auto before = mixer_.diagnostics();
+    for (int tick = 0; tick < 45; ++tick) {
+        game.step({.fire = tick == 8});
+        step(game);
+        std::this_thread::sleep_for(std::chrono::milliseconds(17));
+    }
+    const auto after = mixer_.diagnostics();
+    std::cout << "Audio callbacks " << after.callbacks - before.callbacks << ", mixed events "
+              << after.mixedEvents - before.mixedEvents << ", dropped " << after.voiceDrops << '\n';
+    return after.callbacks > before.callbacks && after.mixedEvents > before.mixedEvents;
 }
 
 void Sound::step(const Game &game, bool paused) {
+    if (!ensure_output())
+        return;
     const auto tick = static_cast<std::uint64_t>(game.tick());
     const auto &p = game.player();
     birch::SoundSnapshot snapshot{.session = session_,

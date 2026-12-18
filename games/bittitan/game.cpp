@@ -736,13 +736,15 @@ void Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool direc
         return;
     player_.hits.confirm(tick_, *result);
     sounds_.hit = true;
+    if (domination() && slot.player.chassis == Chassis::goliath) {
+        slot.player.lastAttacker = source;
+        slot.player.attackedAt = tick_;
+    }
     if (domination() && !previousCritical && (slot.player.armor <= 0 || slot.player.critical)) {
         const int value = DominationMatch::grunt(slot.player.actor) ? 1
                           : slot.player.chassis == Chassis::pilot   ? 5
                                                                     : 10;
         grant_points(player_.actor, slot.player.actor, value);
-        if (!DominationMatch::grunt(player_.actor))
-            award(value);
     }
     if (slot.player.armor <= 0) {
         if (!domination())
