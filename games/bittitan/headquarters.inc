@@ -1,4 +1,4 @@
-// North Citadel. Positions here are architectural coordinates. scale_downtown
+// Central station. Positions here are architectural coordinates. scale_downtown
 // projects all horizontal dimensions once, for the render mesh and physics alike.
 namespace office {
 using namespace city_layout::hq;
@@ -80,65 +80,51 @@ void landing(Block &b, float s, float y) {
             b.bar({s * (38.3F + j * .82F), y + .092F, center + f * 1.37F},
                   {s * (38.86F + j * .82F), y + .092F, center}, .1F, stripe);
     b.box(s * 33.65F, y, center, .88F, 2.45F, 5.5F, teal, true);
-    for (int j = -4; j <= 4; ++j)
+    b.box(s * 33.65F, y + 2.4F, center, 1.08F, .09F, 5.6F, brass);
+    b.box(s * 33.14F, y + .08F, center, .16F, 2.3F, 5.54F, slate);
+    for (int j = -4; j <= 4; ++j) {
         b.box(s * 34.13F, y + .12F, center + j * .56F, .1F, 2.23F, .16F, bronze);
-    lettering(b, {s * 41.56F, y + 3.91F, center}, -east * s, "LIFT", .205F, pearl);
+        b.box(s * 33.F, y + .15F, center + j * .57F, .13F, 2.13F, .3F, j % 3 ? oak : teal);
+    }
+    for (float f : {-1.F, 1.F})
+        b.box(s * 33.65F, y + .12F, center + f * 2.78F, .8F, 2.12F, .08F, stripe);
+    lettering(b, {s * 41.56F, y + 4.19F, center}, -east * s, "LIFT", .19F, pearl);
 }
 
+// The station concourse doubles as the lobby. Keep the flag on the open
+// central floor, with a pair of paths around each protected lift landing.
 void reception(Block &b) {
     constexpr float y = ground;
-    b.plane(0, y + .027F, center, 84, 22, slate);
-    for (int i = -10; i <= 10; ++i)
-        for (int j = -2; j <= 2; ++j)
-            b.plane(i * 3.98F, y + .047F, center + j * 4.32F, 3.93F, 4.27F,
-                    std::abs(i) <= 1 ? linen
-                    : (i + j) % 2    ? tint(stone, 1.12F)
-                                     : stone);
-    // Retain the through route to the back street and both sides of the archive.
+    b.plane(0, y + .014F, center, 92, 32, slate);
+    for (int i = -11; i <= 11; ++i)
+        for (int j = -4; j <= 4; ++j) {
+            const float x = i * 4.F, at = j * 3.55F;
+            const auto tile = (std::abs(j) < 2 || std::abs(i) < 2) ? linen
+                              : (i + j) % 2                        ? Color{.43F, .48F, .52F}
+                                                                   : Color{.38F, .42F, .46F};
+            // The car carries its own floor across the sill.
+            if (std::abs(i) < 11 || std::abs(j) > 1)
+                b.plane(x, y + .035F, at, 3.94F, 3.49F, tile);
+        }
     for (float s : {-1.F, 1.F}) {
+        const auto stripe = s < 0 ? amber : mint;
         landing(b, s, y);
-        desk(b, s * 10, y, center - 2, 8, 1);
-        lounge(b, s * 22, y, center + .5F, s < 0 ? linen : teal);
-        planter_bench(b, s * 18, y, center + 6.3F, 7, s < 0 ? 117 : 180, true);
         for (float f : {-1.F, 1.F}) {
-            const float at = center + f * 11;
-            b.box(s * 23, y, at, 38, .55F, .52F, slate, true);
-            b.box(s * 23, y + 8.92F, at, 38, 1.08F, .52F, slate, true);
-            for (int j = 0; j <= 8; ++j) {
-                const float x = s * (4.25F + j * 4.68F);
-                b.box(x, y + .55F, at, .34F, 8.37F, .61F, bronze, true);
-            }
-            b.box(s * 23, y + 4.7F, at, 38, .21F, .55F, bronze, true);
-            b.box(s * 41.8F, y + 3.8F, center + f * 7.5F, .4F, 6.2F, 7, slate, true);
-            b.box(s * 41.8F, y, center + f * 10.36F, .4F, 3.8F, 1.28F, porcelain, true);
-            b.box(s * 4, y, at, 1, 10, 1.3F, porcelain, true);
-            b.box(s * 4, y, at + f * .69F, .26F, 9.92F, .1F, brass);
+            // The aisles in front of the counters line up with the ramp
+            // approaches. Keep the existing benches and four stair mouths.
+            desk(b, s * 29.8F, y, f * 12.25F, 7, -f);
+            planter_bench(b, s * 9.6F, y, f * 12.3F, 6.4F, unsigned(54 + s * 4 + f), true);
+            for (int j = 0; j < 5; ++j)
+                b.plane(s * (32 + 1.97F * j), y + .061F, f * 5.86F, 1.66F, .32F, stripe);
+            // Bronze fins and light strips on both sides of the lift portals.
+            for (int i = 0; i < 7; ++i)
+                b.box(s * 41.8F, y + 4.8F, f * (4.4F + i * .93F), .34F, 5.2F, .29F,
+                      i % 3 ? bronze : stripe);
+            b.box(s * 41.8F, y + 4.62F, f * 7.39F, .44F, .18F, 6.78F, slate);
+            b.box(s * 41.8F, y + 4.54F, f * 7.39F, .38F, .08F, 6.69F, stripe);
+            for (int i = 0; i < 5; ++i)
+                b.box(s * (13.F + i * 3.9F), y + 9.44F, f * 9.F, .21F, .56F, 15.93F, oak);
         }
-        // Open-way security gates, accented by brass kick plates.
-        for (int j = 0; j < 3; ++j) {
-            const float x = s * (4.4F + j * 2.5F);
-            b.box(x, y, center + 6, .74F, 1.1F, 2.28F, iron, true);
-            b.box(x, y + 1.1F, center + 6, .84F, .11F, 2.32F, porcelain);
-            b.box(x, y + 1.21F, center + 6.64F, .49F, .04F, .57F, mint);
-        }
-        for (int j = 0; j < 6; ++j)
-            b.box(s * (7.5F + j * 4.55F), y + 9.54F, center, .25F, .46F, 20.9F, brass);
-    }
-    for (float f : {-1.F, 1.F}) {
-        b.box(0, y + 5.8F, center + f * 11, 8, 4.2F, .52F, slate, true);
-        b.box(0, y + 5.45F, center + f * 13, 23, .35F, 5, bronze, true);
-        b.box(0, y + 5.8F, center + f * 13, 22, .21F, 5, iron, true);
-        for (int j = -4; j <= 4; ++j)
-            b.box(j * 2.4F, y + 5.32F, center + f * 13, .16F, .13F, 4.83F, linen);
-    }
-    // Split mezzanines leave the central doorway open through both floors.
-    for (float s : {-1.F, 1.F}) {
-        b.box(s * 22.2F, y + 4.65F, center - 8.3F, 33.6F, .35F, 4.6F, iron, true);
-        b.box(s * 15.8F, y + 5, center - 6.32F, 20.8F, 1.03F, .48F, teal, true);
-        b.box(s * 15.8F, y + 6.03F, center - 6.32F, 20.8F, .1F, .52F, brass);
-        const float x = s * stairX;
-        ramp_z(b, x - 2.5F, x + 2.5F, center - 6, center + 8, y + 5, y, y, stone, true);
-        stair_treads(b, x, center - 6, center + 8, y + 5, y, 5, brass);
     }
     // Suspended light rings above the polished central aisle.
     for (int j = 0; j < 3; ++j) {
@@ -249,8 +235,8 @@ void helipad(Block &b) {
         for (int i = -6; i <= 6; ++i)
             b.plane(s * 17, y + .054F, center + i * 2.4F, .35F, 1.44F, brass);
         for (float t : {-1.F, 1.F}) {
-            b.box(s * 25, y, center + t * 17.6F, 49, .84F, .76F, iron, true);
-            b.box(s * 25, y + .84F, center + t * 17.6F, 49, .1F, .76F, bronze);
+            b.box(s * 21, y, center + t * 17.6F, 42, .84F, .76F, iron, true);
+            b.box(s * 21, y + .84F, center + t * 17.6F, 42, .1F, .76F, bronze);
             b.box(s * 24.8F, y, center + t * 5.F, 1, 1.25F, 9, porcelain, true);
             b.box(s * 24.8F, y + 1.25F, center + t * 5.F, 1, .13F, 9, amber);
             const float x = s * 20.7F, v = center + t * 7;
@@ -281,11 +267,13 @@ void helipad(Block &b) {
 // The office bands step back in groups. A dark vertical slot and bronze
 // sunshades separate the two banks of blue curtain wall.
 void tower(Block &b) {
-    b.box(0, 30, center, 84, 1, 25, porcelain, true);
-    b.box(0, 31, center, 82, 132, 18, slate, true);
+    constexpr float base = ground + 11.F;
+    // The canopy carries the tower. Stop short of both station roof parapets.
+    b.box(0, base - 1, center, 84, 1, 35.2F, porcelain, true);
+    b.box(0, base, center, 82, 132, 18, slate, true);
     constexpr Color blue{.19F, .45F, .65F};
     for (int tier = 0; tier < 4; ++tier) {
-        const float y = 31.F + 33.F * tier;
+        const float y = base + 33.F * tier;
         for (float s : {-1.F, 1.F}) {
             const float deep = 15.5F - tier * 1.45F + (s > 0 ? .95F : 0.F);
             const float x = s * 20, w = 34.F;
@@ -334,10 +322,10 @@ void tower(Block &b) {
     }
     for (float s : {-1.F, 1.F}) {
         for (int i = -2; i <= 2; ++i)
-            b.box(i, 31, center + 9.45F * s, .37F, 132, .82F, i % 2 ? bronze : teal);
+            b.box(float(i), base, center + 9.45F * s, .37F, 132, .82F, i % 2 ? bronze : teal);
         // Exposed guide rails flank a transparent shaft. Keep all cross
         // members outside the swept volume of the car.
-        b.box(s * 41.45F, 30, center, 1.1F, 133, 8, slate, true);
+        b.box(s * 41.45F, base - 1, center, 1.1F, 133, 8, slate, true);
         for (float t : {-1.F, 1.F}) {
             for (float x : {42.14F, 49.85F})
                 b.box(s * x, ground, center + t * 4, .39F, 150, .41F, pearl, true);
@@ -350,17 +338,63 @@ void tower(Block &b) {
         b.box(s * shaft, rooftop - .7F, center, 8, .7F, 8.4F, porcelain, true);
         for (int i = 1; i <= 11; ++i)
             b.box(s * 50.08F, ground + 12 * i, center, .19F, .2F, 8.3F, iron);
-        b.box(s * shaft, ground, center, 8, .03F, 8, iron);
+        // The outer half projects beyond the deck, above the subway approach.
+        b.box(s * (shaft + 2), ground - 1.1F, center, 4, 1.1F, 8, iron, true);
         // Long bronze ribs give the underside a warm soffit.
         for (int j = 0; j < 7; ++j) {
-            b.box(s * 21, 162.76F, center + 10.F + j * 1.2F, 42, .24F, .28F, bronze);
-            b.box(s * 21, 162.76F, center - 10.F - j * 1.2F, 42, .24F, .28F, bronze);
+            b.box(s * 21, executive - 1.24F, center + 10.F + j * 1.2F, 42, .24F, .28F, bronze);
+            b.box(s * 21, executive - 1.24F, center - 10.F - j * 1.2F, 42, .24F, .28F, bronze);
         }
     }
+}
+// The two lower plazas frame the station ramps. Stay outside the central
+// carriageway, the four subway stairs and the tier change to the north.
+void forecourts(Block &b) {
+    constexpr float y = ground - 2.F;
+    constexpr Color water{.105F, .56F, .66F};
+    for (float f : {-1.F, 1.F})
+        for (float s : {-1.F, 1.F}) {
+            const float x = s * 25.F, at = f * 45.F;
+            // Follow the grade of both pairs of station ramps.
+            const auto paint = [&](Vec3 top, Vec3 foot, Color light) {
+                b.bar(top, foot, .23F, slate);
+                for (int i = 0; i < 6; ++i) {
+                    const auto step = (foot - top) / 6.F;
+                    const auto start = top + step * float(i) + up * .075F;
+                    b.bar(start, start + step * .77F, .15F, light);
+                }
+            };
+            paint({s * 10.9F, ground, f * 38}, {s * 10.9F, y, f * 52}, f > 0 ? amber : mint);
+            for (float t : {-1.F, 1.F}) {
+                const float lane = f * 27.F + t * 7.52F;
+                paint({s * 46, ground, lane}, {s * 64, y, lane}, s > 0 ? mint : amber);
+            }
+            b.plane(s * 30.F, y + .014F, f * 46.F, 33.8F, 15.76F, slate);
+            for (int i = 0; i < 8; ++i)
+                for (int j = 0; j < 4; ++j)
+                    b.plane(s * (15.36F + 4.18F * i), y + .035F, f * (40.2F + 3.87F * j), 4.1F,
+                            3.79F, j == 3 ? linen : stone);
+            planter_bench(b, s * 40.F, y, at, 8, unsigned(43 + 6 * f + s), true);
+            b.box(x, y, at, 18, .32F, 6, walnut, true);
+            b.plane(x, y + .34F, at, 17.4F, 5.45F, water);
+            for (int i = -8; i <= 8; ++i)
+                b.plane(x + i, y + .358F, at - 2.1F + float(hash(i + 19) % 14) * .33F, .79F, .09F,
+                        ice);
+            b.box(x, y + .32F, at, 6.4F, .84F, 3.5F, slate, true);
+            // A folded metal sculpture rises out of each pool.
+            for (int i = -1; i <= 1; ++i) {
+                const float v = at + i * .9F;
+                const Color ribbon = i ? bronze : brass;
+                b.bar({x - 2 * s, y + 1.16F, v}, {x + 2 * s, y + 4.7F, v}, .78F, ribbon, true);
+                b.bar({x + 2 * s, y + 4.7F, v}, {x - s, y + 7.3F, v}, .78F, ribbon, true);
+                b.bar({x - s, y + 7.3F, v}, {x + 2 * s, y + 9.65F, v}, .78F, ribbon, true);
+            }
+        }
 }
 } // namespace office
 
 void headquarters(Block &b) {
+    office::forecourts(b);
     office::reception(b);
     office::tower(b);
     office::boardroom(b);
@@ -377,87 +411,11 @@ void headquarters_glass(Block &b) {
     };
     for (float s : {-1.F, 1.F}) {
         pane({s * 50.F, ground, center}, east * s, 8, 149.3F);
-        for (float t : {-1.F, 1.F}) {
+        for (float t : {-1.F, 1.F})
             pane({s * shaft, ground, center + t * 4}, north * t, 8, 149.3F);
-            pane({s * 23, ground + .55F, center + t * 11}, north * t, 38, 8.37F);
-        }
         pane({s * 33, executive + 1.2F, center - 17.75F}, -north, 18, 4.1F);
         pane({0, executive + .29F, center - 1 + s * 6.4F}, north * s, 23.6F, 4.46F);
     }
     pane({0, executive, center + 11.65F}, north, 48, 5.3F);
     pane({0, executive, center - 17.75F}, -north, 48, 5.3F);
-}
-
-// Pigmented paving, timber canopies and garden edges follow the original
-// gallery footprints. Leave the collision and drop lanes across B intact.
-void citadel_landscape(Block &b, float z) {
-    using namespace office;
-    constexpr Color water{.105F, .56F, .66F};
-    b.plane(0, 20.009F, z, 126, 104, slate);
-    for (int i = -9; i <= 9; ++i)
-        for (int j = -7; j <= 7; ++j) {
-            const float x = 6.52F * i, at = z + j * 6.48F;
-            if (at < center + 11)
-                continue;
-            const Color finish = (std::abs(i) <= 1 || std::abs(j) <= 1) ? linen
-                                 : (i + j) % 2                          ? Color{.39F, .445F, .46F}
-                                                                        : Color{.43F, .47F, .5F};
-            b.plane(x, 20.016F, at, 6.45F, 6.41F, finish);
-        }
-    for (float s : {-1.F, 1.F}) {
-        const auto accent = s < 0 ? amber : mint;
-        // Long, shallow reflecting pools flank the avenue. A folded ribbon
-        // stands in each pool above its structural plinth.
-        const float x = s * 36.F;
-        b.box(x, 20, z + 31.8F, 28, .32F, 6, walnut, true);
-        b.plane(x, 20.34F, z + 31.8F, 27.4F, 5.45F, water);
-        for (int i = -12; i <= 12; ++i) {
-            const float v = float(hash(i + 19) % 14) * .33F;
-            b.plane(x + i, 20.358F, z + 29.65F + v, .79F, .09F, ice);
-        }
-        b.box(x, 20.32F, z + 31.8F, 6.4F, .84F, 3.5F, slate, true);
-        for (int i = 0; i < 3; ++i) {
-            const float at = z + 30.9F + i * .9F;
-            const Color ribbon = i == 1 ? brass : bronze;
-            b.bar({x - 2 * s, 21.16F, at}, {x + 2 * s, 24.7F, at}, .78F, ribbon, true);
-            b.bar({x + 2 * s, 24.7F, at}, {x - s, 27.3F, at}, .78F, ribbon, true);
-            b.bar({x - s, 27.3F, at}, {x + 2 * s, 29.65F, at}, .78F, ribbon, true);
-        }
-        for (int j = 0; j < 3; ++j) {
-            const float u = s * (22.F + j * 13.F);
-            b.box(u, 20.14F, z + 40.54F, 9.88F, 2.05F, .13F, teal);
-            for (int k = -6; k <= 6; ++k)
-                b.box(u + k * .73F, 20.17F, z + 40.65F, .32F, 1.93F, .15F, oak);
-            b.box(u, 22.48F, z + 39, 9.5F, .21F, 2.56F, pine);
-            for (int k = -5; k <= 5; ++k)
-                b.box(u + k * .8F, 22.69F, z + 39, .78F, .32F + .12F * (k % 3), 2,
-                      k % 2 ? pine : jade);
-        }
-        for (float t : {-1.F, 1.F}) {
-            const float u = s * 40.F, v = z + t * 20;
-            // Coated glass solar collectors, white edge band, slatted soffit.
-            for (int j = -3; j <= 3; ++j)
-                for (int i = -1; i <= 1; ++i) {
-                    b.plane(u + j * 3.74F, 27.02F, v + i * 4.83F, 3.55F, 4.62F, glass);
-                    b.plane(u + j * 3.74F, 27.04F, v + i * 4.83F, .095F, 4.61F, teal);
-                }
-            b.box(u, 26.22F, v - t * 9.06F, 29.8F, .26F, .14F, accent);
-            for (int j = -9; j <= 9; ++j)
-                b.box(u + j * 1.16F, 25.79F, v, .34F, .21F, 17.7F, j % 4 ? oak : linen);
-            for (float end : {-1.F, 1.F}) {
-                b.box(u + end * 12.F, 20.1F, v - t * 5.1F, 1.86F, 5.77F, .14F, teal);
-                b.box(u + end * 12.F, 20.4F, v - t * 5.21F, .43F, 5.26F, .1F, accent);
-            }
-            for (int j = -8; j <= 8; ++j)
-                b.box(u + .84F * j, 20.1F, v + t * 6.15F, .47F, 3.43F, .13F, j % 4 ? oak : bronze);
-            for (int j = 0; j < 3; ++j)
-                b.box(u, 21.12F, v - t * (5.46F + j * .51F), 9.9F, .08F, .45F, oak);
-            planter_bench(b, s * 58.6F, 20, v - 2, 6.3F, unsigned(56 + s * 6 + t * 9), true);
-            const float px = s * 14;
-            planter_bench(b, px, 20, z + t * 24, 8.25F, unsigned(61 + t * 6 + s * 7), true);
-            for (int j = 0; j < 3; ++j)
-                b.box(s * 15.F, 20.38F + j * .63F, z + t * 13.94F, 6.8F, .13F, .14F,
-                      j == 1 ? accent : oak);
-        }
-    }
 }

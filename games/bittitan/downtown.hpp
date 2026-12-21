@@ -37,11 +37,11 @@ struct Lift {
     }
 };
 
-// B: world metres, except the explicitly unscaled building coordinates.
+// C: the two express cars flank the station concourse above the subway.
 namespace hq {
-inline constexpr float center = -346.F, shaft = 46.F;
+inline constexpr float center = 0.F, shaft = 46.F;
 inline constexpr float z = center * scale, carX = shaft * scale, door = carX - halfCab;
-inline constexpr float ground = 20.F, rooftop = ground + 150.F, executive = rooftop - 6.F;
+inline constexpr float ground = 6.F, rooftop = ground + 150.F, executive = rooftop - 6.F;
 inline constexpr float opening = 2.5F * scale;
 struct Car {
     static constexpr int slide = 12, transfer = 30, dwell = 168, travel = 8 * 60;
@@ -60,9 +60,12 @@ struct Car {
         return std::clamp(float(std::min(time, dwell - time)) / slide, 0.F, 1.F);
     }
 };
+inline bool at_station_lift(float at) {
+    return std::abs(at - z) <= halfCab;
+}
 inline bool in_shaft(float x, float y, float at, float radius) {
-    return y < rooftop - .1F && std::abs(std::abs(x) - carX) < halfCab + radius &&
-           std::abs(at - z) < halfCab + radius;
+    return y >= ground - .5F && y < rooftop - .1F &&
+           std::abs(std::abs(x) - carX) < halfCab + radius && std::abs(at - z) < halfCab + radius;
 }
 } // namespace hq
 } // namespace bittitan::city_layout

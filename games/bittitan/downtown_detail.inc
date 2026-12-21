@@ -64,9 +64,13 @@ void stair_treads(Block &b, float x, float z0, float z1, float a, float c, float
         b.plane(x, y + .008F, lip - downhill * .04F, width - .22F, .075F, edge);
         for (float s : {-1.F, 1.F}) {
             const float side = x + s * width * .5F;
-            const Vec3 corner{side, y, lip};
-            b.quad(corner, {side, y, lip - downhill * run}, {side, std::min(y0, y1), lip}, corner,
-                   iron, iron);
+            const Vec3 corner{side, y, lip}, normal = east * s;
+            Vec3 back{side, y, lip - downhill * run}, bottom{side, std::min(y0, y1), lip};
+            if (downhill == s)
+                std::swap(back, bottom);
+            b.draw->vertices.insert(
+                b.draw->vertices.end(),
+                {{corner, normal, iron}, {back, normal, iron}, {bottom, normal, iron}});
         }
     }
     for (float s : {-1.F, 1.F}) {
@@ -604,13 +608,12 @@ void avenue_trees(Block &b, float x, float y, float z, unsigned seed) {
         street_tree(b, x + s * 14.28F, y, z - s * 14.28F, hash(seed + (s > 0)));
 }
 
-// Structural frames, dropped lighting and exposed roof ribs on the existing canopies.
+// Structural frames and recessed station lighting under the office tower.
 void canopy(Block &b, float z, float y, float w, float d, float bottom, Color trim, Color light) {
     const int bays = int(w / 4.F);
     const float pitch = w / bays;
     for (int i = 0; i < bays; ++i) {
         const float x = (i + .5F) * pitch - .5F * w;
-        b.box(x, y + .55F, z, pitch - .23F, .13F, d - .66F, trim);
         b.box(x, y - .31F, z, .34F, .31F, d, iron);
         for (float s : {-1.F, 1.F}) {
             const float v = z + s * (d * .25F);
@@ -634,15 +637,15 @@ void canopy(Block &b, float z, float y, float w, float d, float bottom, Color tr
 }
 
 void station_canopy(Block &b) {
-    canopy(b, 0, 16.F, 56.F, 38.F, 6.F, solar, mint);
+    canopy(b, 0, 16.F, 84.F, 35.2F, 6.F, solar, mint);
     // The roof is approached along X. Carry the stepped ends down the four
     // existing pillars and leave the full central transit opening clear.
     for (float s : {-1.F, 1.F}) {
-        Facade rim{b, {s * 28.F, 16.F, 0}, east * s, 38.F};
-        rim.relief(0, -.48F, 37.8F, 1.12F, .28F, coal);
-        rim.relief(0, -.15F, 36.F, .26F, .32F, ice);
-        b.glow(rim.at(0, -.02F, .36F), rim.normal, 35.9F, .24F, ice);
         for (float t : {-1.F, 1.F}) {
+            Facade rim{b, {s * 42.F, 16.F, t * 10.9F}, east * s, 13.2F};
+            rim.relief(0, -.48F, 13.2F, 1.12F, .28F, coal);
+            rim.relief(0, -.15F, 12.8F, .26F, .32F, ice);
+            b.glow(rim.at(0, -.02F, .36F), rim.normal, 12.8F, .24F, ice);
             for (int i = 0; i < 4; ++i) {
                 const float y = 15.48F - i * .46F;
                 b.box(s * 25.64F, y - .46F, t * (13.F + i), 5.F, i == 0 ? .98F : .46F,
@@ -653,20 +656,6 @@ void station_canopy(Block &b) {
             b.box(x, 7.15F, z, 1.38F, 6.49F, .55F, solar);
             b.box(x, 8.F, z, 1.42F, 4.7F, .21F, mint);
             b.glow({x + s * .73F, 10.35F, z}, east * s, .21F, 4.7F, mint);
-        }
-        // Flush collector banks follow the existing canopy seams.
-        for (int i = 0; i <= 9; ++i) {
-            const float z = s * (1.9F + 1.75F * i);
-            b.box(0, 16.68F, z, 52.F - i * 1.5F, .04F, .12F, stone);
-        }
-    }
-    // Nested square light wells over the central concourse.
-    for (float span : {8.F, 13.F}) {
-        for (float s : {-1.F, 1.F}) {
-            b.box(s * span * .5F, 15.42F, 0, .84F, .58F, span + .84F, coal);
-            b.box(0, 15.42F, s * span * .5F, span - .84F, .58F, .84F, coal);
-            b.box(s * span * .5F, 15.35F, 0, .4F, .07F, span + .4F, ice);
-            b.box(0, 15.35F, s * span * .5F, span - .4F, .07F, .4F, ice);
         }
     }
 }
@@ -705,6 +694,24 @@ void station_detail(Block &b) {
         b.plane(0, -5.93F, s * 4.37F, 91.9F, .31F, light);
         for (float t : {-1.F, 1.F}) {
             stair_treads(b, t * 39.5F, s * 16.F, s * 34.F, -6.F, 6.F, 4.F, light);
+            // Keep the subway's narrow tread width clear. Mount both
+            // handrails and the recessed lighting on the shaft walls.
+            for (float side : {-1.F, 1.F}) {
+                const float px = t * 39.5F + side * 1.94F;
+                b.bar({px, -4.92F, s * 16}, {px, 7.08F, s * 34}, .12F, iron);
+                b.bar({px, -4.82F, s * 16}, {px, 7.18F, s * 34}, .08F, light);
+                for (int i = 0; i < 9; ++i) {
+                    const float h = -6.F + i * (12.F / 9.F), at = s * (17.F + i * 2.F);
+                    if (i < 7) {
+                        b.box(px + side * .03F, h + 1.92F, at, .1F, 4.9F - (h + 1.92F), 1.93F,
+                              i % 2 ? solar : glass);
+                        b.box(px - side * .035F, h + 2.14F, at, .07F, .13F, 1.41F, light);
+                    } else {
+                        b.box(px, h + .62F, at, .1F, 1.16F, .11F, iron);
+                    }
+                }
+                b.box(px, 6.F, s * 34, .1F, 1.17F, .1F, iron);
+            }
             // Slatted seats on the existing deck cover, with recessed plinths.
             const float u = t * 18.F, v = s * 11.F;
             b.box(u, 6.F, v, 5.29F, .48F, 1.31F, iron);

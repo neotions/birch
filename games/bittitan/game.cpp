@@ -2661,7 +2661,7 @@ bool Game::ride_lift() {
     using namespace city_layout;
     auto &p = player_;
     const float side = p.feet.x > 0 ? 1.F : -1.F;
-    const bool office = p.feet.z < 0;
+    const bool office = hq::at_station_lift(p.feet.z);
     const Lift canal(match_.elapsed, side);
     const hq::Car express(match_.elapsed, side);
     const int time = office ? express.time : canal.time;
@@ -2948,7 +2948,7 @@ void Game::advance_player(const Input &input) {
 
 void Game::perform_attacks(const Input &input) {
     if (player_.actionLockTick == tick_ || player_.targeting ||
-        (player_.ridingLift && player_.feet.z < 0))
+        (player_.ridingLift && city_layout::hq::at_station_lift(player_.feet.z)))
         return;
     if (player_.ion_core_active()) {
         if (player_.ion_laser_firing())

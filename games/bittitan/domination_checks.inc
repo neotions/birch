@@ -2,16 +2,18 @@ void check_pilot_timing(Arena &arena) {
     Game sim(arena);
     sim.restart(Chassis::pilot);
     sim.match_ = {};
-    const float y = arena.ground(-25.F, 0.F) + .12F;
-    sim.spawn_actor(1, Chassis::pilot, {-35, y, 0});
-    sim.spawn_actor(2, Chassis::pilot, {-15, y, 0});
+    // Keep the 20 m sightline on the station floor, clear of the west glass lift.
+    const float x = arena.downtown() ? Match::flag(2).x : -25.F;
+    const float y = arena.ground(x, 0.F) + .12F;
+    sim.spawn_actor(1, Chassis::pilot, {x - 10, y, 0});
+    sim.spawn_actor(2, Chassis::pilot, {x + 10, y, 0});
     sim.tick_ = 11; // Pilot 1 searches on this tick.
     for (int age = 0; age <= 90; ++age, ++sim.tick_) {
         const auto in = sim.bot_input(1);
         if (!in.focus || in.fire != ((age >= 42 && age < 57) || age == 90))
             throw std::runtime_error("pilot reaction or burst timing");
     }
-    sim.spawn_actor(2, Chassis::pilot, {-15, y, 0});
+    sim.spawn_actor(2, Chassis::pilot, {x + 10, y, 0});
     if (sim.bot_input(1).focus)
         throw std::runtime_error("new occupant inherited stale tracking");
     while ((sim.tick_ + 1) % 12)
@@ -237,6 +239,86 @@ void check_domination() {
             check(sim.match_.flags[3].progress == (y == deck ? 5 : 0), "tower capture height");
         }
         std::cout << "PASS Citadel lanes, 200 m canal tower cover, lifts and deck capture\n";
+        // Anchor the checks to the match objective, independently of the tower coordinates.
+        const auto c = Match::flag(2);
+        const auto pad = a.physics().raycast(c + Vec3{0, 210, 0}, {0, -170, 0});
+        check(pad && std::abs(pad->position.y - c.y - 150) < .02F, "headquarters roof over C");
+        check(!a.physics().raycast({0, 240, -346.F * scale}, {0, -160, 0}),
+              "headquarters left at B");
+        auto &pilot = sim.squad_.at(1).player;
+        for (float floor : {-6.F, c.y, hq::executive, hq::rooftop}) {
+            pilot.feet = {c.x, floor, c.z};
+            check(sim.in_capture_ring(pilot, 2) == (floor == c.y), "station capture level");
+        }
+        for (float side : {-1.F, 1.F}) {
+            // Check both approaches around the lobby partitions, then the
+            // route from each executive landing to the roof stairs.
+            const float approach = side * (hq::door - 1.3F);
+            const Vec3 arrival{side * (hq::door - padDepth - 1), hq::executive + 1, hq::z};
+            const Vec3 corner{arrival.x, arrival.y, hq::z + 9.5F};
+            const float stairs = side * 29 * scale;
+            const auto clear = [&](Vec3 from, Vec3 to) {
+                return !a.physics().sweep_sphere(from, to, .5F);
+            };
+            for (float flank : {-1.F, 1.F}) {
+                const Vec3 entry = c + Vec3{0, 1, flank * 6.4F * scale};
+                const Vec3 turn{approach, entry.y, entry.z};
+                check(clear(c + Vec3{0, 1, 0}, entry) && clear(entry, turn) &&
+                          clear(turn, {turn.x, turn.y, hq::z}),
+                      "blocked station lobby");
+                const float sx = side * 39.5F * scale;
+                check(clear({sx, -4.5F, flank * 16.F * scale}, {sx, 7.5F, flank * 34.F * scale}),
+                      "blocked subway stairs");
+            }
+            check(clear(arrival, corner) && clear(corner, {stairs, corner.y, corner.z}),
+                  "blocked executive landing");
+            const float x = side * hq::carX;
+            for (auto across : {Vec3{side * 6, 0, 0}, Vec3{0, 0, 6}, Vec3{0, 0, -6}})
+                check(a.physics().raycast({x, 90, hq::z}, across).has_value(),
+                      "unprotected glass lift");
+            sim.spawn_actor(1, Chassis::pilot, {approach, hq::ground + .1F, hq::z + side * .6F});
+            auto &rider = sim.squad_.at(1);
+            using Car = hq::Car;
+            sim.match_.elapsed = side > 0 ? 0 : Car::leg;
+            const auto step = [&](Input in) {
+                ++sim.match_.elapsed;
+                ++sim.tick_;
+                sim.exchange(rider);
+                sim.advance_player(in);
+                sim.exchange(rider);
+            };
+            for (bool up : {true, false}) {
+                const int start = sim.match_.elapsed / Car::leg * Car::leg;
+                while (sim.match_.elapsed < start + Car::leg + Car::exit) {
+                    step({});
+                    const int t = sim.match_.elapsed - start;
+                    if (t == Car::dwell + Car::travel / 2)
+                        check(rider.player.ridingLift &&
+                                  std::abs(rider.player.feet.y -
+                                           (hq::ground + hq::executive) * .5F) < .2F,
+                              "glass lift travel");
+                }
+                check(!rider.player.ridingLift &&
+                          std::abs(rider.player.feet.y - (up ? hq::executive : hq::ground)) < .2F &&
+                          std::abs(rider.player.feet.x) < hq::door - padDepth,
+                      "headquarters arrival");
+                if (up) {
+                    // Walk back onto the pad to request the return trip.
+                    rider.player.yaw = side * flight::halfPi;
+                    for (int i = 0; i < 60 && std::abs(rider.player.feet.x) < hq::door - 1.6F; ++i)
+                        step({.forward = 1.F});
+                }
+            }
+            sim.spawn_actor(1, Chassis::pilot, {stairs, hq::executive + .1F, hq::z + 9.5F});
+            rider.player.yaw = 0;
+            for (int i = 0; i < 250 && rider.player.feet.z > hq::z - 9.F; ++i)
+                step({.forward = 1.F});
+            check(rider.player.feet.z <= hq::z - 9.F &&
+                      std::abs(rider.player.feet.y - hq::rooftop) < .25F,
+                  "unable to walk up headquarters stairs");
+        }
+        std::cout
+            << "PASS C station capture, subway, 150 m headquarters, both lifts and roof stairs\n";
     }
     {
         Game sim(host.arena_);

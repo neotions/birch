@@ -604,22 +604,45 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
     std::cout << "PASS Cinder Basin terrain replacement and daytime Domination views\n";
 }
 #endif
-// Art views use fixed cameras and only the city mesh. No match or player required.
+// Fixed views use the same lift renderer as a match without starting a session.
 void capture_streets(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
     for (auto layout : {Arena::Layout::downtown, Arena::Layout::basin}) {
         Arena arena(layout);
         upload_arena(renderer, arena);
         renderer.set_terrain_layer(5);
-        const auto view = [&](const char *file, Vec3 eye, Vec3 target, HarborTime time) {
+        const auto view = [&](const char *file, Vec3 eye, Vec3 target, HarborTime time,
+                              int elapsed = 76) {
             birch::CameraView camera{eye, target, 68.F, 1350.F};
             basin_sky(camera, .74F, 0, time);
-            birch::DrawList alpha;
+            birch::DrawList scene, alpha;
             harbor_lights(camera, arena, alpha);
-            renderer.draw(camera, {}, {}, alpha.vertices);
+            if (arena.downtown())
+                draw_headquarters_lifts(scene, alpha, elapsed);
+            renderer.draw(camera, scene, {}, alpha.vertices);
             renderer.capture(out / file);
         };
         if (arena.downtown()) {
+            namespace hq = city_layout::hq;
+            constexpr auto day = HarborTime::day;
+            const auto flag = DominationMatch::flag(2);
+            constexpr float y = hq::ground, top = hq::executive;
+            view("hq-court.bmp", flag + Vec3{16, 2, 3.7F}, flag + Vec3{-2, 3.5F, -1}, day);
+            view("hq-tower.bmp", {64, 111, 132}, {0, y + 74, 0}, day, 404);
+            view("hq-plaza.bmp", {37, 33, 49}, {0, y + 3, 9}, day);
+            view("hq-lobby.bmp", {4, y + 2.1F, 4.1F}, {-19, y + 3.2F, -1}, day);
+            view("hq-landing.bmp", {22, y + 1.75F, 5.9F}, {29.6F, y + 2.4F, 0}, day);
+            constexpr int mid = hq::Car::dwell + hq::Car::travel / 2;
+            constexpr float ride = (y + top) * .5F;
+            view("hq-elevator.bmp", {hq::carX, ride + 1.7F, 0}, {hq::carX + 3, ride - 2, 10}, day,
+                 mid);
+            view("hq-boardroom.bmp", {6.9F, top + 1.8F, -4.4F}, {-4, top + 1.5F, 1}, day);
+            view("hq-stairs.bmp", {20.4F, top + 1.7F, 10.6F}, {20.4F, top + 4, 0}, day);
+            view("hq-roof.bmp", {-30, hq::rooftop + 27, -37}, {0, hq::rooftop, 0}, day);
+            view("hq-view.bmp", {12, hq::rooftop + 1.7F, -3}, {0, top - 15, -155}, day);
+            view("hq-subway.bmp", {27.65F, -4.3F, 9}, {27.65F, 3.4F, 19}, day);
+            const auto citadel = DominationMatch::flag(1);
+            view("hq-citadel.bmp", citadel + Vec3{22, 56, 43}, citadel + Vec3{0, 2, 0}, day);
             view("downtown.bmp", {-324, 5.7F, 0}, {-246, 11, 0}, HarborTime::day);
             view("exchange.bmp", {-297, 5.7F, 3}, {-270, 10, -22}, HarborTime::night);
         } else {

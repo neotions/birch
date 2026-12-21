@@ -2928,65 +2928,75 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
 
 // The same replicated match tick drives both the physical ride and the
 // platform, doors and illuminated indicators seen from the street.
-void draw_headquarters_lifts(birch::DrawList &scene, birch::DrawList &alpha,int elapsed) {
-    namespace hq=city_layout::hq;
-    constexpr Color ready{.24F,1.F,.78F}, hold{1.F,.64F,.16F}, pearl{.86F,.9F,.92F};
-    constexpr Color glassTint{.43F,.86F,1.F,.085F};
-    for (float side : {-1.F,1.F}) {
-        const hq::Car car(elapsed,side);
-        const Vec3 at{side*hq::carX,car.height(),hq::z};
-        const float open=car.door_fraction();
-        const auto signalColor=side<0 ? hold : ready;
+void draw_headquarters_lifts(birch::DrawList &scene, birch::DrawList &alpha, int elapsed) {
+    namespace hq = city_layout::hq;
+    constexpr Color ready{.24F, 1.F, .78F}, hold{1.F, .64F, .16F}, pearl{.86F, .9F, .92F};
+    constexpr Color glassTint{.43F, .86F, 1.F, .085F};
+    for (float side : {-1.F, 1.F}) {
+        const hq::Car car(elapsed, side);
+        const Vec3 at{side * hq::carX, car.height(), hq::z};
+        const float open = car.door_fraction();
+        const auto signalColor = side < 0 ? hold : ready;
         // Across the outer wall and both ends, the moving glass has a thin
         // tint behind the metal rails. The fixed glazing stops incoming fire.
-        brick(scene,at+Vec3{0,-.16F,0},{5.38F,.32F,5.38F},iron);
-        brick(scene,at+Vec3{0,3.56F,0},{5.38F,.24F,5.38F},steel);
-        brick(scene,at+Vec3{side*2.59F,1,0},{.1F,.085F,5.15F},steel);
-        brick(alpha,at+Vec3{side*2.62F,1.72F,0},{.03F,3.44F,5.18F},glassTint);
-        for(float t:{-1.F,1.F}) {
-            for(float u:{-1.F,1.F})
-                brick(scene,at+Vec3{u*2.58F,1.72F,t*2.58F},{.13F,3.44F,.13F},pearl);
-            brick(alpha,at+Vec3{0,1.72F,t*2.61F},{5.18F,3.44F,.03F},glassTint);
-            brick(scene,at+Vec3{0,1,t*2.54F},{5.18F,.085F,.1F},steel);
-            for(float y:{.065F,3.34F})
-                brick(scene,at+Vec3{0,y,t*2.59F},{5.3F,.11F,.14F},signalColor,true);
-            brick(scene,at+Vec3{-side*2.6F,1.72F,t*2.18F},{.11F,3.44F,.86F},iron);
+        brick(scene, at + Vec3{0, -.12F, 0}, {5.38F, .32F, 5.38F}, iron);
+        brick(scene, at + Vec3{0, 3.56F, 0}, {5.38F, .24F, 5.38F}, steel);
+        brick(scene, at + Vec3{side * 2.59F, 1, 0}, {.1F, .085F, 5.15F}, steel);
+        brick(alpha, at + Vec3{side * 2.62F, 1.72F, 0}, {.03F, 3.44F, 5.18F}, glassTint);
+        for (float t : {-1.F, 1.F}) {
+            for (float u : {-1.F, 1.F})
+                brick(scene, at + Vec3{u * 2.58F, 1.72F, t * 2.58F}, {.13F, 3.44F, .13F}, pearl);
+            brick(alpha, at + Vec3{0, 1.72F, t * 2.61F}, {5.18F, 3.44F, .03F}, glassTint);
+            brick(scene, at + Vec3{0, 1, t * 2.54F}, {5.18F, .085F, .1F}, steel);
+            for (float y : {.065F, 3.34F})
+                brick(scene, at + Vec3{0, y, t * 2.59F}, {5.3F, .11F, .14F}, signalColor, true);
+            brick(scene, at + Vec3{-side * 2.6F, 1.72F, t * 2.18F}, {.11F, 3.44F, .86F}, iron);
         }
-        const auto doors=[&](float x,float y,float gap) {
+        const auto doors = [&](float x, float y, float gap) {
             // Retract into the jamb, without drawing through the glass corners.
-            const float span=hq::opening*(1-gap);
-            if(span<.01F)return;
-            for(float t:{-1.F,1.F}) {
-                const float dz=t*(hq::opening-span*.5F);
-                brick(scene,{x,y+1.74F,hq::z+dz},{.09F,3.48F,span},steel);
-                brick(scene,{x,y+1.74F,hq::z+t*(hq::opening-span+.035F)},{.13F,3.46F,.067F},rubber);
+            const float span = hq::opening * (1 - gap);
+            if (span < .01F)
+                return;
+            for (float t : {-1.F, 1.F}) {
+                const float dz = t * (hq::opening - span * .5F);
+                brick(scene, {x, y + 1.74F, hq::z + dz}, {.09F, 3.48F, span}, steel);
+                brick(scene, {x, y + 1.74F, hq::z + t * (hq::opening - span + .035F)},
+                      {.13F, 3.46F, .067F}, rubber);
             }
         };
-        doors(side*(hq::door+.21F),at.y,open);
-        const int floor=1+int(std::round((at.y-hq::ground)/4.F));
-        const auto indicator=[&](float x,float y,float facing,Color color) {
-            brick(scene,{x,y,hq::z},{.08F,.53F,.94F},rubber);
-            constexpr int digits[]={63,6,91,79,102,109,125,7,127,111};
-            for(int i=0;i<2;++i) {
-                const int mask=digits[i ? floor%10 : floor/10];
-                for(int j=0;j<7;++j) {
-                    if(!(mask&(1<<j)))continue;
-                    const bool flat=j==0||j==3||j==6;
-                    const float r=flat ? 0 : (j==1||j==2) ? .096F : -.096F;
-                    const float h=j==0 ? .18F : j==3 ? -.18F : j==6 ? 0 : (j==1||j==5) ? .09F : -.09F;
-                    brick(scene,{x+facing*.05F,y+h,hq::z+facing*((i-.5F)*.32F+r)},
-                          {.025F,flat?.035F:.15F,flat?.19F:.035F},color,true);
+        doors(side * (hq::door + .21F), at.y, open);
+        const int floor = 1 + int(std::round((at.y - hq::ground) / 4.F));
+        const auto indicator = [&](float x, float y, float facing, Color color) {
+            brick(scene, {x, y, hq::z}, {.08F, .53F, .94F}, rubber);
+            constexpr int digits[] = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
+            for (int i = 0; i < 2; ++i) {
+                const int mask = digits[i ? floor % 10 : floor / 10];
+                for (int j = 0; j < 7; ++j) {
+                    if (!(mask & (1 << j)))
+                        continue;
+                    const bool flat = j == 0 || j == 3 || j == 6;
+                    const float r = flat ? 0 : (j == 1 || j == 2) ? .096F : -.096F;
+                    const float h = j == 0               ? .18F
+                                    : j == 3             ? -.18F
+                                    : j == 6             ? 0
+                                    : (j == 1 || j == 5) ? .09F
+                                                         : -.09F;
+                    brick(scene,
+                          {x + facing * .05F, y + h, hq::z + facing * ((i - .5F) * .32F + r)},
+                          {.025F, flat ? .035F : .15F, flat ? .19F : .035F}, color, true);
                 }
             }
         };
-        indicator(side*(hq::door+.32F),at.y+3.13F,side,signalColor);
-        for(bool top:{false,true}) {
-            const float y=top ? hq::executive : hq::ground;
-            const float gap=top!=car.up ? open : 0.F;
-            const auto color=gap>.95F && car.time<=hq::Car::board ? ready : hold;
-            doors(side*(hq::door-.08F),y,gap);
-            indicator(side*(hq::door-.36F),y+3.78F,-side,color);
-            brick(scene,{side*(hq::door-.34F),y+3.48F,hq::z},{.11F,.08F,3.5F},color,true);
+        brick(scene, {side * (hq::door + .29F), at.y + 3.16F, hq::z}, {.06F, .56F, 3.5F}, iron);
+        indicator(side * (hq::door + .36F), at.y + 3.13F, side, signalColor);
+        for (bool top : {false, true}) {
+            const float y = top ? hq::executive : hq::ground;
+            const float gap = top != car.up ? open : 0.F;
+            const auto color = gap > .95F && car.time <= hq::Car::board ? ready : hold;
+            doors(side * (hq::door - .08F), y, gap);
+            indicator(side * (hq::door - .36F), y + 3.78F, -side, color);
+            brick(scene, {side * (hq::door - .34F), y + 3.48F, hq::z}, {.11F, .08F, 3.5F}, color,
+                  true);
         }
     }
 }
@@ -3204,7 +3214,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     if (game.domination())
         domination_world(scene, game, keys);
     if (game.domination() && game.mission().downtown())
-        draw_headquarters_lifts(scene,translucent,game.match().elapsed);
+        draw_headquarters_lifts(scene, translucent, game.match().elapsed);
     if (game.basin() && !game.domination() &&
         lengthSquared(AirRelay::location - camera.eye) < camera.far_distance * camera.far_distance)
         relay_model(scene, game.relay());

@@ -1991,14 +1991,16 @@ void Arena::build_downtown(bool render) {
                     b.bulb({sx, 4.4F, 7.F}, amber, .85F, 16.F);
                 }
                 // +6 m Station Deck spanning over the -6 m Subway, notched around all 4 stairwells.
-                b.box(0, 4.9F, 0, 75.F, 1.1F, 76.F, stone, true);
+                // Tile the deck without overlapping the center slab or stair portals.
+                for (float sz : {-1.F, 1.F})
+                    b.box(0, 4.9F, sz * 27.F, 75.F, 1.1F, 22.F, stone, true);
                 b.box(0, 4.9F, 0, 92.F, 1.1F, 32.F, stone, true);
                 for (float sx : {-1.F, 1.F}) {
-                    b.box(sx * 43.75F, 4.9F, 0, 4.5F, 1.1F, 76.F, stone, true);
-                    for (float sz : {-1.F, 1.F})
+                    for (float sz : {-1.F, 1.F}) {
+                        b.box(sx * 43.75F, 4.9F, sz * 27.F, 4.5F, 1.1F, 22.F, stone, true);
                         b.box(sx * 39.5F, 4.9F, sz * 36.F, 4.F, 1.1F, 4.F, stone, true);
+                    }
                 }
-                b.plane(0, 6.03F, 0, 88.F, 16.F, chalk);
                 ramp_z(b, -13.F, 13.F, -52.F, -38.F, 4.F, 6.F, 4.F, stone);
                 ramp_z(b, -13.F, 13.F, 38.F, 52.F, 6.F, 4.F, 4.F, stone);
                 for (float sz : {-1.F, 1.F}) {
@@ -2069,10 +2071,8 @@ void Arena::build_downtown(bool render) {
                     ramp_x(b, 64.F, 78.F, z - 8.F, z + 8.F, 20.F, 16.F, 16.F, stone);
                     ramp_z(b, -8.F, 8.F, -250.F, -236.F, 20.F, 16.F, 16.F, stone);
                     mark(0, -306.F, 128.F, 112.F, Landmark::park);
-                    headquarters(b);
-                    mark(0, city_layout::hq::center, 84.F, 22.F, Landmark::building);
+                    cqc_lot(b, 0, -346.F, 20.F, 84.F, 22.F, 2, amber, seed + 1);
                     citadel_detail(b, z);
-                    citadel_landscape(b, z);
                     for (float s : {-1.F, 1.F})
                         for (float t : {-1.F, 1.F})
                             mark(s * 40.F, z + t * 20.F, 30.F, 18.F, Landmark::building);
@@ -2118,14 +2118,13 @@ void Arena::build_downtown(bool render) {
                 mark(x, z, block, 10.F, Landmark::rail);
             } else if (iz == 0) {
                 if (!ix) {
-                    // Flag C: Covered Sky-Park Station CQC Wings (+6 m) & Overhead Canopy (+16.4
-                    // m).
+                    // C remains on the concourse between the original two station wings.
                     for (float sz : {-1.F, 1.F}) {
                         cqc_lot(b, 0, sz * 27.F, 6.F, 68.F, 18.F, 2, mint,
                                 seed + (sz > 0 ? 73 : 79));
                     }
-                    // Overhead station canopy blocks Goliath bombardment while leaving E-W open.
-                    b.box(0, 16.F, 0, 56.F, .55F, 38.F, glass, true);
+                    headquarters(b);
+                    mark(0, city_layout::hq::center, 84.F, 35.2F, Landmark::building);
                     for (float sx : {-24.F, 24.F})
                         for (float sz : {-16.F, 16.F})
                             b.box(sx, 6.F, sz, 1.1F, 10.F, 1.1F, iron, true);
@@ -2250,10 +2249,10 @@ void Arena::build_downtown(bool render) {
     // panes on the host too, using the same horizontal scale as the tower.
     {
         const auto begin = geometry_.vertices.size();
-        Block windows{render ? &geometry_ : nullptr};
+        Block windows{render ? &geometry_ : nullptr, render ? &lamps_ : nullptr};
         headquarters_glass(windows);
         scale_downtown(windows, begin, lamps_.size());
-        finish(windows, *this, sections_, begin, 7, -2);
+        finish(windows, *this, sections_, begin, 7, 0);
     }
     if (!render)
         return;
