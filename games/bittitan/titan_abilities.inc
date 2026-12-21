@@ -24,16 +24,35 @@ int Player::primary_cycle() const {
                      : frame(chassis).weapons[0].cooldownTicks;
 }
 
-void Game::credit_titan() {
+void Game::settle_disable(const Player &victim, bool occupied) {
+    if (!victim.disabledBy.generation)
+        return;
+    for (auto &[id, slot] : squad_)
+        if (slot.entity == victim.disabledBy) {
+            if (domination()) {
+                grant_points(int(id), victim.actor, 10, victim.disablingWeapon);
+                if (occupied)
+                    grant_points(int(id), victim.actor, 5, victim.disablingWeapon);
+            }
+            exchange(slot);
+            if (!domination())
+                award(occupied ? 15 : 10);
+            credit_titan(Player::killCharge + (occupied ? Player::pilotCharge : 0));
+            exchange(slot);
+            return;
+        }
+}
+
+void Game::credit_titan(int charge) {
     auto &p = player_;
     if (firing_range() || p.critical || p.armor <= 0 || frame(p.chassis).coreName.empty() ||
-        (domination() && p.actor > DominationMatch::seats))
+        (domination() && p.actor > DominationMatch::seats && !p.dome))
         return;
     if (p.escalated) {
-        if (p.orionKills < INT_MAX)
+        if (charge >= Player::killCharge && p.orionKills < INT_MAX)
             ++p.orionKills;
     } else
-        p.coreCharge = std::min(Player::coreCapacity, p.coreCharge + Player::killCharge);
+        p.coreCharge = std::min(Player::coreCapacity, p.coreCharge + charge);
 }
 
 void Game::restore_shield(float amount) {
@@ -86,12 +105,8 @@ void Game::tick_abilities(Player &p) {
 }
 
 std::array<float, 4> Game::strike_bounds() const {
-    if (!open_airspace()) {
-        const float gate = sector_ >= 2 || arena_->gate_height(sector_) >= 10.F
-                               ? (sector_ >= 1 ? -137.9F : Arena::checkpoints[1] + .5F)
-                               : Arena::checkpoints[sector_] + .5F;
-        return {-22.9F, 22.9F, gate, 27.9F};
-    }
+    if (!open_airspace())
+        return {-22.9F, 22.9F, -30.5F, 27.9F};
     const float edge = arena_->downtown() ? Arena::downtownExtent
                        : firing_range()    ? Arena::rangeExtent
                                            : Arena::extent;
@@ -541,6 +556,20 @@ bool Game::blocked_by_barrier(Vec3 from, Vec3 to, birch::EntityHandle shooter, f
                               birch::PointHit *contact) const {
     bool blocked = false;
     auto check = [&](const Player &p, birch::EntityHandle id) {
+        if (p.dome && p.armor > 0) {
+            const auto d = to - from, rel = from - dome_center(p);
+            const float r = dome_radius(p) + padding, a = dot(d, d), b = dot(rel, d),
+                        c = dot(rel, rel) - r * r;
+            const float disc = b * b - a * c;
+            if (disc >= 0 && a > .000001F) {
+                const float t = (-b + (c < 0 ? 1.F : -1.F) * std::sqrt(disc)) / a;
+                if (t >= 0 && t <= 1 && (!contact || t <= contact->fraction)) {
+                    blocked = true;
+                    if (contact)
+                        *contact = {birch::HitStatus::blocked, t, from + d * t, {}, 0, {}};
+                }
+            }
+        }
         if (!p.barrierTicks || p.armor <= 0 || id == shooter)
             return;
         const auto normal = barrier_normal(p);

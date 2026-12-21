@@ -30,6 +30,7 @@ struct ControlReplay {
     void check_bindings();
     void check_start_menu();
     void check_weapons_and_flight();
+    void check_grips(bool training);
     void check_movement_and_grapple();
     void check_weapon_feedback();
     void check_gauntlet();

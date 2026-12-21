@@ -125,7 +125,7 @@ void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit) {
         s.next = *kit;
     s.name = s.human ? name : "CPU " + std::to_string(id);
     if (!s.human)
-        s.next = {((id - 1) / 2) % 5, id % 3 ? 5 : chargeRifleSlot};
+        s.next = {PilotClass::primarySlots[((id - 1) / 2) % 5], id % 3 ? 5 : chargeRifleSlot};
     retire_actor(id + Match::seats);
     if (entities_.alive(passengers_[id].entity))
         entities_.destroy(passengers_[id].entity);
@@ -138,6 +138,8 @@ void Game::start_match() {
     restart(Chassis::pilot);
     tick_ = clock;
     match_ = {};
+    match_.online = previous.online;
+    match_.round = previous.round + 1;
     match_.map = arena_->mountain() ? Match::Map::mountain : Match::Map::downtown;
     passengers_ = {};
     airPresence_ = {};
@@ -148,6 +150,9 @@ void Game::start_match() {
         const auto &old = previous.roster[id];
         replace_seat(id, old.human ? old.name : "",
                      old.human && old.ready ? std::optional{old.next} : std::nullopt);
+        match_.roster[id].disconnected = old.disconnected;
+        match_.roster[id].awaitingMap =
+            previous.results() && old.human && old.ready && previous.online;
     }
     for (int id = Match::parkedLast + 1; id <= Match::lastActor; ++id)
         spawn_actor(id, Chassis::pilot, home_pad(id));
@@ -159,6 +164,8 @@ void Game::rotate_match() {
     if (auto *next = domArenas_[static_cast<size_t>(nextMap)])
         set_arena(*next);
     start_match();
+    match_.stage = Match::Stage::opening;
+    match_.remaining = Match::openingTicks;
 }
 void Game::grant_points(int id, int victim, int value, WeaponId weapon) {
     if (victim) {
@@ -241,6 +248,8 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
             continue;
         const auto blocks = [&](const Player &other) {
             const float distance = r + frame(other.chassis).radius;
+            if (other.chassis != Chassis::pilot && !p.friendly(other))
+                return false;
             return other.armor > 0 && !is_aircraft(other.chassis) &&
                    lengthSquared(horizontal(other.feet - at)) < distance * distance;
         };
@@ -251,8 +260,16 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
         for (const auto &[key, other] : allies_)
             if (blocks(other))
                 clear = false;
+        for (const auto &unit : defenders_)
+            if (unit.unit == Unit::rifleman && unit.health > 0 &&
+                lengthSquared(horizontal(unit.feet - at)) < (r + unit.radius) * (r + unit.radius))
+                clear = false;
+        int ownSeat = match_.local;
+        if (arena_->roam() && p.harborOwner && squad_.contains(p.harborOwner))
+            ownSeat = int(squad_.at(p.harborOwner).pad) + 1;
         for (const auto &s : match_.roster)
-            if (s.drop && lengthSquared(horizontal(s.landing - at)) < 36.F)
+            if ((!arena_->roam() || &s != &match_.roster[ownSeat]) && s.drop &&
+                lengthSquared(horizontal(s.landing - at)) < 36.F)
                 clear = false;
         if (clear)
             return raised(at, .12F);
@@ -273,6 +290,8 @@ void Game::board(int id) {
         slot = std::move(squad_.at(id + Match::seats));
         squad_.erase(id + Match::seats);
         slot.player.actor = id;
+        slot.player.dome = 0;
+        slot.player.parked = false;
     }
     auto &mounted = squad_.at(id);
     mounted.input = {};
@@ -306,9 +325,9 @@ bool Game::dismount(int id, bool eject) {
     targets_[id] = {};
     const auto yaw = p.yaw;
     if (eject) {
-        // Critical vehicles already paid out on the disabling hit. A voluntary
-        // bailout under fire must not deny the last attacker the vehicle kill.
-        if (!p.critical && p.lastAttacker.generation && tick_ - p.attackedAt <= 5 * 60)
+        if (p.critical || p.lastStand)
+            settle_disable(p, false);
+        else if (p.lastAttacker.generation && tick_ - p.attackedAt <= 5 * 60)
             for (const auto &[actor, attacker] : squad_)
                 if (attacker.entity == p.lastAttacker) {
                     grant_points(int(actor), id, 10, p.lastAttackWeapon);
@@ -324,6 +343,7 @@ bool Game::dismount(int id, bool eject) {
         s.vehicle = Chassis::pilot;
     } else {
         p.actor = id + Match::seats;
+        p.parked = true;
         p.cloakTicks = p.muzzleFlash = p.salvoTicks = 0;
         p.ion.vortex = false;
         p.ion.vortexCount = 0;
@@ -355,6 +375,9 @@ void Game::step_control(int id) {
     seat.rejected = decay(seat.rejected);
     if (seat.drop && !--seat.drop) {
         spawn_actor(id + Match::seats, seat.vehicle, seat.landing);
+        auto &w = squad_.at(id + Match::seats).player;
+        w.dome = 600;
+        w.parked = true;
         burst(seat.landing, gold, 7, Contact::debris);
         sounds_.blast = true;
     }
@@ -397,11 +420,14 @@ void Game::step_control(int id) {
         in = {};
         return;
     }
+    if (p.lastStand && in.eject && dismount(id, true))
+        return;
     if (p.critical) {
         if (in.eject && dismount(id, true))
             return;
         critical_input(slot);
         if (!--p.critical) {
+            settle_disable(p, true);
             p.reset_core();
             entities_.changeHealth(slot.entity, -p.armor);
             p.armor = 0;
@@ -418,10 +444,9 @@ void Game::step_control(int id) {
     const bool foot = p.chassis == Chassis::pilot;
     if (foot) {
         if (in.weapon != seat.current.primary && in.weapon != seat.current.anti &&
-            in.weapon != pistolSlot)
+            in.weapon != PilotClass::sidearm)
             in.weapon = -1;
-        if (deploy >= 0 && deploy < deploymentCount && deploy != int(Chassis::pilot) &&
-            seat.can_call()) {
+        if (TitanClass{Chassis(deploy)}.valid() && seat.can_call()) {
             const auto type = Chassis(deploy);
             if (type == Chassis::goliath && !match_.goliath_available()) {
                 seat.rejected = 90;
@@ -853,9 +878,7 @@ Input Game::bot_input(int id) {
         i.interact = boarding;
     } else if (foot && !onDeck && !grunt && !flanking && !seat.owns() && seat.meter >= Match::cost &&
                !seat.rejected) {
-        constexpr std::array options{Chassis::medium, Chassis::light,    Chassis::heavy,
-                                     Chassis::lynx,   Chassis::aircraft, Chassis::ares,
-                                     Chassis::ion};
+        constexpr auto options = TitanClass::botChoices;
         slot.deployment = int(options[group % options.size()]);
     }
     const Vec3 eye = raised(p.feet, foot ? 1.5F : frame(p.chassis).height * .7F);
@@ -1094,16 +1117,15 @@ Input Game::bot_input(int id) {
 void Game::step_domination() {
     ++tick_;
     sounds_ = {};
-    age_effects();
     // A late join reserves a seat immediately. AI plays it until the pilot
     // confirms a valid kit, even when another player is still in the menu.
     for (int id = 1; id <= Match::seats; ++id) {
         auto &slot = squad_.at(id);
         auto &seat = match_.roster[id];
         const int selection = std::exchange(slot.input.loadout, -1);
-        if (!seat.human || selection < 0)
+        if (!seat.human || seat.disconnected || selection < 0)
             continue;
-        Loadout kit{selection / 10, selection % 10};
+        Loadout kit = Loadout::unpack(selection);
         if (!kit.valid())
             continue;
         if (!seat.ready) {
@@ -1113,8 +1135,9 @@ void Game::step_domination() {
         seat.next = kit;
         const auto &spawn = pilotSpawns_[id];
         auto &p = slot.player;
-        if (match_.intermission || p.chassis != Chassis::pilot || p.armor <= 0 || spawn.fired ||
-            tick_ - spawn.tick >= 15 * 60 || lengthSquared(p.feet - spawn.feet) > 5.F * 5.F)
+        if (match_.results() || p.chassis != Chassis::pilot || p.armor <= 0 || spawn.fired ||
+            (match_.live() && tick_ - spawn.tick >= 15 * 60) ||
+            lengthSquared(p.feet - spawn.feet) > 5.F * 5.F)
             continue;
 
         // Preserve the held slot, including a drawn pistol, and the original spawn window.
@@ -1124,20 +1147,49 @@ void Game::step_domination() {
             p.select_pilot_weapon(kit.anti);
         seat.current = kit;
     }
-    if (match_.intermission ||
-        !std::ranges::any_of(match_.roster, [](const auto &s) { return s.human && s.ready; })) {
-        // Loadouts were handled above. Never carry a turn or action across an inactive round.
+    using Stage = Match::Stage;
+    const auto ready = [](const auto &s) { return s.human && s.ready && !s.disconnected; };
+    if (!match_.live()) {
+        const bool occupied = std::ranges::any_of(match_.roster, ready);
+        bool replay = false;
+        // Never carry edge presses, camera turns or deployments across a phase boundary.
         for (int id = 1; id <= Match::seats; ++id) {
             auto &slot = squad_.at(id);
+            replay |= ready(match_.roster[id]) && slot.input.restart;
             slot.input = {};
             slot.deployment = -1;
+            slot.cues = {};
         }
         for (auto &e : effects_)
-            ++e.start; // The match clock is paused; keep remaining field lifetimes intact.
-        if (match_.intermission && !--match_.intermission)
-            rotate_match();
+            ++e.start;
+        for (auto &move : gruntMoves_)
+            ++move.depart;
+        if (match_.results()) {
+            if (match_.remaining)
+                --match_.remaining;
+            if (occupied && (match_.online ? !match_.remaining : replay))
+                rotate_match();
+        } else if (!occupied) {
+            match_.stage = Stage::waiting;
+            match_.remaining = 0;
+        } else if (match_.stage == Stage::waiting) {
+            match_.stage = match_.online ? Stage::lobby : Stage::opening;
+            match_.remaining = match_.online ? Match::lobbyTicks : Match::openingTicks;
+        } else if (!--match_.remaining) {
+            if (match_.stage == Stage::lobby) {
+                match_.stage = Stage::opening;
+                match_.remaining = Match::openingTicks;
+            } else {
+                match_.stage = Stage::live;
+                for (int id = 1; id <= Match::seats; ++id)
+                    pilotSpawns_[id].tick = tick_;
+            }
+        }
         return;
     }
+    for (auto &[k, w] : squad_)
+        w.player.dome = decay(w.player.dome);
+    age_effects();
     ++match_.elapsed;
     if (match_.elapsed % 15 == 0)
         direct_packs();
@@ -1147,7 +1199,7 @@ void Game::step_domination() {
         const bool grunt = Match::grunt(id);
         auto &slot = squad_.at(id);
         slot.cues = {};
-        if (grunt || !match_.roster[id].human || !match_.roster[id].ready) {
+        if (grunt || !ready(match_.roster[id]) || match_.roster[id].awaitingMap) {
             slot.deployment = -1;
             slot.input = bot_input(id);
         }
@@ -1159,6 +1211,7 @@ void Game::step_domination() {
         advance_player(slot.input);
         exchange(slot);
     }
+    update_domes();
     update_drones();
     for (auto &[id, slot] : squad_) {
         if (Match::parked(int(id)))
@@ -1181,7 +1234,7 @@ void Game::step_domination() {
     }
     finish_combat();
     capture_flags();
-    if (match_.elapsed % 900 == 0 && !match_.intermission)
+    if (match_.elapsed % 900 == 0 && !match_.results())
         reinforce_packs();
     entities_.drainFacts(facts_);
 }

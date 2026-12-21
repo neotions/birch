@@ -5,9 +5,9 @@ namespace bittitan {
 enum class SoloAction {
     resume,
     settings,
-    assault,
     gauntlet,
     multiplayer,
+    onlineDomination,
     explore,
     domination,
     range,
@@ -22,10 +22,10 @@ struct StartMenu {
         std::string_view label, detail;
     };
     static constexpr std::array<Row, 8> rows{{
-        {SoloAction::multiplayer, 82, "Multiplayer", {}},
-        {SoloAction::domination, 165, "Domination vs AI", {}},
-        {SoloAction::assault, 209, "Sunspire Assault", {}},
-        {SoloAction::explore, 253, "Explore Cinder Harbor", {}},
+        {SoloAction::onlineDomination, 88, "Online", "Discord"},
+        {SoloAction::domination, 132, "Play vs AI", {}},
+        {SoloAction::explore, 208, "City Roam", {}},
+        {SoloAction::multiplayer, 252, "Multiplayer", "Discord / LAN"},
         {SoloAction::gauntlet, 332, "Pilot's Gauntlet", {}},
         {SoloAction::range, 376, "Firing Range", {}},
         {SoloAction::settings, 443, "Settings", "K   Key bindings"},
@@ -73,7 +73,8 @@ struct StartMenu {
             ui.text(x, y + top * s, name, 1.54F * s, ice);
             ui.rect(x + start, y + (top + 6) * s, width * s - start, s, {.7F, .84F, 1, .24F});
         };
-        section(141, "SOLO");
+        section(64, "DOMINATION    /    12v12");
+        section(184, "CITY");
         section(308, "TRAINING");
         ui.rect(x, y + 429 * s, width * s, s, {.7F, .84F, 1, .24F});
         for (int i = 0; i < int(rows.size()); ++i) {

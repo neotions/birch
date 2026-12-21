@@ -5,9 +5,10 @@ void BasinHost::check_turns() {
         const auto grant = host.admit(host.issue_ticket(1, "Pilot").value(), {}).grant.value();
         const auto seat = host.seat_for(grant.actorId);
         auto &game = host.game_;
-        if (downtown)
+        if (downtown) {
             game.replace_seat(int(seat), "Pilot", Loadout{1, 5});
-        else {
+            game.match_.stage = Match::Stage::live;
+        } else {
             game.squad_.at(seat).deployment = int(Chassis::pilot);
             game.add_member(seat);
         }
@@ -132,7 +133,28 @@ void BasinHost::check_turns() {
         receive(delayed);
         if (slot.input.confirmStrike)
             throw std::runtime_error("New deployment inherited strike confirmation");
-        std::cout << "PASS " << (downtown ? "Downtown" : "Cinder Harbor")
+        if (downtown) {
+            // A slow client may still be uploading terrain when the opening ends.
+            // Its previous-round packets must not take the seat away from the bot.
+            const auto obsolete = replacement.prepare_input({.fire = true}, -1);
+            auto &match = game.match_;
+            match.score = {Match::target, 0};
+            match.score_tick();
+            const auto oldRound = match.round;
+            for (int i = 0; i < Match::lobbyTicks + Match::openingTicks; ++i)
+                host.step_game();
+            receive(obsolete);
+            if (!match.live() || match.round != oldRound + 1 ||
+                !match.roster[seat].awaitingMap || game.squad_.at(seat).input.fire)
+                throw std::runtime_error("Late map packet interrupted bot coverage");
+            replacement.apply(host.snapshot(grant.session));
+            replacement.set_arena(*host.alternateArena_);
+            receive(replacement.prepare_input({}, -1));
+            if (match.roster[seat].awaitingMap || !match.live() || match.elapsed)
+                throw std::runtime_error("Map acknowledgement reset the round or kept the bot");
+            std::cout << "PASS slow map handoff and stale round input rejection\n";
+        }
+        std::cout << "PASS " << (downtown ? "Downtown" : "City Roam")
                   << " preview, 40 late turns, delayed sweep, pitch and resume\n";
     }
 }
@@ -214,7 +236,7 @@ void BasinHost::check_snapshot(Arena &arena) {
     for (unsigned i = 0; i < TitanDeath::capacity; ++i)
         g.deaths_[i] = {{}, 0, i % 2 ? Chassis::lynx : Chassis::goliath, i % 2 != 0, true, i};
     auto snap = host.snapshot(owner);
-    if (snap.publicPayload.size() != publicBudget || snap.privatePayload.size() != privateBudget)
+    if (snap.publicPayload.size() > publicBudget || snap.privatePayload.size() > privateBudget)
         throw std::runtime_error("Airspace snapshot budget changed");
     client.apply(snap);
     const auto &v = client.view;

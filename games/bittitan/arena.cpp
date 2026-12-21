@@ -1027,31 +1027,41 @@ void Arena::build_mountain(bool render) {
 }
 
 Arena::Arena(Layout layout)
-    : layout_(layout),
-      range_(layout == Layout::range),
-      basin_(layout != Layout::missions && layout != Layout::range),
+    : layout_(layout), range_(layout == Layout::range),
+      basin_(layout != Layout::title && layout != Layout::fixture && layout != Layout::training &&
+             layout != Layout::range),
       navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    if (layout == Layout::title) {
+        const auto feet = player_spawn();
+        yard.solid(feet.x, feet.y - 1.F, feet.z, 26.F, 1.F, 22.F, concrete);
+        emit_surfaces(geometry_, yard.surfaces);
+        finish_surfaces(geometry_, 0);
+        return;
+    }
     if (range_) {
         build_range();
         return;
     }
     if (basin_) {
-        downtown_ = layout == Layout::downtown || layout == Layout::downtownHost;
+        downtown_ = roam() || layout == Layout::downtown || layout == Layout::downtownHost;
         mountain_ = layout == Layout::mountain || layout == Layout::mountainHost;
         if (downtown_)
-            build_downtown(layout == Layout::downtown);
+            build_downtown(layout == Layout::downtown || layout == Layout::roam);
         else if (mountain_)
             build_mountain(layout == Layout::mountain);
         else
             build_city(layout == Layout::basin);
         return;
     }
-    foundry(yard);
-    emit_surfaces(geometry_, yard.surfaces);
-    finish_surfaces(geometry_, 0);
-    reset_gates();
-    navigation_->build();
+    // Collision test deck for native motor, pilot co-op and weapon replays.
+    // A live Gauntlet loads only its own scenery and collision.
+    if (layout == Layout::fixture) {
+        foundry(yard);
+        emit_surfaces(geometry_, yard.surfaces);
+        finish_surfaces(geometry_, 0);
+        navigation_->build();
+    }
     std::vector<Aabb> unusedRoutes;
     Yard training{training_, physics_, solids_, unusedRoutes, {}};
     training_floor(training);
@@ -1098,33 +1108,6 @@ std::span<const Vec3> Arena::positions(int sector) {
 }
 bool Arena::on_deck(Vec3 feet, float radius) noexcept {
     return std::abs(feet.x) < 23.F - radius && feet.z < 28.F - radius && feet.z > -138.F + radius;
-}
-void Arena::reset_gates() {
-    lifts_ = {};
-    for (int i = 0; i < 2; ++i) {
-        float x = gateX[i], z = checkpoints[i];
-        gates_[i] = std::make_unique<birch::SolidBox>(
-            physics_, Aabb{{x - 7.7F, 0, z - .45F}, {x + 7.7F, 10.6F, z + .45F}});
-    }
-}
-void Arena::lift_gate(int i) {
-    if (i >= 2 || lifts_[i] >= 11.5F)
-        return;
-    const float height = std::min(11.5F, lifts_[i] + .11F);
-    if (gates_[i]->translate_to({(gateX[i]) - 7.7F, height, checkpoints[i] - .45F}))
-        lifts_[i] = height;
-}
-void Arena::draw_gates(birch::DrawList &d) const {
-    for (int i = 0; i < 2; ++i) {
-        const float x = gateX[i], z = checkpoints[i], h = lifts_[i];
-        for (int row = 0; row < 6; ++row)
-            d.box({x - 7.7F, h + row * 1.76F, z - .45F}, {15.4F, 1.73F, .9F},
-                  row % 2 ? marine : slate);
-        for (float side : {-1.F, 1.F})
-            for (int j = 0; j < 3; ++j)
-                d.box({x + side * (1.F + j * .68F), h + 5.F - j * .5F, z + .46F},
-                      {.72F, .53F, .11F}, h > 1 ? mint : saffron);
-    }
 }
 Vec3 Arena::next_waypoint(Vec3 from, Vec3 to) const {
     return basin_ ? to : navigation_->waypoint(from, to);

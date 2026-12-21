@@ -6,6 +6,7 @@
 #include "basin.hpp"
 #include "capture.hpp"
 #include "controls.hpp"
+#include "loading.hpp"
 #include "record_store.hpp"
 #include "visuals.hpp"
 #include <chrono>
@@ -46,6 +47,7 @@ struct BasinAccounts {
 
 void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
           stock::PreferencesStore &prefs, CourseRecord &record, std::string invite) {
+    std::unique_ptr<Arena> courseArena;
     Game solo(arena);
     solo.load_best(record.best());
     Sound sound(assets, true);
@@ -53,6 +55,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     bool wasSliding = false, wasBoosting = false;
     Controls controls;
     controls.pad = &controller;
+    Loading loading(renderer, controls.running);
     controls.menu.bindings.restore(prefs.current.keyBindings);
     controls.menu.bindings.refresh(prefs.current.settings);
     apply_view_settings(solo, sound, prefs.current);
@@ -83,10 +86,21 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
 #endif
     bool signingIn{};
     std::unique_ptr<BasinClient> client;
+    std::future<std::unique_ptr<Arena>> upcoming;
+    unsigned preparedRound{};
+    DominationMatch::Map preparedMap{};
+    const auto layout_for = [](DominationMatch::Map map) {
+        return map == DominationMatch::Map::mountain ? Arena::Layout::mountain
+                                                     : Arena::Layout::downtown;
+    };
     if (!invite.empty())
         menu.request = Request::join;
     auto leave = [&](std::string message) {
         client.reset();
+        upcoming = {};
+        controls.showRoster = controls.replay = false;
+        controls.roundFocus = 0;
+        invite.clear();
 #ifdef _WIN32
         account.stop();
         browserOpened = false;
@@ -98,11 +112,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         menu.preview = menu.submit = -1;
         controls.clear();
         controls.deployment = -1;
+        if (!inRange && !solo.gauntlet())
+            menu.open_start();
         menu.open(message.empty() ? Screen::pause : Screen::lobby);
         menu.feedback(std::move(message));
         SDL_SetWindowRelativeMouseMode(window, false);
         sound.new_run();
-        apply_view_settings(solo, sound, prefs.current);
+        apply_view_settings(inRange ? *rangeGame : solo, sound, prefs.current);
     };
 #else
     (void)invite;
@@ -149,7 +165,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     continue;
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
                     controls.running = false;
-                if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE)
+                if ((event.type == SDL_EVENT_KEY_DOWN &&
+                     event.key.scancode == SDL_SCANCODE_ESCAPE) ||
+                    (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                     event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST))
                     cancel = true;
             }
             if (cancel) {
@@ -159,12 +178,37 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         } else
 #endif
             events(controls, game, sound, renderer, prefs, &lab, elapsed);
+        if (menu.startTraining || menu.startRange) {
+            const auto back = [&](std::string message) {
+                menu.startTraining = menu.startRange = false;
+                if (!inRange && !solo.gauntlet())
+                    menu.open_start();
+                else
+                    menu.open(Screen::pause);
+                menu.feedback(std::move(message));
+                SDL_SetWindowRelativeMouseMode(window, false);
+                accumulated = 0;
+            };
+            try {
+                if (menu.startRange && !rangeArena)
+                    rangeArena =
+                        loading.finish(loading.prepare_map(Arena::Layout::range), "Firing Range");
+                if (menu.startTraining && !courseArena) {
+                    courseArena = loading.finish(loading.prepare_map(Arena::Layout::training),
+                                                 "Pilot's Gauntlet");
+                    solo.set_arena(*courseArena);
+                }
+            } catch (const Loading::Cancelled &) {
+                back({});
+                continue;
+            } catch (const std::exception &error) {
+                back(error.what());
+                continue;
+            }
+            previous = Clock::now();
+        }
         if (menu.startRange) {
             menu.startRange = false;
-            if (!rangeArena) {
-                rangeArena = std::make_unique<Arena>(Arena::Layout::range);
-                upload_arena(renderer, *rangeArena);
-            }
             if (!rangeGame)
                 rangeGame = std::make_unique<Game>(*rangeArena, Chassis::pilot);
             else
@@ -185,7 +229,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 continue;
             }
         }
-        if (menu.startTraining && inRange) {
+        if (menu.startTraining) {
             menu.startTraining = false;
             inRange = false;
             solo.start_gauntlet();
@@ -210,6 +254,14 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 leave({});
                 continue;
             }
+            const auto destination = menu.downtown ? "Domination" : "City Roam";
+            // Do not spend a short-lived account ticket on the first map build.
+            if ((request == Request::discord || request == Request::host ||
+                 request == Request::join) &&
+                (!basin || basin->domination() != menu.downtown)) {
+                const auto layout = menu.downtown ? Arena::Layout::mountain : Arena::Layout::roam;
+                basin = loading.finish(loading.prepare_map(layout), destination);
+            }
 #ifdef _WIN32
             if (request == Request::discord) {
                 std::string error;
@@ -230,10 +282,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     browserOpened = true;
                 }
                 if (ticket.empty()) {
-                    stock::draw_loading(renderer, menu.downtown ? "Domination" : "Cinder Harbor",
-                                        browserOpened
-                                            ? "Finish Discord sign-in in your browser. Esc cancels."
-                                            : "Contacting server... Esc cancels.");
+                    loading.show(destination, browserOpened
+                                                  ? "Finish Discord sign-in in your browser"
+                                                  : "Contacting the account server");
                     SDL_Delay(8);
                     continue;
                 }
@@ -251,8 +302,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                                   : "Clipboard unavailable.");
             if (request == Request::host || request == Request::join) {
                 if (request == Request::host) {
-                    host = std::make_unique<BasinHost>(menu.address, 0, menu.launchTime,
-                                                       menu.downtown);
+                    host = loading.await(
+                        loading.prepare([address = menu.address, time = menu.launchTime,
+                                         domination = menu.downtown] {
+                            return std::make_unique<BasinHost>(address, 0, time, domination);
+                        }),
+                        destination, "Starting the local host");
                     invite = host->invite();
                     worker = std::jthread([server = host.get()](std::stop_token stop) {
                         try {
@@ -271,66 +326,78 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     invite.clear();
                     throw std::runtime_error("Copy a Bit Titans invite first.");
                 }
-                const auto initialLayout =
-                    menu.downtown ? Arena::Layout::mountain : Arena::Layout::basin;
-                if (!basin || (menu.downtown ? !basin->domination() : basin->domination())) {
-                    stock::draw_loading(renderer, menu.downtown ? "Domination" : "Cinder Harbor",
-                                        menu.downtown ? "Building Cinder Basin..."
-                                                      : "Preparing the landing strip...");
-                    // A failed upload must not cache the new collision world alongside
-                    // the old city's streets. Commit the pair before admitting the client.
-                    auto next = std::make_unique<Arena>(initialLayout);
-                    upload_arena(renderer, *next);
-                    basin = std::move(next);
-                }
                 client = std::make_unique<BasinClient>(*basin, std::exchange(invite, {}));
                 apply_view_settings(client->view, sound, prefs.current);
                 accumulated = 0;
             }
             if (client) {
                 const bool initial = !client->ready();
+                const auto prior = client->view.match().stage;
                 const bool updated = client->poll();
-                const auto sync_domination_map = [&] {
-                    if (!menu.downtown || !client->ready())
-                        return false;
+                // An admission can straddle rotation. Discard the staged map and
+                // re-evaluate the newest map without spending another sign-in ticket.
+                while (menu.downtown && client->ready() &&
+                       basin->layout() != layout_for(client->view.match().map)) {
                     const auto map = client->view.match().map;
-                    const auto want = map == DominationMatch::Map::mountain
-                                          ? Arena::Layout::mountain
-                                          : Arena::Layout::downtown;
-                    if (basin && basin->layout() == want)
-                        return false;
-                    stock::draw_loading(renderer, DominationMatch::map_name(map),
-                                        want == Arena::Layout::mountain ? "Building Cinder Basin..."
-                                                                        : "Building Downtown...");
-                    auto next = std::make_unique<Arena>(want);
-                    upload_arena(renderer, *next);
-                    client->set_arena(*next);
-                    basin = std::move(next);
+                    const auto round = client->view.match().round;
+                    if (!upcoming.valid() || preparedMap != map || preparedRound != round)
+                        upcoming = loading.prepare_map(layout_for(map));
+                    struct MapChanged {};
+                    try {
+                        auto next = loading.finish(
+                            std::move(upcoming), DominationMatch::map_name(map), [&] {
+                                client->poll();
+                                const auto &current = client->view.match();
+                                if (current.round != round || current.map != map)
+                                    throw MapChanged{};
+                            });
+                        client->set_arena(*next);
+                        basin = std::move(next);
+                    } catch (const MapChanged &) {
+                        continue;
+                    }
                     controls.clear();
                     controls.deployment = -1;
                     menu.preview = -1;
                     accumulated = 0;
-                    return true;
-                };
+                }
                 if (initial) {
                     if (!client->ready()) {
-                        stock::draw_loading(renderer,
-                                            menu.downtown ? "Domination" : "Cinder Harbor",
-                                            "Connecting...");
+                        loading.show(destination, "Connecting to the host");
                         SDL_Delay(5);
                         continue;
                     }
-                    sync_domination_map();
                     menu.online = true;
                     menu.hosting = bool(host) && !menu.downtown;
                     controls.clear();
-                    menu.open(menu.downtown ? Screen::loadout : Screen::play);
+                    menu.kit = {};
+                    menu.open(menu.downtown && !in_round_panel(client->view) ? Screen::loadout
+                                                                             : Screen::play);
                     SDL_SetWindowRelativeMouseMode(window, !menu.downtown);
                     sound.new_run();
                     continue;
                 }
-                if (updated && sync_domination_map())
-                    continue;
+                if (updated && menu.downtown) {
+                    const auto &m = game.match();
+                    if (m.results() && !upcoming.valid()) {
+                        preparedMap = DominationMatch::next_map(m.map);
+                        preparedRound = m.round + 1;
+                        upcoming = loading.prepare_map(layout_for(preparedMap));
+                    }
+                    if (prior != m.stage) {
+                        controls.clear();
+                        controls.replay = controls.showRoster = false;
+                        controls.roundFocus = 0;
+                        controls.deployment = menu.preview = -1;
+                        if (m.results() || (m.opening() && m.roster[m.local].ready))
+                            menu.open(Screen::play);
+                        if (m.live() && !m.roster[m.local].ready && menu.page == Screen::play)
+                            menu.open(Screen::loadout);
+                    }
+                }
+                if (menu.downtown)
+                    SDL_SetWindowRelativeMouseMode(window,
+                                                   game.match().live() && !controls.paused());
                 if (updated && game.player().wreckTicks) {
                     controls.clear();
                     controls.deployment = -1;
@@ -348,6 +415,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     accumulated -= stepSeconds;
                 }
             }
+        } catch (const Loading::Cancelled &) {
+            leave({});
+            continue;
         } catch (const std::exception &error) {
             invite.clear();
             leave(error.what());
@@ -384,7 +454,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             controller.rumble(8000, 12500, 55);
         wasSliding = pilot.traversal.sliding;
         wasBoosting = pilot.jetTicks != 0;
-        auto camera = game.camera(controls.pending_input());
+        auto camera = game.camera(
+            game.domination() && !game.match().live() ? Input{} : controls.pending_input());
+        const bool flyover = game.domination() && opening_camera(game.match(), camera);
         camera.graphics = lab.resolve();
         scene.vertices.clear();
         translucent.vertices.clear();
@@ -392,17 +464,40 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         foreground.vertices.clear();
         auto prompts = controls.prompts(pilot.chassis);
         prompts.preview = menu.preview;
+        prompts.calling = menu.page == Screen::titan;
+        prompts.cardFocus = prompts.calling ? menu.card_focus() : -1;
+        prompts.callLocked = menu.locked;
+        prompts.callReady = menu.titanPoints >= DominationMatch::cost;
         prompts.scoreboard = controls.scoreboard();
+        if (in_round_panel(game)) {
+            RoundPanel(game.match(), renderer)
+                .draw(ui, renderer, controls.roundFocus, controls.showRoster);
+            if (controls.paused()) {
+                ui.rect(0, 0, float(renderer.width()), float(renderer.height()),
+                        {.015F, .033F, .05F, .85F});
+                menu.draw(ui, renderer, prefs.current);
+            }
+            renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+            SDL_Delay(5);
+            continue;
+        }
         const auto casters =
             menu.start_backdrop()
                 ? draw_start_scene(game, camera, scene, translucent, renderer.width(),
                                    renderer.height())
                 : draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
-                            renderer.height(), menu.page == Screen::deploy, prompts);
-        if (controls.menu.panel()) {
+                            renderer.height(), menu.page == Screen::deploy || prompts.calling,
+                            prompts);
+        if (game.domination() && game.match().opening()) {
+            ui.vertices.clear();
+            if (flyover)
+                foreground.vertices.clear();
+            draw_countdown(ui, game.match(), renderer.width(), renderer.height());
+        }
+        if (controls.menu.panel() && !prompts.calling) {
             ui.vertices.clear();
             controls.menu.draw(ui, renderer, prefs.current);
-        } else if (!controls.paused()) {
+        } else if (!controls.paused() && (!game.domination() || game.match().live())) {
             controls.frames.add(static_cast<float>(elapsed * 1000));
             controls.speed.add(length(pilot.velocity));
             if (controls.diagnostics) {

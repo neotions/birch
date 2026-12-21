@@ -5,16 +5,17 @@
 #include <charconv>
 
 namespace bittitan {
-inline constexpr std::array<SDL_Scancode, 11> pilotSlotKeys{
-    SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5, SDL_SCANCODE_6,
-    SDL_SCANCODE_7, SDL_SCANCODE_8, SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_MINUS};
+inline constexpr std::array<SDL_Scancode, 12> pilotSlotKeys{
+    SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3,     SDL_SCANCODE_4,
+    SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_7,     SDL_SCANCODE_8,
+    SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_MINUS, SDL_SCANCODE_EQUALS};
 
 class KeyBindings {
     static constexpr int previousSize = 19;
     static constexpr int airspaceSize = previousSize + 6;
     static constexpr int heavySize = airspaceSize + 2;
     static constexpr int pistolSize = heavySize + 1;
-    static constexpr int size = pistolSize + 1;
+    static constexpr int size = pistolSize + 3;
     using Map = birch::InputActions<SDL_Scancode, size>;
     using Action = Map::Action;
     Map bindings{std::array{Action{"Forward / throttle", SDL_SCANCODE_W},
@@ -45,7 +46,9 @@ class KeyBindings {
                             Action{"Slot 8 / Heavy AR", SDL_SCANCODE_8},
                             Action{"Slot 9 / Charge Rifle", SDL_SCANCODE_9},
                             Action{"Slot 10 / Pistol", SDL_SCANCODE_0},
-                            Action{"Slot 11 / Light AR", SDL_SCANCODE_MINUS}}};
+                            Action{"Slot 11 / Light AR", SDL_SCANCODE_MINUS},
+                            Action{"Slot 12 / Side Winder", SDL_SCANCODE_EQUALS},
+                            Action{"Melee", SDL_SCANCODE_B}}};
     int focus{};
     bool listening{};
     SDL_Scancode conflict{};
@@ -91,7 +94,7 @@ class KeyBindings {
             // Keep the player's pre-airspace bindings, including old actions rebound
             // to a new default. Give the new action an unused key in that case.
             if (data.empty() && (i == previousSize || i == airspaceSize || i == heavySize ||
-                                 i == pistolSize)) {
+                                 i == pistolSize || i == pistolSize + 1)) {
                 for (int j = i; j < size; ++j) {
                     const auto used = [&](SDL_Scancode key) {
                         return std::find(keys.begin(), keys.begin() + j, key) != keys.begin() + j;

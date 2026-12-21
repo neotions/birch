@@ -120,7 +120,7 @@ inline void orbit_input(Player &p, const Input &in, const Arena &arena) {
     }
     if (!in.orbit || manual || p.orbitBlocked)
         return;
-    const auto center = district(p.flight.position);
+    const auto center = arena.roam() ? Vec3{} : district(p.flight.position);
     if (p.flight.grounded || !clear_circle(arena, center, p.flight.position.y)) {
         p.orbitBlocked = 90;
         return;

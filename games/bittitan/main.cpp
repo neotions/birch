@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
                 time = parse_harbor_time(argv[arg + 1]);
             }
             BasinHost host(address, port, time);
-            std::cout << "Cinder Harbor invite=" << host.invite() << std::endl;
+            std::cout << "City Roam invite=" << host.invite() << std::endl;
             host.run({});
             return 0;
         }
@@ -82,12 +82,13 @@ int main(int argc, char **argv) {
 #endif
         const bool basinCheck = argc == 3 && option == "--basin-check";
         const bool overhead = argc == 3 && option == "--overhead";
+        const bool domViews =
+            argc == 3 && (option == "--domination-views" || option == "--domination-views-small" ||
+                          option == "--domination-views-hd");
         const bool cityViews =
-            argc == 3 && (option == "--city-views" || option == "--domination-views" ||
-                          option == "--street-views");
-        const bool record = argc == 3 && option == "--record";
+            argc == 3 && (option == "--city-views" || domViews || option == "--street-views");
         const bool sweep = argc == 3 && option == "--sweep";
-        const bool capture = argc == 3 && (option == "--capture" || record || sweep || overhead ||
+        const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && invite.empty()) {
             std::cerr
@@ -95,9 +96,9 @@ int main(int argc, char **argv) {
                    "--menu-check DIR | --menu-check-small DIR | --capture "
                    "DIR | --sweep DIR | "
                    "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
-                   "--overhead DIR | --domination-views DIR | --street-views DIR | --city-views "
+                   "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR | --city-views "
                    "DIR | --basin-check "
-                   "DIR | --record-basin DIR | --record DIR | --record-gauntlet DIR | --version | "
+                   "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
                    "--audio-check | --engine-version]\n";
             return 2;
         }
@@ -120,16 +121,20 @@ int main(int argc, char **argv) {
         stock::PreferencesStore prefs(database, defaults());
         auto size = prefs.current.settings.window;
         birch::Renderer renderer("Bit Titans", assets,
-                                 (overhead || cityViews)               ? 1920
+                                 option == "--domination-views-small"  ? 800
+                                 : option == "--domination-views-hd"   ? 1280
+                                 : (overhead || cityViews)             ? 1920
                                  : small                               ? 800
                                  : sweep                               ? 768
-                                 : (record || courseFilm || basinFilm) ? 960
+                                 : (courseFilm || basinFilm) ? 960
                                                                        : size.width,
-                                 overhead                              ? 1920
+                                 option == "--domination-views-small"  ? 600
+                                 : option == "--domination-views-hd"   ? 720
+                                 : overhead                            ? 1920
                                  : cityViews                           ? 1080
                                  : small                               ? (menus ? 550 : 600)
                                  : sweep                               ? 432
-                                 : (record || courseFilm || basinFilm) ? 540
+                                 : (courseFilm || basinFilm) ? 540
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
@@ -142,7 +147,7 @@ int main(int argc, char **argv) {
             DominationControlsCheck::run(renderer, prefs, assets);
             return 0;
         }
-        if (cityViews && option == "--domination-views") {
+        if (domViews) {
             capture_downtown(renderer, birch::path_from_utf8(argv[2]));
             return 0;
         }
@@ -174,12 +179,10 @@ int main(int argc, char **argv) {
                            mode);
             return 0;
         }
-        Arena arena;
+        Arena arena(capture ? Arena::Layout::training : Arena::Layout::title);
         upload_arena(renderer, arena);
         if (sweep)
             sweep_run(renderer, arena, birch::path_from_utf8(argv[2]));
-        else if (record)
-            record_run(renderer, arena, birch::path_from_utf8(argv[2]), assets);
         else if (capture)
             capture_run(renderer, arena, birch::path_from_utf8(argv[2]));
         else {

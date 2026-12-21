@@ -19,6 +19,29 @@ void field_ring(DrawList &alpha, Vec3 at, Vec3 x, Vec3 z, float radius, float wi
 void shield_field(DrawList &alpha, const Player &p, int tick) {
     if (p.armor <= 0)
         return;
+    if (p.dome) {
+        const auto center = dome_center(p);
+        const float radius = dome_radius(p) * dome_growth(p);
+        const auto vertex = [&](int i, int j) {
+            const float lat = turn * (i / 36.F - .25F), lon = turn * j / 40.F;
+            Vec3 normal{std::cos(lat) * std::cos(lon), std::sin(lat),
+                        std::cos(lat) * std::sin(lon)};
+            return DrawVertex{
+                center + normal * radius, kEmissiveWorldNormal, {.11F, .68F, 1.F, .12F}};
+        };
+        for (int i = 0; i < 18; ++i) {
+            for (int j = 0; j < 40; ++j) {
+                auto a = vertex(i, j), b = vertex(i + 1, j), c = vertex(i, j + 1),
+                     d = vertex(i + 1, j + 1);
+                alpha.vertices.insert(alpha.vertices.end(), {a, b, c, c, b, d});
+            }
+            if (i % 3 == 0 && i > 0) {
+                float lat = turn * (i / 36.F - .25F);
+                field_ring(alpha, center + Vec3{0, radius * std::sin(lat), 0}, {1, 0, 0}, {0, 0, 1},
+                           radius * std::cos(lat), .035F, {.11F, .68F, 1.F, .5F}, 40);
+            }
+        }
+    }
     if (p.barrierTicks) {
         const auto at = barrier_center(p);
         const auto normal = barrier_normal(p);

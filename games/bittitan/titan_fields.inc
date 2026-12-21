@@ -168,7 +168,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
             return 0;
         const auto target = raised(feet, height * .5F);
         if (arena_->physics().raycast(point, target - point) ||
-            (!fire && blocked_by_barrier(point, target, e.source)))
+            blocked_by_barrier(point, target, e.source))
             return 0;
         return fire || mines || wire ? 1.F : 1.F - .45F * d / radius;
     };
@@ -203,7 +203,9 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
         const float scale = eligible(feet, spec.radius, spec.height);
         if (scale <= 0 || !exposed(p))
             return false;
-        const bool disabled = p.critical != 0;
+        if (p.dome)
+            return false;
+        const bool disabled = p.critical || p.lastStand;
         const float effective = std::min(p.armor, fatal ? p.armor : amount * scale);
         const auto kind = p.shields.charge >= effective ? HitKind::shield
                           : p.chassis == Chassis::pilot ? HitKind::normal
@@ -225,7 +227,11 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
                 p.lastAttackWeapon = weapon;
             }
         }
-        if (disabled || (p.armor > 0 && !p.critical))
+        if (!disabled && (p.critical || p.lastStand)) {
+            p.disabledBy = e.source;
+            p.disablingWeapon = weapon;
+        }
+        if (p.armor > 0)
             return false;
         p.killer = e.source;
         p.killerName = e.callsign;
@@ -238,7 +244,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
 
     if (!basin() && fallout)
         victim();
-    int vehicleKills = 0, harborPoints = 0;
+    int vehicleKills = 0, harborPoints = 0, infantryCharge = 0;
     for (auto &[id, slot] : squad_) {
         if (slot.player.armor <= 0)
             continue;
@@ -264,8 +270,16 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
             harborPoints += 5;
         else
             continue;
-        if (target.chassis != Chassis::pilot)
+        if (target.chassis != Chassis::pilot) {
             ++vehicleKills;
+            if (domination() ? target.actor <= DominationMatch::seats : !target.parked) {
+                infantryCharge += Player::pilotCharge;
+                if (domination())
+                    grant_points(e.actor, target.actor, 5, weapon);
+            }
+        } else
+            infantryCharge +=
+                DominationMatch::grunt(target.actor) ? Player::gruntCharge : Player::pilotCharge;
     }
     // NPC damage uses the same registry and guard path as direct attacks.
     if (owner)
@@ -294,6 +308,8 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     if (!basin() || owner) {
         if (harborPoints)
             award(harborPoints);
+        if (infantryCharge && !player_.escalated)
+            credit_titan(infantryCharge);
         for (int i = 0; i < vehicleKills; ++i)
             credit_titan();
     }
@@ -346,6 +362,10 @@ void Game::update_fields() {
             break;
         }
         case FieldKind::mine: {
+            if (e.durability <= 0) {
+                done = true;
+                break;
+            }
             const auto close = [&](Vec3 feet, float width, float height) {
                 return distance_to_body(e.point, feet, width, height) <= 3.F;
             };

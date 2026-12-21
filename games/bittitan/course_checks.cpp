@@ -1,5 +1,6 @@
 #include "birch/content.hpp"
 #include "control_replay.hpp"
+#include "capture.hpp"
 #include "record_store.hpp"
 #include "traversal_checks.hpp"
 #include "visuals.hpp"
@@ -7,76 +8,86 @@
 #include <stdexcept>
 
 namespace bittitan {
-void ControlReplay::check_movement_and_grapple() {
-    const auto reviewGrips = [&](bool training) {
-        if (evidence.empty() || film)
-            return;
-        const auto advance = [&](int n) {
-            while (n-- > 0)
-                tick();
-        };
-        for (int slot = 0; slot < pilotSlots; ++slot) {
-            if (training) {
-                tap(SDL_SCANCODE_G);
-                tick();
-            } else
-                deploy(SDL_SCANCODE_5);
-            const std::string prefix = std::string(training ? "gauntlet" : "mission") + "-grip-" +
-                                       std::to_string(slot + 1) + "-";
-            tap(pilotSlotKeys[(slot + 1) % pilotSlots]);
-            advance(48);
-            tap(pilotSlotKeys[slot]);
+void ControlReplay::check_grips(bool training) {
+    if (evidence.empty() || film)
+        return;
+    const auto advance = [&](int n) {
+        while (n-- > 0)
             tick();
-            const int equip = pilot_gun(slot).equip;
-            advance(equip / 4);
-            snap(prefix + "stow");
-            advance(equip / 2);
-            snap(prefix + "draw");
-            advance(equip);
-            snap(prefix + "idle");
-            sendButton(SDL_BUTTON_RIGHT, true);
-            advance(4);
-            snap(prefix + "aiming");
-            advance(30);
-            snap(prefix + "aimed");
-            sendButton(SDL_BUTTON_LEFT, true);
-            if (slot == chargeRifleSlot) {
-                advance(chargeTicks - 1);
-                snap(prefix + "charging");
-            }
-            tick();
-            sendButton(SDL_BUTTON_LEFT, false);
-            if (slot == 6) {
-                expect(!game.sounds().primary, "Sparrow requires a lock");
-                snap(prefix + "unlocked");
-                sendButton(SDL_BUTTON_RIGHT, false);
-                tick();
-                continue;
-            }
-            expect(game.sounds().primary, "grip check dry shot");
-            snap(prefix + "kick");
-            float strongest = 0;
-            for (int sample = 0; sample < 8; ++sample) {
-                const float shoulder = game.player().kick.phase();
-                if (shoulder > strongest) {
-                    strongest = shoulder;
-                    snap(prefix + "shoulder");
-                }
-                tick();
-            }
-            sendButton(SDL_BUTTON_RIGHT, false);
-            advance(14);
-            tap(SDL_SCANCODE_R);
-            tick();
-            const int duration = game.reload_duration();
-            expect(game.player().reloadTicks > 0, "grip check reload");
-            advance(duration * 4 / 10);
-            snap(prefix + "reload");
-            advance(duration * 47 / 100);
-            snap(prefix + "reseat");
-        }
     };
-    reviewGrips(false);
+    for (int slot = 0; slot < pilotSlots; ++slot) {
+        if (training) {
+            tap(SDL_SCANCODE_G);
+            tick();
+        } else
+            deploy(SDL_SCANCODE_5);
+        const std::string prefix = std::string(training ? "gauntlet" : "range") + "-grip-" +
+                                   std::to_string(slot + 1) + "-";
+        tap(pilotSlotKeys[(slot + 1) % pilotSlots]);
+        advance(48);
+        tap(pilotSlotKeys[slot]);
+        tick();
+        const int equip = pilot_gun(slot).equip;
+        advance(equip / 4);
+        snap(prefix + "stow");
+        advance(equip / 2);
+        snap(prefix + "draw");
+        advance(equip);
+        snap(prefix + "idle");
+        sendButton(SDL_BUTTON_RIGHT, true);
+        advance(4);
+        snap(prefix + "aiming");
+        advance(30);
+        snap(prefix + "aimed");
+        sendButton(SDL_BUTTON_LEFT, true);
+        if (slot == chargeRifleSlot) {
+            advance(chargeTicks - 1);
+            snap(prefix + "charging");
+        }
+        tick();
+        sendButton(SDL_BUTTON_LEFT, false);
+        if (slot == 6) {
+            expect(!game.sounds().primary, "Sparrow requires a lock");
+            snap(prefix + "unlocked");
+            sendButton(SDL_BUTTON_RIGHT, false);
+            tick();
+            continue;
+        }
+        expect(game.sounds().primary, "grip check dry shot");
+        snap(prefix + "kick");
+        float strongest = 0;
+        for (int sample = 0; sample < 8; ++sample) {
+            const float shoulder = game.player().kick.phase();
+            if (shoulder > strongest) {
+                strongest = shoulder;
+                snap(prefix + "shoulder");
+            }
+            tick();
+        }
+        sendButton(SDL_BUTTON_RIGHT, false);
+        advance(14);
+        tap(SDL_SCANCODE_R);
+        tick();
+        const int duration = game.reload_duration();
+        expect(game.player().reloadTicks > 0, "grip check reload");
+        advance(duration * 4 / 10);
+        snap(prefix + "reload");
+        advance(duration * 47 / 100);
+        snap(prefix + "reseat");
+    }
+}
+
+void ControlReplay::check_movement_and_grapple() {
+    // The combat fixture can kill a stationary Pilot before the Charge Rifle fires.
+    // Use the non-hostile range to capture the full draw, shot and reload sequence.
+    if (!evidence.empty() && !film) {
+        Arena range(Arena::Layout::range);
+        upload_arena(renderer, range);
+        Game pilot(range, Chassis::pilot);
+        Controls input;
+        ControlReplay shots{renderer, evidence, film, prefs, range, pilot, sound, input};
+        shots.check_grips(false);
+    }
     // Compare identical flat sprint inputs with the shipping 0.2.1 motor profile.
     {
         birch::MotorConfig old;
@@ -170,13 +181,13 @@ void ControlReplay::check_movement_and_grapple() {
     }
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 2; ++i)
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(game.gauntlet() && game.player().chassis == Chassis::pilot && !keys.paused(),
            "Gauntlet menu entry");
-    reviewGrips(true);
+    check_grips(true);
     {
         std::ofstream jumps;
         if (!evidence.empty() && !film) {
@@ -226,7 +237,7 @@ void ControlReplay::check_movement_and_grapple() {
 void ControlReplay::check_gauntlet() {
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 2; ++i)
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
@@ -460,8 +471,9 @@ void ControlReplay::check_gauntlet() {
             }
         }
     }
-    deploy(SDL_SCANCODE_5);
-    expect(!game.gauntlet() && game.defenders().size() == 4, "return to Sunspire");
+    tap(SDL_SCANCODE_TAB);
+    tick();
+    expect(game.gauntlet(), "Tab must not launch a mission from training");
     if (!evidence.empty()) {
         const auto testFile =
             evidence / ("record-test-" + std::to_string(SDL_GetTicksNS()) + ".sqlite");
@@ -480,6 +492,7 @@ void ControlReplay::check_gauntlet() {
 }
 
 void ControlReplay::check_slide_and_walls() {
+    deploy(SDL_SCANCODE_5);
     tap(SDL_SCANCODE_C);
     tick();
     expect(!game.player().traversal.low, "stationary slide accepted");

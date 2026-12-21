@@ -132,7 +132,7 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination) {
             if (tick % 7200 == 0)
                 std::cout << "METRICS " << sample << std::endl;
             if (runtime)
-                // Only the four common timing counters apply to Cinder Harbor.
+                // Only the four common timing counters apply to City Roam.
                 std::cout << "RUNTIME " << sample << " 0 0 0 0 0 0 0 0 0 0 0 0" << std::endl;
         }
     }

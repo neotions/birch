@@ -73,19 +73,20 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
             }
         }
     }
-    for (int k = 0; k < DominationMatch::flagCount; ++k) {
-        const auto tint = team_color(m.flags[k].owner);
-        const auto center = m.flag_pos(k);
-        objective_ring(scene, arena, center, 12, tint);
-        for (float side : {-1.F, 1.F}) {
-            auto base = center + Vec3{0, 0, side * 11.8F};
-            if (arena.mountain())
-                base.y = arena.ground(base.x, base.z);
-            brick(scene, base + Vec3{0, 2, 0}, {.26F, 4, .26F}, iron);
-            brick(scene, base + Vec3{0, 4.65F, 0}, {.33F, 1.4F, .33F}, tint, true);
-            brick(scene, base + Vec3{.75F, 4.8F, 0}, {1.5F, .84F, .13F}, tint, true);
+    if (g.domination())
+        for (int k = 0; k < DominationMatch::flagCount; ++k) {
+            const auto tint = team_color(m.flags[k].owner);
+            const auto center = m.flag_pos(k);
+            objective_ring(scene, arena, center, 12, tint);
+            for (float side : {-1.F, 1.F}) {
+                auto base = center + Vec3{0, 0, side * 11.8F};
+                if (arena.mountain())
+                    base.y = arena.ground(base.x, base.z);
+                brick(scene, base + Vec3{0, 2, 0}, {.26F, 4, .26F}, iron);
+                brick(scene, base + Vec3{0, 4.65F, 0}, {.33F, 1.4F, .33F}, tint, true);
+                brick(scene, base + Vec3{.75F, 4.8F, 0}, {1.5F, .84F, .13F}, tint, true);
+            }
         }
-    }
     if (keys.preview >= 0 && !is_aircraft(Chassis(keys.preview)))
         if (const auto at = g.drop_site(Chassis(keys.preview), g.player()))
             objective_ring(scene, arena, *at, frame(Chassis(keys.preview)).radius + 1.F,
@@ -324,11 +325,10 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         if (parked != g.allies().end() && lengthSquared(parked->second.feet - p.feet) < 36)
             banner(h * .5F + 68, "Hold F    Board Titan", teamBlue);
     }
-    if (!keys.scoreboard && !m.intermission)
+    if (!keys.scoreboard)
         return;
     birch::ui::hud_card(d, cx - 392, h * .5F - 202, 784, 404);
-    const auto title = m.intermission ? (m.winner == team ? "VICTORY" : "DEFEAT") : "DOMINATION";
-    centered(d, cx, h * .5F - 184, title, 2.55F, m.intermission ? team_color(m.winner) : paper);
+    centered(d, cx, h * .5F - 184, "DOMINATION", 2.55F, paper);
     for (int t = 0; t < 2; ++t) {
         const float x = cx - 365 + 380 * t;
         caption(d, x, h * .5F - 148, t ? "RED" : "BLUE", 1.75F, team_color(t));
@@ -346,8 +346,7 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         }
     }
     centered(d, cx, h * .5F + 170,
-             m.intermission ? "Next round in " + decimal_tenth(m.intermission)
-                            : std::string(DominationMatch::map_name(m.map)) +
-                                  "    /    First to " + std::to_string(DominationMatch::target),
+             std::string(DominationMatch::map_name(m.map)) + "    /    First to " +
+                 std::to_string(DominationMatch::target),
              1.6F, muted);
 }

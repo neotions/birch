@@ -61,6 +61,7 @@ void ControlReplay::tap(Key k) {
 }
 
 void ControlReplay::deploy(Key k) {
+    if(game.gauntlet())game.deploy(Chassis::pilot);
     tap(SDL_SCANCODE_TAB);
     tap(k);
     tick();
@@ -113,11 +114,14 @@ static void check_award_feedback(birch::Renderer &renderer, const std::filesyste
             present(renderer, game, camera, scene, alpha, ui, gun);
             renderer.capture(evidence / name);
         }
-        // Measure the gold figures to the right of the sight, excluding the hit marker.
+        // Only the newest row. The previous award sits 34 logical pixels higher
+        // and can still be fading when the Titan is destroyed.
+        const float scale = std::min(w / 1080.F, h / 640.F);
+        const float rowTop = h * .5F - (20.F + 17.F) * scale;
         float top = float(h), bottom = 0;
         for (const auto &v : ui.vertices) {
             const float x = v.position.x, y = v.position.y;
-            if (x < w * .52F || x > w * .62F || y < h * .41F || y > h * .5F || v.color.r != 1.F ||
+            if (x < w * .52F || x > w * .62F || y < rowTop || y > h * .5F || v.color.r != 1.F ||
                 v.color.g < .8F || v.color.b > .55F)
                 continue;
             ControlReplay::expect(std::abs(x - std::round(x)) < .001F &&
@@ -151,19 +155,26 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     const bool film = mode == ControlCheck::film;
     stock::PreferencesStore prefs({}, defaults());
     prefs.current.settings.window = {renderer.width(), renderer.height()};
+    Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
+    Controls keys;
+    // Exercise the same SDL event drain and fixed-tick controls as interactive play,
+    // using a private event queue and no desktop window or system input injection.
+    if (!SDL_InitSubSystem(SDL_INIT_EVENTS))
+        throw std::runtime_error(SDL_GetError());
+    {
+        // Like a normal launch, draw the title before preparing a playable arena.
+        Arena deck(Arena::Layout::title);
+        upload_arena(renderer, deck);
+        Game title(deck);
+        ControlReplay start{renderer, evidence, film, prefs, deck, title, sound, keys};
+        start.check_start_menu();
+    }
     Arena arena;
     upload_arena(renderer, arena);
     if (mode != ControlCheck::menus)
         check_award_feedback(renderer, evidence, arena);
     Game game(arena);
-    Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
-    Controls keys;
     ControlReplay replay{renderer, evidence, film, prefs, arena, game, sound, keys};
-    // Exercise the same SDL event drain and fixed-tick controls as interactive play,
-    // using a private event queue and no desktop window or system input injection.
-    if (!SDL_InitSubSystem(SDL_INIT_EVENTS))
-        throw std::runtime_error(SDL_GetError());
-    replay.check_start_menu();
     if (mode == ControlCheck::menus) {
         replay.check_pause_and_settings();
         SDL_QuitSubSystem(SDL_INIT_EVENTS);
@@ -181,12 +192,12 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     replay.check_slide_and_walls();
     replay.check_pause_and_settings();
     SDL_QuitSubSystem(SDL_INIT_EVENTS);
-    std::cout << "PASS SDL event replay, eight direct-fire pilot slots and Sparrow lock rejection, "
+    std::cout << "PASS SDL event replay, pilot weapons and Sparrow lock rejection, "
                  "powered takeoff, "
                  "bank and cockpit\n";
     if (!sound.check())
         throw std::runtime_error("audio decode or playback regression");
     std::cout << "PASS key mapping, held movement, tap fire, four Titan deployments, pilot "
-                 "deployment and all nine pilot slots\n";
+                 "deployment and all " << pilotSlots << " pilot slots\n";
 }
 } // namespace bittitan

@@ -242,7 +242,7 @@ struct BitTitanPrivateProjection {
     return BitTitanPrivateProjection{*aid, *ammo, *cap, *cd, *rel, *rec};
 }
 
-// Authoritative BitTitan 0.5.0 60 Hz pilot co-op host backed by the REAL Sunspire
+// Authoritative BitTitan 0.5.0 60 Hz pilot co-op host backed by the REAL test deck
 // Arena, REAL bittitan::Game, REAL per-pilot CharacterMotor, and REAL defenders_.
 class BitTitanPilotCoopHost {
   public:
@@ -267,7 +267,7 @@ class BitTitanPilotCoopHost {
         const std::uint64_t actorId = nextActorId_++;
         const auto adm = scheduler_.admit_guest(inviteToken, displayName, actorId);
         if (adm.status == birch::net::AdmitStatus::admitted && adm.grant) {
-            // Default spawn positions on the real Sunspire loading apron near the defender.
+            // Default spawn positions on the real test deck loading apron near the defender.
             const auto *def = game_.primary_defender();
             const birch::Vec3 defaultPos =
                 actorId == 1 ? birch::Vec3{-14.0F, 0.2F, 14.0F}

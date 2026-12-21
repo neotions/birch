@@ -1,5 +1,7 @@
 #include "controls.hpp"
 #include "../../app/graphics_lab.hpp"
+#include "arena.hpp"
+#include "round_view.hpp"
 #include <algorithm>
 #include <iostream>
 #include <utility>
@@ -50,7 +52,7 @@ void Controls::cycle_equipment(const Player &player, int direction) {
 
 void Controls::physical(Key code, bool down, Game &game, Sound &sound) {
     // The deployment picker is a menu with fixed numbered choices.
-    const bool matchKey = game.domination() && (code == SDL_SCANCODE_T || code == SDL_SCANCODE_L);
+    const bool matchKey = game.basin() && (code == SDL_SCANCODE_T || code == SDL_SCANCODE_L);
     if (!matchKey &&
         (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_9))
         code = menu.bindings.translate(code);
@@ -88,7 +90,9 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
         code = SDL_SCANCODE_C;
         break;
     case SDL_GAMEPAD_BUTTON_NORTH:
-        code = selecting ? SDL_SCANCODE_8 : game.player().critical ? SDL_SCANCODE_X : SDL_SCANCODE_V;
+        code = selecting                                             ? SDL_SCANCODE_8
+               : (game.player().lastStand || game.player().critical) ? SDL_SCANCODE_X
+                                                                     : SDL_SCANCODE_V;
         break;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
         code = selecting     ? SDL_SCANCODE_7
@@ -170,8 +174,22 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
     if (!paused() && game.player().targeting) {
         if (code == SDL_SCANCODE_ESCAPE)
             pending.cancelStrike = true;
-        if (code == SDL_SCANCODE_X && game.player().critical)
+        if (code == SDL_SCANCODE_X && (game.player().critical || game.player().lastStand))
             pending.eject = true;
+        return;
+    }
+    if (!paused() && (game.player().lastStand || game.player().critical) &&
+        code == SDL_SCANCODE_X) {
+        pending.eject = true;
+        return;
+    }
+    if (game.basin() && !game.domination() && code == SDL_SCANCODE_T && !paused() &&
+        game.player().chassis == Chassis::pilot && game.player().armor > 0) {
+        menu.titanPoints = DominationMatch::cost;
+        menu.locked = false;
+        menu.preview = -1;
+        menu.open(Screen::titan);
+        clear();
         return;
     }
     if (game.domination() && !paused()) {
@@ -192,10 +210,6 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             clear();
             return;
         }
-        if (code == SDL_SCANCODE_X && game.player().critical) {
-            pending.eject = true;
-            return;
-        }
         if (game.player().chassis == Chassis::pilot &&
             std::ranges::find(pilotSlotKeys, code) != pilotSlotKeys.end()) {
             if (code == SDL_SCANCODE_1)
@@ -213,6 +227,9 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
     } else if (game.player().wreckTicks && !paused()) {
         return;
     } else if (code == SDL_SCANCODE_TAB) {
+        if (game.gauntlet())
+            return;
+        menu.preview = -1;
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
         clear();
     } else if (menu.page == Screen::deploy) {
@@ -265,6 +282,9 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             break;
         case SDL_SCANCODE_N:
             pending.nightVision = game.player().chassis == Chassis::goliath;
+            break;
+        case SDL_SCANCODE_B:
+            pending.melee = true;
             break;
         case SDL_SCANCODE_F:
             pending.track = game.player().chassis == Chassis::goliath;
@@ -320,18 +340,27 @@ Input Controls::pending_input() const {
 Input Controls::network_input(const Game &game) {
     auto intent = combat_input(game);
     if (!game.domination()) {
-        intent.interact = false;
-        return intent;
+        if (menu.preview < 0)
+            return intent;
     }
     const auto &seat = game.match().roster[game.match().local];
     // Always send a confirmation once. A queued kit may now be eligible at spawn.
     intent.loadout = menu.submit;
-    if (seat.ready && menu.submit == seat.next.primary * 10 + seat.next.anti)
+    if (seat.ready && menu.submit == seat.next.packed())
         menu.submit = -1;
+    if (game.domination() && !game.match().live()) {
+        clear();
+        deployment = menu.preview = -1;
+        Input locked;
+        locked.loadout = intent.loadout;
+        locked.restart = std::exchange(replay, false);
+        return locked;
+    }
     if (menu.preview >= 0 && !paused()) {
         if (intent.focus || game.player().armor <= 0)
             menu.preview = -1;
         else if (is_aircraft(Chassis(menu.preview)) || intent.fire) {
+            intent.callDrop = true;
             deployment = std::exchange(menu.preview, -1);
             trigger(false);
         }
@@ -427,11 +456,56 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
         const float look = std::clamp(static_cast<float>(elapsed), 0.F, .1F) *
                            settings.stickLookRate() * (targeting ? .25F : scale);
         controls.pending.yawDelta += controls.pad->axis(SDL_GAMEPAD_AXIS_RIGHTX) * look;
-        controls.pending.pitchDelta -=
-            controls.pad->axis(SDL_GAMEPAD_AXIS_RIGHTY) * (settings.invertY && !targeting ? -look : look);
+        controls.pending.pitchDelta -= controls.pad->axis(SDL_GAMEPAD_AXIS_RIGHTY) *
+                                       (settings.invertY && !targeting ? -look : look);
     }
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        if (game.domination() && !game.match().live() && !controls.paused() &&
+            event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            if (controls.pad)
+                controls.pad->translate(event, true, true);
+            const auto key = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat
+                                 ? event.key.scancode
+                                 : SDL_SCANCODE_UNKNOWN;
+            if (key == SDL_SCANCODE_ESCAPE) {
+                controls.menu.request = PauseMenu::Request::leave;
+                continue;
+            }
+            if (game.match().opening())
+                continue;
+            const RoundPanel panel(game.match(), renderer);
+            auto &focus = controls.roundFocus;
+            if (key == SDL_SCANCODE_TAB)
+                controls.showRoster = !controls.showRoster;
+            if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_UP)
+                focus = (focus + panel.buttons() - 1) % panel.buttons();
+            if (key == SDL_SCANCODE_RIGHT || key == SDL_SCANCODE_DOWN)
+                focus = (focus + 1) % panel.buttons();
+            const bool click =
+                event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT;
+            if (click || event.type == SDL_EVENT_MOUSE_MOTION) {
+                const auto p =
+                    stock::drawable_pointer(renderer, click ? event.button.x : event.motion.x,
+                                            click ? event.button.y : event.motion.y);
+                const int hit = panel.hit(p.x, p.y);
+                if (hit < 0)
+                    continue;
+                focus = hit;
+            }
+            if (click || key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER ||
+                key == SDL_SCANCODE_L) {
+                if (key != SDL_SCANCODE_L && focus == panel.buttons() - 1)
+                    controls.menu.request = PauseMenu::Request::leave;
+                else if (key != SDL_SCANCODE_L && panel.replay() && focus == 0)
+                    controls.replay = true;
+                else {
+                    controls.menu.kit = game.match().roster[game.match().local].next;
+                    controls.menu.open(Screen::loadout);
+                }
+            }
+            continue;
+        }
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_WHEEL ||
             event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_MOTION)
             controls.usingPad = false;
@@ -468,6 +542,14 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
         }
         if (lab && lab->event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
             continue;
+        // A double click on a deployment belongs entirely to the picker.
+        // The second press must never fire or confirm a ground target.
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+            if (controls.clickedCard && event.button.clicks > 1)
+                continue;
+            controls.clickedCard = controls.menu.page == Screen::deploy ||
+                                   controls.menu.page == Screen::titan;
+        }
         const bool wasSelecting = controls.paused();
         if (controls.menu.panel() && event.type != SDL_EVENT_QUIT &&
             event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
@@ -489,7 +571,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 apply_view_settings(game, sound, prefs.current);
                 sound.step(game, true);
             }
-            if (controls.menu.startTraining && !game.firing_range()) {
+            if (controls.menu.startTraining && !game.firing_range() &&
+                game.mission().layout() != Arena::Layout::title) {
                 controls.menu.startTraining = false;
                 game.start_gauntlet();
                 sound.new_run();
@@ -530,6 +613,17 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             }
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (controls.menu.page == Screen::deploy &&
+                    event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                    event.button.button == SDL_BUTTON_LEFT) {
+                    const auto pixel =
+                        stock::drawable_pointer(renderer, event.button.x, event.button.y);
+                    int hit = PauseMenu::card_hit(renderer, pixel, 9);
+                    if (hit >= 0)
+                        controls.key(SDL_Scancode(SDL_SCANCODE_1 + int(deploymentOrder[hit])), true,
+                                     game, sound);
+                    break;
+                }
                 if (!controls.paused() &&
                     event.button.button ==
                         (settings.cavernWarriorLeftHanded ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT))

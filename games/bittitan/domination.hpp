@@ -1,12 +1,39 @@
 #pragma once
 // Included after the BitTitan chassis and weapon definitions.
-struct Loadout {
+struct PilotClass {
+    static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot};
+    static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
+    static constexpr int sidearm = pistolSlot;
     int primary{}, anti{5};
-    constexpr bool valid() const {
-        return ((primary >= 0 && primary < 5) || primary == heavyARSlot ||
-                primary == lightARSlot) &&
-               (anti == 5 || anti == 6 || anti == chargeRifleSlot);
+    // Reserve unused anti code 9 so older slot identifiers keep their original values.
+    constexpr int packed() const {
+        return primary * 10 + (anti == sideWinderSlot ? 9 : anti);
     }
+    static constexpr PilotClass unpack(int n) {
+        return {n / 10, n % 10 == 9 ? sideWinderSlot : n % 10};
+    }
+    constexpr bool valid() const {
+        return std::ranges::find(primarySlots, primary) != primarySlots.end() &&
+               std::ranges::find(antiSlots, anti) != antiSlots.end();
+    }
+};
+using Loadout = PilotClass;
+
+struct TitanClass {
+    Chassis chassis;
+    static constexpr std::array vehicles{Chassis::light,    Chassis::lynx,   Chassis::medium,
+                                         Chassis::ion,      Chassis::heavy,  Chassis::ares,
+                                         Chassis::aircraft, Chassis::goliath};
+    constexpr bool valid() const {
+        return std::ranges::find(vehicles, chassis) != vehicles.end();
+    }
+    const Frame &kit() const {
+        return frame(chassis);
+    }
+    // Preserve the existing bot rotation. The shared Goliath is reserved for players.
+    static constexpr std::array botChoices{Chassis::medium, Chassis::light,    Chassis::heavy,
+                                           Chassis::lynx,   Chassis::aircraft, Chassis::ares,
+                                           Chassis::ion};
 };
 struct DominationMatch {
     static constexpr int seats = 24, parkedLast = 2 * seats, gruntCount = 60;
@@ -101,6 +128,7 @@ struct DominationMatch {
     };
     struct Seat {
         bool human{}, ready{}, releaseInteract{};
+        bool disconnected{}, participated{}, awaitingMap{};
         Loadout current{}, next{};
         int meter{}, kills{}, captures{}, deaths{}, respawn{}, drop{}, board{}, rejected{};
         int points{};
@@ -123,7 +151,28 @@ struct DominationMatch {
     std::array<Seat, seats + 1> roster{};
     std::array<Flag, flagCount> flags{};
     std::array<int, 2> score{};
-    int local{}, elapsed{}, winner{-1}, intermission{};
+    // One room can host many rounds. Only the simulation advances this clock.
+    enum class Stage : unsigned { waiting, lobby, opening, live, results };
+    static constexpr int lobbyTicks = 15 * 60, flyoverTicks = 2 * 60, openingTicks = 5 * 60;
+    struct Standing {
+        std::string name;
+        int kills{}, deaths{}, captures{};
+    };
+    std::array<Standing, seats + 1> standings{};
+    unsigned round{};
+    Stage stage{Stage::waiting};
+    int remaining{};
+    bool online{};
+    bool results() const {
+        return stage == Stage::results;
+    }
+    bool live() const {
+        return stage == Stage::live;
+    }
+    bool opening() const {
+        return stage == Stage::opening;
+    }
+    int local{}, elapsed{}, winner{-1};
     Map map{Map::downtown};
     constexpr Vec3 flag_pos(int index) const {
         return flag(index, map);
@@ -135,12 +184,20 @@ struct DominationMatch {
         return true;
     }
     void score_tick() {
+        if (results())
+            return;
         for (auto &f : flags)
             if (f.owner >= 0)
                 ++score[f.owner];
         if (std::max(score[0], score[1]) >= target && score[0] != score[1]) {
             winner = score[0] > score[1] ? 0 : 1;
-            intermission = 600;
+            stage = Stage::results;
+            remaining = online ? lobbyTicks : 0;
+            for (int id = 1; id <= seats; ++id) {
+                auto &s = roster[id];
+                s.participated = s.human && s.ready;
+                standings[id] = {s.name, s.kills, s.deaths, s.captures};
+            }
         }
     }
 };

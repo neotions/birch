@@ -40,6 +40,297 @@ void check_titan_kits() {
                 "Titan hull and shield at deployment");
     };
 
+    {
+        namespace hq = city_layout::hq;
+        using Car = hq::Car;
+        Arena city(Arena::Layout::roamHost);
+        Game roam(city);
+        require(!roam.domination() && city.downtown(), "City Roam map or mode");
+        auto place = [&](int id, Vec3 at) {
+            auto &member = roam.squad_[id];
+            member.pad = id - 1;
+            roam.exchange(member);
+            roam.reset_player(Chassis::pilot, at);
+            roam.player_.harborOwner = id;
+            roam.player_.yaw = std::numbers::pi_v<float> / 2;
+            roam.exchange(member);
+        };
+        for (int id : {1, 2})
+            place(id, {hq::door - 1.3F, hq::ground + .1F, hq::z + (id == 1 ? -1.F : 1.F)});
+        for (bool up : {true, false}) {
+            const int start = up ? 0 : Car::leg;
+            while (roam.tick_ < start + Car::leg + Car::exit) {
+                roam.step_basin();
+                if (roam.tick_ == start + Car::dwell + Car::travel / 2)
+                    for (int id : {1, 2}) {
+                        const auto &passenger = roam.squad_.at(id).player;
+                        require(passenger.ridingLift &&
+                                    std::abs(passenger.feet.y -
+                                             (hq::ground + hq::executive) * .5F) < .2F,
+                                "two pilots sharing a City Roam glass elevator");
+                    }
+            }
+            for (int id : {1, 2}) {
+                const auto &passenger = roam.squad_.at(id).player;
+                require(!passenger.ridingLift &&
+                            std::abs(passenger.feet.y - (up ? hq::executive : hq::ground)) < .2F,
+                        "City Roam elevator arrival");
+            }
+            if (up)
+                for (int t = 0; t < 60; ++t) {
+                    for (int id : {1, 2}) {
+                        auto &member = roam.squad_.at(id);
+                        member.input.forward = member.player.feet.x < hq::door - 1.6F ? 1.F : 0.F;
+                        member.idle = 0;
+                    }
+                    roam.step_basin();
+                }
+        }
+        roam.remove_member(1);
+        roam.remove_member(2);
+        place(1, lane(-24));
+        auto &seat = roam.match_.roster[1];
+        const auto land = [&] {
+            seat.vehicle = Chassis::medium;
+            seat.landing = lane(-20);
+            seat.drop = 1;
+            roam.step_basin();
+            require(roam.squad_.at(parkedBase).player.dome == 600, "City Roam touchdown");
+        };
+        const auto hold = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                auto &member = roam.squad_.at(1);
+                member.input.interact = true;
+                member.idle = 0;
+                roam.step_basin();
+            }
+        };
+        land();
+        hold(20);
+        require(seat.board == 20 && roam.squad_.at(parkedBase).player.dome == 580,
+                "boarding restarted or removed the dome early");
+        roam.remove_member(1);
+        require(roam.squad_.empty() && !seat.board && !seat.drop,
+                "abandoned drop after disconnect");
+        place(1, lane(-24));
+        land();
+        hold(48);
+        const auto &mounted = roam.squad_.at(1).player;
+        require(roam.squad_.size() == 1 && !mounted.dome && mounted.chassis == Chassis::medium,
+                "City Roam handoff on a reused seat");
+        std::cout
+            << "PASS two City Roam riders up and down, boarding disconnect and redeployment\n";
+    }
+    // Depleting the last few HP must not cancel a running kit or report
+    // the new reserve health as healing on the attacker's HUD.
+    for (auto type : {Chassis::ares, Chassis::ion}) {
+        deploy(Chassis::light);
+        game.spawn_actor(2, type, lane(-27));
+        auto &v = game.squad_.at(2);
+        game.hit_player(v, frame(type).armor - 10.F, ShotKind::ray);
+        ++game.tick_;
+        if (type == Chassis::ares) {
+            v.player.spin = AresKit::spoolTicks;
+            v.player.ares.deployed = true;
+        } else {
+            v.player.ion.vortex = true;
+            v.player.ion.vortexCount = 2;
+        }
+        const auto dealt = game.hit_player(v, 100.F, ShotKind::ray);
+        require(v.player.lastStand && dealt == 10.F, "damage on Last Stand entry");
+        require(type == Chassis::ares ? v.player.ares.deployed && v.player.minigun_ready()
+                                      : v.player.ion.vortex && v.player.ion.vortexCount == 2,
+                "lost running ability on Last Stand entry");
+    }
+    // Exercise ownership changes with two attackers on the same team. A
+    // disabled vehicle can be finished, abandoned, or lost with its pilot.
+    for (int scenario = 0; scenario < 4; ++scenario) {
+        Game match(arena);
+        const auto type = scenario < 2 ? Chassis::light : Chassis::aircraft;
+        match.spawn_actor(1, Chassis::medium, lane(-35));
+        match.spawn_actor(3, Chassis::medium, lane(-44));
+        match.spawn_actor(2, Chassis::pilot, lane(-18));
+        match.match_.roster[2].vehicle = type;
+        if (!is_aircraft(type))
+            match.spawn_actor(2 + DominationMatch::seats, type, lane(-18));
+        match.board(2);
+        auto &a = match.squad_.at(1);
+        auto &b = match.squad_.at(3);
+        auto &target = match.squad_.at(2);
+        match.exchange(a);
+        match.hit_player(target, 10000, ShotKind::rocket);
+        match.exchange(a);
+        require(!a.player.coreCharge && !match.match_.roster[1].points, "early disable credit");
+        if (scenario < 2) {
+            match.exchange(b);
+            match.hit_player(target, scenario == 0 ? 900.F : 10.F, ShotKind::ray);
+            match.exchange(b);
+        }
+        if (scenario == 1 || scenario == 2) {
+            require(match.dismount(2, true), "manual ejection");
+            require(a.player.coreCharge == Player::killCharge && !b.player.coreCharge &&
+                        match.match_.roster[1].points == 10 && !match.match_.roster[3].points,
+                    "eject must credit first attacker");
+        } else {
+            if (scenario == 3)
+                for (int i = 0; i < 180; ++i)
+                    match.step_control(2);
+            const int winner = scenario == 0 ? 3 : 1;
+            require(!target.player.armor && match.squad_.at(winner).player.coreCharge == 3456 &&
+                        !match.squad_.at(4 - winner).player.coreCharge &&
+                        match.match_.roster[winner].points == 15 &&
+                        !match.match_.roster[4 - winner].points,
+                    "occupied kill or countdown must credit a single attacker");
+        }
+    }
+    {
+        Game match(arena);
+        match.spawn_actor(1, Chassis::pilot, lane(-23));
+        auto &seat = match.match_.roster[1];
+        seat.vehicle = Chassis::medium;
+        seat.landing = lane(-20);
+        seat.drop = 1;
+        match.spawn_actor(2, Chassis::heavy, seat.landing);
+        match.step_control(1);
+        auto &parked = match.squad_.at(1 + DominationMatch::seats);
+        auto &walker = parked.player;
+        require(walker.dome == 600 && !match.hurt_member(parked, match.squad_.at(2).entity, 9999),
+                "touchdown protection");
+        match.update_domes();
+        match.update_domes();
+        require(!match.squad_.at(2).player.armor && walker.coreCharge == 3456 && seat.points == 15,
+                "landing must destroy occupied Titan once");
+        walker.dome = 592;
+        const auto center = dome_center(walker);
+        const auto outside = center + Vec3{10, 0, 0};
+        auto source = match.squad_.at(1).entity;
+        require(match.blocked_by_barrier(center, outside, source) &&
+                    match.blocked_by_barrier(outside, center, source) &&
+                    !match.blocked_by_barrier(center, center + Vec3{.5F, 0, 0}, source),
+                "dome crossfire");
+        match.board(1);
+        auto &mounted = match.squad_.at(1);
+        require(!mounted.player.dome && mounted.player.coreCharge == 3456, "boarding handoff");
+        match.exchange(mounted);
+        for (int i = 0; i < 1800; ++i)
+            match.update_kit({});
+        require(match.player_.coreCharge == 5256, "73 percent after 30 seconds");
+        match.exchange(mounted);
+    }
+    std::cout
+        << "PASS contested kills, ejection, timeout, dome crossfire and boarding at 48% Core\n";
+    {
+        Game match(arena);
+        match.spawn_actor(1, Chassis::pilot, lane(-29));
+        auto &seat = match.match_.roster[1];
+        seat.vehicle = Chassis::medium;
+        seat.landing = lane(-20);
+        seat.drop = 1;
+        match.step_control(1);
+        auto &walker = match.squad_.at(1 + DominationMatch::seats).player;
+        walker.dome = 582;
+        match.spawn_actor(2, Chassis::pilot, lane(-17));
+        match.spawn_actor(3, Chassis::pilot, lane(-23));
+        for (int i = 0; i < 60; ++i)
+            match.update_domes();
+        require(std::abs(match.squad_.at(2).player.armor - 50.F) < .01F &&
+                    match.squad_.at(3).player.armor == 100.F,
+                "dome enemy infantry damage per second");
+    }
+    for (bool landing : {false, true}) {
+        deploy(Chassis::heavy);
+        game.spawn_actor(2, Chassis::pilot, lane(-31));
+        game.spawn_actor(3, Chassis::pilot, lane(-39));
+        for (int key : {2, 3})
+            game.squad_.at(key).player.feet = p.feet + Vec3{0, 0, .7F};
+        p.velocity = {};
+        game.crush(false);
+        require(game.squad_.at(2).player.armor == 100.F && !p.crunch, "stationary foot damage");
+        if (!landing)
+            p.velocity = Vec3{8, 0, 0};
+        game.crush(landing);
+        require(!game.squad_.at(2).player.armor && game.squad_.at(3).player.armor == 100.F &&
+                    p.crunch && p.coreCharge == Player::pilotCharge,
+                "enemy-only trample");
+        game.crush(landing);
+        require(p.coreCharge == Player::pilotCharge, "duplicate trample");
+    }
+    std::cout << "PASS dome infantry damage, idle feet, movement and landing team checks\n";
+    for (auto type : {Chassis::pilot, Chassis::medium}) {
+        deploy(Chassis::pilot);
+        game.spawn_actor(2, type, lane(-24));
+        auto &target = game.squad_.at(2);
+        const auto direct = [&] {
+            game.splash(target.player.feet, pilot_gun(sideWinderSlot).shot, target.entity);
+        };
+        const float hp = target.player.armor;
+        direct();
+        require(std::abs(hp - target.player.armor - (type == Chassis::pilot ? 33.4F : 50.F)) < .01F,
+                "Side Winder direct damage");
+        if (type == Chassis::pilot) {
+            direct();
+            require(target.player.armor > 0, "two rockets killed a full-health pilot");
+            direct();
+            require(!target.player.armor, "three rockets must kill a pilot");
+        }
+    }
+    // Drive real damage, movement and scoring through the same code used by a match.
+    for (auto type : deploymentOrder) {
+        if (type == Chassis::pilot)
+            continue;
+        deploy(Chassis::medium);
+        game.spawn_actor(2, type, lane(-27));
+        auto &v = game.squad_.at(2);
+        v.player.shieldTicks = 0;
+        game.hit_player(v, 12000, ShotKind::rocket);
+        require(!p.coreCharge && !game.match_.roster[1].points, "premature disable award");
+        if (is_aircraft(type)) {
+            require(!v.player.lastStand && v.player.critical == 180, "flight countdown");
+            continue;
+        }
+        require(v.player.lastStand && v.player.armor == stand_health(type) && !v.player.critical,
+                "class Last Stand health");
+        game.exchange(v);
+        game.restore_shield(frame(type).shield);
+        game.exchange(v);
+        require(v.player.armor == stand_health(type) + frame(type).shield,
+                "Last Stand shield capacity");
+        game.close_combat({.melee = true});
+        require(!v.player.armor && p.meleeCooldown == 90 && game.match_.roster[1].points == 15 &&
+                    p.coreCharge == Player::killCharge + Player::pilotCharge,
+                "execution through shields");
+        game.close_combat({.melee = true});
+        require(game.match_.roster[1].points == 15, "duplicate execution credit");
+    }
+    for (auto type : {Chassis::light, Chassis::medium, Chassis::heavy}) {
+        deploy(type);
+        game.spawn_actor(2, Chassis::heavy, lane(-29));
+        auto &v = game.squad_.at(2);
+        const float before = v.player.armor;
+        game.close_combat({.melee = true});
+        require(before - v.player.armor == 250 + 100 * weight_class(type) && p.meleeCooldown == 90,
+                "class punch damage");
+    }
+    deploy(Chassis::pilot);
+    game.spawn_actor(2, Chassis::pilot, lane(-33));
+    game.close_combat({.melee = true});
+    require(!game.squad_.at(2).player.armor && p.meleeCooldown == 60, "pilot melee");
+    deploy(Chassis::pilot);
+    game.spawn_actor(2, Chassis::light, lane(-33));
+    game.close_combat({.melee = true});
+    require(game.squad_.at(2).player.armor == frame(Chassis::light).armor, "pilot hit a Titan");
+    for (auto type : {Chassis::aircraft, Chassis::goliath}) {
+        deploy(type);
+        game.close_combat({.melee = true});
+        require(!p.meleePose && !p.meleeCooldown, "flight melee");
+    }
+    deploy(Chassis::heavy);
+    game.add_field(FieldKind::mine, lane(-30));
+    auto &mineTest = game.effects_.back();
+    require(game.damage_mine(mineTest.entity, 99) && mineTest.durability == 1 &&
+                game.damage_mine(mineTest.entity, 1) && !mineTest.durability,
+            "mine durability");
+    std::cout << "PASS pilot melee, class punches, executions, flight exclusions and mine health\n";
     durability(Chassis::light, 1500, 500);
     require(p.ammo == 48 && p.lurch.stamina == 3 * Lurch::charge, "Vector starting kit");
     fire(60, 20, 15);
@@ -64,8 +355,8 @@ void check_titan_kits() {
 
     deploy(Chassis::light);
     game.credit_titan();
-    require(p.coreCharge == 600, "Core Titan kill credit");
-    for (int i = 0; i < 6599; ++i)
+    require(p.coreCharge == Player::killCharge, "Core Titan kill credit");
+    for (int i = 0; i < Player::coreCapacity-Player::killCharge-1; ++i)
         game.update_kit({});
     require(!p.core_ready(), "Core charged early");
     tick({.core = true});
@@ -117,18 +408,10 @@ void check_titan_kits() {
             "Shield Lance did not transfer actual shield damage");
     victim.player.coreCharge = Player::coreCapacity - 1;
     game.hit_player(victim, 2000, ShotKind::ray);
-    require(p.coreCharge == 600 && victim.player.critical == 180, "Titan disabling hit credit");
-    victim.input.core = true;
-    game.step_control(2);
-    require(!victim.player.coreTicks && victim.player.coreCharge == Player::coreCapacity - 1,
-            "critical state continued charging");
-    victim.player.coreCharge = Player::coreCapacity;
-    game.step_control(2);
-    require(victim.player.coreTicks == 900 && victim.player.critical == 178,
-            "critical Core activation paused or failed");
-    game.hit_player(victim, 500, ShotKind::ray);
-    require(!victim.player.armor && !victim.player.coreTicks && p.coreCharge == 600,
-            "finishing hit repeated credit or retained Core");
+    require(p.coreCharge==0 && victim.player.lastStand && victim.player.armor==400 && !victim.player.critical,"Last Stand entry");
+    game.hit_player(victim,500,ShotKind::ray);
+    require(!victim.player.armor && !victim.player.coreTicks && p.coreCharge==3456,
+            "occupied walker final hit");
 
     durability(Chassis::heavy, 3500, 1500);
     fire(180, 5, 240);
@@ -290,7 +573,7 @@ void check_titan_kits() {
 
     const auto checkKick = [&](Chassis chassis, float expected, int weapon = 0) {
         practice.restart(chassis);
-        for (int i = 0; i < 12 && !practice.sounds().primary; ++i)
+        for (int i = 0; i <= AresKit::spoolTicks && !practice.sounds().primary; ++i)
             practice.step({.fire = true, .weapon = weapon});
         const auto &shooter = practice.player();
         require(practice.sounds().primary && std::abs(shooter.aimKick - expected) < .000001F &&

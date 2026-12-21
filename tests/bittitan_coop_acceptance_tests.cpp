@@ -50,7 +50,7 @@ wait_snapshot(SessionLoopbackClient &client, int timeoutMs = 2000) {
     return std::nullopt;
 }
 
-// Child process role: connects to the real Sunspire BitTitanPilotCoopHost over 127.0.0.1.
+// Child process role: connects to the BitTitanPilotCoopHost over 127.0.0.1.
 int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerIndex) {
     SessionLoopbackClient client;
     if (!client.connect_to("127.0.0.1", port))
@@ -82,7 +82,7 @@ int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerInde
         if (!rej || rej->status != CommandStatus::rejected_actor_ineligible)
             return 23;
 
-        // 2. Close menu and shoot downward into the real Sunspire apron floor/cover -> consumes 1 round, 0 defender dmg!
+        // 2. Close menu and shoot downward into the test arena floor and cover -> consumes 1 round, 0 defender dmg!
         if (!client.send_command({static_cast<std::uint16_t>(PilotCommand::move_input), CommandRequestId{3}, gen,
                                   visit, encode_pilot_move({0.F, 0.F, 0.F, 0.F, false})}))
             return 24;
@@ -107,7 +107,7 @@ int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerInde
         return 0;
     }
 
-    // Pilot B (flank with clear LOS to the real Sunspire apron defender):
+    // Pilot B (flank with clear LOS to the test arena defender):
     // 1. Move independently while Pilot A has menu open.
     if (!client.send_command({static_cast<std::uint16_t>(PilotCommand::move_input), CommandRequestId{1}, gen, visit,
                               encode_pilot_move({1.F, 0.F, 0.F, 0.F, false})}))
@@ -160,7 +160,7 @@ int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerInde
     if (!stale || stale->detail != "stale_control_generation")
         return 40;
 
-    // 3. Fire remaining AR shots until the real Sunspire defender is defeated!
+    // 3. Fire remaining AR shots until the test arena defender is defeated!
     for (std::uint64_t shot = 0; shot < 12; ++shot) {
         std::this_thread::sleep_for(std::chrono::milliseconds(35));
         if (!client.send_command({static_cast<std::uint16_t>(PilotCommand::fire_ar), CommandRequestId{10 + shot}, gen,

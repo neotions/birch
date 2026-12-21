@@ -13,7 +13,8 @@ using Key = SDL_Scancode;
 class Controls {
   public:
     PauseMenu menu;
-    bool diagnostics{};
+    bool diagnostics{}, showRoster{}, replay{};
+    int roundFocus{};
     stock::MetricHistory frames, speed;
     stock::WorldGamepad *pad{};
     bool usingPad{};
@@ -34,7 +35,7 @@ class Controls {
     bool running{true};
     Input pending{};
     int deployment{-1};
-    bool focusing{};
+    bool focusing{}, clickedCard{};
 
   private:
     Prompts padPrompts_;

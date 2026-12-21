@@ -3,6 +3,7 @@
 #include "arena.hpp"
 #include "basin.hpp"
 #include "controls.hpp"
+#include "loading.hpp"
 #include "visuals.hpp"
 #include <algorithm>
 #include <iostream>
@@ -18,6 +19,59 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
             throw std::runtime_error(reason);
     };
     Sound sound(assets, false);
+    {
+        bool running = true;
+        Loading loading(renderer, running);
+        Arena title(Arena::Layout::title);
+        Game menuGame(title);
+        upload_arena(renderer, title);
+        auto cam = menuGame.camera();
+        birch::DrawList scene, alpha;
+        auto casters =
+            draw_start_scene(menuGame, cam, scene, alpha, renderer.width(), renderer.height());
+        present(renderer, menuGame, cam, scene, alpha, {}, {}, false, casters);
+        auto cancelled = loading.prepare_map(Arena::Layout::range);
+        SDL_Event escape{};
+        escape.type = SDL_EVENT_KEY_DOWN;
+        escape.key.scancode = SDL_SCANCODE_ESCAPE;
+        check(SDL_PushEvent(&escape), "queue cancel");
+        bool returned = false;
+        try {
+            loading.finish(std::move(cancelled), "Firing Range");
+        } catch (const Loading::Cancelled &) {
+            returned = true;
+        }
+        check(returned && running, "cancel did not return to menu");
+        bool failed = false;
+        try {
+            auto fault = loading.prepare([]() -> std::unique_ptr<Arena> {
+                throw std::runtime_error("map fixture failed");
+            });
+            loading.finish(std::move(fault), "Firing Range");
+        } catch (const std::runtime_error &error) {
+            failed = std::string_view(error.what()) == "map fixture failed";
+        }
+        check(failed && running, "map build failure did not reach the menu");
+        auto mission =
+            loading.finish(loading.prepare_map(Arena::Layout::training), "Pilot's Gauntlet");
+        Game solo(*mission);
+        solo.start_gauntlet();
+        solo.step({.forward = 1});
+        const auto feet = solo.player().feet;
+        auto map = loading.finish(loading.prepare_map(Arena::Layout::mountain), "Cinder Basin");
+        const auto previousLayer = renderer.terrain_layer();
+        bool interrupted = false;
+        try {
+            upload_arena(renderer, *map, [&] { throw Loading::Cancelled{}; });
+        } catch (const Loading::Cancelled &) {
+            interrupted = true;
+        }
+        check(interrupted && renderer.terrain_layer() == previousLayer &&
+                  solo.player().feet == feet && solo.tick() == 1 && solo.gauntlet(),
+              "cancelled upload lost the paused run");
+        upload_arena(renderer, *map);
+        std::cout << "PASS title, cancelled and failed builds, retry, interrupted upload and saved solo run\n";
+    }
     {
         Arena range(Arena::Layout::range);
         Game rig(range);
@@ -46,7 +100,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     auto &view = client.view;
     Controls keys;
     keys.menu.downtown = keys.menu.online = true;
-    keys.menu.open(Screen::loadout);
+    keys.menu.open(Screen::play);
     const auto step = [&] {
         if (client.ready()) {
             auto input = keys.network_input(view);
@@ -71,12 +125,22 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     }
     check(client.ready() && view.match().local == 1, "Domination connection");
     const auto &seat = view.match().roster[1];
+    check(!seat.ready && !view.match().live(), "admission bypassed the loadout");
+    press(SDL_SCANCODE_RETURN);
+    check(keys.menu.page == Screen::loadout, "roster did not open loadout");
+    press(SDL_SCANCODE_ESCAPE);
+    check(!keys.paused() && !seat.ready, "back confirmed a kit");
+    press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_RETURN);
     for (int k = 0; k < 12; ++k)
         step();
     check(seat.ready && !keys.paused(), "initial loadout");
+    check(view.match().opening(), "private confirmation should skip the lobby");
+    for (int k = 0; k < DominationMatch::openingTicks + 12 && !view.match().live(); ++k)
+        step();
+    check(view.match().live(), "private opening timeout");
     auto &player = g.squad_.at(1);
     const auto life = player.entity;
     client.send({.toggleCamera = true});
@@ -174,8 +238,8 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     for (int k = 0; k < 12; ++k)
         step();
     check(seat.drop > 0 && !seat.meter && player.player.armor > 0, "Titan drop not accepted");
-    std::cout
-        << "PASS live and queued loadouts, first shot, respawn, ejection points, fatal hit arc and drop\n";
+    std::cout << "PASS live and queued loadouts, first shot, respawn, ejection points, fatal hit "
+                 "arc and drop\n";
 
     // Exercise the scoring boundary without waiting for an entire round.
     auto &match = g.match_;
@@ -184,24 +248,45 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     match.score = {299, 0};
     for (int score = 300; score < 600; ++score) {
         match.score_tick();
-        check(match.score[0] == score && match.winner < 0 && !match.intermission,
+        check(match.score[0] == score && match.winner < 0 && !match.results(),
               "Domination ended before 600 points");
     }
     match.score_tick();
     for (int k = 0; k < 8; ++k)
         step();
-    check(view.match().score[0] == 600 && view.match().winner == 0 && view.match().intermission,
+    check(view.match().score[0] == 600 && view.match().winner == 0 && view.match().results(),
           "client missed the 600-point victory");
     DominationMatch tied;
     tied.score = {599, 599};
     tied.flags[0].owner = 0;
     tied.flags[1].owner = 1;
     tied.score_tick();
-    check(tied.winner < 0 && !tied.intermission, "tie at 600 ended the round");
+    check(tied.winner < 0 && !tied.results(), "tie at 600 ended the round");
     tied.flags[2].owner = 1;
     tied.score_tick();
-    check(tied.winner == 1 && tied.intermission, "overtime did not resolve");
+    check(tied.winner == 1 && tied.results(), "overtime did not resolve");
     std::cout << "PASS Domination first to 600, client victory and overtime\n";
+    const auto finished = view.match().round;
+    const auto finalName = view.match().standings[1].name;
+    press(SDL_SCANCODE_TAB);
+    check(keys.showRoster, "missing next roster");
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RETURN);
+    for (int k = 0; k < 12; ++k)
+        step();
+    check(view.match().results() && view.match().standings[1].name == finalName &&
+              view.match().score[0] == 600 && seat.next.packed() == keys.menu.kit.packed(),
+          "results changed during edit");
+    press(SDL_SCANCODE_RETURN);
+    for (int k = 0; k < 30 && !view.match().opening(); ++k)
+        step();
+    check(view.match().round == finished + 1 && view.match().opening() &&
+              view.match().map == DominationMatch::Map::downtown && seat.current.packed() == keys.menu.kit.packed(),
+          "private Play Again lost kit or started a second lobby");
+    std::cout << "PASS roster, back, results edit and private replay into Downtown\n";
 }
 } // namespace bittitan
 #endif

@@ -13,8 +13,21 @@ namespace bittitan {
 
 class Arena {
   public:
-    enum class Layout { missions, basin, basinHost, downtown, downtownHost, mountain, mountainHost, range };
-    explicit Arena(Layout layout = Layout::missions);
+    enum class Layout {
+        title,
+        training,
+        fixture,
+        basin,
+        basinHost,
+        downtown,
+        downtownHost,
+        mountain,
+        mountainHost,
+        roam,
+        roamHost,
+        range
+    };
+    explicit Arena(Layout layout = Layout::fixture);
     Layout layout() const noexcept {
         return layout_;
     }
@@ -72,7 +85,10 @@ class Arena {
         return mountain_;
     }
     bool domination() const {
-        return downtown_ || mountain_;
+        return (downtown_ && !roam()) || mountain_;
+    }
+    bool roam() const {
+        return layout_ == Layout::roam || layout_ == Layout::roamHost;
     }
     bool range() const {
         return range_;
@@ -100,21 +116,13 @@ class Arena {
     }
     static constexpr std::array<float, 3> gateX{-8.F, 8.F, 0.F};
     static constexpr std::array<float, 3> checkpoints{-31.F, -76.F, -122.F};
-    static constexpr std::array<std::string_view, 3> sectors{"Intake trench", "Rolling mill",
-                                                             "Furnace head"};
     static std::span<const birch::Vec3> positions(int sector);
     static bool on_deck(birch::Vec3 feet, float radius) noexcept;
-    void reset_gates();
-    void lift_gate(int index);
-    void draw_gates(birch::DrawList &draw) const;
-    float gate_height(int index) const {
-        return lifts_.at(index);
-    }
     // Returns a straight, ground-level leg around the authored machinery to the target.
     birch::Vec3 next_waypoint(birch::Vec3 from, birch::Vec3 to) const;
 
   private:
-    Layout layout_{Layout::missions};
+    Layout layout_{Layout::fixture};
     bool downtown_{}, mountain_{}, range_{};
     void build_downtown(bool render);
     void build_city(bool render);
@@ -131,8 +139,6 @@ class Arena {
     birch::DrawList geometry_, training_;
     std::vector<std::unique_ptr<birch::SolidBox>> solids_;
     std::unique_ptr<Navigation> navigation_;
-    std::array<std::unique_ptr<birch::SolidBox>, 2> gates_;
-    std::array<float, 2> lifts_{};
 };
 
 } // namespace bittitan

@@ -60,6 +60,154 @@ void check_domination() {
         if (!ok)
             throw std::runtime_error(what);
     };
+    {
+        // Exercise the dedicated ticket path without relying on a Discord service or wall time.
+        BasinHost dedicated(HarborTime::day, {}, true);
+        auto &game = dedicated.game_;
+        auto &m = game.match_;
+        const auto join = [&](int id, BasinClient &c) {
+            const std::string name = "Pilot000000000" + std::to_string(10 + id);
+            const auto token = dedicated.issue_ticket(id, name).value();
+            c.grant_ = dedicated.admit(token, {}).grant.value();
+            c.apply(dedicated.snapshot(c.grant_->session));
+        };
+        const auto send = [&](BasinClient &c, int kit) {
+            Input action;
+            action.loadout = kit;
+            action.forward = 1;
+            action.fire = true;
+            auto packet = c.prepare_input(action, -1);
+            dedicated.input(c.grant_->session, packet.sequence, packet.payload);
+        };
+        const auto refresh = [&](BasinClient &c) {
+            auto snapshot = dedicated.snapshot(c.grant_->session);
+            check(snapshot.publicPayload.size() <= payloadLimit &&
+                      snapshot.privatePayload.size() <= payloadLimit,
+                  "Domination snapshot budget");
+            c.apply(snapshot);
+            return snapshot;
+        };
+        BasinClient blue(dedicated.arena_), red(dedicated.arena_);
+        join(1, blue);
+        send(blue, 33);
+        dedicated.step_game();
+        check(m.stage == Match::Stage::waiting, "invalid kit started the lobby");
+        send(blue, 78);
+        dedicated.step_game();
+        check(m.online && m.remaining == 900 && !m.elapsed, "dedicated lobby start");
+        const auto early = refresh(blue);
+        for (int i = 0; i < 720; ++i)
+            dedicated.step_game();
+        join(2, red);
+        check(red.view.match().remaining == 180 && red.view.match().local == 2,
+              "late admission reset the clock");
+        send(red, 15);
+        for (int i = 0; i < 180; ++i)
+            dedicated.step_game();
+        check(m.opening() && m.remaining == 300, "opening deadline");
+        BasinClient late(dedicated.arena_);
+        join(3, late);
+        check(late.view.match().opening(), "join during flyover");
+        auto &pilot = game.squad_.at(1);
+        const auto before = pilot.player.feet;
+        const auto ammo = pilot.player.ammo;
+        for (int i = 0; i < 300; ++i) {
+            pilot.input.fire = true;
+            pilot.input.forward = 1;
+            pilot.deployment = int(Chassis::heavy);
+            dedicated.step_game();
+            check(!m.elapsed && !m.score[0] && !m.flags[0].progress && !pilot.input.fire &&
+                      pilot.deployment < 0 && pilot.player.ammo == ammo &&
+                      lengthSquared(pilot.player.feet - before) == 0,
+                  "early gameplay");
+        }
+        refresh(blue);
+        refresh(red);
+        check(blue.view.match().live() && red.view.match().live() &&
+                  blue.view.tick() == red.view.tick(),
+              "clients gained control at different times");
+        blue.apply(early);
+        check(blue.view.match().live(), "old snapshot rewound the clock");
+        send(blue, 15);
+        dedicated.step_game();
+        check(m.roster[1].current.primary == 1, "lobby consumed the spawn window");
+        for (int id = 4; id <= Match::seats; ++id) {
+            BasinClient arriving(dedicated.arena_);
+            join(id, arriving);
+            check(arriving.view.match().live(), "late join rewound live play");
+        }
+        check(!dedicated.issue_ticket(25, "Extra"), "overbooked a full room");
+        for (int id = 1; id <= Match::seats; ++id) {
+            game.squad_.at(id).player.hook.active = 1;
+            // Packet stress only. No second motor can occupy the pilot's exact position.
+            auto &parked = game.squad_[id + Match::seats].player;
+            parked.chassis = Chassis::medium;
+            parked.armor = frame(parked.chassis).armor;
+            parked.shields.charge = frame(parked.chassis).shield;
+        }
+        const auto full = refresh(blue);
+        for (int id = 1; id <= Match::seats; ++id)
+            game.squad_.erase(id + Match::seats);
+        const auto malformed = [&](size_t offset, unsigned byte) {
+            auto bad = full;
+            bad.publicPayload.at(offset) = std::byte(byte);
+            BasinClient reader(dedicated.arena_);
+            reader.grant_ = blue.grant_;
+            try {
+                reader.apply(bad);
+            } catch (const std::runtime_error &) {
+                return true;
+            }
+            return false;
+        };
+        check(malformed(0, 0) && malformed(28, 7) && malformed(29, 255),
+              "bad protocol, stage or duration accepted");
+        for (int round = 0; round < 2; ++round) {
+            const auto map = m.map;
+            const auto number = m.round;
+            m.score = {Match::target, Match::target};
+            m.flags = {};
+            m.score_tick();
+            check(m.live(), "a tie ended the round");
+            m.roster[1].kills = 17;
+            m.flags[0].owner = 0;
+            m.score_tick();
+            check(m.results() && m.remaining == 900, "results clock");
+            const auto final = refresh(red);
+            const auto previous = m.roster[1].name;
+            game.replace_seat(1, "Replacement", Loadout{1, 5});
+            refresh(blue);
+            check(!blue.view.match().roster[1].participated &&
+                      blue.view.match().standings[1].name == previous &&
+                      blue.view.match().standings[1].kills == 17,
+                  "score transferred with seat");
+            for (int i = 0; i < 899; ++i)
+                dedicated.step_game();
+            check(m.results() && m.remaining == 1 && m.score[0] == Match::target + 1,
+                  "results changed or expired early");
+            dedicated.step_game();
+            check(m.round == number + 1 && m.map == Match::next_map(map) && m.opening() &&
+                      m.remaining == 300 && m.roster[2].current.primary == 1,
+                  "rotation or kit");
+            for (int i = 0; i < 300; ++i)
+                dedicated.step_game();
+            refresh(blue);
+            refresh(red);
+            check(m.live() && !m.elapsed && blue.view.match().map == red.view.match().map,
+                  "rematch gained an extra lobby or wrong map");
+            std::cout << "PASS dedicated 900 + 300, frozen standings and rotation to "
+                      << Match::map_name(m.map) << ", full live " << full.publicPayload.size()
+                      << " + " << full.privatePayload.size() << ", results "
+                      << final.publicPayload.size() << " + " << final.privatePayload.size() << '\n';
+        }
+        m.score[1] = Match::target;
+        m.score_tick();
+        for (auto &seat : m.roster)
+            seat.disconnected = true;
+        for (int i = 0; i < 901; ++i)
+            dedicated.step_game();
+        check(m.results() && !m.remaining, "reserved seat started an empty round");
+    }
     Match::Flag f;
     for (int j = 0; j < 360; ++j)
         f.step(5, 0);
@@ -324,6 +472,7 @@ void check_domination() {
         Game sim(host.arena_);
         sim.start_match();
         sim.replace_seat(1, "Pilot", Loadout{0, 5});
+        sim.match_.stage = Match::Stage::live;
         auto &pilot = sim.squad_.at(1);
         const auto &seat = sim.match_.roster[1];
         const auto spawn = pilot.player.feet;
@@ -672,6 +821,11 @@ void check_domination() {
                 c->poll();
         }
     }
+    for (int k = 0; k < 2 * Match::openingTicks + 8 && !g.match_.elapsed; ++k) {
+        host.pump();
+        for (auto &c : clients)
+            c->poll();
+    }
     check(host.online() == Match::seats && host.lobby_.start && g.match_.elapsed > 0, "late joins");
     for (const auto &client : clients) {
         const auto &air = client->view.drones();
@@ -714,15 +868,24 @@ void check_domination() {
     g.exchange(slot);
     check(ally.player.armor == hp && !s.meter && !ally.player.incoming.front().tick,
           "friendly fire or false damage direction");
-    // Observe a real sentry over several changes of post, without nearby enemies.
-    g.spawn_actor(sentry, Chassis::pilot, Match::flag(0) + Vec3{0, .12F, 0});
-    const auto &guard = g.squad_.at(sentry).player;
-    for (int k = 0; k < 360; ++k) {
-        g.step_domination();
-        const auto offset = guard.feet - Match::flag(0);
-        check(std::hypot(offset.x, offset.z) < 12.F, "sentry abandoned its point");
+    // Socket admission time must not select the initial patrol angle. Run from the same
+    // simulation tick and allow one eleven-post cycle, including the longest watch.
+    {
+        Game watch(host.arena_);
+        watch.start_match();
+        watch.match_.stage = Match::Stage::live;
+        for (int i = 1; i <= Match::seats; ++i)
+            watch.match_.roster[i].human = true;
+        watch.spawn_actor(sentry, Chassis::pilot, Match::flag(0) + Vec3{0, .12F, 0});
+        const auto &guard = watch.squad_.at(sentry).player;
+        for (int k = 0; k < 11 * 428 && (k < 360 || guard.stride <= 10); ++k) {
+            watch.step_domination();
+            const auto offset = guard.feet - Match::flag(0);
+            check(std::hypot(offset.x, offset.z) < 12.F, "sentry abandoned its point");
+        }
+        check(guard.stride > 10, "idle sentry");
+        check(!watch.relay_.remaining, "hidden Harbor relay");
     }
-    check(guard.stride > 10 && !g.relay_.remaining, "idle sentry or hidden Harbor relay");
     g.grant_points(1, 0, 5);
     g.grant_points(1, 2, 5);
     g.grant_points(1, 4, 10);
@@ -732,6 +895,7 @@ void check_domination() {
     slot.player.feet = slot.motor->position();
     slot.input.loadout = 15;
     g.step_domination();
+    check(!s.disconnected && s.ready, "resumed seat still covered by a bot");
     check(s.current.primary == 7 && s.next.primary == 1, "deferred loadout away from spawn");
     slot.player.yaw = flight::halfPi;
     slot.player.pitch = -.15F;
@@ -756,7 +920,7 @@ void check_domination() {
     check(g.squad_.at(1 + Match::seats).player.cooldown[0] == 9, "parked cooldown");
     g.board(1);
     auto enemy = g.squad_.at(2).entity;
-    check(bool(g.hurt_member(slot, enemy, 3000)) && slot.player.critical == 180, "emergency");
+    check(bool(g.hurt_member(slot, enemy, 3000)) && slot.player.lastStand && !slot.player.critical, "Last Stand");
     slot.input.eject = true;
     g.step_domination();
     check(slot.player.chassis == Chassis::pilot && !s.owns(), "eject");
@@ -898,7 +1062,7 @@ void check_domination() {
     g.start_match();
     bool capturedNorth = false, capturedCenter = false, capturedSouth = false, deployed = false;
     int firstHit = 0;
-    for (int k = 0; k < 90000 && !g.match_.intermission; ++k) {
+    for (int k = 0; k < 90000 && !g.match_.results(); ++k) {
         auto &local = g.squad_.at(1);
         if (!firstHit) {
             local.input = g.bot_input(1);
@@ -949,8 +1113,15 @@ void check_domination() {
     std::cout << "PASS 24 clients, resume, vehicle transfers, bot fill, final " << g.match_.score[0]
               << "-" << g.match_.score[1] << " after " << g.match_.elapsed / 60 << " s. Snapshot "
               << clients[0]->publicBytes << " + " << clients[0]->privateBytes << " bytes\n";
-    for (int k = 0; k < 600; ++k)
+    for (int k = 0; k < 910; ++k)
         g.step_domination();
+    check(g.match_.results() && !g.match_.online, "private results expired without a choice");
+    g.squad_.at(1).input.restart = true;
+    g.step_domination();
+    check(g.match_.opening() && g.match_.remaining == Match::openingTicks, "private replay");
+    for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
+        g.step_domination();
+    check(g.match_.live(), "replay opening timeout");
     check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
               g.match_.map == Match::Map::mountain && g.mission().mountain() &&
               g.harborTime == HarborTime::day,
@@ -972,7 +1143,7 @@ void check_domination() {
     bool mountainNorth = false, mountainCenter = false, mountainSouth = false,
          mountainDeployed = false;
     int mountainHit = 0;
-    for (int k = 0; k < 90000 && !g.match_.intermission; ++k) {
+    for (int k = 0; k < 90000 && !g.match_.results(); ++k) {
         auto &local = g.squad_.at(1);
         if (!mountainHit) {
             local.input = g.bot_input(1);
@@ -1010,8 +1181,15 @@ void check_domination() {
           "Cinder Basin match did not finish in daylight");
     std::cout << "PASS Cinder Basin 12v12 match, final " << g.match_.score[0] << "-"
               << g.match_.score[1] << " after " << g.match_.elapsed / 60 << " s\n";
-    for (int k = 0; k < 600; ++k)
+    for (int k = 0; k < 910; ++k)
         g.step_domination();
+    check(g.match_.results() && !g.match_.online, "private results expired without a choice");
+    g.squad_.at(1).input.restart = true;
+    g.step_domination();
+    check(g.match_.opening() && g.match_.remaining == Match::openingTicks, "private replay");
+    for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
+        g.step_domination();
+    check(g.match_.live(), "replay opening timeout");
     check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
               g.match_.map == Match::Map::downtown && g.mission().downtown() &&
               g.harborTime == HarborTime::day,

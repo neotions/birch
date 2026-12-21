@@ -325,6 +325,10 @@ std::string_view weapon_name(WeaponId id) {
         "Vortex Shield",
         "Laser Core",
         gruntServiceRifle.shot.name,
+        "Side Winder",
+        "Melee",
+        "Trample",
+        "Drop shield",
     };
     const auto index = static_cast<size_t>(id);
     return index < names.size() ? names[index] : std::string_view{};
@@ -336,16 +340,48 @@ const Frame &frame(Chassis chassis) {
 
 const PilotGun &pilot_gun(int slot) {
     static constexpr std::array<PilotGun, pilotSlots> rack{
-        {{{"AR", ray, gold, 7, 25.F, 0, WeaponId::ar}, 28, 78, 17, 1.F, PilotSight::reflex, 1.25F,
+        {{{"AR", ray, gold, 6, 25.F, 0, WeaponId::ar},
+          28,
+          78,
+          17,
+          1.F,
+          PilotSight::reflex,
+          1.25F,
           {.031F, .82F, .131F, .072F}},
-         {{"SMG", ray, ice, 4, 25.F, 0, WeaponId::smg}, 38, 57, 11, 1.12F, PilotSight::irons, 1.12F,
+         {{"SMG", ray, ice, 4, 25.F, 0, WeaponId::smg},
+          38,
+          57,
+          11,
+          1.12F,
+          PilotSight::irons,
+          1.12F,
           {.018F, .75F, .084F, .051F}},
-         {{"Sniper", ray, violet, 58, 100.F, 0, WeaponId::sniper}, 4, 122, 34, .82F,
-          PilotSight::scope, 5.F, {.108F, .89F, .215F, .143F}, true},
-         {{"LMG", ray, ember, 8, 33.4F, 0, WeaponId::lmg}, 72, 151, 38, .74F, PilotSight::prism, 3.F,
+         {{"Sniper", ray, violet, 58, 100.F, 0, WeaponId::sniper},
+          4,
+          122,
+          34,
+          .82F,
+          PilotSight::scope,
+          5.F,
+          {.108F, .89F, .215F, .143F},
+          true},
+         {{"LMG", ray, ember, 8, 33.4F, 0, WeaponId::lmg},
+          72,
+          151,
+          38,
+          .74F,
+          PilotSight::prism,
+          3.F,
           {.038F, .87F, .163F, .095F}},
-         {{"DMR", ray, acid, 24, 50.F, 0, WeaponId::dmr}, 12, 84, 22, .94F, PilotSight::marksman,
-          1.8F, {.053F, .84F, .153F, .102F}, true},
+         {{"DMR", ray, acid, 24, 50.F, 0, WeaponId::dmr},
+          12,
+          84,
+          22,
+          .94F,
+          PilotSight::marksman,
+          1.8F,
+          {.053F, .84F, .153F, .102F},
+          true},
          {{"Rocket Launcher", rocket, ember, 42, 108, 7.8F, WeaponId::rocketLauncher},
           1,
           103,
@@ -354,16 +390,57 @@ const PilotGun &pilot_gun(int slot) {
           PilotSight::launcher,
           1.14F,
           {.062F, .89F, .17F, .104F}},
-         {{"Sparrow", seeker, ice, 90, 155.F, 4.F, WeaponId::sparrow}, 1, 150, 32, .8F,
-          PilotSight::launcher, 1.7F, {.062F, .89F, .16F, .091F}},
-         {{"Heavy AR", ray, ember, 10, 33.4F, 0, WeaponId::heavyAr}, 24, 92, 23, .91F,
-          PilotSight::reflex, 1.45F, {.046F, .86F, .172F, .108F}, false, 105},
-         {{"Charge Rifle", laser, {1.F, .045F, .017F, 1.F}, 54, 390, 0, WeaponId::chargeRifle}, 4,
-          126, 30, .83F, PilotSight::prism, 2.5F, {.086F, .85F, .21F, .064F}},
-         {{"Pistol", ray, gold, 1, 33.4F, 0, WeaponId::pistol}, 12, 54, 8, 1.2F,
-          PilotSight::irons, 1.12F, {.024F, .78F, .072F, .058F}, true},
-         {{"Light AR", ray, {.18F, .92F, 1.F, 1.F}, 5, 20.F, 0, WeaponId::lightAr}, 33, 66, 14,
-          1.07F, PilotSight::reflex, 1.20F, {.016F, .74F, .078F, .042F}}}};
+         {{"Sparrow", seeker, ice, 90, 155.F, 4.F, WeaponId::sparrow},
+          1,
+          150,
+          32,
+          .8F,
+          PilotSight::launcher,
+          1.7F,
+          {.062F, .89F, .16F, .091F}},
+         {{"Heavy AR", ray, ember, 9, 33.4F, 0, WeaponId::heavyAr},
+          24,
+          92,
+          23,
+          .91F,
+          PilotSight::reflex,
+          1.45F,
+          {.046F, .86F, .172F, .108F},
+          false,
+          125},
+         {{"Charge Rifle", laser, {1.F, .045F, .017F, 1.F}, 54, 390, 0, WeaponId::chargeRifle},
+          4,
+          126,
+          30,
+          .83F,
+          PilotSight::prism,
+          2.5F,
+          {.086F, .85F, .21F, .064F}},
+         {{"Pistol", ray, gold, 1, 33.4F, 0, WeaponId::pistol},
+          12,
+          54,
+          8,
+          1.2F,
+          PilotSight::irons,
+          1.12F,
+          {.024F, .78F, .072F, .058F},
+          true},
+         {{"Light AR", ray, {.18F, .92F, 1.F, 1.F}, 5, 20.F, 0, WeaponId::lightAr},
+          33,
+          66,
+          14,
+          1.07F,
+          PilotSight::reflex,
+          1.20F,
+          {.016F, .74F, .078F, .042F}},
+         {{"Side Winder", rocket, ember, 10, 33.4F, 0.F, WeaponId::sideWinder},
+          30,
+          103,
+          23,
+          .90F,
+          PilotSight::launcher,
+          1.14F,
+          {.041F, .82F, .106F, .055F}}}};
     return rack.at(slot);
 }
 
@@ -417,6 +494,7 @@ float Player::pilot_ads() const {
 }
 
 Game::Game(Arena &arena, Chassis chassis) : arena_(&arena) {
+    gauntlet_ = arena.layout() == Arena::Layout::training;
     restart(chassis);
 }
 
@@ -436,9 +514,9 @@ void Game::restart(Chassis chassis) {
                        : firing_range() ? Vec3{0.F, .12F, 4.F}
                                         : Arena::player_spawn();
     entities_ = birch::EntityRegistry(open_airspace() ? 4096 : 96);
+    if (arena_->layout() == Arena::Layout::title)
+        return;
     if (!basin()) {
-        if (!firing_range())
-            arena_->reset_gates();
         reset_player(chassis, spawn);
     }
     effects_.clear();
@@ -454,7 +532,7 @@ void Game::restart(Chassis chassis) {
     facts_.clear();
     sounds_ = {};
     phase_ = Phase::active;
-    sector_ = kills_ = tick_ = 0;
+    kills_ = tick_ = 0;
     const auto previousBest = score_.best;
     score_ = {};
     score_.best = previousBest;
@@ -472,8 +550,8 @@ void Game::restart(Chassis chassis) {
     if (gauntlet_) {
         for (size_t i = 0; i < plates_.size(); ++i)
             plates_[i] = entities_.spawn({course::plates[i]});
-    } else
-        deploy_defenders();
+    } else if (arena_->layout() == Arena::Layout::fixture)
+        spawn_test_squad();
 }
 
 bool Game::basin() const {
@@ -565,14 +643,11 @@ int Game::reload_duration() const {
     return player_.chassis == Chassis::pilot ? player_.infantry_gun().reload
                                              : frame(player_.chassis).reloadTicks;
 }
-void Game::deploy_defenders() {
-    constexpr Unit R = Unit::rifleman, L = Unit::lancer, B = Unit::bulwark;
-    constexpr std::array<std::array<Unit, 4>, 3> forces{{{R, R, L, R}, {R, L, R, B}, {L, R, B, R}}};
-    const auto positions = Arena::positions(sector_);
-    for (int i = 0; i < 4; ++i) {
-        spawn_unit(forces[sector_][i], positions[i], 20 + 11 * i);
-    }
-    sounds_.advance = true;
+void Game::spawn_test_squad() {
+    constexpr std::array forces{Unit::rifleman, Unit::rifleman, Unit::lancer, Unit::rifleman};
+    const auto positions = Arena::positions(0);
+    for (int i = 0; i < 4; ++i)
+        spawn_unit(forces[i], positions[i], 20 + 11 * i);
 }
 Defender defender_template(Unit unit) {
     Defender d;
@@ -759,7 +834,9 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
     // Harbor long casts can cross several patrol districts. Short sweeps
     // still broad-phase locally before constructing the hit proxies.
     // Each outpost has three infantry and up to two two-region walkers.
-    std::array<birch::HitBox, Arena::grid * Arena::grid * 7 + Drone::capacity + 32> boxes;
+    std::array<birch::HitBox,
+               Arena::grid * Arena::grid * 7 + Drone::capacity + 32 + FieldEffect::capacity>
+        boxes;
     size_t count = 0;
     const auto walker = [&](birch::EntityHandle id, Vec3 feet, float width, float height) {
         // The cab is narrower than the shoulders. Hits from underneath
@@ -843,13 +920,19 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
                 walker(unit.id, unit.feet, unit.radius, unit.height);
         }
     }
+    if (!targetPlayer)
+        for (const auto &mine : effects_)
+            if (mine.kind == FieldKind::mine && mine.durability > 0) {
+                auto pad = Vec3{.42F + radius, .32F + radius, .42F + radius};
+                boxes.at(count++) = {mine.entity, 0, {mine.point - pad, mine.point + pad}};
+            }
     const auto ground =
         birch::cast_point(from, to, birch::HitTime::snapshot, terrain, {boxes.data(), count}, pierced);
     auto nearestHit = ground;
     if (airHit.entity && (ground.status == birch::HitStatus::clear ||
                           (ground.fraction - airHit.fraction) * length(travel) > .0001F))
         nearestHit = airHit;
-    if (shooter.generation)
+    if (shooter.generation || targetPlayer)
         blocked_by_barrier(from, to, shooter, radius, &nearestHit);
     return nearestHit;
 }
@@ -875,13 +958,13 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
     if (player_.friendly(slot.player) || slot.player.armor <= 0 || slot.player.shieldTicks ||
         slot.entity == pilot_)
         return 0.F;
-    if (is_aircraft(player_.chassis) && !is_aircraft(slot.player.chassis) &&
-        sheltered(slot.player.feet))
+    if (weapon != WeaponId::dropShield && is_aircraft(player_.chassis) &&
+        !is_aircraft(slot.player.chassis) && sheltered(slot.player.feet))
         return 0.F;
     // Keep the full walker arsenal against Dart and low passes. In the orbit
     // band only Lynx has a reliable matchup. A near miss never counts as a
     // Fuse rocket or Slag cannon hit on a wing.
-    if (slot.player.chassis == Chassis::goliath &&
+    if (weapon != WeaponId::dropShield && slot.player.chassis == Chassis::goliath &&
         slot.player.flight.position.y >= flight::orbitFloor) {
         if (player_.chassis == Chassis::light)
             return 0.F;
@@ -898,12 +981,15 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
         }
     }
     const auto source = pilot_;
-    const int previousCritical = slot.player.critical;
+    const bool previousCritical = slot.player.critical || slot.player.lastStand;
     const float before = slot.player.armor + slot.player.ares.overshield;
     const auto result = hurt_member(slot, source, amount, direct ? region : 0, incoming);
     if (!result)
         return 0.F;
-    const float effective = before - (slot.player.armor + slot.player.ares.overshield);
+    const bool disabled = !previousCritical && (slot.player.critical || slot.player.lastStand);
+    // A reserve hull appears after the hit. Subtracting it would report negative damage.
+    const float effective =
+        disabled ? before : before - (slot.player.armor + slot.player.ares.overshield);
     player_.hits.confirm(tick_, *result, effective);
     sounds_.hit = true;
     if (domination() && slot.player.chassis == Chassis::goliath) {
@@ -911,9 +997,13 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
         slot.player.attackedAt = tick_;
         slot.player.lastAttackWeapon = weapon;
     }
-    if (!previousCritical && (slot.player.armor <= 0 || slot.player.critical)) {
-        if (slot.player.chassis != Chassis::pilot)
-            credit_titan();
+    if (disabled) {
+        slot.player.disabledBy = source;
+        slot.player.disablingWeapon = weapon;
+    }
+    // A timed aircraft loss can resolve after the attacker has moved. Preserve
+    // the disabling hit's camera target without awarding a kill before ejection.
+    if (disabled || slot.player.armor <= 0) {
         auto &victim = slot.player;
         victim.killer = source;
         victim.killCamTarget =
@@ -923,16 +1013,27 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
         victim.killerName = player_.callsign;
         victim.killWeapon = weapon;
         victim.killGun = kind == colossus ? 2 : kind == hammer ? 1 : 0;
+    }
+    if (slot.player.armor <= 0) {
+        auto &victim = slot.player;
+        const bool infantry = victim.chassis == Chassis::pilot;
+        const bool occupied =
+            !infantry && (domination() ? victim.actor <= DominationMatch::seats : !victim.parked);
+        credit_titan(!infantry ? Player::killCharge + (occupied ? Player::pilotCharge : 0)
+                     : DominationMatch::grunt(victim.actor) ? Player::gruntCharge
+                                                            : Player::pilotCharge);
         if (domination()) {
             const int value = DominationMatch::grunt(victim.actor) ? 1
                               : victim.chassis == Chassis::pilot   ? 5
                                                                    : 10;
             grant_points(player_.actor, victim.actor, value, weapon);
+            if (occupied)
+                grant_points(player_.actor, victim.actor, 5, weapon);
         }
     }
     if (slot.player.armor <= 0) {
         if (!domination())
-            award(5);
+            award(slot.player.chassis == Chassis::pilot ? 5 : slot.player.parked ? 10 : 15);
         auto &victim = slot.player;
         if (victim.killer.generation)
             victim.killCamTicks = (is_aircraft(victim.chassis) && !victim.wreckTicks)
@@ -962,8 +1063,7 @@ void Game::damage(Defender &unit, float amount, unsigned region) {
                          amount);
     if (unit.health <= 0) {
         award(unit.unit == Unit::rifleman ? 1 : 10);
-        if (unit.unit != Unit::rifleman)
-            credit_titan();
+        credit_titan(unit.unit == Unit::rifleman ? Player::gruntCharge : Player::killCharge);
     }
     unit.hitFlash = 7;
     sounds_.hit = true;
@@ -985,6 +1085,8 @@ void Player::record_damage(Vec3 toward, int tick) {
 
 std::optional<HitKind> Game::hurt(birch::EntityHandle source, float amount, unsigned region,
                                   Vec3 incoming) {
+    if (player_.dome || player_.critical)
+        return {};
     // The moving doors are drawn from the match clock, outside the static
     // collision mesh. Don't let splash enter a closed express car.
     if (player_.ridingLift &&
@@ -1047,14 +1149,13 @@ void Game::resolve_damage(bool crash, bool lethal) {
         player_.beamCharge = 0;
     if (player_.armor > 0 || player_.chassis == Chassis::pilot)
         return;
-    player_.ares = {};
-    if (player_.chassis == Chassis::ares)
-        player_.spin = 0;
-    player_.ion.vortex = false;
-    player_.ion.vortexCount = 0;
-    player_.ion.vortexDamage = 0.F;
-    if (domination() && !lethal && !crash && !player_.critical &&
-        player_.actor <= DominationMatch::seats) {
+    if ((domination() || arena_->roam()) && !lethal && !crash && !player_.critical &&
+        !player_.lastStand && !player_.parked && player_.actor <= DominationMatch::seats) {
+        if (!aircraft) {
+            player_.lastStand = true;
+            repair_player(float(player_.maxHull()));
+            return;
+        }
         player_.critical = 180;
         repair_player(frame(player_.chassis).hull() * .2F);
         player_.shieldTicks = player_.cloakTicks = player_.barrierTicks = player_.conversionTicks =
@@ -1062,6 +1163,9 @@ void Game::resolve_damage(bool crash, bool lethal) {
         player_.salvoTicks = player_.scanTicks = player_.dashBoostTicks = 0;
         return;
     }
+    player_.ares = {};
+    if (player_.chassis == Chassis::ares)
+        player_.spin = 0;
     player_.ion = {};
     player_.reset_core();
     if (aircraft) {
@@ -1106,12 +1210,15 @@ void Game::recharge(birch::EntityHandle id, TitanShield &shields, float &total, 
     shields.charge = std::min(capacity, total - health);
 }
 
-// Deliberate recovery (Leech lance or a sector clear) heals the hull first.
+// Deliberate recovery (Leech lance) heals the hull first.
 void Game::repair_player(float amount) {
+    if (player_.lastStand)
+        amount = std::min(
+            amount, std::max(0.F, player_.maxHull() + player_.shields.charge - player_.armor));
     entities_.changeHealth(pilot_, amount);
     player_.armor = *entities_.attribute(pilot_, birch::Attribute::health);
     if (player_.chassis != Chassis::pilot) {
-        const float health = frame(player_.chassis).hull();
+        const float health = float(player_.maxHull());
         player_.shields.charge = std::max(player_.shields.charge, player_.armor - health);
     }
 }
@@ -1170,6 +1277,8 @@ static float titan_direct(const Weapon &weapon) {
     switch (weapon.id) {
     case WeaponId::chargeRifle:
         return 400;
+    case WeaponId::sideWinder:
+        return 50;
     case WeaponId::rocketLauncher:
         return 600;
     case WeaponId::sparrow:
@@ -1195,13 +1304,37 @@ static float blast_damage(const Weapon &weapon) {
 }
 void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, unsigned region,
                   Vec3 incoming) {
+    if (damage_mine(direct, weapon.damage))
+        return;
     if (weapon.kind == impactEmp)
         return emp_impact(point, weapon, direct);
     const bool damagesTitans = can_damage_titan(player_.chassis, weapon.kind);
     const float radial = blast_damage(weapon);
+    if (weapon.radius > 0)
+        for (auto &e : effects_) {
+            if (e.kind != FieldKind::mine || e.durability <= 0)
+                continue;
+            const float dist = length(e.point - point);
+            if (dist <= weapon.radius && !arena_->physics().raycast(point, e.point - point) &&
+                !blocked_by_barrier(point, e.point, pilot_))
+                damage_mine(e.entity, radial * (1.F - .45F * dist / weapon.radius));
+        }
     burst(point, weapon.color,
           weapon.kind == colossus ? 14.F : std::max(1.1F, weapon.radius * .49F));
     sounds_.blast = true;
+    if (weapon.id == WeaponId::sideWinder) {
+        for (auto &[id, slot] : squad_)
+            if (slot.entity == direct)
+                hit_player(slot, slot.player.chassis == Chassis::pilot ? weapon.damage : 50.F,
+                           rocket, true, 0, incoming, weapon.id);
+        for (auto &d : defenders_)
+            if (d.id == direct)
+                damage(d, d.unit == Unit::rifleman ? weapon.damage : 50.F);
+        for (auto &d : drones_)
+            if (d.id == direct)
+                damage(d, 50.F);
+        return;
+    }
     if (gauntlet_)
         for (size_t i = 0; i < plates_.size(); ++i) {
             auto delta = course::plates[i] + Vec3{0, 1, 0} - point;
@@ -1500,17 +1633,20 @@ void Game::fire(unsigned slot) {
                        entry.second.player.chassis == Chassis::goliath;
             });
         const auto id = entities_.spawn({start});
-        const float speed = heavy ? 78.F : guided ? 170.F : 123.F;
+        const bool mini = weapon.id == WeaponId::sideWinder;
+        const float speed = mini ? 82.F : heavy ? 78.F : guided ? 170.F : 123.F;
         int life = vsGoliath                                   ? 320
                    : basin() && player_.chassis != Chassis::pilot ? 205
                    : guided                                    ? 180
                                                                : 80;
 
-        projectiles_.push_back({id, heavy ? ProjectileKind::heavyRound : ProjectileKind::rocket, start,
-                                axis * speed, weapon.color, weapon.damage, weapon.radius,
-                                heavy ? .72F : .44F, life, pilot_,
-                                guided ? player_.lockTarget : birch::EntityHandle{}, weapon.kind,
-                                weapon.id});
+        projectiles_.push_back({id, heavy ? ProjectileKind::heavyRound : ProjectileKind::rocket,
+                                start, axis * speed, weapon.color, weapon.damage, weapon.radius,
+                                mini    ? .44F / 3.F
+                                : heavy ? .72F
+                                        : .44F,
+                                life, pilot_, guided ? player_.lockTarget : birch::EntityHandle{},
+                                weapon.kind, weapon.id});
         if (heavy) {
             projectiles_.back().pendingField = field_source(FieldKind::cluster, start);
             ++fieldReservations_;
@@ -1669,6 +1805,8 @@ void Game::advance_rounds() {
 
 void Game::impact(const Tracer &round, const birch::PointHit &hit) {
     const auto &weapon = round.payload;
+    if (hit.entity && damage_mine(*hit.entity, weapon.damage))
+        return;
     const Vec3 impact = hit.point - normalized(round.previous - round.tail) * .09F;
     if (weapon.kind == shell || weapon.kind == snare) {
         splash(impact, weapon, hit.entity.value_or(birch::EntityHandle{}), hit.region,
@@ -1798,7 +1936,7 @@ Vec3 Game::choose_position(const Defender &d, bool hide, Vec3 target) const {
         }
         return best;
     }
-    for (auto pos : Arena::positions(sector_))
+    for (auto pos : Arena::positions(0))
         consider(pos);
     return best;
 }
@@ -2158,11 +2296,7 @@ void Game::fly(const Input &input) {
         player_.airborne = true;
     if (state.grounded && !player_.airborne)
         return;
-    const float lower = open_airspace() ? -Arena::extent
-                        : sector_ == 2  ? -145.F
-                                       : (arena_->gate_height(sector_) >= 10.F
-                                              ? Arena::checkpoints[sector_ + 1] + 3.F
-                                              : Arena::checkpoints[sector_] + 3.F);
+    const float lower = open_airspace() ? -Arena::extent : -28.F;
     const auto nose = birch::flight_frame(state).forward;
     // Start the boundary turn early enough for the higher approach speed.
     const Vec3 probe = state.position + nose * std::max(12.F, speed * .72F);
@@ -2312,7 +2446,7 @@ void Game::fly(const Input &input) {
             flight::leave_orbit(player_);
             player_.orbitBlocked = 90;
         }
-        // Sunspire uses the original deflection over the takeoff apron.
+        // The test deck uses the original deflection over the takeoff apron.
         // Harbor must validate even in-place turns beside tall surfaces.
         if (basin())
             next = state;
@@ -2732,10 +2866,7 @@ void Game::move_player(const Input &input) {
             if (g.gauntlet_)
                 return std::abs(to.x - course::origin) < 13.F && to.z < 17.F &&
                        to.z > course::finish.z - 11.F;
-            if (!Arena::on_deck(to, radius))
-                return false;
-            return g.sector_ >= 2 || g.arena_->gate_height(g.sector_) >= 10.F ||
-                   to.z > Arena::checkpoints[g.sector_] + radius + .3F;
+            return Arena::on_deck(to, radius) && to.z > -31.F + radius + .3F;
         }};
     Vec3 direction = look(player_.yaw) * input.forward + screen_right(player_.yaw) * input.right;
     if (lengthSquared(direction) > 1.F)
@@ -2821,6 +2952,8 @@ void Game::move_player(const Input &input) {
         sounds_.footfall |= touchdown;
     }
     entities_.setPosition(pilot_, feet);
+    if (touchdown)
+        crush(true);
 }
 void Game::step(const Input &input) {
     sounds_ = {};
@@ -2848,21 +2981,6 @@ void Game::step(const Input &input) {
         phase_ = Phase::defeat;
     else if (firing_range())
         step_firing_range();
-    else if (defenders_.empty()) {
-        if (sector_ < 2)
-            arena_->lift_gate(sector_);
-        if (player_.feet.z <= Arena::checkpoints[sector_] &&
-            (sector_ == 2 || arena_->gate_height(sector_) >= 10.F)) {
-            if (sector_ == 2) {
-                if (std::abs(player_.feet.x) <= 18.F)
-                    phase_ = Phase::victory;
-            } else {
-                ++sector_;
-                deploy_defenders();
-                repair_player(frame(player_.chassis).armor * .26F);
-            }
-        }
-    }
     animate_player();
     entities_.drainFacts(facts_);
 }
@@ -2879,6 +2997,9 @@ void Player::select_pilot_weapon(int weapon) {
 }
 
 void Game::advance_player(const Input &input) {
+    player_.crunch = decay(player_.crunch);
+    player_.meleePose = decay(player_.meleePose);
+    player_.meleeCooldown = decay(player_.meleeCooldown);
     player_.muzzleFlash = decay(player_.muzzleFlash);
     player_.breakFlash = decay(player_.breakFlash);
     const auto maximum = frame(player_.chassis).armor;
@@ -2950,6 +3071,7 @@ void Game::perform_attacks(const Input &input) {
     if (player_.actionLockTick == tick_ || player_.targeting ||
         (player_.ridingLift && city_layout::hq::at_station_lift(player_.feet.z)))
         return;
+    close_combat(input);
     if (player_.ion_core_active()) {
         if (player_.ion_laser_firing())
             fire_laser_core();
@@ -3096,6 +3218,19 @@ std::optional<HitKind> Game::hurt_member(SquadMember &slot, birch::EntityHandle 
     return result;
 }
 void Game::populate_basin() {
+    if (arena_->roam()) {
+        // Keep the player entries clear. Populate the road grid, not the old waterfront.
+        for (int x = -2; x <= 2; ++x)
+            for (int z = -2; z <= 2; ++z) {
+                if (x == -2 || (!x && !z))
+                    continue;
+                const Vec3 p{float(x) * city_layout::spacing, 0, float(z) * city_layout::spacing};
+                spawn_unit(Unit::rifleman, p + Vec3{4, 0, 0}, 42);
+                spawn_unit((x + z) % 2 ? Unit::lancer : Unit::bulwark, p, 64);
+            }
+        populate_drones();
+        return;
+    }
     constexpr int edge = Arena::grid / 2;
     for (int x = -edge; x <= edge; ++x)
         for (int z = -edge; z <= edge; ++z) {
@@ -3118,7 +3253,23 @@ void Game::add_member(std::uint64_t id) {
     const float offset = std::array{0.F, -6.F, 6.F, -12.F, 12.F}.at(slot.pad);
     const int points = player_.points;
     auto name = std::move(player_.callsign);
-    reset_player(static_cast<Chassis>(slot.deployment), {offset, .12F, 32.F});
+    reset_player(static_cast<Chassis>(slot.deployment),
+                 arena_->roam() ? home_pad(1 + int(slot.pad) * 2) : Vec3{offset, .12F, 32.F});
+    if (arena_->roam()) {
+        player_.yaw = player_.hullYaw = flight::halfPi;
+        if (is_aircraft(player_.chassis)) {
+            auto &p = player_;
+            p.flight.position = {-235.F, 254.F, float(slot.pad) * 30.F};
+            p.feet = p.flight.position - Vec3{0, 1.1F, 0};
+            p.cruiseHeight = p.flight.position.y;
+            p.flight.heading = p.yaw;
+            p.airborne = true;
+            p.flight.grounded = false;
+            p.cruiseSpeed = p.chassis == Chassis::aircraft ? 54.F : flight::goliath.throttle;
+            p.velocity = p.flight.velocity = look(p.yaw) * p.cruiseSpeed;
+            entities_.setPosition(pilot_, p.feet);
+        }
+    }
     player_.points = points;
     player_.harborOwner = id;
     player_.callsign = std::move(name);
@@ -3127,9 +3278,11 @@ void Game::add_member(std::uint64_t id) {
     exchange(slot);
 }
 void Game::remove_member(std::uint64_t id) {
+    retire_roam(id);
     entities_.destroy(squad_.at(id).entity);
     squad_.erase(id);
 }
+#include "city_combat.inc"
 #include "domination.inc"
 void Game::spawn_range_target(size_t index) {
     auto &spec = rangeTargets_[index];
@@ -3228,16 +3381,24 @@ void Game::step_basin() {
         return;
     }
     ++tick_;
+    if (arena_->roam())
+        match_.elapsed = tick_;
+    for (auto &[k, slot] : squad_)
+        slot.player.dome = decay(slot.player.dome);
     sounds_ = {};
     age_effects();
     for (auto &[id, slot] : squad_) {
         slot.cues = {};
+        if (id >= parkedBase)
+            continue;
         // Discard deployment requests made during destruction. A fresh choice
         // is required after the wreck view, even if the trigger is held.
         if (slot.player.wreckTicks)
             slot.deployment = -1;
-        else if (slot.deployment >= 0)
-            add_member(id);
+        else
+            roam_control(id);
+        if (slot.player.critical)
+            continue;
         if (slot.player.armor <= 0) {
             auto &p = slot.player;
             p.wreckTicks = decay(p.wreckTicks);
@@ -3249,10 +3410,11 @@ void Game::step_basin() {
         advance_player(slot.input);
         exchange(slot);
     }
+    update_domes();
     // Resolve locks against one shared post-movement world, including new deployments.
     update_drones();
     for (auto &[id, slot] : squad_) {
-        if (slot.player.armor <= 0)
+        if (slot.player.armor <= 0 || slot.player.critical || id >= parkedBase)
             continue;
         exchange(slot);
         perform_attacks(slot.input);

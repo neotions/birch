@@ -132,17 +132,18 @@ struct ShotSound {
     float gain;
 };
 constexpr std::array<ShotSound, pilotSlots> pilotShots{{
-    {{ar, ar2, ar3}, 1.F},
+    {{ar, ar2, ar3}, .90F},
     {{smg, smg2, smg3}, .99F},
     {{sniper, sniper2, sniper3}, 1.03F},
     {{lmg, lmg2, lmg3}, 1.F},
     {{dmr, dmr, dmr}, 1.03F},
     {{rocket, rocket, rocket}, 1.08F},
     {{sparrow, sparrow, sparrow}, 1.06F},
-    {{heavyAr, heavyAr2, heavyAr3}, .98F},
+    {{heavyAr, heavyAr2, heavyAr3}, .88F},
     {{discharge, discharge, discharge}, 1.F},
     {{pistol, pistol2, pistol3}, .96F},
     {{lightAr, lightAr2, lightAr3}, 1.F},
+    {{rocket, rocket, rocket}, .42F},
 }};
 struct WalkerSound {
     ShotSound report;
@@ -213,7 +214,9 @@ std::vector<birch::AudioLoopAsset> ambience() {
             if (id == 1)
                 pcm += .028F * std::sin(t * 972 + 13 * std::sin(t * 4));
             if (id == 2)
-                pcm += rustle * .32F * fade;
+                pcm =
+                    (2.3F * wind + rustle * .64F + .11F * std::sin(286 * t + 7 * std::sin(t * 6))) *
+                    fade;
             if (id == 3)
                 pcm += .103F * std::sin(t * 360) + .027F * std::sin(t * 726);
             if (id == turbine)
@@ -239,7 +242,7 @@ std::vector<birch::AudioLoopAsset> ambience() {
                     pcm += .098F * std::sin(blade) + .056F * std::sin(blade * 3);
                 }
             }
-            track.pcm[i] = std::clamp(swell * pcm, -1.F, 1.F);
+            track.pcm[i] = std::clamp((id == 2 ? .82F : swell) * pcm, -1.F, 1.F);
         }
     }
     return loops;
@@ -257,6 +260,33 @@ struct AirEmitter {
         }
     }
 };
+
+// Reserve one voice for each of the two most audible approaches. Stable
+// keys keep the pan and envelope on the same drop as the listener moves.
+bool mix_drops(const DominationMatch &match, birch::SoundSnapshot &snapshot) {
+    std::array<birch::SoundSource, 2> nearest{};
+    for (size_t id = 1; id < match.roster.size(); ++id) {
+        const auto &seat = match.roster[id];
+        if (!seat.drop)
+            continue;
+        const auto delta = seat.landing - snapshot.listener;
+        const float progress = std::clamp(1.F - seat.drop / 150.F, 0.F, 1.F);
+        const float level =
+            (.07F + .93F * progress * progress) * std::max(0.F, 1.F - length(delta) / 145.F);
+        if (level <= nearest[1].strength)
+            continue;
+        const auto at = snapshot.listener + delta * .055F + Vec3{0, 4.F * (1.F - progress), 0};
+        nearest[1] = {256 + id, at, SoundCue::none, level, 2};
+        if (nearest[1].strength > nearest[0].strength)
+            std::swap(nearest[0], nearest[1]);
+    }
+    // Four aircraft groups, two ambient loops and up to three local loops.
+    static_assert(birch::kWorldSoundSources >= 4 + 2 + 3 + 2);
+    for (const auto &source : nearest)
+        if (source.strength > 0)
+            snapshot.sources[snapshot.count++] = source;
+    return nearest.front().strength > 0;
+}
 
 void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
     const auto &p = game.player();
@@ -358,7 +388,7 @@ void Sound::step(const Game &game, bool paused) {
         mix_air(game, snapshot);
         loop(1, .43F + .34F * wet);
         loop(3, .28F + .32F * wet);
-        if (p.feet.x > 400.F)
+        if (!mix_drops(game.match(), snapshot) && p.feet.x > 400.F && !game.mission().roam())
             loop(2, .33F);
     } else
         loop(3, .43F);
@@ -388,6 +418,19 @@ void Sound::step(const Game &game, bool paused) {
                         .strength = strength,
                         .gameCue = cue});
     };
+    if (game.domination() && !game.match().live()) {
+        const auto &m = game.match();
+        if (m.opening() && m.remaining <= 180) {
+            const unsigned beat = (m.remaining + 59) / 60;
+            if (m.round != countdownRound_ || beat < countdownBeat_) {
+                emit(beat == 1 ? advance : acquire, .72F);
+                countdownRound_ = m.round;
+                countdownBeat_ = beat;
+            }
+        }
+        previousTick_ = tick;
+        return;
+    }
     unsigned dives = 0;
     for (const auto &drone : game.drones()) {
         if (!drone.diving || drone.friendly(p.actor) || drone.slot >= Drone::combatCount)
@@ -478,9 +521,18 @@ void Sound::step(const Game &game, bool paused) {
         const auto &seat = game.match().roster[game.match().local];
         if (seat.board && unsigned(seat.board - 1) < elapsed)
             emit(winch, .8F);
-        if (seat.drop && unsigned(150 - seat.drop) < elapsed)
-            emit(thunder, .7F, seat.landing);
     }
+    auto impactSound = [&](const Player &actor) {
+        if (actor.crunch && unsigned(12 - actor.crunch) < elapsed) {
+            emit(chip, .92F, actor.feet);
+            emit(tread3, .78F, actor.feet);
+        }
+        if (actor.meleePose && unsigned(22 - actor.meleePose) < elapsed)
+            emit(actor.chassis == Chassis::pilot ? boot3 : strike, .65F, actor.feet);
+    };
+    impactSound(p);
+    for (const auto &[id, other] : game.allies())
+        impactSound(other);
     const bool jet = p.chassis == Chassis::aircraft;
     const auto duration = jet ? Lurch::boomTicks : Lurch::dashTicks;
     if (p.lurch.active && static_cast<unsigned>(duration - p.lurch.active) < elapsed)
@@ -767,9 +819,16 @@ bool Sound::check() {
                     peak = std::max(peak, std::abs(sample));
             }
         }
+        const auto current = mixer_.diagnostics();
+        if (current.clipping || current.voiceDrops || current.queueDrops) {
+            std::cerr << gun.shot.name << " peak " << peak << " clips " << current.clipping
+                      << " voice drops " << current.voiceDrops << " queue drops "
+                      << current.queueDrops << "\n";
+            return false;
+        }
     }
     const auto stats = mixer_.diagnostics();
-    if (stats.clipping || stats.voiceDrops || stats.queueDrops || peak < .7F)
+    if (peak < .7F)
         return false;
     std::cout << "PASS full-volume pilot magazines with hit confirmations, peak " << peak << "\n";
     for (Chassis chassis :
@@ -830,6 +889,57 @@ bool Sound::check() {
         airStats.mixedEvents <= stats.mixedEvents)
         return false;
     std::cout << "PASS Goliath rotor, incoming warning and hit mix\n";
+    {
+        DominationMatch drops{};
+        auto &first = drops.roster[1];
+        first.landing = {-10.F, 0, 0};
+        auto &second = drops.roster[2];
+        second.landing = {10.F, 0, 0};
+        birch::SoundSnapshot approach{.session = ++session_, .forward = {0, 0, -1}};
+        mixer_.publish(approach, levels);
+        for (int t = 0; t < 30; ++t)
+            mixer_.render(tickPcm);
+        float previous = 0;
+        double early = 0, late = 0, opposite = 0;
+        for (int t = 0; t < 150; ++t) {
+            first.drop = 150 - t;
+            approach.count = 0;
+            approach.tick = t;
+            if (!mix_drops(drops, approach) || approach.count != 1 ||
+                approach.sources[0].strength <= previous)
+                return false;
+            previous = approach.sources[0].strength;
+            mixer_.publish(approach, levels);
+            mixer_.render(tickPcm);
+            for (size_t i = 0; i < tickPcm.size(); i += 2) {
+                if (t < 30)
+                    early += tickPcm[i + 1] * tickPcm[i + 1];
+                if (t >= 120) {
+                    late += tickPcm[i + 1] * tickPcm[i + 1];
+                    opposite += tickPcm[i] * tickPcm[i];
+                }
+            }
+        }
+        if (late < early * 16 || late < opposite * 4 || late < .001)
+            return false;
+        second.drop = 75;
+        approach.count = 0;
+        if (!mix_drops(drops, approach) || approach.count != 2 ||
+            approach.sources[0].key == approach.sources[1].key ||
+            approach.sources[0].position.x * approach.sources[1].position.x >= 0)
+            return false;
+        first.drop = 0;
+        approach.count = 0;
+        if (!mix_drops(drops, approach) || approach.count != 1 ||
+            approach.sources[0].position.x <= 0)
+            return false;
+        second.drop = 0;
+        approach.count = 0;
+        if (mix_drops(drops, approach) || approach.count)
+            return false;
+        std::cout
+            << "PASS stereo drop approach over 150 ticks, overlapping drops and cancellation\n";
+    }
     for (birch::SoundLoopId id = 1; id <= swarm; ++id) {
         birch::SoundSnapshot snapshot{.session = ++session_};
         snapshot.sources[0] = {id, {}, SoundCue::none, 1.F, id};

@@ -19,15 +19,19 @@ int swarm_phase(int flock, int tick, int period) {
 }
 
 // Keep the outer wing's route within patrol speed so the formation can keep up.
-Vec3 hornet_route(int slot, int tick) {
+Vec3 hornet_route(int slot, int tick, bool roam = false) {
     const int group = slot / 3;
     const float wing = float(slot % 3 - 1);
     const float angle =
         float(tick % hornetPeriod) * (2.F * std::numbers::pi_v<float> / hornetPeriod) +
         float(group) * 1.5F - std::abs(wing) * .19F;
     const float r = 100.F + wing * 13.F;
-    return hornetRoutes[group] +
-           Vec3{r * std::cos(angle), 9 * std::sin(2 * angle), r * std::sin(angle)};
+    auto origin = hornetRoutes[group];
+    if (roam) {
+        origin.x *= .42F;
+        origin.z *= .46F;
+    }
+    return origin + Vec3{r * std::cos(angle), 9 * std::sin(2 * angle), r * std::sin(angle)};
 }
 
 // Each arena's route is still subject to collision.
@@ -48,6 +52,15 @@ Vec3 locust_route(int slot, int tick, bool scattering, const Arena &arena) {
                                  spread * std::cos(offset + t * 3));
         const float rz = side * (4.F * std::sin(t * 4) + spread * std::sin(offset + t * 3));
         return {rx, arena.ground(rx, rz) + 13.5F + 2.2F * std::sin(offset * 2 + t * 5), rz};
+    }
+    if (arena.roam()) {
+        // Each neutral swarm follows an open east-west lane in Downtown.
+        const float t =
+            2 * std::numbers::pi_v<float> * swarm_phase(flock, tick, locustPeriod) / locustPeriod;
+        const float x = (flock % 2 ? 115.F : -115.F) + 42.F * std::sin(t) + 5.F * std::cos(offset);
+        const float z = (flock < 2 ? -1.F : 1.F) * city_layout::spacing +
+                        (scattering ? 6.F : 3.F) * std::sin(offset + t);
+        return {x, arena.ground(x, z) + 16.F + 2.2F * std::sin(offset + t), z};
     }
     // Harbor has a travelling ribbon, a warning ring and a short perch at Metro.
     const int phase = swarm_phase(flock, tick, locustPeriod);
@@ -92,7 +105,8 @@ void Game::populate_drones() {
         auto &d = drones_[slot];
         d.assign(slot, dom);
         d.home = !d.hornet ? locust_route(slot, 0, false, *arena_)
-                           : dom ? launch_pad(d, 0) : hornet_route(slot, 0);
+                 : dom     ? launch_pad(d, 0)
+                           : hornet_route(slot, 0, arena_->roam());
         // Check from open sky so a new city building cannot enclose a spawn.
         const auto clear = [&](Vec3 home) {
             const Vec3 sky{home.x, flight::gunshipEntry, home.z};
@@ -105,7 +119,11 @@ void Game::populate_drones() {
             !d.hornet && arena_->mountain()
                 ? std::max(d.ceiling(), arena_->ground(d.home.x, d.home.z) + 45.F)
                 : d.ceiling();
-        if (!dom && d.home.y > maxHeight)
+        if (arena_->roam() && d.home.y > maxHeight) {
+            for (int attempt = 1; attempt <= 48 && d.home.y > maxHeight; ++attempt)
+                d.home = clear(locust_route(slot, attempt * 50, false, *arena_));
+        }
+        if (!dom && !arena_->roam() && d.home.y > maxHeight)
             d.home = clear(d.hornet ? hornetRoutes[slot / 3]
                                     : locustRoutes[(slot - Drone::hornets) / Drone::swarmSize]);
         if (d.home.y > maxHeight)
@@ -251,7 +269,7 @@ void Game::update_drones() {
             if (dom && d.hornet) {
                 steer_fighter(d);
             } else if (d.hornet) {
-                auto goal = hornet_route(d.slot, patrolTick + 27);
+                auto goal = hornet_route(d.slot, patrolTick + 27, arena_->roam());
                 float nearest = 255.F * 255.F;
                 const Player *target = nullptr;
                 for (const auto &[actor, slot] : squad_) {

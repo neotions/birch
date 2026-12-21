@@ -14,6 +14,7 @@ class Sound {
         ++session_;
         previousTick_ = 0;
         sliding_ = jetting_ = false;
+        countdownRound_ = countdownBeat_ = 0;
         shotIndex_ = 0;
         footstepIndex_ = 0;
         air_ = {};
@@ -32,6 +33,7 @@ class Sound {
     std::chrono::steady_clock::time_point nextCheck_{};
     std::uint32_t callbacks_{};
     std::uint64_t session_{1}, previousTick_{};
+    unsigned countdownRound_{}, countdownBeat_{};
     unsigned shotIndex_{}, footstepIndex_{};
     bool sliding_{}, jetting_{};
     // State transitions are evaluated once per new snapshot, never per rendered frame.

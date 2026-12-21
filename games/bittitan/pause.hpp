@@ -40,13 +40,12 @@ class PauseMenu {
         SoloAction action;
         std::string_view label;
     };
-    static constexpr std::array<PauseRow, 9> pauseRows{{
+    static constexpr std::array<PauseRow, 8> pauseRows{{
         {SoloAction::resume, "Resume current run"},
         {SoloAction::settings, "Settings"},
-        {SoloAction::assault, "Sunspire assault"},
         {SoloAction::gauntlet, "Pilot's Gauntlet"},
         {SoloAction::multiplayer, "Multiplayer"},
-        {SoloAction::explore, "Explore Cinder Harbor"},
+        {SoloAction::explore, "City Roam"},
         {SoloAction::domination, "Domination   /   Play vs AI"},
         {SoloAction::range, "Firing Range"},
         {SoloAction::quit, "Quit Bit Titans"},
@@ -55,7 +54,7 @@ class PauseMenu {
     int startFocus{};
     static constexpr std::array<std::string_view, 6> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit Bit Titans"};
-    static constexpr std::array<std::string_view, 8> lobbyLabels{"Harbor   /   Discord",
+    static constexpr std::array<std::string_view, 8> lobbyLabels{"City Roam   /   Discord",
                                                                  "Pilot name",
                                                                  "Join from clipboard",
                                                                  "Host on this PC",
@@ -261,11 +260,9 @@ class PauseMenu {
     int preview{-1}, submit{-1}, titanPoints{};
     Loadout kit{};
     birch::identity::ServerStatus downtownServer;
-    static constexpr std::array mainGuns{0, 1, 2, 3, 4, heavyARSlot, lightARSlot};
-    static constexpr std::array heavyGuns{5, chargeRifleSlot, 6};
-    static constexpr std::array vehicles{Chassis::light, Chassis::medium,   Chassis::heavy,
-                                         Chassis::lynx,  Chassis::aircraft, Chassis::goliath,
-                                         Chassis::ares,  Chassis::ion};
+    static constexpr auto mainGuns = PilotClass::primarySlots;
+    static constexpr auto heavyGuns = PilotClass::antiSlots;
+    static constexpr auto vehicles = TitanClass::vehicles;
     static constexpr int cancelTitan = int(vehicles.size());
     HarborTime launchTime{HarborTime::day};
     bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
@@ -275,6 +272,9 @@ class PauseMenu {
     std::string address;
     void feedback(std::string text) {
         message = std::move(text);
+    }
+    int card_focus() const {
+        return focus;
     }
     void open_start() {
         starting = true;
@@ -316,6 +316,15 @@ class PauseMenu {
         editor = {};
         bindings.active = false;
         message.clear();
+    }
+    static int card_hit(const birch::Renderer &r, Vec3 pixel, int n) {
+        float scale = std::min(float(r.width()) / 1080.F, float(r.height()) / 640.F);
+        float y = (float(r.height()) / scale - 290.F) * .5F;
+        float dx = pixel.x / scale - 27, dy = pixel.y / scale - y;
+        float step = (float(r.width()) / scale - 54 + 8) / n;
+        return dx >= 0 && dx < step * n && std::fmod(dx, step) < step - 8 && dy >= 0 && dy < 282
+                   ? int(dx / step)
+                   : -1;
     }
     void event(const SDL_Event &e, birch::Renderer &r, stock::PreferencesStore &prefs) {
         bool key = e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat;
@@ -380,6 +389,12 @@ class PauseMenu {
             return;
         }
         if (k == SDL_SCANCODE_ESCAPE) {
+            if (at_start())
+                return;
+            if (page == Screen::titan || page == Screen::loadout) {
+                open(Screen::play);
+                return;
+            }
             if (page == Screen::timeOfDay)
                 back_from_time();
             else
@@ -387,6 +402,19 @@ class PauseMenu {
             return;
         }
         const int total = row_count();
+        if (page == Screen::titan) {
+            if (k == SDL_SCANCODE_LEFT)
+                k = SDL_SCANCODE_UP;
+            if (k == SDL_SCANCODE_RIGHT)
+                k = SDL_SCANCODE_DOWN;
+            if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_9) {
+                auto selected = Chassis(k - SDL_SCANCODE_1);
+                if (selected == Chassis::pilot)
+                    return;
+                focus = int(std::ranges::find(vehicles, selected) - vehicles.begin());
+                enter = true;
+            }
+        }
         if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB)
             focus =
                 (focus + total +
@@ -395,7 +423,9 @@ class PauseMenu {
                       : 1)) %
                 total;
         if (click || motion) {
-            int hit = at_start() ? StartMenu(r).hit(pixel.x, pixel.y) : menu.hit(pixel.x, pixel.y);
+            int hit = page == Screen::titan ? card_hit(r, pixel, 8)
+                      : at_start()          ? StartMenu(r).hit(pixel.x, pixel.y)
+                                            : menu.hit(pixel.x, pixel.y);
             if (hit < 0)
                 return;
             focus = hit;
@@ -415,11 +445,11 @@ class PauseMenu {
                 if (focus == 1)
                     cycle(heavyGuns, kit.anti);
                 if (focus == 2 && (enter || click)) {
-                    submit = kit.primary * 10 + kit.anti;
+                    submit = kit.packed();
                     open(Screen::play);
                 }
                 if (focus == 3 && (enter || click))
-                    open(Screen::pause);
+                    open(Screen::play);
             } else if (enter || click) {
                 if (focus != cancelTitan && (titanPoints < DominationMatch::cost ||
                                              (vehicles[focus] == Chassis::goliath && locked)))
@@ -496,13 +526,13 @@ class PauseMenu {
             case SoloAction::settings:
                 settings(r);
                 break;
-            case SoloAction::assault:
-                leaveRange = true;
-                open(Screen::deploy);
-                break;
             case SoloAction::gauntlet:
                 startTraining = true;
                 open(Screen::play);
+                break;
+            case SoloAction::onlineDomination:
+                open(Screen::lobby);
+                focus = 5;
                 break;
             case SoloAction::multiplayer:
                 open(Screen::lobby);
@@ -545,7 +575,7 @@ class PauseMenu {
             return;
         }
         if (page == Screen::timeOfDay) {
-            stock::menu_panel(ui, menu, "Cinder Harbor",
+            stock::menu_panel(ui, menu, "City Roam",
                               "Choose lighting for everyone in this session");
             for (int i = 0; i < menu.rows; ++i)
                 stock::menu_row(ui, menu, i, timeLabels[i], {}, i == 2 ? "14 minutes" : "", {},
@@ -569,10 +599,12 @@ class PauseMenu {
                               std::to_string(titanPoints) + " / 20" +
                                   (ready ? "    /    Choose your deployment" : ""));
             for (int i = 0; i < cancelTitan; ++i)
-                stock::menu_row(ui, menu, i, frame(vehicles[i]).name, {},
-                                !ready ? "" : vehicles[i] == Chassis::goliath ? (locked ? "In service" : "Auto orbit")
+                stock::menu_row(ui, menu, i, TitanClass{vehicles[i]}.kit().name, {},
+                                !ready ? ""
+                                : vehicles[i] == Chassis::goliath
+                                    ? (locked ? "In service" : "Auto orbit")
                                 : vehicles[i] == Chassis::aircraft ? "Air launch"
-                                         : "Target drop",
+                                                                   : "Target drop",
                                 {}, focus == i);
             stock::menu_row(ui, menu, cancelTitan, "Cancel", {}, "", {}, focus == cancelTitan);
             return;
@@ -580,9 +612,9 @@ class PauseMenu {
         const bool lobby = page == Screen::lobby;
         stock::menu_panel(ui, menu,
                           lobby    ? "Multiplayer"
-                          : online ? (downtown ? "Domination" : "Cinder Harbor")
+                          : online ? (downtown ? "Domination" : "City Roam")
                                    : "Bit Titans",
-                          lobby ? "Cinder Harbor   /   5 players     -     Domination   /   12 vs 12"
+                          lobby    ? "City Roam   /   5 players     -     Domination   /   12 vs 12"
                           : online ? "Multiplayer   /   The world keeps running"
                                    : BIRCH_HUD_VERSION);
         for (int i = 0; i < menu.rows; ++i) {

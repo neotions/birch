@@ -10,7 +10,7 @@ void ControlReplay::check_start_menu() {
     snap("start");
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(menu.page == Screen::lobby && menu.start_backdrop() &&
+    expect(menu.page == Screen::lobby && menu.card_focus() == 5 && menu.start_backdrop() &&
                menu.request == PauseMenu::Request::none,
            "title should open multiplayer without joining");
     snap("start-lobby");
@@ -32,19 +32,13 @@ void ControlReplay::check_start_menu() {
         expect(SDL_PushEvent(&e), "title click");
         tick();
     };
-    click(StartMenu::rows[3].top - 2);
+    click(StartMenu::rows[2].top - 2);
     expect(menu.at_start() && !menu.leaveRange, "title gap activated a mode");
-    click(StartMenu::rows[3].top + 12);
-    expect(menu.page == Screen::timeOfDay, "title Explore Cinder Harbor");
-    tap(SDL_SCANCODE_ESCAPE);
-    tap(SDL_SCANCODE_UP);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.page == Screen::deploy, "title deployment after Back");
-    menu.leaveRange = false;
+    click(StartMenu::rows[2].top + 12);
+    expect(menu.page == Screen::timeOfDay, "title City Roam");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    expect(menu.at_start(), "deployment back to title");
+    expect(menu.at_start(), "time back to title");
     click(StartMenu::rows[6].top + 12);
     expect(menu.page == Screen::settings, "title settings");
     tap(SDL_SCANCODE_ESCAPE);
@@ -62,10 +56,52 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_ESCAPE);
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    expect(menu.page == Screen::pause && !menu.at_start(), "started run should pause normally");
+    expect(menu.at_start(), "Escape launched a hidden mission");
+    menu.open(Screen::play);
+    menu.open(Screen::pause);
     tap(SDL_SCANCODE_RETURN);
     events(keys, game, sound, renderer, prefs);
     expect(!keys.paused(), "resume after title");
+    Controls picker;
+    auto &cards = picker.menu;
+    cards.titanPoints = DominationMatch::cost;
+    const float scale = std::min(renderer.width() / 1080.F, renderer.height() / 640.F);
+    const auto center = [&](int i, int n) {
+        const float step = (renderer.width() - 46.F * scale) / n;
+        return Vec3{23.F * scale + (i + .5F) * step, renderer.height() * .5F, 0};
+    };
+    for (int i = 0; i < deploymentCount; ++i) {
+        expect(PauseMenu::card_hit(renderer, center(i, deploymentCount), deploymentCount) == i,
+               "instant deployment hit box");
+        if (deploymentOrder[i] == Chassis::pilot)
+            continue;
+        cards.open(Screen::titan);
+        cards.preview = -1;
+        const auto pixel = center(i, 8);
+        SDL_Event e{};
+        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.x = pixel.x;
+        e.button.y = pixel.y;
+        for (Uint8 count = 1; count <= 2; ++count) {
+            e.button.clicks = count;
+            expect(SDL_PushEvent(&e), "queue Titan card click");
+            sendButton(SDL_BUTTON_LEFT, false);
+        }
+        events(picker, game, sound, renderer, prefs);
+        expect(!picker.paused() && cards.preview == int(deploymentOrder[i]) &&
+                   !picker.pending.fire && picker.deployment == -1,
+               "card click fired or called wrong Titan");
+    }
+    cards.open(Screen::titan);
+    cards.preview = -1;
+    tap(SDL_SCANCODE_5);
+    events(picker, game, sound, renderer, prefs);
+    expect(cards.page == Screen::titan && cards.preview == -1, "pilot in call-in picker");
+    tap(SDL_SCANCODE_ESCAPE);
+    events(picker, game, sound, renderer, prefs);
+    expect(!picker.paused() && cards.preview == -1, "cancel Titan selection");
+    std::cout << "PASS instant card geometry, eight double clicks, Pilot exclusion and cancel\n";
     std::cout << "PASS title navigation, mouse hit targets, multiplayer, solo and resume\n";
 }
 
@@ -94,16 +130,17 @@ void ControlReplay::check_bindings() {
     keys.key(SDL_SCANCODE_6, true, game, sound);
     keys.key(SDL_SCANCODE_7, true, game, sound);
     if (!keys.paused() || game.player().chassis != Chassis::pilot)
-        throw std::runtime_error("Harbor deployment escaped into Sunspire");
+        throw std::runtime_error("Harbor deployment escaped into the test deck");
     keys.key(SDL_SCANCODE_TAB, true, game, sound);
     keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
     keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
     if (keys.consume().weapon != 6)
         throw std::runtime_error("gamepad Sparrow selection");
-    for (int clicks : {3, 4, 5, 6, 7}) {
+    constexpr int cycle = pilotSlots - 5;
+    for (int clicks = 3; clicks <= cycle + 1; ++clicks) {
         for (int i = 0; i < clicks; ++i)
             keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
-        if (keys.consume().weapon != (clicks == 7 ? 5 : clicks + 4))
+        if (keys.consume().weapon != 5 + (clicks - 1) % cycle)
             throw std::runtime_error("gamepad pilot weapon cycle");
     }
     Player gunship;
@@ -224,7 +261,7 @@ void ControlReplay::check_weapons_and_flight() {
         if (i != chargeRifleSlot)
             tick();
         if (i == 6) {
-            // Sunspire has no airborne lock candidates.
+            // the test deck has no airborne lock candidates.
             if (game.sounds().primary || game.player().ammo != game.magazine() ||
                 game.player().lockTicks)
                 throw std::runtime_error("Sparrow fired without a lock");
@@ -263,7 +300,7 @@ void ControlReplay::check_weapons_and_flight() {
     sendKey(SDL_SCANCODE_LCTRL, false);
     sendKey(SDL_SCANCODE_W, true);
     sendKey(SDL_SCANCODE_SPACE, true);
-    // Steer before the faster jet reaches Sunspire's automatic gate turn.
+    // Steer before the faster jet reaches the test deck's automatic gate turn.
     for (int t = 0; t < 68; ++t)
         tick();
     if (game.player().flight.grounded || game.player().flight.position.y < 3.F)
@@ -428,7 +465,7 @@ void ControlReplay::check_pause_and_settings() {
     sendButton(SDL_BUTTON_LEFT, false);
     tick();
     const auto before = game.player();
-    const auto savedTick = game.tick(), savedKills = game.kills(), savedSector = game.sector();
+    const auto savedTick = game.tick(), savedKills = game.kills();
     const auto savedEnemy = game.defenders().front();
     tap(SDL_SCANCODE_ESCAPE);
     tick();
@@ -505,18 +542,9 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     expect(keys.menu.page == Screen::pause && keys.running, "settings back");
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.page == Screen::deploy, "pause deployment selection");
-    snap("deployment");
-    tap(SDL_SCANCODE_ESCAPE);
-    tick();
-    expect(keys.menu.page == Screen::pause && keys.running, "selection back");
     for (int i = 0; i < 40; ++i)
         tick();
-    expect(game.tick() == savedTick && game.kills() == savedKills && game.sector() == savedSector &&
+    expect(game.tick() == savedTick && game.kills() == savedKills &&
                game.player().feet == before.feet && game.player().ammo == before.ammo &&
                game.player().armor == before.armor &&
                game.defenders().front().id == savedEnemy.id &&
@@ -533,7 +561,7 @@ void ControlReplay::check_pause_and_settings() {
     expect(keys.menu.page == Screen::play && keys.running, "Escape closed game");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 3; ++i)
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
@@ -585,7 +613,7 @@ void ControlReplay::check_pause_and_settings() {
     tick();
     expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&
                keys.menu.launchTime == HarborTime::cycle,
-           "Explore Cinder Harbor must open a private city");
+           "City Roam must open a private city");
     keys.menu.request = {};
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
@@ -603,7 +631,7 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(!keys.running, "explicit quit did not exit");
-    std::cout << "PASS SDL pause, stock settings, deployment back, exact frozen run, Resume and "
+    std::cout << "PASS SDL pause, stock settings, exact frozen run, Resume and "
                  "explicit Quit\n";
 }
 } // namespace bittitan

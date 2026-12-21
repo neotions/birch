@@ -120,7 +120,8 @@ static void multiplayer(Arena &arena) {
 
 bool airspace_checks() {
     Arena arena(Arena::Layout::basinHost);
-    Game game(arena);
+    const auto world = std::make_unique<Game>(arena);
+    auto &game = *world;
     game.populate_basin();
     check_flight(game);
     check_drones(game);
@@ -290,6 +291,7 @@ bool airspace_checks() {
     game.hurt_member(fighter, attacker.entity, 200.F);
     game.hurt_member(attacker, fighter.entity, 200.F);
     const float damaged = fighter.player.armor;
+    const float gunshipDamaged = attacker.player.armor;
     fighter.input.flare = true;
     game.step_basin();
     expect(fighter.player.flareTicks && fighter.player.flareDebt == 600 &&
@@ -302,16 +304,19 @@ bool airspace_checks() {
         game.step_basin();
     }
     expect(!fighter.player.flareTicks && fighter.player.flareDebt == 1 &&
-               attacker.player.armor == frame(Chassis::goliath).armor,
-           "early Dart flare or changed gunship repair");
+               attacker.player.armor == gunshipDamaged,
+           "early Dart flare or early gunship repair");
     fighter.input.flare = true;
     game.step_basin();
     expect(fighter.player.flareTicks == Player::flareDuration, "late Dart flare");
     for (int i = 601; i < 720; ++i)
         game.step_basin();
-    expect(fighter.player.armor == damaged, "Dart repaired too soon");
+    expect(fighter.player.armor == damaged && attacker.player.armor == gunshipDamaged,
+           "aircraft repaired before the twelve-second delay");
     for (int i = 0; i < 60; ++i)
         game.step_basin();
+    expect(attacker.player.armor == frame(Chassis::goliath).armor,
+           "gunship did not recover 200 HP in the first repair second");
     expect(std::abs(fighter.player.armor - damaged - frame(Chassis::aircraft).shield / 6.F) < .01F,
            "Dart repair rate");
     const auto breaks = [&] {
@@ -397,7 +402,7 @@ bool airspace_checks() {
     };
     direct();
     expect(victim.player.killCamTicks == 210 && victim.player.killGun == 2 &&
-               victim.player.killerName == "Cloud" && gunner.player.points == 5,
+               victim.player.killerName == "Cloud" && gunner.player.points == 15,
            "kill attribution");
     victim.input.skipCam = true;
     game.step_basin();
@@ -608,8 +613,12 @@ bool airspace_checks() {
         };
         const std::array<PassCase, 3> passes{{
             {"Flag A near pass", DominationMatch::flag(0) + Vec3{0, .12F, 0}, 1508, false},
-            {"Flag A far pass", DominationMatch::flag(0) + Vec3{0, .12F, 0}, 0, true},
-            {"Spawn far pass", {-324.F, Arena::downtown_ground(-324.F, -4.F) + .12F, -4.F}, 0, true},
+            // Avoid the headquarters over C on the far pass, preserving the >520 m check.
+            {"Flag A far pass", DominationMatch::flag(0) + Vec3{-10, .12F, 0}, 240, true},
+            {"Spawn far pass",
+             {-324.F, Arena::downtown_ground(-324.F, -4.F) + .12F, -4.F},
+             0,
+             true},
         }};
         for (const auto &c : passes) {
             dom.start_match();
@@ -640,6 +649,8 @@ bool airspace_checks() {
                 }
                 dom.exchange(pilotSlot);
             }
+            std::cout << c.name << " range " << startDist << " lock " << pilotSlot.player.lockTicks
+                      << "/" << Player::lockTime << '\n';
             expect(pilotSlot.player.lockTicks == Player::lockTime &&
                        pilotSlot.player.lockTarget == shipSlot.entity,
                    "Sparrow failed 45-tick lock on airborne Goliath");
@@ -713,6 +724,9 @@ bool airspace_checks() {
                      "landed and seeker preservation\n";
     }
 
+    // The non-Domination host now serves City Roam. Keep the original Harbor
+    // arena for the isolated flight and ballistics fixtures above.
+    Arena roam(Arena::Layout::roamHost);
     // 2. Bullet travel & tracers: distant hit beyond former cutoff + blocked shot for all 3 classes,
     //    safe retirement math, and multiplayer 32-tracer segment priority & remote visibility.
     {
@@ -787,8 +801,12 @@ bool airspace_checks() {
         test_ballistic(Chassis::aircraft, 450.F);
         test_ballistic(Chassis::goliath, 560.F);
 
-        BasinHost mpHost("127.0.0.1");
-        BasinClient shooterClient(arena, mpHost.invite()), observerClient(arena, mpHost.invite());
+        const auto server = std::make_unique<BasinHost>("127.0.0.1");
+        auto &mpHost = *server;
+        const auto shooterConnection = std::make_unique<BasinClient>(roam, mpHost.invite());
+        const auto observerConnection = std::make_unique<BasinClient>(roam, mpHost.invite());
+        auto &shooterClient = *shooterConnection;
+        auto &observerClient = *observerConnection;
         const auto mpStep = [&] {
             mpHost.pump();
             mpHost.pump();
@@ -797,6 +815,7 @@ bool airspace_checks() {
         };
         for (int i = 0; i < 80 && (!shooterClient.ready() || !observerClient.ready()); ++i)
             mpStep();
+        expect(shooterClient.ready() && observerClient.ready(), "tracer clients did not join");
         shooterClient.send({}, int(Chassis::pilot));
         observerClient.send({}, int(Chassis::pilot));
         for (int i = 0; i < 12; ++i)
@@ -840,9 +859,14 @@ bool airspace_checks() {
     //        critical/ejection credit, wire replication, camera direction over time, fixed point,
     //        no replacement-occupant tracking, delayed critical death, skip, ejection, no-attacker).
     {
-        BasinHost domHost("127.0.0.1", 0, HarborTime::day, true);
+        const auto server = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true,
+                                                        DominationMatch::Map::downtown);
+        auto &domHost = *server;
         Arena domClientArena(Arena::Layout::downtown);
-        BasinClient c1(domClientArena, domHost.invite()), c2(domClientArena, domHost.invite());
+        const auto first = std::make_unique<BasinClient>(domClientArena, domHost.invite());
+        const auto second = std::make_unique<BasinClient>(domClientArena, domHost.invite());
+        auto &c1 = *first;
+        auto &c2 = *second;
         const auto domStep = [&] {
             domHost.pump();
             domHost.pump();
@@ -854,8 +878,11 @@ bool airspace_checks() {
         expect(c1.ready() && c2.ready(), "Domination killfeed/deathcam clients");
         c1.send({.loadout = 5});  // AR + Rocket Launcher
         c2.send({.loadout = 16}); // SMG + Sparrow
-        for (int i = 0; i < 12; ++i)
+        for (int i = 0; i < DominationMatch::openingTicks + 60 &&
+                        (!c1.view.match().live() || !c2.view.match().live());
+             ++i)
             domStep();
+        expect(c1.view.match().live() && c2.view.match().live(), "killfeed opening timeout");
 
         auto &dg = const_cast<Game &>(domHost.world());
         // Use a clear line of fire on the Market Quarter street, away from the subway pillars.
@@ -938,9 +965,8 @@ bool airspace_checks() {
         expect(s2.player.armor <= 0 && dg.match_.feed[0].weapon == WeaponId::rocketLauncher,
                "weapon swap before impact rewrote kill feed weapon");
 
-        // Delayed critical death retains disabling attacker's fixed position + single award.
-        dg.match_.roster[2].vehicle = Chassis::medium;
-        dg.spawn_actor(DominationMatch::seats + 2, Chassis::medium, lane(10));
+        // Aircraft have a timed emergency. Walkers now have a health-based last stand.
+        dg.match_.roster[2].vehicle = Chassis::aircraft;
         dg.spawn_actor(2, Chassis::pilot, lane(10, 4));
         dg.board(2);
         dg.spawn_actor(1, Chassis::pilot, lane(-40));
@@ -951,17 +977,18 @@ bool airspace_checks() {
         dg.hit_player(s2, 5000.F, ShotKind::laser, true, 0, {1, 0, 0}, WeaponId::chargeRifle);
         dg.exchange(s1);
         expect(s2.player.critical == 180 && !s2.player.killCamTicks &&
-                   dg.match_.feed[0].weapon == WeaponId::chargeRifle &&
-                   dg.match_.roster[1].kills == killsBefore + 1 &&
-                   dg.match_.roster[1].points == pointsBefore + 10,
-               "critical disabling hit weapon or single award");
-        dg.spawn_actor(1, Chassis::pilot, lane(200));
+                   s2.player.disablingWeapon == WeaponId::chargeRifle &&
+                   dg.match_.roster[1].kills == killsBefore &&
+                   dg.match_.roster[1].points == pointsBefore,
+               "lost critical hit source or awarded before the chance to eject");
+        s1.player.feet = lane(200);
         for (int t = 0; t < 185 && s2.player.armor > 0; ++t)
             dg.step_control(2);
-        expect(s2.player.armor <= 0 && s2.player.killCamTicks == 210 &&
+        expect(s2.player.armor <= 0 && s2.player.killCamTicks == 210 - Player::wreckDuration &&
                    length(s2.player.killCamTarget - disablerPos) < .01F &&
-                   dg.match_.roster[1].kills == killsBefore + 1 &&
-                   dg.match_.roster[1].points == pointsBefore + 10,
+                   dg.match_.feed[0].weapon == WeaponId::chargeRifle &&
+                   dg.match_.roster[1].kills == killsBefore + 2 &&
+                   dg.match_.roster[1].points == pointsBefore + 15,
                "delayed critical death lost disabling attacker position or double-awarded");
         s2.input.skipCam = true;
         dg.step_control(2);
@@ -998,7 +1025,7 @@ bool airspace_checks() {
             const float soloBase = solo.player().feet.y;
 
             BasinHost mpHost("127.0.0.1");
-            BasinClient mpClient(arena, mpHost.invite());
+            BasinClient mpClient(roam, mpHost.invite());
             const auto mpStep = [&] {
                 mpHost.pump();
                 mpHost.pump();
@@ -1095,6 +1122,7 @@ bool airspace_checks() {
             Arena domArena(Arena::Layout::downtownHost);
             Game g(domArena, Chassis::pilot);
             g.start_match();
+            g.match_.stage = DominationMatch::Stage::live;
             g.match_.roster[1].human = g.match_.roster[1].ready = true;
             g.match_.roster[1].vehicle = Chassis::medium;
             // Measure the full ballistic arc on an open street, clear of the station canopy.
@@ -1102,7 +1130,7 @@ bool airspace_checks() {
                           {0, .12F, DominationMatch::spacing});
             g.board(1);
             auto &slot = g.squad_.at(1);
-            slot.player.critical = 180;
+            slot.player.lastStand = true;
             slot.input.eject = true;
             g.step_domination();
             float prevVy = slot.player.velocity.y;
@@ -1124,6 +1152,7 @@ bool airspace_checks() {
             Arena domArena(Arena::Layout::downtownHost);
             Game g(domArena, Chassis::pilot);
             g.start_match();
+            g.match_.stage = DominationMatch::Stage::live;
             g.match_.roster[1].human = g.match_.roster[1].ready = true;
             g.match_.roster[1].vehicle = Chassis::goliath;
             g.spawn_actor(1, Chassis::pilot, DominationMatch::flag(2) + Vec3{0, .12F, 0});
@@ -1144,12 +1173,13 @@ bool airspace_checks() {
                      "MP)\n";
     }
 
-    multiplayer(arena);
+    multiplayer(roam);
     return true;
 }
 } // namespace bittitan
 
 int main() {
+    std::cout << std::unitbuf;
     try {
         return bittitan::airspace_checks() ? 0 : 1;
     } catch (const std::exception &e) {
