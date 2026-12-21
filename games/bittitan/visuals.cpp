@@ -1522,13 +1522,31 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     const float bob =
         .008F * walk * bobScale - p.impact.phase() * .046F * (p.damageFlash ? 1.F : bobScale);
     const auto stroke = walker_kick(p);
-    const auto part = [&](float x, float y, float z, Vec3 size, Color color) {
-        brick(model,
-              {x, y + (chassis == Chassis::pilot ? 0.F : bob),
-               z - (chassis == Chassis::pilot ? 0.F
-                    : is_aircraft(chassis)    ? recoil * .7F
-                                              : stroke.mount * .32F)},
-              size, color);
+    const auto part = [&](float x, float y, float z, Vec3 size, Color color, float lip = 0.F) {
+        const Vec3 center{x, y + (chassis == Chassis::pilot ? 0.F : bob),
+                          z - (chassis == Chassis::pilot ? 0.F
+                               : is_aircraft(chassis)    ? recoil * .7F
+                                                         : stroke.mount * .32F)};
+        // Step the upper plate inward without changing the weapon's overall height.
+        if (lip > 0.F)
+            brick(model, center + Vec3{0, (size.y - lip) * .5F, 0},
+                  {size.x - 2.F * lip, lip, size.z}, color);
+        brick(model, center - Vec3{0, lip * .5F, 0}, {size.x, size.y - lip, size.z}, color);
+    };
+    // Side Winder's raised strip, mounted in local weapon space. Short magazines
+    // can give each round its own window in the same dark bezel.
+    const auto ammo_meter = [&](Vec3 at, float scale, float fill, int windows = 1) {
+        part(at.x, at.y, at.z, Vec3{.22F, .033F, .10F} * scale, rubber);
+        const float pitch = .18F * scale / windows;
+        const float width = pitch - (windows > 1 ? .006F * scale : 0.F);
+        const float depth = (windows > 1 ? .038F : .064F) * scale;
+        for (int i = 0; i < windows; ++i) {
+            const float lit = std::clamp(fill * windows - i, 0.F, 1.F);
+            if (!lit)
+                break;
+            part(at.x + (i - .5F * (windows - 1)) * pitch, at.y + .021F * scale, at.z,
+                 {width * lit, .016F * scale, depth}, {.1F, .95F, 1.F, 1.F});
+        }
     };
     const float reloadPhase =
         p.reloadTicks ? 1.F - static_cast<float>(p.reloadTicks) / game.reload_duration() : 0.F;
@@ -1549,6 +1567,9 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 : 1.F - static_cast<float>(p.equipTicks) / pilot_gun(p.selected).equip;
         const int slot = p.equipTicks && equipPhase < .43F ? p.previousWeapon : p.selected;
         const auto &gun = pilot_gun(slot);
+        // Selection changes before the outgoing weapon leaves the screen.
+        const float loaded = slot == p.selected ? float(p.ammo) / p.magazine()
+                                                : float(p.clips[slot]) / gun.magazine;
         sight = gun.sight;
         const float snap = pilot_stroke(p);
         constexpr std::array<float, pilotSlots> lengthBySlot{
@@ -1565,8 +1586,10 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const float removal =
             sniper ? ease((reloadPhase - .22F) * 5.F) * (1.F - ease((reloadPhase - .56F) * 5.5F))
                    : ease((reloadPhase - .10F) * 4.F) * (1.F - ease((reloadPhase - .53F) * 4.8F));
-        const auto tint = blend(iron, gun.shot.color, .18F);
-        const Color ceramic{.56F, .56F, .50F, 1}, anodized{.24F, .32F, .38F, 1};
+        const Color graphite{.22F, .285F, .345F, 1}, ceramic{.79F, .82F, .81F, 1};
+        const Color anodized{.29F, .39F, .47F, 1};
+        const auto tint = blend(graphite, gun.shot.color, .16F);
+        const auto trim = blend(gun.shot.color, ceramic, .18F);
         const Color brass{.89F, .72F, .24F, 1};
 
         // Sniper bolt-action cycle (between shots and during reload).
@@ -1651,10 +1674,15 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             // Exposed rear hammer (cocked back during blowback).
             const float hammerZ = .752F - slideBack * .35F;
             part(railX, -.175F - slideBack * .18F, hammerZ, {.028F, .054F, .042F}, iron);
-            // Reciprocating USP-45 machined slide with beveled crown and rear serrations.
+            // Keep the vented side plate and meter on the reciprocating slide.
             const float sz = 1.13F - slideBack;
-            part(railX, -.156F, sz, {.098F, .084F, .69F}, slideSteel);
-            part(railX, -.114F, sz, {.078F, .016F, .685F}, anodized);
+            part(railX, -.156F, sz, {.098F, .084F, .69F}, slideSteel, .012F);
+            part(railX, -.114F, sz, {.078F, .016F, .685F}, anodized, .006F);
+            part(.309F, -.155F, sz + .057F, {.011F, .051F, .30F}, ceramic);
+            part(.302F, -.155F, sz - .065F, {.005F, .051F, .019F}, trim);
+            for (int i = 0; i < 3; ++i)
+                part(.302F, -.157F, sz + .095F + i * .032F, {.006F, .021F, .014F}, rubber);
+            ammo_meter({railX, -.132F, .777F - slideBack}, .37F, loaded);
             // Ejection port cutout showing the stainless barrel hood.
             part(railX + .032F, -.150F, 1.10F - slideBack, {.042F, .048F, .145F}, steel);
             for (int s = 0; s < 6; ++s) {
@@ -1677,10 +1705,20 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             rest = {railX - .068F, -.405F, .845F};
             loader = Vec3{railX - .052F, -.545F, .736F} + magOffset;
         } else {
-            part(.36F, -.34F, .71F, {.18F, .22F, .48F}, iron);
-            part(.36F, -.29F, 1.01F, {thick + .09F, thick + .055F, .49F}, tint);
-            part(.36F, -.28F, 1.3F + tube * .5F, {thick, thick, tube}, steel);
-            part(.36F, -.28F, 1.31F + tube, {thick * 1.5F, thick * 1.45F, .11F}, rubber);
+            part(.36F, -.34F, .71F, {.18F, .22F, .48F}, graphite, .018F);
+            part(.36F, -.29F, 1.01F, {thick + .09F, thick + .055F, .49F}, tint, .026F);
+            part(.36F, -.28F, 1.3F + tube * .5F, {thick, thick, tube}, steel, .014F);
+            part(.36F, -.28F, 1.31F + tube, {thick * 1.5F, thick * 1.45F, .11F}, graphite, .024F);
+            if (slot == 0 || slot == 1 || slot == lightARSlot) {
+                part(.265F, -.298F, .706F, {.021F, .088F, .204F}, ceramic);
+                part(.252F, -.298F, .632F, {.007F, .088F, .016F}, trim);
+                if (slot == 1)
+                    for (int j = 0; j < 3; ++j)
+                        part(.252F, -.298F, .693F + .032F * j, {.008F, .04F, .014F}, rubber);
+            } else if (sniper || slot == 4) {
+                part(.267F, -.279F, .704F, {.012F, .033F, .194F}, anodized);
+                part(.259F, -.279F, .648F, {.006F, .033F, .018F}, trim);
+            }
             // Rear plate and fasteners become visible as the stock moves under the eye.
             part(.36F, -.303F, .465F, {.151F, .105F, .017F}, rubber);
             part(.36F, -.314F, .453F, {.119F, .05F, .012F}, iron);
@@ -1692,18 +1730,22 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                     part(railX + s * .072F, -.223F, .523F + .042F * i, {.016F, .005F, .012F},
                          rubber);
             }
-            part(.36F, -.21F, .94F, {.195F, .045F, .36F}, ceramic);
+            part(.36F, -.21F, .94F, {.195F, .045F, .36F}, ceramic, .014F);
             part(.253F, -.276F, 1.02F, {.028F, .072F, .29F}, anodized);
             for (int n = 0; n < (slot == 1 ? 2 : 4); ++n)
                 part(.242F, -.268F, .90F + n * .063F, {.022F, .051F, .034F}, rubber);
             if (slot == 0) {
+                ammo_meter({railX, -.222F, .69F}, .55F, loaded);
                 for (int n = 0; n < 4; ++n)
-                    part(.36F, -.205F, 1.33F + n * .086F, {.17F, .04F, .039F}, iron);
+                    part(.36F, -.205F, 1.33F + n * .086F, {.17F, .04F, .039F},
+                         n == 3 ? trim : graphite, .013F);
                 strut(model, {.31F, -.38F, .80F}, {.31F, -.47F, .97F}, .045F, .05F, ceramic);
             } else if (slot == 1) {
+                ammo_meter({railX, -.224F, .682F}, .46F, loaded, 2);
                 strut(model, {.36F, -.30F, .57F}, {.36F, -.43F, .74F}, .077F, .049F, steel);
-                part(.36F, -.19F, .9F, {.20F, .075F, .31F}, anodized);
+                part(.36F, -.19F, .9F, {.20F, .075F, .31F}, anodized, .022F);
             } else if (sniper) {
+                ammo_meter({railX, -.222F, .69F}, .57F, loaded, gun.magazine);
                 // Sniper ejection port, chrome bolt cylinder, and rotating tactical bolt handle.
                 part(railX + .095F, -.272F, 1.02F, {.024F, .068F, .26F}, rubber);
                 const float boltZ = .97F - boltPull * .24F;
@@ -1715,29 +1757,36 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 brick(model, boltKnob, {.046F, .046F, .046F}, rubber);
                 // Fluted heavy barrel shroud and muzzle brake.
                 for (int i = 0; i < 4; ++i)
-                    part(railX, -.28F, 1.48F + i * .28F, {.152F, .148F, .052F}, anodized);
-                part(railX, -.28F, 1.31F + tube, {.195F, .155F, .18F}, iron);
+                    part(railX, -.28F, 1.48F + i * .28F, {.152F, .148F, .052F},
+                         i == 3 ? trim : anodized, .024F);
+                part(railX, -.28F, 1.31F + tube, {.195F, .155F, .18F}, graphite, .034F);
             } else if (slot == 3) {
-                part(.175F, -.36F, .88F, {.22F, .23F, .29F}, anodized);
-                part(.175F, -.239F, .88F, {.237F, .035F, .31F}, ceramic);
+                part(.175F, -.36F, .88F, {.22F, .23F, .29F}, anodized, .024F);
+                part(.175F, -.239F, .88F, {.237F, .035F, .31F}, ceramic, .012F);
+                part(.12F, -.324F, .731F, {.087F, .014F, .012F}, trim);
+                ammo_meter({.122F, -.213F, .81F}, .58F, loaded, 6);
                 for (int n = 0; n < 5; ++n)
                     part(.115F + n * .034F, -.207F, .99F, {.025F, .04F, .10F}, tint);
+            } else if (slot == 4) {
+                ammo_meter({railX, -.223F, .69F}, .52F, loaded, 3);
             } else if (slot == heavyARSlot) {
+                ammo_meter({railX, -.221F, .698F}, .59F, loaded, 4);
                 constexpr Color copper{.81F, .34F, .11F, 1};
-                part(.36F, -.28F, 1.68F, {.23F, .192F, .86F}, iron);
+                part(.36F, -.28F, 1.68F, {.23F, .192F, .86F}, graphite, .03F);
                 for (int i = 0; i < 6; ++i) {
                     const float z = 1.35F + i * .132F;
-                    part(.36F, -.28F, z, {.246F, .211F, .057F}, i == 5 ? copper : anodized);
+                    part(.36F, -.28F, z, {.246F, .211F, .057F}, i == 5 ? copper : anodized, .034F);
                     part(.234F, -.276F, z, {.013F, .064F, .043F}, rubber);
                 }
                 part(.222F, -.262F, 1.03F, {.022F, .046F, .32F}, copper);
                 for (int i = 0; i < 3; ++i)
                     part(.36F, -.28F, 2.29F + i * .083F, {.226F, .21F, .049F}, i ? iron : copper);
             } else if (slot == lightARSlot) {
+                ammo_meter({railX, -.223F, .665F}, .50F, loaded, 3);
                 // Volt-inspired energy carbine: shrouded ceramic chassis, glowing cyan plasma
                 // accelerator coils along both flanks, and a squared vented muzzle diffuser.
                 const auto plasma = gun.shot.color;
-                part(.36F, -.27F, 1.50F, {.205F, .165F, .64F}, ceramic);
+                part(.36F, -.27F, 1.50F, {.205F, .165F, .64F}, ceramic, .022F);
                 part(.36F, -.215F, 1.48F, {.168F, .048F, .58F}, anodized);
                 for (float side : {-1.F, 1.F}) {
                     const float x = .36F + side * .106F;
@@ -1751,14 +1800,15 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 }
                 brick(model, {.36F, -.198F, 1.02F}, {.082F, .022F, .18F}, plasma, true);
             } else if (slot == chargeRifleSlot) {
+                ammo_meter({railX, -.175F, .74F}, .63F, loaded, gun.magazine);
                 const auto plasma = gun.shot.color;
-                part(.36F, -.297F, 1.01F, {.345F, .226F, .61F}, anodized);
+                part(.36F, -.297F, 1.01F, {.345F, .226F, .61F}, anodized, .032F);
                 part(.36F, -.292F, 1.32F, {.376F, .24F, .084F}, rubber);
                 part(.36F, -.274F, 2.55F, {.29F, .213F, .39F}, iron);
                 for (float side : {-1.F, 1.F}) {
                     const float x = .36F + side * .132F;
-                    part(x, -.28F, 1.93F, {.102F, .181F, 1.89F}, anodized);
-                    part(x, -.248F, .918F, {.133F, .153F, .316F}, ceramic);
+                    part(x, -.28F, 1.93F, {.102F, .181F, 1.89F}, anodized, .02F);
+                    part(x, -.248F, .918F, {.133F, .153F, .316F}, ceramic, .021F);
                     part(x, -.248F, .752F, {.083F, .058F, .016F}, plasma);
                     part(x, -.22F, 2.35F, {.091F, .074F, .77F}, ceramic);
                     part(x, -.238F, 2.82F, {.092F, .026F, .143F}, plasma);
@@ -1771,7 +1821,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 }
             } else if (slot == sideWinderSlot) {
                 const Color safety{1.F, .68F, .07F, 1};
-                part(.36F, -.29F, 1.55F, {.34F, .32F, .85F}, iron);
+                part(.36F, -.29F, 1.55F, {.34F, .32F, .85F}, graphite, .047F);
                 part(.36F, -.29F, 1.99F, {.24F, .23F, .04F}, rubber);
                 for (float x : {.18F, .54F}) {
                     for (int i = 0; i < 4; ++i) {
@@ -1788,8 +1838,9 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 for (int i = 0; i < 7; ++i)
                     part(.36F, -.116F, 1.28F + i * .09F, {.22F, .032F, .045F}, anodized);
                 const float boxX = .12F - removal * .17F, boxY = -.34F - removal * .27F;
-                part(boxX, boxY, .97F, {.26F, .42F, .37F}, iron);
-                part(boxX, boxY, .783F, {.228F, .36F, .015F}, rubber);
+                part(boxX, boxY, .97F, {.26F, .42F, .37F}, graphite, .029F);
+                part(boxX, boxY, .783F, {.228F, .36F, .015F}, graphite, .024F);
+                part(boxX, boxY + .112F, .772F, {.165F, .013F, .01F}, safety);
                 part(boxX, boxY - .07F, .771F, {.24F, .04F, .019F}, safety);
                 for (float x : {boxX - .095F, boxX + .095F})
                     for (float y : {boxY - .15F, boxY + .15F})
@@ -1800,17 +1851,21 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 // Angled front grip and a continuous lower frame.
                 strut(model, {.36F, -.4F, 1.49F}, {.36F, -.63F, 1.37F}, .093F, .087F, rubber);
                 strut(model, {.36F, -.63F, 1.37F}, {.41F, -.61F, .66F}, .052F, .05F, anodized);
-                part(.36F, -.36F, .42F, {.29F, .29F, .12F}, rubber);
+                part(.36F, -.36F, .42F, {.29F, .29F, .12F}, graphite, .038F);
                 for (int i = 0; i < 6; ++i)
                     part(.239F, -.26F + i * .016F, .78F + i * .035F, {.07F, .056F, .07F}, anodized);
-                part(.34F, -.133F, .79F, {.22F, .033F, .10F}, rubber);
-                part(.34F, -.112F, .79F, {.18F * float(p.ammo) / 30.F, .016F, .064F},
-                     Color{.1F, .95F, 1.F, 1.F});
+                ammo_meter({.34F, -.133F, .79F}, 1.F, loaded);
                 strut(model, {.48F, -.12F, .81F}, {.53F, -.04F, 1.18F}, .054F, .054F, iron);
                 strut(model, {.53F, -.04F, 1.18F}, {.48F, -.19F, 1.18F}, .048F, .043F, steel);
             } else if (launcher) {
                 for (float z : {.65F, 1.12F, 1.46F})
-                    part(.36F, -.29F, z, {.35F, .32F, .061F}, anodized);
+                    part(.36F, -.29F, z, {.35F, .32F, .061F}, anodized, .046F);
+                for (float s : {-1.F, 1.F}) {
+                    part(railX + s * .105F, -.165F, .615F, {.03F, .046F, .016F}, ceramic);
+                    part(railX + s * .105F, -.20F, .615F, {.03F, .012F, .016F}, trim);
+                }
+                ammo_meter({slot == 6 ? .46F : railX, -.124F, .65F}, slot == 6 ? .38F : .56F,
+                           loaded);
                 for (float x : {.20F, .52F})
                     part(x, -.29F, .97F, {.049F, .12F, .60F}, ceramic);
                 part(.18F, -.17F, 1.25F, {.17F, .10F, .10F}, iron);
@@ -1826,7 +1881,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 part(railX, -.154F, .96F, {.158F, .084F, .31F}, rubber);
                 part(railX, -.17F, .95F, {.194F, .023F, .34F}, anodized);
                 const float length = sight == PilotSight::scope ? .63F : .42F;
-                part(railX, -.099F, .87F + length * .5F, {.135F, .125F, length}, iron);
+                part(railX, -.099F, .87F + length * .5F, {.135F, .125F, length}, graphite, .023F);
                 for (float z : {1.03F, .83F + length})
                     part(railX, -.102F, z, {.154F, .14F, .057F}, rubber);
             } else
@@ -1845,16 +1900,16 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 part(.356F, -.184F, .84F + j * .07F, {.119F, .012F, .019F}, anodized);
             }
             if (slot == heavyARSlot || slot == chargeRifleSlot || slot == lightARSlot) {
-                part(magX, magY, 1.02F, {.17F, .32F, .234F}, iron);
+                part(magX, magY, 1.02F, {.17F, .32F, .234F}, graphite);
                 part(magX, magY - .128F, 1.02F, {.185F, .035F, .25F}, gun.shot.color);
             } else if (slot == sideWinderSlot) {
-                part(.36F, -.3F, .67F, {.23F,.22F,.45F}, iron);
+                part(.36F, -.3F, .67F, {.23F, .22F, .45F}, graphite, .023F);
             } else if (launcher) {
-                part(.36F, -.30F - removal * .13F, .67F - removal * .35F, {.23F, .22F, .45F}, tint);
+                part(.36F, -.30F - removal * .13F, .67F - removal * .35F, {.23F, .22F, .45F}, tint, .026F);
             } else
                 part(magX, magY, slot == 1 ? .80F : 1.02F,
                      {slot == 3 ? .32F : .12F, slot == 1 ? .32F : .23F, slot == 3 ? .27F : .17F},
-                     slot == 3 ? iron : bone);
+                     slot == 3 ? graphite : bone);
             // Grip positions are in the visible weapon's local space (including the
             // old weapon during stow). The palm meets the *outside* of each lug.
             struct Grips {
@@ -1985,6 +2040,18 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             part(side * .38F, -.50F, .88F, {.28F, .15F, .17F}, rubber);
             part(side * .38F, -.413F, .88F, {.22F, .019F, .12F}, visor);
         }
+        // The aircraft guns are outside the cockpit. Put their remaining capacity
+        // on the starboard instrument pod, following the selected gun.
+        float available = float(p.ammo) / p.magazine();
+        if (chassis == Chassis::goliath) {
+            if (p.selected == 0)
+                available = 1.F - float(p.heat) / 240.F;
+            else if (p.selected == 1)
+                available = float(p.hammerAmmo) / p.magazine();
+            else
+                available = 1.F - float(p.colossusCooldown) / Player::colossusCycle;
+        }
+        ammo_meter({.38F, -.395F, .85F}, .64F, available);
     } else {
         const bool rail = chassis == Chassis::lynx;
         const bool heavy = chassis == Chassis::heavy;
@@ -1994,14 +2061,18 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const Color accent = blend(shell, paper, stroke.flash * .6F);
         // Layer the aft armor over a recessed mount. Keep the bright chassis
         // stripe narrow so that cycling light remains legible even at noon.
-        part(.62F, -.54F, .93F, {breadth, .34F, .38F}, iron);
-        part(.62F, -.53F, .89F, {breadth + .02F, .30F, .28F}, body);
-        part(.62F, -.54F, .79F, {breadth + .04F, .31F, .035F}, rubber);
-        part(.62F, -.54F, .84F, {breadth + .04F, .31F, .030F}, steel);
-        part(.62F, -.54F, .90F, {breadth + .04F, .31F, .045F}, accent);
-        part(.60F, -.45F, 1.28F, {breadth, .34F, .55F}, body);
-        part(.60F, -.276F, 1.28F, {breadth, .024F, .55F}, steel);
-        part(.60F, -.259F, 1.28F, {breadth * .82F, .025F, .53F}, rubber);
+        part(.62F, -.54F, .93F, {breadth, .34F, .38F}, iron, .048F);
+        part(.62F, -.53F, .89F, {breadth + .02F, .30F, .28F}, body, .046F);
+        part(.62F, -.54F, .79F, {breadth + .04F, .31F, .035F}, rubber, .048F);
+        part(.62F, -.54F, .84F, {breadth + .04F, .31F, .030F}, steel, .048F);
+        part(.62F, -.54F, .90F, {breadth + .04F, .31F, .045F}, accent, .048F);
+        part(.62F, -.37F, .90F, {breadth - .096F, .008F, .026F}, accent);
+        part(.60F, -.45F, 1.28F, {breadth, .34F, .55F}, body, .032F);
+        part(.60F, -.276F, 1.28F, {breadth, .024F, .55F}, steel, .012F);
+        part(.60F, -.259F, 1.28F, {breadth * .82F, .025F, .53F}, iron);
+        const float loaded = p.infinite_belt() ? 1.F : float(p.ammo) / p.magazine();
+        ammo_meter({.60F, -.236F, 1.065F}, breadth * 2.15F, loaded,
+                   heavy || rail ? p.magazine() : 1);
         const float ready = chassis == Chassis::ares
                                 ? float(p.spin) / AresKit::spoolTicks
                                 : 1.F - float(p.cooldown[0]) / std::max(1, p.primary_cycle());
@@ -2011,7 +2082,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                  ready * 5.F >= float(i + 1) ? accent : iron);
             part(.60F - breadth * .51F, -.451F, z, {.022F, .125F, .039F}, rubber);
         }
-        part(.59F, -.45F, 1.65F, {.30F, .27F, .31F}, iron);
+        part(.59F, -.45F, 1.65F, {.30F, .27F, .31F}, iron, .033F);
         // Fixed rails and moving collar make the stroke readable from the seat.
         for (float side : {-1.F, 1.F}) {
             part(.60F + side * .188F, -.376F, 1.54F, {.04F, .054F, .83F}, steel);
@@ -2031,7 +2102,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 part(.31F + .035F * i, -.36F, 1.36F, {.029F, .14F, .12F}, shell);
             break;
         case Chassis::light:
-            part(.56F, -.40F, 1.95F, {.16F, .19F, .70F}, steel);
+            part(.56F, -.40F, 1.95F, {.16F, .19F, .70F}, steel, .025F);
             part(.56F, -.36F, 2.42F, {.11F, .11F, .46F}, iron);
             part(.56F, -.34F, 2.58F, {.19F, .16F, .18F}, bone);
             part(.62F, -.237F, 1.30F, {.13F, .04F, .33F}, visor);
@@ -2040,7 +2111,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             break;
         case Chassis::medium:
             for (const float sign : {-1.F, 1.F}) {
-                part(.58F + .09F * sign, -.41F, 2.03F, {.12F, .15F, .77F}, steel);
+                part(.58F + .09F * sign, -.41F, 2.03F, {.12F, .15F, .77F}, steel, .025F);
                 part(.58F + .09F * sign, -.41F, 2.40F, {.17F, .18F, .19F}, shell);
             }
             for (float side : {-1.F, 1.F}) {
@@ -2053,7 +2124,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 part(.59F + side * .09F, -.39F, 2.79F, {.08F, .15F, 2.48F}, steel);
             part(.59F, -.39F, 2.76F, {.063F, .062F, 2.5F}, shell);
             part(.60F, -.235F, 1.56F, {.17F, .13F, .65F}, iron);
-            part(.60F, -.202F, 1.37F, {.22F, .176F, .18F}, body);
+            part(.60F, -.202F, 1.37F, {.22F, .176F, .18F}, body, .03F);
             part(.60F, -.202F, 1.269F, {.18F, .139F, .028F}, rubber);
             part(.60F, -.202F, 1.249F, {.13F, .081F, .015F}, accent);
             part(.60F, -.20F, 1.238F, {.096F, .052F, .014F}, iron);
@@ -2063,7 +2134,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         case Chassis::ion: {
             const bool split = p.focus.phase() > .45F && p.ion.energy >= IonKit::splitCost;
             const Color railGlow = split ? Color{.74F, .95F, 1.F, 1} : shell;
-            part(.58F, -.41F, 1.98F, {.38F, .28F, .78F}, body);
+            part(.58F, -.41F, 1.98F, {.38F, .28F, .78F}, body, .035F);
             for (float side : {-1.F, 0.F, 1.F}) {
                 part(.58F + side * .125F, -.40F, 2.46F, {.068F, .092F, .84F}, steel);
                 brick(model, {.58F + side * .125F, -.35F, 2.46F}, {.038F, .026F, .78F}, railGlow,
@@ -2073,7 +2144,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             break;
         }
         case Chassis::heavy:
-            part(.57F, -.37F, 1.82F, {.37F, .32F, .52F}, body);
+            part(.57F, -.37F, 1.82F, {.37F, .32F, .52F}, body, .048F);
             for (float side : {-1.F, 1.F}) {
                 part(.57F + side * .21F, -.31F, 1.94F, {.10F, .27F, .62F}, iron);
                 for (float z : {1.75F, 1.92F, 2.09F})
@@ -2160,13 +2231,18 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             }
         }
     }
-    auto flat = flatten(model, [](Vec3 p, Vec3 n) { return std::pair{-dot(n, p), p.z}; }, project);
+    const auto surface = [&](Vec3 v) {
+        auto screen = project(v);
+        screen.z = 1.F - .05F / v.z;
+        return screen;
+    };
+    auto flat = flatten(model, [](Vec3 p, Vec3 n) { return std::pair{-dot(n, p), p.z}; }, surface);
     if (p.cloakTicks)
         for (auto &v : flat.vertices)
             v.color = {.54F, .88F, 1, .055F};
-    // The foreground uses painter's order. The receiver, sight and hands
-    // must occlude the pilot's flash even halfway through raising the gun.
+    // Keep the pilot's flash behind the receiver and the glass in front.
     if (chassis == Chassis::pilot) {
+        barrelTip.z = 1.F;
         if (p.beamCharge && ads < .70F) {
             const float amount = float(p.beamCharge) / chargeTicks;
             birch::draw_projected_glow(foreground, barrelTip, pilot_gun(chargeRifleSlot).shot.color,

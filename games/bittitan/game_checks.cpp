@@ -988,8 +988,10 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     }
     require(view.player().chassis == Chassis::pilot, "roam picker order");
     capture(view, "call-menu.bmp", true, true);
+    const int rifleAmmo = view.player().ammo;
     first.send({.weapon = sideWinderSlot});
     advance(30);
+    require(view.player().clips[0] == rifleAmmo, "stowed rifle magazine on client");
     require(view.player().selected == sideWinderSlot &&
                 std::ranges::any_of(clients[1]->view.allies(),
                                     [](const auto &other) {

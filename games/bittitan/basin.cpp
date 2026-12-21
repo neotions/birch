@@ -1353,6 +1353,9 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
                           : p.chassis == Chassis::lynx    ? 1
                                                           : 0);
     Reader::require(p.ammo <= p.magazine());
+    // Only the active magazine is sent. Keep its last count for the stow animation.
+    if (p.chassis == Chassis::pilot)
+        p.clips[p.selected] = p.ammo;
     if (p.armor > 0 && !p.targeting)
         for (const auto &delta : pending_)
             if (delta.controlled == controlled_)
