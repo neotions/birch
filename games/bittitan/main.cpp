@@ -22,8 +22,11 @@ int main(int argc, char **argv) {
     try {
         const std::string_view option = argc > 1 ? argv[1] : "";
         const bool courseFilm = argc == 3 && option == "--record-gauntlet";
-        const bool small = argc == 3 && option == "--playtest-small";
-        const bool playtest = courseFilm || small || (argc == 3 && option == "--playtest");
+        const bool menus =
+            argc == 3 && (option == "--menu-check" || option == "--menu-check-small");
+        const bool small =
+            argc == 3 && (option == "--playtest-small" || option == "--menu-check-small");
+        const bool playtest = courseFilm || menus || small || (argc == 3 && option == "--playtest");
         const bool controlsCheck = argc == 2 && option == "--domination-controls-check";
         const bool check = playtest || controlsCheck || (argc == 2 && option == "--check");
         if (argc == 2 && option == "--audio-check") {
@@ -31,7 +34,7 @@ int main(int argc, char **argv) {
             return sound.check_output() ? 0 : 1;
         }
         if (argc == 2 && option == "--version") {
-            std::cout << "BitTitan " BITTITAN_VERSION "\n";
+            std::cout << "Bit Titans " BITTITAN_VERSION "\n";
             return 0;
         }
         if (argc == 2 && option == "--engine-version") {
@@ -41,7 +44,7 @@ int main(int argc, char **argv) {
         if (argc == 2 && option == "--identity-status") {
             birch::identity::DiscordOAuthProvider discord;
             birch::identity::GuestIdentityProvider guest("Pilot");
-            std::cout << "BitTitan " BITTITAN_VERSION " | identity="
+            std::cout << "Bit Titans " BITTITAN_VERSION " | identity="
                       << (discord.configured() ? "discord+guest" : "guest") << "\n";
             return 0;
         }
@@ -80,17 +83,19 @@ int main(int argc, char **argv) {
         const bool basinCheck = argc == 3 && option == "--basin-check";
         const bool overhead = argc == 3 && option == "--overhead";
         const bool cityViews =
-            argc == 3 && (option == "--city-views" || option == "--domination-views");
+            argc == 3 && (option == "--city-views" || option == "--domination-views" ||
+                          option == "--street-views");
         const bool record = argc == 3 && option == "--record";
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || record || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && invite.empty()) {
             std::cerr
-                << "bittitan [--check | --playtest DIR | --playtest-small DIR | --capture "
+                << "bittitan [--check | --playtest DIR | --playtest-small DIR | "
+                   "--menu-check DIR | --menu-check-small DIR | --capture "
                    "DIR | --sweep DIR | "
                    "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
-                   "--overhead DIR | --domination-views DIR | --city-views "
+                   "--overhead DIR | --domination-views DIR | --street-views DIR | --city-views "
                    "DIR | --basin-check "
                    "DIR | --record-basin DIR | --record DIR | --record-gauntlet DIR | --version | "
                    "--audio-check | --engine-version]\n";
@@ -114,7 +119,7 @@ int main(int argc, char **argv) {
         }
         stock::PreferencesStore prefs(database, defaults());
         auto size = prefs.current.settings.window;
-        birch::Renderer renderer("BitTitan", assets,
+        birch::Renderer renderer("Bit Titans", assets,
                                  (overhead || cityViews)               ? 1920
                                  : small                               ? 800
                                  : sweep                               ? 768
@@ -122,12 +127,16 @@ int main(int argc, char **argv) {
                                                                        : size.width,
                                  overhead                              ? 1920
                                  : cityViews                           ? 1080
-                                 : small                               ? 600
+                                 : small                               ? (menus ? 550 : 600)
                                  : sweep                               ? 432
                                  : (record || courseFilm || basinFilm) ? 540
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+        if (cityViews && option == "--street-views") {
+            capture_streets(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
 #if defined(_WIN32) || defined(__linux__)
         if (controlsCheck) {
             DominationControlsCheck::run(renderer, prefs, assets);
@@ -155,11 +164,14 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (check) {
-            if (!run_game_checks())
+            if (!menus && !run_game_checks())
                 return 1;
+            const auto mode = menus        ? ControlCheck::menus
+                              : courseFilm ? ControlCheck::film
+                                           : ControlCheck::all;
             check_controls(renderer,
                            playtest ? birch::path_from_utf8(argv[2]) : std::filesystem::path{},
-                           courseFilm);
+                           mode);
             return 0;
         }
         Arena arena;
@@ -177,12 +189,12 @@ int main(int argc, char **argv) {
         }
         return 0;
     } catch (const std::exception &error) {
-        std::cerr << "BitTitan: " << error.what() << '\n';
+        std::cerr << "Bit Titans: " << error.what() << '\n';
         // Desktop launches may have no visible console. Keep only the latest
         // fatal exception for interactive runs, separate from automated checks.
         if (!database.empty()) {
             std::ofstream log(database.parent_path() / "last-error.log");
-            log << "BitTitan " BITTITAN_VERSION "\n" << error.what() << '\n';
+            log << "Bit Titans " BITTITAN_VERSION "\n" << error.what() << '\n';
         }
         return 1;
     }

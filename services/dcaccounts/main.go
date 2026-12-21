@@ -19,8 +19,6 @@ import (
 	"time"
 )
 
-const defaultDiscordID = "1581133885113114736"
-
 // The Release build supplies the same version for client, host and bridge.
 var gameVersion = "development"
 

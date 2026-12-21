@@ -93,7 +93,15 @@ enum Cue : GameSoundId {
     siren,
     emp,
     mortar,
-    napalm
+    napalm,
+    lightAr,
+    lightAr2,
+    lightAr3,
+    ionShot,
+    ionShot2,
+    ionShot3,
+    laserCore,
+    dive
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -105,8 +113,9 @@ constexpr std::array names{
     "expire",   "spinup",   "vector2",  "vector3",  "orion2",   "orion3",  "sledge2", "sledge3",
     "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3",
     "shield-break", "heavy-ar", "heavy-ar2", "heavy-ar3", "discharge", "capacitor", "capacitor2",
-    "capacitor3", "pistol", "pistol2", "pistol3", "geiger", "siren", "emp", "mortar", "napalm"};
-static_assert(names.size() == napalm && names.size() <= birch::kMaxGameSoundCues);
+    "capacitor3", "pistol", "pistol2", "pistol3", "geiger", "siren", "emp", "mortar", "napalm",
+    "light-ar", "light-ar2", "light-ar3", "ion", "ion2", "ion3", "laser-core", "dive"};
+static_assert(names.size() == dive && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -133,6 +142,7 @@ constexpr std::array<ShotSound, pilotSlots> pilotShots{{
     {{heavyAr, heavyAr2, heavyAr3}, .98F},
     {{discharge, discharge, discharge}, 1.F},
     {{pistol, pistol2, pistol3}, .96F},
+    {{lightAr, lightAr2, lightAr3}, 1.F},
 }};
 struct WalkerSound {
     ShotSound report;
@@ -151,6 +161,8 @@ constexpr WalkerSound walker_sound(Chassis chassis) {
         return {{{rotary, rotary2, rotary3}, .55F}, cabHeavy, .26F};
     case Chassis::lynx:
         return {{{longbowShot, longbow2, longbow3}, 1.04F}, cabHeavy, .29F};
+    case Chassis::ion:
+        return {{{ionShot, ionShot2, ionShot3}, .88F}, cab, .25F};
     default:
         throw std::logic_error("Expected a walker");
     }
@@ -376,6 +388,17 @@ void Sound::step(const Game &game, bool paused) {
                         .strength = strength,
                         .gameCue = cue});
     };
+    unsigned dives = 0;
+    for (const auto &drone : game.drones()) {
+        if (!drone.diving || drone.friendly(p.actor) || drone.slot >= Drone::combatCount)
+            continue;
+        const auto bit = 1u << drone.slot;
+        dives |= bit;
+        const auto offset = drone.position - p.feet;
+        if (!(air_.dives & bit) && lengthSquared(offset) < 185.F * 185.F)
+            emit(dive, .86F, p.feet + offset * .19F);
+    }
+    air_.dives = dives;
     // A render frame can drain several network snapshots. Cross each
     // destruction cue once even if the initial snapshot was skipped.
     const auto elapsed =
@@ -435,7 +458,7 @@ void Sound::step(const Game &game, bool paused) {
         const float interval = std::lerp(31.F, 4.F, std::sqrt(exposure)) * (.58F + jitter);
         titan_.nextClick = tick + static_cast<unsigned>(interval);
     }
-    const bool shielding = p.conversionTicks || p.barrierTicks || p.shieldTicks;
+    const bool shielding = p.conversionTicks || p.barrierTicks || p.shieldTicks || p.ion.vortex;
     if (p.cloakTicks && !titan_.cloak)
         emit(optics, .54F);
     if (p.scanTicks && !titan_.scan)
@@ -473,6 +496,18 @@ void Sound::step(const Game &game, bool paused) {
     }
     if (p.hook.latchTick > 0 && tick - p.hook.latchTick < elapsed)
         emit(winch, .76F);
+    if (p.chassis == Chassis::ion && p.armor > 0 && p.ion_core_active()) {
+        if (p.coreTicks > IonKit::coreDuration) {
+            constexpr std::array ramps{capacitor, capacitor2, capacitor3};
+            const int age = IonKit::coreTotal - p.coreTicks;
+            if (static_cast<unsigned>(age % 6) < elapsed) {
+                const int stage = std::clamp(age * 3 / IonKit::coreWindup, 0, 2);
+                emit(ramps[stage], .42F + .22F * age / IonKit::coreWindup);
+            }
+        } else if (static_cast<unsigned>((IonKit::coreDuration - p.coreTicks) % 8) < elapsed) {
+            emit(laserCore, .78F);
+        }
+    }
     if (p.chassis == Chassis::pilot && p.armor > 0) {
         if (p.beamCharge) {
             // Overlapping 132 ms sweeps keep the wind-up responsive to release.
@@ -516,9 +551,9 @@ void Sound::step(const Game &game, bool paused) {
         if (stage > air_.acquisition)
             emit(stage == 3 ? locked : acquire, stage == 3 ? .64F : .43F);
         air_.acquisition = stage;
+        if (p.spin && !air_.spinning)
+            emit(spinUp, .51F);
         if (heavy) {
-            if (p.spin && !air_.spinning)
-                emit(spinUp, .51F);
             if (p.nightVision != air_.nightVision)
                 emit(optics, .41F);
             if (p.thermalTicks && !air_.thermalTicks)
@@ -560,7 +595,7 @@ void Sound::step(const Game &game, bool paused) {
     const int age = p.walker_shot_age();
     const bool pilotShot =
         pilot && p.muzzleFlash && p.armor > 0 &&
-        static_cast<unsigned>(pilot_gun(p.selected).shot.cooldownTicks - p.cooldown[0]) < elapsed;
+        static_cast<unsigned>(pilot_gun(p.selected).cooldown_after(p.ammo) - p.cooldown[0]) < elapsed;
     const bool primary =
         events.primary || pilotShot || (age >= 0 && static_cast<unsigned>(age) < elapsed);
     // Bound overlapping mechanical tails even under rapid fire or large Orion
@@ -604,7 +639,10 @@ void Sound::step(const Game &game, bool paused) {
     }
     if (events.ability && p.flareTicks != Player::flareDuration) {
         const auto &weapons = frame(p.chassis).weapons;
-        if (p.cooldown[1] && p.cooldown[1] == weapons[1].cooldownTicks && !heavy)
+        if (p.chassis == Chassis::ion && p.cooldown[1] &&
+            p.cooldown[1] == weapons[1].cooldownTicks)
+            emit(discharge, .92F);
+        else if (p.cooldown[1] && p.cooldown[1] == weapons[1].cooldownTicks && !heavy)
             emit(p.chassis == Chassis::light ? hammerShot
                  : p.chassis == Chassis::lynx ? sparrow : rocket, .81F);
         else if (p.chassis == Chassis::medium && p.cooldown[3] == weapons[3].cooldownTicks)
@@ -722,7 +760,7 @@ bool Sound::check() {
                             .gameCue = shot.variants[i % shot.variants.size()]});
             mixer_.enqueue({.session = session_, .cue = i % 2 ? pilotHit : pilotKill,
                             .strength = pilotHitGain});
-            const int cadence = std::max(gun.shot.cooldownTicks, 5);
+            const int cadence = std::max(gun.cooldown_after(gun.magazine - i - 1), 5);
             for (int t = 0; t < cadence; ++t) {
                 mixer_.render(tickPcm);
                 for (float sample : tickPcm)
@@ -734,7 +772,8 @@ bool Sound::check() {
     if (stats.clipping || stats.voiceDrops || stats.queueDrops || peak < .7F)
         return false;
     std::cout << "PASS full-volume pilot magazines with hit confirmations, peak " << peak << "\n";
-    for (Chassis chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx}) {
+    for (Chassis chassis :
+         {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx, Chassis::ion}) {
         const auto gun = walker_sound(chassis);
         const auto &spec = frame(chassis);
         mixer_.publish({.session = ++session_}, {.master = 1, .effects = 1});

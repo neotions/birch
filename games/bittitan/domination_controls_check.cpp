@@ -17,12 +17,33 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         if (!ok)
             throw std::runtime_error(reason);
     };
+    Sound sound(assets, false);
+    {
+        Arena range(Arena::Layout::range);
+        Game rig(range);
+        for (int i = 0; i < deploymentCount; ++i) {
+            const auto type = Chassis(i);
+            rig.deploy(type);
+            const bool aircraft = is_aircraft(type);
+            check(rig.player().firstPerson == !aircraft, "deployment camera");
+            Controls controls;
+            controls.key(SDL_SCANCODE_V, true, rig, sound);
+            check(controls.consume().toggleCamera == aircraft, "keyboard camera routing");
+            controls.controller(SDL_GAMEPAD_BUTTON_NORTH, rig, sound);
+            check(controls.consume().toggleCamera == aircraft, "controller camera routing");
+            rig.step({.toggleCamera = true});
+            check(rig.player().firstPerson, "ground lock or aircraft cockpit");
+            rig.step({.toggleCamera = true});
+            check(rig.player().firstPerson == !aircraft, "aircraft chase or ground lock");
+        }
+        std::cout << "PASS pilot and ground Titan cameras locked, Dart and Goliath toggle\n";
+    }
     BasinHost host("127.0.0.1", 0, HarborTime::day, true);
     check_pilot_timing(host.arena_);
+    check_grunt_lift(*host.alternateArena_);
     BasinClient client(host.arena_, host.invite());
     auto &g = host.game_;
     auto &view = client.view;
-    Sound sound(assets, false);
     Controls keys;
     keys.menu.downtown = keys.menu.online = true;
     keys.menu.open(Screen::loadout);
@@ -56,6 +77,12 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     for (int k = 0; k < 12; ++k)
         step();
     check(seat.ready && !keys.paused(), "initial loadout");
+    auto &player = g.squad_.at(1);
+    const auto life = player.entity;
+    client.send({.toggleCamera = true});
+    for (int k = 0; k < 6; ++k)
+        step();
+    check(player.player.firstPerson && view.player().firstPerson, "network pilot camera lock");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_DOWN);
@@ -64,10 +91,24 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     press(SDL_SCANCODE_RETURN);
     for (int k = 0; k < 12; ++k)
         step();
-    check(seat.next.primary == 1 && seat.next.anti == chargeRifleSlot &&
-              view.player().selected == 0,
-          "kit not queued or changed before death");
-    auto &player = g.squad_.at(1);
+    check(player.entity == life && seat.current.primary == 1 && seat.current.anti == chargeRifleSlot &&
+              view.player().selected == 1 && view.player().ammo == pilot_gun(1).magazine,
+          "loadout did not change in place near spawn");
+    keys.trigger(true);
+    step();
+    keys.trigger(false);
+    for (int k = 0; k < 8; ++k)
+        step();
+    check(view.player().ammo < pilot_gun(1).magazine, "spawn shot did not fire");
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RETURN);
+    for (int k = 0; k < 12; ++k)
+        step();
+    check(seat.next.primary == 2 && seat.current.primary == 1 && view.player().selected == 1,
+          "shot at spawn did not defer loadout");
     const auto hit = [&](int from, int to) {
         auto &attacker = g.squad_.at(from);
         g.exchange(attacker);
@@ -109,13 +150,23 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
           "missing direction on lethal hit");
     for (int k = 0; k < 315; ++k)
         step();
-    check(view.player().armor > 0 && seat.current.primary == 1 && view.player().selected == 1 &&
-              view.player().ammo == pilot_gun(1).magazine && view.player().points == 20,
+    check(view.player().armor > 0 && seat.current.primary == 2 && view.player().selected == 2 &&
+              view.player().ammo == pilot_gun(2).magazine && view.player().points == 20,
           "next spawn kit or retained points");
     press(SDL_SCANCODE_2);
     for (int k = 0; k < 12; ++k)
         step();
     check(view.player().selected == chargeRifleSlot, "respawn anti-Titan slot");
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_LEFT);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RETURN);
+    for (int k = 0; k < 12; ++k)
+        step();
+    check(seat.current.anti == 5 && view.player().selected == 5 && view.player().points == 20 &&
+              seat.meter == 20 && seat.deaths == 1,
+          "respawn did not reopen loadout changes or keep the active slot and score");
     press(SDL_SCANCODE_T);
     check(keys.menu.page == Screen::titan, "T did not open picker");
     press(SDL_SCANCODE_RETURN);
@@ -124,7 +175,33 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         step();
     check(seat.drop > 0 && !seat.meter && player.player.armor > 0, "Titan drop not accepted");
     std::cout
-        << "PASS next-spawn primary and anti-Titan, ejection points, fatal hit arc, T and drop\n";
+        << "PASS live and queued loadouts, first shot, respawn, ejection points, fatal hit arc and drop\n";
+
+    // Exercise the scoring boundary without waiting for an entire round.
+    auto &match = g.match_;
+    match.flags = {};
+    match.flags[0].owner = 0;
+    match.score = {299, 0};
+    for (int score = 300; score < 600; ++score) {
+        match.score_tick();
+        check(match.score[0] == score && match.winner < 0 && !match.intermission,
+              "Domination ended before 600 points");
+    }
+    match.score_tick();
+    for (int k = 0; k < 8; ++k)
+        step();
+    check(view.match().score[0] == 600 && view.match().winner == 0 && view.match().intermission,
+          "client missed the 600-point victory");
+    DominationMatch tied;
+    tied.score = {599, 599};
+    tied.flags[0].owner = 0;
+    tied.flags[1].owner = 1;
+    tied.score_tick();
+    check(tied.winner < 0 && !tied.intermission, "tie at 600 ended the round");
+    tied.flags[2].owner = 1;
+    tied.score_tick();
+    check(tied.winner == 1 && tied.intermission, "overtime did not resolve");
+    std::cout << "PASS Domination first to 600, client victory and overtime\n";
 }
 } // namespace bittitan
 #endif

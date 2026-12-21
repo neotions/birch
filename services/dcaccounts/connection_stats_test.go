@@ -45,7 +45,7 @@ func TestDominationAndHarborShareTLS(t *testing.T) {
 	for _, dom := range []bool{false, true} {
 		want := "ONLINE " + settings.Address + " 5 5"
 		if dom {
-			want = "ONLINE " + settings.Address + " 0 20"
+			want = "ONLINE " + settings.Address + " 0 24"
 		}
 		if got := queryStatusFor(ctx, settings, t.TempDir(), gameVersion, dom); got != want {
 			t.Fatalf("status %s, wanted %s", got, want)
@@ -86,7 +86,7 @@ func TestDominationAndHarborShareTLS(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Snapshot revision, visit ID and public payload length precede the mode.
-		if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x42542a) {
+		if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x425430) {
 			t.Fatal("wrong game mode")
 		}
 	}

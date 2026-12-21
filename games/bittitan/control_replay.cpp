@@ -77,13 +77,16 @@ void ControlReplay::snap(const std::string &name) {
     std::filesystem::create_directories(evidence);
     auto cam = game.camera();
     birch::DrawList scene, alpha, ui, fg;
-    draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height(),
-              keys.menu.page == Screen::deploy, keys.menu.bindings.prompts);
+    const auto casters =
+        keys.menu.start_backdrop()
+            ? draw_start_scene(game, cam, scene, alpha, renderer.width(), renderer.height())
+            : draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height(),
+                        keys.menu.page == Screen::deploy, keys.menu.bindings.prompts);
     if (keys.menu.panel()) {
         ui.vertices.clear();
         keys.menu.draw(ui, renderer, prefs.current);
     }
-    present(renderer, game, cam, scene, alpha, ui, fg);
+    present(renderer, game, cam, scene, alpha, ui, fg, false, casters);
     renderer.capture(evidence / (name + ".bmp"));
 }
 
@@ -143,21 +146,30 @@ static void check_award_feedback(birch::Renderer &renderer, const std::filesyste
     std::cout << "PASS pixel-aligned score " << peak << " to " << settled << " px\n";
 }
 
-void check_controls(birch::Renderer &renderer, const std::filesystem::path &evidence, bool film) {
+void check_controls(birch::Renderer &renderer, const std::filesystem::path &evidence,
+                    ControlCheck mode) {
+    const bool film = mode == ControlCheck::film;
     stock::PreferencesStore prefs({}, defaults());
     prefs.current.settings.window = {renderer.width(), renderer.height()};
     Arena arena;
     upload_arena(renderer, arena);
-    check_award_feedback(renderer, evidence, arena);
+    if (mode != ControlCheck::menus)
+        check_award_feedback(renderer, evidence, arena);
     Game game(arena);
     Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
     Controls keys;
     ControlReplay replay{renderer, evidence, film, prefs, arena, game, sound, keys};
-    replay.check_bindings();
     // Exercise the same SDL event drain and fixed-tick controls as interactive play,
     // using a private event queue and no desktop window or system input injection.
     if (!SDL_InitSubSystem(SDL_INIT_EVENTS))
         throw std::runtime_error(SDL_GetError());
+    replay.check_start_menu();
+    if (mode == ControlCheck::menus) {
+        replay.check_pause_and_settings();
+        SDL_QuitSubSystem(SDL_INIT_EVENTS);
+        return;
+    }
+    replay.check_bindings();
     if (film) {
         std::filesystem::create_directories(evidence);
         replay.movieAudio.open(evidence / "audio.f32", std::ios::binary);

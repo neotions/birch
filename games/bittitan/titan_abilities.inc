@@ -4,17 +4,21 @@ namespace {
 std::int64_t orion_rate(const Player &p) {
     return 115 + 5LL * p.orionKills;
 }
+void spin_minigun(Player &p, const Input &in) {
+    // The owner's rotary spin counter is already replicated in the instrument snapshot.
+    p.spin = in.focus || in.fire ? std::min(p.spin + 1, AresKit::spoolTicks) : decay(p.spin);
+}
 } // namespace
 int Player::magazine() const {
     if (chassis == Chassis::pilot)
-        return pilot_gun(selected).magazine;
+        return infantry_gun().magazine;
     const auto base = frame(chassis).magazine;
     if (!escalated)
         return base;
     return int(std::min<std::int64_t>(INT_MAX, (base * orion_rate(*this) + 50) / 100));
 }
 int Player::primary_cycle() const {
-    if (coreTicks)
+    if (coreTicks && (chassis == Chassis::light || chassis == Chassis::ares))
         return 1;
     return escalated ? int((599 + orion_rate(*this)) / orion_rate(*this))
                      : frame(chassis).weapons[0].cooldownTicks;
@@ -51,6 +55,12 @@ void Game::tick_abilities(Player &p) {
         p.ares.overshield = 0;
     if (p.ares.transition && !--p.ares.transition)
         p.ares.deployed = !p.ares.deployed;
+    if (p.chassis == Chassis::ion) {
+        if (p.ion.vortex)
+            p.ion.energy = std::max(0, p.ion.energy - IonKit::vortexDrain);
+        else if (!p.ion_core_active())
+            p.ion.energy = std::min(IonKit::maxEnergy, p.ion.energy + 1);
+    }
     p.dashBoostTicks = decay(p.dashBoostTicks);
     p.conversionTicks = decay(p.conversionTicks);
     p.barrierTicks = decay(p.barrierTicks);
@@ -77,19 +87,21 @@ void Game::tick_abilities(Player &p) {
 
 std::array<float, 4> Game::strike_bounds() const {
     if (!open_airspace()) {
-        const float gate = sector_ >= 2 || arena_.gate_height(sector_) >= 10.F
+        const float gate = sector_ >= 2 || arena_->gate_height(sector_) >= 10.F
                                ? (sector_ >= 1 ? -137.9F : Arena::checkpoints[1] + .5F)
                                : Arena::checkpoints[sector_] + .5F;
         return {-22.9F, 22.9F, gate, 27.9F};
     }
-    const float edge = arena_.downtown() || firing_range() ? Arena::downtownExtent : Arena::extent;
+    const float edge = arena_->downtown() ? Arena::downtownExtent
+                       : firing_range()    ? Arena::rangeExtent
+                                           : Arena::extent;
     return {-edge, edge, -edge, edge};
 }
 std::optional<Vec3> Game::strike_site(float x, float z) const {
     const auto [left, right, nearZ, farZ] = strike_bounds();
     if (!std::isfinite(x) || !std::isfinite(z) || x < left || x > right || z < nearZ || z > farZ)
         return {};
-    const auto hit = arena_.physics().raycast({x, 550, z}, {0, -600, 0});
+    const auto hit = arena_->physics().raycast({x, 550, z}, {0, -600, 0});
     if (!hit || hit->normal.y < .5F)
         return {};
     return raised(hit->position, .08F);
@@ -121,6 +133,13 @@ void Game::core_input(const Input &in) {
             p.coreTicks = AresKit::coreDuration;
             p.reloadTicks = 0;
             p.cooldown[0] = 0;
+            break;
+        case Chassis::ion:
+            if (p.ion.vortex)
+                release_vortex();
+            p.coreTicks = IonKit::coreTotal;
+            p.reloadTicks = 0;
+            p.lurch.active = 0;
             break;
         case Chassis::light:
             p.coreTicks = 900;
@@ -172,9 +191,11 @@ void Game::update_kit(const Input &in) {
             sounds_.ability = true;
         }
         if (p.ares.transition) {
+            p.spin = 0;
             p.actionLockTick = tick_;
             return;
         }
+        spin_minigun(p, in);
     }
     core_input(in);
     if (p.actionLockTick == tick_)
@@ -189,8 +210,22 @@ void Game::update_kit(const Input &in) {
             sounds_.ability = true;
         }
     }
+    if (p.chassis == Chassis::ion) {
+        if (p.ion.vortex && p.ion.energy <= 0)
+            release_vortex();
+        if (in.ability[2] && !p.ion_core_active()) {
+            if (p.ion.vortex)
+                release_vortex();
+            else if (!p.cooldown[3] && p.ion.energy >= IonKit::vortexMinEnergy) {
+                p.ion.vortex = true;
+                p.ion.vortexCount = 0;
+                p.ion.vortexDamage = 0.F;
+                sounds_.ability = true;
+            }
+        }
+    }
     // Interception and concealment are active before any actor fires this tick.
-    if (in.ability[2] && p.chassis != Chassis::medium)
+    if (in.ability[2] && p.chassis != Chassis::medium && p.chassis != Chassis::ion)
         fire(3);
     if (in.ability[1] && p.chassis != Chassis::ares)
         fire(2); // A simultaneous Napalm Bomb still breaks Cloak.
@@ -204,11 +239,13 @@ void Game::critical_input(SquadMember &slot) {
     p.muzzleFlash = decay(p.muzzleFlash);
     core_input(in);
     if (p.coreTicks || p.escalated) {
+        if (p.chassis == Chassis::ares)
+            spin_minigun(p, in);
         p.yaw = flight::walker_yaw(p, in.yawDelta);
         p.pitch = flight::ground_pitch(p.pitch, in.pitchDelta);
         if (p.reloadTicks && !--p.reloadTicks)
             p.ammo = magazine();
-        if (in.reload && !p.infinite_belt())
+        if (in.reload && !p.infinite_belt() && !p.ion_core_active())
             reload();
     }
     exchange(slot);
@@ -246,7 +283,7 @@ void Game::emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle dire
         if (id == direct)
             return true;
         const auto delta = center - point;
-        return length(delta) <= weapon.radius + radius && !arena_.physics().raycast(point, delta) &&
+        return length(delta) <= weapon.radius + radius && !arena_->physics().raycast(point, delta) &&
                !blocked_by_barrier(point, center, pilot_);
     };
     for (auto &[actor, slot] : squad_) {
@@ -306,6 +343,193 @@ void Game::shield_lance(const Weapon &weapon) {
             damage(d, weapon.damage);
 }
 
+Vec3 vortex_normal(const Player &p) {
+    return look(p.yaw, p.pitch);
+}
+Vec3 vortex_center(const Player &p) {
+    return raised(p.feet, 4.85F) - screen_right(p.yaw) * .95F + vortex_normal(p) * 3.4F;
+}
+
+bool Game::intercept_vortex(Vec3 from, Vec3 to, birch::EntityHandle shooter, float amount,
+                            Color tint, Vec3 *contact) {
+    Player *bestPlayer = nullptr;
+    TickSounds *bestCues = nullptr;
+    float bestFraction = 2.F;
+    Vec3 bestPoint{};
+    const Player *shooterPlayer = nullptr;
+    if (domination() && shooter.generation) {
+        for (const auto &[actor, slot] : squad_)
+            if (slot.entity == shooter) {
+                shooterPlayer = &slot.player;
+                break;
+            }
+    }
+    auto check = [&](Player &p, birch::EntityHandle id, TickSounds *cues) {
+        if (p.chassis != Chassis::ion || !p.ion.vortex || p.armor <= 0 || id == shooter)
+            return;
+        if (shooterPlayer && p.friendly(*shooterPlayer))
+            return;
+        const auto normal = vortex_normal(p);
+        const float along = dot(to - from, normal);
+        if (along >= -.00001F)
+            return;
+        const auto center = vortex_center(p);
+        const float fraction = dot(center - from, normal) / along;
+        if (fraction < 0.F || fraction > 1.F || fraction >= bestFraction)
+            return;
+        const auto point = from + (to - from) * fraction;
+        const auto offset = point - center;
+        const auto side = screen_right(p.yaw);
+        if (std::abs(dot(offset, side)) > 2.85F ||
+            std::abs(dot(offset, cross(side, normal))) > 2.85F)
+            return;
+        bestFraction = fraction;
+        bestPoint = point;
+        bestPlayer = &p;
+        bestCues = cues;
+    };
+    check(player_, pilot_, &sounds_);
+    for (auto &[actor, slot] : squad_)
+        check(slot.player, slot.entity, &slot.cues);
+    if (!bestPlayer)
+        return false;
+    bestPlayer->ion.vortexCount = std::min(IonKit::maxCaught, bestPlayer->ion.vortexCount + 1);
+    bestPlayer->ion.vortexDamage =
+        std::min(IonKit::maxCaughtDamage, bestPlayer->ion.vortexDamage + std::max(0.F, amount));
+    if (bestCues)
+        bestCues->ability = true;
+    burst(bestPoint, tint, .58F, Contact::sparks);
+    if (contact)
+        *contact = bestPoint;
+    return true;
+}
+
+void Game::release_vortex() {
+    auto &kit = player_.ion;
+    if (!kit.vortex)
+        return;
+    kit.vortex = false;
+    player_.cooldown[3] = frame(Chassis::ion).weapons[3].cooldownTicks;
+    if (kit.vortexCount > 0 && kit.vortexDamage > 0.F) {
+        const auto view = camera();
+        const Vec3 origin = raised(player_.feet, 4.85F);
+        const Vec3 start = arena_->physics().camera_sweep(origin, vortex_center(player_), .2F);
+        const Vec3 aim =
+            trace(view.eye, view.eye + normalized(view.target - view.eye) * 320.F).point;
+        const Vec3 axis = normalized(aim - start);
+        const Vec3 side = normalized(cross(axis, {0, 1, 0}));
+        const Vec3 up = cross(side, axis);
+        const int bolts = std::clamp(kit.vortexCount, 1, 12);
+        const float perBolt = kit.vortexDamage * IonKit::vortexReturnScale / float(bolts);
+        const Color glow{.26F, .82F, 1.F, 1.F};
+        const Weapon payload{"Vortex Shield", vortexReturn, glow, 0, perBolt, 0,
+                             WeaponId::vortexShield};
+        for (int i = 0; i < bolts; ++i) {
+            const float angle = float(i) * 2.39996323F;
+            const Vec3 spread =
+                i ? (std::cos(angle) * side + std::sin(angle) * up) *
+                        (.032F * std::sqrt(float(i) / float(std::max(1, bolts - 1))))
+                  : Vec3{};
+            const Vec3 dir = normalized(axis + spread);
+            tracers_.push_back({start, start + dir * 320.F, glow, 7, .085F, 6.F});
+            auto &round = tracers_.back();
+            round.source = pilot_;
+            round.payload = payload;
+            round.trail = Trail::orion;
+            round.drag = .012F;
+            round.drop = .000012F;
+            round.life = round.flight_ticks(320.F);
+            round.lead = i == 0;
+        }
+        burst(start, glow, 1.65F, Contact::sparks);
+        sounds_.ability = true;
+    }
+    kit.vortexCount = 0;
+    kit.vortexDamage = 0.F;
+}
+
+void Game::fire_laser_shot(const Weapon &weapon) {
+    constexpr float range = 300.F;
+    const auto view = camera();
+    const Vec3 pivot = raised(player_.feet, frame(Chassis::ion).height * .78F);
+    const Vec3 desired = pivot + screen_right(player_.yaw) * 1.15F +
+                         look(player_.yaw, player_.pitch) * 1.25F;
+    const Vec3 start = arena_->physics().camera_sweep(pivot, desired, .14F);
+    const auto aim = trace(view.eye, view.eye + normalized(view.target - view.eye) * range);
+    const Vec3 end = start + normalized(aim.point - start) * range;
+    const auto hit = trace(start, end, false, 0.F, pilot_);
+    Tracer beam(start, hit.point, weapon.color, 0, .22F);
+    beam.source = pilot_;
+    beam.payload = weapon;
+    beam.trail = Trail::beam;
+    beam.localLaunch = !basin();
+    beam.life = Tracer::beamTicks;
+    beam.previous = hit.point;
+    beam.tail = start;
+    if (hit.status != birch::HitStatus::clear)
+        impact(beam, hit);
+    tracers_.push_back(beam);
+}
+
+void Game::fire_laser_core() {
+    constexpr float range = 300.F;
+    const auto view = camera();
+    const Vec3 pivot = raised(player_.feet, frame(Chassis::ion).height * .66F);
+    const Vec3 start =
+        arena_->physics().camera_sweep(pivot, pivot + look(player_.yaw, player_.pitch) * 1.45F, .18F);
+    const auto aim = trace(view.eye, view.eye + normalized(view.target - view.eye) * range);
+    const Vec3 end = start + normalized(aim.point - start) * range;
+    const Color coreTint{.16F, .60F, 1.F, 1.F};
+    const Weapon weapon{"Laser Core", laserCore, coreTint, 0, 20.F, 0, WeaponId::laserCore};
+    const bool applyDamage = (player_.coreTicks % 2) == 0;
+    Tracer beam(start, end, coreTint, 0, .48F);
+    beam.source = pilot_;
+    beam.payload = weapon;
+    beam.trail = Trail::beam;
+    beam.localLaunch = !basin();
+    beam.life = 2;
+    std::array<birch::EntityHandle, 4> pierced{};
+    for (size_t i = 0; i < pierced.size(); ++i) {
+        const auto hit = trace(start, end, false, 0.F, pilot_, std::span{pierced}.first(i));
+        beam.to = beam.previous = hit.point;
+        if (hit.status == birch::HitStatus::clear)
+            break;
+        if (applyDamage) {
+            if (hit.entity) {
+                for (auto &[actor, slot] : squad_)
+                    if (slot.entity == *hit.entity) {
+                        hit_player(slot, weapon.damage, laserCore, true, 0, start - hit.point,
+                                   weapon.id);
+                        break;
+                    }
+                for (auto &d : drones_)
+                    if (d.id == *hit.entity) {
+                        damage(d, weapon.damage);
+                        break;
+                    }
+                for (auto &u : defenders_)
+                    if (u.id == *hit.entity) {
+                        damage(u, weapon.damage, 0);
+                        break;
+                    }
+            }
+            if ((player_.coreTicks % 4) == 0)
+                burst(hit.point - normalized(end - start) * .12F, coreTint, 2.2F,
+                      hit.entity ? Contact::spall : Contact::fracture);
+        }
+        if (!hit.entity)
+            break;
+        pierced[i] = *hit.entity;
+        if (!i) {
+            tracers_.push_back(beam);
+            beam.from = hit.point;
+            beam.localLaunch = false;
+            beam.source = {};
+        }
+    }
+    tracers_.push_back(beam);
+}
+
 // A single oriented plane acts as the weapon shield for both casts and blast paths.
 Vec3 barrier_normal(const Player &p) {
     return look(p.yaw, p.pitch);
@@ -349,7 +573,7 @@ void Game::secondary_splash(Vec3 point, const Weapon &w, birch::EntityHandle dir
         const Vec3 low = raised(feet, std::clamp(point.y - feet.y, .35F, height));
         const Vec3 toward = low - point;
         const float distance = std::max(0.F, length(toward) - radius);
-        if (distance >= w.radius || arena_.physics().raycast(point, toward) ||
+        if (distance >= w.radius || arena_->physics().raycast(point, toward) ||
             blocked_by_barrier(point, low, pilot_))
             return 0.F;
         return blast_damage(w) * (1.F - distance / w.radius);

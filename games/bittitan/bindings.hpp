@@ -5,11 +5,16 @@
 #include <charconv>
 
 namespace bittitan {
+inline constexpr std::array<SDL_Scancode, 11> pilotSlotKeys{
+    SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5, SDL_SCANCODE_6,
+    SDL_SCANCODE_7, SDL_SCANCODE_8, SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_MINUS};
+
 class KeyBindings {
     static constexpr int previousSize = 19;
     static constexpr int airspaceSize = previousSize + 6;
     static constexpr int heavySize = airspaceSize + 2;
-    static constexpr int size = heavySize + 1;
+    static constexpr int pistolSize = heavySize + 1;
+    static constexpr int size = pistolSize + 1;
     using Map = birch::InputActions<SDL_Scancode, size>;
     using Action = Map::Action;
     Map bindings{std::array{Action{"Forward / throttle", SDL_SCANCODE_W},
@@ -20,7 +25,7 @@ class KeyBindings {
                             Action{"Slide / descend", SDL_SCANCODE_LCTRL},
                             Action{"Sprint", SDL_SCANCODE_LSHIFT},
                             Action{"Slide / dash / boom / orbit", SDL_SCANCODE_C},
-                            Action{"Camera", SDL_SCANCODE_V},
+                            Action{"Dart / Goliath camera", SDL_SCANCODE_V},
                             Action{"Change deployment", SDL_SCANCODE_TAB},
                             Action{"Retry Gauntlet", SDL_SCANCODE_G},
                             Action{"Reload / redeploy", SDL_SCANCODE_R},
@@ -39,7 +44,8 @@ class KeyBindings {
                             Action{"Cycle gun / optic", SDL_SCANCODE_X},
                             Action{"Slot 8 / Heavy AR", SDL_SCANCODE_8},
                             Action{"Slot 9 / Charge Rifle", SDL_SCANCODE_9},
-                            Action{"Slot 10 / Pistol", SDL_SCANCODE_0}}};
+                            Action{"Slot 10 / Pistol", SDL_SCANCODE_0},
+                            Action{"Slot 11 / Light AR", SDL_SCANCODE_MINUS}}};
     int focus{};
     bool listening{};
     SDL_Scancode conflict{};
@@ -84,7 +90,8 @@ class KeyBindings {
         for (int i = 0; i < size; ++i) {
             // Keep the player's pre-airspace bindings, including old actions rebound
             // to a new default. Give the new action an unused key in that case.
-            if (data.empty() && (i == previousSize || i == airspaceSize || i == heavySize)) {
+            if (data.empty() && (i == previousSize || i == airspaceSize || i == heavySize ||
+                                 i == pistolSize)) {
                 for (int j = i; j < size; ++j) {
                     const auto used = [&](SDL_Scancode key) {
                         return std::find(keys.begin(), keys.begin() + j, key) != keys.begin() + j;
@@ -123,7 +130,7 @@ class KeyBindings {
     }
     void refresh(const birch::app::WorldSettings &s) {
         for (size_t i = 0; i < prompts.slots.size(); ++i)
-            prompts.slots[i] = label(static_cast<SDL_Scancode>(SDL_SCANCODE_1 + i));
+            prompts.slots[i] = label(pilotSlotKeys[i]);
         prompts.freeLook = label(SDL_SCANCODE_LALT);
         prompts.night = label(SDL_SCANCODE_N);
         prompts.track = label(SDL_SCANCODE_F);

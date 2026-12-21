@@ -657,8 +657,378 @@ struct Arena::Navigation {
     }
 };
 
+namespace {
+constexpr std::array<Vec3, 5> mountainFlags{
+    {{-185.F, -2.5F, 0.F}, {0.F, 152.F, -294.F}, {0.F, 0.F, 16.F}, {0.F, 10.5F, 285.F},
+     {185.F, -1.F, 0.F}}};
+constexpr std::array<Vec3, 6> mountainSpawns{{{-330.F, 0.F, 0.F}, {-330.F, 0.F, -260.F},
+                                              {-330.F, 0.F, 260.F}, {330.F, 0.F, 0.F},
+                                              {330.F, 0.F, -260.F}, {330.F, 0.F, 260.F}}};
+
+float smooth(float low, float high, float v) {
+    const float t = std::clamp((v - low) / (high - low), 0.F, 1.F);
+    return t * t * (3 - 2 * t);
+}
+unsigned scramble(unsigned n) {
+    n ^= n >> 16;
+    n *= 0x7feb352du;
+    n ^= n >> 15;
+    n *= 0x846ca68bu;
+    return n ^ (n >> 16);
+}
+Vec3 mountain_outpost(int x, int z) {
+    if (!x && !z)
+        return feet(0, -36);
+    const unsigned hash =
+        (static_cast<unsigned>(x + 17) * 73856093u ^ static_cast<unsigned>(z + 17) * 19349663u) *
+        2654435761u;
+    return feet(x * Arena::spacing + static_cast<float>(hash % 41) - 20,
+                z * Arena::spacing + static_cast<float>((hash >> 12) % 49) - 24);
+}
+float mountain_wetness(float x, float z) {
+    return smooth(-80, 80, x + 26 * std::sin(z * .014F));
+}
+bool near_mountain_clear_zone(float x, float z, float radius) {
+    const float r2 = radius * radius;
+    for (const auto &f : mountainFlags) {
+        const float dx = x - f.x, dz = z - f.z;
+        if (dx * dx + dz * dz < r2)
+            return true;
+    }
+    for (const auto &s : mountainSpawns) {
+        const float dx = x - s.x, dz = z - s.z;
+        if (dx * dx + dz * dz < r2)
+            return true;
+    }
+    return false;
+}
+float relief(float x, float z) {
+    const float dz = z + 294;
+    // A shorter southern spur ends just before the runway. Keep the two
+    // valley entrances shallow enough for the heaviest walker.
+    const float r = std::hypot(x * .91F, dz * (dz > 0 ? 1.375F : 1.F));
+    const float a = std::atan2(x, dz);
+    const float ridge = std::sin(5 * a + .013F * r) + .56F * std::sin(9 * a - .024F * r);
+    const float shoulder = std::max(0.F, 1.F - r / 308.F);
+    const float mountain =
+        shoulder * (181 + std::min(r, 95.F) * .18F * ridge * smooth(0, 110, std::abs(x)));
+    const float hills = 10 * std::sin(.017F * x + .009F * z) + 7 * std::cos(.022F * z - .01F * x) +
+                        3.7F * std::sin(.048F * x) * std::cos(.038F * z) +
+                        2 * std::sin(.079F * z + .031F * x);
+    const float rim = 46 * smooth(540, 697, std::max(std::abs(x), std::abs(z)));
+    return mountain + rim + (.93F - .67F * shoulder) * hills * smooth(42, 144, std::hypot(x, z));
+}
+float mountain_height_sample(float x, float z) {
+    float h = relief(x, z);
+    // The runway joins the foothills gradually. Keep the slope below the
+    // deck gentle even where the mountain's south ridge faces the strip.
+    const float r = std::hypot(x * 1.23F, z + 7.F);
+    h *= smooth(59, 70, r);
+    // Polynomial smooth cap on the summit creates a flat Domination plateau for Flag B
+    // without ever increasing the mountain's walkable flank slopes.
+    constexpr float summitCap = 152.F, summitBlend = 12.F;
+    const float diff = h - summitCap;
+    if (diff >= summitBlend)
+        h = summitCap;
+    else if (diff > -summitBlend) {
+        const float t = (diff + summitBlend) / (2.F * summitBlend);
+        h -= summitBlend * t * t;
+    }
+    // Level subtle valley pads under A, D and E so capture rings and Titan drops sit cleanly.
+    for (int k : {0, 3, 4}) {
+        const auto &flag = mountainFlags[k];
+        const float d = std::hypot(x - flag.x, z - flag.z);
+        h = std::lerp(flag.y, h, smooth(18.F, 40.F, d));
+    }
+    return h;
+}
+Color mix_color(Color a, Color b, float f) {
+    return {std::lerp(a.r, b.r, f), std::lerp(a.g, b.g, f), std::lerp(a.b, b.b, f)};
+}
+Color tone(Color c, float f) {
+    return {c.r * f, c.g * f, c.b * f};
+}
+Color soil(Vec3 p, Vec3 normal, unsigned seed) {
+    const float wet = mountain_wetness(p.x, p.z);
+    const float band = std::sin(p.x * .033F + p.z * .06F + 3 * std::sin(p.z * .025F)) +
+                       std::cos(p.z * .09F - p.x * .017F);
+    const Color sand = mix_color({.74F, .43F, .24F}, {.98F, .77F, .47F}, .55F + .21F * band);
+    const Color moss = mix_color({.14F, .27F, .16F}, {.50F, .66F, .27F}, .49F + .24F * band);
+    const auto stone = mix_color({.59F, .32F, .21F}, {.33F, .40F, .37F}, wet);
+    const float slope = 1 - normal.y;
+    Color surface = mix_color(mix_color(sand, moss, wet), stone,
+                              std::max(smooth(.04F, .24F, slope), smooth(62, 104, p.y)));
+    surface = mix_color(surface, {.89F, .92F, .89F}, smooth(111, 142, p.y + band * 8 - 74 * slope));
+    return tone(surface, .93F + (seed % 111) * .001F);
+}
+void landscape_tile(const Arena &arena, Yard &y, int ix, int iz, bool render) {
+    constexpr int n = Arena::steps;
+    birch::SectionMesh tile{};
+    tile.section = {ix, 0, iz};
+    tile.revision = 1;
+    for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) {
+            const float x = ((ix + Arena::grid / 2) * n + i) * Arena::cell - Arena::extent;
+            const float z = ((iz + Arena::grid / 2) * n + j) * Arena::cell - Arena::extent;
+            tile.collisionVertices.push_back({x, arena.ground(x, z), z});
+        }
+    auto face = [&](unsigned a, unsigned b, unsigned c) {
+        tile.collisionIndices.insert(tile.collisionIndices.end(), {a, b, c});
+        if (!render)
+            return;
+        const auto &v = tile.collisionVertices;
+        const auto normal = birch::normalized(cross(v[b] - v[a], v[c] - v[a]));
+        const auto seed = scramble(a * 177 + b * 23 + c);
+        for (auto i : {a, b, c})
+            y.mesh.vertices.push_back({v[i], normal, soil(v[i], normal, seed)});
+    };
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const unsigned a = j * (n + 1) + i;
+            face(a, a + n + 1, a + n + 2);
+            face(a, a + n + 2, a + 1);
+        }
+    if (!y.physics.set_section_mesh(tile))
+        throw std::runtime_error("Mountain terrain collision failed");
+}
+// Timber bunkhouses with a stepped rain roof and elevated fire lookouts.
+void forest_station(Yard &y, Vec3 p, unsigned kind) {
+    constexpr Color timber{.39F, .23F, .14F}, teal{.11F, .29F, .27F}, lamp{.96F, .77F, .35F};
+    const auto [x, h, z] = p;
+    if (kind % 2) {
+        for (float dx : {-3.F, 3.F})
+            for (float dz : {-3.F, 3.F}) {
+                y.solid(x + dx, h - 7, z + dz, .84F, 19, .84F, timber);
+                y.art(x + dx, h + 8, z + dz, 1, 1, 1, cream);
+            }
+        y.solid(x, h + 10, z, 10, 1, 10, teal);
+        y.solid(x, h + 11, z, 6, 3, 6, timber);
+        y.art(x, h + 12, z, 6.05F, 1.2F, 6.05F, lamp);
+        y.solid(x, h + 14, z, 9, .7F, 9, teal);
+        y.solid(x + 1, h + 14.7F, z, .45F, 7, .45F, slate);
+        y.art(x + 1, h + 21.7F, z, .74F, .55F, .74F, saffron);
+    } else {
+        y.solid(x, h - 9, z, 11, 15, 15, timber);
+        for (int i = 0; i < 5; ++i)
+            y.solid(x, h + 6 + .76F * i, z, 13.F - i * 2, .76F, 17, teal);
+        for (int i = -2; i <= 2; ++i) {
+            y.art(x, h + 3, z + i * 2.8F, 11.08F, 1.65F, 1.84F, lamp);
+            y.art(x, h - 1, z + i * 2.8F - 1.2F, 11.2F, 7, .26F, ink);
+        }
+        y.art(x, h, z, 3, 4, 15.1F, marine);
+    }
+}
+// Wind-scoured adobe arches and striped extraction stacks.
+void desert_station(Yard &y, Vec3 p, unsigned kind) {
+    constexpr Color adobe{.79F, .48F, .27F}, ochre{.65F, .31F, .15F}, lime{.92F, .80F, .61F};
+    const auto [x, h, z] = p;
+    if (kind % 2) {
+        for (int i = 0; i < 3; ++i) {
+            const float top = 13.F + 5 * i, px = x + (i - 1) * 5;
+            y.solid(px, h - 7, z, 4, top + 7, 5, ochre);
+            for (int j = 0; j < 3; ++j)
+                y.art(px, h + top - 2 - j * 2, z, 4.08F, 1, 5.08F, lime);
+            y.solid(px, h + top, z, 4.8F, 1, 5.8F, ink);
+            y.art(px, h + top + 1, z, 3, .24F, 4, saffron);
+        }
+    } else {
+        for (float s : {-1.F, 1.F}) {
+            y.solid(x, h - 10, z + s * 9, 7, 22, 5, adobe);
+            y.solid(x, h + 10, z + s * 6, 7, 2, 2, ochre);
+            y.art(x, h + 8, z + s * 9, 7.1F, .7F, 5.1F, lime);
+        }
+        y.solid(x, h + 12, z, 7, 3, 23, adobe);
+        y.solid(x, h + 15, z, 8, .8F, 24, lime);
+        for (int i = -3; i <= 3; ++i)
+            y.art(x, h + 13, z + i * 3.F, 7.1F, 1, 1.4F, ink);
+    }
+}
+void mountain_post(Yard &yard, const Arena &arena, std::vector<Arena::Footprint> &footprints,
+                   int ix, int iz, unsigned seed, bool render) {
+    const auto site = mountain_outpost(ix, iz);
+    const bool high = std::hypot(site.x, site.z + 294) < 245;
+    const float side = seed & 1 ? 1.F : -1.F;
+    for (float sign : {-1.F, 1.F}) {
+        const float x = site.x + sign * 23, z = site.z + sign * side * 11;
+        const auto h = arena.ground(x, z);
+        const bool wet = x > 0;
+        const unsigned kind = (seed >> 3) ^ (sign > 0 ? 1U : 0U);
+        if (!high && !near_mountain_clear_zone(x, z, 34.F)) {
+            if (wet)
+                forest_station(yard, {x, h, z}, kind);
+            else
+                desert_station(yard, {x, h, z}, kind);
+            if (render)
+                footprints.push_back(
+                    {x, z, wet ? (kind % 2 ? 10.F : 13.F) : (kind % 2 ? 15.F : 8.F),
+                     wet ? (kind % 2 ? 10.F : 17.F) : (kind % 2 ? 6.F : 24.F),
+                     Arena::Landmark::building});
+        }
+        const auto bx = site.x + sign * 14, bz = site.z + 19;
+        const auto base = arena.ground(bx, bz);
+        if (!high && !near_mountain_clear_zone(bx, bz, 28.F)) {
+            if (wet) {
+                yard.solid(bx, base - 1.4F, bz, 5, 1.1F, 1.6F, ink);
+                for (int i = 0; i < 3; ++i)
+                    yard.solid(bx, base - .3F + i * .65F, bz, 5, .65F, 1.6F,
+                               i == 1 ? rust : marine);
+            } else {
+                yard.solid(bx, base - 1.35F, bz, 5, 3.1F, 2, rust);
+                yard.art(bx, base + 1.49F, bz, 5.1F, .21F, 2.1F, cream);
+            }
+        }
+    }
+}
+void wilds(Yard &y, const Arena &arena, int ix, int iz, unsigned seed, bool render) {
+    const auto site = mountain_outpost(ix, iz);
+    auto random = [&]() {
+        seed = scramble(seed + 331);
+        return (seed & 65535) / 65536.F;
+    };
+    // Preserve approach lanes, flag rings and spawn pads. Conifers have solid trunks;
+    // their crowns and small surface foliage are non-blocking.
+    for (int n = 0; n < 116; ++n) {
+        const float x = ix * Arena::spacing + (random() - .5F) * 135;
+        const float z = iz * Arena::spacing + (random() - .5F) * 135;
+        const float h = arena.ground(x, z), r = random();
+        if (std::hypot(site.x - x, site.z - z) < 35 || (std::abs(x) < 23 && std::abs(z) < 78) ||
+            h > 118 || near_mountain_clear_zone(x, z, 28.F))
+            continue;
+        const bool forest = mountain_wetness(x, z) > .49F;
+        auto box = [&](float dx, float bottom, float dz, float width, float height, float depth,
+                       Color tint) {
+            if (render)
+                y.mesh.box({x + dx - width * .5F, h + bottom, z + dz - depth * .5F},
+                           {width, height, depth}, tint);
+        };
+        if (forest && n < 51 && h < 85) {
+            const float height = 5 + r * 13, w = .32F + r * .48F;
+            y.collide(
+                {{x - w * .5F, h - 1, z - w * .5F}, {x + w * .5F, h + height * .86F, z + w * .5F}});
+            box(0, -1, 0, w, height * .86F + 1, w, {.29F, .18F, .11F});
+            for (int layer = 0; layer < 4; ++layer) {
+                const float size = height * (.36F - .066F * layer);
+                const auto c = tone(Color{.12F, .33F, .21F}, .64F + .21F * layer + .3F * r);
+                box(0, height * (.27F + .17F * layer), 0, size, height * .18F, size, c);
+            }
+        } else if (!forest && n < 12) {
+            const float rise = 1.8F + 11 * r * r, width = rise * .63F + 2;
+            for (int level = 0; level < 3; ++level) {
+                const float w = width * (1 - .21F * level),
+                            bottom = level == 0 ? -3.F : rise * level / 3;
+                const float top = rise * (level + 1) / 3;
+                y.collide({{x - w * .5F, h + bottom, z - w * .39F},
+                           {x + w * .5F, h + top, z + w * .39F}});
+                box(0, bottom, 0, w, top - bottom, w * .78F,
+                    level == 1 ? Color{.90F, .59F, .35F} : Color{.65F, .33F, .19F});
+            }
+        } else if (!forest && n < 27) {
+            const float top = 1.1F + r * 2.2F;
+            const Color sage{.28F, .43F, .22F};
+            box(0, -.35F, 0, .42F, top + .35F, .44F, sage);
+            box(.42F, top * .4F, 0, .53F, .27F, .31F, sage);
+            box(.6F, top * .4F, 0, .28F, top * .4F, .31F, sage);
+        } else {
+            const Color c = forest ? Color{.43F, .63F, .23F} : Color{.68F, .46F, .26F};
+            box(0, -.35F, 0, .74F, .55F + .43F * r, .64F, c);
+            box(.23F, -.21F, .22F, .39F, .63F + r * .48F, .4F, tone(c, 1.17F));
+        }
+    }
+}
+void push_mountain_section(const birch::DrawList &mesh, std::vector<Arena::Section> &sections,
+                           size_t begin) {
+    const auto &v = mesh.vertices;
+    if (v.size() == begin)
+        return;
+    Vec3 lo = v[begin].position, hi = lo;
+    for (size_t i = begin; i < v.size(); ++i) {
+        const auto p = v[i].position;
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    }
+    const auto size = (hi - lo) * .5F;
+    sections.push_back(
+        {begin, v.size() - begin, (lo + hi) * .5F, std::max({size.x, size.y, size.z}) + .1F});
+}
+} // namespace
+
+float Arena::mountain_height(float x, float z) const {
+    if (heights_.empty())
+        return 0.F;
+    const auto index = [](float p) {
+        return std::clamp((p + extent) / cell, 0.F, float(intervals));
+    };
+    const float a = index(x), b = index(z);
+    const auto i = std::min(static_cast<int>(a), intervals - 1),
+               j = std::min(static_cast<int>(b), intervals - 1);
+    const auto at = [&](int dx, int dz) { return heights_[(j + dz) * (intervals + 1) + i + dx]; };
+    const float u = a - i, v = b - j;
+    return (1 - std::max(u, v)) * at(0, 0) + std::min(u, v) * at(1, 1) +
+           std::abs(u - v) * (u > v ? at(1, 0) : at(0, 1));
+}
+
+void Arena::build_mountain(bool render) {
+    Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    heights_.reserve((intervals + 1) * (intervals + 1));
+    for (int j = 0; j <= intervals; ++j)
+        for (int i = 0; i <= intervals; ++i)
+            heights_.push_back(mountain_height_sample(i * cell - extent, j * cell - extent));
+    constexpr int edge = grid / 2;
+    for (int x = -edge; x <= edge; ++x)
+        for (int z = -edge; z <= edge; ++z) {
+            const auto begin = yard.mesh.vertices.size();
+            landscape_tile(*this, yard, x, z, render);
+            const unsigned seed = scramble(static_cast<unsigned>((x + 11) * 89 + z + 13));
+            mountain_post(yard, *this, footprints_, x, z, seed, render);
+            if (render)
+                emit_surfaces(yard.mesh, yard.surfaces, false);
+            yard.surfaces.clear();
+            wilds(yard, *this, x, z, seed, render);
+            if (render)
+                push_mountain_section(yard.mesh, sections_, begin);
+        }
+    if (!render)
+        return;
+    footprints_.push_back({0.F, 16.F, 22.F, 54.F, Landmark::rail});
+    // Bake contact shade once per shared lattice point after all buildings
+    // and trees exist. It stays local to the ground under dense cover.
+    constexpr auto row = intervals + 1;
+    std::vector<float> shade(row * row, 0);
+    for (const auto &section : sections_) {
+        const auto last = section.begin + 6 * steps * steps;
+        for (size_t i = section.begin; i < last; ++i) {
+            auto &v = yard.mesh.vertices[i];
+            const auto point = v.position;
+            auto index = [](float pos) { return std::lround((pos + extent) / cell); };
+            float &gain = shade[index(point.z) * row + index(point.x)];
+            if (!gain) {
+                const auto origin = point + Vec3{0, .17F, 0};
+                gain = 1.F;
+                for (float side : {-1.F, 1.F}) {
+                    const auto hit = yard.physics.raycast(origin, {side * 6.F, 18.F, 3.F});
+                    if (hit)
+                        gain -= .27F * (1 - .72F * hit->fraction);
+                }
+            }
+            v.color = tone(v.color, gain);
+        }
+    }
+    const auto start = yard.mesh.vertices.size();
+    yard.art(0, 0, 16, 22, .07F, 54, marine);
+    for (float side : {-1.F, 1.F}) {
+        yard.art(side * 9, .07F, 16, .55F, .018F, 54, saffron);
+        for (int i = 0; i < 7; ++i) {
+            yard.art(side * 6, .07F, 39.F - i * 8, 1, .02F, 3, cream);
+            yard.art(side * 10, .07F, 39.F - i * 8, .5F, .15F, 1, mint);
+        }
+    }
+    emit_surfaces(yard.mesh, yard.surfaces, false);
+    push_mountain_section(yard.mesh, sections_, start);
+}
+
 Arena::Arena(Layout layout)
-    : range_(layout == Layout::range),
+    : layout_(layout),
+      range_(layout == Layout::range),
       basin_(layout != Layout::missions && layout != Layout::range),
       navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
@@ -668,8 +1038,11 @@ Arena::Arena(Layout layout)
     }
     if (basin_) {
         downtown_ = layout == Layout::downtown || layout == Layout::downtownHost;
+        mountain_ = layout == Layout::mountain || layout == Layout::mountainHost;
         if (downtown_)
             build_downtown(layout == Layout::downtown);
+        else if (mountain_)
+            build_mountain(layout == Layout::mountain);
         else
             build_city(layout == Layout::basin);
         return;

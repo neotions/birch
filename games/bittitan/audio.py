@@ -108,6 +108,25 @@ def walker_shots(directory):
             mechanism(c, reset * c.rng.uniform(.95, 1.05), .87)
             c.save(directory)
 
+    # Ion Splitter Rifle: energetic plasma pulse with harmonic snap and short tail.
+    for suffix in ("", "2", "3"):
+        c = Clip("ion" + suffix, .22)
+        pitch = 138. * c.rng.uniform(.96, 1.04)
+        c.layer(0, .006, 2.05, noise=.46, attack=.00025)
+        c.layer(.002, .034, 1.08, pitch, pitch * 2.4)
+        c.layer(.003, .026, .62, pitch * 3.1, pitch * 1.9)
+        c.layer(.004, .038, 2.85, noise=.09)
+        mechanism(c, .048 * c.rng.uniform(.95, 1.05), .55)
+        c.save(directory)
+
+    # Ion Laser Core sustained beam pulse: layered harmonic plasma roar.
+    c = Clip("laser-core", .24)
+    c.layer(0, .14, .78, 92, 28, attack=.010)
+    c.layer(.004, .13, .46, 276, 44, attack=.012)
+    c.layer(.008, .12, .28, 554, -40, attack=.014)
+    c.layer(0, .15, 1.65, noise=.14, attack=.012)
+    c.save(directory)
+
     # The mount is audible only from inside. The delayed contact accompanies
     # the moving carriage, independent of the external report.
     for name, decay, seat in [("cab", .036, .055), ("cabHeavy", .105, .15)]:
@@ -211,6 +230,19 @@ def pilot_shots(directory):
                 for i in range(len(c.frames)):
                     c.frames[i] *= .48 + .52 * math.exp(-max(0., i / RATE - at) / body)
             c.save(directory)
+
+    # Light AR (Volt-inspired energy carbine): tight plasma crack + crisp chirp.
+    for suffix in ("", "2", "3"):
+        c = Clip("light-ar" + suffix, .16)
+        pitch = 210. * c.rng.uniform(.96, 1.04)
+        c.layer(0, .008, 2.85, noise=.62, attack=.0002)
+        c.layer(.002, .032, 1.95, pitch, pitch * 2.6)
+        c.layer(.003, .024, 1.25, pitch * 3.4, pitch * 1.5)
+        c.layer(.004, .034, 4.6, noise=.11)
+        c.layer(.016, .022, .95, noise=.22, attack=.002)
+        for i in range(len(c.frames)):
+            c.frames[i] *= .48 + .52 * math.exp(-max(0., i / RATE - .032) / .026)
+        c.save(directory)
 
     # Overlap short, rising sweeps so a cancelled charge dies away quickly.
     for name, pitch in (("capacitor", 260), ("capacitor2", 460), ("capacitor3", 760)):
@@ -439,6 +471,15 @@ def render(directory):
         start = .008 + i * .022
         c.layer(start, .047 + .009 * i, .27, frequency, 86, attack=.002)
         c.layer(start, .011, .38, noise=.69)
+    c.save(directory)
+    # Rising twin turbine harmonics, with a short rush of air before the first shot.
+    c = Clip("dive", 2.)
+    for i in range(len(c.frames)):
+        t = i / RATE
+        phase = math.tau * (285 * t + 75 * t * t + 22 * t ** 3)
+        gain = min(1., t * 12) * (.15 + .13 * t) * min(1., (2 - t) * 6)
+        c.frames[i] = gain * (math.sin(phase) + .44 * math.sin(phase * 2.013))
+    c.layer(1.12, .44, 1.5, noise=.14, attack=.38)
     c.save(directory)
     c = Clip("pulse", .56)
     c.layer(0, .126, .72, 73, 945)

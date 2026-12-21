@@ -23,9 +23,9 @@ void ControlReplay::check_movement_and_grapple() {
                 deploy(SDL_SCANCODE_5);
             const std::string prefix = std::string(training ? "gauntlet" : "mission") + "-grip-" +
                                        std::to_string(slot + 1) + "-";
-            tap(static_cast<Key>(SDL_SCANCODE_1 + (slot + 1) % pilotSlots));
+            tap(pilotSlotKeys[(slot + 1) % pilotSlots]);
             advance(48);
-            tap(static_cast<Key>(SDL_SCANCODE_1 + slot));
+            tap(pilotSlotKeys[slot]);
             tick();
             const int equip = pilot_gun(slot).equip;
             advance(equip / 4);
@@ -339,8 +339,10 @@ void ControlReplay::check_gauntlet() {
                 released = true;
                 continue;
             }
-            sendKey(SDL_SCANCODE_A, x < targetX - .10F);
-            sendKey(SDL_SCANCODE_D, x > targetX + .10F);
+            // Counter lateral swing before release, while the tether still lets us steer.
+            const float steerX = p.hook.active ? x + p.velocity.x * .5F : x;
+            sendKey(SDL_SCANCODE_A, steerX < targetX - .10F);
+            sendKey(SDL_SCANCODE_D, steerX > targetX + .10F);
             if (!firstJump && z < (lap ? -6.F : -10.F)) {
                 tap(SDL_SCANCODE_SPACE);
                 firstJump = true;
@@ -385,6 +387,10 @@ void ControlReplay::check_gauntlet() {
                 if (!secondWall && lap)
                     snap("wall-transfer");
                 secondWall = true;
+                // On the target lap, drop early enough to stop for the gallery
+                // and build sprint speed again before the slide tunnel.
+                if (lap && !galleries[1] && z < -30.F)
+                    sendKey(SDL_SCANCODE_W, false);
             }
             if (z < -51.5F && z > -54 && p.traversal.low && p.traversal.sliding)
                 passedLow = true;

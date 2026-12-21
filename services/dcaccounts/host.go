@@ -22,7 +22,7 @@ import (
 
 const loopback = "127.0.0.1"
 const playerLimit = 5
-const dominationLimit = 20
+const dominationLimit = 24
 
 type hostConfig struct {
 	timeOfDay              string
@@ -419,7 +419,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
 			fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
 		} else {
-			fmt.Fprintf(output, "BitTitan multiplayer ready on TCP %d. Discord required. Harbor 5 / Domination 20.\n", p.address.Port())
+			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Harbor 5 / Domination %d.\n", gameTitle, p.address.Port(), dominationLimit)
 			fmt.Fprintf(output, "Cinder Harbor (%s) runs until you press Ctrl+C. Scores last for the session.\n", cfg.timeOfDay)
 		}
 	} else {

@@ -46,6 +46,76 @@ void shield_field(DrawList &alpha, const Player &p, int tick) {
                        {0, 0, 1}, 3.8F * arc, .08F, {.16F, .95F, .89F, arc * .65F}, 24);
         }
     }
+    if (p.chassis == Chassis::ion && p.ion.vortex) {
+        const auto at = vortex_center(p);
+        const auto normal = vortex_normal(p);
+        const auto x = normalized(cross(Vec3{0, 1, 0}, normal)), y = cross(normal, x);
+        const float heat = std::clamp(float(p.ion.vortexCount) / 8.F, 0.F, 1.F);
+        const Color rim = blend({.18F, .78F, 1.F, .74F}, {.68F, .92F, 1.F, .94F}, heat);
+        const Color core = blend({.10F, .46F, 1.F, .20F}, {.38F, .76F, 1.F, .34F}, heat);
+        soft_disc(alpha, at, x * 2.85F, y * 2.85F, core);
+        for (int r = 0; r < 3; ++r) {
+            const float phase = float((tick * 3 + r * 20) % 60) / 60.F;
+            const float rad = 2.65F * (1.F - .68F * phase);
+            field_ring(alpha, at, x, y, rad, .10F + .06F * heat,
+                       {rim.r, rim.g, rim.b, rim.a * (1.F - .5F * phase)}, 28);
+        }
+        const int orbs = std::min(p.ion.vortexCount, 10);
+        for (int k = 0; k < orbs; ++k) {
+            const float angle = float(tick) * .16F + k * 2.399963F;
+            const float dist = .45F + 1.35F * (float(k % 5) / 4.F);
+            const Vec3 spot = at + (x * std::cos(angle) + y * std::sin(angle)) * dist;
+            brick(alpha, spot, {.22F, .22F, .22F}, {.76F, .95F, 1.F, .96F}, true);
+        }
+    }
+    if (p.chassis == Chassis::ion && p.ion_core_active()) {
+        const auto normal = vortex_normal(p);
+        const auto x = normalized(cross(Vec3{0, 1, 0}, normal)), y = cross(normal, x);
+        const auto chest = p.feet + Vec3{0, frame(Chassis::ion).height * .66F, 0} + normal * 1.35F;
+        const bool firing = p.ion_laser_firing();
+        const float pulse = .5F + .5F * std::sin(tick * .55F);
+        const float windup =
+            firing ? 1.F
+                   : 1.F - float(p.coreTicks - IonKit::coreDuration) / float(IonKit::coreWindup);
+        // Tilted accretion-disk basis around the chest singularity.
+        const float tilt = .36F;
+        const Vec3 diskX = x * std::cos(tilt) + normal * std::sin(tilt);
+        const Vec3 diskY = y * .82F + normal * .26F;
+        const Color cobalt{.10F, .38F, 1.F, firing ? .76F : .62F};
+        const Color plasma{.32F, .84F, 1.F, firing ? .92F : .84F};
+        const Color whiteBlue{.84F, .96F, 1.F, firing ? .64F : .54F * windup};
+        if (!firing) {
+            // Gravitational collapse: accretion rings contract into the chest lens.
+            const float rOuter = 2.75F * (1.F - .58F * windup);
+            const float rInner = 1.65F * (1.F - .52F * windup);
+            field_ring(alpha, chest, diskX, diskY, rOuter, .18F, cobalt, 28);
+            field_ring(alpha, chest, x, y, rInner, .14F, plasma, 24);
+            soft_disc(alpha, chest, x * (.55F + .35F * windup), y * (.55F + .35F * windup),
+                      {.05F, .10F, .28F, .72F * (1.F - .4F * windup)});
+            soft_disc(alpha, chest, x * (1.1F + .7F * windup), y * (1.1F + .7F * windup),
+                      whiteBlue);
+            for (int k = 0; k < 4; ++k) {
+                const float a = float(tick) * .22F + k * (turn * .25F);
+                const Vec3 rim = chest + (diskX * std::cos(a) + diskY * std::sin(a)) * rOuter;
+                strut(alpha, rim, chest, .06F, .06F, plasma, true);
+            }
+        } else {
+            // Quasar blast: blazing accretion halo + relativistic shock collars down the jet.
+            field_ring(alpha, chest, diskX, diskY, 2.05F + .28F * pulse, .26F, cobalt, 32);
+            field_ring(alpha, chest, x, y, 1.12F + .22F * pulse, .18F, plasma, 24);
+            soft_disc(alpha, chest, x * (1.95F + .25F * pulse), y * (1.95F + .25F * pulse),
+                      {.14F, .52F, 1.F, .42F});
+            soft_disc(alpha, chest, x * 1.15F, y * 1.15F, whiteBlue);
+            for (int k = 0; k < 4; ++k) {
+                const float phase = float((tick * 4 + k * 15) % 60) / 60.F;
+                const float dist = 1.2F + phase * 14.5F;
+                const float ringRad = .68F + .55F * std::sin(phase * 3.14159F);
+                const float fade = (1.F - phase) * .85F;
+                field_ring(alpha, chest + normal * dist, x, y, ringRad, .11F,
+                           {.36F, .86F, 1.F, fade}, 20);
+            }
+        }
+    }
 }
 
 void cloaked_model(DrawList &alpha, const Player &p, const birch::CameraView &view, int tick,
@@ -355,6 +425,26 @@ void world_fields(const Game &game, DrawList &scene, DrawList &alpha,
             field_ring(alpha, at, east, north, r, 3, pulse);
             field_ring(alpha, at, east, vertical, r, 3, pulse);
             field_ring(alpha, at, north, vertical, r, 3, pulse);
+            break;
+        }
+        case FieldKind::tripwire: {
+            const auto pylons = game.tripwire_pylons(effect);
+            const bool armed = age >= 30;
+            const float pulse = .65F + .35F * std::sin(.24F * age);
+            const Color beam = armed ? Color{.16F, .66F, 1.F, .92F * pulse}
+                                     : Color{.24F, .52F, .95F, .55F};
+            for (const Vec3 &p : pylons) {
+                brick(scene, p + vertical * .14F, {.62F, .28F, .62F}, rubber);
+                brick(scene, p + vertical * .48F, {.34F, .52F, .34F}, steel);
+                brick(scene, p + vertical * .78F, {.24F, .16F, .24F}, beam, true);
+            }
+            for (int seg = 0; seg < 2; ++seg) {
+                const Vec3 a = pylons[seg] + vertical * .72F;
+                const Vec3 b = pylons[seg + 1] + vertical * .72F;
+                strut(alpha, a, b, armed ? .12F : .05F, armed ? .12F : .05F, beam, true);
+                if (armed)
+                    strut(alpha, a, b, .045F, .045F, {.82F, .96F, 1.F, .96F}, true);
+            }
             break;
         }
         }

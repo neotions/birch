@@ -108,9 +108,12 @@ void aircraft_damage(DrawList &alpha, const Player &p, int tick) {
 void drone_model(DrawList &d, const Drone &u, int tick, float distanceSquared) {
     const auto first = d.vertices.size();
     const float phase = tick * .11F + u.slot * .12F;
-    const Color amber{1, .48F + .32F * std::sin(phase), .12F};
+    const Color amber = u.team < 0 ? Color{1, .48F + .32F * std::sin(phase), .12F}
+                        : u.team ? Color{1, .16F, .06F} : Color{.06F, .68F, 1};
     if (u.hornet) {
         brick(d, {}, {.96F, .61F, 2.58F}, iron);
+        if (u.diving)
+            brick(d, {0, -.36F, -.4F}, {.8F, .17F, 1.3F}, {1, .76F, .19F}, true);
         brick(d, {0, .15F, -1.28F}, {.67F, .19F, .37F}, amber, true);
         for (float s : {-1.F, 1.F}) {
             strut(d, {s * .29F, 0, -.8F}, {s * 1.83F, .07F, .94F}, .56F, .18F, bone);

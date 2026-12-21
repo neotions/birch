@@ -29,10 +29,12 @@ func newTestServerConfig(t *testing.T) (string, string, serverConfig) {
 func TestServerConfigSetupPublishesOnlyThePinnedIdentity(t *testing.T) {
 	dir, path, c := newTestServerConfig(t)
 	want := "dangerous-cavern.squadserver.net:38120"
+	wantClientID := "1581133885113114736"
 	if gameFolder == "BitTitan" {
 		want = "dangerous-cavern.squadserver.net:38121"
+		wantClientID = "1583534967881736416"
 	}
-	if c.Address != want || c.port() != defaultPort || c.ClientID != "1581133885113114736" {
+	if c.Address != want || c.port() != defaultPort || c.ClientID != wantClientID {
 		t.Fatal("unexpected multiplayer defaults")
 	}
 	seedPath := filepath.Join(dir, serverSeedFile)

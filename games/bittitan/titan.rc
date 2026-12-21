@@ -1,0 +1,2 @@
+// Resource 1 is shared by the Windows shell and the gameplay window.
+1 ICON "titan.ico"

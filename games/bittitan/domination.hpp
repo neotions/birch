@@ -3,27 +3,51 @@
 struct Loadout {
     int primary{}, anti{5};
     constexpr bool valid() const {
-        return ((primary >= 0 && primary < 5) || primary == heavyARSlot) &&
+        return ((primary >= 0 && primary < 5) || primary == heavyARSlot ||
+                primary == lightARSlot) &&
                (anti == 5 || anti == 6 || anti == chargeRifleSlot);
     }
 };
 struct DominationMatch {
-    static constexpr int seats = 20, parkedLast = 2 * seats, gruntCount = 20;
+    static constexpr int seats = 24, parkedLast = 2 * seats, gruntCount = 60;
     static constexpr int lastActor = parkedLast + gruntCount;
-    static constexpr int flagCount = 5, target = 300, cost = 20, full = 6 * 60 * 5;
-    static constexpr float spacing = 4096.F / 27.F;
-    static constexpr Vec3 flag(int index) {
+    static constexpr int hornetKill = lastActor + 1, locustKill = lastActor + 2;
+    static constexpr int flagCount = 5, target = 600, cost = 20, full = 6 * 60 * 5;
+    static constexpr float spacing = city_layout::spacing;
+    enum class Map : unsigned { downtown = 0, mountain = 1 };
+    static constexpr unsigned mapCount = 2;
+    static constexpr Map next_map(Map current) {
+        return current == Map::downtown ? Map::mountain : Map::downtown;
+    }
+    static constexpr std::string_view map_name(Map current) {
+        return current == Map::mountain ? "Cinder Basin" : "Downtown";
+    }
+    static constexpr Vec3 flag(int index, Map map = Map::downtown) {
+        if (map == Map::mountain) {
+            switch (index) {
+            case 0:
+                return {-185.F, -2.5F, 0.F};
+            case 1:
+                return {0.F, 152.F, -294.F};
+            case 2:
+                return {0.F, 0.F, 16.F};
+            case 3:
+                return {0.F, 10.5F, 285.F};
+            default:
+                return {185.F, -1.F, 0.F};
+            }
+        }
         switch (index) {
         case 0:
-            return {-175.F, 4.F, 0.F};
+            return {-175.F * city_layout::scale, 4.F, 0.F};
         case 1:
             return {0.F, 20.F, -2.F * spacing};
         case 2:
             return {0.F, 6.F, 0.F};
         case 3:
-            return {0.F, -6.F, 2.F * spacing};
+            return {0.F, city_layout::deck, city_layout::canalZ};
         default:
-            return {175.F, 4.F, 0.F};
+            return {175.F * city_layout::scale, 4.F, 0.F};
         }
     }
     static constexpr int team(int actor) {
@@ -36,23 +60,39 @@ struct DominationMatch {
         return actor > seats && actor <= parkedLast;
     }
     static constexpr bool grunt(int actor) {
-        return actor > parkedLast;
+        return actor > parkedLast && actor <= lastActor;
     }
     struct Flag {
         int owner{-1}, progress{};
         bool contested{};
+        int airLead{-1}, boost{-1}, fraction{}, nextPass{};
+        bool secure(int team) const {
+            return owner == team && !contested && std::abs(progress) == full;
+        }
         // Five integer units per pilot. Neutralization always commits first.
         bool step(int blue, int red) {
             contested = blue && red;
-            const int pressure = blue - red;
+            int pressure = blue - red;
+            const int leader = pressure > 0 ? 0 : pressure < 0 ? 1 : -1;
+            const bool settled = leader == owner && std::abs(progress) == full;
+            const int bonus = leader == airLead && !settled ? leader : -1;
+            if (boost != bonus)
+                fraction = 0;
+            boost = bonus;
+            if (boost >= 0) {
+                fraction += std::abs(pressure) * 33;
+                pressure += (boost == 0 ? 1 : -1) * (fraction / 100);
+                fraction %= 100;
+            }
             if (!pressure)
                 return false;
             progress = std::clamp(progress + pressure, -full, full);
             if ((owner == 0 && progress <= 0) || (owner == 1 && progress >= 0)) {
-                progress = 0;
+                progress = fraction = 0;
                 owner = -1;
             }
             if (owner < 0 && std::abs(progress) == full) {
+                fraction = 0;
                 owner = progress > 0 ? 0 : 1;
                 return true;
             }
@@ -84,6 +124,10 @@ struct DominationMatch {
     std::array<Flag, flagCount> flags{};
     std::array<int, 2> score{};
     int local{}, elapsed{}, winner{-1}, intermission{};
+    Map map{Map::downtown};
+    constexpr Vec3 flag_pos(int index) const {
+        return flag(index, map);
+    }
     bool goliath_available() const {
         for (int id = 1; id <= seats; ++id)
             if (roster[id].vehicle == Chassis::goliath)

@@ -4,27 +4,90 @@
 #include <stdexcept>
 
 namespace bittitan {
+void ControlReplay::check_start_menu() {
+    auto &menu = keys.menu;
+    menu.open_start();
+    snap("start");
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.page == Screen::lobby && menu.start_backdrop() &&
+               menu.request == PauseMenu::Request::none,
+           "title should open multiplayer without joining");
+    snap("start-lobby");
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.at_start() && menu.request == PauseMenu::Request::host && menu.downtown,
+           "title Domination vs AI");
+    menu.request = {};
+    menu.downtown = false;
+    const StartMenu layout(renderer);
+    const auto click = [&](float top) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.x = layout.x + StartMenu::width * layout.s * .5F;
+        e.button.y = layout.y + top * layout.s;
+        expect(SDL_PushEvent(&e), "title click");
+        tick();
+    };
+    click(StartMenu::rows[3].top - 2);
+    expect(menu.at_start() && !menu.leaveRange, "title gap activated a mode");
+    click(StartMenu::rows[3].top + 12);
+    expect(menu.page == Screen::timeOfDay, "title Explore Cinder Harbor");
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.page == Screen::deploy, "title deployment after Back");
+    menu.leaveRange = false;
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(menu.at_start(), "deployment back to title");
+    click(StartMenu::rows[6].top + 12);
+    expect(menu.page == Screen::settings, "title settings");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(menu.at_start() && game.tick() == 0, "title advanced solo run");
+    // Leaving a session before starting solo must still return to the title.
+    menu.online = true;
+    menu.open(Screen::play);
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(menu.page == Screen::pause && !menu.start_backdrop(), "online pause used title");
+    menu.online = false;
+    menu.open(Screen::pause);
+    expect(menu.at_start(), "online exit lost title");
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(menu.page == Screen::pause && !menu.at_start(), "started run should pause normally");
+    tap(SDL_SCANCODE_RETURN);
+    events(keys, game, sound, renderer, prefs);
+    expect(!keys.paused(), "resume after title");
+    std::cout << "PASS title navigation, mouse hit targets, multiplayer, solo and resume\n";
+}
+
 void ControlReplay::check_bindings() {
-    for (auto key :
-         {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V, SDL_SCANCODE_1,
-          SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_SPACE, SDL_SCANCODE_R,
-          SDL_SCANCODE_C})
+    for (auto key : {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V,
+                     SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4,
+                     SDL_SCANCODE_SPACE, SDL_SCANCODE_R, SDL_SCANCODE_C})
         keys.key(key, true, game, sound);
     keys.trigger(true);
     keys.trigger(false);
     const auto first = keys.consume(), second = keys.consume();
-    if (!first.jump || !first.reload || !first.fire || !first.toggleCamera || !first.lurch ||
+    if (!first.jump || !first.reload || !first.fire || first.toggleCamera || !first.lurch ||
         !first.core || second.core || first.ability != std::array{true, true, true} ||
-        second.forward != 1 || second.right != 1 ||
-        !second.sprint || second.jump || second.fire || second.toggleCamera || second.lurch ||
-        second.ability != std::array<bool, 3>{})
+        second.forward != 1 || second.right != 1 || !second.sprint || second.jump || second.fire ||
+        second.toggleCamera || second.lurch || second.ability != std::array<bool, 3>{})
         throw std::runtime_error("held and edge control routing");
     for (auto key :
          {SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5}) {
         keys.key(SDL_SCANCODE_TAB, true, game, sound);
         keys.key(key, true, game, sound);
         if (keys.paused() || game.player().chassis != static_cast<Chassis>(key - SDL_SCANCODE_1) ||
-            game.player().firstPerson != (key == SDL_SCANCODE_5) || keys.consume().forward != 0)
+            game.player().firstPerson != (key != SDL_SCANCODE_4) || keys.consume().forward != 0)
             throw std::runtime_error("chassis deploy control");
     }
     keys.key(SDL_SCANCODE_TAB, true, game, sound);
@@ -37,10 +100,10 @@ void ControlReplay::check_bindings() {
     keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
     if (keys.consume().weapon != 6)
         throw std::runtime_error("gamepad Sparrow selection");
-    for (int clicks : {3, 4, 5, 6}) {
+    for (int clicks : {3, 4, 5, 6, 7}) {
         for (int i = 0; i < clicks; ++i)
             keys.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, game, sound);
-        if (keys.consume().weapon != (clicks == 6 ? 5 : clicks + 4))
+        if (keys.consume().weapon != (clicks == 7 ? 5 : clicks + 4))
             throw std::runtime_error("gamepad pilot weapon cycle");
     }
     Player gunship;
@@ -68,6 +131,7 @@ void ControlReplay::check_bindings() {
         Arena range(Arena::Layout::range);
         Game ship(range, Chassis::goliath);
         Controls pad;
+        pad.controller(SDL_GAMEPAD_BUTTON_NORTH, ship, sound);
         pad.controller(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, ship, sound);
         pad.controller(SDL_GAMEPAD_BUTTON_DPAD_UP, ship, sound);
         pad.controller(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, ship, sound);
@@ -75,8 +139,9 @@ void ControlReplay::check_bindings() {
         pad.controller(SDL_GAMEPAD_BUTTON_LEFT_STICK, ship, sound);
         pad.controller(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, ship, sound);
         const auto guns = pad.combat_input(ship);
-        expect(guns.weapon == 1 && guns.ability == std::array{false, true, true} && guns.core &&
-                   guns.flare && guns.orbit && !guns.lurch,
+        expect(guns.toggleCamera && guns.weapon == 1 &&
+                   guns.ability == std::array{false, true, true} && guns.core && guns.flare &&
+                   guns.orbit && !guns.lurch,
                "independent Goliath weapon, Thermal, Skyshield, EMP, flare and orbit");
         ship.deploy(Chassis::aircraft);
         pad.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, ship, sound);
@@ -112,7 +177,7 @@ void ControlReplay::check_bindings() {
                "confirmation must not fire the primary on return");
     }
     for (int i = 0; i < pilotSlots; ++i) {
-        keys.key(static_cast<Key>(SDL_SCANCODE_1 + i), true, game, sound);
+        keys.key(pilotSlotKeys[i], true, game, sound);
         game.step(keys.consume());
         if (game.player().selected != i)
             throw std::runtime_error("pilot slot key");
@@ -137,8 +202,9 @@ void ControlReplay::check_weapons_and_flight() {
     };
     for (int i = 0; i < pilotSlots; ++i) {
         deploy(SDL_SCANCODE_5);
+        game.start_gauntlet(); // Keep the sight and reload replay free of incoming fire.
         checkSight(false);
-        tap(static_cast<Key>(SDL_SCANCODE_1 + i));
+        tap(pilotSlotKeys[i]);
         sendButton(SDL_BUTTON_RIGHT, true);
         for (int t = 0; t < 55; ++t)
             tick();
@@ -260,7 +326,7 @@ void ControlReplay::check_weapon_feedback() {
     const auto feedback = [&](int slot, const std::string &name, int rounds = 1) {
         tap(SDL_SCANCODE_G);
         tick();
-        tap(static_cast<Key>(SDL_SCANCODE_1 + slot));
+        tap(pilotSlotKeys[slot]);
         mouse(0, .26F);
         for (int j = 0; j < 40; ++j)
             tick();
@@ -301,7 +367,7 @@ void ControlReplay::check_weapon_feedback() {
                        length(b - a) > .25F && tracer.width > .02F,
                    "short first-frame tracer");
         snap(name + "-first-shot");
-        const int burst = (rounds - 1) * pilot_gun(slot).shot.cooldownTicks;
+        const int burst = pilot_gun(slot).shot_tick(rounds - 1);
         for (int j = 0; j < burst + 45; ++j) {
             if (j == burst)
                 sendButton(SDL_BUTTON_LEFT, false);
@@ -326,6 +392,7 @@ void ControlReplay::check_weapon_feedback() {
     };
     const auto arKick = feedback(0, "ar", 6);
     expect(feedback(heavyARSlot, "heavy-ar", 5) > arKick * 1.3F, "heavy AR kick");
+    expect(feedback(lightARSlot, "light-ar", 7) < arKick, "light AR low energy recoil");
     feedback(chargeRifleSlot, "charge-rifle");
     feedback(1, "smg", 9);
     feedback(3, "lmg", 6);
@@ -405,13 +472,16 @@ void ControlReplay::check_pause_and_settings() {
                keys.menu.bindings.prompts.reload == "W",
            "remap, conflict swap and persistence");
     // Old layouts may already use a newly added weapon's default key.
-    for (int count : {19, 25, 27}) {
+    for (int count : {19, 25, 27, 28}) {
         auto oldMap = prefs.current.keyBindings;
         size_t end = 0;
         for (int i = 0; i < count; ++i)
             end = oldMap.find(',', end) + 1;
         oldMap.resize(end);
-        const Key used = count == 19 ? SDL_SCANCODE_N : count == 25 ? SDL_SCANCODE_8 : SDL_SCANCODE_0;
+        const Key used = count == 19   ? SDL_SCANCODE_N
+                         : count == 25 ? SDL_SCANCODE_8
+                         : count == 27 ? SDL_SCANCODE_0
+                                       : SDL_SCANCODE_MINUS;
         oldMap.replace(0, oldMap.find(','), std::to_string(used));
         restored.restore(oldMap);
         restored.refresh(prefs.current.settings);
@@ -419,7 +489,8 @@ void ControlReplay::check_pause_and_settings() {
                    restored.translate(SDL_SCANCODE_W) == SDL_SCANCODE_R &&
                    (count == 19   ? restored.prompts.night != "N"
                     : count == 25 ? restored.prompts.slots[heavyARSlot] != "8"
-                                  : restored.prompts.slots[pistolSlot] != "0"),
+                    : count == 27 ? restored.prompts.slots[pistolSlot] != "0"
+                                  : restored.prompts.slots[lightARSlot] != "-"),
                "legacy bindings migrated without duplicate shortcuts");
     }
     tap(SDL_SCANCODE_ESCAPE);

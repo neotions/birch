@@ -21,7 +21,6 @@ bool boarding_pose(const Game &g, const Player &pilot, Player &rider,
     const float ease = t * t * (3 - 2 * t);
     const auto cabin = walker.feet + Vec3{0, spec.height * .73F, 0};
     const Vec3 dir{std::sin(walker.hullYaw), 0, -std::cos(walker.hullYaw)};
-    const Vec3 right{dir.z, 0, -dir.x};
     rider = pilot;
     rider.feet = lerp(pilot.feet, cabin + dir * (spec.radius * .65F), ease) +
                  Vec3{0, 5.F * t * (1.F - t), 0};
@@ -29,34 +28,59 @@ bool boarding_pose(const Game &g, const Player &pilot, Player &rider,
     rider.yaw = walker.hullYaw;
     rider.jetTicks = t < .7F ? 4 : 0;
     if (camera) {
-        const auto pivot = rider.feet + Vec3{0, 1, 0};
-        const auto chase =
-            pivot - dir * (3.F + 5.F * ease) + right * (2.F + 1.5F * ease) + Vec3{0, 1 + ease, 0};
-        camera->eye = g.mission().physics().camera_sweep(pivot, chase, .28F);
-        camera->target = lerp(pivot, cabin, .5F);
-        camera->fov_deg = 72.F;
-        camera->roll = 0;
+        // Ride up to the cockpit from eye level, retaining the pilot's aim.
+        const auto aim = camera->target - camera->eye;
+        const auto seatEye = walker.feet + Vec3{0, spec.height * .84F, 0};
+        const auto path = lerp(camera->eye, seatEye, ease) + Vec3{0, 5.F * t * (1.F - t), 0};
+        camera->eye = g.mission().physics().camera_sweep(camera->eye, path, .15F);
+        camera->target = camera->eye + aim;
     }
     return true;
 }
 
-void objective_ring(DrawList &scene, Vec3 at, float radius, Color c) {
+void objective_ring(DrawList &scene, const Arena &arena, Vec3 at, float radius, Color c) {
     for (int i = 0; i < 48; ++i) {
         const float a = float(i) * std::numbers::pi_v<float> / 24;
         const auto point = [&](float angle) {
-            return at + Vec3{std::cos(angle) * radius, .14F, std::sin(angle) * radius};
+            const float px = at.x + std::cos(angle) * radius;
+            const float pz = at.z + std::sin(angle) * radius;
+            const float py = arena.mountain() ? arena.ground(px, pz) + .18F : at.y + .14F;
+            return Vec3{px, py, pz};
         };
         strut(scene, point(a), point(a + .115F), .23F, .09F, c, true);
     }
 }
 void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     const auto &m = g.match();
+    const auto &arena = g.mission();
+    if (arena.downtown()) {
+        using namespace city_layout;
+        constexpr Color ready{.21F, .98F, .88F}, waiting{1.F, .62F, .12F};
+        for (float side : {-1.F, 1.F}) {
+            const Lift car(m.elapsed, side);
+            const Vec3 at{side * shaftX, car.height(), shaft_z(side)};
+            brick(scene, at - Vec3{0, .15F, 0}, {5.55F, .3F, 5.55F}, iron);
+            for (float s : {-1.F, 1.F})
+                brick(scene, at + Vec3{s * 2.42F, .02F, 0}, {.13F, .04F, 5.1F}, ready, true);
+            for (bool top : {false, true}) {
+                const float y = top ? deck : lobby;
+                const bool open = car.up != top && car.time < Lift::dwell;
+                const float x = side * (top ? upperDoor : lowerDoor);
+                if (!open)
+                    brick(scene, {x, y + 2.F, shaft_z(side)}, {.12F, 4.F, 5.6F}, iron);
+                brick(scene, {x + side * (top ? -1.5F : .15F), y + 3.8F, shaft_z(side)},
+                      {.1F, .18F, 5.5F}, open ? ready : waiting, true);
+            }
+        }
+    }
     for (int k = 0; k < DominationMatch::flagCount; ++k) {
         const auto tint = team_color(m.flags[k].owner);
-        const auto center = DominationMatch::flag(k);
-        objective_ring(scene, center, 12, tint);
+        const auto center = m.flag_pos(k);
+        objective_ring(scene, arena, center, 12, tint);
         for (float side : {-1.F, 1.F}) {
-            const auto base = center + Vec3{0, 0, side * 11.8F};
+            auto base = center + Vec3{0, 0, side * 11.8F};
+            if (arena.mountain())
+                base.y = arena.ground(base.x, base.z);
             brick(scene, base + Vec3{0, 2, 0}, {.26F, 4, .26F}, iron);
             brick(scene, base + Vec3{0, 4.65F, 0}, {.33F, 1.4F, .33F}, tint, true);
             brick(scene, base + Vec3{.75F, 4.8F, 0}, {1.5F, .84F, .13F}, tint, true);
@@ -64,7 +88,7 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     }
     if (keys.preview >= 0 && !is_aircraft(Chassis(keys.preview)))
         if (const auto at = g.drop_site(Chassis(keys.preview), g.player()))
-            objective_ring(scene, *at, frame(Chassis(keys.preview)).radius + 1.F,
+            objective_ring(scene, arena, *at, frame(Chassis(keys.preview)).radius + 1.F,
                            team_color(DominationMatch::team(m.local)));
     for (int id = 1; id <= DominationMatch::seats; ++id) {
         const auto &s = m.roster[id];
@@ -73,13 +97,143 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
         const float t = float(s.drop) / 150.F;
         const float height = 240.F * t * (1.28F - .28F * t);
         const auto tint = team_color(DominationMatch::team(id));
-        objective_ring(scene, s.landing, 4, tint);
+        objective_ring(scene, arena, s.landing, 4, tint);
         const auto at = s.landing + Vec3{0, height, 0};
         mech(scene, s.vehicle, at, DominationMatch::team(id) ? -1.57F : 1.57F, {}, 0, 0, .7F);
         for (float side : {-1.F, 1.F})
             strut(scene, at + Vec3{side, 3, 0}, at + Vec3{side, 11, 0}, .32F, .32F, tint, true);
     }
 }
+// A single emblem links each objective on the score strip, radar and world view.
+void flag_badge(DrawList &d, Vec3 at, int k, const DominationMatch::Flag &flag, float radius) {
+    const auto color = team_color(flag.owner);
+    const auto diamond = [&](float r, Color ink) {
+        Vec3 x{r, 0, 0}, y{0, r, 0};
+        tri(d, at - y, at + x, at + y, ink);
+        tri(d, at - y, at - x, at + y, ink);
+    };
+    diamond(radius + 1.5F, {.025F, .044F, .065F, .92F});
+    diamond(radius, color);
+    diamond(radius * .83F, {.035F, .075F, .104F, 1});
+    const float size = radius * .123F;
+    centered(d, at.x, at.y - size * 4.8F, std::string(1, char('A' + k)), size,
+             blend(color, paper, .58F));
+    if (flag.contested) {
+        for (float side : {-1.F, 1.F}) {
+            const Vec3 x{side * radius, 0, 0}, y{0, radius * .56F, 0};
+            tri(d, at + x * 1.16F, at + x * .61F - y, at + x * .61F + y, {1.F, .69F, .13F, 1.F});
+        }
+    }
+}
+
+// Radar symbols share the same limited map border when flags line up.
+struct RadarLayout {
+    std::array<Vec3, DominationMatch::flagCount> placed{};
+    int count{};
+    Vec3 place(Vec3 anchor, float dx, float dy, Vec3 low, Vec3 high, auto reserved) {
+        Vec3 best = anchor;
+        float cost = 1.e12F;
+        constexpr int reach = DominationMatch::flagCount;
+        for (int y = -reach; y <= reach && cost > 0.F; ++y)
+            for (int x = -reach; x <= reach; ++x) {
+                Vec3 p{std::clamp(anchor.x + x * dx, low.x, high.x),
+                       std::clamp(anchor.y + y * dy, low.y, high.y), 0};
+                const float dist = lengthSquared(p - anchor);
+                // Subpixel roundoff must not change the winner of a tie.
+                if (dist >= cost - .05F || reserved(p))
+                    continue;
+                bool free = true;
+                for (int j = 0; j < count; ++j)
+                    if (std::abs(p.x - placed[j].x) < dx - .1F &&
+                        std::abs(p.y - placed[j].y) < dy - .1F)
+                        free = false;
+                if (free) {
+                    best = p;
+                    cost = dist;
+                }
+            }
+        placed[count++] = best;
+        return best;
+    }
+};
+
+void radar_flags(DrawList &d, const DominationMatch &m, Vec3 feet, Vec3 right, Vec3 forward,
+                 Vec3 center) {
+    RadarLayout layout;
+    constexpr Vec3 extent{65, 65, 0};
+    for (int k = 0; k < DominationMatch::flagCount; ++k) {
+        const Vec3 offset = m.flag_pos(k) - feet;
+        Vec3 v = Vec3{dot(offset, right), -dot(offset, forward), 0} * radarScale;
+        v = v / std::max(1.F, std::max(std::abs(v.x), std::abs(v.y)) / extent.x);
+        const auto point =
+            layout.place(center + v, 21.F, 21.F, center - extent, center + extent,
+                         [&](Vec3 p) { return lengthSquared(p - center) < 17 * 17; });
+        flag_badge(d, point, k, m.flags[k], 10.5F);
+    }
+}
+
+void flag_navigation(DrawList &d, float w, float h, const Game &g, const birch::CameraView &view) {
+    constexpr Color dark{.025F, .044F, .065F, .91F};
+    const auto pins = navigation::project(g, view, w, h);
+    // Draw distant indicators first so the nearer flag remains legible.
+    for (auto it = pins.rbegin(); it != pins.rend(); ++it) {
+        const auto &pin = *it;
+        if (pin.opacity <= 0.F)
+            continue;
+        const auto &flag = g.match().flags[pin.flag];
+        const auto tint = team_color(flag.owner);
+        const auto pos = pin.position();
+        const auto fade_since = [&](size_t first, float alpha) {
+            for (auto j = first; j < d.vertices.size(); ++j)
+                d.vertices[j].color.a *= alpha;
+        };
+        if (pin.edge > 0.F) {
+            const auto first = d.vertices.size();
+            const auto dir = pin.direction;
+            const Vec3 side{-dir.y, dir.x, 0};
+            const auto base = pos + dir * 15.F;
+            const auto arrow = [&](float size, Color ink) {
+                tri(d, base + side * size, base - side * size, base + dir * (1.2F * size), ink);
+            };
+            arrow(7.F, dark);
+            arrow(5.F, tint);
+            fade_since(first, pin.opacity * pin.edge);
+        }
+        if (pin.detail > 0.F) {
+            const auto first = d.vertices.size();
+            const bool vertical = std::abs(pin.height) > 15.F;
+            const auto range = std::to_string(std::lround(pin.range)) + " m";
+            const float width = d.text_width(range, 1.2F) + (vertical ? 17.F : 9.F);
+            const auto foot = pin.badge + Vec3{0, navigation::lift, 0};
+            const float tip = navigation::fade(length(foot - Vec3{w * .5F, h * .5F, 0}), 13, 25);
+            const auto end = foot - Vec3{0, 9, 0};
+            const auto stem = [&](float halfWidth, Color color) {
+                const Vec3 side{halfWidth, 0, 0};
+                const auto start = pos + Vec3{0, 26, 0};
+                tri(d, start - side, start + side, end + side, color);
+                tri(d, start - side, end - side, end + side, color);
+            };
+            stem(1.2F, dark);
+            stem(.56F, tint);
+            tri(d, foot + Vec3{-5, -10, 0}, foot + Vec3{5, -10, 0}, foot, dark);
+            tri(d, foot + Vec3{-3, -9, 0}, foot + Vec3{3, -9, 0}, foot - Vec3{0, 3, 0}, tint);
+            fade_since(first, tip);
+            birch::ui::hud_rounded_fill(d, pos.x - width * .5F, pos.y + 12, width, 14, 3, dark);
+            centered(d, pos.x + (vertical ? 4.F : 0.F), pos.y + 13.3F, range, 1.2F, paper);
+            if (vertical) {
+                const float sign = pin.height > 0 ? -1.F : 1.F;
+                const Vec3 mid{pos.x - width * .5F + 7.F, pos.y + 19, 0};
+                tri(d, mid + Vec3{-3.4F, -2.F * sign, 0}, mid + Vec3{3.4F, -2.F * sign, 0},
+                    mid + Vec3{0, 3.F * sign, 0}, tint);
+            }
+            fade_since(first, pin.opacity * pin.detail);
+        }
+        const auto first = d.vertices.size();
+        flag_badge(d, pos, pin.flag, flag, 12.5F);
+        fade_since(first, pin.opacity);
+    }
+}
+
 void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
     const auto &m = g.match();
     const auto &p = g.player();
@@ -106,16 +260,23 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
     for (int k = 0; k < DominationMatch::flagCount; ++k) {
         const float x = cx + (k - 2) * 53;
         const auto &flag = m.flags[k];
-        const auto tint = team_color(flag.owner);
-        const auto label = std::string(1, char('A' + k));
-        centered(d, x, 22, label, 2.05F, tint);
+        if (g.in_capture_ring(p, k)) {
+            const auto ally = team_color(team);
+            birch::ui::hud_rounded_fill(d, x - 23, 15, 46, 52, 6, blend(inset, ally, .3F));
+            tri(d, {x - 6, 72, 0}, {x + 6, 72, 0}, {x, 79, 0}, ally);
+        }
+        flag_badge(d, {x, 30, 0}, k, flag, 14.F);
         const float progress = float(flag.progress) / DominationMatch::full;
         d.rect(x - 20, 49, 40, 4, rubber);
         d.rect(x - 20, 49, 40 * std::abs(progress), 4, progress >= 0 ? teamBlue : teamRed);
+        if (flag.boost >= 0)
+            d.rect(x - 20, 45, 40, 2, team_color(flag.boost));
         if (flag.contested)
             centered(d, x, 55, "CONTEST", .95F, neutral);
     }
     const auto who = [&](int id) {
+        if (id == DominationMatch::hornetKill || id == DominationMatch::locustKill)
+            return std::string(id == DominationMatch::hornetKill ? "Hornet" : "Locust");
         return DominationMatch::grunt(id) ? std::string("Grunt")
                                           : m.roster[DominationMatch::owner(id)].name;
     };
@@ -175,7 +336,7 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         for (int row = 0; row < DominationMatch::seats / 2; ++row) {
             const int id = row * 2 + t + 1;
             const auto &a = m.roster[id];
-            const float line = h * .5F - 120 + row * 28;
+            const float line = h * .5F - 120 + row * 24;
             if (id == m.local)
                 d.rect(x - 6, line - 3, 337, 22, {.36F, .55F, .72F, .33F});
             caption(d, x, line, a.name, 1.55F, paper);
@@ -186,6 +347,7 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
     }
     centered(d, cx, h * .5F + 170,
              m.intermission ? "Next round in " + decimal_tenth(m.intermission)
-                            : "Downtown    /    First to 300",
+                            : std::string(DominationMatch::map_name(m.map)) +
+                                  "    /    First to " + std::to_string(DominationMatch::target),
              1.6F, muted);
 }

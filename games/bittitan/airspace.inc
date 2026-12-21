@@ -74,7 +74,7 @@ void Game::gunship_camera(const Input &input) {
         const auto delta = point - origin;
         const float pitch = std::atan2(delta.y, std::hypot(delta.x, delta.z));
         return pitch >= flight::orbitPitchMin && pitch <= flight::orbitPitchMax &&
-               lengthSquared(delta) < range * range && !arena_.physics().raycast(origin, delta);
+               lengthSquared(delta) < range * range && !arena_->physics().raycast(origin, delta);
     };
     if (input.track && p.tracking) {
         p.tracking = p.targetCount = 0;
@@ -113,12 +113,12 @@ void Game::gunship_camera(const Input &input) {
             if (d.unit != Unit::rifleman && d.health > 0)
                 consider(d.id, center(d));
         for (const auto &d : drones_)
-            if (d.hornet && d.health > 0)
+            if (d.hornet && d.health > 0 && !d.friendly(p.actor))
                 consider(d.id, d.position);
         if (p.targetCount)
             p.tracking = 2;
         else if (input.track) {
-            if (auto result = arena_.physics().raycast(origin, forward * range)) {
+            if (auto result = arena_->physics().raycast(origin, forward * range)) {
                 p.lockPoint = result->position;
                 p.tracking = 1;
             }
@@ -266,7 +266,7 @@ void Game::update_locks(const Input &input) {
         const auto delta = pos - origin;
         const float score = dot(axis, normalized(delta));
         if (score > best && lengthSquared(delta) < maxRange * maxRange &&
-            !arena_.physics().raycast(origin, delta)) {
+            !arena_->physics().raycast(origin, delta)) {
             candidate = id;
             point = pos;
             best = score;
@@ -280,7 +280,7 @@ void Game::update_locks(const Input &input) {
                      sparrow && other.chassis == Chassis::goliath ? 720.F : 465.F);
     }
     for (const auto &d : drones_)
-        if (d.hornet && d.health > 0)
+        if (d.hornet && d.health > 0 && !d.friendly(p.actor))
             consider(d.id, d.position, 465.F);
     if (!candidate.generation) {
         const bool hidden = std::ranges::any_of(squad_, [&](const auto &entry) {

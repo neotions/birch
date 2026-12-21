@@ -2,6 +2,7 @@
 
 #include "birch/physics.hpp"
 #include "birch/render.hpp"
+#include "downtown.hpp"
 
 #include <memory>
 #include <span>
@@ -12,8 +13,11 @@ namespace bittitan {
 
 class Arena {
   public:
-    enum class Layout { missions, basin, basinHost, downtown, downtownHost, range };
+    enum class Layout { missions, basin, basinHost, downtown, downtownHost, mountain, mountainHost, range };
     explicit Arena(Layout layout = Layout::missions);
+    Layout layout() const noexcept {
+        return layout_;
+    }
     struct Section {
         size_t begin, count;
         birch::Vec3 center;
@@ -45,8 +49,12 @@ class Arena {
     static constexpr float extent = 4096.F / 6.F;
     static constexpr int grid = 9;
     static constexpr float spacing = 2 * extent / grid;
+    static constexpr int steps = 28, intervals = grid * steps;
+    static constexpr float cell = spacing / steps;
     static std::string_view district(birch::Vec3 pos);
     static float downtown_ground(float x, float z) noexcept;
+    // Throws if any Downtown facade board stands outside its wall-run collision hull.
+    static void check_facade_skins();
     float ground(float x, float z) const;
     static float wetness(float x, float z);
     bool basin() const {
@@ -56,16 +64,22 @@ class Arena {
     static bool in_bounds(birch::Vec3 p, float margin) {
         return std::max(std::abs(p.x), std::abs(p.z)) < extent - margin;
     }
-    static constexpr float downtownExtent = 395.F;
+    static constexpr float downtownExtent = city_layout::extent, rangeExtent = 395.F;
     bool downtown() const {
         return downtown_;
+    }
+    bool mountain() const {
+        return mountain_;
+    }
+    bool domination() const {
+        return downtown_ || mountain_;
     }
     bool range() const {
         return range_;
     }
     bool inside(birch::Vec3 p, float margin) const {
         return std::max(std::abs(p.x), std::abs(p.z)) <
-               (downtown_ || range_ ? downtownExtent : extent) - margin;
+               (downtown_ ? downtownExtent : range_ ? rangeExtent : extent) - margin;
     }
     ~Arena();
     Arena(const Arena &) = delete;
@@ -100,10 +114,14 @@ class Arena {
     birch::Vec3 next_waypoint(birch::Vec3 from, birch::Vec3 to) const;
 
   private:
-    bool downtown_{}, range_{};
+    Layout layout_{Layout::missions};
+    bool downtown_{}, mountain_{}, range_{};
     void build_downtown(bool render);
     void build_city(bool render);
+    void build_mountain(bool render);
     void build_range();
+    float mountain_height(float x, float z) const;
+    std::vector<float> heights_;
     std::vector<Section> sections_;
     std::vector<Footprint> footprints_;
     std::vector<Lamp> lamps_;

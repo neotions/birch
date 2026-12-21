@@ -5,7 +5,25 @@
 struct Drone {
     static constexpr int hornets = 12, swarms = 4, swarmSize = 12;
     static constexpr int capacity = hornets + swarms * swarmSize;
-    static constexpr int downtownCount = hornets + 2 * swarmSize;
+    static constexpr int combatCount = 24, scoutsPerSide = 6;
+    static constexpr int downtownCount = combatCount + 2 * scoutsPerSide;
+    int team{-1};
+    void assign(int index, bool dom) {
+        slot = index;
+        hornet = index < (dom ? combatCount : hornets);
+        team = !dom     ? -1
+               : hornet ? index / (combatCount / 2)
+                        : (index - combatCount) / scoutsPerSide;
+    }
+    bool friendly(int actor) const {
+        return team >= 0 && actor > 0 && team == ((actor - 1) & 1);
+    }
+    // Replicate the dive cue with the slot. All remaining flight state is host-only.
+    bool diving{};
+    int objective{-1}, diveActor{}, diveStart{}, shots{}, egressUntil{}, lastAirFight{};
+    float suppression{};
+    birch::EntityHandle diveTarget{};
+    Vec3 escape{};
 
     birch::EntityHandle id{};
     Vec3 position{}, velocity{};

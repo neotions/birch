@@ -7,6 +7,7 @@ inline constexpr float fighterCeiling = 350.F;
 #include "birch/physics.hpp"
 #include "birch/recharge.hpp"
 #include "birch/render.hpp"
+#include "downtown.hpp"
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
 
@@ -28,9 +29,10 @@ using birch::Color;
 using birch::Vec3;
 class Arena;
 inline constexpr int sectorCount = 3;
-enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx, ares };
-inline constexpr int deploymentCount = static_cast<int>(Chassis::ares) + 1;
-static_assert(deploymentCount <= 8); // Three chassis bits on the wire.
+enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx, ares, ion };
+inline constexpr int deploymentCount = static_cast<int>(Chassis::ion) + 1;
+inline constexpr float titanRecoilScale = .30F;
+static_assert(deploymentCount <= 16); // Four chassis bits on the wire.
 constexpr bool is_aircraft(Chassis c) {
     return c == Chassis::aircraft || c == Chassis::goliath;
 }
@@ -90,6 +92,11 @@ enum class ShotKind {
     impactEmp,
     lockdown,
     shieldOvercharge,
+    laserShot,
+    tripwire,
+    vortex,
+    vortexReturn,
+    laserCore,
     count
 };
 enum class WeaponId : std::uint8_t {
@@ -133,6 +140,13 @@ enum class WeaponId : std::uint8_t {
     napalm,
     emp,
     minigun,
+    lightAr,
+    splitterRifle,
+    laserShot,
+    tripwire,
+    vortexShield,
+    laserCore,
+    gruntServiceRifle,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -159,10 +173,22 @@ struct PilotGun {
     float magnification;
     PilotRecoil recoil;
     bool semiAuto{};
+    int fireRatePercent{100};
+
+    // Round each shot's time from the start of the magazine to avoid accumulating
+    // timing error when the interval is a fractional number of simulation ticks.
+    int shot_tick(int index) const {
+        return (index * shot.cooldownTicks * 100 + fireRatePercent / 2) / fireRatePercent;
+    }
+    int cooldown_after(int ammoRemaining) const {
+        const int fired = magazine - ammoRemaining;
+        return shot_tick(fired) - shot_tick(fired - 1);
+    }
 };
 const PilotGun &pilot_gun(int slot);
 [[nodiscard]] float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept;
-inline constexpr int heavyARSlot = 7, chargeRifleSlot = 8, pistolSlot = 9, pilotSlots = 10;
+inline constexpr int heavyARSlot = 7, chargeRifleSlot = 8, pistolSlot = 9, lightARSlot = 10,
+                     pilotSlots = 11;
 inline constexpr int chargeTicks = 60;
 struct Frame {
     std::string_view name;
@@ -209,9 +235,9 @@ struct Input {
 struct PilotMotion {
     bool low{}, sliding{}, wallSpent{}, airJumpUsed{};
     int wallTicks{}, wallSide{}, wallGap{};
-    Vec3 wallNormal{}, exitTangent{}, chargedNormal{};
+    Vec3 wallNormal{}, chargedNormal{};
     float chargedPlane{}, wallPlane{};
-    int carryTicks{}, ledgeTicks{}, glideTicks{};
+    int ledgeTicks{}, glideTicks{};
     float lean{}, stance{}, wallSpeed{};
     bool landed{}, momentum{};
     int slideBuffer{}, jumpBuffer{}, slideTicks{}, diveTicks{};
@@ -314,18 +340,49 @@ struct TitanShield {
 };
 struct AresKit {
     static constexpr int transitionDuration = 180, overDuration = 600, coreDuration = 600;
+    static constexpr int spoolTicks = 12;
+    static constexpr float spunSpeedScale = .65F;
     static constexpr float capacity = 1500.F;
     int transition{}, overTicks{};
     float anchor{}, overshield{};
     bool deployed{};
 };
+struct IonKit {
+    static constexpr int maxEnergy = 600;      // Refills empty-to-full in 10 s at +1/tick.
+    static constexpr int laserCost = 330;      // 55% energy for Laser Shot.
+    static constexpr int tripwireCost = 210;   // 35% energy for Laser Tripwire.
+    static constexpr int splitCost = 45;       // 7.5% energy per ADS 3-way split shot.
+    static constexpr int vortexMinEnergy = 60; // 10% energy required to raise Vortex Shield.
+    static constexpr int vortexDrain = 4;      // 4/tick (2.5 s sustained from full).
+    static constexpr int coreWindup = 36;      // 0.6 s accretion charge before jet ignition.
+    static constexpr int coreDuration = 180;   // 3.0 s sustained Laser Core beam.
+    static constexpr int coreTotal = coreWindup + coreDuration;
+    static constexpr int maxCaught = 24;
+    static constexpr float maxCaughtDamage = 1200.F;
+    static constexpr float vortexReturnScale = .75F;
+    int energy{maxEnergy};
+    int vortexCount{};
+    float vortexDamage{};
+    bool vortex{};
+};
 struct Player {
     AresKit ares;
+    IonKit ion;
     int empSlow{};
+    bool minigun_ready() const {
+        return chassis == Chassis::ares && spin == AresKit::spoolTicks;
+    }
     bool infinite_belt() const {
         return chassis == Chassis::ares && coreTicks > 0;
     }
+    bool ion_core_active() const {
+        return chassis == Chassis::ion && coreTicks > 0;
+    }
+    bool ion_laser_firing() const {
+        return chassis == Chassis::ion && coreTicks > 0 && coreTicks <= IonKit::coreDuration;
+    }
     int actor{}, critical{};
+    unsigned gruntLife{};
     std::uint64_t harborOwner{};
     birch::EntityHandle lastAttacker{};
     int attackedAt{};
@@ -353,8 +410,10 @@ struct Player {
     bool core_ready() const {
         return coreCharge == coreCapacity && !escalated && !frame(chassis).coreName.empty();
     }
+    const PilotGun &infantry_gun() const;
     int magazine() const;
     int primary_cycle() const;
+    void select_pilot_weapon(int weapon);
     void reset_core() {
         coreCharge = coreTicks = orionKills = rateRemainder = 0;
         targeting = escalated = false;
@@ -399,12 +458,15 @@ struct Player {
     int breakFlash{}, muzzleFlash{};
     HitPulses hits;
     std::array<DamageBearing, 3> incoming{};
+    int defeatTicks{}; // Solo freezes the mission clock while the last damage arcs fade.
     void record_damage(Vec3 toward, int tick);
-    bool firstPerson{}, airborne{}, triggerHeld{};
+    bool firstPerson{true}, airborne{}, triggerHeld{};
     int selected{}, previousWeapon{}, equipTicks{};
     std::array<int, pilotSlots> clips{};
     int beamCharge{};
     PilotMotion traversal{};
+    bool ridingLift{};
+    Vec3 liftStart{};
     WalkerPose gait{};
     birch::FlightState flight{};
     birch::AnimationPlayback focus{16}, thrust{12}, kick{32}, impact{18};
@@ -441,8 +503,10 @@ inline birch::Aabb weak_point(Chassis chassis, float radius, float height) {
 }
 Vec3 barrier_center(const Player &);
 Vec3 barrier_normal(const Player &);
+Vec3 vortex_center(const Player &);
+Vec3 vortex_normal(const Player &);
 
-enum class FieldKind { mine, cluster, napalm, fallout, barrage, emp };
+enum class FieldKind { mine, cluster, napalm, fallout, barrage, emp, tripwire };
 struct FieldEffect {
     static constexpr unsigned capacity = 96;
     FieldKind kind{};
@@ -465,6 +529,7 @@ struct Defender {
     int muzzleFlash{};
     int lastRadiation{-60};
     int stateTicks{}, salvo{}, nextPath{}, stunTicks{}, hitFlash{}, maneuvers{}, empSlow{};
+    int nextBurstTick{};
     WalkerPose gait{};
     bool shield{};
     Tactic tactic{Tactic::maneuver};
@@ -484,6 +549,7 @@ struct Projectile {
     ShotKind effect{ShotKind::rocket};
     WeaponId weapon{WeaponId::none};
     std::optional<FieldEffect> pendingField;
+    int droneTeam{-1};
 };
 // One kill event, independent of the retired actor. All views replay its
 // animation from the same age, chassis and seed.
@@ -615,6 +681,7 @@ class Game {
         return match_;
     }
     bool domination() const;
+    bool in_capture_ring(const Player &p, int k) const;
     std::optional<Vec3> drop_site(Chassis type, const Player &pilot) const;
     explicit Game(Arena &arena, Chassis chassis = Chassis::medium);
     void deploy(Chassis chassis) {
@@ -643,6 +710,7 @@ class Game {
     }
     std::array<float, 4> strike_bounds() const;
     std::optional<Vec3> field_site(const FieldEffect &e, int index) const;
+    std::array<Vec3, 3> tripwire_pylons(const FieldEffect &e) const;
     std::optional<Vec3> strike_site(float x, float z) const;
     const auto &effects() const {
         return effects_;
@@ -667,7 +735,11 @@ class Game {
     [[nodiscard]] int magazine() const;
     [[nodiscard]] int reload_duration() const;
     [[nodiscard]] const Arena &mission() const {
-        return arena_;
+        return *arena_;
+    }
+    void set_arena(Arena &next);
+    void set_domination_arenas(Arena *downtown, Arena *mountain) {
+        domArenas_ = {downtown, mountain};
     }
 
     [[nodiscard]] const Player &player() const {
@@ -720,9 +792,18 @@ class Game {
     friend class BasinHost;
     friend void check_domination();
     friend void check_pilot_timing(Arena &arena);
+    friend void check_grunt_lift(Arena &arena);
     friend struct DominationControlsCheck;
+    friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
     DominationMatch match_;
     std::array<SquadMember, DominationMatch::seats + 1> passengers_{};
+    // Host-only, tied to the pilot's life across vehicle entry and exit.
+    struct PilotSpawn {
+        Vec3 feet{};
+        int tick{};
+        bool fired{};
+    };
+    std::array<PilotSpawn, DominationMatch::seats + 1> pilotSpawns_{};
     struct BotTarget {
         int actor{}, acquired{};
         birch::EntityHandle entity{};
@@ -737,6 +818,8 @@ class Game {
     std::array<BotTarget, DominationMatch::lastActor + 1> targets_{};
     std::array<int, DominationMatch::seats + 1> flankLegs_{};
     void start_match();
+    void rotate_match();
+    Vec3 home_pad(int id) const;
     void spawn_actor(int id, Chassis type, Vec3 feet);
     void replace_seat(int id, std::string name, std::optional<Loadout> kit = {});
     void retire_actor(int id);
@@ -753,8 +836,14 @@ class Game {
     void credit_titan();
     void restore_shield(float amount);
     bool drop_mines();
+    bool drop_tripwire();
     bool blocked_by_barrier(Vec3 from, Vec3 to, birch::EntityHandle shooter, float padding = 0,
                             birch::PointHit *contact = nullptr) const;
+    bool intercept_vortex(Vec3 from, Vec3 to, birch::EntityHandle shooter, float damage,
+                          Color tint, Vec3 *contact = nullptr);
+    void release_vortex();
+    void fire_laser_shot(const Weapon &weapon);
+    void fire_laser_core();
     void secondary_splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct);
     void shield_lance(const Weapon &weapon);
     void emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle direct);
@@ -770,6 +859,31 @@ class Game {
     const Player *bot_target(int id, Vec3 eye);
     Input bot_input(int id);
     void capture_flags();
+    struct AirPresence {
+        int flag{-1}, ticks{};
+        birch::EntityHandle life{};
+    };
+    std::array<AirPresence, DominationMatch::seats + Drone::combatCount> airPresence_{};
+    void count_air();
+    void steer_fighter(Drone &d);
+    Vec3 launch_pad(const Drone &d, int attempt) const;
+    void end_pass(Drone &d);
+    void drone_hit(Drone &d, float amount, birch::EntityHandle source, int actor);
+    struct Pack {
+        int goal{}, elevator{};
+        Vec3 rally{};
+        bool regroup{};
+    };
+    std::array<Pack, 12> packs_{};
+    struct GruntMove {
+        int depart{}, nextMove{}, coverUntil{};
+        float pace{}, flank{};
+        Vec3 avoid{};
+    };
+    std::array<GruntMove, DominationMatch::gruntCount> gruntMoves_{};
+    Vec3 steer_grunt(int id, Vec3 drive, bool holding, bool liftLane, bool fighting);
+    void direct_packs();
+    void reinforce_packs();
     std::vector<Drone> drones_;
     AirRelay relay_{};
     void populate_drones();
@@ -821,6 +935,7 @@ class Game {
                 unsigned region = 0, Vec3 incoming = {});
     void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard);
     void reload();
+    bool ride_lift();
     void move_player(const Input &input);
     void update_lurch(const Input &input, Vec3 direction);
     void fly(const Input &input);
@@ -841,7 +956,8 @@ class Game {
     bool gauntlet_{};
     course::Score score_;
     std::array<birch::EntityHandle, course::plates.size()> plates_{};
-    Arena &arena_;
+    Arena *arena_;
+    std::array<Arena *, DominationMatch::mapCount> domArenas_{};
     birch::EntityRegistry entities_{256};
     birch::EntityHandle pilot_;
     std::unique_ptr<birch::CharacterMotor> motor_;

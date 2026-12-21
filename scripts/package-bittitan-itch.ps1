@@ -1,5 +1,5 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
-param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.13.1',
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.16.1',
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -17,7 +17,7 @@ foreach ($dir in @($client,$server)) {
     }
 }
 foreach ($exe in @('bittitan.exe','bittitan_host.exe','bittitan_accounts.exe')) {
-    $expected=if ($exe -eq 'bittitan.exe') { "BitTitan $Version" } else { $Version }
+    $expected=if ($exe -eq 'bittitan.exe') { "Bit Titans $Version" } else { $Version }
     $actual=& (Join-Path $release $exe) --version
     if ($LASTEXITCODE -or "$actual" -cne $expected) { throw "Rebuild $exe for $Version." }
 }
@@ -25,7 +25,7 @@ $settings='bittitan-multiplayer.json'
 $config=Get-Content -Raw -LiteralPath (Join-Path $release $settings) | ConvertFrom-Json
 if ((($config.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'address,client_id,fingerprint' -or
     $config.address -cne 'dangerous-cavern.squadserver.net:38121' -or
-    $config.client_id -cne '1581133885113114736' -or
+    $config.client_id -cne '1583534967881736416' -or
     $config.fingerprint -cnotmatch '^[A-Za-z0-9_-]{43}$') { throw 'Unexpected public server settings.' }
 
 & $cmake --install $build --config Release --component BitTitan --prefix $client
@@ -38,7 +38,7 @@ $manifest=@('[[actions]]','name = "play"','path = "bittitan.exe"','platform = "w
 $launcher=@(
     '@echo off',
     'setlocal',
-    'echo Domination chooses day or night each round. Choose lighting for Cinder Harbor',
+    'echo Domination runs in daylight. Choose lighting for Cinder Harbor',
     'choice /C DNC /N /T 15 /D D /M "[D] Day   [N] Night   [C] Cycle (14 min)   "',
     'if errorlevel 4 exit /b 1',
     'if not errorlevel 1 exit /b 1',
@@ -98,7 +98,8 @@ $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dm
            'sparrow','rattler','rattler2','rattler3','rundown','hammer','colossus','thunder','longbow','acquire','locked','tracked','urgent','optics','thermal','expire','spinup',
            'vector2','vector3','orion2','orion3','sledge2','sledge3','longbow2','longbow3','cab','cabHeavy','chip','strike','sniper2','sniper3','shield-break','pilot-hit','pilot-kill',
            'heavy-ar','heavy-ar2','heavy-ar3','discharge','capacitor','capacitor2','capacitor3','pistol','pistol2','pistol3',
-           'geiger','siren','emp','mortar','napalm') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
+           'geiger','siren','emp','mortar','napalm',
+           'light-ar','light-ar2','light-ar3','ion','ion2','ion3','laser-core','dive') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
 $assets+=@('graphics.vert','graphics.frag','graphics_depth.frag','graphics_filter_depth.frag','scene.vert','scene.frag','scene_world_lighting.frag','scene_shadow.frag') | ForEach-Object { "bittitan-foundry-assets/$_.spv" }
 Write-BitTitanArchive $client ($common+$assets+@('bittitan.exe','README.md','.itch.toml'))
 Write-BitTitanArchive $server ($common+@('bittitan_host.exe','HOSTING.md','Start-BitTitan.cmd'))

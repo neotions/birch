@@ -11,11 +11,13 @@ namespace {
 using birch::Color;
 using birch::Vec3;
 constexpr float block = Arena::spacing, half = block * .5F;
+constexpr float artExtent = city_layout::extent / city_layout::scale;
 constexpr float quay = -3.F * block - 16.F;
 constexpr Color coal{.095F, .125F, .165F}, iron{.19F, .255F, .31F}, stone{.51F, .535F, .54F},
     chalk{.85F, .84F, .76F}, foam{.85F, .95F, .94F}, amber{1.F, .63F, .12F},
     vermilion{.88F, .235F, .125F}, mint{.12F, .81F, .80F}, pine{.13F, .34F, .27F},
     glass{.10F, .235F, .325F}, asphalt{.205F, .238F, .27F};
+constexpr Color porcelain{.81F, .87F, .86F}, solar{.095F, .205F, .32F}, ice{.35F, .89F, .98F};
 constexpr Vec3 up{0, 1, 0}, east{1, 0, 0}, north{0, 0, 1};
 Color tint(Color c, float f) {
     return {std::min(1.F, c.r * f), std::min(1.F, c.g * f), std::min(1.F, c.b * f)};
@@ -105,6 +107,20 @@ struct Block {
         const bool underside = y > floorY + .12F;
         if (underside || solid)
             quad({a, y, l}, {b, y, l}, {b, y, r}, {a, y, r}, foot, foot, solid, underside);
+    }
+    // Collision-only volumes. Facade boards stand proud of the structural wall, so
+    // pilots run and hook on an invisible face at the outer edge of the boards.
+    void hull(float x, float y, float z, float w, float h, float d) {
+        auto *const visual = draw;
+        draw = nullptr;
+        box(x, y, z, w, h, d, {}, true);
+        draw = visual;
+    }
+    void hull_drum(Vec3 base, float radius, float height, int sides) {
+        auto *const visual = draw;
+        draw = nullptr;
+        drum(base, radius, height, {}, true, sides);
+        draw = visual;
     }
     void bar(Vec3 a, Vec3 b, float width, Color color, bool solid = false) {
         if (!draw && !solid)
@@ -322,6 +338,31 @@ struct Facade {
         lettering(b, at(0, 4.61F, .32F), normal, station ? "METRO" : text[seed % text.size()],
                   .115F, foam);
     }
+    // Tie floors together with asymmetric, stepped shells. The openings alternate
+    // ends between floors so the white ribs wrap from one bay into the next.
+    void shell(float y, float h, float side, Color accent) const {
+        const float edge = width * .5F;
+        const float step = h * .09F;
+        const float spine = width * .13F;
+        const float x = side * (edge - spine * .5F);
+        relief(x, y, spine, h, .58F, porcelain);
+        relief(x, y + .09F * h, spine * .52F, .82F * h, .64F, coal);
+        relief(x, y + .14F * h, spine * .22F, .72F * h, .67F, accent);
+        b.glow(at(x, y + .5F * h, .7F), normal, spine * .2F, .71F * h, accent);
+        for (int i = 0; i < 4; ++i) {
+            const float atX = side * (edge - spine - (i + .5F) * step);
+            const float rise = step * (4 - i);
+            relief(atX, y, step, rise, .58F, porcelain);
+            relief(atX, y + h - rise, step, rise, .58F, porcelain);
+        }
+        const float run = width - spine - 4 * step;
+        const float mid = -side * (width - run) * .5F;
+        relief(mid, y, run, step, .58F, porcelain);
+        relief(mid, y + h - step, run, step, .58F, porcelain);
+        relief(mid, y + h - step * .59F, run, step * .33F, .65F, solar);
+        relief(-side * (edge - run * .19F), y + h - step * .59F, run * .38F, step * .33F, .69F,
+               accent);
+    }
     void grid(unsigned seed, int floors, float y, Color frame, Color accent, bool tower) const {
         if (!b.draw)
             return;
@@ -360,6 +401,12 @@ struct Facade {
             if (!tower && (f % 3 == 2 || f == floors - 1))
                 solid(0, v + 3.3F, width, .25F, .16F, .48F, frame);
         }
+        if (tower && width >= 22.F && !b.downtown) {
+            for (int i = 0; i + 2 < floors; i += 4)
+                shell(y + i * 3.6F, std::min(4, floors - i) * 3.6F, (i / 4 + seed) % 2 ? 1.F : -1.F,
+                      accent);
+            return;
+        }
         for (int s : {-1, 1}) {
             if (tower)
                 solid(s * (width * .5F - 1.F), y, 1.12F, height + .8F, .28F, .72F, frame);
@@ -371,6 +418,52 @@ struct Facade {
         }
     }
 };
+
+// A ceramic frame with stepped corners around a deep blue transit gallery.
+// The sunrise and the staggered skyline are separate courses of raised blocks.
+void transit_gallery(const Facade &f, float base, float height, bool sunrise) {
+    if (!f.b.draw)
+        return;
+    const float unit = height / 16.F;
+    const float w = f.width - 1.6F;
+    const float direction = sunrise ? -1.F : 1.F;
+    const Color light = sunrise ? amber : ice;
+    const float cx = direction * w * .18F;
+    f.relief(0, base, w, height, .52F, coal);
+    f.pane(0, base + unit, w - unit, height - 2 * unit, .54F,
+           sunrise ? Color{.61F, .18F, .27F} : Color{.09F, .52F, .62F}, {.08F, .12F, .31F});
+    auto lit = [&](float x, float y, float width, float h, float depth, Color c) {
+        f.relief(x, y, width, h, depth, c);
+        f.b.glow(f.at(x, y + h * .5F, depth + .02F), f.normal, width, h, c);
+    };
+    constexpr std::array widths{5, 7, 9, 11, 11, 11, 11, 11, 9, 7, 5};
+    for (int i = 0; i < int(widths.size()); ++i) {
+        const auto c = sunrise ? mix(vermilion, {1.F, .94F, .47F}, i * .1F)
+                               : mix({.09F, .47F, .98F}, foam, i * .1F);
+        lit(cx, base + (i + 2.5F) * unit, unit * widths[i], unit * (i < 5 ? .72F : 1.F), .60F, c);
+    }
+    for (int i = 0; i < 13; ++i) {
+        const float x = (i - 6) * w / 13.F;
+        const float h = unit * (2.F + (i * 7 % 5));
+        f.relief(x, base + unit, w / 13.F, h, .67F, i % 2 ? solar : iron);
+        f.relief(x, base + unit, w / 17.F, h * .67F, .71F, coal);
+    }
+    for (int i = 0; i < 3; ++i) {
+        const float width = w * (.29F - i * .055F);
+        lit(-direction * w * .22F, base + (8.F + 1.6F * i) * unit, width, .52F * unit, .63F,
+            i == 2 ? foam : light);
+    }
+    for (float s : {-1.F, 1.F}) {
+        f.relief(s * (w - unit) * .5F, base, unit, height, .76F, porcelain);
+        for (int i = 0; i < 3; ++i) {
+            const float x = s * (w * .5F - unit * (1.5F + i));
+            const float h = (4 - i) * unit;
+            f.relief(x, base, unit, h, .76F, porcelain);
+            f.relief(x, base + height - h, unit, h, .76F, porcelain);
+        }
+        f.relief(0, base + (s > 0 ? height - unit : 0), w - 8.F * unit, unit, .76F, porcelain);
+    }
+}
 
 // Round offices share the arcaded base. Recessed equipment floors create
 // solid landing rings for grapples at regular intervals up the building.
@@ -488,6 +581,8 @@ void building(Block &b, float x, float z, float w, float d, int floors, unsigned
         const Vec3 origin{x, 0, z};
         Facade face{b, origin + normal * (depth * .5F - inset), normal, a - 2 * inset};
         face.grid(seed + side * 61, floors, base, frame, accent, tower);
+        if (!tower && floors >= 3 && seed % 4 == unsigned(side))
+            transit_gallery(face, base + .3F, 9.6F, (seed & 8) != 0);
         if (beacon || (tower && seed % 7 == 1)) {
             const int steps = beacon ? 6 : 3;
             const float step = (roof - base - 6.5F) / steps;
@@ -1214,6 +1309,34 @@ void horizon(Block &b) {
 
 // A minimum enclosing box for frustum clipping, including towers, bridge
 // pylons and quay cranes that project beyond a street intersection.
+// Transform solid and visible geometry together before computing section
+// bounds. Include the inverse-transpose correction for sloped surfaces.
+void scale_downtown(Block &b, size_t begin, size_t lampBegin) {
+    constexpr float k = city_layout::scale;
+    const auto project = [](Vec3 &p) {
+        p.x *= city_layout::scale;
+        p.z *= city_layout::scale;
+    };
+    for (auto &p : b.shape.collisionVertices)
+        project(p);
+    if (!b.draw)
+        return;
+    for (size_t i = begin; i < b.draw->vertices.size(); ++i) {
+        auto &v = b.draw->vertices[i];
+        project(v.position);
+        if (v.normal.y != 0 && (v.normal.x != 0 || v.normal.z != 0)) {
+            v.normal.y *= k;
+            v.normal = normalized(v.normal);
+        }
+    }
+    for (size_t i = lampBegin; i < b.lights->size(); ++i) {
+        auto &lamp = (*b.lights)[i];
+        project(lamp.center);
+        if (lengthSquared(lamp.normal) > 0)
+            lamp.width *= k;
+    }
+}
+
 void finish(Block &b, Arena &arena, std::vector<Arena::Section> &sections, size_t begin, int ix,
             int iz) {
     if (!b.shape.collisionVertices.empty()) {
@@ -1252,10 +1375,10 @@ constexpr float row_grade(int iz) noexcept {
 }
 
 void ramp_z(Block &b, float x0, float x1, float z0, float z1, float yNorth, float ySouth,
-            float floorY, Color c) {
+            float floorY, Color c, bool stairs = false) {
     // SW -> SE -> NE -> NW always yields an upward normal when x0 < x1 and z0 < z1.
     const Vec3 sw{x0, ySouth, z1}, se{x1, ySouth, z1}, ne{x1, yNorth, z0}, nw{x0, yNorth, z0};
-    b.quad(sw, se, ne, nw, tint(c, .94F), c, true);
+    b.quad(sw, se, ne, nw, tint(c, .94F), c, true, !stairs);
     const Vec3 swf{x0, floorY, z1}, sef{x1, floorY, z1}, nef{x1, floorY, z0}, nwf{x0, floorY, z0};
     b.quad(nwf, swf, sw, nw, tint(stone, .82F), stone, true);
     b.quad(sef, nef, ne, se, tint(stone, .82F), stone, true);
@@ -1279,22 +1402,33 @@ void wallrun_strip(Block &b, Vec3 center, Vec3 normal, float span, Color accent)
 }
 
 #include "downtown_detail.inc"
+#include "headquarters.inc"
+
+// Deepest visual board on an exterior facade (beacon lettering, planters, market
+// awnings and transit galleries reach 0.80 m). The 0.40 m pilot body and its eye
+// stay outside every board when the collision face sits at this depth.
+constexpr float facadeSkin = .82F;
+// Interior linings and door jambs reach 0.39 m into a CQC room.
+constexpr float liningSkin = .40F;
+// Octagon ribs, sills and tier caps reach 0.59 m from each flat panel.
+constexpr float rotundaSkin = .62F;
+// Crown and roof-block trim reaches 0.42 m.
+constexpr float crownSkin = .45F;
 
 // Flush exterior collision planes keep wall-runs and upward grapple lines free of
 // protruding ledges, while all mullions, shop glazing and signs remain visual-only.
 void flush_tower(Block &b, float x, float z, float y, float w, float d, int floors, unsigned seed,
                  bool beacon) {
-    constexpr std::array accents{vermilion, amber, mint, Color{.13F, .49F, .8F},
-                                 Color{.92F, .38F, .19F}};
-    constexpr std::array walls{Color{.64F, .53F, .42F}, Color{.53F, .36F, .30F},
-                               Color{.66F, .71F, .70F}, Color{.35F, .45F, .53F},
-                               Color{.66F, .62F, .54F}};
+    constexpr std::array accents{ice, amber, mint, Color{.27F, .58F, 1.F}, vermilion};
+    constexpr std::array walls{porcelain, Color{.36F, .48F, .55F}, Color{.67F, .76F, .8F},
+                               Color{.79F, .59F, .39F}, chalk};
     const Color frame = beacon ? foam : walls[seed % walls.size()];
     const Color accent = beacon ? amber : accents[(seed / 11) % accents.size()];
     const float street = 5.2F;
     const float height = street + floors * 3.6F;
     const float roof = y + height;
-    b.box(x, y, z, w, height, d, floors >= 12 ? iron : frame, true);
+    b.box(x, y, z, w, height, d, floors >= 12 ? iron : frame);
+    b.hull(x, y, z, w + 2 * facadeSkin, height, d + 2 * facadeSkin);
 
     int side = 0;
     for (auto normal : {east, -east, north, -north}) {
@@ -1320,15 +1454,16 @@ void flush_tower(Block &b, float x, float z, float y, float w, float d, int floo
         if (b.draw)
             tower_front(face, bays, stride, height, accent, frame, seed + side, beacon);
         if (beacon && b.draw) {
-            face.pane(0, height - 6.2F, span * .64F, 4.2F, .08F, coal, coal);
-            lettering(b, face.at(0, height - 5.6F, .14F), normal, "CINDER", .56F, accent);
+            face.pane(0, height - 6.2F, span * .64F, 4.2F, .58F, coal, coal);
+            lettering(b, face.at(0, height - 5.6F, .61F), normal, "CINDER", .56F, accent);
         }
         ++side;
     }
     // Stepped-inward crown: convex silhouette never overhangs the lower wall.
     if (floors >= 12) {
         const float crownH = beacon ? 18.F : 7.F;
-        b.box(x, roof, z, w * .62F, crownH, d * .62F, glass, true);
+        b.box(x, roof, z, w * .62F, crownH, d * .62F, glass);
+        b.hull(x, roof, z, w * .62F + 2 * crownSkin, crownH, d * .62F + 2 * crownSkin);
         b.bulb({x, roof + crownH + 1.4F, z}, vermilion, 1.45F, 6.F, Block::Kind::beacon);
         if (beacon)
             for (float s : {-1.F, 1.F}) {
@@ -1337,7 +1472,9 @@ void flush_tower(Block &b, float x, float z, float y, float w, float d, int floo
                        Block::Kind::beacon);
             }
     } else {
-        b.box(x + w * .16F, roof, z + d * .15F, w * .28F, 2.8F, d * .28F, stone, true);
+        b.box(x + w * .16F, roof, z + d * .15F, w * .28F, 2.8F, d * .28F, stone);
+        b.hull(x + w * .16F, roof, z + d * .15F, w * .28F + 2 * crownSkin, 2.8F,
+               d * .28F + 2 * crownSkin);
     }
     if (b.draw)
         tower_roof(b, x, roof, z, w, d, floors, beacon, accent);
@@ -1354,7 +1491,10 @@ void octagon_tower(Block &b, float x, float z, float y, float radius, int floors
         const int count = tier == 2 ? remaining : std::min(6, remaining);
         remaining -= count;
         const float h = count * 3.6F;
-        b.drum({x, curY, z}, curR, h, {.20F, .40F, .50F}, true, sides);
+        // Collision radius places each flat panel's hull face rotundaSkin beyond its boards.
+        const float hullR = curR + rotundaSkin / std::cos(std::numbers::pi_v<float> / sides);
+        b.drum({x, curY, z}, curR, h, {.20F, .40F, .50F}, false, sides);
+        b.hull_drum({x, curY, z}, hullR, h, sides);
         if (b.draw) {
             constexpr float halfArc = std::numbers::pi_v<float> / sides;
             const float faceW = 2.F * curR * std::sin(halfArc);
@@ -1369,20 +1509,27 @@ void octagon_tower(Block &b, float x, float z, float y, float radius, int floors
                     b.panel(sill + up * .74F + face * .04F, face, faceW - 1.F, 2.5F, coal, glass);
                     const Vec3 edge = cross(face, up) * (faceW * .5F);
                     const auto rib = sill + face * .14F + up * .27F;
-                    b.bar(rib - edge, rib + edge, .36F, f ? stone : accent);
+                    b.bar(rib - edge, rib + edge, .36F, f ? solar : accent);
                     b.window(base + face * .12F + up * (f * 3.6F + 2.0F), face, faceW - 1.6F, 2.1F,
                              seed + tier * 97 + f * 251, n);
                 }
+                // Split ceramic ribs follow the stepped setbacks of the rotunda.
                 for (float s : {-1.F, 0.F, 1.F}) {
-                    const auto post = base + cross(face, up) * (s * (faceW * .5F - .26F)) +
-                                      face * .16F;
-                    b.bar(post, post + up * h, s ? .48F : .22F, s ? chalk : iron);
+                    const auto post =
+                        base + cross(face, up) * (s * (faceW * .5F - .26F)) + face * .16F;
+                    b.bar(post, post + up * h, s ? .48F : .22F, s ? porcelain : iron);
                 }
+                const auto cap = base + up * (h - .73F) + face * .23F;
+                const auto wing = cross(face, up) * (faceW * .47F);
+                b.bar(cap - wing, cap + wing, .68F, porcelain);
+                b.panel(cap + face * .36F - up * .11F, face, faceW * .71F, .22F, accent, accent);
+                b.glow(cap + face * .38F, face, faceW * .71F, .22F, accent);
             }
         }
         curY += h;
         if (remaining > 0) {
-            b.drum({x, curY, z}, curR, .45F, chalk, true, sides);
+            b.drum({x, curY, z}, curR, .45F, chalk, false, sides);
+            b.hull_drum({x, curY, z}, hullR, .45F, sides);
             curY += .45F;
             curR -= 2.2F;
         }
@@ -1411,26 +1558,70 @@ void cqc_hall(Block &b, float x, float z, float y, float w, float d, int stories
         const float off = (doorW + wing) * .5F;
         for (float s : {-1.F, 1.F}) {
             if (alongX)
-                b.box(x + s * off, y, fixed, wing, H, wallT, body, true);
+                b.box(x + s * off, y, fixed, wing, H, wallT, body);
             else
-                b.box(fixed, y, z + s * off, wallT, H, wing, body, true);
+                b.box(fixed, y, z + s * off, wallT, H, wing, body);
         }
         if (H > doorH + .15F) {
             if (alongX)
-                b.box(x, y + doorH, fixed, doorW, H - doorH, wallT, body, true);
+                b.box(x, y + doorH, fixed, doorW, H - doorH, wallT, body);
             else
-                b.box(fixed, y + doorH, z, wallT, H - doorH, doorW, body, true);
+                b.box(fixed, y + doorH, z, wallT, H - doorH, doorW, body);
+        }
+        // One collision slab per wing and lintel, from the inner lining boards to the
+        // outer facade boards. North and south walls also cover the corners.
+        {
+            const float out = alongX ? outward.z : outward.x;
+            const float thick = wallT + facadeSkin + liningSkin;
+            const float mid = fixed + out * (facadeSkin - liningSkin) * .5F;
+            const float extend = alongX ? facadeSkin : 0.F;
+            const float length = wing + extend;
+            const float centre = doorW * .5F + length * .5F;
+            for (float s : {-1.F, 1.F}) {
+                if (alongX)
+                    b.hull(x + s * centre, y, mid, length, H, thick);
+                else
+                    b.hull(mid, y, z + s * centre, thick, H, length);
+            }
+            if (H > doorH + .15F) {
+                if (alongX)
+                    b.hull(x, y + doorH, mid, doorW, H - doorH, thick);
+                else
+                    b.hull(mid, y + doorH, z, thick, H - doorH, doorW);
+            }
         }
         if (!b.draw)
             return;
-        const Vec3 faceCenter =
-            alongX ? Vec3{x, y, fixed + outward.z * (wallT * .5F)}
-                   : Vec3{fixed + outward.x * (wallT * .5F), y, z};
+        const Vec3 faceCenter = alongX ? Vec3{x, y, fixed + outward.z * (wallT * .5F)}
+                                       : Vec3{fixed + outward.x * (wallT * .5F), y, z};
         wallrun_strip(b, faceCenter + up * (doorH + .48F), outward, span - 1.2F, accent);
         Facade face{b, faceCenter, outward, span};
         hall_front(face, doorW, doorH, H, style, seed + (alongX ? 3 : 0));
         const Facade inside{b, faceCenter - outward * wallT, -outward, span};
         hall_lining(inside, doorW, doorH, H, style);
+        if (style.quarter == Quarter::exchange && !wideGate && span >= 24.F) {
+            if (outward.x * x > 0 && stories == 3 && z < 0) {
+                transit_gallery(face, 5.6F, H - 6.1F, true);
+                return;
+            }
+            const float h = H - 6.F;
+            face.relief(0, 5.56F, span, h, .37F, coal);
+            for (int i = 0; i < stories - 1; ++i) {
+                const float y0 = 5.56F + i * h / (stories - 1);
+                const float band = h / (stories - 1);
+                const int count = int(span / 4.F);
+                const float pitch = span / count;
+                for (int k = 0; k < count; ++k) {
+                    const float cx = (k + .5F) * pitch - span * .5F;
+                    face.pane(cx, y0 + .33F, pitch - .14F, band - .66F, .4F, {.055F, .105F, .18F},
+                              k % 3 ? glass : solar);
+                    b.window(face.at(cx, y0 + band * .5F, .42F), outward, pitch - .3F, band - 1.1F,
+                             seed + i, k);
+                }
+            }
+            face.shell(5.56F, h, z < 0 ? -1.F : 1.F, style.stripe);
+            return;
+        }
         for (int f = 1; f < stories; ++f) {
             const float fy = f * storyH + .9F;
             const int wins = std::max(2, int(span / 7.F));
@@ -1439,12 +1630,7 @@ void cqc_hall(Block &b, float x, float z, float y, float w, float d, int stories
                 const float wx = (k - (wins - 1) * .5F) * step;
                 if (fy < doorH && std::abs(wx) < (doorW + step) * .5F)
                     continue;
-                face.pane(wx, fy, step * .72F, 2.35F, .04F, coal, glass);
-                face.pane(wx, fy + .16F, step * .66F, 2.0F, .075F, glass, style.glazing);
-                face.relief(wx, fy - .18F, step * .77F, .25F, .31F, style.trim);
-                face.relief(wx, fy, .17F, 2.35F, .15F, iron);
-                b.window(face.at(wx, fy + 1.15F, .11F), outward, step * .66F, 2.0F,
-                         seed + f * 131, k);
+                hall_window(face, wx, fy, step, style, seed + f * 131, k);
             }
         }
     };
@@ -1475,7 +1661,7 @@ void cqc_hall(Block &b, float x, float z, float y, float w, float d, int stories
         const float rX = x + w * .5F - wallT - 1.85F;
         const float rZ0 = z - d * .5F + wallT + galD, rZ1 = z + d * .32F;
         b.quad({rX - 1.5F, y, rZ1}, {rX + 1.5F, y, rZ1}, {rX + 1.5F, galY, rZ0},
-               {rX - 1.5F, galY, rZ0}, stone, chalk, true);
+               {rX - 1.5F, galY, rZ0}, stone, chalk, true, false);
         b.quad({rX + 1.5F, y, rZ1}, {rX - 1.5F, y, rZ1}, {rX - 1.5F, galY - .32F, rZ0},
                {rX + 1.5F, galY - .32F, rZ0}, iron, iron, true);
 
@@ -1486,7 +1672,7 @@ void cqc_hall(Block &b, float x, float z, float y, float w, float d, int stories
         const float uX = x - w * .5F + wallT + 1.85F;
         const float roofTop = y + H;
         b.quad({uX - 1.5F, roofTop, rZ1}, {uX + 1.5F, roofTop, rZ1}, {uX + 1.5F, galY, rZ0},
-               {uX - 1.5F, galY, rZ0}, stone, chalk, true);
+               {uX - 1.5F, galY, rZ0}, stone, chalk, true, false);
         b.quad({uX + 1.5F, roofTop - .32F, rZ1}, {uX - 1.5F, roofTop - .32F, rZ1},
                {uX - 1.5F, galY, rZ0}, {uX + 1.5F, galY, rZ0}, iron, iron, true);
         if (b.draw) {
@@ -1551,7 +1737,7 @@ void downtown_viaduct(Block &b, float x, float z, float groundY, bool station) {
     b.box(x, deck - 1.4F, z, block, 1.4F, 10.F, stone, true);
     for (float side : {-1.F, 1.F}) {
         b.box(x, deck, z + 4.72F * side, block, 1.05F, .56F, iron, true);
-        b.glow({x, deck - .35F, z + 5.06F * side}, north * side, block, .28F, amber);
+        b.glow({x, deck - .35F, z + 5.06F * side}, north * side, block, .28F, ice);
     }
     for (int i : {-2, -1, 1, 2}) {
         const float at = x + i * 32.F;
@@ -1578,10 +1764,71 @@ void downtown_viaduct(Block &b, float x, float z, float groundY, bool station) {
 }
 } // namespace
 
+// Every exterior board must sit inside the collision hull, or a wall-running
+// pilot's body and eye pass through it. Builds each facade kit with visuals and
+// compares the deepest vertex below the roof line against the hull face.
+void Arena::check_facade_skins() {
+    constexpr float eps = .01F;
+    const auto escapes = [](const birch::DrawList &list, float cx, float cz, float halfW,
+                            float halfD, float top, float skin) {
+        for (const auto &v : list.vertices) {
+            const auto &p = v.position;
+            if (p.y > top - eps)
+                continue;
+            if (std::abs(p.x - cx) > halfW + skin + eps || std::abs(p.z - cz) > halfD + skin + eps)
+                return true;
+        }
+        return false;
+    };
+    for (unsigned seed = 0; seed < 30; ++seed)
+        for (bool beacon : {false, true}) {
+            birch::DrawList list;
+            Block b{&list};
+            b.downtown = true;
+            const int floors = beacon ? 26 : 11 + static_cast<int>(seed % 12);
+            flush_tower(b, 0, 0, 0, 42, 40, floors, seed, beacon);
+            if (escapes(list, 0, 0, 21, 20, 5.2F + floors * 3.6F, facadeSkin))
+                throw std::runtime_error("tower facade board outside its wall-run hull");
+        }
+    for (float x : {-182.F, 0.F, 182.F})
+        for (float z : {-344.F, -261.F, -44.F, 0.F, 43.F, 150.F, 300.F})
+            for (int stories : {2, 3})
+                for (bool bay : {false, true})
+                    for (unsigned seed = 0; seed < 6; ++seed) {
+                        birch::DrawList list;
+                        Block b{&list};
+                        b.downtown = true;
+                        cqc_hall(b, x, z, 0, 48, 36, stories, amber, seed * 7 + 3, bay);
+                        if (escapes(list, x, z, 24, 18, stories * 5.F, facadeSkin))
+                            throw std::runtime_error("CQC hall board outside its wall-run hull");
+                    }
+    {
+        birch::DrawList list;
+        Block b{&list};
+        b.downtown = true;
+        constexpr int sides = 8;
+        constexpr float radius = 18.5F, tier = 6 * 3.6F;
+        octagon_tower(b, 0, 0, 0, radius, 15, mint, 11);
+        const float halfArc = std::numbers::pi_v<float> / sides;
+        const float limit = radius * std::cos(halfArc) + rotundaSkin + eps;
+        for (const auto &v : list.vertices) {
+            if (v.position.y > tier - eps)
+                continue;
+            for (int n = 0; n < sides; ++n) {
+                const float a = 2.F * std::numbers::pi_v<float> * n / sides + halfArc;
+                if (v.position.x * std::cos(a) + v.position.z * std::sin(a) > limit)
+                    throw std::runtime_error("octagon board outside its wall-run hull");
+            }
+        }
+    }
+}
+
 float Arena::downtown_ground(float x, float z) noexcept {
+    x /= city_layout::scale;
+    z /= city_layout::scale;
     const int iz = std::clamp(int(std::floor((z + half) / block)), -2, 2);
     const int ix = std::clamp(int(std::lround(x / block)), -2, 2);
-    const float z0 = iz == -2 ? -downtownExtent : iz * block - half;
+    const float z0 = iz == -2 ? -artExtent : iz * block - half;
     float y = row_grade(iz);
     if (iz > -2) {
         const float dx = std::abs(x - ix * block);
@@ -1610,10 +1857,10 @@ float Arena::downtown_ground(float x, float z) noexcept {
         const float zc = 2.F * block;
         if (std::abs(z - zc) <= 13.F) {
             const float ax = std::abs(x);
-            if (ax <= 18.F || std::abs(ax - block) <= 13.F || std::abs(ax - 2.F * block) <= 13.F)
+            if (ax <= city_layout::bridgeHalf || std::abs(ax - block) <= 13.F || std::abs(ax - 2.F * block) <= 13.F)
                 return -6.F;
-            if (ax <= 34.F)
-                return std::lerp(-6.F, -10.F, (ax - 18.F) / 16.F);
+            if (ax <= city_layout::bridgeHalf + 16.F)
+                return std::lerp(-6.F, -10.F, (ax - city_layout::bridgeHalf) / 16.F);
             if (std::abs(ax - block) <= 29.F)
                 return std::lerp(-6.F, -10.F, (std::abs(ax - block) - 13.F) / 16.F);
             return -10.F;
@@ -1623,6 +1870,8 @@ float Arena::downtown_ground(float x, float z) noexcept {
 }
 
 float Arena::ground(float x, float z) const {
+    if (mountain_)
+        return mountain_height(x, z);
     if (downtown_)
         return downtown_ground(x, z);
     if (!basin_ || x >= quay)
@@ -1668,8 +1917,9 @@ void Arena::build_downtown(bool render) {
     if (render)
         geometry_.vertices.reserve(2800000);
     const auto mark = [&](float fx, float fz, float fw, float fd, Landmark kind) {
+        constexpr float k = city_layout::scale;
         if (render)
-            footprints_.push_back({fx, fz, fw, fd, kind});
+            footprints_.push_back({fx * k, fz * k, fw * k, fd * k, kind});
     };
     const auto cqc_lot = [&](Block &b, float cx, float cz, float cy, float cw, float cd,
                              int stories, Color accent, unsigned seed, bool titanBay = false) {
@@ -1687,11 +1937,12 @@ void Arena::build_downtown(bool render) {
             const auto begin = geometry_.vertices.size();
             Block b{render ? &geometry_ : nullptr, render ? &lamps_ : nullptr};
             b.downtown = true;
+            const auto lampBegin = lamps_.size();
             const float x = ix * block, z = iz * block;
-            const float x0 = ix == -2 ? -downtownExtent : x - half;
-            const float x1 = ix == 2 ? downtownExtent : x + half;
-            const float z0 = iz == -2 ? -downtownExtent : z - half;
-            const float z1 = iz == 2 ? downtownExtent : z + half;
+            const float x0 = ix == -2 ? -artExtent : x - half;
+            const float x1 = ix == 2 ? artExtent : x + half;
+            const float z0 = iz == -2 ? -artExtent : z - half;
+            const float z1 = iz == 2 ? artExtent : z + half;
             const float bw = x1 - x0, bd = z1 - z0;
             const float cx = (x0 + x1) * .5F, cz = (z0 + z1) * .5F;
             const float y = row_grade(iz);
@@ -1700,25 +1951,36 @@ void Arena::build_downtown(bool render) {
 
             // 1. Topographic floor, sunken cuts and inter-tier retaining cliffs/ramps.
             if (!ix && !iz) {
-                // Split-level center: +4 m outer terrace, -6 m Subway CQC trench, +6 m Station deck.
-                b.plane(cx, 4.F, (z0 - 16.F) * .5F, bw, -16.F - z0, asphalt, true);
-                b.plane(cx, 4.F, (16.F + z1) * .5F, bw, z1 - 16.F, asphalt, true);
+                // Split-level center: +4 m outer terrace (outside the +-46 x +-38 station
+                // footprint), -6 m Subway CQC trench, +6 m Station deck, and enclosed bidirectional
+                // stairwells.
+                b.plane(cx, 4.F, (z0 - 38.F) * .5F, bw, -38.F - z0, asphalt, true);
+                b.plane(cx, 4.F, (38.F + z1) * .5F, bw, z1 - 38.F, asphalt, true);
+                for (float sz : {-1.F, 1.F}) {
+                    b.plane((x0 - 46.F) * .5F, 4.F, sz * 27.F, -46.F - x0, 22.F, asphalt, true);
+                    b.plane((46.F + x1) * .5F, 4.F, sz * 27.F, x1 - 46.F, 22.F, asphalt, true);
+                }
                 b.plane(0, -6.F, 0, 92.F, 32.F, coal, true);
+                b.hull(0, -6.5F, 0, 96.F, .5F, 80.F);
                 ramp_x(b, x0, -46.F, -16.F, 16.F, 4.F, -6.F, -6.2F, asphalt);
                 ramp_x(b, 46.F, x1, -16.F, 16.F, -6.F, 4.F, -6.2F, asphalt);
                 for (float sz : {-1.F, 1.F}) {
-                    // Subway side walls (-6 m -> +4 m) with open stair portals at X = +-39.5 m.
+                    // Subway side walls (-6 m -> +4.9 m) with open stair portals at X = +-39.5 m.
                     const float wz = sz * 16.25F;
-                    b.box(0, -6.F, wz, 75.F, 10.F, .5F, stone, true);
+                    b.box(0, -6.F, wz, 75.F, 10.9F, .5F, stone, true);
                     for (float sx : {-1.F, 1.F}) {
                         b.box(sx * 58.5F, -6.F, wz, 34.F, 10.F, .5F, stone, true);
-                        // Unobstructed stairwell from -6 m Subway floor up to +6 m Station deck.
+                        // Enclosed stairwell shaft from -6 m Subway floor up to +6 m Station deck.
+                        for (float side : {-1.F, 1.F})
+                            b.box(sx * 39.5F + side * 2.25F, -6.F, sz * 25.F, .5F, 11.F, 18.F,
+                                  stone, true);
+                        b.box(sx * 39.5F, -6.F, sz * 34.25F, 4.5F, 11.F, .5F, stone, true);
                         if (sz < 0)
                             ramp_z(b, sx * 39.5F - 2.F, sx * 39.5F + 2.F, -34.F, -16.F, 6.F, -6.F,
-                                   -6.2F, chalk);
+                                   -6.2F, chalk, true);
                         else
                             ramp_z(b, sx * 39.5F - 2.F, sx * 39.5F + 2.F, 16.F, 34.F, -6.F, 6.F,
-                                   -6.2F, chalk);
+                                   -6.2F, chalk, true);
                     }
                     wallrun_strip(b, {0, -2.8F, sz * 16.F}, -north * sz, 70.F, mint);
                 }
@@ -1758,7 +2020,7 @@ void Arena::build_downtown(bool render) {
                 wallrun_strip(b, {cx, -7.4F, c1}, -north, bw - 4.F, mint);
                 mark(cx, z, bw, 26.F, Landmark::water);
 
-                const float bridgeHalf = !ix ? 18.F : 13.F;
+                const float bridgeHalf = !ix ? city_layout::bridgeHalf : 13.F;
                 b.box(x, -10.F, z, bridgeHalf * 2.F, 4.F, 26.6F, iron, true);
                 b.plane(x, -5.97F, z, bridgeHalf * 2.F - 1.F, 26.F, asphalt);
                 if (std::abs(ix) <= 1) {
@@ -1790,7 +2052,7 @@ void Arena::build_downtown(bool render) {
                 for (float s : {-1.F, 1.F}) {
                     const float sx = x + s * 48.F;
                     if (sx - 2.8F > x0 && sx + 2.8F < x1)
-                        ramp_z(b, sx - 2.8F, sx + 2.8F, z0, z0 + 14.F, yNorth, y, y, chalk);
+                        ramp_z(b, sx - 2.8F, sx + 2.8F, z0, z0 + 14.F, yNorth, y, y, chalk, true);
                 }
             }
 
@@ -1801,22 +2063,19 @@ void Arena::build_downtown(bool render) {
             const unsigned seed = hash((ix + 11) * 7853 + (iz + 9) * 193);
             if (iz == -2) {
                 if (!ix) {
-                    // Flag B: +20 m Citadel Acropolis Courtyard & Walk-In Bunker Halls.
+                    // B: keep the three ramp axes open to full-size walkers.
                     b.box(0, 16.F, -306.F, 128.F, 4.F, 112.F, stone, true);
-                    b.plane(0, 20.03F, -303.4F, 64.F, 56.F, tint(chalk, .92F));
                     ramp_x(b, -78.F, -64.F, z - 8.F, z + 8.F, 16.F, 20.F, 16.F, stone);
                     ramp_x(b, 64.F, 78.F, z - 8.F, z + 8.F, 20.F, 16.F, 16.F, stone);
                     ramp_z(b, -8.F, 8.F, -250.F, -236.F, 20.F, 16.F, 16.F, stone);
                     mark(0, -306.F, 128.F, 112.F, Landmark::park);
-
-                    cqc_lot(b, 0, -344.F, 20.F, 84.F, 22.F, 2, amber, seed + 1);
-                    for (float s : {-1.F, 1.F}) {
-                        cqc_lot(b, s * 47.F, z, 20.F, 22.F, 46.F, 2, s < 0 ? amber : mint,
-                                seed + (s > 0 ? 3 : 2));
-                        cqc_lot(b, s * 33.F, -261.F, 20.F, 34.F, 18.F, 2, s < 0 ? amber : mint,
-                                seed + (s > 0 ? 5 : 4));
-                        b.box(s * 11.F, 20.F, z + s * 9.F, 5.5F, 2.2F, 1.6F, iron, true);
-                    }
+                    headquarters(b);
+                    mark(0, city_layout::hq::center, 84.F, 22.F, Landmark::building);
+                    citadel_detail(b, z);
+                    citadel_landscape(b, z);
+                    for (float s : {-1.F, 1.F})
+                        for (float t : {-1.F, 1.F})
+                            mark(s * 40.F, z + t * 20.F, 30.F, 18.F, Landmark::building);
                 } else if (std::abs(ix) == 1) {
                     const float s = float(ix);
                     tower_lot(b, x + s * 44.F, -346.F, y, 42.F, 42.F, 18, seed + 7);
@@ -1859,7 +2118,8 @@ void Arena::build_downtown(bool render) {
                 mark(x, z, block, 10.F, Landmark::rail);
             } else if (iz == 0) {
                 if (!ix) {
-                    // Flag C: Covered Sky-Park Station CQC Wings (+6 m) & Overhead Canopy (+16.4 m).
+                    // Flag C: Covered Sky-Park Station CQC Wings (+6 m) & Overhead Canopy (+16.4
+                    // m).
                     for (float sz : {-1.F, 1.F}) {
                         cqc_lot(b, 0, sz * 27.F, 6.F, 68.F, 18.F, 2, mint,
                                 seed + (sz > 0 ? 73 : 79));
@@ -1931,23 +2191,18 @@ void Arena::build_downtown(bool render) {
                     cqc_lot(b, x - s * 36.F, z + 42.F, y, 48.F, 36.F, 2, accent, seed + 163);
                 }
             } else {
-                // South Foundry Basin (-6 m) & Storm-Canal Lockhouse (Flag D at 0, -6, +303.4).
+                // South Foundry Basin and the canal tower.
                 if (!ix) {
+                    // Keep both ends of the atrium open, and leave a service lane
+                    // between the two flanking annexes and the canal podium.
                     for (float s : {-1.F, 1.F}) {
-                        cqc_lot(b, s * 40.F, z - 41.F, y, 46.F, 26.F, 2, s < 0 ? amber : mint,
+                        cqc_lot(b, s * 41.F, z + 59.F, y, 38.F, 25.F, 2, s < 0 ? amber : mint,
                                 seed + (s > 0 ? 167 : 173));
                         for (int k = 0; k < 2; ++k)
-                            container(b, s * 52.F, y + k * 2.65F, z + 44.F, seed + k + int(s + 3));
+                            container(b, s * (28.F + 17.F * k), y, z - 44.F, seed + k + int(s + 3));
                     }
-                    cqc_lot(b, 0, z + 44.F, y, 76.F, 28.F, 2, mint, seed + 179, true);
-                    // Overhead Lockhouse Gantry Canopy (+4 m) sheltering Flag D!
-                    b.box(0, 3.6F, z, 28.F, .55F, 24.F, iron, true);
-                    for (float sx : {-12.F, 12.F})
-                        for (float sz : {-10.F, 10.F})
-                            b.box(sx, y, z + sz, .95F, 9.6F, .95F, coal, true);
-                    for (float sx : {-8.F, 8.F})
-                        b.box(sx, y, z, 1.4F, 2.0F, 5.2F, stone, true);
-                    b.bulb({0, 3.0F, z}, amber, 1.6F, 22.F);
+                    canal_tower(b, z);
+                    mark(0, z, 96.F, 72.F, Landmark::building);
                 } else if (std::abs(ix) == 1) {
                     const float s = float(ix);
                     cqc_lot(b, x - s * 36.F, z - 42.F, y, 50.F, 32.F, 2, accent, seed + 181, true);
@@ -1973,13 +2228,33 @@ void Arena::build_downtown(bool render) {
                     lock_detail(b, x, z, x0, x1, ix == 0);
                 if (!ix && !iz)
                     station_detail(b);
-                if (!ix && iz == -2)
-                    citadel_detail(b, z);
                 if (iz != 2 && (ix || iz == 1 || iz == -1))
                     avenue_trees(b, x, y, z, seed);
             }
+            // Fill out the outer blocks beyond the compressed road grid.
+            // Keep the avenues, retaining ramps and canal clear at the edges.
+            for (float side : {-1.F, 1.F}) {
+                if (std::abs(ix) == 2)
+                    tower_lot(b, ix * 212.F, z + side * 42.F, y, 48.F, 36.F,
+                              7 + int(seed % 8), seed + (side > 0 ? 211 : 223));
+                if (std::abs(iz) == 2)
+                    tower_lot(b, x + side * 41.F, iz * 212.F, y, 44.F, 46.F,
+                              6 + int(seed % 7), seed + (side > 0 ? 227 : 229));
+            }
+            if (std::abs(ix) == 2 && std::abs(iz) == 2)
+                tower_lot(b, ix * 212.F, iz * 212.F, y, 52.F, 52.F, 18, seed + 233);
+            scale_downtown(b, begin, lampBegin);
             finish(b, *this, sections_, begin, ix, iz);
         }
+    // Transparent glazing has its own upload range. Build the collision
+    // panes on the host too, using the same horizontal scale as the tower.
+    {
+        const auto begin = geometry_.vertices.size();
+        Block windows{render ? &geometry_ : nullptr};
+        headquarters_glass(windows);
+        scale_downtown(windows, begin, lamps_.size());
+        finish(windows, *this, sections_, begin, 7, -2);
+    }
     if (!render)
         return;
     // Continue the skyline well beyond the flight boundary, matching each row's terrace height.
@@ -1989,12 +2264,13 @@ void Arena::build_downtown(bool render) {
                 continue;
             const auto begin = geometry_.vertices.size();
             Block b{&geometry_, &lamps_};
-            const float x = ix * block, z = iz * block;
+            constexpr float span = downtownExtent / 2.5F;
+            const float x = ix * span, z = iz * span;
             const float base = row_grade(std::clamp(iz, -2, 2)) - .10F;
             b.floorY = base - .5F;
-            b.plane(x, base, z, block, block, asphalt);
-            b.plane(x, base + .02F, z, block, 16, coal);
-            b.plane(x, base + .03F, z, 16, block, coal);
+            b.plane(x, base, z, span, span, asphalt);
+            b.plane(x, base + .02F, z, span, 16, coal);
+            b.plane(x, base + .03F, z, 16, span, coal);
             for (float side : {-1.F, 1.F})
                 for (float sign : {-1.F, 1.F}) {
                     const auto seed = hash(277 * (ix + 10) + 19 * (iz + 7) + int(side * 7 + sign));

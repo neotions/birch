@@ -59,6 +59,8 @@ void verify_restart(Game &game) {
 void pilot_rack(Arena &arena) {
     for (int i = 0; i < pilotSlots; ++i) {
         Game game(arena, Chassis::pilot);
+        // Test even the longest reload without live defenders killing the stationary pilot.
+        game.start_gauntlet();
         require(game.player().selected == 0 && game.player().firstPerson, "pilot default");
         game.step({.weapon = i});
         for (int t = 0; t < pilot_gun(i).equip; ++t)
@@ -102,9 +104,11 @@ void pilot_rack(Arena &arena) {
     for (auto chassis :
          {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::aircraft, Chassis::pilot}) {
         Game zoom(arena, chassis);
-        for (bool cockpit : {false, true}) {
-            if (cockpit)
+        for (bool toggle : {false, true}) {
+            if (toggle)
                 zoom.step({.toggleCamera = true});
+            require(zoom.player().firstPerson == (!is_aircraft(chassis) || toggle),
+                    "camera mode after toggle");
             const auto before = zoom.camera().fov_deg;
             for (int n = 0; n < 30; ++n)
                 zoom.step({.focus = true});
@@ -264,7 +268,24 @@ void walker_feedback(Arena &arena) {
         require(game.player().walker_shot_age() == -1 && game.bursts().empty(),
                 "stale walker feedback after restart");
     }
-    std::cout << "PASS ground Titan shot stages, Longbow, terrain and restart\n";
+    Game lynx(arena, Chassis::lynx);
+    constexpr float halfRad = std::numbers::pi_v<float> / 360.F;
+    constexpr int settleTicks = 60; // Allow the focus animation to reach its endpoint.
+    for (float fov : {73.F, 90.F}) {
+        lynx.viewFov = fov;
+        for (int optic : {0, 1}) {
+            lynx.step({.focus = true, .weapon = optic});
+            for (int t = 0; t < settleTicks; ++t)
+                lynx.step({.focus = true});
+            const float zoom = std::tan(lynx.viewFov * halfRad) /
+                               std::tan(lynx.camera().fov_deg * halfRad);
+            require(std::abs(zoom - (optic ? 12.F : 3.F)) < .01F, "Lynx magnification");
+        }
+        for (int t = 0; t < settleTicks; ++t)
+            lynx.step({});
+        require(std::abs(lynx.camera().fov_deg - lynx.viewFov) < .01F, "Lynx zoom release");
+    }
+    std::cout << "PASS ground Titan shot stages, Longbow, Lynx 3x/12x optics, terrain and restart\n";
 }
 void titan_armor_checks(Arena &arena) {
     for (int slot = 0; slot < pilotSlots; ++slot) {
@@ -523,9 +544,9 @@ void motion(Arena &arena) {
         require(std::abs(std::hypot(strafe.velocity.x, strafe.velocity.z) - frame(chassis).speed) <
                     .05F,
                 "sprint did not release");
-        for (bool fp : {false, true}) {
+        for (bool toggle : {false, true}) {
             game.restart(chassis);
-            game.step({.toggleCamera = fp});
+            game.step({.toggleCamera = toggle});
             auto target = game.defenders().front().id;
             for (int t = 0; t < 14; ++t)
                 game.step(aim(game, target_point(game.defenders().front())));
@@ -541,7 +562,7 @@ void motion(Arena &arena) {
                         length(game.tracers().front().segment().second -
                                game.tracers().front().to) < .001F,
                     "hit feedback missed contact tick");
-            require(game.sounds().hit && game.player().firstPerson == fp,
+            require(game.sounds().hit && game.player().firstPerson,
                     "reticle missed initial defender");
             const auto hit = std::ranges::find(game.defenders(), target, &Defender::id);
             require(hit == game.defenders().end() || hit->health < hit->maxHealth,
@@ -554,22 +575,39 @@ void motion(Arena &arena) {
             }
         }
         std::cout << "PASS " << frame(chassis).name
-                  << " motion, planted footfall, both reticles and three abilities\n";
+                  << " motion, planted footfall, locked cockpit reticle and three abilities\n";
     }
 }
 void ai_checks(Arena &arena) {
     Game game(arena, Chassis::pilot);
+    const auto arcOpacity = [&] {
+        auto camera = game.camera();
+        birch::DrawList scene, alpha, ui, gun;
+        draw_game(game, camera, scene, alpha, ui, gun, 1280, 720);
+        float opacity = 0.F;
+        for (const auto &v : ui.vertices)
+            if (v.color.r == 1.F && v.color.g == .12F && v.color.b == .06F)
+                opacity = std::max(opacity, v.color.a);
+        return opacity;
+    };
     bool incoming = false, hurt = false, charge = false, recovery = false, reposition = false,
          occluded = false;
     std::array<bool, 4> routed{};
+    std::array<int, 4> rifleReady{};
+    bool repeatedBurst = false;
     bool regained = false;
     int releases = 0;
     for (int t = 0; t < 7200 && game.phase() == Phase::active; ++t) {
         const auto before = game.defenders();
         const auto shots = game.projectiles();
-        game.step({});
+        // Dodge the opening bursts so the defenders have time to reposition,
+        // then stop and let them finish the pilot.
+        game.step({.right = t < 360 ? (t % 80 < 40 ? 1.F : -1.F) : 0.F});
         incoming |= game.sounds().incoming;
-        hurt |= game.sounds().hurt;
+        if (!hurt && game.sounds().hurt) {
+            require(game.player().armor > 0 && arcOpacity() > 0.F, "missing live pilot damage arc");
+            hurt = true;
+        }
         for (const auto &u : game.defenders()) {
             const auto &old = *std::ranges::find(before, u.id, &Defender::id);
             const Vec3 eye = old.feet + Vec3{0, old.height * .74F, 0},
@@ -588,6 +626,15 @@ void ai_checks(Arena &arena) {
                     continue;
                 require(!blocked && !arena.physics().raycast(eye, old.lockedAim - eye),
                         "hostile shot released through cover");
+                if (u.unit == Unit::rifleman) {
+                    require(shot.weapon == WeaponId::gruntServiceRifle && shot.damage == 10.F,
+                            "rifleman service rifle damage");
+                    if (old.salvo == 3) {
+                        require(t >= rifleReady[slot], "rifleman repeated a burst too early");
+                        repeatedBurst |= rifleReady[slot] > 0;
+                        rifleReady[slot] = t + 120;
+                    }
+                }
                 ++releases;
                 regained |= routed[slot];
             }
@@ -598,9 +645,15 @@ void ai_checks(Arena &arena) {
             }
         }
     }
-    require(regained && releases > 3 && incoming && hurt && charge && recovery && reposition &&
-                occluded && game.phase() == Phase::defeat,
-            "defender LOS, maneuver, volley, recovery or defeat");
+    require(occluded && regained, "defender failed to regain line of sight");
+    require(repeatedBurst && releases > 3 && incoming && hurt, "defender rifle bursts or damage");
+    require(charge && recovery && reposition, "defender charge, recovery or reposition");
+    require(game.phase() == Phase::defeat, "defenders failed to finish a stationary pilot");
+    const int finish = game.tick();
+    require(arcOpacity() == 1.F, "missing fatal pilot damage arc");
+    for (int i = 0; i < DamageBearing::lifetime; ++i)
+        game.step({});
+    require(game.tick() == finish && arcOpacity() == 0.F, "pilot arc or clock after defeat");
     std::cout << releases
               << " unobstructed releases; PASS actual occluded movement, Titan "
                  "charge/recovery/reposition, hostile damage and defeat ("
@@ -782,7 +835,11 @@ Input combat_replay_input(const Game &game, const Arena &arena) {
         goal = closest->feet;
     }
     if (!target) {
-        auto next = arena.next_waypoint(p.feet, goal);
+        // A strafing pilot can land on a machine bed above the floor navigation
+        // graph. Walk off it toward the gate before following ground waypoints.
+        const bool aboveCover = p.chassis == Chassis::pilot && p.feet.y > 1.F &&
+                                game.defenders().empty();
+        const auto next = aboveCover ? goal : arena.next_waypoint(p.feet, goal);
         auto dir = normalized(Vec3{next.x - p.feet.x, 0, next.z - p.feet.z});
         in.yawDelta =
             std::clamp(std::remainder(p.yaw - std::atan2(dir.x, -dir.z), 6.2831853F), -.06F, .06F);
@@ -1214,7 +1271,7 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     const auto &runner = clients[4]->view;
     require(jumper.player().jetTicks && jumper.player().feet.y > 2.5F &&
                 jumper.player().feet.y < 4.F && jumper.camera().fov_deg < 46 &&
-                !runner.player().firstPerson && runner.player().jetTicks &&
+                runner.player().firstPerson && runner.player().jetTicks &&
                 runner.player().velocity.z < -10,
             "network jets, pilot air boost or zoom");
     capture(jumper, "jets.bmp");
@@ -1417,11 +1474,14 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     require(victim.armor <= 0 && victim.points == 0 && view.player().points == 15 &&
                 view.player().awards.front().points == 5 && view.kills() == 1,
             "player elimination, duplicate credit or NPC count");
+    check_damage_arc(clients[1]->view);
+    capture(clients[1]->view, "pilot-fatal-incoming.bmp");
     capture(view, "player-score.bmp");
     clients[1]->send({.restart = true});
     for (int i = 0; i < 12; ++i)
         step();
     require(victim.armor > 0 && view.player().points == 15, "player respawn or duplicate kill");
+    require(!victim.incoming.front().tick, "pilot damage arc survived respawn");
     auto grapple = aim(view, view.player().feet + Vec3{0, -.2F, -17});
     grapple.grapple = true;
     first.send(grapple);
@@ -1497,13 +1557,15 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 "Basin pilot sight did not settle after equip");
         capture(view, sights[slot]);
     }
-    first.send({.focus = true, .toggleCamera = true});
-    for (int t = 0; t < 8; ++t)
+    const float aimedFov = view.camera().fov_deg;
+    for (int t = 0; t < 8; ++t) {
+        first.send({.focus = true, .toggleCamera = t == 0});
         step();
-    require(!view.player().firstPerson && view.player().pilot_ads() == 0.F &&
-                view.camera().fov_deg > 60.F && view.camera().fov_deg < view.viewFov,
-            "Basin third person inherited the pilot optic");
-    std::cout << "PASS network pilot ADS, four equipped sights and third-person zoom\n";
+    }
+    require(view.player().firstPerson && view.player().pilot_ads() == 1.F &&
+                std::abs(view.camera().fov_deg - aimedFov) < .01F,
+            "camera toggle disrupted the pilot optic");
+    std::cout << "PASS network pilot ADS, four equipped sights and first-person lock\n";
     const auto pad = view.player().feet;
     for (int t = 0; t < 110; ++t) {
         first.send({.jump = t == 0 || t == 24});
@@ -1737,6 +1799,11 @@ bool run_game_checks() {
     require(approx(pilot_weapon_damage(WeaponId::heavyAr, 33.4F, 50.F), 33.4F) &&
                 approx(pilot_weapon_damage(WeaponId::heavyAr, 33.4F, 50.1F), 25.F),
             "Heavy AR falloff");
+    require(pilot_gun(lightARSlot).shot.id == WeaponId::lightAr &&
+                weapon_name(WeaponId::lightAr) == "Light AR" &&
+                approx(pilot_weapon_damage(WeaponId::lightAr, 20.F, 35.F), 20.F) &&
+                approx(pilot_weapon_damage(WeaponId::lightAr, 20.F, 35.1F), 16.7F),
+            "Light AR registration and falloff");
 
     Arena rangeArena(Arena::Layout::range);
     Game range(rangeArena, Chassis::pilot);
@@ -1769,7 +1836,8 @@ bool run_game_checks() {
                 "firing range targets never move");
     // Deploy into every Titan chassis in Firing Range and confirm it works.
     for (auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx,
-                         Chassis::aircraft, Chassis::goliath, Chassis::pilot}) {
+                         Chassis::ares, Chassis::ion, Chassis::aircraft, Chassis::goliath,
+                         Chassis::pilot}) {
         range.deploy(chassis);
         range.step({});
         require(range.player().chassis == chassis && range.player().armor > 0.F,
@@ -1791,6 +1859,22 @@ bool run_game_checks() {
         range.step({});
     require(range.player().hits.ticks[0] > 0 && approx(range.player().hits.damages[0], 25.F),
             "firing range records exact shot damage next to hit marker");
+
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = heavyARSlot});
+    while (range.player().equipTicks)
+        range.step({});
+    int heavyShots = 0;
+    for (int t = 0; t <= 219; ++t) {
+        range.step({.fire = true});
+        if (range.sounds().primary) {
+            require(t == std::lround(heavyShots * 3600.0 / 378.0), "Heavy AR shot timing");
+            ++heavyShots;
+        }
+    }
+    require(heavyShots == 24 && !range.player().ammo && range.player().reloadTicks == 92,
+            "Heavy AR magazine or reload");
+    std::cout << "PASS Heavy AR 378 RPM, 24 rounds and 92-tick reload\n";
 
     // Semi-auto trigger checks: Pistol (no trigger-finger limit), DMR (resistant), Sniper.
     for (int slot : {pistolSlot, 4, 2}) {

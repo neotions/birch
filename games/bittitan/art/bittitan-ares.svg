@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 256" width="4000" height="1024">
+  <title>Bit Titans</title>
+  <!-- Three-quarter view of the heavy walker in visuals.cpp, with the gun arm closest to us. -->
+  <defs>
+    <g id="tread">
+      <path fill="#101726" d="M0 0 35-18 94-8V25L59 43 0 33Z"/>
+      <path fill="#8f2424" d="M4 3 36-14 90-5V16L58 32 4 23Z"/>
+      <path fill="#ff7040" d="M4 3 36-14 90-5 58 12Z"/>
+      <path fill="#f64924" d="M4 3 58 12V32L4 23Z"/>
+      <path fill="#ffc477" d="M4 3 58 12 53 14 4 6Z"/>
+      <path fill="#ba251b" d="M4 18 58 27V32L4 23Z"/>
+      <path fill="#3e5062" d="M4 26 58 35V38L4 29Z"/>
+      <path fill="#222e42" d="M61 34 90 19V23L61 38Z"/>
+    </g>
+    <g id="knee">
+      <path fill="#101726" d="M0 0 23-12 71-4V27L48 39 0 31Z"/>
+      <path fill="#8f2024" d="M4 3 24-8 67-1V24L47 35 4 28Z"/>
+      <path fill="#ff703d" d="M4 3 24-8 67-1 47 10Z"/>
+      <path fill="#e83c1c" d="M4 3 47 10V35L4 28Z"/>
+      <path fill="#ffb461" d="M4 3 47 10V13L4 6Z"/>
+      <path fill="#b5231c" d="M4 23 47 30V35L4 28Z"/>
+    </g>
+    <g id="louvre">
+      <path fill="#516576" d="M0 0 20 3V9L0 6Z"/>
+      <path fill="#bdd4d6" d="M0 0 20 3V5L0 2Z"/>
+    </g>
+    <g id="bore">
+      <path fill="#101726" d="M0 0 6-3 23 0V17L17 20 0 17Z"/>
+      <path fill="#506274" d="M2 2 7 0 21 2V15L16 18 2 16Z"/>
+      <path fill="#dde9e6" d="M2 2 7 0 21 2 16 5Z"/>
+      <path fill="#a6b8bc" d="M2 2 16 5V18L2 16Z"/>
+      <path fill="#0c1422" d="M5 6 13 7V15L5 13Z"/>
+    </g>
+  </defs>
+
+  <g id="ares">
+    <!-- The planted feet are staggered so the two treads stay separate at icon size. -->
+    <use xlink:href="#tread" x="8" y="190"/>
+    <use xlink:href="#tread" x="126" y="208"/>
+    <path fill="#101726" d="M37 141 139 118 201 132 176 184 198 212 170 226 139 221 123 184 97 179 69 206 37 201 32 184Z"/>
+    <path fill="#566979" d="M40 178 84 185 66 202 40 198 36 185Z"/>
+    <path fill="#a2b5ba" d="M37 185 64 190 66 202 40 198Z"/>
+    <path fill="#344253" d="M136 181 171 185 192 211 170 222 143 217Z"/>
+    <path fill="#899dac" d="M136 187 162 191 170 222 143 217Z"/>
+    <path fill="#e0ebea" d="M137 192 143 193 149 218 143 217Z"/>
+    <use xlink:href="#knee" x="27" y="150"/>
+    <use xlink:href="#knee" x="132" y="165"/>
+
+    <!-- Claw and torso -->
+    <path fill="#101726" d="M23 86 182 94 167 168 117 184 51 169V152L31 163 8 159V125L19 119Z"/>
+    <path fill="#536374" d="M20 102 41 106 28 132 15 129Z"/>
+    <path fill="#a2b6ba" d="M21 108 33 110 24 127 15 129Z"/>
+    <path fill="#c02c1e" d="M12 128 32 131V151L12 148Z"/>
+    <path fill="#ff6733" d="M12 128 24 122 39 125 32 133 12 130Z"/>
+    <path fill="#445062" d="M12 151 18 152V157L12 156ZM23 153 29 154V159L23 158Z"/>
+    <path fill="#b3211b" d="M34 89 139 106V163L34 146Z"/>
+    <path fill="#f14522" d="M68 108 115 116V152L68 145Z"/>
+    <path fill="#101726" d="M33 99 67 105V147L33 142ZM101 111 135 117V159L101 153Z"/>
+    <use xlink:href="#louvre" x="40" y="109"/>
+    <use xlink:href="#louvre" x="40" y="119"/>
+    <use xlink:href="#louvre" x="40" y="129"/>
+    <use xlink:href="#louvre" x="108" y="120"/>
+    <use xlink:href="#louvre" x="108" y="130"/>
+    <use xlink:href="#louvre" x="108" y="140"/>
+
+    <!-- Shoulder caps, cowl and recessed amber sight -->
+    <path fill="#101726" d="M4 34 59 6 111 14V21L146 27 160 20 186 24 194 20 244 28V48L240 50V113L188 140 130 130V121L40 106V101L4 95Z"/>
+    <path fill="#45566c" d="M141 35 161 24 188 29 165 42Z"/>
+    <path fill="#b9291d" d="M9 44 60 52V100L9 91Z"/>
+    <path fill="#f44220" d="M9 50 49 57V90L9 83Z"/>
+    <path fill="#ff9120" d="M8 71 36 76V89L8 84Z"/>
+    <path fill="#ffec72" d="M8 72 36 77V85L8 80Z"/>
+    <path fill="#899eac" d="M8 36 59 10 107 18V30L54 57 8 49Z"/>
+    <path fill="#e1eeeb" d="M8 36 59 10 107 18 54 44Z"/>
+    <path fill="#fffdf2" d="M8 36 59 10 65 11 17 36 54 42V45L8 38Z"/>
+    <path fill="#354559" d="M54 44 107 18V30L54 57Z"/>
+    <path fill="#101726" d="M37 50 99 19 203 36 205 84 128 132 37 116Z"/>
+    <path fill="#ff6936" d="M41 53 100 23 193 38 133 68Z"/>
+    <path fill="#ff9f50" d="M41 53 100 23 108 24 53 52 133 65V69Z"/>
+    <path fill="#ed341a" d="M41 53 133 68V80L41 65Z"/>
+    <path fill="#8e1f26" d="M133 68 193 38V50L133 80Z"/>
+    <path fill="#293749" d="M44 97 124 110V126L44 113Z"/>
+    <path fill="#3c5060" d="M44 97 52 98V114L44 113Z"/>
+    <path fill="#ff8015" d="M45 72 124 85V104L45 91Z"/>
+    <path fill="#ffd329" d="M45 72 124 85V99L45 86Z"/>
+    <path fill="#ffffab" d="M45 72 124 85V94L45 81Z"/>
+    <path fill="#ffffea" d="M57 74 76 77 67 90 48 87ZM81 78 87 79 78 92 72 91Z"/>
+    <path fill="#101726" d="M128 54 194 20 244 28V48L240 50V108L181 138 128 129Z"/>
+    <path fill="#8c1d23" d="M133 70 236 46V105L181 133 133 125Z"/>
+    <path fill="#b72c22" d="M181 75 236 47V58L181 86Z"/>
+    <path fill="#ec391d" d="M133 70 181 78V133L133 125Z"/>
+    <path fill="#ff6632" d="M133 70 138 71V125L133 125Z"/>
+    <path fill="#b0211a" d="M133 113 181 121V133L133 125Z"/>
+    <path fill="#ff8816" d="M141 93 175 99V112L141 106Z"/>
+    <path fill="#ffef74" d="M141 94 175 100V108L141 102Z"/>
+    <path fill="#465c71" d="M132 57 194 25 240 32V45L181 75 132 67Z"/>
+    <path fill="#92a8b6" d="M132 57 181 65V75L132 67Z"/>
+    <path fill="#d6e5e7" d="M132 57 194 25 240 32 181 65Z"/>
+    <path fill="#fffef2" d="M132 57 194 25 201 26 146 55 181 61V65Z"/>
+    <path fill="#ffad68" d="M190 91 198 74 204 71 196 88ZM201 85 209 68 215 65 207 82Z"/>
+
+    <!-- Belt box and exposed brass links -->
+    <path fill="#101726" d="M172 111 215 89 252 95V159L214 179 172 172Z"/>
+    <path fill="#8c1d23" d="M177 114 216 94 247 99V156L213 174 177 168Z"/>
+    <path fill="#ff6330" d="M177 114 216 94 247 99 213 120Z"/>
+    <path fill="#ffc271" d="M177 114 216 94 225 95 186 116Z"/>
+    <path fill="#df351a" d="M177 114 213 120V174L177 168Z"/>
+    <path fill="#101726" d="M123 113 153 108 193 114V164L176 173 123 164Z"/>
+    <path fill="#516375" d="M132 120 155 111 187 117 169 126Z"/>
+    <path fill="#2e3b4f" d="M168 126 188 117V161L168 171Z"/>
+    <path fill="#ff8f17" d="M175 114 206 119V139L175 134Z"/>
+    <path fill="#ffda49" d="M175 114 206 119V132L175 127Z"/>
+    <path fill="#75201d" d="M182 115 185 116V136L182 135ZM190 116 193 117V137L190 136ZM198 118 201 118V138L198 138Z"/>
+
+    <!-- Foreshortened six-barrel rotor -->
+    <path fill="#101726" d="M68 138 125 109 181 118V173L126 202 68 192Z"/>
+    <path fill="#96aab6" d="M85 137 133 113 147 115 98 141ZM106 140 154 116 168 118 119 144Z"/>
+    <path fill="#45576c" d="M98 140 147 115V123L98 148ZM119 143 168 118V126L119 151Z"/>
+    <path fill="#8f2026" d="M100 125 112 119 170 128V178L158 184 100 176Z"/>
+    <path fill="#fc5024" d="M100 125 112 119 170 128 158 134Z"/>
+    <path fill="#101726" d="M100 125 158 134V185L100 176Z"/>
+    <path fill="#adbec5" d="M84 138 104 128 117 130 97 140ZM104 141 124 131 137 133 117 143ZM117 158 144 144 156 146 129 160Z"/>
+    <path fill="#637587" d="M97 140 117 130V141L97 151ZM117 143 137 133V144L117 154Z"/>
+    <path fill="#657b8b" d="M129 160 156 146V159L129 173Z"/>
+    <path fill="#344659" d="M122 186 148 173V162L122 175Z"/>
+    <path fill="#101726" d="M62 135 72 130 135 141V200L125 206 62 195Z"/>
+    <path fill="#465a70" d="M66 138 73 134 131 144 124 148Z"/>
+    <path fill="#2a374b" d="M66 138 124 148V201L66 191Z"/>
+    <use xlink:href="#bore" x="78" y="140"/>
+    <use xlink:href="#bore" x="97" y="143"/>
+    <use xlink:href="#bore" x="68" y="155"/>
+    <use xlink:href="#bore" x="107" y="161"/>
+    <use xlink:href="#bore" x="78" y="172"/>
+    <use xlink:href="#bore" x="97" y="175"/>
+  </g>
+
+  <!-- Custom lettering with the sight set into the A. -->
+  <defs>
+    <path id="bit" fill-rule="evenodd" d="
+      M0 0H74L89 15V47L80 55 91 64V96L75 112H0Z
+      M32 23V44H57V23Z M32 66V89H59V66Z
+      M100 0H133V104L125 112H100Z
+      M142 0H240L226 28H204V112H171V28H142Z"/>
+    <path id="titan" fill-rule="evenodd" d="
+      M249 0H333V28H304V112H271V28H235Z
+      M342 0H375V104L367 112H342Z
+      M384 0H477L463 28H446V112H413V28H384Z
+      M473 112V27L487 0H552L570 19V112H537V85H506V112Z
+      M506 27V60H537V27Z
+      M580 112V0H612L647 55V0H679V112H648L612 58V112Z"/>
+    <linearGradient id="enamel" x2="0" y2="1">
+      <stop stop-color="#ffb05c"/>
+      <stop offset=".035" stop-color="#ffb05c"/>
+      <stop offset=".035" stop-color="#ff602c"/>
+      <stop offset=".55" stop-color="#ff602c"/>
+      <stop offset=".55" stop-color="#f2421e"/>
+      <stop offset="1" stop-color="#eb3017"/>
+    </linearGradient>
+    <linearGradient id="alloy" x2="0" y2="1">
+      <stop stop-color="#fffef4"/>
+      <stop offset=".55" stop-color="#fffef4"/>
+      <stop offset=".55" stop-color="#e1ebeb"/>
+      <stop offset="1" stop-color="#c6d6dc"/>
+    </linearGradient>
+  </defs>
+  <g id="wordmark" transform="translate(306 65) skewX(-9)">
+    <path fill="#101726" d="M-9-9H688V131H643L621 98V131H528V104H515V131H464V47H455V131H404V47H384V118L371 131H333V47H313V131H262V47H213V131H162V47H142V118L129 131H91V120L79 131H-9Z"/>
+    <use xlink:href="#bit" y="6" fill="#982121"/>
+    <use xlink:href="#titan" y="6" fill="#73899b"/>
+    <use xlink:href="#bit" fill="url(#enamel)"/>
+    <use xlink:href="#titan" fill="url(#alloy)"/>
+    <path fill="#ff9414" d="M506 40H537V53H506Z"/>
+    <path fill="#ffe04b" d="M506 40H537V48H506Z"/>
+    <path fill="#ffffb8" d="M506 40H537V44H506Z"/>
+  </g>
+</svg>

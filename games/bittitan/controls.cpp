@@ -12,8 +12,9 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.pad = true;
     labels.details = menu.bindings.prompts.details;
     labels.bob = menu.bindings.prompts.bob;
-    labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y"};
-    labels.slots = {"RB", "Up", "Right", "Down", "Left", "RS", "RS x2", "RS x3", "RS x4", "RS x5"};
+    labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y", "LS"};
+    labels.slots = {"RB",    "Up",    "Right", "Down",  "Left", "RS",
+                    "RS x2", "RS x3", "RS x4", "RS x5", "RS x6"};
     labels.deploy = "Back";
     labels.left = "LS";
     labels.right = "LS";
@@ -51,7 +52,7 @@ void Controls::physical(Key code, bool down, Game &game, Sound &sound) {
     // The deployment picker is a menu with fixed numbered choices.
     const bool matchKey = game.domination() && (code == SDL_SCANCODE_T || code == SDL_SCANCODE_L);
     if (!matchKey &&
-        (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_8))
+        (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_9))
         code = menu.bindings.translate(code);
     if (code != SDL_SCANCODE_UNKNOWN)
         key(code, down, game, sound);
@@ -122,11 +123,15 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
                : !selecting && chassis == Chassis::aircraft ? SDL_SCANCODE_C
                                                              : SDL_SCANCODE_6;
         if (!selecting && chassis == Chassis::pilot && selected >= 5 && selected + 1 < pilotSlots)
-            code = static_cast<Key>(SDL_SCANCODE_1 + selected + 1);
+            code = pilotSlotKeys[selected + 1];
         break;
     }
     case SDL_GAMEPAD_BUTTON_LEFT_STICK:
-        if (selecting || !is_aircraft(chassis))
+        if (selecting) {
+            code = SDL_SCANCODE_9;
+            break;
+        }
+        if (!is_aircraft(chassis))
             return;
         code = SDL_SCANCODE_5;
         break;
@@ -191,8 +196,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.eject = true;
             return;
         }
-        if (game.player().chassis == Chassis::pilot && code >= SDL_SCANCODE_1 &&
-            code <= SDL_SCANCODE_0) {
+        if (game.player().chassis == Chassis::pilot &&
+            std::ranges::find(pilotSlotKeys, code) != pilotSlotKeys.end()) {
             if (code == SDL_SCANCODE_1)
                 pending.weapon = state.current.primary;
             if (code == SDL_SCANCODE_2)
@@ -211,8 +216,9 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
         clear();
     } else if (menu.page == Screen::deploy) {
-        if (code == SDL_SCANCODE_8 || (code >= SDL_SCANCODE_1 &&
-            code <= (game.open_airspace() ? SDL_SCANCODE_7 : SDL_SCANCODE_5))) {
+        if (code == SDL_SCANCODE_8 || code == SDL_SCANCODE_9 ||
+            (code >= SDL_SCANCODE_1 &&
+             code <= (game.open_airspace() ? SDL_SCANCODE_7 : SDL_SCANCODE_5))) {
             if (game.basin())
                 deployment = code - SDL_SCANCODE_1;
             else
@@ -224,8 +230,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
     } else {
         if (code >= 0 && code < SDL_SCANCODE_COUNT)
             held_[static_cast<std::size_t>(code)] = true;
-        if (code >= SDL_SCANCODE_1 && code < SDL_SCANCODE_1 + pilotSlots) {
-            const int index = code - SDL_SCANCODE_1;
+        if (const auto it = std::ranges::find(pilotSlotKeys, code); it != pilotSlotKeys.end()) {
+            const int index = static_cast<int>(it - pilotSlotKeys.begin());
             const auto chassis = game.player().chassis;
             if (chassis == Chassis::pilot)
                 pending.weapon = index;
@@ -254,7 +260,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.slide = true;
             break;
         case SDL_SCANCODE_V:
-            pending.toggleCamera = true;
+            if (is_aircraft(game.player().chassis))
+                pending.toggleCamera = true;
             break;
         case SDL_SCANCODE_N:
             pending.nightVision = game.player().chassis == Chassis::goliath;
@@ -317,10 +324,10 @@ Input Controls::network_input(const Game &game) {
         return intent;
     }
     const auto &seat = game.match().roster[game.match().local];
-    // Retain the request until the host echoes the selected next-spawn kit.
+    // Always send a confirmation once. A queued kit may now be eligible at spawn.
+    intent.loadout = menu.submit;
     if (seat.ready && menu.submit == seat.next.primary * 10 + seat.next.anti)
         menu.submit = -1;
-    intent.loadout = menu.submit;
     if (menu.preview >= 0 && !paused()) {
         if (intent.focus || game.player().armor <= 0)
             menu.preview = -1;
@@ -410,12 +417,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
         scale = 1.F / (.0021F * std::max(1, int(renderer.height())));
     } else if (game.player().focus.phase() > .001F) {
         constexpr float halfRad = .008726646F;
-        const float base = game.viewFov - (is_aircraft(game.player().chassis) ? 1.F
-                                           : game.player().firstPerson ||
-                                                   game.player().chassis == Chassis::pilot ||
-                                                   game.player().chassis == Chassis::lynx
-                                               ? 0.F
-                                               : 6.F);
+        const float base = game.viewFov - (is_aircraft(game.player().chassis) ? 1.F : 0.F);
         scale *=
             std::min(1.F, std::tan(game.camera().fov_deg * halfRad) / std::tan(base * halfRad));
     }

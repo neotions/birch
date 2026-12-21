@@ -12,10 +12,29 @@
 #include <iostream>
 #include <thread>
 #include <utility>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace bittitan {
 namespace {
 #ifdef _WIN32
+// Set both window icons explicitly so the running game shows the same
+// transparent Titan as the executable, even when launched from a shortcut.
+void set_window_icon(SDL_Window *window) {
+    auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (!hwnd)
+        return;
+    const auto dpi = GetDpiForWindow(hwnd);
+    for (int size : {ICON_SMALL, ICON_BIG}) {
+        const int edge = GetSystemMetricsForDpi(size == ICON_SMALL ? SM_CXSMICON : SM_CXICON, dpi);
+        if (auto icon = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                   edge, edge, LR_SHARED))
+            SendMessageW(hwnd, WM_SETICON, size, reinterpret_cast<LPARAM>(icon));
+    }
+}
+
 struct BasinAccounts {
     static constexpr auto alternateStatus = L"domination-status";
     static constexpr auto alternateRoom = "domination";
@@ -37,12 +56,15 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     controls.menu.bindings.restore(prefs.current.keyBindings);
     controls.menu.bindings.refresh(prefs.current.settings);
     apply_view_settings(solo, sound, prefs.current);
-    birch::app::GraphicsLab lab{"BitTitan"};
+    birch::app::GraphicsLab lab{"Bit Titans"};
     auto *window = renderer.window();
     if (!window)
         throw std::runtime_error("Interactive play requires a window");
+#ifdef _WIN32
+    set_window_icon(window);
+#endif
     SDL_SetWindowMinimumSize(window, 800, 550);
-    controls.menu.open(Screen::pause);
+    controls.menu.open_start();
     sound.step(solo, true);
     using Request = PauseMenu::Request;
     auto &menu = controls.menu;
@@ -247,16 +269,17 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 }
                 if (!birch::identity::decode_opaque_invite(invite)) {
                     invite.clear();
-                    throw std::runtime_error("Copy a BitTitan invite first.");
+                    throw std::runtime_error("Copy a Bit Titans invite first.");
                 }
-                if (!basin || basin->downtown() != menu.downtown) {
+                const auto initialLayout =
+                    menu.downtown ? Arena::Layout::mountain : Arena::Layout::basin;
+                if (!basin || (menu.downtown ? !basin->domination() : basin->domination())) {
                     stock::draw_loading(renderer, menu.downtown ? "Domination" : "Cinder Harbor",
-                                        menu.downtown ? "Building Downtown..."
+                                        menu.downtown ? "Building Cinder Basin..."
                                                       : "Preparing the landing strip...");
                     // A failed upload must not cache the new collision world alongside
                     // the old city's streets. Commit the pair before admitting the client.
-                    auto next = std::make_unique<Arena>(menu.downtown ? Arena::Layout::downtown
-                                                                       : Arena::Layout::basin);
+                    auto next = std::make_unique<Arena>(initialLayout);
                     upload_arena(renderer, *next);
                     basin = std::move(next);
                 }
@@ -267,6 +290,28 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             if (client) {
                 const bool initial = !client->ready();
                 const bool updated = client->poll();
+                const auto sync_domination_map = [&] {
+                    if (!menu.downtown || !client->ready())
+                        return false;
+                    const auto map = client->view.match().map;
+                    const auto want = map == DominationMatch::Map::mountain
+                                          ? Arena::Layout::mountain
+                                          : Arena::Layout::downtown;
+                    if (basin && basin->layout() == want)
+                        return false;
+                    stock::draw_loading(renderer, DominationMatch::map_name(map),
+                                        want == Arena::Layout::mountain ? "Building Cinder Basin..."
+                                                                        : "Building Downtown...");
+                    auto next = std::make_unique<Arena>(want);
+                    upload_arena(renderer, *next);
+                    client->set_arena(*next);
+                    basin = std::move(next);
+                    controls.clear();
+                    controls.deployment = -1;
+                    menu.preview = -1;
+                    accumulated = 0;
+                    return true;
+                };
                 if (initial) {
                     if (!client->ready()) {
                         stock::draw_loading(renderer,
@@ -275,6 +320,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                         SDL_Delay(5);
                         continue;
                     }
+                    sync_domination_map();
                     menu.online = true;
                     menu.hosting = bool(host) && !menu.downtown;
                     controls.clear();
@@ -283,6 +329,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     sound.new_run();
                     continue;
                 }
+                if (updated && sync_domination_map())
+                    continue;
                 if (updated && game.player().wreckTicks) {
                     controls.clear();
                     controls.deployment = -1;
@@ -346,8 +394,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         prompts.preview = menu.preview;
         prompts.scoreboard = controls.scoreboard();
         const auto casters =
-            draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
-                      renderer.height(), controls.menu.page == Screen::deploy, prompts);
+            menu.start_backdrop()
+                ? draw_start_scene(game, camera, scene, translucent, renderer.width(),
+                                   renderer.height())
+                : draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
+                            renderer.height(), menu.page == Screen::deploy, prompts);
         if (controls.menu.panel()) {
             ui.vertices.clear();
             controls.menu.draw(ui, renderer, prefs.current);
@@ -392,7 +443,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     : "",
                 currentSettings.showGameTime ? std::to_string(game.tick() / 60) + " s" : "");
             if (!read.empty())
-                stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "BitTitan", read);
+                stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "Bit Titans", read);
         }
         const auto fps = static_cast<float>(1. / std::max(averaged, .001));
         lab.draw(ui, static_cast<float>(renderer.width()), static_cast<float>(renderer.height()),

@@ -34,11 +34,11 @@ std::optional<Vec3> Game::field_site(const FieldEffect &e, int index) const {
     const bool small = e.kind == FieldKind::cluster;
     const auto target = field_impact(e, index);
     const float high = small ? e.point.y + 5.F : 550.F;
-    const auto hit = arena_.physics().raycast({target.x, high, target.z}, {0, -high - 50.F, 0});
+    const auto hit = arena_->physics().raycast({target.x, high, target.z}, {0, -high - 50.F, 0});
     if (!hit)
         return {};
     const Vec3 point = raised(hit->position, .08F);
-    if (small && arena_.physics().raycast(e.point, point - e.point))
+    if (small && arena_->physics().raycast(e.point, point - e.point))
         return {};
     return point;
 }
@@ -50,10 +50,10 @@ bool Game::drop_mines() {
         const auto site =
             origin - look(player_.yaw) * 3.F + screen_right(player_.yaw) * (i ? 2.5F : -2.5F);
         if ((!open_airspace() && !Arena::on_deck(site, .4F)) ||
-            (open_airspace() && !arena_.inside(site, .4F)) ||
-            arena_.physics().sweep_sphere(origin, site, .25F))
+            (open_airspace() && !arena_->inside(site, .4F)) ||
+            arena_->physics().sweep_sphere(origin, site, .25F))
             return false;
-        const auto hit = arena_.physics().raycast(site, {0, -6, 0});
+        const auto hit = arena_->physics().raycast(site, {0, -6, 0});
         if (!hit || hit->normal.y < .65F)
             return false;
         sites[i] = raised(hit->position, .15F);
@@ -74,6 +74,57 @@ bool Game::drop_mines() {
     }
     for (Vec3 point : sites)
         add_field(FieldKind::mine, point);
+    return true;
+}
+
+std::array<Vec3, 3> Game::tripwire_pylons(const FieldEffect &e) const {
+    const float yaw = float(e.seed % 62832u) * .0001F - std::numbers::pi_v<float>;
+    const Vec3 right = screen_right(yaw);
+    std::array<Vec3, 3> pylons{e.point, e.point, e.point};
+    for (int i : {0, 2}) {
+        const float offset = i == 0 ? -3.5F : 3.5F;
+        const Vec3 probeStart = raised(e.point, .8F);
+        const Vec3 desired = probeStart + right * offset;
+        const Vec3 clamped = arena_->physics().camera_sweep(probeStart, desired, .22F);
+        if (const auto hit = arena_->physics().raycast(raised(clamped, 1.8F), {0, -5.5F, 0});
+            hit && hit->normal.y >= .55F)
+            pylons[i] = raised(hit->position, .12F);
+        else
+            pylons[i] = {clamped.x, e.point.y, clamped.z};
+    }
+    return pylons;
+}
+
+bool Game::drop_tripwire() {
+    const Vec3 origin = raised(player_.feet, 2.4F);
+    const Vec3 forward = look(player_.yaw);
+    const Vec3 probe = arena_->physics().camera_sweep(origin, origin + forward * 6.5F, .3F);
+    if ((!open_airspace() && !Arena::on_deck(probe, .5F)) ||
+        (open_airspace() && !arena_->inside(probe, .5F)))
+        return false;
+    const auto hit = arena_->physics().raycast(probe, {0, -8.F, 0});
+    if (!hit || hit->normal.y < .65F)
+        return false;
+    const Vec3 center = raised(hit->position, .12F);
+    const auto own = [&](const FieldEffect &e) {
+        return e.kind == FieldKind::tripwire &&
+               (domination() ? e.actor == player_.actor && e.generation == seatGeneration_[e.actor]
+                             : e.owner == player_.harborOwner);
+    };
+    const bool hasOld = std::ranges::any_of(effects_, own);
+    if (effects_.size() + fieldReservations_ + (hasOld ? 0 : 1) > FieldEffect::capacity)
+        return false;
+    if (hasOld) {
+        auto it = std::ranges::find_if(effects_, own);
+        entities_.destroy(it->entity);
+        effects_.erase(it);
+    }
+    auto field = field_source(FieldKind::tripwire, center);
+    const float wrapped = flight::wrap(player_.yaw);
+    field.seed = static_cast<unsigned>(
+        std::clamp<long>(std::lround((wrapped + std::numbers::pi_v<float>) * 10000.F), 0, 62831));
+    field.entity = entities_.spawn({center});
+    effects_.push_back(std::move(field));
     return true;
 }
 
@@ -100,6 +151,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     const bool fatal = fallout && tick_ - e.start == 480;
     const bool fire = e.kind == FieldKind::napalm && tick_ != e.start;
     const bool mines = e.kind == FieldKind::mine;
+    const bool wire = e.kind == FieldKind::tripwire;
     const bool sameSeat = domination() && e.generation == seatGeneration_[e.actor];
     const auto eligible = [&](Vec3 feet, float width, float height) -> float {
         if (fallout) {
@@ -115,10 +167,10 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
         if (d > radius || (fire && std::abs(feet.y - point.y) > 3.F))
             return 0;
         const auto target = raised(feet, height * .5F);
-        if (arena_.physics().raycast(point, target - point) ||
+        if (arena_->physics().raycast(point, target - point) ||
             (!fire && blocked_by_barrier(point, target, e.source)))
             return 0;
-        return fire || mines ? 1.F : 1.F - .45F * d / radius;
+        return fire || mines || wire ? 1.F : 1.F - .45F * d / radius;
     };
     // Overlapping zones share a single radiation dose per second per life.
     const auto exposed = [&](auto &target) {
@@ -232,11 +284,11 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     }
     if (!mines)
         for (auto &d : drones_) {
-            if (d.health <= 0)
+            if (d.health <= 0 || d.friendly(e.actor) || (domination() && !sameSeat))
                 continue;
             const float scale = eligible(d.position, d.radius(), d.radius());
             if (scale > 0 && exposed(d))
-                damage(d, fatal ? d.health : amount * scale);
+                drone_hit(d, fatal ? d.health : amount * scale, e.entity, e.actor);
         }
     pilot_ = saved;
     if (!basin() || owner) {
@@ -257,6 +309,42 @@ void Game::update_fields() {
         case FieldKind::emp:
             done = age >= 60;
             break;
+        case FieldKind::tripwire: {
+            const auto pylons = tripwire_pylons(e);
+            const auto near_wire = [&](Vec3 feet, float width, float height) {
+                for (int seg = 0; seg < 2; ++seg) {
+                    const Vec3 a = raised(pylons[seg], .6F), b = raised(pylons[seg + 1], .6F);
+                    const Vec3 ab = b - a;
+                    const float lenSq = lengthSquared(ab);
+                    const Vec3 target = raised(feet, std::clamp(a.y - feet.y, .35F, height));
+                    const float u =
+                        lenSq > 1.e-5F ? std::clamp(dot(target - a, ab) / lenSq, 0.F, 1.F) : 0.F;
+                    const Vec3 closest = a + ab * u;
+                    if (distance_to_body(closest, feet, width, height) <= 1.8F)
+                        return true;
+                }
+                return false;
+            };
+            const auto trigger = [&](const auto &item) {
+                const auto &p = item.second.player;
+                const auto &spec = frame(p.chassis);
+                return p.armor > 0 && !is_aircraft(p.chassis) &&
+                       field_enemy(e, p, domination(), false) &&
+                       near_wire(p.feet, spec.radius, spec.height);
+            };
+            if (age >= 30 && (std::ranges::any_of(squad_, trigger) ||
+                              std::ranges::any_of(defenders_, [&](const Defender &u) {
+                                  return u.health > 0 && near_wire(u.feet, u.radius, u.height);
+                              }))) {
+                apply_field(e, e.point, 5.5F, 400.F, WeaponId::tripwire);
+                for (const Vec3 &pylon : pylons)
+                    burst(pylon, {.20F, .68F, 1.F, 1.F}, 3.6F);
+                sounds_.blast = true;
+                done = true;
+            }
+            done |= age >= 720;
+            break;
+        }
         case FieldKind::mine: {
             const auto close = [&](Vec3 feet, float width, float height) {
                 return distance_to_body(e.point, feet, width, height) <= 3.F;

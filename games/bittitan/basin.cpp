@@ -5,8 +5,8 @@
 #include "harbor_flight.hpp"
 
 #include <bit>
-#include <iostream>
 #include <bitset>
+#include <iostream>
 #include <stdexcept>
 #include <type_traits>
 
@@ -15,12 +15,12 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x42542a;
-constexpr VisitId downtownVisit{11, 4};
+constexpr unsigned partySize = 5, dominationProtocol = 0x425431;
+constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 56, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425427;
-constexpr unsigned namedSquadProtocol = 0x425428;
+constexpr unsigned protocol = 0x42542c;
+constexpr unsigned namedSquadProtocol = 0x42542d;
 
 // The two payloads have independent bounds. Reserve every drone slot even for a
 // five-player named session at full combat load. The per-view projectile list
@@ -64,8 +64,8 @@ struct Writer {
     }
     void angle(float radians) {
         const auto wrapped = flight::wrap(radians);
-        const auto q = static_cast<std::int16_t>(
-            std::lround(std::clamp(wrapped * 8192.F, -32767.F, 32767.F)));
+        const auto q =
+            static_cast<std::int16_t>(std::lround(std::clamp(wrapped * 8192.F, -32767.F, 32767.F)));
         half(static_cast<std::uint16_t>(q));
     }
     void hp(float value) {
@@ -106,12 +106,21 @@ struct Writer {
             bytes.push_back(static_cast<std::byte>(c));
     }
     // All three defenses are chassis-exclusive. Reuse this word to stay within
-    // the full 20-player snapshot budget.
+    // the full 24-player snapshot budget.
     void protections(const Player &p) {
         if (p.chassis == Chassis::ares) {
             const auto &kit = p.ares;
             word(unsigned(std::ceil(kit.overshield)) | unsigned(kit.overTicks) << 11 |
                  unsigned(kit.transition) << 21 | unsigned(kit.deployed) << 29);
+        } else if (p.chassis == Chassis::ion) {
+            const auto &kit = p.ion;
+            word(unsigned(std::clamp(kit.energy, 0, IonKit::maxEnergy)) |
+                 unsigned(kit.vortex) << 10 |
+                 unsigned(std::clamp(kit.vortexCount, 0, IonKit::maxCaught)) << 11 |
+                 unsigned(std::clamp(int(std::ceil(kit.vortexDamage)), 0,
+                                     int(IonKit::maxCaughtDamage)))
+                     << 16 |
+                 unsigned(p.ion_core_active()) << 27);
         } else {
             word(unsigned(p.conversionTicks) | unsigned(p.barrierTicks) << 16);
         }
@@ -284,6 +293,23 @@ struct Reader {
                     (kit.overTicks || !kit.overshield));
             return;
         }
+        if (p.chassis == Chassis::ion) {
+            auto &kit = p.ion;
+            kit.energy = int(bits & 1023);
+            kit.vortex = (bits >> 10) & 1;
+            kit.vortexCount = int((bits >> 11) & 31);
+            kit.vortexDamage = float((bits >> 16) & 2047);
+            const bool coreOn = (bits >> 27) & 1;
+            if (coreOn && !p.coreTicks)
+                p.coreTicks = 1;
+            else if (!coreOn)
+                p.coreTicks = 0;
+            require(!(bits >> 28) && kit.energy <= IonKit::maxEnergy &&
+                    kit.vortexCount <= IonKit::maxCaught &&
+                    kit.vortexDamage <= IonKit::maxCaughtDamage &&
+                    (kit.vortex || (!kit.vortexCount && !kit.vortexDamage)));
+            return;
+        }
         p.conversionTicks = bits & 65535;
         p.barrierTicks = bits >> 16;
         require(p.conversionTicks <= (p.chassis == Chassis::light ? 240 : 0) &&
@@ -320,7 +346,8 @@ struct Reader {
         p.flareTicks = travel >> 19;
         require(p.jetFuel <= Player::jetCapacity && p.jetTicks <= 13 &&
                 p.lurch.active <= (chassis == Chassis::aircraft ? Lurch::boomTicks
-                                  : chassis == Chassis::pilot  ? 0 : Lurch::dashTicks) &&
+                                   : chassis == Chassis::pilot  ? 0
+                                                                : Lurch::dashTicks) &&
                 p.flareTicks <= (is_aircraft(chassis) ? Player::flareDuration : 0));
         const auto movement = word((chargeTicks << 9) - 1);
         p.beamCharge = movement >> 9;
@@ -372,16 +399,16 @@ struct Reader {
         p.targeting = modes & 2;
         p.strikePoint = vec();
         require(p.coreCharge <= Player::coreCapacity &&
-                p.coreTicks <= (p.chassis == Chassis::light ? 900 :
-                                p.chassis == Chassis::ares ? AresKit::coreDuration : 0) &&
-                p.empSlow <= 180 &&
-                p.dashBoostTicks <= (p.chassis == Chassis::light ? 600 : 0) &&
+                p.coreTicks <= (p.chassis == Chassis::light  ? 900
+                                : p.chassis == Chassis::ares ? AresKit::coreDuration
+                                : p.chassis == Chassis::ion  ? IonKit::coreTotal
+                                                             : 0) &&
+                p.empSlow <= 180 && p.dashBoostTicks <= (p.chassis == Chassis::light ? 600 : 0) &&
                 p.scanTicks <= (p.chassis == Chassis::lynx ? 480 : 0) &&
-                p.salvoTicks <= (p.chassis == Chassis::medium ? 31 : 0) &&
-                p.flareLock <= 60 && (!p.orionKills || p.escalated) &&
-                (!p.escalated || p.chassis == Chassis::medium) &&
-                (!p.targeting || (p.core_ready() &&
-                                  (p.chassis == Chassis::heavy || p.chassis == Chassis::lynx))));
+                p.salvoTicks <= (p.chassis == Chassis::medium ? 31 : 0) && p.flareLock <= 60 &&
+                (!p.orionKills || p.escalated) && (!p.escalated || p.chassis == Chassis::medium) &&
+                (!p.targeting ||
+                 (p.core_ready() && (p.chassis == Chassis::heavy || p.chassis == Chassis::lynx))));
         p.flareDebt = word(2 * Player::flareRecharge);
         p.thermalTicks = word(timerLimit);
         p.thermalCooldown = word(timerLimit);
@@ -448,13 +475,22 @@ auto nearest(const Range &items, const Player &viewer, Position position, unsign
 } // namespace
 
 #include "domination_wire.inc"
-BasinHost::BasinHost(HarborTime time, ConnectionObserver observe, bool domination)
-    : BasinHost("127.0.0.1", 0, true, time, std::move(observe), domination) {}
-BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime time, bool domination)
-    : BasinHost(address, port, false, time, {}, domination) {}
+BasinHost::BasinHost(HarborTime time, ConnectionObserver observe, bool domination,
+                     DominationMatch::Map startMap)
+    : BasinHost("127.0.0.1", 0, true, time, std::move(observe), domination, startMap) {}
+BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime time, bool domination,
+                     DominationMatch::Map startMap)
+    : BasinHost(address, port, false, time, {}, domination, startMap) {}
 BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
-                     ConnectionObserver observe, bool domination)
-    : arena_(domination ? Arena::Layout::downtownHost : Arena::Layout::basinHost),
+                     ConnectionObserver observe, bool domination, DominationMatch::Map startMap)
+    : arena_(domination ? (startMap == DominationMatch::Map::mountain ? Arena::Layout::mountainHost
+                                                                      : Arena::Layout::downtownHost)
+                        : Arena::Layout::basinHost),
+      alternateArena_(domination
+                          ? std::make_unique<Arena>(startMap == DominationMatch::Map::mountain
+                                                        ? Arena::Layout::downtownHost
+                                                        : Arena::Layout::mountainHost)
+                          : nullptr),
       scheduler_(domination ? downtownVisit : basinVisit,
                  {.tickDivisor = simulationDivisor,
                   .maxSessions = domination ? unsigned(DominationMatch::seats) : partySize,
@@ -479,8 +515,13 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
         invite_ =
             birch::identity::encode_opaque_invite({std::string(address), server_.port(), token});
     }
-    game_.harborTime = time;
+    game_.harborTime = domination ? HarborTime::day : time;
     if (domination) {
+        auto *downtownArena =
+            startMap == DominationMatch::Map::downtown ? &arena_ : alternateArena_.get();
+        auto *mountainArena =
+            startMap == DominationMatch::Map::mountain ? &arena_ : alternateArena_.get();
+        game_.set_domination_arenas(downtownArena, mountainArena);
         lobby_.room = downtownVisit;
         lobby_.minPlayers = 1;
         lobby_.capacity = DominationMatch::seats;
@@ -556,8 +597,8 @@ AdmitOutcome BasinHost::admit(std::uint64_t token, std::string name) {
         slot.pad = pad;
         slot.deployment = static_cast<int>(Chassis::medium);
         game_.add_member(actor);
-        slot.player.callsign = invite_.empty() ? sessions_.at(actor).pilot.name
-                                              : "Pilot " + std::to_string(actor);
+        slot.player.callsign =
+            invite_.empty() ? sessions_.at(actor).pilot.name : "Pilot " + std::to_string(actor);
     }
     return result;
 }
@@ -613,7 +654,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         if (dom) {
             i.interact = (bits & (1 << 18)) != 0;
             i.eject = (bits & (1 << 19)) || prev.eject;
-            i.loadout = int(r.word(79)) - 1;
+            i.loadout = int(r.word(pilotSlots * 10 - 1)) - 1;
             if (i.loadout < 0)
                 i.loadout = prev.loadout;
             else if (!Loadout{i.loadout / 10, i.loadout % 10}.valid())
@@ -806,7 +847,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     for (const auto &d : game_.drones_) {
         if (!alive(d))
             continue;
-        pub.bytes.push_back(static_cast<std::byte>(d.slot));
+        pub.bytes.push_back(static_cast<std::byte>(d.slot | (d.diving ? 128 : 0)));
         pub.word(d.id.index);
         pub.word(d.id.generation);
         pub.compact(d.position);
@@ -901,12 +942,11 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         const auto [a, b] = t.segment();
         const auto ab = b - a;
         const float lenSq = lengthSquared(ab);
-        const float u =
-            lenSq > 1.e-6F ? std::clamp(dot(p.feet - a, ab) / lenSq, 0.F, 1.F) : 0.F;
+        const float u = lenSq > 1.e-6F ? std::clamp(dot(p.feet - a, ab) / lenSq, 0.F, 1.F) : 0.F;
         return lengthSquared((a + ab * u) - p.feet);
     };
     const auto tracer_rank = [&](const Tracer *t) {
-        const int tier = t->source == slot.entity              ? 0
+        const int tier = t->source == slot.entity               ? 0
                          : (t->source.generation || t->laser()) ? 1
                                                                 : 2;
         return std::pair{tier, tracer_distance_sq(*t)};
@@ -916,10 +956,9 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
             tracers.push_back(&t);
     const auto tracerLimit = maxTracers - trim;
     if (tracers.size() > tracerLimit) {
-        std::nth_element(tracers.begin(), tracers.begin() + tracerLimit, tracers.end(),
-                         [&](const Tracer *a, const Tracer *b) {
-                             return tracer_rank(a) < tracer_rank(b);
-                         });
+        std::nth_element(
+            tracers.begin(), tracers.begin() + tracerLimit, tracers.end(),
+            [&](const Tracer *a, const Tracer *b) { return tracer_rank(a) < tracer_rank(b); });
         tracers.resize(tracerLimit);
     }
     own.word(static_cast<unsigned>(tracers.size()));
@@ -944,13 +983,13 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         own.scalar(b->radius);
         own.word(b->life);
     }
-    auto deaths = nearest(
-        game_.deaths_, p, [](const TitanDeath &d) { return d.feet; }, TitanDeath::capacity);
+    auto deaths =
+        nearest(game_.deaths_, p, [](const TitanDeath &d) { return d.feet; }, TitanDeath::capacity);
     own.word(static_cast<unsigned>(deaths.size()));
     for (auto *d : deaths) {
         own.vec(d->feet);
         own.scalar(d->yaw);
-        own.word(static_cast<unsigned>(d->chassis) | d->hostile << 3 | d->explosion << 4);
+        own.word(static_cast<unsigned>(d->chassis) | d->hostile << 4 | d->explosion << 5);
         own.word(d->seed);
         own.word(d->age);
     }
@@ -963,9 +1002,9 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
 BasinClient::BasinClient(Arena &arena, std::string_view invite) : BasinClient(arena) {
     const auto ref = birch::identity::decode_opaque_invite(invite);
     if (!ref)
-        throw std::runtime_error("Copy a BitTitan invite first.");
-    address_=ref->host;
-    port_=ref->port;
+        throw std::runtime_error("Copy a Bit Titans invite first.");
+    address_ = ref->host;
+    port_ = ref->port;
     if (!socket_.connect_nonblocking(ref->host, ref->port) ||
         !socket_.enqueue_join(ref->inviteToken, "Pilot"))
         throw std::runtime_error("Could not reach Cinder Harbor.");
@@ -1046,6 +1085,11 @@ void BasinClient::Look::apply(Player &player) const {
     player.pitch = angles.pitch;
 }
 
+void BasinClient::set_arena(Arena &next) {
+    view.set_arena(next);
+    last_ = std::chrono::steady_clock::now();
+}
+
 void BasinClient::send(Input i, int deployment) {
     if (!received_ || resuming_)
         return;
@@ -1103,7 +1147,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     const auto format = pub.word();
     if (view.domination() ? format != dominationProtocol
                           : (format != protocol && format != namedSquadProtocol))
-        throw std::runtime_error("Incompatible match. Use the same BitTitan build as the host.");
+        throw std::runtime_error("Incompatible match. Use the same Bit Titans build as the host.");
     view.tick_ = pub.word(0x7fffffff);
     view.harborTime = static_cast<HarborTime>(pub.word(static_cast<unsigned>(HarborTime::cycle)));
     Reader::require(snapshot.revision == static_cast<unsigned>(view.tick_));
@@ -1112,7 +1156,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.allies_.clear();
     int critical = 0;
     if (view.domination())
-        critical = read_match(pub, view.match_, view.allies_, allies);
+        critical = read_match(pub, view.match_, view.allies_, allies, view.tick_ - previousTick);
     else
         for (auto count = pub.word(partySize - 1); count; --count) {
             auto id = pub.word();
@@ -1165,11 +1209,13 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     for (auto count = pub.word(maxDrones); count; --count) {
         Drone d{};
         Reader::require(!pub.bytes.empty());
-        d.slot = std::to_integer<unsigned>(pub.bytes.front());
+        const auto code = std::to_integer<unsigned>(pub.bytes.front());
+        d.assign(code & 127, view.domination());
+        d.diving = (code & 128) != 0;
+        Reader::require(!d.diving || (view.domination() && d.hornet));
         pub.bytes = pub.bytes.subspan(1);
         Reader::require(d.slot < maxDrones && !seen.test(d.slot));
         seen.set(d.slot);
-        d.hornet = d.slot < Drone::hornets;
         d.id = {pub.word(), pub.word()};
         d.position = pub.compact();
         d.velocity = pub.compact();
@@ -1184,7 +1230,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         const auto bits = own.word();
         const auto kind = bits & 255;
         const auto age = bits >> 8;
-        Reader::require(kind <= unsigned(FieldKind::emp) && age <= 128 * 60 &&
+        Reader::require(kind <= unsigned(FieldKind::tripwire) && age <= 128 * 60 &&
                         age <= unsigned(view.tick_));
         field.kind = static_cast<FieldKind>(kind);
         field.start = view.tick_ - int(age);
@@ -1218,7 +1264,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         p.callsign = view.match_.roster[p.actor].name;
     }
     view.phase_ = p.armor <= 0 ? Phase::defeat : Phase::active;
-    p.firstPerson = own.word(1) != 0;
+    p.firstPerson = own.word(1) != 0 || !is_aircraft(p.chassis);
     p.ammo = own.word(INT_MAX);
     p.reloadTicks = own.word(500);
     p.equipTicks = own.word(100);
@@ -1331,12 +1377,12 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         TitanDeath d{};
         d.feet = own.vec();
         d.yaw = own.scalar(1.e8F);
-        const auto flags = own.word(31);
-        Reader::require((flags & 7) < deploymentCount &&
-                        (flags & 7) != static_cast<unsigned>(Chassis::pilot));
-        d.chassis = static_cast<Chassis>(flags & 7);
-        d.hostile = flags & 8;
-        d.explosion = flags & 16;
+        const auto flags = own.word(63);
+        Reader::require((flags & 15) < deploymentCount &&
+                        (flags & 15) != static_cast<unsigned>(Chassis::pilot));
+        d.chassis = static_cast<Chassis>(flags & 15);
+        d.hostile = flags & 16;
+        d.explosion = flags & 32;
         d.seed = own.word();
         d.age = own.word(d.duration() - 1);
         view.deaths_.push_back(d);

@@ -1,12 +1,13 @@
-// Snapshot maxima: 20 score rows, 19 other controllers, 20 parked
-// walkers and 20 grunts. Compact fixed-point poses keep 10v10 within 4,096 B.
+// Budget for every controller, parked walker, grunt and drone at once.
+// Pilots carry grapple data, aircraft carry three extra flight angles.
 namespace {
 using Match = DominationMatch;
 constexpr unsigned domRosterMaxBytes = (1 + maxName) + 4 + 4 + 4 + 1 + 6;
-constexpr unsigned domPoseMaxBytes = 1 + 6 + 6 + 12 + 4 + 4 + 12 + 6 + 6;
-constexpr unsigned domExtraMaxBytes = 4 + 6 + 6 + 4 + 4 + 4;
+constexpr unsigned domPoseMaxBytes = 1 + 6 + 6 + 6 + 4 + 4 + 12 + 5 + 7;
+constexpr unsigned domParkedBytes = 4 + 6 + 4 + 4; // stationary, preserves both aim angles
+constexpr unsigned domGruntBytes = 9; // Fixed slot order, position, heading, HP and flash.
 static_assert(140 + Match::seats * domRosterMaxBytes + (Match::seats - 1) * domPoseMaxBytes +
-                  (Match::lastActor - Match::seats) * domExtraMaxBytes +
+                  Match::seats * domParkedBytes + Match::gruntCount * domGruntBytes +
                   Drone::downtownCount * droneBytes <=
               payloadLimit);
 
@@ -17,9 +18,11 @@ void write_dom_pose(Writer &w, const Player &p) {
     w.angle(p.yaw);
     w.angle(p.pitch);
     w.angle(p.hullYaw);
-    w.angle(p.flight.heading);
-    w.angle(p.flight.pitch);
-    w.angle(p.flight.bank);
+    if (is_aircraft(p.chassis)) {
+        w.angle(p.flight.heading);
+        w.angle(p.flight.pitch);
+        w.angle(p.flight.bank);
+    }
     w.hp(p.armor);
     w.hp(p.shields.charge);
     w.scalar(p.stride);
@@ -33,9 +36,11 @@ void write_dom_pose(Writer &w, const Player &p) {
     w.half(static_cast<unsigned>(std::clamp(p.shieldTicks, 0, int(timerLimit))));
     w.half(static_cast<unsigned>(std::clamp(p.cloakTicks, 0, int(timerLimit))));
     w.byte(static_cast<unsigned>(std::clamp(p.markedTicks, 0, 255)));
-    w.byte(static_cast<unsigned>(std::clamp(p.hook.active, 0, Hook::maxTicks)));
-    if (p.hook.active)
-        w.compact(p.hook.anchor);
+    if (p.chassis == Chassis::pilot) {
+        w.byte(static_cast<unsigned>(std::clamp(p.hook.active, 0, Hook::maxTicks)));
+        if (p.hook.active)
+            w.compact(p.hook.anchor);
+    }
 }
 
 void read_dom_pose(Reader &r, Player &p) {
@@ -51,9 +56,11 @@ void read_dom_pose(Reader &r, Player &p) {
     p.hullYaw = r.angle();
     p.flight.position = p.feet + Vec3{0, 1.1F, 0};
     p.flight.velocity = p.velocity;
-    p.flight.heading = r.angle();
-    p.flight.pitch = r.angle(2.F);
-    p.flight.bank = r.angle(2.F);
+    if (is_aircraft(chassis)) {
+        p.flight.heading = r.angle();
+        p.flight.pitch = r.angle(2.F);
+        p.flight.bank = r.angle(2.F);
+    }
     const float maximum = frame(chassis).armor;
     const float capacity = frame(chassis).shield;
     p.armor = r.hp(maximum);
@@ -90,7 +97,7 @@ void read_dom_pose(Reader &r, Player &p) {
     if (airborne || p.airborne)
         p.gait = {};
     p.airborne = airborne;
-    p.hook.active = r.byte(Hook::maxTicks);
+    p.hook.active = chassis == Chassis::pilot ? r.byte(Hook::maxTicks) : 0;
     if (p.hook.active)
         p.hook.anchor = r.compact();
     p.gait.advance(p.feet, p.hullYaw, frame(chassis).height, p.velocity,
@@ -106,12 +113,12 @@ void write_match(Writer &w, const Match &m, int local,
     w.word(local);
     w.word(m.elapsed);
     w.word(m.intermission);
-    w.word(m.winner + 1);
+    w.word(unsigned(m.winner + 1) | (unsigned(m.map) << 2));
     for (auto score : m.score)
         w.word(score);
     for (auto &f : m.flags) {
         w.word(f.progress + Match::full);
-        w.word(f.owner + 1 + 4 * int(f.contested));
+        w.word(f.owner + 1 + 4 * int(f.contested) + 8 * (f.airLead + 1) + 32 * (f.boost + 1));
     }
     for (auto &event : m.feed) {
         w.word(unsigned(event.source) | unsigned(event.victim) << 8 | unsigned(event.value) << 16 |
@@ -122,9 +129,9 @@ void write_match(Writer &w, const Match &m, int local,
         const auto &s = m.roster[id];
         const auto &p = actors.at(id).player;
         w.short_name(s.name);
-        w.word(s.meter | int(s.vehicle) << 5 | s.human << 8 | s.ready << 9 |
-               s.current.primary << 10 | s.current.anti << 14 | s.next.primary << 18 |
-               s.next.anti << 22);
+        w.word(s.meter | int(s.vehicle) << 5 | s.human << 9 | s.ready << 10 |
+               s.current.primary << 11 | s.current.anti << 15 | s.next.primary << 19 |
+               s.next.anti << 23);
         w.word(unsigned(std::clamp(s.kills, 0, 1023)) |
                unsigned(std::clamp(s.deaths, 0, 1023)) << 10 |
                unsigned(std::clamp(s.captures, 0, 1023)) << 20);
@@ -134,41 +141,59 @@ void write_match(Writer &w, const Match &m, int local,
         if (id != local)
             write_dom_pose(w, p);
     }
-    w.word(static_cast<unsigned>(actors.size() - Match::seats));
+    w.word(static_cast<unsigned>(actors.size() - Match::seats - Match::gruntCount));
     for (const auto &[id, slot] : actors)
-        if (id > Match::seats) {
+        if (Match::parked(int(id))) {
             const auto &p = slot.player;
             // Parked walkers retain active defenses. Preserve pitch as well
             // as yaw so a Sledge's barrier still matches the host hitbox.
             const unsigned defense = p.chassis == Chassis::ares
                                          ? unsigned(std::ceil(p.ares.overshield)) |
                                                (unsigned(p.ares.deployed) << 11)
+                                     : p.chassis == Chassis::ion
+                                         ? unsigned(std::clamp(p.ion.energy, 0, IonKit::maxEnergy))
                                          : unsigned(p.conversionTicks + p.barrierTicks);
             w.word(unsigned(id) | unsigned(p.chassis) << 8 | unsigned(p.muzzleFlash) << 12 |
                    unsigned(p.leftBarrel) << 15 | defense << 16);
             w.compact(p.feet);
-            w.compact(p.velocity);
             w.angle(p.yaw);
-            if (Match::parked(int(id)))
-                w.angle(p.pitch);
+            w.angle(p.pitch);
             w.hp(p.armor);
             w.hp(p.shields.charge);
-            w.scalar(p.stride);
         }
+    for (int id = Match::parkedLast + 1; id <= Match::lastActor; ++id) {
+        const auto &p = actors.at(id).player;
+        w.compact(p.feet);
+        w.byte(unsigned(int(std::lround(flight::wrap(p.yaw) * 40.743665F)) & 255));
+        // One eighth HP, three flash bits and three bits of spawn generation.
+        const auto health = std::clamp(int(std::lround(p.armor * 8.F)), p.armor > 0 ? 1 : 0, 640);
+        w.half(unsigned(health) | (unsigned(p.muzzleFlash) << 10) |
+               ((actors.at(id).entity.generation & 7u) << 13));
+    }
 }
 
 int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
-               const std::map<std::uint64_t, Player> &previous) {
+               const std::map<std::uint64_t, Player> &previous, int ticks) {
+    const auto previousMap = m.map;
     m.local = r.word(Match::seats);
     Reader::require(m.local > 0);
     m.elapsed = r.word(INT_MAX);
     m.intermission = r.word(600);
-    m.winner = int(r.word(2)) - 1;
+    const unsigned matchState = r.word(3u | ((Match::mapCount - 1u) << 2));
+    const int winnerCode = int(matchState & 3u);
+    Reader::require(winnerCode <= 2);
+    m.winner = winnerCode - 1;
+    const unsigned mapIndex = matchState >> 2;
+    Reader::require(mapIndex < Match::mapCount);
+    m.map = static_cast<Match::Map>(mapIndex);
     for (auto &score : m.score)
         score = r.word(INT_MAX);
     for (auto &f : m.flags) {
         f.progress = int(r.word(2 * Match::full)) - Match::full;
-        const int flags = r.word(6);
+        const int flags = r.word(86);
+        f.airLead = ((flags >> 3) & 3) - 1;
+        f.boost = (flags >> 5) - 1;
+        Reader::require(f.airLead <= 1 && (f.boost < 0 || f.boost == f.airLead));
         f.owner = (flags & 3) - 1;
         Reader::require(f.owner <= 1);
         f.contested = flags & 4;
@@ -179,7 +204,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         Reader::require(weapon < weaponCount);
         e = {int(bits & 255), int((bits >> 8) & 255), int((bits >> 16) & 255),
              int(r.word(INT_MAX)), static_cast<WeaponId>(weapon)};
-        Reader::require(e.source <= Match::lastActor && e.victim <= Match::lastActor &&
+        Reader::require(e.source <= Match::lastActor && e.victim <= Match::locustKill &&
                         e.value <= 10 &&
                         (e.source ? e.victim > 0 : !e.victim && !e.value && !e.tick && !weapon));
     }
@@ -187,13 +212,13 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     for (int id = 1; id <= Match::seats; ++id) {
         auto &s = m.roster[id];
         s.name = r.short_name();
-        const int a = r.word((1 << 26) - 1);
+        const int a = r.word((1 << 27) - 1);
         s.meter = a & 31;
-        s.vehicle = Chassis((a >> 5) & 7);
-        s.human = a & 256;
-        s.ready = a & 512;
-        s.current = {(a >> 10) & 15, (a >> 14) & 15};
-        s.next = {(a >> 18) & 15, (a >> 22) & 15};
+        s.vehicle = Chassis((a >> 5) & 15);
+        s.human = a & 512;
+        s.ready = a & 1024;
+        s.current = {(a >> 11) & 15, (a >> 15) & 15};
+        s.next = {(a >> 19) & 15, (a >> 23) & 15};
         Reader::require(s.current.valid() && s.next.valid() && s.meter <= Match::cost &&
                         int(s.vehicle) < deploymentCount);
         const unsigned tally = r.word((1u << 30) - 1);
@@ -219,10 +244,10 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
             p.callsign = s.name;
         }
     }
-    for (auto count = r.word(Match::lastActor - Match::seats); count; --count) {
+    for (auto count = r.word(Match::seats); count; --count) {
         const auto bits = r.word((1u << 28) - 1);
         const int id = bits & 255;
-        Reader::require(id > Match::seats && id <= Match::lastActor && !actors.contains(id) &&
+        Reader::require(Match::parked(id) && !actors.contains(id) &&
                         ((bits >> 8) & 15) < deploymentCount);
         auto &p = actors[id];
         if (previous.contains(id))
@@ -233,29 +258,68 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         p.leftBarrel = bits & (1u << 15);
         const auto defense = bits >> 16;
         p.ares = {};
+        p.ion = {};
         if (p.chassis == Chassis::ares) {
             p.ares.overshield = float(defense & 2047);
             p.ares.deployed = defense & 2048;
             Reader::require(p.ares.overshield <= AresKit::capacity);
+        } else if (p.chassis == Chassis::ion) {
+            p.ion.energy = int(defense);
+            Reader::require(p.ion.energy <= IonKit::maxEnergy);
         } else
             Reader::require(defense <= (p.chassis == Chassis::light   ? 240U
-                                    : p.chassis == Chassis::heavy ? 420U
-                                                                  : 0U));
+                                        : p.chassis == Chassis::heavy ? 420U
+                                                                      : 0U));
         p.conversionTicks = p.chassis == Chassis::light ? defense : 0;
         p.barrierTicks = p.chassis == Chassis::heavy ? defense : 0;
         p.feet = r.compact();
-        p.velocity = r.compact();
+        p.velocity = {};
         p.yaw = p.hullYaw = r.angle();
-        p.pitch = Match::parked(id) ? r.angle(2.F) : 0.F;
+        p.pitch = r.angle(2.F);
         const auto &spec = frame(p.chassis);
         p.armor = r.hp(spec.armor);
         p.shields.charge = std::min(p.armor, r.hp(spec.shield));
         Reader::require(p.shields.charge >= 0.F &&
                         p.armor - p.shields.charge <= spec.armor - spec.shield + .13F);
-        p.stride = r.scalar(1.e8F);
-        p.callsign = Match::parked(id) ? "Parked" : "Grunt";
+        p.stride = 0.F;
+        p.callsign = "Parked";
         p.gait.advance(p.feet, p.hullYaw, spec.height, p.velocity, p.chassis == Chassis::heavy,
                        spec.speed);
+    }
+    for (int id = Match::parkedLast + 1; id <= Match::lastActor; ++id) {
+        auto &p = actors[id];
+        const auto feet = r.compact();
+        const float yaw = flight::wrap(float(r.byte(255)) * .024543693F);
+        const auto bits = r.half(65535);
+        const float hp = float(bits & 1023) / 8.F;
+        const auto life = unsigned(bits >> 13);
+        Reader::require(hp <= 80.F && ((bits >> 10) & 7) <= 6);
+        // Keep independent footfalls even on the first snapshot of a group.
+        p.stride = float((id * 17 + life * 13) % 31) * .072F;
+        const auto last = previous.find(id);
+        if (previousMap == m.map && ticks > 0 && ticks <= 12 && hp > 0 && last != previous.end() &&
+            last->second.armor > 0 && last->second.gruntLife == life) {
+            auto delta = feet - last->second.feet;
+            delta.y = 0;
+            const auto velocity = delta * (60.F / float(ticks));
+            if (lengthSquared(velocity) < 18.F * 18.F &&
+                std::abs(feet.y - last->second.feet.y) < 1.F) {
+                p.velocity = velocity;
+                p.stride = last->second.stride + length(delta);
+                p.gait = last->second.gait;
+            }
+        }
+        // The fixed grunt slots omit the chassis byte. They always represent infantry.
+        p.chassis = Chassis::pilot;
+        p.gruntLife = life;
+        p.actor = id;
+        p.callsign = "Grunt";
+        p.feet = feet;
+        p.yaw = p.hullYaw = yaw;
+        p.armor = hp;
+        p.muzzleFlash = (bits >> 10) & 7;
+        const auto &spec = frame(p.chassis);
+        p.gait.advance(feet, yaw, spec.height, p.velocity, false, spec.speed);
     }
     return critical;
 }

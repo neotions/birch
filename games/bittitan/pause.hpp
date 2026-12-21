@@ -5,6 +5,7 @@
 #include "birch/path.hpp"
 #include "game.hpp"
 #include "sound.hpp"
+#include "start_menu.hpp"
 #include <chrono>
 #include <fstream>
 namespace bittitan {
@@ -35,12 +36,25 @@ struct AirPopulation {
 };
 
 class PauseMenu {
-    static constexpr std::array<std::string_view, 9> pauseLabels{
-        "Resume current run",          "Settings",     "Sunspire assault",
-        "Pilot\x27s Gauntlet",         "Multiplayer",  "Explore Cinder Harbor",
-        "Domination   /   Play vs AI", "Firing Range", "Quit BitTitan"};
+    struct PauseRow {
+        SoloAction action;
+        std::string_view label;
+    };
+    static constexpr std::array<PauseRow, 9> pauseRows{{
+        {SoloAction::resume, "Resume current run"},
+        {SoloAction::settings, "Settings"},
+        {SoloAction::assault, "Sunspire assault"},
+        {SoloAction::gauntlet, "Pilot's Gauntlet"},
+        {SoloAction::multiplayer, "Multiplayer"},
+        {SoloAction::explore, "Explore Cinder Harbor"},
+        {SoloAction::domination, "Domination   /   Play vs AI"},
+        {SoloAction::range, "Firing Range"},
+        {SoloAction::quit, "Quit Bit Titans"},
+    }};
+    bool starting{};
+    int startFocus{};
     static constexpr std::array<std::string_view, 6> onlineLabels{
-        "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit BitTitan"};
+        "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit Bit Titans"};
     static constexpr std::array<std::string_view, 8> lobbyLabels{"Harbor   /   Discord",
                                                                  "Pilot name",
                                                                  "Join from clipboard",
@@ -247,11 +261,11 @@ class PauseMenu {
     int preview{-1}, submit{-1}, titanPoints{};
     Loadout kit{};
     birch::identity::ServerStatus downtownServer;
-    static constexpr std::array mainGuns{0, 1, 2, 3, 4, heavyARSlot};
+    static constexpr std::array mainGuns{0, 1, 2, 3, 4, heavyARSlot, lightARSlot};
     static constexpr std::array heavyGuns{5, chargeRifleSlot, 6};
     static constexpr std::array vehicles{Chassis::light, Chassis::medium,   Chassis::heavy,
                                          Chassis::lynx,  Chassis::aircraft, Chassis::goliath,
-                                         Chassis::ares};
+                                         Chassis::ares,  Chassis::ion};
     static constexpr int cancelTitan = int(vehicles.size());
     HarborTime launchTime{HarborTime::day};
     bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
@@ -261,6 +275,17 @@ class PauseMenu {
     std::string address;
     void feedback(std::string text) {
         message = std::move(text);
+    }
+    void open_start() {
+        starting = true;
+        startFocus = 0;
+        open(Screen::pause);
+    }
+    bool at_start() const {
+        return starting && !online && page == Screen::pause;
+    }
+    bool start_backdrop() const {
+        return starting && !online && panel();
     }
     bool panel() const {
         return page == Screen::loadout || page == Screen::titan || page == Screen::pause ||
@@ -275,12 +300,19 @@ class PauseMenu {
             return static_cast<int>(timeLabels.size());
         if (page == Screen::lobby)
             return static_cast<int>(lobbyLabels.size());
+        if (at_start())
+            return static_cast<int>(StartMenu::rows.size());
         return online ? static_cast<int>(onlineLabels.size()) - (hosting ? 0 : 1)
-                      : static_cast<int>(pauseLabels.size());
+                      : static_cast<int>(pauseRows.size());
     }
     void open(Screen screen) {
+        if (at_start() && screen != Screen::pause)
+            startFocus = focus;
+        // An online session can return to the title without ever starting a solo run.
+        if (!online && screen == Screen::play)
+            starting = false;
         page = screen;
-        focus = 0;
+        focus = at_start() ? startFocus : 0;
         editor = {};
         bindings.active = false;
         message.clear();
@@ -363,7 +395,7 @@ class PauseMenu {
                       : 1)) %
                 total;
         if (click || motion) {
-            int hit = menu.hit(pixel.x, pixel.y);
+            int hit = at_start() ? StartMenu(r).hit(pixel.x, pixel.y) : menu.hit(pixel.x, pixel.y);
             if (hit < 0)
                 return;
             focus = hit;
@@ -441,41 +473,65 @@ class PauseMenu {
                 message = "Type this PC's LAN IPv4 address and press Enter.";
             } else
                 open(Screen::pause);
-        } else if (focus == 0)
-            open(Screen::play);
-        else if (focus == 1)
-            settings(r);
-        else if (focus == 2) {
-            if (!online)
-                leaveRange = true;
-            open(online && downtown ? Screen::loadout : Screen::deploy);
         } else if (online) {
-            if (focus == 3)
+            if (focus == 0)
+                open(Screen::play);
+            else if (focus == 1)
+                settings(r);
+            else if (focus == 2)
+                open(downtown ? Screen::loadout : Screen::deploy);
+            else if (focus == 3)
                 request = Request::leave;
             else if (focus == 4 && hosting)
                 request = Request::copy;
             else
                 quit = true;
-        } else if (focus == 7) {
-            startRange = true;
-            open(Screen::play);
-        } else if (focus == 6) {
-            downtown = true;
-            address = "127.0.0.1";
-            request = Request::host;
-        } else if (focus == 5) {
-            downtown = false;
-            address = "127.0.0.1";
-            choose_time();
-        } else if (focus == 4)
-            open(Screen::lobby);
-        else if (focus == 3) {
-            startTraining = true;
-            open(Screen::play);
-        } else
-            quit = true;
+        } else {
+            const auto action =
+                at_start() ? StartMenu::rows[focus].action : pauseRows[focus].action;
+            switch (action) {
+            case SoloAction::resume:
+                open(Screen::play);
+                break;
+            case SoloAction::settings:
+                settings(r);
+                break;
+            case SoloAction::assault:
+                leaveRange = true;
+                open(Screen::deploy);
+                break;
+            case SoloAction::gauntlet:
+                startTraining = true;
+                open(Screen::play);
+                break;
+            case SoloAction::multiplayer:
+                open(Screen::lobby);
+                break;
+            case SoloAction::explore:
+                downtown = false;
+                address = "127.0.0.1";
+                choose_time();
+                break;
+            case SoloAction::domination:
+                downtown = true;
+                address = "127.0.0.1";
+                request = Request::host;
+                break;
+            case SoloAction::range:
+                startRange = true;
+                open(Screen::play);
+                break;
+            case SoloAction::quit:
+                quit = true;
+                break;
+            }
+        }
     }
     void draw(birch::DrawList &ui, birch::Renderer &r, const stock::WorldPreferences &p) const {
+        if (at_start()) {
+            StartMenu(r).draw(ui, focus, message);
+            return;
+        }
         ui.text_style = birch::DrawList::TextStyle::nunito;
         auto menu = stock::menu_layout(r, row_count(), 45.F);
         ui.rect(0, 0, static_cast<float>(r.width()), static_cast<float>(r.height()),
@@ -484,7 +540,7 @@ class PauseMenu {
             if (bindings.active)
                 bindings.draw(ui, r);
             else
-                stock::draw_settings(ui, r, "BitTitan", {}, p.settings, editor, p.fov,
+                stock::draw_settings(ui, r, "Bit Titans", {}, p.settings, editor, p.fov,
                                      trace.is_open(), markers, true, true, "Mouse buttons");
             return;
         }
@@ -498,7 +554,7 @@ class PauseMenu {
         }
         if (page == Screen::loadout) {
             stock::menu_panel(ui, menu, "Domination    /    Loadout",
-                              "Downtown    /    Left or Right to change    /    Applies on spawn");
+                              "First 15 s within 5 m of spawn before firing. Otherwise next spawn.");
             stock::menu_row(ui, menu, 0, "Primary", {}, pilot_gun(kit.primary).shot.name, "",
                             focus == 0);
             stock::menu_row(ui, menu, 1, "Anti-Titan", {}, pilot_gun(kit.anti).shot.name, "",
@@ -525,14 +581,14 @@ class PauseMenu {
         stock::menu_panel(ui, menu,
                           lobby    ? "Multiplayer"
                           : online ? (downtown ? "Domination" : "Cinder Harbor")
-                                   : "BitTitan",
-                          lobby ? "Cinder Harbor   /   5 players     -     Domination   /   10 vs 10"
+                                   : "Bit Titans",
+                          lobby ? "Cinder Harbor   /   5 players     -     Domination   /   12 vs 12"
                           : online ? "Multiplayer   /   The world keeps running"
                                    : BIRCH_HUD_VERSION);
         for (int i = 0; i < menu.rows; ++i) {
             auto label = lobby    ? lobbyLabels[i]
                          : online ? onlineLabels[!hosting && i == 4 ? 5 : i]
-                                  : pauseLabels[i];
+                                  : pauseRows[i].label;
             if (online && downtown && i == 2)
                 label = "Edit loadout";
             if (online && hosting && i == 3)

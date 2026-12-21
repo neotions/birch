@@ -88,7 +88,8 @@ void BasinHost::check_turns() {
         host.pump();
         host.pump();
         replacement.apply(host.snapshot(grant.session));
-        check(replacement.view.player().yaw, before - .1F, "Resume retained previous controller input");
+        check(replacement.view.player().yaw, before - .1F,
+              "Resume retained previous controller input");
         if (!replacement.pending_.empty())
             throw std::runtime_error("Resume did not acknowledge the new controller");
         // A confirmation is a press, not held fire. Tie it to the controller's
@@ -96,7 +97,8 @@ void BasinHost::check_turns() {
         auto &slot = game.squad_.at(seat);
         const auto sledge = [&] {
             if (downtown)
-                game.spawn_actor(int(seat), Chassis::heavy, {});
+                game.spawn_actor(int(seat), Chassis::heavy,
+                                 Match::flag(2, game.match_.map) + Vec3{0, .12F, 0});
             else {
                 slot.deployment = int(Chassis::heavy);
                 game.add_member(seat);
@@ -111,9 +113,12 @@ void BasinHost::check_turns() {
         if (!replacement.view.player().targeting || !replacement.view.player().core_ready() ||
             replacement.view.player().strikePoint != slot.player.strikePoint)
             throw std::runtime_error("Target selection state lost");
-        const auto click = replacement.prepare_input(
-            {.yawDelta = .12F, .fire = true, .confirmStrike = true, .strikeX = 24.F, .strikeZ = -30.F},
-            -1);
+        const auto click = replacement.prepare_input({.yawDelta = .12F,
+                                                      .fire = true,
+                                                      .confirmStrike = true,
+                                                      .strikeX = 24.F,
+                                                      .strikeZ = -30.F},
+                                                     -1);
         receive(click);
         receive(replacement.prepare_input({}, -1));
         if (!replacement.pending_.empty() || slot.input.fire || !slot.input.confirmStrike ||
@@ -240,8 +245,7 @@ void BasinHost::check_snapshot(Arena &arena) {
         p.selected != 2 || !p.nightVision || p.warning != 2 || p.flare_charges() != 0 ||
         p.targetCount != 3 || p.targets.back().z != 42 || p.killerName.size() != maxName ||
         !p.killCamTicks || p.killGun != 2 || p.killWeapon != WeaponId::colossus ||
-        v.allies().size() != partySize - 1 ||
-        v.allies().begin()->second.chassis != Chassis::lynx)
+        v.allies().size() != partySize - 1 || v.allies().begin()->second.chassis != Chassis::lynx)
         throw std::runtime_error("Airspace snapshot failed to round-trip");
     auto reject = [&](GameSnapshotWire bad) {
         try {
@@ -289,7 +293,7 @@ void BasinHost::check_snapshot(Arena &arena) {
     orion.ammo = orion.magazine();
     for (unsigned i = 0; i < FieldEffect::capacity; ++i) {
         FieldEffect field{};
-        field.kind = i ? static_cast<FieldKind>(i % 6) : FieldKind::fallout;
+        field.kind = i ? static_cast<FieldKind>(i % 7) : FieldKind::fallout;
         field.start = i ? g.tick_ - 15 : g.tick_ - 7679;
         field.point = {float(i), 2.F, 51.F};
         field.seed = 0x80000000u + i;
@@ -302,12 +306,33 @@ void BasinHost::check_snapshot(Arena &arena) {
         v.effects().back().seed != g.effects_.back().seed ||
         v.effects().back().point != g.effects_.back().point ||
         v.tracers().size() != maxTracers - trim_pairs(FieldEffect::capacity) ||
-        v.bursts().size() != maxBursts - trim_pairs(FieldEffect::capacity) ||
-        !p.escalated || p.orionKills != 50 || p.ammo != orion.ammo || p.ammo <= 100)
+        v.bursts().size() != maxBursts - trim_pairs(FieldEffect::capacity) || !p.escalated ||
+        p.orionKills != 50 || p.ammo != orion.ammo || p.ammo <= 100)
         throw std::runtime_error("Field priority, age or enhanced capacity lost on the wire");
     auto unknownField = full;
     unknownField.privatePayload[4] = std::byte{0xff};
     reject(std::move(unknownField));
     full.privatePayload[0] = static_cast<std::byte>(FieldEffect::capacity + 1);
     reject(std::move(full));
+
+    // Ion 4-bit chassis ID, shared energy pool, Vortex Shield and Laser Core round-trip.
+    auto &ion = g.squad_.at(1).player;
+    ion = Player{};
+    ion.chassis = Chassis::ion;
+    ion.armor = frame(Chassis::ion).armor;
+    ion.shields.charge = frame(Chassis::ion).shield;
+    ion.ammo = frame(Chassis::ion).magazine;
+    ion.ion.energy = 345;
+    ion.ion.vortex = true;
+    ion.ion.vortexCount = 5;
+    ion.ion.vortexDamage = 480.F;
+    ion.coreTicks = IonKit::coreDuration;
+    g.deaths_.front().chassis = Chassis::ion;
+    const auto ionSnap = host.snapshot(owner);
+    client.apply(ionSnap);
+    if (v.player().chassis != Chassis::ion || v.player().ion.energy != 345 ||
+        !v.player().ion.vortex || v.player().ion.vortexCount != 5 ||
+        v.player().ion.vortexDamage != 480.F || v.player().coreTicks != IonKit::coreDuration ||
+        v.deaths().front().chassis != Chassis::ion)
+        throw std::runtime_error("Ion 4-bit chassis or energy kit failed to round-trip");
 }

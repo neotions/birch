@@ -173,7 +173,7 @@ func (d *dashboard) render(h runtimeHistory, now time.Time) []string {
 	if w < 64 {
 		title = " DC  /  SERVER"
 		if !persistentCharacters {
-			title = " BitTitan / SERVER"
+			title = " " + gameTitle + " / SERVER"
 		}
 	}
 	if w >= 72 && v.Event != "legacy" {

@@ -11,6 +11,11 @@ enum class HarborTime : unsigned;
 void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode);
 
 void harbor_lights(birch::CameraView &camera, const Arena &arena, birch::DrawList &alpha);
+void draw_headquarters_lifts(birch::DrawList &scene, birch::DrawList &alpha, int elapsed);
+
+birch::ShadowCasterRange draw_start_scene(const Game &game, birch::CameraView &camera,
+                                          birch::DrawList &scene, birch::DrawList &alpha, int width,
+                                          int height);
 
 // The caller supplies the gameplay camera and a scene with the static arena already submitted.
 // All lists are appended to, allowing the host to reuse their storage between frames.

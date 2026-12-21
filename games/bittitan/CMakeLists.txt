@@ -1,5 +1,5 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.13.1")
+set(BITTITAN_VERSION "0.16.1")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_render birch_net birch_identity)
@@ -23,7 +23,8 @@ foreach(cue ar ar2 ar3 smg smg2 smg3 sniper lmg lmg2 lmg3 dmr rocket vector orio
             acquire locked tracked urgent optics thermal expire spinup
             vector2 vector3 orion2 orion3 sledge2 sledge3 longbow2 longbow3 cab cabHeavy chip strike sniper2 sniper3
             shield-break pilot-hit pilot-kill heavy-ar heavy-ar2 heavy-ar3 discharge capacitor capacitor2 capacitor3
-            pistol pistol2 pistol3 geiger siren emp mortar napalm)
+            pistol pistol2 pistol3 geiger siren emp mortar napalm
+            light-ar light-ar2 light-ar3 ion ion2 ion3 laser-core dive)
   list(APPEND bittitan_audio "${bittitan_assets}/${cue}.wav")
 endforeach()
 add_custom_command(OUTPUT ${bittitan_audio}
@@ -56,6 +57,8 @@ birch_target_options(bittitan_audio_study)
 add_dependencies(bittitan_audio_study bittitan_assets)
 
 if(WIN32)
+  # SDL uses the executable's first icon for the window as well as Explorer.
+  target_sources(bittitan PRIVATE titan.rc)
   add_executable(bittitan_host EXCLUDE_FROM_ALL host_main.cpp)
   set_target_properties(bittitan_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   target_compile_definitions(bittitan_host PRIVATE BITTITAN_VERSION="${BITTITAN_VERSION}")
