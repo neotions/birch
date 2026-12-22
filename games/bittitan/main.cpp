@@ -21,12 +21,14 @@ int main(int argc, char **argv) {
     std::filesystem::path database;
     try {
         const std::string_view option = argc > 1 ? argv[1] : "";
+        const bool courseCheck = argc == 3 && option == "--gauntlet-check";
         const bool courseFilm = argc == 3 && option == "--record-gauntlet";
         const bool menus =
             argc == 3 && (option == "--menu-check" || option == "--menu-check-small");
         const bool small =
             argc == 3 && (option == "--playtest-small" || option == "--menu-check-small");
-        const bool playtest = courseFilm || menus || small || (argc == 3 && option == "--playtest");
+        const bool playtest =
+            courseCheck || courseFilm || menus || small || (argc == 3 && option == "--playtest");
         const bool controlsCheck = argc == 2 && option == "--domination-controls-check";
         const bool check = playtest || controlsCheck || (argc == 2 && option == "--check");
         if (argc == 2 && option == "--audio-check") {
@@ -92,7 +94,7 @@ int main(int argc, char **argv) {
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && invite.empty()) {
-            std::cerr << "bittitan [--check | --playtest DIR | --playtest-small DIR | "
+            std::cerr << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | --playtest-small DIR | "
                          "--menu-check DIR | --menu-check-small DIR | --capture "
                          "DIR | --sweep DIR | "
                          "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
@@ -180,7 +182,8 @@ int main(int argc, char **argv) {
         if (check) {
             if (!menus && !run_game_checks())
                 return 1;
-            const auto mode = menus        ? ControlCheck::menus
+            const auto mode = courseCheck  ? ControlCheck::gauntlet
+                              : menus      ? ControlCheck::menus
                               : courseFilm ? ControlCheck::film
                                            : ControlCheck::all;
             check_controls(renderer,
@@ -195,8 +198,9 @@ int main(int argc, char **argv) {
         else if (capture)
             capture_run(renderer, arena, birch::path_from_utf8(argv[2]));
         else {
-            CourseRecord highScore(
-                database.empty() ? database : database.parent_path() / "course-skyhook-01.sqlite");
+            CourseRecord highScore(database.empty()
+                                       ? database
+                                       : database.parent_path() / "course-kilnworks-01.sqlite");
             play(renderer, arena, assets, prefs, highScore, invite);
         }
         return 0;

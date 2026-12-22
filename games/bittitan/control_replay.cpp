@@ -161,7 +161,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     // using a private event queue and no desktop window or system input injection.
     if (!SDL_InitSubSystem(SDL_INIT_EVENTS))
         throw std::runtime_error(SDL_GetError());
-    {
+    if (mode != ControlCheck::gauntlet && !film) {
         // Like a normal launch, draw the title before preparing a playable arena.
         Arena deck(Arena::Layout::title);
         upload_arena(renderer, deck);
@@ -171,20 +171,24 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
     }
     Arena arena;
     upload_arena(renderer, arena);
-    if (mode != ControlCheck::menus)
+    if (mode == ControlCheck::all)
         check_award_feedback(renderer, evidence, arena);
     Game game(arena);
     ControlReplay replay{renderer, evidence, film, prefs, arena, game, sound, keys};
+    if (mode == ControlCheck::gauntlet || film) {
+        std::filesystem::create_directories(evidence);
+        if (film)
+            replay.movieAudio.open(evidence / "audio.f32", std::ios::binary);
+        replay.check_gauntlet();
+        SDL_QuitSubSystem(SDL_INIT_EVENTS);
+        return;
+    }
     if (mode == ControlCheck::menus) {
         replay.check_pause_and_settings();
         SDL_QuitSubSystem(SDL_INIT_EVENTS);
         return;
     }
     replay.check_bindings();
-    if (film) {
-        std::filesystem::create_directories(evidence);
-        replay.movieAudio.open(evidence / "audio.f32", std::ios::binary);
-    }
     replay.check_weapons_and_flight();
     replay.check_movement_and_grapple();
     replay.check_weapon_feedback();

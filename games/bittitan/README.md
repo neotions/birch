@@ -12,6 +12,16 @@ The Garden has two walk-through blue gates. Pilots and Titans can fight inside. 
 
 **Multiplayer → New Eden 24/7** alternates 12v12 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
 
+## Pilot’s Gauntlet · Kilnworks
+
+Under **Training**, choose **Pilot's Gauntlet**. Leave the dispatch bay to start the clock. Run across the roofs above the freight line, cut through the mill and casting shop and finish between the lamps in the loading hall. Press **G** to retry.
+
+The timing lines are 679 metres apart. You can sprint through all five dips, slide down the grades or chain wall kicks above them. Grapple the crane blocks with blue work lights to swing across the factory floor. All nine splits count wide swings and high jumps. Cross the finish over the deck. Falling into the yard ends the run.
+
+The practice target is separate. Each of the 15 amber targets left standing adds two seconds to the raw time. The best adjusted time is saved in `course-kilnworks-01.sqlite` in the Bit Titans profile. Skyhook records stay in their original file.
+
+Run `bittitan.exe --gauntlet-check DIRECTORY` for an offscreen SDL replay of the ground and all-target routes with course views, retry and record checks.
+
 ## Domination
 
 Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss. Choose a starting map or Random against AI. A new online Domination session starts on a random map. Rounds cycle through Downtown, Cinder Basin and New Eden in daylight.
@@ -201,6 +211,8 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 
 Pilot guns kick back into the shoulder, then recover at different rates. The hip-fire flare fades as you aim. The barrel still lights nearby surfaces. A hit gives a short metallic tick and marker. A finishing hit adds a second, lower snap and an orange marker.
 
+While you move on foot, the lower-left HUD shows your horizontal speed in m/s beside **Pilot**. The number disappears when you stop.
+
 ### Street movement
 
 - **Walkers** can sprint, tap jump or hold through liftoff for a low, steerable boost. Release to coast. A full burn lasts one second. A second on the ground refills an empty pack.
@@ -386,7 +398,7 @@ The verified 0.4.0 executable in this checkout is `build/windows-release/Release
 
 **Sunspire assault** crosses an intake trench, a rolling mill and a furnace floor. The two shutter openings sit on opposite sides of the works. Four defenders hold each sector. Clear them and cross its marker to advance. Each of the four Titans and the on-foot pilot can finish the assault.
 
-**Pilot's Gauntlet / Skyhook** starts in a practice bay. Cross the green lamps to start the clock. Transfer between the shear walls and slide under the low tunnel. Aim at the mint chevrons above the course for grapple shortcuts over the press hall and fan gallery. At the last gap, aim up at the hanging pad and swing onto the left deck, then cut right to finish. The lower route has recovery stairs. The run spans 327 metres along its axis with ten ordered gates. Each of the 15 amber targets left standing adds two seconds. The practice plate is separate. The best adjusted time persists in `course-skyhook-01.sqlite` under the Bit Titans user profile. Earlier course records remain separate. Press **G** to retry.
+**Pilot's Gauntlet / Kilnworks** is the timed rooftop course under Training. See [Kilnworks](#pilots-gauntlet--kilnworks) for routes and scoring.
 
 The course uses locally authored industrial geometry and graphics. The control mapping and route were checked against EA's manual and a published Gauntlet walkthrough. The supplied Respawn video could not be played during this revision, so exact geometry and timing against the recording are unverified. [EA PC manual](https://eaassets-a.akamaihd.net/eahelp/manuals/titanfall-2-pc-ww.pdf#page=2) · [Prima course walkthrough](https://primagames.com/eguides/titanfall-2-eguide/single-player-campaign/the-pilots-gauntlet/prologue) · [Requested recording](https://www.youtube.com/watch?v=5KJmHAxhPNA)
 

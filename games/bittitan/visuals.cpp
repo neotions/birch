@@ -3003,7 +3003,7 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     } else if (g.gauntlet()) {
         const auto &s = g.score();
         card_caption(d, margin + 13, 51.F,
-                     s.started < 0 ? "Skyhook / staging"
+                     s.started < 0 ? "Kilnworks / staging"
                                    : clock_time(s.raw) + " s     " + std::to_string(s.hits) + "/15",
                      2.1F);
         card_caption(d, margin + 13, 73.F, s.best ? "Best " + clock_time(s.best) : "Pilot's Gauntlet",
@@ -3044,9 +3044,10 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     birch::ui::glass_card(d, margin, foot, 197, 30);
     birch::ui::draw_icon(d, birch::ui::UiIcon::shield, margin + 9, foot + 6, 16);
     card_caption(d, margin + 31, foot + 7, spec.name, 1.85F);
-    if (is_aircraft(p.chassis)) {
+    if (pilot || is_aircraft(p.chassis)) {
         const auto speed = std::lround(std::hypot(p.velocity.x, p.velocity.z));
-        card_caption(d, margin + 114, foot + 8, std::to_string(speed) + " m/s", 1.53F, muted);
+        if (!pilot || speed > 0)
+            card_caption(d, margin + 114, foot + 8, std::to_string(speed) + " m/s", 1.53F, muted);
     }
     if (!is_aircraft(p.chassis) && !g.gauntlet()) {
         birch::ui::glass_card(d, margin, foot - 38, 197, 35);
@@ -3541,6 +3542,57 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
         camera.lighting = lights;
 }
 
+// Fixtures are paired with the static overhead cranes. Use only the
+// closest eight work lights for local spill, even across adjoining bays.
+void works_lights(birch::CameraView &camera, DrawList &scene, DrawList &alpha, int tick) {
+    birch::LightingVolume lights{};
+    std::array<float, 8> distances{};
+    distances.fill(45.F * 45.F);
+    const auto lamp = [&](Vec3 p, Vec3 span, bool warm) {
+        const float d = lengthSquared(camera.eye - p);
+        if (d > 165.F * 165.F)
+            return;
+        const Color tint = warm ? Color{1, .49F, .13F} : Color{.57F, .85F, 1};
+        brick(scene, p, span, tint, true);
+        birch::draw_world_glow(scene, alpha, p, tint, camera.eye, {0, .72F, .85F});
+        auto far = std::max_element(distances.begin(), distances.end());
+        if (d < *far) {
+            lights.lights[far - distances.begin()] = {
+                p, 13.F, warm ? Vec3{4.F, 1.12F, .21F} : Vec3{.91F, 2.1F, 3.2F}, true};
+            *far = d;
+        }
+    };
+    for (auto h : course::halls)
+        for (float z = h.nearZ - 4.F; z > h.farZ; z -= 10.F)
+            for (float side : {-1.F, 1.F})
+                lamp(course::point(h.x + side * 9, 6, z), {.32F, .16F, 2.2F}, h.x != 20);
+    for (auto p : course::anchors)
+        lamp(p + Vec3{0, -.96F, .41F}, {1.86F, .105F, .06F}, false);
+    for (auto gate : {course::start, course::finish})
+        for (float sign : {-1.F, 1.F})
+            lamp(course::point(gate.x + sign * (gate.halfWidth + .5F), gate.y + 1.63F,
+                               gate.z + .73F),
+                 {.17F, 2.62F, .07F}, false);
+    camera.lighting = lights;
+
+    // Steam expands as it clears the valve and drifts across the alley.
+    // Fixed-tick phase keeps it stationary when the run is paused.
+    const auto [forward, right, up] = camera.axes();
+    for (auto p : course::vents) {
+        if (lengthSquared(p - camera.eye) > 135.F * 135.F || dot(forward, p - camera.eye) < -8)
+            continue;
+        for (int i = 0; i < 14; ++i) {
+            const float u = std::fmod(tick * .004F + i / 14.F + std::abs(p.z) * .173F, 1.F);
+            const float wave = p.z + i * 2.41F + u * 3;
+            const auto center =
+                p + Vec3{u * u * 3.8F + std::sin(wave) * u, .3F + u * 7.F, u * std::cos(wave)};
+            const float size = .32F + 2.23F * u;
+            soft_disc(alpha, center, right * size, up * size * 1.32F,
+                      {.83F, .83F, .77F, .29F * (1 - u) * std::min(1.F, 12.F * u)});
+        }
+    }
+}
+
 birch::ShadowCasterRange draw_start_scene(const Game &game, birch::CameraView &camera,
                                           DrawList &scene, DrawList &alpha, int width, int height) {
     // Frame a display model on the title deck without changing the player's loadout or view.
@@ -3598,6 +3650,22 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         }
         if (!thermal)
             harbor_lights(camera, game.mission(), translucent);
+    } else if (game.gauntlet()) {
+        camera.atmosphere = birch::sample_atmosphere(
+            game.cycleDay ? std::fmod(14.75F + game.tick() / 2100.F, 24.F) : 14.75F, 1.F,
+            {.79F, 2.18F, .9F});
+        camera.haze_scale = game.haze * .61F;
+        const float daylight = camera.atmosphere.ambient[3];
+        for (int i = 0; i < 3; ++i)
+            camera.atmosphere.horizon[i] = std::lerp(
+                camera.atmosphere.horizon[i], std::array{.96F, .71F, .48F}[i], daylight * .54F);
+        if (camera.graphics == birch::GraphicsProfile{})
+            camera.graphics = {.saturation = 1.07F,
+                               .darkWarmth = -.10F,
+                               .lightWarmth = .16F,
+                               .shadows = .95F,
+                               .bloom = .17F};
+        works_lights(camera, scene, translucent, game.tick());
     } else {
         // Dusk leaves enough ambient fill to distinguish both sides of steelwork while
         // the industrial horizon and local impacts supply the warm light.
@@ -3624,7 +3692,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     const float recoil = p.walker_shot_age() >= 0 && !game.sounds().ability
                              ? stroke.slide
                              : p.kick.phase() * .29F * titanRecoilScale + p.aimKick * 3.25F;
-    if (game.gauntlet())
+    if (game.gauntlet()) {
         for (size_t i = 0; i < course::plates.size(); ++i) {
             if (game.score().down[i])
                 continue;
@@ -3639,6 +3707,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             brick(scene, at + Vec3{0, 1.19F, .113F}, {.42F, .24F, .04F}, lamp, true);
             brick(scene, at + Vec3{0, 1.55F, .124F}, {.26F, .075F, .04F}, lamp, true);
         }
+    }
     const auto delta = camera.eye - p.feet;
     if (!p.cloakTicks && (!is_aircraft(p.chassis) || p.flight.grounded))
         deck_contact(translucent, game.mission(), p.feet, spec.radius);

@@ -1286,28 +1286,33 @@ void Game::strike_plate(size_t i) {
 }
 void Game::time_course(Vec3 previous) {
     auto feet = player_.feet;
-    if (feet.y < -9.F) {
+    if (feet.y < course::fallLimit) {
         phase_ = Phase::defeat;
         return;
     }
     if (score_.started < 0) {
-        if (previous.z > 3.F && feet.z <= 3.F && std::abs(feet.x - course::origin) < 5.5F) {
+        if (previous.z > course::start.z && feet.z <= course::start.z) {
             score_.started = tick_;
             sounds_.advance = true;
         }
         return;
     }
     score_.raw = tick_ - score_.started;
+    // A wall kick or a wide swing can clear the entire deck. Count the
+    // crossing over its full flight path so a missed post never ruins a lap.
     if (score_.gate < static_cast<int>(course::splits.size())) {
-        const auto gate = course::splits[score_.gate];
-        if (previous.z > gate.z && feet.z <= gate.z && feet.y >= gate.minY &&
-            std::abs(feet.x - course::origin - gate.x) <= gate.halfWidth)
+        const float z = course::splits[score_.gate];
+        if (previous.z > z && feet.z <= z)
             ++score_.gate;
     }
     const auto finish = course::finish;
     if (score_.gate == static_cast<int>(course::splits.size()) && previous.z > finish.z &&
-        feet.z <= finish.z && std::abs(feet.x - course::origin - finish.x) <= finish.halfWidth &&
-        feet.y >= finish.minY) {
+        feet.z <= finish.z) {
+        if (feet.y < finish.y - .5F ||
+            std::abs(feet.x - course::origin - finish.x) > finish.halfWidth) {
+            phase_ = Phase::defeat;
+            return;
+        }
         phase_ = Phase::victory;
         sounds_.advance = true;
         auto time = score_.adjusted();
@@ -2932,8 +2937,8 @@ void Game::move_player(const Input &input) {
                            ? std::max(std::abs(to.x), std::abs(to.z)) < eden::groundLimit - radius
                            : g.arena_->inside(to, radius);
             if (g.gauntlet_)
-                return std::abs(to.x - course::origin) < 13.F && to.z < 17.F &&
-                       to.z > course::finish.z - 11.F;
+                return std::abs(to.x - course::origin) < 52.F && to.z < course::deck.front().z &&
+                       to.z > course::deck.back().z;
             return Arena::on_deck(to, radius) && to.z > -31.F + radius + .3F;
         }};
     Vec3 direction = look(player_.yaw) * input.forward + screen_right(player_.yaw) * input.right;

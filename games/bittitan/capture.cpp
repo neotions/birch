@@ -143,12 +143,44 @@ void upload_arena(birch::Renderer &renderer, const Arena &arena,
                                    : arena.range()                        ? 6
                                                                           : layer);
         const auto &vertices = arena.geometry(layer == 3).vertices;
-        float extent = 1.F;
-        for (const auto &v : vertices)
-            extent = std::max(
-                {extent, std::abs(v.position.x), std::abs(v.position.y), std::abs(v.position.z)});
         renderer.begin_terrain_column({0, 0}, vertices.size());
-        renderer.upload_terrain_section({0, 0}, vertices, {}, extent);
+        if (layer == 3) {
+            // The district is much longer than its sightlines. Use the
+            // renderer's section culling for the roofs and backdrop alike.
+            constexpr size_t slices = 12;
+            const auto slice = [](Vec3 p) {
+                return std::clamp(int(-p.z / 64.F), 0, int(slices) - 1);
+            };
+            std::array<size_t, slices> counts{}, next{};
+            for (size_t i = 0; i < vertices.size(); i += 3)
+                counts[slice(vertices[i].position)] += 3;
+            for (size_t i = 1; i < slices; ++i)
+                next[i] = next[i - 1] + counts[i - 1];
+            std::vector<birch::DrawVertex> ordered(vertices.size());
+            for (size_t i = 0; i < vertices.size(); i += 3) {
+                auto &offset = next[slice(vertices[i].position)];
+                std::copy_n(vertices.data() + i, 3, ordered.data() + offset);
+                offset += 3;
+            }
+            for (size_t i = 0; i < slices; ++i) {
+                if (!counts[i])
+                    continue;
+                const auto batch = std::span(ordered).subspan(next[i] - counts[i], counts[i]);
+                const auto center = course::point(0, 20, -32 - 64.F * float(i));
+                float extent = 1;
+                for (const auto &v : batch) {
+                    const auto d = v.position - center;
+                    extent = std::max({extent, std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+                }
+                renderer.upload_terrain_section({0, 0}, batch, center, extent);
+            }
+        } else {
+            float extent = 1.F;
+            for (const auto &v : vertices)
+                extent = std::max({extent, std::abs(v.position.x), std::abs(v.position.y),
+                                   std::abs(v.position.z)});
+            renderer.upload_terrain_section({0, 0}, vertices, {}, extent);
+        }
         renderer.publish_terrain_column({0, 0});
     }
     renderer.set_terrain_layer(0);
@@ -949,10 +981,10 @@ void capture_run(birch::Renderer &renderer, Arena &arena, const std::filesystem:
     const auto assets = birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets";
     {
         game.start_gauntlet();
-        const auto close = birch::CameraView{course::point(5.F, 4.92F, -179),
-                                             course::point(8.4F, 4.30F, -182), 69};
+        const auto close = birch::CameraView{course::point(26, 2.1F, -126),
+                                             course::point(28, 1, -129), 69};
         const auto normal =
-            birch::CameraView{course::point(0, 5, -170), course::point(1, 3.45F, -188), 72};
+            birch::CameraView{course::point(26, 3.2F, -121), course::point(26, 1, -138), 72};
         for (bool textured : {false, true}) {
             if (textured)
                 load_materials(renderer, assets);

@@ -241,107 +241,134 @@ void ControlReplay::check_gauntlet() {
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
+    expect(game.gauntlet() && !keys.paused(), "Gauntlet entry");
     snap("staging");
-    const auto rows = course::plates;
-    auto lookAt = [&](float yaw, float pitch) {
-        if (film) {
-            for (int turn = 0; turn < 35; ++turn) {
-                const auto &p = game.player();
-                float dy = std::remainder(yaw - p.yaw, 6.2831853F), dp = pitch - p.pitch;
-                if (std::abs(dy) + std::abs(dp) < .008F)
-                    break;
-                mouse(p.yaw + std::clamp(dy, -.155F, .155F), p.pitch + std::clamp(dp, -.09F, .09F));
-                tick();
-            }
-        }
-        mouse(yaw, pitch);
+    // Leaving staging sideways must not start the clock or set a record.
+    sendKey(SDL_SCANCODE_A, true);
+    for (int i = 0; i < 210 && game.phase() == Phase::active; ++i)
         tick();
-    };
-    auto takeVisible = [&] {
-        sendKey(SDL_SCANCODE_W, false);
-        sendKey(SDL_SCANCODE_D, false);
-        sendKey(SDL_SCANCODE_A, false);
-        for (int i = 0; i < 23; ++i)
-            tick();
-        for (int i = 0; i < course::count; ++i) {
-            if (game.score().down[i])
-                continue;
-            const auto point = rows[i] + Vec3{0, 1.2F, 0};
-            auto delta = point - game.camera().eye;
-            if (lengthSquared(delta) > 35.F * 35.F ||
-                arena.physics().raycast(game.camera().eye, delta))
-                continue;
-            lookAt(std::atan2(delta.x, -delta.z),
-                   std::atan2(delta.y, std::hypot(delta.x, delta.z)));
-            sendButton(SDL_BUTTON_LEFT, true);
-            sendButton(SDL_BUTTON_LEFT, false);
-            tick();
-            for (int j = 0; j < 12; ++j)
-                tick();
-        }
-        lookAt(0, 0);
+    sendKey(SDL_SCANCODE_A, false);
+    expect(game.phase() == Phase::defeat && game.score().started < 0 && !game.score().best,
+           "falling into the yard counted as a run");
+    const auto aimAt = [&](Vec3 point) {
+        const auto delta = point - game.camera().eye;
+        const auto &p = game.player();
+        const float yaw = std::atan2(delta.x, -delta.z),
+                    pitch = std::atan2(delta.y, std::hypot(delta.x, delta.z));
+        const float dx = yaw - p.yaw, dy = pitch - p.pitch;
+        mouse(p.yaw + std::clamp(dx, -.13F, .13F), p.pitch + std::clamp(dy, -.09F, .09F));
+        return std::abs(dx) <= .13F && std::abs(dy) <= .09F;
     };
     int oldBest = 0;
     for (int lap = 0; lap < 2; ++lap) {
-        if (lap && film)
+        // Run both lines without releasing forward for the targets. The ground
+        // lap deliberately misses every transfer, including the final launch.
+        const bool race = lap == 1;
+        if (race && film)
             movieTick = 0;
         tap(SDL_SCANCODE_G);
         tick();
         expect(game.score().started < 0 && game.score().hits == 0 && game.score().best == oldBest,
                "retry staging or personal best");
-        bool preSpent = false, wallRefilled = false, flumeClear = false, shaftClear = false;
-        int bridgeTick = -100, shaftLaunchTick = -100;
-        bool passedLow = false, usedAirJump = false, bankBoost = false, bridgeJump = false,
-             recovery = false, rejoined = false;
-        bool firstJump = false, kick = false, secondWall = false, slide = false, bigJump = false,
-             doubleJump = false, lastJump = false, firstWall = false;
-        bool hooked = false, released = false;
-        std::array<bool, 14> galleries{};
+        bool jumped = false, spent = false, recharged = false, kick = false, boost = false,
+             secondWall = false;
+        bool slide = false, sliding = false, caught = false, rejoined = false, hooked = false,
+             released = false;
+        bool launched = false, crossed = false, boosted = false, banked = false;
+        int fired = -100;
         sendKey(SDL_SCANCODE_LSHIFT, true);
-        for (int t = 0; t < 5100 && game.phase() == Phase::active; ++t) {
-            auto p = game.player();
-            float x = p.feet.x - course::origin, z = p.feet.z;
-            if (lap && !p.airborne) {
-                constexpr std::array<float, 14> stands{-1.F,   -36.F,  -56.F,  -80.F,  -103.F,
-                                                       -119.F, -145.F, -158.F, -172.F, -199.F,
-                                                       -213.F, -236.F, -257.F, -311.F};
-                for (size_t i = 0; i < stands.size(); ++i)
-                    if (!galleries[i] && z <= stands[i]) {
-                        galleries[i] = true;
-                        takeVisible();
-                    }
+        sendKey(SDL_SCANCODE_W, true);
+        for (int t = 0; t < 5400 && game.phase() == Phase::active; ++t) {
+            const auto &p = game.player();
+            const float x = p.feet.x - course::origin, z = p.feet.z;
+            const auto &m = p.traversal;
+            float yaw = 0, pitch = 0;
+            if (race && z > -36) {
+                const float target = kick ? -1.68F : spent ? 1.68F : 0.F;
+                sendKey(SDL_SCANCODE_A, x < target - .10F);
+                sendKey(SDL_SCANCODE_D, x > target + .10F);
+                if (!jumped && z < -6) {
+                    tap(SDL_SCANCODE_SPACE);
+                    jumped = true;
+                } else if (!spent && z < -8) {
+                    tap(SDL_SCANCODE_SPACE);
+                    spent = true;
+                }
+                if (spent && m.wallSide == -1 && m.wallTicks >= 3 && !m.airJumpUsed)
+                    recharged = true;
+                if (!kick && m.wallSide == -1 && z < -19.3F) {
+                    tap(SDL_SCANCODE_SPACE);
+                    kick = true;
+                } else if (kick && !boost && !m.wallSide && z < -20.85F) {
+                    tap(SDL_SCANCODE_SPACE);
+                    boost = true;
+                }
+                if (kick && !secondWall && m.wallSide == 1) {
+                    secondWall = true;
+                    snap("wall-transfer");
+                }
+            } else if (race && z < -120 && z > -171) {
+                const float target = 26.F + (crossed ? 2.4F : -2.4F);
+                sendKey(SDL_SCANCODE_A, x < target - .1F);
+                sendKey(SDL_SCANCODE_D, x > target + .1F);
+                if (!launched && z < -130) {
+                    tap(SDL_SCANCODE_SPACE);
+                    launched = true;
+                } else if (!crossed && m.wallSide == 1 && z < -146) {
+                    tap(SDL_SCANCODE_SPACE);
+                    crossed = true;
+                }
+                if (crossed && !boosted && x > 25.4F && !m.wallSide) {
+                    tap(SDL_SCANCODE_SPACE);
+                    boosted = true;
+                }
+                if (boosted && !banked && m.wallSide == -1 && p.feet.y > 0) {
+                    banked = true;
+                    snap("channel-transfer");
+                }
+            } else {
+                sendKey(SDL_SCANCODE_A, false);
+                sendKey(SDL_SCANCODE_D, false);
+                // Look down the next stretch of road through each bend.
+                const float ahead = z - 7;
+                for (size_t i = 1; i < course::deck.size(); ++i) {
+                    auto a = course::deck[i - 1], b = course::deck[i];
+                    if (ahead < b.z)
+                        continue;
+                    const float u = (ahead - a.z) / (b.z - a.z);
+                    yaw = std::atan2(std::lerp(a.x, b.x, u) - x, 7.F);
+                    pitch = std::atan2(b.y - a.y, a.z - b.z) - .05F;
+                    break;
+                }
             }
-            sendKey(SDL_SCANCODE_W, true);
-            float targetX = kick ? -1.68F : lap && !preSpent ? 0.F : 1.68F;
-            if (z < -34)
-                targetX = z < -55 ? 2.1F : 0.F;
-            if (z < -99)
-                targetX = z > -121   ? -4.F
-                          : z > -137 ? 4.F
-                          : z > -153 ? 1.F
-                          : z > -178 ? 2.F
-                          : z > -207 ? -2.F
-                          : z > -221 ? 1.F
-                          : z > -237 ? -4.F
-                                     : 2.8F;
-            if (z < -259 && z > -300)
-                targetX = -3.F;
-            if (lap && !hooked && z < -263.F) {
-                auto delta = course::anchors.back() - game.camera().eye;
-                mouse(std::atan2(delta.x, -delta.z),
-                      std::atan2(delta.y, std::hypot(delta.x, delta.z)));
+            if (!slide && z < -57 && race) {
+                tap(SDL_SCANCODE_LCTRL);
+                slide = true;
+            }
+            sliding |= m.sliding && z < -58 && z > -68;
+            if (!race && z < -629 && z > -640 && !p.airborne && p.feet.y < -4.9F)
+                caught = true;
+            if (caught && z < -664 && !p.airborne && p.feet.y > .9F)
+                rejoined = true;
+
+            bool aiming = false;
+            if (race && !hooked && z < -612.F) {
+                if (!aimAt(course::anchors.back())) {
+                    tick();
+                    continue;
+                }
                 tap(SDL_SCANCODE_E);
                 tick();
-                expect(game.player().hook.active && game.player().hook.anchor.z < -291.F,
+                expect(game.player().hook.active && game.player().hook.anchor.z < -651,
                        "final grapple missed");
                 hooked = true;
                 continue;
             }
-            if (hooked && !released && z < -278.F) {
-                std::cout << "Skyhook release at " << x << "," << p.feet.y << "," << z << " speed "
+            if (hooked && !released && z < -643.F) {
+                std::cout << "Kilnworks release height " << p.feet.y << " speed "
                           << length(p.velocity) << " active " << p.hook.active << "\n";
-                snap("skyhook");
-                expect(p.hook.active && p.feet.y > 9.F, "grapple lost tension");
+                expect(p.hook.active && p.feet.y > 3.F, "grapple lost tension");
+                snap("gantry-swing");
                 tap(SDL_SCANCODE_E);
                 mouse(0, -.13F);
                 tick();
@@ -350,115 +377,54 @@ void ControlReplay::check_gauntlet() {
                 released = true;
                 continue;
             }
-            // Counter lateral swing before release, while the tether still lets us steer.
-            const float steerX = p.hook.active ? x + p.velocity.x * .5F : x;
-            sendKey(SDL_SCANCODE_A, steerX < targetX - .10F);
-            sendKey(SDL_SCANCODE_D, steerX > targetX + .10F);
-            if (!firstJump && z < (lap ? -6.F : -10.F)) {
-                tap(SDL_SCANCODE_SPACE);
-                firstJump = true;
+            if (race && game.score().started >= 0 && t - fired > 10) {
+                for (int i = 0; i < course::count; ++i) {
+                    auto target = course::plates[i] + Vec3{0, 1.2F, 0};
+                    if (game.score().down[i] || z - target.z > 23 || z < target.z ||
+                        arena.physics().raycast(game.camera().eye, target - game.camera().eye))
+                        continue;
+                    aiming = true;
+                    if (aimAt(target)) {
+                        sendButton(SDL_BUTTON_LEFT, true);
+                        sendButton(SDL_BUTTON_LEFT, false);
+                        fired = t;
+                    }
+                    break;
+                }
             }
-            if (lap && firstJump && !preSpent && z < -8.F) {
-                tap(SDL_SCANCODE_SPACE);
-                tick();
-                preSpent = game.player().traversal.airJumpUsed;
-                continue;
-            }
-            if (preSpent && p.traversal.wallSide == -1 && p.traversal.wallTicks >= 3 &&
-                !p.traversal.airJumpUsed)
-                wallRefilled = true;
-            if (p.traversal.wallSide == -1)
-                firstWall = true;
-            if (!kick && p.traversal.wallSide == -1 && z < -19.3F) {
-                tap(SDL_SCANCODE_SPACE);
-                kick = true;
-            }
-            if (kick && !bankBoost && !p.traversal.wallSide && z < -20.85F) {
-                tap(SDL_SCANCODE_SPACE);
-                bankBoost = true;
-            }
-            if (z < -181 && z > -191 && !p.airborne && p.feet.y < 2.8F) {
-                expect(game.score().gate == 6, "catch floor bypassed gate");
-                recovery = true;
-            }
-            if (lap && z < -189.8F && z > -190.5F && p.feet.y >= 3.38F)
-                flumeClear = true;
-            if (z < -75.85F && z > -76.5F && p.feet.y >= 1.98F)
-                shaftClear = true;
-            if (recovery && z < -192 && !p.airborne && p.feet.y > 3.F)
-                rejoined = true;
-            if (lap && !bridgeJump && z < -180.45F) {
-                tap(SDL_SCANCODE_SPACE);
-                bridgeJump = true;
-                bridgeTick = game.tick();
-            }
-            if (lap && bridgeJump && game.tick() - bridgeTick == 23)
-                tap(SDL_SCANCODE_SPACE);
-            if (kick && p.traversal.wallSide == 1) {
-                if (!secondWall && lap)
-                    snap("wall-transfer");
-                secondWall = true;
-                // On the target lap, drop early enough to stop for the gallery
-                // and build sprint speed again before the slide tunnel.
-                if (lap && !galleries[1] && z < -30.F)
-                    sendKey(SDL_SCANCODE_W, false);
-            }
-            if (z < -51.5F && z > -54 && p.traversal.low && p.traversal.sliding)
-                passedLow = true;
-            if (bigJump && z > -76 && p.traversal.airJumpUsed)
-                usedAirJump = true;
-            if (!slide && z < -49.5F) {
-                tap(SDL_SCANCODE_LCTRL);
-                slide = true;
-            }
-            if (p.traversal.sliding && z < -52.F && z > -52.2F && lap)
-                snap("low-passage");
-            if (!bigJump && z < -65.25F) {
-                tap(SDL_SCANCODE_SPACE);
-                bigJump = true;
-                shaftLaunchTick = game.tick();
-            }
-            if (bigJump && !doubleJump && game.tick() - shaftLaunchTick >= 23) {
-                tap(SDL_SCANCODE_SPACE);
-                doubleJump = true;
-            }
-            if (!lastJump && z < -85.1F) {
-                tap(SDL_SCANCODE_SPACE);
-                lastJump = true;
-            }
-            const Vec3 prev = game.player().feet;
+            if (!aiming)
+                mouse(p.yaw + std::clamp(yaw - p.yaw, -.13F, .13F),
+                      p.pitch + std::clamp(pitch - p.pitch, -.09F, .09F));
             tick();
-            if (lap && !evidence.empty() && !film) {
+            if (race && !evidence.empty() && !film) {
                 for (auto [line, name] :
-                     std::array<std::pair<int, const char *>, 4>{{{-105, "press-hall"},
-                                                                  {-166, "quench-flume"},
-                                                                  {-212, "fan-gallery"},
-                                                                  {-270, "return-gantry"}}})
-                    if (prev.z > line && game.player().feet.z <= line)
+                     std::array<std::pair<int, const char *>, 6>{{{-49, "freight"},
+                                                                  {-122, "east-wall"},
+                                                                  {-192, "viaduct"},
+                                                                  {-278, "channel"},
+                                                                  {-490, "mill"},
+                                                                  {-593, "smelter"}}})
+                    if (z > line && game.player().feet.z <= line)
                         snap(name);
             }
         }
-        auto s = game.score();
-        if (!lap && !(recovery && rejoined))
-            std::cout << "Recovery flags " << recovery << " " << rejoined << "\n";
-        auto p = game.player();
+        const auto &s = game.score();
+        const auto &p = game.player();
         std::cout << "Gauntlet lap " << lap + 1 << " at " << p.feet.x - course::origin << ","
-                  << p.feet.y << "," << p.feet.z << " gates " << s.gate << " wall " << firstWall
-                  << "/" << secondWall << " sliding " << passedLow << " air boost " << usedAirJump
-                  << " kick " << kick << " double " << doubleJump << " raw " << s.raw << " hits "
-                  << s.hits << " adjusted " << s.adjusted() << " best " << s.best << " path "
-                  << runDistance << " m, shaft/flume high " << shaftClear << "/" << flumeClear
-                  << " recharged " << wallRefilled << " recovery " << recovery << "/" << rejoined
-                  << "\n";
+                  << p.feet.y << "," << p.feet.z << " splits " << s.gate << " path " << runDistance
+                  << " m, raw " << s.raw << " ticks, hits " << s.hits << " adjusted "
+                  << s.adjusted() << " best " << s.best << " wall recharge/kick/transfer "
+                  << recharged << "/" << kick << "/" << secondWall << " slide " << sliding
+                  << " swing " << released << " recovery " << caught << "/" << rejoined << "\n";
         expect(game.phase() == Phase::victory &&
-                   s.gate == static_cast<int>(course::splits.size()) && firstWall && kick &&
-                   secondWall && doubleJump && usedAirJump && passedLow,
-               "SDL course finish and transfers");
-        expect(!lap || (wallRefilled && shaftClear && flumeClear && released),
-               "fast line missed a physical transfer");
-        expect(lap || (recovery && rejoined), "missed flume jump did not recover");
-        expect((lap ? s.hits == course::count : s.hits == 0) && s.raw > 0 &&
-                   s.adjusted() == s.raw + (15 - s.hits) * 120,
+                   s.gate == static_cast<int>(course::splits.size()) && runDistance > 675.F,
+               "SDL course length and finish");
+        expect(!race || banked, "second channel transfer");
+        expect(race ? recharged && kick && boost && secondWall && sliding && released
+                    : caught && rejoined,
+               "Kilnworks transfer or recovery");
+        expect(s.hits == (race ? course::count : 0) && s.raw > 0 &&
+                   s.adjusted() == s.raw + (course::count - s.hits) * 120,
                "course clock or missed-target penalty");
         oldBest = oldBest ? std::min(oldBest, s.adjusted()) : s.adjusted();
         expect(s.best == oldBest, "personal record");
