@@ -658,7 +658,7 @@ struct Renderer::Impl {
     SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
     SDL_GPUTexture *fontCoverage = nullptr;
     struct Backdrop { SDL_GPUTexture *texture{}; Uint32 w{},h{}; };
-    std::array<Backdrop,4> backdrops{};
+    std::array<Backdrop, Renderer::backdropSlots> backdrops{};
     SDL_GPUSampler *fontSampler = nullptr;
     SDL_GPUTexture *voxelTexture = nullptr;
     SDL_GPUSampler *voxelSampler = nullptr;

@@ -26,6 +26,8 @@ constexpr float reach = 140.F;
 constexpr float launchGravity = 29.F;
 constexpr unsigned fieldContact = 0xEDE;
 float gravity_scale(const Arena &arena, Vec3 feet) {
+    if (arena.heavenfall() && feet.z > 47.F)
+        return .65F;
     return arena.eden() ? eden::gravity(feet) : 1.F;
 }
 struct WalkerDrive {

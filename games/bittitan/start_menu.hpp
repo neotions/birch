@@ -8,6 +8,7 @@ enum class SoloAction {
     gauntlet,
     multiplayer,
     onlineDomination,
+    heavenfall,
     explore,
     domination,
     range,
@@ -21,21 +22,22 @@ struct StartMenu {
         float top;
         std::string_view label, detail;
     };
-    static constexpr std::array<Row, 8> rows{{
-        {SoloAction::onlineDomination, 88, "Online", "Discord"},
-        {SoloAction::domination, 132, "Play vs AI", {}},
-        {SoloAction::explore, 208, "City Roam", {}},
-        {SoloAction::multiplayer, 252, "Multiplayer", "Discord / LAN"},
-        {SoloAction::gauntlet, 332, "Pilot's Gauntlet", {}},
-        {SoloAction::range, 376, "Firing Range", {}},
-        {SoloAction::settings, 443, "Settings", "K   Key bindings"},
-        {SoloAction::quit, 487, "Quit", {}},
+    static constexpr std::array<Row, 9> rows{{
+        {SoloAction::onlineDomination, 88, "Online", "12v12 Discord"},
+        {SoloAction::domination, 132, "Play vs AI", "12v12 Domination"},
+        {SoloAction::heavenfall, 176, "Heavenfall", "8v8 Team Deathmatch"},
+        {SoloAction::explore, 252, "City Roam", {}},
+        {SoloAction::multiplayer, 296, "Multiplayer", "Discord / LAN"},
+        {SoloAction::gauntlet, 376, "Pilot's Gauntlet", {}},
+        {SoloAction::range, 420, "Firing Range", {}},
+        {SoloAction::settings, 487, "Settings", "K   Key bindings"},
+        {SoloAction::quit, 531, "Quit", {}},
     }};
     static constexpr float width = 306, rowHeight = 40;
     float w, h, s, x, y;
     explicit StartMenu(const birch::Renderer &r)
-        : w(float(r.width())), h(float(r.height())), s(std::min(w / 780.F, h / 608.F)),
-          x(.064F * w), y((h - 548 * s) * .5F) {}
+        : w(float(r.width())), h(float(r.height())), s(std::min(w / 780.F, h / 652.F)),
+          x(.064F * w), y((h - 592 * s) * .5F) {}
 
     int hit(float px, float py) const {
         if (px < x || px >= x + width * s)
@@ -73,10 +75,10 @@ struct StartMenu {
             ui.text(x, y + top * s, name, 1.54F * s, ice);
             ui.rect(x + start, y + (top + 6) * s, width * s - start, s, {.7F, .84F, 1, .24F});
         };
-        section(64, "DOMINATION    /    12v12");
-        section(184, "CITY");
-        section(308, "TRAINING");
-        ui.rect(x, y + 429 * s, width * s, s, {.7F, .84F, 1, .24F});
+        section(64, "BATTLES");
+        section(228, "CITY");
+        section(352, "TRAINING");
+        ui.rect(x, y + 473 * s, width * s, s, {.7F, .84F, 1, .24F});
         for (int i = 0; i < int(rows.size()); ++i) {
             const auto &row = rows[i];
             const bool selected = focus == i;
@@ -99,7 +101,7 @@ struct StartMenu {
         }
         const std::string footer = message.empty() ? "v" BITTITAN_VERSION : std::string(message);
         const float size = std::min(1.45F * s, width * s / ui.text_width(footer, 1));
-        ui.text(x, y + 543 * s, footer, size, muted);
+        ui.text(x, y + 587 * s, footer, size, muted);
     }
 };
 } // namespace bittitan

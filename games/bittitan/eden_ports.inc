@@ -40,8 +40,8 @@ void salvage_rover(Block &b, Vec3 origin) {
     for (float side : {-1.F, 1.F}) {
         auto a = sill + east * (side * 3.1F), c = header + east * (side * 3.1F);
         auto f = raised(c, -3.15F);
-        facet(b, a, c, f, glass, true);
-        facet(b, a, f, c, glass, true);
+        facet(b, a, c, f, glass, true, side < 0);
+        facet(b, a, f, c, glass, true, side > 0);
         b.bar(a, c, .34F, porcelain);
         rig.box(side * 2.67F, 6.33F, 7.28F, 1.3F, .64F, .17F, foam);
         b.bulb(origin + Vec3{side * 2.67F, 6.66F, 7.42F}, foam, .44F, 5);
@@ -56,11 +56,11 @@ void salvage_rover(Block &b, Vec3 origin) {
                 };
                 auto u = rim(k), v = rim(k + 1);
                 b.bar(hub + u * 1.9F, outer + u * 1.9F, .22F, iron);
+                if (side < 0)
+                    std::swap(u, v);
                 facet(b, outer, outer + u * 1.96F, outer + v * 1.96F, coal);
-                facet(b, outer, outer + v * 1.96F, outer + u * 1.96F, coal);
                 Vec3 cap = outer + east * (side * .22F);
                 facet(b, cap, cap + u * 1.17F, cap + v * 1.17F, stone);
-                facet(b, cap, cap + v * 1.17F, cap + u * 1.17F, stone);
             }
             rig.box(side * 4.46F, 4.58F, j * 4.6F, .29F, 1.18F, 1.18F, amber);
         }
@@ -103,8 +103,8 @@ void motor_pool(Block &b, Block &windows, eden::Building site) {
         }
         for (float sign : {-1.F, 1.F}) {
             auto p = sign < 0 ? a : c;
-            facet(b, p, p + rise, p + east * 18, primer, true);
-            facet(b, p, p + east * 18, p + rise, primer, true);
+            facet(b, p, p + rise, p + east * 18, primer, true, sign < 0);
+            facet(b, p, p + east * 18, p + rise, primer, true, sign > 0);
             b.bar(p + thick, p + rise + thick, .64F, enamel);
         }
         for (float h : {0.F, 2.85F, 6.26F})

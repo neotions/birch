@@ -2,6 +2,18 @@
 #include "game.hpp"
 
 namespace bittitan {
+struct MapView {
+    std::string_view name, title, image;
+};
+inline constexpr std::array mapViews{
+    MapView{"Downtown", "Downtown", "map-downtown.png"},
+    MapView{"Cinder Basin", "Cinder Basin", "map-basin.png"},
+    MapView{"New Eden", "New Eden - Noctis Labyrinthus - Mars", "map-eden.png"},
+    MapView{"Firing Range", "Firing Range", "map-range.png"},
+    MapView{"Pilot's Gauntlet", "Pilot's Gauntlet", "map-gauntlet.png"},
+    MapView{"Heavenfall", "Heavenfall - Orbital Transit", "map-heavenfall.png"}};
+static_assert(mapViews.size() <= birch::Renderer::backdropSlots);
+
 struct RoundPanel {
     const DominationMatch &match;
     float scale, left, top;
@@ -15,6 +27,10 @@ struct RoundPanel {
     int buttons() const {
         return replay() ? 3 : 2;
     }
+    bool can_switch() const {
+        return match.results() && match.roster[match.local].participated;
+    }
+    bool switch_hit(float x, float y) const;
     int hit(float x, float y) const;
     void draw(birch::DrawList &ui, const birch::Renderer &renderer, int focus, bool roster) const;
 };
@@ -24,7 +40,7 @@ inline bool in_round_panel(const Game &game) {
 }
 
 void draw_loading_screen(birch::Renderer &renderer, std::string_view location,
-                         std::string_view stage, float seconds);
+                         std::string_view stage, float seconds, std::optional<float> upload = {});
 bool opening_camera(const DominationMatch &match, birch::CameraView &camera);
 void draw_countdown(birch::DrawList &ui, const DominationMatch &match, int width, int height);
 } // namespace bittitan

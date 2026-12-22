@@ -8,6 +8,7 @@
 #include "pause.hpp"
 #include "play.hpp"
 #include "record_store.hpp"
+#include "round_view.hpp"
 #include "sound.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -52,6 +53,10 @@ int main(int argc, char **argv) {
         }
         std::string invite;
 #if defined(_WIN32) || defined(__linux__)
+        if (argc == 2 && option == "--heavenfall-check") {
+            check_heavenfall();
+            return 0;
+        }
         if (argc >= 3 && option == "--coop-host") {
             std::uint16_t port{};
             std::string_view number = argv[2];
@@ -87,19 +92,23 @@ int main(int argc, char **argv) {
         const bool domViews =
             argc == 3 && (option == "--domination-views" || option == "--domination-views-small" ||
                           option == "--domination-views-hd");
+        const bool bakeMaps = argc == 3 && option == "--map-backdrops";
         const bool cityViews =
-            argc == 3 && (option == "--city-views" || domViews || option == "--street-views" ||
+            argc == 3 && (option == "--city-views" || domViews || bakeMaps ||
+                          option == "--street-views" || option == "--heavenfall-views" ||
                           option == "--eden-views" || option == "--map-profile");
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && invite.empty()) {
-            std::cerr << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | --playtest-small DIR | "
+            std::cerr << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | "
+                         "--playtest-small DIR | "
                          "--menu-check DIR | --menu-check-small DIR | --capture "
                          "DIR | --sweep DIR | "
                          "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
                          "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
-                         "| --map-profile eden|downtown | --eden-views DIR | --city-views "
+                         "| --heavenfall-check | --heavenfall-views DIR | --map-backdrops DIR | "
+                         "--map-profile eden|downtown | --eden-views DIR | --city-views "
                          "DIR | --basin-check "
                          "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
                          "--audio-check | --engine-version]\n";
@@ -141,8 +150,26 @@ int main(int argc, char **argv) {
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+        if (bakeMaps) {
+            capture_map_backdrops(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
+        if (!capture || domViews || option == "--heavenfall-views") {
+            unsigned slot = 0;
+            for (const auto &view : mapViews) {
+                if (renderer.set_backdrop(++slot, assets / view.image))
+                    continue;
+                if (domViews || controlsCheck)
+                    throw std::runtime_error("Missing map view: " + std::string(view.image));
+                std::cerr << "Could not load " << view.image << '\n';
+            }
+        }
         if (cityViews && option == "--map-profile") {
             profile_map(renderer, argv[2]);
+            return 0;
+        }
+        if (cityViews && option == "--heavenfall-views") {
+            capture_heavenfall(renderer, birch::path_from_utf8(argv[2]));
             return 0;
         }
         if (cityViews && option == "--eden-views") {

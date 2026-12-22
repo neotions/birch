@@ -5,6 +5,12 @@ struct PilotClass {
     static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
     static constexpr int sidearm = pistolSlot;
     int primary{}, anti{5};
+    constexpr std::array<int, 3> weapons() const {
+        return {primary, sidearm, anti};
+    }
+    constexpr int slot_for(int weapon) const {
+        return weapon == primary ? 0 : weapon == sidearm ? 1 : 2;
+    }
     // Reserve unused anti code 9 so older slot identifiers keep their original values.
     constexpr int packed() const {
         return primary * 10 + (anti == sideWinderSlot ? 9 : anti);
@@ -39,19 +45,46 @@ struct DominationMatch {
     static constexpr int seats = 24, parkedLast = 2 * seats, gruntCount = 60;
     static constexpr int lastActor = parkedLast + gruntCount;
     static constexpr int hornetKill = lastActor + 1, locustKill = lastActor + 2;
+    static constexpr int harpoonKill = lastActor + 3;
     static constexpr int flagCount = 5, target = 600, cost = 20, full = 6 * 60 * 5;
     static constexpr float spacing = city_layout::spacing;
-    enum class Map : unsigned { downtown = 0, mountain = 1, eden = 2 };
-    static constexpr unsigned mapCount = 3;
+    enum class Map : unsigned { downtown = 0, mountain = 1, eden = 2, heavenfall = 3 };
+    static constexpr unsigned mapCount = 4;
+    static constexpr std::array rotation{Map::downtown, Map::eden};
+    static constexpr int capacity(Map map) {
+        return map == Map::heavenfall ? orbital::pilots : seats;
+    }
+    static constexpr int stationDuration = 12 * 60 * 60;
+    bool station() const {
+        return map == Map::heavenfall;
+    }
+    int active_seats() const {
+        return capacity(map);
+    }
+    int grunts() const {
+        return station() ? 0 : gruntCount;
+    }
+    int score_limit() const {
+        return station() ? 400 : target;
+    }
     static constexpr Map next_map(Map current) {
-        return Map((unsigned(current) + 1) % mapCount);
+        if (current == Map::heavenfall)
+            return current;
+        for (size_t i = 0; i < rotation.size(); ++i)
+            if (rotation[i] == current)
+                return rotation[(i + 1) % rotation.size()];
+        // A manually selected Cinder Basin still leads into New Eden.
+        return Map::eden;
     }
     static constexpr std::string_view map_name(Map current) {
-        return current == Map::eden       ? "New Eden"
+        return current == Map::heavenfall ? "Heavenfall"
+               : current == Map::eden     ? "New Eden"
                : current == Map::mountain ? "Cinder Basin"
                                           : "Downtown";
     }
     static constexpr Vec3 flag(int index, Map map = Map::downtown) {
+        if (map == Map::heavenfall)
+            return orbital::posts[index];
         if (map == Map::eden)
             return eden::objectives[index];
         if (map == Map::mountain) {
@@ -191,7 +224,7 @@ struct DominationMatch {
         return flag(index, map);
     }
     bool goliath_available() const {
-        for (int id = 1; id <= seats; ++id)
+        for (int id = 1; id <= active_seats(); ++id)
             if (roster[id].vehicle == Chassis::goliath)
                 return false;
         return true;
@@ -203,11 +236,12 @@ struct DominationMatch {
             for (auto &f : flags)
                 if (f.owner >= 0)
                     ++score[f.owner];
-        if (std::max(score[0], score[1]) >= target && score[0] != score[1]) {
+        const bool timeout = station() && elapsed >= stationDuration;
+        if ((timeout || std::max(score[0], score[1]) >= score_limit()) && score[0] != score[1]) {
             winner = score[0] > score[1] ? 0 : 1;
             stage = Stage::results;
             remaining = online ? lobbyTicks : 0;
-            for (int id = 1; id <= seats; ++id) {
+            for (int id = 1; id <= active_seats(); ++id) {
                 auto &s = roster[id];
                 s.participated = s.human && s.ready;
                 standings[id] = {s.name, s.kills, s.deaths, s.captures};

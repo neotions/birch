@@ -17,23 +17,26 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x42545A;
+constexpr unsigned partySize = 5, dominationProtocol = 0x42545D;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 38, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425458;
-constexpr unsigned namedSquadProtocol = 0x425459;
+constexpr unsigned protocol = 0x42545B;
+constexpr unsigned namedSquadProtocol = 0x42545C;
 
-// The two payloads have independent bounds. Reserve every drone slot even for a
-// five-player named session at full combat load. The per-view projectile list
-// travels next to the per-view tracer list to leave the public block room.
+// Fill the public block with whole drone records, then continue in the owner
+// block. Both arrive in the same snapshot. Never drop a drone or truncate its ID.
 constexpr unsigned payloadLimit = 4096;
 constexpr unsigned maxName = birch::identity::maxPlayerNameLength;
 constexpr unsigned droneBytes = 25;    // Slot, lifetime ID, two fixed-point vectors, health.
 constexpr unsigned maxPoseBytes = 108; // Includes the optional grapple anchor.
 constexpr unsigned publicBudget = payloadLimit;
+constexpr unsigned squadPublicDrones = 60, matchPublicDrones = 36;
+constexpr unsigned maxDroneOverflow =
+    droneBytes *
+    std::max(Drone::capacity - squadPublicDrones, Drone::downtownCount - matchPublicDrones);
 static_assert(96 + (partySize * 2 - 1) * (4 + maxPoseBytes + 4 + maxName) + 32 * maxUnits +
-                  droneBytes * Drone::capacity <=
+                  droneBytes * squadPublicDrones <=
               publicBudget);
 // Reserve every persistent field before allocating any cosmetic slots. A field
 // needs its age, kind, seed and 1/32 m point, independent of the original actor.
@@ -43,13 +46,13 @@ constexpr unsigned ownerWords = 91 + 2 + 8 + 1; // Actor handle, Titan state, fi
 constexpr unsigned privateBudget = ownerWords * 4 + maxPoseBytes + maxName + bearingBytes +
                                    24 * maxShots + 36 * maxTracers + 24 * maxBursts +
                                    28 * TitanDeath::capacity;
-constexpr unsigned trim_pairs(unsigned fields) {
-    const unsigned worst = privateBudget + fieldBytes * fields;
+constexpr unsigned trim_pairs(unsigned fields, unsigned droneOverflow = 0) {
+    const unsigned worst = privateBudget + fieldBytes * fields + droneOverflow;
     return worst <= payloadLimit ? 0 : (worst - payloadLimit + 59) / 60;
 }
 static_assert(publicBudget <= payloadLimit && privateBudget <= payloadLimit &&
-              trim_pairs(FieldEffect::capacity) < std::min(maxTracers, maxBursts));
-static_assert(Drone::capacity <= 256 && Arena::extent < 1023.F);
+              trim_pairs(FieldEffect::capacity, maxDroneOverflow) < std::min(maxTracers, maxBursts));
+static_assert(std::max(Drone::capacity, Drone::downtownCount) <= 128 && Arena::extent < 1023.F);
 constexpr unsigned timerLimit = 60 * 60;
 
 // Only render data crosses this boundary, never native structs or registry pointers.
@@ -497,16 +500,15 @@ auto nearest(const Range &items, const Player &viewer, Position position, unsign
 } // namespace
 
 #include "domination_wire.inc"
-namespace {
-Match::Map opening_map(bool domination, std::optional<Match::Map> requested) {
+Match::Map BasinHost::opening_map(bool domination, std::optional<Match::Map> requested) {
     if (!domination)
         return requested == Match::Map::eden ? Match::Map::eden : Match::Map::downtown;
     if (requested)
         return *requested;
     std::random_device random;
-    return Match::Map(std::uniform_int_distribution<unsigned>(0, Match::mapCount - 1)(random));
+    std::uniform_int_distribution<size_t> pick(0, Match::rotation.size() - 1);
+    return Match::rotation[pick(random)];
 }
-} // namespace
 
 BasinHost::BasinHost(HarborTime time, ConnectionObserver observe, bool domination,
                      std::optional<DominationMatch::Map> startMap, bool edenPlaylist)
@@ -521,14 +523,15 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime ti
 BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
                      ConnectionObserver observe, bool domination, DominationMatch::Map startMap,
                      bool edenPlaylist)
-    : arena_(domination ? (startMap == Match::Map::mountain ? Arena::Layout::mountainHost
-                           : startMap == Match::Map::eden   ? Arena::Layout::edenHost
-                                                            : Arena::Layout::downtownHost)
+    : arena_(domination ? (startMap == Match::Map::heavenfall ? Arena::Layout::heavenfallHost
+                           : startMap == Match::Map::mountain ? Arena::Layout::mountainHost
+                           : startMap == Match::Map::eden     ? Arena::Layout::edenHost
+                                                              : Arena::Layout::downtownHost)
              : startMap == Match::Map::eden ? Arena::Layout::edenRoamHost
                                             : Arena::Layout::roamHost),
       scheduler_(domination ? downtownVisit : basinVisit,
                  {.tickDivisor = simulationDivisor,
-                  .maxSessions = domination ? unsigned(DominationMatch::seats) : partySize,
+                  .maxSessions = domination ? unsigned(Match::capacity(startMap)) : partySize,
                   .defaultGraceTicks = domination ? 600U : 240U}),
       server_(
           scheduler_, [this](auto token, const auto &name) { return admit(token, name); },
@@ -554,21 +557,20 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
     if (domination) {
         game_.match_.edenPlaylist = edenPlaylist;
         game_.domArenas_[size_t(startMap)] = &arena_;
-        if (!edenPlaylist) {
-            for (auto map : {Match::Map::downtown, Match::Map::mountain, Match::Map::eden}) {
+        if (!edenPlaylist && !arena_.heavenfall()) {
+            for (auto map : Match::rotation) {
                 if (map == startMap)
                     continue;
                 auto &other = alternateArena_ ? thirdArena_ : alternateArena_;
-                other = std::make_unique<Arena>(
-                    map == Match::Map::downtown   ? Arena::Layout::downtownHost
-                    : map == Match::Map::mountain ? Arena::Layout::mountainHost
-                                                  : Arena::Layout::edenHost);
+                other = std::make_unique<Arena>(map == Match::Map::downtown
+                                                    ? Arena::Layout::downtownHost
+                                                    : Arena::Layout::edenHost);
                 game_.domArenas_[size_t(map)] = other.get();
             }
         }
         lobby_.room = downtownVisit;
         lobby_.minPlayers = 1;
-        lobby_.capacity = DominationMatch::seats;
+        lobby_.capacity = Match::capacity(startMap);
         lobby_.joinInProgress = true;
         game_.match_.online = dedicated;
         game_.start_match();
@@ -586,7 +588,7 @@ std::uint64_t BasinHost::seat_for(std::uint64_t actor) const {
 std::optional<std::uint64_t> BasinHost::issue_ticket(std::uint64_t account, std::string_view name) {
     if (!invite_.empty() || !account || !birch::identity::valid_player_name(name) ||
         pending_.size() + sessions_.size() >=
-            (game_.domination() ? unsigned(DominationMatch::seats) : partySize))
+            (game_.domination() ? unsigned(game_.match_.active_seats()) : partySize))
         return {};
     const auto sameAccount = [account](const auto &entry) {
         return entry.second.pilot.account == account;
@@ -829,7 +831,8 @@ void BasinHost::pump() {
                 }
                 if (sessions_.empty() && lobby_.start) {
                     lobby_.start.reset();
-                    if (game_.match_.online && !game_.match_.edenPlaylist)
+                    if (game_.match_.online && !game_.match_.edenPlaylist &&
+                        !game_.match_.station())
                         game_.set_arena(*game_.domArenas_[size_t(opening_map(true, {}))]);
                     game_.start_match();
                 }
@@ -923,16 +926,17 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     for (const auto &d : game_.drones_) {
         if (!alive(d))
             continue;
-        pub.bytes.push_back(static_cast<std::byte>(d.slot | (d.diving ? 128 : 0)));
-        pub.word(d.id.index);
-        pub.word(d.id.generation);
-        pub.compact(d.position);
-        pub.compact(d.velocity);
-        pub.scalar(d.health);
+        auto &out = pub.bytes.size() + droneBytes <= publicBudget ? pub : own;
+        out.byte(d.slot | (d.diving ? 128 : 0));
+        out.word(d.id.index);
+        out.word(d.id.generation);
+        out.compact(d.position);
+        out.compact(d.velocity);
+        out.scalar(d.health);
     }
     Reader::require(game_.effects_.size() <= FieldEffect::capacity);
     const auto fields = static_cast<unsigned>(game_.effects_.size());
-    const auto trim = trim_pairs(fields);
+    const auto trim = trim_pairs(fields, static_cast<unsigned>(own.bytes.size()));
     own.word(fields);
     for (const auto &field : game_.effects_) {
         const int age = game_.tick() - field.start;
@@ -1316,20 +1320,26 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.drones_.clear();
     std::bitset<Drone::capacity> seen;
     const auto maxDrones = view.domination() ? Drone::downtownCount : Drone::capacity;
-    for (auto count = pub.word(maxDrones); count; --count) {
+    const auto liveDrones = pub.word(maxDrones);
+    const auto available =
+        (publicBudget - snapshot.publicPayload.size() + pub.bytes.size()) / droneBytes;
+    const auto publicDrones = std::min<size_t>(liveDrones, available);
+    Reader::require(pub.bytes.size() == publicDrones * droneBytes);
+    const auto overflow = static_cast<unsigned>(liveDrones - publicDrones) * droneBytes;
+    Reader::require(overflow <= maxDroneOverflow);
+    for (unsigned i = 0; i < liveDrones; ++i) {
         Drone d{};
-        Reader::require(!pub.bytes.empty());
-        const auto code = std::to_integer<unsigned>(pub.bytes.front());
+        auto &in = i < publicDrones ? pub : own;
+        const auto code = in.byte(255);
         d.assign(code & 127, view.domination());
         d.diving = (code & 128) != 0;
-        Reader::require(!d.diving || (view.domination() && d.hornet));
-        pub.bytes = pub.bytes.subspan(1);
+        Reader::require(!d.diving || d.harpoon() || (view.domination() && d.hornet()));
         Reader::require(d.slot < maxDrones && !seen.test(d.slot));
         seen.set(d.slot);
-        d.id = {pub.word(), pub.word()};
-        d.position = pub.compact();
-        d.velocity = pub.compact();
-        d.health = pub.scalar(d.max_health());
+        d.id = {in.word(), in.word()};
+        d.position = in.compact();
+        d.velocity = in.compact();
+        d.health = in.scalar(d.max_health());
         Reader::require(d.id.generation && d.health > 0.F);
         view.drones_.push_back(d);
     }
@@ -1465,7 +1475,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     }
     view.animate_player();
     view.tracers_.clear();
-    for (auto count = own.word(maxTracers - trim_pairs(fields)); count; --count) {
+    for (auto count = own.word(maxTracers - trim_pairs(fields, overflow)); count; --count) {
         auto from = own.vec(), to = own.vec();
         unsigned tag{};
         Tracer t(from, to, own.color(&tag), 0);
@@ -1481,7 +1491,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         view.tracers_.push_back(t);
     }
     view.bursts_.clear();
-    for (auto count = own.word(maxBursts - trim_pairs(fields)); count; --count) {
+    for (auto count = own.word(maxBursts - trim_pairs(fields, overflow)); count; --count) {
         unsigned tag{};
         Burst b{own.vec(), own.color(&tag), own.scalar(200)};
         Reader::require(tag <= static_cast<unsigned>(Contact::shieldBreak));
@@ -1508,6 +1518,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     Reader::require(pub.bytes.empty() && own.bytes.empty());
 }
 #include "domination_checks.inc"
+#include "heavenfall_checks.inc"
 #include "snapshot_checks.inc"
 } // namespace bittitan
 #endif

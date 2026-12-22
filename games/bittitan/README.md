@@ -1,16 +1,36 @@
-# Bit Titans 0.18.2 on Birch 0.7.1
+# Bit Titans 0.19.0 on Birch 0.7.1
 
-Launch `bittitan.exe`. **Domination** offers **Online** and **Play vs AI**. Choose **City Roam** for a private city with day, night or a day/night cycle. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
+Launch `bittitan.exe`. **Battles** offers **Online** and **Play vs AI** for 12v12 Domination, plus **Heavenfall** for 8v8 Team Deathmatch. Choose **City Roam** for a private city with day, night or a day/night cycle. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
 
 The HUD shows one segment per round in a magazine. Timers, heat and other continuous resources use a rounded meter. Health follows the gear bar. Translucent cards use background blur when the renderer supports color filters. Match results show the map just played, and the next roster shows the upcoming map.
 
+The loading screen and leaderboard show views captured in the game. When the host has yet to identify the map, a Titan appears instead. The upload percentage tracks terrain vertices submitted to the renderer. Map construction and sign-in show an animated bar. After a match, click **Next roster** or press **Tab** to see the upcoming map and teams. Click **Final standings** or press **Tab** again to return.
+
+To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Convert the six HUD-free 1920 × 1080 BMP captures to PNG with the same base names in `games/bittitan/materials/`, then rebuild `bittitan`.
+
+## Heavenfall
+
+An evacuation train has derailed as Earth and the breakaway Mars colony fight for a rotating habitat. The breach has torn away the cargo side of the ring. Look through the station roof to see the opposite district hanging upside down.
+
+Select **Heavenfall** on the title screen, choose your pilot kit and deploy. Bots fill the other seats. **Play Again** keeps the same map and rules. For a shared room, choose **Multiplayer → Host on LAN**, enter the host PC's local IPv4 address, then select **Heavenfall**. Once deployed, press **Esc → Copy invite**. Up to fifteen guests on the same trusted network can use **Multiplayer → Join from clipboard** with the complete invite. Use the same game build on every PC.
+
+- **Gardens** has a high and a low road. The aqueduct rises 11 metres above the falls. Take the stairs through the apartments to reach it, or slip beneath it through the waterworks.
+- **Central Station** splits at the clock. One Titan route drops eight metres to the rails. The other climbs nine metres onto the viaduct. Pilots can climb through the tilted train, cut beneath the wreck or cross the upper galleries.
+- **Freight** runs over the back of a ruptured courier. Climb 21 metres up its hull, or take the dock road under the crane. The field clinic connects to the hold. Pilots and Titans have 65% gravity here.
+
+Use the two wide cross streets to switch lanes in a Titan. On foot, look for the illuminated stripes. Wall-run the aqueduct beside the orchard, the blue service plates beneath the train, or the lintels above the freight doors. A higher run crosses the station on the outside of the glass bridge. Jump again to kick clear before the tracks rise. A pilot kill earns 5 points and a Titan kill earns 10, plus 5 if the pilot dies with it. The first side to 400 points wins, or the side ahead after 12 minutes. A tie continues until one side leads. Respawns take five seconds.
+
+All sixteen pilots can field a walker at once. There are six ground chassis, with no aircraft, grunts or drones. Kills charge the deployment meter. While you have no Titan it also gains one point every six seconds. At 20, press **T**, select a chassis, aim at clear ground and press **Fire**. Leave overhead clearance for the drop. Hold **F** beside the walker to board.
+
 ## New Eden
+
+**New Eden - Noctis Labyrinthus - Mars** places the colony in the [Labyrinth of Night](https://www.esa.int/Science_Exploration/Space_Science/Mars_Express/Martian_labyrinth). The Garden sits on the valley floor, surrounded by the high plateaus of western Valles Marineris.
 
 Choose **City Roam → New Eden** and a lighting option to explore the colony. Roam starts on the west rim of a 960 m district. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
 
 The Garden has two walk-through blue gates. Pilots and Titans can fight inside. Fire and splash damage cannot cross the gates. A Sledge strike on C lands on the dome if confirmed outside or on the Garden floor if confirmed inside. The dome separates the blast and radiation on either side.
 
-**Multiplayer → New Eden 24/7** alternates 12v12 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
+**Multiplayer → New Eden 24/7** alternates 12v12 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet or Harpoon 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
 
 ## Pilot’s Gauntlet · Kilnworks
 
@@ -24,15 +44,19 @@ Run `bittitan.exe --gauntlet-check DIRECTORY` for an offscreen SDL replay of the
 
 ## Domination
 
-Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss. Choose a starting map or Random against AI. A new online Domination session starts on a random map. Rounds cycle through Downtown, Cinder Basin and New Eden in daylight.
+Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss.
+
+**Random** and new online sessions start on Downtown or New Eden. Rounds alternate between those two maps in daylight. To play Cinder Basin, choose it as your starting map in **Play vs AI**. **Play Again** then takes you to New Eden.
 
 The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
 - Choose a primary and an anti-Titan weapon. The amber graph shows pilot body damage per shot out to 120 m. Move the pointer across it to read the damage at a distance. A dashed line compares a new primary with your equipped weapon. Anti-Titan weapons show direct hits against both pilots and Titans.
 - Try the **XM64 Compact** for a steady automatic with a 1.15× red dot. From the default AR, press **Left** once in the primary selector. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
-- Use **1** and **2** to switch weapons, or **3** for your pistol. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
+- Press **1** for your primary, **2** for your pistol or **3** for your anti-Titan weapon. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
 - Press **G** or controller **Y** on foot to throw an impact grenade. It deals up to 120 damage to enemy infantry, falling to zero at 5 m. Cover blocks the blast. Check **Ordnance** for the 12-second recharge. In the Gauntlet, **G** still retries the course.
-- Hold **Tab** for names and scores. Use the radar to locate objectives and the top strip to check who holds them. Names and objective distances stay out of the aiming view.
+- Hold **Tab** for names and scores. The shaded score belongs to your team. A plane below a flag shows which team has air superiority there. The bright line marks an active capture bonus.
+- On foot, the thin bar above your weapons tracks Titan deployment progress.
+- Radar dots are grunts, triangles are pilots, hollow squares are Titans and planes are air units. Colors match the score strip. Teammates remain visible behind cover. A ring marks a firing position for 1.5 seconds after a muzzle flash reaches the client.
 - Match the **A–E diamonds** in your view with the radar and score strip. Blue and red show ownership, ivory shows a neutral flag, and amber corners mark a contest. A pointer marks the capture surface. Distances are in metres. When flags line up, the nearest takes priority and overlapping details fade. Aim through a marker to clear the sight. A small triangle indicates an elevation difference of more than 15 m. Follow edge arrows to turn toward flags outside your view. When you enter a capture ring, its badge moves out of your sight and the score strip highlights that flag.
 - Hold A, B, C, D and E to earn one team point per held objective every five seconds. First to 600 wins. A tie plays on until one team leads. Online results also serve as the next lobby. Use **Tab** to switch between final standings and the next roster. Press **L** to change gear and **Esc** from the editor to return. The next opening starts after 15 seconds if a connected Pilot has confirmed a kit. Combat resumes five seconds later. Private results wait for **Play Again** or **Main Menu**.
   - **New Eden** places A under the gantry in the rover workshop, B between the pumps at the Iceworks and C in the Garden. D is outdoors beneath the solar receiver. E is on the shuttle apron west of the terminal.
@@ -53,17 +77,21 @@ On foot, AI pilots engage infantry up to 35 m with an SMG, 55 m with an AR, Heav
 
 ### The Trash Update · Air superiority
 
-Each team fields 12 Hornets and six Locusts. Hornets patrol in flights of three and engage rival fighters and Darts. Locusts scout low and mark exposed enemies. Destroy a Hornet for two personal points or a Locust for one. Both fill your deployment meter while you have no vehicle.
+Each team starts with 24 Hornets, six Locusts and two Harpoons. Destroy a Hornet or Harpoon for two personal points or a Locust for one. All three fill your deployment meter while you have no vehicle.
+
+- **Hornets** fly in groups of three. Four flights patrol B, C, D and home. Two higher flights circle the flanks in the opposite direction. Every four seconds, two reserve flights pick separate objectives to reinforce. Hornets intercept enemy Hornets, Harpoons and Darts.
+- **Locusts** fly low and mark exposed enemies. Nearby scouts match each other's motion, peel away from an impact and regroup. Hitting one flock leaves the others on patrol.
+- **Harpoons** make one-way dives at occupied enemy Titans. Watch for the flashing amber nose and listen for a two-second warning. Shoot down the drone (90 HP), take cover, cloak or eject to break the attack. Only one Harpoon can dive on a Titan at a time. A hit deals 450 base damage to that walker alone. Each lost Harpoon can return after 30 seconds, once its spawn is clear.
 
 - Circle within 35 m of a flag and 15–200 m above its floor for one second. The bonus drops beyond 45 m or when you leave the altitude band, land, cloak or die. Over Downtown D, fly at 199–350 m.
-- A Dart counts as three Hornets. Locusts and Goliath have no capture weight. The team with the air advantage neutralizes and captures 33% faster when already pushing the flag on the ground. Tied ground forces still stall. A bright line above the progress bar shows an active bonus.
+- A Dart counts as three Hornets. Locusts, Harpoons and Goliath have no capture weight. The team with the air advantage neutralizes and captures 33% faster when already pushing the flag on the ground. Tied ground forces still stall. A bright line above the progress bar shows an active bonus.
 - Listen for a two-second turbine whine when a Hornet dives. Get behind cover, destroy it or deal 52.5 damage during the run to drive it off. Each flag allows one pass every 20 seconds, including aborted runs.
 
 From a Windows Release build, `bittitan.exe --domination-controls-check` checks all camera toggles, the 600-point victory and overtime, AI firing cadence, next-spawn loadouts, ejection credit, incoming hit feedback and Titan deployment over loopback without saving images. Run `bittitan_host.exe --domination-check` for the local multiplayer and round check, or `bittitan.exe --domination-views DIRECTORY` to render both daylight openings, load screens, lobbies and the itch.io gallery. In the source checkout, see the [kit guide](CLASSES.md), [capture list](ITCH.md) and [verification record](ROUND_CHECKS.md). The variants `--domination-views-small` and `--domination-views-hd` check 800 × 600 and 1280 × 720.
 
 ## Play together in City Roam
 
-Use matching 0.18.2 clients and host. The server operator selects Downtown or New Eden at startup. A dedicated City Roam server has five slots. The menu shows the map and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **City Roam / Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. Bit Titans uses its own Discord application and pinned server connection on **TCP 38121**.
+Use clients and a host built from the same revision. The larger drone formations require the updated snapshot format on both ends. The server operator selects Downtown or New Eden at startup. A dedicated City Roam server has five slots. The menu shows the map and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **City Roam / Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. Bit Titans uses its own Discord application and pinned server connection on **TCP 38121**.
 
 You start in Orion. Press **Tab** and click a card to switch instantly. On foot, press **T** to call a Titan. Leaving the world frees your slot and resets your personal score. The server keeps running until the operator stops it. Keep the helper and `bittitan-multiplayer.json` beside the game.
 
@@ -242,13 +270,13 @@ After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You 
 
 **Dart** starts in the air. Hold climb and throttle, then release climb to hold altitude. In open air, Space climbs and Ctrl descends at up to 40 m/s. Cruise is 17 m/s, full throttle 54 m/s and brake 10 m/s. In City Roam the nose marker shows where the Sunbolt fires, even if the camera looks elsewhere. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds and refills in three seconds. The 350 m ceiling applies even during a boost. Dart's single flare recharges in ten seconds.
 
-**Air locks.** Hold focus with Dart, Lynx or Sparrow until the lock completes. Dart follows the nose marker. Airborne enemy aircraft and Hornets are eligible; landed aircraft are ineligible. The lock takes 0.75 seconds, pauses briefly behind cover and never transfers progress to another actor. Dart and Lynx keep the 465 m lock limit; a pilot's Sparrow extends lock range (720 m) and flight time against airborne enemy Goliaths so clear near and far orbit passes from Downtown spawn and objectives can be intercepted. Dart can also use its first ability without a completed lock. Lynx's first ability and the pilot's Sparrow require a complete lock. Aircraft receive separate **Tracked** and **Incoming** warnings. A flare breaks tracking. A missed seeker cannot turn around for another pass.
+**Air locks.** Hold focus with Dart, Lynx or Sparrow until the lock completes. Dart follows the nose marker. Airborne enemy aircraft, Hornets and Harpoons are eligible; landed aircraft are ineligible. The lock takes 0.75 seconds, pauses briefly behind cover and never transfers progress to another actor. Dart and Lynx keep the 465 m lock limit; a pilot's Sparrow extends lock range (720 m) and flight time against airborne enemy Goliaths so clear near and far orbit passes from Downtown spawn and objectives can be intercepted. Dart can also use its first ability without a completed lock. Lynx's first ability and the pilot's Sparrow require a complete lock. Aircraft receive separate **Tracked** and **Incoming** warnings. A flare breaks tracking. A missed seeker cannot turn around for another pass.
 
 **Bullet travel and tracers.** Ballistic rounds and visible tracers continue through playable sight lines (640 m for standard pilot, walker and Dart guns; 700 m for Rattler; 800 m for Sniper and Longbow) with drop, bounded lifetime and solid cover collision while keeping the 60 m same-tick close-range sweep. Multiplayer prioritizes relevant travelling tracer segments within the 32-tracer snapshot cap.
 
 **Ground counters.** All four walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker are the main walker counters to Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct rocket hit. Vector can punish Goliath below 90 m. In the air, watch for player-controlled Darts and other Goliaths.
 
-**Hornets and Locusts.** In City Roam, twelve neutral Hornets patrol the skyline up to 350 m at 10 m/s. They pursue airborne Darts at 14 m/s and ignore Goliaths. Dart can pull away at cruise speed. City Roam has four flocks of twelve Locusts. They fly below 45 m at up to 10 m/s and mark exposed ground players. They ignore aircraft, even low Goliaths. A direct hit from any rocket or guided missile destroys either drone in one shot. Nearby drones take ordinary splash damage. Hit a Locust to scatter the flock, break sight behind a roof or use Lynx's cloak to drop a mark.
+**Neutral drones.** In City Roam, 24 neutral Hornets patrol the skyline up to 350 m at 10 m/s. They pursue airborne Darts at 14 m/s and ignore Goliaths. Dart can pull away at cruise speed. Two neutral Harpoons hunt occupied walkers. City Roam also has four flocks of twelve Locusts. They fly below 45 m at up to 10 m/s and mark exposed ground players. They ignore aircraft, even low Goliaths. A direct hit from any rocket or guided missile destroys any of the three drones in one shot. Nearby drones take ordinary splash damage. Hit a Locust to scatter the flock, break sight behind a roof or use Lynx's cloak to drop a mark.
 
 **Street relay.** Walk onto the ready pad near X −142, Z 0 to start an eight-second protected crossing. Ground players within its 24 m radius and below its 11 m height are safe from aircraft damage and Locust marking. Ground combat continues inside. The pad takes 30 seconds to recover after the field closes.
 
@@ -257,7 +285,7 @@ After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You 
 Goliath enters above Downtown. Cruise is 12 m/s, full throttle 28 m/s and the ceiling is 450 m. Guns fire forward in manual flight.
 
 1. Release bank and altitude controls at 90 m or higher, then press **C** or controller **LB** to enter a 224 m radius orbit. City Roam centers the orbit over Downtown. If the circle is blocked, climb or reposition. The side camera faces into the district as the aircraft joins the circle. Press C again, bank or change altitude to resume manual control.
-2. **Watch a point or follow a Titan.** In orbit, press F near visible Titans or Hornets to follow one. Q cycles through up to three candidates. With no candidate, F holds a visible terrain point. Press F again to release. Cover and the side camera's travel limits can break tracking. Individual pilots and Locusts stay out of the list.
+2. **Watch a point or follow a Titan.** In orbit, press F near visible Titans, Hornets or Harpoons to follow one. Q cycles through up to three candidates. With no candidate, F holds a visible terrain point. Press F again to release. Cover and the side camera's travel limits can break tracking. Individual pilots and Locusts stay out of the list.
 3. **Choose a gun.** Rattler has a short spin-up, 6× zoom and a heat limit. Rattler rounds deal 8 direct damage and up to 3 splash damage within 1.5 m to other infantry, drones and Titans, whether the round hits terrain or an actor. Hammer uses 4× zoom and reloads its twelve-shot magazine automatically. Colossus is a single-shot cannon with 2× zoom and a six-second reload. All three guns fire along the side sight in orbit and can aim 88° below the horizon. In manual flight they fire straight ahead. A direct Colossus hit deals exactly the target Titan’s maximum hull health. Even one point of shield saves a full-health Titan. A shieldless Titan goes down or enters the Domination emergency window. Skyshield absorbs one direct hit and breaks. Splash damage falls off. Each gun recovers independently while another is selected.
 4. **Manage visibility and protection.** Night vision toggles freely. Thermal overrides the current view for ten seconds, then recharges for 25 seconds. Neither mode reveals actors through solid cover. Key 5 or left stick click releases a flare from your two charges. Spend them at least one second apart. One charge returns every twelve seconds without restarting the first recharge. Ability 3 raises Skyshield for three seconds on an eighteen-second cooldown.
 
@@ -266,6 +294,17 @@ Enemy player kills start a 3.5-second death camera that eases toward the attacke
 **Diagnostics.** If a fatal exception closes the desktop game, its version and error message are saved in `%APPDATA%\Birch\BitTitan\last-error.log` on Windows. F3 shows air counts and the latest public and private snapshot sizes in Harbor. F6 toggles CSV recording under the Bit Titans preferences folder in `traces`. F7 marks a sample. The trace includes position, speed, frame time, deployment, orbit, tracking, warnings, optics, flare charges and both payload sizes.
 
 ## Local build and checks
+
+### Heavenfall checks
+
+From the repository root after building the Windows Release client, run
+
+```powershell
+& build/windows-release/Release/bittitan.exe --heavenfall-check
+& build/windows-release/Release/bittitan.exe --heavenfall-views artifacts/heavenfall
+```
+
+The first check exercises route clearance, a sixteen-client local lobby, simultaneous Titan deployments, scoring, replay and a full bot round. The second renders the three lanes, interiors and orbital skyline, then drives a local client through the countdown and out of the west bay to the wreck. It also captures live Titan engagements as they happen in each lane.
 
 ### New Eden checks
 

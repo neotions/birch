@@ -9,6 +9,7 @@ inline constexpr float fighterCeiling = 350.F;
 #include "birch/render.hpp"
 #include "downtown.hpp"
 #include "eden.hpp"
+#include "heavenfall.hpp"
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
 
@@ -496,6 +497,10 @@ struct Player {
     int ammo{}, reloadTicks{}, damageFlash{};
     TitanShield shields;
     int breakFlash{}, muzzleFlash{};
+    // Remote HUD contact. Keep the position of the shot, not a live track through cover.
+    static constexpr int radarLifetime = 90;
+    int radarTicks{};
+    Vec3 radarOrigin{};
     HitPulses hits;
     std::array<DamageBearing, 3> incoming{};
     int defeatTicks{}; // Solo freezes the mission clock while the last damage arcs fade.
@@ -842,10 +847,13 @@ class Game {
     friend class BasinHost;
     friend void check_domination();
     friend void check_eden();
+    friend void check_heavenfall();
+    friend void capture_heavenfall(birch::Renderer &, const std::filesystem::path &);
     friend void check_pilot_timing(Arena &arena);
     friend void check_grunt_lift(Arena &arena);
     friend struct DominationControlsCheck;
     friend void capture_eden(birch::Renderer &, const std::filesystem::path &);
+    friend void capture_map_backdrops(birch::Renderer &, const std::filesystem::path &);
     friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
     DominationMatch match_;
     std::array<SquadMember, DominationMatch::seats + 1> passengers_{};
@@ -920,6 +928,8 @@ class Game {
     std::array<AirPresence, DominationMatch::seats + Drone::combatCount> airPresence_{};
     void count_air();
     void steer_fighter(Drone &d);
+    void steer_harpoon(Drone &d);
+    void retire_drone(Drone &d);
     Vec3 launch_pad(const Drone &d, int attempt) const;
     void end_pass(Drone &d);
     void drone_hit(Drone &d, float amount, birch::EntityHandle source, int actor);

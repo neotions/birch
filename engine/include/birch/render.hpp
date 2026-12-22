@@ -100,7 +100,8 @@ class Renderer {
     void set_voxel_texture_files(std::span<const std::filesystem::path> files, std::size_t firstDetailLayer = 0, float strength = 1.F);
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
-    // One-based slots 1..4. Upload before rendering. Reject invalid PNGs without altering the slot.
+    // One-based slots 1..backdropSlots. Upload before rendering. Reject invalid PNGs without altering the slot.
+    static constexpr unsigned backdropSlots = 6;
     [[nodiscard]] bool set_backdrop(unsigned slot, const std::filesystem::path &path);
     SDL_Window *window() const noexcept;
     // Complete a requested window resize before acquiring another swapchain

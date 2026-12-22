@@ -62,14 +62,23 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         const auto previousLayer = renderer.terrain_layer();
         bool interrupted = false;
         try {
-            upload_arena(renderer, *map, [&] { throw Loading::Cancelled{}; });
+            upload_arena(renderer, *map, [&](size_t submitted) {
+                check(submitted > 0 && submitted <= map->geometry().vertices.size(),
+                      "invalid terrain progress");
+                throw Loading::Cancelled{};
+            });
         } catch (const Loading::Cancelled &) {
             interrupted = true;
         }
         check(interrupted && renderer.terrain_layer() == previousLayer &&
                   solo.player().feet == feet && solo.tick() == 1 && solo.gauntlet(),
               "cancelled upload lost the paused run");
-        upload_arena(renderer, *map);
+        size_t uploaded = 0;
+        upload_arena(renderer, *map, [&](size_t count) {
+            check(count > uploaded, "terrain progress did not advance");
+            uploaded = count;
+        });
+        check(uploaded == map->geometry().vertices.size(), "incomplete terrain progress");
         std::cout << "PASS title, cancelled and failed builds, retry, interrupted upload and saved solo run\n";
     }
     {
@@ -95,7 +104,8 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         std::cout << "PASS pilot and ground Titan cameras locked, Dart and Goliath toggle\n";
     }
     {
-        BasinHost fresh("127.0.0.1", 0, HarborTime::day, true);
+        const auto selected = BasinHost::opening_map(true, {});
+        BasinHost fresh("127.0.0.1", 0, HarborTime::day, true, selected);
         const auto first = fresh.world().match().map;
         BasinClient pilot(fresh.arena_, fresh.invite());
         for (int i = 0; i < 120 && !pilot.ready(); ++i) {
@@ -103,8 +113,9 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
             pilot.poll();
             SDL_Delay(1);
         }
-        check(pilot.ready() && pilot.view.match().map == first &&
-                  fresh.arena_.mountain() == (first == DominationMatch::Map::mountain) &&
+        check((first == DominationMatch::Map::downtown || first == DominationMatch::Map::eden) &&
+                  first == selected && pilot.ready() && pilot.view.match().map == first &&
+                  !fresh.arena_.mountain() &&
                   fresh.arena_.downtown() == (first == DominationMatch::Map::downtown) &&
                   fresh.arena_.eden() == (first == DominationMatch::Map::eden),
               "private opening map disagrees with terrain or first snapshot");
@@ -146,6 +157,8 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(client.ready() && view.match().local == 1, "Domination connection");
     const auto &seat = view.match().roster[1];
     check(!seat.ready && !view.match().live(), "admission bypassed the loadout");
+    press(SDL_SCANCODE_TAB);
+    check(!keys.showRoster, "lobby toggled unavailable standings");
     press(SDL_SCANCODE_RETURN);
     check(keys.menu.page == Screen::loadout, "roster did not open loadout");
     press(SDL_SCANCODE_RETURN);
@@ -250,6 +263,11 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     press(SDL_SCANCODE_2);
     for (int k = 0; k < 12; ++k)
         step();
+    check(view.player().selected == pistolSlot && g.squad_.at(1).player.selected == pistolSlot,
+          "slot 2 did not equip the pistol");
+    press(SDL_SCANCODE_3);
+    for (int k = 0; k < 12; ++k)
+        step();
     check(view.player().selected == chargeRifleSlot, "respawn anti-Titan slot");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_DOWN);
@@ -314,6 +332,21 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     const auto finalName = view.match().standings[1].name;
     press(SDL_SCANCODE_TAB);
     check(keys.showRoster, "missing next roster");
+    const RoundPanel panel(view.match(), renderer);
+    const auto toggle = [&] {
+        SDL_Event click{};
+        click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        click.button.button = SDL_BUTTON_LEFT;
+        click.button.x = panel.left + 665 * panel.scale;
+        click.button.y = panel.top + 454 * panel.scale;
+        check(SDL_PushEvent(&click), "queue roster switch");
+        events(keys, view, sound, renderer, prefs);
+    };
+    toggle();
+    check(!keys.showRoster && !keys.paused() && !keys.replay,
+          "standings click activated an action");
+    toggle();
+    check(keys.showRoster, "roster click did not switch views");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_SPACE);

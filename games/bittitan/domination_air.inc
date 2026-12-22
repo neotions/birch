@@ -34,21 +34,33 @@ void Game::count_air() {
         count(id - 1, seat.entity, p.flight.position, Rules::team(id), dart ? 3 : 0);
     }
     for (const auto &d : drones_)
-        if (d.hornet)
+        if (d.hornet())
             count(Rules::seats + d.slot, d.id, d.position, d.team, d.health > 0 ? 1 : 0);
     for (int k = 0; k < Rules::flagCount; ++k)
         match_.flags[k].airLead = lead[k] > 0 ? 0 : lead[k] < 0 ? 1 : -1;
 }
 
+namespace {
+// Four low patrols cover B, C, D and home. Two high flights guard the flanks,
+// leaving two reserves to answer separate calls for help.
+int patrol_flag(const Drone &d) {
+    constexpr int routes[]{1, 2, 3, 0, 1, 3, 2, 0};
+    static_assert(std::size(routes) == Drone::flightsPerSide);
+    const int route = routes[d.flight()];
+    return route ? route : d.team * 4;
+}
+} // namespace
+
 Vec3 Game::launch_pad(const Drone &d, int attempt) const {
-    const int flightId = d.slot % 12 / 3;
-    const int goal = flightId < 3 ? flightId + 1 : d.team * 4;
+    const int goal = patrol_flag(d);
     const auto origin = match_.flag_pos(goal);
     const float side = d.team ? 1.F : -1.F;
-    const float wing = float(d.slot % 3 - 1);
-    const float lane = ((match_.elapsed / 480 + attempt) % 2 ? 1.F : -1.F);
+    const float wing = d.wing();
+    const bool high = d.flight() >= 4;
+    const float lane = ((match_.elapsed / 480 + attempt + int(high)) % 2 ? 1.F : -1.F);
     return origin + Vec3{side * (60.F + 7.F * std::abs(wing)),
-                         108.F + wing * 7.F + float(attempt) * 10.F, lane * (17.F + 8.F * wing)};
+                         (high ? 136.F : 98.F) + wing * 7.F + float(attempt) * 6.F,
+                         lane * (17.F + 8.F * wing)};
 }
 
 void Game::end_pass(Drone &d) {
@@ -59,38 +71,22 @@ void Game::end_pass(Drone &d) {
 
 void Game::steer_fighter(Drone &d) {
     const auto &physics = arena_->physics();
-    const int flightId = d.slot % 12 / 3;
-    const float wing = float(d.slot % 3 - 1);
+    const int flightId = d.flight();
+    const float wing = d.wing();
     const float side = d.team ? 1.F : -1.F;
-    // Three standing patrols and a reserve. Decide together every four seconds.
-    if (!d.diving && tick_ >= d.egressUntil &&
-        (d.objective < 0 || (match_.elapsed % 240 < 6 && flightId == 3))) {
-        d.objective = flightId + 1;
-        if (flightId == 3) {
-            const int home = d.team * 4;
-            d.objective = home;
-            int best = -1;
-            for (int k : {home, 2, 1, 3}) {
-                const auto &flag = match_.flags[k];
-                const int need = (flag.contested ? 4 : 0) + (flag.airLead == 1 - d.team ? 3 : 0) +
-                                 (flag.owner != d.team ? 1 : 0) +
-                                 (k == home && !flag.secure(d.team) ? 6 : 0);
-                if (need > best) {
-                    best = need;
-                    d.objective = k;
-                }
-            }
-        }
-    }
+    if (d.objective < 0)
+        d.objective = patrol_flag(d);
     const auto center = match_.flag_pos(d.objective);
     auto &flag = match_.flags[d.objective];
-    const float angle = float(match_.elapsed % 840) * (.0074799825F) + wing * .63F +
-                        float(flightId) * .9F + (d.team ? 3.14159F : 0.F);
-    const float radius = 23.F + 4.F * wing;
-    Vec3 goal = center + Vec3{radius * std::cos(angle),
-                              104.F + 9.F * wing + side * 8.F + 12.F * std::sin(2.F * angle),
-                              radius * std::sin(angle)};
-    float speed = 18.F;
+    const bool high = flightId >= 4;
+    const float angle = float(match_.elapsed % 840) * (high ? -.0074799825F : .0074799825F) +
+                        wing * .63F + float(flightId) * .9F + (d.team ? 3.14159F : 0.F);
+    const float radius = (high ? 30.F : 21.F) + 4.F * wing;
+    Vec3 goal = center +
+                Vec3{radius * std::cos(angle),
+                     (high ? 130.F : 94.F) + 9.F * wing + side * 8.F + 10.F * std::sin(2.F * angle),
+                     radius * std::sin(angle)};
+    float speed = high ? 22.F : 18.F;
 
     // Keep escorts near their objective. Lead moving targets with real, interceptable pulses.
     float nearest = 150.F * 150.F;
@@ -107,7 +103,7 @@ void Game::steer_fighter(Drone &d) {
         threat = true;
     };
     for (const auto &foe : drones_)
-        if (foe.team != d.team && foe.hornet && foe.health > 0)
+        if (foe.team != d.team && !foe.locust() && foe.health > 0)
             consider(foe.position, foe.velocity);
     for (const auto &[id, member] : squad_) {
         const auto &p = member.player;

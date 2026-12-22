@@ -339,7 +339,8 @@ void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, 
             hand{armX + .09F, 1.68F, -.19F + lag * 2.5F};
         strut(d, shoulder, elbow, .29F, .27F, rubber);
         strut(d, elbow, hand, .26F, .24F, steel);
-        brick(d, elbow, {.35F, .26F, .29F}, bone);
+        // Keep the guard wider than the upper arm's .396 diagonal as it swings.
+        brick(d, elbow, {.40F, .26F, .29F}, bone);
         brick(d, hand, {.32F, .30F, .33F}, paint[index(c)]);
         for (float x : {-.08F, .08F})
             brick(d, hand + Vec3{x, -.17F, -.055F}, {.095F, .15F, .18F}, iron);
@@ -2446,8 +2447,9 @@ std::string elapsed(int tick) {
     return std::to_string(sec / 60) + (sec % 60 < 10 ? ":0" : ":") + std::to_string(sec % 60);
 }
 
-void selection(DrawList &d, float w, float h, const Player &p, bool roam, const Prompts &keys) {
-    const int count = keys.calling ? 8 : deploymentCount;
+void selection(DrawList &d, float w, float h, const Player &p, const Arena &arena, const Prompts &keys) {
+    const bool roam = arena.roam();
+    const int count = keys.calling ? (arena.heavenfall() ? 6 : 8) : deploymentCount;
     const float x = 27.F, y = (h - 290.F) * .5F;
     const float card = (w - 2 * x - (count - 1) * 8.F) / count;
     d.rect(0, 0, w, h, {.035F, .05F, .057F, .78F});
@@ -2661,8 +2663,7 @@ void city_radar(DrawList &d, const Arena &city, Vec3 feet, Vec3 right, Vec3 forw
     }
 }
 
-// Dock each group independently. Health stays six logical units above
-// the gear bar even when the side panels can fit beside it.
+// Transform both the glass masks and contents of a single HUD group.
 struct CardGroup {
     DrawList &draw;
     size_t firstVertex = draw.vertices.size(), firstMask = draw.blurRegions.size();
@@ -2817,6 +2818,10 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     const auto &spec = frame(p.chassis);
     const auto accent = signal[index(p.chassis)];
     constexpr float margin = 14.F;
+    const bool pilot = p.chassis == Chassis::pilot;
+    const bool paired = pilot && g.domination();
+    constexpr float radarWidth = 154.F;
+    const float radarTop = paired ? margin : 100.F;
     if (is_aircraft(p.chassis))
         flight_damage_overlay(d, w, h, p, g.tick());
     // Limit combat bars to the sight and nearby wounded Titans. Project their
@@ -2857,25 +2862,23 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         birch::ui::EntityBar{shieldInk}.draw(d, {w, h}, {anchor, name, charge, 0.F, capacity});
         return true;
     };
-    if (g.basin() || g.gauntlet())
+    if (!paired && (g.basin() || g.gauntlet()))
         birch::ui::glass_card(d, margin, 44.F, 207, 50);
 
     if (g.basin()) {
-        if (g.domination()) {
+        if (g.domination() && !paired) {
             const auto &seat = g.match().roster[g.match().local];
-            const auto label = seat.owns() ? (p.chassis == Chassis::pilot ? "Titan deployed"
-                                              : is_aircraft(p.chassis)    ? "In flight"
-                                                                          : "Hold F   Exit")
-                               : seat.can_call()
-                                   ? "T   Titan ready  20/20"
-                                   : "T   Titan   " + std::to_string(seat.meter) + " / 20";
+            const auto label =
+                seat.owns()       ? (is_aircraft(p.chassis) ? "In flight" : "Hold F   Exit")
+                : seat.can_call() ? "T   Titan ready  20/20"
+                                  : "T   Titan   " + std::to_string(seat.meter) + " / 20";
             card_caption(d, margin + 12, 50, label, 1.85F,
                          team_color(DominationMatch::team(g.match().local)));
             card_caption(d, margin + 12, 72, "L   Loadout", 1.43F, paper);
             const auto score = std::to_string(p.points) + " pts";
             card_caption(d, margin + 195 - d.text_width(score, 1.6F), 70, score, 1.6F, paper);
             d.rect(margin + 11, 87, 184 * seat.meter / 20.F, 5, teamBlue);
-        } else {
+        } else if (!g.domination()) {
             card_caption(d, margin + 13, 51,
                          g.mission().eden()   ? "New Eden"
                          : g.mission().roam() ? "Downtown"
@@ -2894,12 +2897,13 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         constexpr Color cyan{.21F, .98F, .88F, 1};
         const Vec3 right{-std::cos(p.yaw), 0, -std::sin(p.yaw)};
         const Vec3 forward{std::sin(p.yaw), 0, -std::cos(p.yaw)};
-        birch::ui::hud_card(d, margin, 100, 154, 154);
-        city_radar(d, g.mission(), p.feet, right, forward, {margin + 77, 177, 0});
+        const Vec3 radarCenter{margin + radarWidth * .5F, radarTop + radarWidth * .5F, 0};
+        birch::ui::hud_card(d, margin, radarTop, radarWidth, radarWidth);
+        city_radar(d, g.mission(), p.feet, right, forward, radarCenter);
         const Color grid{.65F, .85F, .89F, .16F};
         for (float offset : {37.F, 77.F, 117.F}) {
-            d.rect(margin + offset, 105, 1, 144, grid);
-            d.rect(margin + 5, 100 + offset, 144, 1, grid);
+            d.rect(margin + offset, radarTop + 5, 1, 144, grid);
+            d.rect(margin + 5, radarTop + offset, 144, 1, grid);
         }
         for (const auto &field : g.effects()) {
             if (field.kind != FieldKind::fallout && field.kind != FieldKind::barrage)
@@ -2908,18 +2912,21 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             const auto x = dot(delta, right) * radarScale, y = -dot(delta, forward) * radarScale;
             const auto radius = (field.kind == FieldKind::fallout ? 50 : 30) * radarScale;
             if (std::max(std::abs(x), std::abs(y)) + radius < 68.F)
-                strike_footprint(d, {margin + 77 + x, 177 + y, 0}, radarScale, field.kind,
+                strike_footprint(d, radarCenter + Vec3{x, y, 0}, radarScale, field.kind,
                                  g.tick() - field.start);
         }
 
-        const auto dot_at = [&](Vec3 pos, Color c, float size, bool clamp) {
+        const auto on_map = [&](Vec3 pos, bool clamp) -> std::optional<Vec3> {
             auto delta = pos - p.feet;
             auto x = dot(delta, right) * radarScale, y = -dot(delta, forward) * radarScale;
             float limit = std::max(std::abs(x), std::abs(y)) / 68.F;
             if (limit > 1 && !clamp)
-                return;
-            d.rect(margin + 77 + x / std::max(1.F, limit) - size * .5F,
-                   177 + y / std::max(1.F, limit) - size * .5F, size, size, c);
+                return {};
+            return radarCenter + Vec3{x, y, 0} / std::max(1.F, limit);
+        };
+        const auto dot_at = [&](Vec3 pos, Color c, float size, bool clamp) {
+            if (auto at = on_map(pos, clamp))
+                d.rect(at->x - size * .5F, at->y - size * .5F, size, size, c);
         };
         for (const auto &u : g.defenders()) {
             if (p.chassis == Chassis::goliath && u.unit == Unit::rifleman)
@@ -2927,11 +2934,17 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             dot_at(u.feet, u.unit == Unit::rifleman ? paper : Color{1, .52F, .12F, 1},
                    u.unit == Unit::rifleman ? 3.F : 6.F, false);
         }
-        for (const auto &drone : g.drones())
-            if (drone.health > 0)
+        for (const auto &drone : g.drones()) {
+            if (drone.health <= 0)
+                continue;
+            if (g.domination()) {
+                if (auto at = on_map(drone.position, false))
+                    radar_contact(d, *at, team_color(drone.team), Chassis::aircraft, false, 0);
+            } else
                 dot_at(drone.position, drone.team >= 0 ? team_color(drone.team)
-                                                         : drone.hornet ? signal[2] : signal[5],
-                       drone.hornet ? 5.F : 2.F, false);
+                                                         : drone.locust() ? signal[5] : signal[2],
+                       drone.locust() ? 2.F : 5.F, false);
+        }
         if (!g.domination())
             dot_at(AirRelay::location, g.relay().active() ? signal[3] : signal[0], 6, false);
         if (p.chassis == Chassis::goliath) {
@@ -2946,24 +2959,32 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             }
         }
         for (const auto &[id, other] : g.allies()) {
-            if (other.armor <= 0 || other.cloakTicks)
+            if (other.armor <= 0)
                 continue;
-            // The optical view should not give away an infantry position with
-            // a bright name tag. A visible Locust mark is the exception.
-            const bool friendlySquare =
-                g.domination() && p.chassis == Chassis::goliath && p.friendly(other);
-            if (!friendlySquare && p.chassis == Chassis::goliath &&
-                other.chassis == Chassis::pilot && !other.markedTicks)
+            const bool ally = g.domination() && p.friendly(other);
+            const auto marker = g.domination()      ? team_color(DominationMatch::team(other.actor))
+                                : other.markedTicks ? signal[5]
+                                                    : cyan;
+            const bool grunt = DominationMatch::grunt(other.actor);
+            const bool friendlySquare = ally && p.chassis == Chassis::goliath;
+            const bool hiddenInfantry = !friendlySquare && p.chassis == Chassis::goliath &&
+                                        other.chassis == Chassis::pilot && !other.markedTicks;
+            const auto body = other.feet + Vec3{0, frame(other.chassis).height * .5F, 0};
+            const bool checkCover = g.domination() || other.chassis != Chassis::pilot ||
+                                    is_aircraft(p.chassis) || other.markedTicks;
+            const bool visible =
+                !other.cloakTicks && !hiddenInfantry &&
+                (!checkCover || !g.mission().physics().raycast(view.eye, body - view.eye));
+            // Radio contacts never confer line of sight for the world-space overlays.
+            if (g.domination() && (ally || visible || other.radarTicks)) {
+                const auto pos = ally || visible ? other.feet : other.radarOrigin;
+                if (auto at = on_map(pos, !grunt))
+                    radar_contact(d, *at, marker, other.chassis, grunt, other.radarTicks);
+            }
+            if (!visible)
                 continue;
-            auto body = other.feet + Vec3{0, frame(other.chassis).height * .5F, 0};
-            if ((g.domination() || other.chassis != Chassis::pilot || is_aircraft(p.chassis) ||
-                 other.markedTicks) &&
-                g.mission().physics().raycast(view.eye, body - view.eye))
-                continue;
-            auto marker = other.markedTicks ? signal[5] : cyan;
-            if (g.domination())
-                marker = team_color(DominationMatch::team(other.actor));
-            dot_at(other.feet, marker, DominationMatch::grunt(other.actor) ? 3.F : 6.F, true);
+            if (!g.domination())
+                dot_at(other.feet, marker, grunt ? 3.F : 6.F, true);
             if (friendlySquare) {
                 if (const auto at = birch::ui::project_world_anchor(view, {w, h}, body)) {
                     const float size = other.chassis == Chassis::pilot ? 7.F : 10.F;
@@ -2996,10 +3017,10 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             }
         }
         if (g.domination())
-            radar_flags(d, g.match(), p.feet, right, forward, {margin + 77, 177, 0});
+            radar_flags(d, g.match(), p.feet, right, forward, radarCenter);
         const auto self = g.domination() ? team_color(DominationMatch::team(p.actor)) : cyan;
         dot_at(p.feet, self, 8, true);
-        d.rect(margin + 76, 167, 2, 7, self);
+        d.rect(radarCenter.x - 1, radarCenter.y - 10, 2, 7, self);
     } else if (g.gauntlet()) {
         const auto &s = g.score();
         card_caption(d, margin + 13, 51.F,
@@ -3027,29 +3048,39 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                                                keys.rise + "/" + keys.dive + "   Altitude"
         : p.chassis == Chassis::pilot ? keys.aim + "   Aim"
                                       : keys.run + "   Run    " + keys.aim + "   Zoom";
-    const float sw = d.text_width(status, 1.52F) + 20.F;
-    birch::ui::glass_card(d, w - margin - sw, 44, sw, 25);
-    card_caption(d, w - margin - sw + 10, 50, status, 1.52F);
-    const bool pilot = p.chassis == Chassis::pilot;
-    const bool paired = pilot && g.domination();
+    if (!paired) {
+        const float sw = d.text_width(status, 1.52F) + 20.F;
+        birch::ui::glass_card(d, w - margin - sw, 44, sw, 25);
+        card_caption(d, w - margin - sw + 10, 50, status, 1.52F);
+    }
     const auto &kit = g.match().roster[g.match().local].current;
     const size_t count = paired ? 3 : pilot ? pilotSlots : 5;
     birch::ui::ActionBar bar(count);
-    constexpr float cardScale = 1.1F, ammoWidth = 214.F;
+    constexpr float cardScale = 1.1F;
     const float gearTop = bar.top({w, h}, margin).value_or(h - margin);
+    // Lay out the Pilot row before scaling so its final span is 80% at any aspect ratio.
+    constexpr float rowScale = .9F;
+    const float rowWidth = w * .8F / rowScale;
+    const float rowLeft = (w - rowWidth) * .5F, rowTop = h - margin - pilotCardHeight;
+    const float sideWidth = (rowWidth - 2 * margin) / 3;
+    const float meterTop = rowTop + (pilotCardHeight - 30.F) * .5F;
+    const float ammoWidth = paired ? sideWidth : 214.F;
     const CardGroup leftCards{d};
-    const bool aboveBar = bar.side_clearance({w, h}) < margin + ammoWidth * cardScale + 10.F;
+    const bool aboveBar =
+        !paired && bar.side_clearance({w, h}) < margin + ammoWidth * cardScale + 10.F;
     const float sideInset = aboveBar ? h - margin - gearTop + 10.F : 0.F;
     const float foot = h - margin - 30 - sideInset;
-    birch::ui::glass_card(d, margin, foot, 197, 30);
-    birch::ui::draw_icon(d, birch::ui::UiIcon::shield, margin + 9, foot + 6, 16);
-    card_caption(d, margin + 31, foot + 7, spec.name, 1.85F);
-    if (pilot || is_aircraft(p.chassis)) {
+    if (!paired) {
+        birch::ui::glass_card(d, margin, foot, 197, 30);
+        birch::ui::draw_icon(d, birch::ui::UiIcon::shield, margin + 9, foot + 6, 16);
+        card_caption(d, margin + 31, foot + 7, spec.name, 1.85F);
+    }
+    if (!paired && (pilot || is_aircraft(p.chassis))) {
         const auto speed = std::lround(std::hypot(p.velocity.x, p.velocity.z));
         if (!pilot || speed > 0)
             card_caption(d, margin + 114, foot + 8, std::to_string(speed) + " m/s", 1.53F, muted);
     }
-    if (!is_aircraft(p.chassis) && !g.gauntlet()) {
+    if (!paired && !is_aircraft(p.chassis) && !g.gauntlet()) {
         birch::ui::glass_card(d, margin, foot - 38, 197, 35);
         card_meter(d, margin + 11, foot - 35, 175, pilot ? "Jump kit" : "Jets",
                    pilot && !g.domination()
@@ -3059,13 +3090,14 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     }
     if (pilot) {
         const auto &hook = p.hook;
-        const float top = foot - (g.gauntlet() ? 38.F : 76.F);
-        birch::ui::glass_card(d, margin, top, 197, 35);
+        const float top = paired ? radarTop + radarWidth + 6.F : foot - (g.gauntlet() ? 38.F : 76.F);
+        const float width = paired ? radarWidth : 197.F;
+        birch::ui::glass_card(d, margin, top, width, 35);
         const auto charges = std::to_string(hook.charges()) + "/2";
         const auto label = hook.active      ? "Release " + charges
                            : hook.charges() ? charges
                                             : decimal_tenth(hook.cooldown - Hook::recharge);
-        card_meter(d, margin + 11, top + 3, 175, keys.grapple + "   Grapple", label,
+        card_meter(d, margin + 11, top + 3, width - 22, keys.grapple + "   Grapple", label,
                    float(Hook::capacity - hook.cooldown), float(Hook::capacity),
                    {1.F, .73F, .05F, 1});
     }
@@ -3102,7 +3134,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     }
     if (gunshipView)
         gunship_defenses(d, p, keys, foot);
-    leftCards.scale_from(margin, foot + 30.F, cardScale);
+    if (!paired)
+        leftCards.scale_from(margin, foot + 30.F, cardScale);
 
     std::array<birch::ui::ActionSlotView, pilotSlots> slots{};
     const std::string launcher = keys.slots[5] + "  Rocket";
@@ -3122,7 +3155,7 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             slot.name = "Rifle";
         }
         if (paired)
-            slot.name = pilot_gun(i == 0 ? kit.primary : i == 1 ? kit.anti : pistolSlot).shot.name;
+            slot.name = pilot_gun(kit.weapons()[i]).shot.name;
         slot.action = birch::ui::ActionId{static_cast<unsigned>(i + 1)};
         if (pilot)
             continue;
@@ -3161,26 +3194,51 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                 static_cast<float>(p.cooldown[i]) / spec.weapons[i].cooldownTicks;
     }
     if (pilot)
-        bar.move_selection(paired ? (p.selected == kit.primary ? 0
-                                     : p.selected == kit.anti  ? 1
-                                                               : 2)
-                                  : p.selected);
+        bar.move_selection(paired ? kit.slot_for(p.selected) : p.selected);
     const auto sight = p.pilot_ads() > seated
                            ? pilot_gun(p.equipTicks ? p.previousWeapon : p.selected).sight
                            : PilotSight::none;
-    if (sight != PilotSight::scope)
-        bar.draw(d, {w, h}, {slots.data(), count}, margin, true);
+    const CardGroup pilotRow{d};
+    if (sight != PilotSight::scope) {
+        if (paired)
+            pilot_weapons(d, (w - sideWidth) * .5F, rowTop, sideWidth, {slots.data(), count},
+                          bar.selected_slot());
+        else
+            bar.draw(d, {w, h}, {slots.data(), count}, margin, true);
+    }
     if (!pilot && p.chassis != Chassis::aircraft)
         core_meter(d, {w, h}, bar, p, g.tick());
-    const auto bottom = sight == PilotSight::scope ? h - margin : gearTop;
-    const CardGroup centerCards{d};
-    vitals(d, p, w * .5F, bottom - 50.F);
-    centerCards.scale_from(w * .5F, bottom - 6.F, cardScale);
+    if (paired) {
+        pilot_status(d, rowLeft, w - rowLeft, rowTop, g);
+        birch::ui::glass_card(d, rowLeft, rowTop, sideWidth, pilotCardHeight);
+        const auto hp =
+            std::to_string(int(std::ceil(p.armor))) + "/" + std::to_string(int(spec.armor));
+        card_meter(d, rowLeft + pilotPadding, meterTop, sideWidth - 2 * pilotPadding, "Health",
+                   hp, p.armor, spec.armor, healthInk, 0, 9.F);
+    } else {
+        const auto bottom = sight == PilotSight::scope ? h - margin : gearTop;
+        const CardGroup centerCards{d};
+        vitals(d, p, w * .5F, bottom - 50.F);
+        centerCards.scale_from(w * .5F, bottom - 6.F, cardScale);
+    }
     const CardGroup rightCards{d};
-    const float ammoX = w - margin - ammoWidth, ammoTop = h - margin - 64 - sideInset;
-    birch::ui::glass_card(d, ammoX, ammoTop, ammoWidth, 64);
+    const float ammoX = w - (paired ? rowLeft : margin) - ammoWidth,
+                ammoTop = paired ? rowTop : h - margin - 64 - sideInset;
+    birch::ui::glass_card(d, ammoX, ammoTop, ammoWidth, paired ? pilotCardHeight : 64.F);
     if (gunshipView) {
         gunship_panel(d, p, keys, ammoTop, ammoX);
+    } else if (paired) {
+        const auto title = keys.details ? pilot_gun(p.selected).shot.name : "Ammunition";
+        const auto amount = std::to_string(p.ammo) + "/" + std::to_string(g.magazine());
+        card_meter(d, ammoX + pilotPadding, meterTop, ammoWidth - 2 * pilotPadding, title,
+                   amount, float(p.ammo), float(g.magazine()), accent, g.magazine(), 9.F);
+        if (p.selected == chargeRifleSlot && !p.reloadTicks && !p.equipTicks) {
+            const auto state = p.cooldown[0]  ? "Cooling"
+                               : p.beamCharge ? "Charging"
+                                              : "Hold " + keys.fire;
+            card_caption(d, ammoX + pilotPadding, meterTop - 16, state, 1.4F,
+                         blend(pilot_gun(p.selected).shot.color, paper, .42F));
+        }
     } else {
         if (pilot && p.selected == chargeRifleSlot && !p.reloadTicks && !p.equipTicks) {
             const auto label = p.cooldown[0]  ? "Cooling"
@@ -3200,16 +3258,19 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                        float(p.coreTicks), maxCore, accent);
         } else if (p.reloadTicks) {
             const float duration = static_cast<float>(g.reload_duration());
-            card_meter(d, ammoX + 11, ammoTop + 29, 192, "Reload", decimal_tenth(p.reloadTicks),
-                       duration - p.reloadTicks, duration, accent);
+            card_meter(d, ammoX + 11, ammoTop + 29, ammoWidth - 22, "Reload",
+                       decimal_tenth(p.reloadTicks), duration - p.reloadTicks, duration, accent);
         } else {
-            card_meter(d, ammoX + 11, ammoTop + 29, 192, keys.reload + "   Reload",
+            card_meter(d, ammoX + 11, ammoTop + 29, ammoWidth - 22, keys.reload + "   Reload",
                        std::to_string(p.ammo) + "/" + std::to_string(g.magazine()),
                        static_cast<float>(p.ammo), static_cast<float>(g.magazine()), accent,
                        g.magazine());
         }
     }
-    rightCards.scale_from(w - margin, ammoTop + 64.F, cardScale);
+    if (paired)
+        pilotRow.scale_from(w * .5F, h - margin, rowScale);
+    else
+        rightCards.scale_from(w - margin, ammoTop + 64.F, cardScale);
     air_cues(d, w, h, g, keys, view);
     const float cx = w * .5F, cy = h * .5F;
     const auto mark = [&](float x, float y, float width, float height) {
@@ -3438,6 +3499,8 @@ void draw_headquarters_lifts(birch::DrawList &scene, birch::DrawList &alpha, int
     }
 }
 
+#include "heavenfall_view.inc"
+
 void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode) {
     const auto hour = harbor_hour(mode, tick);
     auto &sky = camera.atmosphere;
@@ -3460,7 +3523,9 @@ void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode)
 }
 
 void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alpha) {
-    const float dusk = std::clamp((.86F - camera.atmosphere.ambient[3]) * 1.45F, 0.F, 1.F);
+    const float dusk = arena.heavenfall()
+                           ? .79F
+                           : std::clamp((.86F - camera.atmosphere.ambient[3]) * 1.45F, 0.F, 1.F);
     if (dusk == 0)
         return;
     const auto [facing, right, vertical] = camera.axes();
@@ -3637,7 +3702,21 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                                                     : birch::VisionMode::optical;
     if (game.basin()) {
         basin_sky(camera, game.haze, game.tick(), game.harborTime);
-        if (game.mission().eden()) {
+        if (game.mission().heavenfall()) {
+            auto &sky = camera.atmosphere;
+            sky = birch::sample_atmosphere(15.3F, 1.F, {.58F, 2.64F, 1.F});
+            sky.horizon = {.016F, .031F, .065F, 0};
+            sky.zenith = {.003F, .007F, .016F, 0};
+            camera.far_distance = std::max(camera.far_distance, 1500.F);
+            camera.graphics.shadows = 1;
+            camera.graphics.bloom = .27F;
+            camera.graphics.lightWarmth = .18F;
+            camera.graphics.darkWarmth = -.15F;
+            camera.graphics.saturation = 1.035F;
+            station_exterior(scene, translucent, game, camera);
+            camera.haze_scale = .018F;
+            camera.waterMotion = false;
+        } else if (game.mission().eden()) {
             auto &sky = camera.atmosphere;
             // Low angled light on the escarpment, with cool fill in the cuts.
             sky = birch::sample_atmosphere(harbor_hour(game.harborTime, game.tick()), 1.F,
@@ -4057,7 +4136,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         std::min(static_cast<float>(width) / 1080.F, static_cast<float>(height) / 640.F);
     const float w = static_cast<float>(width) / scale, h = static_cast<float>(height) / scale;
     if (selecting)
-        selection(ui, w, h, p, game.mission().roam(), keys);
+        selection(ui, w, h, p, game.mission(), keys);
     else if (game.domination()) {
         // Warnings and the reticle stay above the pins without reflowing them.
         if (!keys.scoreboard && game.match().live() && p.armor > 0 &&
@@ -4077,6 +4156,29 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     hudLayer.scale_from(0, 0, scale);
     ui.text_style = oldFace;
     return casters;
+}
+
+void draw_match_status(birch::DrawList &ui, float width, float height, std::string_view readouts) {
+    if (readouts.empty())
+        return;
+    const auto previous = ui.text_style;
+    ui.text_style = birch::DrawList::TextStyle::personal;
+    constexpr std::string_view version = "Bit Titans v" BITTITAN_VERSION;
+    constexpr float gap = 18.F, rightMargin = 14.F;
+    // Keep both chips inside the space to the right of the objective strip.
+    const float hudScale = std::min(width / 1080.F, height / 640.F);
+    const float room = width * .5F - 234.F * hudScale - 2 * rightMargin;
+    const float total = ui.text_width(version, 1.F) + ui.text_width(readouts, 1.F);
+    const float scale = std::min(1.72F, std::max(1.F, room - gap) / std::max(1.F, total));
+    const auto chip = [&](float right, std::string_view text) {
+        const float size = ui.text_width(text, scale);
+        ui.rect(right - size - 5, 9, size + 10, 8 * scale + 8, birch::ui::panelBackground);
+        caption(ui, right - size, 13, text, scale, {.95F, .98F, .93F, 1.F});
+        return right - size - gap;
+    };
+    const float versionRight = chip(width - rightMargin, readouts);
+    chip(versionRight, version);
+    ui.text_style = previous;
 }
 
 void present(birch::Renderer &renderer, const Game &game, birch::CameraView camera,

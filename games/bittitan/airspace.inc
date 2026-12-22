@@ -113,7 +113,7 @@ void Game::gunship_camera(const Input &input) {
             if (d.unit != Unit::rifleman && d.health > 0)
                 consider(d.id, center(d));
         for (const auto &d : drones_)
-            if (d.hornet && d.health > 0 && !d.friendly(p.actor))
+            if (!d.locust() && d.health > 0 && !d.friendly(p.actor))
                 consider(d.id, d.position);
         if (p.targetCount)
             p.tracking = 2;
@@ -280,7 +280,7 @@ void Game::update_locks(const Input &input) {
                      sparrow && other.chassis == Chassis::goliath ? 720.F : 465.F);
     }
     for (const auto &d : drones_)
-        if (d.hornet && d.health > 0 && !d.friendly(p.actor))
+        if (!d.locust() && d.health > 0 && !d.friendly(p.actor))
             consider(d.id, d.position, 465.F);
     if (!candidate.generation) {
         const bool hidden = std::ranges::any_of(squad_, [&](const auto &entry) {

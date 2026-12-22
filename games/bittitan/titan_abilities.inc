@@ -107,6 +107,8 @@ void Game::tick_abilities(Player &p) {
 std::array<float, 4> Game::strike_bounds() const {
     if (!open_airspace())
         return {-22.9F, 22.9F, -30.5F, 27.9F};
+    if (arena_->heavenfall())
+        return {-orbital::halfLength, orbital::halfLength, -orbital::halfWidth, orbital::halfWidth};
     const float edge = arena_->eden()       ? eden::groundLimit
                        : arena_->downtown() ? Arena::downtownExtent
                        : firing_range()     ? Arena::rangeExtent

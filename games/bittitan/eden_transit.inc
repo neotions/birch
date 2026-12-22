@@ -327,8 +327,8 @@ void lander(Block &b, Vec3 root) {
             if (i)
                 pane(b, p[j], p[k], prev[k], prev[j], paint);
             if (!i || i == 9) {
-                facet(b, p[j], p[k], at(l, (a + c) / 2, 0), iron, true);
-                facet(b, p[k], p[j], at(l, (a + c) / 2, 0), iron, true);
+                facet(b, p[j], p[k], at(l, (a + c) / 2, 0), iron, true, i == 0);
+                facet(b, p[k], p[j], at(l, (a + c) / 2, 0), iron, true, i == 9);
             }
             if (i < 9)
                 b.bar(p[j], p[k], i == 1 ? .31F : .11F, i < 3 ? milk : stone);

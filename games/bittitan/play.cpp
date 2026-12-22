@@ -90,6 +90,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
 #if defined(_WIN32) || defined(__linux__)
     std::unique_ptr<Arena> basin;
     std::unique_ptr<BasinHost> host;
+    std::string_view destination;
     std::jthread worker;
 #ifdef _WIN32
     birch::identity::AccountJoin<BasinAccounts> account;
@@ -105,7 +106,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     unsigned preparedRound{};
     DominationMatch::Map preparedMap{};
     const auto layout_for = [](DominationMatch::Map map) {
-        return map == DominationMatch::Map::eden       ? Arena::Layout::eden
+        return map == DominationMatch::Map::heavenfall ? Arena::Layout::heavenfall
+               : map == DominationMatch::Map::eden     ? Arena::Layout::eden
                : map == DominationMatch::Map::mountain ? Arena::Layout::mountain
                                                        : Arena::Layout::downtown;
     };
@@ -275,37 +277,49 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 leave({});
                 continue;
             }
-            const auto destination = menu.edenPlaylist ? "New Eden 24/7"
-                                     : menu.downtown   ? "Domination"
-                                                       : "City Roam";
             if (request == Request::host) {
-                host = loading.await(
-                    loading.prepare([address = menu.address, time = menu.launchTime,
-                                     domination = menu.downtown, map = menu.launchMap] {
+                const auto map = BasinHost::opening_map(menu.downtown, menu.launchMap);
+                destination = DominationMatch::map_name(map);
+                host =
+                    loading.await(loading.prepare([address = menu.address, time = menu.launchTime,
+                                                   domination = menu.downtown, map] {
                         return std::make_unique<BasinHost>(address, 0, time, domination, map);
                     }),
-                    destination, "Starting the local host");
-                // Use the host's draw before the worker starts, even with a cached arena.
+                                  destination, "Starting the local host");
+                // Check the host layout before the worker starts, even with a cached arena.
                 const auto layout = menu.downtown ? layout_for(host->world().match().map)
                                     : host->world().mission().eden() ? Arena::Layout::edenRoam
                                                                      : Arena::Layout::roam;
                 if (!basin || basin->layout() != layout)
-                    basin =
-                        loading.finish(loading.prepare_map(layout),
-                                       layout == Arena::Layout::edenRoam ? "New Eden"
-                                       : layout == Arena::Layout::roam
-                                           ? "Downtown"
-                                           : DominationMatch::map_name(host->world().match().map));
-            } else if ((request == Request::discord || request == Request::join) &&
-                       (!basin || basin->domination() != menu.downtown)) {
+                    basin = loading.finish(loading.prepare_map(layout), destination);
+            } else if (request == Request::discord || request == Request::join) {
+                // Resolve our LAN room hint before building a speculative Roam map.
+                if (request == Request::join && invite.empty()) {
+                    std::unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(),
+                                                                    SDL_free);
+                    if (text && std::string_view(text.get()).size() <= 128)
+                        invite = text.get();
+                }
+                const bool stationInvite = request == Request::join && invite.starts_with("HF-");
+                if (stationInvite) {
+                    invite.erase(0, 3);
+                    menu.downtown = true;
+                }
+                destination = stationInvite       ? "Heavenfall"
+                              : menu.edenPlaylist ? "New Eden"
+                              : menu.downtown     ? "Domination"
+                                                  : "City Roam";
+                if (request == Request::discord && !menu.downtown && !menu.server.map.empty())
+                    destination = menu.server.map == "New Eden" ? "New Eden" : "Downtown";
                 // Do not spend a short-lived account ticket on the first map build.
-                const auto layout = menu.edenPlaylist               ? Arena::Layout::eden
-                                    : menu.downtown                 ? Arena::Layout::mountain
+                const auto layout = stationInvite                   ? Arena::Layout::heavenfall
+                                    : menu.edenPlaylist             ? Arena::Layout::eden
+                                    : menu.downtown                 ? Arena::Layout::downtown
                                     : menu.server.map == "New Eden" ? Arena::Layout::edenRoam
                                                                     : Arena::Layout::roam;
-                basin =
-                    loading.finish(loading.prepare_map(layout),
-                                   layout == Arena::Layout::edenRoam ? "New Eden" : destination);
+                if (!basin || basin->domination() != menu.downtown ||
+                    (stationInvite && !basin->heavenfall()))
+                    basin = loading.finish(loading.prepare_map(layout), destination);
             }
 #ifdef _WIN32
             if (request == Request::discord) {
@@ -347,10 +361,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             if (request == Request::discord)
                 throw std::runtime_error("Discord play requires the Windows build.");
 #endif
-            if (request == Request::copy && host)
-                menu.feedback(SDL_SetClipboardText(host->invite().c_str())
-                                  ? "Invite copied."
-                                  : "Clipboard unavailable.");
+            if (request == Request::copy && host) {
+                const auto code = (game.mission().heavenfall() ? "HF-" : "") + host->invite();
+                menu.feedback(SDL_SetClipboardText(code.c_str()) ? "Invite copied."
+                                                                 : "Clipboard unavailable.");
+            }
             if (request == Request::host || request == Request::join) {
                 if (request == Request::host) {
                     invite = host->invite();
@@ -361,11 +376,6 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                             std::cerr << "Basin host: " << error.what() << '\n';
                         }
                     });
-                } else if (invite.empty()) {
-                    std::unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(),
-                                                                    SDL_free);
-                    if (text && std::string_view(text.get()).size() <= 128)
-                        invite = text.get();
                 }
                 if (!birch::identity::decode_opaque_invite(invite)) {
                     invite.clear();
@@ -424,7 +434,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                         continue;
                     }
                     menu.online = true;
-                    menu.hosting = bool(host) && !menu.downtown;
+                    menu.hosting = bool(host) && (!menu.downtown || basin->heavenfall());
                     controls.clear();
                     if (menu.downtown && !in_round_panel(client->view))
                         menu.edit_loadout(client->view.match());
@@ -436,7 +446,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 }
                 if (updated && menu.downtown) {
                     const auto &m = game.match();
-                    if (m.results() && !m.edenPlaylist && !upcoming.valid()) {
+                    if (m.results() && !m.edenPlaylist && !m.station() && !upcoming.valid()) {
                         preparedMap = m.upcoming_map();
                         preparedRound = m.round + 1;
                         upcoming = loading.prepare_map(layout_for(preparedMap));
@@ -518,6 +528,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         scene.vertices.clear();
         translucent.vertices.clear();
         ui.clear_geometry();
+        ui.backdrop = 0;
         foreground.vertices.clear();
         auto prompts = controls.prompts(pilot.chassis);
         prompts.preview = menu.preview;
@@ -595,8 +606,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                           std::to_string(std::lround(game.player().feet.z))
                     : "",
                 currentSettings.showGameTime ? std::to_string(game.tick() / 60) + " s" : "");
-            if (!read.empty())
-                stock::draw_status_hud(ui, static_cast<float>(renderer.width()), "Bit Titans", read);
+            if (game.domination())
+                draw_match_status(ui, float(renderer.width()), float(renderer.height()), read);
+            else if (!read.empty())
+                stock::draw_status_hud(ui, static_cast<float>(renderer.width()),
+                                       "Bit Titans v" BITTITAN_VERSION, read);
         }
         const auto fps = static_cast<float>(1. / std::max(averaged, .001));
         lab.draw(ui, static_cast<float>(renderer.width()), static_cast<float>(renderer.height()),

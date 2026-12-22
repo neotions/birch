@@ -64,11 +64,14 @@ struct Captures {
     std::filesystem::path out;
 
     birch::CameraView render(const Game &game, std::string_view name, bool selecting = false,
-                             std::optional<birch::CameraView> survey = {}) const {
+                             std::optional<birch::CameraView> survey = {},
+                             std::string_view readouts = {}) const {
         auto camera = survey.value_or(game.camera());
         birch::DrawList scene, translucent, ui, foreground;
         draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
                   renderer.height(), selecting);
+        if (!readouts.empty())
+            draw_match_status(ui, float(renderer.width()), float(renderer.height()), readouts);
         if (survey) {
             ui.clear_geometry();
             foreground.vertices.clear();
@@ -87,7 +90,7 @@ void load_materials(birch::Renderer &renderer, const std::filesystem::path &asse
     renderer.set_voxel_texture_files(files);
 }
 void upload_arena(birch::Renderer &renderer, const Arena &arena,
-                  const std::function<void()> &progress) {
+                  const std::function<void(size_t)> &progress) {
     if (arena.basin()) {
         // Harbor and Downtown alternate in the single city column. Stage the
         // whole replacement before releasing the previously published mesh.
@@ -114,7 +117,7 @@ void upload_arena(birch::Renderer &renderer, const Arena &arena,
                     renderer.upload_terrain_section({0, 0}, mesh, section.center, section.halfSize);
                 uploaded += section.count;
                 if (progress)
-                    progress();
+                    progress(uploaded);
             }
             require(uploaded && uploaded == vertices.size(), "Incomplete city terrain");
             if (replace)
@@ -398,7 +401,8 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         const auto &m = local.view.match();
         const bool city = m.map == DominationMatch::Map::downtown;
         const std::string prefix = city ? "downtown-" : "basin-";
-        draw_loading_screen(renderer, DominationMatch::map_name(m.map), "Uploading terrain", .73F);
+        draw_loading_screen(renderer, DominationMatch::map_name(m.map), "Uploading terrain", .73F,
+                            .64F);
         renderer.capture(out / (prefix + "loading.bmp"));
         birch::DrawList roster;
         RoundPanel(m, renderer).draw(roster, renderer, 0, false);
@@ -475,7 +479,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
     const auto street = game.camera();
     const auto visible = std::ranges::count_if(game.drones(), [&](const Drone &d) {
         const auto line = d.position - street.eye;
-        return !d.hornet && d.health > 0 && lengthSquared(line) < 70.F * 70.F &&
+        return d.locust() && d.health > 0 && lengthSquared(line) < 70.F * 70.F &&
                birch::ui::project_world_anchor(
                    street, {float(renderer.width()), float(renderer.height())}, d.position) &&
                !arena.physics().raycast(street.eye, line);
@@ -483,7 +487,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
     if (visible < Drone::scoutsPerSide) {
         std::cerr << "Street camera x=" << street.eye.x << " at " << game.tick() << '\n';
         for (const auto &d : game.drones())
-            if (!d.hornet && d.team == 0)
+            if (d.locust() && d.team == 0)
                 std::cerr << "Locust " << d.slot << " at " << d.position.x << ' '
                           << d.position.y << ' ' << d.position.z << '\n';
     }
@@ -542,6 +546,62 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
     // Render representative local roles against the same replicated Downtown scene.
     Captures views{renderer, out};
     const int seat = game.match_.local;
+    const auto &air = game.drones();
+    require(std::ranges::count(air, true, &Drone::hornet) == 48 &&
+                std::ranges::count(air, true, &Drone::harpoon) == 4 &&
+                std::ranges::count(air, true, &Drone::locust) == 12,
+            "incomplete opening air formations");
+    const auto &harpoon = *std::ranges::find(air, true, &Drone::harpoon);
+    views.render(game, "harpoon", false,
+                 birch::CameraView{harpoon.position + Vec3{3.9F, 2.7F, -.6F},
+                                   harpoon.position, 46.F, 960.F});
+    // Exercise the compact Pilot row and both independent air indicators.
+    {
+        const auto saved = game.match_;
+        const auto body = game.player_;
+        auto &m = game.match_;
+        m.score = {345, 233};
+        m.roster[seat].current = {xm64Slot, sideWinderSlot};
+        m.roster[seat].meter = 5;
+        for (int i = 0; i < DominationMatch::flagCount; ++i)
+            m.flags[i] = i == 4 ? DominationMatch::Flag{1, -DominationMatch::full}
+                                : DominationMatch::Flag{0, DominationMatch::full};
+        m.flags[3].airLead = 0;
+        m.flags[1] = {0, DominationMatch::full / 2, true, 1, 1};
+        auto &p = game.player_;
+        p.selected = xm64Slot;
+        p.ammo = p.magazine();
+        p.points = 83;
+        p.velocity = {};
+        // Place separated contacts behind the camera, including a shot behind cover.
+        auto squad = std::move(game.allies_);
+        game.allies_.clear();
+        const auto contact = [&](int id, Chassis type, float side, float back) {
+            auto &a = game.allies_[id];
+            a.actor = id;
+            a.chassis = type;
+            a.armor = frame(type).armor;
+            const Vec3 right{-std::cos(p.yaw), 0, -std::sin(p.yaw)};
+            const Vec3 forward{std::sin(p.yaw), 0, -std::cos(p.yaw)};
+            a.feet = p.feet + right * side - forward * back;
+            if (!p.friendly(a)) {
+                a.radarOrigin = a.feet;
+                a.radarTicks = Player::radarLifetime;
+            }
+        };
+        contact(3, Chassis::pilot, -105, 70);
+        contact(5, Chassis::heavy, -48, 100);
+        contact(7, Chassis::aircraft, 45, 60);
+        contact(2, Chassis::lynx, 100, 95);
+        contact(DominationMatch::parkedLast + 1, Chassis::pilot, -62, 51);
+        views.render(game, "pilot-hud-idle");
+        p.velocity = {12, 0, 0};
+        // Fixed-width sample for the version and FPS layout, not a benchmark.
+        views.render(game, "pilot-hud", false, {}, "165 FPS");
+        game.allies_ = std::move(squad);
+        game.player_ = body;
+        game.match_ = saved;
+    }
     game.match_.flags[0] = {0, DominationMatch::full};
     game.match_.flags[1] = {1, -DominationMatch::full / 2, true};
     game.match_.flags[4] = {1, -DominationMatch::full};
@@ -645,8 +705,10 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         RoundPanel(m, renderer).draw(results, renderer, 0, false);
         renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, results);
         renderer.capture(out / "gallery-06.bmp");
+        draw_loading_screen(renderer, "Domination", "Connecting to the host", .73F);
+        renderer.capture(out / "connecting.bmp");
         for (const auto *map : {"Firing Range", "Pilot's Gauntlet", "New Eden"}) {
-            draw_loading_screen(renderer, map, "Uploading terrain", .73F);
+            draw_loading_screen(renderer, map, "Building the map", .73F);
             renderer.capture(out / ("loading-" + std::string(map) + ".bmp"));
         }
         // Exercise every results backdrop with the same final standings.
@@ -661,7 +723,25 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
             renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, results);
             renderer.capture(out /
                              ("results-" + std::string(DominationMatch::map_name(map)) + ".bmp"));
+            const auto played = results.backdrop;
+            results.clear_geometry();
+            RoundPanel(finished, renderer).draw(results, renderer, 0, true);
+            require(played && results.backdrop && results.backdrop != played,
+                    "next roster did not change the map view");
+            renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, results);
+            renderer.capture(
+                out / ("roster-" + std::string(DominationMatch::map_name(finished.upcoming_map())) +
+                       ".bmp"));
         }
+        auto playlist = m;
+        playlist.map = DominationMatch::Map::eden;
+        playlist.edenPlaylist = playlist.deathmatch = true;
+        playlist.remaining = 408;
+        playlist.local = 2;
+        results.clear_geometry();
+        RoundPanel(playlist, renderer).draw(results, renderer, 0, false);
+        renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, results);
+        renderer.capture(out / "eden-deathmatch.bmp");
     }
     Arena mountain(Arena::Layout::mountain);
     upload_arena(renderer, mountain);
@@ -852,6 +932,192 @@ void profile_map(birch::Renderer &renderer, std::string_view name) {
               << ms[227] << " p99 " << ms[237] << " max " << ms.back() << '\n';
 }
 
+// Bake HUD-free views from the playable layouts. The loading path must never
+// construct the destination arena just to show its picture.
+void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Captures views{renderer, out};
+    using Layout = Arena::Layout;
+    const auto shot = [&](Layout layout, const char *name, Vec3 eye, Vec3 target, float fov) {
+        Arena arena(layout);
+        upload_arena(renderer, arena);
+        Game game(arena);
+        if (arena.domination())
+            game.start_match();
+        if (arena.downtown())
+            game.harborTime = HarborTime::night;
+        views.render(game, name, false, birch::CameraView{eye, target, fov, 1600.F});
+    };
+    shot(Layout::heavenfall, "map-heavenfall", {-18, 14, -14}, {-5, 12, 10}, 75);
+    shot(Layout::eden, "map-eden", {-237, 63, 59}, {0, 12, -3}, 54);
+    shot(Layout::downtown, "map-downtown", {-217, 190, -258}, {16, 55, 12}, 62);
+    shot(Layout::mountain, "map-basin", {-67, 106, 148}, {8, 32, -93}, 62);
+    shot(Layout::range, "map-range", {-17, 3, -7}, {0, 3, -36}, 60);
+    shot(Layout::training, "map-gauntlet", course::point(-42, 41, -240), course::point(4, 6, -350),
+         63);
+}
+
+void capture_heavenfall(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::heavenfall);
+    upload_arena(renderer, arena);
+    Game game(arena);
+    game.start_match();
+    Captures views{renderer, out};
+    const auto shot = [&](const char *name, Vec3 eye, Vec3 target, float fov = 75.F) {
+        views.render(game, name, false, birch::CameraView{eye, target, fov, 1550.F});
+    };
+    shot("map-heavenfall", {-18, 14, -14}, {-5, 12, 10});
+    shot("train", {-32, 7, -14}, {4, 8, 0});
+    shot("clock", {4, 11, 9}, {-29, 16, -2});
+    shot("exit", {-26, -6, -13}, {19, 1, -4});
+    shot("arcade", {13, 22.6F, -14}, {-13, 13, 3});
+    shot("platform", {5, -6, -14}, {15, -4, -21});
+    shot("escalade", {3, -4, -19}, {-2, 13, -61});
+    shot("departure", {-28, 12, -15}, {2, 11, 4});
+    shot("panorama", {-36, 17, -12}, {8, 16, 10}, 73);
+    shot("portico", {-8, 12, -51}, {-33, 14, -40});
+    shot("junction", {5, 20, -12}, {-5, 11, 7});
+    shot("impact", {-19, -5.5F, -12.4F}, {-6, -3, -3});
+    shot("north", {19, 20, 6}, {-9, 24, -24});
+    shot("coffee", {-46, 11.65F, -25}, {-37, 11, -16});
+    shot("skygarden", {-11, 15, -54}, {-26, 19, -74});
+    shot("orbital", {-28, 46, -78}, {9, 19, 67});
+    shot("waterside", {13, 12, -61}, {-16, 16, -69});
+    shot("transfer", {-39, 16.5F, -1}, {7, 7, -1});
+    shot("coach", {-24, -5, -4.4F}, {-4, 3, -1});
+    shot("canopy", {-34, 12, -16}, {3, 9, 2});
+    shot("hall", {21, 12, 10}, {-22, 13, -6});
+    shot("bridge", {12, 20.7F, -10}, {-18, 5, 4});
+    shot("live-cut", {-30, -6, -13}, {7, 3, 0});
+    shot("market", {-52, 11.75F, -25}, {-39, 11.5F, -31});
+    shot("air", {-67, 18, 51}, {12, 43, 232});
+    shot("terrace", {-12, 22, -85}, {0, 13, -53});
+    shot("gardens", {-35, 12, -52}, {-2, 15, -69});
+    shot("falls", {-14, 11, -54}, {-1, 16, -72});
+    shot("aqueduct", {-47, 15.8F, -81}, {-16, 23, -75});
+    shot("dock", {-46, -6, 59}, {-6, 8, 72});
+    shot("hold", {33, -6, 78}, {-8, -3, 84});
+    shot("hull", {-49, 3, 83}, {2, 16, 86});
+    shot("earth", {47, 9, 82}, {-6, 17, 99});
+    shot("crane", {-31, 27, 51}, {9, 7, 78});
+    shot("overview", {0, 178, 26}, {0, 0, 0}, 65);
+    // Record the camera bank and upcoming landing from the pilot's own view.
+    game.match_.stage = DominationMatch::Stage::live;
+    game.match_.local = 1;
+    const auto ride = [&](const char *name, Vec3 start, Vec3 along, bool elevated) {
+        game.spawn_actor(1, Chassis::pilot, start);
+        auto &slot = game.squad_.at(1);
+        game.exchange(slot);
+        game.player_.yaw = std::atan2(along.x, -along.z);
+        game.motor_->add_impulse(along * 9.8F);
+        for (int i = 0; i < 54; ++i, ++game.tick_)
+            game.advance_player({.forward = 1, .jump = !elevated && i == 8, .sprint = true});
+        require(game.player_.traversal.wallSide && game.player_.traversal.wallTicks > 32,
+                "Heavenfall wall contact lost");
+        views.render(game, name);
+        game.exchange(slot);
+    };
+    ride("wall-gardens", {-55.5F, 9.12F, -74.51F}, {1, 0, 0}, false);
+    ride("wall-transfer", {-35.22F, 15.57F, -12}, {0, 0, 1}, true);
+    ride("wall-track", {-30, -7.88F, 3.73F}, {1, 0, 0}, false);
+    ride("wall-hold", {8, -2.68F, 90.38F}, {-1, 0, 0}, false);
+#if defined(_WIN32) || defined(__linux__)
+    // Drive a real local client past the west screen and into the terminal.
+    // Reuse the uploaded client mesh, while the server owns a separate physics-only layout.
+    auto host = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true,
+                                            DominationMatch::Map::heavenfall);
+    BasinClient client(arena, host->invite());
+    for (int n = 0; n < 250 && !client.ready(); ++n) {
+        host->pump();
+        client.poll();
+        SDL_Delay(1);
+    }
+    require(client.ready() && client.view.match().station(), "Heavenfall client admission");
+    const auto &m = client.view.match();
+    birch::DrawList lobby;
+    RoundPanel(m, renderer).draw(lobby, renderer, 0, false);
+    renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, lobby);
+    renderer.capture(out / "lobby.bmp");
+    Input ready;
+    ready.loadout = Loadout{}.packed();
+    client.send(ready);
+    const auto step = [&] {
+        host->pump();
+        host->pump();
+        client.poll();
+    };
+    for (int n = 0; n < 420 && !m.live(); ++n)
+        step();
+    require(m.live(), "Heavenfall countdown");
+    float furthest = -139;
+    for (int n = 0; n < 725; ++n) {
+        const auto &p = client.view.player();
+        Input in;
+        in.sprint = true;
+        in.forward = 1;
+        if (p.feet.z < -12 || p.feet.x > -126) {
+            in.yawDelta = std::clamp(p.yaw - 1.5707963F, -.08F, .08F);
+            // Follow the descent into the lower platform.
+            const float goal = orbital::street(p.feet.x+3,0,-1);
+            in.right = std::clamp((p.feet.z - goal) * .6F, -1.F, 1.F);
+        }
+        furthest = std::max(furthest, p.feet.x);
+        client.send(in);
+        step();
+        if (n == 165)
+            views.render(client.view, "west-exit");
+        if (n == 599)
+            views.render(client.view, "live");
+    }
+    std::cout << "West pilot reached x=" << furthest << "\n";
+    require(furthest > -55, "West approach blocked");
+    std::cout << "PASS lobby, opening, live pilot traversal at " << m.elapsed << " ticks\n";
+    // Capture the first live Titan engagements from the lane sidelines.
+    // The camera never moves actors or grants them a vehicle for the shot.
+    std::array<bool, 3> captured{};
+    for (int tick = 0;
+         tick < 8100 && !m.results() && !std::ranges::all_of(captured, std::identity{}); ++tick) {
+        if (tick % 6 == 0)
+            client.send(Input{});
+        step();
+        for (const auto &[id, walker] : client.view.allies()) {
+            if (walker.chassis != Chassis::pilot && walker.gait.initialized && !walker.parked)
+                for (int leg = 0; leg < (walker.chassis == Chassis::heavy ? 4 : 2); ++leg)
+                    require(length(walker.gait.sole[leg] - walker.feet) <=
+                                frame(walker.chassis).height,
+                            "Heavenfall remote walker lost foot contact");
+            if (!walker.muzzleFlash || walker.chassis == Chassis::pilot || walker.parked ||
+                walker.armor <= 0 || std::abs(walker.feet.x) > 58)
+                continue;
+            const int lane = walker.feet.z < -47 ? 1 : walker.feet.z > 47 ? 2 : 0;
+            if (captured[lane])
+                continue;
+            const auto at = walker.feet + Vec3{0, 3.1F, 0};
+            const float back = DominationMatch::team(int(id)) ? 1.F : -1.F;
+            const float lateral = at.z < orbital::laneZ[lane] ? -1.F : 1.F;
+            for (float side : {lateral, -lateral}) {
+                const Vec3 offset{back * 12, 3.4F, 7 * side};
+                if (arena.physics().sweep_sphere(at, at + offset, .6F))
+                    continue;
+                views.render(client.view,
+                             lane == 0   ? "battle-station"
+                             : lane == 1 ? "battle-gardens"
+                                         : "battle-freight",
+                             false,
+                             birch::CameraView{at + offset, at - Vec3{back * 8, 0, 0}, 70, 1550});
+                captured[lane] = true;
+                break;
+            }
+        }
+    }
+    std::cout << "Titan engagements photographed in " << std::ranges::count(captured, true)
+              << " lanes\n";
+#endif
+    std::cout << "Heavenfall: " << arena.geometry().vertices.size() << " vertices, "
+              << arena.sections().size() << " sections\n";
+}
+
 void capture_eden(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
     Arena arena(Arena::Layout::eden);
@@ -865,6 +1131,9 @@ void capture_eden(birch::Renderer &renderer, const std::filesystem::path &out) {
     view("colony", {-237, 63, 59}, {0, 12, -3}, 54);
     view("street", {-254, 30, -9}, {-20, 20, 0}, 72);
     view("bridge", {-176, 17, 24}, {-10, 22, 0});
+    // A small camera step exposes competing faces on the lander and apartment stairs.
+    view("viaduct", {-184, 15.8F, 12}, {0, 14, -7}, 76);
+    view("viaduct-step", {-184, 15.8F, 12.02F}, {0, 14, -6.98F}, 76);
     view("crossing", {-212, 49, -46}, {-21, 11, -2}, 58);
     view("ravine", {-194, -14, 47}, {-150, 8, 2}, 71);
     view("landing", {-248.3F, 40, -21.7F}, {-11, 12, -27}, 66);

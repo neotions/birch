@@ -1,4 +1,5 @@
 #include "arena.hpp"
+#include "surface_mesh.hpp"
 #include "eden.hpp"
 
 #include <algorithm>
@@ -1871,8 +1872,11 @@ float Arena::downtown_ground(float x, float z) noexcept {
 }
 
 #include "eden_city.inc"
+#include "heavenfall.inc"
 
 float Arena::ground(float x, float z) const {
+    if (heavenfall())
+        return orbital::ground(x,z);
     if (eden()) return colony::ground(x,z);
     if (mountain_)
         return mountain_height(x, z);

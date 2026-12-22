@@ -3,11 +3,13 @@
 #include "birch/render.hpp"
 #include "prompts.hpp"
 #include <optional>
+#include <string_view>
 
 namespace bittitan {
 
 class Game;
 class Arena;
+void draw_match_status(birch::DrawList &ui, float width, float height, std::string_view readouts);
 void draw_loadout_item(birch::DrawList &ui, const Game &game, std::optional<int> gun,
                        float centerX, float centerY, float width, float height);
 enum class HarborTime : unsigned;

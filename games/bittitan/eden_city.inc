@@ -10,8 +10,10 @@ constexpr Color rust{.73F, .34F, .21F}, sand{.86F, .47F, .30F}, oxide{.52F, .22F
     navy{.09F, .22F, .34F}, milk{.95F, .93F, .85F}, grass{.40F, .69F, .23F}, oak{.70F, .43F, .25F},
     leaf{.24F, .59F, .22F}, pool{.09F, .76F, .86F};
 void pane(Block &b, Vec3 a, Vec3 c, Vec3 d, Vec3 e, Color col, bool solid = true) {
+    // Birch draws both sides. Opposite normals at the same depth fight on opaque
+    // panels. Keep the reverse winding for collision and the second blend for glass.
     b.quad(a, c, d, e, col, col, solid);
-    b.quad(e, d, c, a, col, col, solid);
+    b.quad(e, d, c, a, col, col, solid, col.a < 1.F);
 }
 constexpr float circle = 2 * std::numbers::pi_v<float>;
 Vec3 spoke(float t) {
@@ -20,13 +22,13 @@ Vec3 spoke(float t) {
 float noise(unsigned seed) {
     return (hash(seed) & 65535) / 65535.F;
 }
-void facet(Block &b, Vec3 a, Vec3 c, Vec3 d, Color col, bool solid = false) {
+void facet(Block &b, Vec3 a, Vec3 c, Vec3 d, Color col, bool solid = false, bool visible = true) {
     if (solid) {
         auto k = static_cast<unsigned>(b.shape.collisionVertices.size());
         b.shape.collisionVertices.insert(b.shape.collisionVertices.end(), {a, c, d});
         b.shape.collisionIndices.insert(b.shape.collisionIndices.end(), {k, k + 1, k + 2});
     }
-    if (b.draw) {
+    if (b.draw && visible) {
         const auto n = normalized(cross(c - a, d - a));
         for (auto v : {a, c, d})
             b.draw->vertices.push_back({v, n, col});
@@ -88,7 +90,10 @@ void steps(Block &b, float x, float y, float z, float rise, float w, float sign)
     for (float s : {-1.F, 1.F}) {
         float edge = x + s * (w * .5F + .04F);
         Vec3 a{edge, y, z}, c{edge, y + rise, z - sign * n * .46F};
-        pane(b, a, {edge, y, c.z}, c, raised(a, .18F), stone, false);
+        if (s == sign)
+            pane(b, a, {edge, y, c.z}, c, raised(a, .18F), stone, false);
+        else
+            pane(b, raised(a, .18F), c, {edge, y, c.z}, a, stone, false);
         b.bar(raised(a, 1), raised(c, 1), .14F, amber, true);
         b.bar(raised(a, .10F), raised(c, .10F), .39F, milk);
         b.bar(raised(a, -.13F), raised(c, -.13F), .16F, navy);

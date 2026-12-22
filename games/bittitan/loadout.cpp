@@ -264,6 +264,7 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                            pilot_gun(pistolSlot).shot.name, pilotGrenade.name};
     constexpr std::array tabs{"Primary", "Anti-Titan", "Sidearm", "Ordnance"};
     constexpr std::array titles{"Primary weapon", "Anti-Titan weapon", "Sidearm", "Ordnance"};
+    const std::array railWeapons{draft.primary, draft.anti, pistolSlot};
     for (int i = 0; i < 4; ++i) {
         const auto rect = rail(i);
         if (tab == i)
@@ -272,7 +273,8 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
             c.box({rect.x, rect.y + 10, 2, rect.h - 20}, paper);
         c.text(23, rect.y + 10, tabs[i], 1.72F);
         c.text(23, rect.y + 32, names[i], 1.46F, muted, 0, 135);
-        c.text(187, rect.y + 22, i == 3 ? keys.grenade : keys.slots[i], 1.42F, muted, 1, 33);
+        const auto &key = i == 3 ? keys.grenade : keys.slots[draft.slot_for(railWeapons[i])];
+        c.text(187, rect.y + 22, key, 1.42F, muted, 1, 33);
     }
     if (focus == back)
         c.box(rail(4), ui_neutral(1, .13F), 6);

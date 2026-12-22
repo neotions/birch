@@ -191,6 +191,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         game.player().chassis == Chassis::pilot && game.player().armor > 0) {
         menu.titanPoints = DominationMatch::cost;
         menu.locked = false;
+        menu.cancelTitan = int(TitanClass::vehicles.size());
         menu.preview = -1;
         menu.open(Screen::titan);
         clear();
@@ -207,6 +208,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
                 (!state.ready || state.owns() || game.player().armor <= 0))
                 return;
             menu.titanPoints = state.meter;
+            menu.cancelTitan = game.match().station() ? 6 : int(TitanClass::vehicles.size());
             if (code == SDL_SCANCODE_L)
                 menu.edit_loadout(game.match());
             else {
@@ -218,12 +220,10 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         }
         if (game.player().chassis == Chassis::pilot &&
             std::ranges::find(pilotSlotKeys, code) != pilotSlotKeys.end()) {
-            if (code == SDL_SCANCODE_1)
-                pending.weapon = state.current.primary;
-            if (code == SDL_SCANCODE_2)
-                pending.weapon = state.current.anti;
-            if (code == SDL_SCANCODE_3)
-                pending.weapon = pistolSlot;
+            const auto weapons = state.current.weapons();
+            for (size_t i = 0; i < weapons.size(); ++i)
+                if (code == pilotSlotKeys[i])
+                    pending.weapon = weapons[i];
             return;
         }
     }
@@ -484,7 +484,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 continue;
             const RoundPanel panel(game.match(), renderer);
             auto &focus = controls.roundFocus;
-            if (key == SDL_SCANCODE_TAB)
+            if (key == SDL_SCANCODE_TAB && panel.can_switch())
                 controls.showRoster = !controls.showRoster;
             if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_UP)
                 focus = (focus + panel.buttons() - 1) % panel.buttons();
@@ -496,6 +496,10 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 const auto p =
                     stock::drawable_pointer(renderer, click ? event.button.x : event.motion.x,
                                             click ? event.button.y : event.motion.y);
+                if (click && panel.switch_hit(p.x, p.y)) {
+                    controls.showRoster = !controls.showRoster;
+                    continue;
+                }
                 const int hit = panel.hit(p.x, p.y);
                 if (hit < 0)
                     continue;

@@ -802,6 +802,10 @@ Arena::Arena(Layout layout)
         return;
     }
     if (basin_) {
+        if (heavenfall()) {
+            build_heavenfall(layout == Layout::heavenfall);
+            return;
+        }
         if (eden()) {
             build_eden(layout == Layout::eden || layout == Layout::edenRoam);
             return;

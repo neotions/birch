@@ -28,8 +28,9 @@ class Loading {
         return prepare([layout] { return std::make_unique<Arena>(layout); });
     }
 
-    void show(std::string_view map, std::string_view status) {
-        draw_loading_screen(renderer_, map, status, float(SDL_GetTicks() % 1000000) * .001F);
+    void show(std::string_view map, std::string_view status, std::optional<float> upload = {}) {
+        draw_loading_screen(renderer_, map, status, float(SDL_GetTicks() % 1000000) * .001F,
+                            upload);
     }
 
     template <class T>
@@ -44,12 +45,19 @@ class Loading {
     std::unique_ptr<Arena> finish(std::future<std::unique_ptr<Arena>> pending, std::string_view map,
                                   const std::function<void()> &poll = {}) {
         auto arena = await(std::move(pending), map, "Building the map", poll);
-        const auto upload = [&] { service(map, "Uploading terrain", poll); };
-        upload();
+        // Only the sectioned arenas report progress. Count submitted vertices,
+        // not elapsed time or estimated GPU completion.
+        const auto total = arena->geometry().vertices.size();
+        const auto upload = [&](size_t submitted) {
+            service(map, "Uploading terrain", poll,
+                    arena->basin() && total ? std::optional{float(submitted) / float(total)}
+                                            : std::nullopt);
+        };
+        upload(0);
         auto last = SDL_GetTicks();
-        upload_arena(renderer_, *arena, [&] {
-            if (SDL_GetTicks() - last >= 12) {
-                upload();
+        upload_arena(renderer_, *arena, [&](size_t submitted) {
+            if (submitted == total || SDL_GetTicks() - last >= 12) {
+                upload(submitted);
                 last = SDL_GetTicks();
             }
         });
@@ -57,7 +65,8 @@ class Loading {
     }
 
   private:
-    void service(std::string_view map, std::string_view status, const std::function<void()> &poll) {
+    void service(std::string_view map, std::string_view status, const std::function<void()> &poll,
+                 std::optional<float> upload = {}) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
@@ -70,7 +79,7 @@ class Loading {
         }
         if (poll)
             poll();
-        show(map, status);
+        show(map, status, upload);
     }
 
     birch::Renderer &renderer_;

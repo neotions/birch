@@ -303,7 +303,7 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
     }
     for (const auto &drone : game.drones())
         if (drone.health > 0)
-            (drone.hornet ? interceptor : flock).consider(drone.position - p.feet);
+            (drone.locust() ? flock : interceptor).consider(drone.position - p.feet);
     // The stock attenuation is tuned for nearby sources. Compress distance
     // along the same bearing for larger and louder craft.
     auto spatial = [&](const AirEmitter &source, birch::SoundLoopId id, float metres, float gain) {
@@ -436,11 +436,12 @@ void Sound::step(const Game &game, bool paused) {
         previousTick_ = tick;
         return;
     }
-    unsigned dives = 0;
+    std::uint64_t dives = 0;
+    static_assert(Drone::matchScouts <= 64);
     for (const auto &drone : game.drones()) {
-        if (!drone.diving || drone.friendly(p.actor) || drone.slot >= Drone::combatCount)
+        if (!drone.diving || drone.friendly(p.actor) || drone.slot >= Drone::matchScouts)
             continue;
-        const auto bit = 1u << drone.slot;
+        const auto bit = std::uint64_t{1} << drone.slot;
         dives |= bit;
         const auto offset = drone.position - p.feet;
         if (!(air_.dives & bit) && lengthSquared(offset) < 185.F * 185.F)

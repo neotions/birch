@@ -1,5 +1,5 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.18.2")
+set(BITTITAN_VERSION "0.19.0")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_render birch_net birch_identity)
@@ -39,7 +39,7 @@ foreach(shader IN LISTS BIRCH_SHADERS)
   list(APPEND bittitan_shaders "${copy}")
 endforeach()
 set(bittitan_tiles)
-foreach(tile concrete paint steel floor oxide petrol)
+foreach(tile concrete paint steel floor oxide petrol map-eden map-downtown map-basin map-range map-gauntlet map-heavenfall)
   set(copy "${bittitan_assets}/${tile}.png")
   add_custom_command(OUTPUT "${copy}" COMMAND ${CMAKE_COMMAND} -E make_directory "${bittitan_assets}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/materials/${tile}.png" "${copy}"

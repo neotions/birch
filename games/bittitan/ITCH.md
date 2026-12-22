@@ -4,16 +4,19 @@ Grapple above a Downtown street, drop into the capture ring and hold it long eno
 
 **Domination is a 12v12 fight over five objectives.** Each point you hold scores every five seconds. The first team to reach 600 with a lead wins. An occupied walker counts twice as much as a Pilot in the ring, but a Pilot can take the rooftops, wall-run past a choke point or slip out of a parked Titan to fight on foot.
 
+**Heavenfall** is an 8v8 Team Deathmatch aboard a ruptured orbital station. Run along the aqueduct, climb through a derailed evacuation train or call your Titan onto the hull of a stranded courier. Choose **Battles → Heavenfall** for a bot match, or host it over LAN. The first team to 400 points wins. After 12 minutes, a tie goes to sudden death.
+
 ## Pick your route
 
 - **Downtown** puts the fight on several floors. Cross the subway, defend the station or ride a glass lift to the sky garden above the canal.
-- **Cinder Basin** stretches from desert to forest. Push across the exposed runway or climb to the summit and cover the valley below.
+- **New Eden** takes the fight to Mars. Cross the Garden or push through the rover workshop to capture A.
+- **Cinder Basin** stretches from desert to forest. Choose it as your starting map in **Play vs AI** to fight over the runway and summit.
 
 Pick a primary weapon and an anti-Titan weapon. Your pistol comes with you. Earn 20 meter points through captures and combat, press **T**, choose a Titan and aim at clear ground. Fire to call it in, then hold **F** nearby to board.
 
 ## How to play on Windows
 
-**Play vs AI** starts a private match with 23 bots. Choose your loadout and confirm to begin the flyover. After the round, select **Play Again** for the other map or **Main Menu** to leave.
+**Play vs AI** starts a private match with 23 bots. Choose your loadout and confirm to begin the flyover. After the round, select **Play Again** to continue or **Main Menu** to leave. Random starts and rematches use Downtown and New Eden.
 
 **Online** opens the multiplayer menu. Set your Pilot name, choose **Domination / Discord** and finish sign-in in your browser. The first confirmed loadout starts a 15-second lobby. Bots cover open seats. Between rounds, check the final standings, press **Tab** to see the next roster or **L** to change gear. The next map opens after 15 seconds with a ready player.
 

@@ -1,258 +1,38 @@
 // Included in visuals.cpp. All presentation is sampled from an accepted host update.
 namespace {
 using Ink = birch::Color;
-constexpr Ink frost{.96F, .96F, .96F, 1}, highlight{.94F, .94F, .94F, 1}, ember{1, .47F, .37F, 1},
-    slateText{.72F, .72F, .72F, 1}, midnight{.04F, .04F, .04F, 1};
+constexpr Ink frost{.98F, .98F, .96F, 1}, highlight{.94F, .94F, .94F, 1};
+constexpr Ink sand{1, .78F, .43F, 1}, slateText{.76F, .79F, .82F, 1},
+    midnight{.04F, .055F, .075F, 1};
+constexpr Ink blueTeam{.39F, .8F, 1, 1}, redTeam{1, .51F, .43F, 1};
 
-// Compose at a fixed height so round features stay circular on ultrawide displays.
-// Put the identifying landmarks at the edges, clear of the two roster columns.
-struct MapPoster {
-    birch::DrawList &d;
-    float width;
-    static Ink rgb(unsigned code, float alpha = 1.F) {
-        return {float(code >> 16) / 255, float(code >> 8 & 255) / 255, float(code & 255) / 255,
-                alpha};
-    }
-    void gradient(float y, float bottom, Ink top, Ink base) {
-        const auto start = d.vertices.size();
-        d.rect(0, y, width, bottom - y, top);
-        for (auto &v : std::span(d.vertices).subspan(start))
-            if (v.position.y > y)
-                v.color = base;
-    }
-    void triangle(Vec3 a, Vec3 b, Vec3 c, Ink tint) {
-        constexpr Vec3 normal{0, 0, 1};
-        d.vertices.insert(d.vertices.end(),
-                          {{a, normal, tint}, {b, normal, tint}, {c, normal, tint}});
-    }
-    void stroke(Vec3 a, Vec3 b, float thickness, Ink tint) {
-        Vec3 n = normalized(Vec3{a.y - b.y, b.x - a.x, 0}) * (thickness * .5F);
-        triangle(a - n, a + n, b + n, tint);
-        triangle(b + n, b - n, a - n, tint);
-    }
-    void disc(float x, float y, float r, Ink color, bool glow = false) {
-        Vec3 last{x + r, y, 0};
-        for (int n = 1; n <= 80; ++n) {
-            const float angle = n * std::numbers::pi_v<float> / 40.F;
-            Vec3 pt{x + r * std::cos(angle), y + r * std::sin(angle), 0};
-            triangle({x, y, 0}, last, pt, color);
-            if (glow) {
-                d.vertices.back().color.a = 0;
-                d.vertices[d.vertices.size() - 2].color.a = 0;
-            }
-            last = pt;
-        }
-    }
-    void skyline() {
-        gradient(0, 405, rgb(0x211a30), rgb(0xfa7951));
-        gradient(405, 900, rgb(0xfa7951), rgb(0x281624));
-        disc(105, 283, 211, rgb(0xff8240, .74F), true);
-        disc(105, 283, 69, rgb(0xffdb8a));
-        for (int n = 0; n < 6; ++n)
-            d.rect(28, 285 + 11.F * n, 154, 1.F + n, rgb(0xdf6942));
-        // Rooftop aerials, service levels and scattered illuminated windows.
-        for (int layer = 0; layer < 3; ++layer) {
-            const Ink wall = rgb(std::array{0x9c5050U, 0x4f3042U, 0x241c2bU}[layer]);
-            const float pitch = 24.F + layer * 21;
-            for (int n = 0; n * pitch < width + pitch; ++n) {
-                const float x = n * pitch - layer * 13.F;
-                const float y =
-                    352 + 85.F * layer + 74 * std::sin(n * 2.3F + layer) + 39 * std::sin(n * .81F);
-                d.rect(x, y, pitch + 1, 900 - y, wall);
-                d.rect(x + 3, y - 13, pitch * .5F, 15, wall);
-                d.rect(x + 6, y - 42, 2, 44, wall);
-                if (!layer)
-                    continue;
-                d.rect(x, y, pitch * .25F, 900 - y, rgb(0x211622, .35F));
-                for (int row = 0; row < 14; ++row)
-                    for (int col = 0; col < 4; ++col)
-                        if ((row * 7 + col * 17 + n * 5) % 13 < 4)
-                            d.rect(x + 4 + col * pitch * .23F, y + 8 + row * 11.F, pitch * .13F, 3,
-                                   rgb(0xffb574, .56F));
-            }
-        }
-        const Ink night = rgb(0x15131d);
-        const float tower = width - 139;
-        d.rect(tower, 207, 90, 526, night);
-        d.rect(tower + 15, 177, 58, 34, night);
-        d.rect(tower + 25, 146, 27, 34, night);
-        d.rect(tower + 35, 81, 4, 80, night);
-        d.rect(tower + 60, 112, 2, 68, night);
-        disc(tower + 37, 80, 22, rgb(0xff4736, .8F), true);
-        disc(tower + 37, 80, 3, rgb(0xff8562));
-        for (int j = 0; j < 17; ++j) {
-            d.rect(tower + 8, 222 + j * 15.F, 46, 4, rgb(0xb86b57, j % 4 == 0 ? .9F : .33F));
-            d.rect(tower + 64, 222 + j * 15.F, 18, 4, rgb(0xf5aa65, j % 5 == 0 ? .86F : .16F));
-        }
-        d.rect(tower + 5, 199, 3, 130, rgb(0xfe795c));
-        // Elevated railway.
-        for (float x = 0; x < width; x += 126)
-            d.rect(x + 36, 563, 20, 337, night);
-        d.rect(0, 555, width, 36, night);
-        d.rect(0, 557, width, 3, rgb(0xc87758));
-        for (float x = 0; x < width; x += 38)
-            d.rect(x, 565, 19, 3, rgb(0xf0a86e));
-        gradient(591, 900, rgb(0x211823), rgb(0x100e18));
-    }
-    void basin() {
-        gradient(0, 400, rgb(0x233c3c), rgb(0xf5d59c));
-        disc(width - 92, 237, 145, rgb(0xffe1a4, .64F), true);
-        disc(width - 92, 237, 39, rgb(0xffefbb));
-        for (int layer = 0; layer < 3; ++layer) {
-            const Ink rock = rgb(std::array{0x898671U, 0x506559U, 0x2c4943U}[layer]);
-            for (float x = -80; x < width + 240; x += 168) {
-                const float y = 346 + 98.F * layer + 68 * std::sin(x * .033F + layer);
-                triangle({x - 300, 770, 0}, {x, y, 0}, {x + 320, 770, 0}, rock);
-            }
-        }
-        const auto peak = [&](float x, float y, float size) {
-            triangle({x - size * 1.2F, y + size, 0}, {x, y, 0}, {x + size, y + size, 0},
-                     rgb(0x38504a));
-            triangle({x - size * .23F, y + size, 0}, {x, y, 0}, {x + size, y + size, 0},
-                     rgb(0x76907a));
-            const Vec3 summit{x, y, 0};
-            // Different snow lines meet at the lit ridge.
-            const Vec3 cap[]{{-.36F, .30F, 0}, {-.21F, .14F, 0},  {-.25F, .29F, 0},
-                             {-.09F, .19F, 0}, {-.098F, .42F, 0}, {.04F, .20F, 0},
-                             {.14F, .34F, 0},  {.105F, .15F, 0},  {.26F, .29F, 0},
-                             {.25F, .25F, 0}};
-            for (size_t i = 1; i < std::size(cap); ++i)
-                triangle(summit, summit + cap[i - 1] * size, summit + cap[i] * size,
-                         i < 5 ? rgb(0xb1bbae) : rgb(0xf4ecd5));
-        };
-        peak(97, 167, 397);
-        peak(width * .58F, 122, 535);
-        peak(width - 184, 285, 273);
-        gradient(375, 577, rgb(0xc7c99f, 0), rgb(0xc7c99f, .85F));
-        for (int layer = 0; layer < 3; ++layer) {
-            const auto fir = rgb(std::array{0x50665bU, 0x243f38U, 0x102922U}[layer]);
-            const auto step = 12.F + layer * 14.F;
-            for (int n = 0; n * step < width + step; ++n) {
-                const float x = n * step, y = 530.F + layer * 88 + 38 * std::sin(x * .01F + layer);
-                const float h = (54.F + layer * 63) * (1.F + .4F * std::sin(n * 13.97F));
-                d.rect(x - step, y, step * 2, 900 - y, fir);
-                d.rect(x - 2, y - h * .55F, 4, h * .7F, fir);
-                for (int j = 0; j < 4; ++j) {
-                    const float half = h * (.09F + j * .029F), base = y - h * (.53F - j * .16F);
-                    triangle({x - half, base, 0}, {x, base - h * .47F, 0}, {x + half, base, 0},
-                             fir);
-                }
-            }
-        }
-    }
-    void training(bool range) {
-        gradient(0, 500, rgb(range ? 0x312729 : 0x2b243b), rgb(range ? 0xffaf51 : 0xe98084));
-        const auto dark = rgb(0x191721);
-        d.rect(0, 500, width, 400, dark);
-        if (range) {
-            for (int i = -3; i <= 3; ++i) {
-                const float x = width * .5F + i * width / 7.F;
-                const float y = 262.F + 49.F * std::abs(i);
-                d.rect(x - 7, y, 14, 506 - y, dark);
-                for (int ring = 4; ring > 0; --ring)
-                    disc(x, y, ring * (26.F - 4 * std::abs(i)), ring % 2 ? rgb(0xffcb77) : dark);
-                stroke({x, 500, 0}, {width * .5F + i * width * .32F, 900, 0}, 3, rgb(0xd4743a));
-            }
-        } else {
-            disc(width * .67F, 286, 114, rgb(0xffca81));
-            for (int i = 0; i < 13; ++i) {
-                const float x = width * i / 13.F, y = 326.F + 109 * std::cos(i * 1.1F);
-                d.rect(x, y, width / 17.F, 515 - y, dark);
-                d.rect(x, y, width / 17.F, 7, rgb(0xffae61));
-                for (int j = 0; j < 3; ++j) {
-                    const float dx = x + 10 + j * 16.F;
-                    stroke({dx, y + 17, 0}, {dx + 10, y + 27, 0}, 4, rgb(0xffae61));
-                    stroke({dx + 10, y + 27, 0}, {dx, y + 37, 0}, 4, rgb(0xffae61));
-                }
-            }
-        }
-    }
-    void eden() {
-        gradient(0, 431, rgb(0x301b2a), rgb(0xfa905b));
-        gradient(431, 900, rgb(0xfa905b), rgb(0x572827));
-        for (int i = 1; i < 190; ++i)
-            d.rect(std::fmod(i * 151.7F, width), float(i * i * 17 % 263), 2, 2,
-                   rgb(0xffe1bf, .54F));
-        disc(89, 182, 149, rgb(0xffb47c, .54F), true);
-        disc(89, 182, 82, rgb(0xf2aa80));
-        disc(66, 157, 65, rgb(0xd68770));
-        stroke({-40, 240, 0}, {233, 121, 0}, 5, rgb(0xf9c797));
-        stroke({-40, 248, 0}, {233, 129, 0}, 1, rgb(0xf9c797));
-        for (int layer = 0; layer < 3; ++layer) {
-            const auto wall = rgb(std::array{0xb55540U, 0x813d34U, 0x522b2bU}[layer]);
-            const float step = 94.F + layer * 32;
-            for (int i = 0; i * step < width + step; ++i) {
-                const float x = i * step - layer * 37.F;
-                const float y = 333 + 107.F * layer + 68 * std::sin(i * 1.93F + layer);
-                d.rect(x, y + 41, step + 1, 800 - y, wall);
-                d.rect(x + 9, y + 17, step - 17, 34, wall);
-                d.rect(x + 18, y, step * .58F, 22, wall);
-                d.rect(x + 18, y, step * .58F, 3, rgb(0xffab6d, .52F));
-                d.rect(x + 9, y + 17, step * .48F, 14, rgb(0x371b24, .18F));
-                d.rect(x, y + 42, step * .34F, 245, rgb(0x371b24, .24F));
-            }
-        }
-        // The suspended ore line crosses the valley above the Garden.
-        const auto frame = rgb(0x2e2027);
-        stroke({width - 860, 553, 0}, {width, 212, 0}, 4, frame);
-        stroke({width - 860, 563, 0}, {width, 222, 0}, 2, frame);
-        for (int i = 0; i < 6; ++i) {
-            const float x = width - 89 - i * 125.F, y = 212 + (width - x) * 341 / 860;
-            d.rect(x - 2, y, 4, 39, frame);
-            d.rect(x - 23, y + 34, 46, 31, frame);
-            d.rect(x - 19, y + 39, 38, 9, rgb(0xfac388));
-            d.rect(x - 2, y + 38, 4, 12, frame);
-        }
-        const float cx = width - 95, cy = 542, r = 90;
-        disc(cx, cy, r, rgb(0x415752));
-        disc(cx, cy - 17, 73, rgb(0x9ecea3, .44F), true);
-        const auto node = [&](int ring, int n) {
-            const float a = std::numbers::pi_v<float> * (n + (ring % 2) * .5F) / 10;
-            return Vec3{cx + (r - 24 * ring) * std::cos(a), cy - (r - 24 * ring) * std::sin(a), 0};
-        };
-        for (int k = 0; k < 4; ++k)
-            for (int j = 0; j < 10; ++j) {
-                const auto p = node(k, j), q = node(k, j + 1);
-                const Vec3 t = k == 3 ? Vec3{cx, cy, 0} : node(k + 1, j + k % 2);
-                stroke(p, q, 1.5F, rgb(0xffe7bc));
-                stroke(p, t, 1.F, rgb(0xd3d8b0));
-                stroke(q, t, 1.F, rgb(0xd3d8b0));
-            }
-        d.rect(cx - r - 6, cy, 2 * r + 12, 45, frame);
-        d.rect(cx - r - 6, cy + 4, 2 * r + 12, 5, rgb(0xf7a353));
-        for (int j = 0; j < 8; ++j)
-            d.rect(cx - r + j * 23.F, cy + 17, 14, 5, rgb(0xffd995));
-        for (int i = 0; i < 3; ++i) {
-            const float x = 41.F + i * 45, y = 430.F + i * 15;
-            d.rect(x, y, 26, 218, frame);
-            d.rect(x + 5, y - 14, 16, 17, frame);
-            d.rect(x, y + 9, 26, 7, rgb(0xe79b5f));
-            d.rect(x + 4, y + 30, 4, 105, rgb(0xaf6144));
-        }
-        d.rect(0, 580, width, 320, frame);
-    }
-};
+std::string_view map_title(std::string_view name) {
+    const auto view = std::ranges::find(mapViews, name, &MapView::name);
+    return view == mapViews.end() ? name : view->title;
+}
 
-void landscape(birch::DrawList &d, float w, float h, std::string_view map) {
-    if (w <= 0 || h <= 0)
-        return;
-    const float scale = h / 900.F;
-    const auto begin = d.vertices.size();
-    MapPoster art{d, w / scale};
-    if (map == "Downtown" || map == "City Roam")
-        art.skyline();
-    else if (map == "New Eden" || map == "New Eden 24/7")
-        art.eden();
-    else if (map == "Firing Range" || map == "Pilot's Gauntlet")
-        art.training(map == "Firing Range");
-    else
-        art.basin();
-    const auto dark = MapPoster::rgb(0x090909, .91F), clear = MapPoster::rgb(0x090909, 0);
-    art.gradient(0, 295, dark, clear);
-    art.gradient(528, 701, clear, dark);
-    d.rect(0, 701, art.width, 199, dark);
-    for (auto &v : std::span(d.vertices).subspan(begin))
-        v.position *= scale;
+void map_background(DrawList &d, const birch::Renderer &r, std::string_view name) {
+    const auto view = std::ranges::find(mapViews, name, &MapView::name);
+    d.backdrop = view == mapViews.end() ? 0 : unsigned(view - mapViews.begin()) + 1;
+    if (!d.backdrop)
+        d.rect(0, 0, float(r.width()), float(r.height()), midnight);
+}
+
+void veil(DrawList &d, float width, float top, float bottom, float from, float to) {
+    const auto start = d.vertices.size();
+    d.rect(0, top, width, bottom - top, {.018F, .026F, .04F, from});
+    for (auto &v : std::span(d.vertices).subspan(start))
+        if (v.position.y > top)
+            v.color.a = to;
+}
+
+void stripes(DrawList &d, float x, float y, float s, Ink color) {
+    for (int i = 0; i < 3; ++i) {
+        const Vec3 base{x + i * 8 * s, y + 14 * s, 0};
+        const Vec3 edge{5 * s, 0, 0}, slant{6 * s, -14 * s, 0};
+        tri(d, base, base + slant, base + edge, color);
+        tri(d, base + slant, base + edge + slant, base + edge, color);
+    }
 }
 
 std::string round_time(int ticks) {
@@ -262,20 +42,56 @@ std::string round_time(int ticks) {
 } // namespace
 
 void draw_loading_screen(birch::Renderer &r, std::string_view map, std::string_view stage,
-                         float seconds) {
-    birch::DrawList d;
-    const float w = float(r.width()), h = float(r.height()), s = std::min(w / 850.F, h / 560.F);
-    landscape(d, w, h, map);
-    const float x = .076F * w, y = h * .706F;
-    d.text(x, y, std::string(map), 4.55F * s, frost);
-    d.text_style = birch::DrawList::TextStyle::nunito;
-    d.text(x, y + 56 * s, std::string(stage), 2.F * s, slateText);
-    const std::string back = "Esc   Cancel";
-    d.text(w - x - d.text_width(back, 1.75F * s), y + 56 * s, back, 1.75F * s, slateText);
-    d.rect(x, y + 93 * s, w - 2 * x, 3 * s, {.24F, .24F, .24F, 1});
-    const float motion = .5F - .5F * std::cos(seconds * 3.8F);
-    d.rect(x + motion * (w - 2 * x - 97 * s), y + 92 * s, 97 * s, 5 * s, highlight);
+                         float seconds, std::optional<float> upload) {
+    DrawList d;
+    const float w = float(r.width()), h = float(r.height()), s = std::min(w / 840.F, h / 540.F);
+    map_background(d, r, map);
+    const std::string title(map_title(map));
+    if (!d.backdrop) {
+        // A remote host may not have identified its arena yet. Use the title
+        // Titan until we know the map, regardless of speculative terrain work.
+        const auto &model = portrait(Chassis::ion);
+        const float unit = 295 * s / frame(Chassis::ion).height;
+        for (const auto &v : model.vertices)
+            d.vertices.push_back(
+                {v.position * unit + Vec3{.58F * w, .72F * h, 0}, v.normal, v.color});
+    }
+    const float x = .045F * w, right = w - x, track = right - x;
+    veil(d, w, h - 196 * s, h - 58 * s, 0, .82F);
+    veil(d, w, h - 58 * s, h, .82F, .94F);
+
+    d.text_style = DrawList::TextStyle::nunito;
+    const float titleSize = std::min(2.45F * s, track / std::max(1.F, d.text_width(title, 1)));
+    d.text(x, h - 85 * s, title, titleSize, {.94F, .94F, .92F, .94F});
+
+    const float y = h - 53 * s;
+    const std::string cancel = "Esc   Cancel";
+    const float key = right - d.text_width(cancel, 1.55F * s);
+    d.text(key, y, cancel, 1.55F * s, slateText);
+    const float fraction = std::clamp(upload.value_or(0.F), 0.F, 1.F);
+    std::string status(stage);
+    if (upload)
+        status += "    " + std::to_string(int(fraction * 100)) + "%";
+    const float font =
+        std::min(1.6F * s, (key - x - 16 * s) / std::max(1.F, d.text_width(status, 1)));
+    d.text(x, y, status, font, slateText);
+    const float bar = h - 24 * s, thickness = std::max(1.F, 1.5F * s);
+    constexpr Ink progress{.95F, .8F, .57F, .86F};
+    d.rect(x, bar, track, thickness, {.85F, .88F, .93F, .19F});
+    if (upload) {
+        d.rect(x, bar, track * fraction, thickness, progress);
+    } else {
+        const float u = std::fmod(seconds * .62F, 1.F);
+        const float start = std::max(0.F, u * 1.22F - .22F);
+        const float end = std::min(1.F, u * 1.22F);
+        d.rect(x + start * track, bar, (end - start) * track, thickness, progress);
+    }
     r.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, d);
+}
+
+bool RoundPanel::switch_hit(float x, float y) const {
+    return can_switch() && x >= left + 568 * scale && x < left + 768 * scale &&
+           y >= top + 436 * scale && y < top + 472 * scale;
 }
 
 int RoundPanel::hit(float x, float y) const {
@@ -291,110 +107,143 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
     using Match = DominationMatch;
     const auto &m = match;
     const auto &seat = m.roster[m.local];
-    const bool result = m.results() && seat.participated && !roster;
+    const bool result = can_switch() && !roster;
     const auto next = m.results() ? m.upcoming_map() : m.map;
-    const int humans = int(std::ranges::count(m.roster, true, &Match::Seat::human));
-    landscape(d, float(r.width()), float(r.height()), Match::map_name(result ? m.map : next));
-    d.rect(0, 0, float(r.width()), float(r.height()), {0, 0, 0, .32F});
-    const auto box = [&](float x, float y, float w, float h, Ink c) {
-        d.rect(left + x * scale, top + y * scale, w * scale, h * scale, c);
+    const auto displayed = Match::map_name(result ? m.map : next);
+    map_background(d, r, displayed);
+    const auto location = map_title(displayed);
+    const float w = float(r.width()), h = float(r.height());
+    veil(d, w, 0, h * .35F, .86F, .28F);
+    veil(d, w, h * .35F, h, .28F, .94F);
+
+    d.text_style = DrawList::TextStyle::nunito;
+    const auto box = [&](float x, float y, float width, float height, Ink c, float radius = 0) {
+        birch::ui::hud_rounded_fill(d, left + x * scale, top + y * scale, width * scale,
+                                    height * scale, radius * scale, c);
     };
-    const auto label = [&](float x, float y, std::string text, float size, Ink c, float max = 768.F,
-                           bool right = false) {
+    const auto label = [&](float x, float y, std::string_view text, float size, Ink c,
+                           float max = 768.F, bool right = false) {
         float font = std::min(size, max / std::max(1.F, d.text_width(text, 1.F))) * scale;
-        d.text(left + x * scale - (right ? d.text_width(text, font) : 0), top + y * scale, text,
-               font, c);
+        d.text(left + x * scale - (right ? d.text_width(text, font) : 0), top + y * scale,
+               std::string(text), font, c);
     };
+
     const bool win = m.winner == Match::team(m.local);
-    d.text_style = birch::DrawList::TextStyle::legacy;
-    label(0, 2,
-          result           ? (win ? "VICTORY" : "DEFEAT")
-          : m.edenPlaylist ? "NEW EDEN 24/7"
-                           : "DOMINATION",
-          3.7F, frost);
-    d.text_style = birch::DrawList::TextStyle::nunito;
-    const std::string heading =
-        (m.results() ? "Next   /   " : "") +
-        std::string(m.edenPlaylist ? m.mode_name(m.results()) : Match::map_name(next));
-    label(768, 2, heading, 2.4F, frost, 350, true);
+    const auto mode = m.mode_name(m.results() && !result);
+    stripes(d, left, top + 3 * scale, .82F * scale, sand);
+    label(32, 0,
+          std::string(mode) + "    /    " +
+              (result        ? std::string(location)
+               : m.results() ? "Next round"
+               : m.station() ? "400 points in 12 minutes"
+               : m.online    ? "Online"
+                             : "Private match"),
+          1.65F, slateText, 405);
+    const std::string_view heading = result ? (win ? "Victory" : "Defeat") : location;
+    label(0, 27, heading, 2.45F, frost, 420);
+    if (result) {
+        const auto &me = m.standings[m.local];
+        label(768, 1,
+              std::to_string(me.kills) + " kills     " + std::to_string(me.deaths) + " deaths" +
+                  (m.deathmatch ? "" : "     " + std::to_string(me.captures) + " captures"),
+              1.85F, frost, 320, true);
+    } else {
+        const int humans = int(std::ranges::count(m.roster, true, &Match::Seat::human));
+        label(768, 1,
+              std::to_string(humans) + (humans == 1 ? " pilot" : " pilots") + "    /    " +
+                  std::to_string(m.active_seats() - humans) + " bots",
+              1.85F, frost, 320, true);
+    }
     const std::string timing = m.remaining ? "Opening in   " + round_time(m.remaining)
                                : replay()  ? "Private match"
                                            : "Waiting for a loadout";
-    label(768, 34, timing, 1.85F, highlight, 320, true);
-    if (result) {
-        const auto &me = m.standings[m.local];
-        label(0, 46,
-              std::string(Match::map_name(m.map)) + "    /    " + std::to_string(me.kills) +
-                  " kills     " + std::to_string(me.deaths) + " deaths     " +
-                  (m.deathmatch ? "" : std::to_string(me.captures) + " captures"),
-              1.75F, slateText, 430);
-    } else {
-        label(0, 46,
-              m.online ? std::to_string(humans) + " pilots    /    " + std::to_string(24 - humans) +
-                             " open seats with bots"
-                       : "Private match    /    23 bots",
-              1.8F, slateText);
-    }
-    box(0, 76, 768, 2, {.25F, .25F, .25F, 1});
+    label(768, 29, timing, 2.F, m.remaining ? sand : frost, 321, true);
+    box(0, 70, 768, 2, {1, 1, 1, .2F});
     if (m.remaining)
-        box(0, 76, 768.F * m.remaining / Match::lobbyTicks, 2, highlight);
+        box(0, 70, 768.F * std::min(1.F, float(m.remaining) / Match::lobbyTicks), 2, sand);
+
     for (int t = 0; t < 2; ++t) {
         const float x = 391.F * t;
-        const auto team = t ? ember : highlight;
-        box(x, 94, 377, 333, {.088F, .088F, .088F, .97F});
-        box(x, 94, 377, 3, team);
-        label(x + 13, 108, t ? "RED" : "BLUE", 2.05F, team);
+        const auto team = t ? redTeam : blueTeam;
+        const bool localTeam = Match::team(m.local) == t;
+        box(x, 85, 377, 344, {.029F, .042F, .062F, .92F}, 8);
+        box(x + 6, 91, 365, 36, {team.r, team.g, team.b, .12F}, 4);
+        box(x + 6, 97, 3, 24, team);
+        const auto faction = m.station() ? (t ? "Mars" : "Earth") : (t ? "Red team" : "Blue team");
+        label(x + 18, 99, faction, 2.22F, team);
         if (result) {
-            label(x + 88, 106, std::to_string(m.score[t]), 2.35F, frost);
-            label(x + 244, 110, "K", 1.55F, slateText, 40, true);
-            label(x + 299, 110, "D", 1.55F, slateText, 40, true);
+            label(x + 139, 96, std::to_string(m.score[t]), 2.72F, frost, 60);
+            label(x + 250, 102, "K", 1.62F, slateText, 40, true);
+            label(x + (m.deathmatch ? 358 : 301), 102, "D", 1.62F, slateText, 40, true);
             if (!m.deathmatch)
-                label(x + 361, 110, "CAP", 1.55F, slateText, 45, true);
-        } else
-            label(x + 361, 110, "STATUS", 1.52F, slateText, 110, true);
-        for (int row = 0; row < 12; ++row) {
+                label(x + 358, 102, "CAP", 1.62F, slateText, 45, true);
+        } else {
+            if (localTeam)
+                label(x + 140, 102, "Your team", 1.55F, slateText);
+            label(x + 358, 102, "Status", 1.72F, slateText, 110, true);
+        }
+        for (int row = 0; row < m.active_seats() / 2; ++row) {
             const int id = 2 * row + t + 1;
             const auto &now = m.roster[id];
             const auto &then = m.standings[id];
-            const float y = 137.F + row * 23.65F;
-            if (id == m.local || row % 2 == 0)
-                box(x + 1, y - 3, 375, 23,
-                    id == m.local ? Ink{team.r, team.g, team.b, .19F}
-                                  : Ink{.121F, .121F, .121F, 1});
-            if (id == m.local)
-                box(x + 1, y - 3, 3, 23, team);
-            label(x + 13, y, result ? then.name : now.name, 1.69F, id == m.local ? team : frost,
-                  194);
+            const float y = 136.F + row * (m.station() ? 35.F : 24.F);
+            const bool me = id == m.local;
+            if (me) {
+                box(x + 6, y - 4, 365, 24, {team.r, team.g, team.b, .21F}, 3);
+                box(x + 6, y - 2, 3, 20, team);
+            } else if (row % 2)
+                box(x + 6, y - 4, 365, 24, {1, 1, 1, .037F}, 3);
+            label(x + 18, y, result ? then.name : now.name, 1.75F, me ? team : frost, 186);
             if (result) {
-                label(x + 244, y, std::to_string(then.kills), 1.63F, frost, 43, true);
-                label(x + 299, y, std::to_string(then.deaths), 1.63F, frost, 43, true);
+                label(x + 250, y, std::to_string(then.kills), 1.7F, frost, 43, true);
+                label(x + (m.deathmatch ? 358 : 301), y, std::to_string(then.deaths), 1.7F, frost,
+                      43, true);
                 if (!m.deathmatch)
-                    label(x + 361, y, std::to_string(then.captures), 1.63F, frost, 43, true);
-            } else
-                label(x + 361, y,
-                      !now.human         ? "Bot"
-                      : now.disconnected ? "Reconnecting"
-                      : now.ready        ? "Ready"
-                                         : "Choosing gear",
-                      1.55F, now.human ? team : slateText, 139, true);
+                    label(x + 358, y, std::to_string(then.captures), 1.7F, frost, 43, true);
+            } else {
+                const auto status = !now.human         ? "Bot"
+                                    : now.disconnected ? "Reconnecting"
+                                    : now.ready        ? "Ready"
+                                                       : "Choosing gear";
+                const Ink tint = !now.human                       ? slateText
+                                 : now.disconnected || !now.ready ? sand
+                                                                  : Ink{.52F, .95F, .75F, 1};
+                label(x + 358, y, status, 1.62F, tint, 144, true);
+            }
         }
     }
-    label(0, 447,
-          seat.ready ? std::string(pilot_gun(seat.next.primary).shot.name) + "    /    " +
-                           std::string(pilot_gun(seat.next.anti).shot.name)
-                     : "Choose a loadout to join",
-          1.81F, frost, 410);
-    if (m.results() && seat.participated)
-        label(768, 447, roster ? "Tab    Final standings" : "Tab    Next roster", 1.62F, slateText,
-              220, true);
+
+    if (result) {
+        const auto nextTitle = map_title(Match::map_name(next));
+        label(0, 446,
+              "Next    /    " + std::string(nextTitle) + "    /    " +
+                  std::string(m.mode_name(true)),
+              1.85F, frost, 540);
+    } else {
+        label(0, 446,
+              seat.ready ? std::string(pilot_gun(seat.next.primary).shot.name) + "    /    " +
+                               std::string(pilot_gun(seat.next.anti).shot.name)
+                         : "Choose a loadout to join",
+              1.85F, frost, 540);
+    }
+    if (can_switch()) {
+        box(568, 436, 200, 36, {1, 1, 1, .1F}, 5);
+        box(578, 443, 37, 22, {1, 1, 1, .16F}, 3);
+        label(584, 446, "Tab", 1.65F, frost);
+        label(754, 446, roster ? "Final standings" : "Next roster", 1.74F, frost, 132, true);
+    }
     const float step = 780.F / buttons();
     for (int i = 0; i < buttons(); ++i) {
         const auto text = i == buttons() - 1   ? "Main Menu"
                           : replay() && i == 0 ? "Play Again"
                           : seat.ready         ? "Edit loadout"
                                                : "Choose loadout";
-        box(i * step, 486, step - 12, 44, focus == i ? highlight : Ink{.185F, .185F, .185F, 1});
-        label(i * step + 16, 498, text, 2.F, focus == i ? midnight : frost, step - 45);
+        const auto x = i * step;
+        box(x, 486, step - 12, 44, focus == i ? sand : Ink{.14F, .16F, .19F, .98F}, 6);
+        label(x + 16, 498, text, 2.05F, focus == i ? midnight : frost, step - 68);
+        if (focus == i)
+            for (int j = -3; j <= 3; ++j)
+                box(x + step - 34 - std::abs(j) * 2, 507.F + j * 2, 4, 2, midnight);
     }
 }
 
@@ -403,7 +252,10 @@ bool opening_camera(const DominationMatch &m, birch::CameraView &camera) {
         return false;
     const float t =
         float(DominationMatch::openingTicks - m.remaining) / DominationMatch::flyoverTicks;
-    if (m.map == DominationMatch::Map::eden) {
+    if (m.station()) {
+        camera.eye = {-32.F + 18 * t, 14.F - 12 * t, -15.F + 3 * t};
+        camera.target = {7, 8, 2};
+    } else if (m.map == DominationMatch::Map::eden) {
         camera.eye = {-258.F + 127 * t, 96.F - 68 * t, 71.F - 117 * t};
         camera.target = {0, 18, 0};
     } else if (m.map == DominationMatch::Map::mountain) {

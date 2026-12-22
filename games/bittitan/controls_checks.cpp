@@ -39,11 +39,16 @@ void ControlReplay::check_start_menu() {
     click(StartMenu::rows[2].top - 2);
     expect(menu.at_start() && !menu.leaveRange, "title gap activated a mode");
     click(StartMenu::rows[2].top + 12);
+    expect(menu.request == PauseMenu::Request::host && menu.downtown &&
+               menu.launchMap == DominationMatch::Map::heavenfall && !menu.edenPlaylist,
+           "title Heavenfall team deathmatch");
+    menu.request = {};
+    click(StartMenu::rows[3].top + 12);
     expect(menu.page == Screen::timeOfDay, "title City Roam");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     expect(menu.at_start(), "time back to title");
-    click(StartMenu::rows[6].top + 12);
+    click(StartMenu::rows[7].top + 12);
     expect(menu.page == Screen::settings, "title settings");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
@@ -660,6 +665,15 @@ void ControlReplay::check_pause_and_settings() {
     expect(keys.menu.page == Screen::timeOfDay && keys.menu.request == PauseMenu::Request::none,
            "host clock choice");
     snap("time-of-day");
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.request == PauseMenu::Request::host && menu.downtown &&
+               menu.launchMap == DominationMatch::Map::heavenfall && !menu.edenPlaylist,
+           "shared Heavenfall host");
+    menu.request = {};
+    tap(SDL_SCANCODE_RETURN);
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();

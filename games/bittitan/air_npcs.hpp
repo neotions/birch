@@ -3,24 +3,50 @@
 // Included by game.hpp in namespace bittitan. The first fields describe one
 // visible actor. Formation and patrol decisions never come from the client.
 struct Drone {
-    static constexpr int hornets = 12, swarms = 4, swarmSize = 12;
-    static constexpr int capacity = hornets + swarms * swarmSize;
-    static constexpr int combatCount = 24, scoutsPerSide = 6;
-    static constexpr int downtownCount = combatCount + 2 * scoutsPerSide;
+    static constexpr int flightSize = 3, flightsPerSide = 8;
+    static constexpr int hornets = flightsPerSide * flightSize, swarms = 4, swarmSize = 12;
+    static constexpr int harpoons = 2;
+    static constexpr int combatCount = 2 * hornets, scoutsPerSide = 6;
+    static constexpr int neutralScouts = hornets + harpoons,
+                         matchScouts = combatCount + 2 * harpoons;
+    static constexpr int capacity = neutralScouts + swarms * swarmSize;
+    static constexpr int downtownCount = matchScouts + 2 * scoutsPerSide;
+    static_assert(capacity >= downtownCount);
+    enum class Kind { hornet, harpoon, locust };
+    Kind kind{Kind::locust};
+    bool hornet() const {
+        return kind == Kind::hornet;
+    }
+    bool harpoon() const {
+        return kind == Kind::harpoon;
+    }
+    bool locust() const {
+        return kind == Kind::locust;
+    }
     int team{-1};
     void assign(int index, bool dom) {
         slot = index;
-        hornet = index < (dom ? combatCount : hornets);
-        team = !dom     ? -1
-               : hornet ? index / (combatCount / 2)
-                        : (index - combatCount) / scoutsPerSide;
+        kind = index < (dom ? combatCount : hornets)         ? Kind::hornet
+               : index < (dom ? matchScouts : neutralScouts) ? Kind::harpoon
+                                                             : Kind::locust;
+        team = !dom        ? -1
+               : hornet()  ? index / hornets
+               : harpoon() ? (index - combatCount) / harpoons
+                           : (index - matchScouts) / scoutsPerSide;
+    }
+    int flight() const {
+        return slot % hornets / flightSize;
+    }
+    float wing() const {
+        return float(slot % flightSize - 1);
     }
     bool friendly(int actor) const {
         return team >= 0 && actor > 0 && team == ((actor - 1) & 1);
     }
     // Replicate the dive cue with the slot. All remaining flight state is host-only.
     bool diving{};
-    int objective{-1}, diveActor{}, diveStart{}, shots{}, egressUntil{}, lastAirFight{};
+    int objective{-1}, diveStart{}, shots{}, egressUntil{}, lastAirFight{};
+    std::uint64_t diveActor{};
     float suppression{};
     birch::EntityHandle diveTarget{};
     Vec3 escape{};
@@ -28,16 +54,15 @@ struct Drone {
     birch::EntityHandle id{};
     Vec3 position{}, velocity{};
     float health{};
-    bool hornet{};
     int slot{};
     float ceiling() const {
-        return hornet ? fighterCeiling : 45.F;
+        return locust() ? 45.F : fighterCeiling;
     }
     float radius() const {
-        return hornet ? 1.65F : .44F;
+        return hornet() ? 1.65F : harpoon() ? 1.18F : .44F;
     }
     float max_health() const {
-        return hornet ? 210.F : 12.F;
+        return hornet() ? 210.F : harpoon() ? 90.F : 12.F;
     }
 
     // Slots are stable within the server's route table, while the actual ID

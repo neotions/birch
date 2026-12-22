@@ -180,6 +180,24 @@ void check_eden() {
         check(m.score[0] == 24 && m.roster[1].meter == 20, "pilot bonus");
         world.replace_seat(2, "Pilot2", Loadout{1, 5});
         check(m.score[0] == 24, "seat replacement changed team score");
+        {
+            auto &shooter = world.squad_.at(2).player;
+            const auto observe = [&](int ticks, int flash) {
+                world.tick_ += ticks;
+                shooter.muzzleFlash = flash;
+                first.apply(host->snapshot(first.grant_->session));
+                return first.view.allies().at(2);
+            };
+            const auto shot = observe(1, 5);
+            check(shot.radarTicks == Player::radarLifetime && shot.radarOrigin == shot.feet,
+                  "no radar contact from remote shot");
+            shooter.feet.x += 1.F;
+            const auto fading = observe(1, 4);
+            check(fading.radarTicks == Player::radarLifetime - 1 &&
+                      fading.radarOrigin == shot.feet && fading.feet != shot.feet,
+                  "fading flash tracked the shooter or extended the ping");
+            check(!observe(Player::radarLifetime - 1, 0).radarTicks, "stale radar contact");
+        }
         m.score = {599, 599};
         world.grant_points(1, 2, 1);
         world.grant_points(2, 1, 1);
@@ -395,12 +413,16 @@ void check_domination() {
         if (!ok)
             throw std::runtime_error(what);
     };
-    check_eden();
+    std::cout << std::unitbuf;
     {
         // Exercise the dedicated ticket path without relying on a Discord service or wall time.
-        BasinHost dedicated(HarborTime::day, {}, true);
+        const auto server = std::make_unique<BasinHost>(HarborTime::day, nullptr, true);
+        auto &dedicated = *server;
         auto &game = dedicated.game_;
         auto &m = game.match_;
+        check((m.map == Match::Map::downtown || m.map == Match::Map::eden) &&
+                  !game.domArenas_[size_t(Match::Map::mountain)],
+              "regular Domination selected or preloaded Cinder Basin");
         const auto join = [&](int id, BasinClient &c) {
             const std::string name = "Pilot000000000" + std::to_string(10 + id);
             const auto token = dedicated.issue_ticket(id, name).value();
@@ -481,7 +503,14 @@ void check_domination() {
             parked.armor = frame(parked.chassis).armor;
             parked.shields.charge = frame(parked.chassis).shield;
         }
+        auto &diver = game.drones_[Drone::matchScouts - 1];
+        diver.diving = true;
         const auto full = refresh(blue);
+        const auto &air = blue.view.drones();
+        check(air.size() == Drone::downtownCount && air.at(diver.slot).harpoon() &&
+                  air.at(diver.slot).diving && air.back().id == game.drones_.back().id &&
+                  air.back().locust(), "crowded snapshot lost a drone or dive warning");
+        diver.diving = false;
         for (int id = 1; id <= Match::seats; ++id)
             game.squad_.erase(id + Match::seats);
         const auto malformed = [&](size_t offset, unsigned byte) {
@@ -499,7 +528,8 @@ void check_domination() {
         check(malformed(0, 0) && malformed(28, 7) && malformed(29, 255),
               "bad protocol, stage or duration accepted");
         for (int round = 0; round < 3; ++round) {
-            const auto map = m.map;
+            const auto expected =
+                m.map == Match::Map::downtown ? Match::Map::eden : Match::Map::downtown;
             const auto number = m.round;
             m.score = {Match::target, Match::target};
             m.flags = {};
@@ -522,8 +552,8 @@ void check_domination() {
             check(m.results() && m.remaining == 1 && m.score[0] == Match::target + 1,
                   "results changed or expired early");
             dedicated.step_game();
-            check(m.round == number + 1 && m.map == Match::next_map(map) && m.opening() &&
-                      m.remaining == 300 && m.roster[2].current.primary == 1,
+            check(m.round == number + 1 && m.map == expected && m.opening() && m.remaining == 300 &&
+                      m.roster[2].current.primary == 1,
                   "rotation or kit");
             for (int i = 0; i < 300; ++i)
                 dedicated.step_game();
@@ -544,6 +574,91 @@ void check_domination() {
             dedicated.step_game();
         check(m.results() && !m.remaining, "reserved seat started an empty round");
     }
+    {
+        // Cinder Basin remains available as an explicit private opening map.
+        const auto server = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true,
+                                                        Match::Map::mountain);
+        auto &host = *server;
+        auto &g = host.game_;
+        BasinClient pilot(host.arena_);
+        const auto invite = birch::identity::decode_opaque_invite(host.invite()).value();
+        pilot.grant_ = host.admit(invite.inviteToken, "Pilot").grant.value();
+        g.squad_.at(1).input.loadout = 78;
+        g.step_domination();
+        for (int k = 0; k < Match::openingTicks; ++k)
+            g.step_domination();
+        check(g.match_.live(), "Cinder Basin opening timeout");
+        check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
+                  g.match_.map == Match::Map::mountain && g.mission().mountain() &&
+                  g.harborTime == HarborTime::day,
+              "requested Cinder Basin start failed");
+        check(g.drones_.size() == Drone::downtownCount && g.entities_.alive(g.drones_.back().id),
+              "missing drone population on Cinder Basin");
+        for (int k = 0; k < Match::flagCount; ++k) {
+            const auto pos = g.match_.flag_pos(k);
+            check(std::abs(g.mission().ground(pos.x, pos.z) - pos.y) < .15F,
+                  "Cinder Basin flag height mismatch");
+        }
+        pilot.apply(host.snapshot(pilot.grant_->session));
+        check(pilot.view.match().map == Match::Map::mountain &&
+                  pilot.view.harborTime == HarborTime::day,
+              "client did not replicate Cinder Basin start");
+
+        bool mountainNorth = false, mountainCenter = false, mountainSouth = false,
+             mountainDeployed = false;
+        int mountainHit = 0;
+        for (int k = 0; k < 90000 && !g.match_.results(); ++k) {
+            auto &local = g.squad_.at(1);
+            if (!mountainHit) {
+                local.input = g.bot_input(1);
+                local.input.fire = false;
+            }
+            g.step_domination();
+            for (const auto &[sid, sslot] : g.squad_) {
+                const auto &pos = sslot.player.feet;
+                if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z) ||
+                    pos.y < -25.F) {
+                    throw std::runtime_error("mountain actor " + std::to_string(sid) +
+                                             " out of world at tick " + std::to_string(k));
+                }
+            }
+            if (!mountainHit && local.player.lastDamage) {
+                mountainHit = g.match_.elapsed;
+                local.input = {};
+            }
+            mountainNorth |= g.match_.flags[1].owner >= 0;
+            mountainCenter |= g.match_.flags[2].owner >= 0;
+            mountainSouth |= g.match_.flags[3].owner >= 0;
+            if (k % 120 == 0) {
+                for (int id = 2; id <= Match::seats; ++id)
+                    mountainDeployed |= g.squad_.at(id).player.chassis != Chassis::pilot;
+                pilot.apply(host.snapshot(pilot.grant_->session));
+            }
+        }
+        std::cout << "Cinder Basin round at tick " << g.match_.elapsed << ": first hit "
+                  << mountainHit << ", captures B/C/D " << mountainNorth << '/' << mountainCenter
+                  << '/' << mountainSouth << ", vehicle deployed " << mountainDeployed << '\n';
+        check(mountainHit && mountainNorth && mountainCenter && mountainSouth && mountainDeployed,
+              "missing Cinder Basin multi-front combat, capture or deployment");
+        check(g.match_.winner >= 0 && g.harborTime == HarborTime::day,
+              "Cinder Basin match did not finish in daylight");
+        std::cout << "PASS Cinder Basin 12v12 match, final " << g.match_.score[0] << "-"
+                  << g.match_.score[1] << " after " << g.match_.elapsed / 60 << " s\n";
+        for (int k = 0; k < 910; ++k)
+            g.step_domination();
+        check(g.match_.results() && !g.match_.online, "private results expired without a choice");
+        g.squad_.at(1).input.restart = true;
+        g.step_domination();
+        check(g.match_.opening() && g.match_.remaining == Match::openingTicks, "private replay");
+        for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
+            g.step_domination();
+        check(g.match_.live(), "replay opening timeout");
+        check(g.match_.map == Match::Map::eden && g.mission().eden(),
+              "Cinder Basin replay did not rejoin the rotation on New Eden");
+        pilot.set_arena(*g.arena_);
+        pilot.apply(host.snapshot(pilot.grant_->session));
+        check(pilot.view.match().map == Match::Map::eden, "missing New Eden snapshot");
+    }
     Match::Flag f;
     for (int j = 0; j < 360; ++j)
         f.step(5, 0);
@@ -554,10 +669,84 @@ void check_domination() {
         f.step(0, 10);
     check(f.owner == 1, "walker flip");
     Arena::check_facade_skins();
-    BasinHost host("127.0.0.1", 0, HarborTime::night, true, Match::Map::downtown);
+    const auto server = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::night, true,
+                                                    Match::Map::downtown);
+    auto &host = *server;
     check(host.game_.harborTime == HarborTime::day && host.game_.match_.map == Match::Map::downtown,
           "Domination must start in daylight on requested map");
     check_pilot_timing(host.arena_);
+    {
+        const auto world = std::make_unique<Game>(host.arena_);
+        auto &sim = *world;
+        sim.start_match();
+        auto &air = sim.drones_;
+        for (const auto &a : air)
+            for (const auto &b : air)
+                if (a.hornet() && b.hornet() && a.slot < b.slot)
+                    check(length(a.position - b.position) > a.radius() + b.radius(),
+                          "overlapping Hornet launch positions");
+        sim.match_.elapsed = 240;
+        sim.match_.flags[1].contested = true;
+        sim.update_drones();
+        check(air[18].objective != air[21].objective && air[18].objective == air[20].objective &&
+                  air[21].objective == air[23].objective,
+              "reserve flights split or stacked");
+
+        auto &strike = air[Drone::combatCount];
+        auto &other = air[Drone::combatCount + 1];
+        const auto b = Match::flag(1) + Vec3{0, .12F, 0};
+        sim.spawn_actor(1, Chassis::heavy, b + Vec3{-9, 0, 0});
+        sim.spawn_actor(2, Chassis::pilot, b);
+        sim.spawn_actor(4, Chassis::aircraft, {});
+        strike.position = other.position = b + Vec3{0, 58, 0};
+        strike.attackTicks = other.attackTicks = 0;
+        sim.steer_harpoon(strike);
+        check(!strike.diving, "Harpoon selected infantry, aircraft or friendly walker");
+        sim.spawn_actor(2, Chassis::heavy, b);
+        auto &target = sim.squad_.at(2).player;
+        const auto acquire = [&] {
+            strike.attackTicks = 0;
+            sim.steer_harpoon(strike);
+            check(strike.diving && strike.diveTarget == sim.squad_.at(2).entity,
+                  "Harpoon ignored exposed Titan");
+        };
+        acquire();
+        sim.steer_harpoon(other);
+        check(!other.diving, "multiple Harpoons on one Titan");
+        target.cloakTicks = 60;
+        sim.steer_harpoon(strike);
+        check(!strike.diving, "Harpoon ignored cloak");
+        target.cloakTicks = 0;
+        acquire();
+        target.dome = 30;
+        sim.steer_harpoon(strike);
+        check(!strike.diving, "Harpoon ignored dome");
+        target.dome = 0;
+        acquire();
+        sim.spawn_actor(2, Chassis::pilot, b);
+        sim.steer_harpoon(strike);
+        check(!strike.diving && strike.attackTicks, "Harpoon transferred to ejected pilot");
+        sim.spawn_actor(2, Chassis::heavy, b);
+        acquire();
+        const auto hp = target.armor;
+        sim.tick_ += 119;
+        sim.steer_harpoon(strike);
+        check(lengthSquared(strike.steering) == 0 && target.armor == hp, "early Harpoon dive");
+        const auto life = strike.id;
+        for (int i = 0; i < 180 && strike.health > 0; ++i) {
+            ++sim.tick_;
+            ++sim.match_.elapsed;
+            sim.update_drones();
+        }
+        check(target.armor == hp - 450 && !sim.entities_.alive(life) && !strike.health &&
+                  !strike.diving && strike.respawnTick > sim.tick_,
+              "Harpoon impact or retirement");
+        sim.drone_hit(other, 100.F, sim.squad_.at(2).entity, 2);
+        check(sim.match_.roster[2].points == 2 &&
+                  sim.match_.feed.front().victim == Match::harpoonKill,
+              "Harpoon interception credit");
+        std::cout << "PASS reserve flights, Harpoon exclusions, warning, interception and impact\n";
+    }
     {
         Game sim(host.arena_);
         sim.start_match();
@@ -583,7 +772,7 @@ void check_domination() {
         sim.drone_hit(wing, 53.F, sim.squad_.at(2).entity, 2);
         check(!wing.diving && sim.match_.flags[1].nextPass == 1290,
               "suppression did not consume the pass");
-        auto &opponent = sim.drones_[12];
+        auto &opponent = sim.drones_[Drone::hornets];
         opponent.position = wing.position + Vec3{30, 0, 0};
         wing.attackTicks = 0;
         sim.steer_fighter(wing);
@@ -592,18 +781,17 @@ void check_domination() {
         check(opponent.health < opponent.max_health(), "Hornet failed to hit opposing drone");
         std::cout << "PASS drone dogfight, two-second warning and strafe cooldown\n";
     }
-    std::cout << std::unitbuf;
     check_grunt_lift(host.arena_);
     {
         Game sim(host.arena_);
         sim.start_match();
         check(sim.squad_.size() == Match::seats + 60, "missing grunts");
         for (int team : {0, 1}) {
-            int fighters = 0, scouts = 0;
+            int fighters = 0, scouts = 0, harpoons = 0;
             for (const auto &d : sim.drones_)
                 if (d.team == team)
-                    ++(d.hornet ? fighters : scouts);
-            check(fighters == 12 && scouts == 6, "unbalanced drone formations");
+                    ++(d.hornet() ? fighters : d.locust() ? scouts : harpoons);
+            check(fighters == 24 && scouts == 6 && harpoons == 2, "unbalanced drone formations");
         }
         const auto flag = Match::flag(3);
         auto &front = sim.match_.flags[3];
@@ -612,7 +800,7 @@ void check_domination() {
         jet.flight.position = flag + Vec3{0, 50, 0};
         auto &blue = sim.drones_[0];
         blue.position = flag + Vec3{10, 50, 0};
-        for (int j = 12; j < 15; ++j)
+        for (int j = Drone::hornets; j < Drone::hornets + 3; ++j)
             sim.drones_[j].position = flag + Vec3{-float(j), 50, 0};
         for (int n = 0; n < 59; ++n)
             sim.count_air();
@@ -639,9 +827,9 @@ void check_domination() {
         check(!blue.diving && blue.health > 0, "no suppression");
         sim.damage(blue, 300.F);
         sim.damage(blue, 300.F);
-        sim.damage(sim.drones_[12], 300.F);
+        sim.damage(sim.drones_[Drone::hornets], 300.F);
         sim.exchange(shooter);
-        check(sim.match_.roster[2].meter == 2 && sim.drones_[12].health == 210.F,
+        check(sim.match_.roster[2].meter == 2 && sim.drones_[Drone::hornets].health == 210.F,
               "drone rewards or friendly damage");
         auto &home = sim.match_.flags[0];
         home.owner = 0;
@@ -1377,7 +1565,7 @@ void check_domination() {
     // Combat can remove members. Compare surviving patrols by lifetime, not array index.
     for (bool fighter : {true, false}) {
         check(std::ranges::any_of(air, [&](const Drone &d) {
-            if (d.hornet != fighter)
+            if (d.hornet() != fighter)
                 return false;
             const auto old = std::ranges::find(initialAir, d.id, &Drone::id);
             return old != initialAir.end() && length(d.position - old->position) > 20;
@@ -1459,74 +1647,11 @@ void check_domination() {
         g.step_domination();
     check(g.match_.live(), "replay opening timeout");
     check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
-              g.match_.map == Match::Map::mountain && g.mission().mountain() &&
+              g.match_.map == Match::Map::eden && g.mission().eden() &&
               g.harborTime == HarborTime::day,
-          "rematch did not rotate to daytime Cinder Basin");
+          "Downtown replay did not rotate to daytime New Eden");
     check(g.drones_.size() == Drone::downtownCount && g.entities_.alive(g.drones_.back().id),
           "missing drone population after rotation");
-    for (int k = 0; k < Match::flagCount; ++k) {
-        const auto pos = g.match_.flag_pos(k);
-        check(std::abs(g.mission().ground(pos.x, pos.z) - pos.y) < .15F,
-              "Cinder Basin flag height mismatch");
-    }
-    clients[0]->set_arena(*host.alternateArena_);
-    clients[0]->apply(host.snapshot(host.sessions_.begin()->second.id));
-    check(clients[0]->view.match().map == Match::Map::mountain &&
-              clients[0]->view.harborTime == HarborTime::day,
-          "client did not replicate Cinder Basin map rotation");
-
-    // Exercise a complete 12v12 match on Cinder Basin and verify rotation back to Downtown.
-    bool mountainNorth = false, mountainCenter = false, mountainSouth = false,
-         mountainDeployed = false;
-    int mountainHit = 0;
-    for (int k = 0; k < 90000 && !g.match_.results(); ++k) {
-        auto &local = g.squad_.at(1);
-        if (!mountainHit) {
-            local.input = g.bot_input(1);
-            local.input.fire = false;
-        }
-        g.step_domination();
-        for (const auto &[sid, sslot] : g.squad_) {
-            const auto &pos = sslot.player.feet;
-            if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z) ||
-                pos.y < -25.F) {
-                throw std::runtime_error("mountain actor " + std::to_string(sid) +
-                                         " out of world at tick " + std::to_string(k));
-            }
-        }
-        if (!mountainHit && local.player.lastDamage) {
-            mountainHit = g.match_.elapsed;
-            local.input = {};
-        }
-        mountainNorth |= g.match_.flags[1].owner >= 0;
-        mountainCenter |= g.match_.flags[2].owner >= 0;
-        mountainSouth |= g.match_.flags[3].owner >= 0;
-        if (k % 120 == 0) {
-            for (int id = 2; id <= Match::seats; ++id)
-                mountainDeployed |= g.squad_.at(id).player.chassis != Chassis::pilot;
-            auto data = host.snapshot(host.sessions_.begin()->second.id);
-            clients[0]->apply(data);
-        }
-    }
-    std::cout << "Cinder Basin round at tick " << g.match_.elapsed << ": first hit " << mountainHit
-              << ", captures B/C/D " << mountainNorth << '/' << mountainCenter << '/'
-              << mountainSouth << ", vehicle deployed " << mountainDeployed << '\n';
-    check(mountainHit && mountainNorth && mountainCenter && mountainSouth && mountainDeployed,
-          "missing Cinder Basin multi-front combat, capture or deployment");
-    check(g.match_.winner >= 0 && g.harborTime == HarborTime::day,
-          "Cinder Basin match did not finish in daylight");
-    std::cout << "PASS Cinder Basin 12v12 match, final " << g.match_.score[0] << "-"
-              << g.match_.score[1] << " after " << g.match_.elapsed / 60 << " s\n";
-    for (int k = 0; k < 910; ++k)
-        g.step_domination();
-    check(g.match_.results() && !g.match_.online, "private results expired without a choice");
-    g.squad_.at(1).input.restart = true;
-    g.step_domination();
-    check(g.match_.opening() && g.match_.remaining == Match::openingTicks, "private replay");
-    for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
-        g.step_domination();
-    check(g.match_.live(), "replay opening timeout");
-    check(g.match_.map == Match::Map::eden && g.mission().eden(), "missing New Eden rotation");
     clients[0]->set_arena(*g.arena_);
     clients[0]->apply(host.snapshot(host.sessions_.begin()->second.id));
     check(clients[0]->view.match().map == Match::Map::eden, "missing New Eden snapshot");
@@ -1568,4 +1693,5 @@ void check_domination() {
     for (int k = 0; k < 1800 && locust.id == old; ++k)
         g.step_domination();
     check(locust.id != old && g.entities_.alive(locust.id), "missing Downtown drone respawn");
+    check_eden();
 }

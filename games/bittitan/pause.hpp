@@ -28,9 +28,9 @@ struct AirPopulation {
         for (const auto &drone : game.drones()) {
             if (drone.health <= 0)
                 continue;
-            if (drone.hornet)
+            if (drone.hornet())
                 ++hornets;
-            else
+            else if (drone.locust())
                 ++locusts;
         }
     }
@@ -64,17 +64,22 @@ class PauseMenu {
                                                                  "Domination   /   Play vs AI",
                                                                  "New Eden 24/7   /   Discord",
                                                                  "Back"};
-    static constexpr std::array<std::string_view, 7> timeLabels{"Downtown   /   Day",
-                                                                "Downtown   /   Night",
-                                                                "Downtown   /   Cycle",
-                                                                "New Eden   /   Day",
-                                                                "New Eden   /   Night",
-                                                                "New Eden   /   Cycle",
-                                                                "Back"};
+    static constexpr std::array<std::string_view, 8> timeLabels{
+        "Downtown   /   Day",
+        "Downtown   /   Night",
+        "Downtown   /   Cycle",
+        "New Eden   /   Day",
+        "New Eden   /   Night",
+        "New Eden   /   Cycle",
+        "Heavenfall   /   8v8 Team Deathmatch",
+        "Back"};
     static constexpr std::array<std::string_view, 5> mapLabels{"Random", "Downtown", "Cinder Basin",
                                                                "New Eden", "Back"};
     Screen hostOrigin{Screen::pause};
     int hostRow{};
+    bool shared_host_menu() const {
+        return hostOrigin == Screen::lobby && !downtown;
+    }
     void choose_time() {
         hostOrigin = page;
         hostRow = focus;
@@ -273,7 +278,7 @@ class PauseMenu {
     LoadoutMenu loadout;
     birch::identity::ServerStatus downtownServer, edenServer;
     static constexpr auto vehicles = TitanClass::vehicles;
-    static constexpr int cancelTitan = int(vehicles.size());
+    int cancelTitan = int(vehicles.size());
     HarborTime launchTime{HarborTime::day};
     bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
         editingName{};
@@ -305,7 +310,7 @@ class PauseMenu {
         if (page == Screen::titan)
             return cancelTitan + 1;
         if (page == Screen::timeOfDay)
-            return static_cast<int>(downtown ? mapLabels.size() : timeLabels.size());
+            return downtown ? int(mapLabels.size()) : int(timeLabels.size()) - !shared_host_menu();
         if (page == Screen::lobby)
             return static_cast<int>(lobbyLabels.size());
         if (at_start())
@@ -432,7 +437,7 @@ class PauseMenu {
                 k = SDL_SCANCODE_DOWN;
             if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_9) {
                 auto selected = Chassis(k - SDL_SCANCODE_1);
-                if (selected == Chassis::pilot)
+                if (selected == Chassis::pilot || (match.station() && is_aircraft(selected)))
                     return;
                 focus = int(std::ranges::find(vehicles, selected) - vehicles.begin());
                 enter = true;
@@ -446,7 +451,7 @@ class PauseMenu {
                       : 1)) %
                 total;
         if (click || motion) {
-            int hit = page == Screen::titan ? card_hit(r, pixel, 8)
+            int hit = page == Screen::titan ? card_hit(r, pixel, cancelTitan)
                       : at_start()          ? StartMenu(r).hit(pixel.x, pixel.y)
                                             : menu.hit(pixel.x, pixel.y);
             if (hit < 0)
@@ -471,7 +476,11 @@ class PauseMenu {
                 if (focus)
                     launchMap = static_cast<DominationMatch::Map>(focus - 1);
                 request = Request::host;
-            } else if (!downtown && focus < int(timeLabels.size()) - 1) {
+            } else if (shared_host_menu() && focus == int(timeLabels.size()) - 2) {
+                launchMap = DominationMatch::Map::heavenfall;
+                downtown = true;
+                request = Request::host;
+            } else if (!downtown && focus < row_count() - 1) {
                 launchMap =
                     focus >= 3 ? DominationMatch::Map::eden : DominationMatch::Map::downtown;
                 launchTime = static_cast<HarborTime>(focus % 3);
@@ -556,6 +565,13 @@ class PauseMenu {
                 address = "127.0.0.1";
                 choose_time();
                 break;
+            case SoloAction::heavenfall:
+                edenPlaylist = false;
+                downtown = true;
+                address = "127.0.0.1";
+                launchMap = DominationMatch::Map::heavenfall;
+                request = Request::host;
+                break;
             case SoloAction::domination:
                 edenPlaylist = false;
                 downtown = true;
@@ -595,11 +611,20 @@ class PauseMenu {
             return;
         }
         if (page == Screen::timeOfDay) {
-            stock::menu_panel(ui, menu, downtown ? "Domination" : "City Roam",
-                              downtown ? "Choose the first map" : "Choose a map and lighting for everyone in this session");
-            for (int i = 0; i < menu.rows; ++i)
-                stock::menu_row(ui, menu, i, downtown ? mapLabels[i] : timeLabels[i], {},
-                                !downtown && i % 3 == 2 ? "14 minutes" : "", {}, focus == i);
+            stock::menu_panel(ui, menu,
+                              downtown             ? "Domination"
+                              : shared_host_menu() ? "Host a game"
+                                                   : "City Roam",
+                              downtown             ? "Choose the first map"
+                              : shared_host_menu() ? "City Roam or Team Deathmatch"
+                                                   : "Choose a map and time of day");
+            for (int i = 0; i < menu.rows; ++i) {
+                const auto label = downtown             ? mapLabels[i]
+                                   : i == menu.rows - 1 ? timeLabels.back()
+                                                        : timeLabels[i];
+                stock::menu_row(ui, menu, i, label, {}, !downtown && i % 3 == 2 ? "14 minutes" : "",
+                                {}, focus == i);
+            }
             return;
         }
         if (page == Screen::titan) {
@@ -621,9 +646,10 @@ class PauseMenu {
         const bool lobby = page == Screen::lobby;
         stock::menu_panel(ui, menu,
                           lobby    ? "Multiplayer"
-                          : online ? (edenPlaylist ? "New Eden 24/7"
-                                      : downtown   ? "Domination"
-                                                   : "City Roam")
+                          : online ? (game.match().station() ? "Heavenfall"
+                                      : edenPlaylist         ? "New Eden 24/7"
+                                      : downtown             ? "Domination"
+                                                             : "City Roam")
                                    : "Bit Titans",
                           lobby    ? "City Roam   /   5 players     -     Domination   /   12 vs 12"
                           : online ? "Multiplayer   /   The world keeps running"

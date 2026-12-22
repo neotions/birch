@@ -12,11 +12,15 @@ namespace bittitan {
 #if defined(_WIN32) || defined(__linux__)
 void check_domination();
 void check_eden();
+void check_heavenfall();
 void check_grunt_lift(Arena &arena);
 void check_pilot_timing(Arena &arena);
 void check_basin(birch::Renderer &renderer, const std::filesystem::path &out);
 class BasinHost {
   public:
+    // Resolve once before starting a local host so its loading view matches the draw.
+    static DominationMatch::Map opening_map(bool domination,
+                                            std::optional<DominationMatch::Map> requested);
     // The dedicated child has no LAN invite. Only its parent issues tickets.
     using ConnectionObserver = std::function<void(const birch::net::ConnectionObservation &,
                                                   const SquadMember *, std::uint32_t)>;
@@ -58,6 +62,7 @@ class BasinHost {
     void step_game();
     friend void check_domination();
     friend void check_eden();
+    friend void check_heavenfall();
     friend struct DominationControlsCheck;
     birch::net::LobbySnapshot lobby_{};
     std::uint64_t seat_for(std::uint64_t actor) const;
@@ -103,6 +108,7 @@ class BasinClient {
   private:
     friend void check_domination();
     friend void check_eden();
+    friend void check_heavenfall();
     friend void BasinHost::check_snapshot(Arena &arena);
     friend void BasinHost::check_turns();
     explicit BasinClient(Arena &arena) : view(arena) {}

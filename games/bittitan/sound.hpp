@@ -40,7 +40,7 @@ class Sound {
     struct AirCues {
         int acquisition{}, warning{}, thermalTicks{}, colossusCooldown{};
         std::uint64_t nextWarning{}, lastRotary{};
-        unsigned dives{};
+        std::uint64_t dives{};
         bool nightVision{}, spinning{}, collision{}, critical{};
     } air_;
     struct TitanCues {

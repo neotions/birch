@@ -6,7 +6,7 @@ A seat owns its score, meter, current Pilot kit and next Pilot kit. The Pilot an
 
 | Class | Choice | What stays fixed |
 | --- | --- | --- |
-| Pilot | Primary from AR, SMG, Sniper, LMG, DMR, Heavy AR, Light AR or XM64 Compact | The pistol stays in slot 3. |
+| Pilot | Primary from AR, SMG, Sniper, LMG, DMR, Heavy AR, Light AR or XM64 Compact | The primary is in slot 1, the pistol in slot 2 and the anti-Titan weapon in slot 3. |
 | Pilot | Anti-Titan weapon from Rocket Launcher, Charge Rifle, Sparrow or Side Winder | The grapple, jump kit and impact grenade are standard equipment. |
 | Titan | Vector, Lynx, Orion, Quasar, Sledge or Ares | The chassis supplies its weapon, abilities, Core and defensive rules as one kit. |
 | Aircraft | Dart or Goliath through the deployment menu | Flight controls and countermeasures stay specific to the aircraft. Bots cannot claim the shared Goliath. |

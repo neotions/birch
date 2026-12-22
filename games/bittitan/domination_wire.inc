@@ -8,11 +8,11 @@ constexpr unsigned domParkedBytes = 4 + 6 + 4 + 4; // stationary, preserves both
 constexpr unsigned domGruntBytes = 9; // Fixed slot order, position, heading, HP and flash.
 constexpr unsigned domHeaderBytes = 144;
 static_assert(domHeaderBytes + Match::seats * (domRosterMaxBytes + 1 + maxName + 4) +
-                  Drone::downtownCount * droneBytes <=
+                  matchPublicDrones * droneBytes <=
               payloadLimit);
 static_assert(domHeaderBytes + Match::seats * domRosterMaxBytes +
                   (Match::seats - 1) * domPoseMaxBytes + Match::seats * domParkedBytes +
-                  Match::gruntCount * domGruntBytes + Drone::downtownCount * droneBytes <=
+                  Match::gruntCount * domGruntBytes + matchPublicDrones * droneBytes <=
               payloadLimit);
 
 void write_dom_pose(Writer &w, const Player &p) {
@@ -52,7 +52,8 @@ void write_dom_pose(Writer &w, const Player &p) {
     }
 }
 
-void read_dom_pose(Reader &r, Player &p) {
+void read_dom_pose(Reader &r, Player &p, int ticks) {
+    const auto previousFeet = p.feet;
     const auto chassis = static_cast<Chassis>(r.byte(deploymentCount - 1));
     const auto feet = r.compact();
     if (chassis != p.chassis || lengthSquared(p.feet - feet) > 100)
@@ -123,8 +124,25 @@ void read_dom_pose(Reader &r, Player &p) {
     p.hook.active = chassis == Chassis::pilot ? r.byte(Hook::maxTicks) : 0;
     if (p.hook.active)
         p.hook.anchor = r.compact();
-    p.gait.advance(p.feet, p.hullYaw, frame(chassis).height, p.velocity,
-                   chassis == Chassis::heavy, frame(chassis).speed);
+    const auto &kit = frame(chassis);
+    const bool walker = chassis != Chassis::pilot && !is_aircraft(chassis);
+    // A remote walker may have crossed several metres of ramp since the last
+    // snapshot. Keep footfall time in simulation ticks, and plant again after
+    // a long gap or a dash that carries a hip out of reach of its support foot.
+    if (walker && p.gait.initialized) {
+        if (ticks > 12 || ticks <= 0)
+            p.gait = {};
+        else
+            for (int i = 1; i < ticks; ++i)
+                p.gait.advance(birch::lerp(previousFeet, feet, float(i) / ticks), p.hullYaw,
+                               kit.height, p.velocity, chassis == Chassis::heavy, kit.speed);
+        const int legs = chassis == Chassis::heavy ? 4 : 2;
+        const float reach = kit.height * .76F;
+        for (int i = 0; i < legs && p.gait.initialized; ++i)
+            if (lengthSquared(p.gait.sole[i] - feet) > reach * reach)
+                p.gait = {};
+    }
+    p.gait.advance(feet, p.hullYaw, kit.height, p.velocity, chassis == Chassis::heavy, kit.speed);
     if (is_aircraft(chassis)) {
         p.thrust.retarget(!p.flight.grounded);
         p.thrust.advance(stepSeconds);
@@ -150,7 +168,7 @@ void write_match(Writer &w, const Match &m, int local,
                unsigned(event.weapon) << 24);
         w.word(event.tick);
     }
-    for (int id = 1; id <= Match::seats; ++id) {
+    for (int id = 1; id <= m.active_seats(); ++id) {
         const auto &s = m.roster[id];
         const auto &p = actors.at(id).player;
         w.short_name(s.name);
@@ -174,7 +192,7 @@ void write_match(Writer &w, const Match &m, int local,
     }
     if (m.results())
         return;
-    w.word(static_cast<unsigned>(actors.size() - Match::seats - Match::gruntCount));
+    w.word(static_cast<unsigned>(actors.size() - m.active_seats() - m.grunts()));
     for (const auto &[id, slot] : actors)
         if (Match::parked(int(id))) {
             const auto &p = slot.player;
@@ -196,7 +214,7 @@ void write_match(Writer &w, const Match &m, int local,
             w.hp(p.armor);
             w.hp(p.shields.charge);
         }
-    for (int id = Match::parkedLast + 1; id <= Match::lastActor; ++id) {
+    for (int id = Match::parkedLast + 1; id <= Match::parkedLast + m.grunts(); ++id) {
         const auto &p = actors.at(id).player;
         w.compact(p.feet);
         w.byte(unsigned(int(std::lround(flight::wrap(p.yaw) * 40.743665F)) & 255));
@@ -210,6 +228,7 @@ void write_match(Writer &w, const Match &m, int local,
 int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
                const std::map<std::uint64_t, Player> &previous, int ticks) {
     const auto previousMap = m.map;
+    const auto previousRound = m.round;
     m.local = r.word(Match::seats);
     Reader::require(m.local > 0);
     m.elapsed = r.word(INT_MAX);
@@ -236,9 +255,12 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     m.edenPlaylist = (matchState & 16) != 0;
     m.deathmatch = (matchState & 32) != 0;
     Reader::require((!m.edenPlaylist || mapIndex == unsigned(Match::Map::eden)) &&
-                    (!m.deathmatch || m.edenPlaylist));
+                    (mapIndex == unsigned(Match::Map::heavenfall)
+                         ? m.deathmatch
+                         : !m.deathmatch || m.edenPlaylist));
     Reader::require(mapIndex < Match::mapCount);
     m.map = static_cast<Match::Map>(mapIndex);
+    Reader::require(m.local <= m.active_seats());
     for (auto &score : m.score)
         score = r.word(INT_MAX);
     for (auto &f : m.flags) {
@@ -257,12 +279,12 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         Reader::require(weapon < weaponCount);
         e = {int(bits & 255), int((bits >> 8) & 255), int((bits >> 16) & 255),
              int(r.word(INT_MAX)), static_cast<WeaponId>(weapon)};
-        Reader::require(e.source <= Match::lastActor && e.victim <= Match::locustKill &&
+        Reader::require(e.source <= Match::lastActor && e.victim <= Match::harpoonKill &&
                         e.value <= 10 &&
                         (e.source ? e.victim > 0 : !e.victim && !e.value && !e.tick && !weapon));
     }
     int critical = 0;
-    for (int id = 1; id <= Match::seats; ++id) {
+    for (int id = 1; id <= m.active_seats(); ++id) {
         auto &s = m.roster[id];
         s.name = r.short_name();
         const int a = r.word((1 << 29) - 1);
@@ -275,7 +297,8 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         s.current = {(a >> 11) & 15, (a >> 15) & 15};
         s.next = {(a >> 19) & 15, (a >> 23) & 15};
         Reader::require(s.current.valid() && s.next.valid() && s.meter <= Match::cost &&
-                        int(s.vehicle) < deploymentCount);
+                        int(s.vehicle) < deploymentCount &&
+                        (!m.station() || !is_aircraft(s.vehicle)));
         const unsigned tally = r.word((1u << 30) - 1);
         s.kills = int(tally & 1023);
         s.deaths = int((tally >> 10) & 1023);
@@ -300,7 +323,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
             auto &p = actors[id];
             if (previous.contains(id))
                 p = previous.at(id);
-            read_dom_pose(r, p);
+            read_dom_pose(r, p, ticks);
             p.actor = id;
             p.critical = burn;
             p.callsign = s.name;
@@ -308,11 +331,11 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     }
     if (m.results())
         return critical;
-    for (auto count = r.word(Match::seats); count; --count) {
+    for (auto count = r.word(m.active_seats()); count; --count) {
         const auto bits = r.word((1u << 31) - 1);
         const int id = bits & 255;
-        Reader::require(Match::parked(id) && !actors.contains(id) &&
-                        ((bits >> 8) & 15) < deploymentCount);
+        Reader::require(Match::parked(id) && Match::owner(id) <= m.active_seats() &&
+                        !actors.contains(id) && ((bits >> 8) & 15) < deploymentCount);
         auto &p = actors[id];
         if (previous.contains(id))
             p = previous.at(id);
@@ -356,7 +379,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         p.gait.advance(p.feet, p.hullYaw, spec.height, p.velocity, p.chassis == Chassis::heavy,
                        spec.speed);
     }
-    for (int id = Match::parkedLast + 1; id <= Match::lastActor; ++id) {
+    for (int id = Match::parkedLast + 1; id <= Match::parkedLast + m.grunts(); ++id) {
         auto &p = actors[id];
         const auto feet = r.compact();
         const float yaw = flight::wrap(float(r.byte(255)) * .024543693F);
@@ -390,6 +413,28 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         p.muzzleFlash = (bits >> 10) & 7;
         const auto &spec = frame(p.chassis);
         p.gait.advance(feet, yaw, spec.height, p.velocity, false, spec.speed);
+    }
+    // Use the same replicated muzzle flashes as remote gun audio. Only a new
+    // flash moves the contact. Respawns and round changes discard old pings.
+    for (auto &[id, p] : actors) {
+        p.radarTicks = 0;
+        if (p.armor <= 0 || p.parked)
+            continue;
+        const auto it = previous.find(id);
+        if (previousRound == m.round && previousMap == m.map && it != previous.end()) {
+            const auto &old = it->second;
+            if (old.armor > 0 && old.chassis == p.chassis && old.gruntLife == p.gruntLife &&
+                old.callsign == p.callsign) {
+                p.radarTicks = std::max(0, old.radarTicks - ticks);
+                p.radarOrigin = old.radarOrigin;
+                if (p.muzzleFlash <= old.muzzleFlash - ticks)
+                    continue;
+            }
+        }
+        if (p.muzzleFlash) {
+            p.radarTicks = Player::radarLifetime;
+            p.radarOrigin = p.feet;
+        }
     }
     return critical;
 }

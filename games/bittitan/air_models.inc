@@ -105,12 +105,92 @@ void aircraft_damage(DrawList &alpha, const Player &p, int tick) {
     }
 }
 
+void harpoon_model(DrawList &d, Color team, Color pulse, bool close) {
+    const auto face = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 e, Color tint, bool lit = false) {
+        const auto n = lit ? kEmissiveWorldNormal : normalized(cross(b - a, c - a));
+        for (auto p : {a, b, c, a, c, e})
+            d.vertices.push_back({p, n, tint});
+    };
+    // A narrow, faceted spine tapers into the illuminated nose and exhaust.
+    const auto rim = [](float z, float w, float h) {
+        return std::array<Vec3, 6>{{{w, 0, z},
+                                    {w * .52F, h, z},
+                                    {-w * .52F, h, z},
+                                    {-w, 0, z},
+                                    {-w * .52F, -h, z},
+                                    {w * .52F, -h, z}}};
+    };
+    auto section = rim(-1.66F, .024F, .023F);
+    const auto widen = [&](float z, float w, float h, Color finish, bool lit = false) {
+        const auto next = rim(z, w, h);
+        for (size_t i = 0; i < section.size(); ++i) {
+            const size_t j = (i + 1) % section.size();
+            face(section[i], section[j], next[j], next[i], finish, lit);
+        }
+        section = next;
+    };
+    const auto cap = [&](bool front) {
+        for (int i : {1, 3})
+            face(section[0], section[front ? i + 2 : i], section[i + 1], section[front ? i : i + 2],
+                 pulse, true);
+    };
+    cap(true);
+    widen(-1.39F, .082F, .063F, rubber);
+    widen(-1.32F, .094F, .072F, pulse, true);
+    widen(-.48F, .18F, .136F, iron);
+    widen(.54F, .18F, .136F, iron);
+    widen(1.08F, .13F, .096F, iron);
+    widen(1.26F, .105F, .076F, rubber);
+    cap(false);
+    if (close) {
+        strut(d, {0, .078F, -1.15F}, {0, .136F, -.48F}, .105F, .018F, steel);
+        brick(d, {0, .138F, -.21F}, {.065F, .014F, .45F}, pulse, true);
+        for (float z : {.18F, .29F, .40F})
+            brick(d, {0, .137F, z}, {.16F, .014F, .049F}, rubber);
+    }
+    brick(d, {0, -.134F, -.04F}, {.094F, .026F, .91F}, pulse, true);
+
+    // Sweep the leading and trailing edges independently. Reverse the rim on
+    // the mirrored side so both wings and both fins have outward normals.
+    const auto foil = [&](Vec3 root, Vec3 tip, float chord, float endChord, Vec3 half, Color finish,
+                          float stripe) {
+        const auto slice = [&](float t) {
+            const auto a = root + (tip - root) * t;
+            const auto b = a + Vec3{0, 0, std::lerp(chord, endChord, t)};
+            const auto h = half * (1.F - .65F * t);
+            return std::array{a + h, b + h, b - h, a - h};
+        };
+        auto a = slice(0);
+        face(a[3], a[2], a[1], a[0], finish);
+        for (float t : {stripe, stripe + .075F, 1.F}) {
+            const auto b = slice(t);
+            const bool band = t > stripe && t < 1.F;
+            for (int i = 0; i < 4; ++i) {
+                const int j = (i + 1) % 4;
+                face(a[i], a[j], b[j], b[i], band ? team : t == 1.F ? rubber : finish, band);
+            }
+            a = b;
+        }
+        face(a[0], a[1], a[2], a[3], rubber);
+    };
+    for (float s : {-1.F, 1.F}) {
+        foil({s * .09F, 0, -.82F}, {s * 1.04F, .035F, .91F}, 1.52F, .21F, {0, s * .051F, 0}, bone,
+             .72F);
+        foil({s * .145F, .014F, .19F}, {s * .36F, .49F, .93F}, .68F, .20F, {-.036F, s * .016F, 0},
+             iron, .76F);
+    }
+}
+
 void drone_model(DrawList &d, const Drone &u, int tick, float distanceSquared) {
     const auto first = d.vertices.size();
     const float phase = tick * .11F + u.slot * .12F;
     const Color amber = u.team < 0 ? Color{1, .48F + .32F * std::sin(phase), .12F}
-                        : u.team ? Color{1, .16F, .06F} : Color{.06F, .68F, 1};
-    if (u.hornet) {
+                        : u.team   ? Color{1, .16F, .06F}
+                                   : Color{.06F, .68F, 1};
+    if (u.harpoon()) {
+        const Color pulse = u.diving ? Color{1.F, .57F + .38F * std::sin(phase * 3), .06F} : amber;
+        harpoon_model(d, amber, pulse, distanceSquared < 100.F * 100.F);
+    } else if (u.hornet()) {
         brick(d, {}, {.96F, .61F, 2.58F}, iron);
         if (u.diving)
             brick(d, {0, -.36F, -.4F}, {.8F, .17F, 1.3F}, {1, .76F, .19F}, true);
@@ -140,7 +220,9 @@ void drone_model(DrawList &d, const Drone &u, int tick, float distanceSquared) {
     birch::FlightState f{};
     f.position = u.position;
     f.heading = std::atan2(u.velocity.x, -u.velocity.z);
-    f.pitch = std::clamp(u.velocity.y * .028F, -.63F, .63F);
+    f.pitch = u.harpoon() && u.diving
+                  ? std::atan2(u.velocity.y, std::hypot(u.velocity.x, u.velocity.z))
+                  : std::clamp(u.velocity.y * .028F, -.63F, .63F);
     f.bank = .18F * std::sin(phase * .26F);
     orient_airframe(d, first, f);
 }
