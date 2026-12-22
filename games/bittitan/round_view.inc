@@ -1,64 +1,258 @@
 // Included in visuals.cpp. All presentation is sampled from an accepted host update.
 namespace {
 using Ink = birch::Color;
-constexpr Ink frost{.93F, .98F, 1, 1}, iceBlue{.31F, .86F, 1, 1}, ember{1, .47F, .37F, 1},
-    slateText{.64F, .76F, .82F, 1}, midnight{.018F, .052F, .083F, 1};
+constexpr Ink frost{.96F, .96F, .96F, 1}, highlight{.94F, .94F, .94F, 1}, ember{1, .47F, .37F, 1},
+    slateText{.72F, .72F, .72F, 1}, midnight{.04F, .04F, .04F, 1};
+
+// Compose at a fixed height so round features stay circular on ultrawide displays.
+// Put the identifying landmarks at the edges, clear of the two roster columns.
+struct MapPoster {
+    birch::DrawList &d;
+    float width;
+    static Ink rgb(unsigned code, float alpha = 1.F) {
+        return {float(code >> 16) / 255, float(code >> 8 & 255) / 255, float(code & 255) / 255,
+                alpha};
+    }
+    void gradient(float y, float bottom, Ink top, Ink base) {
+        const auto start = d.vertices.size();
+        d.rect(0, y, width, bottom - y, top);
+        for (auto &v : std::span(d.vertices).subspan(start))
+            if (v.position.y > y)
+                v.color = base;
+    }
+    void triangle(Vec3 a, Vec3 b, Vec3 c, Ink tint) {
+        constexpr Vec3 normal{0, 0, 1};
+        d.vertices.insert(d.vertices.end(),
+                          {{a, normal, tint}, {b, normal, tint}, {c, normal, tint}});
+    }
+    void stroke(Vec3 a, Vec3 b, float thickness, Ink tint) {
+        Vec3 n = normalized(Vec3{a.y - b.y, b.x - a.x, 0}) * (thickness * .5F);
+        triangle(a - n, a + n, b + n, tint);
+        triangle(b + n, b - n, a - n, tint);
+    }
+    void disc(float x, float y, float r, Ink color, bool glow = false) {
+        Vec3 last{x + r, y, 0};
+        for (int n = 1; n <= 80; ++n) {
+            const float angle = n * std::numbers::pi_v<float> / 40.F;
+            Vec3 pt{x + r * std::cos(angle), y + r * std::sin(angle), 0};
+            triangle({x, y, 0}, last, pt, color);
+            if (glow) {
+                d.vertices.back().color.a = 0;
+                d.vertices[d.vertices.size() - 2].color.a = 0;
+            }
+            last = pt;
+        }
+    }
+    void skyline() {
+        gradient(0, 405, rgb(0x211a30), rgb(0xfa7951));
+        gradient(405, 900, rgb(0xfa7951), rgb(0x281624));
+        disc(105, 283, 211, rgb(0xff8240, .74F), true);
+        disc(105, 283, 69, rgb(0xffdb8a));
+        for (int n = 0; n < 6; ++n)
+            d.rect(28, 285 + 11.F * n, 154, 1.F + n, rgb(0xdf6942));
+        // Rooftop aerials, service levels and scattered illuminated windows.
+        for (int layer = 0; layer < 3; ++layer) {
+            const Ink wall = rgb(std::array{0x9c5050U, 0x4f3042U, 0x241c2bU}[layer]);
+            const float pitch = 24.F + layer * 21;
+            for (int n = 0; n * pitch < width + pitch; ++n) {
+                const float x = n * pitch - layer * 13.F;
+                const float y =
+                    352 + 85.F * layer + 74 * std::sin(n * 2.3F + layer) + 39 * std::sin(n * .81F);
+                d.rect(x, y, pitch + 1, 900 - y, wall);
+                d.rect(x + 3, y - 13, pitch * .5F, 15, wall);
+                d.rect(x + 6, y - 42, 2, 44, wall);
+                if (!layer)
+                    continue;
+                d.rect(x, y, pitch * .25F, 900 - y, rgb(0x211622, .35F));
+                for (int row = 0; row < 14; ++row)
+                    for (int col = 0; col < 4; ++col)
+                        if ((row * 7 + col * 17 + n * 5) % 13 < 4)
+                            d.rect(x + 4 + col * pitch * .23F, y + 8 + row * 11.F, pitch * .13F, 3,
+                                   rgb(0xffb574, .56F));
+            }
+        }
+        const Ink night = rgb(0x15131d);
+        const float tower = width - 139;
+        d.rect(tower, 207, 90, 526, night);
+        d.rect(tower + 15, 177, 58, 34, night);
+        d.rect(tower + 25, 146, 27, 34, night);
+        d.rect(tower + 35, 81, 4, 80, night);
+        d.rect(tower + 60, 112, 2, 68, night);
+        disc(tower + 37, 80, 22, rgb(0xff4736, .8F), true);
+        disc(tower + 37, 80, 3, rgb(0xff8562));
+        for (int j = 0; j < 17; ++j) {
+            d.rect(tower + 8, 222 + j * 15.F, 46, 4, rgb(0xb86b57, j % 4 == 0 ? .9F : .33F));
+            d.rect(tower + 64, 222 + j * 15.F, 18, 4, rgb(0xf5aa65, j % 5 == 0 ? .86F : .16F));
+        }
+        d.rect(tower + 5, 199, 3, 130, rgb(0xfe795c));
+        // Elevated railway.
+        for (float x = 0; x < width; x += 126)
+            d.rect(x + 36, 563, 20, 337, night);
+        d.rect(0, 555, width, 36, night);
+        d.rect(0, 557, width, 3, rgb(0xc87758));
+        for (float x = 0; x < width; x += 38)
+            d.rect(x, 565, 19, 3, rgb(0xf0a86e));
+        gradient(591, 900, rgb(0x211823), rgb(0x100e18));
+    }
+    void basin() {
+        gradient(0, 400, rgb(0x233c3c), rgb(0xf5d59c));
+        disc(width - 92, 237, 145, rgb(0xffe1a4, .64F), true);
+        disc(width - 92, 237, 39, rgb(0xffefbb));
+        for (int layer = 0; layer < 3; ++layer) {
+            const Ink rock = rgb(std::array{0x898671U, 0x506559U, 0x2c4943U}[layer]);
+            for (float x = -80; x < width + 240; x += 168) {
+                const float y = 346 + 98.F * layer + 68 * std::sin(x * .033F + layer);
+                triangle({x - 300, 770, 0}, {x, y, 0}, {x + 320, 770, 0}, rock);
+            }
+        }
+        const auto peak = [&](float x, float y, float size) {
+            triangle({x - size * 1.2F, y + size, 0}, {x, y, 0}, {x + size, y + size, 0},
+                     rgb(0x38504a));
+            triangle({x - size * .23F, y + size, 0}, {x, y, 0}, {x + size, y + size, 0},
+                     rgb(0x76907a));
+            const Vec3 summit{x, y, 0};
+            // Different snow lines meet at the lit ridge.
+            const Vec3 cap[]{{-.36F, .30F, 0}, {-.21F, .14F, 0},  {-.25F, .29F, 0},
+                             {-.09F, .19F, 0}, {-.098F, .42F, 0}, {.04F, .20F, 0},
+                             {.14F, .34F, 0},  {.105F, .15F, 0},  {.26F, .29F, 0},
+                             {.25F, .25F, 0}};
+            for (size_t i = 1; i < std::size(cap); ++i)
+                triangle(summit, summit + cap[i - 1] * size, summit + cap[i] * size,
+                         i < 5 ? rgb(0xb1bbae) : rgb(0xf4ecd5));
+        };
+        peak(97, 167, 397);
+        peak(width * .58F, 122, 535);
+        peak(width - 184, 285, 273);
+        gradient(375, 577, rgb(0xc7c99f, 0), rgb(0xc7c99f, .85F));
+        for (int layer = 0; layer < 3; ++layer) {
+            const auto fir = rgb(std::array{0x50665bU, 0x243f38U, 0x102922U}[layer]);
+            const auto step = 12.F + layer * 14.F;
+            for (int n = 0; n * step < width + step; ++n) {
+                const float x = n * step, y = 530.F + layer * 88 + 38 * std::sin(x * .01F + layer);
+                const float h = (54.F + layer * 63) * (1.F + .4F * std::sin(n * 13.97F));
+                d.rect(x - step, y, step * 2, 900 - y, fir);
+                d.rect(x - 2, y - h * .55F, 4, h * .7F, fir);
+                for (int j = 0; j < 4; ++j) {
+                    const float half = h * (.09F + j * .029F), base = y - h * (.53F - j * .16F);
+                    triangle({x - half, base, 0}, {x, base - h * .47F, 0}, {x + half, base, 0},
+                             fir);
+                }
+            }
+        }
+    }
+    void training(bool range) {
+        gradient(0, 500, rgb(range ? 0x312729 : 0x2b243b), rgb(range ? 0xffaf51 : 0xe98084));
+        const auto dark = rgb(0x191721);
+        d.rect(0, 500, width, 400, dark);
+        if (range) {
+            for (int i = -3; i <= 3; ++i) {
+                const float x = width * .5F + i * width / 7.F;
+                const float y = 262.F + 49.F * std::abs(i);
+                d.rect(x - 7, y, 14, 506 - y, dark);
+                for (int ring = 4; ring > 0; --ring)
+                    disc(x, y, ring * (26.F - 4 * std::abs(i)), ring % 2 ? rgb(0xffcb77) : dark);
+                stroke({x, 500, 0}, {width * .5F + i * width * .32F, 900, 0}, 3, rgb(0xd4743a));
+            }
+        } else {
+            disc(width * .67F, 286, 114, rgb(0xffca81));
+            for (int i = 0; i < 13; ++i) {
+                const float x = width * i / 13.F, y = 326.F + 109 * std::cos(i * 1.1F);
+                d.rect(x, y, width / 17.F, 515 - y, dark);
+                d.rect(x, y, width / 17.F, 7, rgb(0xffae61));
+                for (int j = 0; j < 3; ++j) {
+                    const float dx = x + 10 + j * 16.F;
+                    stroke({dx, y + 17, 0}, {dx + 10, y + 27, 0}, 4, rgb(0xffae61));
+                    stroke({dx + 10, y + 27, 0}, {dx, y + 37, 0}, 4, rgb(0xffae61));
+                }
+            }
+        }
+    }
+    void eden() {
+        gradient(0, 431, rgb(0x301b2a), rgb(0xfa905b));
+        gradient(431, 900, rgb(0xfa905b), rgb(0x572827));
+        for (int i = 1; i < 190; ++i)
+            d.rect(std::fmod(i * 151.7F, width), float(i * i * 17 % 263), 2, 2,
+                   rgb(0xffe1bf, .54F));
+        disc(89, 182, 149, rgb(0xffb47c, .54F), true);
+        disc(89, 182, 82, rgb(0xf2aa80));
+        disc(66, 157, 65, rgb(0xd68770));
+        stroke({-40, 240, 0}, {233, 121, 0}, 5, rgb(0xf9c797));
+        stroke({-40, 248, 0}, {233, 129, 0}, 1, rgb(0xf9c797));
+        for (int layer = 0; layer < 3; ++layer) {
+            const auto wall = rgb(std::array{0xb55540U, 0x813d34U, 0x522b2bU}[layer]);
+            const float step = 94.F + layer * 32;
+            for (int i = 0; i * step < width + step; ++i) {
+                const float x = i * step - layer * 37.F;
+                const float y = 333 + 107.F * layer + 68 * std::sin(i * 1.93F + layer);
+                d.rect(x, y + 41, step + 1, 800 - y, wall);
+                d.rect(x + 9, y + 17, step - 17, 34, wall);
+                d.rect(x + 18, y, step * .58F, 22, wall);
+                d.rect(x + 18, y, step * .58F, 3, rgb(0xffab6d, .52F));
+                d.rect(x + 9, y + 17, step * .48F, 14, rgb(0x371b24, .18F));
+                d.rect(x, y + 42, step * .34F, 245, rgb(0x371b24, .24F));
+            }
+        }
+        // The suspended ore line crosses the valley above the Garden.
+        const auto frame = rgb(0x2e2027);
+        stroke({width - 860, 553, 0}, {width, 212, 0}, 4, frame);
+        stroke({width - 860, 563, 0}, {width, 222, 0}, 2, frame);
+        for (int i = 0; i < 6; ++i) {
+            const float x = width - 89 - i * 125.F, y = 212 + (width - x) * 341 / 860;
+            d.rect(x - 2, y, 4, 39, frame);
+            d.rect(x - 23, y + 34, 46, 31, frame);
+            d.rect(x - 19, y + 39, 38, 9, rgb(0xfac388));
+            d.rect(x - 2, y + 38, 4, 12, frame);
+        }
+        const float cx = width - 95, cy = 542, r = 90;
+        disc(cx, cy, r, rgb(0x415752));
+        disc(cx, cy - 17, 73, rgb(0x9ecea3, .44F), true);
+        const auto node = [&](int ring, int n) {
+            const float a = std::numbers::pi_v<float> * (n + (ring % 2) * .5F) / 10;
+            return Vec3{cx + (r - 24 * ring) * std::cos(a), cy - (r - 24 * ring) * std::sin(a), 0};
+        };
+        for (int k = 0; k < 4; ++k)
+            for (int j = 0; j < 10; ++j) {
+                const auto p = node(k, j), q = node(k, j + 1);
+                const Vec3 t = k == 3 ? Vec3{cx, cy, 0} : node(k + 1, j + k % 2);
+                stroke(p, q, 1.5F, rgb(0xffe7bc));
+                stroke(p, t, 1.F, rgb(0xd3d8b0));
+                stroke(q, t, 1.F, rgb(0xd3d8b0));
+            }
+        d.rect(cx - r - 6, cy, 2 * r + 12, 45, frame);
+        d.rect(cx - r - 6, cy + 4, 2 * r + 12, 5, rgb(0xf7a353));
+        for (int j = 0; j < 8; ++j)
+            d.rect(cx - r + j * 23.F, cy + 17, 14, 5, rgb(0xffd995));
+        for (int i = 0; i < 3; ++i) {
+            const float x = 41.F + i * 45, y = 430.F + i * 15;
+            d.rect(x, y, 26, 218, frame);
+            d.rect(x + 5, y - 14, 16, 17, frame);
+            d.rect(x, y + 9, 26, 7, rgb(0xe79b5f));
+            d.rect(x + 4, y + 30, 4, 105, rgb(0xaf6144));
+        }
+        d.rect(0, 580, width, 320, frame);
+    }
+};
 
 void landscape(birch::DrawList &d, float w, float h, std::string_view map) {
-    const bool city = map == "Downtown" || map == "City Roam";
-    const bool summit = map == "Cinder Basin";
-    const auto first = d.vertices.size();
-    d.rect(0, 0, w, h, {.053F, .19F, .30F, 1});
-    for (auto i = first; i < d.vertices.size(); ++i)
-        if (d.vertices[i].position.y > 0)
-            d.vertices[i].color = {.92F, .65F, .42F, 1};
-    const float r = .136F * h;
-    for (int i = -52; i < 52; ++i) {
-        const float dx = r * std::sqrt(1.F - std::pow((i + .5F) / 52.F, 2.F));
-        d.rect(.735F * w - dx, .34F * h + i * r / 52, dx * 2, r / 52 + .6F, {1, .86F, .62F, 1});
-    }
-    // Each silhouette is a strip of trapezoids. Vary the summit and city skyline independently.
-    const auto slope = [&](float l, float high, float right, float low, Ink tint) {
-        const auto start = d.vertices.size();
-        d.rect(l * w, 0, (right - l) * w, h, tint);
-        for (auto i = start; i < d.vertices.size(); ++i) {
-            auto &v = d.vertices[i].position;
-            if (v.y == 0)
-                v.y = (v.x < (l + right) * w * .5F ? high : low) * h;
-        }
-    };
-    for (int i = 0; i < 26; ++i) {
-        const auto peak = [](int n) {
-            return .435F + .051F * std::sin(n * 1.81F) + .04F * std::cos(n * .56F);
-        };
-        slope(i / 26.F, peak(i), (i + 1) / 26.F, peak(i + 1), {.25F, .4F, .48F, 1});
-    }
-    if (summit || !city) {
-        const float tip = summit ? .57F : .32F, y = summit ? .21F : .31F;
-        slope(0, .64F, tip, y, {.13F, .30F, .39F, 1});
-        slope(tip, y, 1, .64F, {.065F, .19F, .28F, 1});
-        slope(tip - .09F, y + .068F, tip, y, {.73F, .84F, .83F, 1});
-        slope(tip, y, tip + .075F, y + .075F, {.40F, .60F, .69F, 1});
-        slope(0, .67F, tip - .026F, y + .046F, {.13F, .30F, .39F, 1});
-        slope(tip - .026F, y + .046F, tip + .01F, y + .091F, {.13F, .30F, .39F, 1});
-        slope(tip + .01F, y + .091F, tip + .055F, y + .07F, {.065F, .19F, .28F, 1});
-        slope(tip + .055F, y + .07F, 1, .59F, {.065F, .19F, .28F, 1});
-    }
-    if (!summit) {
-        for (int i = city ? 0 : 14; i < 32; ++i) {
-            const float x = i * w / 32,
-                        y = h * (.61F - ((i * 17) % 23) * .01F - (i == 20 || i == 22 ? .19F : 0.F));
-            d.rect(x, y, w * .032F, h - y, {.065F, .17F, .23F, 1});
-            d.rect(x, y, w * .006F, h - y, {.21F, .35F, .39F, 1});
-            for (int j = 1; j <= 6; ++j)
-                d.rect(x + w * .012F, y + j * h * .014F, w * .012F, h * .0026F,
-                       (i + j) % 4 ? Ink{.20F, .36F, .43F, 1} : Ink{1, .73F, .48F, 1});
-        }
-    }
-    for (int i = 0; i < 14; ++i) {
-        const auto ridge = [](int n) { return .62F + .04F * std::sin(n * 1.52F); };
-        slope(i / 14.F, ridge(i), (i + 1) / 14.F, ridge(i + 1), midnight);
-    }
+    if (w <= 0 || h <= 0)
+        return;
+    const float scale = h / 900.F;
+    const auto begin = d.vertices.size();
+    MapPoster art{d, w / scale};
+    if (map == "Downtown" || map == "City Roam")
+        art.skyline();
+    else if (map == "New Eden" || map == "New Eden 24/7")
+        art.eden();
+    else if (map == "Firing Range" || map == "Pilot's Gauntlet")
+        art.training(map == "Firing Range");
+    else
+        art.basin();
+    const auto dark = MapPoster::rgb(0x090909, .91F), clear = MapPoster::rgb(0x090909, 0);
+    art.gradient(0, 295, dark, clear);
+    art.gradient(528, 701, clear, dark);
+    d.rect(0, 701, art.width, 199, dark);
+    for (auto &v : std::span(d.vertices).subspan(begin))
+        v.position *= scale;
 }
 
 std::string round_time(int ticks) {
@@ -78,9 +272,9 @@ void draw_loading_screen(birch::Renderer &r, std::string_view map, std::string_v
     d.text(x, y + 56 * s, std::string(stage), 2.F * s, slateText);
     const std::string back = "Esc   Cancel";
     d.text(w - x - d.text_width(back, 1.75F * s), y + 56 * s, back, 1.75F * s, slateText);
-    d.rect(x, y + 93 * s, w - 2 * x, 3 * s, {.1F, .23F, .29F, 1});
+    d.rect(x, y + 93 * s, w - 2 * x, 3 * s, {.24F, .24F, .24F, 1});
     const float motion = .5F - .5F * std::cos(seconds * 3.8F);
-    d.rect(x + motion * (w - 2 * x - 97 * s), y + 92 * s, 97 * s, 5 * s, iceBlue);
+    d.rect(x + motion * (w - 2 * x - 97 * s), y + 92 * s, 97 * s, 5 * s, highlight);
     r.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, d);
 }
 
@@ -100,8 +294,8 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
     const bool result = m.results() && seat.participated && !roster;
     const auto next = m.results() ? m.upcoming_map() : m.map;
     const int humans = int(std::ranges::count(m.roster, true, &Match::Seat::human));
-    landscape(d, float(r.width()), float(r.height()), Match::map_name(next));
-    d.rect(0, 0, float(r.width()), float(r.height()), {.012F, .037F, .06F, .76F});
+    landscape(d, float(r.width()), float(r.height()), Match::map_name(result ? m.map : next));
+    d.rect(0, 0, float(r.width()), float(r.height()), {0, 0, 0, .32F});
     const auto box = [&](float x, float y, float w, float h, Ink c) {
         d.rect(left + x * scale, top + y * scale, w * scale, h * scale, c);
     };
@@ -126,7 +320,7 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
     const std::string timing = m.remaining ? "Opening in   " + round_time(m.remaining)
                                : replay()  ? "Private match"
                                            : "Waiting for a loadout";
-    label(768, 34, timing, 1.85F, iceBlue, 320, true);
+    label(768, 34, timing, 1.85F, highlight, 320, true);
     if (result) {
         const auto &me = m.standings[m.local];
         label(0, 46,
@@ -141,13 +335,13 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
                        : "Private match    /    23 bots",
               1.8F, slateText);
     }
-    box(0, 76, 768, 2, {.14F, .25F, .30F, 1});
+    box(0, 76, 768, 2, {.25F, .25F, .25F, 1});
     if (m.remaining)
-        box(0, 76, 768.F * m.remaining / Match::lobbyTicks, 2, iceBlue);
+        box(0, 76, 768.F * m.remaining / Match::lobbyTicks, 2, highlight);
     for (int t = 0; t < 2; ++t) {
         const float x = 391.F * t;
-        const auto team = t ? ember : iceBlue;
-        box(x, 94, 377, 333, {.022F, .061F, .092F, .97F});
+        const auto team = t ? ember : highlight;
+        box(x, 94, 377, 333, {.088F, .088F, .088F, .97F});
         box(x, 94, 377, 3, team);
         label(x + 13, 108, t ? "RED" : "BLUE", 2.05F, team);
         if (result) {
@@ -165,7 +359,8 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
             const float y = 137.F + row * 23.65F;
             if (id == m.local || row % 2 == 0)
                 box(x + 1, y - 3, 375, 23,
-                    id == m.local ? Ink{team.r, team.g, team.b, .21F} : Ink{.055F, .101F, .14F, 1});
+                    id == m.local ? Ink{team.r, team.g, team.b, .19F}
+                                  : Ink{.121F, .121F, .121F, 1});
             if (id == m.local)
                 box(x + 1, y - 3, 3, 23, team);
             label(x + 13, y, result ? then.name : now.name, 1.69F, id == m.local ? team : frost,
@@ -198,7 +393,7 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
                           : replay() && i == 0 ? "Play Again"
                           : seat.ready         ? "Edit loadout"
                                                : "Choose loadout";
-        box(i * step, 486, step - 12, 44, focus == i ? iceBlue : Ink{.07F, .15F, .21F, 1});
+        box(i * step, 486, step - 12, 44, focus == i ? highlight : Ink{.185F, .185F, .185F, 1});
         label(i * step + 16, 498, text, 2.F, focus == i ? midnight : frost, step - 45);
     }
 }
@@ -233,6 +428,6 @@ void draw_countdown(birch::DrawList &ui, const DominationMatch &m, int width, in
     const float size = s * (5.F + 1.7F * u * u * u);
     const float x = width * .5F, y = height * .29F;
     ui.rect(x - 40 * s, y - 38 * s, 80 * s, 76 * s, {.018F, .052F, .083F, .85F});
-    ui.rect(x - 40 * s, y + 38 * s, 80 * s * u, 3 * s, iceBlue);
+    ui.rect(x - 40 * s, y + 38 * s, 80 * s * u, 3 * s, highlight);
     ui.text(x - ui.text_width(digit, size) * .5F, y - 3.5F * size, digit, size, frost);
 }

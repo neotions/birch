@@ -759,6 +759,38 @@ TEST(PlayerUiRelease, StatusReadoutsHandleEveryCombinationWithoutStraySeparators
     EXPECT_TRUE(status_readouts({}, {}, {}).empty());
 }
 
+TEST(PlayerUiRelease, GlassCardsAndMagazineSlots) {
+    DrawList draw;
+    const ui::ActionBar full(13), paired(3);
+    EXPECT_LT(full.side_clearance({1440, 640}), 250.F);
+    EXPECT_GT(full.side_clearance({1600, 640}), 260.F);
+    EXPECT_GT(paired.side_clearance({1080, 640}), 260.F);
+    ui::glass_card(draw, 10, 20, 214, 64);
+    ASSERT_EQ(draw.blurRegions.size(), 1U);
+    EXPECT_FLOAT_EQ(draw.blurRegions.front().w, 214.F);
+    draw.clear_geometry();
+    EXPECT_TRUE(draw.blurRegions.empty());
+    EXPECT_TRUE(draw.vertices.empty());
+
+    constexpr Color fill{.8F, .3F, .2F, 1.F};
+    for (const int rounds : {0, 1, 19, 28}) {
+        draw.clear_geometry();
+        ui::segmented_meter(draw, 0, 0, 192, 5, rounds / 28.F, 28, fill);
+        // Sample the face of every slot, including empty slots.
+        for (int i = 0; i < 28; ++i) {
+            bool face = false;
+            for (const auto &v : draw.vertices) {
+                if (std::abs(v.position.x - (i + .5F) * 192.F / 28) > 1.F ||
+                    std::abs(v.position.y - 2.5F) > .1F || v.color.a == 0)
+                    continue;
+                EXPECT_EQ(v.color == fill, i < rounds);
+                face = true;
+            }
+            EXPECT_TRUE(face);
+        }
+    }
+}
+
 TEST(PlayerUiRelease, RoundedMeterKeepsTheFillInsideBothCapsEvenAtOnePixel) {
     constexpr Color fill{.8F, .3F, .2F, 1.F};
     for (const auto fraction : {0.F, .01F, .25F, 1.F, 1.5F}) {

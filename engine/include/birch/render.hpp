@@ -62,6 +62,15 @@ struct DrawList {
     std::vector<DrawVertex> vertices;
     TextStyle text_style = TextStyle::legacy;
     unsigned backdrop{}; // Optional preloaded, aspect-fill image under the UI. Zero disables.
+    // Optional pixel-space masks for scene blur before the sharp UI pass.
+    struct BlurRegion {
+        float x, y, w, h, radius;
+    };
+    std::vector<BlurRegion> blurRegions;
+    void clear_geometry() {
+        vertices.clear();
+        blurRegions.clear();
+    }
     float text_width(std::string_view text, float scale) const noexcept;
     void box(Vec3 minimum, Vec3 size, Color color);
     void ring(Vec3 center, float radius, float thickness, Color color, bool vertical = true);

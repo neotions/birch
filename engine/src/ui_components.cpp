@@ -556,6 +556,11 @@ std::optional<ActivateAction> ActionBar::click(Viewport viewport, std::span<cons
     return {};
 }
 
+float ActionBar::side_clearance(Viewport viewport) const noexcept {
+    const auto layout = action_bar_layout(viewport, count_, 14.F);
+    return layout.w > 0.F ? layout.x - barBorder : viewport.width * .5F;
+}
+
 std::optional<float> ActionBar::top(Viewport viewport, float bottomInset) const noexcept {
     const auto layout = action_bar_layout(viewport, count_, bottomInset);
     if (layout.w <= 0.F)
@@ -564,12 +569,14 @@ std::optional<float> ActionBar::top(Viewport viewport, float bottomInset) const 
 }
 
 void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSlotView> slots,
-                     float bottomInset) const {
+                     float bottomInset, bool glass) const {
     const auto layout = action_bar_layout(viewport, count_, bottomInset);
     if (layout.w == 0.F)
         return;
     const float width = layout.w * static_cast<float>(count_) + barGap * static_cast<float>(count_ - 1U);
-    hud_card(draw, layout.x - barBorder, layout.y - barBorder, width + 2.F * barBorder, layout.h + 2.F * barBorder);
+    const auto card = glass ? glass_card : hud_card;
+    card(draw, layout.x - barBorder, layout.y - barBorder, width + 2.F * barBorder,
+         layout.h + 2.F * barBorder);
     for (std::size_t i = 0; i < count_; ++i) {
         const auto id=order_[i];
         const auto slot = id < slots.size() ? slots[id] : ActionSlotView{};
@@ -577,15 +584,22 @@ void ActionBar::draw(DrawList &draw, Viewport viewport, std::span<const ActionSl
         if (id == selected_)
             hud_rounded_fill(draw, left - 1.F, layout.y - 1.F, layout.w + 2.F, layout.h + 2.F,
                              4.F, ui_neutral(.82F, .9F));
-        hud_rounded_fill(draw, left, layout.y, layout.w, layout.h, 3.F, slot.action ? panelAction : panelInset);
+        hud_rounded_fill(draw, left, layout.y, layout.w, layout.h, 3.F,
+                         glass ? ui_neutral(.92F, .16F) : slot.action ? panelAction : panelInset);
         if (slot.cooldownRemaining && std::isfinite(*slot.cooldownRemaining))
             draw.rect(left + 3.F, layout.y + layout.h - 3.F,
                 (layout.w - 6.F) * std::clamp(*slot.cooldownRemaining, 0.F, 1.F), 2.F, ui_neutral(.70F, .75F));
         if (slot.active)
             draw.rect(left + layout.w - 10.F, layout.y + 7.F, 4.F, 4.F, {.77F,.66F,.92F,1.F});
-        fitted(draw, left + 6.F, layout.y + 3.F, layout.w - 12.F, i<slots.size()?slots[i].keyLabel:slot.keyLabel, 1.70F,
-               id == selected_ ? ink : ui_neutral(.74F,1.F));
-        fitted(draw, left + 6.F, layout.y + 21.F, layout.w - 12.F, slot.name, 1.62F);
+        const Color text = glass && id == selected_ ? ui_neutral(.08F, 1.F) : ink;
+        const auto key = i < slots.size() ? slots[i].keyLabel : slot.keyLabel;
+        const auto label = [&](float y, std::string_view value, float size, Color color) {
+            if (glass && id != selected_)
+                fitted(draw, left + 6.F, y + .8F, layout.w - 12.F, value, size, ui_neutral(0, .8F));
+            fitted(draw, left + 6.F, y, layout.w - 12.F, value, size, color);
+        };
+        label(layout.y + 3.F, key, 1.70F, id == selected_ || glass ? text : ui_neutral(.74F, 1.F));
+        label(layout.y + 21.F, slot.name, 1.62F, text);
     }
 }
 

@@ -30,13 +30,72 @@ inline float bounded_fraction(float current, float maximum) {
 inline void hud_meter(DrawList &draw, float x, float y, float width, float height,
                       float fraction, Color track, Color fill, bool rounded);
 
+// A soft edge is drawn once, outside the face. A full second fill for
+// the border would change the opacity of the entire translucent panel.
+inline void soft_panel(DrawList &draw, float x, float y, float w, float h, float left, float right,
+                       Color face, Color edge, float feather) {
+    const Vec3 normal{0, 0, 1};
+    const DrawVertex center{{x + w * .5F, y + h * .5F, 0}, normal, face};
+    constexpr int steps = 6;
+    const auto point = [&](int i, float offset, Color color) {
+        const int corner = i / (steps + 1);
+        const float radius = corner < 2 ? right : left;
+        const float angle = (corner - 1.F + float(i % (steps + 1)) / steps) * 1.57079633F;
+        const float cx = corner < 2 ? x + w - radius : x + radius;
+        const float cy = corner == 1 || corner == 2 ? y + h - radius : y + radius;
+        return DrawVertex{
+            {cx + (radius + offset) * std::cos(angle), cy + (radius + offset) * std::sin(angle), 0},
+            normal,
+            color};
+    };
+    Color clear = edge;
+    clear.a = 0;
+    constexpr int count = 4 * (steps + 1);
+    auto inner = point(count - 1, -feather, face);
+    auto outer = point(count - 1, feather, clear);
+    for (int i = 0; i < count; ++i) {
+        const auto a = point(i, -feather, face), b = point(i, feather, clear);
+        draw.vertices.insert(draw.vertices.end(), {center, inner, a, inner, outer, b, inner, b, a});
+        if (edge != face) {
+            auto u = inner, v = a;
+            u.color = v.color = edge;
+            auto l = point((i + count - 1) % count, -3 * feather, clear);
+            auto r = point(i, -3 * feather, clear);
+            draw.vertices.insert(draw.vertices.end(), {u, outer, b, u, b, v, u, v, r, u, r, l});
+        }
+        inner = a;
+        outer = b;
+    }
+}
+
+inline void glass_card(DrawList &draw, float x, float y, float w, float h) {
+    draw.blurRegions.push_back({x, y, w, h, 7});
+    soft_panel(draw, x, y, w, h, 7, 7, ui_neutral(.065F, .30F), ui_neutral(1, .14F), .28F);
+}
+
+inline void segmented_meter(DrawList &draw, float x, float y, float width, float height,
+                            float fraction, int count, Color fill) {
+    if (count <= 0 || count > 256 || width <= 0 || height <= 0)
+        return;
+    const int active = int(std::round(bounded_fraction(fraction, 1.F) * count));
+    const float gap = std::min(1.05F, width / count * .3F);
+    const float pitch = (width + gap) / count, slot = pitch - gap;
+    const float end = std::min(height, slot) * .5F, inner = std::min(end, 1.F);
+    for (int i = 0; i < count; ++i) {
+        const auto color = i < active ? fill : ui_neutral(.64F, .48F);
+        soft_panel(draw, x + i * pitch, y, slot, height, i ? inner : end,
+                   i + 1 == count ? end : inner, color, color, std::min(.26F, inner * .5F));
+    }
+}
+
 // Value hierarchy can be reused by games without adopting a demo's palette.
 struct ValueStyle {
     DrawList::TextStyle face = DrawList::TextStyle::modern;
-    Color label{.79F,.79F,.79F,1.F}, value{.97F,.97F,.97F,1.F}, unit{.73F,.73F,.73F,1.F};
+    Color label{.79F, .79F, .79F, 1.F}, value{.97F, .97F, .97F, 1.F}, unit{.73F, .73F, .73F, 1.F};
     float label_scale{1.46F}, value_scale{2.16F}, unit_scale{1.42F};
     float scale{1.F}, bar_height{5.F};
-    bool rounded{};
+    bool rounded{}, shadow{};
+    int segments{};
 };
 
 inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::string_view label,
@@ -62,18 +121,26 @@ inline void draw_value_bar(DrawList &ui, float x, float y, float width, std::str
     const auto labelScale = std::min(style.label_scale,
         std::max(1.F, numberX - x - 5.F) / std::max(1.F, ui.text_width(label, 1.F)));
     const auto baseline = y + std::round(4.F * style.scale);
+    if (style.shadow) {
+        const auto shade = ui_neutral(0.F, .8F);
+        ui.text(x, baseline + .8F, std::string(label), labelScale, shade);
+        ui.text(numberX, y + .8F, std::string(primary), keyScale, shade);
+        ui.text(x + width - unitWidth, baseline + .8F, unit, unitScale, shade);
+    }
     ui.text(x, baseline, std::string(label), labelScale, style.label);
     ui.text(numberX, y, std::string(primary), keyScale, style.value);
     ui.text(x + width - unitWidth, baseline, unit, unitScale, style.unit);
     const auto barY = y + std::round(21.F * style.scale);
     const auto barHeight = std::round(style.bar_height * style.scale);
-    hud_meter(ui, x, barY, width, barHeight, bounded_fraction(current, maximum), panelInset,
-              fill, style.rounded);
+    const float fraction = bounded_fraction(current, maximum);
+    if (style.segments > 0 && style.segments <= 256)
+        segmented_meter(ui, x, barY, width, barHeight, fraction, style.segments, fill);
+    else
+        hud_meter(ui, x, barY, width, barHeight, fraction, panelInset, fill, style.rounded);
     ui.text_style = previous;
 }
 
-// Small fixed-size rounded polygons in the existing native UI pass. Browser
-// uses its own backdrop blur; this native fallback never samples scene pixels.
+// Small fixed-size rounded polygons in the existing native UI pass.
 inline void hud_rounded_fill(DrawList &ui, float x, float y, float w, float h, float radius,
                              Color color) {
     if (w <= 0 || h <= 0)

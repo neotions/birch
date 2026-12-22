@@ -199,11 +199,12 @@ class ActionBar {
     // Outer edge of the visible card. Other HUD elements can dock without
     // duplicating the slot, padding and minimum viewport calculations.
     [[nodiscard]] std::optional<float> top(Viewport viewport, float bottomInset = 14.F) const noexcept;
+    [[nodiscard]] float side_clearance(Viewport viewport) const noexcept;
     void move_selection(int step, Press press = {}, std::span<const ActionSlotView> slots = {});
     [[nodiscard]] std::optional<ActivateAction> click(Viewport viewport, std::span<const ActionSlotView> slots,
                                                        Vec3 pointer, float bottomInset = 14.F, Press press = {});
     void draw(DrawList &draw, Viewport viewport, std::span<const ActionSlotView> slots,
-              float bottomInset = 14.F) const;
+              float bottomInset = 14.F, bool glass = false) const;
     // The host resolves its binding to a zero-based slot and supplies focus.
     [[nodiscard]] std::optional<ActivateAction> activate(std::span<const ActionSlotView> slots,
                                                         std::size_t slot, Press press = {});

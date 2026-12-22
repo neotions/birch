@@ -290,7 +290,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                                     : host->world().mission().eden() ? Arena::Layout::edenRoam
                                                                      : Arena::Layout::roam;
                 if (!basin || basin->layout() != layout)
-                    basin = loading.finish(loading.prepare_map(layout), destination);
+                    basin =
+                        loading.finish(loading.prepare_map(layout),
+                                       layout == Arena::Layout::edenRoam ? "New Eden"
+                                       : layout == Arena::Layout::roam
+                                           ? "Downtown"
+                                           : DominationMatch::map_name(host->world().match().map));
             } else if ((request == Request::discord || request == Request::join) &&
                        (!basin || basin->domination() != menu.downtown)) {
                 // Do not spend a short-lived account ticket on the first map build.
@@ -298,7 +303,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                                     : menu.downtown                 ? Arena::Layout::mountain
                                     : menu.server.map == "New Eden" ? Arena::Layout::edenRoam
                                                                     : Arena::Layout::roam;
-                basin = loading.finish(loading.prepare_map(layout), destination);
+                basin =
+                    loading.finish(loading.prepare_map(layout),
+                                   layout == Arena::Layout::edenRoam ? "New Eden" : destination);
             }
 #ifdef _WIN32
             if (request == Request::discord) {
@@ -510,7 +517,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         camera.graphics = lab.resolve();
         scene.vertices.clear();
         translucent.vertices.clear();
-        ui.vertices.clear();
+        ui.clear_geometry();
         foreground.vertices.clear();
         auto prompts = controls.prompts(pilot.chassis);
         prompts.preview = menu.preview;
@@ -540,13 +547,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                             renderer.height(), menu.page == Screen::deploy || prompts.calling,
                             prompts);
         if (game.domination() && game.match().opening()) {
-            ui.vertices.clear();
+            ui.clear_geometry();
             if (flyover)
                 foreground.vertices.clear();
             draw_countdown(ui, game.match(), renderer.width(), renderer.height());
         }
         if (controls.menu.panel() && !prompts.calling) {
-            ui.vertices.clear();
+            ui.clear_geometry();
             controls.menu.draw(ui, renderer, prefs.current, game, prompts);
         } else if (!controls.paused() && (!game.domination() || game.match().live())) {
             controls.frames.add(static_cast<float>(elapsed * 1000));

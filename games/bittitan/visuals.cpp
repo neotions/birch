@@ -2661,6 +2661,45 @@ void city_radar(DrawList &d, const Arena &city, Vec3 feet, Vec3 right, Vec3 forw
     }
 }
 
+// Dock each group independently. Health stays six logical units above
+// the gear bar even when the side panels can fit beside it.
+struct CardGroup {
+    DrawList &draw;
+    size_t firstVertex = draw.vertices.size(), firstMask = draw.blurRegions.size();
+
+    void scale_from(float x, float y, float factor) const {
+        for (auto &v : std::span(draw.vertices).subspan(firstVertex)) {
+            v.position.x = x + (v.position.x - x) * factor;
+            v.position.y = y + (v.position.y - y) * factor;
+        }
+        for (auto &mask : std::span(draw.blurRegions).subspan(firstMask)) {
+            mask.x = x + (mask.x - x) * factor;
+            mask.y = y + (mask.y - y) * factor;
+            mask.w *= factor;
+            mask.h *= factor;
+            mask.radius *= factor;
+        }
+    }
+};
+
+void card_meter(DrawList &d, float x, float y, float width, std::string_view title,
+                std::string_view value, float current, float maximum, Color tint, int segments = 0,
+                float height = 5.F) {
+    birch::ui::draw_value_bar(d, x, y, width, title, value, current, maximum, tint,
+                              {.label = {.94F, .94F, .94F, 1},
+                               .unit = {.9F, .9F, .9F, 1},
+                               .bar_height = height,
+                               .rounded = true,
+                               .shadow = true,
+                               .segments = segments});
+}
+
+void card_caption(DrawList &d, float x, float y, std::string_view label, float scale,
+                  Color ink = paper) {
+    caption(d, x, y + .8F, label, scale, {0, 0, 0, .8F});
+    caption(d, x, y, label, scale, ink);
+}
+
 #include "air_hud.inc"
 
 void vitals(DrawList &d, const Player &p, float center, float top) {
@@ -2669,11 +2708,10 @@ void vitals(DrawList &d, const Player &p, float center, float top) {
     const float capacity = frame(p.chassis).shield;
     constexpr float width = 228.F, gap = 6.F;
     const auto card = [&](float x, std::string_view name, float current, float maximum, Color ink) {
-        birch::ui::hud_card(d, x, top, width, 44.F);
+        birch::ui::glass_card(d, x, top, width, 44.F);
         const auto value =
             std::to_string(int(std::ceil(current))) + "/" + std::to_string(int(maximum));
-        birch::ui::draw_value_bar(d, x + 9, top + 7, width - 18, name, value, current, maximum, ink,
-                                  {.bar_height = 8.F, .rounded = true});
+        card_meter(d, x + 9, top + 7, width - 18, name, value, current, maximum, ink, 0, 8.F);
     };
     card(center - (pilot ? width * .5F : width + gap * .5F), "Health",
          p.critical ? 0.F : p.armor - p.shields.charge,
@@ -2819,7 +2857,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         birch::ui::EntityBar{shieldInk}.draw(d, {w, h}, {anchor, name, charge, 0.F, capacity});
         return true;
     };
-    birch::ui::hud_card(d, margin, 44.F, 207, 50);
+    if (g.basin() || g.gauntlet())
+        birch::ui::glass_card(d, margin, 44.F, 207, 50);
 
     if (g.basin()) {
         if (g.domination()) {
@@ -2827,28 +2866,30 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             const auto label = seat.owns() ? (p.chassis == Chassis::pilot ? "Titan deployed"
                                               : is_aircraft(p.chassis)    ? "In flight"
                                                                           : "Hold F   Exit")
-                               : seat.can_call() ? "T   Titan ready  20/20"
-                                                 : "T   Titan   " + std::to_string(seat.meter) + " / 20";
-            caption(d, margin + 12, 50, label, 1.85F,
-                    team_color(DominationMatch::team(g.match().local)));
-            caption(d, margin + 12, 72, "L   Loadout", 1.43F, muted);
+                               : seat.can_call()
+                                   ? "T   Titan ready  20/20"
+                                   : "T   Titan   " + std::to_string(seat.meter) + " / 20";
+            card_caption(d, margin + 12, 50, label, 1.85F,
+                         team_color(DominationMatch::team(g.match().local)));
+            card_caption(d, margin + 12, 72, "L   Loadout", 1.43F, paper);
             const auto score = std::to_string(p.points) + " pts";
-            caption(d, margin + 195 - d.text_width(score, 1.6F), 70, score, 1.6F, paper);
+            card_caption(d, margin + 195 - d.text_width(score, 1.6F), 70, score, 1.6F, paper);
             d.rect(margin + 11, 87, 184 * seat.meter / 20.F, 5, teamBlue);
         } else {
-            caption(d, margin + 13, 51,
-                    g.mission().eden()   ? "New Eden"
-                    : g.mission().roam() ? "Downtown"
-                                         : Arena::district(p.feet),
-                    1.9F);
-            caption(d, margin + 13, 73,
-                    std::to_string(
-                        std::ranges::count_if(
-                            g.allies(), [](const auto &entry) { return !entry.second.parked; }) +
-                        1) +
-                        "/5   " + std::to_string(g.kills()) +
-                        (g.kills() == 1 ? " squad kill" : " squad kills"),
-                    1.65F, muted);
+            card_caption(d, margin + 13, 51,
+                         g.mission().eden()   ? "New Eden"
+                         : g.mission().roam() ? "Downtown"
+                                              : Arena::district(p.feet),
+                         1.9F);
+            card_caption(d, margin + 13, 73,
+                         std::to_string(std::ranges::count_if(g.allies(),
+                                                              [](const auto &entry) {
+                                                                  return !entry.second.parked;
+                                                              }) +
+                                        1) +
+                             "/5   " + std::to_string(g.kills()) +
+                             (g.kills() == 1 ? " squad kill" : " squad kills"),
+                         1.65F, paper);
         }
         constexpr Color cyan{.21F, .98F, .88F, 1};
         const Vec3 right{-std::cos(p.yaw), 0, -std::sin(p.yaw)};
@@ -2961,12 +3002,12 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         d.rect(margin + 76, 167, 2, 7, self);
     } else if (g.gauntlet()) {
         const auto &s = g.score();
-        caption(d, margin + 13, 51.F,
-                s.started < 0 ? "Skyhook / staging"
-                              : clock_time(s.raw) + " s     " + std::to_string(s.hits) + "/15",
-                2.1F);
-        caption(d, margin + 13, 73.F, s.best ? "Best " + clock_time(s.best) : "Pilot's Gauntlet",
-                1.6F, muted);
+        card_caption(d, margin + 13, 51.F,
+                     s.started < 0 ? "Skyhook / staging"
+                                   : clock_time(s.raw) + " s     " + std::to_string(s.hits) + "/15",
+                     2.1F);
+        card_caption(d, margin + 13, 73.F, s.best ? "Best " + clock_time(s.best) : "Pilot's Gauntlet",
+                1.6F, paper);
     }
     for (const auto &u : g.defenders())
         if (u.unit != Unit::rifleman)
@@ -2987,55 +3028,62 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         : p.chassis == Chassis::pilot ? keys.aim + "   Aim"
                                       : keys.run + "   Run    " + keys.aim + "   Zoom";
     const float sw = d.text_width(status, 1.52F) + 20.F;
-    birch::ui::hud_card(d, w - margin - sw, 44, sw, 25);
-    caption(d, w - margin - sw + 10, 50, status, 1.52F, muted);
+    birch::ui::glass_card(d, w - margin - sw, 44, sw, 25);
+    card_caption(d, w - margin - sw + 10, 50, status, 1.52F);
     const bool pilot = p.chassis == Chassis::pilot;
-    const float sideInset = pilot && w < 1170.F ? 53.F : 0.F;
+    const bool paired = pilot && g.domination();
+    const auto &kit = g.match().roster[g.match().local].current;
+    const size_t count = paired ? 3 : pilot ? pilotSlots : 5;
+    birch::ui::ActionBar bar(count);
+    constexpr float cardScale = 1.1F, ammoWidth = 214.F;
+    const float gearTop = bar.top({w, h}, margin).value_or(h - margin);
+    const CardGroup leftCards{d};
+    const bool aboveBar = bar.side_clearance({w, h}) < margin + ammoWidth * cardScale + 10.F;
+    const float sideInset = aboveBar ? h - margin - gearTop + 10.F : 0.F;
     const float foot = h - margin - 30 - sideInset;
-    birch::ui::hud_card(d, margin, foot, 197, 30);
+    birch::ui::glass_card(d, margin, foot, 197, 30);
     birch::ui::draw_icon(d, birch::ui::UiIcon::shield, margin + 9, foot + 6, 16);
-    caption(d, margin + 31, foot + 7, spec.name, 1.85F);
+    card_caption(d, margin + 31, foot + 7, spec.name, 1.85F);
     if (is_aircraft(p.chassis)) {
         const auto speed = std::lround(std::hypot(p.velocity.x, p.velocity.z));
-        caption(d, margin + 114, foot + 8, std::to_string(speed) + " m/s", 1.53F, muted);
+        card_caption(d, margin + 114, foot + 8, std::to_string(speed) + " m/s", 1.53F, muted);
     }
     if (!is_aircraft(p.chassis) && !g.gauntlet()) {
-        birch::ui::hud_card(d, margin, foot - 38, 197, 35);
-        birch::ui::draw_value_bar(
-            d, margin + 11, foot - 35, 175, pilot ? "Jump kit" : "Jets",
-            pilot && !g.domination() ? (p.jetFuel ? "Ready" : "Spent")
-                  : std::to_string(100 * p.jetFuel / Player::jetCapacity) + "%",
-            float(p.jetFuel), float(Player::jetCapacity), p.jetTicks ? signal[3] : accent);
+        birch::ui::glass_card(d, margin, foot - 38, 197, 35);
+        card_meter(d, margin + 11, foot - 35, 175, pilot ? "Jump kit" : "Jets",
+                   pilot && !g.domination()
+                       ? (p.jetFuel ? "Ready" : "Spent")
+                       : std::to_string(100 * p.jetFuel / Player::jetCapacity) + "%",
+                   float(p.jetFuel), float(Player::jetCapacity), p.jetTicks ? signal[3] : accent);
     }
     if (pilot) {
         const auto &hook = p.hook;
         const float top = foot - (g.gauntlet() ? 38.F : 76.F);
-        birch::ui::hud_card(d, margin, top, 197, 35);
-        const auto count = std::to_string(hook.charges()) + "/2";
-        const auto label = hook.active ? "Release " + count
-                           : hook.charges() ? count
+        birch::ui::glass_card(d, margin, top, 197, 35);
+        const auto charges = std::to_string(hook.charges()) + "/2";
+        const auto label = hook.active      ? "Release " + charges
+                           : hook.charges() ? charges
                                             : decimal_tenth(hook.cooldown - Hook::recharge);
-        birch::ui::draw_value_bar(d, margin + 11, top + 3, 175, keys.grapple + "   Grapple",
-                                  label, float(Hook::capacity - hook.cooldown),
-                                  float(Hook::capacity), {1.F, .73F, .05F, 1});
+        card_meter(d, margin + 11, top + 3, 175, keys.grapple + "   Grapple", label,
+                   float(Hook::capacity - hook.cooldown), float(Hook::capacity),
+                   {1.F, .73F, .05F, 1});
     }
     if (spec.lurchCharges) {
         const bool jet = p.chassis == Chassis::aircraft;
         const float top = foot - (jet ? 38.F : 76.F);
-        birch::ui::hud_card(d, margin, top, 197, 35);
+        birch::ui::glass_card(d, margin, top, 197, 35);
         const int ready = p.lurch.stamina / Lurch::charge;
         const auto value = std::to_string(ready) + "/" + std::to_string(spec.lurchCharges);
-        birch::ui::draw_value_bar(d, margin + 11, top + 3, 175,
-                                  jet ? keys.boom + "   Sonic boom" : keys.boost + "   Lurch",
-                                  value, float(p.lurch.stamina),
-                                  float(spec.lurchCharges * Lurch::charge),
-                                  p.lurch.active ? paper : signal[3]);
+        card_meter(d, margin + 11, top + 3, 175,
+                   jet ? keys.boom + "   Sonic boom" : keys.boost + "   Lurch", value,
+                   float(p.lurch.stamina), float(spec.lurchCharges * Lurch::charge),
+                   p.lurch.active ? paper : signal[3]);
         for (int i = 1; i < spec.lurchCharges; ++i)
             d.rect(margin + 10 + 175.F * i / spec.lurchCharges, top + 24, 3, 5, rubber);
     }
     if (p.chassis == Chassis::ion) {
         const float top = foot - 114.F;
-        birch::ui::hud_card(d, margin, top, 197, 35);
+        birch::ui::glass_card(d, margin, top, 197, 35);
         const int pct = 100 * p.ion.energy / IonKit::maxEnergy;
         const std::string value =
             p.ion.vortex && p.ion.vortexCount > 0
@@ -3044,17 +3092,17 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         const Color barTint = p.ion.vortex                          ? Color{.24F, .86F, 1.F, 1}
                               : p.ion.energy < IonKit::tripwireCost ? Color{1.F, .45F, .16F, 1}
                                                                     : signal[index(Chassis::ion)];
-        birch::ui::draw_value_bar(d, margin + 11, top + 3, 175, "Energy", value,
-                                  float(p.ion.energy), float(IonKit::maxEnergy), barTint);
-        d.rect(margin + 10 + 175.F * (float(IonKit::tripwireCost) / IonKit::maxEnergy), top + 24,
-               2, 5, rubber);
-        d.rect(margin + 10 + 175.F * (float(IonKit::laserCost) / IonKit::maxEnergy), top + 24, 2,
+        card_meter(d, margin + 11, top + 3, 175, "Energy", value, float(p.ion.energy),
+                   float(IonKit::maxEnergy), barTint);
+        d.rect(margin + 10 + 175.F * (float(IonKit::tripwireCost) / IonKit::maxEnergy), top + 24, 2,
                5, rubber);
+        d.rect(margin + 10 + 175.F * (float(IonKit::laserCost) / IonKit::maxEnergy), top + 24, 2, 5,
+               rubber);
     }
-    const bool paired = pilot && g.domination();
-    const auto &kit = g.match().roster[g.match().local].current;
-    const size_t count = paired ? 3 : pilot ? pilotSlots : 5;
-    birch::ui::ActionBar bar(count);
+    if (gunshipView)
+        gunship_defenses(d, p, keys, foot);
+    leftCards.scale_from(margin, foot + 30.F, cardScale);
+
     std::array<birch::ui::ActionSlotView, pilotSlots> slots{};
     const std::string launcher = keys.slots[5] + "  Rocket";
     const std::string charge = keys.slots[chargeRifleSlot] + "  Charge";
@@ -3120,45 +3168,47 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                            ? pilot_gun(p.equipTicks ? p.previousWeapon : p.selected).sight
                            : PilotSight::none;
     if (sight != PilotSight::scope)
-        bar.draw(d, {w, h}, {slots.data(), count}, margin);
+        bar.draw(d, {w, h}, {slots.data(), count}, margin, true);
     if (!pilot && p.chassis != Chassis::aircraft)
         core_meter(d, {w, h}, bar, p, g.tick());
-    const auto bottom = sight == PilotSight::scope ? h - margin : bar.top({w, h}, margin).value_or(h - margin);
+    const auto bottom = sight == PilotSight::scope ? h - margin : gearTop;
+    const CardGroup centerCards{d};
     vitals(d, p, w * .5F, bottom - 50.F);
-    const float ammoX = w - margin - 214, ammoTop = h - margin - 64 - sideInset;
-    birch::ui::hud_card(d, ammoX, ammoTop, 214, 64);
+    centerCards.scale_from(w * .5F, bottom - 6.F, cardScale);
+    const CardGroup rightCards{d};
+    const float ammoX = w - margin - ammoWidth, ammoTop = h - margin - 64 - sideInset;
+    birch::ui::glass_card(d, ammoX, ammoTop, ammoWidth, 64);
     if (gunshipView) {
-        gunship_panel(d, p, keys, ammoTop, ammoX, foot);
+        gunship_panel(d, p, keys, ammoTop, ammoX);
     } else {
         if (pilot && p.selected == chargeRifleSlot && !p.reloadTicks && !p.equipTicks) {
-            const auto label = p.cooldown[0] ? "Cooling"
+            const auto label = p.cooldown[0]  ? "Cooling"
                                : p.beamCharge ? "Charging"
                                               : "Hold " + keys.fire;
-            caption(d, ammoX + 11, ammoTop + 7, label, 1.85F,
-                    blend(pilot_gun(p.selected).shot.color, paper, .42F));
+            card_caption(d, ammoX + 11, ammoTop + 7, label, 1.85F,
+                         blend(pilot_gun(p.selected).shot.color, paper, .42F));
         } else if (keys.details)
-            caption(d, ammoX + 11, ammoTop + 7,
-                    pilot ? pilot_gun(p.selected).shot.name : spec.weapons[0].name, 1.85F);
+            card_caption(d, ammoX + 11, ammoTop + 7,
+                         pilot ? pilot_gun(p.selected).shot.name : spec.weapons[0].name, 1.85F);
         else
-            caption(d, ammoX + 11, ammoTop + 7, "Ammunition", 1.85F);
+            card_caption(d, ammoX + 11, ammoTop + 7, "Ammunition", 1.85F);
         if (p.infinite_belt() || p.ion_core_active()) {
             const float maxCore =
                 float(p.chassis == Chassis::ion ? IonKit::coreTotal : AresKit::coreDuration);
-            birch::ui::draw_value_bar(d, ammoX + 11, ammoTop + 29, 192, spec.coreName,
-                                      decimal_tenth(p.coreTicks), float(p.coreTicks), maxCore,
-                                      accent);
+            card_meter(d, ammoX + 11, ammoTop + 29, 192, spec.coreName, decimal_tenth(p.coreTicks),
+                       float(p.coreTicks), maxCore, accent);
         } else if (p.reloadTicks) {
             const float duration = static_cast<float>(g.reload_duration());
-            birch::ui::draw_value_bar(d, ammoX + 11, ammoTop + 29, 192, "Reload",
-                                      decimal_tenth(p.reloadTicks), duration - p.reloadTicks,
-                                      duration, accent);
+            card_meter(d, ammoX + 11, ammoTop + 29, 192, "Reload", decimal_tenth(p.reloadTicks),
+                       duration - p.reloadTicks, duration, accent);
         } else {
-            birch::ui::draw_value_bar(d, ammoX + 11, ammoTop + 29, 192, keys.reload + "   Reload",
-                                      std::to_string(p.ammo) + "/" + std::to_string(g.magazine()),
-                                      static_cast<float>(p.ammo), static_cast<float>(g.magazine()),
-                                      accent);
+            card_meter(d, ammoX + 11, ammoTop + 29, 192, keys.reload + "   Reload",
+                       std::to_string(p.ammo) + "/" + std::to_string(g.magazine()),
+                       static_cast<float>(p.ammo), static_cast<float>(g.magazine()), accent,
+                       g.magazine());
         }
     }
+    rightCards.scale_from(w - margin, ammoTop + 64.F, cardScale);
     air_cues(d, w, h, g, keys, view);
     const float cx = w * .5F, cy = h * .5F;
     const auto mark = [&](float x, float y, float width, float height) {
@@ -3201,8 +3251,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         if (!g.domination()) {
             const auto score = "Score   " + std::to_string(p.points);
             const float scoreW = d.text_width(score, 1.75F) + 20;
-            birch::ui::hud_card(d, w - margin - scoreW, 73, scoreW, 26);
-            caption(d, w - margin - scoreW + 10, 78, score, 1.75F, paper);
+            birch::ui::glass_card(d, w - margin - scoreW, 73, scoreW, 26);
+            card_caption(d, w - margin - scoreW + 10, 78, score, 1.75F);
         }
         draw_awards(d, cx, cy, hudScale, g);
     }
@@ -3931,7 +3981,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     }
     if (width <= 0 || height <= 0)
         return casters;
-    const auto begin = ui.vertices.size();
+    const CardGroup hudLayer{ui};
     const auto oldFace = ui.text_style;
     ui.text_style = DrawList::TextStyle::modern;
     const float scale =
@@ -3955,8 +4005,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             damage_arcs(ui, w, h, p, game.tick() + p.defeatTicks, camera);
     } else
         hud(ui, w, h, scale, game, keys, camera);
-    for (auto i = begin; i < ui.vertices.size(); ++i)
-        ui.vertices[i].position *= scale;
+    hudLayer.scale_from(0, 0, scale);
     ui.text_style = oldFace;
     return casters;
 }

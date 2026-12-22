@@ -143,6 +143,18 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
            0);
     if (capabilities.filtersSupported) {
         camera.graphics = {};
+        ui.blurRegions = {{0, 0, 28, 28, 5}, {136, 55, 35, 26, 4}};
+        const auto glass = frame("graphics-glass");
+        require(renderer.graphics_status().filterPasses == 4,
+                "multiple cards share one filter chain");
+        require(pixel(glass.get(), 143, 65)[0] < pixel(current.get(), 143, 65)[0],
+                "card backdrop diffuses the emitter");
+        expect(glass.get(), 135, 65, pixel(current.get(), 135, 65), "outside card stays sharp", 0);
+        protected_pixels(current.get(), glass.get());
+        ui.blurRegions.clear();
+        const auto plain = frame("graphics-plain");
+        require(renderer.graphics_status().filterPasses == 0, "no masks skip backdrop work");
+        same(current.get(), plain.get(), "no residual blur after closing cards");
         camera.graphics.bloom = 1.F;
         auto bloomed = frame("graphics-bloom");
         require(renderer.graphics_status().filterPasses == 4,

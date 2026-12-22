@@ -939,7 +939,8 @@ struct Renderer::Impl {
     void filter_pass(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, SDL_GPUTexture *source,
                      SDL_GPUGraphicsPipeline *pipeline, std::array<float, 4> settings, bool load,
                      SDL_GPUTexture *depthSource = nullptr,
-                     SDL_GPUSampler *depthSampler = nullptr) {
+                     SDL_GPUSampler *depthSampler = nullptr,
+                     std::span<const DrawList::BlurRegion> regions = {}) {
         SDL_GPUColorTargetInfo info{};
         info.texture = target;
         info.load_op = load ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
@@ -952,7 +953,34 @@ struct Renderer::Impl {
                                                       {depthSource, depthSampler}};
         SDL_BindGPUFragmentSamplers(pass, 0, bindings, depthSource ? 2U : 1U);
         SDL_PushGPUFragmentUniformData(cmd, 0, settings.data(), sizeof(settings));
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        if (regions.empty()) {
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        } else {
+            // Scissor the same filtered scene under every card. Three bands
+            // keep the softened image inside the rounded silhouette.
+            for (const auto &region : regions) {
+                const auto clip = [](float value, int limit) {
+                    return int(std::round(std::clamp(value, 0.F, float(limit))));
+                };
+                const auto band = [&](float top, float bottom, float inset) {
+                    const int x = clip(region.x + inset, w), y = clip(top, h);
+                    const SDL_Rect rect{x, y, clip(region.x + region.w - inset, w) - x,
+                                        clip(bottom, h) - y};
+                    if (rect.w > 0 && rect.h > 0) {
+                        SDL_SetGPUScissor(pass, &rect);
+                        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+                    }
+                };
+                if (!(region.w > 0 && region.h > 0 && region.radius >= 0) ||
+                    !std::isfinite(region.x + region.y + region.w + region.h + region.radius))
+                    continue;
+                const float r = std::min({region.radius, region.w * .5F, region.h * .5F});
+                const float bottom = region.y + region.h;
+                band(region.y, region.y + r * .5F, r);
+                band(region.y + r * .5F, bottom - r * .5F, r * .15F);
+                band(bottom - r * .5F, bottom, r);
+            }
+        }
         SDL_EndGPURenderPass(pass);
         ++graphicsStatus.filterPasses;
     }
@@ -1671,8 +1699,10 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.depthInitFailed = false;
         i.depthSizeFailed = {};
     }
-    if (profile.bloom > 0.F || profile.softBlend > 0.F || profile.distanceBlur > 0.F) {
+    bool blurUi = !ui.blurRegions.empty() && !ui.vertices.empty();
+    if (blurUi || profile.bloom > 0.F || profile.softBlend > 0.F || profile.distanceBlur > 0.F) {
         if (!i.graphicsStatus.filtersSupported || !i.prepare_filters(sw, sh)) {
+            blurUi = false;
             profile.bloom = profile.softBlend = profile.distanceBlur = 0.F;
             i.graphicsStatus.failure = "Color filter resources unavailable";
         }
@@ -1973,6 +2003,11 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             b.filter=SDL_GPU_FILTER_LINEAR;
             SDL_BlitGPUTexture(cmd,&b);
         }
+    }
+    if (blurUi) {
+        i.run_filter(cmd, false);
+        i.filter_pass(cmd, i.color, i.filters->half.get(), i.filters->soft.get(),
+                      {2, 1, 0, 0}, true, nullptr, nullptr, ui.blurRegions);
     }
     if (!ui.vertices.empty()) {
         // Draw UI after resolving so text and the crosshair stay pixel-sharp.

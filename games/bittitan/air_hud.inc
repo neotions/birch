@@ -185,18 +185,17 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
     }
 }
 
-void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float ammoTop, float x,
-                   float top) {
+void gunship_defenses(DrawList &d, const Player &p, const Prompts &keys, float top) {
     const float left = 14;
-    birch::ui::hud_card(d, left, top - 76, 197, 73);
+    birch::ui::glass_card(d, left, top - 76, 197, 73);
     const int active = p.thermalTicks;
     const auto status = active              ? decimal_tenth(active)
                         : p.thermalCooldown ? decimal_tenth(p.thermalCooldown)
                                             : "Ready";
-    birch::ui::draw_value_bar(d, left + 11, top - 71, 175, keys.thermal + "   Thermal", status,
-                              active ? float(active) : 1500.F - p.thermalCooldown,
-                              active ? 600.F : 1500.F, active ? signal[0] : paper);
-    caption(d, left + 11, top - 33, keys.flare + "   Flares", 1.61F);
+    card_meter(d, left + 11, top - 71, 175, keys.thermal + "   Thermal", status,
+               active ? float(active) : 1500.F - p.thermalCooldown, active ? 600.F : 1500.F,
+               active ? signal[0] : paper);
+    card_caption(d, left + 11, top - 33, keys.flare + "   Flares", 1.61F);
     for (int slot = 0; slot < 2; ++slot) {
         const float progress =
             std::clamp(2.F - float(p.flareDebt) / Player::flareRecharge - slot, 0.F, 1.F);
@@ -207,24 +206,25 @@ void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float ammo
                    step < progress * 16 ? signal[5] : iron);
         }
     }
-    top = ammoTop;
+}
+
+void gunship_panel(DrawList &d, const Player &p, const Prompts &keys, float top, float x) {
     const auto selected = p.selected;
-    caption(d, x + 11, top + 7, gunship_gun(selected).name, 1.85F);
-    caption(d, x + 139, top + 8, keys.aim + "  " + std::to_string(gunshipZoom.at(selected)) + "x",
-            1.62F, muted);
+    card_caption(d, x + 11, top + 7, gunship_gun(selected).name, 1.85F);
+    card_caption(d, x + 139, top + 8,
+                 keys.aim + "  " + std::to_string(gunshipZoom.at(selected)) + "x", 1.62F, muted);
     if (selected == 0)
-        birch::ui::draw_value_bar(d, x + 11, top + 29, 192, p.cooldown[0] > 6 ? "Cooling" : "Heat",
-                                  std::to_string(100 * p.heat / 240) + "%", float(p.heat), 240.F,
-                                  signal[2]);
+        card_meter(d, x + 11, top + 29, 192, p.cooldown[0] > 6 ? "Cooling" : "Heat",
+                   std::to_string(100 * p.heat / 240) + "%", float(p.heat), 240.F, signal[2]);
     else if (selected == 1)
-        birch::ui::draw_value_bar(d, x + 11, top + 29, 192, p.hammerReload ? "Reload" : "Magazine",
-                                  p.hammerReload ? decimal_tenth(p.hammerReload)
-                                                 : std::to_string(p.hammerAmmo) + "/12",
-                                  p.hammerReload ? 120.F - p.hammerReload : float(p.hammerAmmo),
-                                  p.hammerReload ? 120.F : 12.F, signal[5]);
+        card_meter(d, x + 11, top + 29, 192, p.hammerReload ? "Reload" : "Magazine",
+                   p.hammerReload ? decimal_tenth(p.hammerReload)
+                                  : std::to_string(p.hammerAmmo) + "/12",
+                   p.hammerReload ? 120.F - p.hammerReload : float(p.hammerAmmo),
+                   p.hammerReload ? 120.F : 12.F, signal[5], p.hammerReload ? 0 : 12);
     else
-        birch::ui::draw_value_bar(d, x + 11, top + 29, 192, "Reload",
-                                  p.colossusCooldown ? decimal_tenth(p.colossusCooldown) : "Ready",
-                                  float(Player::colossusCycle - p.colossusCooldown),
-                                  float(Player::colossusCycle), signal[3]);
+        card_meter(d, x + 11, top + 29, 192, "Reload",
+                   p.colossusCooldown ? decimal_tenth(p.colossusCooldown) : "Ready",
+                   float(Player::colossusCycle - p.colossusCooldown), float(Player::colossusCycle),
+                   signal[3]);
 }

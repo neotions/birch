@@ -70,7 +70,7 @@ struct Captures {
         draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
                   renderer.height(), selecting);
         if (survey) {
-            ui.vertices.clear();
+            ui.clear_geometry();
             foreground.vertices.clear();
         }
         present(renderer, game, camera, scene, translucent, ui, foreground);
@@ -391,7 +391,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
             birch::DrawList scene, alpha, ui, gun;
             const auto shadows = draw_game(local.view, cam, scene, alpha, ui, gun, renderer.width(),
                                            renderer.height());
-            ui.vertices.clear();
+            ui.clear_geometry();
             if (flying)
                 gun.vertices.clear();
             draw_countdown(ui, m, renderer.width(), renderer.height());
@@ -409,7 +409,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         birch::DrawList scene, alpha, ui, gun;
         const auto shadows = draw_game(local.view, cam, scene, alpha, ui, gun, renderer.width(),
                                        renderer.height());
-        ui.vertices.clear();
+        ui.clear_geometry();
         loadout.draw(ui, renderer, local.view, {});
         present(renderer, local.view, cam, scene, alpha, ui, gun, false, shadows);
         renderer.capture(out / (prefix + "loadout-spawn.bmp"));
@@ -502,7 +502,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
                               renderer.height(), false, {});
         if (j) {
             gun.vertices.clear();
-            ui.vertices.clear();
+            ui.clear_geometry();
         }
         present(renderer, game, camera, scene, alpha, ui, gun, false, span);
         renderer.capture(out / ("day-" + std::to_string(j) + ".bmp"));
@@ -613,6 +613,23 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         RoundPanel(m, renderer).draw(results, renderer, 0, false);
         renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, results);
         renderer.capture(out / "gallery-06.bmp");
+        for (const auto *map : {"Firing Range", "Pilot's Gauntlet", "New Eden"}) {
+            draw_loading_screen(renderer, map, "Uploading terrain", .73F);
+            renderer.capture(out / ("loading-" + std::string(map) + ".bmp"));
+        }
+        // Exercise every results backdrop with the same final standings.
+        for (auto map : {DominationMatch::Map::downtown, DominationMatch::Map::mountain,
+                         DominationMatch::Map::eden}) {
+            auto finished = m;
+            finished.map = map;
+            finished.online = false;
+            finished.remaining = 0;
+            results.clear_geometry();
+            RoundPanel(finished, renderer).draw(results, renderer, 1, false);
+            renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, results);
+            renderer.capture(out /
+                             ("results-" + std::string(DominationMatch::map_name(map)) + ".bmp"));
+        }
     }
     Arena mountain(Arena::Layout::mountain);
     upload_arena(renderer, mountain);
@@ -691,7 +708,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
                               renderer.height(), false, {});
         if (j) {
             gun.vertices.clear();
-            ui.vertices.clear();
+            ui.clear_geometry();
         }
         present(renderer, mountainGame, camera, scene, alpha, ui, gun, false, span);
         renderer.capture(out / ("mountain-" + std::to_string(j) + ".bmp"));
@@ -789,7 +806,7 @@ void profile_map(birch::Renderer &renderer, std::string_view name) {
         const auto start = SDL_GetTicksNS();
         scene.vertices.clear();
         translucent.vertices.clear();
-        ui.vertices.clear();
+        ui.clear_geometry();
         foreground.vertices.clear();
         auto span = draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
                               renderer.height(), false);
