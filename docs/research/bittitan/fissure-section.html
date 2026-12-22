@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fissure · Bit Titans map study</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --background: light-dark(#f8fafb, #101920);
+      --foreground: light-dark(#172835, #eef5f9);
+      --muted-foreground: light-dark(#405762, #b8c9cf);
+      --blue: light-dark(#0270be, #79c6ff);
+      --green: light-dark(#217757, #63bf9e);
+      --red: light-dark(#9b263c, #fb8196);
+      --viz-series-1: var(--blue);
+      --viz-series-2: light-dark(#bd5107, #ff9945);
+    }
+    body { margin:0; background:var(--background); color:var(--foreground); font:15px/1.5 system-ui,sans-serif }
+    main { max-width:840px; margin:4vh auto; padding:0 16px }
+    h1 { margin:0; font-size:clamp(24px,4vw,36px); letter-spacing:.04em }
+    p { margin:4px 0 20px; color:var(--muted-foreground) }
+    .viz-row,.viz-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px }
+    .viz-controls { gap:6px }
+    .btn { font:inherit; font-size:14px; color:inherit; background:transparent; border:1px solid var(--muted-foreground); border-radius:6px; padding:9px 12px; cursor:pointer }
+    .btn[aria-pressed=true] { background:var(--foreground); color:var(--background); border-color:var(--foreground) }
+    .text-small { font-size:13px }
+    footer { margin-top:20px; color:var(--muted-foreground); font-size:13px }
+    #fissure-cut { --paper:var(--background); --ink:var(--foreground); --edge:color-mix(in srgb,var(--ink) 50%,var(--paper)); --slate:color-mix(in srgb,var(--ink) 21%,var(--paper)); --ice:color-mix(in srgb,var(--blue) 10%,var(--paper)); --wet:color-mix(in srgb,var(--blue) 38%,var(--paper)); --grove:color-mix(in srgb,var(--green) 55%,var(--ink)); --cable:var(--viz-series-1); --rail:var(--viz-series-2); }
+    #fissure-cut svg { display:block; width:100%; overflow:hidden }
+    #fissure-cut text { font-family:inherit; fill:var(--ink); font-size:13px; font-weight:500 }
+    #fissure-cut .height { font:12px ui-monospace,monospace; fill:var(--muted-foreground) }
+    #fissure-cut .key { display:inline-flex; align-items:center; gap:7px }
+    #fissure-cut .sample { width:23px; height:0; border-top:3px solid var(--cable) }
+    #fissure-cut .sample.second { border-top:3px dashed var(--rail) }
+    #fissure-cut .sample.grove { border-color:var(--grove) }
+    #fissure-cut .sample.runoff { border-color:var(--wet) }
+  </style>
+</head>
+<body>
+<main>
+  <h1>FISSURE</h1>
+  <p>Bit Titans · 12v12 Domination · Chilean Patagonia</p>
+  <div id="fissure-cut">
+  <div class="viz-controls" role="group" aria-label="Fissure section">
+    <button type="button" class="btn" data-layer="routes" aria-pressed="true">Titan routes</button>
+    <button type="button" class="btn" data-layer="dive" aria-pressed="false">Pilot dive</button>
+    <button type="button" class="btn" data-layer="habitat" aria-pressed="false">Habitats</button>
+  </div>
+  <svg role="img" aria-label="Proposed section of Fissure"></svg>
+  <div class="viz-row text-small" aria-live="polite" id="fissure-key"></div>
+  </div>
+  <footer>Design study · Elevations above sea level · Horizontal distances compressed · Dive times estimated</footer>
+</main>
+<script>
+(() => {
+  const root=document.getElementById('fissure-cut');
+  const svg=root.querySelector('svg'), legend=root.querySelector('#fissure-key');
+  const buttons=[...root.querySelectorAll('button')];
+  const layers={
+    routes:['Covered inclines','Open cages','Cross section from the water. The west and east teams start at 408 m. Covered inclines connect both sides to Crown and Tide Dock. Two cage lines also serve the falls and the ship.'],
+    dive:['Run to C · ~5.25 s','Sprint to D · ~7.43 s','Side section. A normal run from the snow lip lands on the bridge. A sprint carries the pilot past the deck to a dock apron beyond the ship. Times are estimates.'],
+    habitat:['Sheltered growth','Glacial runoff','The snowfield drains over the folded rock wall, past sheltered bands of southern beech, a stream and the intertidal red algae at the shoreline.']
+  };
+  let layer='routes';
+  function draw() {
+    const w=Math.round(svg.getBoundingClientRect().width);
+    if(w<1)return;
+    const small=w<510, tiny=w<380, g=small?45:58, L=w-g-4, x=f=>g+L*f;
+    const top=74, step=small?77:87, y=i=>top+i*step, sea=y(4)+5, H=sea+36;
+    const mid=x(.5), base='var(--paper)', ink='var(--ink)', rock='var(--slate)', edge='var(--edge)', ice='var(--ice)', wet='var(--wet)', green='var(--grove)', a='var(--cable)', b='var(--rail)';
+    const color=(c,t,amount)=>'color-mix(in srgb,'+c+' '+amount+'%,'+t+')';
+    const light=color(ink,base,8), shade=color(ink,base,32), pale=color(ink,base,14);
+    const r=(u,v,l,h,f,s='none',d=1)=>'<rect x="'+u+'" y="'+v+'" width="'+l+'" height="'+h+'" fill="'+f+'" stroke="'+s+'" stroke-width="'+d+'"/>';
+    const path=(coords,f='none',s='none',d=1,dash='')=>'<path d="'+coords+'" fill="'+f+'" stroke="'+s+'" stroke-width="'+d+'" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="'+dash+'"/>';
+    const line=(p,q,u,v,s,d=1,dash='')=>path('M'+p+' '+q+'L'+u+' '+v,'none',s,d,dash);
+    const poly=(points,c,s='none',d=1)=>path('M'+points.map(p=>p.join(' ')).join('L')+'Z',c,s,d);
+    const circle=(u,v,t,c)=>'<circle cx="'+u+'" cy="'+v+'" r="'+t+'" fill="'+c+'"/>';
+    let scene='',labels='';
+    const label=(u,v,t,back=true,anchor='middle')=>{
+      const size=(small?12:13), tw=t.length*size*.55+8;
+      if(back) labels+=r(u-(anchor==='middle'?tw/2:4),v-10,tw,19,base);
+      labels+='<text x="'+u+'" y="'+(v+4)+'" text-anchor="'+anchor+'" style="font-size:'+size+'px">'+t+'</text>';
+    };
+    const levels=layer==='habitat'?[808,608,408,208,0]:[808,608,408,208,8];
+    for(let n=0;n<5;n++){
+      const yy=n===4&&layer==='habitat'?sea:y(n);
+      labels+='<text class="height" x="'+(g-7)+'" y="'+(yy+4)+'" text-anchor="end">'+levels[n]+' m</text>';
+    }
+    const snow=(p,q,s)=>{
+      scene+=poly([[p-s,q],[p-s*.62,q-21],[p-s*.38,q-14],[p,q-46],[p+s*.22,q-31],[p+s*.33,q-34],[p+s,q]],ice);
+      scene+=poly([[p-s*.42,q-13],[p,q-46],[p+s*.22,q-31],[p+s*.33,q-34],[p+s*.68,q-15],[p+s*.15,q-23],[p+s*.07,q-17],[p-s*.08,q-28]],base);
+      scene+=poly([[p,q-46],[p+s*.22,q-31],[p+s*.33,q-34],[p+s,q],[p+s*.16,q-9]],color(ink,ice,12));
+    };
+    scene+=r(g,top-17,L,sea-top+17,color(ice,base,32));
+    snow(x(.24),top+7,L*.23); snow(x(.67),top+3,L*.31); snow(x(.84),top+13,L*.16);
+    function grove(p,v,s) {
+      scene+=path('M'+p+' '+v+'l'+(-s*.15)+' '+(-s*.9)+'m'+s*.06+' '+s*.47+'l'+s*.45+' '+(-s*.37),'none',green,1.4);
+      for(const [i,j,h] of [[-.43,-.73,.35],[.12,-.93,.36],[.4,-.8,.27],[-.19,-1.07,.28]]){
+        scene+=poly([[p+(i-h)*s,v+j*s],[p+(i-h*.73)*s,v+(j-h*.85)*s],[p+i*s,v+(j-h)*s],[p+(i+h)*s,v+(j-h*.61)*s],[p+(i+h)*s,v+(j+h*.39)*s],[p+i*s,v+(j+h*.62)*s]],color(green,base,66+Math.round(18*i)),green,.35);
+      }
+    }
+    function outcrop(side,profile){
+      const u=f=>x(side?1-f:f);
+      const pts=profile.map(([p,v])=>[u(p),v]);
+      scene+=poly([[u(0),pts[0][1]],...pts,[u(0),sea]],pale);
+      for(let j=1;j<pts.length;j++){
+        const [p,v]=pts[j-1],[q,t]=pts[j];
+        scene+=poly([[p,v],[q,t],[u(.04+(j%3)*.033),Math.min(sea,(t+v)/2+22)]],j%2?rock:light);
+      }
+      for(let k=1;k<=3;k++){
+        const band=profile.map(([p,v],j)=>[u(p*(.34+k*.145)),Math.min(sea,v+Math.sin(j*.73)*6)]);
+        scene+=path('M'+band.map(p=>p.join(' ')).join('L'),'none',shade,.65);
+      }
+    }
+    function truss(l,t,span,h){
+      scene+=r(l,t,span,h,base,edge,.9);
+      const count=Math.max(3,Math.round(span/14)), pitch=span/count;
+      for(let k=0;k<count;k++)scene+=path('M'+(l+k*pitch)+' '+t+'l'+pitch/2+' '+h+'l'+pitch/2+' '+(-h),'none',edge,1);
+      scene+=r(l,t-2,span,3,edge)+r(l,t+h-1,span,2,shade);
+    }
+    function stand(u,v,length,n,h,slope){
+      const points=[], trees=[];
+      for(let j=0;j<n;j++){
+        const f=(j+.22*Math.cos(j*37))/(n-1);
+        const xx=u+length*f,yy=v+slope*f+Math.sin(j*.67)*2.1+Math.sin(j*.31)*2.8;
+        points.push([xx,yy]);
+        if(Math.sin(5.8*j)<.85)trees.push([xx,yy,h*(.45+.55*Math.abs(Math.cos(j*11.73)))]);
+      }
+      scene+=poly([...points,[u+length*.8,v+slope+9],[u+length*.41,v+slope*.41+6],[u,v+11]],color(green,rock,37));
+      for(const point of trees)grove(...point);
+    }
+    function hut(p,t,s,h) {
+      scene+=r(p-s/2,t-h,s,h,light,edge)+r(p-s/2-2,t-h-2,s+4,3,edge)+r(p-s*.25,t-h*.63,s*.5,h*.63,shade);
+      for(let j=1;j<5;j++)scene+=r(p-s/2+j*s/5-1,t-h+2,2,2,ink);
+    }
+    function dish(p,t,s) {
+      scene+='<g transform="translate('+p+' '+t+') scale('+s+')">'+poly([[-10,0],[-4,-18],[4,-18],[10,0]],shade,edge)+
+      path('M-22 -41Q-18 -4 18 -21Z',base,edge,1.6)+path('M-22 -41L-9 -46L18 -21M-9 -46L-10 -22M-22 -41Q-8 -16 18 -21','none',edge)+circle(-9,-46,2,ink)+'</g>';
+    }
+    function ship(p,t,len) {
+      scene+='<g transform="translate('+p+' '+t+') scale('+len/180+')">'+
+        path('M-87 -10H-52L-41 -17H-6L6 -10H42L53 -6L90 0L69 8H38L29 12H-63L-82 6Z',base,edge,1.5)+
+        path('M-88 -3H-43L-37 1H56L80 2L65 7H32L28 10H-61L-83 5Z',shade)+
+        path('M-35 -17V-23H-16L-11 -16M-30 -23V-32M-60 -10V-17','none',edge,2)+
+        path('M-71 -11V16H58V-6','none',edge,3)+r(-86,-6,14,5,ink)+r(-33,-12,19,3,edge)+'</g>';
+    }
+    function water() {
+      scene+=r(g,sea,L,H-sea-3,ice)+line(g,sea,w-4,sea,wet,1.5);
+      for(let j=0;j<30;j++){
+        const p=x(.01+((j*37)%90)/100);
+        scene+=r(p,sea+4+j*13%25,(.01+.02*(1+Math.sin(j)))*L,1,wet);
+      }
+    }
+    if(layer==='routes'){
+      for(const s of [0,1]){
+        outcrop(s,[[.18,top+3],[.29,y(.42)],[.245,y(.79)],[.21,y(1.01)],[.226,y(1.37)],[.193,y(1.62)],[.25,y(2.2)],[.25,y(2.79)],[.16,y(3.12)],[.21,y(3.5)],[.12,y(3.8)],[.245,sea]]);
+        stand(x(s?.991:.009),y(3.84),L*(s?-.14:.14),small?9:16,small?9:14,-14);
+        stand(x(s?.989:.011),y(3.46),L*(s?-.10:.10),small?6:12,small?5:7,7);
+      }
+      for(const k of [0,4]) scene+=r(x(.2),y(k),L*.6,10,rock,edge);
+      dish(mid+L*.084,top,small?.63:.83);
+      hut(x(.264),top,L*.07,14);hut(x(.73),top,L*.06,12);
+      scene+=r(x(.305),y(1),L*.39,5,rock,edge);
+      for(let j=0;j<4;j++)scene+=path('M'+(x(.27)+j*2)+' '+y(.39)+'q-7 12 -7 23L'+(x(.267)+j*2)+' '+y(1.98),'none',wet,1.3);
+      for(const p of [.414,.589])scene+=line(x(p),y(2)+6,x(p),y(3)+5,edge,1);
+      truss(x(.09),y(2),L*.82,13);
+      for(const f of [.165,.835])hut(x(f),y(2)-1,L*.1,20);
+      for(const f of [.441,.564])hut(x(f),y(2)-1,L*.049,10);
+      for(const f of [.315,.685])hut(x(f),y(4),L*.103,20);
+      water();
+      for(const s of [0,1]){
+        const u=f=>x(s?1-f:f), p=u(.318);
+        for(const k of [0,4]){
+          const q=u(.115), v=u(.36);
+          scene+=line(q,y(2),v,y(k),base,6)+line(q,y(2),v,y(k),a,3);
+          const xx=q*.49+v*.51, yy=y(2)*.49+y(k)*.51;
+          scene+=r(xx-6,yy-4,12,8,base,a,2);
+        }
+        scene+=line(p,y(0),p,y(4),base,5)+line(p,y(0),p,y(4),b,3,'6 5');
+        for(let k=0;k<5;k++)scene+=r(p-3,y(k)-3,6,6,base,b,1.6);
+        scene+=line(p,y(3),mid,y(3),edge,1);
+      }
+      ship(mid,y(3),Math.min(157,L*.31));
+      label(mid,top-53,'B · Crown');label(mid,y(1)-17,'Falls gallery');
+      label(mid,y(2)-29,tiny?'C · Bridge':'C · Crosshead');
+      label(mid,y(3)+29,'Petrel');label(mid,y(4)-20,'D · Tide Dock');
+      label(x(.147),y(2)-37,tiny?'A':'A · Intake');label(x(.853),y(2)-37,tiny?'E':'E · Dispatch');
+      label(x(.125),y(2)+33,'Earth');label(x(.875),y(2)+33,'Mars');
+    } else if(layer==='dive'){
+      const z=m=>x((m+103)/212), alt=h=>y((808-h)/200);
+      outcrop(0,[[.296,top],[.26,y(.23)],[.19,y(.77)],[.2,y(1.24)],[.15,y(2)],[.12,y(2.6)],[.17,y(3.5)],[.18,sea]]);
+      scene+=r(z(-103),top,z(-28)-z(-103),6,edge);
+      dish(z(-83),top,.78);label(z(-57),top-22,'B · Crown');
+      truss(z(-18),y(2),z(18)-z(-18),15);
+      scene+=line(z(-50),y(2)+3,z(-50),y(3),edge)+line(z(-70),y(2)+3,z(-70),y(3),edge);
+      scene+=r(z(-75),y(2),z(-18)-z(-75),4,shade);
+      ship(z(-60),y(3),L*.29);
+      label(z(-60),y(3)+27,'Petrel');label(z(-50),y(2)-18,'C · Bridge');
+      scene+=r(z(40),y(4),z(101)-z(40),13,rock,edge);
+      hut(z(85),y(4),L*.09,22);
+      label(z(77),y(4)-39,tiny?'D · Dock':'D · Tide Dock');
+      water();
+      for(const [speed,dist,c,style] of [[6.85,400,a,''],[10.72025,800,b,'6 5']]){
+        const t=Math.sqrt(2*dist/29), end=z(-28+speed*t);
+        const d='M'+z(-28)+' '+top+'Q'+z(-28+speed*t*.5)+' '+top+' '+end+' '+alt(808-dist);
+        scene+=path(d,'none',base,5)+path(d,'none',c,2.8,style);
+        for(let j=1;j<t;j++)scene+=circle(z(-28+speed*j),alt(808-14.5*j*j),2.5,c);
+        scene+=circle(end,alt(808-dist),5,base)+circle(end,alt(808-dist),3.5,c);
+      }
+      label(z(61),y(.69),'1 s intervals');
+      label(z(62),sea+14,'Apron');
+    }else{
+      outcrop(0,[[.34,top],[.29,y(.28)],[.346,y(.52)],[.308,y(1.1)],[.321,y(1.6)],[.304,y(1.95)],[.336,y(2.28)],[.366,y(2.62)],[.42,y(2.82)],[.384,y(3.35)],[.49,sea]]);
+      scene+=poly([[g,top-6],[x(.1),top-20],[x(.22),top-5],[x(.32),top-7],[x(.34),top],[x(.23),top+7],[x(.15),top+1],[g,top+12]],ice,wet);
+      for(let j=0;j<5;j++){
+        scene+=path('M'+x(.2)+' '+(top+j)+'L'+x(.34)+' '+(top+6+j)+'L'+(x(.37)+j*2)+' '+y(1.91)+'L'+(x(.45)+j*2)+' '+y(2.88)+'L'+(x(.52)+j*2)+' '+sea,'none',wet,1.3);
+      }
+      stand(x(.015),y(2.24),L*.25,small?13:21,small?8:12,-19);
+      stand(x(.022),y(3.18),L*.34,small?17:27,small?16:25,-23);
+      stand(x(.012),y(3.56),L*.23,small?11:21,small?14:20,-14);
+      stand(x(.26),y(3.66),L*.12,small?7:11,small?9:16,-6);
+      for(let j=0;j<14;j++){
+        const p=x(.022+.033*j),v=sea-12+Math.sin(j*1.7)*3;
+        scene+=poly([[p,sea],[p-4,v],[p+L*.029,v-2],[p+L*.039,sea]],shade,edge);
+        scene+=path('M'+p+' '+(sea-7)+'l5 -2l3 6l3 -3','none',color('var(--red)',ink,75),2);
+      }
+      water();
+      const notes=[['Snowdrifts','Exposed stone'],['Falls gallery','Scoured folds'],['Intake','Stunted beech'],['Old moraine','Moss and ñirre'],['Tidal steps','Red algae']];
+      notes.forEach(([title,detail],k)=>{
+        const h=y(k)+(k===4?-17:0), tx=x(.56);
+        scene+=line(x([.27,.382,.27,.38,.42][k]),h,tx-8,h,edge,1);
+        label(tx,h-6,title,false,'start');label(tx,h+11,detail,false,'start');
+      });
+    }
+    svg.setAttribute('viewBox','0 0 '+w+' '+H);
+    svg.setAttribute('height',H);
+    svg.setAttribute('aria-label',layers[layer][2]);
+    svg.innerHTML=scene+labels;
+  }
+  function show(choice) {
+    layer=buttons.some(btn=>btn.dataset.layer===choice)?choice:'routes';
+    for(const button of buttons)button.setAttribute('aria-pressed',String(layer===button.dataset.layer));
+    const habitat=layer==='habitat';
+    legend.innerHTML='<span class="key"><span class="sample '+(habitat?'grove':'')+'"></span>'+layers[layer][0]+'</span><span class="key"><span class="sample '+(habitat?'runoff':'second')+'"></span>'+layers[layer][1]+'</span>';
+    draw();
+  }
+  for(const btn of buttons) btn.addEventListener('click',()=>show(btn.dataset.layer));
+  show('routes');
+  new ResizeObserver(draw).observe(root);
+})();
+</script>
+</body>
+</html>
