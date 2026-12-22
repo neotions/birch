@@ -22,6 +22,63 @@ void check_pilot_timing(Arena &arena) {
     if (!fresh.focus || fresh.fire)
         throw std::runtime_error("new target skipped reaction delay");
     std::cout << "PASS AI pilot reaction, burst, pause and reacquisition\n";
+
+    // At 10 m on the flat boulevard, a level throw hits the other pilot on its descent.
+    if (!arena.downtown())
+        return;
+    const auto check = [](bool ok, const char *what) {
+        if (!ok)
+            throw std::runtime_error(what);
+    };
+    constexpr float laneZ = Match::spacing;
+    sim.restart(Chassis::pilot);
+    sim.match_ = {};
+    sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+    sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
+    sim.tick_ = 11;
+    auto &thrower = sim.squad_.at(1);
+    const auto ammo = thrower.player.ammo;
+    sim.exchange(thrower);
+    sim.perform_attacks({.grenade = true});
+    sim.perform_attacks({.grenade = true});
+    sim.exchange(thrower);
+    check(sim.projectiles_.size() == 1 && thrower.player.ammo == ammo &&
+              thrower.player.cooldown[1] == pilotGrenade.cooldownTicks,
+          "grenade charge or weapon magazine");
+    const auto initial = sim.projectiles_.front().velocity.y;
+    sim.update_projectiles();
+    check(!sim.projectiles_.empty() && sim.projectiles_.front().velocity.y < initial,
+          "grenade did not arc");
+    for (int n = 0; n < 40 && !sim.projectiles_.empty(); ++n)
+        sim.update_projectiles();
+    const auto &target = sim.squad_.at(2).player;
+    check(sim.projectiles_.empty() && target.armor <= 0 &&
+              target.killWeapon == WeaponId::frag && thrower.player.armor == 100,
+          "grenade contact or kill attribution");
+    for (int n = 1; n < pilotGrenade.cooldownTicks; ++n)
+        sim.tick_abilities(thrower.player);
+    check(thrower.player.cooldown[1] == 1, "early grenade recharge");
+    sim.tick_abilities(thrower.player);
+    sim.exchange(thrower);
+    sim.perform_attacks({.grenade = true});
+    sim.exchange(thrower);
+    check(sim.projectiles_.size() == 1, "grenade did not recharge");
+
+    sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
+    const auto &victim = sim.squad_.at(2);
+    const auto point = victim.player.feet +
+                       Vec3{2.5F + frame(Chassis::pilot).radius,
+                            victim.motor->height() * .5F, 0};
+    sim.spawn_actor(3, Chassis::pilot, {-22, .12F, laneZ + 1});
+    sim.spawn_actor(4, Chassis::medium, {-22, .12F, laneZ - 3});
+    const auto armor = sim.squad_.at(4).player.armor;
+    sim.exchange(sim.squad_.at(1));
+    sim.splash(point, pilotGrenade);
+    sim.exchange(sim.squad_.at(1));
+    check(std::abs(sim.squad_.at(2).player.armor - 40.F) < .01F &&
+              sim.squad_.at(3).player.armor == 100 && sim.squad_.at(4).player.armor == armor,
+          "grenade falloff, ally or Titan damage");
+    std::cout << "PASS grenade arc, kill attribution, recharge, falloff and exclusions\n";
 }
 
 void check_grunt_lift(Arena &arena) {
@@ -55,11 +112,290 @@ void check_grunt_lift(Arena &arena) {
     std::cout << "PASS five grunts approach the lift and reach the garden ring\n";
 }
 
+void check_eden() {
+    const auto check = [](bool ok, const char *what) {
+        if (!ok)
+            throw std::runtime_error(what);
+    };
+    {
+        for (auto map : {Match::Map::downtown, Match::Map::eden}) {
+            auto roam = std::make_unique<BasinHost>(HarborTime::night, nullptr, false, map);
+            for (int id = 1; id <= 5; ++id) {
+                auto token = roam->issue_ticket(id, "Pilot" + std::to_string(id)).value();
+                BasinClient c(roam->arena_);
+                c.grant_ = roam->admit(token, {}).grant.value();
+                roam->step_game();
+                c.apply(roam->snapshot(c.grant_->session));
+                check(!c.view.domination() && c.view.match().map == map &&
+                          c.view.harborTime == HarborTime::night && c.view.match().local == id,
+                      "Roam admission map, pad or lighting");
+            }
+            check(!roam->issue_ticket(6, "Extra"), "Roam overbooked");
+        }
+        std::cout << "PASS both Roam maps, five admissions, night and capacity\n";
+    }
+    {
+        auto host =
+            std::make_unique<BasinHost>(HarborTime::day, nullptr, true, Match::Map::eden, true);
+        auto &world = host->game_;
+        auto &m = world.match_;
+        const auto admit = [&](BasinClient &c, int id) {
+            const auto token = host->issue_ticket(id, "Pilot" + std::to_string(id)).value();
+            c.grant_ = host->admit(token, {}).grant.value();
+            c.apply(host->snapshot(c.grant_->session));
+        };
+        BasinClient first(host->arena_);
+        admit(first, 1);
+        world.replace_seat(1, "Pilot1", Loadout{1, 5});
+        m.stage = Match::Stage::live;
+        check(m.edenPlaylist && !m.deathmatch && m.map == Match::Map::eden, "wrong opening mode");
+        for (int i = 0; i < 3; ++i)
+            m.flags[i].owner = 0;
+        m.score_tick();
+        world.grant_points(1, 2, 5);
+        m.score_tick();
+        check(m.score[0] == 6 && m.roster[1].points == 5, "kills affected Domination");
+        m.score[0] = 599;
+        m.score_tick();
+        const auto advance = [&](bool tdm) {
+            for (int i = 0; i < Match::lobbyTicks + Match::openingTicks; ++i)
+                host->step_game();
+            check(m.live() && m.deathmatch == tdm && !m.score[0] && !m.score[1] &&
+                      m.map == Match::Map::eden,
+                  "playlist rotation or reset");
+            first.apply(host->snapshot(first.grant_->session));
+            check(first.view.match().deathmatch == tdm, "mode replication");
+        };
+        advance(true);
+        BasinClient late(host->arena_);
+        admit(late, 2);
+        check(late.view.match().deathmatch, "late join mode");
+        world.grant_points(1, Match::parkedLast + 2, 1);
+        world.grant_points(1, Match::locustKill, 1);
+        world.grant_points(1, Match::hornetKill, 2);
+        world.grant_points(1, 2, 5);
+        world.grant_points(1, 4, 10);
+        check(m.score[0] == 19 && m.roster[1].meter == 19, "kill values or Titan meter");
+        world.grant_points(1, 4, 5);
+        check(m.score[0] == 24 && m.roster[1].meter == 20, "pilot bonus");
+        world.replace_seat(2, "Pilot2", Loadout{1, 5});
+        check(m.score[0] == 24, "seat replacement changed team score");
+        m.score = {599, 599};
+        world.grant_points(1, 2, 1);
+        world.grant_points(2, 1, 1);
+        m.score_tick();
+        check(m.live(), "simultaneous tie ended Deathmatch");
+        world.grant_points(2, 1, 10);
+        m.score_tick();
+        check(m.winner == 1 && m.score[1] == 610, "overtime win");
+        host->step_game();
+        for (auto *c : {&first, &late}) {
+            c->apply(host->snapshot(c->grant_->session));
+            check(c->view.match().winner == 1 && c->view.match().score == m.score,
+                  "results disagree");
+        }
+        advance(false);
+        for (float s : {-1.F, 1.F}) {
+            Vec3 a{s * 60, 3, 0}, b{s * 72, 3, 0};
+            check(!host->arena_.physics().raycast(a, b - a) && world.blocked_by_barrier(a, b, {}) &&
+                      world.blocked_by_barrier(b, a, {}) &&
+                      world.trace(a, b).status == birch::HitStatus::blocked &&
+                      world.trace(b, a).status == birch::HitStatus::blocked,
+                  "Garden curtain");
+        }
+        // Recreate a reinforcement directly under the sloped glass and the crown.
+        for (float x : {0.F, 18.84F, -18.84F})
+            world.spawn_actor(76, Chassis::pilot, {x, .12F, 1.93F});
+        Player caller;
+        caller.chassis = Chassis::heavy;
+        caller.feet = {78, .12F, 0};
+        const auto roof = world.strike_site(0, 0, &caller);
+        caller.feet = {0, .12F, 0};
+        const auto floor = world.strike_site(0, 0, &caller);
+        check(roof && roof->y > 49 && !eden::garden(*roof) && floor && floor->y < .2F &&
+                  eden::garden(*floor),
+              "Garden targeting");
+        check(eden::gravity({78, 0, 0}) == .8F && eden::gravity({0, 0, 0}) == 1 &&
+                  eden::gravity({34, -12, 0}) == 1,
+              "pressure gravity");
+        for (auto site : eden::buildings) {
+            Vec3 room{site.x, site.base, site.z};
+            if (site.use == eden::Use::power) {
+                check(eden::gravity(room) == .8F, "outdoor array pressure");
+                room = {93, -18, 304};
+            }
+            check(eden::gravity(room) == 1, "building gravity");
+        }
+        check(eden::gravity(m.flag_pos(4)) == .8F, "docking apron pressure");
+        check(eden::gravity({-68, 64.6F, -276}) == .8F && eden::gravity({-88, 65, -286}) == 1 &&
+                  eden::gravity({288, 47, 93}) == .8F && eden::gravity({288, 47, 65}) == 1 &&
+                  eden::gravity({-282, 49, -58}) == 1 && eden::gravity({-296, 49, -58}) == .8F,
+              "pressure against sloped roofs");
+        check(host->arena_.ground(236, 28) == 28 && host->arena_.ground(236, 87) == 28 &&
+                  host->arena_.ground(221, 23) < 27,
+              "transfer apron elevation");
+        // Hold the strike on its original side and sample the victim anew for each dose.
+        world.spawn_actor(2, Chassis::pilot, {64, .12F, 0});
+        auto &shooter = world.squad_.at(1);
+        auto &target = world.squad_.at(2).player;
+        world.exchange(shooter);
+        world.add_field(FieldKind::fallout, {69, .08F, 0});
+        world.exchange(shooter);
+        const auto field = world.effects_.back();
+        const auto armor = target.armor;
+        world.tick_ = field.start + 480;
+        world.apply_field(field, field.point, 50, 0, WeaponId::tacticalNuke);
+        world.tick_ += 60;
+        world.apply_field(field, field.point, 50, 5, WeaponId::tacticalNuke);
+        check(target.armor == armor, "blast or radiation passed the Garden curtain");
+        target.feet = {72, .12F, 0};
+        world.tick_ += 60;
+        world.apply_field(field, field.point, 50, 5, WeaponId::tacticalNuke);
+        check(target.armor < armor, "leaving the dome retained radiation immunity");
+        // Exercise the real pilot motor on every front approach, including the hillside stairs.
+        const auto cross = [&](Chassis kind, Vec3 from, Vec3 to, int ticks, int flag = -1) {
+            world.spawn_actor(1, kind, from);
+            auto &actor = world.squad_.at(1);
+            const auto direction = normalized(Vec3{to.x - from.x, 0, to.z - from.z});
+            actor.player.yaw = std::atan2(direction.x, -direction.z);
+            for (int i = 0; i < ticks; ++i) {
+                ++world.tick_;
+                // Follow the road markings on the curved bridge and perimeter roads.
+                auto ahead = actor.player.feet + direction * 7;
+                if (from.x < -90 && to.x < -90 && std::abs(from.x - to.x) > 145)
+                    ahead.z = from.z + eden::bridge_z(ahead.x);
+                if (std::abs(from.x) == 352 && std::abs(from.z - to.z) == 288)
+                    ahead.x = eden::flank_x(std::copysign(1.F, from.x), ahead.z);
+                if (flag >= 0)
+                    ahead = eden::route(actor.player.feet, flag, to);
+                auto tangent = ahead - actor.player.feet;
+                actor.player.yaw = std::atan2(tangent.x, -tangent.z);
+                world.exchange(actor);
+                world.advance_player({.forward = 1});
+                world.exchange(actor);
+                auto p = actor.player.feet;
+                if ((flag >= 0 ? std::hypot(to.x - p.x, to.z - p.z) < 7
+                               : dot(to - p, direction) <= 0) &&
+                    std::abs(to.y - p.y) < 1)
+                    return;
+            }
+            auto p = actor.player.feet;
+            std::cerr << "Route " << from.x << "," << from.z << " stopped at " << p.x << "," << p.y
+                      << "," << p.z << "\n";
+            check(false, "blocked route");
+        };
+        for (auto site : eden::buildings) {
+            float entry =
+                site.z + site.d / 2 + 5 + std::ceil(eden::stair_rise(site.use) / .25F) * .46F;
+            const float pavement = site.base - eden::stair_rise(site.use);
+            cross(Chassis::pilot, {site.x, pavement + .12F, entry}, {site.x, site.base, site.z},
+                  720);
+            cross(Chassis::pilot, {site.x, site.base + .12F, site.z}, {site.x, pavement, entry},
+                  720);
+        }
+        for (float s : {1.F, -1.F}) {
+            for (auto kind : {Chassis::pilot, Chassis::heavy})
+                cross(kind, {s * 75, .12F, 0}, {-s * 75, 0, 0}, 2900);
+            cross(Chassis::pilot, {40, eden::grade(40, 252 * s) + .12F, 252 * s},
+                  {40, eden::grade(40, -252 * s), -252 * s}, 8000);
+            cross(Chassis::heavy, {s * 254, 28.12F, 0}, {s * 100, 0, 0}, 3000);
+            for (float offset : {-8.F, 8.F})
+                cross(Chassis::pilot, {s * 100, .12F, offset}, {s * 254, 28, offset}, 3000);
+            cross(Chassis::pilot, {s * 352, 28.12F, 0},
+                  {s * 352, eden::grade(352, s * 288), s * 288}, 4800);
+        }
+        // Each site has its own approach and a distinct accessible upper route.
+        cross(Chassis::pilot, {-310, 28.12F, -65.8F}, {-310, 33, -78}, 500);
+        cross(Chassis::pilot, {-62, 48.12F, -282}, {-62, 54, -267}, 500);
+        cross(Chassis::pilot, {93, -17.88F, 313}, {93, -18, 295}, 500);
+        cross(Chassis::pilot, {81.6F, -17.88F, 295}, {81.6F, -12, 309}, 500);
+        cross(Chassis::pilot, {312, 28.12F, 57}, {312, 34, 42}, 500);
+        cross(Chassis::heavy, {352, 28.12F, 65}, m.flag_pos(4), 2400);
+        cross(Chassis::pilot, {-257, 28.12F, -46}, {-257, 38, -24}, 600);
+        cross(Chassis::pilot, {-130, 6.12F, -42}, {-130, 20, -71}, 660);
+        cross(Chassis::pilot, {-102, 24.12F, -127}, {-102, 34, -149}, 600);
+        cross(Chassis::pilot, {108, .12F, -67}, {108, 15, 30}, 1350);
+        cross(Chassis::pilot, {135, .12F, 27}, {135, 15, 58}, 700);
+        // Drive the same steering targets as the bots, including both
+        // turns between the shuttle apron and the central boulevard.
+        for (int k : {0, 4}) {
+            cross(Chassis::heavy, {0, .12F, 0}, m.flag_pos(k), 5600, k);
+            cross(Chassis::pilot, m.flag_pos(k) + Vec3{0, .12F, 0}, m.flag_pos(2), 5600, 2);
+        }
+        for (int k : {1, 3})
+            for (float side : {-1.F, 1.F})
+                cross(Chassis::pilot, {side * 352, 28.12F, 0}, m.flag_pos(k), 8500, k);
+        for (int k = 0; k < Match::flagCount; ++k) {
+            world.spawn_actor(1, Chassis::pilot, m.flag_pos(k) + Vec3{0, .12F, 0});
+            check(world.in_capture_ring(world.squad_.at(1).player, k), "capture at landmark");
+        }
+        cross(Chassis::pilot, {-87, 6.12F, -50}, {-87, 12, -65}, 480);
+        cross(Chassis::pilot, {-91, 6.12F, -76}, {-91, 24, -124}, 1200);
+        cross(Chassis::pilot, {-91, 24.12F, -124}, {-91, 6, -76}, 1200);
+        for (int i = 0; i < 8; ++i) {
+            Vec3 at{7.5F * i, 0, 5.F};
+            const auto glass = host->arena_.physics().raycast({at.x, 100, at.z}, {0, -100, 0});
+            check(glass && std::abs(eden::ceiling(at) - glass->position.y) < .04F &&
+                      !eden::garden(glass->position + Vec3{0, .08F, 0}) &&
+                      eden::garden(glass->position - Vec3{0, .4F, 0}),
+                  "Garden pressure does not follow the roof");
+        }
+        // Reproduce a reinforcement wave that used to choose a point
+        // underneath the docked shuttle's landing strut.
+        world.start_match();
+        m.flags[4].owner = 1;
+        m.flags[4].progress = -Match::full;
+        constexpr int relief = Match::parkedLast + 22;
+        world.squad_.at(relief).player.armor = 0;
+        world.packs_[5].rally = {211, 28, 61};
+        world.reinforce_packs();
+        const auto pad = world.squad_.at(relief).player.feet;
+        check(pad.x > 255 && pad.x < 280 && std::abs(pad.z - 65) < 6,
+              "terminal reinforcement aisle");
+        for (bool tdm : {false, true}) {
+            world.start_match();
+            world.replace_seat(1, {});
+            world.replace_seat(2, {});
+            m.stage = Match::Stage::live;
+            m.deathmatch = tdm;
+            bool center = false;
+            for (int k = 0; k < 120000 && !m.results(); ++k) {
+                try {
+                    world.step_domination();
+                } catch (const std::invalid_argument &) {
+                    const auto &p = world.player_;
+                    std::cerr << "Eden step " << k << " actor " << p.actor << " at " << p.feet.x
+                              << "," << p.feet.y << "," << p.feet.z << " velocity " << p.velocity.x
+                              << "," << p.velocity.y << "," << p.velocity.z << "\n";
+                    throw;
+                }
+                for (const auto &[id, slot] : world.squad_) {
+                    auto pos = slot.player.feet;
+                    check(std::isfinite(pos.x + pos.y + pos.z) && pos.y > -85,
+                          "invalid New Eden bot pose");
+                    if (!Match::parked(int(id)) && world.in_capture_ring(slot.player, 2))
+                        center = true;
+                }
+            }
+            std::cout << "New Eden " << m.mode_name() << " after " << m.elapsed / 60 << " seconds "
+                      << m.score[0] << "-" << m.score[1] << ", Garden visited " << center << "\n";
+            check(center && m.results() && m.winner >= 0 && m.score[m.winner] >= Match::target,
+                  "New Eden bot combat stalled");
+            if (tdm)
+                for (auto &f : m.flags)
+                    check(f.owner < 0 && !f.progress, "Deathmatch captured a flag");
+        }
+        std::cout << "PASS New Eden 24/7 Domination, Team Deathmatch, Domination, late join, tie, "
+                     "gates and targeting\n";
+    }
+}
+
 void check_domination() {
     const auto check = [](bool ok, const char *what) {
         if (!ok)
             throw std::runtime_error(what);
     };
+    check_eden();
     {
         // Exercise the dedicated ticket path without relying on a Discord service or wall time.
         BasinHost dedicated(HarborTime::day, {}, true);
@@ -162,7 +498,7 @@ void check_domination() {
         };
         check(malformed(0, 0) && malformed(28, 7) && malformed(29, 255),
               "bad protocol, stage or duration accepted");
-        for (int round = 0; round < 2; ++round) {
+        for (int round = 0; round < 3; ++round) {
             const auto map = m.map;
             const auto number = m.round;
             m.score = {Match::target, Match::target};
@@ -570,7 +906,7 @@ void check_domination() {
         }
         for (const auto [weapon, range] :
              {std::pair{0, 55}, {1, 35}, {2, 80}, {3, 55}, {4, 65}, {heavyARSlot, 55},
-              {lightARSlot, 55}}) {
+              {lightARSlot, 55}, {xm64Slot, 45}}) {
             duel(weapon, float(range + 1));
             check(!sim.bot_input(1).focus, "pilot acquired beyond primary range");
             duel(weapon, float(range - 1));
@@ -1190,6 +1526,17 @@ void check_domination() {
     for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
         g.step_domination();
     check(g.match_.live(), "replay opening timeout");
+    check(g.match_.map == Match::Map::eden && g.mission().eden(), "missing New Eden rotation");
+    clients[0]->set_arena(*g.arena_);
+    clients[0]->apply(host.snapshot(host.sessions_.begin()->second.id));
+    check(clients[0]->view.match().map == Match::Map::eden, "missing New Eden snapshot");
+    g.match_.score[0] = Match::target;
+    g.match_.score_tick();
+    g.squad_.at(1).input.restart = true;
+    g.step_domination();
+    for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
+        g.step_domination();
+    check(g.match_.live(), "New Eden replay timeout");
     check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
               g.match_.map == Match::Map::downtown && g.mission().downtown() &&
               g.harborTime == HarborTime::day,

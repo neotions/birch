@@ -66,8 +66,11 @@ func parseHost(args []string) (hostConfig, error) {
 
 func (p *party) requestTicket(ctx context.Context, mode, name string, open func(string) error) (string, error) {
 	prefix := ""
-	if mode == "domination" && !persistentCharacters && p.key == "server" {
+	if (mode == "domination" || mode == "eden") && !persistentCharacters && p.key == "server" {
 		prefix = "DOM "
+		if mode == "eden" {
+			prefix = "EDEN "
+		}
 		mode = "discord"
 	}
 	if (mode != "discord" && mode != "guest") || !validName(name) {
@@ -189,8 +192,12 @@ func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {
 	mode, rest, _ := strings.Cut(line, " ")
 	uri, name, _ := strings.Cut(rest, " ")
 	prefix := ""
-	if uri == "domination" && !persistentCharacters {
+	room := uri
+	if (uri == "domination" || uri == "eden") && !persistentCharacters {
 		prefix = "DOM "
+		if uri == "eden" {
+			prefix = "EDEN "
+		}
 		uri = "server"
 	}
 	var p party
@@ -200,7 +207,7 @@ func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {
 		}
 		mode = "discord"
 		if prefix != "" {
-			mode = "domination"
+			mode = room
 		}
 		p, err = multiplayerEndpoint(ctx)
 	} else {
@@ -241,7 +248,7 @@ func main() {
 		fmt.Println(gameVersion)
 		return
 	}
-	if (len(args) == 1 || len(args) == 2) && (args[0] == "status" || !persistentCharacters && args[0] == "domination-status") {
+	if (len(args) == 1 || len(args) == 2) && (args[0] == "status" || !persistentCharacters && (args[0] == "domination-status" || args[0] == "eden-status")) {
 		client := ""
 		if len(args) == 2 {
 			client = args[1]
@@ -250,7 +257,7 @@ func main() {
 				return
 			}
 		}
-		fmt.Println(serverStatus(ctx, client, args[0] == "domination-status"))
+		fmt.Println(serverStatus(ctx, client, args[0]))
 		return
 	}
 	if persistentCharacters && len(args) == 1 && args[0] == "presence" {
@@ -273,7 +280,7 @@ func main() {
 		fmt.Println(gameExecutable + "_accounts setup [--address HOST:PORT] [--profile-dir DIR] [--config FILE]")
 		fmt.Println(gameExecutable + "_accounts server [--headless | --headed] [--log] [--trace] [--profile-dir DIR] [--config FILE]")
 		if !persistentCharacters {
-			fmt.Println("Set Cinder Harbor lighting with server --time day|night|cycle. Default is day.")
+			fmt.Println("Choose Roam with server --map downtown|eden --time day|night|cycle. Defaults to Downtown by day.")
 		}
 		fmt.Println(gameExecutable + "_accounts monitor [--profile-dir DIR | --follow FILE] [--once] [--plain]")
 		fmt.Println("Headless by default. --log records changes. --trace writes one sample per second to runtime/trace.jsonl.")

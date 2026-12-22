@@ -20,7 +20,7 @@ struct ServerStatus {
     State state{State::checking};
     std::string endpoint{};
     std::size_t players{}, capacity{};
-    std::string version{};
+    std::string version{}, map{};
 
     [[nodiscard]] bool version_mismatch() const noexcept {
         return state == State::mismatch || state == State::helperMismatch;

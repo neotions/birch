@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-func TestDominationAndHarborShareTLS(t *testing.T) {
+func TestThreeRoomsShareTLS(t *testing.T) {
 	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")
 	if exe == "" {
 		t.Skip("Set BITTITAN_TEST_NATIVE_HOST to the Release host")
@@ -33,61 +33,68 @@ func TestDominationAndHarborShareTLS(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cfg := hostConfig{profileDir: t.TempDir(), serverKey: key, discordOnly: true}
-	room, closeRoom, err := startDomination(ctx, exe, cfg, party{key: "server"}, cancel)
+	cfg := hostConfig{profileDir: t.TempDir(), serverKey: key, discordOnly: true, roamMap: "eden"}
+	room, closeRoom, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, cancel, "--domination")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeRoom()
-	h := &accountHost{config: cfg, online: func() int32 { return 5 }, domination: room}
+	eden, closeEden, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, cancel, "--eden-playlist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeEden()
+	h := &accountHost{config: cfg, online: func() int32 { return 5 }, domination: room, eden: eden}
 	p := startParty(t, h)
 	settings := serverConfig{Address: p.address.String(), ClientID: defaultDiscordID, Fingerprint: rawURL.EncodeToString(p.pin[:])}
-	for _, dom := range []bool{false, true} {
-		want := "ONLINE " + settings.Address + " 5 5"
-		if dom {
+	for _, status := range []string{"status", "domination-status", "eden-status"} {
+		want := "ONLINE " + settings.Address + " 5 5 eden"
+		if status != "status" {
 			want = "ONLINE " + settings.Address + " 0 24"
 		}
-		if got := queryStatusFor(ctx, settings, t.TempDir(), gameVersion, dom); got != want {
+		if got := queryStatusFor(ctx, settings, t.TempDir(), gameVersion, status); got != want {
 			t.Fatalf("status %s, wanted %s", got, want)
 		}
 	}
 	// Emulate the verified account handoff. Grants must be bound to one world.
-	ticket, err := room.issue(discordTestUser, "Pilot")
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := strconv.ParseUint(ticket, 16, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	grant := room.access.issue()
-	if grant == "" || h.access.acquire(grant) != nil {
-		t.Fatal("incorrect grant routing")
-	}
-	c, err := p.dial(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(3 * time.Second))
-	fmt.Fprintf(c, "DOM PLAY %s\n", grant)
-	le := binary.LittleEndian
-	hello := le.AppendUint64([]byte{6, 0xb1, 1, 0, 10, 0, 11, 0}, token)
-	if _, err = c.Write(append(hello, 1, 0, 'X')); err != nil {
-		t.Fatal(err)
-	}
-	for _, kind := range []byte{12, 16} {
-		head := make([]byte, 8)
-		if _, err = io.ReadFull(c, head); err != nil || head[4] != kind {
-			t.Fatalf("missing game frame %d: %v", kind, err)
-		}
-		body := make([]byte, le.Uint16(head[6:]))
-		if _, err = io.ReadFull(c, body); err != nil {
+	for prefix, selected := range map[string]*accountHost{"DOM": room, "EDEN": eden} {
+		ticket, err := selected.issue(discordTestUser, "Pilot")
+		if err != nil {
 			t.Fatal(err)
 		}
-		// Snapshot revision, visit ID and public payload length precede the mode.
-		if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x425430) {
-			t.Fatal("wrong game mode")
+		token, err := strconv.ParseUint(ticket, 16, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant := selected.access.issue()
+		if grant == "" || h.access.acquire(grant) != nil || selected != room && room.access.acquire(grant) != nil || selected != eden && eden.access.acquire(grant) != nil {
+			t.Fatal("incorrect grant routing")
+		}
+		c, err := p.dial(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprintf(c, "%s PLAY %s\n", prefix, grant)
+		le := binary.LittleEndian
+		hello := le.AppendUint64([]byte{6, 0xb1, 1, 0, 10, 0, 11, 0}, token)
+		if _, err = c.Write(append(hello, 1, 0, 'X')); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []byte{12, 16} {
+			head := make([]byte, 8)
+			if _, err = io.ReadFull(c, head); err != nil || head[4] != kind {
+				t.Fatalf("missing game frame %d: %v", kind, err)
+			}
+			body := make([]byte, le.Uint16(head[6:]))
+			if _, err = io.ReadFull(c, body); err != nil {
+				t.Fatal(err)
+			}
+			// Snapshot revision, visit ID and public payload length precede the mode.
+			if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x42545A) {
+				t.Fatal("wrong game mode")
+			}
 		}
 	}
 }
@@ -304,7 +311,7 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 	}
 	// A deployment must target the entity granted in the first Harbor snapshot.
 	kind, snap := receive()
-	if kind != 16 || len(snap) < 30 || le.Uint32(snap[26:]) != 0x425428 {
+	if kind != 16 || len(snap) < 30 || le.Uint32(snap[26:]) != 0x425459 {
 		t.Fatal("missing named Harbor snapshot")
 	}
 	private := 26 + int(le.Uint16(snap[24:]))
@@ -326,7 +333,7 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 	}
 	input := le.AppendUint32(grant[16:40:40], 1)
 	input = le.AppendUint16(input, 52)
-	for _, word := range []uint32{0x425427, 0, 0, 0, 0, 0, 0, 6, 0} {
+	for _, word := range []uint32{0x425458, 0, 0, 0, 0, 0, 0, 6, 0} {
 		input = le.AppendUint32(input, word)
 	}
 	input = append(input, own[entity:entity+8]...)

@@ -77,12 +77,14 @@ void issue(BasinHost &host, std::string_view line) {
 
 // Poll anonymous pipes without ever waiting for a partially written request.
 // An orphaned child exits as soon as its parent's input pipe closes.
-int serve(bool runtime, bittitan::HarborTime time, bool domination) {
+int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, bool playlist) {
     const auto input = GetStdHandle(STD_INPUT_HANDLE);
     if (GetFileType(input) != FILE_TYPE_PIPE ||
         GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE)
         throw std::runtime_error("Start the server with bittitan_accounts.exe server.");
-    BasinHost host(time, runtime ? report_peer : nullptr, domination);
+    BasinHost host(time, runtime ? report_peer : nullptr, domination,
+                   eden ? std::optional{bittitan::DominationMatch::Map::eden} : std::nullopt,
+                   playlist);
     std::cout << "READY " << host.port() << std::endl;
     birch::net::HostTickPacer clock(120);
     std::string line;
@@ -146,6 +148,10 @@ int main(int argc, char **argv) {
             BasinHost::check_turns();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--eden-check") {
+            bittitan::check_eden();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--domination-check") {
             bittitan::check_domination();
             std::cout << "PASS Domination" << std::endl;
@@ -156,11 +162,15 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc >= 2 && std::string_view(argv[1]) == "--account-pipe") {
-            bool runtime = false, domination = false;
+            bool runtime = false, domination = false, eden = false, playlist = false;
             auto time = bittitan::HarborTime::day;
             for (int i = 2; i < argc; ++i) {
                 std::string_view option = argv[i];
-                if (option == "--domination")
+                if (option == "--new-eden")
+                    eden = true;
+                else if (option == "--eden-playlist")
+                    playlist = domination = true;
+                else if (option == "--domination")
                     domination = true;
                 else if (option == "--runtime-stats")
                     runtime = true;
@@ -169,7 +179,7 @@ int main(int argc, char **argv) {
                 else
                     return 2;
             }
-            return serve(runtime, time, domination);
+            return serve(runtime, time, domination, eden, playlist);
         }
         std::cerr << "Start the server with bittitan_accounts.exe server.\n";
         return 2;

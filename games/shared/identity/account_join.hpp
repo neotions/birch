@@ -304,8 +304,14 @@ class ServerStatusProbe {
         if (process_.active()) {
             std::string error;
             if (const auto line = process_.read_line(error)) {
-                if (const auto result = party_protocol::parse_status(*line, maxPlayers)) {
+                std::string_view status = *line;
+                std::string_view map;
+                if constexpr (requires { Game::read_map(status); })
+                    if (!alternate && status.starts_with("ONLINE "))
+                        map = Game::read_map(status);
+                if (const auto result = party_protocol::parse_status(status, maxPlayers)) {
                     status_ = *result;
+                    status_.map = map;
                     process_.stop();
                 } else {
                     offline();

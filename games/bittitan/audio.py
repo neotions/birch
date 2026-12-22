@@ -231,6 +231,22 @@ def pilot_shots(directory):
                     c.frames[i] *= .48 + .52 * math.exp(-max(0., i / RATE - at) / body)
             c.save(directory)
 
+    # XM64: a hollow pop, then a dry double clack in the gap before the next shot.
+    for suffix in ("", "-2", "-3"):
+        c = Clip("xm64" + suffix, .24)
+        pitch = c.rng.uniform(96, 105)
+        c.layer(0, .005, 2.55, noise=.73, attack=.0002)
+        c.layer(.002, .012, 3.2, noise=.29, attack=.0004)
+        c.layer(.003, .025, 1.85, pitch, 184)
+        c.layer(.004, .014, .82, pitch * 2.8, 115)
+        c.layer(.007, .019, 3.7, noise=.085)
+        at = c.rng.uniform(.027, .032)
+        mechanism(c, at, .84)
+        c.layer(at + .014, .005, .94, noise=.48, attack=.0002)
+        c.layer(at + .014, .006, .35, pitch * 6.2, 84)
+        c.layer(.046, .042, 1.1, noise=.047, attack=.009)
+        c.save(directory)
+
     # Light AR (Volt-inspired energy carbine): tight plasma crack + crisp chirp.
     for suffix in ("", "2", "3"):
         c = Clip("light-ar" + suffix, .16)

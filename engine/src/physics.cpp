@@ -685,6 +685,9 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         throw std::invalid_argument("motor tick duration must be finite and in (0, 1/30] seconds");
     if (!finite3(input.direction))
         throw std::invalid_argument("motor direction must be finite");
+    if (!(medium.gravity_scale > 0.F && medium.gravity_scale <= 10.F))
+        throw std::invalid_argument("Invalid motor gravity scale");
+    const float gravity = impl_->config.gravity * medium.gravity_scale;
     if (medium.slide_acceleration && !(std::abs(*medium.slide_acceleration) <= 100.F))
         throw std::invalid_argument("Invalid slide acceleration");
     auto &m = *impl_;
@@ -793,6 +796,7 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     float vertical = supported && !swimming ? 0.0F : v.GetY();
     const bool jumping = m.buffer_remaining > 0.0F && (supported || m.coyote_remaining > 0.0F);
     if (jumping) {
+        // Launch speed belongs to the character. Local gravity changes the subsequent arc.
         vertical = std::sqrt(2.0F * c.gravity * c.jump_height * medium.jump_height_multiplier);
         m.buffer_remaining = 0.0F;
         m.coyote_remaining = 0.0F;
@@ -803,12 +807,12 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         constexpr float maxWaterAcceleration = 12.F;
         // A bank kick starts above the swim speed limit. Use the same
         // gravity on both sides of the surface for its ballistic rise.
-        const float braking = medium.bank_reach > 0.F && vertical > 1.8F
-                                  ? c.gravity : maxWaterAcceleration;
+        const float braking =
+            medium.bank_reach > 0.F && vertical > 1.8F ? gravity : maxWaterAcceleration;
         vertical += std::clamp(*medium.vertical_target - vertical, -braking * dt,
                                maxWaterAcceleration * dt);
     } else {
-        vertical -= c.gravity * dt;
+        vertical -= gravity * dt;
     }
     m.character->SetLinearVelocity(horizontal + JPH::Vec3(0, vertical, 0));
     JPH::CharacterVirtual::ExtendedUpdateSettings settings;
@@ -828,7 +832,7 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
     // Avoid adding a second, instantaneous stair step during a bank exit.
     if (groundStep || (medium.bank_reach > 0.F && vertical > 0.F))
         settings.mWalkStairsStepUp = JPH::Vec3::sZero();
-    m.character->ExtendedUpdate(dt, JPH::Vec3(0, -c.gravity, 0), settings,
+    m.character->ExtendedUpdate(dt, JPH::Vec3(0, -gravity, 0), settings,
                                 m.world.system.GetDefaultBroadPhaseLayerFilter(character_layer),
                                 m.world.system.GetDefaultLayerFilter(character_layer), {}, {},
                                 m.world.allocator);
@@ -891,7 +895,7 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
         vertical >= -.5F && vertical <= 1.8F && !horizontal.IsNearZero()) {
         const float rise = m.bank_rise(position(), direction, medium.bank_reach, guard);
         if (rise > 0.F) {
-            vertical = std::sqrt(2.F * c.gravity * (rise + .09F));
+            vertical = std::sqrt(2.F * gravity * (rise + .09F));
             v.SetY(vertical);
             m.buffer_remaining = m.coyote_remaining = 0.F;
         }

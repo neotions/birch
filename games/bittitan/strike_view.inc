@@ -84,7 +84,7 @@ void strike_view(const Game &g, birch::CameraView &view, DrawList &ui, int width
             if (const auto at = project(field.point))
                 strike_footprint(ui, {at->x, at->y, 0}, focal / at->z, field.kind,
                                  g.tick() - field.start);
-    if (g.domination())
+    if (g.domination() && !g.match().deathmatch)
         for (int i = 0; i < DominationMatch::flagCount; ++i)
             if (const auto flag = project(g.match().flag_pos(i)))
                 flag_badge(ui, {flag->x, flag->y, 0}, i, g.match().flags[i], 13.F * scale);

@@ -5,17 +5,19 @@
 #include <charconv>
 
 namespace bittitan {
-inline constexpr std::array<SDL_Scancode, 12> pilotSlotKeys{
+inline constexpr std::array pilotSlotKeys{
     SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3,     SDL_SCANCODE_4,
     SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_7,     SDL_SCANCODE_8,
-    SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_MINUS, SDL_SCANCODE_EQUALS};
+    SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_MINUS, SDL_SCANCODE_EQUALS,
+    SDL_SCANCODE_LEFTBRACKET};
 
 class KeyBindings {
     static constexpr int previousSize = 19;
     static constexpr int airspaceSize = previousSize + 6;
     static constexpr int heavySize = airspaceSize + 2;
     static constexpr int pistolSize = heavySize + 1;
-    static constexpr int size = pistolSize + 3;
+    static constexpr int meleeSize = pistolSize + 3;
+    static constexpr int size = meleeSize + 1;
     using Map = birch::InputActions<SDL_Scancode, size>;
     using Action = Map::Action;
     Map bindings{std::array{Action{"Forward / throttle", SDL_SCANCODE_W},
@@ -28,7 +30,7 @@ class KeyBindings {
                             Action{"Slide / dash / boom / orbit", SDL_SCANCODE_C},
                             Action{"Dart / Goliath camera", SDL_SCANCODE_V},
                             Action{"Change deployment", SDL_SCANCODE_TAB},
-                            Action{"Retry Gauntlet", SDL_SCANCODE_G},
+                            Action{"Grenade / retry Gauntlet", SDL_SCANCODE_G},
                             Action{"Reload / redeploy", SDL_SCANCODE_R},
                             Action{"Grapple", SDL_SCANCODE_E},
                             Action{"Slot 1 / Ordinance / cycle gun", SDL_SCANCODE_1},
@@ -48,7 +50,8 @@ class KeyBindings {
                             Action{"Slot 10 / Pistol", SDL_SCANCODE_0},
                             Action{"Slot 11 / Light AR", SDL_SCANCODE_MINUS},
                             Action{"Slot 12 / Side Winder", SDL_SCANCODE_EQUALS},
-                            Action{"Melee", SDL_SCANCODE_B}}};
+                            Action{"Melee", SDL_SCANCODE_B},
+                            Action{"Slot 13 / XM64 Compact", SDL_SCANCODE_LEFTBRACKET}}};
     int focus{};
     bool listening{};
     SDL_Scancode conflict{};
@@ -94,7 +97,7 @@ class KeyBindings {
             // Keep the player's pre-airspace bindings, including old actions rebound
             // to a new default. Give the new action an unused key in that case.
             if (data.empty() && (i == previousSize || i == airspaceSize || i == heavySize ||
-                                 i == pistolSize || i == pistolSize + 1)) {
+                                 i == pistolSize || i == pistolSize + 1 || i == meleeSize)) {
                 for (int j = i; j < size; ++j) {
                     const auto used = [&](SDL_Scancode key) {
                         return std::find(keys.begin(), keys.begin() + j, key) != keys.begin() + j;
@@ -145,7 +148,7 @@ class KeyBindings {
         prompts.thermal = prompts.slots[1];
         prompts.flare = prompts.slots[4];
         prompts.camera = label(SDL_SCANCODE_V);
-        prompts.retry = label(SDL_SCANCODE_G);
+        prompts.retry = prompts.grenade = label(SDL_SCANCODE_G);
         prompts.run = label(SDL_SCANCODE_LSHIFT);
         prompts.deploy = label(SDL_SCANCODE_TAB);
         prompts.left = label(SDL_SCANCODE_A);

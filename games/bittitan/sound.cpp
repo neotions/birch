@@ -101,7 +101,10 @@ enum Cue : GameSoundId {
     ionShot2,
     ionShot3,
     laserCore,
-    dive
+    dive,
+    xm64,
+    xm64Second,
+    xm64Third
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -114,8 +117,9 @@ constexpr std::array names{
     "longbow2", "longbow3", "cab",      "cabHeavy", "chip",     "strike",  "sniper2", "sniper3",
     "shield-break", "heavy-ar", "heavy-ar2", "heavy-ar3", "discharge", "capacitor", "capacitor2",
     "capacitor3", "pistol", "pistol2", "pistol3", "geiger", "siren", "emp", "mortar", "napalm",
-    "light-ar", "light-ar2", "light-ar3", "ion", "ion2", "ion3", "laser-core", "dive"};
-static_assert(names.size() == dive && names.size() <= birch::kMaxGameSoundCues);
+    "light-ar", "light-ar2", "light-ar3", "ion", "ion2", "ion3", "laser-core", "dive",
+    "xm64", "xm64-2", "xm64-3"};
+static_assert(names.size() == xm64Third && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -144,6 +148,7 @@ constexpr std::array<ShotSound, pilotSlots> pilotShots{{
     {{pistol, pistol2, pistol3}, .96F},
     {{lightAr, lightAr2, lightAr3}, 1.F},
     {{rocket, rocket, rocket}, .42F},
+    {{xm64, xm64Second, xm64Third}, .98F},
 }};
 struct WalkerSound {
     ShotSound report;
@@ -812,7 +817,8 @@ bool Sound::check() {
                             .gameCue = shot.variants[i % shot.variants.size()]});
             mixer_.enqueue({.session = session_, .cue = i % 2 ? pilotHit : pilotKill,
                             .strength = pilotHitGain});
-            const int cadence = std::max(gun.cooldown_after(gun.magazine - i - 1), 5);
+            const int cadence = std::max(gun.cooldown_after(gun.magazine - i - 1),
+                                         gun.semiAuto ? 5 : 1);
             for (int t = 0; t < cadence; ++t) {
                 mixer_.render(tickPcm);
                 for (float sample : tickPcm)

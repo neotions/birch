@@ -37,10 +37,23 @@ void set_window_icon(SDL_Window *window) {
 }
 
 struct BasinAccounts {
+    static std::string_view read_map(std::string_view &status) {
+        for (auto suffix : {std::string_view{" eden"}, std::string_view{" downtown"}})
+            if (status.ends_with(suffix)) {
+                status.remove_suffix(suffix.size());
+                return suffix == " eden" ? "New Eden" : "Downtown";
+            }
+        status = {};
+        return {};
+    }
     static constexpr auto alternateStatus = L"domination-status";
     static constexpr auto alternateRoom = "domination";
     static constexpr auto helper = L"bittitan_accounts.exe";
     static constexpr auto version = BITTITAN_VERSION;
+};
+struct EdenAccounts : BasinAccounts {
+    static constexpr auto alternateStatus = L"eden-status";
+    static constexpr auto alternateRoom = "eden";
 };
 #endif
 } // namespace
@@ -80,6 +93,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     std::jthread worker;
 #ifdef _WIN32
     birch::identity::AccountJoin<BasinAccounts> account;
+    birch::identity::AccountJoin<EdenAccounts> edenAccount;
+    std::optional<birch::identity::ServerStatusProbe<EdenAccounts>> edenProbe;
     std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> probe;
     std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> downtownProbe;
     bool browserOpened{};
@@ -90,8 +105,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     unsigned preparedRound{};
     DominationMatch::Map preparedMap{};
     const auto layout_for = [](DominationMatch::Map map) {
-        return map == DominationMatch::Map::mountain ? Arena::Layout::mountain
-                                                     : Arena::Layout::downtown;
+        return map == DominationMatch::Map::eden       ? Arena::Layout::eden
+               : map == DominationMatch::Map::mountain ? Arena::Layout::mountain
+                                                       : Arena::Layout::downtown;
     };
     if (!invite.empty())
         menu.request = Request::join;
@@ -103,12 +119,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         invite.clear();
 #ifdef _WIN32
         account.stop();
+        edenAccount.stop();
         browserOpened = false;
 #endif
         signingIn = false;
         worker = std::jthread{};
         host.reset();
-        menu.online = menu.hosting = menu.downtown = false;
+        menu.online = menu.hosting = menu.edenPlaylist = menu.downtown = false;
         menu.preview = menu.submit = -1;
         controls.clear();
         controls.deployment = -1;
@@ -147,10 +164,14 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             menu.server = probe->poll(5, true);
             if (!downtownProbe)
                 downtownProbe.emplace();
+            if (!edenProbe)
+                edenProbe.emplace();
+            menu.edenServer = edenProbe->poll(DominationMatch::seats, true, true);
             menu.downtownServer = downtownProbe->poll(DominationMatch::seats, true, true);
         } else {
             probe.reset();
             downtownProbe.reset();
+            edenProbe.reset();
         }
 #endif
         menu.publicBytes = client ? client->publicBytes : 0;
@@ -254,26 +275,49 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 leave({});
                 continue;
             }
-            const auto destination = menu.downtown ? "Domination" : "City Roam";
-            // Do not spend a short-lived account ticket on the first map build.
-            if ((request == Request::discord || request == Request::host ||
-                 request == Request::join) &&
-                (!basin || basin->domination() != menu.downtown)) {
-                const auto layout = menu.downtown ? Arena::Layout::mountain : Arena::Layout::roam;
+            const auto destination = menu.edenPlaylist ? "New Eden 24/7"
+                                     : menu.downtown   ? "Domination"
+                                                       : "City Roam";
+            if (request == Request::host) {
+                host = loading.await(
+                    loading.prepare([address = menu.address, time = menu.launchTime,
+                                     domination = menu.downtown, map = menu.launchMap] {
+                        return std::make_unique<BasinHost>(address, 0, time, domination, map);
+                    }),
+                    destination, "Starting the local host");
+                // Use the host's draw before the worker starts, even with a cached arena.
+                const auto layout = menu.downtown ? layout_for(host->world().match().map)
+                                    : host->world().mission().eden() ? Arena::Layout::edenRoam
+                                                                     : Arena::Layout::roam;
+                if (!basin || basin->layout() != layout)
+                    basin = loading.finish(loading.prepare_map(layout), destination);
+            } else if ((request == Request::discord || request == Request::join) &&
+                       (!basin || basin->domination() != menu.downtown)) {
+                // Do not spend a short-lived account ticket on the first map build.
+                const auto layout = menu.edenPlaylist               ? Arena::Layout::eden
+                                    : menu.downtown                 ? Arena::Layout::mountain
+                                    : menu.server.map == "New Eden" ? Arena::Layout::edenRoam
+                                                                    : Arena::Layout::roam;
                 basin = loading.finish(loading.prepare_map(layout), destination);
             }
 #ifdef _WIN32
             if (request == Request::discord) {
                 std::string error;
-                if (!account.start(birch::identity::PartyLogin::discord,
-                                   birch::identity::configuredServer, menu.pilotName, error,
-                                   menu.downtown))
+                if (menu.edenPlaylist ? !edenAccount.start(birch::identity::PartyLogin::discord,
+                                                           birch::identity::configuredServer,
+                                                           menu.pilotName, error, true)
+                                      : !account.start(birch::identity::PartyLogin::discord,
+                                                       birch::identity::configuredServer,
+                                                       menu.pilotName, error, menu.downtown))
                     throw std::runtime_error(error);
                 signingIn = true;
             }
             if (signingIn) {
                 std::string url, ticket, error;
-                account.poll(url, ticket, error);
+                if (menu.edenPlaylist)
+                    edenAccount.poll(url, ticket, error);
+                else
+                    account.poll(url, ticket, error);
                 if (!error.empty())
                     throw std::runtime_error(error);
                 if (!url.empty()) {
@@ -302,12 +346,6 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                                   : "Clipboard unavailable.");
             if (request == Request::host || request == Request::join) {
                 if (request == Request::host) {
-                    host = loading.await(
-                        loading.prepare([address = menu.address, time = menu.launchTime,
-                                         domination = menu.downtown] {
-                            return std::make_unique<BasinHost>(address, 0, time, domination);
-                        }),
-                        destination, "Starting the local host");
                     invite = host->invite();
                     worker = std::jthread([server = host.get()](std::stop_token stop) {
                         try {
@@ -336,6 +374,17 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 const bool updated = client->poll();
                 // An admission can straddle rotation. Discard the staged map and
                 // re-evaluate the newest map without spending another sign-in ticket.
+                if (!menu.downtown && initial && client->ready()) {
+                    const bool eden = client->view.match().map == DominationMatch::Map::eden;
+                    if (eden != basin->eden()) {
+                        auto next =
+                            loading.finish(loading.prepare_map(eden ? Arena::Layout::edenRoam
+                                                                    : Arena::Layout::roam),
+                                           eden ? "New Eden" : "Downtown", [&] { client->poll(); });
+                        client->set_arena(*next);
+                        basin = std::move(next);
+                    }
+                }
                 while (menu.downtown && client->ready() &&
                        basin->layout() != layout_for(client->view.match().map)) {
                     const auto map = client->view.match().map;
@@ -370,17 +419,18 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     menu.online = true;
                     menu.hosting = bool(host) && !menu.downtown;
                     controls.clear();
-                    menu.kit = {};
-                    menu.open(menu.downtown && !in_round_panel(client->view) ? Screen::loadout
-                                                                             : Screen::play);
+                    if (menu.downtown && !in_round_panel(client->view))
+                        menu.edit_loadout(client->view.match());
+                    else
+                        menu.open(Screen::play);
                     SDL_SetWindowRelativeMouseMode(window, !menu.downtown);
                     sound.new_run();
                     continue;
                 }
                 if (updated && menu.downtown) {
                     const auto &m = game.match();
-                    if (m.results() && !upcoming.valid()) {
-                        preparedMap = DominationMatch::next_map(m.map);
+                    if (m.results() && !m.edenPlaylist && !upcoming.valid()) {
+                        preparedMap = m.upcoming_map();
                         preparedRound = m.round + 1;
                         upcoming = loading.prepare_map(layout_for(preparedMap));
                     }
@@ -392,7 +442,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                         if (m.results() || (m.opening() && m.roster[m.local].ready))
                             menu.open(Screen::play);
                         if (m.live() && !m.roster[m.local].ready && menu.page == Screen::play)
-                            menu.open(Screen::loadout);
+                            menu.edit_loadout(m);
                     }
                 }
                 if (menu.downtown)
@@ -473,9 +523,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             RoundPanel(game.match(), renderer)
                 .draw(ui, renderer, controls.roundFocus, controls.showRoster);
             if (controls.paused()) {
-                ui.rect(0, 0, float(renderer.width()), float(renderer.height()),
-                        {.015F, .033F, .05F, .85F});
-                menu.draw(ui, renderer, prefs.current);
+                if (menu.page != Screen::loadout)
+                    ui.rect(0, 0, float(renderer.width()), float(renderer.height()),
+                            {.015F, .033F, .05F, .85F});
+                menu.draw(ui, renderer, prefs.current, game, prompts);
             }
             renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
             SDL_Delay(5);
@@ -496,7 +547,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         }
         if (controls.menu.panel() && !prompts.calling) {
             ui.vertices.clear();
-            controls.menu.draw(ui, renderer, prefs.current);
+            controls.menu.draw(ui, renderer, prefs.current, game, prompts);
         } else if (!controls.paused() && (!game.domination() || game.match().live())) {
             controls.frames.add(static_cast<float>(elapsed * 1000));
             controls.speed.add(length(pilot.velocity));

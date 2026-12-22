@@ -137,7 +137,8 @@ void write_match(Writer &w, const Match &m, int local,
     w.word(m.elapsed);
     w.word(m.round);
     w.word(unsigned(m.stage) | unsigned(m.online) << 3 | unsigned(m.remaining) << 4);
-    w.word(unsigned(m.winner + 1) | (unsigned(m.map) << 2));
+    w.word(unsigned(m.winner + 1) |
+           (unsigned(m.map) << 2 | unsigned(m.edenPlaylist) << 4 | unsigned(m.deathmatch) << 5));
     for (auto score : m.score)
         w.word(score);
     for (auto &f : m.flags) {
@@ -226,12 +227,16 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         Reader::require(m.remaining && m.online);
     else
         Reader::require(!m.remaining || (m.results() && m.online));
-    const unsigned matchState = r.word(3u | ((Match::mapCount - 1u) << 2));
+    const unsigned matchState = r.word(63u);
     const int winnerCode = int(matchState & 3u);
     Reader::require(winnerCode <= 2);
     m.winner = winnerCode - 1;
     Reader::require(m.results() == (m.winner >= 0));
-    const unsigned mapIndex = matchState >> 2;
+    const unsigned mapIndex = (matchState >> 2) & 3;
+    m.edenPlaylist = (matchState & 16) != 0;
+    m.deathmatch = (matchState & 32) != 0;
+    Reader::require((!m.edenPlaylist || mapIndex == unsigned(Match::Map::eden)) &&
+                    (!m.deathmatch || m.edenPlaylist));
     Reader::require(mapIndex < Match::mapCount);
     m.map = static_cast<Match::Map>(mapIndex);
     for (auto &score : m.score)

@@ -129,7 +129,10 @@ void air_cues(DrawList &d, float w, float h, const Game &game, const Prompts &ke
             return;
     }
     Vec3 route = p.orbit ? p.orbitCenter : flight::district(p.flight.position);
-    const char *district = game.mission().roam()?"Downtown":route.x < 0 ? "Pier Park" : "Union Stadium";
+    const char *district = game.mission().eden()   ? "New Eden"
+                           : game.mission().roam() ? "Downtown"
+                           : route.x < 0           ? "Pier Park"
+                                                   : "Union Stadium";
     auto mode = p.thermalTicks ? "WHITE HOT" : p.nightVision ? "NIGHT" : "OPTICAL";
     if (!game.domination())
         caption_box(cx, 42, std::string(mode) + "    /    " + district, signal[5]);

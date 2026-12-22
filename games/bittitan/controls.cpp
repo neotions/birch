@@ -7,6 +7,8 @@
 #include <utility>
 
 namespace bittitan {
+static_assert(pilotSlotKeys.size() == pilotSlots &&
+              std::tuple_size_v<decltype(Prompts::slots)> == pilotSlots);
 const Prompts &Controls::prompts(Chassis chassis) {
     if (!usingPad || !pad)
         return menu.bindings.prompts;
@@ -16,7 +18,7 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.bob = menu.bindings.prompts.bob;
     labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y", "LS"};
     labels.slots = {"RB",    "Up",    "Right", "Down",  "Left", "RS",
-                    "RS x2", "RS x3", "RS x4", "RS x5", "RS x6"};
+                    "RS x2", "RS x3", "RS x4", "RS x5", "RS x6", "RS x7", "RS x8"};
     labels.deploy = "Back";
     labels.left = "LS";
     labels.right = "LS";
@@ -25,6 +27,7 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.gunCycle = "RB";
     labels.reload = pad->button_label(SDL_GAMEPAD_BUTTON_WEST, "X");
     labels.camera = pad->button_label(SDL_GAMEPAD_BUTTON_NORTH, "Y");
+    labels.grenade = labels.camera;
     labels.rise = pad->button_label(SDL_GAMEPAD_BUTTON_SOUTH, "A");
     labels.dive = pad->button_label(SDL_GAMEPAD_BUTTON_EAST, "B");
     labels.thermal = "Up";
@@ -92,6 +95,7 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
     case SDL_GAMEPAD_BUTTON_NORTH:
         code = selecting                                             ? SDL_SCANCODE_8
                : (game.player().lastStand || game.player().critical) ? SDL_SCANCODE_X
+               : chassis == Chassis::pilot && !game.gauntlet()       ? SDL_SCANCODE_G
                                                                      : SDL_SCANCODE_V;
         break;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
@@ -203,10 +207,12 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
                 (!state.ready || state.owns() || game.player().armor <= 0))
                 return;
             menu.titanPoints = state.meter;
-            if (menu.submit < 0)
-                menu.kit = state.next;
-            menu.preview = -1;
-            menu.open(code == SDL_SCANCODE_L ? Screen::loadout : Screen::titan);
+            if (code == SDL_SCANCODE_L)
+                menu.edit_loadout(game.match());
+            else {
+                menu.preview = -1;
+                menu.open(Screen::titan);
+            }
             clear();
             return;
         }
@@ -309,7 +315,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             if (game.gauntlet()) {
                 pending.restart = true;
                 sound.new_run();
-            }
+            } else if (game.player().chassis == Chassis::pilot && game.phase() == Phase::active)
+                pending.grenade = true;
             break;
         case SDL_SCANCODE_R:
             if (game.phase() == Phase::active)
@@ -357,6 +364,7 @@ Input Controls::network_input(const Game &game) {
         return locked;
     }
     if (menu.preview >= 0 && !paused()) {
+        intent.grenade = false;
         if (intent.focus || game.player().armor <= 0)
             menu.preview = -1;
         else if (is_aircraft(Chassis(menu.preview)) || intent.fire) {
@@ -500,8 +508,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 else if (key != SDL_SCANCODE_L && panel.replay() && focus == 0)
                     controls.replay = true;
                 else {
-                    controls.menu.kit = game.match().roster[game.match().local].next;
-                    controls.menu.open(Screen::loadout);
+                    controls.menu.edit_loadout(game.match());
                 }
             }
             continue;
@@ -548,6 +555,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             if (controls.clickedCard && event.button.clicks > 1)
                 continue;
             controls.clickedCard = controls.menu.page == Screen::deploy ||
+                                   controls.menu.page == Screen::loadout ||
                                    controls.menu.page == Screen::titan;
         }
         const bool wasSelecting = controls.paused();
@@ -555,7 +563,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
             event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
             const auto before = prefs.current;
-            controls.menu.event(event, renderer, prefs);
+            controls.menu.event(event, renderer, prefs, game.match());
             auto &currentSettings = prefs.current.settings;
             if (before.settings.antialiasing != currentSettings.antialiasing) {
                 try {

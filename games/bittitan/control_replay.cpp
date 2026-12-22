@@ -85,7 +85,7 @@ void ControlReplay::snap(const std::string &name) {
                         keys.menu.page == Screen::deploy, keys.menu.bindings.prompts);
     if (keys.menu.panel()) {
         ui.vertices.clear();
-        keys.menu.draw(ui, renderer, prefs.current);
+        keys.menu.draw(ui, renderer, prefs.current, game, keys.menu.bindings.prompts);
     }
     present(renderer, game, cam, scene, alpha, ui, fg, false, casters);
     renderer.capture(evidence / (name + ".bmp"));

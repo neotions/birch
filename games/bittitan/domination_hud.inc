@@ -50,6 +50,43 @@ void objective_ring(DrawList &scene, const Arena &arena, Vec3 at, float radius, 
         strut(scene, point(a), point(a + .115F), .23F, .09F, c, true);
     }
 }
+// Ownership still uses the team's color and the standard 12 m ring.
+// The physical pennants pick up the local machinery's silhouette.
+void colony_beacon(DrawList &scene, Vec3 base, int k, float side, Color team) {
+    constexpr Color ceramic{.93F, .93F, .86F};
+    auto point = [&](float x, float h) { return base + Vec3{x * side, h, 0}; };
+    auto beam = [&](float x, float h, float u, float y, Color c, float w, bool lit = false) {
+        strut(scene, point(x, h), point(u, y), w, w, c, lit);
+    };
+    brick(scene, point(0, .44F), {.82F, .88F, .71F}, iron);
+    brick(scene, point(0, .86F), {.88F, .16F, .75F}, team, true);
+    beam(0, .9F, 0, 4.8F, ceramic, .24F);
+    if (k == 0) {
+        // A folding crane jib with a suspended double pennant.
+        beam(0, 3, 1.7F, 4.72F, iron, .23F);
+        beam(-.44F, 4.8F, 2.6F, 4.8F, ceramic, .24F);
+        for (float x : {1.8F, 2.32F})
+            beam(x, 4.65F, x, 3.15F, team, .39F, true);
+    } else if (k == 1) {
+        for (float s : {-1.F, 1.F}) {
+            beam(0, 3, s * .63F, 3.62F, iron, .26F);
+            beam(s * .63F, 3.62F, s * .63F, 5.46F, team, .38F, true);
+        }
+        beam(0, 4.8F, 0, 6.15F, team, .22F, true);
+    } else if (k == 3) {
+        constexpr float turn = std::numbers::pi_v<float> / 4;
+        for (int i = 0; i < 8; ++i)
+            beam(.94F * std::cos(turn * i), 4.76F + .94F * std::sin(turn * i),
+                 .94F * std::cos(turn * (i + 1)), 4.76F + .94F * std::sin(turn * (i + 1)), team,
+                 .24F, true);
+        brick(scene, point(0, 4.76F), {.63F, .63F, .48F}, team, true);
+    } else {
+        for (float s : {-1.F, 1.F}) {
+            beam(0, 3.6F, s * 1.6F, 5.16F, team, .37F, true);
+            beam(0, 2.65F, s * 1.6F, 4.21F, team, .23F, true);
+        }
+    }
+}
 void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     const auto &m = g.match();
     const auto &arena = g.mission();
@@ -73,8 +110,8 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
             }
         }
     }
-    if (g.domination())
-        for (int k = 0; k < DominationMatch::flagCount; ++k) {
+    if (g.domination() && !m.deathmatch)
+        for (int k = 0; !m.deathmatch && k < DominationMatch::flagCount; ++k) {
             const auto tint = team_color(m.flags[k].owner);
             const auto center = m.flag_pos(k);
             objective_ring(scene, arena, center, 12, tint);
@@ -82,6 +119,10 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
                 auto base = center + Vec3{0, 0, side * 11.8F};
                 if (arena.mountain())
                     base.y = arena.ground(base.x, base.z);
+                if (arena.eden() && k != 2) {
+                    colony_beacon(scene, base, k, side, tint);
+                    continue;
+                }
                 brick(scene, base + Vec3{0, 2, 0}, {.26F, 4, .26F}, iron);
                 brick(scene, base + Vec3{0, 4.65F, 0}, {.33F, 1.4F, .33F}, tint, true);
                 brick(scene, base + Vec3{.75F, 4.8F, 0}, {1.5F, .84F, .13F}, tint, true);
@@ -162,7 +203,7 @@ void radar_flags(DrawList &d, const DominationMatch &m, Vec3 feet, Vec3 right, V
                  Vec3 center) {
     RadarLayout layout;
     constexpr Vec3 extent{65, 65, 0};
-    for (int k = 0; k < DominationMatch::flagCount; ++k) {
+    for (int k = 0; !m.deathmatch && k < DominationMatch::flagCount; ++k) {
         const Vec3 offset = m.flag_pos(k) - feet;
         Vec3 v = Vec3{dot(offset, right), -dot(offset, forward), 0} * radarScale;
         v = v / std::max(1.F, std::max(std::abs(v.x), std::abs(v.y)) / extent.x);
@@ -176,6 +217,8 @@ void radar_flags(DrawList &d, const DominationMatch &m, Vec3 feet, Vec3 right, V
 void flag_navigation(DrawList &d, float w, float h, const Game &g, const birch::CameraView &view) {
     constexpr Color dark{.025F, .044F, .065F, .91F};
     const auto pins = navigation::project(g, view, w, h);
+    if (g.match().deathmatch)
+        return;
     // Draw distant indicators first so the nearer flag remains legible.
     for (auto it = pins.rbegin(); it != pins.rend(); ++it) {
         const auto &pin = *it;
@@ -258,7 +301,7 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         if (team == j)
             centered(d, x, 55, "YOUR TEAM", .95F, tint);
     }
-    for (int k = 0; k < DominationMatch::flagCount; ++k) {
+    for (int k = 0; !m.deathmatch && k < DominationMatch::flagCount; ++k) {
         const float x = cx + (k - 2) * 53;
         const auto &flag = m.flags[k];
         if (g.in_capture_ring(p, k)) {
@@ -328,11 +371,12 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
     if (!keys.scoreboard)
         return;
     birch::ui::hud_card(d, cx - 392, h * .5F - 202, 784, 404);
-    centered(d, cx, h * .5F - 184, "DOMINATION", 2.55F, paper);
+    centered(d, cx, h * .5F - 184, m.deathmatch ? "TEAM DEATHMATCH" : "DOMINATION", 2.55F, paper);
     for (int t = 0; t < 2; ++t) {
         const float x = cx - 365 + 380 * t;
         caption(d, x, h * .5F - 148, t ? "RED" : "BLUE", 1.75F, team_color(t));
-        caption(d, x + 195, h * .5F - 148, "K          D          CAP", 1.45F, muted);
+        caption(d, x + 195, h * .5F - 148,
+                m.deathmatch ? "K          D" : "K          D          CAP", 1.45F, muted);
         for (int row = 0; row < DominationMatch::seats / 2; ++row) {
             const int id = row * 2 + t + 1;
             const auto &a = m.roster[id];
@@ -342,7 +386,8 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
             caption(d, x, line, a.name, 1.55F, paper);
             centered(d, x + 201, line, std::to_string(a.kills), 1.55F, paper);
             centered(d, x + 254, line, std::to_string(a.deaths), 1.55F, paper);
-            centered(d, x + 308, line, std::to_string(a.captures), 1.55F, paper);
+            if (!m.deathmatch)
+                centered(d, x + 308, line, std::to_string(a.captures), 1.55F, paper);
         }
     }
     centered(d, cx, h * .5F + 170,

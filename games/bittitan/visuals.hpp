@@ -2,11 +2,14 @@
 
 #include "birch/render.hpp"
 #include "prompts.hpp"
+#include <optional>
 
 namespace bittitan {
 
 class Game;
 class Arena;
+void draw_loadout_item(birch::DrawList &ui, const Game &game, std::optional<int> gun,
+                       float centerX, float centerY, float width, float height);
 enum class HarborTime : unsigned;
 void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode);
 

@@ -1,15 +1,17 @@
 #include "game.hpp"
-#include <random>
-#include <utility>
 #include "arena.hpp"
 #include "birch/content.hpp"
+#include "eden.hpp"
 #include "harbor_flight.hpp"
 #include "pilot_motion.hpp"
+#include <random>
+#include <utility>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <climits>
+#include <limits>
 #include <numbers>
 
 namespace bittitan {
@@ -22,6 +24,10 @@ constexpr Color ember{1.F, .28F, .07F, 1.F};
 constexpr Color acid{.55F, 1.F, .16F, 1.F};
 constexpr float reach = 140.F;
 constexpr float launchGravity = 29.F;
+constexpr unsigned fieldContact = 0xEDE;
+float gravity_scale(const Arena &arena, Vec3 feet) {
+    return arena.eden() ? eden::gravity(feet) : 1.F;
+}
 struct WalkerDrive {
     float walkResponse, jetClimb;
     int braceTicks;
@@ -61,7 +67,8 @@ void cushion_fall(birch::CharacterMotor &motor, const Arena &arena, FallProfile 
     const float ramp = std::clamp(ratio * 2.F, 0.F, 1.F);
     const float curve = ramp * ramp * (3.F - 2.F * ramp);
     const float onset = !fall.glide ? std::lerp(.44F, 1.F, curve) : 1.F;
-    const float acceleration = fall.acceleration * onset * (1 - ratio * ratio);
+    const float scale = gravity_scale(arena, motor.position());
+    const float acceleration = scale * fall.acceleration * onset * (1 - ratio * ratio);
     float next = std::max(vy - acceleration * stepSeconds, -fall.terminal);
     // Brake on approach to a real floor, including roofs and raised decks.
     if (next < -fall.landing) {
@@ -73,7 +80,7 @@ void cushion_fall(birch::CharacterMotor &motor, const Arena &arena, FallProfile 
             next = std::max(next, std::min(vy + 18.F * stepSeconds, -limit));
         }
     }
-    motor.add_impulse({0, next - vy + launchGravity * stepSeconds, 0});
+    motor.add_impulse({0, next - vy + scale * launchGravity * stepSeconds, 0});
 }
 constexpr float titanHealthScale = 5.F;
 constexpr float titanDamageScale = 3.F;
@@ -329,6 +336,8 @@ std::string_view weapon_name(WeaponId id) {
         "Melee",
         "Trample",
         "Drop shield",
+        pilotGrenade.name,
+        "XM64 Compact",
     };
     const auto index = static_cast<size_t>(id);
     return index < names.size() ? names[index] : std::string_view{};
@@ -440,7 +449,17 @@ const PilotGun &pilot_gun(int slot) {
           .90F,
           PilotSight::launcher,
           1.14F,
-          {.041F, .82F, .106F, .055F}}}};
+          {.041F, .82F, .106F, .055F}},
+         {{"XM64 Compact", ray, {1.F, .64F, .22F, 1.F}, 6, 25.F, 0, WeaponId::xm64Compact},
+          30,
+          72,
+          12,
+          1.10F,
+          PilotSight::reflex,
+          1.15F,
+          {.014F, .75F, .082F, .039F},
+          false,
+          125}}};
     return rack.at(slot);
 }
 
@@ -451,27 +470,46 @@ const PilotGun &Player::infantry_gun() const {
 }
 
 // Single authoritative damage-range table for pilot ballistic weapons (distance in game metres).
-float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept {
+std::span<const DamageBand> pilot_damage_bands(WeaponId id) noexcept {
+    constexpr float end = std::numeric_limits<float>::infinity();
+    static constexpr DamageBand pistol[]{{10, 33.4F}, {end, 25}};
+    static constexpr DamageBand rifle[]{{40, 25}, {end, 20}};
+    static constexpr DamageBand lmg[]{{end, 33.4F}};
+    static constexpr DamageBand sniper[]{{end, 100}};
+    static constexpr DamageBand dmr[]{{100, 50}, {end, 33.4F}};
+    static constexpr DamageBand smg[]{{10, 25}, {40, 20}, {end, 16.7F}};
+    static constexpr DamageBand heavy[]{{50, 33.4F}, {end, 25}};
+    static constexpr DamageBand light[]{{35, 20}, {end, 16.7F}};
+    static constexpr DamageBand compact[]{{18, 25}, {45, 20}, {end, 14.3F}};
     switch (id) {
     case WeaponId::pistol:
-        return distanceMeters <= 10.F ? 33.4F : 25.F;
+        return pistol;
     case WeaponId::ar:
-        return distanceMeters <= 40.F ? 25.F : 20.F;
+        return rifle;
     case WeaponId::lmg:
-        return 33.4F;
+        return lmg;
     case WeaponId::sniper:
-        return 100.F;
+        return sniper;
     case WeaponId::dmr:
-        return distanceMeters <= 100.F ? 50.F : 33.4F;
+        return dmr;
     case WeaponId::smg:
-        return distanceMeters <= 10.F ? 25.F : distanceMeters <= 40.F ? 20.F : 16.7F;
+        return smg;
     case WeaponId::heavyAr:
-        return distanceMeters <= 50.F ? 33.4F : 25.F;
+        return heavy;
     case WeaponId::lightAr:
-        return distanceMeters <= 35.F ? 20.F : 16.7F;
+        return light;
+    case WeaponId::xm64Compact:
+        return compact;
     default:
-        return baseDamage;
+        return {};
     }
+}
+
+float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept {
+    for (const auto &band : pilot_damage_bands(id))
+        if (distanceMeters <= band.throughMeters)
+            return band.damage;
+    return baseDamage;
 }
 
 float Player::recoil_retention() const {
@@ -782,12 +820,19 @@ birch::CameraView Game::camera(const Input &pending) const {
     return {eye, eye + forward, std::clamp(fov + rush + viewFov - 73.F, 16.F, 105.F), drawDistance};
 }
 
+Vec3 Game::firing_origin(Vec3 pivot, Vec3 end, float radius) const {
+    const auto actual = arena_->physics().camera_sweep(pivot, end, radius);
+    if (!arena_->eden())
+        return actual;
+    const float t = eden::curtain(pivot, actual);
+    return t > 1 ? actual : pivot + (actual - pivot) * (t * .98F);
+}
 Vec3 Game::muzzle() const {
     const Frame &spec = frame(player_.chassis);
     const Vec3 right = screen_right(player_.yaw);
     if (player_.chassis == Chassis::pilot) {
         const Vec3 eye = raised(player_.feet, spec.height * .84F - player_.traversal.stance * .64F);
-        return arena_->physics().camera_sweep(
+        return firing_origin(
             eye,
             eye + right * .27F +
                 look(player_.yaw + player_.aimDrift, player_.pitch + player_.aimKick) * .59F +
@@ -799,13 +844,12 @@ Vec3 Game::muzzle() const {
         const auto mount = player_.orbit
                                ? flight::side_mount(player_)
                                : center + birch::flight_frame(player_.flight).forward * 9.F;
-        return arena_->physics().camera_sweep(center, mount, .22F);
+        return firing_origin(center, mount, .22F);
     }
     if (player_.chassis == Chassis::aircraft) {
         const auto axes = birch::flight_frame(player_.flight);
         const auto center = player_.flight.position;
-        return arena_->physics().camera_sweep(center, center + axes.forward * 3.9F + axes.up * .08F,
-                                             .12F);
+        return firing_origin(center, center + axes.forward * 3.9F + axes.up * .08F, .12F);
     }
     const bool casemate = player_.chassis == Chassis::heavy;
     const Vec3 pivot = raised(player_.feet, spec.height * (casemate ? .895F : .67F));
@@ -818,7 +862,7 @@ Vec3 Game::muzzle() const {
     const Vec3 desired =
         pivot + right * lateral +
         look(player_.yaw + player_.aimDrift, player_.pitch + player_.aimKick) * barrel;
-    return arena_->physics().camera_sweep(pivot, desired, .15F);
+    return firing_origin(pivot, desired, .15F);
 }
 
 birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
@@ -932,7 +976,7 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
     if (airHit.entity && (ground.status == birch::HitStatus::clear ||
                           (ground.fraction - airHit.fraction) * length(travel) > .0001F))
         nearestHit = airHit;
-    if (shooter.generation || targetPlayer)
+    if (arena_->eden() || shooter.generation || targetPlayer)
         blocked_by_barrier(from, to, shooter, radius, &nearestHit);
     return nearestHit;
 }
@@ -1273,7 +1317,7 @@ void Game::time_course(Vec3 previous) {
 }
 // Override the base value per direct target, before shield/weak-point resolution.
 // Keep the payload intact for other actors on the same beam or blast.
-static float titan_direct(const Weapon &weapon) {
+float titan_direct(const Weapon &weapon) {
     switch (weapon.id) {
     case WeaponId::chargeRifle:
         return 400;
@@ -1308,8 +1352,12 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
         return;
     if (weapon.kind == impactEmp)
         return emp_impact(point, weapon, direct);
-    const bool damagesTitans = can_damage_titan(player_.chassis, weapon.kind);
+    const bool damagesTitans = weapon.kind != frag && can_damage_titan(player_.chassis, weapon.kind);
     const float radial = blast_damage(weapon);
+    const auto splashDamage = [&](float distance) {
+        const float falloff = weapon.kind == frag ? 1.F : .45F;
+        return radial * (1.F - falloff * distance / weapon.radius);
+    };
     if (weapon.radius > 0)
         for (auto &e : effects_) {
             if (e.kind != FieldKind::mine || e.durability <= 0)
@@ -1317,7 +1365,7 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
             const float dist = length(e.point - point);
             if (dist <= weapon.radius && !arena_->physics().raycast(point, e.point - point) &&
                 !blocked_by_barrier(point, e.point, pilot_))
-                damage_mine(e.entity, radial * (1.F - .45F * dist / weapon.radius));
+                damage_mine(e.entity, splashDamage(dist));
         }
     burst(point, weapon.color,
           weapon.kind == colossus ? 14.F : std::max(1.1F, weapon.radius * .49F));
@@ -1370,16 +1418,17 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
                        weapon.kind, true, region, incoming, weapon.id);
         else if (distance <= weapon.radius && !arena_->physics().raycast(point, delta) &&
                  !blocked_by_barrier(point, point + delta, pilot_))
-            hit_player(slot, radial * (1.F - .45F * distance / weapon.radius), weapon.kind, false,
+            hit_player(slot, splashDamage(distance), weapon.kind, false,
                        0, incoming, weapon.id);
     }
     for (Drone &d : drones_) {
-        if (d.health <= 0)
+        if (d.health <= 0 || weapon.kind == frag)
             continue;
         if (direct == d.id && (weapon.kind == rocket || weapon.kind == seeker))
             damage(d, d.health);
         else if (length(d.position - point) <= weapon.radius + d.radius() &&
-                 !arena_->physics().raycast(point, d.position - point))
+                 !arena_->physics().raycast(point, d.position - point) &&
+                 (!arena_->eden() || eden::curtain(point, d.position) > 1))
             damage(d, direct == d.id ? weapon.damage : radial);
     }
     for (Defender &m : defenders_) {
@@ -1399,7 +1448,7 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
         if (distance > weapon.radius || arena_->physics().raycast(point, delta) ||
             blocked_by_barrier(point, point + delta, pilot_))
             continue;
-        damage(m, radial * (1.F - .45F * distance / weapon.radius), direct == m.id ? region : 0);
+        damage(m, splashDamage(distance), direct == m.id ? region : 0);
         if (weapon.kind == snare)
             m.stunTicks = 140;
         if (weapon.kind == repulse)
@@ -1577,13 +1626,12 @@ void Game::fire(unsigned slot) {
     Vec3 start = muzzle();
     if (weapon.kind == scatter) {
         const auto origin = raised(player_.feet, frame(player_.chassis).height * .62F);
-        start = arena_->physics().camera_sweep(
-            origin, origin + look(player_.yaw, player_.pitch) * 1.5F, .1F);
+        start = firing_origin(origin, origin + look(player_.yaw, player_.pitch) * 1.5F, .1F);
     }
     if (weapon.kind == napalm) {
         const auto &air = player_.flight;
-        start = arena_->physics().camera_sweep(
-            air.position, air.position - birch::flight_frame(air).up * 1.15F, .25F);
+        start =
+            firing_origin(air.position, air.position - birch::flight_frame(air).up * 1.15F, .25F);
         const auto id = entities_.spawn({start});
         projectiles_.push_back({id,
                                 ProjectileKind::heavyRound,
@@ -1691,8 +1739,9 @@ void Game::fire(unsigned slot) {
         const Vec3 direction = normalized(axis + spread);
 
         constexpr std::array<float, pilotSlots> widths{.040F, .029F, .102F, .058F, .064F, 0.F,
-                                                       0.F,   .069F, 0.F,   .026F, .034F};
-        constexpr std::array<int, pilotSlots> persistence{4, 3, 10, 5, 6, 0, 0, 6, 0, 3, 4};
+                                                       0.F,   .069F, 0.F,   .026F, .034F, 0.F,
+                                                       .031F};
+        constexpr std::array<int, pilotSlots> persistence{4, 3, 10, 5, 6, 0, 0, 6, 0, 3, 4, 0, 3};
         const bool sunbolt = player_.chassis == Chassis::aircraft;
         tracers_.push_back({start, start + direction * range, weapon.color,
                             onFoot ? persistence[player_.selected] : (slot ? 8 : 5),
@@ -1804,6 +1853,10 @@ void Game::advance_rounds() {
 }
 
 void Game::impact(const Tracer &round, const birch::PointHit &hit) {
+    if (hit.region == fieldContact) {
+        burst(hit.point, ice, .8F);
+        return;
+    }
     const auto &weapon = round.payload;
     if (hit.entity && damage_mine(*hit.entity, weapon.damage))
         return;
@@ -2109,7 +2162,7 @@ void Game::update_projectiles() {
     for (Projectile &p : projectiles_) {
         // Resolve all players' inputs before interception so squad order cannot affect a flare.
         const auto intercepts = [&](const Player &jet, birch::EntityHandle owner) {
-            if (p.effect == napalm || p.effect == impactEmp || !jet.flareTicks ||
+            if (p.effect == napalm || p.effect == impactEmp || p.effect == frag || !jet.flareTicks ||
                 jet.armor <= 0 || owner == p.source)
                 return false;
             const auto delta = jet.flight.position - p.position;
@@ -2131,13 +2184,21 @@ void Game::update_projectiles() {
         }
         if (p.target.generation)
             guide(p);
-        if (p.effect == napalm || p.effect == impactEmp)
+        if (p.effect == napalm || p.effect == impactEmp || p.effect == frag)
             p.velocity.y -= launchGravity * stepSeconds;
         const Vec3 end = p.position + p.velocity * stepSeconds;
         const bool hostile =
             p.kind == ProjectileKind::pulse || p.kind == ProjectileKind::hostileShell;
         const auto hit = trace(p.position, end, hostile && p.droneTeam < 0, p.size * .5F, p.source);
         const Vec3 sweepEnd = hit.status == birch::HitStatus::clear ? end : hit.point;
+        if (hit.region == fieldContact) {
+            burst(hit.point, ice, 1.3F);
+            if (p.pendingField)
+                --fieldReservations_;
+            entities_.destroy(p.id);
+            p.life = 0;
+            continue;
+        }
         if (p.effect != napalm &&
             intercept_vortex(p.position, sweepEnd, p.source, p.damage, p.color)) {
             if (p.pendingField)
@@ -2538,7 +2599,9 @@ void Game::grapple(const Input &in, Vec3 steering) {
     auto next = pilot::tether_velocity(v, steering, line, hook.ropeLength - distance);
     // Forward input toward a high anchor should build a rising arc.
     // Leave a stronger gravity component for low anchors and dives.
-    next.y += (launchGravity - 8.F + 7.F * std::clamp(line.y * 3.F, 0.F, 1.F)) * stepSeconds;
+    next.y += (gravity_scale(*arena_, motor_->position()) * launchGravity - 8.F +
+               7.F * std::clamp(line.y * 3.F, 0.F, 1.F)) *
+              stepSeconds;
     if (lengthSquared(next) > 27.F * 27.F)
         next = normalized(next) * 27.F;
     apply_impulse(*motor_, next - v);
@@ -2587,6 +2650,7 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
         }
     }
     birch::MotorMedium medium;
+    medium.gravity_scale = gravity_scale(*arena_, motor_->position());
     bool sprint = in.sprint;
     if (sprint)
         medium.speed_scale = 1.565F;
@@ -2709,7 +2773,9 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
             const float descend = -.16F - static_cast<float>(motion.wallTicks) * .008F;
             const float grip = velocity.y < descend ? .28F : .14F;
             motor_->add_impulse(
-                {0, (descend - velocity.y) * grip + launchGravity * stepSeconds, 0});
+                {0,
+                 (descend - velocity.y) * grip + medium.gravity_scale * launchGravity * stepSeconds,
+                 0});
         }
     }
     // Three consecutive attached ticks constitute a landing. Keep the plane
@@ -2862,7 +2928,9 @@ void Game::move_player(const Input &input) {
                                          city_layout::hq::in_shaft(to.x, to.y, to.z, radius)))
                 return false;
             if (g.basin())
-                return g.arena_->inside(to, radius);
+                return g.arena_->eden()
+                           ? std::max(std::abs(to.x), std::abs(to.z)) < eden::groundLimit - radius
+                           : g.arena_->inside(to, radius);
             if (g.gauntlet_)
                 return std::abs(to.x - course::origin) < 13.F && to.z < 17.F &&
                        to.z > course::finish.z - 11.F;
@@ -2883,6 +2951,7 @@ void Game::move_player(const Input &input) {
         const bool launch =
             !ionLaser && player_.jumpPrep && --player_.jumpPrep == 0 && motor_->grounded();
         birch::MotorMedium medium;
+        medium.gravity_scale = gravity_scale(*arena_, motor_->position());
         if (ionLaser)
             medium.speed_scale = .60F;
         else if (input.sprint)
@@ -2892,7 +2961,8 @@ void Game::move_player(const Input &input) {
         } else if (input.lift > .5F && player_.jetFuel >= fuelPerTick) {
             // Preserve the initial jump. Sustain a low climb for up to a second,
             // or spend the same fuel braking a fall. The motor applies gravity next.
-            const float target = drive.jetClimb + launchGravity * stepSeconds;
+            const float target =
+                drive.jetClimb + medium.gravity_scale * launchGravity * stepSeconds;
             motor_->add_impulse({0, std::clamp(target - motor_->velocity().y, 0.F, 1.12F), 0});
             medium.speed_scale = 2.F;
             player_.jetFuel -= fuelPerTick;
@@ -3088,6 +3158,22 @@ void Game::perform_attacks(const Input &input) {
         return;
     }
     const auto *gun = onFoot ? &player_.infantry_gun() : nullptr;
+    if (input.grenade && onFoot && !gauntlet_ && !DominationMatch::grunt(player_.actor) &&
+        !player_.cooldown[1] && player_.armor > 0 && !player_.meleePose) {
+        const auto start = muzzle();
+        const auto view = camera();
+        const auto velocity = normalized(view.target - view.eye) * 30.F + Vec3{0, 4.F, 0};
+        projectiles_.push_back({entities_.spawn({start}), ProjectileKind::heavyRound, start,
+                                velocity, pilotGrenade.color, pilotGrenade.damage,
+                                pilotGrenade.radius, .22F, 180, pilot_, {}, pilotGrenade.kind,
+                                pilotGrenade.id});
+        player_.cooldown[1] = pilotGrenade.cooldownTicks;
+        player_.beamCharge = 0;
+        if (domination())
+            pilotSpawns_.at(player_.actor).fired = true;
+        sounds_.ability = true;
+        return;
+    }
     const bool semi = gun && gun->semiAuto;
     const bool continuingBurst = gun && gun->shot.id == WeaponId::gruntServiceRifle &&
                                  player_.ammo > 0 && player_.ammo < gun->magazine;
@@ -3219,6 +3305,15 @@ std::optional<HitKind> Game::hurt_member(SquadMember &slot, birch::EntityHandle 
 }
 void Game::populate_basin() {
     if (arena_->roam()) {
+        if (arena_->eden()) {
+            for (float s : {-1.F, 1.F})
+                for (float z : {-288.F, 0.F, 288.F}) {
+                    spawn_unit(Unit::rifleman, {s * (z == 0 ? 110.F : 170.F), eden::grade(110,z), z}, 42);
+                    spawn_unit(Unit::lancer, {s * (z == 0 ? 116.F : 176.F), eden::grade(116,z), z}, 60);
+                }
+            populate_drones();
+            return;
+        }
         // Keep the player entries clear. Populate the road grid, not the old waterfront.
         for (int x = -2; x <= 2; ++x)
             for (int z = -2; z <= 2; ++z) {
@@ -3254,6 +3349,7 @@ void Game::add_member(std::uint64_t id) {
     const int points = player_.points;
     auto name = std::move(player_.callsign);
     reset_player(static_cast<Chassis>(slot.deployment),
+                 arena_->eden() ? Vec3{-254,28.12F,offset} :
                  arena_->roam() ? home_pad(1 + int(slot.pad) * 2) : Vec3{offset, .12F, 32.F});
     if (arena_->roam()) {
         player_.yaw = player_.hullYaw = flight::halfPi;

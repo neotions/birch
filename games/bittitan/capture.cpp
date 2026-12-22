@@ -6,6 +6,7 @@
 #include "birch/path.hpp"
 #include "birch/ui_components.hpp"
 #include "flag_navigation.hpp"
+#include "loadout.hpp"
 #include "round_view.hpp"
 #include "sound.hpp"
 #include "surface_mesh.hpp"
@@ -371,6 +372,11 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         RoundPanel(m, renderer).draw(roster, renderer, 0, false);
         renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, roster);
         renderer.capture(out / (prefix + "lobby.bmp"));
+        LoadoutMenu loadout;
+        loadout.draft = m.roster[m.local].next;
+        loadout.draw(roster, renderer, local.view, {});
+        renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, roster);
+        renderer.capture(out / (prefix + "loadout.bmp"));
         local.send({.loadout = 78});
         int cue = 0;
         constexpr std::array samples{245, 171, 101, 41};
@@ -396,6 +402,17 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
                     "opening changed kit");
         }
         require(m.live() && cue == 4, "opening timed out or skipped a countdown beat");
+        require(m.localEquipTicks > 0, "missing equip window at spawn");
+        loadout.draft = m.roster[m.local].current;
+        loadout.draft.primary = 0;
+        auto cam = local.view.camera();
+        birch::DrawList scene, alpha, ui, gun;
+        const auto shadows = draw_game(local.view, cam, scene, alpha, ui, gun, renderer.width(),
+                                       renderer.height());
+        ui.vertices.clear();
+        loadout.draw(ui, renderer, local.view, {});
+        present(renderer, local.view, cam, scene, alpha, ui, gun, false, shadows);
+        renderer.capture(out / (prefix + "loadout-spawn.bmp"));
     };
     start(host, client);
     for (int n = 0; n < 250; ++n) {
@@ -757,6 +774,107 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
 }
 #endif
 // Fixed views use the same lift renderer as a match without starting a session.
+// Compare both districts along the same orbit. Timings include submission and
+// any renderer waits, excluding map construction, upload, file I/O and warmup.
+void profile_map(birch::Renderer &renderer, std::string_view name) {
+    require(name == "eden" || name == "downtown", "Choose eden or downtown");
+    Arena arena(name == "eden" ? Arena::Layout::edenRoam : Arena::Layout::roam);
+    upload_arena(renderer, arena);
+    Game game(arena);
+    birch::DrawList scene, translucent, ui, foreground;
+    std::array<double, 240> ms{};
+    for (int i = -30; i < int(ms.size()); ++i) {
+        const float a = i * 6.2831853F / float(ms.size());
+        birch::CameraView camera{{220 * std::sin(a), 148, 220 * std::cos(a)}, {0, 20, 0}, 68, 1350};
+        const auto start = SDL_GetTicksNS();
+        scene.vertices.clear();
+        translucent.vertices.clear();
+        ui.vertices.clear();
+        foreground.vertices.clear();
+        auto span = draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
+                              renderer.height(), false);
+        present(renderer, game, camera, scene, translucent, {}, {}, false, span);
+        if (i >= 0)
+            ms[i] = double(SDL_GetTicksNS() - start) / 1e6;
+    }
+    std::sort(ms.begin(), ms.end());
+    std::cout << name << " " << renderer.width() << "x" << renderer.height() << " vertices "
+              << arena.geometry().vertices.size() << " CPU frame ms p50 " << ms[119] << " p95 "
+              << ms[227] << " p99 " << ms[237] << " max " << ms.back() << '\n';
+}
+
+void capture_eden(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::eden);
+    upload_arena(renderer, arena);
+    Game game(arena);
+    game.match_.map = DominationMatch::Map::eden;
+    Captures views{renderer, out};
+    const auto view = [&](const char *name, Vec3 eye, Vec3 target, float fov = 61.F) {
+        views.render(game, name, false, birch::CameraView{eye, target, fov, 1550.F});
+    };
+    view("colony", {-237, 63, 59}, {0, 12, -3}, 54);
+    view("street", {-254, 30, -9}, {-20, 20, 0}, 72);
+    view("bridge", {-176, 17, 24}, {-10, 22, 0});
+    view("crossing", {-212, 49, -46}, {-21, 11, -2}, 58);
+    view("ravine", {-194, -14, 47}, {-150, 8, 2}, 71);
+    view("landing", {-248.3F, 40, -21.7F}, {-11, 12, -27}, 66);
+    view("maintenance", {37, -16, 252}, {40, -19, 191}, 65);
+    view("headworks", {66, 59, -255}, {37, 47, -202}, 66);
+    view("climb", {-118, 40, -114}, {-80, 38, -165}, 64);
+    view("bend", {-230, 47, -9}, {-54, 15, -23}, 66);
+    view("switchback", {-303, 83, -155}, {-313, 39, -42}, 60);
+    view("perch", {-248.6F, 40.1F, -23}, {-8, 14, 4}, 59);
+    view("walkway", {133, 4, 1}, {14, 12, 0}, 72);
+    view("ore-line", {-358, 71, -121}, {-244, 56, -191}, 71);
+    view("veranda", {-104, 22, -45}, {-48, 19, 1}, 72);
+    view("gorge", {-224, 53, 44}, {-2, 9, -2}, 55);
+    view("overlook", {-248, 37, 29}, {0, 14, -8}, 54);
+    view("solar", {-181, 49, 228}, {-16, 4, 85}, 62);
+    view("descent", {-16, 68, -212}, {8, 9, -10}, 60);
+    view("skyline", {-175, 476, 279}, {0, 14, -18}, 75);
+    view("garden", {-42, 2, -6}, {2, 10, -19}, 71);
+    view("orchard", {-33, 3, -25}, {5, 8, -24});
+    view("gallery", {-16, 9, -48}, {0, 6, 0});
+    view("habitat", {-114, 3, -23}, {-95, 10, -64});
+    view("terrace", {-118, 14, -36}, {-29, 17, -16});
+    view("ridge", {-136, 51, -180}, {0, 4, 2});
+    view("hillside", {-114, 24, -91}, {-94, 37, -168});
+    view("berth", {-131, 6, 62}, {-96, 5, 85});
+    view("garage", {-292, 31, -36}, {-279, 36, -65}, 74);
+    view("hoist", {-284, 31, -55}, {-271, 35, -74}, 68);
+    view("apron", {258, 31, 56}, {224, 34, 72}, 61);
+    view("gantry", {-312, 34, -70}, {-281, 37, -49}, 67);
+    view("receiver", {93, -14, 274}, {126, -6, 294}, 75);
+    view("flag-c", {-17, 3, 9}, {0, 6, -1}, 75);
+    view("tram", {-195, 90, -271}, {-80, 57, -287}, 60);
+    view("flight", {347, 305, 173}, {8, 15, -34}, 76);
+    view("dock", {245, 30, 59}, {212, 34, 71}, 68);
+    view("motor-yard", {-344, 50, -19}, {-286, 35, -57}, 62);
+    view("habitat-street", {166, 14, 1}, {30, 17, 0}, 66);
+    view("west-landing", {-259, 34, 34}, {-28, 16, 3}, 56);
+    view("refinery", {-145, 220, -390}, {-201, 226, -677}, 60);
+    view("launch", {-416, 139, 66}, {-650, 150, 166}, 60);
+    view("shop", {-292, 30, 86}, {-303, 29, 70});
+    view("iceworks", {-83, 51, -266}, {-99, 56, -300}, 74);
+    view("towers", {-50, 68, -196}, {-88, 78, -288}, 66);
+    view("clinic", {106, 18, -138}, {97, 18, -155});
+    view("market", {108, 2, 64}, {121, 2, 45});
+    view("power", {89, -10, 238}, {119, -2, 294}, 70);
+    view("relay", {98, -16, 307}, {87, -16, 301}, 72);
+    view("solar-yard", {134, -14, 283}, {100, -12, 294}, 71);
+    view("canteen", {-88, -6, 162}, {-97, -6, 143});
+    view("terminal", {231, 32, 39}, {267, 46, 67}, 71);
+    view("spaceport", {180, 63, 21}, {262, 39, 66}, 62);
+    view("concourse", {290, 31, 45}, {300, 34, 75}, 72);
+    view("apartment-upper", {-104, 14, -48}, {-95, 14, -63});
+    view("crew", {-78, 26, -143}, {-87, 25, -151});
+    view("pioneer", {-146, 50, -192}, {-156, 50, -204});
+    view("tunnel", {40, -10, 51}, {40, -10, 0});
+    game.harborTime = HarborTime::night;
+    view("night", {105, 34, 86}, {-10, 15, 0});
+}
+
 void capture_streets(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
     Arena arena(Arena::Layout::roam);

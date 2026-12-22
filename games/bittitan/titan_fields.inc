@@ -38,7 +38,8 @@ std::optional<Vec3> Game::field_site(const FieldEffect &e, int index) const {
     if (!hit)
         return {};
     const Vec3 point = raised(hit->position, .08F);
-    if (small && arena_->physics().raycast(e.point, point - e.point))
+    if (small && (arena_->physics().raycast(e.point, point - e.point) ||
+                  (arena_->eden() && eden::curtain(e.point, point) <= 1)))
         return {};
     return point;
 }
@@ -155,6 +156,8 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     const bool sameSeat = domination() && e.generation == seatGeneration_[e.actor];
     const auto eligible = [&](Vec3 feet, float width, float height) -> float {
         if (fallout) {
+            if (arena_->eden() && eden::garden(point) != eden::garden(feet))
+                return 0.F;
             const auto delta = feet - point;
             if (fatal)
                 return lengthSquared(delta) <= radius * radius ? 1.F : 0.F;

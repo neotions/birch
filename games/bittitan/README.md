@@ -1,17 +1,29 @@
-# Bit Titans 0.17.0 on Birch 0.7.1
+# Bit Titans 0.18.2 on Birch 0.7.1
 
 Launch `bittitan.exe`. **Domination** offers **Online** and **Play vs AI**. Choose **City Roam** for a private city with day, night or a day/night cycle. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
 
+## New Eden
+
+Choose **City Roam → New Eden** and a lighting option to explore the colony. Roam starts on the west rim of a 960 m district. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
+
+The Garden has two walk-through blue gates. Pilots and Titans can fight inside. Fire and splash damage cannot cross the gates. A Sledge strike on C lands on the dome if confirmed outside or on the Garden floor if confirmed inside. The dome separates the blast and radiation on either side.
+
+**Multiplayer → New Eden 24/7** alternates 12v12 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
+
 ## Domination
 
-Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss. Domination rotates between **Cinder Basin** and **Downtown** in daylight.
+Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss. Choose a starting map or Random against AI. A new online Domination session starts on a random map. Rounds cycle through Downtown, Cinder Basin and New Eden in daylight.
 
-The lobby shows both teams. Select **Choose loadout** or press **L**. Use the arrow keys or click to change weapons, then select **Confirm loadout**. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
+The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
-- Choose a primary and an anti-Titan weapon. Use **1** and **2** to switch, or **3** for your pistol. Press **L** to edit your loadout. Changes apply immediately on foot if you’re within 5 m of your spawn, haven’t fired and spawned less than 15 seconds ago. You can change repeatedly within that window. Otherwise your choice applies at the next spawn.
+- Choose a primary and an anti-Titan weapon. The amber graph shows pilot body damage per shot out to 120 m. Move the pointer across it to read the damage at a distance. A dashed line compares a new primary with your equipped weapon. Anti-Titan weapons show direct hits against both pilots and Titans.
+- Try the **XM64 Compact** for a steady automatic with a 1.15× red dot. From the default AR, press **Left** once in the primary selector. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
+- Use **1** and **2** to switch weapons, or **3** for your pistol. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
+- Press **G** or controller **Y** on foot to throw an impact grenade. It deals up to 120 damage to enemy infantry, falling to zero at 5 m. Cover blocks the blast. Check **Ordnance** for the 12-second recharge. In the Gauntlet, **G** still retries the course.
 - Hold **Tab** for names and scores. Use the radar to locate objectives and the top strip to check who holds them. Names and objective distances stay out of the aiming view.
 - Match the **A–E diamonds** in your view with the radar and score strip. Blue and red show ownership, ivory shows a neutral flag, and amber corners mark a contest. A pointer marks the capture surface. Distances are in metres. When flags line up, the nearest takes priority and overlapping details fade. Aim through a marker to clear the sight. A small triangle indicates an elevation difference of more than 15 m. Follow edge arrows to turn toward flags outside your view. When you enter a capture ring, its badge moves out of your sight and the score strip highlights that flag.
 - Hold A, B, C, D and E to earn one team point per held objective every five seconds. First to 600 wins. A tie plays on until one team leads. Online results also serve as the next lobby. Use **Tab** to switch between final standings and the next roster. Press **L** to change gear and **Esc** from the editor to return. The next opening starts after 15 seconds if a connected Pilot has confirmed a kit. Combat resumes five seconds later. Private results wait for **Play Again** or **Main Menu**.
+  - **New Eden** places A under the gantry in the rover workshop, B between the pumps at the Iceworks and C in the Garden. D is outdoors beneath the solar receiver. E is on the shuttle apron west of the terminal.
   - **Cinder Basin** places **A** in the West Desert, **B** on the North Mountain Summit (`+152 m`), **C** on the Central Runway (`0 m`), **D** in the South Valley and **E** in the East Forest.
   - **Downtown** spans 661 × 661 m. **A** and **E** sit in the West and East Exchange CQC courtyards (`+4 m`), **B** sits between the Citadel’s covered galleries (`+20 m`), **C** holds the covered Sky-Park Station (`+6 m`) above the `-6 m` Subway concourse, and **D** sits under the canopy of the 200 m canal tower’s sky garden (`+184 m`). Titans can cross the atrium. On foot, follow the amber or mint gallery to a striped pad and ride up. Both landings open behind cover. Flank through the planted terraces or push through the inner gates. Step back onto a pad upstairs to descend. Only the upper floor counts toward capturing D.
   - **Headquarters at C** rises directly above Sky-Park Station. C captures on the station floor between the two wings. Stand on the chevrons at either end of the concourse to board a glass elevator. The two cars alternate departures and each ride takes eight seconds. Upstairs, walk around the partition and take either staircase to the rooftop helipad 150 m above C. Use the same chevrons to ride down.
@@ -39,7 +51,7 @@ From a Windows Release build, `bittitan.exe --domination-controls-check` checks 
 
 ## Play together in City Roam
 
-Use matching 0.17.0 clients and host. Downtown’s headquarters is now above C in both solo and online Domination. Update before joining either room. A dedicated City Roam server has five slots. The menu shows the server address and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **City Roam / Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. Bit Titans uses its own Discord application and pinned server connection on **TCP 38121**.
+Use matching 0.18.2 clients and host. The server operator selects Downtown or New Eden at startup. A dedicated City Roam server has five slots. The menu shows the map and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **City Roam / Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. Bit Titans uses its own Discord application and pinned server connection on **TCP 38121**.
 
 You start in Orion. Press **Tab** and click a card to switch instantly. On foot, press **T** to call a Titan. Leaving the world frees your slot and resets your personal score. The server keeps running until the operator stops it. Keep the helper and `bittitan-multiplayer.json` beside the game.
 
@@ -56,7 +68,7 @@ This is a guest session using Birch TCP and invites. The invitation grants acces
 
 The host chooses the lighting at launch. Day holds the city in midafternoon, Night sets it to 22:00, and Cycle runs a full day in 14 minutes starting in midafternoon. Players joining later see the same time. At dusk, warm and cool office floors light up across the skyline, rooftop beacons pulse and streetlights cast pools of light along the avenues. Rockets, seekers and the gunship's rounds carry a bright core and colored halo visible against the sky. Solo lighting still follows your settings.
 
-City Roam uses the same Downtown streets, elevated Headquarters, glass elevators and rooftop helipad above Sky-Park Station as Domination. The city stays open without flags, rounds or map rotation. Other players can damage you. Your score persists across deployments until you disconnect.
+City Roam lets you explore New Eden or the same Downtown streets, elevated Headquarters, glass elevators and rooftop helipad above Sky-Park Station as Domination. The city stays open without flags, rounds or map rotation. Other players can damage you. Your score persists across deployments until you disconnect.
 
 **Tab** switches instantly between the eight Titans and Pilot. **T** opens the Titan picker on foot. Solo, Host on this PC, LAN and dedicated City Roam all allow unlimited calls with no meter cost or cooldown. Confirming a replacement cancels the previous descent or removes your parked walker without a kill or reward. A canceled or invalid drop leaves it in place.
 
@@ -173,14 +185,15 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 | Goliath night vision · thermal override | N · 2 | D-pad left · D-pad up |
 | Pause · deployment | Esc · Tab | Start · Back |
 
-**Pilot slots 1–9, 0, - and =** select AR, SMG, Sniper, LMG, DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR and Side Winder. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
+**Full Pilot rack** · Keys **1–9**, **0**, **-**, **=** and **[** select AR, SMG, Sniper, LMG, DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR, Side Winder and XM64 Compact. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
 
 - **1 · AR** fires 600 rounds per minute.
 - **= · Side Winder** fires six mini-rockets per second from a 30-round magazine. Each hit deals 50 damage to Titans or 33.4 to pilots. Its rockets are one third the size of a Rocket Launcher round and travel at two thirds the speed.
 
-- **8 · Heavy AR** fires 500 rounds per minute from a 24-round magazine and uses a 1.45× red dot. Each shot deals 33.4 damage through 50 m and 25 beyond. It kicks harder than the standard AR. Titan armor stops both rifles and the other five bullet weapons.
+- **8 · Heavy AR** fires 500 rounds per minute from a 24-round magazine and uses a 1.45× red dot. Each shot deals 33.4 damage through 50 m and 25 beyond. It kicks harder than the standard AR. Titan armor stops Pilot bullets.
 - **9 · Charge Rifle** carries four shots and has a 2.5× optic. Hold fire for one second. A red targeting line gives opponents a warning as the meter fills and the whine rises. Release early to cancel without using ammunition. The red beam punches through up to four targets and stops at solid cover. It deals 390 base damage out to 420 m, or 400 against each Titan it hits.
 - **- · Light AR** is a low-recoil energy carbine with a 33-round power cell and a 1.20× cyan reflex sight. It fires 12 rounds per second, dealing 20 damage through 35 m and 16.7 beyond.
+- **[ · XM64 Compact** fires 750 rounds per minute from a 30-round magazine and reloads in 1.2 seconds. Each round deals 25 damage through 18 m, 20 through 45 m and 14.3 beyond. It kicks less than the SMG but fires more slowly.
 
 **Anti-Titan damage** applies to direct hits. Charge Rifle deals 400, Rocket Launcher 600 and Sparrow 500. The normal 1.5× weak-point bonus applies only to damage reaching the hull. Rocket Launcher and Sparrow keep their usual splash, based on 108 and 155 damage respectively. A direct hit never adds splash to the same target.
 
@@ -239,6 +252,21 @@ Enemy player kills start a 3.5-second death camera that eases toward the attacke
 **Diagnostics.** If a fatal exception closes the desktop game, its version and error message are saved in `%APPDATA%\Birch\BitTitan\last-error.log` on Windows. F3 shows air counts and the latest public and private snapshot sizes in Harbor. F6 toggles CSV recording under the Bit Titans preferences folder in `traces`. F7 marks a sample. The trace includes position, speed, frame time, deployment, orbit, tracking, warnings, optics, flare charges and both payload sizes.
 
 ## Local build and checks
+
+### New Eden checks
+
+Run these from the repository root after building the client and host.
+
+```powershell
+$bin = 'build/windows-release/Release'
+& "$bin/bittitan_host.exe" --eden-check
+& "$bin/bittitan_host.exe" --domination-check
+& "$bin/bittitan.exe" --eden-views build/windows-release/eden-views
+& "$bin/bittitan.exe" --map-profile downtown
+& "$bin/bittitan.exe" --map-profile eden
+```
+
+The focused host check covers the Roam map and capacity, playlist, score boundaries, Garden, indoor routes and bot activity. The longer Domination check also covers the regular rotation. The view command renders the district and interiors. The profile runs the same 240-frame orbit in both cities after 30 warmup frames. It reports CPU frame time including renderer waits. It excludes load time, active fights and map transitions.
 
 ### Focused headless airspace check
 

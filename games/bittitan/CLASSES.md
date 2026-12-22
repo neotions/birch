@@ -6,12 +6,12 @@ A seat owns its score, meter, current Pilot kit and next Pilot kit. The Pilot an
 
 | Class | Choice | What stays fixed |
 | --- | --- | --- |
-| Pilot | Primary from AR, SMG, Sniper, LMG, DMR, Heavy AR or Light AR | The pistol stays in slot 3. |
-| Pilot | Anti-Titan weapon from Rocket Launcher, Charge Rifle, Sparrow or Side Winder | The grapple and jump kit are standard equipment. |
+| Pilot | Primary from AR, SMG, Sniper, LMG, DMR, Heavy AR, Light AR or XM64 Compact | The pistol stays in slot 3. |
+| Pilot | Anti-Titan weapon from Rocket Launcher, Charge Rifle, Sparrow or Side Winder | The grapple, jump kit and impact grenade are standard equipment. |
 | Titan | Vector, Lynx, Orion, Quasar, Sledge or Ares | The chassis supplies its weapon, abilities, Core and defensive rules as one kit. |
 | Aircraft | Dart or Goliath through the deployment menu | Flight controls and countermeasures stay specific to the aircraft. Bots cannot claim the shared Goliath. |
 
-The host validates both weapon slots. A Pilot on foot may change weapons immediately within five metres of spawn before firing and before 900 playable ticks have elapsed. Editing never renews that window. The next spawn uses the last confirmed kit. Domination and Play vs AI charge 20 meter points per deployment. City Roam has no deployment cost or cooldown. A rejected deployment keeps those points.
+The host validates both weapon slots. A Pilot on foot may change weapons immediately within five metres of spawn before firing or throwing a grenade and before 900 playable ticks have elapsed. Editing never renews that window. The next spawn uses the last confirmed kit. Domination and Play vs AI charge 20 meter points per deployment. City Roam has no deployment cost or cooldown. A rejected deployment keeps those points.
 
 ## Proposals for a later playtest
 

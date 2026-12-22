@@ -1,7 +1,7 @@
 #pragma once
 // Included after the BitTitan chassis and weapon definitions.
 struct PilotClass {
-    static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot};
+    static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot, xm64Slot};
     static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
     static constexpr int sidearm = pistolSlot;
     int primary{}, anti{5};
@@ -41,15 +41,19 @@ struct DominationMatch {
     static constexpr int hornetKill = lastActor + 1, locustKill = lastActor + 2;
     static constexpr int flagCount = 5, target = 600, cost = 20, full = 6 * 60 * 5;
     static constexpr float spacing = city_layout::spacing;
-    enum class Map : unsigned { downtown = 0, mountain = 1 };
-    static constexpr unsigned mapCount = 2;
+    enum class Map : unsigned { downtown = 0, mountain = 1, eden = 2 };
+    static constexpr unsigned mapCount = 3;
     static constexpr Map next_map(Map current) {
-        return current == Map::downtown ? Map::mountain : Map::downtown;
+        return Map((unsigned(current) + 1) % mapCount);
     }
     static constexpr std::string_view map_name(Map current) {
-        return current == Map::mountain ? "Cinder Basin" : "Downtown";
+        return current == Map::eden       ? "New Eden"
+               : current == Map::mountain ? "Cinder Basin"
+                                          : "Downtown";
     }
     static constexpr Vec3 flag(int index, Map map = Map::downtown) {
+        if (map == Map::eden)
+            return eden::objectives[index];
         if (map == Map::mountain) {
             switch (index) {
             case 0:
@@ -149,10 +153,12 @@ struct DominationMatch {
     };
     std::array<Kill, 4> feed{};
     std::array<Seat, seats + 1> roster{};
+    int localEquipTicks{}; // Owner snapshot only. The host rechecks at confirmation.
     std::array<Flag, flagCount> flags{};
     std::array<int, 2> score{};
     // One room can host many rounds. Only the simulation advances this clock.
     enum class Stage : unsigned { waiting, lobby, opening, live, results };
+    static constexpr int equipWindow = 15 * 60;
     static constexpr int lobbyTicks = 15 * 60, flyoverTicks = 2 * 60, openingTicks = 5 * 60;
     struct Standing {
         std::string name;
@@ -174,6 +180,13 @@ struct DominationMatch {
     }
     int local{}, elapsed{}, winner{-1};
     Map map{Map::downtown};
+    bool edenPlaylist{}, deathmatch{};
+    Map upcoming_map() const {
+        return edenPlaylist ? Map::eden : next_map(map);
+    }
+    std::string_view mode_name(bool next = false) const {
+        return (deathmatch != (next && edenPlaylist)) ? "Team Deathmatch" : "Domination";
+    }
     constexpr Vec3 flag_pos(int index) const {
         return flag(index, map);
     }
@@ -186,9 +199,10 @@ struct DominationMatch {
     void score_tick() {
         if (results())
             return;
-        for (auto &f : flags)
-            if (f.owner >= 0)
-                ++score[f.owner];
+        if (!deathmatch)
+            for (auto &f : flags)
+                if (f.owner >= 0)
+                    ++score[f.owner];
         if (std::max(score[0], score[1]) >= target && score[0] != score[1]) {
             winner = score[0] > score[1] ? 0 : 1;
             stage = Stage::results;

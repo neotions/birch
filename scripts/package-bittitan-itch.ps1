@@ -1,5 +1,5 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
-param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.17.0',
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.18.2',
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -38,14 +38,19 @@ $manifest=@('[[actions]]','name = "play"','path = "bittitan.exe"','platform = "w
 $launcher=@(
     '@echo off',
     'setlocal',
-    'echo Domination runs in daylight. Choose lighting for Cinder Harbor',
+    'choice /C DE /N /T 15 /D D /M "Roam map   [D] Downtown   [E] New Eden   "',
+    'if errorlevel 3 exit /b 1',
+    'if not errorlevel 1 exit /b 1',
+    'set "ROAM_MAP=downtown"',
+    'if errorlevel 2 set "ROAM_MAP=eden"',
+    'echo Choose Roam lighting. Both 12v12 rooms run in daylight.',
     'choice /C DNC /N /T 15 /D D /M "[D] Day   [N] Night   [C] Cycle (14 min)   "',
     'if errorlevel 4 exit /b 1',
     'if not errorlevel 1 exit /b 1',
     'set "HARBOR_TIME=day"',
     'if errorlevel 2 set "HARBOR_TIME=night"',
     'if errorlevel 3 set "HARBOR_TIME=cycle"',
-    '"%~dp0bittitan_accounts.exe" server --headed --log --trace --time %HARBOR_TIME%',
+    '"%~dp0bittitan_accounts.exe" server --headed --log --trace --map %ROAM_MAP% --time %HARBOR_TIME%',
     'if errorlevel 1 pause'
 )
 [IO.File]::WriteAllLines((Join-Path $server 'Start-BitTitan.cmd'),$launcher,$utf8)
@@ -99,7 +104,8 @@ $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dm
            'vector2','vector3','orion2','orion3','sledge2','sledge3','longbow2','longbow3','cab','cabHeavy','chip','strike','sniper2','sniper3','shield-break','pilot-hit','pilot-kill',
            'heavy-ar','heavy-ar2','heavy-ar3','discharge','capacitor','capacitor2','capacitor3','pistol','pistol2','pistol3',
            'geiger','siren','emp','mortar','napalm',
-           'light-ar','light-ar2','light-ar3','ion','ion2','ion3','laser-core','dive') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
+           'light-ar','light-ar2','light-ar3','ion','ion2','ion3','laser-core','dive',
+           'xm64','xm64-2','xm64-3') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
 $assets+=@('graphics.vert','graphics.frag','graphics_depth.frag','graphics_filter_depth.frag','scene.vert','scene.frag','scene_world_lighting.frag','scene_shadow.frag') | ForEach-Object { "bittitan-foundry-assets/$_.spv" }
 Write-BitTitanArchive $client ($common+$assets+@('bittitan.exe','README.md','.itch.toml'))
 Write-BitTitanArchive $server ($common+@('bittitan_host.exe','HOSTING.md','Start-BitTitan.cmd'))

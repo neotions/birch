@@ -84,7 +84,9 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
             controls.key(SDL_SCANCODE_V, true, rig, sound);
             check(controls.consume().toggleCamera == aircraft, "keyboard camera routing");
             controls.controller(SDL_GAMEPAD_BUTTON_NORTH, rig, sound);
-            check(controls.consume().toggleCamera == aircraft, "controller camera routing");
+            const auto north = controls.consume();
+            check(north.toggleCamera == aircraft && north.grenade == (type == Chassis::pilot),
+                  "controller camera and grenade routing");
             rig.step({.toggleCamera = true});
             check(rig.player().firstPerson, "ground lock or aircraft cockpit");
             rig.step({.toggleCamera = true});
@@ -92,8 +94,26 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         }
         std::cout << "PASS pilot and ground Titan cameras locked, Dart and Goliath toggle\n";
     }
-    BasinHost host("127.0.0.1", 0, HarborTime::day, true);
+    {
+        BasinHost fresh("127.0.0.1", 0, HarborTime::day, true);
+        const auto first = fresh.world().match().map;
+        BasinClient pilot(fresh.arena_, fresh.invite());
+        for (int i = 0; i < 120 && !pilot.ready(); ++i) {
+            fresh.pump();
+            pilot.poll();
+            SDL_Delay(1);
+        }
+        check(pilot.ready() && pilot.view.match().map == first &&
+                  fresh.arena_.mountain() == (first == DominationMatch::Map::mountain) &&
+                  fresh.arena_.downtown() == (first == DominationMatch::Map::downtown) &&
+                  fresh.arena_.eden() == (first == DominationMatch::Map::eden),
+              "private opening map disagrees with terrain or first snapshot");
+        std::cout << "PASS private Domination started on " << DominationMatch::map_name(first)
+                  << '\n';
+    }
+    BasinHost host("127.0.0.1", 0, HarborTime::day, true, DominationMatch::Map::mountain);
     check_pilot_timing(host.arena_);
+    check_pilot_timing(*host.alternateArena_);
     check_grunt_lift(*host.alternateArena_);
     BasinClient client(host.arena_, host.invite());
     auto &g = host.game_;
@@ -128,9 +148,17 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(!seat.ready && !view.match().live(), "admission bypassed the loadout");
     press(SDL_SCANCODE_RETURN);
     check(keys.menu.page == Screen::loadout, "roster did not open loadout");
+    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_ESCAPE);
+    check(keys.menu.page == Screen::loadout && keys.menu.loadout.draft.primary == 0,
+          "cancel dropdown changed weapon or left loadout");
     press(SDL_SCANCODE_ESCAPE);
     check(!keys.paused() && !seat.ready, "back confirmed a kit");
     press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_LEFT);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_RETURN);
@@ -140,8 +168,11 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(view.match().opening(), "private confirmation should skip the lobby");
     for (int k = 0; k < DominationMatch::openingTicks + 12 && !view.match().live(); ++k)
         step();
-    check(view.match().live(), "private opening timeout");
+    check(view.match().live() && view.match().localEquipTicks > 0, "private opening or equip timer");
     auto &player = g.squad_.at(1);
+    check(seat.current.primary == xm64Slot && player.player.selected == xm64Slot &&
+              view.player().selected == xm64Slot && view.player().ammo == 30,
+          "XM64 Compact lobby choice did not reach the host and client");
     const auto life = player.entity;
     client.send({.toggleCamera = true});
     for (int k = 0; k < 6; ++k)
@@ -149,10 +180,12 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(player.player.firstPerson && view.player().firstPerson, "network pilot camera lock");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT);
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_RETURN);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 12; ++k)
         step();
     check(player.entity == life && seat.current.primary == 1 && seat.current.anti == chargeRifleSlot &&
@@ -163,12 +196,11 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     keys.trigger(false);
     for (int k = 0; k < 8; ++k)
         step();
-    check(view.player().ammo < pilot_gun(1).magazine, "spawn shot did not fire");
+    check(view.player().ammo < pilot_gun(1).magazine && !view.match().localEquipTicks,
+          "spawn shot did not close equip timer");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT);
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 12; ++k)
         step();
     check(seat.next.primary == 2 && seat.current.primary == 1 && view.player().selected == 1,
@@ -196,9 +228,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     // Verify L (Loadout) remains accessible during death camera and Space skips it.
     press(SDL_SCANCODE_L);
     check(keys.menu.page == Screen::loadout, "L did not open loadout during death camera");
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_SPACE);
     check(!keys.paused(), "Confirm did not close loadout during death camera");
     press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 4; ++k)
@@ -224,13 +254,27 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_LEFT);
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 12; ++k)
         step();
     check(seat.current.anti == 5 && view.player().selected == 5 && view.player().points == 20 &&
               seat.meter == 20 && seat.deaths == 1,
           "respawn did not reopen loadout changes or keep the active slot and score");
+    const int ammo = view.player().ammo;
+    press(SDL_SCANCODE_G);
+    for (int k = 0; k < 6; ++k)
+        step();
+    check(!view.match().localEquipTicks && view.player().ammo == ammo &&
+              view.player().cooldown[1] > 0 &&
+              std::ranges::any_of(view.projectiles(), [](const auto &shot) {
+                  return shot.effect == ShotKind::frag;
+              }), "network grenade, ammo or spawn window");
+    const int recharge = player.player.cooldown[1];
+    press(SDL_SCANCODE_G);
+    for (int k = 0; k < 4; ++k)
+        step();
+    check(player.player.cooldown[1] < recharge, "grenade fired again during recharge");
+    std::cout << "PASS grenade throw, replicated arc, equip timer and recharge\n";
     press(SDL_SCANCODE_T);
     check(keys.menu.page == Screen::titan, "T did not open picker");
     press(SDL_SCANCODE_RETURN);
@@ -272,21 +316,20 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(keys.showRoster, "missing next roster");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT);
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_DOWN);
-    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 12; ++k)
         step();
     check(view.match().results() && view.match().standings[1].name == finalName &&
-              view.match().score[0] == 600 && seat.next.packed() == keys.menu.kit.packed(),
+              view.match().score[0] == 600 && seat.next.packed() == keys.menu.loadout.draft.packed(),
           "results changed during edit");
     press(SDL_SCANCODE_RETURN);
     for (int k = 0; k < 30 && !view.match().opening(); ++k)
         step();
     check(view.match().round == finished + 1 && view.match().opening() &&
-              view.match().map == DominationMatch::Map::downtown && seat.current.packed() == keys.menu.kit.packed(),
+              view.match().map == DominationMatch::Map::eden &&
+              seat.current.packed() == keys.menu.loadout.draft.packed(),
           "private Play Again lost kit or started a second lobby");
-    std::cout << "PASS roster, back, results edit and private replay into Downtown\n";
+    std::cout << "PASS roster, back, results edit and private replay into New Eden\n";
 }
 } // namespace bittitan
 #endif

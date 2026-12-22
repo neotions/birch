@@ -1044,6 +1044,10 @@ Arena::Arena(Layout layout)
         return;
     }
     if (basin_) {
+        if (eden()) {
+            build_eden(layout == Layout::eden || layout == Layout::edenRoam);
+            return;
+        }
         downtown_ = roam() || layout == Layout::downtown || layout == Layout::downtownHost;
         mountain_ = layout == Layout::mountain || layout == Layout::mountainHost;
         if (downtown_)

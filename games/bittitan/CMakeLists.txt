@@ -1,11 +1,11 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.17.0")
+set(BITTITAN_VERSION "0.18.2")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_render birch_net birch_identity)
 birch_target_options(bittitan_basin)
 add_executable(bittitan EXCLUDE_FROM_ALL
-  main.cpp play.cpp controls.cpp visuals.cpp capture.cpp sound.cpp
+  main.cpp play.cpp controls.cpp visuals.cpp capture.cpp sound.cpp loadout.cpp
   game_checks.cpp control_replay.cpp controls_checks.cpp course_checks.cpp
   domination_controls_check.cpp)
 set_target_properties(bittitan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -24,7 +24,7 @@ foreach(cue ar ar2 ar3 smg smg2 smg3 sniper lmg lmg2 lmg3 dmr rocket vector orio
             vector2 vector3 orion2 orion3 sledge2 sledge3 longbow2 longbow3 cab cabHeavy chip strike sniper2 sniper3
             shield-break pilot-hit pilot-kill heavy-ar heavy-ar2 heavy-ar3 discharge capacitor capacitor2 capacitor3
             pistol pistol2 pistol3 geiger siren emp mortar napalm
-            light-ar light-ar2 light-ar3 ion ion2 ion3 laser-core dive)
+            light-ar light-ar2 light-ar3 ion ion2 ion3 laser-core dive xm64 xm64-2 xm64-3)
   list(APPEND bittitan_audio "${bittitan_assets}/${cue}.wav")
 endforeach()
 add_custom_command(OUTPUT ${bittitan_audio}

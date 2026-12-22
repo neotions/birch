@@ -86,20 +86,21 @@ int main(int argc, char **argv) {
             argc == 3 && (option == "--domination-views" || option == "--domination-views-small" ||
                           option == "--domination-views-hd");
         const bool cityViews =
-            argc == 3 && (option == "--city-views" || domViews || option == "--street-views");
+            argc == 3 && (option == "--city-views" || domViews || option == "--street-views" ||
+                          option == "--eden-views" || option == "--map-profile");
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && invite.empty()) {
-            std::cerr
-                << "bittitan [--check | --playtest DIR | --playtest-small DIR | "
-                   "--menu-check DIR | --menu-check-small DIR | --capture "
-                   "DIR | --sweep DIR | "
-                   "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
-                   "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR | --city-views "
-                   "DIR | --basin-check "
-                   "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
-                   "--audio-check | --engine-version]\n";
+            std::cerr << "bittitan [--check | --playtest DIR | --playtest-small DIR | "
+                         "--menu-check DIR | --menu-check-small DIR | --capture "
+                         "DIR | --sweep DIR | "
+                         "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
+                         "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
+                         "| --map-profile eden|downtown | --eden-views DIR | --city-views "
+                         "DIR | --basin-check "
+                         "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
+                         "--audio-check | --engine-version]\n";
             return 2;
         }
         if ((capture || check) &&
@@ -138,6 +139,14 @@ int main(int argc, char **argv) {
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+        if (cityViews && option == "--map-profile") {
+            profile_map(renderer, argv[2]);
+            return 0;
+        }
+        if (cityViews && option == "--eden-views") {
+            capture_eden(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if (cityViews && option == "--street-views") {
             capture_streets(renderer, birch::path_from_utf8(argv[2]));
             return 0;

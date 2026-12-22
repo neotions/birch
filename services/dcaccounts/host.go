@@ -25,7 +25,7 @@ const playerLimit = 5
 const dominationLimit = 24
 
 type hostConfig struct {
-	timeOfDay              string
+	timeOfDay, roamMap     string
 	runtime                runtimeConfig
 	bind, advertise, allow netip.Addr
 	port                   uint16
@@ -74,9 +74,9 @@ func validTicket(token string) bool {
 }
 
 type accountHost struct {
-	domination     *accountHost
-	recorder       *runtimeRecorder
-	nextConnection atomic.Uint64
+	domination, eden *accountHost
+	recorder         *runtimeRecorder
+	nextConnection   atomic.Uint64
 
 	online        func() int32
 	config        hostConfig
@@ -96,7 +96,14 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	limit := playerLimit
-	if strings.HasPrefix(first, "DOM ") {
+	if strings.HasPrefix(first, "EDEN ") {
+		if h.eden == nil {
+			return
+		}
+		h = h.eden
+		limit = dominationLimit
+		first = strings.TrimPrefix(first, "EDEN ")
+	} else if strings.HasPrefix(first, "DOM ") {
 		if h.domination == nil {
 			return
 		}
@@ -107,6 +114,9 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 	if first == "STATUS" && h.config.serverKey != nil && h.online != nil {
 		// Older status probes and feedback read only the first line.
 		fmt.Fprintf(conn, "ONLINE %d %d\nVERSION %s\n", h.online(), limit, gameVersion)
+		if !persistentCharacters && limit == playerLimit && h.config.roamMap != "" {
+			fmt.Fprintln(conn, "MAP", h.config.roamMap)
+		}
 		return
 	}
 	if request, ok := strings.CutPrefix(first, "FEEDBACK "); ok {
@@ -246,11 +256,11 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 	fmt.Fprintln(conn, "TICKET", ticket)
 }
 
-// Run the second simulation behind the same authenticated TLS endpoint.
+// Run each competitive simulation behind the same authenticated TLS endpoint.
 // Each world has its own loopback listener, one-use tickets and tunnel grants.
-func startDomination(ctx context.Context, path string, cfg hostConfig, p party, cancel context.CancelFunc) (*accountHost, func(), error) {
+func startCompetitive(ctx context.Context, path string, cfg hostConfig, p party, cancel context.CancelFunc, mode string) (*accountHost, func(), error) {
 	child, stop := context.WithCancel(ctx)
-	cmd := exec.CommandContext(child, path, "--account-pipe", "--domination")
+	cmd := exec.CommandContext(child, path, "--account-pipe", mode)
 	separateCampaign(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -279,7 +289,7 @@ func startDomination(ctx context.Context, path string, cfg hostConfig, p party, 
 		stop()
 		in.Close()
 		_ = cmd.Wait()
-		return nil, nil, errors.New("Domination could not load downtown.")
+		return nil, nil, errors.New("Could not start competitive room " + mode + ".")
 	}
 	game := newCampaign(in, &profileStore{dir: cfg.profileDir, clientID: cfg.discord.clientID})
 	game.limit = dominationLimit
@@ -342,6 +352,9 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	if !persistentCharacters && cfg.timeOfDay != "" {
 		cmd.Args = append(cmd.Args, "--time", cfg.timeOfDay)
 	}
+	if !persistentCharacters && cfg.roamMap == "eden" {
+		cmd.Args = append(cmd.Args, "--new-eden")
+	}
 	separateCampaign(cmd)
 	if cfg.runtime.active() {
 		cmd.Args = append(cmd.Args, "--runtime-stats")
@@ -402,7 +415,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	h := accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}
 	h.issueVerified = game.issueVerified
 	if !persistentCharacters && cfg.serverKey != nil {
-		room, closeRoom, startErr := startDomination(ctx, hostPath, cfg, p, cancel)
+		room, closeRoom, startErr := startCompetitive(ctx, hostPath, cfg, p, cancel, "--domination")
 		if startErr != nil {
 			abort()
 			_ = cmd.Wait()
@@ -410,6 +423,14 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 		}
 		defer closeRoom()
 		h.domination = room
+		eden, closeEden, startErr := startCompetitive(ctx, hostPath, cfg, p, cancel, "--eden-playlist")
+		if startErr != nil {
+			abort()
+			_ = cmd.Wait()
+			return startErr
+		}
+		defer closeEden()
+		h.eden = eden
 	}
 	if !persistentCharacters && (cfg.runtime.log || cfg.runtime.trace) {
 		h.recorder = game.runtime
@@ -419,8 +440,8 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
 			fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
 		} else {
-			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Harbor 5 / Domination %d.\n", gameTitle, p.address.Port(), dominationLimit)
-			fmt.Fprintf(output, "Cinder Harbor (%s) runs until you press Ctrl+C. Scores last for the session.\n", cfg.timeOfDay)
+			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Roam 5 / Domination %d / New Eden 24/7 24.\n", gameTitle, p.address.Port(), dominationLimit)
+			fmt.Fprintf(output, "Roam on %s (%s) runs until you press Ctrl+C. Scores last for the session.\n", cfg.roamMap, cfg.timeOfDay)
 		}
 	} else {
 		fmt.Fprintf(output, "Dangerous Cavern account host listening=%s invite=%s\nlocal_invite=%s\n", p.address, p.invite(cfg.advertise)+cfg.loginHint(), p.invite(cfg.bind)+cfg.loginHint())
@@ -445,7 +466,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	}()
 	connectionLimit := 20
 	if h.domination != nil {
-		connectionLimit = 60
+		connectionLimit = 96
 	}
 	err = serve(ctx, tls.NewListener(listener, tlsCfg), cfg.allows, connectionLimit, func(c net.Conn) { h.handle(ctx, c) })
 	cancel()

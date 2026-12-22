@@ -1,4 +1,5 @@
 #pragma once
+#include "eden.hpp"
 
 #include "birch/physics.hpp"
 #include "birch/render.hpp"
@@ -25,6 +26,10 @@ class Arena {
         mountainHost,
         roam,
         roamHost,
+        eden,
+        edenHost,
+        edenRoam,
+        edenRoamHost,
         range
     };
     explicit Arena(Layout layout = Layout::fixture);
@@ -85,17 +90,26 @@ class Arena {
         return mountain_;
     }
     bool domination() const {
-        return (downtown_ && !roam()) || mountain_;
+        return ((downtown_ || eden()) && !roam()) || mountain_;
+    }
+    bool eden() const {
+        return layout_ == Layout::eden || layout_ == Layout::edenHost ||
+               layout_ == Layout::edenRoam || layout_ == Layout::edenRoamHost;
     }
     bool roam() const {
+        if (layout_ == Layout::edenRoam || layout_ == Layout::edenRoamHost)
+            return true;
         return layout_ == Layout::roam || layout_ == Layout::roamHost;
     }
     bool range() const {
         return range_;
     }
     bool inside(birch::Vec3 p, float margin) const {
-        return std::max(std::abs(p.x), std::abs(p.z)) <
-               (downtown_ ? downtownExtent : range_ ? rangeExtent : extent) - margin;
+        return std::max(std::abs(p.x), std::abs(p.z)) < (eden()      ? eden::flightLimit
+                                                         : downtown_ ? downtownExtent
+                                                         : range_    ? rangeExtent
+                                                                     : extent) -
+                                                            margin;
     }
     ~Arena();
     Arena(const Arena &) = delete;
@@ -127,6 +141,7 @@ class Arena {
     void build_downtown(bool render);
     void build_city(bool render);
     void build_mountain(bool render);
+    void build_eden(bool render);
     void build_range();
     float mountain_height(float x, float z) const;
     std::vector<float> heights_;

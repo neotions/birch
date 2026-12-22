@@ -100,6 +100,7 @@ struct MotorMedium {
     bool catch_slide{};
     bool sustain_slide{}; // Pause the slide timer while supported on a sustained descent.
     std::optional<float> slide_acceleration{}; // Signed m/s² replacing drag on an active slide.
+    float gravity_scale{1.F}; // Local acceleration for this movement step.
 };
 
 // Optional ground slide. Speeds are relative to ordinary sprint except drag

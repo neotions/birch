@@ -24,7 +24,7 @@ func TestVersionGateBeforeOAuthAndCapacity(t *testing.T) {
 		if client == "0.0.0.1" {
 			want = "MISMATCH " + cfg.Address + " " + gameVersion
 		}
-		if got := queryStatusFor(t.Context(), cfg, dir, client); got != want {
+		if got := queryStatusFor(t.Context(), cfg, dir, client, "status"); got != want {
 			t.Errorf("status for %q = %q, want %q", client, got, want)
 		}
 	}

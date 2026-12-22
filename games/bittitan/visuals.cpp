@@ -28,6 +28,7 @@ using birch::kEmissiveWorldNormal;
 
 constexpr Color iron{.19F, .23F, .25F, 1}, rubber{.085F, .11F, .12F, 1}, steel{.43F, .50F, .51F, 1};
 constexpr Color bone{.57F, .56F, .50F, 1}, visor{.73F, .87F, .80F, 1};
+constexpr Color xmPolymer{.57F, .49F, .36F, 1}, xmAmber{1.F, .60F, .12F, 1};
 constexpr Color paper = birch::ui::ValueStyle{}.value, muted = birch::ui::ValueStyle{}.label;
 constexpr Color inset = birch::ui::panelInset;
 constexpr Color healthInk{.81F, .38F, .32F, 1.F}, shieldInk{.23F, .84F, 1.F, 1.F};
@@ -497,7 +498,16 @@ void soldier(DrawList &d, const Defender &u, InfantryRole role, bool friendly,
         brick(d, hand, {.13F, .13F, .15F}, rubber);
     }
     const Vec3 receiver{-.14F, 1.24F + brace * .09F, -.42F + kick};
-    if (pilot && attacker && attacker->selected == sideWinderSlot) {
+    if (pilot && attacker && attacker->selected == xm64Slot) {
+        brick(d, receiver, {.105F, .104F, .45F}, xmPolymer);
+        brick(d, receiver + Vec3{0, 0, -.25F}, {.065F, .065F, .10F}, rubber);
+        brick(d, receiver + Vec3{0, -.09F, -.014F}, {.064F, .15F, .08F}, iron);
+        brick(d, receiver + Vec3{0, .081F, .068F}, {.095F, .071F, .12F}, rubber);
+        strut(d, receiver + Vec3{0, .1F, .03F}, receiver + Vec3{0, .042F, -.16F},
+              .064F, .024F, xmPolymer);
+        for (float z : {.14F, .17F})
+            brick(d, receiver + Vec3{0, 0, z}, {.109F, .062F, .012F}, xmAmber);
+    } else if (pilot && attacker && attacker->selected == sideWinderSlot) {
         // Preserve the broad shroud, offset magazine and safety bands at street distance.
         brick(d, receiver, {.18F, .17F, .47F}, iron);
         brick(d, receiver + Vec3{0, 0, -.20F}, {.20F, .22F, .26F}, rubber);
@@ -621,8 +631,24 @@ void shot_glow(DrawList &scene, DrawList &alpha, const birch::CameraView &camera
                                {std::min(size, radius * .36F), radius, 1.8F});
 }
 
+void grenade_model(DrawList &d, Vec3 center) {
+    brick(d, center, {.16F, .20F, .16F}, iron);
+    brick(d, center, {.18F, .13F, .18F}, steel);
+    for (int i = -1; i <= 1; ++i)
+        brick(d, center + Vec3{0, 0, i * .056F}, {.19F, .12F, .041F}, iron);
+    brick(d, center + Vec3{0, .08F, 0}, {.17F, .03F, .17F}, pilotGrenade.color, true);
+    brick(d, center + Vec3{0, .12F, 0}, {.09F, .045F, .09F}, rubber);
+    brick(d, center + Vec3{0, .15F, .035F}, {.06F, .02F, .16F}, steel);
+    brick(d, center + Vec3{0, .083F, .11F}, {.06F, .15F, .016F}, steel);
+}
+
 void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
                 const Projectile &shot) {
+    if (shot.effect == ShotKind::frag) {
+        grenade_model(d, shot.position);
+        shot_glow(d, alpha, camera, shot.position, shot.color, .22F, .022F);
+        return;
+    }
     const auto axis = normalized(shot.velocity);
     const bool small = shot.kind == ProjectileKind::pulse;
     if (shot.effect == ShotKind::colossus) {
@@ -794,7 +820,8 @@ float muzzle_gain(int ticks) {
 float pilot_stroke(const Player &p) {
     if (!p.muzzleFlash || p.equipTicks || p.armor <= 0)
         return 0.F;
-    const int ticks = std::min(6, pilot_gun(p.selected).shot.cooldownTicks - 1);
+    // Match Game::fire even when a fractional cadence alternates between ticks.
+    const int ticks = std::clamp(pilot_gun(p.selected).cooldown_after(p.ammo) - 1, 2, 6);
     const float t = std::clamp(float(p.muzzleFlash) / ticks, 0.F, 1.F);
     return t * t;
 }
@@ -1371,6 +1398,116 @@ void open_sight(DrawList &model, PilotSight sight) {
     }
 }
 
+// The window, bridge and shell share the held mesh with the loadout preview.
+void xm64_model(DrawList &model, Vec3 mag, float stroke) {
+    const auto block = [&](float x, float y, float z, Vec3 size, Color color) {
+        brick(model, {railX + x, y, z}, size, color);
+    };
+    const auto face = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color color) {
+        const auto n = normalized(cross(b - a, c - a));
+        for (auto p : {a, b, c, a, c, d})
+            model.vertices.push_back({p, n, color});
+    };
+    // Sweep a chamfered section from the cheek pad to the tucked-in muzzle.
+    struct Section {
+        float z, halfWidth, top, bottom;
+        Color finish;
+    };
+    constexpr Section shell[]{
+        {.44F, .068F, -.256F, -.42F, rubber},      {.49F, .075F, -.246F, -.42F, iron},
+        {.65F, .083F, -.219F, -.374F, xmPolymer},  {.81F, .100F, -.187F, -.388F, xmPolymer},
+        {1.19F, .100F, -.187F, -.388F, rubber},    {1.21F, .100F, -.187F, -.388F, xmPolymer},
+        {1.55F, .093F, -.199F, -.378F, xmPolymer}, {1.72F, .074F, -.222F, -.346F, iron},
+        {1.76F, .072F, -.228F, -.34F, rubber}};
+    const auto rim = [](Section s) {
+        const float x = s.halfWidth, t = s.top, b = s.bottom, z = s.z;
+        return std::array<Vec3, 8>{{{railX + x, t - .04F, z},
+                                    {railX + x * .58F, t, z},
+                                    {railX - x * .58F, t, z},
+                                    {railX - x, t - .04F, z},
+                                    {railX - x, b + .03F, z},
+                                    {railX - x * .64F, b, z},
+                                    {railX + x * .64F, b, z},
+                                    {railX + x, b + .03F, z}}};
+    };
+    auto a = rim(shell[0]);
+    for (size_t k = 1; k < std::size(shell); ++k) {
+        const auto b = rim(shell[k]);
+        for (size_t i = 0; i < a.size(); ++i) {
+            const auto j = (i + 1) % a.size();
+            face(a[i], a[j], b[j], b[i], i == 5 ? rubber : shell[k - 1].finish);
+        }
+        a = b;
+    }
+    const auto back = rim(shell[0]);
+    for (int i = 1; i <= 5; i += 2) {
+        face(back[0], back[i + 2], back[i + 1], back[i], rubber);
+        face(a[0], a[i], a[i + 1], a[i + 2], iron);
+    }
+    block(0, -.28F, 1.82F, {.081F, .081F, .15F}, rubber);
+    block(0, -.28F, 1.86F, {.104F, .104F, .066F}, iron);
+    block(0, -.28F, 1.896F, {.062F, .062F, .008F}, rubber);
+
+    // A floating spine leaves daylight between the optic and handguard.
+    strut(model, {railX, -.225F, .67F}, {railX, -.13F, .845F}, .145F, .062F, xmPolymer);
+    block(0, -.159F, .912F, {.18F, .084F, .247F}, iron);
+    block(0, -.159F, .783F, {.109F, .033F, .027F}, rubber);
+    block(0, -.159F, .767F, {.058F, .006F, .006F}, xmAmber);
+    block(0, -.124F, 1.079F, {.127F, .037F, .499F}, xmPolymer);
+    strut(model, {railX, -.124F, 1.32F}, {railX, -.221F, 1.59F}, .127F, .037F, xmPolymer);
+    block(0, -.198F, 1.135F - .127F * stroke, {.187F, .031F, .066F}, rubber);
+    block(0, -.376F, 1.418F, {.156F, .069F, .274F}, rubber);
+    for (float side : {-1.F, 1.F}) {
+        for (float z : {.829F, .983F}) {
+            block(side * .092F, -.16F, z, {.012F, .028F, .028F}, rubber);
+            block(side * .099F, -.16F, z, {.004F, .013F, .013F}, steel);
+        }
+        block(side * .087F, -.291F, .715F, {.016F, .042F, .042F}, iron);
+        block(side * .098F, -.291F, .715F, {.008F, .021F, .021F}, rubber);
+        block(side * .099F, -.275F, .99F, {.013F, .061F, .296F}, iron);
+        block(side * .107F, -.275F, .988F, {.008F, .028F, .22F}, rubber);
+        block(side * .113F, -.275F, 1.071F - .127F * stroke, {.009F, .026F, .049F}, steel);
+        for (float z : {.868F, .906F})
+            block(side * .109F, -.276F, z, {.009F, .064F, .015F}, xmAmber);
+        for (int i = 0; i < 4; ++i) {
+            const float x = railX + side * (.098F - .0015F * i), z = 1.263F + .076F * i;
+            strut(model, {x, -.308F, z}, {x, -.241F, z + .038F}, .013F, .033F, rubber);
+        }
+    }
+    // Flare the far end of the hood so it stays clear at full aim.
+    constexpr int sides = 16;
+    const auto hood = [](int i, float z, float r) {
+        const float angle = (i + .5F) * (2.F * std::numbers::pi_v<float> / sides);
+        return Vec3{railX + 1.14F * r * std::cos(angle), lensY + r * std::sin(angle), z};
+    };
+    for (int i = 0; i < sides; ++i) {
+        const int j = (i + 1) % sides;
+        const auto band = [&](float z, float r, float end, float outer, Color color) {
+            face(hood(i, z, r), hood(j, z, r), hood(j, end, outer), hood(i, end, outer), color);
+        };
+        band(.805F, .103F, .834F, .108F, rubber);
+        band(.834F, .108F, .844F, .108F, xmAmber);
+        band(.844F, .108F, .979F, .12F, xmPolymer);
+        band(.979F, .12F, 1.01F, .119F, iron);
+        face(hood(i, .805F, .091F), hood(i, 1.01F, .107F), hood(j, 1.01F, .107F),
+             hood(j, .805F, .091F), rubber);
+        face(hood(i, .805F, .103F), hood(i, .805F, .091F), hood(j, .805F, .091F),
+             hood(j, .805F, .103F), iron);
+        face(hood(i, 1.01F, .119F), hood(j, 1.01F, .119F), hood(j, 1.01F, .107F),
+             hood(i, 1.01F, .107F), rubber);
+    }
+    // Slanted grip, loop guard and a two-piece, forward-curving magazine.
+    strut(model, {railX, -.35F, .837F}, {railX, -.603F, .727F}, .106F, .118F, rubber);
+    strut(model, {railX, -.573F, .76F}, {railX, -.391F, 1.041F}, .052F, .034F, iron);
+    strut(model, {railX, -.367F, .955F}, {railX, -.449F, .919F}, .028F, .023F, rubber);
+    block(0, -.382F, 1.131F, {.15F, .091F, .208F}, iron);
+    brick(model, mag, {.116F, .184F, .174F}, rubber);
+    strut(model, mag + Vec3{0, -.063F, 0}, mag + Vec3{0, -.194F, .05F}, .116F, .174F, iron);
+    brick(model, mag + Vec3{0, -.194F, .052F}, {.129F, .033F, .191F}, rubber);
+    for (int i = 0; i < 3; ++i)
+        brick(model, mag + Vec3{0, -.02F - .03F * i, .035F}, {.119F, .012F, .032F}, xmAmber);
+}
+
 // A band of the eyepiece in the foreground pass. The inner and outer edges
 // can fade independently so the lens stays clear at the center.
 void lens_band(DrawList &d, Vec3 at, float inner, float outer, Color a, Color b) {
@@ -1503,11 +1640,12 @@ void barrel_flare(DrawList &layer, Vec3 port, const Player &p, float height) {
 }
 
 void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, float bobScale,
-             float width, float height, float fov, Vec3 &socket, Vec3 &pilotTip) {
+             float width, float height, float fov, Vec3 &socket, Vec3 &pilotTip,
+             const Player *display = nullptr) {
     // Hold the foreground rig at a comfortable eye distance through a deep pilot zoom.
     const float itemFov = std::max(fov, 60.F);
     const float focal = height * .5F / std::tan(itemFov * std::numbers::pi_v<float> / 360.F);
-    const auto &p = game.player();
+    const auto &p = display ? *display : game.player();
     const auto chassis = p.chassis;
     const auto shell = signal[index(chassis)];
     DrawList model;
@@ -1562,7 +1700,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     if (chassis == Chassis::pilot) {
         // Sample only the draw half of the existing equip animation. No slot or ammo changes.
         const float equipPhase =
-            game.domination() && game.match().opening()
+            !display && game.domination() && game.match().opening()
                 ? .43F + .57F * std::clamp((180 - game.match().remaining) / 60.F, 0.F, 1.F)
                 : 1.F - static_cast<float>(p.equipTicks) / pilot_gun(p.selected).equip;
         const int slot = p.equipTicks && equipPhase < .43F ? p.previousWeapon : p.selected;
@@ -1573,7 +1711,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         sight = gun.sight;
         const float snap = pilot_stroke(p);
         constexpr std::array<float, pilotSlots> lengthBySlot{
-            .90F, .52F, 1.64F, 1.23F, 1.26F, .86F, 1.15F, 1.18F, 1.52F, .34F, .76F, .66F};
+            .90F, .52F, 1.64F, 1.23F, 1.26F, .86F, 1.15F, 1.18F, 1.52F, .34F, .76F, .66F, .535F};
         const bool launcher = sight == PilotSight::launcher;
         const bool pistol = slot == pistolSlot;
         const bool sniper = slot == 2;
@@ -1704,6 +1842,13 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             rearLug = {railX + .022F, -.40F, .805F};
             rest = {railX - .068F, -.405F, .845F};
             loader = Vec3{railX - .052F, -.545F, .736F} + magOffset;
+        } else if (slot == xm64Slot) {
+            const Vec3 mag{magX, magY, 1.13F + .06F * removal};
+            xm64_model(model, mag, snap);
+            ammo_meter({railX, -.186F, .675F}, .53F, loaded, 3);
+            rearLug = {railX + .011F, -.48F, .78F};
+            rest = {railX - .113F, -.39F, 1.43F};
+            loader = mag + Vec3{-.112F, -.067F, .01F};
         } else {
             part(.36F, -.34F, .71F, {.18F, .22F, .48F}, graphite, .018F);
             part(.36F, -.29F, 1.01F, {thick + .09F, thick + .055F, .49F}, tint, .026F);
@@ -1827,10 +1972,12 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                     for (int i = 0; i < 4; ++i) {
                         const float z = 1.32F + .16F * i;
                         const float sign = x < .36F ? -1.F : 1.F;
-                        for (const auto &tip :
-                             {Vec3{x, -.299F, z - .061F * sign}, Vec3{x, -.192F, z + .048F * sign},
-                              Vec3{x, -.299F, z + .048F * sign}})
-                            model.vertices.push_back({tip, {sign, 0, 0}, rubber});
+                        if (!display) {
+                            for (const auto &tip : {Vec3{x, -.299F, z - .061F * sign},
+                                                    Vec3{x, -.192F, z + .048F * sign},
+                                                    Vec3{x, -.299F, z + .048F * sign}})
+                                model.vertices.push_back({tip, {sign, 0, 0}, rubber});
+                        }
                         part(x, -.34F, 1.32F + .16F * i, {.026F, .022F, .077F}, safety);
                     }
                     part(x, -.28F, .65F, {.04F, .05F, .67F}, anodized);
@@ -1939,6 +2086,11 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                          ? Vec3{.36F - .115F - .054F, -.40F - removal * .13F, .67F - removal * .35F}
                          : Vec3{magX - (slot == 3 ? .16F : .06F) - .054F, magY - .045F,
                                 slot == 1 ? .80F : 1.02F};
+        }
+        // Use the held mesh before arms, recoil and first-person projection.
+        if (display) {
+            foreground = std::move(model);
+            return;
         }
         const auto hand = [&](Vec3 palm, Vec3 elbow, float side) {
             const Vec3 wrist = palm + Vec3{side * .060F, -.071F, -.077F};
@@ -2684,7 +2836,10 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             caption(d, margin + 195 - d.text_width(score, 1.6F), 70, score, 1.6F, paper);
             d.rect(margin + 11, 87, 184 * seat.meter / 20.F, 5, teamBlue);
         } else {
-            caption(d, margin + 13, 51, g.mission().roam() ? "Downtown" : Arena::district(p.feet),
+            caption(d, margin + 13, 51,
+                    g.mission().eden()   ? "New Eden"
+                    : g.mission().roam() ? "Downtown"
+                                         : Arena::district(p.feet),
                     1.9F);
             caption(d, margin + 13, 73,
                     std::to_string(
@@ -3106,6 +3261,57 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
 }
 } // namespace
 
+void draw_loadout_item(DrawList &ui, const Game &game, std::optional<int> gun, float centerX,
+                       float centerY, float width, float height) {
+    // Project once per item. No simulated ammo, camera or selection is changed.
+    struct Preview {
+        DrawList mesh;
+        Vec3 size;
+    };
+    static std::array<Preview, pilotSlots + 1> previews;
+    auto &preview = previews.at(gun.value_or(pilotSlots));
+    if (preview.mesh.vertices.empty()) {
+        DrawList model;
+        if (gun) {
+            Player pose{};
+            pose.chassis = Chassis::pilot;
+            pose.selected = *gun;
+            pose.ammo = pilot_gun(*gun).magazine;
+            Vec3 socket{}, tip{};
+            cockpit(model, game, 0, 0, 0, 1, 1, 73, socket, tip, &pose);
+        } else {
+            grenade_model(model, {});
+        }
+        const Vec3 eye = normalized(Vec3{-.95F, .28F, .34F});
+        const auto right = normalized(cross({0, 1, 0}, eye)), up = cross(eye, right);
+        Vec3 low{100, 100, 0}, high{-100, -100, 0};
+        preview.mesh = flatten(
+            model, [&](Vec3 p, Vec3 n) { return std::pair{dot(n, eye), -dot(p, eye)}; },
+            [&](Vec3 p) {
+                const float x = dot(p, right), y = -dot(p, up);
+                const Vec3 v{x + .13F * y, y - .13F * x, 0};
+                low.x = std::min(low.x, v.x);
+                low.y = std::min(low.y, v.y);
+                high.x = std::max(high.x, v.x);
+                high.y = std::max(high.y, v.y);
+                return v;
+            });
+        preview.size = high - low;
+        for (auto &v : preview.mesh.vertices) {
+            v.position = v.position - (low + high) * .5F;
+            const float l =
+                std::min(1.F, .07F + v.color.r * .42F + v.color.g * .8F + v.color.b * .18F);
+            v.color = v.color.r > .8F && v.color.b < .3F ? Color{.89F, .68F, .36F, 1}
+                                                         : Color{l, l * .97F, l * .91F, 1};
+        }
+    }
+    const float scale = std::min(width / preview.size.x, height / preview.size.y);
+    for (auto v : preview.mesh.vertices) {
+        v.position = v.position * scale + Vec3{centerX, centerY, 0};
+        ui.vertices.push_back(v);
+    }
+}
+
 // The same replicated match tick drives both the physical ride and the
 // platform, doors and illuminated indicators seen from the street.
 void draw_headquarters_lifts(birch::DrawList &scene, birch::DrawList &alpha, int elapsed) {
@@ -3329,6 +3535,17 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                                                     : birch::VisionMode::optical;
     if (game.basin()) {
         basin_sky(camera, game.haze, game.tick(), game.harborTime);
+        if (game.mission().eden()) {
+            auto &sky = camera.atmosphere;
+            // Low angled light on the escarpment, with cool fill in the cuts.
+            sky = birch::sample_atmosphere(harbor_hour(game.harborTime, game.tick()), 1.F,
+                                           {.72F, 1.85F, 1.F});
+            constexpr float dust[]{1.F, .52F, .34F}, upper[]{.32F, .18F, .29F};
+            for (int i = 0; i < 3; ++i) {
+                sky.horizon[i] = std::lerp(sky.horizon[i], dust[i], .94F * sky.ambient[3]);
+                sky.zenith[i] = std::lerp(sky.zenith[i], upper[i], .91F * sky.ambient[3]);
+            }
+        }
         if (!thermal)
             harbor_lights(camera, game.mission(), translucent);
     } else {

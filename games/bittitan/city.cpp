@@ -1,4 +1,5 @@
 #include "arena.hpp"
+#include "eden.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1869,7 +1870,10 @@ float Arena::downtown_ground(float x, float z) noexcept {
     return y;
 }
 
+#include "eden_city.inc"
+
 float Arena::ground(float x, float z) const {
+    if (eden()) return colony::ground(x,z);
     if (mountain_)
         return mountain_height(x, z);
     if (downtown_)

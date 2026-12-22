@@ -80,6 +80,26 @@ void floor_acceleration_braking() {
     require(motor.teleport({0, 0, 0}), "restart destination accepts floor contact");
     require(motor.velocity() == Vec3{}, "restart clears velocity");
 }
+void local_gravity() {
+    PhysicsWorld world;
+    floor(world);
+    CharacterMotor first(world, {}, {0, 0, 0}), second(world, {}, {5, 0, 0});
+    constexpr float dt = 1.F / 120;
+    MotorMedium lighter;
+    lighter.gravity_scale = .8F;
+    first.fixed_step({{}, true}, dt, {}, lighter);
+    second.fixed_step({{}, true});
+    auto previous = first.velocity().y;
+    auto reference = second.velocity().y;
+    first.fixed_step({}, dt, {}, lighter);
+    second.fixed_step({});
+    const float delta = reference - second.velocity().y;
+    near(previous - first.velocity().y, .8F * delta, .001F, "local gravity affects one actor");
+    previous = first.velocity().y;
+    first.fixed_step({});
+    near(previous - first.velocity().y, delta, .001F,
+         "crossing keeps momentum and restores gravity");
+}
 void jump_and_buffer() {
     PhysicsWorld world;
     floor(world);
@@ -594,6 +614,7 @@ void restore_replays_identically() {
 int main() {
     try {
         floor_acceleration_braking();
+        local_gravity();
         jump_and_buffer();
         seams_wall_and_stairs();
         swim_bank_clearance();

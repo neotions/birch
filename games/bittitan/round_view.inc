@@ -98,7 +98,7 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
     const auto &m = match;
     const auto &seat = m.roster[m.local];
     const bool result = m.results() && seat.participated && !roster;
-    const auto next = m.results() ? Match::next_map(m.map) : m.map;
+    const auto next = m.results() ? m.upcoming_map() : m.map;
     const int humans = int(std::ranges::count(m.roster, true, &Match::Seat::human));
     landscape(d, float(r.width()), float(r.height()), Match::map_name(next));
     d.rect(0, 0, float(r.width()), float(r.height()), {.012F, .037F, .06F, .76F});
@@ -113,10 +113,15 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
     };
     const bool win = m.winner == Match::team(m.local);
     d.text_style = birch::DrawList::TextStyle::legacy;
-    label(0, 2, result ? (win ? "VICTORY" : "DEFEAT") : "DOMINATION", 3.7F, frost);
+    label(0, 2,
+          result           ? (win ? "VICTORY" : "DEFEAT")
+          : m.edenPlaylist ? "NEW EDEN 24/7"
+                           : "DOMINATION",
+          3.7F, frost);
     d.text_style = birch::DrawList::TextStyle::nunito;
     const std::string heading =
-        (m.results() ? "Next   /   " : "") + std::string(Match::map_name(next));
+        (m.results() ? "Next   /   " : "") +
+        std::string(m.edenPlaylist ? m.mode_name(m.results()) : Match::map_name(next));
     label(768, 2, heading, 2.4F, frost, 350, true);
     const std::string timing = m.remaining ? "Opening in   " + round_time(m.remaining)
                                : replay()  ? "Private match"
@@ -127,7 +132,7 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
         label(0, 46,
               std::string(Match::map_name(m.map)) + "    /    " + std::to_string(me.kills) +
                   " kills     " + std::to_string(me.deaths) + " deaths     " +
-                  std::to_string(me.captures) + " captures",
+                  (m.deathmatch ? "" : std::to_string(me.captures) + " captures"),
               1.75F, slateText, 430);
     } else {
         label(0, 46,
@@ -149,7 +154,8 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
             label(x + 88, 106, std::to_string(m.score[t]), 2.35F, frost);
             label(x + 244, 110, "K", 1.55F, slateText, 40, true);
             label(x + 299, 110, "D", 1.55F, slateText, 40, true);
-            label(x + 361, 110, "CAP", 1.55F, slateText, 45, true);
+            if (!m.deathmatch)
+                label(x + 361, 110, "CAP", 1.55F, slateText, 45, true);
         } else
             label(x + 361, 110, "STATUS", 1.52F, slateText, 110, true);
         for (int row = 0; row < 12; ++row) {
@@ -167,7 +173,8 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
             if (result) {
                 label(x + 244, y, std::to_string(then.kills), 1.63F, frost, 43, true);
                 label(x + 299, y, std::to_string(then.deaths), 1.63F, frost, 43, true);
-                label(x + 361, y, std::to_string(then.captures), 1.63F, frost, 43, true);
+                if (!m.deathmatch)
+                    label(x + 361, y, std::to_string(then.captures), 1.63F, frost, 43, true);
             } else
                 label(x + 361, y,
                       !now.human         ? "Bot"
@@ -201,7 +208,10 @@ bool opening_camera(const DominationMatch &m, birch::CameraView &camera) {
         return false;
     const float t =
         float(DominationMatch::openingTicks - m.remaining) / DominationMatch::flyoverTicks;
-    if (m.map == DominationMatch::Map::mountain) {
+    if (m.map == DominationMatch::Map::eden) {
+        camera.eye = {-258.F + 127 * t, 96.F - 68 * t, 71.F - 117 * t};
+        camera.target = {0, 18, 0};
+    } else if (m.map == DominationMatch::Map::mountain) {
         camera.eye = {-67.F + 54 * t, 106.F - 44 * t, 148.F - 61 * t};
         camera.target = {8.F, 32.F, -93.F - 28 * t};
     } else {

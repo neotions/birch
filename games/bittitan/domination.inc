@@ -67,7 +67,8 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
         } else {
             p.flight.heading = p.yaw;
             const float row = float((id - 1) / 2) - (Match::seats / 2 - 1) * .5F;
-            p.flight.position = {side * (arena_->downtown() ? 240.F : 282.F), 254.F, row * 30.F};
+            p.flight.position = {side * ((arena_->downtown() || arena_->eden()) ? 240.F : 282.F),
+                                 254.F, row * 30.F};
             p.cruiseSpeed = 54.F;
         }
         p.cruiseHeight = p.flight.position.y;
@@ -82,6 +83,11 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
 
 Vec3 Game::home_pad(int id) const {
     const float side = Match::team(id) ? 1.F : -1.F;
+    if (arena_->eden()) {
+        const int n = Match::grunt(id) ? (id - Match::parkedLast - 1) / 2 : (id - 1) / 2;
+        return {side * (Match::grunt(id) ? 324.F + float(n / 6) * 4 : 386.F + float(n / 4) * 5),
+                28.12F, Match::grunt(id) ? float(n % 6 - 3) * 6 : float(n % 4) * 8 - 12};
+    }
     if (Match::grunt(id)) {
         const int role = pack_index(id) / 2;
         // Leave a clear central route for the home squad. The other squads
@@ -140,7 +146,11 @@ void Game::start_match() {
     match_ = {};
     match_.online = previous.online;
     match_.round = previous.round + 1;
-    match_.map = arena_->mountain() ? Match::Map::mountain : Match::Map::downtown;
+    match_.edenPlaylist = previous.edenPlaylist;
+    match_.deathmatch = previous.edenPlaylist && previous.results() && !previous.deathmatch;
+    match_.map = arena_->eden()       ? Match::Map::eden
+                 : arena_->mountain() ? Match::Map::mountain
+                                      : Match::Map::downtown;
     passengers_ = {};
     airPresence_ = {};
     packs_ = {};
@@ -160,7 +170,7 @@ void Game::start_match() {
     populate_drones();
 }
 void Game::rotate_match() {
-    const auto nextMap = Match::next_map(match_.map);
+    const auto nextMap = match_.upcoming_map();
     if (auto *next = domArenas_[static_cast<size_t>(nextMap)])
         set_arena(*next);
     start_match();
@@ -176,6 +186,8 @@ void Game::grant_points(int id, int victim, int value, WeaponId weapon) {
         return;
     auto &s = match_.roster[Match::owner(id)];
     // Match points belong to the seat, even when the pilot changes bodies.
+    if (victim && match_.deathmatch && match_.live())
+        match_.score[Match::team(id)] += value;
     s.points += value;
     std::move_backward(s.awards.begin(), s.awards.end() - 1, s.awards.end());
     s.awards.front() = {value, tick_};
@@ -226,6 +238,8 @@ void Game::capture_flags() {
 }
 
 std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
+    if (arena_->eden() && eden::tunnel(p.feet))
+        return {};
     const auto origin = raised(p.feet, 1.5F);
     const auto aim = look(p.yaw, p.pitch);
     auto hit = arena_->physics().raycast(origin, aim * 95.F);
@@ -236,7 +250,9 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
     const float minNormal = arena_->mountain() ? .78F : .92F;
     for (int n = 0; n <= 16; ++n) {
         auto at = base + look(float(n) * .78539816F) * (n == 0 ? 0.F : n <= 8 ? 1.F : 2.F);
-        if (!arena_->inside(at, r))
+        if (!arena_->inside(at, r) ||
+            (arena_->eden() && (std::max(std::abs(at.x), std::abs(at.z)) >= eden::groundLimit - r ||
+                                eden::radial(at) < 1.F)))
             continue;
         const float expected = arena_->ground(at.x, at.z);
         const float probeTop = std::max(p.feet.y, expected) + 3.5F;
@@ -315,6 +331,8 @@ bool Game::dismount(int id, bool eject) {
         exit =
             !i ? raised(p.feet, spec.height + 1.F)
                : raised(p.feet, .25F) + look(p.yaw + float(i) * .78539816F) * (spec.radius + 1.65F);
+        if (arena_->eden())
+            exit = eden::landing(exit);
         if (!arena_->inside(exit, .5F) ||
             arena_->physics().sweep_sphere(raised(p.feet, 1.F), raised(exit, 1.F), .45F))
             continue;
@@ -481,7 +499,7 @@ void Game::step_control(int id) {
     const bool gunship = p.chassis == Chassis::goliath;
     if (in.interact && !seat.releaseInteract &&
         (canBoard || (!foot && p.chassis != Chassis::aircraft))) {
-        in.fire = in.focus = in.jump = in.grapple = false;
+        in.fire = in.focus = in.jump = in.grapple = in.grenade = false;
         in.ability = {};
         in.core = in.flare = in.confirmStrike = in.orbit = false;
         in.cancelStrike = true;
@@ -509,6 +527,8 @@ constexpr PilotEngagement pilot_engagement(int weapon) {
     switch (weapon) {
     case 1: // SMG
         return {35.F, 42, true};
+    case xm64Slot:
+        return {45.F, 42, true};
     case 2: // Sniper
         return {80.F, 60, false};
     case 4: // DMR
@@ -571,7 +591,8 @@ const Player *Game::bot_target(int id, Vec3 eye) {
         if (ship &&
             dot(normalized(horizontal(delta)), look(p.flight.heading + flight::halfPi)) < .44F)
             return false;
-        if (arena_->physics().raycast(eye, delta))
+        if ((arena_->eden() && eden::curtain(eye, eye + delta) <= 1) ||
+            arena_->physics().raycast(eye, delta))
             return false;
         best = d;
         return true;
@@ -626,12 +647,15 @@ std::optional<Vec3> bot_strike(const Game &game, const Player &p, Vec3 eye, cons
     int best = 1; // At least one Titan or a pair of infantry.
     for (int j = 0; j < count; ++j) {
         const auto at = seen[j].position;
-        const auto site = game.strike_site(at.x, at.z);
+        const auto site = game.strike_site(at.x, at.z,&p);
         if (!site || (sledge && lengthSquared(*site - p.feet) < 60.F * 60.F))
             continue;
         int score = 0;
         for (int k = 0; k < count; ++k) {
             const auto offset = seen[k].position - *site;
+            if (sledge && game.mission().eden() &&
+                eden::garden(seen[k].position) != eden::garden(*site))
+                continue;
             if (lengthSquared(offset) <= radius * radius && (sledge || std::abs(offset.y) < 5))
                 score += seen[k].weight;
         }
@@ -793,6 +817,12 @@ Input Game::bot_input(int id) {
     }
     if (arena_->downtown() && flag == 3 && !foot && !air)
         flag = 2; // Walkers cannot board the tower lifts.
+    if (match_.deathmatch) {
+        // Keep each squad together long enough to cross the district. The
+        // center patrol stays on the gate route while the flanks trade sides.
+        const int wing = (grunt ? group / pack_size : group) % 3;
+        flag = wing == 0 ? 2 : (wing == 1) != ((match_.elapsed / 5400) % 2 != 0) ? 1 : 3;
+    }
     Vec3 goal = match_.flag_pos(flag);
     goal.z += float((id / 2) % 5 - 2) * 1.6F;
     goal.x += float((id / 2) % 3 - 1) * 3.F;
@@ -807,7 +837,7 @@ Input Game::bot_input(int id) {
             goal.z += role == 2 ? -36.F : 36.F;
         }
     }
-    if (!grunt && foot && !seat.owns() && (group == 4 || group == 5)) {
+    if (!arena_->eden() && !grunt && foot && !seat.owns() && (group == 4 || group == 5)) {
         const float side = team ? 1.F : -1.F;
         const int targetFlag = group == 4 ? 1 : 3;
         std::array<Vec3, 3> route{};
@@ -945,6 +975,8 @@ Input Game::bot_input(int id) {
     if (pack && pack->regroup && !liftLane && !holding &&
         std::abs(pack->rally.y - p.feet.y) < 5.F)
         goal = pack->rally + grunt_post(id, flag, tick_) * .47F;
+    if (arena_->eden() && onTask && !holding)
+        goal = eden::route(p.feet, flag, goal);
     const auto path = horizontal(goal - p.feet);
     Vec3 aim = path;
     if (holding) {
@@ -1114,6 +1146,16 @@ Input Game::bot_input(int id) {
     return i;
 }
 
+int Game::equip_window_ticks(int id) const {
+    const auto &spawn = pilotSpawns_[id];
+    const auto &p = squad_.at(id).player;
+    if (match_.results() || p.chassis != Chassis::pilot || p.armor <= 0 || spawn.fired ||
+        lengthSquared(p.feet - spawn.feet) > 5.F * 5.F)
+        return 0;
+    const int age = match_.live() ? tick_ - spawn.tick : 0;
+    return std::clamp(Match::equipWindow - age, 0, Match::equipWindow);
+}
+
 void Game::step_domination() {
     ++tick_;
     sounds_ = {};
@@ -1133,11 +1175,8 @@ void Game::step_domination() {
             continue;
         }
         seat.next = kit;
-        const auto &spawn = pilotSpawns_[id];
         auto &p = slot.player;
-        if (match_.results() || p.chassis != Chassis::pilot || p.armor <= 0 || spawn.fired ||
-            (match_.live() && tick_ - spawn.tick >= 15 * 60) ||
-            lengthSquared(p.feet - spawn.feet) > 5.F * 5.F)
+        if (!equip_window_ticks(id))
             continue;
 
         // Preserve the held slot, including a drawn pistol, and the original spawn window.
@@ -1233,7 +1272,10 @@ void Game::step_domination() {
         }
     }
     finish_combat();
-    capture_flags();
+    if (match_.deathmatch)
+        match_.score_tick();
+    else
+        capture_flags();
     if (match_.elapsed % 900 == 0 && !match_.results())
         reinforce_packs();
     entities_.drainFacts(facts_);

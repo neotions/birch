@@ -8,6 +8,7 @@ inline constexpr float fighterCeiling = 350.F;
 #include "birch/recharge.hpp"
 #include "birch/render.hpp"
 #include "downtown.hpp"
+#include "eden.hpp"
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
 
@@ -109,6 +110,7 @@ enum class ShotKind {
     vortex,
     vortexReturn,
     laserCore,
+    frag,
     count
 };
 enum class WeaponId : std::uint8_t {
@@ -163,6 +165,8 @@ enum class WeaponId : std::uint8_t {
     melee,
     crush,
     dropShield,
+    frag,
+    xm64Compact,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -202,9 +206,19 @@ struct PilotGun {
     }
 };
 const PilotGun &pilot_gun(int slot);
+inline constexpr Weapon pilotGrenade{"Impact grenade", ShotKind::frag, {1.F, .63F, .1F, 1.F},
+                                     720, 120.F, 5.F, WeaponId::frag};
+float titan_direct(const Weapon &weapon);
+struct DamageBand {
+    float throughMeters, damage;
+};
+// The last band extends through the rest of the shot's travel.
+std::span<const DamageBand> pilot_damage_bands(WeaponId id) noexcept;
 [[nodiscard]] float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept;
 inline constexpr int heavyARSlot = 7, chargeRifleSlot = 8, pistolSlot = 9, lightARSlot = 10,
-                     sideWinderSlot = 11, pilotSlots = 12;
+                     sideWinderSlot = 11, xm64Slot = 12;
+inline constexpr int pilotSlots = xm64Slot + 1;
+static_assert(pilotSlots <= 16); // Domination packs each loadout slot into four bits.
 inline constexpr int chargeTicks = 60;
 struct Frame {
     std::string_view name;
@@ -233,7 +247,7 @@ struct Input {
     bool slide{}, grapple{}, lurch{}, slideHeld{};
     int weapon = -1;
     int loadout{-1};
-    bool interact{}, eject{}, callDrop{}, melee{};
+    bool interact{}, eject{}, callDrop{}, melee{}, grenade{};
     float lift{};
     std::array<bool, 3> ability{};
     bool freeLook{}, nightVision{}, track{}, cycleTarget{}, skipCam{};
@@ -243,6 +257,7 @@ struct Input {
         yawDelta = pitchDelta = 0;
         ability = {};
         jump = toggleCamera = slide = reload = grapple = lurch = eject = melee = callDrop = false;
+        grenade = false;
         nightVision = track = cycleTarget = skipCam = false;
         core = flare = orbit = confirmStrike = cancelStrike = false;
         weapon = loadout = -1;
@@ -748,7 +763,8 @@ class Game {
     std::array<float, 4> strike_bounds() const;
     std::optional<Vec3> field_site(const FieldEffect &e, int index) const;
     std::array<Vec3, 3> tripwire_pylons(const FieldEffect &e) const;
-    std::optional<Vec3> strike_site(float x, float z) const;
+    std::optional<Vec3> strike_site(float x, float z, const Player *caller = nullptr) const;
+    Vec3 firing_origin(Vec3 pivot, Vec3 end, float radius) const;
     const auto &effects() const {
         return effects_;
     }
@@ -825,9 +841,11 @@ class Game {
   private:
     friend class BasinHost;
     friend void check_domination();
+    friend void check_eden();
     friend void check_pilot_timing(Arena &arena);
     friend void check_grunt_lift(Arena &arena);
     friend struct DominationControlsCheck;
+    friend void capture_eden(birch::Renderer &, const std::filesystem::path &);
     friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
     DominationMatch match_;
     std::array<SquadMember, DominationMatch::seats + 1> passengers_{};
@@ -838,6 +856,7 @@ class Game {
         bool fired{};
     };
     std::array<PilotSpawn, DominationMatch::seats + 1> pilotSpawns_{};
+    int equip_window_ticks(int id) const;
     struct BotTarget {
         int actor{}, acquired{};
         birch::EntityHandle entity{};

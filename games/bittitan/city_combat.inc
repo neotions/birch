@@ -117,6 +117,8 @@ void Game::roam_control(std::uint64_t id) {
     for (int k = eject ? 0 : 1; k < 9 && !ready; ++k) {
         Vec3 exit = k ? raised(p.feet, .3F) + look(p.yaw + k * .78539816F) * (spec.radius + 1.65F)
                       : raised(p.feet, spec.height + 1.F);
+        if (arena_->eden())
+            exit = eden::landing(exit);
         if (!arena_->inside(exit, .5F) ||
             arena_->physics().sweep_sphere(raised(p.feet, 1.F), raised(exit, 1.F), .45F) ||
             arena_->physics().sweep_sphere(exit, raised(exit, 1.5F), .48F))

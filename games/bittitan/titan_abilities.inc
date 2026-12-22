@@ -107,15 +107,20 @@ void Game::tick_abilities(Player &p) {
 std::array<float, 4> Game::strike_bounds() const {
     if (!open_airspace())
         return {-22.9F, 22.9F, -30.5F, 27.9F};
-    const float edge = arena_->downtown() ? Arena::downtownExtent
-                       : firing_range()    ? Arena::rangeExtent
-                                           : Arena::extent;
+    const float edge = arena_->eden()       ? eden::groundLimit
+                       : arena_->downtown() ? Arena::downtownExtent
+                       : firing_range()     ? Arena::rangeExtent
+                                            : Arena::extent;
     return {-edge, edge, -edge, edge};
 }
-std::optional<Vec3> Game::strike_site(float x, float z) const {
+std::optional<Vec3> Game::strike_site(float x,float z,const Player* caller) const {
     const auto [left, right, nearZ, farZ] = strike_bounds();
     if (!std::isfinite(x) || !std::isfinite(z) || x < left || x > right || z < nearZ || z > farZ)
         return {};
+    const auto &source = caller ? *caller : player_;
+    if (arena_->eden() && source.chassis == Chassis::heavy && eden::garden(source.feet) &&
+        eden::radial({x, 0, z}) < 1.F)
+        return Vec3{x, .08F, z};
     const auto hit = arena_->physics().raycast({x, 550, z}, {0, -600, 0});
     if (!hit || hit->normal.y < .5F)
         return {};
@@ -428,7 +433,7 @@ void Game::release_vortex() {
     if (kit.vortexCount > 0 && kit.vortexDamage > 0.F) {
         const auto view = camera();
         const Vec3 origin = raised(player_.feet, 4.85F);
-        const Vec3 start = arena_->physics().camera_sweep(origin, vortex_center(player_), .2F);
+        const Vec3 start = firing_origin(origin, vortex_center(player_), .2F);
         const Vec3 aim =
             trace(view.eye, view.eye + normalized(view.target - view.eye) * 320.F).point;
         const Vec3 axis = normalized(aim - start);
@@ -469,7 +474,7 @@ void Game::fire_laser_shot(const Weapon &weapon) {
     const Vec3 pivot = raised(player_.feet, frame(Chassis::ion).height * .78F);
     const Vec3 desired = pivot + screen_right(player_.yaw) * 1.15F +
                          look(player_.yaw, player_.pitch) * 1.25F;
-    const Vec3 start = arena_->physics().camera_sweep(pivot, desired, .14F);
+    const Vec3 start = firing_origin(pivot, desired, .14F);
     const auto aim = trace(view.eye, view.eye + normalized(view.target - view.eye) * range);
     const Vec3 end = start + normalized(aim.point - start) * range;
     const auto hit = trace(start, end, false, 0.F, pilot_);
@@ -490,8 +495,7 @@ void Game::fire_laser_core() {
     constexpr float range = 300.F;
     const auto view = camera();
     const Vec3 pivot = raised(player_.feet, frame(Chassis::ion).height * .66F);
-    const Vec3 start =
-        arena_->physics().camera_sweep(pivot, pivot + look(player_.yaw, player_.pitch) * 1.45F, .18F);
+    const Vec3 start = firing_origin(pivot, pivot + look(player_.yaw, player_.pitch) * 1.45F, .18F);
     const auto aim = trace(view.eye, view.eye + normalized(view.target - view.eye) * range);
     const Vec3 end = start + normalized(aim.point - start) * range;
     const Color coreTint{.16F, .60F, 1.F, 1.F};
@@ -555,6 +559,15 @@ Vec3 barrier_center(const Player &p) {
 bool Game::blocked_by_barrier(Vec3 from, Vec3 to, birch::EntityHandle shooter, float padding,
                               birch::PointHit *contact) const {
     bool blocked = false;
+    if (arena_->eden()) {
+        const float t = eden::curtain(from, to, padding);
+        if (t <= 1.F && (!contact || t <= contact->fraction)) {
+            blocked = true;
+            if (contact)
+                *contact = {
+                    birch::HitStatus::blocked, t, from + (to - from) * t, {}, fieldContact, {}};
+        }
+    }
     auto check = [&](const Player &p, birch::EntityHandle id) {
         if (p.dome && p.armor > 0) {
             const auto d = to - from, rel = from - dome_center(p);

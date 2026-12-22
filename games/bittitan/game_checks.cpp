@@ -335,7 +335,7 @@ void titan_armor_checks(Arena &arena) {
                     "pilot round bypassed Titan armor or falsely confirmed damage");
         }
     }
-    std::cout << "PASS Lancer blocks six pilot guns, takes rocket and instant beam damage\n";
+    std::cout << "PASS Lancer blocks pilot bullets, takes rocket and instant beam damage\n";
 }
 void pilot_chain(Arena &arena) {
     // A short collision fixture matches the 14.11 / 39 Harbor ramp grade.
@@ -1000,6 +1000,14 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                                     }),
             "remote Side Winder");
     capture(view, "side-winder.bmp");
+    first.send({.weapon = xm64Slot});
+    advance(18);
+    require(view.player().selected == xm64Slot && view.player().ammo == 30 &&
+                std::ranges::any_of(clients[1]->view.allies(), [](const auto &other) {
+                    return other.second.chassis == Chassis::pilot && other.second.selected == xm64Slot;
+                }),
+            "remote XM64 Compact");
+    capture(view, "xm64.bmp");
     first.send({.pitchDelta = -.16F});
     advance(4);
     auto landing = view.drop_site(Chassis::light, view.player());
@@ -1145,6 +1153,15 @@ bool run_game_checks() {
                 approx(pilot_weapon_damage(WeaponId::lightAr, 20.F, 35.F), 20.F) &&
                 approx(pilot_weapon_damage(WeaponId::lightAr, 20.F, 35.1F), 16.7F),
             "Light AR registration and falloff");
+    const auto &compact = pilot_gun(xm64Slot).shot;
+    require(compact.id == WeaponId::xm64Compact && weapon_name(compact.id) == "XM64 Compact" &&
+                compact.name == weapon_name(compact.id) && PilotClass{xm64Slot, 5}.valid() &&
+                !PilotClass{0, xm64Slot}.valid(),
+            "XM64 Compact primary registration");
+    for (const auto [meters, damage] : {std::pair{18.F, 25.F}, {18.1F, 20.F}, {45.F, 20.F},
+                                        {45.1F, 14.3F}, {120.F, 14.3F}})
+        require(approx(pilot_weapon_damage(compact.id, compact.damage, meters), damage),
+                "XM64 Compact damage bands");
 
     Arena rangeArena(Arena::Layout::range);
     Game range(rangeArena, Chassis::pilot);
@@ -1233,6 +1250,22 @@ bool run_game_checks() {
     require(heavyShots == 24 && !range.player().ammo && range.player().reloadTicks == 92,
             "Heavy AR magazine or reload");
     std::cout << "PASS Heavy AR 500 RPM, 24 rounds and 92-tick reload\n";
+
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = xm64Slot});
+    while (range.player().equipTicks)
+        range.step({});
+    int compactShots = 0;
+    for (int t = 0; t <= 139; ++t) {
+        range.step({.fire = true});
+        if (range.sounds().primary) {
+            require(t == std::lround(compactShots * 3600.0 / 750.0), "XM64 Compact shot timing");
+            ++compactShots;
+        }
+    }
+    require(compactShots == 30 && !range.player().ammo && range.player().reloadTicks == 72,
+            "XM64 Compact magazine or reload");
+    std::cout << "PASS XM64 Compact 750 RPM, 30 rounds and 72-tick reload\n";
 
     // Semi-auto trigger checks: Pistol (no trigger-finger limit), DMR (resistant), Sniper.
     for (int slot : {pistolSlot, 4, 2}) {

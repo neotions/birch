@@ -214,6 +214,10 @@ void Game::reinforce_packs() {
             const bool tower = arena_->downtown() && k == 3;
             for (int lane = 0; lane < 6; ++lane) {
                 const float direction = lane % 2 ? -side : side;
+                // West of E the landing struts sit on an otherwise clear deck.
+                // Stage incoming squads in the open terminal aisle instead.
+                if (arena_->eden() && k == 4 && direction < 0)
+                    continue;
                 Vec3 origin = flag + Vec3{direction * (tower ? 36.F : 18.F + 8.F * (lane / 2)), 0,
                                           tower ? direction * 7.F : 0.F};
                 if (tower) {

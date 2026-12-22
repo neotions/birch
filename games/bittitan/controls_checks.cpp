@@ -18,7 +18,11 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(menu.at_start() && menu.request == PauseMenu::Request::host && menu.downtown,
+    expect(menu.page == Screen::timeOfDay && menu.downtown, "title Domination map selection");
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.at_start() && menu.request == PauseMenu::Request::host && menu.downtown &&
+               !menu.launchMap,
            "title Domination vs AI");
     menu.request = {};
     menu.downtown = false;
@@ -430,6 +434,7 @@ void ControlReplay::check_weapon_feedback() {
     const auto arKick = feedback(0, "ar", 6);
     expect(feedback(heavyARSlot, "heavy-ar", 5) > arKick * 1.3F, "heavy AR kick");
     expect(feedback(lightARSlot, "light-ar", 7) < arKick, "light AR low energy recoil");
+    expect(feedback(xm64Slot, "xm64", 8) < arKick * .6F, "XM64 Compact recoil");
     feedback(chargeRifleSlot, "charge-rifle");
     feedback(1, "smg", 9);
     feedback(3, "lmg", 6);
@@ -471,6 +476,66 @@ void ControlReplay::check_pause_and_settings() {
     tick();
     expect(keys.menu.page == Screen::pause, "Escape failed to pause");
     snap("pause");
+    // Exercise the pause entry and the same scaled hit targets at both replay sizes.
+    auto &menu = keys.menu;
+    menu.online = menu.downtown = true;
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.page == Screen::loadout, "pause loadout entry");
+    snap("loadout");
+    const auto pointer = [&](float x, float y, bool click) {
+        const float s = std::min(renderer.width() / 814.F, renderer.height() / 628.F);
+        const float px = renderer.width() * .5F + (x - 376.F) * s;
+        const float py = renderer.height() * .5F + (y - 293.F) * s;
+        SDL_Event event{};
+        if (click) {
+            event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.x = px;
+            event.button.y = py;
+        } else {
+            event.type = SDL_EVENT_MOUSE_MOTION;
+            event.motion.x = px;
+            event.motion.y = py;
+        }
+        expect(SDL_PushEvent(&event), "loadout pointer");
+        events(keys, game, sound, renderer, prefs);
+    };
+    pointer(595, 82, true);
+    expect(menu.loadout.dropdown == 0, "primary dropdown");
+    snap("loadout-options");
+    pointer(477, 201, true);
+    pointer(286, 300, false);
+    expect(menu.loadout.draft.primary == 1 && menu.loadout.distance == 10,
+           "SMG selection or damage graph coordinate");
+    snap("loadout-smg");
+    pointer(40, 154, true);
+    pointer(553, 73, true);
+    pointer(469, 284, true);
+    expect(menu.loadout.draft.anti == sideWinderSlot, "anti-Titan dropdown");
+    snap("loadout-anti");
+    pointer(52, 213, true);
+    snap("loadout-pistol");
+    pointer(46, 273, true);
+    snap("loadout-grenade");
+    pointer(69, 333, true);
+    expect(menu.page == Screen::play && menu.submit < 0, "Back submitted the draft");
+    menu.edit_loadout(game.match());
+    expect(menu.loadout.draft.primary == 0 && menu.loadout.tab == 0,
+           "reopening the editor kept discarded changes");
+    pointer(595, 82, true);
+    pointer(477, 441, true);
+    expect(menu.loadout.draft.primary == xm64Slot, "XM64 Compact dropdown");
+    snap("loadout-xm64");
+    pointer(638, 553, true);
+    expect(menu.page == Screen::play && Loadout::unpack(menu.submit).primary == xm64Slot,
+           "pointer confirmation lost the selection");
+    menu.submit = -1;
+    menu.online = menu.downtown = false;
+    menu.open(Screen::pause);
+    std::cout << "PASS pause loadout, weapon dropdowns, graph pointer and cancel\n";
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
@@ -509,7 +574,7 @@ void ControlReplay::check_pause_and_settings() {
                keys.menu.bindings.prompts.reload == "W",
            "remap, conflict swap and persistence");
     // Old layouts may already use a newly added weapon's default key.
-    for (int count : {19, 25, 27, 28}) {
+    for (int count : {19, 25, 27, 28, 31}) {
         auto oldMap = prefs.current.keyBindings;
         size_t end = 0;
         for (int i = 0; i < count; ++i)
@@ -518,6 +583,7 @@ void ControlReplay::check_pause_and_settings() {
         const Key used = count == 19   ? SDL_SCANCODE_N
                          : count == 25 ? SDL_SCANCODE_8
                          : count == 27 ? SDL_SCANCODE_0
+                         : count == 31 ? SDL_SCANCODE_LEFTBRACKET
                                        : SDL_SCANCODE_MINUS;
         oldMap.replace(0, oldMap.find(','), std::to_string(used));
         restored.restore(oldMap);
@@ -527,6 +593,7 @@ void ControlReplay::check_pause_and_settings() {
                    (count == 19   ? restored.prompts.night != "N"
                     : count == 25 ? restored.prompts.slots[heavyARSlot] != "8"
                     : count == 27 ? restored.prompts.slots[pistolSlot] != "0"
+                    : count == 31 ? restored.prompts.slots[xm64Slot] != "["
                                   : restored.prompts.slots[lightARSlot] != "-"),
                "legacy bindings migrated without duplicate shortcuts");
     }
@@ -618,7 +685,13 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.downtown,
+    expect(keys.menu.page == Screen::timeOfDay && keys.menu.downtown, "opening map choice");
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.downtown &&
+               keys.menu.launchMap == DominationMatch::Map::eden,
            "local Domination menu");
     keys.menu.request = {};
     tap(SDL_SCANCODE_DOWN);

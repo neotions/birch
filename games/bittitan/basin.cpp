@@ -2,11 +2,13 @@
 #include "../shared/identity/identity_provider.hpp"
 #include "../shared/identity/player_name.hpp"
 #include "birch/net_tick_pacer.hpp"
+#include "eden.hpp"
 #include "harbor_flight.hpp"
 
 #include <bit>
 #include <bitset>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <type_traits>
 
@@ -15,12 +17,12 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x425454;
+constexpr unsigned partySize = 5, dominationProtocol = 0x42545A;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 38, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425452;
-constexpr unsigned namedSquadProtocol = 0x425453;
+constexpr unsigned protocol = 0x425458;
+constexpr unsigned namedSquadProtocol = 0x425459;
 
 // The two payloads have independent bounds. Reserve every drone slot even for a
 // five-player named session at full combat load. The per-view projectile list
@@ -495,22 +497,35 @@ auto nearest(const Range &items, const Player &viewer, Position position, unsign
 } // namespace
 
 #include "domination_wire.inc"
+namespace {
+Match::Map opening_map(bool domination, std::optional<Match::Map> requested) {
+    if (!domination)
+        return requested == Match::Map::eden ? Match::Map::eden : Match::Map::downtown;
+    if (requested)
+        return *requested;
+    std::random_device random;
+    return Match::Map(std::uniform_int_distribution<unsigned>(0, Match::mapCount - 1)(random));
+}
+} // namespace
+
 BasinHost::BasinHost(HarborTime time, ConnectionObserver observe, bool domination,
-                     DominationMatch::Map startMap)
-    : BasinHost("127.0.0.1", 0, true, time, std::move(observe), domination, startMap) {}
+                     std::optional<DominationMatch::Map> startMap, bool edenPlaylist)
+    : BasinHost("127.0.0.1", 0, true, time, std::move(observe), domination,
+                edenPlaylist ? Match::Map::eden : opening_map(domination, startMap), edenPlaylist) {
+}
 BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime time, bool domination,
-                     DominationMatch::Map startMap)
-    : BasinHost(address, port, false, time, {}, domination, startMap) {}
+                     std::optional<DominationMatch::Map> startMap, bool edenPlaylist)
+    : BasinHost(address, port, false, time, {}, domination,
+                edenPlaylist ? Match::Map::eden : opening_map(domination, startMap), edenPlaylist) {
+}
 BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
-                     ConnectionObserver observe, bool domination, DominationMatch::Map startMap)
-    : arena_(domination ? (startMap == DominationMatch::Map::mountain ? Arena::Layout::mountainHost
-                                                                      : Arena::Layout::downtownHost)
-                        : Arena::Layout::roamHost),
-      alternateArena_(domination
-                          ? std::make_unique<Arena>(startMap == DominationMatch::Map::mountain
-                                                        ? Arena::Layout::downtownHost
-                                                        : Arena::Layout::mountainHost)
-                          : nullptr),
+                     ConnectionObserver observe, bool domination, DominationMatch::Map startMap,
+                     bool edenPlaylist)
+    : arena_(domination ? (startMap == Match::Map::mountain ? Arena::Layout::mountainHost
+                           : startMap == Match::Map::eden   ? Arena::Layout::edenHost
+                                                            : Arena::Layout::downtownHost)
+             : startMap == Match::Map::eden ? Arena::Layout::edenRoamHost
+                                            : Arena::Layout::roamHost),
       scheduler_(domination ? downtownVisit : basinVisit,
                  {.tickDivisor = simulationDivisor,
                   .maxSessions = domination ? unsigned(DominationMatch::seats) : partySize,
@@ -537,11 +552,20 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
     }
     game_.harborTime = domination ? HarborTime::day : time;
     if (domination) {
-        auto *downtownArena =
-            startMap == DominationMatch::Map::downtown ? &arena_ : alternateArena_.get();
-        auto *mountainArena =
-            startMap == DominationMatch::Map::mountain ? &arena_ : alternateArena_.get();
-        game_.set_domination_arenas(downtownArena, mountainArena);
+        game_.match_.edenPlaylist = edenPlaylist;
+        game_.domArenas_[size_t(startMap)] = &arena_;
+        if (!edenPlaylist) {
+            for (auto map : {Match::Map::downtown, Match::Map::mountain, Match::Map::eden}) {
+                if (map == startMap)
+                    continue;
+                auto &other = alternateArena_ ? thirdArena_ : alternateArena_;
+                other = std::make_unique<Arena>(
+                    map == Match::Map::downtown   ? Arena::Layout::downtownHost
+                    : map == Match::Map::mountain ? Arena::Layout::mountainHost
+                                                  : Arena::Layout::edenHost);
+                game_.domArenas_[size_t(map)] = other.get();
+            }
+        }
         lobby_.room = downtownVisit;
         lobby_.minPlayers = 1;
         lobby_.capacity = DominationMatch::seats;
@@ -664,7 +688,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.pitchDelta = r.scalar(8);
         i.weapon = static_cast<int>(r.word(pilotSlots)) - 1;
         const int deploy = static_cast<int>(r.word(deploymentCount)) - 1;
-        const auto bits = r.word((1U << 28) - 1);
+        const auto bits = r.word((1U << 29) - 1);
         const birch::EntityHandle controlled{r.word(), r.word()};
         const float strikeX = r.scalar(Arena::extent), strikeZ = r.scalar(Arena::extent);
         const bool targeting = bits & (1U << 25);
@@ -727,6 +751,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
             return;
         }
         if (deploy < 0 && slot.deployment < 0) {
+            i.grenade = (bits & (1U << 28)) || prev.grenade;
             i.core = (bits & (1U << 20)) || prev.core;
             i.flare = (bits & (1U << 21)) || prev.flare;
             i.orbit = (bits & (1U << 22)) || prev.orbit;
@@ -804,6 +829,8 @@ void BasinHost::pump() {
                 }
                 if (sessions_.empty() && lobby_.start) {
                     lobby_.start.reset();
+                    if (game_.match_.online && !game_.match_.edenPlaylist)
+                        game_.set_arena(*game_.domArenas_[size_t(opening_map(true, {}))]);
                     game_.start_match();
                 }
                 if (!lobby_.start && lobby_.can_start()) {
@@ -853,7 +880,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     if (dom)
         write_match(pub, game_.match_, int(actor), game_.squad_);
     else {
-        pub.word(slot.pad + 1);
+        pub.word(slot.pad + 1 + (game_.mission().eden() ? 8u : 0u));
         for (unsigned n = 1; n <= partySize; ++n) {
             const auto &s = game_.match_.roster[n];
             pub.word(unsigned(s.drop) | unsigned(s.vehicle) << 8);
@@ -932,7 +959,9 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     own.pose(p);
     own.instruments(p);
 
-    own.word(p.firstPerson);
+    // Keep the private snapshot the same size by sharing the camera flag's word.
+    const int equipTicks = dom && game_.match_.live() ? game_.equip_window_ticks(int(actor)) : 0;
+    own.word(int(p.firstPerson) | (equipTicks << 1));
     own.word(p.ammo);
     own.word(p.reloadTicks);
     own.word(p.equipTicks);
@@ -1184,7 +1213,7 @@ ActorInputWire BasinClient::prepare_input(Input i, int deployment) {
            i.freeLook << 13 | i.nightVision << 14 | i.track << 15 | i.cycleTarget << 16 |
            i.skipCam << 17 | i.interact << 18 | i.eject << 19 | i.core << 20 | i.flare << 21 |
            i.orbit << 22 | i.confirmStrike << 23 | i.cancelStrike << 24 | targeting << 25 |
-           i.melee << 26 | i.callDrop << 27);
+           i.melee << 26 | i.callDrop << 27 | i.grenade << 28);
     w.word(controlled_.index);
     w.word(controlled_.generation);
     w.scalar(i.confirmStrike ? i.strikeX : 0.F);
@@ -1226,7 +1255,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     if (view.domination())
         critical = read_match(pub, view.match_, view.allies_, allies, view.tick_ - previousTick);
     else {
-        view.match_.local = int(pub.word(partySize));
+        const auto room = pub.word(8 + partySize);
+        view.match_.map = room & 8 ? Match::Map::eden : Match::Map::downtown;
+        view.match_.local = int(room & 7);
+        Reader::require(view.match_.local >= 1 && view.match_.local <= int(partySize));
         for (unsigned n = 1; n <= partySize; ++n) {
             auto &s = view.match_.roster[n];
             auto bits = pub.word(0xfff);
@@ -1344,7 +1376,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         p.callsign = view.match_.roster[p.actor].name;
     }
     view.phase_ = p.armor <= 0 ? Phase::defeat : Phase::active;
-    p.firstPerson = own.word(1) != 0 || !is_aircraft(p.chassis);
+    const auto cameraAndWindow =
+        own.word(view.domination() ? DominationMatch::equipWindow * 2 + 1 : 1);
+    p.firstPerson = (cameraAndWindow & 1) || !is_aircraft(p.chassis);
+    view.match_.localEquipTicks = int(cameraAndWindow >> 1);
     p.ammo = own.word(INT_MAX);
     p.reloadTicks = own.word(500);
     p.equipTicks = own.word(100);

@@ -41,6 +41,12 @@ Vec3 locust_route(int slot, int tick, bool scattering, const Arena &arena) {
     const int flock = (slot - first) / size;
     const int member = (slot - first) % size;
     const float offset = float(member) * (2.F * std::numbers::pi_v<float> / float(size));
+    if (arena.eden()) {
+        const float a = 2 * std::numbers::pi_v<float> *
+                        (float(flock) / (arena.domination() ? 2 : 4) + float(tick % 4800) / 4800);
+        const float r = 83.F + std::cos(offset) * (scattering ? 8.F : 4.F);
+        return {r * std::cos(a), 24.F + std::sin(offset + a) * 2, r * std::sin(a)};
+    }
     if (arena.domination()) {
         // Mirror the two flocks along the open central approaches between each
         // staging depot and the flank objectives, following local terrain grade.
