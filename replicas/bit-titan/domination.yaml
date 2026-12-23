@@ -1,0 +1,103 @@
+# Domination practice host. BitTitan starts all three rooms together.
+# The readiness check selects Domination. Use one replica per private identity.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bittitan-domination-state
+spec:
+  storageClassName: local-path
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bittitan-domination
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bittitan-domination
+  template:
+    metadata:
+      labels:
+        app: bittitan-domination
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: setup
+          image: bittitan:0.20.3
+          imagePullPolicy: Never
+          command: ["/app/bittitan_accounts"]
+          args:
+            - setup
+            - --address
+            - "127.0.0.1:38122"
+            - --profile-dir
+            - /data/private
+            - --config
+            - /data/bittitan-multiplayer.json
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /data
+      containers:
+        - name: accounts
+          image: bittitan:0.20.3
+          imagePullPolicy: Never
+          command: ["/app/bittitan_accounts"]
+          args:
+            - server
+            - --headless
+            - --profile-dir
+            - /data/private
+            - --config
+            - /app/bittitan-multiplayer.json
+          ports:
+            - name: game
+              containerPort: 38122
+              protocol: TCP
+          # The helper also exits zero for OFFLINE. Check its output.
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  case "$(/app/bittitan_accounts domination-status 0.20.3)" in
+                    "ONLINE "*) exit 0 ;;
+                    *) exit 1 ;;
+                  esac
+            timeoutSeconds: 6
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /data
+            # Room status commands look beside the executable for this file.
+            - name: state
+              mountPath: /app/bittitan-multiplayer.json
+              subPath: bittitan-multiplayer.json
+              readOnly: true
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: bittitan-domination-state
