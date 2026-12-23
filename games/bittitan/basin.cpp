@@ -1613,7 +1613,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.bursts_.clear();
     for (auto count = own.word(maxBursts - trim_pairs(fields, overflow)); count; --count) {
         unsigned tag{};
-        Burst b{own.vec(), own.color(&tag), own.scalar(200)};
+        Burst b{own.vec(), own.color(&tag), own.scalar(200), 0, 0};
         Reader::require(tag <= static_cast<unsigned>(Contact::shieldBreak));
         b.contact = static_cast<Contact>(tag);
         b.duration = Burst::lifetime(b.contact);

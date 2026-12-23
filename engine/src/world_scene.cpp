@@ -111,11 +111,11 @@ void append_grass_tuft(SectionMesh &mesh, CellCoord root, Color groundTint, Mate
         // An odd stride visits distinct subcells of the voxel's 4×4 footprint.
         const auto subcell = static_cast<unsigned>(roll + blade * 5U) & 15U;
         const auto shape = (roll >> (16 + blade * 9)) & 511U;
-        const float height = .066F + .0075F * (shape & 15U);
-        const float width = subdivision * (.35F + .045F * ((shape >> 4U) & 3U));
-        const float shade = .86F + .045F * ((shape >> 6U) & 7U);
-        const auto center = origin + Vec3{((subcell & 3U) + .5F) * subdivision, 0.F,
-                                          ((subcell >> 2U) + .5F) * subdivision};
+        const float height = .066F + .0075F * static_cast<float>(shape & 15U);
+        const float width = subdivision * (.35F + .045F * static_cast<float>((shape >> 4U) & 3U));
+        const float shade = .86F + .045F * static_cast<float>((shape >> 6U) & 7U);
+        const auto center = origin + Vec3{(static_cast<float>(subcell & 3U) + .5F) * subdivision, 0.F,
+                                          (static_cast<float>(subcell >> 2U) + .5F) * subdivision};
         const Vec3 minimum = center - Vec3{width * .5F, .001F, width * .5F};
         for (unsigned face : {0U, 1U, 2U, 4U, 5U}) {
             const auto index = static_cast<std::uint32_t>(mesh.vertices.size());

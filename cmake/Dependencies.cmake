@@ -115,7 +115,13 @@ set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
 set(YAML_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 birch_declare_dependency(yaml ".")
-FetchContent_MakeAvailable(yaml)
+block()
+  # yaml-cpp 0.8 declares 3.4, below the oldest policy level accepted by CMake 4.
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 4 AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+  endif()
+  FetchContent_MakeAvailable(yaml)
+endblock()
 
 # Fail early if an upstream update changes CRT selection behind our back.
 if(MSVC)

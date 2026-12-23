@@ -1,20 +1,6 @@
 // Included inside ColumnRuntime::Impl. Every method here runs on its owner thread.
 // Workers build immutable candidates. Only commit_edit(), invoked at the pre-motion
 // boundary, may replace authoritative data, physics or the published draw buffers.
-struct EditProduct {
-    ColumnCoord key{};
-    std::uint64_t oldTicket{}, ticket{};
-    bool hadCollision{}, drawComplete{};
-    std::optional<StagedColumn> built;
-};
-struct EditBatch {
-    TerrainDeltaStage candidate;
-    std::vector<EditProduct> products;
-    std::vector<SectionCoord> dirty;
-    std::unique_ptr<TerrainCollisionStage> collision;
-    std::size_t sectionCursor{}, preparedShapes{};
-    bool receiptRequired{};
-};
 TerrainDeltaSnapshot terrainHead;
 std::optional<EditBatch> edit;
 std::uint64_t terrainRevision{};

@@ -20,11 +20,11 @@ struct Transport {
         return (team ? -1.F : 1.F) * (phase == returning ? -1.F : 1.F);
     }
     float yaw() const {
-        const float turn = phase == returning ? std::min(1.F, age / 160.F) : 0;
+        const float turn = phase == returning ? std::min(1.F, float(age) / 160.F) : 0;
         return 3.14159265F * (float(team) + turn);
     }
     float bank() const {
-        return .14F * std::min(1.F, stall / 45.F);
+        return .14F * std::min(1.F, float(stall) / 45.F);
     }
     float fan_angle() const {
         return 1.49F * std::clamp(phase == returning ? 1.F - float(age) / 245

@@ -198,8 +198,8 @@ inline Vec3 spawn_pad(int id, bool grunt) noexcept {
     const int n = (id - 1) / 2;
     const int exit = n % 3;
     const int slot = n / 3;
-    const float pz =
-        exit == 0 ? float(slot - 1) * 4.2F : (exit == 1 ? -15.F - slot * 2.2F : 15.F + slot * 2.2F);
+    const float pz = exit == 0 ? float(slot - 1) * 4.2F
+                               : (exit == 1 ? -15.F - float(slot) * 2.2F : 15.F + float(slot) * 2.2F);
     const float px = side * (258.F + float(slot) * 4.2F);
     return {px, midY + .12F, pz};
 }

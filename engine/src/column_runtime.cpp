@@ -298,6 +298,29 @@ struct StagedColumn {
     bool has_visual{};
 };
 
+struct EditProduct {
+    ColumnCoord key{};
+    std::uint64_t oldTicket{}, ticket{};
+    bool hadCollision{}, drawComplete{};
+    std::optional<StagedColumn> built;
+};
+
+struct EditBatch {
+    TerrainDeltaStage candidate;
+    std::vector<EditProduct> products;
+    std::vector<SectionCoord> dirty;
+    std::unique_ptr<TerrainCollisionStage> collision;
+    std::size_t sectionCursor{}, preparedShapes{};
+    bool receiptRequired{};
+};
+
+bool inside_voxel_bounds(Vec3 local, const WorldBounds &bounds) {
+    return finite(local) &&
+           local.x >= static_cast<float>(bounds.min.x) && local.x < static_cast<float>(bounds.max.x) &&
+           local.y >= static_cast<float>(bounds.min.y) && local.y < static_cast<float>(bounds.max.y) &&
+           local.z >= static_cast<float>(bounds.min.z) && local.z < static_cast<float>(bounds.max.z);
+}
+
 struct CommitBudget {
     Clock::time_point deadline;
     std::size_t upload_bytes, collider_changes;
@@ -924,9 +947,7 @@ std::optional<MaterialId> ColumnRuntime::resident_material(CellCoord cell) const
 LiquidSample ColumnRuntime::liquid_sample(Vec3 position) const {
     const auto bounds = impl_->bounds;
     const auto local = position / kWorldVoxelSize;
-    if (!finite(local) || local.x < bounds.min.x || local.x >= bounds.max.x ||
-        local.y < bounds.min.y || local.y >= bounds.max.y || local.z < bounds.min.z ||
-        local.z >= bounds.max.z)
+    if (!inside_voxel_bounds(local, bounds))
         return {};
     CellCoord cell{static_cast<std::int64_t>(std::floor(local.x)),
                    static_cast<std::int64_t>(std::floor(local.y)),
@@ -947,8 +968,7 @@ LiquidSample ColumnRuntime::liquid_sample(Vec3 position) const {
 LiquidSurface ColumnRuntime::liquid_surface(Vec3 position) const {
     const auto local = position / kWorldVoxelSize;
     const auto bounds = impl_->bounds;
-    if (!finite(local) || local.x < bounds.min.x || local.x >= bounds.max.x ||
-        local.y < bounds.min.y || local.y >= bounds.max.y || local.z < bounds.min.z || local.z >= bounds.max.z)
+    if (!inside_voxel_bounds(local, bounds))
         return {};
     const CellCoord cell{static_cast<std::int64_t>(std::floor(local.x)),
                          static_cast<std::int64_t>(std::floor(local.y)),
@@ -970,9 +990,7 @@ LiquidSurface ColumnRuntime::liquid_surface(Vec3 position) const {
 float ColumnRuntime::liquid_depth(Vec3 position) const {
     const auto bounds = impl_->bounds;
     const auto local = position / kWorldVoxelSize;
-    if (!finite(local) || local.x < bounds.min.x || local.x >= bounds.max.x ||
-        local.y < bounds.min.y || local.y >= bounds.max.y || local.z < bounds.min.z ||
-        local.z >= bounds.max.z)
+    if (!inside_voxel_bounds(local, bounds))
         return 0.F;
     CellCoord cell{static_cast<std::int64_t>(std::floor(local.x)),
                    static_cast<std::int64_t>(std::floor(local.y)),

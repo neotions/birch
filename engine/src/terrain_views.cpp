@@ -72,9 +72,9 @@ TerrainViews::TerrainViews(const WorldDefinition &definition)
                    }) {}
 
 TerrainViews::TerrainViews(WorldBounds bounds, ExteriorCoverage coverage, const void *source,
-                           CellFn cell, TileFn tile, ExteriorFn exterior)
+                           CellFn cell, TileFn tile, ExteriorFn sampleExterior)
     : bounds_(bounds), coverage_(coverage), source_(source), cell_(cell), tile_(tile),
-      exterior_(exterior) {
+      exterior_(sampleExterior) {
     if (bounds.min.x >= bounds.max.x || bounds.min.y >= bounds.max.y || bounds.min.z >= bounds.max.z)
         throw std::invalid_argument("empty terrain source domain");
 }

@@ -1,15 +1,17 @@
 // Included inside namespace birch in physics.cpp, after PhysicsWorld::Impl.
 // No Jolt types escape the physics translation unit.
-namespace {
+namespace detail {
 struct DetachedTerrainBody {
     JPH::BodyID id;
     std::size_t bytes;
 };
+} // namespace detail
 
+namespace {
 // Shared with the ordinary streaming path: validation, triangulation, shape budget,
 // and body configuration must not differ depending on whether this is an edit.
-DetachedTerrainBody make_detached_terrain_body(JPH::BodyInterface &bodies,
-                                               const SectionMesh &mesh, std::size_t byteLimit) {
+detail::DetachedTerrainBody make_detached_terrain_body(JPH::BodyInterface &bodies,
+                                                       const SectionMesh &mesh, std::size_t byteLimit) {
     check_position(mesh.origin);
     if (mesh.collisionIndices.size() % 3 != 0 || mesh.collisionIndices.size() > 3000000)
         throw std::invalid_argument("collision section has an invalid triangle count");
@@ -64,7 +66,7 @@ struct TerrainCollisionStage::Impl {
     struct Part {
         SectionCoord key;
         std::uint64_t revision;
-        DetachedTerrainBody next{JPH::BodyID{}, 0};
+        detail::DetachedTerrainBody next{JPH::BodyID{}, 0};
         bool inserted{}; // Transient registry node reserved by adopt, never public.
     };
     PhysicsWorld::Impl &world;
