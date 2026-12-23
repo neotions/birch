@@ -5,7 +5,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY --chmod=0755 bittitan_accounts bittitan_host ./
+COPY bittitan_accounts bittitan_host ./
+RUN chmod 0755 bittitan_accounts bittitan_host
 USER 10001:10001
 ENTRYPOINT ["/app/bittitan_accounts"]
 CMD ["server", "--headless", "--profile-dir", "/data/private", "--config", "/data/bittitan-multiplayer.json"]
