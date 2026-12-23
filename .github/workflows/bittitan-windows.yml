@@ -169,14 +169,22 @@ jobs:
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the verified ZIP to itch.io
+      # Butler's --if-changed comparison looks up individual files on disk.
+      - name: Extract the verified ZIP for Butler
+        if: steps.verify.outputs.publish == 'true'
+        working-directory: dist
+        run: |
+          unzip -q "$ZIP" -d client
+          [[ -f client/bittitan.exe && -f client/.itch.toml && -d client/bittitan-foundry-assets ]]
+
+      - name: Upload the extracted client to itch.io
         if: steps.verify.outputs.publish == 'true'
         working-directory: dist
         env:
           BUTLER_API_KEY: ${{ secrets.ITCH_API_KEY }}
         run: |
           : "${BUTLER_API_KEY:?Missing ITCH_API_KEY repository secret}"
-          butler push "$ZIP" "$ITCH_TARGET" --userversion "$VERSION" --if-changed
+          butler push client "$ITCH_TARGET" --userversion "$VERSION" --if-changed
 
       - name: Publish a full GitHub Release for this commit
         if: steps.verify.outputs.publish == 'true'

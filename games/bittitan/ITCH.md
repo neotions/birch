@@ -52,8 +52,8 @@ The player-facing copy ends above the gallery order. Check that the matching acc
 
 Push the release commit to `Release/Bit-Titans/Windows`. The [release workflow](../../.github/workflows/bittitan-windows.yml)
 builds `bittitan` on Windows x64 and runs the [packager](../../scripts/package-bittitan-itch.ps1).
-It sends the verified client ZIP to `neotions/bit-titans:windows`, then publishes
-the ZIP and its SHA-256 checksum as the latest [GitHub Release](https://github.com/neotions/birch/releases).
+It extracts the verified ZIP and pushes the client folder to `neotions/bit-titans:windows`.
+It then publishes the original ZIP and its SHA-256 checksum as the latest [GitHub Release](https://github.com/neotions/birch/releases).
 The tag includes the game version and the first 12 characters of the commit SHA.
 
 - Set the Actions repository secret `ITCH_API_KEY` to a Butler key with access to the project.
