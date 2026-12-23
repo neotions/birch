@@ -50,7 +50,7 @@ The player-facing copy ends above the gallery order. Check that the matching acc
 
 ## Publish the Windows client
 
-Push the release commit to `Release/Windows`. The [release workflow](../../.github/workflows/bittitan-windows.yml)
+Push the release commit to `Release/Bit-Titans/Windows`. The [release workflow](../../.github/workflows/bittitan-windows.yml)
 builds `bittitan` on Windows x64 and runs the [packager](../../scripts/package-bittitan-itch.ps1).
 It sends the verified client ZIP to `neotions/bit-titans:windows`, then publishes
 the ZIP and its SHA-256 checksum as the latest [GitHub Release](https://github.com/neotions/birch/releases).

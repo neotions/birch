@@ -2,7 +2,7 @@ name: Bit Titans Windows release
 
 on:
   push:
-    branches: ['Release/Windows']
+    branches: ['Release/Bit-Titans/Windows']
 
 permissions:
   contents: read
@@ -151,9 +151,9 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
           zip="BitTitan-$VERSION-windows-x64.zip"
           [[ "$(sha256sum -- "$zip")" == "$(tr -d '\r' < "$zip.sha256")" ]]
-          head=$(gh api "repos/$GH_REPO/git/ref/heads/Release/Windows" --jq .object.sha)
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]]; then
-            echo "::error::Release/Windows has moved. Refusing to publish an older commit."
+            echo "::error::$GITHUB_REF_NAME has moved. Refusing to publish an older commit."
             exit 1
           fi
           tag="bit-titans-v$VERSION-windows-${GITHUB_SHA:0:12}"
