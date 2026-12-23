@@ -4,46 +4,39 @@
     "type": "split",
     "children": [
       {
-        "id": "3561dc5be02839fa",
+        "id": "22f3549a3343631b",
         "type": "tabs",
-        "dimension": 46.015625,
         "children": [
           {
-            "id": "2d44aea36c3a2a3b",
+            "id": "7501dfc592bb4d2c",
             "type": "leaf",
             "state": {
               "type": "markdown",
               "state": {
-                "file": "games/dangerous_cavern/LORE_THREAD.md",
+                "file": "SWARM_BOARD.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "LORE_THREAD"
+              "title": "SWARM_BOARD"
             }
-          }
-        ]
-      },
-      {
-        "id": "be6f12b86709f694",
-        "type": "tabs",
-        "dimension": 53.98437499999999,
-        "children": [
+          },
           {
-            "id": "b44394cdf57b020a",
+            "id": "88cf58e4ca338411",
             "type": "leaf",
             "state": {
               "type": "markdown",
               "state": {
-                "file": "AGENTS-THREAD.MD",
+                "file": "Networking Stack.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "AGENTS-THREAD"
+              "title": "Networking Stack"
             }
           }
-        ]
+        ],
+        "currentTab": 1
       }
     ],
     "direction": "vertical"
@@ -105,8 +98,7 @@
       }
     ],
     "direction": "horizontal",
-    "width": 300,
-    "collapsed": true
+    "width": 300
   },
   "right": {
     "id": "ff0804b176048aa4",
@@ -211,8 +203,15 @@
       "bases:Create new base": false
     }
   },
-  "active": "b44394cdf57b020a",
+  "active": "88cf58e4ca338411",
   "lastOpenFiles": [
+    "third_party/archives/sqlite-amalgamation-3540100.zip",
+    "third_party/archives/miniaudio-0.11.23.tar.gz",
+    "third_party/archives/sqlite-amalgamation-3540100.zip.download",
+    "third_party/archives/miniaudio-0.11.23.tar.gz.download",
+    "SWARM_BOARD.md",
+    "Networking Stack.md",
+    "AGENTS-THREAD.MD",
     "artifacts/dc044/bank7.png",
     "artifacts/dc044/stage/dangerous_cavern.exe",
     "artifacts/dc044/stage/dangerous_cavern_accounts.exe",
@@ -227,13 +226,9 @@
     "artifacts/dc044/host045.stderr.log",
     "artifacts/dc044/host045.stdout.log",
     "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/textures/slate.png",
-    "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/textures/shingles.png",
     "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/audio/music-woods-night.wav",
     "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/audio/music-town-night.wav",
     "artifacts/itch/Dangerous-Cavern-0.4.1-windows-x64-multiplayer/games/dangerous_cavern/art",
-    "artifacts/dc044/private.log",
-    "build/windows-release/cavern_campaign_network_tests.dir/Release/cavern_c.1674C6A0.tlog/link-cvtres.write.1.tlog",
-    "build/windows-release/cavern_campaign_network_tests.dir/Release/cavern_c.1674C6A0.tlog/link-cvtres.read.1.tlog",
     "artifacts/dc044/previous-043/games/birch_demo/audio/README.md",
     "artifacts/dc044/stage/games/birch_demo/audio/README.md",
     "artifacts/dc044/stage/engine/assets/AUDIO_SOURCES.md",
@@ -249,7 +244,6 @@
     "artifacts/itch/Dangerous-Cavern-0.4.5-windows-x64/games/birch_demo/audio/README.md",
     "artifacts/itch/Dangerous-Cavern-0.4.5-windows-x64/engine/assets/AUDIO_SOURCES.md",
     "docs/DANGEROUS_CAVERN_0_4_5.md",
-    "games/dangerous_cavern/LORE_THREAD.md",
-    "AGENTS-THREAD.MD"
+    "games/dangerous_cavern/LORE_THREAD.md"
   ]
 }

@@ -47,3 +47,19 @@ The six 1920 × 1080 PNGs are lossless exports of native `--domination-views` fr
 | 6 | `gallery-06.bmp` |
 
 The player-facing copy ends above the gallery order. Check that the matching account helper and hosts have been deployed before publishing online instructions.
+
+## Publish the Windows client
+
+Push the release commit to `Release/Windows`. The [release workflow](../../.github/workflows/bittitan-windows.yml)
+builds `bittitan` on Windows x64 and runs the [packager](../../scripts/package-bittitan-itch.ps1).
+It sends the verified client ZIP to `neotions/bit-titans:windows`, then publishes
+the ZIP and its SHA-256 checksum as the latest [GitHub Release](https://github.com/neotions/birch/releases).
+The tag includes the game version and the first 12 characters of the commit SHA.
+
+- Set the Actions repository secret `ITCH_API_KEY` to a Butler key with access to the project.
+- By default, Butler fetches the current Windows build for its public
+  `bittitan-multiplayer.json`. For the first upload or a server identity change,
+  set the Actions repository variable `BITTITAN_MULTIPLAYER_JSON` to the contents
+  of that public file from the configured host. Keep the private server key on the host.
+- Coordinate the matching [server update](HOSTING.md) separately. Both public
+  downloads contain only the client package.

@@ -321,6 +321,10 @@ Enemy player kills start a death camera (up to 1.5 seconds in Domination, 3.5 se
 
 ## Local build and checks
 
+For a first build, follow [Windows setup](../../docs/DEVELOPMENT.md#windows-1011-x64)
+and [build and launch Bit Titans](../../docs/DEVELOPMENT.md#bit-titans).
+The default build skips `bittitan`. The checks below are optional for local play.
+
 ### Pilot AI experiment
 
 Run `build/windows-release/Release/bittitan_host.exe --pilot-check` to check sight loss and cover at the Downtown subway pillar, then replay an 8 m crossing against two AR pilots. The shooters stay in place. The target either stands still or reverses its strafe every 32 ticks. The check counts survivors at 1.5, 2 and 3 seconds across 48 starting phases. The target never shoots back, so these counts measure time to respond. Use `--domination-check` for accuracy at other ranges and full matches.
@@ -378,7 +382,7 @@ With dependencies installed and testing enabled, run from the checkout root. Thi
 On Windows, use the configured Release tree.
 
 ```powershell
-& .tools/python/cmake/data/bin/cmake.exe --build --preset windows-release --target bittitan_airspace_tests
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target bittitan_airspace_tests
 & build/windows-release/Release/bittitan_airspace_tests.exe
 ```
 
@@ -394,7 +398,7 @@ ctest --test-dir build/release -R '^bittitan_airspace$' --output-on-failure
 Run these PowerShell commands from the checkout root. The host command runs until stopped. Port 0 chooses an available port. Supply a local IPv4 after the port for LAN play.
 
 ```powershell
-& .tools/python/cmake/data/bin/cmake.exe --build --preset windows-release --parallel 1 --target bittitan bittitan_coop_acceptance_tests bittitan_motion_tests physics_tests -- /nodeReuse:false
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --parallel 1 --target bittitan bittitan_coop_acceptance_tests bittitan_motion_tests physics_tests -- /nodeReuse:false
 & build/windows-release/Release/bittitan_motion_tests.exe
 & build/windows-release/Release/physics_tests.exe
 & build/windows-release/Release/bittitan.exe --engine-version

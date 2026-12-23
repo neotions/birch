@@ -1,11 +1,99 @@
 # Developer workflow
 
-Windows x64 is the primary development target; macOS (Apple silicon and Intel) is
-secondary. Linux remains useful for regression testing. Use the same Python tools
-and native CMake targets on all three. See [CROSS_PLATFORM.md](CROSS_PLATFORM.md)
-for the Windows MSVC Release and LLVM-MinGW playtests and remaining platform checks.
+Windows x64 is the primary development target. For other platforms, see
+[macOS](#macos-11-apple-silicon-or-intel), [Linux](#linux-x86_64) or the
+[Linux dedicated server](#linux-dedicated-campaign). See the
+[platform records](CROSS_PLATFORM.md) for prior builds and playtests.
 
-## Graphics lab
+[Windows setup](#windows-1011-x64) · [Game builds](#choose-a-game) · [Offline setup](#2-bootstrap-and-offline-replay) · [Checks](#3-shared-checks-and-direct-cmake) · [Packaging](#6-package-locally)
+
+## Windows 10/11 x64
+
+1. Install Python 3.12 or newer with pip and the `py` launcher.
+2. Install Visual Studio 2022 or [Build Tools 2022](https://aka.ms/vs/17/release/vs_BuildTools.exe).
+   Select **Desktop development with C++**, **MSVC v143** for x64/x86 and a Windows SDK.
+3. Open PowerShell in the repository root, where `CMakePresets.json` lives.
+   Run each command only after the previous one succeeds.
+
+```powershell
+py -3 scripts/bootstrap.py
+py -3 scripts/native_env.py -- cmake --preset windows-release
+```
+
+Bootstrap downloads and verifies dependencies. `native_env.py` finds the local
+copy of CMake without changing your PATH. The second command configures the build.
+You can skip both steps for ordinary C++ edits.
+
+**If CMake says `Visual Studio 17 2022` could not find any instance of Visual Studio**,
+check Visual Studio Installer for a **2022** installation with the components above.
+A newer Visual Studio alone won't satisfy [this preset](../CMakePresets.json).
+You can keep it and install Build Tools 2022 alongside it. Reopen PowerShell
+and repeat the configure command.
+
+Playing requires a Vulkan-capable graphics driver. Birch ships compiled shaders,
+so you can skip the Vulkan SDK. No WSL, Bash or symlink privileges are needed.
+
+### Choose a game
+
+Jump to [Bit Titans](#bit-titans), [Dangerous Cavern](#dangerous-cavern),
+[Fabric](#fabric) or [Birch Demo and Mini](#birch-world-and-mini).
+After edits, close the game and repeat its build and launch commands from the
+repository root. Keep Windows Release builds in `build/windows-release/Release/`.
+
+The optional `build-windows.bat` builds only the Demo and Fabric executables
+with tests disabled. It skips the Demo world packs and both standalone games.
+
+#### Bit Titans
+
+After [Windows setup](#windows-1011-x64), request `bittitan` explicitly.
+The default build skips this game.
+
+```powershell
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target bittitan
+.\build\windows-release\Release\bittitan.exe
+```
+
+The target builds the host and prepares `bittitan-foundry-assets` beside the
+client. Keep them together. Choose **Battles → Play vs AI** for a local match.
+Go is optional for local play. If CMake finds Go, it also builds the account
+helper, which requires Go 1.24 or newer. See [Bit Titans checks](../games/bittitan/README.md#local-build-and-checks).
+
+#### Dangerous Cavern
+
+```powershell
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target dangerous_cavern
+.\build\windows-release\Release\dangerous_cavern.exe
+```
+
+The target builds the Windows host and bakes its own packs.
+See [Cavern build and account service details](../games/dangerous_cavern/README.md#local-windows-build).
+
+#### Fabric
+
+```powershell
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target fabric
+py -3 scripts/run.py
+```
+
+See [editing Fabric](#4-edit-and-run-the-fabric-demo) for YAML and Lua changes.
+
+#### Birch World and Mini
+
+After [Windows setup](#windows-1011-x64), build Birch Demo and its world packs.
+
+```powershell
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target world_playtest
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target birch_world_packs
+py -3 scripts/run.py --world
+```
+
+Build `birch_world_packs` on a fresh checkout and when pack inputs or revisions
+change. Skip that step for ordinary code edits. Keep `world-packs/` beside
+`world_playtest.exe`. Use `py -3 scripts/run.py --world --mini` to launch Mini.
+
+## Native playtest reference
+
+### Graphics lab
 
 On **Gullrock Light**, press **F12** directly. The panel starts hidden with the normal graphics profile unless a preset was requested at launch.
 
@@ -25,28 +113,9 @@ The panel shows requested values and the previous frame's active values.
 Unavailable effects show N/A. Memory counts optional textures only. FPS and
 F6 CPU phases cannot measure GPU execution time.
 
-## Birch World and Mini
+### Working on Birch Demo
 
-Birch Demo is the native `world_playtest` executable. Fabric is the separate
-YAML/Lua course. The experimental browser adapter is not the current native
-game release. See [Architecture](ARCHITECTURE.md) before adding a system.
-
-After bootstrap, build in the existing canonical Windows tree:
-
-```powershell
-py -3 scripts/native_env.py -- cmake --preset windows-release
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target world_playtest
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target birch_world_packs
-py -3 scripts/run.py --world
-```
-
-Build packs on a fresh checkout or when their authored input/revision changes,
-not for a text-only edit. Packing all worlds can take appreciable time.
-The canonical executable and adjacent `world-packs/` directory are both under
-`build/windows-release/Release/`. Match the binary to its packs. Do not create
-worktrees or date-stamped runtime folders in the normal Windows workflow.
-If Birch is still running, stop before replacement; do not kill a live user
-session without permission.
+See [Architecture](ARCHITECTURE.md) before adding a system.
 
 | Work | Start with |
 | --- | --- |
@@ -147,7 +216,7 @@ Dangerous Cavern's [loot window](../games/dangerous_cavern/loot_window.hpp) send
 
 ### Launch and record on Windows
 
-After building the default Windows preset, run these from the source root.
+After [building the Demo and world packs](#birch-world-and-mini), run these from the source root.
 
 ```powershell
 py -3 scripts/run.py --world
@@ -166,9 +235,12 @@ visits the four landmarks. [Native playtest and controls](NATIVE_WORLD_PLAYTEST.
 
 For a Cavern presentation comparison, use the same class and starting spot in Play and Host Local. In each, start F6, walk, turn, tap primary, let the animation finish, then stop F6. Compare movement axes, mouse deltas and `last_primary_down_ms` (client event processing) with the camera and held-hand pose at `pose_sample_ms` (before draw, not display time). `x_m/y_m/z_m` are the local player's feet/observer; `peer_*` is the other rendered player when `peer_id` is nonzero. `held_kind=-1` means no traced held pose. In co-op, `snapshot_count` counts validated snapshots, `presented_host_tick` identifies the state used, and `snapshot_age_ms` is time since the client poll that received the latest snapshot, **not** network transit time. A poll can drain multiple snapshots; a repeated pose alone doesn't prove a packet was late. Co-op 0.3.1 predicts the local player's movement: use `camera_*` for what you saw (in co-op `x_m/y_m/z_m` is the local view's unused solo body). `ack_motion` is the last input the host applied, `unacked_inputs` the inputs it hasn't yet, and `prediction_corrections` counts host samples that disagreed with the prediction. A steadily rising count while walking on open ground indicates a prediction mismatch; a few around knockback, respawn or water are expected.
 
-The recorded Windows build used the x64 UCRT LLVM-MinGW 20250709 toolchain
-(Clang 20.1.8). To reproduce that build after bootstrap, add the toolchain's
-`bin` directory to PATH in PowerShell and use a separate Ninja build directory.
+<details>
+<summary>Historical Windows playtest commands (LLVM-MinGW 20250709)</summary>
+
+The recorded build used x64 UCRT LLVM-MinGW 20250709 (Clang 20.1.8) with the
+toolchain's `bin` directory on PATH and a separate Ninja build directory.
+For current development use the [Windows setup](#windows-1011-x64) above.
 
 ```powershell
 $python = py -3 -c "import sys; print(sys.executable)"
@@ -178,6 +250,8 @@ py -3 scripts/native_env.py -- cmake --preset release -B build/windows-world-rel
 py -3 scripts/native_env.py -- cmake --build build/windows-world-release --parallel 4
 py -3 scripts/run.py --build-dir build/windows-world-release --world
 ```
+
+</details>
 
 ### Build and publish the browser demo
 
@@ -194,33 +268,8 @@ and corresponding release records; they do not certify this local build.
 
 ## 1. Install the host compiler and Python
 
-### Windows 10/11 x64
-
-Install Python 3.12 or newer with pip, and Visual Studio 2022 or its Build Tools
-with **Desktop development with C++**, MSVC v143 and a Windows SDK. The default
-`windows-release` preset discovers Visual Studio through CMake; an ordinary
-PowerShell terminal is sufficient. No WSL, Bash, symlink privilege, Vulkan SDK,
-CMake installation or PATH editing is required.
-
-Graphical play needs a Vulkan-capable graphics driver from your GPU vendor.
-Windows uses SDL's Vulkan backend and shipped SPIR-V. A machine that only supports
-D3D12 is not sufficient for this version. Validation, content editing and CPU tests
-do not create a GPU device.
-
-From the source root in PowerShell:
-
-```powershell
-py -3 scripts/bootstrap.py
-py -3 scripts/check.py
-py -3 scripts/run.py --world
-py -3 scripts/run.py -- --validate --json
-py -3 scripts/package.py
-```
-
-Debug: `py -3 scripts/check.py --preset windows-debug`, then
-`py -3 scripts/run.py --preset windows-debug`. Native build outputs are beneath
-`build/windows-release/Release/` or `build/windows-debug/Debug/`; scripts read the
-CMake-generated manifest and do not guess an `.exe` path.
+For Windows, use the [setup and game commands above](#windows-1011-x64).
+For other hosts, choose your platform below.
 
 ### macOS 11+ (Apple silicon or Intel)
 
@@ -305,9 +354,25 @@ unlisted architectures have no pinned tool bootstrap in this slice.
 
 ## 3. Shared checks and direct CMake
 
-Use `scripts/check.py` on every platform. It checks Python syntax, tooling unit
+Use `scripts/check.py` for shared checks. It checks Python syntax, tooling unit
 regressions and pinned C/C++ formatting, then configures/builds the selected preset
 and runs CTest with the matching Release/Debug configuration. Failure propagates.
+
+On Windows, run the following separately as needed after [setup](#windows-1011-x64).
+The shared checks build the default targets. Build [Bit Titans](#bit-titans) explicitly
+for its client checks.
+
+```powershell
+py -3 scripts/check.py                    # Build default targets and run checks
+py -3 scripts/run.py -- --validate --json # Validate Fabric after building it
+py -3 scripts/package.py                  # Package the Demo and Fabric locally
+```
+
+For Debug checks use `py -3 scripts/check.py --preset windows-debug`, then
+`py -3 scripts/run.py --preset windows-debug` for Fabric. The launcher reads
+the executable path from the CMake-generated manifest.
+
+On macOS and Linux, choose the appropriate check.
 
 ```sh
 python3 scripts/check.py --format-only

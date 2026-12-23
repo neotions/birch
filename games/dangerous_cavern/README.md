@@ -305,7 +305,8 @@ These are habitat cues, not a reproduction of a real place.
 
 ## Local Windows build
 
-    cmake --build --preset windows-release --target dangerous_cavern
+Follow [Windows setup](../../docs/DEVELOPMENT.md#windows-1011-x64), then
+[build and launch Dangerous Cavern](../../docs/DEVELOPMENT.md#dangerous-cavern).
 
 Open `build/windows-release/Release/dangerous_cavern.exe`. The build bakes the game
 packs into the same Release directory's `world-packs` and builds

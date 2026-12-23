@@ -44,17 +44,16 @@ flowchart LR
 
 ## Build from source on Windows
 
-Install Python 3.12+ and Visual Studio 2022 or Build Tools with **Desktop development with C++** and a Windows SDK. From the repository root:
+Start with [Windows setup](docs/DEVELOPMENT.md#windows-1011-x64). The preset requires **Visual Studio 2022 or Build Tools 2022** with the C++ workload, plus Python 3.12+.
 
-```powershell
-py -3 scripts/bootstrap.py
-py -3 scripts/native_env.py -- cmake --preset windows-release
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target world_playtest
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target birch_world_packs
-py -3 scripts/run.py --world
-```
+| Build and run | CMake targets |
+| --- | --- |
+| [Birch Demo and Mini](docs/DEVELOPMENT.md#birch-world-and-mini) | `world_playtest` and `birch_world_packs` |
+| [Bit Titans](docs/DEVELOPMENT.md#bit-titans) | `bittitan` (request explicitly) |
+| [Dangerous Cavern](docs/DEVELOPMENT.md#dangerous-cavern) | `dangerous_cavern` |
+| [Fabric](docs/DEVELOPMENT.md#fabric) | `fabric` |
 
-The executable is `build/windows-release/Release/world_playtest.exe`. Bake packs on the first build and after changes to authored pack data; they don't need to be rebuilt for every code edit. [Development and tests](docs/DEVELOPMENT.md) · [Packaging](docs/PACKAGING.md) · [Platform verification](docs/CROSS_PLATFORM.md).
+[Development and tests](docs/DEVELOPMENT.md#3-shared-checks-and-direct-cmake) · [Packaging](docs/PACKAGING.md) · [Platform verification](docs/CROSS_PLATFORM.md)
 
 ## Project status
 
