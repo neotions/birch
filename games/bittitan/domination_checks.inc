@@ -1519,7 +1519,7 @@ void check_domination() {
             }
             std::cout << "PASS Grunt Service Rifle, 10 damage x 3 rounds every 120 ticks\n";
         }
-        for (const auto [id, type] :
+        for (const auto &[id, type] :
              {std::pair{1, Chassis::pilot}, std::pair{firstGrunt, Chassis::pilot},
               std::pair{1, Chassis::medium}}) {
             duel(0, -15, id, type);
@@ -1539,7 +1539,7 @@ void check_domination() {
             }
             check(returnedFire, "ground bot failed to turn and return fire");
         }
-        for (const auto [weapon, range] :
+        for (const auto &[weapon, range] :
              {std::pair{0, 55}, {1, 35}, {2, 80}, {3, 55}, {4, 65}, {heavyARSlot, 55},
               {lightARSlot, 55}, {xm64Slot, 45}, {model2097Slot, 12}}) {
             duel(weapon, float(range + 1));
@@ -1653,7 +1653,7 @@ void check_domination() {
         std::cout << "Pilot AR at 10 m: " << closeHits << "/48 stationary\n";
         check(closeHits >= 20 && closeHits < 44, "close pilot accuracy outside tuning window");
         check(firstHits(0, 20, false) >= 40, "ineffective mid-range pilot");
-        for (const auto [weapon, range] : {std::pair{0, 35.F}, {2, 70.F}}) {
+        for (const auto &[weapon, range] : {std::pair{0, 35.F}, {2, 70.F}}) {
             const int trials = weapon == 2 ? 480 : 48;
             const int still = firstHits(weapon, range, false, trials);
             const int moving = firstHits(weapon, range, true, trials);
@@ -1710,7 +1710,7 @@ void check_domination() {
 
         // Verify multi-elevation Titan drops (+20 m North Citadel, +4 m Exchange, -6 m South Basin)
         // and rejection of elevated building rooftops.
-        for (const auto [px, py, pz] :
+        for (const auto &[px, py, pz] :
              {std::tuple{-18.F, 20.12F, -2.F * Match::spacing}, std::tuple{-165.F, 4.12F, 0.F},
               std::tuple{-165.F, -5.88F, 185.5F}}) {
             sim.spawn_actor(1, Chassis::pilot, {px, py, pz});
