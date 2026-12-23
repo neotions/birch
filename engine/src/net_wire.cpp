@@ -297,7 +297,7 @@ std::optional<JoinSnapshot> decode_join_snapshot(std::span<const std::byte> body
 }
 
 bool FrameStreamReader::push_bytes(std::span<const std::byte> chunk) {
-    if (buffered_bytes() + chunk.size() > maxBufferBytes_)
+    if (chunk.size() > maxBufferBytes_ || buffered_bytes() > maxBufferBytes_ - chunk.size())
         return false;
     if (readOffset_ > 0 && (readOffset_ == buffer_.size() || readOffset_ >= maxBufferBytes_ / 2)) {
         buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(readOffset_));
