@@ -514,7 +514,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (game.domination() && !game.match().live() && !controls.paused() &&
-            event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+            event.type != SDL_EVENT_WINDOW_FOCUS_LOST && event.type != SDL_EVENT_KEY_UP) {
             if (controls.pad)
                 controls.pad->translate(event, true, true);
             const auto key = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat
