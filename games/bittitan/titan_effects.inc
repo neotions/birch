@@ -417,6 +417,30 @@ void world_fields(const Game &game, DrawList &scene, DrawList &alpha,
         // Reduce particles before dropping a critical warning or a boundary.
         const bool detailed = alpha.vertices.size() - first < 100000;
         switch (effect.kind) {
+        case FieldKind::smoke: {
+            // Fan the aircraft smoke columns out from the canister. Keep the
+            // collapsing edge in step with the simulation's sight test.
+            const float fade = std::min(1.F, (smokeDuration - age) / 90.F);
+            const float spread = std::min(.12F + age / 60.F, fade);
+            const bool nearSmoke = detailed && range < 140.F * 140.F;
+            const int columns = nearSmoke ? 24 : 10;
+            const float size = (nearSmoke ? 1.55F : 2.15F) * spread;
+            for (int i = 0; i < columns; ++i) {
+                const float angle = i * 2.399963F + (effect.seed % 628) * .01F;
+                const Vec3 out{std::cos(angle), 0, std::sin(angle)};
+                const float radius = 4.2F * std::sqrt(float(i) / columns);
+                const float wave = age * .039F + angle;
+                const auto source = at + (out * (radius + .32F * std::sin(wave)) +
+                                          vertical * .34F) * spread;
+                const auto drift = out * (.85F + .54F * std::cos(wave)) +
+                                   vertical * (.73F * std::sin(wave * 1.47F));
+                const float grey = .37F + .045F * (i % 4);
+                smoke_column(alpha, source, drift * spread, age + 17 * i, 12,
+                             size * (1.F + .14F * std::cos(wave)),
+                             {grey, grey + .02F, grey + .04F, .82F * fade}, false, spread);
+            }
+            break;
+        }
         case FieldKind::mine: {
             brick(scene, at + vertical * .09F, {1.25F, .18F, .87F}, rubber);
             brick(scene, at + vertical * .21F, {.91F, .14F, .76F}, steel);

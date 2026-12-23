@@ -92,8 +92,8 @@ func TestThreeRoomsShareTLS(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Snapshot revision, visit ID and public payload length precede the mode.
-			if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x42545D) {
-				t.Fatal("wrong game mode")
+			if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x425467) {
+				t.Fatal("wrong Domination snapshot protocol")
 			}
 		}
 	}
@@ -311,7 +311,7 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 	}
 	// A deployment must target the entity granted in the first Harbor snapshot.
 	kind, snap := receive()
-	if kind != 16 || len(snap) < 30 || le.Uint32(snap[26:]) != 0x42545C {
+	if kind != 16 || len(snap) < 30 || le.Uint32(snap[26:]) != 0x425466 {
 		t.Fatal("missing named Harbor snapshot")
 	}
 	private := 26 + int(le.Uint16(snap[24:]))
@@ -333,7 +333,7 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 	}
 	input := le.AppendUint32(grant[16:40:40], 1)
 	input = le.AppendUint16(input, 52)
-	for _, word := range []uint32{0x42545B, 0, 0, 0, 0, 0, 0, 6, 0} {
+	for _, word := range []uint32{0x425465, 0, 0, 0, 0, 0, 0, 6, 0} {
 		input = le.AppendUint32(input, word)
 	}
 	input = append(input, own[entity:entity+8]...)

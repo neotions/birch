@@ -151,7 +151,28 @@ def walker_shots(directory):
         c.save(directory)
 
 
+def rail_dmr(directory):
+    # Instant electrical snap and a heavy low pulse. Leave the last part of the
+    # 300 ms cycle clear for a rising capacitor tone and a short seating click.
+    c = Clip("dmr", .48)
+    c.layer(0, .009, 3.1, noise=.84, attack=.00015)
+    c.layer(.002, .018, 1.26, 570, 3400, attack=.0003)
+    c.layer(.004, .057, 1.65, 65, 158, attack=.0006)
+    c.layer(.005, .036, .95, 137, 325)
+    c.layer(.006, .045, 3.8, noise=.12)
+    c.layer(.011, .051, .46, 369, 870)
+    c.layer(.014, .072, .26, 746, 1350)
+    c.layer(.031, .081, 2.0, noise=.055, attack=.009)
+    c.layer(.074, .058, 1.28, noise=.21, attack=.005)
+    c.layer(.139, .102, .135, 1080, -770, attack=.059)
+    c.layer(.176, .072, .085, 1620, -650, attack=.043)
+    mechanism(c, .256, .53)
+    c.layer(.261, .012, .16, 1350, 170)
+    c.save(directory)
+
+
 def pilot_shots(directory):
+    rail_dmr(directory)
     # Short, bright attacks survive the mixer's ~3 ms voice fade-in. Keep the
     # low punch separate from the much longer, scattered outdoor reflections.
     for name, hz, body, air, edge, return_at in [
@@ -160,7 +181,6 @@ def pilot_shots(directory):
         ("smg", 121, .021, .044, .58, .029),
         ("sniper", 58, .068, .228, .47, .128),
         ("lmg", 66, .048, .110, .35, .054),
-        ("dmr", 75, .049, .129, .44, .072),
         ("rocket", 46, .092, .171, .21, .090),
         ("sparrow", 82, .041, .136, .16, .112),
         ("pistol", 142, .022, .052, .62, .036),
@@ -214,10 +234,6 @@ def pilot_shots(directory):
                     c.layer(.008, .006, 2.05, noise=.64)
                     c.layer(.018, .009, .46, 540, 260)
                     mechanism(c, .042, .52)
-                elif name == "dmr":
-                    c.layer(.013, .009, 2.45, noise=.49)
-                    c.layer(.019, .020, .56, 218, 129)
-                    mechanism(c, .124, .72)
                 else:
                     c.layer(.011, .071, 1.05, 44, 95)
                     c.layer(.045, .042, 2.2, noise=.19, attack=.003)
@@ -230,6 +246,24 @@ def pilot_shots(directory):
                 for i in range(len(c.frames)):
                     c.frames[i] *= .48 + .52 * math.exp(-max(0., i / RATE - at) / body)
             c.save(directory)
+
+    # Model 2097. Two sharp contacts mark the ends of the 48-tick pump stroke.
+    for suffix in ("", "-2", "-3"):
+        c = Clip("model2097" + suffix, .79)
+        pitch = c.rng.uniform(64, 72)
+        c.layer(0, .006, 3.4, noise=.85, attack=.0002)
+        c.layer(.002, .024, 4.8, noise=.38, attack=.0005)
+        c.layer(.005, .068, 1.65, pitch, 173)
+        c.layer(.009, .052, 5.2, noise=.087)
+        c.layer(.024, .087, .57, pitch * .67, 46)
+        c.layer(.066, .095, 2.2, noise=.075, attack=.012)
+        for start, stop, weight in ((.17, .35, 1.05), (.43, .62, 1.37)):
+            c.layer(start, .094, 1.05, noise=.28, attack=.06)
+            for i in range(6):
+                c.layer(start + i * .026, .012, .49, noise=.47)
+            mechanism(c, stop, weight)
+            c.layer(stop + .012, .022, .24 * weight, 1280, 180)
+        c.save(directory)
 
     # XM64: a hollow pop, then a dry double clack in the gap before the next shot.
     for suffix in ("", "-2", "-3"):

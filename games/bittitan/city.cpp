@@ -1873,8 +1873,11 @@ float Arena::downtown_ground(float x, float z) noexcept {
 
 #include "eden_city.inc"
 #include "heavenfall.inc"
+#include "fissure.inc"
 
 float Arena::ground(float x, float z) const {
+    if (fissure())
+        return fissure::ground(x, z);
     if (heavenfall())
         return orbital::ground(x,z);
     if (eden()) return colony::ground(x,z);

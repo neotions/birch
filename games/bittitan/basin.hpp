@@ -12,6 +12,8 @@ namespace bittitan {
 #if defined(_WIN32) || defined(__linux__)
 void check_domination();
 void check_eden();
+void check_transports();
+void check_fissure();
 void check_heavenfall();
 void check_grunt_lift(Arena &arena);
 void check_pilot_timing(Arena &arena);
@@ -62,6 +64,8 @@ class BasinHost {
     void step_game();
     friend void check_domination();
     friend void check_eden();
+    friend void check_transports();
+    friend void check_fissure();
     friend void check_heavenfall();
     friend struct DominationControlsCheck;
     birch::net::LobbySnapshot lobby_{};
@@ -108,6 +112,8 @@ class BasinClient {
   private:
     friend void check_domination();
     friend void check_eden();
+    friend void check_transports();
+    friend void check_fissure();
     friend void check_heavenfall();
     friend void BasinHost::check_snapshot(Arena &arena);
     friend void BasinHost::check_turns();

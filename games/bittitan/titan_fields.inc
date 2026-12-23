@@ -325,6 +325,9 @@ void Game::update_fields() {
         const int age = tick_ - e.start;
         bool done = false;
         switch (e.kind) {
+        case FieldKind::smoke:
+            done = age >= smokeDuration;
+            break;
         case FieldKind::emp:
             done = age >= 60;
             break;

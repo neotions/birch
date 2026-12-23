@@ -39,6 +39,8 @@ and stage the results independently of the fixed simulation. The owner thread
 collects only current results, budgets GPU uploads and collider publication,
 then the 120 Hz world uses ready terrain for movement and applies game facts.
 The host builds presentation geometry and submits commands through SDL3 GPU.
+The [renderer walkthrough](renderer.md) follows those commands from a BitTitan
+harbor light to the final frame.
 Graphical settings do not redefine authoritative terrain. The trace measures
 host wall phases, CPU time and renderer API waits; it is not direct GPU
 execution or display timing. See the [repeatable benchmark](RELEASE_0_5_5_0.md#vista-benchmark-protocol).

@@ -758,8 +758,11 @@ void CharacterMotor::fixed_step(const MotorInput &input, float dt, MotorMovement
                 }
             }
         }
-        if (m.low && m.slide_remaining <= 0.F && !entering)
-            (void)m.set_low(false);
+        if (m.slide_remaining <= 0.F && !entering) {
+            const bool crouch = input.crouch_held && supported && !swimming && !wants_jump;
+            if (m.low != crouch)
+                (void)m.set_low(crouch);
+        }
         // Rearm on a real grounded run step within the base sprint envelope;
         // repeatedly tapping the slide key cannot add boosts to surplus speed.
         if (travel_allowed && supported && !m.low && !slide_path && steering &&

@@ -1,12 +1,14 @@
-# Bit Titans 0.19.0 on Birch 0.7.1
+# Bit Titans 0.20.3 on Birch 0.7.1
 
 Launch `bittitan.exe`. **Battles** offers **Online** and **Play vs AI** for 12v12 Domination, plus **Heavenfall** for 8v8 Team Deathmatch. Choose **City Roam** for a private city with day, night or a day/night cycle. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
+
+In **Play vs AI**, move the pointer or use the arrow keys to preview the first map. Click the map name on the left, press Enter or use the **Play vs AI** button to start. The full-height image on the right is a preview. **Random** chooses between Downtown and New Eden. Choose Cinder Basin or Fissure directly to start there. Esc or **Back** returns to the previous menu.
 
 The HUD shows one segment per round in a magazine. Timers, heat and other continuous resources use a rounded meter. Health follows the gear bar. Translucent cards use background blur when the renderer supports color filters. Match results show the map just played, and the next roster shows the upcoming map.
 
 The loading screen and leaderboard show views captured in the game. When the host has yet to identify the map, a Titan appears instead. The upload percentage tracks terrain vertices submitted to the renderer. Map construction and sign-in show an animated bar. After a match, click **Next roster** or press **Tab** to see the upcoming map and teams. Click **Final standings** or press **Tab** again to return.
 
-To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Convert the six HUD-free 1920 × 1080 BMP captures to PNG with the same base names in `games/bittitan/materials/`, then rebuild `bittitan`.
+To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Save all nine images at 1920 × 1080, including the two lighting variants. Use PNG with the capture’s base name in `games/bittitan/materials/`, then rebuild `bittitan`.
 
 ## Heavenfall
 
@@ -46,14 +48,17 @@ Run `bittitan.exe --gauntlet-check DIRECTORY` for an offscreen SDL replay of the
 
 Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss.
 
-**Random** and new online sessions start on Downtown or New Eden. Rounds alternate between those two maps in daylight. To play Cinder Basin, choose it as your starting map in **Play vs AI**. **Play Again** then takes you to New Eden.
+**Random** and new online sessions start on Downtown or New Eden. Rounds alternate between those two maps in daylight. To play Cinder Basin or Fissure, choose it as your starting map in **Play vs AI**. **Play Again** then takes you to New Eden.
 
 The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
 - Choose a primary and an anti-Titan weapon. The amber graph shows pilot body damage per shot out to 120 m. Move the pointer across it to read the damage at a distance. A dashed line compares a new primary with your equipped weapon. Anti-Titan weapons show direct hits against both pilots and Titans.
-- Try the **XM64 Compact** for a steady automatic with a 1.15× red dot. From the default AR, press **Left** once in the primary selector. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
+- From the default AR, press **Left** once for the **Model 2097** pump-action shotgun. A centered chest shot drops a full-health Pilot through 8 m. Release the trigger and let the pump return before firing again. The graph shows the maximum damage if all 12 pellets land.
+- Press **Left** twice from the AR for the **XM64 Compact**, a steady automatic with a 1.15× red dot. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
 - Press **1** for your primary, **2** for your pistol or **3** for your anti-Titan weapon. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
-- Press **G** or controller **Y** on foot to throw an impact grenade. It deals up to 120 damage to enemy infantry, falling to zero at 5 m. Cover blocks the blast. Check **Ordnance** for the 12-second recharge. In the Gauntlet, **G** still retries the course.
+- In **Edit loadout**, open **Ordnance** (shortcut **4**) and choose **Frag grenade** or **Smoke grenade** from the dropdown. Equip at spawn or save for the next spawn. **G** or controller **Y** throws the equipped grenade.
+- With a frag equipped, tap to throw or hold to cook the four-second fuse and release to throw. Each segment under the reticle represents one second. Aim higher for distance or bank a throw off a wall. Frags deal up to 220 damage, falling to zero at 10 m. Cover stops the blast. You can kill yourself by holding too long or standing too close. In the Gauntlet, **G** still retries the course.
+- With smoke equipped, tap to throw. **H** (D-pad left in Domination) also throws smoke directly. The canister bounces for 1.5 seconds before emitting a ten-second cloud. Smoke obscures vision and leaves bullets free to pass through. Both throws share a 12-second recharge. Check **Ordnance** for availability.
 - Hold **Tab** for names and scores. The shaded score belongs to your team. A plane below a flag shows which team has air superiority there. The bright line marks an active capture bonus.
 - On foot, the thin bar above your weapons tracks Titan deployment progress.
 - Radar dots are grunts, triangles are pilots, hollow squares are Titans and planes are air units. Colors match the score strip. Teammates remain visible behind cover. A ring marks a firing position for 1.5 seconds after a muzzle flash reaches the client.
@@ -61,19 +66,39 @@ The lobby shows both teams. Select **Choose loadout** or press **L**. Open the w
 - Hold A, B, C, D and E to earn one team point per held objective every five seconds. First to 600 wins. A tie plays on until one team leads. Online results also serve as the next lobby. Use **Tab** to switch between final standings and the next roster. Press **L** to change gear and **Esc** from the editor to return. The next opening starts after 15 seconds if a connected Pilot has confirmed a kit. Combat resumes five seconds later. Private results wait for **Play Again** or **Main Menu**.
   - **New Eden** places A under the gantry in the rover workshop, B between the pumps at the Iceworks and C in the Garden. D is outdoors beneath the solar receiver. E is on the shuttle apron west of the terminal.
   - **Cinder Basin** places **A** in the West Desert, **B** on the North Mountain Summit (`+152 m`), **C** on the Central Runway (`0 m`), **D** in the South Valley and **E** in the East Forest.
+  - **Fissure** spans a 216 m drop from **B** at Crown to **D** at Tide Dock. **A** at Intake and **E** at Dispatch face each other across the Crosshead bridge at **C**. Stand on an incline pad at either end of your base to ride up to Crown or down to the dock. The vertical lifts beside the bridge also stop at the suspended ship and Falls Gallery. On foot, run straight off either orange launch beam at Crown to land on the bridge. Sprint off the same beam to clear the bridge and reach the dock. If you miss, climb the orange-edged steps on either side of the pier.
   - **Downtown** spans 661 × 661 m. **A** and **E** sit in the West and East Exchange CQC courtyards (`+4 m`), **B** sits between the Citadel’s covered galleries (`+20 m`), **C** holds the covered Sky-Park Station (`+6 m`) above the `-6 m` Subway concourse, and **D** sits under the canopy of the 200 m canal tower’s sky garden (`+184 m`). Titans can cross the atrium. On foot, follow the amber or mint gallery to a striped pad and ride up. Both landings open behind cover. Flank through the planted terraces or push through the inner gates. Step back onto a pad upstairs to descend. Only the upper floor counts toward capturing D.
   - **Headquarters at C** rises directly above Sky-Park Station. C captures on the station floor between the two wings. Stand on the chevrons at either end of the concourse to board a glass elevator. The two cars alternate departures and each ride takes eight seconds. Upstairs, walk around the partition and take either staircase to the rooftop helipad 150 m above C. Use the same chevrons to ride down.
 - Stay within the 12 m ring at objective grade. A lone pilot takes six seconds to neutralize an enemy point and six more to claim it. Opposing strength cancels. An occupied walker counts twice. Each grunt contributes one fifth of a pilot, up to four per side on each point. Parked walkers and aircraft cannot capture.
-- Earn **1** for a grunt, **5** for a pilot or capture and **10** for a vehicle. The killing blow awards the vehicle points. When an enemy ejects in Last Stand or during a Flight countdown, the attacker who forced that state receives them. The kill feed shows attacker, weapon and victim using the weapon captured when the shot was fired. Your score and Titan meter survive death. Respawn takes five seconds. **T** opens the deployment menu on foot. Deployment costs **20** meter points. The meter stops filling while you own a vehicle, including a parked walker.
+- During Domination or Team Deathmatch, open **Esc → Switch team** to replace a bot on the opposite side. A full team has no open human seats. You keep your loadout, personal stats and Titan meter. Vehicles stay behind and team scores stay unchanged. Choose a new spawn in Domination or redeploy at the new base in Team Deathmatch.
+- Start each Domination round at **Home**. When joining a round in progress, confirm your loadout and choose a spawn. Click a symbol on the map or a row in the list, or use the arrow keys and **Enter** or the D-pad and **A**. Home is always available. You can also deploy at any flag your team owns and has air superiority over, even during a ground contest.
+- The five-second respawn countdown includes up to 1.5 seconds of death camera. Press **Space** or **A** to skip it. Choose early and the camera will descend from the map into first person as the countdown ends. Take longer and the game waits for your choice, then plays the full descent. Losing the flag or air superiority clears the choice and keeps the time already spent waiting.
+- Earn **1** for a grunt, **5** for a pilot or capture and **10** for a vehicle. The killing blow awards the vehicle points. When an enemy ejects in Last Stand or during a Flight countdown, the attacker who forced that state receives them. The kill feed shows attacker, weapon and victim using the weapon captured when the shot was fired. Your score and Titan meter survive death. **T** opens the deployment menu on foot. Deployment costs **20** meter points. The meter stops filling while you own a vehicle, including a parked walker.
 - For a walker, aim at clear ground and press **Fire** to confirm or **Aim** to cancel. The drop takes 2.5 seconds. Hold **F** near your walker to board. Hold **F** inside it to get out. Only its owner can board it.
 - Dart launches in flight. Both teams share one Goliath in Domination (human pilots only; AI pilots do not deploy Goliath). If another pilot claims it first, you keep your 20 points. Blue squares mark visible teammates, including grunts. Hold **E** or controller **X** for 0.8 seconds to eject from a healthy Goliath. This returns you to your pilot in midair and frees the gunship for either team.
 - Press **X** or controller **Y** to eject in Last Stand or during the three-second Flight emergency. An aircraft crash is immediately fatal.
 
-Each team has 30 grunts. Six squads move in groups of four or five. Individuals take different routes, pause to cover teammates and spread out to guard the flag. One guards the home flag, three take B, C and D, and two reinforce or flank. Every 15 seconds, replacements arrive from nearby fully secured friendly objectives. Enter the enemy ring to cut off that route. If no safe forward approach is available, the wave leaves from home. Downtown D sends reinforcements from street level. The **Grunt Service Rifle** fires three-round bursts for 10 damage per hit, with at least two seconds between burst starts.
+Each team has 30 grunts. Six squads move in groups of four or five. Individuals take different routes, pause to cover teammates and spread out to guard the flag. One guards the home flag, three take B, C and D, and two reinforce or flank. The **Grunt Service Rifle** fires three-round bursts for 10 damage per hit, with at least two seconds between burst starts.
 
-Ground bots see 55° to either side of their aim. You can flank them or break their sight line with cover. Hits make them turn toward the shot, but they have to see you before they can return fire.
+Ground bots see 55° to either side of their aim. After you break sight, a pilot on foot can watch your last visible position for up to three seconds. If you hit a pilot from out of sight, the hit gives them a direction. They need to see you again and react before returning fire.
 
-On foot, AI pilots engage infantry up to 35 m with an SMG, 55 m with an AR, Heavy AR or LMG, 65 m with a DMR and 80 m with a sniper rifle. They wait at least 0.7 seconds after spotting you, or 1 second with a sniper rifle. Strafing makes you harder to hit. Automatic fire comes in 0.25-second bursts with 0.55-second pauses. These limits apply to bots on both teams in private and shared matches.
+Pilots look for nearby cover or step back across the line of fire when they see their opponent shooting toward them. Even a miss can make them move. A hit keeps them on the defensive for about 1.5 seconds. Pilots defending a flag try to stay inside the ring.
+
+On foot, AI pilots engage infantry up to 12 m with a Model 2097, 35 m with an SMG, 45 m with an XM64, 55 m with an AR, Heavy AR, Light AR or LMG, 65 m with a DMR and 80 m with a sniper rifle. At 20 m and beyond, they wait at least 0.7 seconds after spotting you, or 1 second with a sniper rifle. Automatic fire comes in 0.25-second bursts with 0.55-second pauses.
+
+When a fight starts inside 10 m, each pilot takes an extra 0.2–0.47 seconds to open fire. Automatic bursts last about 0.17 seconds, with 0.63 seconds between them. Their aim can drift past your shoulder even if you stand still. These adjustments taper off between 10 and 20 m and apply to both teams in private and shared matches.
+
+### Reinforcement flights
+
+On Downtown, Cinder Basin, Fissure and New Eden, each team can have one VTOL and one drone carrier in the air. The VTOL brings up to ten grunts down two ropes near a fully secured friendly objective. It uses the team base if no suitable objective is available or in Team Deathmatch. The carrier releases up to eight drones through its side bays high over friendly territory.
+
+A flight launches when five grunts or four drones need replacing, or when the oldest unassigned replacement has waited 30 seconds. The approach takes 20 seconds. After a safe return, that aircraft can launch again in 15 seconds. After a shootdown it takes 30 seconds. Requests keep aging while the aircraft is busy.
+
+Both aircraft have 500 shield and 3,000 hull. Goliath EMP strips the shield and stalls the engines for five seconds. Watch for smoke and a slow descent. Grunts already on ropes continue down during the stall. Shooting down the VTOL cuts the ropes and the fall can kill them. Destroying either ship costs the enemy all troops or drones still aboard.
+
+You can intercept the return flight too. On destruction, everyone who dealt at least 500 damage earns 5 points, including damage to shields. The final hit earns another 10, for up to 15 personal points and normal Titan meter credit. A shootdown adds exactly 10 team points in Team Deathmatch. Domination still scores by flags.
+
+Run `bittitan_host.exe --transport-check` to verify the flight cycle, damage, rewards and multiplayer snapshots.
 
 ### The Trash Update · Air superiority
 
@@ -81,13 +106,13 @@ Each team starts with 24 Hornets, six Locusts and two Harpoons. Destroy a Hornet
 
 - **Hornets** fly in groups of three. Four flights patrol B, C, D and home. Two higher flights circle the flanks in the opposite direction. Every four seconds, two reserve flights pick separate objectives to reinforce. Hornets intercept enemy Hornets, Harpoons and Darts.
 - **Locusts** fly low and mark exposed enemies. Nearby scouts match each other's motion, peel away from an impact and regroup. Hitting one flock leaves the others on patrol.
-- **Harpoons** make one-way dives at occupied enemy Titans. Watch for the flashing amber nose and listen for a two-second warning. Shoot down the drone (90 HP), take cover, cloak or eject to break the attack. Only one Harpoon can dive on a Titan at a time. A hit deals 450 base damage to that walker alone. Each lost Harpoon can return after 30 seconds, once its spawn is clear.
+- **Harpoons** make one-way dives at occupied enemy Titans. Watch for the flashing amber nose and listen for a two-second warning. Shoot down the drone (90 HP), take cover, cloak or eject to break the attack. Only one Harpoon can dive on a Titan at a time. A hit deals 450 base damage to that walker alone.
 
 - Circle within 35 m of a flag and 15–200 m above its floor for one second. The bonus drops beyond 45 m or when you leave the altitude band, land, cloak or die. Over Downtown D, fly at 199–350 m.
 - A Dart counts as three Hornets. Locusts, Harpoons and Goliath have no capture weight. The team with the air advantage neutralizes and captures 33% faster when already pushing the flag on the ground. Tied ground forces still stall. A bright line above the progress bar shows an active bonus.
 - Listen for a two-second turbine whine when a Hornet dives. Get behind cover, destroy it or deal 52.5 damage during the run to drive it off. Each flag allows one pass every 20 seconds, including aborted runs.
 
-From a Windows Release build, `bittitan.exe --domination-controls-check` checks all camera toggles, the 600-point victory and overtime, AI firing cadence, next-spawn loadouts, ejection credit, incoming hit feedback and Titan deployment over loopback without saving images. Run `bittitan_host.exe --domination-check` for the local multiplayer and round check, or `bittitan.exe --domination-views DIRECTORY` to render both daylight openings, load screens, lobbies and the itch.io gallery. In the source checkout, see the [kit guide](CLASSES.md), [capture list](ITCH.md) and [verification record](ROUND_CHECKS.md). The variants `--domination-views-small` and `--domination-views-hd` check 800 × 600 and 1280 × 720.
+From a Windows Release build, `bittitan.exe --domination-controls-check` checks all camera toggles, the 600-point victory and overtime, AI firing cadence, next-spawn loadouts, ejection credit, incoming hit feedback, Titan deployment and Domination spawn selection over loopback. Add an output directory to capture the spawn map, overhead view and approach. Run `bittitan_host.exe --domination-check` for the local multiplayer and round check, or `bittitan.exe --domination-views DIRECTORY` to render both daylight openings, load screens, lobbies and the itch.io gallery. In the source checkout, see the [UI guide](UI_GUIDE.md), [kit guide](CLASSES.md), [capture list](ITCH.md) and [verification record](ROUND_CHECKS.md). The variants `--domination-views-small` and `--domination-views-hd` check 800 × 600 and 1280 × 720.
 
 ## Play together in City Roam
 
@@ -199,11 +224,11 @@ Walker shields start recharging after six seconds without damage and refill from
 
 Red arcs around your crosshair point toward incoming fire on foot, in a Titan and in flight. An arc above the crosshair means ahead, below means behind. The arcs turn as you look around and fade over 1.5 seconds. Pilots get a wider red arc that stays visible through a lethal hit and clears on respawn. You can see up to three incoming directions at once, including hits absorbed by your rechargeable shield.
 
-A blue hit marker means the shield absorbed the hit. Yellow means you damaged a Titan’s health. Other hits show white. Except for Colossus and Shield Lance, a direct hit on a walker cab or aircraft canopy deals 1.5× damage to the part that gets through the shield. You hear a crack when your own shield breaks.
+A blue hit marker means the shield absorbed the hit. Yellow means you damaged a Titan’s health. A larger orange X with capped ends marks a critical hit on a Titan’s exposed cab. Pilot and grunt headshots deal 1.25× direct damage. For example, a 60-damage Rail DMR shot deals 75 to the head. Except for Colossus and Shield Lance, a direct hit on a walker cab or aircraft canopy deals 1.5× damage to the part that gets through the shield. You hear a crack when your own shield breaks.
 
 ### Controls
 
-Open **Esc → Settings → Controls → Key bindings** or press **K** while paused. Select a row, press a key and confirm conflicts with Enter to swap. Controls also offers invert Y, mouse handedness and separate mouse and stick sensitivity. HUD prompts follow your bindings and input device. The controller names below use Xbox labels.
+Open **Esc → Settings → Controls → Key bindings** or press **K** while paused. Use Left to browse categories and Right to choose an action. Click a row or press Enter, then press the new key. Enter confirms a swap and Esc cancels it. Controls also offers invert Y, mouse handedness and separate mouse and stick sensitivity. HUD prompts follow your bindings and input device. The controller names below use Xbox labels.
 
 | Action | Keyboard / mouse | Controller |
 | --- | --- | --- |
@@ -212,7 +237,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 | Aircraft camera · reload or redeploy after defeat | V · R | Y · X |
 | Jump, jets, climb or skip kill camera | Space | A |
 | Descend or land | Left Ctrl | B |
-| Sprint · slide · grapple | Shift · C or left Ctrl · E | Left stick click · B · LB |
+| Sprint · crouch/slide · grapple | Shift · C or left Ctrl · E | Left stick click · B · LB |
 | Ordinance · Tactical · Defensive · Core | 1 · 2 · 3 · 4 | RB · D-pad up · right · down |
 | Walker dash | C | B |
 | Dart free look · Sonic Boom | Hold left Alt · C | Hold LB · right stick click |
@@ -225,7 +250,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 | Goliath night vision · thermal override | N · 2 | D-pad left · D-pad up |
 | Pause · deployment | Esc · Tab | Start · Back |
 
-**Full Pilot rack** · Keys **1–9**, **0**, **-**, **=** and **[** select AR, SMG, Sniper, LMG, DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR, Side Winder and XM64 Compact. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
+**Full Pilot rack** · Keys **1–9**, **0**, **-**, **=**, **[** and **]** select AR, SMG, Sniper, LMG, Rail DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR, Side Winder, XM64 Compact and Model 2097. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
 
 - **1 · AR** fires 600 rounds per minute.
 - **= · Side Winder** fires six mini-rockets per second from a 30-round magazine. Each hit deals 50 damage to Titans or 33.4 to pilots. Its rockets are one third the size of a Rocket Launcher round and travel at two thirds the speed.
@@ -234,6 +259,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 - **9 · Charge Rifle** carries four shots and has a 2.5× optic. Hold fire for one second. A red targeting line gives opponents a warning as the meter fills and the whine rises. Release early to cancel without using ammunition. The red beam punches through up to four targets and stops at solid cover. It deals 390 base damage out to 420 m, or 400 against each Titan it hits.
 - **- · Light AR** is a low-recoil energy carbine with a 33-round power cell and a 1.20× cyan reflex sight. It fires 12 rounds per second, dealing 20 damage through 35 m and 16.7 beyond.
 - **[ · XM64 Compact** fires 750 rounds per minute from a 30-round magazine and reloads in 1.2 seconds. Each round deals 25 damage through 18 m, 20 through 45 m and 14.3 beyond. It kicks less than the SMG but fires more slowly.
+- **] · Model 2097** carries six shells, cycles the pump in 0.8 seconds and reloads in 2.4 seconds. The dashed circle shows the spread of the 12 pellets when firing from the hip. Raise the iron sights for a clear view. Each pellet deals 9 damage through 8 m, 7 through 15 m, 5 through 22 m and 3 through 35 m. Hits below the waist deal half damage. Titan armor stops the pellets.
 
 **Anti-Titan damage** applies to direct hits. Charge Rifle deals 400, Rocket Launcher 600 and Sparrow 500. The normal 1.5× weak-point bonus applies only to damage reaching the hull. Rocket Launcher and Sparrow keep their usual splash, based on 108 and 155 damage respectively. A direct hit never adds splash to the same target.
 
@@ -244,7 +270,7 @@ While you move on foot, the lower-left HUD shows your horizontal speed in m/s be
 ### Street movement
 
 - **Walkers** can sprint, tap jump or hold through liftoff for a low, steerable boost. Release to coast. A full burn lasts one second. A second on the ground refills an empty pack.
-- **Pilot** can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to fire a brief directional jump-kit boost while preserving horizontal momentum. Gravity continues acting during the boost and takes over fully once it ends. Landing or establishing a run on a fresh wall recharges the kit. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
+- **Pilot** can hold C while stationary to crouch. Release C or start moving to stand when there is headroom. You can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to fire a brief directional jump-kit boost while preserving horizontal momentum. Gravity continues acting during the boost and takes over fully once it ends. Landing or establishing a run on a fresh wall recharges the kit. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
 - **Slide into a jump.** Hold C, left Ctrl or the east face button as you land, or tap up to eight simulation ticks early (133 ms). A running start still gets a single 12% kick. Landing fast carries the speed you already have, even with the stick centered. Steer down a metro ramp to accelerate, pull back to brake, then jump to carry your speed. With a slide queued, a jump just above a walkable floor can wait up to four ticks for contact, saving your jump kit.
 - **Grapple** with E or the left bumper on foot. Aim at a solid surface 3–46 m away, tap E and steer across the pull with WASD. Press E again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. The black and yellow line stays attached as you swing past the anchor. You have two charges. Each successful latch spends one and they refill one at a time every five seconds without restarting an active recharge. A miss costs nothing.
 - **Descent** on pilots uses full unassisted gravity on normal jumps, post-boost falls, ledge drops, grapple releases and ejections. Unpowered walkers keep their separate fall cushion toward 10.5 m/s and brake near a landing. A full Vector burn takes 91 ticks to descend from 8.24 m in the 60 Hz flat-deck replay.
@@ -289,11 +315,35 @@ Goliath enters above Downtown. Cruise is 12 m/s, full throttle 28 m/s and the ce
 3. **Choose a gun.** Rattler has a short spin-up, 6× zoom and a heat limit. Rattler rounds deal 8 direct damage and up to 3 splash damage within 1.5 m to other infantry, drones and Titans, whether the round hits terrain or an actor. Hammer uses 4× zoom and reloads its twelve-shot magazine automatically. Colossus is a single-shot cannon with 2× zoom and a six-second reload. All three guns fire along the side sight in orbit and can aim 88° below the horizon. In manual flight they fire straight ahead. A direct Colossus hit deals exactly the target Titan’s maximum hull health. Even one point of shield saves a full-health Titan. A shieldless Titan goes down or enters the Domination emergency window. Skyshield absorbs one direct hit and breaks. Splash damage falls off. Each gun recovers independently while another is selected.
 4. **Manage visibility and protection.** Night vision toggles freely. Thermal overrides the current view for ten seconds, then recharges for 25 seconds. Neither mode reveals actors through solid cover. Key 5 or left stick click releases a flare from your two charges. Spend them at least one second apart. One charge returns every twelve seconds without restarting the first recharge. Ability 3 raises Skyshield for three seconds on an eighteen-second cooldown.
 
-Enemy player kills start a 3.5-second death camera that eases toward the attacker's fixed position at the lethal event (or the disabling attacker's position on a delayed critical death) without following a replacement occupant. For aircraft destroyed directly, that includes the opening 1.5-second explosion view. Successful ejections and deaths without a known attacker do not pan. Press Space or A to skip the pan, L for Domination loadout, or R/X to redeploy in Harbor.
+Enemy player kills start a death camera (up to 1.5 seconds in Domination, 3.5 seconds elsewhere) that eases toward the attacker's fixed position at the lethal event (or the disabling attacker's position on a delayed critical death) without following a replacement occupant. For aircraft destroyed directly, that includes the opening 1.5-second explosion view. Successful ejections and deaths without a known attacker do not pan. Press Space or A to skip the Domination death camera or the pan, L for Domination loadout, or R/X to redeploy in Harbor.
 
 **Diagnostics.** If a fatal exception closes the desktop game, its version and error message are saved in `%APPDATA%\Birch\BitTitan\last-error.log` on Windows. F3 shows air counts and the latest public and private snapshot sizes in Harbor. F6 toggles CSV recording under the Bit Titans preferences folder in `traces`. F7 marks a sample. The trace includes position, speed, frame time, deployment, orbit, tracking, warnings, optics, flare charges and both payload sizes.
 
 ## Local build and checks
+
+### Pilot AI experiment
+
+Run `build/windows-release/Release/bittitan_host.exe --pilot-check` to check sight loss and cover at the Downtown subway pillar, then replay an 8 m crossing against two AR pilots. The shooters stay in place. The target either stands still or reverses its strafe every 32 ticks. The check counts survivors at 1.5, 2 and 3 seconds across 48 starting phases. The target never shoots back, so these counts measure time to respond. Use `--domination-check` for accuracy at other ranges and full matches.
+
+In the local Windows Release replay, the largest change was how often a stationary pilot survived the opening bursts. Each row uses the same 48 starting phases before and after tuning.
+
+| Target | Alive at 1.5 s | Alive at 2 s | Alive at 3 s |
+| --- | ---: | ---: | ---: |
+| Standing still | 0 → 28 | 0 → 3 | 0 → 0 |
+| Strafing | 48 → 47 | 38 → 40 | 16 → 21 |
+
+**Future comparison with players.** A useful target for a replacement pilot is how a typical player behaves in the same situation. With opt-in playtests, compare time from first clear sight to first shot, first-burst hit rate, time to reach cover after a hit and survival against two opponents. Group encounters by weapon, distance, target motion and number of attackers. Include encounters where the player never fired. Weight players equally so frequent players do not dominate the results, then test the tuning on separate matches. This experiment uses scripted encounters and collects no player data.
+
+### Fissure checks
+
+Run these from the repository root after building the Windows Release client.
+
+```powershell
+& build/windows-release/Release/bittitan.exe --fissure-check
+& build/windows-release/Release/bittitan.exe --fissure-views artifacts/fissure
+```
+
+The first command compares host and client collision, drives characters against cover and through exits, and checks drops, lift travel, flag heights, airspace and a 12v12 bot match. The second captures the routes and landmarks in clear weather and during the snowstorm. On Windows and Linux, it also joins a local host, shows the lobby and drives a pilot from the west spawn into the A ring.
 
 ### Heavenfall checks
 
@@ -452,7 +502,7 @@ The course uses locally authored industrial geometry and graphics. The control m
 | V | Switch between cockpit and chase views on Dart and Goliath during manual flight |
 | Tab | Pause and open deployment, or resume |
 | 1–5 in deployment | Start the mission as Wisp, Rivet, Bastion, Kestrel or the pilot |
-| 1–5 as the pilot | Equip AR, SMG, Sniper, LMG or DMR |
+| 1–5 as the pilot | Equip AR, SMG, Sniper, LMG or Rail DMR |
 | 6 as the pilot | Equip the separate Rocket Launcher |
 | Right mouse / Space as the pilot | Focus the sight / jump. Press Space again in open air for one extra jump |
 | Space in Wisp / Rivet / Bastion | Tap to jump or hold to burn jets for up to one second |
@@ -485,7 +535,7 @@ Wisp, Rivet and Bastion stand 6.65, 7.55 and 8.45 game metres tall, against the 
 | 2 | SMG | 38 | Fastest cycling and quickest equip, compact wire stock |
 | 3 | Sniper | 4 | Strongest single primary hit, longest interval and deepest focus |
 | 4 | LMG | 72 | Sustained fire, side box and visible feed, slowest reload |
-| 5 | DMR | 12 | Measured follow-up shots and a compact optic |
+| 5 | Rail DMR | 12 | Semi-auto railgun. Deals 60 damage through 100 m, then 33.4. The rails light up over 300 ms. Click up to five ticks early to queue one follow-up shot. |
 | 6 | Rocket Launcher | 1 | Visible rocket travel, splash impact and single-round reload |
 
 Each slot retains its magazine when stowed. Switching interrupts an unfinished reload. The pilot's stow, draw, magazine and support-hand motion share the simulation's weapon timers.
@@ -536,7 +586,7 @@ The native Release candidate completed both modes on Windows x64. Evidence is in
 - The canonical `bittitan.exe --playtest` passed. From the normal staging spawn, the SDL replay transferred left to right, kicked, crossed the tunnel while sliding, spent its air jump over the open gap and landed on the finish deck. The all-target run took 941 simulation ticks, or 15.68 seconds. The zero-hit run took 650 ticks, or 10.83 seconds raw and 40.83 adjusted. Retry cleared the clock and targets. The record survived a database close and reopen and a slower submission.
 - The three walkers, Kestrel and the pilot each defeated all 12 defenders and crossed the new route. Rivet took 2,458 ticks, Wisp 2,148, Bastion 2,739, the pilot 1,943 and Kestrel 1,483. A separate defeat replay observed 66 unobstructed enemy releases, attacks after repositioning and actual player damage.
 - With the same flat sprint run-up, the previous pilot motor profile travelled 6.44 m. The new single jump covered 7.86 m and the double jump 14.29 m. A third press failed in midair. Wisp, Rivet and Bastion took 6, 9 and 12 ticks to launch and covered 6.16, 4.30 and 3.15 m respectively.
-- First-frame and burst renders exercised ordinary attacks in both modes. Consecutive rounds retained positive gaps. At identical effects gain and shot strength, the native stereo mix peaked at −11.35 dBFS for Sniper and −11.49 dBFS for DMR. From 160 to 320 ms their left-channel RMS levels were −31.89 and −52.07 dBFS. The measured camera impulse was 0.098 and 0.043 radians respectively. Both settled below 0.001 radians within 45 ticks.
+- Before the Rail DMR change, first-frame and burst renders exercised ordinary attacks in both modes. Consecutive rounds retained positive gaps. At identical effects gain and shot strength, the native stereo mix peaked at −11.35 dBFS for Sniper and −11.49 dBFS for DMR. From 160 to 320 ms their left-channel RMS levels were −31.89 and −52.07 dBFS. The measured camera impulse was 0.098 and 0.043 radians respectively. Both settled below 0.001 radians within 45 ticks.
 - Vulkan rendered the comparison views at 1280 × 720, 4× MSAA. The moving explosion light raised 25,512 surface pixels by at least 12/255, peaking at 146/255. Reversing static triangle order over 288 paired player-camera frames produced 120 differing pixel comparisons in total. The worst frame had four. There were zero near-plane contacts.
 - The clean Gauntlet MP4 contains 612 frames at 960 × 540 and 30 fps with native 48 kHz stereo audio. Its separate SDL run limited mouse-turn speed and hit all 15 targets in 18.22 seconds. The capture includes the approach to the start and the result. The rebuilt Sunspire capture contains 1,068 frames over 35.60 seconds, including pilot, Rivet and Kestrel gameplay. Both MP4s decoded end to end. The previous Sunspire MP4 and the exact prior 0.2.1 executable were preserved.
 - All 59 selected Birch tests passed. The run covered relevant settings, preferences, animation, audio, lighting and player UI cases. The full repository and Cavern suites were outside this run. The checks used an offscreen Windows Vulkan renderer and the native mixer. Live speaker output and hands-on control feel remain for desktop playtesting.

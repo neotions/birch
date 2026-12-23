@@ -1244,6 +1244,25 @@ void voxel_texture_contract(const std::filesystem::path &shaders, const std::fil
     const auto flat = draw("voxel-texture-flat.bmp");
     const auto texture = shaders.parent_path().parent_path() / "games/birch_demo/textures/dirt.png";
     require(std::filesystem::is_regular_file(texture), "authored dirt texture present");
+    // Inset images reuse uploaded backdrops and preserve UI outside the destination.
+    require(renderer.set_backdrop(1, texture), "load UI image");
+    DrawList overlay;
+    overlay.rect(0, 0, float(renderer.width()), float(renderer.height()), {1, 0, 1, 1});
+    overlay.images = {{1, 20, 14, 62, 40},
+                      {1, 95, 14, 62, 40},
+                      {0, 0, 0, 12, 12},
+                      {1, -4, 0, 12, 12},
+                      {1, 0, 0, 99999, 50}};
+    renderer.draw(camera, {}, overlay);
+    const auto inset = capture(renderer, output / "ui-images.bmp");
+    const std::array<int, 4> magenta{255, 0, 255, 255};
+    expect(inset.get(), 2, 2, magenta, "bad image destination skipped");
+    expect(inset.get(), 82, 14, magenta, "image gap preserved");
+    require(pixel(inset.get(), 51, 34) != magenta &&
+                pixel(inset.get(), 51, 34) == pixel(inset.get(), 126, 34),
+            "both inset images visible");
+    overlay.clear_geometry();
+    require(overlay.images.empty(), "stale UI image after clearing");
     const std::array files{texture};
     renderer.set_voxel_texture_files(files);
     const auto patterned = draw("voxel-texture-dirt.bmp");

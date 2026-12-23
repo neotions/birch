@@ -24,6 +24,23 @@ void ControlReplay::sendButton(Uint8 button, bool down) {
         throw std::runtime_error(SDL_GetError());
 }
 
+void ControlReplay::point(float px, float py, bool click, Uint8 clicks) {
+    SDL_Event event{};
+    if (click) {
+        event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.clicks = clicks;
+        event.button.x = px;
+        event.button.y = py;
+    } else {
+        event.type = SDL_EVENT_MOUSE_MOTION;
+        event.motion.x = px;
+        event.motion.y = py;
+    }
+    expect(SDL_PushEvent(&event), "menu pointer");
+    events(keys, game, sound, renderer, prefs);
+}
+
 void ControlReplay::tick() {
     events(keys, game, sound, renderer, prefs);
     if (!keys.paused()) {
@@ -78,6 +95,12 @@ void ControlReplay::snap(const std::string &name) {
     std::filesystem::create_directories(evidence);
     auto cam = game.camera();
     birch::DrawList scene, alpha, ui, fg;
+    if (keys.menu.page == Screen::timeOfDay) {
+        keys.menu.draw(ui, renderer, prefs.current, game, keys.menu.bindings.prompts);
+        renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+        renderer.capture(evidence / (name + ".bmp"));
+        return;
+    }
     const auto casters =
         keys.menu.start_backdrop()
             ? draw_start_scene(game, cam, scene, alpha, renderer.width(), renderer.height())

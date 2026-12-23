@@ -6,6 +6,8 @@ layout(set=2,binding=0) uniform sampler2D image;
 layout(set=2,binding=1) uniform sampler2D sceneDepth;
 #endif
 layout(set=3,binding=0) uniform Filter {
+    // Renderer::Impl::filter_pass supplies one operation for the whole draw.
+    // 0 downsamples, 1 blurs, 2 mixes, 3 blooms and 4 draws depth outlines.
     vec4 settings; // operation, strength, distance strength, far plane (metres)
 };
 
@@ -22,6 +24,8 @@ vec3 tap(vec2 offset) { return texture(image, uv + offset).rgb; }
 float depthAt(ivec2 pixel) {
     ivec2 size = textureSize(sceneDepth, 0);
     float z = texelFetch(sceneDepth, clamp(pixel, ivec2(0), size - 1), 0).r;
+    // Invert the forward projection used by drawDepth to get metres along
+    // the view axis. Keep the near plane in sync with viewProjection.
     const float nearPlane = 0.07;
     return nearPlane / max(nearPlane / settings.w, (1.0 - z) + z * nearPlane / settings.w);
 }
@@ -38,11 +42,14 @@ float axialDepth(ivec2 p, int stepSize, bool closest) {
 void main() {
     int op = int(settings.x);
     if (op == 0) {
-        // Each full-resolution sample is thresholded before averaging.
+        // Threshold the first bloom pass before averaging so an isolated
+        // bright texel can seed a glow even if the block average is dark.
         ivec2 p = ivec2(gl_FragCoord.xy) * 2;
         outColor = vec4(0.25 * (seed(p) + seed(p + ivec2(1,0)) +
                                seed(p + ivec2(0,1)) + seed(p + ivec2(1,1))), 1.0);
     } else if (op == 1) {
+        // Express radius in source texels even though the output is larger.
+        // The weights sum to 16 (4 + 4*2 + 4*1), preserving uniform color.
         vec2 d = settings.y / vec2(textureSize(image, 0));
         vec3 axial = tap(vec2(d.x, 0)) + tap(vec2(-d.x, 0)) +
                      tap(vec2(0, d.y)) + tap(vec2(0, -d.y));
@@ -65,6 +72,8 @@ void main() {
             }
         }
 #endif
+        // FilterBlend::soft uses this alpha to mix RGB into the original
+        // scene. Its write mask preserves the destination alpha.
         outColor = vec4(tap(vec2(0)), soft);
     } else if (op == 3) {
         outColor = vec4(clamp(1.6 * settings.y * tap(vec2(0)), 0.0, 1.0), 1.0);
@@ -72,6 +81,8 @@ void main() {
     } else {
         ivec2 p = ivec2(gl_FragCoord.xy);
         float z = depthAt(p);
+        // Ink the near side of a silhouette. A relative gap keeps the edge
+        // threshold comparable at different distances from the camera.
         float edge = (axialDepth(p, 1, false) - z) / max(z, 0.01);
         float ink = z < 0.08 ? 0.0 : 0.68 * settings.y * smoothstep(0.025, 0.10, edge);
         outColor = vec4(0.018, 0.025, 0.037, ink);

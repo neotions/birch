@@ -1,6 +1,7 @@
 #include "control_replay.hpp"
 #include "visuals.hpp"
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 
 namespace bittitan {
@@ -19,6 +20,7 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(menu.page == Screen::timeOfDay && menu.downtown, "title Domination map selection");
+    snap("random-picker");
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(menu.at_start() && menu.request == PauseMenu::Request::host && menu.downtown &&
@@ -26,15 +28,78 @@ void ControlReplay::check_start_menu() {
            "title Domination vs AI");
     menu.request = {};
     menu.downtown = false;
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.page == Screen::timeOfDay && menu.downtown, "reopen map picker");
+    for (int i = 0; i < 4; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tick();
+    snap("fissure-picker");
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.at_start() && menu.request == PauseMenu::Request::host &&
+               menu.launchMap == DominationMatch::Map::fissure && menu.downtown,
+           "Play vs AI should launch Fissure");
+    menu.request = {};
+    menu.downtown = false;
+    menu.launchMap.reset();
+    const auto pad = [&](SDL_GamepadButton button) { tap(stock::gamepad_key(button, true, true)); };
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    tick();
+    const MapPickerLayout sheet(renderer, menu.row_count());
+    const float left = 60 * sheet.s;
+    const auto row = [&](int i) { return (sheet.rowTop(i) + sheet.rowHeight(i) * .5F) * sheet.s; };
+    point(float(sheet.split + 1), row(3), true);
+    point(left, (sheet.rowTop(2) - 2) * sheet.s, true);
+    expect(menu.card_focus() == 0 && menu.request == PauseMenu::Request::none, "map gap activated");
+    using Map = DominationMatch::Map;
+    constexpr std::array expected{Map::downtown, Map::mountain, Map::eden, Map::fissure};
+    for (int i = 0; i < int(expected.size()); ++i) {
+        point(left, row(i + 1), false);
+        expect(menu.page == Screen::timeOfDay && menu.card_focus() == i + 1 &&
+                   menu.request == PauseMenu::Request::none,
+               "preview started a match");
+        birch::DrawList pickerUi;
+        menu.draw(pickerUi, renderer, prefs.current, game, menu.bindings.prompts);
+        expect(pickerUi.images.size() == 1, "single map preview");
+        const auto &preview = pickerUi.images.front();
+        expect(preview.slot && preview.x == sheet.split && preview.y == 0 &&
+                   preview.x + preview.w == renderer.width() && preview.h == renderer.height(),
+               "map preview must fill the right pane");
+        if (i == 1) {
+            snap("basin-picker");
+            point((sheet.actionX() + 40) * sheet.s,
+                  (sheet.actionY() + .5F * sheet.actionH) * sheet.s, true);
+        } else if (i == 2) {
+            pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+            pad(SDL_GAMEPAD_BUTTON_SOUTH);
+            tick();
+        } else {
+            point(left, row(i + 1), true);
+            point(left, row(i + 1), true, 2);
+        }
+        expect(menu.at_start() && menu.request == PauseMenu::Request::host &&
+                   menu.launchMap == expected[i],
+               "map selection did not match preview");
+        menu.request = {};
+        menu.downtown = false;
+        menu.launchMap.reset();
+        tap(SDL_SCANCODE_RETURN);
+        tick();
+    }
+    point(left, row(5), true);
+    expect(menu.at_start() && menu.card_focus() == 1 && menu.request == PauseMenu::Request::none,
+           "Back lost title focus or launched a map");
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_EAST);
+    tick();
+    expect(menu.at_start() && menu.card_focus() == 1 && menu.request == PauseMenu::Request::none,
+           "cancelled a map with gamepad");
+    std::cout << "PASS map preview, gap, four launch targets, double click, action and cancel\n";
     const StartMenu layout(renderer);
     const auto click = [&](float top) {
-        SDL_Event e{};
-        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-        e.button.button = SDL_BUTTON_LEFT;
-        e.button.x = layout.x + StartMenu::width * layout.s * .5F;
-        e.button.y = layout.y + top * layout.s;
-        expect(SDL_PushEvent(&e), "title click");
-        tick();
+        point(layout.x + StartMenu::width * layout.s * .5F, layout.y + top * layout.s, true);
     };
     click(StartMenu::rows[2].top - 2);
     expect(menu.at_start() && !menu.leaveRange, "title gap activated a mode");
@@ -243,8 +308,39 @@ void ControlReplay::check_weapons_and_flight() {
                        std::abs(v.position.y - renderer.height() * .5F) < 3;
             });
         };
-        if (atCenter(ui) == aimed || (aimed && !atCenter(fg)))
+        const bool shotgun = game.player().selected == model2097Slot;
+        if (atCenter(ui) != (!aimed && !shotgun) || (aimed && !atCenter(fg)))
             throw std::runtime_error("pilot sight/crosshair alignment");
+        const auto &gun = pilot_gun(game.player().selected);
+        if (aimed && gun.sight == PilotSight::prism) {
+            const bool chevron = std::ranges::any_of(fg.vertices, [](const auto &v) {
+                return v.color == Color{1.F, .20F, .06F, 1.F};
+            });
+            expect(chevron == (gun.shot.id == WeaponId::chargeRifle), "prism sight chevron");
+        }
+        if (shotgun) {
+            // Sample the middle of every dash and gap at the projected spread radius.
+            constexpr float pi = std::numbers::pi_v<float>;
+            const Vec3 center{renderer.width() * .5F, renderer.height() * .5F, 0};
+            const float radius = center.y * pilot_gun(model2097Slot).shot.radius /
+                                 std::tan(cam.fov_deg * pi / 360.F);
+            const auto covered = [&](Vec3 point) {
+                for (size_t n = 0; n + 2 < ui.vertices.size(); n += 3) {
+                    const auto a = ui.vertices[n].position - point;
+                    const auto b = ui.vertices[n + 1].position - point;
+                    const auto c = ui.vertices[n + 2].position - point;
+                    if (cross(b - a, c - a).z > 0 && cross(a, b).z >= -.001F &&
+                        cross(b, c).z >= -.001F && cross(c, a).z >= -.001F)
+                        return true;
+                }
+                return false;
+            };
+            for (int n = 0; n < 2 * scatterPellets; ++n) {
+                const float angle = n * pi / scatterPellets;
+                const auto point = center + Vec3{std::cos(angle), std::sin(angle), 0} * radius;
+                expect(covered(point) == (!aimed && n % 2 == 0), "Model 2097 dashed crosshair");
+            }
+        }
     };
     for (int i = 0; i < pilotSlots; ++i) {
         deploy(SDL_SCANCODE_5);
@@ -262,6 +358,8 @@ void ControlReplay::check_weapons_and_flight() {
             throw std::runtime_error("SDL pilot switch/focus");
         const bool optic = pilot_gun(i).sight != PilotSight::launcher;
         checkSight(optic);
+        if (i == model2097Slot)
+            snap("model2097-irons");
         sendButton(SDL_BUTTON_LEFT, true);
         if (i == chargeRifleSlot)
             for (int t = 0; t < chargeTicks; ++t)
@@ -399,7 +497,9 @@ void ControlReplay::check_weapon_feedback() {
         }
         tick();
         collect();
-        expect(game.sounds().primary && game.tracers().size() == 1, "first visible round");
+        const auto count = slot == model2097Slot ? scatterPellets : 1;
+        expect(game.sounds().primary && game.tracers().size() == size_t(count),
+               "first visible round");
         auto after = game.camera();
         const float kick = std::asin(normalized(after.target - after.eye).y) -
                            std::asin(normalized(before.target - before.eye).y);
@@ -408,6 +508,10 @@ void ControlReplay::check_weapon_feedback() {
         if (slot == chargeRifleSlot)
             expect(tracer.trail == Trail::beam && length(b - course::anchors.front()) < 1.5F,
                    "laser crossed the grapple anchor");
+        else if (slot == railDmrSlot)
+            expect(tracer.speed == 72.F && tracer.drop == 0 && tracer.drag == 0 &&
+                       tracer.long_trail() && length(a - tracer.from) < .001F && length(b - a) > 15.F,
+                   "Rail DMR straight launch and luminous trail");
         else
             expect(length(a - tracer.from) > 15.F && tracer.speed >= 20.F && length(b - a) < 1.2F &&
                        length(b - a) > .25F && tracer.width > .02F,
@@ -419,6 +523,10 @@ void ControlReplay::check_weapon_feedback() {
                 sendButton(SDL_BUTTON_LEFT, false);
             tick();
             collect();
+            if (slot == railDmrSlot && (j == 7 || j == 18))
+                snap(j == 7 ? "dmr-recharging" : "dmr-ready");
+            if (slot == model2097Slot && j == 21)
+                snap(name + "-pump");
         }
         expect(game.player().ammo == game.magazine() - rounds, "pilot sound replay shot count");
         expect(game.player().aimKick < .001F && game.player().aimDrift < .001F,
@@ -440,11 +548,12 @@ void ControlReplay::check_weapon_feedback() {
     expect(feedback(heavyARSlot, "heavy-ar", 5) > arKick * 1.3F, "heavy AR kick");
     expect(feedback(lightARSlot, "light-ar", 7) < arKick, "light AR low energy recoil");
     expect(feedback(xm64Slot, "xm64", 8) < arKick * .6F, "XM64 Compact recoil");
+    expect(feedback(model2097Slot, "model2097") > arKick * 2.F, "Model 2097 recoil");
     feedback(chargeRifleSlot, "charge-rifle");
     feedback(1, "smg", 9);
     feedback(3, "lmg", 6);
     auto sniper = feedback(2, "sniper"), dmr = feedback(4, "dmr");
-    expect(sniper > dmr * 1.9F && sniper < .13F, "sniper/DMR feedback order");
+    expect(sniper > dmr * 1.35F && dmr > .055F && sniper < .13F, "sniper/DMR feedback order");
     // Initial and burst frames on both levels, with the projectiles in camera view.
     for (bool training : {true, false}) {
         if (training) {
@@ -484,6 +593,10 @@ void ControlReplay::check_pause_and_settings() {
     // Exercise the pause entry and the same scaled hit targets at both replay sizes.
     auto &menu = keys.menu;
     menu.online = menu.downtown = true;
+    tap(SDL_SCANCODE_UP);
+    tick();
+    snap("online-pause");
+    tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
@@ -494,19 +607,7 @@ void ControlReplay::check_pause_and_settings() {
         const float s = std::min(renderer.width() / 814.F, renderer.height() / 628.F);
         const float px = renderer.width() * .5F + (x - 376.F) * s;
         const float py = renderer.height() * .5F + (y - 293.F) * s;
-        SDL_Event event{};
-        if (click) {
-            event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-            event.button.button = SDL_BUTTON_LEFT;
-            event.button.x = px;
-            event.button.y = py;
-        } else {
-            event.type = SDL_EVENT_MOUSE_MOTION;
-            event.motion.x = px;
-            event.motion.y = py;
-        }
-        expect(SDL_PushEvent(&event), "loadout pointer");
-        events(keys, game, sound, renderer, prefs);
+        point(px, py, click);
     };
     pointer(595, 82, true);
     expect(menu.loadout.dropdown == 0, "primary dropdown");
@@ -525,17 +626,31 @@ void ControlReplay::check_pause_and_settings() {
     snap("loadout-pistol");
     pointer(46, 273, true);
     snap("loadout-grenade");
+    pointer(595, 82, true);
+    expect(menu.loadout.dropdown == 0, "grenade dropdown");
+    snap("loadout-ordnance-options");
+    pointer(477, 201, true);
+    expect(menu.loadout.draft.ordnance == Loadout::smokeSlot &&
+               menu.loadout.draft.anti == sideWinderSlot, "smoke dropdown changed anti-Titan slot");
+    snap("loadout-smoke");
     pointer(69, 333, true);
     expect(menu.page == Screen::play && menu.submit < 0, "Back submitted the draft");
     menu.edit_loadout(game.match());
-    expect(menu.loadout.draft.primary == 0 && menu.loadout.tab == 0,
+    expect(menu.loadout.draft.primary == 0 && menu.loadout.tab == 0 &&
+               menu.loadout.draft.ordnance == Loadout::fragSlot,
            "reopening the editor kept discarded changes");
     pointer(595, 82, true);
     pointer(477, 441, true);
     expect(menu.loadout.draft.primary == xm64Slot, "XM64 Compact dropdown");
     snap("loadout-xm64");
+    pointer(595, 82, true);
+    pointer(477, 481, true);
+    pointer(278, 300, false);
+    expect(menu.loadout.draft.primary == model2097Slot && menu.loadout.distance == 8,
+           "Model 2097 dropdown and close-range graph");
+    snap("loadout-model2097");
     pointer(638, 553, true);
-    expect(menu.page == Screen::play && Loadout::unpack(menu.submit).primary == xm64Slot,
+    expect(menu.page == Screen::play && Loadout::unpack(menu.submit).primary == model2097Slot,
            "pointer confirmation lost the selection");
     menu.submit = -1;
     menu.online = menu.downtown = false;
@@ -568,6 +683,29 @@ void ControlReplay::check_pause_and_settings() {
     tick();
     expect(keys.menu.bindings.active, "key bindings page");
     snap("bindings");
+    tap(SDL_SCANCODE_LEFT);
+    for (int i = 0; i < 4; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RIGHT);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_J);
+    tick();
+    expect(menu.bindings.translate(SDL_SCANCODE_J) == SDL_SCANCODE_RIGHTBRACKET,
+           "last binding page did not edit slot 14");
+    snap("bindings-slots");
+    const MenuSheet bindingSheet(renderer, 7);
+    const auto railX = bindingSheet.body.x - 90 * bindingSheet.s;
+    point(railX, bindingSheet.rail.rowTop(5) + 10 * bindingSheet.s, true);
+    expect(prefs.current.keyBindings.empty() &&
+               menu.bindings.translate(SDL_SCANCODE_RIGHTBRACKET) == SDL_SCANCODE_RIGHTBRACKET,
+           "reset bindings by mouse");
+    point(railX, bindingSheet.rail.rowTop(0) + 10 * bindingSheet.s, false);
+    point(bindingSheet.body.left() + 10 * bindingSheet.s,
+          bindingSheet.body.rowTop(0) + 10 * bindingSheet.s, true);
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(menu.bindings.active && prefs.current.keyBindings.empty(), "cancel binding by pointer");
     tap(SDL_SCANCODE_RETURN);
     tap(SDL_SCANCODE_R);
     tap(SDL_SCANCODE_RETURN);
@@ -579,7 +717,7 @@ void ControlReplay::check_pause_and_settings() {
                keys.menu.bindings.prompts.reload == "W",
            "remap, conflict swap and persistence");
     // Old layouts may already use a newly added weapon's default key.
-    for (int count : {19, 25, 27, 28, 31}) {
+    for (int count : {19, 25, 27, 28, 31, 32, 33}) {
         auto oldMap = prefs.current.keyBindings;
         size_t end = 0;
         for (int i = 0; i < count; ++i)
@@ -589,6 +727,8 @@ void ControlReplay::check_pause_and_settings() {
                          : count == 25 ? SDL_SCANCODE_8
                          : count == 27 ? SDL_SCANCODE_0
                          : count == 31 ? SDL_SCANCODE_LEFTBRACKET
+                         : count == 32 ? SDL_SCANCODE_RIGHTBRACKET
+                         : count == 33 ? SDL_SCANCODE_H
                                        : SDL_SCANCODE_MINUS;
         oldMap.replace(0, oldMap.find(','), std::to_string(used));
         restored.restore(oldMap);
@@ -599,6 +739,8 @@ void ControlReplay::check_pause_and_settings() {
                     : count == 25 ? restored.prompts.slots[heavyARSlot] != "8"
                     : count == 27 ? restored.prompts.slots[pistolSlot] != "0"
                     : count == 31 ? restored.prompts.slots[xm64Slot] != "["
+                    : count == 32 ? restored.prompts.slots[model2097Slot] != "]"
+                    : count == 33 ? restored.prompts.smoke != "H"
                                   : restored.prompts.slots[lightARSlot] != "-"),
                "legacy bindings migrated without duplicate shortcuts");
     }
@@ -644,6 +786,15 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.editingName, "pilot name editor");
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.editingName && menu.pilotName == "Pilot", "empty pilot name accepted");
+    snap("pilot-name");
+    const MenuSheet lobby(renderer, menu.row_count());
+    point(lobby.body.x - 91 * lobby.s, lobby.rail.rowTop(menu.row_count() - 1) + 12 * lobby.s,
+          true);
+    expect(!menu.editingName && menu.page == Screen::lobby, "Back should cancel the draft");
+    tap(SDL_SCANCODE_RETURN);
     SDL_Event name{};
     name.type = SDL_EVENT_TEXT_INPUT;
     name.text.text = "Sky Pilot";
@@ -658,6 +809,7 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.request == PauseMenu::Request::none, "version mismatch must block sign-in");
+    snap("server-error");
     for (int i = 0; i < 3; ++i)
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
@@ -667,6 +819,8 @@ void ControlReplay::check_pause_and_settings() {
     snap("time-of-day");
     tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_UP);
+    tick();
+    snap("heavenfall-picker");
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(menu.request == PauseMenu::Request::host && menu.downtown &&
@@ -689,7 +843,10 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.page == Screen::timeOfDay, "private city clock choice");
+    snap("city-night");
     tap(SDL_SCANCODE_DOWN);
+    tick();
+    snap("city-cycle");
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&

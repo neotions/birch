@@ -4,7 +4,8 @@ layout(location=2) in float vDistance;
 layout(location=3) in vec3 vNormal;
 
 void main() {
-    // Filter out decorative and emissive triangles from the map. Projected
-    // opaque surfaces use the same protection depth as the nearest world.
+    // Both camera and sun maps use this shader. Surviving fragments write
+    // depth through the pipeline alone. The camera pass flattens projected
+    // foreground to depth zero to suppress distance blur and outlines.
     if (vColor.a < 0.998 || (vDistance >= 0.0 && vNormal.z < -1.5)) discard;
 }

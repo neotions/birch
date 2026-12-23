@@ -2,6 +2,7 @@
 #if defined(_WIN32) || defined(__linux__)
 #include "arena.hpp"
 #include "basin.hpp"
+#include "birch/ui_components.hpp"
 #include "controls.hpp"
 #include "loading.hpp"
 #include "visuals.hpp"
@@ -11,9 +12,11 @@
 #include <utility>
 
 namespace bittitan {
-// Exercise the real SDL menu, network inputs and local HUD without saving frames.
+// Exercise the real SDL menu, network inputs and local HUD.
 void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesStore &prefs,
-                                  const std::filesystem::path &assets) {
+                                  const std::filesystem::path &assets,
+                                  const std::filesystem::path &evidence) {
+    using Match = DominationMatch;
     const auto check = [](bool ok, const char *reason) {
         if (!ok)
             throw std::runtime_error(reason);
@@ -126,20 +129,67 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check_pilot_timing(host.arena_);
     check_pilot_timing(*host.alternateArena_);
     check_grunt_lift(*host.alternateArena_);
+    {
+        auto sim = std::make_unique<Game>(*host.thirdArena_);
+        sim->start_match();
+        auto &m = sim->match_;
+        m.stage = Match::Stage::live;
+        m.deathmatch = true;
+        m.score = {19, 31};
+        sim->replace_seat(1, "Pilot", Loadout{1, 5});
+        m.roster[1].meter = 11;
+        m.roster[1].points = 22;
+        m.roster[1].kills = 3;
+        check(sim->switch_team(1) == 2 && m.roster[2].meter == 11 &&
+                  m.roster[2].points == 22 && m.roster[2].kills == 3 &&
+                  m.score[0] == 19 && m.score[1] == 31 && !m.roster[2].spawn.pending() &&
+                  sim->squad_.at(2).player.armor > 0 &&
+                  length(sim->squad_.at(2).player.feet - sim->home_pad(2)) < 1.F,
+              "Deathmatch team switch changed score, stats or home deployment");
+        check(sim->switch_team(1) == 1 && !m.roster[1].human, "bot switched teams");
+        m.stage = Match::Stage::results;
+        check(sim->switch_team(2) == 2 && m.roster[2].human, "team changed after results");
+        std::cout << "PASS Deathmatch switch, stats, team scores, bot and results guards\n";
+    }
     BasinClient client(host.arena_, host.invite());
     auto &g = host.game_;
     auto &view = client.view;
     Controls keys;
     keys.menu.downtown = keys.menu.online = true;
     keys.menu.open(Screen::play);
+    bool cover = false;
     const auto step = [&] {
+        if (cover) {
+            // Hold two friendly patrols over A and C. Let the actual host count
+            // their air presence and publish the resulting eligibility.
+            g.airPresence_ = {};
+            for (int flag : {0, 2}) {
+                auto &f = g.match_.flags[flag];
+                f.owner = 0;
+                f.progress = Match::full;
+            }
+            int count = 0;
+            for (auto &d : g.drones_) {
+                if (d.team || !d.hornet() || d.health <= 0)
+                    continue;
+                const int flag = count % 2 ? 2 : 0;
+                d.position = g.match_.flag_pos(flag) + Vec3{float(count * 4), 90, 0};
+                g.airPresence_[Match::seats + d.slot] = {flag, 60, d.id};
+                if (++count == 8)
+                    break;
+            }
+            check(count >= 2, "fixture needs a living friendly patrol over each flag");
+        }
         if (client.ready()) {
             auto input = keys.network_input(view);
             client.send(input, std::exchange(keys.deployment, -1));
         }
         host.pump();
         host.pump();
+        const int priorSeat = view.match().local;
         client.poll();
+        if (client.ready())
+            keys.sync_spawn(view, priorSeat);
     };
     const auto press = [&](SDL_Scancode code) {
         SDL_Event e{};
@@ -183,15 +233,40 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         step();
     check(view.match().live() && view.match().localEquipTicks > 0, "private opening or equip timer");
     auto &player = g.squad_.at(1);
+    check(seat.current.primary == model2097Slot && player.player.selected == model2097Slot &&
+              view.player().selected == model2097Slot && view.player().ammo == 6,
+          "Model 2097 lobby choice did not reach the host and client");
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_LEFT);
+    press(SDL_SCANCODE_SPACE);
+    for (int k = 0; k < 12; ++k)
+        step();
     check(seat.current.primary == xm64Slot && player.player.selected == xm64Slot &&
               view.player().selected == xm64Slot && view.player().ammo == 30,
-          "XM64 Compact lobby choice did not reach the host and client");
+          "XM64 Compact spawn choice did not reach the host and client");
     const auto life = player.entity;
     client.send({.toggleCamera = true});
     for (int k = 0; k < 6; ++k)
         step();
     check(player.player.firstPerson && view.player().firstPerson, "network pilot camera lock");
+    keys.key(SDL_SCANCODE_C, true, view, sound);
+    for (int n = 0; n < 12; ++n)
+        step();
+    check(player.player.traversal.low && view.player().traversal.low &&
+              !view.player().traversal.sliding && player.motor->height() < 1.1F,
+          "stationary crouch missing on host or client");
+    const auto feet = player.player.feet;
+    const auto crouchHead = g.trace(feet + Vec3{0, 1.32F, 0}, feet + Vec3{0, .90F, 0});
+    check(crouchHead.entity == player.entity && crouchHead.region != 0 &&
+              crouchHead.point.y - feet.y < 1.13F, "crouched helmet did not follow the pilot");
+    keys.key(SDL_SCANCODE_C, false, view, sound);
+    for (int n = 0; n < 12; ++n)
+        step();
+    check(!player.player.traversal.low && !view.player().traversal.low &&
+              player.motor->height() > 1.5F, "pilot stayed crouched after release");
+    std::cout << "PASS network pilot crouch, collider and release\n";
     press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_RIGHT); // XM64 -> Model 2097 -> AR, then pick SMG from the list.
     press(SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_RETURN);
     press(SDL_SCANCODE_DOWN);
@@ -213,9 +288,15 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
           "spawn shot did not close equip timer");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_4);
+    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RETURN);
     press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 12; ++k)
         step();
+    check(view.match().roster[1].next.ordnance == Loadout::smokeSlot &&
+              seat.current.ordnance == Loadout::fragSlot, "smoke did not queue for respawn");
     check(seat.next.primary == 2 && seat.current.primary == 1 && view.player().selected == 1,
           "shot at spawn did not defer loadout");
     const auto hit = [&](int from, int to) {
@@ -255,8 +336,84 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
                                   return v.color.r == 1.F && v.color.g == .12F && v.color.b == .06F;
                               }),
           "missing direction on lethal hit");
-    for (int k = 0; k < 315; ++k)
+    check(keys.menu.page == Screen::spawn && seat.spawn.location == -1,
+          "skip also selected a spawn or did not show the map");
+    cover = true;
+    for (int n = 0; n < 12; ++n)
         step();
+    check(view.match().can_spawn(1, 0) && view.match().can_spawn(1, 2),
+          "two eligible flag choices were not replicated");
+    if (!evidence.empty()) {
+        std::filesystem::create_directories(evidence);
+        Arena visible(Arena::Layout::mountain);
+        upload_arena(renderer, visible);
+    }
+    const auto sample = [&](const char *name) {
+        scene.vertices.clear();
+        alpha.vertices.clear();
+        gun.vertices.clear();
+        ui.clear_geometry();
+        camera = view.camera();
+        const auto casters = keys.menu.spawn_view(camera, scene, alpha, ui, gun, renderer, view);
+        if (!evidence.empty()) {
+            present(renderer, view, camera, scene, alpha, ui, gun, false, casters);
+            renderer.capture(evidence / name);
+        }
+    };
+    const auto click = [&](float x, float y) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.x = x;
+        e.button.y = y;
+        check(SDL_PushEvent(&e), "queue spawn click");
+        events(keys, view, sound, renderer, prefs);
+    };
+    press(stock::gamepad_key(SDL_GAMEPAD_BUTTON_DPAD_DOWN, true, true));
+    check(keys.menu.card_focus() == 1 && keys.menu.spawnChoice == -1, "pad focus committed A");
+    const MapPickerLayout picker(renderer, Match::flagCount + 2);
+    click(55 * picker.s, (picker.rowTop(2) + 12) * picker.s);
+    check(keys.menu.spawnChoice == -1, "disabled row selected a flag");
+    sample("spawn-map.bmp");
+    const auto target = birch::ui::project_world_anchor(
+        camera, {float(renderer.width()), float(renderer.height())}, view.match().flag_pos(2));
+    check(target && target->x > picker.split, "C outside spawn map");
+    click(target->x, target->y);
+    for (int n = 0; n < 240 && !seat.spawn.descent; ++n)
+        step();
+    check(seat.spawn.location == 2 && seat.spawn.descent && seat.respawn == seat.spawn.descent,
+          "click did not schedule C inside the countdown");
+    for (int n = 0; n < 46; ++n)
+        step();
+    sample("spawn-overhead.bmp");
+    check(camera.eye.y > seat.spawn.feet.y + 40 && camera.axes().forward.y < -.96F,
+          "missing overhead camera");
+    cover = false;
+    g.match_.flags[2] = {};
+    for (int n = 0; n < 8; ++n)
+        step();
+    check(keys.menu.page == Screen::spawn && seat.spawn.location == -1 &&
+              !seat.spawn.descent && seat.respawn < 50, "loss mid-flight did not return to map");
+    for (int n = 0; n < 380; ++n)
+        step();
+    check(view.player().armor <= 0 && !seat.respawn && seat.deaths == 1 &&
+              keys.menu.page == Screen::spawn, "unconfirmed respawn or repeated death");
+    click(55 * picker.s, (picker.rowTop(0) + 12) * picker.s);
+    for (int n = 0; n < 8; ++n)
+        step();
+    check(seat.spawn.location == Match::home && seat.spawn.descent >= 80,
+          "late Home choice skipped full descent");
+    for (int n = 0; n < 76; ++n)
+        step();
+    sample("spawn-approach.bmp");
+    check(view.player().armor <= 0 && camera.eye.y < seat.spawn.feet.y + 12,
+          "pilot exposed during descent or camera failed to approach");
+    for (int n = 0; n < 15; ++n)
+        step();
+    check(keys.menu.page == Screen::play && !seat.spawn.pending() &&
+              length(view.player().feet - g.home_pad(1)) < 1, "failed to return control at Home");
+    std::cout << "PASS flag map click, lost descent, extended wait and full Home approach\n";
+    check(seat.current.ordnance == Loadout::smokeSlot, "respawn lost queued smoke");
     check(view.player().armor > 0 && seat.current.primary == 2 && view.player().selected == 2 &&
               view.player().ammo == pilot_gun(2).magazine && view.player().points == 20,
           "next spawn kit or retained points");
@@ -272,16 +429,57 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_LEFT);
+    press(SDL_SCANCODE_4);
+    press(SDL_SCANCODE_LEFT);
     press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 12; ++k)
         step();
+    check(seat.current.ordnance == Loadout::fragSlot, "frag did not equip at spawn");
     check(seat.current.anti == 5 && view.player().selected == 5 && view.player().points == 20 &&
               seat.meter == 20 && seat.deaths == 1,
           "respawn did not reopen loadout changes or keep the active slot and score");
     const int ammo = view.player().ammo;
-    press(SDL_SCANCODE_G);
-    for (int k = 0; k < 6; ++k)
+    const auto capturePilot = [&](const char *file, const Vec3 *cloud = nullptr) {
+        if (evidence.empty())
+            return;
+        camera = view.camera();
+        if (cloud) {
+            camera.target = *cloud + Vec3{0, 1.6F, 0};
+            camera.eye = camera.target + normalized(camera.eye - camera.target) * 13.F;
+        }
+        scene.vertices.clear();
+        alpha.vertices.clear();
+        ui.clear_geometry();
+        gun.vertices.clear();
+        const auto casters = draw_game(view, camera, scene, alpha, ui, gun, renderer.width(),
+                                       renderer.height());
+        present(renderer, view, camera, scene, alpha, ui, gun, false, casters);
+        renderer.capture(evidence / file);
+    };
+    for (auto kind : {HitKind::titan, HitKind::titanCritical}) {
+        const int tick = g.tick();
+        player.player.hits.confirm(tick, kind, 90.F);
+        for (int k = 0; k < 6 && view.player().hits.ticks.front() != tick; ++k)
+            step();
+        check(view.player().hits.ticks.front() == tick && view.player().hits.kinds.front() == kind,
+              "Titan hit marker lost in owner snapshot");
+        capturePilot(kind == HitKind::titan ? "titan-hit.bmp" : "titan-crit.bmp");
+        for (int k = 0; k < HitPulses::lifetime; ++k)
+            step();
+    }
+    keys.key(SDL_SCANCODE_G, true, view, sound);
+    for (int k = 0; k < 30; ++k)
         step();
+    check(view.player().fragFuse > 0 && view.player().fragFuse < fragFuseTicks &&
+              player.player.fragFuse > 0 && !view.player().cooldown[1], "network grenade cook");
+    check(view.player().throwTicks == throwReady, "network grenade ready pose");
+    capturePilot("frag-ready.bmp");
+    keys.key(SDL_SCANCODE_G, false, view, sound);
+    for (int k = 0; k < 10; ++k)
+        step();
+    check(view.player().throwTicks > 0 && view.player().throwTicks <= throwRelease,
+          "network grenade follow-through");
+    capturePilot("frag-release.bmp");
     check(!view.match().localEquipTicks && view.player().ammo == ammo &&
               view.player().cooldown[1] > 0 &&
               std::ranges::any_of(view.projectiles(), [](const auto &shot) {
@@ -292,7 +490,32 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     for (int k = 0; k < 4; ++k)
         step();
     check(player.player.cooldown[1] < recharge, "grenade fired again during recharge");
-    std::cout << "PASS grenade throw, replicated arc, equip timer and recharge\n";
+    for (int k = 0; k < throwRelease; ++k)
+        step();
+    check(!view.player().throwTicks, "grenade pose did not recover");
+    player.player.cooldown[1] = 0;
+    press(SDL_SCANCODE_H);
+    for (int k = 0; k < 10; ++k)
+        step();
+    check(view.player().throwingSmoke && view.player().throwTicks > throwRelease,
+          "network smoke windup");
+    capturePilot("smoke-windup.bmp");
+    for (int k = 0; k < smokeFuseTicks + throwDuration; ++k)
+        step();
+    check(std::ranges::any_of(view.effects(), [](const auto &field) {
+              return field.kind == FieldKind::smoke;
+          }), "network smoke cloud");
+    if (!evidence.empty()) {
+        auto &field = *std::ranges::find(view.effects_, FieldKind::smoke, &FieldEffect::kind);
+        const int start = field.start;
+        capturePilot("smoke-opening.bmp", &field.point);
+        field.start = view.tick() - 90;
+        capturePilot("smoke-expanded.bmp", &field.point);
+        field.start = view.tick() - 125;
+        capturePilot("smoke-drift.bmp", &field.point);
+        field.start = start;
+    }
+    std::cout << "PASS grenade cooking, replicated arc and smoke, equip timer and recharge\n";
     press(SDL_SCANCODE_T);
     check(keys.menu.page == Screen::titan, "T did not open picker");
     press(SDL_SCANCODE_RETURN);
@@ -302,6 +525,122 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(seat.drop > 0 && !seat.meter && player.player.armor > 0, "Titan drop not accepted");
     std::cout << "PASS live and queued loadouts, first shot, respawn, ejection points, fatal hit "
                  "arc and drop\n";
+
+    // Let the next death camera run its full course, then confirm C with a
+    // controller. Snapshot the actual eye position on both sides of handoff.
+    hit(2, 1);
+    cover = true;
+    for (int n = 0; n < Match::deathViewTicks - 5; ++n)
+        step();
+    check(view.player().killCamTicks && keys.menu.page == Screen::play,
+          "shortened unskipped death camera");
+    for (int n = 0; n < 10; ++n)
+        step();
+    check(!view.player().killCamTicks && keys.menu.page == Screen::spawn &&
+              seat.deaths == 2 && seat.spawn.location == -1 && view.match().can_spawn(1, 2),
+          "unskipped camera did not open selection after 1.5 seconds");
+    SDL_Event hover{};
+    hover.type = SDL_EVENT_MOUSE_MOTION;
+    hover.motion.x = target->x;
+    hover.motion.y = target->y;
+    check(SDL_PushEvent(&hover), "queue flag hover");
+    events(keys, view, sound, renderer, prefs);
+    check(keys.menu.card_focus() == 3 && keys.menu.spawnChoice == -1, "flag hover committed C");
+    press(stock::gamepad_key(SDL_GAMEPAD_BUTTON_SOUTH, true, true));
+    for (int n = 0; n < 6; ++n)
+        step();
+    check(seat.spawn.location == 2 && !seat.spawn.descent, "controller did not select C");
+    sample("flag-selected.bmp");
+    for (int n = 0; n < Match::respawnTicks && !seat.spawn.descent; ++n)
+        step();
+    check(seat.spawn.descent && seat.respawn == seat.spawn.descent,
+          "early choice did not descend during the countdown");
+    for (int n = 0; n < 48; ++n)
+        step();
+    sample("flag-overhead.bmp");
+    for (int n = 0; n < 33; ++n)
+        step();
+    sample("flag-approach.bmp");
+    check(seat.spawn.descent && seat.spawn.location == 2, "lost C on the final approach");
+    check(view.player().armor <= 0, "early pilot activation");
+    const auto landing = seat.spawn.feet;
+    for (int n = 0; n < 16 && seat.spawn.pending(); ++n)
+        step();
+    cover = false;
+    check(keys.menu.page == Screen::play && view.player().firstPerson && view.player().armor > 0 &&
+              g.in_capture_ring(player.player, 2) && length(view.player().feet - landing) < .25F &&
+              dot(view.camera().axes().forward, camera.axes().forward) > .95F &&
+              std::abs(view.camera().fov_deg - camera.fov_deg) < 5.F,
+          "flag handoff missed landing, heading, FOV or active pilot");
+    capturePilot("flag-pilot.bmp");
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_4);
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_SPACE);
+    for (int k = 0; k < 12; ++k)
+        step();
+    check(view.match().roster[1].current.ordnance == Loadout::smokeSlot, "equip smoke at flag");
+    press(SDL_SCANCODE_G);
+    for (int k = 0; k < throwDuration; ++k)
+        step();
+    check(std::ranges::any_of(view.projectiles(), [](const auto &shot) {
+              return shot.effect == ShotKind::smoke;
+          }), "grenade button did not throw equipped smoke");
+    std::cout << "PASS ordnance dropdown, queued smoke, immediate frag and smoke on G\n";
+    std::cout << "PASS unskipped camera, controller confirmation and timed Flag C arrival\n";
+
+    const auto switchMenu = [&] {
+        press(SDL_SCANCODE_ESCAPE);
+        for (int n = 0; n < 3; ++n)
+            press(SDL_SCANCODE_DOWN);
+        check(keys.menu.page == Screen::pause, "missing team switch menu");
+        press(SDL_SCANCODE_RETURN);
+        for (int n = 0; n < 6; ++n)
+            step();
+    };
+    const auto name = seat.name;
+    const auto kit = seat.next.packed();
+    const int kills = seat.kills, deaths = seat.deaths;
+    const auto previousLife = player.entity;
+    switchMenu();
+    const auto &red = view.match().roster[2];
+    check(view.match().local == 2 && keys.menu.page == Screen::spawn &&
+              !seat.human && red.human && red.name == name && red.next.packed() == kit &&
+              red.kills == kills && red.deaths == deaths && player.entity != previousLife &&
+              !red.owns() && red.spawn.location == -1 && !view.match().can_spawn(2, 2),
+          "team switch lost identity or retained old equipment or flags");
+    press(SDL_SCANCODE_RETURN);
+    for (int n = 0; n < Match::descentTicks + 10; ++n)
+        step();
+    check(keys.menu.page == Screen::play && view.player().armor > 0 &&
+              length(view.player().feet - g.home_pad(2)) < 1.F,
+          "did not deploy on the opposite team");
+
+    // Reserve every blue slot, including a disconnected pilot. Exercise
+    // both the menu block and an already in-flight request on the host.
+    for (int id = 1; id <= Match::seats; id += 2)
+        g.match_.roster[id].human = true;
+    g.match_.roster[1].disconnected = true;
+    for (int n = 0; n < 6; ++n)
+        step();
+    switchMenu();
+    check(view.match().local == 2 && keys.menu.page == Screen::pause &&
+              !view.match().opposite_seat(2), "full team accepted a menu switch");
+    client.send({.switchTeam = true});
+    for (int n = 0; n < 6; ++n)
+        step();
+    check(view.match().local == 2 && g.match_.roster[1].human, "host displaced a reserved pilot");
+    for (int id = 1; id <= Match::seats; id += 2)
+        g.match_.roster[id].human = false;
+    g.match_.roster[1].disconnected = false;
+    for (int n = 0; n < 6; ++n)
+        step();
+    press(SDL_SCANCODE_RETURN);
+    for (int n = 0; n < 6; ++n)
+        step();
+    check(view.match().local == 1 && seat.human && !red.human &&
+              keys.menu.page == Screen::spawn, "return to blue after a seat opened");
+    std::cout << "PASS team switch, opposite spawn, full team rejection and switch back\n";
 
     // Exercise the scoring boundary without waiting for an entire round.
     auto &match = g.match_;

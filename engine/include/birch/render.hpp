@@ -67,9 +67,18 @@ struct DrawList {
         float x, y, w, h, radius;
     };
     std::vector<BlurRegion> blurRegions;
+    // Opaque, aspect-fill images above UI geometry in drawable pixels. The
+    // renderer owns the same one-based slots as backdrop. Invalid or partially
+    // out-of-bounds rectangles are skipped, leaving their fallback visible.
+    struct Image {
+        unsigned slot;
+        int x, y, w, h;
+    };
+    std::vector<Image> images;
     void clear_geometry() {
         vertices.clear();
         blurRegions.clear();
+        images.clear();
     }
     float text_width(std::string_view text, float scale) const noexcept;
     void box(Vec3 minimum, Vec3 size, Color color);
@@ -101,7 +110,7 @@ class Renderer {
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
     // One-based slots 1..backdropSlots. Upload before rendering. Reject invalid PNGs without altering the slot.
-    static constexpr unsigned backdropSlots = 6;
+    static constexpr unsigned backdropSlots = 9;
     [[nodiscard]] bool set_backdrop(unsigned slot, const std::filesystem::path &path);
     SDL_Window *window() const noexcept;
     // Complete a requested window resize before acquiring another swapchain

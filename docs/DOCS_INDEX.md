@@ -7,6 +7,8 @@
 | Brief project summary, principles, priorities | [Project direction](PROJECT_DIRECTION.md) |
 | Engineering philosophy, coding and evidence standards | [Engineering standards](ENGINEERING_STANDARDS.md) |
 | What owns world data, entities, logic and rendering | [Architecture](ARCHITECTURE.md) |
+| How a draw reaches the GPU, terrain uploads, shaders and frame captures | [Native renderer](renderer.md) |
+| Bit Titans menus, focus, controls and map previews | [Bit Titans UI guide](../games/bittitan/UI_GUIDE.md) |
 | How to build, run, or package | [Development](DEVELOPMENT.md), [native playtest](NATIVE_WORLD_PLAYTEST.md), [packaging](PACKAGING.md) |
 | What was actually tested | [Testing](TESTING.md), [platform records](CROSS_PLATFORM.md), release notes below |
 | Dangerous Cavern Windows publishing and server upgrades | [Butler deployment guide](DANGEROUS_CAVERNS_DEPLOYMENT.md) |

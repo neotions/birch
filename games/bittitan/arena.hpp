@@ -1,5 +1,6 @@
 #pragma once
 #include "eden.hpp"
+#include "fissure.hpp"
 #include "heavenfall.hpp"
 
 #include "birch/physics.hpp"
@@ -31,6 +32,8 @@ class Arena {
         edenHost,
         edenRoam,
         edenRoamHost,
+        fissure,
+        fissureHost,
         heavenfall,
         heavenfallHost,
         range
@@ -93,7 +96,10 @@ class Arena {
         return mountain_;
     }
     bool domination() const {
-        return heavenfall() || ((downtown_ || eden()) && !roam()) || mountain_;
+        return heavenfall() || fissure() || ((downtown_ || eden()) && !roam()) || mountain_;
+    }
+    bool fissure() const {
+        return layout_ == Layout::fissure || layout_ == Layout::fissureHost;
     }
     bool heavenfall() const {
         return layout_ == Layout::heavenfall || layout_ == Layout::heavenfallHost;
@@ -111,6 +117,8 @@ class Arena {
         return range_;
     }
     bool inside(birch::Vec3 p, float margin) const {
+        if (fissure())
+            return fissure::in_bounds(p, margin, true);
         if (heavenfall())
             return std::abs(p.x) < orbital::halfLength - margin &&
                    std::abs(p.z) < orbital::halfWidth - margin;
@@ -151,6 +159,7 @@ class Arena {
     void build_city(bool render);
     void build_mountain(bool render);
     void build_heavenfall(bool render);
+    void build_fissure(bool render);
     void build_eden(bool render);
     void build_range();
     float mountain_height(float x, float z) const;

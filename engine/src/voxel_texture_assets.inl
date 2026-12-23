@@ -126,6 +126,9 @@ Uint32 voxel_mip_upload_bytes(Uint32 mip) {
 }
 
 void stage_voxel_tile(Uint8 *dest, const VoxelTile &tile, const std::array<float, 256> &linear) {
+    // Downsample in linear light, weighting RGB by coverage so transparent
+    // texels cannot bleed color into a distant edge. Store straight alpha
+    // because scene.frag applies coverage when mixing with the vertex tint.
     for (Uint32 y = 0; y < voxelTileEdge; ++y)
         std::memcpy(dest + y * voxelUploadRowBytes, tile.data() + y * voxelTileEdge * voxelRgbaBytes,
                     voxelTileEdge * voxelRgbaBytes);

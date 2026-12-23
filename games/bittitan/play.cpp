@@ -107,6 +107,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     DominationMatch::Map preparedMap{};
     const auto layout_for = [](DominationMatch::Map map) {
         return map == DominationMatch::Map::heavenfall ? Arena::Layout::heavenfall
+               : map == DominationMatch::Map::fissure  ? Arena::Layout::fissure
                : map == DominationMatch::Map::eden     ? Arena::Layout::eden
                : map == DominationMatch::Map::mountain ? Arena::Layout::mountain
                                                        : Arena::Layout::downtown;
@@ -145,6 +146,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     birch::DrawList scene, translucent, ui, foreground;
     using Clock = std::chrono::steady_clock;
     auto previous = Clock::now();
+    auto lastSnapshot = previous;
     double accumulated = 0, averaged = .016;
     while (controls.running) {
         const auto now = Clock::now();
@@ -388,7 +390,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             if (client) {
                 const bool initial = !client->ready();
                 const auto prior = client->view.match().stage;
+                const int priorSeat = client->view.match().local;
                 const bool updated = client->poll();
+                if (updated)
+                    lastSnapshot = now;
                 // An admission can straddle rotation. Discard the staged map and
                 // re-evaluate the newest map without spending another sign-in ticket.
                 if (!menu.downtown && initial && client->ready()) {
@@ -436,7 +441,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     menu.online = true;
                     menu.hosting = bool(host) && (!menu.downtown || basin->heavenfall());
                     controls.clear();
-                    if (menu.downtown && !in_round_panel(client->view))
+                    if (menu.downtown && !in_round_panel(client->view) &&
+                        !client->view.match().roster[client->view.match().local].ready)
                         menu.edit_loadout(client->view.match());
                     else
                         menu.open(Screen::play);
@@ -462,10 +468,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                             menu.edit_loadout(m);
                     }
                 }
-                if (menu.downtown)
+                if (menu.downtown) {
+                    controls.sync_spawn(game, priorSeat);
                     SDL_SetWindowRelativeMouseMode(window,
                                                    game.match().live() && !controls.paused());
-                if (updated && game.player().wreckTicks) {
+                }
+                if (updated && game.player().wreckTicks && !game.match().choosing_spawn()) {
                     controls.clear();
                     controls.deployment = -1;
                     if (menu.page == Screen::deploy) {
@@ -537,6 +545,14 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         prompts.callLocked = menu.locked;
         prompts.callReady = menu.titanPoints >= DominationMatch::cost;
         prompts.scoreboard = controls.scoreboard();
+        // The split map browser covers the full drawable. Skip the title
+        // Titan and the paused world while browsing the uploaded captures.
+        if (menu.page == Screen::timeOfDay) {
+            menu.draw(ui, renderer, prefs.current, game, prompts);
+            renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+            SDL_Delay(5);
+            continue;
+        }
         if (in_round_panel(game)) {
             RoundPanel(game.match(), renderer)
                 .draw(ui, renderer, controls.roundFocus, controls.showRoster);
@@ -550,20 +566,27 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             SDL_Delay(5);
             continue;
         }
-        const auto casters =
-            menu.start_backdrop()
-                ? draw_start_scene(game, camera, scene, translucent, renderer.width(),
-                                   renderer.height())
-                : draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
-                            renderer.height(), menu.page == Screen::deploy || prompts.calling,
-                            prompts);
+        const bool spawning = menu.page == Screen::spawn;
+        birch::ShadowCasterRange casters{};
+        if (spawning) {
+            const auto age = std::chrono::duration<double>(now - lastSnapshot).count();
+            casters = menu.spawn_view(camera, scene, translucent, ui, foreground, renderer, game,
+                                      float(age / stepSeconds));
+        } else if (menu.start_backdrop()) {
+            casters = draw_start_scene(game, camera, scene, translucent, renderer.width(),
+                                       renderer.height());
+        } else {
+            casters = draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
+                                renderer.height(), menu.page == Screen::deploy || prompts.calling,
+                                prompts);
+        }
         if (game.domination() && game.match().opening()) {
             ui.clear_geometry();
             if (flyover)
                 foreground.vertices.clear();
             draw_countdown(ui, game.match(), renderer.width(), renderer.height());
         }
-        if (controls.menu.panel() && !prompts.calling) {
+        if (controls.menu.panel() && !prompts.calling && !spawning) {
             ui.clear_geometry();
             controls.menu.draw(ui, renderer, prefs.current, game, prompts);
         } else if (!controls.paused() && (!game.domination() || game.match().live())) {

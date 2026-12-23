@@ -152,8 +152,19 @@ int main(int argc, char **argv) {
             bittitan::check_eden();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--transport-check") {
+            bittitan::check_transports();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--pilot-check") {
+            bittitan::Arena arena(bittitan::Arena::Layout::downtownHost);
+            bittitan::check_pilot_timing(arena);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--domination-check") {
+            // Release the 24-client fixture before building the New Eden rooms.
             bittitan::check_domination();
+            bittitan::check_eden();
             std::cout << "PASS Domination" << std::endl;
             return 0;
         }

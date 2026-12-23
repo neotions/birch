@@ -240,7 +240,8 @@ bool airspace_checks() {
         expect(game.hurt_member(unit, shooter, 10, top.region) == HitKind::shield &&
                    p.shields.charge == charge - 10 && !unit.cues.shieldBreak,
                "canopy bonus applied before shield break");
-        expect(game.hurt_member(unit, shooter, p.shields.charge + 20, top.region) == HitKind::titan &&
+        const auto expectedHit = air ? HitKind::titan : HitKind::titanCritical;
+        expect(game.hurt_member(unit, shooter, p.shields.charge + 20, top.region) == expectedHit &&
                    p.armor == spec.armor - charge - 30 && unit.cues.shieldBreak,
                "canopy bonus must apply only to exposed health");
     }
@@ -264,6 +265,7 @@ bool airspace_checks() {
             expect(region == (weak ? 1U : 2U), "anti-Titan fixture missed the cab or hull");
             game.hurt_member(target, pilot.entity, 1300.F);
             const auto before = target.player.armor;
+            ++game.tick_;
             game.exchange(pilot);
             if (slot == chargeRifleSlot) {
                 Tracer beam{point + Vec3{0, 0, 20}, point, shot.color, 0};
@@ -274,6 +276,8 @@ bool airspace_checks() {
                 game.splash(point, shot, target.entity, region);
             }
             game.exchange(pilot);
+            expect(pilot.player.hits.kinds.front() == (weak ? HitKind::titanCritical : HitKind::titan),
+                   "Titan critical marker must survive same-tick splash");
             const float expected = 200.F + (directHit - 200.F) * (weak ? 1.5F : 1.F);
             expect(!target.player.shields.charge && before - target.player.armor == expected,
                    "anti-Titan direct hit or weak point used the wrong damage");
@@ -920,8 +924,13 @@ bool airspace_checks() {
         dg.exchange(s2);
         // Move attacker & replace occupant at seat 1.
         dg.spawn_actor(1, Chassis::pilot, lane(150));
-        for (int k = 0; k < 57; ++k)
-            s2.player.killCamTicks = std::max(0, s2.player.killCamTicks - 1);
+        // Enter the Domination respawn flow before sampling the 66-tick pan.
+        // The first control tick shortens the death view for the spawn map.
+        dg.step_control(2);
+        expect(s2.player.killCamTicks == DominationMatch::deathViewTicks,
+               "Domination death view did not start");
+        for (int k = 0; k < 33; ++k)
+            dg.step_control(2);
         dg.exchange(s2);
         const auto camMid = dg.camera();
         const Vec3 dirMid = normalized(camMid.target - camMid.eye);
@@ -929,7 +938,7 @@ bool airspace_checks() {
                "death camera did not ease smoothly at mid-pan");
         dg.exchange(s2);
         for (int k = 0; k < 35; ++k)
-            s2.player.killCamTicks = std::max(0, s2.player.killCamTicks - 1);
+            dg.step_control(2);
         dg.exchange(s2);
         const auto camEnd = dg.camera();
         const Vec3 dirEnd = normalized(camEnd.target - camEnd.eye);

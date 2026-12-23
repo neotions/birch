@@ -9,7 +9,7 @@ void check_controls(birch::Renderer &renderer, const std::filesystem::path &evid
 #if defined(_WIN32) || defined(__linux__)
 struct DominationControlsCheck {
     static void run(birch::Renderer &renderer, birch::app::PreferencesStore &prefs,
-                    const std::filesystem::path &assets);
+                    const std::filesystem::path &assets, const std::filesystem::path &evidence = {});
 };
 #endif
 } // namespace bittitan

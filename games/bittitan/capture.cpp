@@ -7,6 +7,7 @@
 #include "birch/ui_components.hpp"
 #include "flag_navigation.hpp"
 #include "loadout.hpp"
+#include "pause.hpp"
 #include "round_view.hpp"
 #include "sound.hpp"
 #include "surface_mesh.hpp"
@@ -944,17 +945,143 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
         Game game(arena);
         if (arena.domination())
             game.start_match();
-        if (arena.downtown())
+        const birch::CameraView view{eye, target, fov, 1600.F};
+        if (layout == Layout::downtown) {
+            views.render(game, "map-downtown-day", false, view);
             game.harborTime = HarborTime::night;
-        views.render(game, name, false, birch::CameraView{eye, target, fov, 1600.F});
+        }
+        views.render(game, name, false, view);
+        if (layout == Layout::eden) {
+            game.harborTime = HarborTime::night;
+            views.render(game, "map-eden-night", false, view);
+        }
     };
     shot(Layout::heavenfall, "map-heavenfall", {-18, 14, -14}, {-5, 12, 10}, 75);
+    shot(Layout::fissure, "map-fissure", {42, 110, 296}, {0, 105, -35}, 59);
     shot(Layout::eden, "map-eden", {-237, 63, 59}, {0, 12, -3}, 54);
     shot(Layout::downtown, "map-downtown", {-217, 190, -258}, {16, 55, 12}, 62);
     shot(Layout::mountain, "map-basin", {-67, 106, 148}, {8, 32, -93}, 62);
     shot(Layout::range, "map-range", {-17, 3, -7}, {0, 3, -36}, 60);
     shot(Layout::training, "map-gauntlet", course::point(-42, 41, -240), course::point(4, 6, -350),
          63);
+}
+
+void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::fissure);
+    upload_arena(renderer, arena);
+    Game game(arena);
+    game.start_match();
+    Captures views{renderer, out};
+    const auto shot = [&](const char *name, Vec3 eye, Vec3 target, float fov = 68.F) {
+        views.render(game, name, false, birch::CameraView{eye, target, fov, 1650.F});
+    };
+    shot("map-fissure", {42, 110, 296}, {0, 105, -35}, 59);
+    shot("shore-trail", {-118.F, 9.2F, 134.F}, {-44.F, 16.F, 78.F}, 68.F);
+    shot("the-drop", {-46.F, 222.6F, -4.1F}, {-38.F, 122.F, 50.F}, 74.F);
+    shot("crosshead-bridge", {-96.F, 118.F, 10.F}, {48.F, 114.F, -4.F}, 68.F);
+    shot("dry-lift", {82, 44, 18}, {-12, 67, -48}, 66);
+    shot("west-spawn", {-265, 114, 14}, {-202, 116, 9}, 75);
+    shot("waterfront", {-58, 6, 107}, {4, 20, 53}, 74);
+    shot("undertruss", {-78.F, 104.5F, -9.F}, {35.F, 105.F, -9.F}, 72.F);
+    shot("petrel-interior", {-44.F, 60.5F, -46.F}, {40.F, 60.5F, -46.F}, 72.F);
+    shot("crown-dish", {-56.F, 226.F, -64.F}, {16.F, 236.F, -106.F}, 68.F);
+    shot("intake-a", {-224.F, 119.F, 12.F}, {-168.F, 115.F, -4.F}, 68.F);
+    shot("dispatch-e", {142.F, 119.F, 16.F}, {198.F, 116.F, -4.F}, 68.F);
+    shot("falls-gallery", {-62.F, 168.8F, -66.F}, {18.F, 168.F, -62.F}, 72.F);
+    shot("tide-dock", {0.F, 14.F, 118.F}, {0.F, 12.F, 68.F}, 70.F);
+    shot("overview", {190.F, 335.F, 280.F}, {0.F, 100.F, -30.F}, 64.F);
+    game.match_.flags[1].owner = 0;
+    game.match_.flags[1].progress = DominationMatch::full;
+    for (int id = 49; id < 69; id += 2)
+        game.squad_.at(id).player.armor = 0;
+    for (int id = 0; id < 8; ++id)
+        game.retire_drone(game.drones_[id]);
+    for (int i = 0; i < 1240; ++i) {
+        ++game.tick_;
+        game.step_transports();
+        if (i >= 1200)
+            game.update_drones();
+    }
+    const auto vtol = game.transports_[0].position, carrier = game.transports_[1].position;
+    shot("vtol", vtol + Vec3{21, -10, 8}, vtol - Vec3{0, 3, 0}, 49);
+    shot("ropes", vtol + Vec3{19, -23, -17}, vtol - Vec3{0, 11, 0}, 65);
+    shot("carrier", carrier + Vec3{23, -6, 29}, carrier, 44);
+    game.start_match();
+
+    // Peak Patagonian mountain snowstorm captures (t = 75 s, storm_intensity == 1.0).
+    game.match_.elapsed = 75 * 60;
+    shot("storm-fjord", {42, 110, 296}, {0, 105, -35}, 59);
+    shot("storm-crown", {-56.F, 226.F, -64.F}, {16.F, 236.F, -106.F}, 68.F);
+    shot("storm-hangar", {-36.F, 10.F, 82.F}, {0.F, 18.F, 20.F}, 70.F);
+
+#if defined(_WIN32) || defined(__linux__)
+    // Use the actual round panel, host, network input and player camera for
+    // the first rollout. Do not set the client's pose or advance it by hand.
+    using Match = DominationMatch;
+    auto host =
+        std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true, Match::Map::fissure);
+    BasinClient client(arena, host->invite());
+    for (int n = 0; n < 250 && !client.ready(); ++n) {
+        host->pump();
+        client.poll();
+        SDL_Delay(1);
+    }
+    const auto &m = client.view.match();
+    require(client.ready() && m.map == Match::Map::fissure, "Fissure client admission");
+    birch::DrawList lobby;
+    RoundPanel(m, renderer).draw(lobby, renderer, 0, false);
+    require(lobby.backdrop != 0, "Fissure loading artwork");
+    renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, lobby);
+    renderer.capture(out / "lobby.bmp");
+    Input ready;
+    ready.loadout = Loadout{}.packed();
+    client.send(ready);
+    const auto step = [&] {
+        host->pump();
+        host->pump();
+        client.poll();
+    };
+    for (int n = 0; n < 420 && !m.live(); ++n)
+        step();
+    require(m.live(), "Fissure opening");
+    views.render(client.view, "ready");
+    for (int n = 0; n < 520; ++n) {
+        const auto &p = client.view.player();
+        Input move;
+        move.forward = 1;
+        move.sprint = true;
+        if (p.feet.x > -249.F) {
+            // Continue through the open bay, then turn toward the A ring.
+            const float targetZ = p.feet.x < -239.F ? -15.F : 0.F;
+            const float targetX = p.feet.x < -239.F ? -235.F : -188.F;
+            const float heading = std::atan2(targetX - p.feet.x, p.feet.z - targetZ);
+            move.yawDelta = std::clamp(p.yaw - heading, -.07F, .07F);
+        }
+        client.send(move);
+        step();
+        if (n == 128)
+            views.render(client.view, "spawn-exit");
+        if (length(client.view.player().feet - fissure::objectives[0]) < 11.F)
+            break;
+    }
+    const auto at = client.view.player().feet;
+    std::cout << "Fissure client reached (" << at.x << ", " << at.y << ", " << at.z << ") at "
+              << m.elapsed << " ticks\n";
+    require(length(at - fissure::objectives[0]) < 11.F, "Fissure route from west spawn to A");
+    views.render(client.view, "intake-live");
+    // Inspect the multiplayer sheet over a live frame from the connected client.
+    PauseMenu pause;
+    pause.online = pause.downtown = true;
+    pause.open(Screen::pause);
+    auto camera = client.view.camera();
+    birch::DrawList world, alpha, ui, weapon;
+    draw_game(client.view, camera, world, alpha, ui, weapon, renderer.width(), renderer.height());
+    ui.clear_geometry();
+    pause.draw(ui, renderer, defaults(), client.view, pause.bindings.prompts);
+    present(renderer, client.view, camera, world, alpha, ui, weapon);
+    renderer.capture(out / "match-pause.bmp");
+#endif
 }
 
 void capture_heavenfall(birch::Renderer &renderer, const std::filesystem::path &out) {

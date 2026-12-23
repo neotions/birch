@@ -104,7 +104,10 @@ enum Cue : GameSoundId {
     dive,
     xm64,
     xm64Second,
-    xm64Third
+    xm64Third,
+    model2097,
+    model2097Second,
+    model2097Third
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -118,8 +121,8 @@ constexpr std::array names{
     "shield-break", "heavy-ar", "heavy-ar2", "heavy-ar3", "discharge", "capacitor", "capacitor2",
     "capacitor3", "pistol", "pistol2", "pistol3", "geiger", "siren", "emp", "mortar", "napalm",
     "light-ar", "light-ar2", "light-ar3", "ion", "ion2", "ion3", "laser-core", "dive",
-    "xm64", "xm64-2", "xm64-3"};
-static_assert(names.size() == xm64Third && names.size() <= birch::kMaxGameSoundCues);
+    "xm64", "xm64-2", "xm64-3", "model2097", "model2097-2", "model2097-3"};
+static_assert(names.size() == model2097Third && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -149,6 +152,7 @@ constexpr std::array<ShotSound, pilotSlots> pilotShots{{
     {{lightAr, lightAr2, lightAr3}, 1.F},
     {{rocket, rocket, rocket}, .42F},
     {{xm64, xm64Second, xm64Third}, .98F},
+    {{model2097, model2097Second, model2097Third}, 1.03F},
 }};
 struct WalkerSound {
     ShotSound report;
@@ -301,6 +305,9 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
         if (other.armor > 0 && !other.cloakTicks && is_aircraft(other.chassis))
             (other.chassis == Chassis::goliath ? carrier : jet).consider(other.feet - p.feet);
     }
+    for (const auto &transport : game.transports())
+        if (transport.active() && !transport.stall)
+            (transport.carrier ? carrier : jet).consider(transport.position - p.feet);
     for (const auto &drone : game.drones())
         if (drone.health > 0)
             (drone.locust() ? flock : interceptor).consider(drone.position - p.feet);
@@ -393,8 +400,17 @@ void Sound::step(const Game &game, bool paused) {
         mix_air(game, snapshot);
         loop(1, .43F + .34F * wet);
         loop(3, .28F + .32F * wet);
-        if (!mix_drops(game.match(), snapshot) && p.feet.x > 400.F && !game.mission().roam())
+        if (game.mission().fissure()) {
+            const float storm = fissure::storm_intensity(game.match().elapsed);
+            const float elev = std::clamp((p.feet.y - 10.F) / 210.F, .35F, 1.F);
+            const float shelter = fissure::sheltered(p.feet) ? .30F : 1.F;
+            const float gale = (.14F + .78F * storm * (.72F + .28F * elev)) * shelter;
+            if (!mix_drops(game.match(), snapshot) && gale > .08F)
+                loop(2, std::min(1.F, gale));
+        } else if (!mix_drops(game.match(), snapshot) && p.feet.x > 400.F &&
+                   !game.mission().roam()) {
             loop(2, .33F);
+        }
     } else
         loop(3, .43F);
     const bool heavy = p.chassis == Chassis::goliath;

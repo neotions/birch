@@ -18,7 +18,7 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.bob = menu.bindings.prompts.bob;
     labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y", "LS"};
     labels.slots = {"RB",    "Up",    "Right", "Down",  "Left", "RS",
-                    "RS x2", "RS x3", "RS x4", "RS x5", "RS x6", "RS x7", "RS x8"};
+                    "RS x2", "RS x3", "RS x4", "RS x5", "RS x6", "RS x7", "RS x8", "RS x9"};
     labels.deploy = "Back";
     labels.left = "LS";
     labels.right = "LS";
@@ -28,6 +28,7 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.reload = pad->button_label(SDL_GAMEPAD_BUTTON_WEST, "X");
     labels.camera = pad->button_label(SDL_GAMEPAD_BUTTON_NORTH, "Y");
     labels.grenade = labels.camera;
+    labels.smoke = "Left";
     labels.rise = pad->button_label(SDL_GAMEPAD_BUTTON_SOUTH, "A");
     labels.dive = pad->button_label(SDL_GAMEPAD_BUTTON_EAST, "B");
     labels.thermal = "Up";
@@ -119,7 +120,8 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
         if (!selecting && chassis == Chassis::aircraft)
             return;
-        code = gunship                                  ? SDL_SCANCODE_N
+        code = !selecting && chassis == Chassis::pilot && game.domination() ? SDL_SCANCODE_H
+               : gunship ? SDL_SCANCODE_N
                : !selecting && chassis == Chassis::lynx ? SDL_SCANCODE_X
                                                         : SDL_SCANCODE_5;
         break;
@@ -167,6 +169,29 @@ void Controls::clear() {
     trigger_ = false;
     focusing = false;
     releaseFire_ = releaseAim_ = false;
+}
+
+void Controls::sync_spawn(const Game &game, int priorSeat) {
+    const auto &m = game.match();
+    if (priorSeat && priorSeat != m.local) {
+        clear();
+        deployment = menu.preview = menu.submit = -1;
+        menu.open(Screen::play);
+    }
+    const auto &s = m.roster[m.local];
+    const bool picking = game.domination() && m.choosing_spawn();
+    const bool cameraDone = s.spawn.joining() ||
+                            (!game.player().killCamTicks && !game.player().wreckTicks);
+    const bool inPlay = menu.page == Screen::play || menu.page == Screen::titan;
+    if (!picking && menu.page == Screen::spawn) {
+        clear();
+        menu.open(Screen::play);
+    } else if (picking && menu.page != Screen::spawn &&
+               (s.spawn.descent || (inPlay && cameraDone))) {
+        clear();
+        deployment = menu.preview = -1;
+        menu.open(Screen::spawn);
+    }
 }
 
 void Controls::key(Key code, bool down, Game &game, Sound &sound) {
@@ -231,6 +256,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         menu.open(menu.page == Screen::pause ? Screen::play : Screen::pause);
         clear();
     } else if (game.player().wreckTicks && !paused()) {
+        if (code == SDL_SCANCODE_SPACE && game.match().choosing_spawn())
+            pending.skipCam = true;
         return;
     } else if (code == SDL_SCANCODE_TAB) {
         if (game.gauntlet())
@@ -311,6 +338,11 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             if (game.phase() == Phase::active && game.player().chassis == Chassis::pilot)
                 pending.grapple = true;
             break;
+        case SDL_SCANCODE_H:
+            if (!game.gauntlet() && game.player().chassis == Chassis::pilot &&
+                game.phase() == Phase::active)
+                pending.smoke = true;
+            break;
         case SDL_SCANCODE_G:
             if (game.gauntlet()) {
                 pending.restart = true;
@@ -351,10 +383,20 @@ Input Controls::network_input(const Game &game) {
             return intent;
     }
     const auto &seat = game.match().roster[game.match().local];
+    if (std::exchange(menu.switchTeam, false) && game.domination() && game.match().live())
+        return {.switchTeam = true};
     // Always send a confirmation once. A queued kit may now be eligible at spawn.
     intent.loadout = menu.submit;
     if (seat.ready && menu.submit == seat.next.packed())
         menu.submit = -1;
+    if (game.match().choosing_spawn()) {
+        Input locked;
+        locked.loadout = intent.loadout;
+        locked.skipCam = intent.skipCam;
+        if (menu.page == Screen::spawn)
+            locked.spawnChoice = std::exchange(menu.spawnChoice, -1);
+        return locked;
+    }
     if (game.domination() && !game.match().live()) {
         clear();
         deployment = menu.preview = -1;
@@ -364,7 +406,7 @@ Input Controls::network_input(const Game &game) {
         return locked;
     }
     if (menu.preview >= 0 && !paused()) {
-        intent.grenade = false;
+        intent.grenade = intent.smoke = false;
         if (intent.focus || game.player().armor <= 0)
             menu.preview = -1;
         else if (is_aircraft(Chassis(menu.preview)) || intent.fire) {
@@ -420,6 +462,7 @@ Input Controls::consume(bool gunship) {
     input.right = static_cast<float>(held_[SDL_SCANCODE_D] - held_[SDL_SCANCODE_A]);
     input.lift = static_cast<float>(held_[SDL_SCANCODE_SPACE] - held_[SDL_SCANCODE_LCTRL]);
     input.sprint = held_[SDL_SCANCODE_LSHIFT];
+    input.grenadeHeld = held_[SDL_SCANCODE_G];
     input.slideHeld = held_[SDL_SCANCODE_C] || held_[SDL_SCANCODE_LCTRL];
     input.fire |= trigger_;
     input.focus = focusing;
@@ -432,6 +475,7 @@ Input Controls::consume(bool gunship) {
                                     float(pad->held(SDL_GAMEPAD_BUTTON_EAST)),
                                 -1.F, 1.F);
         input.sprint |= pad->held(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        input.grenadeHeld |= pad->held(SDL_GAMEPAD_BUTTON_NORTH);
         input.slideHeld |= pad->held(SDL_GAMEPAD_BUTTON_EAST);
         input.interact |=
             pad->held(gunship ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_RIGHT_STICK);
@@ -537,6 +581,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                     sound.step(game, true);
                 continue;
             }
+            if (edge && controls.pad->owns(event.gbutton.which))
+                controls.usingPad = true;
             controls.pad->translate(event, true, true);
         }
         if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && controls.menu.bindings.active)
@@ -553,12 +599,16 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
         }
         if (lab && lab->event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
             continue;
-        // A double click on a deployment belongs entirely to the picker.
-        // The second press must never fire or confirm a ground target.
+        // A double click belongs to its original picker. Keep the second
+        // press away from the next menu, weapon or ground target.
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
             if (controls.clickedCard && event.button.clicks > 1)
                 continue;
-            controls.clickedCard = controls.menu.page == Screen::deploy ||
+            controls.clickedCard = controls.menu.page == Screen::timeOfDay ||
+                                   controls.menu.page == Screen::spawn ||
+                                   controls.menu.page == Screen::pause ||
+                                   controls.menu.page == Screen::lobby ||
+                                   controls.menu.page == Screen::deploy ||
                                    controls.menu.page == Screen::loadout ||
                                    controls.menu.page == Screen::titan;
         }
@@ -567,7 +617,10 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
             event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
             const auto before = prefs.current;
-            controls.menu.event(event, renderer, prefs, game.match());
+            if (controls.menu.page == Screen::spawn)
+                controls.menu.spawn_event(event, renderer, game);
+            else
+                controls.menu.event(event, renderer, prefs, game.match());
             auto &currentSettings = prefs.current.settings;
             if (before.settings.antialiasing != currentSettings.antialiasing) {
                 try {

@@ -77,15 +77,55 @@ void ControlReplay::check_grips(bool training) {
     }
 }
 
+static void check_shotgun(ControlReplay &drill) {
+    // The range republishes its targets every tick. Keep only the first Pilot's ID and position.
+    const auto &game = drill.game;
+    const auto target = std::ranges::find_if(game.allies(), [](const auto &entry) {
+        return entry.second.callsign == "Pilot" && entry.second.armor == 100.F;
+    });
+    drill.expect(target != game.allies().end(), "missing full-health range Pilot");
+    const auto id = target->first;
+    const auto feet = target->second.feet;
+    const auto distance = [&] { return length(feet - game.player().feet); };
+    drill.tap(SDL_SCANCODE_RIGHTBRACKET);
+    drill.sendKey(SDL_SCANCODE_W, true);
+    drill.sendKey(SDL_SCANCODE_LSHIFT, true);
+    for (int t = 0; t < 300 && distance() > 8.4F; ++t) {
+        const auto delta = feet + Vec3{0, 1.2F, 0} - game.camera().eye;
+        drill.mouse(std::atan2(delta.x, -delta.z),
+                    std::atan2(delta.y, std::hypot(delta.x, delta.z)));
+        drill.tick();
+    }
+    drill.sendKey(SDL_SCANCODE_W, false);
+    drill.sendKey(SDL_SCANCODE_LSHIFT, false);
+    for (int t = 0; t < 30; ++t)
+        drill.tick();
+    drill.expect(game.player().selected == model2097Slot && distance() > 7.5F && distance() <= 8.F,
+                 "Model 2097 range approach");
+    drill.snap("model2097-chest");
+    drill.sendButton(SDL_BUTTON_LEFT, true);
+    drill.tick();
+    drill.expect(!game.allies().contains(id) && game.player().ammo == 5 &&
+                     game.player().hits.damages.front() == 100.F,
+                 "Model 2097 range chest shot");
+    drill.sendButton(SDL_BUTTON_LEFT, false);
+    for (int t = 0; t < 22; ++t)
+        drill.tick();
+    drill.snap("model2097-kill");
+    std::cout << "PASS SDL Model 2097 chest shot at " << distance() << " m for 100 damage\n";
+}
+
 void ControlReplay::check_movement_and_grapple() {
     // The combat fixture can kill a stationary Pilot before the Charge Rifle fires.
     // Use the non-hostile range to capture the full draw, shot and reload sequence.
-    if (!evidence.empty() && !film) {
+    if (!film) {
         Arena range(Arena::Layout::range);
-        upload_arena(renderer, range);
+        if (!evidence.empty())
+            upload_arena(renderer, range);
         Game pilot(range, Chassis::pilot);
         Controls input;
         ControlReplay shots{renderer, evidence, film, prefs, range, pilot, sound, input};
+        check_shotgun(shots);
         shots.check_grips(false);
     }
     // Compare identical flat sprint inputs with the shipping 0.2.1 motor profile.
@@ -459,10 +499,25 @@ void ControlReplay::check_gauntlet() {
 
 void ControlReplay::check_slide_and_walls() {
     deploy(SDL_SCANCODE_5);
-    tap(SDL_SCANCODE_C);
+    const auto standingEye = game.camera().eye;
+    sendKey(SDL_SCANCODE_C, true);
+    for (int t = 0; t < 60; ++t) {
+        tick();
+        expect(game.player().traversal.low && !game.player().traversal.sliding &&
+                   game.camera().eye.y < standingEye.y - .5F,
+               "stationary C did not hold a crouch");
+    }
+    sendKey(SDL_SCANCODE_C, false);
     tick();
-    expect(!game.player().traversal.low, "stationary slide accepted");
+    expect(!game.player().traversal.low, "release did not stand up");
+    sendKey(SDL_SCANCODE_C, true);
+    tick();
+    expect(game.player().traversal.low, "second crouch failed");
     sendKey(SDL_SCANCODE_W, true);
+    tick();
+    expect(!game.player().traversal.low, "moving did not leave stationary crouch");
+    sendKey(SDL_SCANCODE_C, false);
+    std::cout << "PASS pilot crouch, eye height, release and movement\n";
     sendKey(SDL_SCANCODE_LSHIFT, true);
     for (int t = 0; t < 42; ++t)
         tick();

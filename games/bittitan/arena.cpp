@@ -806,6 +806,10 @@ Arena::Arena(Layout layout)
             build_heavenfall(layout == Layout::heavenfall);
             return;
         }
+        if (fissure()) {
+            build_fissure(layout == Layout::fissure);
+            return;
+        }
         if (eden()) {
             build_eden(layout == Layout::eden || layout == Layout::edenRoam);
             return;

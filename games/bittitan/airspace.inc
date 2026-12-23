@@ -19,9 +19,9 @@ float downtown_heading(int actor, int elapsed) {
     return DominationMatch::team(actor) ? flight::wrap(angle + 2 * flight::halfPi) : angle;
 }
 
-Vec3 downtown_position(float heading) {
-    return {-flight::orbitRadius * std::cos(heading), flight::gunshipEntry,
-            -flight::orbitRadius * std::sin(heading)};
+Vec3 downtown_position(float heading, Vec3 center) {
+    return {center.x - flight::orbitRadius * std::cos(heading), flight::gunshipEntry,
+            center.z - flight::orbitRadius * std::sin(heading)};
 }
 
 // Lead the sight only. Rounds still fly straight and must hit the moving hull.
@@ -33,7 +33,7 @@ Vec3 downtown_intercept(const Player &target, Vec3 origin, int gun) {
                                        Tracer::speed_for(rattlerSignature)
                         : gun == 1 ? distance / (hammerSpeed * stepSeconds)
                                    : distance / cannonStep;
-    return downtown_position(target.flight.heading + ticks * downtownTurn);
+    return downtown_position(target.flight.heading + ticks * downtownTurn, target.orbitCenter);
 }
 } // namespace
 
@@ -115,6 +115,9 @@ void Game::gunship_camera(const Input &input) {
         for (const auto &d : drones_)
             if (!d.locust() && d.health > 0 && !d.friendly(p.actor))
                 consider(d.id, d.position);
+        for (const auto &t : transports_)
+            if (t.active() && t.team != DominationMatch::team(p.actor))
+                consider(t.id, t.position);
         if (p.targetCount)
             p.tracking = 2;
         else if (input.track) {
@@ -143,6 +146,9 @@ void Game::gunship_camera(const Input &input) {
         for (const auto &d : defenders_)
             if (d.id == id && d.health > 0)
                 return center(d);
+        for (const auto &t : transports_)
+            if (t.active() && t.id == id)
+                return t.position;
         for (const auto &d : drones_)
             if (d.id == id && d.health > 0)
                 return d.position;
@@ -282,6 +288,9 @@ void Game::update_locks(const Input &input) {
     for (const auto &d : drones_)
         if (!d.locust() && d.health > 0 && !d.friendly(p.actor))
             consider(d.id, d.position, 465.F);
+    for (const auto &t : transports_)
+        if (t.active() && t.team != DominationMatch::team(p.actor))
+            consider(t.id,t.position,sparrow?720.F:465.F);
     if (!candidate.generation) {
         const bool hidden = std::ranges::any_of(squad_, [&](const auto &entry) {
             return entry.second.entity == p.lockTarget && entry.second.player.cloakTicks;
@@ -317,6 +326,8 @@ void Game::guide(Projectile &shot) {
     for (const auto &d : drones_)
         if (d.id == shot.target && d.health > 0)
             destination = d.position;
+    for(const auto &t:transports_)
+        if(t.active() && t.id==shot.target) destination=t.position;
     if (!destination || dot(*destination - shot.position, shot.velocity) < 0.F) {
         shot.target = {};
         return;

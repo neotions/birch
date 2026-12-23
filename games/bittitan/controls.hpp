@@ -25,6 +25,7 @@ class Controls {
     bool paused() const;
     bool scoreboard() const;
     void clear();
+    void sync_spawn(const Game &game, int priorSeat);
     void key(Key code, bool down, Game &game, Sound &sound);
     void trigger(bool down);
     Input pending_input() const;

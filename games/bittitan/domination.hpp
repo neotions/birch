@@ -1,10 +1,14 @@
 #pragma once
 // Included after the BitTitan chassis and weapon definitions.
 struct PilotClass {
-    static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot, xm64Slot};
+    static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot, xm64Slot,
+                                             model2097Slot};
     static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
     static constexpr int sidearm = pistolSlot;
-    int primary{}, anti{5};
+    static constexpr int fragSlot = 0, smokeSlot = 1;
+    static constexpr std::array ordnanceSlots{fragSlot, smokeSlot};
+    static constexpr int ordnanceStride = 160;
+    int primary{}, anti{5}, ordnance{fragSlot};
     constexpr std::array<int, 3> weapons() const {
         return {primary, sidearm, anti};
     }
@@ -13,14 +17,16 @@ struct PilotClass {
     }
     // Reserve unused anti code 9 so older slot identifiers keep their original values.
     constexpr int packed() const {
-        return primary * 10 + (anti == sideWinderSlot ? 9 : anti);
+        return ordnance * ordnanceStride + primary * 10 + (anti == sideWinderSlot ? 9 : anti);
     }
     static constexpr PilotClass unpack(int n) {
-        return {n / 10, n % 10 == 9 ? sideWinderSlot : n % 10};
+        return {(n % ordnanceStride) / 10, n % 10 == 9 ? sideWinderSlot : n % 10,
+                n / ordnanceStride};
     }
     constexpr bool valid() const {
         return std::ranges::find(primarySlots, primary) != primarySlots.end() &&
-               std::ranges::find(antiSlots, anti) != antiSlots.end();
+               std::ranges::find(antiSlots, anti) != antiSlots.end() &&
+               (ordnance == fragSlot || ordnance == smokeSlot);
     }
 };
 using Loadout = PilotClass;
@@ -48,8 +54,8 @@ struct DominationMatch {
     static constexpr int harpoonKill = lastActor + 3;
     static constexpr int flagCount = 5, target = 600, cost = 20, full = 6 * 60 * 5;
     static constexpr float spacing = city_layout::spacing;
-    enum class Map : unsigned { downtown = 0, mountain = 1, eden = 2, heavenfall = 3 };
-    static constexpr unsigned mapCount = 4;
+    enum class Map : unsigned { downtown = 0, mountain = 1, eden = 2, heavenfall = 3, fissure = 4 };
+    static constexpr unsigned mapCount = 5;
     static constexpr std::array rotation{Map::downtown, Map::eden};
     static constexpr int capacity(Map map) {
         return map == Map::heavenfall ? orbital::pilots : seats;
@@ -73,11 +79,12 @@ struct DominationMatch {
         for (size_t i = 0; i < rotation.size(); ++i)
             if (rotation[i] == current)
                 return rotation[(i + 1) % rotation.size()];
-        // A manually selected Cinder Basin still leads into New Eden.
+        // A manually selected Fissure or Cinder Basin still leads into New Eden.
         return Map::eden;
     }
     static constexpr std::string_view map_name(Map current) {
         return current == Map::heavenfall ? "Heavenfall"
+               : current == Map::fissure ? "Fissure"
                : current == Map::eden     ? "New Eden"
                : current == Map::mountain ? "Cinder Basin"
                                           : "Downtown";
@@ -85,6 +92,8 @@ struct DominationMatch {
     static constexpr Vec3 flag(int index, Map map = Map::downtown) {
         if (map == Map::heavenfall)
             return orbital::posts[index];
+        if (map == Map::fissure)
+            return fissure::objectives[index];
         if (map == Map::eden)
             return eden::objectives[index];
         if (map == Map::mountain) {
@@ -163,7 +172,23 @@ struct DominationMatch {
             return false;
         }
     };
+    static constexpr int home = flagCount;
+    static constexpr int respawnTicks = 5 * 60, deathViewTicks = 90, descentTicks = 90;
+    struct Spawn {
+        // The bot can still be alive while a new human is choosing a location.
+        enum class Kind { none, respawn, joining };
+        Kind kind{};
+        int location{-1}, descent{};
+        Vec3 feet{};
+        bool joining() const { return kind == Kind::joining; }
+        bool pending() const { return kind != Kind::none; }
+        void cancel() {
+            location = -1;
+            descent = 0;
+        }
+    };
     struct Seat {
+        Spawn spawn{};
         bool human{}, ready{}, releaseInteract{};
         bool disconnected{}, participated{}, awaitingMap{};
         Loadout current{}, next{};
@@ -208,6 +233,14 @@ struct DominationMatch {
     bool live() const {
         return stage == Stage::live;
     }
+    int opposite_seat(int id) const {
+        if (id < 1 || id > active_seats())
+            return 0;
+        for (int seat = 2 - team(id); seat <= active_seats(); seat += 2)
+            if (!roster[seat].human)
+                return seat;
+        return 0;
+    }
     bool opening() const {
         return stage == Stage::opening;
     }
@@ -222,6 +255,18 @@ struct DominationMatch {
     }
     constexpr Vec3 flag_pos(int index) const {
         return flag(index, map);
+    }
+    bool can_spawn(int id, int location) const {
+        if (!live() || deathmatch || id < 1 || id > active_seats())
+            return false;
+        if (location == home)
+            return true;
+        return location >= 0 && location < flagCount && flags[location].owner == team(id) &&
+               flags[location].airLead == team(id);
+    }
+    bool choosing_spawn() const {
+        const auto &s = roster[local];
+        return live() && !deathmatch && s.ready && s.spawn.pending();
     }
     bool goliath_available() const {
         for (int id = 1; id <= active_seats(); ++id)
@@ -243,7 +288,7 @@ struct DominationMatch {
             remaining = online ? lobbyTicks : 0;
             for (int id = 1; id <= active_seats(); ++id) {
                 auto &s = roster[id];
-                s.participated = s.human && s.ready;
+                s.participated = s.human && s.ready && !s.spawn.joining();
                 standings[id] = {s.name, s.kills, s.deaths, s.captures};
             }
         }

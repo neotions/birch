@@ -81,6 +81,7 @@ struct MotorInput {
     float swim_axis{}; // Held vertical input: +1 ascends and -1 dives.
     float swim_look{}; // Vertical component of forward/back stroke.
     bool slide_pressed{}; // A fresh edge, not a repeat while the key is held.
+    bool crouch_held{};   // Request the low shape without starting a slide.
 };
 
 struct MotorMovementGuard {

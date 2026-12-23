@@ -107,6 +107,9 @@ void Game::tick_abilities(Player &p) {
 std::array<float, 4> Game::strike_bounds() const {
     if (!open_airspace())
         return {-22.9F, 22.9F, -30.5F, 27.9F};
+    if (arena_->fissure())
+        return {-fissure::groundHalfX, fissure::groundHalfX, fissure::groundMinZ,
+                fissure::groundMaxZ};
     if (arena_->heavenfall())
         return {-orbital::halfLength, orbital::halfLength, -orbital::halfWidth, orbital::halfWidth};
     const float edge = arena_->eden()       ? eden::groundLimit
@@ -124,7 +127,7 @@ std::optional<Vec3> Game::strike_site(float x,float z,const Player* caller) cons
         eden::radial({x, 0, z}) < 1.F)
         return Vec3{x, .08F, z};
     const auto hit = arena_->physics().raycast({x, 550, z}, {0, -600, 0});
-    if (!hit || hit->normal.y < .5F)
+    if (!hit || hit->normal.y < .5F || (arena_->fissure() && hit->position.y < 2.5F))
         return {};
     return raised(hit->position, .08F);
 }
@@ -186,6 +189,9 @@ void Game::core_input(const Input &in) {
             if (effects_.size() + fieldReservations_ >= FieldEffect::capacity)
                 return;
             add_field(FieldKind::emp, p.flight.position);
+            for (auto &t : transports_)
+                if (t.active() && lengthSquared(t.position - p.flight.position) <= 200.F * 200.F)
+                    hit_transport(t,0,true);
             for (auto &d : drones_)
                 if (d.health > 0 && lengthSquared(d.position - p.flight.position) <= 200.F * 200.F)
                     damage(d, d.health);
@@ -347,7 +353,8 @@ void Game::shield_lance(const Weapon &weapon) {
     for (auto &[actor, slot] : squad_)
         if (slot.entity == *hit.entity) {
             const auto lost =
-                hit_player(slot, weapon.damage, drain, true, 0, start - hit.point, weapon.id);
+                hit_player(slot, weapon.damage, drain, true, hit.region == headRegion ? hit.region : 0,
+                           start - hit.point, weapon.id);
             if (slot.player.chassis != Chassis::pilot)
                 restore_shield(lost);
             return;
@@ -355,7 +362,7 @@ void Game::shield_lance(const Weapon &weapon) {
     for (auto &unit : defenders_)
         if (unit.id == *hit.entity) {
             const float previous = unit.health;
-            damage(unit, weapon.damage);
+            damage(unit, weapon.damage, hit.region == headRegion ? hit.region : 0);
             if (unit.unit != Unit::rifleman)
                 restore_shield(previous - unit.health);
             return;
@@ -519,8 +526,8 @@ void Game::fire_laser_core() {
             if (hit.entity) {
                 for (auto &[actor, slot] : squad_)
                     if (slot.entity == *hit.entity) {
-                        hit_player(slot, weapon.damage, laserCore, true, 0, start - hit.point,
-                                   weapon.id);
+                        hit_player(slot, weapon.damage, laserCore, true,
+                                   hit.region == headRegion ? hit.region : 0, start - hit.point, weapon.id);
                         break;
                     }
                 for (auto &d : drones_)
@@ -530,7 +537,7 @@ void Game::fire_laser_core() {
                     }
                 for (auto &u : defenders_)
                     if (u.id == *hit.entity) {
-                        damage(u, weapon.damage, 0);
+                        damage(u, weapon.damage, hit.region == headRegion ? hit.region : 0);
                         break;
                     }
             }

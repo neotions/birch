@@ -50,6 +50,10 @@ Vec3 harpoon_route(const Drone &d, int tick, const DominationMatch &match) {
     const float side = d.team ? 1.F : -1.F;
     const auto flank = match.flag_pos(lane < 0 ? 1 : 3);
     const auto center = match.flag_pos(2);
+    if (match.map == DominationMatch::Map::fissure) {
+        return {side * (85.F + 48.F * std::cos(t)), 162.F + 58.F * std::sin(t),
+                42.F + 64.F * std::abs(std::sin(t * .5F)) + lane * 24.F};
+    }
     return lerp(center, flank, .5F - .42F * std::cos(t)) +
            Vec3{side * (58.F + 35.F * std::sin(t)), 72.F, lane * 14.F};
 }
@@ -61,6 +65,16 @@ Vec3 locust_route(int slot, int tick, bool scattering, const Arena &arena) {
     const int flock = (slot - first) / size;
     const int member = (slot - first) % size;
     const float offset = float(member) * (2.F * std::numbers::pi_v<float> / float(size));
+    if (arena.fissure()) {
+        const float side = flock ? 1.F : -1.F;
+        constexpr int period = 100 * 60;
+        const float t = float(tick % period) * (2.F * std::numbers::pi_v<float> / period);
+        const float spread = scattering ? 10.F : 4.5F;
+        const float rx = side * (95.F * std::cos(t) + spread * std::cos(offset + t * 2));
+        const float rz = (flock ? 115.F : 36.F) + 20.F * std::sin(t) + spread * std::sin(offset);
+        const float ry = (flock ? 26.F : 132.F) + 2.5F * std::sin(offset * 2 + t * 4);
+        return {rx, ry, rz};
+    }
     if (arena.eden()) {
         const float a = 2 * std::numbers::pi_v<float> *
                         (float(flock) / (arena.domination() ? 2 : 4) + float(tick % 4800) / 4800);
@@ -138,16 +152,18 @@ void Game::populate_drones() {
                                : hornet_route(slot, 0, arena_->roam());
         // Check from open sky so a new city building cannot enclose a spawn.
         const auto clear = [&](Vec3 home) {
-            const Vec3 sky{home.x, flight::gunshipEntry, home.z};
+            const Vec3 sky{home.x, arena_->fissure() ? 440.F : flight::gunshipEntry, home.z};
             if (const auto hit = arena_->physics().sweep_sphere(sky, home, d.radius()))
                 home.y = std::lerp(sky.y, home.y, hit->fraction) + .25F;
             return home;
         };
         d.home = clear(d.home);
+        const float baseCap =
+            arena_->fissure() ? (d.locust() ? 160.F : fissure::fighterCeiling) : d.ceiling();
         const float maxHeight =
             d.locust() && arena_->mountain()
-                ? std::max(d.ceiling(), arena_->ground(d.home.x, d.home.z) + 45.F)
-                : d.ceiling();
+                ? std::max(baseCap, arena_->ground(d.home.x, d.home.z) + 45.F)
+                : baseCap;
         if (arena_->roam() && d.locust() && d.home.y > maxHeight) {
             for (int attempt = 1; attempt <= 48 && d.home.y > maxHeight; ++attempt)
                 d.home = clear(locust_route(slot, attempt * 50, false, *arena_));
@@ -339,37 +355,9 @@ void Game::update_drones() {
                     d.objective = goals[d.flight() - 6];
         }
     }
-    if (dom && patrolTick % 480 == 0) {
-        for (int team = 0; team < 2; ++team) {
-            std::array<Drone *, Drone::combatCount / 2> queue{};
-            int waiting = 0;
-            for (auto &d : drones_)
-                if (d.team == team && d.hornet() && d.health <= 0 && tick_ >= d.respawnTick)
-                    queue[waiting++] = &d;
-            std::sort(queue.begin(), queue.begin() + waiting,
-                      [](auto a, auto b) { return a->respawnTick < b->respawnTick; });
-            int launched = 0;
-            for (int j = 0; j < waiting && launched < 2 * Drone::flightSize; ++j) {
-                auto &d = *queue[j];
-                for (int attempt = 0; attempt < 4; ++attempt) {
-                    const auto pos = launch_pad(d, attempt);
-                    if (physics.sweep_sphere(pos, raised(pos, 3.F), d.radius()) ||
-                        std::ranges::any_of(squad_, [&](const auto &entry) {
-                            return entry.second.player.armor > 0 &&
-                                   lengthSquared(entry.second.player.feet - pos) < 15.F * 15.F;
-                        }))
-                        continue;
-                    d.home = pos;
-                    spawn_drone(d, entities_);
-                    ++launched;
-                    break;
-                }
-            }
-        }
-    }
     for (auto &d : drones_) {
         if (d.health <= 0) {
-            if (dom && d.hornet())
+            if (dom && d.team >= 0)
                 continue;
             if (tick_ >= d.respawnTick && std::ranges::none_of(squad_, [&](const auto &member) {
                     const auto &p = member.second.player;
@@ -483,11 +471,17 @@ void Game::update_drones() {
         }
         d.velocity = lerp(d.velocity, d.steering, d.hornet() ? .077F : .17F);
         auto next = d.position + d.velocity * stepSeconds;
+        const float baseCap =
+            arena_->fissure() ? (d.locust() ? 160.F : fissure::fighterCeiling) : d.ceiling();
         const float maxHeight = d.locust() && arena_->mountain()
-                                    ? std::max(d.ceiling(), arena_->ground(next.x, next.z) + 45.F)
-                                    : d.ceiling();
+                                    ? std::max(baseCap, arena_->ground(next.x, next.z) + 45.F)
+                                    : baseCap;
         const float minHeight = arena_->mountain() ? arena_->ground(next.x, next.z) + 1.F : 1.F;
-        next.y = std::clamp(next.y, minHeight, maxHeight);
+        // A carrier may release scouts above their ordinary patrol ceiling.
+        // Descend at flight speed instead of teleporting through rooftops.
+        const float ceiling = dom && d.position.y > maxHeight
+            ? std::max(maxHeight, d.position.y - 18.F * stepSeconds) : maxHeight;
+        next.y = std::clamp(next.y, minHeight, ceiling);
         if (!arena_->inside(next, 4.F) || physics.sweep_sphere(d.position, next, d.radius())) {
             d.velocity = -d.velocity * .45F;
             d.steering =

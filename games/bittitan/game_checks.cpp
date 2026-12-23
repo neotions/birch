@@ -56,6 +56,20 @@ void verify_restart(Game &game) {
             "restart failed");
 }
 void pilot_rack(Arena &arena) {
+    Game thrower(arena, Chassis::pilot);
+    thrower.step({.pitchDelta = .3F, .grenade = true, .grenadeHeld = true});
+    for (int t = 1; t < 30; ++t)
+        thrower.step({.grenadeHeld = true});
+    require(thrower.player().fragFuse == fragFuseTicks - 30, "solo frag cook");
+    const auto origin = thrower.camera().eye;
+    for (int t = 0; t < 60; ++t)
+        thrower.step({});
+    require(std::ranges::any_of(thrower.projectiles(), [&](const auto &shot) {
+                return shot.effect == ShotKind::frag && shot.life == fragFuseTicks - 90 &&
+                       length(shot.position - origin) > 24.F &&
+                       length(shot.position - origin) < 30.F && !thrower.player().throwTicks;
+            }), "solo frag throw range and fuse");
+    std::cout << "PASS solo frag cook, release, 24-30 m after one second and recovery\n";
     for (int i = 0; i < pilotSlots; ++i) {
         Game game(arena, Chassis::pilot);
         // Test even the longest reload without live defenders killing the stationary pilot.
@@ -1008,6 +1022,24 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                 }),
             "remote XM64 Compact");
     capture(view, "xm64.bmp");
+    first.send({.weapon = model2097Slot});
+    advance(26);
+    require(view.player().selected == model2097Slot && view.player().ammo == 6 &&
+                std::ranges::any_of(clients[1]->view.allies(),
+                                    [](const auto &other) {
+                                        return other.second.chassis == Chassis::pilot &&
+                                               other.second.selected == model2097Slot;
+                                    }),
+            "remote Model 2097");
+    first.send({.fire = true});
+    advance(4);
+    first.send({});
+    advance(18);
+    require(view.player().ammo == 5 && view.player().cooldown[0] > 0,
+            "Model 2097 pump cycle missing on owner");
+    capture(view, "model2097-pump.bmp");
+    advance(30);
+    require(!view.player().cooldown[0], "Model 2097 pump did not finish on owner");
     first.send({.pitchDelta = -.16F});
     advance(4);
     auto landing = view.drop_site(Chassis::light, view.player());
@@ -1137,8 +1169,8 @@ bool run_game_checks() {
     require(approx(pilot_weapon_damage(WeaponId::sniper, 100.F, 5.F), 100.F) &&
                 approx(pilot_weapon_damage(WeaponId::sniper, 100.F, 200.F), 100.F),
             "Sniper flat damage");
-    require(approx(pilot_weapon_damage(WeaponId::dmr, 50.F, 100.F), 50.F) &&
-                approx(pilot_weapon_damage(WeaponId::dmr, 50.F, 100.1F), 33.4F),
+    require(approx(pilot_weapon_damage(WeaponId::dmr, 60.F, 100.F), 60.F) &&
+                approx(pilot_weapon_damage(WeaponId::dmr, 60.F, 100.1F), 33.4F),
             "DMR falloff");
     require(approx(pilot_weapon_damage(WeaponId::smg, 25.F, 10.F), 25.F) &&
                 approx(pilot_weapon_damage(WeaponId::smg, 25.F, 25.F), 20.F) &&
@@ -1162,6 +1194,17 @@ bool run_game_checks() {
                                         {45.1F, 14.3F}, {120.F, 14.3F}})
         require(approx(pilot_weapon_damage(compact.id, compact.damage, meters), damage),
                 "XM64 Compact damage bands");
+    const auto &buckshot = pilot_gun(model2097Slot).shot;
+    for (const auto [meters, damage] : {std::pair{8.F, 108.F},
+                                        {8.01F, 84.F},
+                                        {15.F, 84.F},
+                                        {15.01F, 60.F},
+                                        {22.F, 60.F},
+                                        {22.01F, 36.F},
+                                        {35.F, 36.F},
+                                        {35.01F, 0.F}})
+        require(approx(pilot_weapon_damage(buckshot.id, buckshot.damage, meters), damage),
+                "Model 2097 damage bands");
 
     Arena rangeArena(Arena::Layout::range);
     Game range(rangeArena, Chassis::pilot);
@@ -1228,12 +1271,13 @@ bool run_game_checks() {
     }
     require(!range.player().ammo && range.player().reloadTicks, "Side Winder magazine");
     for (int primary : PilotClass::primarySlots)
-        for (int anti : PilotClass::antiSlots) {
-            const PilotClass load{primary, anti};
-            const auto decoded = PilotClass::unpack(load.packed());
-            require(decoded.valid() && decoded.primary == primary && decoded.anti == anti,
-                    "pilot loadout encoding");
-        }
+        for (int anti : PilotClass::antiSlots)
+            for (int ordnance : PilotClass::ordnanceSlots) {
+                const PilotClass load{primary, anti, ordnance};
+                const auto decoded = PilotClass::unpack(load.packed());
+                require(decoded.valid() && decoded.primary == primary && decoded.anti == anti &&
+                            decoded.ordnance == ordnance, "pilot loadout encoding");
+            }
     std::cout << "PASS 30 Side Winder rockets at 6 per second and all pilot loadouts\n";
     range.deploy(Chassis::pilot);
     range.step({.weapon = heavyARSlot});
@@ -1267,8 +1311,27 @@ bool run_game_checks() {
             "XM64 Compact magazine or reload");
     std::cout << "PASS XM64 Compact 750 RPM, 30 rounds and 72-tick reload\n";
 
-    // Semi-auto trigger checks: Pistol (no trigger-finger limit), DMR (resistant), Sniper.
-    for (int slot : {pistolSlot, 4, 2}) {
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = model2097Slot});
+    while (range.player().equipTicks)
+        range.step({});
+    const auto &pump = range.player().infantry_gun();
+    require(pump.shot.id == WeaponId::model2097 && weapon_name(pump.shot.id) == "Model 2097" &&
+                pump.shot.kind == ShotKind::scatter && pump.magazine == 6 &&
+                PilotClass{model2097Slot, 5}.valid() && !PilotClass{0, model2097Slot}.valid(),
+            "Model 2097 pilot primary registration");
+    for (int t = 0; t <= 5 * 48; ++t) {
+        range.step({.fire = t % 2 == 0});
+        require(range.sounds().primary == (t % 48 == 0), "Model 2097 pump lockout");
+        if (range.sounds().primary)
+            require(range.tracers().size() == scatterPellets && range.player().ammo == 5 - t / 48,
+                    "Model 2097 pellet count or shell consumption");
+    }
+    require(!range.player().ammo && range.player().reloadTicks == 144, "Model 2097 empty reload");
+    std::cout << "PASS Model 2097 48-tick pump, 6 shells and 12 pellets per shot\n";
+
+    // Semi-auto trigger checks: Pistol (no trigger-finger limit), Rail DMR (buffered), Sniper.
+    for (int slot : {pistolSlot, 4, 2, model2097Slot}) {
         range.deploy(Chassis::pilot);
         range.step({.weapon = slot});
         for (int t = 0; t < pilot_gun(slot).equip + 2; ++t)
@@ -1289,21 +1352,23 @@ bool run_game_checks() {
         range.step({.fire = false});
     }
     require(range.player().ammo == pistolMag - 5, "pistol trigger-finger has no artificial cap");
-    // DMR trigger resistance: fresh click before cooldownTicks does not fire, after does.
     range.deploy(Chassis::pilot);
-    range.step({.weapon = 4});
-    for (int t = 0; t < pilot_gun(4).equip + 2; ++t)
+    range.step({.weapon = railDmrSlot});
+    while (range.player().equipTicks)
         range.step({});
     const int dmrMag = range.player().ammo;
-    range.step({.fire = true});
-    for (int t = 0; t < 10; ++t)
-        range.step({.fire = false});
-    range.step({.fire = true});
-    require(range.player().ammo == dmrMag - 1, "DMR resists rapid re-fire");
-    for (int t = 0; t < pilot_gun(4).shot.cooldownTicks; ++t)
-        range.step({.fire = false});
-    range.step({.fire = true});
-    require(range.player().ammo == dmrMag - 2, "DMR fires again after cooldown");
+    for (int t = 0; t <= 60; ++t) {
+        // Too early, exactly five ticks early, then two ticks early and held.
+        range.step({.fire = t == 0 || t == 8 || t == 13 || t >= 34});
+        const bool shot = t == 0 || t == 18 || t == 36;
+        require(range.sounds().primary == shot, "Rail DMR buffered cadence");
+        if (shot)
+            require(range.player().aimKick > .07F && std::abs(range.player().aimDrift) < .001F,
+                    "Rail DMR vertical recoil");
+    }
+    require(range.player().ammo == dmrMag - 3 && range.player().aimKick < .001F,
+            "Rail DMR held trigger or recovery");
+    std::cout << "PASS Rail DMR buffered clicks at 200 RPM, no held repeat and full recovery\n";
     std::cout << "PASS weapon rebalance, Pistol, semi-auto triggers, and Firing Range checks\n";
     return true;
 }

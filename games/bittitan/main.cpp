@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
             argc == 3 && (option == "--playtest-small" || option == "--menu-check-small");
         const bool playtest =
             courseCheck || courseFilm || menus || small || (argc == 3 && option == "--playtest");
-        const bool controlsCheck = argc == 2 && option == "--domination-controls-check";
+        const bool controlsCheck = (argc == 2 || argc == 3) && option == "--domination-controls-check";
         const bool check = playtest || controlsCheck || (argc == 2 && option == "--check");
         if (argc == 2 && option == "--audio-check") {
             Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", true);
@@ -55,6 +55,10 @@ int main(int argc, char **argv) {
 #if defined(_WIN32) || defined(__linux__)
         if (argc == 2 && option == "--heavenfall-check") {
             check_heavenfall();
+            return 0;
+        }
+        if (argc == 2 && option == "--fissure-check") {
+            check_fissure();
             return 0;
         }
         if (argc >= 3 && option == "--coop-host") {
@@ -96,18 +100,19 @@ int main(int argc, char **argv) {
         const bool cityViews =
             argc == 3 && (option == "--city-views" || domViews || bakeMaps ||
                           option == "--street-views" || option == "--heavenfall-views" ||
-                          option == "--eden-views" || option == "--map-profile");
+                          option == "--fissure-views" || option == "--eden-views" ||
+                          option == "--map-profile");
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && invite.empty()) {
             std::cerr << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | "
-                         "--playtest-small DIR | "
+                         "--playtest-small DIR | --domination-controls-check [DIR] | "
                          "--menu-check DIR | --menu-check-small DIR | --capture "
                          "DIR | --sweep DIR | "
                          "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
                          "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
-                         "| --heavenfall-check | --heavenfall-views DIR | --map-backdrops DIR | "
+                         "| --fissure-check | --fissure-views DIR | --heavenfall-check | --heavenfall-views DIR | --map-backdrops DIR | "
                          "--map-profile eden|downtown | --eden-views DIR | --city-views "
                          "DIR | --basin-check "
                          "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
@@ -154,12 +159,12 @@ int main(int argc, char **argv) {
             capture_map_backdrops(renderer, birch::path_from_utf8(argv[2]));
             return 0;
         }
-        if (!capture || domViews || option == "--heavenfall-views") {
+        if (!capture || domViews || option == "--heavenfall-views" || option == "--fissure-views") {
             unsigned slot = 0;
             for (const auto &view : mapViews) {
                 if (renderer.set_backdrop(++slot, assets / view.image))
                     continue;
-                if (domViews || controlsCheck)
+                if (domViews || controlsCheck || menus || option == "--fissure-views")
                     throw std::runtime_error("Missing map view: " + std::string(view.image));
                 std::cerr << "Could not load " << view.image << '\n';
             }
@@ -172,6 +177,10 @@ int main(int argc, char **argv) {
             capture_heavenfall(renderer, birch::path_from_utf8(argv[2]));
             return 0;
         }
+        if (cityViews && option == "--fissure-views") {
+            capture_fissure(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if (cityViews && option == "--eden-views") {
             capture_eden(renderer, birch::path_from_utf8(argv[2]));
             return 0;
@@ -182,7 +191,8 @@ int main(int argc, char **argv) {
         }
 #if defined(_WIN32) || defined(__linux__)
         if (controlsCheck) {
-            DominationControlsCheck::run(renderer, prefs, assets);
+            DominationControlsCheck::run(renderer, prefs, assets,
+                                         argc == 3 ? birch::path_from_utf8(argv[2]) : std::filesystem::path{});
             return 0;
         }
         if (domViews) {

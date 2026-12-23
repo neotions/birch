@@ -1,3 +1,6 @@
+// Start at Renderer::draw for the order of a frame. Renderer::Impl owns the
+// resources that survive it. See docs/renderer.md for the pass diagrams.
+// C++ records copies and draws here. The GPU runs the programs in engine/shaders.
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -27,7 +30,8 @@
 #include <unordered_map>
 namespace birch {
 namespace {
-// Nested waits are tracked separately from their parent's total.
+// These are CPU wall times. A fence wait is already part of its enclosing
+// upload time, so adding the two would count the stall twice.
 class RenderTimer {
   public:
     explicit RenderTimer(double *out) noexcept : out_(out) {
@@ -90,8 +94,13 @@ TerrainVertex pack_terrain_vertex(const DrawVertex &vertex) {
     const auto color = [](float value) {
         return static_cast<std::uint8_t>(std::clamp(value, 0.F, 1.F) * 255.F + .5F);
     };
+    // Reserve 255 for opaque faces. Rounding a liquid up to 255 would put it
+    // above the 0.998 cutoff in both the scene and depth shaders.
     const auto alpha = vertex.color.a < 1.F ? std::min<std::uint8_t>(color(vertex.color.a), 254)
                                            : std::uint8_t{255};
+    // Undo encode_voxel_face before the signed bytes clamp to [-1, 1].
+    // The integer part carries layer + 2, the fraction half the occlusion
+    // factor. Keep that factor in the length of xyz and put -layer in w.
     const float encoded = length(vertex.normal);
     const int layer = encoded >= 3.F ? static_cast<int>(std::floor(encoded)) - 2 : 0;
     const auto direction = layer > 0 ?
@@ -111,6 +120,9 @@ static_assert(sizeof(FrameUniforms) == 96);
 static_assert(offsetof(FrameUniforms, eye) == 64);
 static_assert(offsetof(FrameUniforms, params) == 80);
 static_assert(sizeof(Atmosphere) == 80);
+// SDL copies these bytes verbatim to fragment slot 0. Match the order and
+// 16-byte array stride in scene.frag and scene.metal. The GLSL shadow
+// variant extends the lighting block with shadowVP at the end.
 struct alignas(16) SceneFragmentUniforms {
     Atmosphere atmosphere;
     std::array<float, 4> volumeMin{}, volumeMax{};
@@ -246,6 +258,8 @@ Frustum frustumPlanes(const Matrix &worldVP) {
 }
 
 bool intersects(const Frustum &frustum, Vec3 center, float halfSize) {
+    // Project the cube onto each plane normal. Both terms scale with the
+    // normal's length, so we can reject a whole range without normalizing.
     for (const auto &plane : frustum) {
         const float distance =
             plane[0] * center.x + plane[1] * center.y + plane[2] * center.z + plane[3];
@@ -711,6 +725,8 @@ struct Renderer::Impl {
     }
     static unsigned draw_ranges(SDL_GPURenderPass *pass, const Frustum &frustum,
                                 SDL_GPUBuffer *buffer, const std::vector<Range> &ranges) {
+        // All ranges share a buffer. Bind it on the first visible range so
+        // a fully culled column records no GPU commands.
         unsigned draws = 0;
         for (const auto &range : ranges) {
             if (!intersects(frustum, range.center, range.halfSize))
@@ -757,6 +773,8 @@ struct Renderer::Impl {
     ~Impl() {
         if (gpu) {
             SDL_WaitForGPUIdle(gpu);
+            // The resource deleters borrow gpu. Run them here, before
+            // SDL_DestroyGPUDevice and the implicit member destructors.
             filters.reset();
             sceneDepth.reset();
             shadows.reset();
@@ -828,6 +846,8 @@ struct Renderer::Impl {
         s.entrypoint = entrypoint;
         s.format = nativeBackend.format;
         s.stage = stage;
+        // Counts describe this compiled variant. For example, adding sun
+        // shadows adds sampler 2 to the two bound by bind_atlas.
         s.num_uniform_buffers = uniforms;
         s.num_samplers = samplers;
         auto *out = SDL_CreateGPUShader(gpu, &s);
@@ -872,6 +892,9 @@ struct Renderer::Impl {
         SDL_GPUColorTargetDescription target{};
         target.format = sceneFormat;
         if (blend != FilterBlend::replace) {
+            // Soft blends use the shader's alpha as a mixing weight. Bloom
+            // uses screen blending, src + dst * (1 - src), per RGB channel.
+            // Both leave the scene alpha intact for subsequent passes.
             auto &state = target.blend_state;
             state.enable_blend = state.enable_color_write_mask = true;
             state.color_write_mask =
@@ -918,6 +941,8 @@ struct Renderer::Impl {
                 return true;
             if (filterSizeFailed == std::array{width, height})
                 return false;
+            // Round up so the last row and column survive an odd window
+            // size. graphics.frag clamps the final 2x2 footprint at the edge.
             auto half = effect_texture((width + 1) / 2, (height + 1) / 2, sceneFormat, filterUsage);
             auto quarter =
                 effect_texture((width + 3) / 4, (height + 3) / 4, sceneFormat, filterUsage);
@@ -943,6 +968,8 @@ struct Renderer::Impl {
                      std::span<const DrawList::BlurRegion> regions = {}) {
         SDL_GPUColorTargetInfo info{};
         info.texture = target;
+        // A full overwrite can discard old pixels. Compositing needs them
+        // for blending and must preserve everything outside the scissor.
         info.load_op = load ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
         info.store_op = SDL_GPU_STOREOP_STORE;
         auto *pass = SDL_BeginGPURenderPass(cmd, &info, 1, nullptr);
@@ -985,6 +1012,10 @@ struct Renderer::Impl {
         ++graphicsStatus.filterPasses;
     }
     void run_filter(SDL_GPUCommandBuffer *cmd, bool bloom) {
+        // settings.x selects the operation in graphics.frag. Downsample
+        // twice (0), then blur (1) back into half. Each pass reads a
+        // different texture from its target. The caller composites half
+        // onto the original color with soft blend (2) or bloom (3).
         auto *half = filters->half.get();
         auto *quarter = filters->quarter.get();
         auto *replace = filters->replace.get();
@@ -1059,6 +1090,8 @@ struct Renderer::Impl {
     }
 
     void bind_atlas(SDL_GPURenderPass *pass, bool shadow = false) const {
+        // Array indices match the fragment bindings in scene.frag, even
+        // for a draw that uses just one of the two atlases.
         const SDL_GPUTextureSamplerBinding bindings[]{
             {fontCoverage, fontSampler},
             {voxelTexture, voxelSampler},
@@ -1067,6 +1100,8 @@ struct Renderer::Impl {
         SDL_BindGPUFragmentSamplers(pass, 0, bindings, shadow ? 3U : 2U);
     }
 
+    // These select pipeline state. Several can run inside the same SDL
+    // render pass while its color and depth attachments stay bound.
     enum class Pass { world, translucent, sky, foreground, ui };
     SDL_GPUGraphicsPipeline *pipeline(Pass layer, SDL_GPUSampleCount count,
                                       bool packedTerrain = false,
@@ -1108,13 +1143,17 @@ struct Renderer::Impl {
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         info.rasterizer_state.enable_depth_clip = true;
         info.multisample_state.sample_count = layer == Pass::ui ? SDL_GPU_SAMPLECOUNT_1 : count;
-        // The independent shadow and filter maps keep their shader depth convention.
-        // Flat foreground overlays share a depth and retain submission order.
+        // Pair each comparison with its projection and clear in draw().
+        // Camera and sun maps clear to 1 (nearer is smaller). Scene depth
+        // clears to 0 (nearer is larger). Equal foreground depths let a
+        // later flat overlay draw over an earlier one.
         info.depth_stencil_state.compare_op = depthOnly ? SDL_GPU_COMPAREOP_LESS
             : layer == Pass::foreground ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL
                                          : SDL_GPU_COMPAREOP_GREATER;
         info.depth_stencil_state.enable_depth_test =
             layer == Pass::world || layer == Pass::translucent || layer == Pass::foreground;
+        // Opaque surfaces occlude water and particles. A translucent
+        // fragment must still let later layers blend through the same pixel.
         info.depth_stencil_state.enable_depth_write = layer == Pass::world || layer == Pass::foreground;
         info.target_info = {depthOnly ? nullptr : &ct,
                             depthOnly ? 0U : 1U,
@@ -1326,6 +1365,8 @@ struct Renderer::Impl {
         auto pool = small ? slots.subspan(largeUploadSlots) : slots.first(largeUploadSlots);
         auto &next = small ? nextSmallUpload : nextLargeUpload;
         auto &staging = pool[next];
+        // Wrapping the ring is the point where the CPU could overwrite
+        // bytes still being read by a copy. Wait only for this slot.
         if (staging.fence) {
             const RenderTimer wait{measure(&RenderFrameTiming::terrain_fence_wait_ms)};
             if (!SDL_WaitForGPUFences(gpu, true, &staging.fence, 1))
@@ -1365,6 +1406,8 @@ struct Renderer::Impl {
         }
         const SDL_GPUTransferBufferLocation from{staging.buffer, 0};
         const SDL_GPUBufferRegion to{buffer, offset, size};
+        // A section fills part of a persistent column. Cycling the destination
+        // could lose the sections we already uploaded into the same buffer.
         SDL_UploadToGPUBuffer(pass, &from, &to, false);
         SDL_EndGPUCopyPass(pass);
         // The queue orders this copy before later draws. The fence protects staging reuse.
@@ -1395,6 +1438,9 @@ Renderer::Renderer(const std::string &title, const std::filesystem::path &shader
         fail((std::string(nativeBackend.driver) + " device creation").c_str());
     if ((SDL_GetGPUShaderFormats(i.gpu) & nativeBackend.format) == 0)
         throw std::runtime_error("BIRCH_GPU: selected driver cannot load the shipped shaders");
+    // The historical "weather" switch selects the extended lighting shader.
+    // It also gates optional effects. A capable device can still fail to
+    // allocate them at the requested window size, handled in draw().
     i.graphicsStatus.surfaceSupported = weather;
     i.graphicsStatus.filtersSupported =
         weather &&
@@ -1656,6 +1702,9 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.graphicsStatus.failure = "Invalid graphics profile";
     if (!i.weather)
         clouds = {};
+    // Pack all transient geometry into one upload. These starts are vertex
+    // indices for SDL_DrawGPUPrimitives. Only the copy uses byte counts.
+    // The first six vertices form the sky quad, so scene starts at 6.
     const auto behindTerrainStart = scene.vertices.size() + 6;
     const auto translucentStart = behindTerrainStart + behindTransparentTerrain.size();
     const auto cloudStart = translucentStart + translucent.size();
@@ -1686,6 +1735,9 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         }
         i.targets(int(sw), int(sh), i.samples);
     }
+    // Resolve the requested effects against this frame's actual targets.
+    // Only the local profile changes on failure. The caller can compare
+    // graphicsStatus.active with the original request in camera.graphics.
     const bool hasBackdrop =
         ui.backdrop && ui.backdrop <= i.backdrops.size() && i.backdrops[ui.backdrop - 1].texture;
     if (hasBackdrop)
@@ -1722,6 +1774,9 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     i.graphicsStatus.cachedTextureBytes = i.effect_texture_bytes();
     i.graphicsStatus.filterPasses = i.graphicsStatus.depthDraws = i.graphicsStatus.shadowDraws = 0;
     if (count) {
+        // We replace the entire used range each frame. Passing cycle=true
+        // here and on the upload lets SDL use fresh backing memory if a
+        // previous frame still reads the transfer or vertex buffer.
         auto *dst = static_cast<DrawVertex *>(SDL_MapGPUTransferBuffer(i.gpu, i.transfer, true));
         if (!dst)
             fail("frame buffer map");
@@ -1757,6 +1812,9 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     const Frustum frustum = frustumPlanes(worldVP);
     const auto *terrainLayer = i.active_terrain_layer();
     const SDL_GPUBufferBinding dyn{i.dynamic, 0};
+    // The main depth attachment can be multisampled and is discarded at
+    // pass end. Effects read separate single-sample maps. Both use forward
+    // depth and graphics_depth.frag to exclude translucent surfaces.
     const auto drawDepth = [&](const Impl::DepthMap &map, const Matrix &vp, const Frustum &bounds,
                                bool shadowMap) {
         SDL_GPUDepthStencilTargetInfo target{};
@@ -1784,6 +1842,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             draws += Impl::draw_ranges(pass, bounds, i.terrain, i.ranges);
         SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         if (shadowMap) {
+            // Casters refer to triangles in the caller's scene list. Validate
+            // there before translating past the sky quad in the GPU buffer.
             for (const auto &range : camera.shadowCasters) {
                 if (!range.count || range.first % 3 || range.count % 3 ||
                     range.first > scene.vertices.size() ||
@@ -1816,10 +1876,13 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     if (depthEffects)
         i.graphicsStatus.depthDraws = drawDepth(i.sceneDepth->map,
             viewProjection(camera, aspect, DepthOrder::forward), frustum, false);
+    // A caster outside the camera view can still shade a visible surface.
     if (shadow)
         i.graphicsStatus.shadowDraws =
             drawDepth(i.shadows->map, shadow->vp, frustumPlanes(shadow->vp), true);
 
+    // SDL_EndGPURenderPass resolves MSAA samples into i.color. With MSAA off
+    // we draw there directly. Either way the next pass reads one value per pixel.
     SDL_GPUColorTargetInfo color{};
     color.texture = i.sceneSamples ? i.sceneSamples : i.color;
     color.clear_color = {.66F, .82F, .83F, 1};
@@ -1868,6 +1931,9 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             if (v.hazeDensity > 0.F && std::isfinite(v.hazeDensity) && finite(v.hazeColor))
                 fragment.haze = {v.hazeColor.x, v.hazeColor.y, v.hazeColor.z, v.hazeDensity};
             std::size_t activeLights = 0;
+            // Pack valid lamps contiguously. scene.frag loops to surfaceParams.z
+            // per fragment and skips the outdoor loop entirely unless at least
+            // one lamp can light surfaces outside the volume.
             for (const auto &light : v.lights) {
                 if (!(light.radius > 0.F) || !std::isfinite(light.radius) ||
                     !finite(light.position) || !finite(light.color))
@@ -1924,6 +1990,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     uniform.vp = worldVP;
     uniform.params[0] = 0;
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
+    // Streamed columns and patches share the 20-byte layout. Switch back
+    // to 40-byte DrawVertex before set_world geometry and dynamic draws.
     SDL_BindGPUGraphicsPipeline(pass, shadow ? i.shadows->packed.get() : i.terrainPipeline);
     i.bind_atlas(pass, shadow.has_value());
     if (terrainLayer) {
@@ -1959,6 +2027,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     if (!foreground.empty()) {
         setDepthRange(.51F, 1.F);
         uniform.vp = ortho(float(sw), float(sh));
+        // Callers supply 0 at the front and 1 at the back. Convert to
+        // reversed Z before the viewport puts the model above the world.
         uniform.vp[10] = -1.F;
         uniform.vp[14] = 1.F;
         uniform.params[0] = 1;
@@ -1969,6 +2039,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(foreground.size()), 1, Uint32(foregroundStart), 0);
     }
     SDL_EndGPURenderPass(pass);
+    // Each composite updates i.color. Distance blur therefore sees bloom,
+    // while outlines stay sharp. Both blur controls share one filter run.
     if (profile.bloom > 0.F) {
         i.run_filter(cmd, true);
         i.filter_pass(cmd, i.color, i.filters->half.get(), i.filters->bloom.get(),
@@ -1986,24 +2058,37 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         }
     }
     if (profile.outlines > 0.F) {
+        // Op 4 reads only depth. Fill image slot 0 with a valid texture
+        // that cannot alias the color attachment being written.
         i.filter_pass(cmd, i.color, i.fontCoverage, i.sceneDepth->composite.get(),
                       {4, profile.outlines, 0, camera.far_distance}, true,
                       i.sceneDepth->map.texture.get(), i.sceneDepth->nearest.get());
     }
-    if (ui.backdrop && ui.backdrop<=i.backdrops.size() && sw && sh) {
-        const auto &bg=i.backdrops[ui.backdrop-1];
-        if (bg.texture) {
-            SDL_GPUBlitInfo b{};
-            b.source.texture=bg.texture;
-            b.source.w=std::min(bg.w,std::max(1U,bg.h*sw/sh));
-            b.source.h=std::min(bg.h,std::max(1U,bg.w*sh/sw));
-            b.source.x=(bg.w-b.source.w)/2; b.source.y=(bg.h-b.source.h)/2;
-            b.destination.texture=i.color; b.destination.w=sw; b.destination.h=sh;
-            b.load_op=SDL_GPU_LOADOP_DONT_CARE;
-            b.filter=SDL_GPU_FILTER_LINEAR;
-            SDL_BlitGPUTexture(cmd,&b);
-        }
-    }
+    const auto blit_image = [&](unsigned slot, Uint32 x, Uint32 y, Uint32 w, Uint32 h,
+                                SDL_GPULoadOp load) {
+        if (!slot || slot > i.backdrops.size() || !w || !h || x >= sw || y >= sh || w > sw - x ||
+            h > sh - y)
+            return;
+        const auto &bg = i.backdrops[slot - 1];
+        if (!bg.texture)
+            return;
+        SDL_GPUBlitInfo b{};
+        b.source.texture = bg.texture;
+        b.source.w = Uint32(std::clamp<Uint64>(Uint64(bg.h) * w / h, 1, bg.w));
+        b.source.h = Uint32(std::clamp<Uint64>(Uint64(bg.w) * h / w, 1, bg.h));
+        b.source.x = (bg.w - b.source.w) / 2;
+        b.source.y = (bg.h - b.source.h) / 2;
+        b.destination.texture = i.color;
+        b.destination.x = x;
+        b.destination.y = y;
+        b.destination.w = w;
+        b.destination.h = h;
+        b.load_op = load;
+        b.filter = SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(cmd, &b);
+    };
+    if (hasBackdrop)
+        blit_image(ui.backdrop, 0, 0, sw, sh, SDL_GPU_LOADOP_DONT_CARE);
     if (blurUi) {
         i.run_filter(cmd, false);
         i.filter_pass(cmd, i.color, i.filters->half.get(), i.filters->soft.get(),
@@ -2028,7 +2113,12 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
                               Uint32(uiStart), 0);
         SDL_EndGPURenderPass(pass);
     }
+    for (const auto &image : ui.images)
+        blit_image(image.slot, Uint32(image.x), Uint32(image.y), Uint32(image.w), Uint32(image.h),
+                   SDL_GPU_LOADOP_LOAD);
     if (swap) {
+        // Keep the completed frame in i.color for capture. Only the window
+        // path needs this last copy into the image SDL will present.
         SDL_GPUBlitInfo blit{};
         blit.source.texture = i.color;
         blit.source.w = sw;
@@ -2064,6 +2154,9 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     }
 }
 void Renderer::capture(const std::filesystem::path &file) {
+    // This is a synchronous readback. The fence makes the copy visible
+    // before the CPU reads it. The surface borrows those mapped bytes
+    // through SDL_SaveBMP, so destroy it before unmapping.
     auto &i = *impl_;
     const Uint32 size = Uint32(i.w * i.h * 4);
     SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, size, 0};

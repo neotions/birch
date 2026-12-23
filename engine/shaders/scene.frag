@@ -1,4 +1,6 @@
 #version 450
+// CMake builds the base, atmosphere and sun-shadow variants from this file.
+// Follow a fragment from main() below. Its inputs come from scene.vert.
 layout(location=0) in vec4 vColor;
 layout(location=1) in vec3 vWorld;
 layout(location=2) in float vDistance;
@@ -19,6 +21,9 @@ layout(set=2,binding=2) uniform sampler2DShadow shadowDepth;
 #ifdef BIRCH_WEBGL
 uniform vec4 atSun, atHorizon, atZenith, atKey, atAmbient;
 #else
+// Match SceneFragmentUniforms in render.cpp. surfaceParams packs the water
+// switch, seconds, active lamp count and sky falloff. graphicsEffects packs
+// banding, shadow strength, sun selection and the world-space lamp flag.
 layout(set=3,binding=0) uniform Atmosphere {
     vec4 atSun, atHorizon, atZenith, atKey, atAmbient;
     vec4 volumeMin, volumeMax, lightPosition[8], lightColor[8];
@@ -68,6 +73,8 @@ const vec3 sunDirection = vec3(-0.431, 0.861, -0.267);
 float directVisibility(vec3 normal, vec3 sunDirection) {
     float light = max(0.0, dot(normal, sunDirection));
     if (light <= 0.0) return 1.0;
+    // The sun projection is orthographic (w = 1). Offset the receiver
+    // along its normal to reduce self-shadowing and fade at the map edges.
     vec3 ndc = (shadowVP * vec4(vWorld + normal * 0.04, 1.0)).xyz;
     float edge = max(abs(ndc.x), abs(ndc.y));
     if (edge >= 1.0 || ndc.z <= 0.0 || ndc.z >= 1.0) return 1.0;
@@ -76,6 +83,8 @@ float directVisibility(vec3 normal, vec3 sunDirection) {
     vec2 uv = ndc.xy * vec2(0.5, -0.5) + 0.5;
     vec2 stepSize = 0.85 / vec2(textureSize(shadowDepth, 0));
     float z = ndc.z - (0.00025 + 0.00060 * (1.0 - light));
+    // Each comparison returns 1 for a lit sample. Averaging nine tests
+    // softens the shadow boundary without averaging unrelated depths.
     float visibility = 0.0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
@@ -339,6 +348,9 @@ void main() {
         // World-aligned projection: one tile per one-third-metre terrain cell.
         // The sampler wraps UVs directly, preserving derivatives across tile seams.
         vec2 uv = (abs(n.y) > .5 ? vWorld.xz : abs(n.x) > .5 ? vWorld.zy : vWorld.xy) * 3.0;
+        // The sRGB sampler returns linear RGB. Convert to the vertex tint's
+        // space before mixing. The packed normal length carries occlusion,
+        // and tile alpha controls how much of the underlying tint survives.
         vec4 texel = texture(voxelTiles, vec3(uv, float(vVoxelLayer)));
         vec3 srgb = mix(texel.rgb * 12.92, 1.055 * pow(max(texel.rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,
                         greaterThan(texel.rgb, vec3(.0031308)));
@@ -395,6 +407,8 @@ void main() {
         }
     }
     if (!interior && graphicsEffects.w > 0.0) {
+        // Outside the volume, only lamps marked worldSpace contribute.
+        // The .w flag is independent of the RGB intensity.
         vec3 extra = vec3(0.0);
         for (int i = 0; i < int(surfaceParams.z); ++i)
             if (lightColor[i].w > 0.0)

@@ -31,6 +31,8 @@ void append_column_section(Backend &gpu, Payload &staged, std::span<const DrawVe
         !std::isfinite(halfSize) || halfSize <= 0.F)
         throw std::invalid_argument("invalid streamed terrain section");
     const auto count = static_cast<Uint32>(vertices.size());
+    // Each section belongs to one pass. Its first vertex classifies the
+    // entire range, so the mesh builder must split water from opaque faces.
     auto &ranges = vertices.front().color.a < 1.F ? staged.translucent : staged.ranges;
     ranges.push_back({staged.uploaded, count, center, halfSize});
     try {
@@ -70,6 +72,8 @@ void Renderer::publish_terrain_column(ColumnCoord key) {
     auto &column = layer.columns.at(key);
     if (column.published || column.uploaded != column.vertexCount)
         throw std::logic_error("streamed terrain column has invalid publication state");
+    // uploaded counts vertices submitted to the queue. Later draws see
+    // those copies in order, so publication needs no CPU wait for completion.
     column.published = true;
     layer.publishedVertices += column.vertexCount;
 }

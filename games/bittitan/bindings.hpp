@@ -9,7 +9,7 @@ inline constexpr std::array pilotSlotKeys{
     SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3,     SDL_SCANCODE_4,
     SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_7,     SDL_SCANCODE_8,
     SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_MINUS, SDL_SCANCODE_EQUALS,
-    SDL_SCANCODE_LEFTBRACKET};
+    SDL_SCANCODE_LEFTBRACKET, SDL_SCANCODE_RIGHTBRACKET};
 
 class KeyBindings {
     static constexpr int previousSize = 19;
@@ -17,7 +17,9 @@ class KeyBindings {
     static constexpr int heavySize = airspaceSize + 2;
     static constexpr int pistolSize = heavySize + 1;
     static constexpr int meleeSize = pistolSize + 3;
-    static constexpr int size = meleeSize + 1;
+    static constexpr int compactSize = meleeSize + 1;
+    static constexpr int shotgunSize = compactSize + 1;
+    static constexpr int size = shotgunSize + 1;
     using Map = birch::InputActions<SDL_Scancode, size>;
     using Action = Map::Action;
     Map bindings{std::array{Action{"Forward / throttle", SDL_SCANCODE_W},
@@ -51,8 +53,11 @@ class KeyBindings {
                             Action{"Slot 11 / Light AR", SDL_SCANCODE_MINUS},
                             Action{"Slot 12 / Side Winder", SDL_SCANCODE_EQUALS},
                             Action{"Melee", SDL_SCANCODE_B},
-                            Action{"Slot 13 / XM64 Compact", SDL_SCANCODE_LEFTBRACKET}}};
-    int focus{};
+                            Action{"Slot 13 / XM64 Compact", SDL_SCANCODE_LEFTBRACKET},
+                            Action{"Slot 14 / Model 2097", SDL_SCANCODE_RIGHTBRACKET},
+                            Action{"Smoke grenade", SDL_SCANCODE_H}}};
+    int group{}, rail{}, row{};
+    bool inRail{};
     bool listening{};
     SDL_Scancode conflict{};
     std::string hint;
@@ -97,7 +102,8 @@ class KeyBindings {
             // Keep the player's pre-airspace bindings, including old actions rebound
             // to a new default. Give the new action an unused key in that case.
             if (data.empty() && (i == previousSize || i == airspaceSize || i == heavySize ||
-                                 i == pistolSize || i == pistolSize + 1 || i == meleeSize)) {
+                                 i == pistolSize || i == pistolSize + 1 || i == meleeSize ||
+                                 i == compactSize || i == shotgunSize)) {
                 for (int j = i; j < size; ++j) {
                     const auto used = [&](SDL_Scancode key) {
                         return std::find(keys.begin(), keys.begin() + j, key) != keys.begin() + j;
@@ -149,6 +155,7 @@ class KeyBindings {
         prompts.flare = prompts.slots[4];
         prompts.camera = label(SDL_SCANCODE_V);
         prompts.retry = prompts.grenade = label(SDL_SCANCODE_G);
+        prompts.smoke = label(SDL_SCANCODE_H);
         prompts.run = label(SDL_SCANCODE_LSHIFT);
         prompts.deploy = label(SDL_SCANCODE_TAB);
         prompts.left = label(SDL_SCANCODE_A);
@@ -164,86 +171,11 @@ class KeyBindings {
     }
     void open() {
         active = true;
-        focus = 0;
+        group = rail = row = 0;
+        inRail = false;
         cancel();
     }
-    void event(const SDL_Event &e, birch::Renderer &r, std::string &saved) {
-        namespace ui = birch::app;
-        const auto key =
-            e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat ? e.key.scancode : SDL_SCANCODE_UNKNOWN;
-        const bool click =
-            e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT;
-        const bool enter = key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER;
-        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-            cancel();
-            return;
-        }
-        if (listening) {
-            if (key == SDL_SCANCODE_ESCAPE || click) {
-                cancel();
-                return;
-            }
-            if (!key)
-                return;
-            if (conflict) {
-                if (!enter) {
-                    cancel();
-                    return;
-                }
-                bindings.bind(focus, conflict, true);
-            } else if (!valid(key)) {
-                hint = "Reserved key. Try another or press Esc.";
-                return;
-            } else if (!bindings.bind(focus, key)) {
-                conflict = key;
-                hint = "Swap with " + std::string(bindings.label(*bindings.find(key))) +
-                       "? Enter / Esc";
-                return;
-            }
-            store(saved);
-            cancel();
-            return;
-        }
-        if (key == SDL_SCANCODE_ESCAPE) {
-            active = false;
-            return;
-        }
-        if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_TAB)
-            focus = (focus + size + 2 + (key == SDL_SCANCODE_UP ? -1 : 1)) % (size + 2);
-        if (click) {
-            auto hit = ui::menu_hit(ui::menu_layout(r, size + 2, 29.F), r, e.button.x, e.button.y);
-            if (hit < 0)
-                return;
-            focus = hit;
-        }
-        if (!click && !enter)
-            return;
-        if (focus == size + 1)
-            active = false;
-        else if (focus == size) {
-            bindings.reset();
-            saved.clear();
-            hint = "Default bindings restored.";
-        } else {
-            listening = true;
-            hint = "Press a key to bind it. Esc cancels.";
-        }
-    }
-    void draw(birch::DrawList &ui, const birch::Renderer &r) const {
-        namespace menu = birch::app;
-        const auto panel = menu::menu_layout(r, size + 2, 29.F);
-        menu::menu_panel(ui, panel, "Key bindings",
-                         "Pilot / Titan       Select an action to rebind it");
-        for (int i = 0; i < size; ++i)
-            menu::menu_row(ui, panel, i, bindings.label(i), {},
-                           listening && i == focus ? "Press a key"
-                                                   : SDL_GetScancodeName(bindings.keys()[i]),
-                           {}, i == focus);
-        menu::menu_row(ui, panel, size, "Restore default bindings", {}, {}, {}, focus == size);
-        menu::menu_row(ui, panel, size + 1, "Back", "Esc", {}, {}, focus == size + 1);
-        menu::menu_text(ui, panel, 18, panel.header + panel.rows * panel.step + 6,
-                        hint.empty() ? "Enter changes a key. Conflicts offer a swap." : hint, 1.32F,
-                        menu::menuMuted);
-    }
+    void event(const SDL_Event &e, birch::Renderer &r, std::string &saved);
+    void draw(birch::DrawList &ui, const birch::Renderer &r) const;
 };
 } // namespace bittitan

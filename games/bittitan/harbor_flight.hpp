@@ -96,7 +96,8 @@ inline bool clear_circle(const Arena &arena, Vec3 center, float altitude) {
     for (int i = 1; i <= segments; ++i) {
         const float a = 4.F * halfPi * float(i) / segments;
         const auto to = center + Vec3{std::cos(a), 0, std::sin(a)} * orbitRadius;
-        if (!Arena::in_bounds(to, 16.F) || arena.physics().sweep_sphere(from, to, 16.F))
+        if (!(arena.fissure() ? arena.inside(to, 16.F) : Arena::in_bounds(to, 16.F)) ||
+            arena.physics().sweep_sphere(from, to, 16.F))
             return false;
         from = to;
     }
@@ -120,7 +121,9 @@ inline void orbit_input(Player &p, const Input &in, const Arena &arena) {
     }
     if (!in.orbit || manual || p.orbitBlocked)
         return;
-    const auto center = arena.roam() ? Vec3{} : district(p.flight.position);
+    const auto center = arena.fissure() ? fissure::orbitCenter
+                        : arena.roam()  ? Vec3{}
+                                        : district(p.flight.position);
     if (p.flight.grounded || !clear_circle(arena, center, p.flight.position.y)) {
         p.orbitBlocked = 90;
         return;

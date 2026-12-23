@@ -12,8 +12,7 @@ std::string_view map_title(std::string_view name) {
 }
 
 void map_background(DrawList &d, const birch::Renderer &r, std::string_view name) {
-    const auto view = std::ranges::find(mapViews, name, &MapView::name);
-    d.backdrop = view == mapViews.end() ? 0 : unsigned(view - mapViews.begin()) + 1;
+    d.backdrop = map_image(name);
     if (!d.backdrop)
         d.rect(0, 0, float(r.width()), float(r.height()), midnight);
 }
@@ -255,6 +254,9 @@ bool opening_camera(const DominationMatch &m, birch::CameraView &camera) {
     if (m.station()) {
         camera.eye = {-32.F + 18 * t, 14.F - 12 * t, -15.F + 3 * t};
         camera.target = {7, 8, 2};
+    } else if (m.map == DominationMatch::Map::fissure) {
+        camera.eye = {-38.F + 84 * t, 132.F - 40 * t, 284.F - 105 * t};
+        camera.target = {0.F, 102.F, -36.F};
     } else if (m.map == DominationMatch::Map::eden) {
         camera.eye = {-258.F + 127 * t, 96.F - 68 * t, 71.F - 117 * t};
         camera.target = {0, 18, 0};

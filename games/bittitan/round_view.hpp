@@ -4,15 +4,28 @@
 namespace bittitan {
 struct MapView {
     std::string_view name, title, image;
+    HarborTime time = HarborTime::day;
 };
 inline constexpr std::array mapViews{
-    MapView{"Downtown", "Downtown", "map-downtown.png"},
+    MapView{"Downtown", "Downtown", "map-downtown.png", HarborTime::night},
     MapView{"Cinder Basin", "Cinder Basin", "map-basin.png"},
     MapView{"New Eden", "New Eden - Noctis Labyrinthus - Mars", "map-eden.png"},
     MapView{"Firing Range", "Firing Range", "map-range.png"},
     MapView{"Pilot's Gauntlet", "Pilot's Gauntlet", "map-gauntlet.png"},
-    MapView{"Heavenfall", "Heavenfall - Orbital Transit", "map-heavenfall.png"}};
+    MapView{"Heavenfall", "Heavenfall - Orbital Transit", "map-heavenfall.png"},
+    MapView{"Fissure", "Fissure - Cordillera Darwin - Chile", "map-fissure.png"},
+    // Lighting variants for map selection. Loading and results use
+    // the first matching name to keep their original artwork.
+    MapView{"Downtown", "Downtown", "map-downtown-day.png"},
+    MapView{"New Eden", "New Eden", "map-eden-night.png", HarborTime::night}};
 static_assert(mapViews.size() <= birch::Renderer::backdropSlots);
+
+inline unsigned map_image(std::string_view name, std::optional<HarborTime> time = {}) {
+    const auto view = std::ranges::find_if(mapViews, [&](const MapView &v) {
+        return v.name == name && (!time || v.time == *time);
+    });
+    return view == mapViews.end() ? 0 : unsigned(view - mapViews.begin()) + 1;
+}
 
 struct RoundPanel {
     const DominationMatch &match;

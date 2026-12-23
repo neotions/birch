@@ -22,6 +22,7 @@ struct ControlReplay {
     static void sendButton(Uint8 button, bool down);
     static void tap(Key k);
     static void expect(bool ok, const char *why);
+    void point(float px, float py, bool click, Uint8 clicks = 1);
     void tick();
     void deploy(Key k);
     void snap(const std::string &name);

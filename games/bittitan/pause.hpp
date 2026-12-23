@@ -5,13 +5,14 @@
 #include "birch/path.hpp"
 #include "game.hpp"
 #include "loadout.hpp"
+#include "menu_sheet.hpp"
 #include "sound.hpp"
 #include "start_menu.hpp"
 #include <chrono>
 #include <fstream>
 namespace bittitan {
 namespace stock = birch::app;
-enum class Screen { play, pause, settings, deploy, lobby, timeOfDay, loadout, titan };
+enum class Screen { play, pause, settings, deploy, lobby, timeOfDay, loadout, titan, spawn };
 inline stock::WorldPreferences defaults() {
     stock::WorldPreferences p;
     p.settings.window = {1280, 720};
@@ -42,12 +43,12 @@ class PauseMenu {
         std::string_view label;
     };
     static constexpr std::array<PauseRow, 8> pauseRows{{
-        {SoloAction::resume, "Resume current run"},
+        {SoloAction::resume, "Resume"},
         {SoloAction::settings, "Settings"},
         {SoloAction::gauntlet, "Pilot's Gauntlet"},
         {SoloAction::multiplayer, "Multiplayer"},
         {SoloAction::explore, "City Roam"},
-        {SoloAction::domination, "Domination   /   Play vs AI"},
+        {SoloAction::domination, "Play vs AI"},
         {SoloAction::range, "Firing Range"},
         {SoloAction::quit, "Quit Bit Titans"},
     }};
@@ -55,26 +56,21 @@ class PauseMenu {
     int startFocus{};
     static constexpr std::array<std::string_view, 6> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit Bit Titans"};
-    static constexpr std::array<std::string_view, 9> lobbyLabels{"City Roam   /   Discord",
-                                                                 "Pilot name",
-                                                                 "Join from clipboard",
-                                                                 "Host on this PC",
-                                                                 "Host on LAN",
-                                                                 "Domination   /   Discord",
-                                                                 "Domination   /   Play vs AI",
-                                                                 "New Eden 24/7   /   Discord",
-                                                                 "Back"};
-    static constexpr std::array<std::string_view, 8> timeLabels{
-        "Downtown   /   Day",
-        "Downtown   /   Night",
-        "Downtown   /   Cycle",
-        "New Eden   /   Day",
-        "New Eden   /   Night",
-        "New Eden   /   Cycle",
-        "Heavenfall   /   8v8 Team Deathmatch",
-        "Back"};
-    static constexpr std::array<std::string_view, 5> mapLabels{"Random", "Downtown", "Cinder Basin",
-                                                               "New Eden", "Back"};
+    static constexpr std::array<std::string_view, 9> lobbyLabels{
+        "City Roam",       "Pilot name",    "Join from clipboard",
+        "Host on this PC", "Host on LAN",   "Domination",
+        "Play vs AI",      "New Eden 24/7", "Back"};
+    static constexpr std::array<std::string_view, 3> times{"Day", "Night", "Cycle"};
+    static constexpr int hostRows = 2 * int(times.size()) + 2;
+    static constexpr std::array startingMaps{
+        DominationMatch::Map::downtown, DominationMatch::Map::mountain, DominationMatch::Map::eden,
+        DominationMatch::Map::fissure};
+    static constexpr int mapRows = int(startingMaps.size()) + 2;
+    bool actionFocus{};
+    int lastMapRow{};
+    void draw_map_picker(birch::DrawList &ui, const birch::Renderer &r, const Prompts &keys) const;
+    void draw_pages(birch::DrawList &ui, const birch::Renderer &r, const Game &game,
+                    const Prompts &keys) const;
     Screen hostOrigin{Screen::pause};
     int hostRow{};
     bool shared_host_menu() const {
@@ -87,6 +83,7 @@ class PauseMenu {
         focus = downtown ? 0
                          : static_cast<int>(launchTime) +
                                (launchMap == DominationMatch::Map::eden ? 3 : 0);
+        lastMapRow=focus;
     }
     void back_from_time() {
         open(hostOrigin);
@@ -275,6 +272,13 @@ class PauseMenu {
     bool downtown{}, edenPlaylist{}, locked{};
     std::optional<DominationMatch::Map> launchMap;
     int preview{-1}, submit{-1}, titanPoints{};
+    int spawnChoice{-1};
+    bool switchTeam{};
+    void spawn_event(const SDL_Event &event, birch::Renderer &r, const Game &game);
+    birch::ShadowCasterRange spawn_view(birch::CameraView &camera, birch::DrawList &scene,
+                                       birch::DrawList &alpha, birch::DrawList &ui,
+                                       birch::DrawList &gun, const birch::Renderer &r,
+                                       const Game &game, float subTick = 0) const;
     LoadoutMenu loadout;
     birch::identity::ServerStatus downtownServer, edenServer;
     static constexpr auto vehicles = TitanClass::vehicles;
@@ -303,6 +307,8 @@ class PauseMenu {
         return starting && !online && panel();
     }
     bool panel() const {
+        if (page == Screen::spawn)
+            return true;
         return page == Screen::loadout || page == Screen::titan || page == Screen::pause ||
                page == Screen::lobby || page == Screen::settings || page == Screen::timeOfDay;
     }
@@ -310,20 +316,23 @@ class PauseMenu {
         if (page == Screen::titan)
             return cancelTitan + 1;
         if (page == Screen::timeOfDay)
-            return downtown ? int(mapLabels.size()) : int(timeLabels.size()) - !shared_host_menu();
+            return downtown ? mapRows : hostRows - !shared_host_menu();
         if (page == Screen::lobby)
             return static_cast<int>(lobbyLabels.size());
         if (at_start())
             return static_cast<int>(StartMenu::rows.size());
-        return online ? static_cast<int>(onlineLabels.size()) - (hosting ? 0 : 1)
+        return online ? static_cast<int>(onlineLabels.size()) - (hosting ? 0 : 1) + int(downtown)
                       : static_cast<int>(pauseRows.size());
     }
     void open(Screen screen) {
+        spawnChoice = -1;
+        switchTeam = false;
         if (at_start() && screen != Screen::pause)
             startFocus = focus;
         // An online session can return to the title without ever starting a solo run.
         if (!online && screen == Screen::play)
             starting = false;
+        actionFocus = false;
         page = screen;
         focus = at_start() ? startFocus : 0;
         editor = {};
@@ -370,11 +379,16 @@ class PauseMenu {
             bindings.open();
             return;
         }
-        auto menu = stock::menu_layout(r, row_count(), 45.F);
         Vec3 pixel{};
         if (click || motion)
             pixel = stock::drawable_pointer(r, motion ? e.motion.x : e.button.x,
                                             motion ? e.motion.y : e.button.y);
+        if (click && (editingName || editingIp)) {
+            const MenuSheet sheet(r, row_count());
+            enter = sheet.action_hit(pixel.x, pixel.y);
+            if (sheet.hit(pixel.x, pixel.y) == row_count() - 1)
+                k = SDL_SCANCODE_ESCAPE;
+        }
         if (editingName) {
             if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
                 for (char c : std::string_view(e.text.text))
@@ -443,20 +457,42 @@ class PauseMenu {
                 enter = true;
             }
         }
-        if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB)
-            focus =
-                (focus + total +
-                 ((k == SDL_SCANCODE_UP || (k == SDL_SCANCODE_TAB && (e.key.mod & SDL_KMOD_SHIFT)))
-                      ? -1
-                      : 1)) %
-                total;
+        if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB) {
+            const bool previous =
+                k == SDL_SCANCODE_UP || (k == SDL_SCANCODE_TAB && (e.key.mod & SDL_KMOD_SHIFT));
+            focus = (focus + total + (previous ? -1 : 1)) % total;
+            actionFocus = false;
+            message.clear();
+        }
+        if (!at_start() && page != Screen::titan &&
+            (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT))
+            actionFocus = k == SDL_SCANCODE_RIGHT;
         if (click || motion) {
-            int hit = page == Screen::titan ? card_hit(r, pixel, cancelTitan)
-                      : at_start()          ? StartMenu(r).hit(pixel.x, pixel.y)
-                                            : menu.hit(pixel.x, pixel.y);
-            if (hit < 0)
-                return;
-            focus = hit;
+            const MenuSheet sheet(r, total);
+            const bool picker = page == Screen::timeOfDay;
+            const MapPickerLayout layout(r, total);
+            const bool onAction =
+                picker ? layout.action_hit(pixel.x, pixel.y) : sheet.action_hit(pixel.x, pixel.y);
+            if (!at_start() && page != Screen::titan && onAction) {
+                actionFocus = true;
+            } else {
+                const int hit = page == Screen::titan ? card_hit(r, pixel, cancelTitan)
+                                : at_start()          ? StartMenu(r).hit(pixel.x, pixel.y)
+                                : picker              ? layout.hit(pixel.x, pixel.y)
+                                                      : sheet.hit(pixel.x, pixel.y);
+                if (hit < 0)
+                    return;
+                if (hit != focus)
+                    message.clear();
+                actionFocus = false;
+                focus = hit;
+            }
+        }
+        if (page == Screen::timeOfDay) {
+            if (actionFocus)
+                focus = lastMapRow;
+            if (focus != total - 1)
+                lastMapRow = focus;
         }
         if (page == Screen::titan) {
             if (enter || click) {
@@ -471,12 +507,12 @@ class PauseMenu {
         if (!click && !enter)
             return;
         if (page == Screen::timeOfDay) {
-            if (downtown && focus < int(mapLabels.size()) - 1) {
+            if (downtown && focus < mapRows - 1) {
                 launchMap.reset();
                 if (focus)
-                    launchMap = static_cast<DominationMatch::Map>(focus - 1);
+                    launchMap = startingMaps[focus - 1];
                 request = Request::host;
-            } else if (shared_host_menu() && focus == int(timeLabels.size()) - 2) {
+            } else if (shared_host_menu() && focus == hostRows - 2) {
                 launchMap = DominationMatch::Map::heavenfall;
                 downtown = true;
                 request = Request::host;
@@ -533,9 +569,16 @@ class PauseMenu {
                 edit_loadout(match);
             else if (focus == 2)
                 open(Screen::deploy);
-            else if (focus == 3)
+            else if (downtown && focus == 3) {
+                if (!match.live() || !match.roster[match.local].ready)
+                    feedback("Choose a loadout before switching teams.");
+                else if (!match.opposite_seat(match.local))
+                    feedback("The other team is full.");
+                else
+                    switchTeam = true;
+            } else if (focus == 3 + int(downtown))
                 request = Request::leave;
-            else if (focus == 4 && hosting)
+            else if (focus == 4 + int(downtown) && hosting)
                 request = Request::copy;
             else
                 quit = true;
@@ -599,7 +642,10 @@ class PauseMenu {
             loadout.draw(ui, r, game, keys);
             return;
         }
-        auto menu = stock::menu_layout(r, row_count(), 45.F);
+        if (page == Screen::timeOfDay) {
+            draw_map_picker(ui, r, keys);
+            return;
+        }
         ui.rect(0, 0, static_cast<float>(r.width()), static_cast<float>(r.height()),
                 {.04F, .06F, .08F, .63F});
         if (page == Screen::settings) {
@@ -610,96 +656,7 @@ class PauseMenu {
                                      trace.is_open(), markers, true, true, "Mouse buttons");
             return;
         }
-        if (page == Screen::timeOfDay) {
-            stock::menu_panel(ui, menu,
-                              downtown             ? "Domination"
-                              : shared_host_menu() ? "Host a game"
-                                                   : "City Roam",
-                              downtown             ? "Choose the first map"
-                              : shared_host_menu() ? "City Roam or Team Deathmatch"
-                                                   : "Choose a map and time of day");
-            for (int i = 0; i < menu.rows; ++i) {
-                const auto label = downtown             ? mapLabels[i]
-                                   : i == menu.rows - 1 ? timeLabels.back()
-                                                        : timeLabels[i];
-                stock::menu_row(ui, menu, i, label, {}, !downtown && i % 3 == 2 ? "14 minutes" : "",
-                                {}, focus == i);
-            }
-            return;
-        }
-        if (page == Screen::titan) {
-            const bool ready = titanPoints == DominationMatch::cost;
-            stock::menu_panel(ui, menu, ready ? "Titan ready" : "Titan",
-                              std::to_string(titanPoints) + " / 20" +
-                                  (ready ? "    /    Choose your deployment" : ""));
-            for (int i = 0; i < cancelTitan; ++i)
-                stock::menu_row(ui, menu, i, TitanClass{vehicles[i]}.kit().name, {},
-                                !ready ? ""
-                                : vehicles[i] == Chassis::goliath
-                                    ? (locked ? "In service" : "Auto orbit")
-                                : vehicles[i] == Chassis::aircraft ? "Air launch"
-                                                                   : "Target drop",
-                                {}, focus == i);
-            stock::menu_row(ui, menu, cancelTitan, "Cancel", {}, "", {}, focus == cancelTitan);
-            return;
-        }
-        const bool lobby = page == Screen::lobby;
-        stock::menu_panel(ui, menu,
-                          lobby    ? "Multiplayer"
-                          : online ? (game.match().station() ? "Heavenfall"
-                                      : edenPlaylist         ? "New Eden 24/7"
-                                      : downtown             ? "Domination"
-                                                             : "City Roam")
-                                   : "Bit Titans",
-                          lobby    ? "City Roam   /   5 players     -     Domination   /   12 vs 12"
-                          : online ? "Multiplayer   /   The world keeps running"
-                                   : BIRCH_HUD_VERSION);
-        for (int i = 0; i < menu.rows; ++i) {
-            auto label = lobby    ? lobbyLabels[i]
-                         : online ? onlineLabels[!hosting && i == 4 ? 5 : i]
-                                  : pauseRows[i].label;
-            if (online && downtown && i == 2)
-                label = "Edit loadout";
-            if (online && hosting && i == 3)
-                label = "End world for everyone";
-            std::string v;
-            if (!lobby && i == 1)
-                v = "K   Key bindings";
-            if (lobby && i == 0) {
-                using State = birch::identity::ServerStatus::State;
-                if (server.version_mismatch())
-                    v = "Update required   " + server.version;
-                else if (server.state == State::online)
-                    v = server.map + "   " + std::to_string(server.players) + " / " + std::to_string(server.capacity) +
-                        " online";
-                else
-                    v = server.state == State::checking ? "Checking..." : "Offline";
-            }
-            if (lobby && (i == 5 || i == 7)) {
-                const auto &state = i == 7 ? edenServer : downtownServer;
-                using State = birch::identity::ServerStatus::State;
-                v = state.state == State::online
-                        ? std::to_string(state.players) + " / " +
-                              std::to_string(DominationMatch::seats) + " online"
-                    : state.version_mismatch()   ? "Update required"
-                    : state.state == State::checking ? "Checking..."
-                                                     : "Offline";
-            }
-            if (lobby && i == 1)
-                v = editingName ? draft + "_" : pilotName;
-            if (lobby && editingIp && i == 4)
-                v = address + "_";
-            stock::menu_row(ui, menu, i, label, {}, v, {}, focus == i);
-        }
-        const std::string_view feedback = !message.empty() ? message
-                                          : lobby          ? server.endpoint
-                                                           : editor.message;
-        if (!feedback.empty())
-            stock::menu_text(ui, menu, 18, menu.header + menu.rows * menu.step + 4, feedback,
-                             std::min(1.28F, (menu.width() - 36 * menu.scale) /
-                                                 std::max(1.F, ui.text_width(std::string(feedback),
-                                                                             menu.scale))),
-                             stock::menuMuted);
+        draw_pages(ui, r, game, keys);
     }
 };
 inline void apply_view_settings(Game &game, Sound &sound, const stock::WorldPreferences &p) {

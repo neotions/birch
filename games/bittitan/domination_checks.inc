@@ -1,3 +1,106 @@
+void check_pilot_pads(Game &game) {
+    const auto &m = game.match_;
+    for (int id : {1, 2}) {
+        for (int location = 0; location < Match::flagCount; ++location) {
+            const auto pad = game.pilot_pad(id, location);
+            Player pilot{};
+            pilot.chassis = Chassis::pilot;
+            pilot.armor = 100;
+            pilot.feet = pad.value_or(Vec3{});
+            if (!pad || !game.in_capture_ring(pilot, location))
+                throw std::runtime_error(std::string(Match::map_name(m.map)) +
+                                         " invalid pilot spawn at " + char('A' + location));
+        }
+    }
+    std::cout << "PASS both teams have pilot pads on all five capture floors in "
+              << Match::map_name(m.map) << '\n';
+}
+
+void check_spawn_selection(Game &sim) {
+    const auto check = [](bool ok, const char *what) {
+        if (!ok)
+            throw std::runtime_error(what);
+    };
+    sim.start_match();
+    auto &m = sim.match_;
+    m.stage = Match::Stage::live;
+    auto &flag = m.flags[3];
+    for (int side : {0, 1}) {
+        for (int owner : {-1, 0, 1})
+            for (int lead : {-1, 0, 1}) {
+                flag = {.owner = owner, .contested = true, .airLead = lead};
+                check(m.can_spawn(side + 1, 3) == (owner == side && lead == side) &&
+                          m.can_spawn(side + 1, Match::home),
+                      "ground and air eligibility matrix");
+            }
+    }
+    flag = {.owner = 0, .progress = 200, .contested = true, .airLead = 0};
+    for (int id : {1, 3}) {
+        sim.replace_seat(id, "Pilot", Loadout{});
+        sim.squad_.at(id).player.armor = 0;
+        sim.step_control(id);
+        auto &seat = m.roster[id];
+        seat.respawn = 0;
+        seat.spawn.location = 3;
+    }
+    sim.advance_spawns();
+    auto &one = m.roster[1].spawn;
+    auto &three = m.roster[3].spawn;
+    check(one.descent && three.descent, "contested flag did not start both approaches");
+    flag.airLead = -1;
+    sim.advance_spawns();
+    check(one.location == -1 && three.location == -1 && !one.descent && !m.roster[1].respawn,
+          "air tie failed to cancel or reset timer");
+    flag.airLead = 0;
+    one.location = 3;
+    sim.advance_spawns();
+    flag.owner = -1;
+    sim.advance_spawns();
+    check(one.location == -1, "neutralization did not cancel the descent");
+    flag.owner = 0;
+    one.location = 3;
+    sim.advance_spawns();
+    check(one.descent, "blocked-pad setup");
+    // Incoming Titans cover the deck between confirmation and arrival.
+    for (int j = 0; j < 8; ++j) {
+        auto &drop = m.roster[5 + j];
+        const float angle = j * flight::halfPi * .5F;
+        drop.landing = m.flag_pos(3) + Vec3{6 * std::cos(angle), 0, 6 * std::sin(angle)};
+        drop.drop = 10;
+    }
+    one.descent = 1;
+    sim.advance_spawns();
+    check(one.pending() && one.location == -1 && !one.descent && !m.roster[1].respawn,
+          "blocked deck bypassed selection or restarted the clock");
+    for (int j = 0; j < 8; ++j)
+        m.roster[5 + j].drop = 0;
+    one.location = three.location = 3;
+    sim.advance_spawns();
+    three.feet = one.feet; // Force the same desired pad on the last tick.
+    for (int n = 0; n < Match::descentTicks; ++n)
+        sim.advance_spawns();
+    const auto &a = sim.squad_.at(1).player;
+    const auto &b = sim.squad_.at(3).player;
+    check(sim.in_capture_ring(a, 3) && sim.in_capture_ring(b, 3) &&
+              length(a.feet - b.feet) > 1.F && !one.pending() && !three.pending(),
+          "overlapping or wrong-floor Downtown D arrivals");
+    sim.replace_seat(5, "Joining");
+    auto &joining = m.roster[5];
+    joining.ready = true;
+    joining.spawn.kind = Match::Spawn::Kind::joining;
+    joining.spawn.location = Match::home;
+    sim.advance_spawns();
+    const auto bot = sim.squad_.at(5).entity;
+    m.score = {Match::target, 0};
+    m.score_tick();
+    sim.advance_spawns();
+    check(m.results() && !joining.participated && !joining.spawn.descent &&
+              joining.spawn.location == -1 && sim.squad_.at(5).entity == bot,
+          "round end handed off a pending seat");
+    std::cout << "PASS ownership, air, contest, blocked and simultaneous deck arrivals, "
+                 "round-end cancellation\n";
+}
+
 void check_pilot_timing(Arena &arena) {
     Game sim(arena);
     sim.restart(Chassis::pilot);
@@ -23,7 +126,6 @@ void check_pilot_timing(Arena &arena) {
         throw std::runtime_error("new target skipped reaction delay");
     std::cout << "PASS AI pilot reaction, burst, pause and reacquisition\n";
 
-    // At 10 m on the flat boulevard, a level throw hits the other pilot on its descent.
     if (!arena.downtown())
         return;
     const auto check = [](bool ok, const char *what) {
@@ -31,6 +133,249 @@ void check_pilot_timing(Arena &arena) {
             throw std::runtime_error(what);
     };
     constexpr float laneZ = Match::spacing;
+
+    // The center subway pillar blocks an east-west sightline at Z=0.
+    const auto subway = [&](bool hit) {
+        sim.restart(Chassis::pilot);
+        sim.match_ = {};
+        sim.spawn_actor(1, Chassis::pilot, {-3, -5.88F, 2.4F});
+        sim.spawn_actor(2, Chassis::pilot, {6, -5.88F, 2.4F});
+        sim.tick_ = 11;
+        check(sim.bot_input(1).focus, "missing clear subway contact");
+        if (hit)
+            check(bool(sim.hurt_member(sim.squad_.at(1), sim.squad_.at(2).entity, 1.F)),
+                  "missing subway hit");
+    };
+    subway(false);
+    for (int age = 1; age < 180; ++age) {
+        sim.tick_ = 11 + age;
+        sim.squad_.at(2).player.feet.z = age < 90 ? -4.F : -6.F;
+        const auto in = sim.bot_input(1);
+        check(!in.focus && !in.fire && !in.sprint && std::abs(in.yawDelta) < .01F,
+              "pilot forgot the corner or followed a hidden shooter");
+    }
+    ++sim.tick_;
+    check(sim.bot_input(1).sprint, "expired sighting still held up the objective");
+    subway(true);
+    sim.squad_.at(2).player.feet.z = -4.F;
+    ++sim.tick_;
+    check(!sim.bot_input(1).focus, "pillar failed to break lock");
+    sim.squad_.at(2).player.feet.z = 2.4F;
+    sim.tick_ = 71;
+    for (int age = 0; age < 54; ++age, ++sim.tick_) {
+        const auto in = sim.bot_input(1);
+        check(in.focus && !in.fire, "re-peek skipped close reaction time");
+    }
+    sim.spawn_actor(2, Chassis::pilot, {6, -5.88F, -4.F});
+    check(!sim.bot_input(1).focus && !sim.bots_[1].target.actor,
+          "sighting passed to a replacement pilot");
+
+    subway(true);
+    auto &defender = sim.squad_.at(1);
+    for (int t = 0; t < 75; ++t, ++sim.tick_) {
+        const auto in = sim.bot_input(1);
+        check(!in.sprint && !in.jump, "pilot rushed out of cover");
+        sim.exchange(defender);
+        sim.advance_player(in);
+        sim.exchange(defender);
+    }
+    const auto eye = defender.player.feet + Vec3{0, 1.5F, 0};
+    const auto shot = sim.squad_.at(2).player.feet + Vec3{0, 1.5F, 0};
+    check(defender.player.feet.x < -3 && arena.physics().raycast(eye, shot - eye) &&
+              !sim.bot_input(1).focus,
+          "pilot failed to break sight behind the subway pillar");
+    std::cout << "PASS pilot cover, last sighting, expiry, replacement and re-peek\n";
+
+    // An eastbound pilot can see a westbound shot miss on the open boulevard.
+    // A muzzle flash facing across the street should not interrupt the order.
+    sim.restart(Chassis::pilot);
+    sim.match_ = {};
+    sim.spawn_actor(3, Chassis::pilot, {-35, .12F, laneZ});
+    sim.spawn_actor(2, Chassis::pilot, {-10, .12F, laneZ});
+    sim.tick_ = 9;
+    auto &gunner = sim.squad_.at(2);
+    auto &runner = sim.squad_.at(3);
+    gunner.player.yaw = 0;
+    gunner.player.muzzleFlash = 2;
+    check(sim.bot_input(3).forward > .5F, "unrelated burst stopped the advance");
+    gunner.player.yaw = -flight::halfPi + .08F;
+    sim.exchange(gunner);
+    sim.perform_attacks({.fire = true});
+    sim.exchange(gunner);
+    sim.advance_rounds();
+    check(gunner.player.muzzleFlash && runner.player.armor == 100, "expected a visible miss");
+    for (int t = 0; t < 22; ++t) {
+        ++sim.tick_;
+        const auto in = sim.bot_input(3);
+        sim.exchange(runner);
+        sim.advance_player(in);
+        sim.exchange(runner);
+        sim.exchange(gunner);
+        sim.advance_player({});
+        sim.exchange(gunner);
+    }
+    check(runner.player.feet.x < -35.25F && std::abs(runner.player.feet.z - laneZ) > 1.F,
+          "pilot ran into a visible burst or abandoned its sidestep");
+    std::cout << "PASS pilot reacts to a visible miss and ignores unrelated fire\n";
+
+    // Two AR pilots cover the same 8 m crossing. Hold their feet still to isolate
+    // reaction, tracking and burst timing. Resolve real shots against the motor.
+    constexpr int trials = 48;
+    for (bool strafe : {false, true}) {
+        int alive90 = 0, alive120 = 0, alive180 = 0;
+        for (int trial = 0; trial < trials; ++trial) {
+            sim.restart(Chassis::pilot);
+            sim.match_ = {};
+            sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ - 1.5F});
+            sim.spawn_actor(3, Chassis::pilot, {-35, .12F, laneZ + 1.5F});
+            sim.spawn_actor(2, Chassis::pilot, {-27, .12F, laneZ});
+            sim.tick_ = 9 + 12 * trial;
+            const auto &victim = sim.squad_.at(2).player;
+            for (int t = 0; t < 180 && victim.armor > 0; ++t, ++sim.tick_) {
+                sim.age_effects();
+                for (int id : {1, 2, 3}) {
+                    auto &slot = sim.squad_.at(id);
+                    auto &in = slot.input;
+                    if (id == 2) {
+                        // Vary the turn relative to the shooters' first bursts.
+                        const int leg = (t + trial * 7) / 32;
+                        in.right = !strafe ? 0.F : leg % 2 ? 1.F : -1.F;
+                    } else {
+                        in = sim.bot_input(id);
+                        in.forward = in.right = 0;
+                        in.jump = false;
+                    }
+                    sim.exchange(slot);
+                    sim.advance_player(in);
+                    sim.exchange(slot);
+                }
+                for (int id : {1, 3}) {
+                    auto &bot = sim.squad_.at(id);
+                    sim.exchange(bot);
+                    sim.perform_attacks(bot.input);
+                    sim.exchange(bot);
+                }
+                sim.advance_rounds();
+                if (t == 89 && victim.armor > 0)
+                    ++alive90;
+                if (t == 119 && victim.armor > 0)
+                    ++alive120;
+            }
+            alive180 += victim.armor > 0;
+        }
+        std::cout << "Two AR pilots at 8 m, " << (strafe ? "strafing" : "stationary")
+                  << " target alive at 1.5/2/3 s " << alive90 << "/" << alive120 << "/" << alive180
+                  << " of " << trials << '\n';
+        if (strafe)
+            check(alive120 >= 32 && alive180 >= 12, "no time to dodge two close pilots");
+        else
+            check(alive90 >= 12 && alive180 <= 6, "close pair too lethal or ineffective");
+    }
+
+    sim.restart(Chassis::pilot);
+    sim.match_ = {};
+    sim.match_.roster[1].next.primary = railDmrSlot;
+    sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+    sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
+    for (int t = 0; t <= 18; ++t) {
+        sim.tick_ = 11 + t;
+        sim.age_effects();
+        auto &shooter = sim.squad_.at(1);
+        shooter.cues = {};
+        sim.exchange(shooter);
+        sim.tick_abilities(sim.player_);
+        sim.player_.aimKick *= sim.player_.recoil_retention();
+        if (!t) {
+            const auto aim = sim.squad_.at(2).player.feet + Vec3{0, 1.2F, 0} - sim.camera().eye;
+            sim.player_.yaw = std::atan2(aim.x, -aim.z);
+            sim.player_.pitch = std::atan2(aim.y, std::hypot(aim.x, aim.z));
+        }
+        sim.perform_attacks({.fire = t == 0 || t == 14});
+        check(sim.player_.ammo == (t < 18 ? 11 : 10), "rail follow-up timing");
+        sim.exchange(shooter);
+        sim.advance_rounds();
+        if (t < 18)
+            check(sim.squad_.at(2).player.armor == 40, "rail damage or early follow-up");
+    }
+    check(sim.squad_.at(2).player.killWeapon == WeaponId::dmr &&
+              sim.match_.roster[1].kills == 1, "rail follow-up or kill credit");
+    std::cout << "PASS Rail DMR 60 damage and buffered second shot at 300 ms\n";
+
+    for (int id : {2, Match::parkedLast + 2}) {
+        sim.restart(Chassis::pilot);
+        sim.match_ = {};
+        sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+        sim.spawn_actor(id, Chassis::pilot, {-25, .12F, laneZ});
+        auto &target = sim.squad_.at(id);
+        auto &attacker = sim.squad_.at(1);
+        const auto cast = [&](float height, float side) {
+            const auto at = target.player.feet + Vec3{0, height, side};
+            return sim.trace(at - Vec3{5, 0, 0}, at + Vec3{1, 0, 0}, false, 0, attacker.entity);
+        };
+        const auto chest = cast(1.2F, 0), helmet = cast(1.58F, 0);
+        check(chest.entity == target.entity && helmet.entity == target.entity &&
+                  chest.region == 0 && helmet.region != 0 && !cast(1.58F, .28F).entity,
+              "infantry head, chest or empty shoulder space");
+        const float startHealth = target.player.armor;
+        sim.exchange(attacker);
+        for (auto hit : {chest, helmet}) {
+            ++sim.tick_;
+            Tracer roundHit{hit.point - Vec3{5, 0, 0}, hit.point, {}, 0};
+            roundHit.payload = pilot_gun(0).shot;
+            roundHit.previous = hit.point;
+            sim.impact(roundHit, hit);
+            check(startHealth - target.player.armor == (hit.region ? 56.25F : 25.F),
+                  "AR body or 1.25x headshot damage");
+        }
+        sim.exchange(attacker);
+    }
+    std::cout << "PASS pilot and grunt headshots, body damage and helmet width\n";
+
+    // Shoot the same standing pilot from the flat boulevard, with no intervening tick.
+    const auto buckshot = [&](float meters, float aimHeight, float offset = 0.F) {
+        sim.restart(Chassis::pilot);
+        sim.match_ = {};
+        sim.match_.roster[1].next.primary = model2097Slot;
+        sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+        sim.spawn_actor(2, Chassis::pilot, {meters - 35, .12F, laneZ});
+        sim.tick_ = 11;
+        auto &shooter = sim.squad_.at(1);
+        const auto &target = sim.squad_.at(2).player;
+        sim.exchange(shooter);
+        const auto aim = target.feet + Vec3{0, aimHeight, offset} - sim.camera().eye;
+        sim.player_.yaw = std::atan2(aim.x, -aim.z);
+        sim.player_.pitch = std::atan2(aim.y, std::hypot(aim.x, aim.z));
+        sim.perform_attacks({.fire = true});
+        sim.exchange(shooter);
+        sim.advance_rounds();
+        check(shooter.player.ammo == 5 && sim.tracers_.size() == scatterPellets &&
+                  shooter.player.hits.damages.front() == 100.F - target.armor,
+              "Model 2097 shell or hit aggregation");
+        return target.armor;
+    };
+    // Center the whole pellet pattern between the legs and the helmet at 8 m.
+    constexpr float chest = 1.08F;
+    for (float meters : {1.F, 3.F, 5.F, 7.F, 8.F}) {
+        check(buckshot(meters, chest) == 0 && sim.match_.roster[1].kills == 1 &&
+                  sim.match_.roster[1].points == 5 &&
+                  sim.squad_.at(2).player.killWeapon == WeaponId::model2097,
+              "Model 2097 chest kill or attribution through 8 m");
+    }
+    check(buckshot(8.01F, chest) == 16.F && sim.match_.roster[1].kills == 0,
+          "Model 2097 damage just beyond 8 m");
+    check(buckshot(3.F, .35F) > 0, "Model 2097 leg hit was lethal");
+    for (float side : {-1.F, 1.F}) {
+        check(buckshot(8.F, chest, side * .14F) == 0, "Model 2097 off-center chest hit");
+        check(buckshot(8.01F, chest, side * .14F) == 16.F, "Model 2097 off-center falloff");
+        const float graze = buckshot(8.F, chest, side * .43F);
+        check(graze > 0 && graze < 100, "Model 2097 edge of pattern");
+        check(buckshot(8.F, chest, side * .67F) == 91.F, "Model 2097 outer pellet");
+        check(buckshot(8.F, chest, side * .8F) == 100, "Model 2097 miss");
+    }
+    std::cout
+        << "PASS Model 2097 centered and offset chest kills through 8 m, 84 damage at 8.01 m, "
+           "legs, grazes and misses\n";
+
     sim.restart(Chassis::pilot);
     sim.match_ = {};
     sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
@@ -40,7 +385,11 @@ void check_pilot_timing(Arena &arena) {
     const auto ammo = thrower.player.ammo;
     sim.exchange(thrower);
     sim.perform_attacks({.grenade = true});
-    sim.perform_attacks({.grenade = true});
+    for (int n = 1; n < throwDuration - throwRelease; ++n)
+        sim.perform_attacks({});
+    check(sim.projectiles_.empty() && sim.player_.throwTicks == throwRelease + 1,
+          "frag left hand before release");
+    sim.perform_attacks({});
     sim.exchange(thrower);
     check(sim.projectiles_.size() == 1 && thrower.player.ammo == ammo &&
               thrower.player.cooldown[1] == pilotGrenade.cooldownTicks,
@@ -49,25 +398,47 @@ void check_pilot_timing(Arena &arena) {
     sim.update_projectiles();
     check(!sim.projectiles_.empty() && sim.projectiles_.front().velocity.y < initial,
           "grenade did not arc");
-    for (int n = 0; n < 40 && !sim.projectiles_.empty(); ++n)
+    auto &round = sim.projectiles_.front();
+    check(std::abs(length(round.velocity) - 32.F) < .5F &&
+              round.life == fragFuseTicks - (throwDuration - throwRelease) - 1, "frag launch");
+    round.position = {-23, .55F, laneZ};
+    round.velocity = {0, -12, 0};
+    round.life = 25;
+    for (int n = 0; n < 4; ++n)
         sim.update_projectiles();
+    check(!sim.projectiles_.empty() && round.velocity.y > 0 && round.life == 21,
+          "grenade failed to bounce");
+    for (int n = 0; n < 20; ++n)
+        sim.update_projectiles();
+    check(sim.squad_.at(2).player.armor == 100, "early detonation");
+    sim.update_projectiles();
     const auto &target = sim.squad_.at(2).player;
     check(sim.projectiles_.empty() && target.armor <= 0 &&
               target.killWeapon == WeaponId::frag && thrower.player.armor == 100,
-          "grenade contact or kill attribution");
+          "grenade fuse or kill attribution");
+    sim.exchange(thrower);
+    for (int n = 0; n < throwRelease; ++n)
+        sim.perform_attacks({});
+    sim.exchange(thrower);
     for (int n = 1; n < pilotGrenade.cooldownTicks; ++n)
         sim.tick_abilities(thrower.player);
     check(thrower.player.cooldown[1] == 1, "early grenade recharge");
     sim.tick_abilities(thrower.player);
     sim.exchange(thrower);
-    sim.perform_attacks({.grenade = true});
+    sim.perform_attacks({.grenade = true, .grenadeHeld = true});
+    for (int n = 1; n < 60; ++n)
+        sim.perform_attacks({.grenadeHeld = true});
+    check(sim.projectiles_.empty() && sim.player_.throwTicks == throwReady, "cooking threw early");
+    for (int n = 0; n < throwReady - throwRelease; ++n)
+        sim.perform_attacks({});
     sim.exchange(thrower);
-    check(sim.projectiles_.size() == 1, "grenade did not recharge");
+    check(sim.projectiles_.size() == 1 && sim.projectiles_.front().life == fragFuseTicks - 60 - (throwReady - throwRelease - 1),
+          "grenade recharge or remaining fuse");
 
     sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
     const auto &victim = sim.squad_.at(2);
     const auto point = victim.player.feet +
-                       Vec3{2.5F + frame(Chassis::pilot).radius,
+                       Vec3{7.5F + frame(Chassis::pilot).radius,
                             victim.motor->height() * .5F, 0};
     sim.spawn_actor(3, Chassis::pilot, {-22, .12F, laneZ + 1});
     sim.spawn_actor(4, Chassis::medium, {-22, .12F, laneZ - 3});
@@ -75,10 +446,41 @@ void check_pilot_timing(Arena &arena) {
     sim.exchange(sim.squad_.at(1));
     sim.splash(point, pilotGrenade);
     sim.exchange(sim.squad_.at(1));
-    check(std::abs(sim.squad_.at(2).player.armor - 40.F) < .01F &&
+    check(std::abs(sim.squad_.at(2).player.armor - 45.F) < .01F &&
               sim.squad_.at(3).player.armor == 100 && sim.squad_.at(4).player.armor == armor,
           "grenade falloff, ally or Titan damage");
-    std::cout << "PASS grenade arc, kill attribution, recharge, falloff and exclusions\n";
+    sim.restart(Chassis::pilot);
+    sim.match_ = {};
+    sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+    sim.tick_ = 11;
+    auto &pilot = sim.squad_.at(1);
+    sim.exchange(pilot);
+    sim.perform_attacks({.smoke = true});
+    for (int n = 0; n < throwDuration; ++n)
+        sim.perform_attacks({});
+    sim.exchange(pilot);
+    for (int n = 0; n < smokeFuseTicks; ++n)
+        sim.update_projectiles();
+    check(sim.effects_.size() == 1 && sim.effects_.front().kind == FieldKind::smoke &&
+              sim.projectiles_.empty() && pilot.player.armor == 100 && !sim.fieldReservations_,
+          "smoke deployment");
+    sim.tick_ += 60;
+    const auto cloud = sim.effects_.front().point + Vec3{0, 1, 0};
+    check(sim.smoke_obscures(cloud - Vec3{10, 0, 0}, {20, 0, 0}) &&
+              !sim.smoke_obscures(cloud - Vec3{10, 0, 8}, {20, 0, 0}), "smoke sightline");
+    sim.tick_ += smokeDuration - 60;
+    sim.update_fields();
+    check(sim.effects_.empty(), "smoke expiry");
+    pilot.player.cooldown[1] = 0;
+    sim.exchange(pilot);
+    for (int n = 0; n < fragFuseTicks; ++n)
+        sim.perform_attacks({.grenade = n == 0, .grenadeHeld = true});
+    sim.exchange(pilot);
+    sim.update_projectiles();
+    check(pilot.player.armor <= 0 && sim.projectiles_.empty(), "overcooked frag");
+    std::cout << "PASS grenade cooking, bounce, kill attribution, recharge, falloff, exclusions and smoke\n";
+    if (arena.downtown())
+        check_spawn_selection(sim);
 }
 
 void check_grunt_lift(Arena &arena) {
@@ -149,6 +551,7 @@ void check_eden() {
         world.replace_seat(1, "Pilot1", Loadout{1, 5});
         m.stage = Match::Stage::live;
         check(m.edenPlaylist && !m.deathmatch && m.map == Match::Map::eden, "wrong opening mode");
+        check_pilot_pads(world);
         for (int i = 0; i < 3; ++i)
             m.flags[i].owner = 0;
         m.score_tick();
@@ -170,6 +573,8 @@ void check_eden() {
         BasinClient late(host->arena_);
         admit(late, 2);
         check(late.view.match().deathmatch, "late join mode");
+        check(!m.roster[2].spawn.pending() && !m.can_spawn(2, Match::home),
+              "spawn picker leaked into Team Deathmatch");
         world.grant_points(1, Match::parkedLast + 2, 1);
         world.grant_points(1, Match::locustKill, 1);
         world.grant_points(1, Match::hornetKill, 2);
@@ -358,18 +763,21 @@ void check_eden() {
                       eden::garden(glass->position - Vec3{0, .4F, 0}),
                   "Garden pressure does not follow the roof");
         }
-        // Reproduce a reinforcement wave that used to choose a point
-        // underneath the docked shuttle's landing strut.
+        // The old walking route used the covered terminal aisle. Both ropes
+        // now need an open approach beside the shuttle, clear of its struts.
         world.start_match();
         m.flags[4].owner = 1;
         m.flags[4].progress = -Match::full;
         constexpr int relief = Match::parkedLast + 22;
         world.squad_.at(relief).player.armor = 0;
-        world.packs_[5].rally = {211, 28, 61};
-        world.reinforce_packs();
+        for (int i = 0; i < 3200; ++i) {
+            ++world.tick_;
+            world.step_transports();
+        }
         const auto pad = world.squad_.at(relief).player.feet;
-        check(pad.x > 255 && pad.x < 280 && std::abs(pad.z - 65) < 6,
-              "terminal reinforcement aisle");
+        check(world.squad_.at(relief).player.armor > 0 && length(pad - m.flag_pos(4)) < 48.F &&
+                  !host->arena_.physics().raycast(pad + Vec3{0, .5F, 0}, {0, 60, 0}),
+              "terminal reinforcement apron");
         for (bool tdm : {false, true}) {
             world.start_match();
             world.replace_seat(1, {});
@@ -489,7 +897,37 @@ void check_domination() {
         send(blue, 15);
         dedicated.step_game();
         check(m.roster[1].current.primary == 1, "lobby consumed the spawn window");
-        for (int id = 4; id <= Match::seats; ++id) {
+        // Join a live round through the same grant, kit and input path as a remote client.
+        BasinClient newcomer(dedicated.arena_);
+        const auto covered = game.squad_.at(4).entity;
+        join(4, newcomer);
+        send(newcomer, 15);
+        dedicated.step_game();
+        refresh(newcomer);
+        check(newcomer.view.match().choosing_spawn() && game.squad_.at(4).entity == covered,
+              "live join created a temporary pilot");
+        const auto choose = [&](int location) {
+            auto packet = newcomer.prepare_input({.spawnChoice = location}, -1);
+            dedicated.input(newcomer.grant_->session, packet.sequence, packet.payload);
+        };
+        choose(2);
+        dedicated.step_game();
+        check(m.roster[4].spawn.location == -1, "neutral spawn accepted");
+        choose(Match::home);
+        for (int n = 0; n < Match::descentTicks; ++n)
+            dedicated.step_game();
+        check(m.roster[4].spawn.descent == 1 && game.squad_.at(4).entity == covered,
+              "joined before reaching first person");
+        dedicated.step_game();
+        refresh(newcomer);
+        refresh(blue);
+        const auto &arrived = game.squad_.at(4);
+        check(!newcomer.view.match().choosing_spawn() && arrived.entity != covered &&
+                  arrived.player.selected == 1 && length(arrived.player.feet - game.home_pad(4)) < 1 &&
+                  length(blue.view.allies().at(4).feet - newcomer.view.player().feet) < .15F,
+              "live join handoff or remote pilot mismatch");
+        std::cout << "PASS live spawn reservation, neutral rejection and single handoff\n";
+        for (int id = 5; id <= Match::seats; ++id) {
             BasinClient arriving(dedicated.arena_);
             join(id, arriving);
             check(arriving.view.match().live(), "late join rewound live play");
@@ -588,6 +1026,7 @@ void check_domination() {
         for (int k = 0; k < Match::openingTicks; ++k)
             g.step_domination();
         check(g.match_.live(), "Cinder Basin opening timeout");
+        check_pilot_pads(g);
         check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
                   g.match_.map == Match::Map::mountain && g.mission().mountain() &&
                   g.harborTime == HarborTime::day,
@@ -675,6 +1114,7 @@ void check_domination() {
     check(host.game_.harborTime == HarborTime::day && host.game_.match_.map == Match::Map::downtown,
           "Domination must start in daylight on requested map");
     check_pilot_timing(host.arena_);
+    check_pilot_pads(host.game_);
     {
         const auto world = std::make_unique<Game>(host.arena_);
         auto &sim = *world;
@@ -837,12 +1277,19 @@ void check_domination() {
         const int gruntId = Match::parkedLast + 1;
         auto &grunt = sim.squad_.at(gruntId).player;
         grunt.armor = 0;
-        sim.reinforce_packs();
+        auto deliver = [&] {
+            for (int i = 0; i < 4200 && grunt.armor <= 0; ++i) {
+                ++sim.tick_;
+                sim.step_transports();
+            }
+            check(grunt.armor > 0, "missing VTOL delivery");
+        };
+        deliver();
         check(length(grunt.feet - Match::flag(0)) < 46.F, "no forward reinforcement");
         home.step(0, 1);
         grunt.armor = 0;
-        sim.reinforce_packs();
-        check(length(grunt.feet - sim.home_pad(gruntId)) < 1.F,
+        deliver();
+        check(length(grunt.feet - sim.home_pad(gruntId)) < 46.F,
               "partly held flag reinforced itself");
         std::cout << "PASS 60 grunts, forward wave, air weighting, suppression and rewards\n";
     }
@@ -1094,7 +1541,7 @@ void check_domination() {
         }
         for (const auto [weapon, range] :
              {std::pair{0, 55}, {1, 35}, {2, 80}, {3, 55}, {4, 65}, {heavyARSlot, 55},
-              {lightARSlot, 55}, {xm64Slot, 45}}) {
+              {lightARSlot, 55}, {xm64Slot, 45}, {model2097Slot, 12}}) {
             duel(weapon, float(range + 1));
             check(!sim.bot_input(1).focus, "pilot acquired beyond primary range");
             duel(weapon, float(range - 1));
@@ -1169,11 +1616,19 @@ void check_domination() {
                 sim.tick_ += 12 * trial;
                 auto &bot = sim.squad_.at(1);
                 auto &victim = sim.squad_.at(2);
-                for (int age = 0; age <= delay + 2; ++age, ++sim.tick_) {
+                const int earliest = delay + (distance <= 10 ? 12 : 0);
+                const int latest = delay + (distance <= 10 ? 28 : 0);
+                int first = -1;
+                for (int age = 0; age <= latest + 2; ++age, ++sim.tick_) {
                     sim.age_effects();
                     auto in = sim.bot_input(1);
-                    if (age <= delay)
-                        check(in.focus && in.fire == (age == delay), "first shot timing");
+                    if (first < 0) {
+                        check(in.focus && (in.fire ? age >= earliest : age < latest),
+                              "first shot timing");
+                        if (in.fire)
+                            first = age;
+                    } else if (age > first + 2)
+                        break;
                     in.forward = in.right = 0;
                     in.jump = false;
                     sim.exchange(bot);
@@ -1194,7 +1649,10 @@ void check_domination() {
             }
             return hits;
         };
-        check(firstHits(0, 10, false) >= 40, "ineffective close-range pilot");
+        const int closeHits = firstHits(0, 10, false);
+        std::cout << "Pilot AR at 10 m: " << closeHits << "/48 stationary\n";
+        check(closeHits >= 20 && closeHits < 44, "close pilot accuracy outside tuning window");
+        check(firstHits(0, 20, false) >= 40, "ineffective mid-range pilot");
         for (const auto [weapon, range] : {std::pair{0, 35.F}, {2, 70.F}}) {
             const int trials = weapon == 2 ? 480 : 48;
             const int still = firstHits(weapon, range, false, trials);
@@ -1689,9 +2147,9 @@ void check_domination() {
     check(!g.entities_.alive(old) && g.drones_[locust.slot - 1].scatterTicks &&
               g.match_.roster[1].points == 1 && g.match_.roster[1].meter == 1,
           "Downtown drone destruction, scatter or scoring");
-    locust.respawnTick = g.tick_;
-    for (int k = 0; k < 1800 && locust.id == old; ++k)
-        g.step_domination();
+    for (int k = 0; k < 3100 && locust.id == old; ++k) {
+        ++g.tick_;
+        g.step_transports();
+    }
     check(locust.id != old && g.entities_.alive(locust.id), "missing Downtown drone respawn");
-    check_eden();
 }

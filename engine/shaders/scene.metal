@@ -1,8 +1,10 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Keep this shader equivalent to scene.vert/scene.frag. SDL compiles the source
-// at runtime on macOS. DrawVertex uses the pipeline's packed vertex descriptor.
+// SDL compiles this file at runtime on macOS. The entry points selected by
+// nativeBackend and optional_shader in render.cpp mirror the GLSL variants.
+// The vertex descriptor expands both packed terrain and full DrawVertex
+// records into the same attributes before birch_vertex runs.
 struct VertexInput {
     float3 position [[attribute(0)]];
     float4 normal [[attribute(1)]];
@@ -70,6 +72,8 @@ float3 sky(float3 ray) {
     return mix(blue, float3(1.0, 0.90, 0.65), max(disk, halo));
 }
 
+// Match the byte offsets of SceneFragmentUniforms, including the final
+// matrix used by birch_shadow_fragment.
 struct Atmosphere {
     float4 sun, horizon, zenith, key, ambient;
     float4 volumeMin, volumeMax, lightPosition[8], lightColor[8];
@@ -423,6 +427,9 @@ fragment float4 birch_shadow_fragment(VertexOutput in [[stage_in]],
     return shadeScene(in, uiAtlas, uiSampler, voxelTiles, voxelSampler, at, legacy, weather);
 }
 
+// Post-processing mirrors graphics.vert and graphics.frag. The color entry
+// handles operations 0 through 3. The depth entry has a second texture for
+// distance blur (2) and outlines (4). Both receive settings in buffer 0.
 struct FilterVertex {
     float4 position [[position]];
     float2 uv;
@@ -511,6 +518,7 @@ fragment float4 birch_filter_depth_fragment(FilterVertex in [[stage_in]],
     return float4(0.018, 0.025, 0.037, ink);
 }
 
+// Keep the caster and occluder tests in sync with graphics_depth.frag.
 fragment void birch_depth_fragment(VertexOutput in [[stage_in]]) {
     if (in.color.a < 0.998 || (in.viewDistance >= 0.0 && in.normal.z < -1.5))
         discard_fragment();

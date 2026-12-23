@@ -11,11 +11,12 @@ class Game;
 class Arena;
 void draw_match_status(birch::DrawList &ui, float width, float height, std::string_view readouts);
 void draw_loadout_item(birch::DrawList &ui, const Game &game, std::optional<int> gun,
-                       float centerX, float centerY, float width, float height);
+                       float centerX, float centerY, float width, float height, bool smokeRound);
 enum class HarborTime : unsigned;
 void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode);
 
-void harbor_lights(birch::CameraView &camera, const Arena &arena, birch::DrawList &alpha);
+void harbor_lights(birch::CameraView &camera, const Arena &arena, birch::DrawList &alpha,
+                   float storm = 0.F);
 void draw_headquarters_lifts(birch::DrawList &scene, birch::DrawList &alpha, int elapsed);
 
 birch::ShadowCasterRange draw_start_scene(const Game &game, birch::CameraView &camera,

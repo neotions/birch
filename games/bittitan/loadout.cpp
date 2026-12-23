@@ -54,6 +54,8 @@ std::span<const int> choices(int tab) {
         return PilotClass::primarySlots;
     if (tab == 1)
         return PilotClass::antiSlots;
+    if (tab == 3)
+        return PilotClass::ordnanceSlots;
     return {};
 }
 std::string number(float value) {
@@ -133,23 +135,37 @@ void draw_graph(const Canvas &c, const Weapon &w, const Weapon *base, int meters
     c.box({cursor - 5, dotY - 5, 10, 10}, ui_neutral(.09F, 1), 5);
     c.box({cursor - 3.5F, dotY - 3.5F, 7, 7}, amber, 3.5F);
 }
+std::string_view grenade_name(int slot) {
+    return slot == Loadout::smokeSlot ? "Smoke grenade" : pilotGrenade.name;
+}
 void draw_options(const Canvas &c, int tab, int selected, int highlight) {
     const auto list = choices(tab);
     const float height = 42.F + 40.F * list.size();
     birch::app::menu_sheet(c.ui, c.x + 360 * c.s, c.y + 106 * c.s, 368 * c.s, height * c.s, c.s,
                            true);
-    c.text(396, 118, tab ? "Direct damage" : "Pilot damage", 1.48F, muted);
-    c.text(639, 118, tab ? "Pilot" : "10 m", 1.48F, muted, 1);
-    c.text(708, 118, tab ? "Titan" : "60 m", 1.48F, muted, 1);
+    if (tab == 3) {
+        c.text(396, 118, "Grenade", 1.48F, muted);
+        c.text(708, 118, "Fuse", 1.48F, muted, 1);
+    } else {
+        c.text(396, 118, tab ? "Direct damage" : "Pilot damage", 1.48F, muted);
+        c.text(639, 118, tab ? "Pilot" : "10 m", 1.48F, muted, 1);
+        c.text(708, 118, tab ? "Titan" : "60 m", 1.48F, muted, 1);
+    }
     for (int i = 0; i < int(list.size()); ++i) {
         const auto r = option(i);
-        const auto &w = pilot_gun(list[i]).shot;
         if (i == highlight || list[i] == selected)
             c.box(r, ui_neutral(1, i == highlight ? .17F : .07F), 5);
         if (list[i] == selected) {
             for (int j = 0; j < 12; ++j)
                 c.box({374.F + j, r.y + 22.F - std::abs(j - 4), 2, 2}, paper);
         }
+        if (tab == 3) {
+            const int fuse = list[i] == Loadout::smokeSlot ? smokeFuseTicks : fragFuseTicks;
+            c.text(396, r.y + 12, grenade_name(list[i]), 1.68F);
+            c.text(708, r.y + 12, number(fuse * stepSeconds) + " s", 1.65F, paper, 1);
+            continue;
+        }
+        const auto &w = pilot_gun(list[i]).shot;
         c.text(396, r.y + 12, w.name, 1.68F);
         c.text(639, r.y + 12, number(tab ? w.damage : damage(w, 10)), 1.65F, paper, 1);
         c.text(708, r.y + 12, number(tab ? titan_direct(w) : damage(w, 60)), 1.65F, paper, 1);
@@ -170,7 +186,7 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
         k == SDL_SCANCODE_UP || (k == SDL_SCANCODE_TAB && (event.key.mod & SDL_KMOD_SHIFT));
     const bool move = up || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB;
     const auto list = choices(tab);
-    int &slot = tab == 0 ? draft.primary : draft.anti;
+    int &slot = tab == 3 ? draft.ordnance : tab == 0 ? draft.primary : draft.anti;
     const int count = int(list.size());
     const int index = int(std::ranges::find(list, slot) - list.begin());
     float x = -1, y = -1;
@@ -209,7 +225,7 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
         if (focus < 4)
             tab = focus;
     }
-    if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_3)
+    if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_4)
         tab = focus = k - SDL_SCANCODE_1;
     if (click || motion) {
         if (graph.contains(x, y))
@@ -235,7 +251,7 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
         return Action::cancel;
     if ((enter && focus == confirm) || k == SDL_SCANCODE_SPACE)
         return Action::confirm;
-    if (focus < 2) {
+    if (focus == tab && count) {
         if (enter)
             dropdown = index;
         if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT)
@@ -261,7 +277,7 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
     const bool queued = !lobby && !immediate;
     const auto &baseKit = lobby ? seat.next : seat.current;
     const std::array names{pilot_gun(draft.primary).shot.name, pilot_gun(draft.anti).shot.name,
-                           pilot_gun(pistolSlot).shot.name, pilotGrenade.name};
+                           pilot_gun(pistolSlot).shot.name, grenade_name(draft.ordnance)};
     constexpr std::array tabs{"Primary", "Anti-Titan", "Sidearm", "Ordnance"};
     constexpr std::array titles{"Primary weapon", "Anti-Titan weapon", "Sidearm", "Ordnance"};
     const std::array railWeapons{draft.primary, draft.anti, pistolSlot};
@@ -289,7 +305,8 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                                       : "In combat",
            1.49F, muted, 1);
     c.rule(55);
-    const bool fixed = tab >= 2;
+    const bool fixed = tab == 2;
+    const bool smokeRound = tab == 3 && draft.ordnance == Loadout::smokeSlot;
     const int slot = tab == 0 ? draft.primary : tab == 1 ? draft.anti : pistolSlot;
     const int original = tab == 0 ? baseKit.primary : tab == 1 ? baseKit.anti : pistolSlot;
     const bool compare = slot != original;
@@ -298,7 +315,7 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
         c.text(235, 76, names[tab], 1.77F);
         c.text(722, 77, "Standard issue", 1.55F, muted, 1);
     } else {
-        c.text(235, 76, "Weapon", 1.72F);
+        c.text(235, 76, tab == 3 ? "Grenade" : "Weapon", 1.72F);
         c.box(selectBox, ui_neutral(1, .3F), 4);
         c.box({506, 66, 220, 35}, ui_neutral(.06F, 1), 3);
         c.text(517, 76, names[tab], 1.68F);
@@ -306,14 +323,17 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
             c.box({704.F + i, 81.F + i, 10.F - 2 * i, 1}, muted);
     }
     draw_loadout_item(ui, game, tab == 3 ? std::nullopt : std::optional{slot}, c.x + 479 * c.s,
-                      c.y + 153 * c.s, 365 * c.s, 86 * c.s);
+                      c.y + 153 * c.s, 365 * c.s, 86 * c.s, smokeRound);
     const auto id = gun.shot.id;
-    const auto type = tab == 3 ? "Detonates on contact. Cover blocks the blast."
+    const auto type = smokeRound ? "Obscures vision. Bullets pass through the cloud."
+                      : tab == 3 ? "Bounces before detonation. Cover blocks the blast."
                       : id == WeaponId::chargeRifle ? "Piercing beam    /    Hold to charge"
                       : id == WeaponId::sparrow     ? "Homing missile    /    Airborne targets only"
                       : id == WeaponId::rocketLauncher ? "Unguided rocket"
                       : id == WeaponId::sideWinder ? "Automatic rockets    /    Direct hits only"
+                      : id == WeaponId::dmr        ? "Semi-auto railgun    /    200 RPM"
                       : id == WeaponId::sniper     ? "Bolt action"
+                      : id == WeaponId::model2097  ? "Pump-action shotgun    /    12 pellets per shell"
                       : gun.semiAuto               ? "Semi-auto"
                                                    : "Automatic";
     c.text(478, 204, type, 1.49F, muted, .5F);
@@ -335,11 +355,17 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
             compare && std::abs(diff) > .005F ? (diff > 0 ? "+" : "") + number(diff) : "");
     };
     if (tab == 3) {
-        row("Peak damage", number(pilotGrenade.damage));
-        row("Blast radius", number(pilotGrenade.radius) + " m");
+        if (smokeRound) {
+            row("Smoke duration", number(smokeDuration * stepSeconds) + " s");
+            row("Fuse", number(smokeFuseTicks * stepSeconds) + " s");
+            row("Throw", keys.grenade);
+        } else {
+            row("Peak damage", number(pilotGrenade.damage));
+            row("Blast radius", number(pilotGrenade.radius) + " m");
+            row("Fuse", number(fragFuseTicks * stepSeconds) + " s");
+            row("Cook / release", keys.grenade);
+        }
         row("Recharge", number(pilotGrenade.cooldownTicks * stepSeconds) + " s");
-        row("Target", "Infantry");
-        row("Throw", keys.grenade);
         const int cooldown = game.player().cooldown[1];
         if (!lobby && game.player().chassis == Chassis::pilot && game.player().armor > 0)
             row("Status",
@@ -394,7 +420,8 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
         c.text(235, 532, "Equipped", 1.55F);
         c.text(235, 552,
                std::string(pilot_gun(seat.current.primary).shot.name) + "  /  " +
-                   std::string(pilot_gun(seat.current.anti).shot.name),
+                   std::string(pilot_gun(seat.current.anti).shot.name) + "  /  " +
+                   std::string(grenade_name(seat.current.ordnance)),
                1.4F, muted, 0, 280);
     }
     if (focus == confirm)
@@ -408,6 +435,6 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                         : "Confirm and ready",
            1.68F, ui_neutral(.07F, 1), .5F, 181);
     if (dropdown >= 0)
-        draw_options(c, tab, slot, dropdown);
+        draw_options(c, tab, tab == 3 ? draft.ordnance : slot, dropdown);
 }
 } // namespace bittitan

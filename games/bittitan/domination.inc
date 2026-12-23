@@ -13,10 +13,24 @@ void Game::retire_actor(int id) {
         entities_.destroy(it->second.entity);
     squad_.erase(it);
 }
+float Game::pilot_heading(int id, Vec3 feet) const {
+    const float side = Match::team(id) ? 1.F : -1.F;
+    if (arena_->fissure() && std::abs(feet.x) > 250 && std::abs(feet.z) < 10) {
+        // Face the nearer opening around the blast screen on the center spawn pads.
+        const float offset = std::atan2(12.F - std::abs(feet.z), std::abs(feet.x) - 250.F);
+        return -side * (flight::halfPi + std::copysign(offset, feet.z));
+    }
+    if (arena_->heavenfall() && std::abs(feet.x) > 130)
+        return -side * (flight::halfPi + std::copysign(.65F, std::remainder(feet.z, 68.F)));
+    return -side * flight::halfPi;
+}
+
 void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
     if (id <= Match::seats)
         flankLegs_[id] = 0;
-    targets_[id] = {};
+    if (bots_.empty())
+        bots_.resize(Match::lastActor + 1);
+    bots_[id] = {};
     auto &slot = squad_[id];
     if (entities_.alive(slot.entity))
         entities_.destroy(slot.entity);
@@ -33,12 +47,7 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
     const int team = Match::team(id);
     const float side = team ? 1.F : -1.F;
     p.actor = id;
-    p.yaw = p.hullYaw = -side * flight::halfPi;
-    if (arena_->heavenfall() && type == Chassis::pilot && std::abs(feet.x) > 130) {
-        // A pilot pressing forward should immediately clear the bay's blast wall.
-        const float offset = std::remainder(feet.z, 68.F);
-        p.yaw = p.hullYaw = -side * (flight::halfPi + std::copysign(.65F, offset));
-    }
+    p.yaw = p.hullYaw = type == Chassis::pilot ? pilot_heading(id, feet) : -side * flight::halfPi;
     if (Match::grunt(id)) {
         p.callsign = "Grunt";
         auto &move = gruntMoves_[id - Match::parkedLast - 1];
@@ -64,16 +73,22 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
         if (type == Chassis::goliath) {
             p.orbit = true;
             p.orbitSide = 1;
+            p.orbitCenter = arena_->fissure() ? fissure::orbitCenter : Vec3{};
             p.flight.heading = downtown_heading(id, match_.elapsed);
-            p.flight.position = downtown_position(p.flight.heading);
+            p.flight.position = downtown_position(p.flight.heading, p.orbitCenter);
             p.yaw = flight::orbit_bearing(p);
             p.pitch = -std::atan2(flight::gunshipEntry, flight::orbitRadius);
             p.cruiseSpeed = flight::goliath.throttle;
         } else {
             p.flight.heading = p.yaw;
             const float row = float((id - 1) / 2) - (Match::seats / 2 - 1) * .5F;
-            p.flight.position = {side * ((arena_->downtown() || arena_->eden()) ? 240.F : 282.F),
-                                 254.F, row * 30.F};
+            if (arena_->fissure()) {
+                p.flight.heading = p.yaw = 0.F;
+                p.flight.position = {side * 220.F, 285.F, 145.F + row * 16.F};
+            } else {
+                p.flight.position = {side * ((arena_->downtown() || arena_->eden()) ? 240.F : 282.F),
+                                     254.F, row * 30.F};
+            }
             p.cruiseSpeed = 54.F;
         }
         p.cruiseHeight = p.flight.position.y;
@@ -121,6 +136,8 @@ Vec3 Game::home_pad(int id) const {
         }
         return best;
     }
+    if (arena_->fissure())
+        return fissure::spawn_pad(Match::grunt(id) ? id - Match::parkedLast : id, Match::grunt(id));
     if (arena_->eden()) {
         const int n = Match::grunt(id) ? (id - Match::parkedLast - 1) / 2 : (id - 1) / 2;
         return {side * (Match::grunt(id) ? 324.F + float(n / 6) * 4 : 386.F + float(n / 4) * 5),
@@ -159,7 +176,12 @@ Vec3 Game::home_pad(int id) const {
                                  : city_layout::canalZ + (slot - 1.5F) * 3.F;
     return {px, Arena::downtown_ground(px, pz) + .12F, pz};
 }
-void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit) {
+#include "pilot_spawn.inc"
+
+void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit,
+                        std::optional<Vec3> pad) {
+    for (auto &t : transports_)
+        t.damage[id] = 0;
     auto &s = match_.roster[id];
     ++seatGeneration_[id];
     s = {};
@@ -174,8 +196,41 @@ void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit) {
     if (entities_.alive(passengers_[id].entity))
         entities_.destroy(passengers_[id].entity);
     passengers_[id] = {};
-    spawn_actor(id, Chassis::pilot, home_pad(id));
+    spawn_actor(id, Chassis::pilot, pad ? *pad : home_pad(id));
 }
+int Game::switch_team(int id) {
+    const int target = match_.opposite_seat(id);
+    if (!match_.live() || !target)
+        return id;
+    const auto old = match_.roster[id];
+    if (!old.human || !old.ready || old.disconnected || old.awaitingMap || old.spawn.descent)
+        return id;
+
+    // Both bodies get fresh entity generations. Delayed input and parked
+    // vehicles from either seat must never transfer to the new pilot.
+    replace_seat(id, {});
+    replace_seat(target, old.name, old.next);
+    auto &seat = match_.roster[target];
+    if (!old.spawn.joining()) {
+        seat.kills = old.kills;
+        seat.deaths = old.deaths;
+        seat.captures = old.captures;
+        seat.points = old.points;
+        seat.meter = old.meter;
+        seat.respawn = old.respawn;
+    }
+    // Use the destination team's normal spawn flow, including any remaining
+    // wait. A team change itself never counts as a kill or death.
+    if (!match_.deathmatch || seat.respawn) {
+        auto &body = squad_.at(target);
+        entities_.changeHealth(body.entity, -body.player.armor);
+        body.player.armor = 0;
+        if (!match_.deathmatch)
+            seat.spawn.kind = Match::Spawn::Kind::respawn;
+    }
+    return target;
+}
+
 void Game::start_match() {
     const auto previous = std::move(match_);
     const auto clock = tick_;
@@ -188,13 +243,15 @@ void Game::start_match() {
     match_.deathmatch = arena_->heavenfall() ||
                         (previous.edenPlaylist && previous.results() && !previous.deathmatch);
     match_.map = arena_->heavenfall() ? Match::Map::heavenfall
+                 : arena_->fissure()  ? Match::Map::fissure
                  : arena_->eden()     ? Match::Map::eden
                  : arena_->mountain() ? Match::Map::mountain
                                       : Match::Map::downtown;
     passengers_ = {};
     airPresence_ = {};
     packs_ = {};
-    targets_ = {};
+    transports_ = {};
+    bots_.clear();
     harborTime = HarborTime::day;
     for (int id = 1; id <= match_.active_seats(); ++id) {
         const auto &old = previous.roster[id];
@@ -296,18 +353,32 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
             (arena_->eden() && (std::max(std::abs(at.x), std::abs(at.z)) >= eden::groundLimit - r ||
                                 eden::radial(at) < 1.F)))
             continue;
-        const float expected = arena_->ground(at.x, at.z);
-        const float probeTop = std::max(p.feet.y, expected) + 3.5F;
-        auto ground = arena_->physics().raycast({at.x, probeTop, at.z}, {0, -450, 0});
-        if (!ground || ground->normal.y < minNormal || std::abs(ground->position.y - expected) > 1.8F)
-            continue;
-        at = ground->position;
-        // In the station walkers descend from local gantries. Sweep the full body
-        // from its release height and reject sites under low bridges and balconies.
-        const float release =
-            arena_->heavenfall() ? orbital::dropHeight + frame(type).height - r + .12F : 300.F;
-        if (arena_->physics().sweep_sphere(raised(at, release), raised(at, r + .12F), r))
-            continue;
+        if (arena_->fissure()) {
+            if (!fissure::in_bounds(at, r, false))
+                continue;
+            const float probeTop = (hit ? base.y : p.feet.y) + 3.5F;
+            auto ground = arena_->physics().raycast({at.x, probeTop, at.z}, {0, -14.F, 0});
+            if (!ground || ground->normal.y < minNormal || ground->position.y < 3.F)
+                continue;
+            at = ground->position;
+            const float release = std::max(180.F, 420.F - at.y);
+            if (arena_->physics().sweep_sphere(raised(at, release), raised(at, r + .12F), r))
+                continue;
+        } else {
+            const float expected = arena_->ground(at.x, at.z);
+            const float probeTop = std::max(p.feet.y, expected) + 3.5F;
+            auto ground = arena_->physics().raycast({at.x, probeTop, at.z}, {0, -450, 0});
+            if (!ground || ground->normal.y < minNormal ||
+                std::abs(ground->position.y - expected) > 1.8F)
+                continue;
+            at = ground->position;
+            // In the station walkers descend from local gantries. Sweep the full body
+            // from its release height and reject sites under low bridges and balconies.
+            const float release =
+                arena_->heavenfall() ? orbital::dropHeight + frame(type).height - r + .12F : 300.F;
+            if (arena_->physics().sweep_sphere(raised(at, release), raised(at, r + .12F), r))
+                continue;
+        }
         const auto blocks = [&](const Player &other) {
             const float distance = r + frame(other.chassis).radius;
             if (other.chassis != Chassis::pilot && !p.friendly(other))
@@ -339,7 +410,7 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
     return {};
 }
 void Game::board(int id) {
-    targets_[id] = {};
+    bots_[id] = {};
     auto &s = match_.roster[id];
     auto &slot = squad_.at(id);
     passengers_[id] = std::move(slot);
@@ -386,7 +457,7 @@ bool Game::dismount(int id, bool eject) {
     }
     if (!found)
         return false;
-    targets_[id] = {};
+    bots_[id] = {};
     const auto yaw = p.yaw;
     if (eject) {
         if (p.critical || p.lastStand)
@@ -467,11 +538,30 @@ void Game::step_control(int id) {
             idle.ammo = idle.magazine();
     }
     if (p.armor <= 0) {
+        if (arena_->fissure()) {
+            p.ridingLift = false;
+            p.liftCar = -1;
+        }
         p.wreckTicks = decay(p.wreckTicks);
         p.killCamTicks = in.skipCam ? 0 : decay(p.killCamTicks);
-        if (!seat.respawn) {
+        if (seat.spawn.kind == Match::Spawn::Kind::respawn) {
+            // Zero means ready to choose, not a second death.
+            seat.respawn = decay(seat.respawn);
+            if (in.skipCam)
+                p.wreckTicks = 0;
+            if (seat.disconnected) {
+                seat.spawn = {};
+                if (!seat.respawn)
+                    spawn_actor(id, Chassis::pilot, home_pad(id));
+            }
+        } else if (!seat.respawn) {
             ++seat.deaths;
-            seat.respawn = 300;
+            seat.respawn = Match::respawnTicks;
+            if (seat.human && seat.ready && !seat.disconnected && !seat.awaitingMap &&
+                !seat.spawn.joining() && !match_.deathmatch) {
+                seat.spawn.kind = Match::Spawn::Kind::respawn;
+                p.killCamTicks = std::min(p.killCamTicks, Match::deathViewTicks);
+            }
             seat.board = 0;
             if (p.chassis != Chassis::pilot) {
                 seat.vehicle = Chassis::pilot;
@@ -539,14 +629,14 @@ void Game::step_control(int id) {
         return;
     }
     const bool canBoard =
-        foot && parked != squad_.end() && lengthSquared(parked->second.player.feet - p.feet) < 36 &&
+        foot && !p.throwTicks && parked != squad_.end() && lengthSquared(parked->second.player.feet - p.feet) < 36 &&
         !arena_->physics().raycast(raised(p.feet, 1.F), parked->second.player.feet - p.feet);
     if (!in.interact)
         seat.releaseInteract = false;
     const bool gunship = p.chassis == Chassis::goliath;
     if (in.interact && !seat.releaseInteract &&
         (canBoard || (!foot && p.chassis != Chassis::aircraft))) {
-        in.fire = in.focus = in.jump = in.grapple = in.grenade = false;
+        in.fire = in.focus = in.jump = in.grapple = in.grenade = in.smoke = false;
         in.ability = {};
         in.core = in.flare = in.confirmStrike = in.orbit = false;
         in.cancelStrike = true;
@@ -576,6 +666,8 @@ constexpr PilotEngagement pilot_engagement(int weapon) {
         return {35.F, 42, true};
     case xm64Slot:
         return {45.F, 42, true};
+    case model2097Slot:
+        return {12.F, 42, false};
     case 2: // Sniper
         return {80.F, 60, false};
     case 4: // DMR
@@ -590,10 +682,45 @@ constexpr PilotEngagement pilot_engagement(int weapon) {
     }
 }
 
+constexpr int pilotMemoryTicks = 3 * 60;
+
+// Full close-quarters adjustment inside 10 m, ordinary handling by 20 m.
+float close_pressure(float distance) {
+    return std::clamp((20.F - distance) / 10.F, 0.F, 1.F);
+}
+
 bool in_ground_view(Vec3 facing, Vec3 delta) {
     constexpr float halfViewCos = .57357644F; // 55 degrees either side of the sight.
     const auto flat = horizontal(delta);
     return dot(facing, flat) >= halfViewCos * length(flat);
+}
+
+// Try both shoulders and a short retreat. Prefer actual cover over a sidestep
+// in the open, and stay put if the current position is already screened.
+Vec3 pilot_refuge(const Arena &arena, const Player &p, Vec3 source, Vec3 toFlag, bool holding) {
+    const auto &world = arena.physics();
+    const auto eye = raised(p.feet, 1.5F);
+    if (world.raycast(eye, source - eye))
+        return p.feet;
+    const Vec3 toward = normalized(horizontal(source - eye));
+    const Vec3 side = Vec3{-toward.z, 0, toward.x} * ((p.actor & 2) ? -3.F : 3.F);
+    const auto chest = raised(p.feet, .95F);
+    std::optional<Vec3> fallback;
+    for (const Vec3 step : {side - toward, -side - toward, -toward * 2.5F}) {
+        if (holding && lengthSquared(toFlag - step) > 11.F * 11.F)
+            continue;
+        if (world.sweep_sphere(chest, chest + step, frame(Chassis::pilot).radius))
+            continue;
+        const auto floor = world.raycast(chest + step, {0, -1.7F, 0});
+        if (!floor || floor->normal.y < .7F || floor->position.y - p.feet.y > .45F)
+            continue;
+        const auto peek = raised(floor->position, 1.5F);
+        if (world.raycast(peek, source - peek))
+            return floor->position;
+        if (!fallback)
+            fallback = floor->position;
+    }
+    return fallback.value_or(p.feet);
 }
 } // namespace
 
@@ -601,7 +728,7 @@ bool in_ground_view(Vec3 facing, Vec3 delta) {
 // between searches. An actor number can outlive the pilot occupying it.
 const Player *Game::bot_target(int id, Vec3 eye) {
     const auto &p = squad_.at(id).player;
-    auto &target = targets_[id];
+    auto &target = bots_[id].target;
     const bool grunt = Match::grunt(id);
     const bool air = is_aircraft(p.chassis);
     const bool ship = p.chassis == Chassis::goliath;
@@ -639,7 +766,7 @@ const Player *Game::bot_target(int id, Vec3 eye) {
             dot(normalized(horizontal(delta)), look(p.flight.heading + flight::halfPi)) < .44F)
             return false;
         if ((arena_->eden() && eden::curtain(eye, eye + delta) <= 1) ||
-            arena_->physics().raycast(eye, delta))
+            smoke_obscures(eye, delta) || arena_->physics().raycast(eye, delta))
             return false;
         best = d;
         return true;
@@ -650,16 +777,28 @@ const Player *Game::bot_target(int id, Vec3 eye) {
             if (visible(enemy.player))
                 nearest = &enemy;
         if (nearest) {
-            if (nearest->entity != target.entity || nearest->player.actor != target.actor)
+            if (target.searching || nearest->entity != target.entity ||
+                nearest->player.actor != target.actor)
                 target = {nearest->player.actor, tick_, nearest->entity};
             return &nearest->player;
         }
-    } else if (target.actor) {
+    } else if (target.actor && !target.searching) {
         const auto it = squad_.find(target.actor);
         if (it != squad_.end() && it->second.entity == target.entity) {
             const auto &e = it->second.player;
             if (visible(e))
                 return &e;
+        }
+    }
+    // A remembered position never grants a lock. Even a quick re-peek needs
+    // a fresh visibility search, reaction delay and tracking history.
+    if (target.actor && !grunt && p.chassis == Chassis::pilot &&
+        tick_ - target.seenTick < pilotMemoryTicks) {
+        const auto it = squad_.find(target.actor);
+        if (it != squad_.end() && it->second.entity == target.entity &&
+            it->second.player.armor > 0) {
+            target.searching = true;
+            return nullptr;
         }
     }
     target = {};
@@ -686,7 +825,8 @@ std::optional<Vec3> bot_strike(const Game &game, const Player &p, Vec3 eye, cons
         const bool scanned = p.scanTicks && lengthSquared(e.feet - p.feet) <= 250.F * 250.F;
         if (!scanned &&
             (e.cloakTicks || lengthSquared(delta) > 135.F * 135.F ||
-             !in_ground_view(look(p.yaw), delta) || game.mission().physics().raycast(eye, delta)))
+             !in_ground_view(look(p.yaw), delta) || game.smoke_obscures(eye, delta) ||
+             game.mission().physics().raycast(eye, delta)))
             continue;
         seen[count++] = {e.feet, e.chassis == Chassis::pilot ? 1 : 2};
     }
@@ -884,7 +1024,7 @@ Input Game::bot_input(int id) {
             goal.z += role == 2 ? -36.F : 36.F;
         }
     }
-    if (!arena_->eden() && !match_.station() && !grunt && foot && !seat.owns() &&
+    if (!arena_->eden() && !arena_->fissure() && !match_.station() && !grunt && foot && !seat.owns() &&
         (group == 4 || group == 5)) {
         const float side = team ? 1.F : -1.F;
         const int targetFlag = group == 4 ? 1 : 3;
@@ -979,6 +1119,9 @@ Input Game::bot_input(int id) {
         }
     }
     const auto *enemy = bot_target(id, eye);
+    auto &bot = bots_[id];
+    auto &target = bot.target;
+    const bool pilot = foot && !grunt;
     const bool locked = enemy != nullptr;
     const bool duel = ship && locked && enemy->orbit;
     const bool onTask = !air && !boarding && !seat.drop && !flanking;
@@ -988,6 +1131,8 @@ Input Game::bot_input(int id) {
                          std::abs(flagPos.y - p.feet.y) < 4.5F;
     const auto &hit = p.incoming.front();
     const bool underFire = hit.visible(tick_);
+    const bool recentHit = pilot && hit.tick > 0 && tick_ - hit.tick < pilotMemoryTicks;
+    const bool watching = !locked && (target.searching || recentHit);
     // Use staggered, reachable posts inside the capture ring. Face down the
     // avenue while patrolling rather than staring into the middle of the ring.
     if (holding) {
@@ -1024,10 +1169,18 @@ Input Game::bot_input(int id) {
     if (pack && pack->regroup && !liftLane && !holding &&
         std::abs(pack->rally.y - p.feet.y) < 5.F)
         goal = pack->rally + grunt_post(id, flag, tick_) * .47F;
+    if (arena_->fissure() && onTask && !holding)
+        goal = fissure::route(p.feet, flag, goal, team);
     if (arena_->eden() && onTask && !holding)
         goal = eden::route(p.feet, flag, goal);
     if (match_.station() && onTask)
         goal = orbital::route(p.feet, id, pilotSpawns_[id].feet, match_.elapsed);
+    const bool checkCorner = target.searching && (!recentHit || target.seenTick >= hit.tick);
+    if (checkCorner && onTask && !holding && !underFire) {
+        // Approach the last sighting cautiously, stopping short of the corner.
+        const auto offset = horizontal(target.lastSeen - p.feet);
+        goal = lengthSquared(offset) > 25.F ? target.lastSeen : p.feet;
+    }
     const auto path = horizontal(goal - p.feet);
     Vec3 aim = path;
     if (holding) {
@@ -1035,23 +1188,35 @@ Input Game::bot_input(int id) {
         aim = grunt ? normalized(horizontal(goal - flagPos)) + Vec3{0, 0, scan}
                     : Vec3{team ? -1.F : 1.F, 0, scan};
     }
-    if (!air && underFire)
+    if (checkCorner)
+        aim = target.lastSeen - eye;
+    else if (!air && (underFire || recentHit))
         aim = hit.direction;
     bool trigger = true;
+    float close = 0.F;
     if (locked) {
         const auto &e = *enemy;
         const auto center = raised(e.feet, frame(e.chassis).height * .55F);
         aim = center - eye;
-        if (foot && !grunt) {
+        if (pilot) {
             i.weapon = e.chassis == Chassis::pilot ? seat.current.primary : seat.current.anti;
             const auto tuning = pilot_engagement(i.weapon);
-            auto &target = targets_[id];
+            target.lastSeen = center;
+            target.seenTick = tick_;
             const int age = tick_ - target.acquired;
             aim = target.track(center, age) - eye;
-            constexpr int burstTicks = 15, pauseTicks = 33;
-            const int firing = age - tuning.reactionTicks;
-            trigger = firing >= 0 &&
-                      (!tuning.automatic || firing % (burstTicks + pauseTicks) < burstTicks);
+            if (e.chassis == Chassis::pilot)
+                close = close_pressure(length(aim));
+            if (age == 0) {
+                // Stagger the first burst across pilots. Crossing a range boundary
+                // mid-fight must not restart the trigger or skip a pause.
+                const int hesitation = 12 + (id * 5 + tick_ / 12) % 17;
+                target.extraReaction = int(std::round(close * hesitation));
+                target.burstTicks = 15 - int(std::round(close * 5));
+            }
+            constexpr int cycleTicks = 48;
+            const int firing = age - tuning.reactionTicks - target.extraReaction;
+            trigger = firing >= 0 && (!tuning.automatic || firing % cycleTicks < target.burstTicks);
             // Semi-auto guns need a fresh trigger edge for each ready round.
             if (pilot_gun(i.weapon).semiAuto &&
                 (p.triggerHeld || p.cooldown[0] > 1 || p.reloadTicks > 1 || p.equipTicks > 1))
@@ -1067,7 +1232,7 @@ Input Game::bot_input(int id) {
                 // Give ground targets time to reach cover and add natural orbit spread
                 // between four-shot Hammer bursts instead of instant aimbot tracking.
                 constexpr int reactionTicks = 45, pauseTicks = 60;
-                const int firing = tick_ - targets_[id].acquired - reactionTicks;
+                const int firing = tick_ - target.acquired - reactionTicks;
                 const int burstTicks = 4 * gunship_gun(1).cooldownTicks;
                 trigger = firing >= 0 &&
                           (i.weapon != 1 || firing % (burstTicks + pauseTicks) < burstTicks);
@@ -1079,7 +1244,7 @@ Input Game::bot_input(int id) {
     else if (air)
         aim = Vec3{0, 220, 0} - eye;
     bool intercept = false;
-    if (!locked && !ship && !underFire && (!grunt || group % pack_size == 0)) {
+    if (!locked && !watching && !ship && !underFire && (!grunt || group % pack_size == 0)) {
         float nearest = air ? 180.F * 180.F : 145.F * 145.F;
         for (const auto &d : drones_) {
             if (d.locust() || d.health <= 0 || d.friendly(id) || (!air && !d.diving))
@@ -1096,13 +1261,17 @@ Input Game::bot_input(int id) {
     }
     float yaw = std::atan2(aim.x, -aim.z);
     float pitch = std::atan2(aim.y, std::max(.1F, length(horizontal(aim))));
-    const bool aimingPilot = locked && foot && !grunt;
+    const bool aimingPilot = locked && pilot;
     if (aimingPilot) {
         // Smooth angular error in radians. Vary it by seat and simulation time
         // so pilots don't all miss in the same direction on the same tick.
-        const float error = std::lerp(.007F, .028F, std::min(1.F, length(aim) / 80.F));
+        const float distance = length(aim);
+        const float error = std::lerp(.007F, .028F, std::min(1.F, distance / 80.F));
+        // A fixed angular error becomes a guaranteed center hit up close. Allow
+        // a shoulder-width miss, with a cap for nearly overlapping pilots.
+        const float horizontalError = std::lerp(error, .75F / std::max(distance, 4.F), close);
         const float phase = tick_ * .11F + id * 2.4F;
-        yaw += error * (.6F * std::sin(phase) + .4F * std::sin(phase * 1.73F));
+        yaw += horizontalError * (.6F * std::sin(phase) + .4F * std::sin(phase * 1.73F));
         pitch += error * .7F * std::cos(phase * .83F);
     } else if (ship && locked && !duel) {
         const float phase = tick_ * .07F + id * 2.4F;
@@ -1120,7 +1289,8 @@ Input Game::bot_input(int id) {
     if (air) {
         if (!ship) {
             i.forward = .45F;
-            i.lift = std::clamp((225.F - p.feet.y) * .04F, -1.F, 1.F);
+            const float cruiseAlt = arena_->fissure() ? 290.F : 225.F;
+            i.lift = std::clamp((cruiseAlt - p.feet.y) * .04F, -1.F, 1.F);
         }
     } else {
         Vec3 way = length(path) > (liftLane ? .24F : boarding || seat.drop ? 3.2F : 1.7F) ? path : Vec3{};
@@ -1156,15 +1326,38 @@ Input Game::bot_input(int id) {
                     drive = (id & 2) ? left : right;
             }
         }
-        if (onTask && (locked || underFire)) {
-            // Step across the line of fire in short bursts, but stay on the
-            // objective and keep moving toward it during a firefight.
+        // A visible burst aimed this way can force a move even if it misses.
+        // Ignore shots across the lane and never inspect a hidden enemy's gun.
+        const bool incomingBurst =
+            aimingPilot && enemy->muzzleFlash &&
+            dot(look(enemy->yaw, enemy->pitch), normalized(eye - target.lastSeen)) > .96F;
+        const bool defending = pilot && !boarding && !seat.drop && !liftLane &&
+                               (underFire || incomingBurst || tick_ < bot.reconsider);
+        if (defending) {
+            // Commit to one short move unless hit from a different direction.
+            // An unseen shooter supplies a bearing only, never their live position.
+            if (tick_ >= bot.reconsider || (underFire && dot(bot.bearing, hit.direction) < .85F)) {
+                bot.bearing = underFire ? hit.direction : normalized(target.lastSeen - eye);
+                const bool known =
+                    target.actor && dot(normalized(target.lastSeen - eye), bot.bearing) > .9F;
+                const Vec3 source = known ? target.lastSeen : eye + bot.bearing * 12.F;
+                bot.refuge = pilot_refuge(*arena_, p, source, toFlag, holding);
+                bot.reconsider = tick_ + 30;
+            }
+            const auto step = horizontal(bot.refuge - p.feet);
+            drive = lengthSquared(step) > .16F ? normalized(step) : Vec3{};
+        } else if (onTask && (locked || underFire)) {
             const int phase = (tick_ + id * 37) % 144;
             if (phase % 72 < 41 || underFire) {
                 const auto dodge = screen_right(yaw) * (phase < 72 ? 1.F : -1.F);
                 drive = drive * .66F + dodge * (underFire ? .95F : .62F);
                 if (holding && lengthSquared(toFlag) > 64.F && dot(drive, toFlag) < 0)
                     drive = normalized(toFlag);
+            }
+            if (close > 0.F && !holding) {
+                // Keep some space even before the first round connects.
+                const auto toward = normalized(horizontal(aim));
+                drive -= toward * (close * std::max(0.F, dot(drive, toward)));
             }
         }
         // A walker advancing on the objective can enter its own blast during
@@ -1183,14 +1376,14 @@ Input Game::bot_input(int id) {
         if (pack) {
             drive = steer_grunt(id, drive, holding, liftLane, locked || underFire);
             // Stagger first bursts. No change to the service rifle's cadence.
-            if (locked && tick_ - targets_[id].acquired < formation_slot(id) * 4)
+            if (locked && tick_ - target.acquired < formation_slot(id) * 4)
                 i.fire = false;
         }
         i.forward = dot(drive, look(p.yaw - i.yawDelta));
         i.right = dot(drive, screen_right(p.yaw - i.yawDelta));
-        i.sprint = !grunt && !locked && !holding;
-        i.jump = !grunt && !(flanking && flag == 3) && lengthSquared(way) > 0 && lengthSquared(p.velocity) < 1 &&
-                 (tick_ + id) % 36 == 0;
+        i.sprint = !grunt && !locked && !watching && !holding && !defending;
+        i.jump = !grunt && !defending && !(flanking && flag == 3) && lengthSquared(way) > 0 &&
+                 lengthSquared(p.velocity) < 1 && (tick_ + id) % 36 == 0;
     }
     if (!foot)
         bot_kit(*this, i, p, enemy, holding, underFire);
@@ -1211,16 +1404,25 @@ void Game::step_domination() {
     ++tick_;
     sounds_ = {};
     // A late join reserves a seat immediately. AI plays it until the pilot
-    // confirms a valid kit, even when another player is still in the menu.
+    // finishes deployment, even when another player is still in the menu.
     for (int id = 1; id <= match_.active_seats(); ++id) {
         auto &slot = squad_.at(id);
         auto &seat = match_.roster[id];
+        const int choice = std::exchange(slot.input.spawnChoice, -1);
+        if (seat.human && seat.ready && !seat.disconnected && seat.spawn.pending() &&
+            !seat.spawn.descent && match_.can_spawn(id, choice))
+            seat.spawn.location = choice;
         const int selection = std::exchange(slot.input.loadout, -1);
         if (!seat.human || seat.disconnected || selection < 0)
             continue;
         Loadout kit = Loadout::unpack(selection);
         if (!kit.valid())
             continue;
+        if (seat.spawn.joining() && match_.live()) {
+            seat.next = kit;
+            seat.ready = true;
+            continue;
+        }
         if (!seat.ready) {
             replace_seat(id, seat.name, kit);
             continue;
@@ -1290,7 +1492,8 @@ void Game::step_domination() {
         const bool grunt = Match::grunt(id);
         auto &slot = squad_.at(id);
         slot.cues = {};
-        if (grunt || !ready(match_.roster[id]) || match_.roster[id].awaitingMap) {
+        if (grunt || !ready(match_.roster[id]) || match_.roster[id].awaitingMap ||
+            match_.roster[id].spawn.joining()) {
             slot.deployment = -1;
             slot.input = bot_input(id);
         }
@@ -1332,9 +1535,13 @@ void Game::step_domination() {
     finish_combat();
     if (match_.deathmatch)
         match_.score_tick();
-    else
+    else {
         capture_flags();
-    if (!match_.station() && match_.elapsed % 900 == 0 && !match_.results())
-        reinforce_packs();
+        advance_spawns();
+    }
+    if (!match_.station() && !match_.results())
+        step_transports();
     entities_.drainFacts(facts_);
 }
+
+#include "transports.inc"

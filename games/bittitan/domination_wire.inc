@@ -19,7 +19,7 @@ void write_dom_pose(Writer &w, const Player &p) {
     w.byte(static_cast<unsigned>(p.chassis));
     // Pack these into spare bits of the travel and motion words. A separate
     // word per remote player would overflow a fully occupied public packet.
-    const unsigned combat = unsigned(p.chassis == Chassis::pilot ? p.selected : p.dome) |
+    const unsigned combat = equipment_pose(p) |
                             unsigned(p.lastStand) << 10 | unsigned(p.meleePose) << 11 |
                             unsigned(p.meleeKick) << 17 | unsigned(p.crunch) << 18;
     w.compact(p.feet);
@@ -90,13 +90,7 @@ void read_dom_pose(Reader &r, Player &p, int ticks) {
                     p.flareTicks <= (is_aircraft(chassis) ? Player::flareDuration : 0));
     const auto motion = r.word((1u << 31) - 1);
     const auto combat = (travel >> 25) | (motion >> 16) << 7;
-    // The low ten bits are shared. Pilots cannot carry an active drop shield.
-    p.dome = chassis == Chassis::pilot ? 0 : combat & 1023;
-    if (chassis == Chassis::pilot) {
-        Reader::require((combat & 1023) < pilotSlots);
-        p.selected = combat & 1023;
-    }
-    Reader::require(p.dome <= 600);
+    Reader::equipment_pose(p, combat);
     p.lastStand = (combat >> 10) & 1;
     p.meleePose = (combat >> 11) & 63;
     p.meleeKick = (combat >> 17) & 1;
@@ -155,8 +149,11 @@ void write_match(Writer &w, const Match &m, int local,
     w.word(m.elapsed);
     w.word(m.round);
     w.word(unsigned(m.stage) | unsigned(m.online) << 3 | unsigned(m.remaining) << 4);
-    w.word(unsigned(m.winner + 1) |
-           (unsigned(m.map) << 2 | unsigned(m.edenPlaylist) << 4 | unsigned(m.deathmatch) << 5));
+    // Bits 4 and 5 already carry playlist flags. Keep the original four map IDs
+    // byte-compatible and put the high map bit above them.
+    const auto map = unsigned(m.map);
+    w.word(unsigned(m.winner + 1) | ((map & 3u) << 2) | (unsigned(m.edenPlaylist) << 4) |
+           (unsigned(m.deathmatch) << 5) | ((map & 4u) << 4));
     for (auto score : m.score)
         w.word(score);
     for (auto &f : m.flags) {
@@ -174,7 +171,8 @@ void write_match(Writer &w, const Match &m, int local,
         w.short_name(s.name);
         w.word(s.meter | int(s.vehicle) << 5 | s.human << 9 | s.ready << 10 |
                s.current.primary << 11 | s.current.anti << 15 | s.next.primary << 19 |
-               s.next.anti << 23 | s.disconnected << 27 | s.participated << 28);
+               s.next.anti << 23 | s.disconnected << 27 | s.participated << 28 |
+               s.current.ordnance << 29 | s.next.ordnance << 30);
         w.word(unsigned(std::clamp(s.kills, 0, 1023)) |
                unsigned(std::clamp(s.deaths, 0, 1023)) << 10 |
                unsigned(std::clamp(s.captures, 0, 1023)) << 20);
@@ -246,12 +244,12 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         Reader::require(m.remaining && m.online);
     else
         Reader::require(!m.remaining || (m.results() && m.online));
-    const unsigned matchState = r.word(63u);
+    const unsigned matchState = r.word(127u);
     const int winnerCode = int(matchState & 3u);
     Reader::require(winnerCode <= 2);
     m.winner = winnerCode - 1;
     Reader::require(m.results() == (m.winner >= 0));
-    const unsigned mapIndex = (matchState >> 2) & 3;
+    const unsigned mapIndex = ((matchState >> 2) & 3u) | ((matchState >> 4) & 4u);
     m.edenPlaylist = (matchState & 16) != 0;
     m.deathmatch = (matchState & 32) != 0;
     Reader::require((!m.edenPlaylist || mapIndex == unsigned(Match::Map::eden)) &&
@@ -287,15 +285,15 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     for (int id = 1; id <= m.active_seats(); ++id) {
         auto &s = m.roster[id];
         s.name = r.short_name();
-        const int a = r.word((1 << 29) - 1);
+        const int a = r.word((1U << 31) - 1);
         s.disconnected = a & (1 << 27);
         s.participated = a & (1 << 28);
         s.meter = a & 31;
         s.vehicle = Chassis((a >> 5) & 15);
         s.human = a & 512;
         s.ready = a & 1024;
-        s.current = {(a >> 11) & 15, (a >> 15) & 15};
-        s.next = {(a >> 19) & 15, (a >> 23) & 15};
+        s.current = {(a >> 11) & 15, (a >> 15) & 15, (a >> 29) & 1};
+        s.next = {(a >> 19) & 15, (a >> 23) & 15, (a >> 30) & 1};
         Reader::require(s.current.valid() && s.next.valid() && s.meter <= Match::cost &&
                         int(s.vehicle) < deploymentCount &&
                         (!m.station() || !is_aircraft(s.vehicle)));
