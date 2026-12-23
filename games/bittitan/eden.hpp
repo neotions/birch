@@ -171,7 +171,7 @@ inline bool garden(Vec3 p) {
     return r < 1 && p.y >= -.05F && p.y < ceiling(p);
 }
 inline constexpr float terminal_rib(int index) {
-    return 21.F - .25F * index * index;
+    return 21.F - .25F * float(index) * float(index);
 }
 inline float gravity(Vec3 feet) {
     const auto p = feet + Vec3{0, .3F, 0};
@@ -192,7 +192,7 @@ inline float gravity(Vec3 feet) {
         if (b.use == Use::terminal) {
             float bay = v / 7.5F;
             int i = int(bay);
-            b.h = std::lerp(terminal_rib(i), terminal_rib(i + 1), bay - i);
+            b.h = std::lerp(terminal_rib(i), terminal_rib(i + 1), bay - float(i));
         }
         if (p.y < b.base + b.h)
             return 1;

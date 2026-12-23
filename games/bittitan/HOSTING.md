@@ -12,6 +12,22 @@ The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP
 
 Run `.\bittitan_accounts.exe status 0.20.3`, `.\bittitan_accounts.exe domination-status 0.20.3` and `.\bittitan_accounts.exe eden-status 0.20.3` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer → City Roam / Discord** or select **Domination / Discord** or **New Eden 24/7 / Discord** in the game. LAN guest invites are a separate, local mode.
 
+## Linux dedicated build
+
+Build the `bittitan_host` target with `BIRCH_DEDICATED_SERVER=ON`. Keep
+`bittitan_accounts` and `bittitan_host` in the same directory. Run commands
+from that directory as the account that owns the server data.
+
+For a new, local-only server, `./bittitan_accounts setup --address 127.0.0.1:38121`
+creates the private identity and the public `bittitan-multiplayer.json`.
+For an existing server, restore its matching settings and private data before
+starting it. The default private directory is `~/.config/Birch/BitTitan/Server`
+or `$XDG_CONFIG_HOME/Birch/BitTitan/Server` when set.
+
+Start with `./bittitan_accounts server --map eden --time day`. The account
+service launches the native hosts over private pipes. Clients need the matching
+version and public JSON. Keep the private directory out of client bundles.
+
 ## Airspace checks
 
 The source checkout includes a headless check named `bittitan_airspace_tests`. Build and run instructions are in `games/bittitan/README.md`. To check a running session, join with a matching client and press **F3**. Each public and private payload has an independent 4,096-byte limit. **F6** records the received sizes and local air counts to the client's traces. **F7** marks an event such as joining during an orbit. These client diagnostics are separate from server logs.

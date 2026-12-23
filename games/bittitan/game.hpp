@@ -608,7 +608,7 @@ struct Projectile {
     birch::EntityHandle target{};
     ShotKind effect{ShotKind::rocket};
     WeaponId weapon{WeaponId::none};
-    std::optional<FieldEffect> pendingField;
+    std::optional<FieldEffect> pendingField{};
     int droneTeam{-1};
 };
 // One kill event, independent of the retired actor. All views replay its

@@ -55,7 +55,7 @@ void WorldSoundFacts::movement(std::uint64_t tick, Vec3 feet, Vec3 travel, bool 
     // Each tick earns a fraction of a step from actual travel. Blend spacing
     // by speed so a change of gait doesn't turn banked travel into a burst.
     constexpr float walkSpeed = 5.6F, sprintSpeed = 10.15F;
-    const float speed = horizontal / (kWorldFixedStep * std::max(1U, elapsedTicks));
+    const float speed = horizontal / (kWorldFixedStep * static_cast<float>(std::max(1U, elapsedTicks)));
     const float pace = std::clamp((speed - walkSpeed) / (sprintSpeed - walkSpeed), 0.F, 1.F);
     const float spacing = wet ? 2.60F : std::lerp(2.43F, 3.08F, pace);
     stepPhase_ += horizontal / spacing;

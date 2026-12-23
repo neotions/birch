@@ -57,6 +57,7 @@ The target builds the host and prepares `bittitan-foundry-assets` beside the
 client. Keep them together. Choose **Battles → Play vs AI** for a local match.
 Go is optional for local play. If CMake finds Go, it also builds the account
 helper, which requires Go 1.24 or newer. See [Bit Titans checks](../games/bittitan/README.md#local-build-and-checks).
+For the server on Ubuntu, see [Linux Bit Titans host](#linux-bit-titans-host).
 
 #### Dangerous Cavern
 
@@ -315,6 +316,25 @@ extracts hash-verified development/QA packages into `.tools/sysroot`. It require
 `dpkg-deb` but no root and runs no package maintainer scripts. Do not use that
 Debian prefix on older or incompatible distributions. `--software` explicitly
 selects its Lavapipe driver; otherwise the native GPU selection is retained.
+
+### Linux Bit Titans host
+
+Use the dedicated configuration with a C++20 compiler, CMake 3.25+, Ninja and
+Go 1.24+. The host uses Birch physics and networking without SDL, Vulkan or
+Dangerous Cavern world packs. From the checkout root run
+
+```sh
+cmake -S . -B build/linux-dedicated -G Ninja \
+  -DBIRCH_DEDICATED_SERVER=ON -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/linux-dedicated --parallel 4 --target bittitan_host
+```
+
+Keep `bittitan_host` and `bittitan_accounts` together in `build/linux-dedicated`.
+The [account service](../games/bittitan/HOSTING.md#linux-dedicated-build) starts
+the native hosts. GCC reports conversion warnings in the shared map and
+simulation sources. The dedicated build treats those as warnings in four Bit
+Titans source files while retaining the engine and host entry point's usual
+warnings-as-errors policy.
 
 ### Linux dedicated campaign
 

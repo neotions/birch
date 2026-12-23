@@ -1,8 +1,17 @@
 #include "basin.hpp"
 #include "birch/net_tick_pacer.hpp"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <iostream>
@@ -11,6 +20,20 @@
 
 namespace {
 using bittitan::BasinHost;
+
+#ifdef _WIN32
+constexpr auto launchHint = "Start the server with bittitan_accounts.exe server.";
+#else
+constexpr auto launchHint = "Start the server with ./bittitan_accounts server.";
+
+bool nonblocking_pipe(int fd) {
+    struct stat info{};
+    if (fstat(fd, &info) != 0 || !S_ISFIFO(info.st_mode))
+        return false;
+    const int flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+#endif
 
 // Only the relay's temporary number crosses the diagnostic pipe. Never print
 // a player name, account, invite, session proof or the contents of a packet.
@@ -78,10 +101,15 @@ void issue(BasinHost &host, std::string_view line) {
 // Poll anonymous pipes without ever waiting for a partially written request.
 // An orphaned child exits as soon as its parent's input pipe closes.
 int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, bool playlist) {
+#ifdef _WIN32
     const auto input = GetStdHandle(STD_INPUT_HANDLE);
     if (GetFileType(input) != FILE_TYPE_PIPE ||
         GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE)
-        throw std::runtime_error("Start the server with bittitan_accounts.exe server.");
+#else
+    if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR || !nonblocking_pipe(STDIN_FILENO) ||
+        !nonblocking_pipe(STDOUT_FILENO))
+#endif
+        throw std::runtime_error(launchHint);
     BasinHost host(time, runtime ? report_peer : nullptr, domination,
                    eden ? std::optional{bittitan::DominationMatch::Map::eden} : std::nullopt,
                    playlist);
@@ -91,17 +119,26 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, b
     std::size_t online{};
     for (std::uint64_t tick = 1; std::cout; ++tick) {
         clock.wait();
+        std::array<char, 128> buffer{};
+#ifdef _WIN32
         DWORD available{};
         if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr))
             return 1;
+        DWORD received{};
         if (available) {
-            std::array<char, 128> buffer{};
-            DWORD received{};
             if (!ReadFile(input, buffer.data(),
                           std::min(available, static_cast<DWORD>(buffer.size())), &received,
                           nullptr) ||
                 !received)
                 return 1;
+        }
+#else
+        const auto bytes = read(STDIN_FILENO, buffer.data(), buffer.size());
+        if (bytes == 0 || (bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
+            return 1;
+        const auto received = bytes > 0 ? static_cast<std::size_t>(bytes) : 0U;
+#endif
+        if (received) {
             for (char c : std::string_view(buffer.data(), received)) {
                 if (c == '\n') {
                     if (!line.empty() && line.back() == '\r')
@@ -192,7 +229,7 @@ int main(int argc, char **argv) {
             }
             return serve(runtime, time, domination, eden, playlist);
         }
-        std::cerr << "Start the server with bittitan_accounts.exe server.\n";
+        std::cerr << launchHint << '\n';
         return 2;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

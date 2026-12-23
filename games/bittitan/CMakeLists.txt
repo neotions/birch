@@ -2,8 +2,61 @@
 set(BITTITAN_VERSION "0.20.3")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-target_link_libraries(bittitan_basin PUBLIC birch_physics birch_render birch_net birch_identity)
+target_link_libraries(bittitan_basin PUBLIC birch_physics birch_net birch_identity)
+if(BIRCH_DEDICATED_SERVER)
+  # Arena geometry uses DrawList::box, independent of the SDL renderer.
+  target_sources(bittitan_basin PRIVATE "${CMAKE_SOURCE_DIR}/engine/src/draw_box.cpp")
+else()
+  target_link_libraries(bittitan_basin PUBLIC birch_render)
+endif()
 birch_target_options(bittitan_basin)
+if(BIRCH_DEDICATED_SERVER AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # The shared maps and simulation implicitly convert many integer coordinates
+  # and ticks to float. Keep these diagnostics visible on the Linux host.
+  set_source_files_properties(arena.cpp city.cpp game.cpp basin.cpp
+    PROPERTIES COMPILE_OPTIONS -Wno-error=conversion)
+endif()
+
+add_executable(bittitan_host EXCLUDE_FROM_ALL host_main.cpp)
+set_target_properties(bittitan_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_compile_definitions(bittitan_host PRIVATE BITTITAN_VERSION="${BITTITAN_VERSION}")
+target_link_libraries(bittitan_host PRIVATE bittitan_basin)
+birch_target_options(bittitan_host)
+install(TARGETS bittitan_host RUNTIME DESTINATION . COMPONENT BitTitanHost EXCLUDE_FROM_ALL)
+install(FILES HOSTING.md DESTINATION . COMPONENT BitTitanHost EXCLUDE_FROM_ALL)
+if(BIRCH_GO_EXECUTABLE)
+  if(BIRCH_DEDICATED_SERVER)
+    set(helper "${CMAKE_BINARY_DIR}/bittitan_accounts")
+    set(helper_target bittitan_dedicated_accounts)
+    set(helper_component BitTitanHost)
+  else()
+    set(helper "${CMAKE_BINARY_DIR}/$<CONFIG>/bittitan_accounts.exe")
+    set(helper_target bittitan_accounts)
+    set(helper_component BitTitan)
+  endif()
+  add_custom_command(OUTPUT "${helper}"
+    COMMAND ${CMAKE_COMMAND} -E env "CGO_ENABLED=0" "GOWORK=off" "GOPROXY=off" "GOTOOLCHAIN=local"
+      "GOCACHE=${CMAKE_BINARY_DIR}/../go-cache"
+      "${BIRCH_GO_EXECUTABLE}" build -tags bittitan -trimpath -buildvcs=false
+      "-ldflags=-X main.gameVersion=${BITTITAN_VERSION}" -o "${helper}" .
+    WORKING_DIRECTORY "${account_dir}"
+    DEPENDS ${account_sources} "${account_dir}/go.mod" CMakeLists.txt
+    COMMENT "Building BitTitan's account service" VERBATIM)
+  # Ninja reserves the output filename as a target in a single-config build.
+  add_custom_target(${helper_target} DEPENDS "${helper}")
+  add_dependencies(bittitan_host ${helper_target})
+  install(PROGRAMS "${helper}" DESTINATION . COMPONENT ${helper_component} EXCLUDE_FROM_ALL)
+  install(FILES "${account_dir}/GO-LICENSE.txt" DESTINATION third_party/go COMPONENT ${helper_component} EXCLUDE_FROM_ALL)
+endif()
+
+if(BIRCH_DEDICATED_SERVER)
+  install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/docs/THIRD_PARTY_NOTICES.md"
+    DESTINATION . COMPONENT BitTitanHost EXCLUDE_FROM_ALL)
+  install(DIRECTORY "${CMAKE_SOURCE_DIR}/third_party/licenses" DESTINATION third_party
+    COMPONENT BitTitanHost EXCLUDE_FROM_ALL)
+  return()
+endif()
+
 add_executable(bittitan EXCLUDE_FROM_ALL
   main.cpp play.cpp controls.cpp menu_pages.cpp visuals.cpp capture.cpp sound.cpp loadout.cpp
   game_checks.cpp control_replay.cpp controls_checks.cpp course_checks.cpp
@@ -50,7 +103,7 @@ foreach(tile concrete paint steel floor oxide petrol map-eden map-downtown map-b
 endforeach()
 add_custom_target(bittitan_assets DEPENDS ${bittitan_tiles} ${bittitan_shaders} ${bittitan_audio})
 add_dependencies(bittitan_assets birch_shaders)
-add_dependencies(bittitan bittitan_assets)
+add_dependencies(bittitan bittitan_assets bittitan_host)
 
 add_executable(bittitan_audio_study EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/docs/research/bittitan/mix.cpp")
 set_target_properties(bittitan_audio_study PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -61,29 +114,6 @@ add_dependencies(bittitan_audio_study bittitan_assets)
 if(WIN32)
   # SDL uses the executable's first icon for the window as well as Explorer.
   target_sources(bittitan PRIVATE titan.rc)
-  add_executable(bittitan_host EXCLUDE_FROM_ALL host_main.cpp)
-  set_target_properties(bittitan_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-  target_compile_definitions(bittitan_host PRIVATE BITTITAN_VERSION="${BITTITAN_VERSION}")
-  target_link_libraries(bittitan_host PRIVATE bittitan_basin)
-  birch_target_options(bittitan_host)
-  add_dependencies(bittitan bittitan_host)
-  install(TARGETS bittitan_host RUNTIME DESTINATION . COMPONENT BitTitanHost EXCLUDE_FROM_ALL)
-  install(FILES HOSTING.md DESTINATION . COMPONENT BitTitanHost EXCLUDE_FROM_ALL)
-  if(BIRCH_GO_EXECUTABLE)
-    set(helper "${CMAKE_BINARY_DIR}/$<CONFIG>/bittitan_accounts.exe")
-    add_custom_command(OUTPUT "${helper}"
-      COMMAND ${CMAKE_COMMAND} -E env "CGO_ENABLED=0" "GOWORK=off" "GOPROXY=off" "GOTOOLCHAIN=local"
-        "GOCACHE=${CMAKE_BINARY_DIR}/../go-cache"
-        "${BIRCH_GO_EXECUTABLE}" build -tags bittitan -trimpath -buildvcs=false
-        "-ldflags=-X main.gameVersion=${BITTITAN_VERSION}" -o "${helper}" .
-      WORKING_DIRECTORY "${account_dir}"
-      DEPENDS ${account_sources} "${account_dir}/go.mod" CMakeLists.txt
-      COMMENT "Building BitTitan's account service" VERBATIM)
-    add_custom_target(bittitan_accounts DEPENDS "${helper}")
-    add_dependencies(bittitan_host bittitan_accounts)
-    install(PROGRAMS "${helper}" DESTINATION . COMPONENT BitTitan EXCLUDE_FROM_ALL)
-    install(FILES "${account_dir}/GO-LICENSE.txt" DESTINATION third_party/go COMPONENT BitTitan EXCLUDE_FROM_ALL)
-  endif()
   install(TARGETS bittitan RUNTIME DESTINATION . COMPONENT BitTitan EXCLUDE_FROM_ALL)
   install(FILES ${bittitan_tiles} ${bittitan_shaders} ${bittitan_audio}
     DESTINATION bittitan-foundry-assets COMPONENT BitTitan EXCLUDE_FROM_ALL)

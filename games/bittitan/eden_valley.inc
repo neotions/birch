@@ -103,7 +103,7 @@ void terrain(Block &b, int i, int j) {
     for (int ix = i * 14; ix < (i + 1) * 14; ++ix)
         for (int iz = j * 14; iz < (j + 1) * 14; ++iz) {
             float x = ix * 8.F, z = iz * 8.F;
-            if (x >= 32 && x < 48 && (z >= 184 && z < 248 || z >= -248 && z < -184))
+            if (x >= 32 && x < 48 && ((z >= 184 && z < 248) || (z >= -248 && z < -184)))
                 continue;
             const Vec3 a{x, sample(x, z), z}, c{x, sample(x, z + 8), z + 8},
                 d{x + 8, sample(x + 8, z + 8), z + 8}, e{x + 8, sample(x + 8, z), z};

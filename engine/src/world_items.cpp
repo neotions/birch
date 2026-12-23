@@ -755,7 +755,8 @@ void WorldPlay::step_game_projectiles() {
         const auto dt = std::min(spec.lifetime, kWorldFixedStep);
         const auto delta = spec.velocity * dt + spec.acceleration * (.5F * dt * dt);
         const auto endpoint = spec.position + delta;
-        PointHit hit{HitStatus::clear, 1.F, endpoint};
+        PointHit hit{};
+        hit.point = endpoint;
         if (lengthSquared(delta) > 1.e-12F) {
             const auto surface = terrain_.solid_ray(spec.position, delta, length(delta));
             const auto boxes = shot.targets ? shot.targets() : std::span<const HitBox>{};

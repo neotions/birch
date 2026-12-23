@@ -1091,7 +1091,8 @@ WorldPlay::ResidentPose WorldPlay::resident_pose(const SceneResident &item) cons
         const bool returning = (residentTick / leg) % 2 != 0;
         const auto elapsed = static_cast<float>(residentTick % leg);
         const auto delta = plant_feet(item.destination) - point;
-        auto progress=std::clamp((elapsed-item.pauseTicks)/item.travelTicks,0.F,1.F);
+        const auto movingTicks = elapsed - static_cast<float>(item.pauseTicks);
+        auto progress = std::clamp(movingTicks / static_cast<float>(item.travelTicks), 0.F, 1.F);
         float along=returning ? 1.F-progress:progress;
         if (item.alertRadius>0.F) {
             const auto centre=point+delta*.5F;
@@ -1108,20 +1109,21 @@ WorldPlay::ResidentPose WorldPlay::resident_pose(const SceneResident &item) cons
         point.y += item.hopHeight * 4.F * progress * (1.F - progress);
         facing = normalized(delta) * (returning ? -1.F : 1.F);
         if (item.strideTicks && progress > 0.F && progress < 1.F)
-            stride = std::sin(6.2831853F * (elapsed - item.pauseTicks) / item.strideTicks);
-        if (item.diveTicks && elapsed >= item.diveStart &&
-            elapsed < item.diveStart + item.diveTicks) {
+            stride = std::sin(6.2831853F * movingTicks / static_cast<float>(item.strideTicks));
+        const auto diveStart = static_cast<float>(item.diveStart);
+        if (item.diveTicks && elapsed >= diveStart &&
+            elapsed < static_cast<float>(item.diveStart + item.diveTicks)) {
             const auto cell = cell_at(point);
             if (definition_.pond_depth(cell.x, cell.z) > 0) {
-                const float phase = (elapsed - item.diveStart) / item.diveTicks;
+                const float phase = (elapsed - diveStart) / static_cast<float>(item.diveTicks);
                 const float stroke = std::sin(3.14159265F * phase);
                 float clearance = item.diveDepth;
                 // Keep the full model above the highest bed under its footprint.
                 for (float x : {-item.radius, item.radius})
                     for (float z : {-item.radius, item.radius}) {
                         const auto sample = cell_at(point + Vec3{x, 0, z});
-                        const float bed = definition_.ground_height(sample.x, sample.z) *
-                                          kWorldVoxelSize;
+                        const auto height = definition_.ground_height(sample.x, sample.z);
+                        const float bed = static_cast<float>(height) * kWorldVoxelSize;
                         clearance = std::min(clearance, point.y - bed - .10F);
                     }
                 point.y -= std::max(0.F, clearance) * stroke * stroke;
@@ -1251,7 +1253,7 @@ void WorldPlay::refresh_figures() {
             const auto diff=npc.eveningRoute[legIndex]-from;
             point=from+diff*(at-static_cast<float>(legIndex));
             const auto c=cell_at(point);
-            point.y=definition_.ground_height(c.x,c.z)*kWorldVoxelSize;
+            point.y = static_cast<float>(definition_.ground_height(c.x, c.z)) * kWorldVoxelSize;
             facing=normalized(diff)*(sceneHour_<12.F?-1.F:1.F);
             if (u==0.F || u==1.F) {
                 auto toward=position()-point;
