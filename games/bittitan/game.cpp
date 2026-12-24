@@ -1207,7 +1207,7 @@ void Player::record_damage(Vec3 toward, int tick) {
 
 std::optional<HitKind> Game::hurt(birch::EntityHandle source, float amount, unsigned region,
                                   Vec3 incoming) {
-    if (player_.dome || player_.critical)
+    if (player_.dome || player_.critical || player_.shieldTicks)
         return {};
     // The moving doors are drawn from the match clock, outside the static
     // collision mesh. Don't let splash enter a closed express car.
