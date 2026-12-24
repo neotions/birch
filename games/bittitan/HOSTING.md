@@ -49,3 +49,67 @@ Keep `%APPDATA%\Birch\BitTitan\Server` private. Back it up before moving hosts. 
 Build the Windows Release target `bittitan` with Go installed. On first setup, run `.\bittitan_accounts.exe setup` in the canonical Release directory. This creates the private key and public JSON. Package with `scripts/package-bittitan-itch.ps1` from the checkout root. Update the client and operator packages together. Only publish the client.
 
 Use `.\bittitan_accounts.exe monitor --once --plain` for a snapshot while tracing. The dashboard shows host ticks at 120 Hz and the simulation advances at 60 Hz. Profiles, DC campaign saves and Discord tokens are never included in the bundle.
+
+## Experimental pilot calibration
+
+The host runs pilots locally by default. In live Domination the last three
+bot pairs on foot can reinforce threatened friendly flags, prefer their own
+lanes or move on after securing a point. They review every two seconds.
+A pilot keeps using the existing sight, cover, weapon and movement code.
+The same controller input path drives both local and assisted bots.
+
+### Compare controller inputs
+
+Set `BITTITAN_PILOT_METRICS=1` on the account server and capture its standard
+error in a private file. At results the host writes two PILOTS1 lines, one
+each for bot and human control. Other service logs can contain unrelated
+information. Keep them private. From the repository root run
+
+```sh
+python3 games/bittitan/pilot_calibration.py < host.stderr
+```
+
+Keep one build and advisor configuration per dataset. The script separates
+maps, modes and baseline burst settings. Movement, firing and sprint are
+fractions of living on-foot input ticks. Slides and grapples are requests
+per pilot-minute. A request can fail. AR holds count consecutive fire ticks
+with the standard rifle selected, ending on release and capped at 120 ticks.
+One tick is 16.7 ms. These aggregates weight longer sessions and frequent
+shooters more heavily. They cannot identify individual players or estimate
+reaction latency, hit rates or typical skill on their own.
+
+After 100 completed AR holds in each population the tool suggests at most
+one tick toward the human median with a one-tick dead band. This is an
+experimental guardrail. Review the quartiles, gather several independent
+rounds and test the candidate on separate matches. Change the compile-time
+PilotProfile in pilot_tactics.hpp only after review. Keep the first-burst
+fixture in sync with intentional profile changes. Rebuild and run the host
+with `--pilot-check` and `--domination-check`. No live or automatic writes occur.
+
+### Optional Gemini team priorities on Linux
+
+With the same dedicated user on both processes, set BITTITAN_PILOT_SOCKET
+to the same absolute socket path in a private directory. In a separate
+terminal with GEMINI_API_KEY set only for the helper, run
+
+```sh
+export BITTITAN_PILOT_SOCKET="$XDG_RUNTIME_DIR/bittitan-pilots.sock"
+python3 games/bittitan/pilot_advisor.py
+```
+
+Export that socket path when starting the account service too. Use a separate
+socket per host for independent throughput. The helper uses Python 3 standard
+libraries and is run from source. A stale socket after a forced exit needs to
+be removed before restarting the helper. Leave the path unset to disable it.
+
+Each occupied live Domination host with a reserve bot without a Titan sends
+at most one sample per five simulation seconds within a round. The helper
+sends scores and five flags' ownership, progress and contest states to the
+Gemini Decisions API. One potentially billable request covers both teams.
+No names, positions, replays or calibration data leave through this path.
+The host never waits for a reply. It drops replies at 90 ticks, expires
+priorities at 300 ticks from sampling and resets on round change. Existing
+local commitments can persist until the next review. The advice adds weight
+to one eligible flag per team. It cannot choose inputs or aim.
+
+Run `python3 games/bittitan/test_pilot_tools.py` for offline helper tests.

@@ -102,6 +102,48 @@ void check_spawn_selection(Game &sim) {
 }
 
 void check_pilot_timing(Arena &arena) {
+    {
+        Game reserve(arena);
+        reserve.restart(Chassis::pilot);
+        auto &m = reserve.match_;
+        m = {};
+        m.stage = Match::Stage::live;
+        const auto feet = m.flag_pos(2);
+        reserve.spawn_actor(21, Chassis::pilot, feet);
+        auto order = [&] {
+            (void)reserve.bot_input(21);
+            return reserve.bots_[21].plan.objective;
+        };
+        if (order() != 2)
+            throw std::runtime_error("reserve lost center lane");
+        m.flags[1].owner = 0;
+        m.flags[1].contested = true;
+        m.elapsed = 119;
+        if (order() != 2)
+            throw std::runtime_error("reserve abandoned its commitment");
+        ++m.elapsed;
+        if (order() != 1)
+            throw std::runtime_error("reserve missed threatened flag");
+        m.flags[1] = {.owner = 0, .progress = Match::full};
+        if (order() != 2)
+            throw std::runtime_error("reserve did not release secure flag");
+        m.flags[2] = m.flags[1];
+        m.flags[1] = {};
+        reserve.suggest_objectives({m.round, m.elapsed, {3, 1}});
+        if (order() != 3)
+            throw std::runtime_error("team priority did not break tie");
+        m.elapsed += 300;
+        if (reserve.pilotAdvice_.flag(m, 0) != -1)
+            throw std::runtime_error("expired pilot advice");
+        reserve.suggest_objectives({m.round + 1, m.elapsed, {3, 1}});
+        if (reserve.pilotAdvice_.flag(m, 0) != -1)
+            throw std::runtime_error("wrong round pilot advice");
+        reserve.spawn_actor(21, Chassis::pilot, feet);
+        m.deathmatch = true;
+        if (order() != -1)
+            throw std::runtime_error("reserve order survived respawn or entered deathmatch");
+        std::cout << "PASS reserve commitment, defense, reassignment and advice expiry\n";
+    }
     Game sim(arena);
     sim.restart(Chassis::pilot);
     sim.match_ = {};
