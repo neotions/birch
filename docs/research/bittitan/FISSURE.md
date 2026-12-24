@@ -2,6 +2,8 @@
 
 **Bit Titans · Earth · Domination · Design proposal**
 
+> **Status update (BitTitan 0.20.3, `main` @ `6fc902ca`):** Historical blockout proposal. Shipped `games/bittitan/fissure.hpp` diverges in geometry, height, and ceiling; `flight::dart.ceiling` uses global `bittitan::fighterCeiling` (`350 m`), below `flight::goliath.ceiling` (`450 m`) and Fissure's drones (`420 m`). See [issue #26](https://github.com/neotions/birch/issues/26).
+
 A pilot leaves a snow-covered catwalk. A few seconds later a Dart crosses **under** their boots. Through a break in the cloud they see Titans fighting on the bridge. They can land behind that fight or clear the railing and keep falling toward the lights of the wet dock, another 400 metres down.
 
 ![The corvette hanging beneath the bridge in a Patagonian fjord](../../../output/imagegen/fissure/01-ship-lift.png)

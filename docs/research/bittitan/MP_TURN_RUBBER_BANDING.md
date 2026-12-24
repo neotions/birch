@@ -2,6 +2,8 @@
 
 **Confirmed in the native code at `81cd1f0` (BitTitan 0.10.3). Fix proposed, game unchanged.**
 
+> **Status update (BitTitan 0.20.3, `main` @ `6fc902ca`):** Historical note. `resolvedSequence` acknowledgment (`games/bittitan/basin.cpp:835-846, 1023`), ground `pitchDelta` clamping (`basin.cpp:810-815`), and unsent look preview (`games/bittitan/game.cpp:758-761`) are now implemented in code. Live TCP frame-time pacing alternation (~29 ms / ~4 ms in the earlier trace below) remains unverified at runtime.
+
 The host can acknowledge a turn while sending the angle from **before** that turn. The client then removes the turn from its prediction, displays the old angle and catches up on the next snapshot. Faster turns make the missing angle larger. Solo play bypasses this reconciliation.
 
 I reproduced the apparent breakpoints with a constant 3° input per update in Downtown and Cinder Harbor. Only the arrival time varied. These are the first six camera steps of a ten-input sweep, rounded to degrees.

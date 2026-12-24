@@ -164,7 +164,9 @@ original hit tone. If D is as satisfying as C, change only the hit first.
 | Hit readability | Restart a short outward pulse on each confirmed hit, leaving the dot clear. Show the contact accent independently of tracer travel. | Two accepted SMG hits four ticks apart must show two distinct onsets at 60 fps. Wall, rejected input and duplicate plates get zero confirmations. Check a frame that consumes multiple ticks. If the pulse distracts, shorten the existing fade first. |
 
 BitTitan owns the mix, sight art and cue decisions. Birch already supports 32
-registered game cues, per-cue ranges and offline rendering. Preserve the dry hit
+registered game cues, per-cue ranges and offline rendering. *(Note: as of Birch
+0.7.1 / BitTitan 0.20.3, `kMaxGameSoundCues` is `96` with `94/96` registered;
+see [issue #27](https://github.com/neotions/birch/issues/27).)* Preserve the dry hit
 path when comparing clicks. A shot asset swap in the shared discharge file would
 also change enemy and Titan sounds. Leave Fabric and the shared engine unchanged.
 
