@@ -75,14 +75,15 @@ float directVisibility(vec3 normal, vec3 sunDirection) {
     if (light <= 0.0) return 1.0;
     // The sun projection is orthographic (w = 1). Offset the receiver
     // along its normal to reduce self-shadowing and fade at the map edges.
-    vec3 ndc = (shadowVP * vec4(vWorld + normal * 0.04, 1.0)).xyz;
+    float texelScale = 1024.0 / float(textureSize(shadowDepth, 0).x);
+    vec3 ndc = (shadowVP * vec4(vWorld + normal * (0.04 * texelScale), 1.0)).xyz;
     float edge = max(abs(ndc.x), abs(ndc.y));
     if (edge >= 1.0 || ndc.z <= 0.0 || ndc.z >= 1.0) return 1.0;
     float fade = (1.0 - smoothstep(0.78, 1.0, edge)) * smoothstep(0.0, 0.06, ndc.z) *
                  (1.0 - smoothstep(0.94, 1.0, ndc.z));
     vec2 uv = ndc.xy * vec2(0.5, -0.5) + 0.5;
     vec2 stepSize = 0.85 / vec2(textureSize(shadowDepth, 0));
-    float z = ndc.z - (0.00025 + 0.00060 * (1.0 - light));
+    float z = ndc.z - texelScale * (0.00025 + 0.00060 * (1.0 - light));
     // Each comparison returns 1 for a lit sample. Averaging nine tests
     // softens the shadow boundary without averaging unrelated depths.
     float visibility = 0.0;

@@ -114,6 +114,9 @@ class GraphicsLab {
     bool visible() const {
         return open_;
     }
+    bool overrides_profile() const {
+        return compare_ || trial_.has_value();
+    }
     GraphicsProfile resolve() const {
         return compare_ ? GraphicsProfile{} : trial_.value_or(base_);
     }

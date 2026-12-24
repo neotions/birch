@@ -252,6 +252,8 @@ void Game::start_match() {
     packs_ = {};
     transports_ = {};
     bots_.clear();
+    pilotAdvice_ = {};
+    pilotMetrics_ = {};
     harborTime = HarborTime::day;
     for (int id = 1; id <= match_.active_seats(); ++id) {
         const auto &old = previous.roster[id];
@@ -663,26 +665,26 @@ struct PilotEngagement {
 constexpr PilotEngagement pilot_engagement(int weapon) {
     switch (weapon) {
     case 1: // SMG
-        return {35.F, 42, true};
+        return {35.F, pilotProfile.reactionTicks, true};
     case xm64Slot:
-        return {45.F, 42, true};
+        return {45.F, pilotProfile.reactionTicks, true};
     case model2097Slot:
-        return {12.F, 42, false};
+        return {12.F, pilotProfile.reactionTicks, false};
     case 2: // Sniper
-        return {80.F, 60, false};
+        return {80.F, pilotProfile.sniperReactionTicks, false};
     case 4: // DMR
-        return {65.F, 42, false};
+        return {65.F, pilotProfile.reactionTicks, false};
     case 0: // AR
     case 3: // LMG
     case heavyARSlot:
     case lightARSlot:
-        return {55.F, 42, true};
+        return {55.F, pilotProfile.reactionTicks, true};
     default: // Leave the trigger held for the Charge Rifle's full wind-up.
-        return {135.F, 42, false};
+        return {135.F, pilotProfile.reactionTicks, false};
     }
 }
 
-constexpr int pilotMemoryTicks = 3 * 60;
+constexpr int pilotMemoryTicks = pilotProfile.memoryTicks;
 
 // Full close-quarters adjustment inside 10 m, ordinary handling by 20 m.
 float close_pressure(float distance) {
@@ -1002,6 +1004,11 @@ Input Game::bot_input(int id) {
                                                    : enemyHome;
         }
     }
+    // The last three pairs are mobile reserves. Keep dedicated flankers,
+    // joining humans, Titan orders and deathmatch patrols on their own routes.
+    if (foot && !grunt && group >= 9 && !seat.human && !seat.owns() && match_.live() &&
+        !match_.deathmatch && !match_.station())
+        flag = bots_[id].plan.choose(match_, p.feet, team, group - 8, pilotAdvice_);
     if (arena_->downtown() && flag == 3 && !foot && !air)
         flag = 2; // Walkers cannot board the tower lifts.
     if (match_.deathmatch) {
@@ -1212,9 +1219,10 @@ Input Game::bot_input(int id) {
                 // mid-fight must not restart the trigger or skip a pause.
                 const int hesitation = 12 + (id * 5 + tick_ / 12) % 17;
                 target.extraReaction = int(std::round(close * hesitation));
-                target.burstTicks = 15 - int(std::round(close * 5));
+                target.burstTicks = pilotProfile.burstTicks -
+                                    int(std::round(close * pilotProfile.closeBurstReduction));
             }
-            constexpr int cycleTicks = 48;
+            constexpr int cycleTicks = pilotProfile.cycleTicks;
             const int firing = age - tuning.reactionTicks - target.extraReaction;
             trigger = firing >= 0 && (!tuning.automatic || firing % cycleTicks < target.burstTicks);
             // Semi-auto guns need a fresh trigger edge for each ready round.
@@ -1266,7 +1274,8 @@ Input Game::bot_input(int id) {
         // Smooth angular error in radians. Vary it by seat and simulation time
         // so pilots don't all miss in the same direction on the same tick.
         const float distance = length(aim);
-        const float error = std::lerp(.007F, .028F, std::min(1.F, distance / 80.F));
+        const float error = std::lerp(pilotProfile.nearError, pilotProfile.farError,
+                                      std::min(1.F, distance / 80.F));
         // A fixed angular error becomes a guaranteed center hit up close. Allow
         // a shoulder-width miss, with a cap for nearly overlapping pilots.
         const float horizontalError = std::lerp(error, .75F / std::max(distance, 4.F), close);
@@ -1279,10 +1288,12 @@ Input Game::bot_input(int id) {
         pitch += .014F * std::cos(phase * .89F);
     }
     const float diff = flight::wrap(p.yaw - yaw);
-    i.yawDelta = std::clamp(diff, -.09F, .09F);
+    const float yawLimit = pilot ? pilotProfile.yawLimit : .09F;
+    const float pitchLimit = pilot ? pilotProfile.pitchLimit : .08F;
+    i.yawDelta = std::clamp(diff, -yawLimit, yawLimit);
     if (!aimingPilot)
         i.yawDelta += (grunt ? .022F : .005F) * std::sin((tick_ + id) * .11F);
-    i.pitchDelta = std::clamp(pitch - p.pitch, -.08F, .08F);
+    i.pitchDelta = std::clamp(pitch - p.pitch, -pitchLimit, pitchLimit);
     // At the far side of the circle, wait for the sight to finish slewing.
     i.fire = (locked || intercept) && trigger && std::abs(diff) < (duel ? .02F : .12F) &&
              std::abs(pitch - p.pitch) < (duel ? .02F : .13F);
@@ -1492,8 +1503,9 @@ void Game::step_domination() {
         const bool grunt = Match::grunt(id);
         auto &slot = squad_.at(id);
         slot.cues = {};
-        if (grunt || !ready(match_.roster[id]) || match_.roster[id].awaitingMap ||
-            match_.roster[id].spawn.joining()) {
+        const bool human = !grunt && ready(match_.roster[id]) && !match_.roster[id].awaitingMap &&
+                           !match_.roster[id].spawn.joining();
+        if (!human) {
             slot.deployment = -1;
             slot.input = bot_input(id);
         }
@@ -1502,8 +1514,18 @@ void Game::step_domination() {
             if (!s.owns() && s.meter < Match::cost)
                 ++s.meter;
         }
-        if (!grunt)
+        if (!grunt) {
             step_control(id);
+            auto &bot = bots_[id];
+            const auto &p = slot.player;
+            if (bot.humanInput != human)
+                bot.held = 0;
+            bot.humanInput = human;
+            if (p.chassis == Chassis::pilot && p.armor > 0 && !p.ridingLift && !p.critical)
+                pilotMetrics_[human].observe(slot.input, p.selected == 0, bot.held);
+            else
+                bot.held = 0;
+        }
         if (slot.player.armor <= 0 || slot.player.critical)
             continue;
         exchange(slot);

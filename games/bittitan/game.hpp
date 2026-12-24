@@ -249,6 +249,7 @@ struct Award {
     int points{}, tick{};
 };
 #include "domination.hpp"
+#include "pilot_tactics.hpp"
 #include "transports.hpp"
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
@@ -751,6 +752,10 @@ class Game {
     const DominationMatch &match() const {
         return match_;
     }
+    const auto &pilot_metrics() const { return pilotMetrics_; }
+    void suggest_objectives(PilotAdvice advice) {
+        pilotAdvice_ = advice;
+    }
     bool domination() const;
     bool in_capture_ring(const Player &p, int k) const;
     Vec3 home_pad(int id) const;
@@ -879,6 +884,7 @@ class Game {
     friend struct DominationControlsCheck;
     friend void capture_eden(birch::Renderer &, const std::filesystem::path &);
     friend void capture_map_backdrops(birch::Renderer &, const std::filesystem::path &);
+    friend void capture_lighting(birch::Renderer &, const std::filesystem::path &);
     friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
     DominationMatch match_;
     std::array<SquadMember, DominationMatch::seats + 1> passengers_{};
@@ -907,11 +913,16 @@ class Game {
     };
     struct BotState {
         BotTarget target{};
+        PilotPlan plan{};
+        int held{};
+        bool humanInput{};
         Vec3 refuge{}, bearing{};
         int reconsider{};
     };
     // Allocate once on the host. Client views never need the bot histories.
     std::vector<BotState> bots_;
+    PilotAdvice pilotAdvice_{};
+    std::array<PilotMetrics, 2> pilotMetrics_{};
     std::array<int, DominationMatch::seats + 1> flankLegs_{};
     void start_match();
     void rotate_match();

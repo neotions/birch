@@ -50,6 +50,9 @@ class BasinHost {
     static void check_turns();
     void pump();
     void run(std::stop_token stop);
+    void suggest_objectives(PilotAdvice advice) {
+        game_.suggest_objectives(advice);
+    }
     const Game &world() const {
         return game_;
     }

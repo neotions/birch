@@ -661,6 +661,39 @@ void ControlReplay::check_pause_and_settings() {
     tick();
     expect(keys.menu.page == Screen::settings, "settings unavailable");
     snap("settings");
+    tap(SDL_SCANCODE_DOWN); // Graphics
+    tap(SDL_SCANCODE_RIGHT);
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    snap("lighting-options");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(prefs.current.settings.enhancedLighting && prefs.current.settings.contactLevel == 1,
+           "Ultra lighting and light contact shading");
+    snap("lighting-ultra");
+    if (!evidence.empty() && renderer.graphics_status().depthSupported)
+        expect(renderer.graphics_status().active.contactOcclusion == .45F,
+               "lighting selection did not reach the renderer");
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_LEFT);
+    tap(SDL_SCANCODE_UP); // Display
+    tick();
+    expect(!prefs.current.settings.enhancedLighting && prefs.current.settings.contactLevel == 2,
+           "return to standard lighting");
+    std::cout << "PASS Ultra lighting, contact shading and Standard reset\n";
     tap(SDL_SCANCODE_RIGHT);
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);

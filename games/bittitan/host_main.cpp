@@ -1,4 +1,7 @@
 #include "basin.hpp"
+#ifdef __linux__
+#include "pilot_advisor.hpp"
+#endif
 #include "birch/net_tick_pacer.hpp"
 
 #ifdef _WIN32
@@ -14,6 +17,8 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdlib>
+#include <sstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -98,6 +103,22 @@ void issue(BasinHost &host, std::string_view line) {
     std::cout << "ERROR" << std::endl;
 }
 
+// One aggregate record per input source and round. Keep diagnostics off
+// the account protocol. No positions, player identifiers or replay inputs.
+void report_pilots(const bittitan::Game &world) {
+    const auto &m = world.match();
+    for (int source : {0, 1}) {
+        const auto &v = world.pilot_metrics()[source];
+        std::ostringstream row;
+        row << "PILOTS1 " << int(m.map) << ' ' << m.deathmatch << ' ' << source << ' '
+            << bittitan::pilotProfile.burstTicks << ' ' << v.ticks << ' ' << v.moving << ' '
+            << v.sprint << ' ' << v.strafe << ' ' << v.slide << ' ' << v.grapple << ' ' << v.firing;
+        for (int count : v.holds)
+            row << ' ' << count;
+        std::cerr << row.str() + "\n";
+    }
+}
+
 // Poll anonymous pipes without ever waiting for a partially written request.
 // An orphaned child exits as soon as its parent's input pipe closes.
 int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, bool playlist) {
@@ -117,6 +138,18 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, b
     birch::net::HostTickPacer clock(120);
     std::string line;
     std::size_t online{};
+#ifdef _WIN32
+    wchar_t metrics[2]{};
+    const bool measure = GetEnvironmentVariableW(L"BITTITAN_PILOT_METRICS", metrics, 2) == 1 &&
+                         metrics[0] == L'1';
+#else
+    const auto *metrics = std::getenv("BITTITAN_PILOT_METRICS");
+    const bool measure = metrics && std::string_view(metrics) == "1";
+#endif
+    bool reported = false;
+#ifdef __linux__
+    bittitan::PilotAdvisor advisor;
+#endif
     for (std::uint64_t tick = 1; std::cout; ++tick) {
         clock.wait();
         std::array<char, 128> buffer{};
@@ -157,6 +190,16 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, b
             }
         }
         host.pump();
+        if (measure) {
+            const bool results = host.world().match().results();
+            if (results && !reported)
+                report_pilots(host.world());
+            reported = results;
+        }
+#ifdef __linux__
+        if (const auto advice = advisor.poll(host.world().match(), host.online() > 0))
+            host.suggest_objectives(*advice);
+#endif
         if (online != host.online()) {
             online = host.online();
             std::cout << "ONLINE " << online << std::endl;

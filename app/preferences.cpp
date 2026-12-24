@@ -50,6 +50,9 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
     };
     if (key == "game_bindings" && text.size() <= 96) p.keyBindings = std::string(text);
     else if (key == "fps_display") asFlag(p.settings.showFps);
+    else if (key == "enhanced_lighting") asFlag(p.settings.enhancedLighting);
+    else if (key == "contact_level" && integer >= 0 && integer < static_cast<int>(contactNames.size()))
+        p.settings.contactLevel = static_cast<std::size_t>(integer);
     else if (key == "held_details") asFlag(p.settings.showHeldDetails);
     else if (key == "coordinates_display") asFlag(p.settings.showCoordinates);
     else if (key == "game_time_display") asFlag(p.settings.showGameTime);
@@ -118,6 +121,7 @@ PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
     return {{"game_bindings", p.keyBindings}, {"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)},
             {"held_details",number(s.showHeldDetails)}, {"coordinates_display", number(s.showCoordinates)}, {"game_time_display", number(s.showGameTime)},
             {"day_night", number(s.dayNight)},
+            {"enhanced_lighting", number(s.enhancedLighting)}, {"contact_level", number(s.contactLevel)},
             {"cavern_warrior_left_handed", number(s.cavernWarriorLeftHanded)},
             {"walking_bob", number(static_cast<std::size_t>(s.walkingBob))},
             {"invert_y", number(s.invertY)}, {"mono", number(s.sound.mono)},

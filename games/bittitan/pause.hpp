@@ -237,6 +237,8 @@ class PauseMenu {
         open(Screen::settings);
         editor.group_settings(r, online, true);
         editor.pages.offerWindowMode = true;
+        editor.pages.lightingPreset = "Ultra (Experimental)";
+        editor.pages.contactLabel = "Ultra contact AO";
         editor.pages.settings = true;
     }
 
