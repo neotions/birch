@@ -138,8 +138,14 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, b
     birch::net::HostTickPacer clock(120);
     std::string line;
     std::size_t online{};
+#ifdef _WIN32
+    wchar_t metrics[2]{};
+    const bool measure = GetEnvironmentVariableW(L"BITTITAN_PILOT_METRICS", metrics, 2) == 1 &&
+                         metrics[0] == L'1';
+#else
     const auto *metrics = std::getenv("BITTITAN_PILOT_METRICS");
     const bool measure = metrics && std::string_view(metrics) == "1";
+#endif
     bool reported = false;
 #ifdef __linux__
     bittitan::PilotAdvisor advisor;
