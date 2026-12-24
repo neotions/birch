@@ -884,6 +884,7 @@ class Game {
     friend struct DominationControlsCheck;
     friend void capture_eden(birch::Renderer &, const std::filesystem::path &);
     friend void capture_map_backdrops(birch::Renderer &, const std::filesystem::path &);
+    friend void capture_lighting(birch::Renderer &, const std::filesystem::path &);
     friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
     DominationMatch match_;
     std::array<SquadMember, DominationMatch::seats + 1> passengers_{};

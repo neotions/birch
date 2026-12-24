@@ -6,6 +6,7 @@
 #include "basin.hpp"
 #include "capture.hpp"
 #include "controls.hpp"
+#include "lighting.hpp"
 #include "loading.hpp"
 #include "record_store.hpp"
 #include "visuals.hpp"
@@ -580,6 +581,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                                 renderer.height(), menu.page == Screen::deploy || prompts.calling,
                                 prompts);
         }
+        if (!spawning && !lab.overrides_profile())
+            apply_lighting(camera, game, prefs.current.settings);
         if (game.domination() && game.match().opening()) {
             ui.clear_geometry();
             if (flyover)

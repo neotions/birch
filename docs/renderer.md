@@ -141,7 +141,7 @@ two optional views before the scene pass.
 | View | Clear and comparison | Who reads it |
 | --- | --- | --- |
 | Main camera | 0, greater wins | Scene depth test. Reversed Z gives distant surfaces more precision in floating point. |
-| Camera for effects | 1, less wins | Distance blur and outlines sample a single depth per pixel. |
+| Camera for effects | 1, less wins | Contact occlusion, distance blur and outlines share one depth per pixel. |
 | Orthographic sun | 1, less wins | [`directVisibility`](../engine/shaders/scene.frag#L73) compares the receiver with nine nearby shadow samples. |
 
 The main attachment can be multisampled and is discarded after the scene.
@@ -153,8 +153,21 @@ and the game's explicit caster ranges for dynamic geometry.
 When a game supplies a projected foreground model, such as a held weapon,
 Birch maps the world into depth 0–0.5 and the model into 0.51–1. The model
 can occlude itself and stays in front of the world. The camera map for
-effects puts opaque foreground at depth zero to suppress distance blur and
-outlines there. The HUD has its own pass with no depth attachment.
+effects puts opaque foreground at depth zero to suppress contact occlusion,
+distance blur and outlines there. The HUD has its own pass with no depth attachment.
+
+`GraphicsProfile::contactOcclusion` enables a depth composite after MSAA
+resolve and before bloom. Operation 5 reconstructs the visible surface from
+forward depth and focal length. Sixteen samples estimate how much nearby
+geometry lies above that surface within 85 cm. The effect fades from 30 to
+55 metres. It darkens resolved RGB, including any translucent color over
+the receiver. Off-screen and hidden surfaces cannot contribute. A missing
+depth target or shader disables the depth effects for that frame.
+
+`highResolutionShadows` requests 2048² instead of 1024² for the same 64 m
+sun projection. Snapping and receiver bias follow the allocated texel size.
+If the larger allocation fails, the renderer attempts the standard map and
+reports the actual selection through `graphics_status()`.
 
 ## How terrain reaches the GPU
 

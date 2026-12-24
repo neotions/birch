@@ -129,6 +129,8 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         app.current.settings.walkingBob = WalkingBob::subtle;
         app.current.settings.showGameTime = false;
         app.current.settings.antialiasing = birch::Antialiasing::msaa2;
+        app.current.settings.enhancedLighting = true;
+        app.current.settings.contactLevel = 1;
         app.current.settings.target = 2;
         app.current.settings.renderDistance = 327;
         app.current.settings.window = {1600, 900};
@@ -157,6 +159,8 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
         EXPECT_EQ(prefs.settings.walkingBob, WalkingBob::subtle);
         EXPECT_FALSE(prefs.settings.showGameTime);
         EXPECT_EQ(prefs.settings.antialiasing, birch::Antialiasing::msaa2);
+        EXPECT_TRUE(prefs.settings.enhancedLighting);
+        EXPECT_EQ(prefs.settings.contactLevel, 1U);
         EXPECT_EQ(WorldSettings::targets.at(prefs.settings.target), 60);
         EXPECT_EQ(prefs.settings.renderDistance, 327);
         EXPECT_EQ(prefs.settings.window.width, 1600);
@@ -178,6 +182,8 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
     EXPECT_TRUE(reset.current.settings.showGameTime);
     EXPECT_EQ(reset.current.settings.walkingBob, WalkingBob::normal);
     EXPECT_EQ(reset.current.settings.antialiasing, birch::Antialiasing::msaa4);
+    EXPECT_FALSE(reset.current.settings.enhancedLighting);
+    EXPECT_EQ(reset.current.settings.contactLevel, 2U);
     EXPECT_EQ(reset.current.settings.renderDistance, WorldSettings{}.renderDistance);
 }
 

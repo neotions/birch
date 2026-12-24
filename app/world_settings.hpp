@@ -14,6 +14,7 @@ enum class WalkingBob : std::size_t { off, subtle, normal };
 inline constexpr std::array<std::string_view, 3> walkingBobNames{"Off", "Subtle", "Normal"};
 inline constexpr std::array<std::string_view, 4> hazeNames{"Normal", "Light", "Clear", "Off"};
 inline constexpr std::array hazeScale{1.F, .42F, .27F, 0.F};
+inline constexpr std::array<std::string_view, 3> contactNames{"Off", "Light", "Full"};
 struct WorldSettings {
     struct Size {
         int width, height;
@@ -54,6 +55,8 @@ struct WorldSettings {
         return percent;
     }
     Antialiasing antialiasing = Antialiasing::msaa4;
+    bool enhancedLighting{};
+    std::size_t contactLevel{2};
     bool showFps{true}, showCoordinates{true}, showGameTime{true};
     bool cavernWarriorLeftHanded{false}, showHeldDetails{true};
     WalkingBob walkingBob{WalkingBob::normal};

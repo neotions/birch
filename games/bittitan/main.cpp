@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
                           option == "--domination-views-hd");
         const bool bakeMaps = argc == 3 && option == "--map-backdrops";
         const bool cityViews =
-            argc == 3 && (option == "--city-views" || domViews || bakeMaps ||
+            argc == 3 && (option == "--city-views" || option == "--lighting-views" || domViews || bakeMaps ||
                           option == "--street-views" || option == "--heavenfall-views" ||
                           option == "--fissure-views" || option == "--eden-views" ||
                           option == "--map-profile");
@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
                          "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
                          "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
                          "| --fissure-check | --fissure-views DIR | --heavenfall-check | --heavenfall-views DIR | --map-backdrops DIR | "
-                         "--map-profile eden|downtown | --eden-views DIR | --city-views "
+                         "--map-profile eden|downtown | --lighting-views DIR | --eden-views DIR | --city-views "
                          "DIR | --basin-check "
                          "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
                          "--audio-check | --engine-version]\n";
@@ -155,6 +155,10 @@ int main(int argc, char **argv) {
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+        if (cityViews && option == "--lighting-views") {
+            capture_lighting(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if (bakeMaps) {
             capture_map_backdrops(renderer, birch::path_from_utf8(argv[2]));
             return 0;

@@ -50,7 +50,7 @@ class RenderTimer {
     Clock::time_point start_{};
 };
 constexpr float pi = 3.14159265358979323846F;
-constexpr Uint32 shadowSize = 1024;
+constexpr Uint32 standardShadowSize = 1024, highShadowSize = 2048;
 
 Antialiasing initial_antialiasing(Antialiasing mode) {
     // Keep the existing process-local override for capture and benchmarking.
@@ -276,7 +276,8 @@ struct SunShadowView {
     float strength;
     bool atmosphere;
 };
-std::optional<SunShadowView> sun_shadow_view(const CameraView &camera, float strength) {
+std::optional<SunShadowView> sun_shadow_view(const CameraView &camera, float strength,
+                                            Uint32 shadowSize) {
     const auto &at = camera.atmosphere;
     const float weight = std::clamp(at.sun[3], 0.F, 1.F);
     const bool atmosphere = weight > 0.5F;
@@ -298,8 +299,8 @@ std::optional<SunShadowView> sun_shadow_view(const CameraView &camera, float str
     const Vec3 center = camera.eye + forward * 12.F;
     constexpr float halfWidth = 32.F, depthSpan = 128.F;
     constexpr float xy = 1.F / halfWidth, z = 1.F / depthSpan;
-    constexpr float step = 2.F * halfWidth / float(shadowSize);
-    const auto snap = [](float v) { return std::round(v / step) * step; };
+    const float step = 2.F * halfWidth / float(shadowSize);
+    const auto snap = [step](float v) { return std::round(v / step) * step; };
     // The near plane leaves 64 m for casters in the direction of the sun.
     // Snap only the lateral axes of the orthographic projection to texels.
     return SunShadowView{{r.x * xy, u.x * xy, f.x * z, 0, r.y * xy, u.y * xy, f.y * z, 0, r.z * xy,
@@ -645,6 +646,8 @@ struct Renderer::Impl {
         Shader fragment;
         Sampler compare;
         SDL_GPUSampleCount samples{};
+        Uint32 size{};
+        bool highSizeFailed{};
     };
     std::unique_ptr<SceneDepth> sceneDepth;
     std::unique_ptr<Shadows> shadows;
@@ -1209,21 +1212,37 @@ struct Renderer::Impl {
             return false;
         }
     }
-    bool prepare_shadows() {
+    bool prepare_shadows(bool high) {
         if (shadowSamplesFailed == samples)
             return false;
         try {
             if (!shadows) {
                 auto next = std::make_unique<Shadows>(gpu);
                 prepare_depth_pipelines(next->map);
-                next->map.texture =
-                    effect_texture(shadowSize, shadowSize, depthFormat, sampledDepthUsage);
                 next->fragment =
                     load_optional(optional_shader("scene_shadow.frag.spv", "birch_shadow_fragment"),
                                   SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 3);
                 next->compare = effect_sampler(SDL_GPU_FILTER_NEAREST, true);
                 shadows = std::move(next);
             }
+            const auto resize = [&](Uint32 size) {
+                if (shadows->size != size) {
+                    shadows->map.texture = effect_texture(size, size, depthFormat, sampledDepthUsage);
+                    shadows->size = size;
+                }
+            };
+            if (!high)
+                shadows->highSizeFailed = false;
+            if (high && !shadows->highSizeFailed) {
+                try {
+                    resize(highShadowSize);
+                } catch (const std::exception &e) {
+                    shadows->highSizeFailed = true;
+                    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "High resolution shadows: %s", e.what());
+                }
+            }
+            if (!high || shadows->highSizeFailed)
+                resize(standardShadowSize);
             if (!shadows->world || shadows->samples != samples) {
                 const auto make = [&](Pass pass, bool packed) {
                     return Pipeline(pipeline(pass, samples, packed, shadows->fragment.get()),
@@ -1257,7 +1276,7 @@ struct Renderer::Impl {
         if (sceneDepth)
             bytes += 4 * std::size_t(sceneDepth->width) * sceneDepth->height;
         if (shadows)
-            bytes += 4 * std::size_t(shadowSize) * shadowSize;
+            bytes += 4 * std::size_t(shadows->size) * shadows->size;
         return bytes;
     }
     void targets(int width, int height, SDL_GPUSampleCount count) {
@@ -1742,9 +1761,12 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         ui.backdrop && ui.backdrop <= i.backdrops.size() && i.backdrops[ui.backdrop - 1].texture;
     if (hasBackdrop)
         profile = {};
-    if (profile.distanceBlur > 0.F || profile.outlines > 0.F) {
+    const auto needsDepth = [&] {
+        return profile.distanceBlur > 0.F || profile.outlines > 0.F || profile.contactOcclusion > 0.F;
+    };
+    if (needsDepth()) {
         if (!i.graphicsStatus.depthSupported || !i.prepare_scene_depth(sw, sh)) {
-            profile.distanceBlur = profile.outlines = 0.F;
+            profile.distanceBlur = profile.outlines = profile.contactOcclusion = 0.F;
             i.graphicsStatus.failure = "Scene depth resources unavailable";
         }
     } else {
@@ -1762,11 +1784,18 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.filterInitFailed = false;
         i.filterSizeFailed = {};
     }
-    auto shadow = profile.shadows > 0.F ? sun_shadow_view(camera, profile.shadows) : std::nullopt;
-    if (shadow && (!i.graphicsStatus.shadowsSupported || !i.prepare_shadows())) {
+    const auto requestedSize = profile.highResolutionShadows ? highShadowSize : standardShadowSize;
+    auto shadow = profile.shadows > 0.F ? sun_shadow_view(camera, profile.shadows, requestedSize)
+                                        : std::nullopt;
+    if (shadow && (!i.graphicsStatus.shadowsSupported ||
+                   !i.prepare_shadows(profile.highResolutionShadows))) {
         shadow.reset();
         i.graphicsStatus.failure = "Sun shadow resources unavailable";
+    } else if (shadow && i.shadows->size != requestedSize) {
+        shadow = sun_shadow_view(camera, profile.shadows, i.shadows->size);
+        i.graphicsStatus.failure = "Using standard shadow resolution";
     }
+    profile.highResolutionShadows = shadow && i.shadows->size == highShadowSize;
     if (profile.shadows == 0.F)
         i.shadowSamplesFailed.reset();
     profile.shadows = shadow ? shadow->strength : 0.F;
@@ -1872,8 +1901,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_EndGPURenderPass(pass);
         return draws;
     };
-    const bool depthEffects = profile.distanceBlur > 0.F || profile.outlines > 0.F;
-    if (depthEffects)
+    if (needsDepth())
         i.graphicsStatus.depthDraws = drawDepth(i.sceneDepth->map,
             viewProjection(camera, aspect, DepthOrder::forward), frustum, false);
     // A caster outside the camera view can still shade a visible surface.
@@ -2039,6 +2067,14 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(foreground.size()), 1, Uint32(foregroundStart), 0);
     }
     SDL_EndGPURenderPass(pass);
+    // The camera map contains single-sample forward depths even for reversed-Z
+    // MSAA scenes. Composite after resolve and before bloom and all HUD draws.
+    if (profile.contactOcclusion > 0.F) {
+        const float focalPixels = .5F * float(sh) / std::tan(camera.fov_deg * pi / 360.F);
+        i.filter_pass(cmd, i.color, i.fontCoverage, i.sceneDepth->composite.get(),
+                      {5, profile.contactOcclusion, focalPixels, camera.far_distance}, true,
+                      i.sceneDepth->map.texture.get(), i.sceneDepth->nearest.get());
+    }
     // Each composite updates i.color. Distance blur therefore sees bloom,
     // while outlines stay sharp. Both blur controls share one filter run.
     if (profile.bloom > 0.F) {

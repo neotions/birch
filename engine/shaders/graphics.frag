@@ -8,6 +8,7 @@ layout(set=2,binding=1) uniform sampler2D sceneDepth;
 layout(set=3,binding=0) uniform Filter {
     // Renderer::Impl::filter_pass supplies one operation for the whole draw.
     // 0 downsamples, 1 blurs, 2 mixes, 3 blooms and 4 draws depth outlines.
+    // 5 composites contact AO and uses .z for focal length in pixels.
     vec4 settings; // operation, strength, distance strength, far plane (metres)
 };
 
@@ -36,6 +37,46 @@ float axialDepth(ivec2 p, int stepSize, bool closest) {
     float c = depthAt(p + ivec2(0, stepSize));
     float d = depthAt(p - ivec2(0, stepSize));
     return closest ? min(min(a, b), min(c, d)) : max(max(a, b), max(c, d));
+}
+
+// Reconstruct view-space offsets (screen Y down, positive Z forward).
+// Use the nearer depth difference on each axis so an edge across open
+// space does not tilt the receiving plane toward an unrelated surface.
+vec3 tangentAt(ivec2 p, ivec2 axis, float z, vec3 ray, float focal) {
+    float a = depthAt(p + axis), b = depthAt(p - axis);
+    bool positive = abs(a - z) <= abs(b - z);
+    float sampleZ = positive ? a : b;
+    return vec3(vec2(axis) * (sampleZ / focal), 0.0) + ray * (positive ? a - z : z - b);
+}
+
+float contactAO(ivec2 p, float z, float focal, float farPlane) {
+    ivec2 size = textureSize(sceneDepth, 0);
+    // Zero-depth foreground, clear sky and distant haze neither receive
+    // nor project a dark outline. Ignore samples beyond the screen.
+    if (z < 0.08 || z >= min(55.0, farPlane * 0.999) ||
+        p.x < 1 || p.y < 1 || p.x >= size.x - 1 || p.y >= size.y - 1) return 0.0;
+    vec3 ray = vec3((vec2(p) + 0.5 - 0.5 * vec2(size)) / focal, 1.0);
+    vec3 dx = tangentAt(p, ivec2(1,0), z, ray, focal);
+    vec3 dy = tangentAt(p, ivec2(0,1), z, ray, focal);
+    vec3 n = normalize(cross(dy, dx));
+    // A fixed spiral avoids frame noise. Cap the footprint close to the
+    // lens and reject samples outside a sphere of radius 85 cm.
+    float radius = clamp(0.85 * focal / z, 2.0, 36.0);
+    vec2 axis = vec2(1.0, 0.0);
+    float sum = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        ivec2 offset = ivec2(round(axis * (1.0 + (radius - 1.0) * (float(i) / 16.0))));
+        axis = vec2(-0.73737 * axis.x - 0.67549 * axis.y, 0.67549 * axis.x - 0.73737 * axis.y);
+        ivec2 q = p + offset;
+        if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
+        float d = depthAt(q);
+        if (d < 0.08 || d >= farPlane * 0.999) continue;
+        vec3 delta = vec3(vec2(offset) * (d / focal), 0.0) + ray * (d - z);
+        float d2 = dot(delta, delta);
+        float cosine = (dot(n, delta) - 0.004) * inversesqrt(max(d2, 0.00001));
+        sum += max(0.0, cosine - 0.08) * max(0.0, 1.0 - d2 / (0.85 * 0.85));
+    }
+    return min(0.42, sum * (1.65 / 16.0)) * (1.0 - smoothstep(30.0, 55.0, z));
 }
 #endif
 
@@ -78,6 +119,9 @@ void main() {
     } else if (op == 3) {
         outColor = vec4(clamp(1.6 * settings.y * tap(vec2(0)), 0.0, 1.0), 1.0);
 #ifdef BIRCH_FILTER_DEPTH
+    } else if (op == 5) {
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        outColor = vec4(0.0, 0.0, 0.0, settings.y * contactAO(p, depthAt(p), settings.z, settings.w));
     } else {
         ivec2 p = ivec2(gl_FragCoord.xy);
         float z = depthAt(p);

@@ -14,6 +14,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
 void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_city(birch::Renderer &renderer, const std::filesystem::path &out);
 void profile_map(birch::Renderer &renderer, std::string_view name);
+void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_heavenfall(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_eden(birch::Renderer &renderer, const std::filesystem::path &out);

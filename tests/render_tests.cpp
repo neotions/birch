@@ -90,6 +90,10 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
     };
     world_rect(0, 40, w, h - 40, 95.F, {.08F, .08F, .08F, 1});
     world_rect(20, 85, 46, 53, 5.F, {.55F, .28F, .17F, 1}, {0, 1, 1});
+    // A raised patch sits just in front of a flat receiver and behind
+    // part of the foreground. The far backdrop is outside AO range.
+    world_rect(76, 80, 61, 53, 5.F, {.7F, .7F, .7F, 1});
+    world_rect(100, 88, 16, 33, 4.8F, {.6F, .6F, .6F, 1});
     // Adjacent geometry puts the paint edge on the same plane without z-fighting.
     world_rect(195, 67, 19, 80, 75.F, {.55F, .28F, .17F, 1});
     world_rect(214, 67, 12, 80, 75.F, {.24F, .53F, .30F, 1});
@@ -176,6 +180,20 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
             const auto suffix = std::to_string(samples);
             camera.graphics = {};
             auto base = frame("graphics-depth-current-" + suffix);
+            camera.graphics.contactOcclusion = 1.F;
+            auto contact = frame("graphics-contact-" + suffix);
+            require(pixel(contact.get(), 99, 105)[0] + 12 < pixel(base.get(), 99, 105)[0],
+                    "nearby raised surface shades the receiver");
+            for (const auto p : {std::array{25, 15}, std::array{82, 105}, std::array{114, 92},
+                                 std::array{66, 105}, std::array{132, 94}})
+                expect(contact.get(), p[0], p[1], pixel(base.get(), p[0], p[1]),
+                       "AO excludes sky, flat surfaces, foreground and distant silhouettes", 0);
+            protected_pixels(base.get(), contact.get());
+            require(renderer.graphics_status().filterPasses == 1 &&
+                        renderer.graphics_status().depthDraws > 0 &&
+                        renderer.antialias_samples() == samples,
+                    "contact pass preserves scene samples");
+            camera.graphics = {};
             camera.graphics.distanceBlur = 1.F;
             auto distance = frame("graphics-distance-" + suffix);
             expect(distance.get(), 20, 104, pixel(base.get(), 20, 104),
@@ -230,6 +248,15 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
         same(withoutCaster.get(), shadowOff.get(), "caster remains outside the camera");
         camera.graphics.shadows = 1.F;
         const auto shadowed = frame("graphics-shadow");
+        const auto standardBytes = renderer.graphics_status().cachedTextureBytes;
+        camera.graphics.highResolutionShadows = true;
+        frame("graphics-shadow-high");
+        require(renderer.graphics_status().active.highResolutionShadows &&
+                    renderer.graphics_status().cachedTextureBytes == standardBytes + 12 * 1024 * 1024,
+                "2048 shadow map replaces the standard map");
+        camera.graphics.highResolutionShadows = false;
+        same(shadowed.get(), frame("graphics-shadow-standard").get(),
+             "restoring standard shadow resolution restores pixels");
         int darkened = 0;
         for (int y = 70; y < 151; ++y)
             for (int x = 85; x < 220; ++x)
@@ -283,6 +310,8 @@ void graphics_resource_failure_contract(const std::filesystem::path &shaders,
     const auto before = capture(renderer, out / "graphics-missing-assets-before.bmp");
     const int samples = renderer.antialias_samples();
     camera.graphics.shadows = camera.graphics.bloom = camera.graphics.distanceBlur = 1.F;
+    camera.graphics.contactOcclusion = 1.F;
+    camera.graphics.highResolutionShadows = true;
     renderer.draw(camera, {}, {});
     const auto after = capture(renderer, out / "graphics-missing-assets-after.bmp");
     const auto status = renderer.graphics_status();
@@ -313,7 +342,7 @@ void graphics_resource_failure_contract(const std::filesystem::path &shaders,
         renderer.draw(camera, {}, {});
         const auto restored = renderer.graphics_status();
         require(restored.failure.empty() && restored.active == requested &&
-                    restored.filterPasses == 8 && renderer.antialias_samples() == samples,
+                    restored.filterPasses == 9 && renderer.antialias_samples() == samples,
                 "a new opt-in after reset recovers resources without changing MSAA");
     }
 }

@@ -389,14 +389,15 @@ float directVisibility(float3 world, float3 normal, float3 sun, constant Atmosph
                        depth2d<float> shadowDepth, sampler compareDepth) {
     float light = max(0.0, dot(normal, sun));
     if (light <= 0.0) return 1.0;
-    float3 ndc = (at.shadowVP * float4(world + normal * 0.04, 1.0)).xyz;
+    float texelScale = 1024.0 / float(shadowDepth.get_width());
+    float3 ndc = (at.shadowVP * float4(world + normal * (0.04 * texelScale), 1.0)).xyz;
     float edge = max(abs(ndc.x), abs(ndc.y));
     if (edge >= 1.0 || ndc.z <= 0.0 || ndc.z >= 1.0) return 1.0;
     float fade = (1.0 - smoothstep(0.78, 1.0, edge)) * smoothstep(0.0, 0.06, ndc.z) *
                  (1.0 - smoothstep(0.94, 1.0, ndc.z));
     float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
     float2 stepSize = 0.85 / float2(shadowDepth.get_width(), shadowDepth.get_height());
-    float z = ndc.z - (0.00025 + 0.00060 * (1.0 - light));
+    float z = ndc.z - texelScale * (0.00025 + 0.00060 * (1.0 - light));
     float visibility = 0.0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
@@ -491,6 +492,46 @@ fragment float4 birch_filter_fragment(FilterVertex in [[stage_in]],
     return float4(clamp(1.6 * settings.y * image.sample(linear, in.uv).rgb, 0.0, 1.0), 1.0);
 }
 
+// Reconstruct view-space offsets (screen Y down, positive Z forward).
+// Use the nearer depth difference on each axis so an edge across open
+// space does not tilt the receiving plane toward an unrelated surface.
+float3 tangentAt(depth2d<float> depth, sampler nearest, float farPlane, int2 p, int2 axis, float z, float3 ray, float focal) {
+    float a = filterDepth(depth, nearest, p + axis, farPlane), b = filterDepth(depth, nearest, p - axis, farPlane);
+    bool positive = abs(a - z) <= abs(b - z);
+    float sampleZ = positive ? a : b;
+    return float3(float2(axis) * (sampleZ / focal), 0.0) + ray * (positive ? a - z : z - b);
+}
+
+float contactAO(depth2d<float> depth, sampler nearest, int2 p, float z, float focal, float farPlane) {
+    int2 size = int2(depth.get_width(), depth.get_height());
+    // Zero-depth foreground, clear sky and distant haze neither receive
+    // nor project a dark outline. Ignore samples beyond the screen.
+    if (z < 0.08 || z >= min(55.0, farPlane * 0.999) ||
+        p.x < 1 || p.y < 1 || p.x >= size.x - 1 || p.y >= size.y - 1) return 0.0;
+    float3 ray = float3((float2(p) + 0.5 - 0.5 * float2(size)) / focal, 1.0);
+    float3 dx = tangentAt(depth, nearest, farPlane, p, int2(1,0), z, ray, focal);
+    float3 dy = tangentAt(depth, nearest, farPlane, p, int2(0,1), z, ray, focal);
+    float3 n = normalize(cross(dy, dx));
+    // A fixed spiral avoids frame noise. Cap the footprint close to the
+    // lens and reject samples outside a sphere of radius 85 cm.
+    float radius = clamp(0.85 * focal / z, 2.0, 36.0);
+    float2 axis = float2(1.0, 0.0);
+    float sum = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        int2 offset = int2(round(axis * (1.0 + (radius - 1.0) * (float(i) / 16.0))));
+        axis = float2(-0.73737 * axis.x - 0.67549 * axis.y, 0.67549 * axis.x - 0.73737 * axis.y);
+        int2 q = p + offset;
+        if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
+        float d = filterDepth(depth, nearest, q, farPlane);
+        if (d < 0.08 || d >= farPlane * 0.999) continue;
+        float3 delta = float3(float2(offset) * (d / focal), 0.0) + ray * (d - z);
+        float d2 = dot(delta, delta);
+        float cosine = (dot(n, delta) - 0.004) * rsqrt(max(d2, 0.00001));
+        sum += max(0.0, cosine - 0.08) * max(0.0, 1.0 - d2 / (0.85 * 0.85));
+    }
+    return min(0.42, sum * (1.65 / 16.0)) * (1.0 - smoothstep(30.0, 55.0, z));
+}
+
 fragment float4 birch_filter_depth_fragment(FilterVertex in [[stage_in]],
                                             texture2d<float> image [[texture(0)]],
                                             depth2d<float> depth [[texture(1)]],
@@ -513,6 +554,8 @@ fragment float4 birch_filter_depth_fragment(FilterVertex in [[stage_in]],
     }
     int2 p = int2(in.position.xy);
     float z = filterDepth(depth, nearest, p, settings.w);
+    if (int(settings.x) == 5)
+        return float4(0.0, 0.0, 0.0, settings.y * contactAO(depth, nearest, p, z, settings.z, settings.w));
     float edge = (axialDepth(depth, nearest, p, settings.w, 1, false) - z) / max(z, 0.01);
     float ink = z < 0.08 ? 0.0 : 0.68 * settings.y * smoothstep(0.025, 0.10, edge);
     return float4(0.018, 0.025, 0.037, ink);

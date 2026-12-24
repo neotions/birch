@@ -92,7 +92,7 @@ inline void menu_panel(DrawList &ui, const MenuLayout &menu, std::string_view ti
 inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::string_view label,
                      std::string_view key = {}, std::string_view value = {},
                      std::string_view detail = {}, bool highlighted = false, bool primary = false,
-                     bool select = false) {
+                     bool select = false, bool fitValue = false) {
     const float s = menu.scale, x = menu.left(), y = menu.rowTop(index);
     const float w = menu.right() - x, h = menu.rowHeight();
     if (highlighted || primary)
@@ -120,9 +120,12 @@ inline void menu_row(DrawList &ui, const MenuLayout &menu, int index, std::strin
         ui.vertices.push_back({tip, normal, menuMuted});
     }
     if (!value.empty()) {
-        const float textWidth = ui.text_width(value, 1.65F * s);
+        float size = 1.65F * s;
+        if (fitValue)
+            size *= std::min(1.F, 146.F * s / std::max(1.F, ui.text_width(value, size)));
+        const float textWidth = ui.text_width(value, size);
         ui.text(x + w - (select ? 26.F : 12.F) * s - textWidth, y + (h - 13 * s) * .5F,
-                std::string(value), 1.65F * s, select ? menuText : menuAccent);
+                std::string(value), size, select ? menuText : menuAccent);
     }
 }
 
@@ -310,6 +313,10 @@ inline int choices(int row) {
         return static_cast<int>(WorldSettings::sensitivityPresets.size()) + 1;
     case antialiasingRow:
         return static_cast<int>(antialiasingChoices.size());
+    case lightingRow:
+        return 2;
+    case contactRow:
+        return static_cast<int>(contactNames.size());
     case walkingBobRow:
         return static_cast<int>(walkingBobNames.size());
     default:
@@ -343,11 +350,15 @@ inline int chosen(int row, const Renderer &renderer, const WorldSettings &settin
                                 antialiasingChoices.begin());
     if (row == walkingBobRow)
         return static_cast<int>(settings.walkingBob);
+    if (row == lightingRow)
+        return settings.enhancedLighting ? 1 : 0;
+    if (row == contactRow)
+        return static_cast<int>(settings.contactLevel);
     return static_cast<int>(std::find(viewFovs.begin(), viewFovs.end(), static_cast<int>(fov)) -
                             viewFovs.begin());
 }
 
-inline std::string choice_label(int row, int item) {
+inline std::string choice_label(int row, int item, std::string_view lightingPreset = {}) {
     const auto i = static_cast<std::size_t>(item);
     switch (row) {
     case 2:
@@ -369,6 +380,10 @@ inline std::string choice_label(int row, int item) {
         return i == 0 ? "Off" : i == 1 ? "2x MSAA" : i == 2 ? "4x MSAA" : "8x MSAA";
     case walkingBobRow:
         return std::string(walkingBobNames[i]);
+    case lightingRow:
+        return i ? std::string(lightingPreset) : "Standard";
+    case contactRow:
+        return std::string(contactNames[i]);
     default:
         return i == viewFovs.size() ? "Custom..." : std::to_string(viewFovs[i]) + " deg";
     }
@@ -538,6 +553,12 @@ class SettingEditor {
         case antialiasingRow:
             settings.antialiasing = samples.modes[i];
             break;
+        case lightingRow:
+            settings.enhancedLighting = i != 0;
+            break;
+        case contactRow:
+            settings.contactLevel = i;
+            break;
         case walkingBobRow:
             settings.walkingBob = static_cast<WalkingBob>(i);
             break;
@@ -617,7 +638,7 @@ inline PauseInput page_input(SettingEditor &editor, const Renderer &renderer, Wo
         return {true, SDL_SCANCODE_P};
     } else if (action == windowModeRow) {
         return {true, SDL_SCANCODE_F10};
-    } else if (action == walkingBobRow) {
+    } else if (action == walkingBobRow || action == lightingRow || action == contactRow) {
         editor.open_choice(action, renderer, settings, fov);
     } else if (action >= 0) {
         return {true, settingKeys[static_cast<std::size_t>(action)]};
@@ -843,7 +864,7 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
                            editor.field == EditField::none;
         const int focused = nav.enabled ? (nav.inPage ? nav.selected[nav.page] : -1) : editor.focus;
         menu_row(ui, menu, position, label, key, value, {}, (hover ? hovered : focused) == position,
-                 index == 0, select);
+                 index == 0, select, index == lightingRow);
     };
     row(0, "Resume", "Esc");
     row(1, "Show FPS", "1", settings.showFps ? "On" : "Off");
@@ -893,6 +914,11 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
     else if (actual != (1 << aa))
         aaLabel += actual == 1 ? " (off active)" : " (" + std::to_string(actual) + "x active)";
     row(antialiasingRow, "Anti-aliasing", "F2", std::move(aaLabel), true);
+    if (nav.enabled && !nav.lightingPreset.empty()) {
+        row(lightingRow, "Lighting", {},
+            choice_label(lightingRow, settings.enhancedLighting, nav.lightingPreset), true);
+        row(contactRow, nav.contactLabel, {}, std::string(contactNames[settings.contactLevel]), true);
+    }
     row(showCoordinatesRow, "Show Coordinates", "C", settings.showCoordinates ? "On" : "Off");
     row(showGameTimeRow, "Show Game Time", "T", settings.showGameTime ? "On" : "Off");
     row(20, standalone ? "Quit game" : "Return to Main Menu", "F8");
@@ -943,7 +969,11 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
             hud_rounded_fill(ui, list.x + 4 * s, y + 2 * s, list.width - 8 * s, list.step - 4 * s,
                              5 * s, {.26F, .33F, .45F, .84F});
         const int choice = editor.dropdown.row == antialiasingRow ? static_cast<int>(editor.samples.modes[i]) : i;
-        ui.text(list.x + 14 * s, y + 6 * s, choice_label(editor.dropdown.row, choice), 1.65F * s,
+        const auto label = choice_label(editor.dropdown.row, choice, nav.lightingPreset);
+        float labelSize = 1.65F * s;
+        if (editor.dropdown.row == lightingRow)
+            labelSize *= std::min(1.F, (list.width - 30 * s) / std::max(1.F, ui.text_width(label, labelSize)));
+        ui.text(list.x + 14 * s, y + 6 * s, label, labelSize,
                 i == current ? menuAccent : menuText);
         if (i == current)
             ui.rect(list.x + list.width - 12 * s, y + 11 * s, 4 * s, 4 * s, menuAccent);

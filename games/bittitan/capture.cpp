@@ -6,6 +6,7 @@
 #include "birch/path.hpp"
 #include "birch/ui_components.hpp"
 #include "flag_navigation.hpp"
+#include "lighting.hpp"
 #include "loadout.hpp"
 #include "pause.hpp"
 #include "round_view.hpp"
@@ -903,6 +904,60 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
     std::cout << "PASS Cinder Basin terrain replacement and daytime Domination views\n";
 }
 #endif
+// Reuse the same vertices, caster ranges and map time for both exposures.
+void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    const auto *flag = SDL_getenv("BITTITAN_LIGHTING_BATCH");
+    const bool profile = flag && std::string_view(flag) == "1";
+    const auto pair = [&](Arena::Layout layout, std::string name, birch::CameraView camera) {
+        Arena arena(layout);
+        upload_arena(renderer, arena);
+        Game game(arena);
+        game.start_match();
+        game.harborTime = HarborTime::day;
+        birch::DrawList scene, alpha, ui, foreground;
+        const auto casters = draw_game(game, camera, scene, alpha, ui, foreground, renderer.width(),
+                                       renderer.height());
+        auto settings = defaults().settings;
+        for (bool ultra : {false, true}) {
+            auto view = camera;
+            settings.enhancedLighting = ultra;
+            apply_lighting(view, game, settings);
+            const auto render = [&](int frames) {
+                for (int i = 0; i < frames; ++i)
+                    present(renderer, game, view, scene, alpha, {}, {}, false, casters);
+                // Synchronous readback drains the queue before the counter sample.
+                renderer.capture(out / (name + (ultra ? "-ultra.bmp" : "-standard.bmp")));
+            };
+            render(profile ? 30 : 1);
+            const auto status = renderer.graphics_status();
+            std::cout << name << (ultra ? " Ultra" : " Standard") << " MSAA "
+                      << renderer.antialias_samples() << " depth draws " << status.depthDraws
+                      << " shadow draws " << status.shadowDraws << " filter passes "
+                      << status.filterPasses << " cached bytes " << status.cachedTextureBytes << '\n';
+            require(status.failure.empty() && status.active.highResolutionShadows == ultra &&
+                        (status.depthDraws > 0) == ultra && status.shadowDraws > 0,
+                    "Lighting capture missing requested effects: " + std::string(status.failure));
+            if (profile) {
+                const auto sample = [&](const char *phase) {
+                    std::cout << phase << ' ' << name << (ultra ? " Ultra" : " Standard") << std::endl;
+                    std::string line;
+                    require(bool(std::getline(std::cin, line)), "Missing GPU counter sampler");
+                };
+                for (int batch = 0; batch < 3; ++batch) {
+                    sample("BEGIN");
+                    render(240);
+                    sample("END");
+                }
+            }
+        }
+    };
+    const auto center = DominationMatch::flag(2);
+    pair(Arena::Layout::downtown, "downtown",
+         {center + Vec3{16, 2, 3.7F}, center + Vec3{-2, 3.5F, -1}, 68.F, 1350.F});
+    pair(Arena::Layout::heavenfall, "heavenfall", {{-18, 14, -14}, {-5, 12, 10}, 75.F, 1550.F});
+}
+
 // Fixed views use the same lift renderer as a match without starting a session.
 // Compare both districts along the same orbit. Timings include submission and
 // any renderer waits, excluding map construction, upload, file I/O and warmup.

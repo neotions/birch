@@ -10,6 +10,36 @@ The loading screen and leaderboard show views captured in the game. When the hos
 
 To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Save all nine images at 1920 × 1080, including the two lighting variants. Use PNG with the capture’s base name in `games/bittitan/materials/`, then rebuild `bittitan`.
 
+## Experimental lighting
+
+Choose **Settings → Graphics → Lighting → Ultra (Experimental)**. The preset
+reduces daylight fill, strengthens direct sunlight, requests a 2048² sun map,
+and adds short-range contact shading with restrained bloom. Map colors and
+voxel shapes stay intact. **Ultra contact AO** controls the shading strength
+with Off, Light and Full. Both choices are saved locally. **Standard** is
+the default and ignores the AO setting. Alternate vision, targeting, spawn
+views and explicit Graphics Lab trials keep their own lighting.
+
+Run `build/windows-release/Release/bittitan.exe --lighting-views DIRECTORY`
+for matching 1080p Standard and Ultra views of Downtown and Heavenfall. On
+Windows, `./games/bittitan/measure-lighting.ps1` runs the same views offscreen
+and samples the process's Windows 3D engine timer. Each setting gets 30 warmup
+frames and three batches of 240 frames with one synchronous readback per
+batch. This measures average engine time on a single 3D queue. It excludes
+presentation and does not measure individual passes or live frame pacing.
+
+Local Windows Release results with Vulkan on a Radeon RX 5700 XT (driver
+32.0.21045.35002), 1920 × 1080, 4× MSAA and Full AO for Ultra. Values are
+the median of three batch averages in milliseconds per frame.
+
+| Fixed view | Standard | Ultra | Added |
+| --- | ---: | ---: | ---: |
+| Downtown lift court | 1.905 | 2.955 | 1.050 |
+| Heavenfall station | 1.673 | 2.542 | 0.869 |
+
+The larger sun map adds 12 MiB. The single-sample camera map adds 7.91 MiB
+at this resolution and can stay cached after returning to Standard.
+
 ## Heavenfall
 
 An evacuation train has derailed as Earth and the breakaway Mars colony fight for a rotating habitat. The breach has torn away the cargo side of the ring. Look through the station roof to see the opposite district hanging upside down.

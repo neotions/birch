@@ -2,6 +2,7 @@
 #include "birch/path.hpp"
 #include "capture.hpp"
 #include "controls_checks.hpp"
+#include "lighting.hpp"
 #include "visuals.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -106,6 +107,7 @@ void ControlReplay::snap(const std::string &name) {
             ? draw_start_scene(game, cam, scene, alpha, renderer.width(), renderer.height())
             : draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height(),
                         keys.menu.page == Screen::deploy, keys.menu.bindings.prompts);
+    apply_lighting(cam, game, prefs.current.settings);
     if (keys.menu.panel()) {
         ui.clear_geometry();
         keys.menu.draw(ui, renderer, prefs.current, game, keys.menu.bindings.prompts);
