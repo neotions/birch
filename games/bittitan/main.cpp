@@ -164,7 +164,8 @@ int main(int argc, char **argv) {
             for (const auto &view : mapViews) {
                 if (renderer.set_backdrop(++slot, assets / view.image))
                     continue;
-                if (domViews || controlsCheck || menus || option == "--fissure-views")
+                if (domViews || controlsCheck || menus || option == "--heavenfall-views" ||
+                    option == "--fissure-views")
                     throw std::runtime_error("Missing map view: " + std::string(view.image));
                 std::cerr << "Could not load " << view.image << '\n';
             }
