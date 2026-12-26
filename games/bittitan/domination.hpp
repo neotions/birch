@@ -2,7 +2,7 @@
 // Included after the BitTitan chassis and weapon definitions.
 struct PilotClass {
     static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot, xm64Slot,
-                                             model2097Slot};
+                                             model2097Slot, f303bSlot};
     static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
     static constexpr int sidearm = pistolSlot;
     static constexpr int fragSlot = 0, smokeSlot = 1;

@@ -9,7 +9,7 @@ inline constexpr std::array pilotSlotKeys{
     SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3,     SDL_SCANCODE_4,
     SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_7,     SDL_SCANCODE_8,
     SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_MINUS, SDL_SCANCODE_EQUALS,
-    SDL_SCANCODE_LEFTBRACKET, SDL_SCANCODE_RIGHTBRACKET};
+    SDL_SCANCODE_LEFTBRACKET, SDL_SCANCODE_RIGHTBRACKET, SDL_SCANCODE_BACKSLASH};
 
 class KeyBindings {
     static constexpr int previousSize = 19;
@@ -19,7 +19,8 @@ class KeyBindings {
     static constexpr int meleeSize = pistolSize + 3;
     static constexpr int compactSize = meleeSize + 1;
     static constexpr int shotgunSize = compactSize + 1;
-    static constexpr int size = shotgunSize + 1;
+    static constexpr int smokeSize = shotgunSize + 1;
+    static constexpr int size = smokeSize + 1;
     using Map = birch::InputActions<SDL_Scancode, size>;
     using Action = Map::Action;
     Map bindings{std::array{Action{"Forward / throttle", SDL_SCANCODE_W},
@@ -55,7 +56,8 @@ class KeyBindings {
                             Action{"Melee", SDL_SCANCODE_B},
                             Action{"Slot 13 / XM64 Compact", SDL_SCANCODE_LEFTBRACKET},
                             Action{"Slot 14 / Model 2097", SDL_SCANCODE_RIGHTBRACKET},
-                            Action{"Smoke grenade", SDL_SCANCODE_H}}};
+                            Action{"Smoke grenade", SDL_SCANCODE_H},
+                            Action{"Slot 15 / F-303B", SDL_SCANCODE_BACKSLASH}}};
     int group{}, rail{}, row{};
     bool inRail{};
     bool listening{};
@@ -103,7 +105,7 @@ class KeyBindings {
             // to a new default. Give the new action an unused key in that case.
             if (data.empty() && (i == previousSize || i == airspaceSize || i == heavySize ||
                                  i == pistolSize || i == pistolSize + 1 || i == meleeSize ||
-                                 i == compactSize || i == shotgunSize)) {
+                                 i == compactSize || i == shotgunSize || i == smokeSize)) {
                 for (int j = i; j < size; ++j) {
                     const auto used = [&](SDL_Scancode key) {
                         return std::find(keys.begin(), keys.begin() + j, key) != keys.begin() + j;

@@ -30,6 +30,7 @@ constexpr Color iron{.19F, .23F, .25F, 1}, rubber{.085F, .11F, .12F, 1}, steel{.
 constexpr Color bone{.57F, .56F, .50F, 1}, visor{.73F, .87F, .80F, 1};
 constexpr Color xmPolymer{.57F, .49F, .36F, 1}, xmAmber{1.F, .60F, .12F, 1};
 constexpr Color pumpCopper{.76F, .29F, .095F, 1}, pumpTrim{1.F, .62F, .16F, 1};
+constexpr Color famasSlate{.26F, .29F, .30F, 1}, famasTrim{.53F, .56F, .54F, 1};
 constexpr Color paper = birch::ui::ValueStyle{}.value, muted = birch::ui::ValueStyle{}.label;
 constexpr Color inset = birch::ui::panelInset;
 constexpr Color healthInk{.81F, .38F, .32F, 1.F}, shieldInk{.23F, .84F, 1.F, 1.F};
@@ -548,6 +549,22 @@ void soldier(DrawList &d, const Defender &u, InfantryRole role, bool friendly,
               .064F, .024F, xmPolymer);
         for (float z : {.14F, .17F})
             brick(d, receiver + Vec3{0, 0, z}, {.109F, .062F, .012F}, xmAmber);
+    } else if (pilot && attacker && attacker->selected == f303bSlot) {
+        // Bullpup FAMAS profile: rear magazine behind the grip, tall arched carry handle,
+        // and twin protruding electromagnetic rails with glowing cyan channels.
+        brick(d, receiver + Vec3{0, 0, .04F}, {.128F, .148F, .46F}, famasSlate);
+        brick(d, receiver + Vec3{0, -.12F, .16F}, {.074F, .165F, .092F}, rubber);
+        brick(d, receiver + Vec3{0, .112F, -.01F}, {.086F, .030F, .44F}, famasSlate);
+        strut(d, receiver + Vec3{0, .055F, .19F}, receiver + Vec3{0, .112F, .14F}, .082F, .038F,
+              famasSlate);
+        strut(d, receiver + Vec3{0, .055F, -.21F}, receiver + Vec3{0, .112F, -.16F}, .082F, .038F,
+              famasSlate);
+        for (float side : {-1.F, 1.F}) {
+            const auto rail = receiver + Vec3{side * .044F, .005F, -.36F};
+            brick(d, rail, {.042F, .078F, .40F}, famasTrim);
+            brick(d, rail + Vec3{side * .022F, 0, 0}, {.010F, .022F, .34F},
+                  pilot_gun(f303bSlot).shot.color, true);
+        }
     } else if (pilot && attacker && attacker->selected == sideWinderSlot) {
         // Preserve the broad shroud, offset magazine and safety bands at street distance.
         brick(d, receiver, {.18F, .17F, .47F}, iron);
@@ -720,10 +737,10 @@ void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
     const bool small = shot.kind == ProjectileKind::pulse;
     if (shot.effect == ShotKind::colossus) {
         // A narrow hot streak, even when the camera is looking straight down
-        // its path. Keep the tail shorter than the first frame of travel.
+        // its path. Tighter far-distance halo keeps distant shots lance-like.
         strut(d, shot.position - axis * 7.F, shot.position, .14F, .14F, shot.color, true);
         strut(d, shot.position - axis * 2.6F, shot.position, .24F, .24F, paper, true);
-        shot_glow(d, alpha, camera, shot.position, shot.color, .72F, .026F);
+        shot_glow(d, alpha, camera, shot.position, shot.color, .72F, .014F);
         return;
     }
     if (shot.effect == ShotKind::hammer) {
@@ -750,11 +767,19 @@ void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
         shot_glow(d, alpha, camera, exhaust, shot.color, shot.size, .021F);
         return;
     }
-    strut(d, shot.position - axis * (small ? 1.19F : 1.52F), shot.position, shot.size * .63F,
-          shot.size * .63F, shot.color, true);
-    brick(d, shot.position, {shot.size, shot.size, shot.size}, small ? paper : iron, small);
-    brick(d, shot.position - axis * shot.size,
-          {shot.size * .84F, shot.size * .84F, shot.size * .84F}, shot.color, true);
+    // Velocity-clamped tracer streak with a warm-desaturated hot inner core and
+    // tight far-distance halo so gunfire reads as coherent night tracer arcs.
+    const float speed = birch::length(shot.velocity);
+    const float streak =
+        std::clamp(speed * (1.F / 60.F) * .9F, small ? 1.6F : 2.1F, 5.5F);
+    const Color outer = shot.color;
+    const Color hotCore = blend(outer, paper, .70F);
+    strut(d, shot.position - axis * streak, shot.position, shot.size * .68F, shot.size * .68F,
+          outer, true);
+    strut(d, shot.position - axis * (streak * .45F), shot.position, shot.size * .42F,
+          shot.size * .42F, hotCore, true);
+    brick(d, shot.position, {shot.size, shot.size, shot.size}, small ? paper : hotCore, true);
+    shot_glow(d, alpha, camera, shot.position, outer, shot.size * .85F, .0032F);
 }
 void soft_disc(DrawList &draw, Vec3 center, Vec3 x, Vec3 y, Color inner) {
     static const auto outline = [] {
@@ -775,6 +800,26 @@ void soft_disc(DrawList &draw, Vec3 center, Vec3 x, Vec3 y, Color inner) {
         draw.vertices.push_back({center, kEmissiveWorldNormal, inner});
         draw.vertices.push_back(edge(outline[i]));
         draw.vertices.push_back(edge(outline[(i + 1) % outline.size()]));
+    }
+}
+
+// Approximate a squared fade for luminous discs. Keep the linear profile
+// above for contact shadows, smoke and the tiny reflex sight.
+void light_disc(DrawList &draw, Vec3 center, Vec3 x, Vec3 y, Color inner) {
+    constexpr float d = .70710678F;
+    const std::array axes{x, (x + y) * d, y, (y - x) * d, -x, (x + y) * -d, -y, (x - y) * d};
+    auto faint = inner, clear = inner;
+    faint.a *= .12F;
+    clear.a = 0.F;
+    const DrawVertex core{center, kEmissiveWorldNormal, inner};
+    auto a = axes.back();
+    for (auto b : axes) {
+        const DrawVertex i{center + a * .62F, kEmissiveWorldNormal, faint};
+        const DrawVertex j{center + b * .62F, kEmissiveWorldNormal, faint};
+        const DrawVertex u{center + a, kEmissiveWorldNormal, clear};
+        const DrawVertex v{center + b, kEmissiveWorldNormal, clear};
+        draw.vertices.insert(draw.vertices.end(), {core, i, j, i, u, v, i, v, j});
+        a = b;
     }
 }
 
@@ -842,12 +887,12 @@ void flying_aircraft(DrawList &scene, DrawList &alpha, const Player &p,
             }
         }
         const float glow = (.74F + .25F * power) * flicker;
-        soft_disc(alpha, vent + flame * .23F - view * .22F, right * glow, up * glow,
+        light_disc(alpha, vent + flame * .23F - view * .22F, right * glow, up * glow,
                   {.12F, .74F, 1, .76F});
-        soft_disc(alpha, tip - view * .08F, right * glow, up * glow, {.03F, .54F, 1, .56F});
-        soft_disc(alpha, tip - view * .09F, right * size, up * size, {.73F, 1, 1, .85F});
+        light_disc(alpha, tip - view * .08F, right * glow, up * glow, {.03F, .54F, 1, .56F});
+        light_disc(alpha, tip - view * .09F, right * size, up * size, {.73F, 1, 1, .85F});
         const auto across = normalized(cross(view, axes.forward));
-        soft_disc(alpha, vent + flame * .56F, across * size * 1.9F, flame * .88F,
+        light_disc(alpha, vent + flame * .56F, across * size * 1.9F, flame * .88F,
                   {.18F, .84F, 1, .76F});
         if (p.flareTicks) {
             const float t = 1.F - float(p.flareTicks) / Player::flareDuration;
@@ -858,7 +903,7 @@ void flying_aircraft(DrawList &scene, DrawList &alpha, const Player &p,
                 const float r = 1.2F * (1.F - t);
                 strut(scene, spark, spark - spread * (.17F * r), .1F * r, .1F * r, {1, .91F, .54F},
                       true);
-                soft_disc(alpha, spark, right * r, up * r, {1, .42F, .09F, .9F});
+                light_disc(alpha, spark, right * r, up * r, {1, .42F, .09F, .9F});
             }
         }
     }
@@ -898,6 +943,17 @@ Color muzzle_tint(Chassis chassis) {
     return chassis == Chassis::lynx ? Color{.67F, .34F, 1.F, 1.F}
            : chassis == Chassis::ion ? Color{.22F, .72F, 1.F, 1.F}
                                      : Color{1.F, .41F, .06F, 1.F};
+}
+
+Color pilot_flash_tint(int slot, Color fallback) {
+    const auto &shot = pilot_gun(slot).shot;
+    // The blue discharge is separate from the carbine's cyan coils and trim.
+    if (shot.id == WeaponId::lightAr)
+        return {.13F, .55F, 1.F, 1.F};
+    if (shot.id == WeaponId::smg || shot.id == WeaponId::dmr || shot.id == WeaponId::f303b ||
+        shot.id == WeaponId::chargeRifle)
+        return shot.color;
+    return fallback;
 }
 
 // Follow the rendered barrel. The simulation can shorten a shot's starting
@@ -951,7 +1007,10 @@ void world_barrel(DrawList &scene, DrawList &alpha, const birch::CameraView &cam
     }
     const auto tip = port + direction * (size * gain);
     strut(scene, port, tip, size * gain * .23F, size * gain * .23F, paper, true);
-    birch::draw_world_glow(scene, alpha, lerp(port, tip, .37F), muzzle_tint(chassis), camera.eye,
+    const auto tint = player && chassis == Chassis::pilot
+                          ? pilot_flash_tint(player->selected, muzzle_tint(chassis))
+                          : muzzle_tint(chassis);
+    birch::draw_world_glow(scene, alpha, lerp(port, tip, .37F), tint, camera.eye,
                            {0.F, radius, 2.35F}, gain);
 }
 
@@ -990,7 +1049,7 @@ void contact_debris(DrawList &d, DrawList &alpha, Vec3 eye, const Burst &b) {
     const float heat = std::max(0.F, 1.F - 4.F * t);
     if (heat > 0) {
         const float span = r * heat * (rail ? 1.62F : .65F);
-        soft_disc(alpha, b.position, right * span, up * (.26F * span),
+        light_disc(alpha, b.position, right * span, up * (.26F * span),
                   {glow.r, glow.g, glow.b, heat});
         brick(d, b.position, Vec3{.32F, .32F, .32F} * span, glow, true);
     }
@@ -1129,6 +1188,15 @@ void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) 
         const float size = spread * factor * (.27F - .19F * t) * std::sqrt(remaining);
         const auto tint = blend(burst.color, hot, static_cast<float>(i % 5) * .14F);
         brick(d, center + offset, {size, size * 1.26F, size}, tint, true);
+        // Layer 3: non-emissive dark metallic/charcoal voxel debris catching local explosion light.
+        if (i % 2 == 0) {
+            const auto debrisOffset =
+                dir * (spread * factor * (.35F + 1.65F * t)) + Vec3{0, -spread * .55F * t * t, 0};
+            const float debrisSize = spread * factor * (.22F - .12F * t) * remaining;
+            if (debrisSize > .03F)
+                brick(d, center + debrisOffset, {debrisSize, debrisSize * .82F, debrisSize * 1.15F},
+                      i % 4 == 0 ? iron : rubber, false);
+        }
     }
     const auto towards = birch::normalized(eye - center);
     auto right = birch::normalized(cross(Vec3{0, 1, 0}, towards));
@@ -1137,8 +1205,13 @@ void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) 
     const auto up = cross(towards, right);
     const float radius = spread * (.90F + .54F * t);
     const auto glow = blend(burst.color, hot, .16F);
-    soft_disc(translucent, center + Vec3{0, spread * .10F, 0}, right * radius, up * radius,
+    light_disc(translucent, center + Vec3{0, spread * .10F, 0}, right * radius, up * radius,
               {glow.r, glow.g, glow.b, .71F * remaining});
+    if (t < .45F) {
+        const float flashGain = std::pow(1.F - t / .45F, 1.8F);
+        birch::draw_world_glow(d, translucent, center, glow, eye,
+                               {0.F, std::max(.65F, spread * 1.35F), 1.35F}, flashGain);
+    }
 }
 
 // Each BitTitan model is assembled from six-faced bricks. Preserve each
@@ -1245,9 +1318,9 @@ void detonate(DrawList &scene, DrawList &alpha, Vec3 eye, const TitanDeath &deat
         if (right == Vec3{})
             right = {1, 0, 0};
         const auto up = cross(axis, right);
-        soft_disc(alpha, center + axis * size * 1.02F, right * size * .98F, up * size * .98F,
+        light_disc(alpha, center + axis * size * 1.02F, right * size * .98F, up * size * .98F,
                   {1, .97F, .76F, heat * .90F});
-        soft_disc(alpha, center + axis * size * .7F, right * size * 2.25F, up * size * 2.25F,
+        light_disc(alpha, center + axis * size * .7F, right * size * 2.25F, up * size * 2.25F,
                   {1, .67F, .16F, .35F * heat});
     }
     constexpr birch::ParticleBurst sparks{
@@ -1269,11 +1342,44 @@ void detonate(DrawList &scene, DrawList &alpha, Vec3 eye, const TitanDeath &deat
 }
 
 void illumination(birch::CameraView &camera, const Game &game) {
-    // The same moving-light slot as the Birch wand. Rank visible energy against distance;
-    // several simultaneous impacts still cost one fragment-shader point-light evaluation.
-    float strongest = 0;
-    camera.movingLight.reset();
-    const auto engineLight = [&](const Player &jet) {
+    // Rank up to kMaxDynamicPointLights combat emitters with deterministic stable-ID
+    // hysteresis and temporally damped automatic-fire muzzle glow (XAG 118 safe).
+    struct Candidate {
+        std::uint64_t id{};
+        float score{};
+        birch::PointLight light{};
+    };
+    struct SlotMemory {
+        std::uint64_t id{};
+        float weight{};
+    };
+    static thread_local std::array<birch::PointLight, birch::kMaxDynamicPointLights> dynamicPool{};
+    static thread_local std::array<SlotMemory, birch::kMaxDynamicPointLights> previousSlots{};
+    static thread_local float smoothedMuzzle{};
+    static thread_local int lastTick = -1;
+
+    const int tick = game.tick();
+    const int deltaTicks = tick - lastTick;
+    if (deltaTicks < 0 || deltaTicks > 30) {
+        previousSlots = {};
+        smoothedMuzzle = 0.F;
+    }
+    lastTick = tick;
+
+    std::vector<Candidate> candidates;
+    candidates.reserve(24);
+    const auto pushCandidate = [&](std::uint64_t id, float score, const birch::PointLight &light) {
+        if (!(score > 0.F) || !(light.radius > 0.F))
+            return;
+        for (const auto &prev : previousSlots)
+            if (prev.id == id && prev.weight > .05F) {
+                score *= 1.15F; // Incumbent hysteresis margin prevents slot popping.
+                break;
+            }
+        candidates.push_back({id, score, light});
+    };
+
+    const auto engineLight = [&](std::uint64_t id, const Player &jet) {
         if (jet.chassis != Chassis::aircraft || jet.armor <= 0 || jet.cloakTicks)
             return;
         const auto axes = birch::flight_frame(jet.flight);
@@ -1281,33 +1387,44 @@ void illumination(birch::CameraView &camera, const Game &game) {
         const float power =
             .6F + .4F * jet.thrust.phase() + float(jet.lurch.active) / Lurch::boomTicks;
         const float strength = power * 9.F / (25.F + lengthSquared(camera.eye - center));
-        if (strength > strongest) {
-            strongest = strength;
-            camera.movingLight = birch::PointLight{center, 4.8F, Vec3{.14F, 3.1F, 8.F} * power};
-        }
+        pushCandidate(id, strength,
+                      birch::PointLight{center, 4.8F, Vec3{.14F, 3.1F, 8.F} * power});
     };
+
     const auto &p = game.player();
     const float chargeLight = .18F * float(p.beamCharge) / chargeTicks;
-    const auto flash = p.chassis == Chassis::pilot ? std::max(pilot_stroke(p), chargeLight)
-                                                   : muzzle_gain(p.muzzleFlash);
-    if (flash > 0.F && p.armor > 0.F && !p.cloakTicks && !is_aircraft(p.chassis)) {
+    const float rawFlash = p.chassis == Chassis::pilot ? std::max(pilot_stroke(p), chargeLight)
+                                                       : muzzle_gain(p.muzzleFlash);
+    // Fast attack, smooth ~120 ms (7-tick) decay merges rapid auto-fire into a warm glow.
+    const float decayStep = deltaTicks > 0 ? std::pow(.82F, float(deltaTicks)) : 1.F;
+    smoothedMuzzle = std::max(rawFlash, smoothedMuzzle * decayStep);
+    if (smoothedMuzzle < .02F)
+        smoothedMuzzle = 0.F;
+    if (smoothedMuzzle > 0.F && p.armor > 0.F && !p.cloakTicks && !is_aircraft(p.chassis)) {
         const Vec3 center = game.muzzle();
         const bool rail = p.chassis == Chassis::lynx;
         const float range = rail || p.chassis == Chassis::heavy ? 8.F
-                            : p.chassis == Chassis::pilot       ? 4.5F
+                            : p.chassis == Chassis::pilot       ? 4.0F
                                                                 : 5.5F;
-        strongest = flash * range * range / (25.F + lengthSquared(camera.eye - center));
+        const float score =
+            smoothedMuzzle * range * range / (25.F + lengthSquared(camera.eye - center));
         const bool laser = p.chassis == Chassis::pilot && p.selected == chargeRifleSlot;
-        const Vec3 tint = p.chassis == Chassis::pilot && p.selected == railDmrSlot
+        const Vec3 tint = p.chassis == Chassis::pilot && p.selected == lightARSlot
+                              ? Vec3{1.6F, 5.6F, 11.F}
+                          : p.chassis == Chassis::pilot &&
+                                  (p.selected == railDmrSlot || p.selected == f303bSlot)
                               ? Vec3{1.8F, 13.F, 19.F}
-                          : laser ? Vec3{23.F, 1.25F, .35F}
-                          : rail ? Vec3{6.F, 4.F, 14.F} : Vec3{10.F, 5.F, 1.8F};
-        camera.movingLight = birch::PointLight{center, range, tint * flash};
+                          : laser ? Vec3{16.F, 5.2F, 1.4F}
+                          : rail  ? Vec3{6.F, 4.F, 14.F}
+                                  : Vec3{10.F, 5.4F, 1.9F};
+        pushCandidate(1ULL, score, birch::PointLight{center, range, tint * smoothedMuzzle});
     }
-    engineLight(p);
+    engineLight(2ULL, p);
     for (const auto &[id, other] : game.allies())
-        engineLight(other);
+        engineLight(0x10000ULL | static_cast<std::uint64_t>(id), other);
+    std::uint64_t fieldIdx = 0;
     for (const auto &field : game.effects()) {
+        ++fieldIdx;
         const auto age = game.tick() - field.start;
         const bool blast = field.kind == FieldKind::fallout && age >= 480 && age < 570;
         if (!blast && field.kind != FieldKind::napalm)
@@ -1316,10 +1433,8 @@ void illumination(birch::CameraView &camera, const Game &game) {
         const float range = blast ? 155.F : 23.F;
         const float gain = blast ? (570.F - age) / 90.F : .7F + .17F * std::sin(age * .25F);
         const float power = gain * range * range / (25.F + lengthSquared(camera.eye - at));
-        if (power > strongest) {
-            strongest = power;
-            camera.movingLight = birch::PointLight{at, range, Vec3{13, 5, 1.2F} * gain};
-        }
+        pushCandidate(0x20000ULL | fieldIdx, power,
+                      birch::PointLight{at, range, Vec3{13, 5, 1.2F} * gain});
     }
     for (const auto &d : game.deaths()) {
         if (!d.explosion)
@@ -1329,41 +1444,69 @@ void illumination(birch::CameraView &camera, const Game &game) {
         const auto center = reactor(d);
         const float range = 23.F;
         const float strength = fade * range * range / (25.F + lengthSquared(camera.eye - center));
-        if (strength > strongest) {
-            strongest = strength;
-            camera.movingLight = birch::PointLight{center, range, Vec3{17, 8, 2.5F} * fade};
-        }
+        pushCandidate(0x30000ULL | static_cast<std::uint64_t>(d.seed), strength,
+                      birch::PointLight{center, range, Vec3{17, 8, 2.5F} * fade});
     }
     for (const auto &b : game.bursts()) {
         const float remaining = static_cast<float>(b.life) / static_cast<float>(b.duration);
-        const float decay =
-            b.contact == Contact::standard ? remaining : std::max(0.F, 4.F * remaining - 3.F);
+        const float decay = b.contact == Contact::standard ? std::pow(remaining, 1.8F)
+                                                           : std::max(0.F, 4.F * remaining - 3.F);
         const float rad = std::clamp(3.F + b.radius * 1.8F, 4.F, 16.F);
         const auto toEye = camera.eye - b.position;
         const float strength = decay * rad * rad / (25.F + birch::lengthSquared(toEye));
-        if (strength <= strongest)
-            continue;
-        strongest = strength;
-        const auto c = blend(b.color, {1.F, .85F, .58F, 1}, .24F);
+        const auto c = blend(b.color, {1.F, .85F, .58F, 1}, .28F);
+        const std::uint64_t posHash =
+            static_cast<std::uint64_t>(std::llround(b.position.x * 2.F) & 0xFFFF) |
+            (static_cast<std::uint64_t>(std::llround(b.position.z * 2.F) & 0xFFFF) << 16);
         // Impacts lie on the struck face. Put the light on the exposed side of that face.
-        camera.movingLight =
-            birch::PointLight{b.position + Vec3{0, .55F, 0} + birch::normalized(toEye) * .44F, rad,
-                              Vec3{c.r * c.r, c.g * c.g, c.b * c.b} * (8.F * decay)};
+        pushCandidate(0x40000ULL | posHash, strength,
+                      birch::PointLight{b.position + Vec3{0, .55F, 0} + birch::normalized(toEye) * .48F,
+                                        rad, Vec3{c.r * c.r, c.g * c.g, c.b * c.b} * (8.F * decay)});
+    }
+
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const Candidate &a, const Candidate &b) { return a.score > b.score; });
+    const std::size_t count = std::min(candidates.size(), dynamicPool.size());
+    std::array<SlotMemory, birch::kMaxDynamicPointLights> nextSlots{};
+    for (std::size_t i = 0; i < count; ++i) {
+        float prevWeight = 0.F;
+        for (const auto &prev : previousSlots)
+            if (prev.id == candidates[i].id) {
+                prevWeight = prev.weight;
+                break;
+            }
+        // Smooth 80-100 ms fade-in for newly admitted distant slots; instant for player muzzle.
+        const float blendIn =
+            candidates[i].id == 1ULL || deltaTicks <= 0 ? 1.F : std::min(1.F, prevWeight + .35F * float(deltaTicks));
+        auto light = candidates[i].light;
+        light.color *= blendIn;
+        dynamicPool[i] = light;
+        nextSlots[i] = {candidates[i].id, blendIn};
+    }
+    previousSlots = nextSlots;
+    camera.movingLight.reset();
+    if (count > 0) {
+        camera.movingLight = dynamicPool[0];
+        camera.dynamicLights = {dynamicPool.data(), count};
+    } else {
+        camera.dynamicLights = {};
     }
 }
 
-void tri(DrawList &d, Vec3 a, Vec3 b, Vec3 c, Color color) {
+void tri(DrawList &d, Vec3 a, Vec3 b, Vec3 c, Color color, Vec3 normal = {0, 0, 1}) {
     if (cross(b - a, c - a).z < 0)
         std::swap(b, c);
     for (auto p : {a, b, c})
-        d.vertices.push_back({p, {0, 0, 1}, color});
+        d.vertices.push_back({p, normal, color});
 }
 
 template <class Depth, class Project>
-DrawList flatten(const DrawList &model, Depth depth, Project project) {
+DrawList flatten(const DrawList &model, Depth depth, Project project,
+                 const birch::CameraAxes *foregroundAxes = nullptr) {
     struct Face {
         std::size_t at;
         float depth, light;
+        Vec3 normal;
     };
     std::vector<Face> faces;
     faces.reserve(model.vertices.size() / 12);
@@ -1374,10 +1517,15 @@ DrawList flatten(const DrawList &model, Depth depth, Project project) {
         const auto [facing, distance] = depth(mid, n);
         if (facing <= 0)
             continue;
-        float gain = .60F + .40F * std::max(0.F, dot(n, Vec3{-.36F, .81F, -.44F}));
-        if (a.normal == kEmissiveWorldNormal)
-            gain = 1.F;
-        faces.push_back({i, distance, gain});
+        const bool emissive = a.normal == kEmissiveWorldNormal;
+        const float gain = emissive ? 1.F : .60F + .40F * std::max(0.F, dot(n, Vec3{-.36F, .81F, -.44F}));
+        Vec3 outNormal{0, 0, 1};
+        if (foregroundAxes && !emissive) {
+            const Vec3 worldN =
+                foregroundAxes->right * n.x + foregroundAxes->up * n.y + foregroundAxes->forward * n.z;
+            outNormal = birch::encode_foreground_normal(worldN);
+        }
+        faces.push_back({i, distance, gain, outNormal});
     }
     std::stable_sort(faces.begin(), faces.end(),
                      [](const Face &a, const Face &b) { return a.depth > b.depth; });
@@ -1387,7 +1535,7 @@ DrawList flatten(const DrawList &model, Depth depth, Project project) {
         for (auto i = face.at; i < face.at + 6; i += 3) {
             const auto &v = model.vertices[i];
             tri(result, project(v.position), project(model.vertices[i + 1].position),
-                project(model.vertices[i + 2].position), shade(v.color, face.light));
+                project(model.vertices[i + 2].position), shade(v.color, face.light), face.normal);
         }
     }
     return result;
@@ -1467,6 +1615,96 @@ void open_sight(DrawList &model, PilotSight sight) {
             }
         }
     }
+}
+
+constexpr float scopeY = .005F;
+constexpr Color graphite{.22F, .285F, .345F, 1};
+void sniper_scope(DrawList &model, Color accent, float ads) {
+    constexpr float front = 1.20F;
+    constexpr float bore = .107F;
+    const auto block = [&](float x, float y, float z, Vec3 size, Color c, bool lit = false) {
+        brick(model, {railX + x, scopeY + y, z}, size, c, lit);
+    };
+    // Open tube with a stepped aperture. Both collars, the saddle and
+    // adjustment wheels travel with the receiver during cycling and stow.
+    const auto collar = [&](float z, float depth, float wall, Color c) {
+        for (float side : {-1.F, 1.F}) {
+            const float edge = side * (bore + wall * .5F);
+            block(0, edge, z, {2.F * bore, wall, depth}, c);
+            block(edge, 0, z, {wall, 2.F * bore, depth}, c);
+            for (float other : {-1.F, 1.F}) {
+                const float corner = bore - .012F;
+                block(side * corner, other * corner, z, {.024F, .024F, depth}, c);
+            }
+        }
+    };
+    collar((.84F + front) * .5F, front - .84F, .017F, graphite);
+    collar(.81F, .06F, .032F, rubber);
+    collar(.773F, .014F, .026F, iron);
+    collar(front + .025F, .05F, .026F, iron);
+    for (float z : {.89F, front - .07F}) {
+        block(0, -.146F, z, {.156F, .072F, .074F}, iron);
+        block(0, -.177F, z, {.204F, .027F, .09F}, rubber);
+        for (float side : {-1.F, 1.F})
+            block(side * .089F, -.152F, z, {.025F, .027F, .032F}, steel);
+    }
+    for (float side : {-1.F, 1.F}) {
+        block(side * (bore + .012F), 0, .763F, {.008F, .042F, .006F}, accent, true);
+        block(side * .075F, -bore - .013F, .763F, {.013F, .013F, .006F}, rubber);
+    }
+
+    block(0, .143F, 1.04F, {.073F, .048F, .083F}, rubber);
+    block(0, .17F, 1.04F, {.089F, .014F, .098F}, steel);
+    block(.144F, 0, 1.04F, {.048F, .073F, .083F}, rubber);
+    block(.17F, 0, 1.04F, {.014F, .089F, .098F}, steel);
+    for (int i = -2; i <= 2; ++i)
+        block(i * .016F, .17F, .989F, {.006F, .014F, .005F}, graphite);
+    // Etch the reticle on the objective plane, inside the open bore.
+    const float opacity = sight_opacity(ads);
+    if (!opacity)
+        return;
+    const Color ink{.015F, .023F, .027F, opacity};
+    const float z = front + .049F;
+    constexpr float line = .0011F;
+    for (float side : {-1.F, 1.F}) {
+        const float half = (bore - .006F) * .5F;
+        block(side * (half + .006F), 0, z, {2 * half, line, .001F}, ink);
+        block(0, side * (half + .006F), z, {line, 2 * half, .001F}, ink);
+        for (int i = 1; i <= 4; ++i)
+            block(side * i * .018F, 0, z, {line, i % 2 ? .005F : .009F, .001F}, ink);
+    }
+    for (int i = 1; i <= 4; ++i)
+        block(0, -i * .018F, z, {.005F * i, line, .001F}, ink);
+    constexpr float dot = .002F;
+    block(0, 0, z, {dot, dot, .001F}, {1.F, .29F, .12F, opacity}, true);
+}
+
+void rail_sight(DrawList &model, Color accent, float ads) {
+    // Shallow, wide bridge with an open sky above the point of aim.
+    const auto block = [&](float x, float y, float z, Vec3 size, Color c, bool lit = false) {
+        brick(model, {railX + x, lensY + y, z}, size, c, lit);
+    };
+    block(0, -.131F, .95F, {.176F, .032F, .18F}, rubber);
+    block(0, -.095F, .95F, {.115F, .042F, .11F}, iron);
+    for (float side : {-1.F, 1.F}) {
+        block(0, side * .077F, .95F, {.216F, .009F, .078F}, rubber);
+        block(side * .118F, 0, .95F, {.01F, .123F, .078F}, rubber);
+        for (float end : {-1.F, 1.F})
+            block(side * .11F, end * .067F, .95F, {.016F, .016F, .078F}, iron);
+        block(side * .119F, -.055F, .95F, {.02F, .051F, .102F}, iron);
+        block(side * .119F, -.051F, .896F, {.006F, .022F, .005F}, accent, true);
+    }
+    const float opacity = sight_opacity(ads);
+    if (!opacity)
+        return;
+    const Color ink{.015F, .023F, .027F, opacity};
+    for (float side : {-1.F, 1.F}) {
+        block(side * .058F, 0, .985F, {.09F, .0015F, .001F}, ink);
+        for (int i = 1; i <= 3; ++i)
+            block(side * i * .022F, 0, .985F, {.0014F, .006F, .001F}, ink);
+    }
+    for (int i = 1; i <= 3; ++i)
+        block(0, -i * .014F, .985F, {.005F * i, .0014F, .001F}, ink);
 }
 
 // The window, bridge and shell share the held mesh with the loadout preview.
@@ -1641,6 +1879,111 @@ Vec3 model2097_mesh(DrawList &model, Vec3 mag, float phase) {
     return {railX - .139F, -.42F, pumpZ};
 }
 
+// MW2 FAMAS-inspired bullpup 3-round burst railgun: tall full-length carry handle with
+// reciprocating charging handle underneath, rear bullpup capacitor magazine, oversized
+// angular trigger guard, folded side bipod struts, and twin electromagnetic rails.
+Vec3 f303b_model(DrawList &model, Vec3 mag, float stroke, float energy, Color railColor) {
+    const auto block = [&](float x, float y, float z, Vec3 size, Color color, bool lit = false) {
+        brick(model, {railX + x, y, z}, size, color, lit);
+    };
+    const auto ease = [](float t) {
+        return birch::AnimationTrack<float>{0, 1, birch::AnimationCurve::smooth}.sample(t);
+    };
+    const auto glow = blend(railColor, paper, .72F * stroke);
+    const float railKick = .065F * stroke;
+    const float emitter = 2.302F - railKick;
+
+    // Compact bullpup buttstock, ribbed buttpad, and angled cheekpiece behind the grip.
+    block(0, -.325F, .38F, {.162F, .225F, .055F}, rubber);
+    for (int i = -2; i <= 2; ++i)
+        block(0, -.325F + i * .038F, .350F, {.142F, .014F, .012F}, iron);
+    block(0, -.320F, .655F, {.176F, .210F, .51F}, famasSlate);
+    block(0, -.220F, .635F, {.142F, .036F, .42F}, rubber);
+    // Cheek ejection port and brass/heat deflector on the right side of the rear action.
+    block(.090F, -.285F, .635F, {.012F, .062F, .165F}, rubber);
+    block(.096F, -.285F, .640F - stroke * .06F, {.010F, .042F, .11F}, steel);
+    block(.094F, -.285F, .535F, {.022F, .058F, .036F}, iron);
+
+    // Rear bullpup magazine well & straight rail-cell box magazine behind the pistol grip.
+    block(0, -.420F, .625F, {.146F, .055F, .205F}, iron);
+    brick(model, mag, {.106F, .265F, .162F}, rubber);
+    brick(model, mag + Vec3{0, -.126F, 0}, {.120F, .034F, .180F}, famasTrim);
+    for (float side : {-1.F, 1.F}) {
+        brick(model, mag + Vec3{side * .055F, .01F, 0}, {.008F, .185F, .042F}, iron);
+        for (int i = 0; i < 3; ++i)
+            brick(model, mag + Vec3{side * .056F, -.068F + i * .048F, -.042F},
+                  {.008F, .016F, .034F}, glow, true);
+    }
+
+    // Forward receiver & ribbed FAMAS polymer handguard.
+    block(0, -.308F, 1.245F, {.170F, .164F, .69F}, famasSlate);
+    block(0, -.236F, 1.235F, {.136F, .028F, .66F}, iron);
+    block(0, -.382F, 1.355F, {.148F, .042F, .42F}, rubber);
+    block(0, -.300F, 1.595F, {.176F, .172F, .086F}, iron);
+    for (float side : {-1.F, 1.F}) {
+        // Side receiver seam, takedown pins, and six classic FAMAS horizontal forend ribs.
+        block(side * .089F, -.308F, .78F, {.012F, .115F, .24F}, iron);
+        for (float z : {.48F, .82F, 1.06F})
+            block(side * .093F, -.350F, z, {.010F, .022F, .022F}, steel);
+        for (int i = 0; i < 6; ++i)
+            block(side * .089F, -.328F, 1.07F + i * .078F, {.014F, .092F, .034F}, rubber);
+        // Folded FAMAS side bipod struts tucked cleanly along both upper flanks.
+        strut(model, {railX + side * .096F, -.265F, 1.59F}, {railX + side * .096F, -.278F, 1.04F},
+              .024F, .026F, steel);
+        block(side * .100F, -.280F, 1.045F, {.034F, .046F, .076F}, rubber);
+        block(side * .098F, -.265F, 1.585F, {.032F, .042F, .054F}, iron);
+    }
+
+    // Slanted pistol grip and iconic oversized angular FAMAS winter trigger guard.
+    strut(model, {railX, -.365F, .975F}, {railX, -.615F, .875F}, .104F, .126F, rubber);
+    for (float side : {-1.F, 1.F})
+        strut(model, {railX + side * .053F, -.405F, .958F}, {railX + side * .053F, -.575F, .890F},
+              .010F, .086F, famasSlate);
+    block(0, -.618F, .872F, {.110F, .026F, .134F}, iron);
+    strut(model, {railX, -.592F, .910F}, {railX, -.545F, 1.135F}, .058F, .030F, famasSlate);
+    strut(model, {railX, -.545F, 1.135F}, {railX, -.382F, 1.245F}, .062F, .034F, famasSlate);
+    strut(model, {railX, -.382F, 1.045F}, {railX, -.462F, 1.015F}, .024F, .020F, steel);
+
+    // Tall full-length MW2 FAMAS carry handle arch with open daylight tunnel underneath.
+    block(0, -.178F, 1.155F, {.116F, .028F, 1.06F}, famasSlate);
+    block(0, -.163F, 1.155F, {.094F, .012F, 1.02F}, rubber);
+    for (int i = 0; i < 12; ++i)
+        block(0, -.156F, .69F + i * .082F, {.086F, .007F, .032F}, iron);
+    strut(model, {railX, -.245F, .55F}, {railX, -.178F, .66F}, .114F, .062F, famasSlate);
+    strut(model, {railX, -.255F, 1.66F}, {railX, -.178F, 1.56F}, .112F, .058F, famasSlate);
+    block(0, -.212F, 1.14F, {.068F, .054F, .042F}, iron);
+    // Protective FAMAS front sight ears at the nose of the carry handle (clear of lensY).
+    for (float side : {-1.F, 1.F}) {
+        block(side * .058F, -.136F, 1.66F, {.018F, .068F, .052F}, iron);
+        block(side * .058F, -.108F, 1.66F, {.014F, .016F, .034F}, famasTrim);
+    }
+    // Iconic central FAMAS charging handle reciprocating inside the carry handle tunnel.
+    const float chargeZ = 1.38F - .115F * stroke;
+    block(0, -.220F, chargeZ, {.024F, .036F, .052F}, steel);
+    block(0, -.206F, chargeZ, {.076F, .016F, .036F}, iron);
+
+    // Twin parallel electromagnetic accelerator rails with three burst-capacitor coil pairs.
+    block(0, -.348F, 1.88F, {.092F, .038F, .54F}, rubber);
+    for (float side : {-1.F, 1.F}) {
+        const float x = side * .064F;
+        block(x, -.278F, 1.94F - railKick, {.050F, .092F, .70F}, iron);
+        block(x + side * .006F, -.278F, 1.88F - railKick, {.058F, .106F, .52F}, famasTrim);
+        block(x - side * .028F, -.278F, 1.96F - railKick, {.014F, .028F, .64F}, glow, true);
+        // Three paired accelerator coils light sequentially during the post-burst recharge.
+        for (int i = 0; i < 3; ++i) {
+            const float z = 1.70F + i * .185F;
+            const auto cell = blend(iron, glow, ease(3.F * energy - i));
+            block(x + side * .005F, -.278F, z, {.074F, .126F, .068F}, famasSlate);
+            block(x + side * .005F, -.212F, z, {.046F, .012F, .038F}, cell, true);
+            block(x + side * .045F, -.278F, z, {.008F, .048F, .032F}, cell, true);
+        }
+        // Twin-pronged rail muzzle compensator and glowing emitter tips.
+        block(x, -.278F, 2.255F - railKick, {.062F, .110F, .095F}, rubber);
+        block(x, -.278F, emitter, {.034F, .052F, .016F}, glow, true);
+    }
+    return {railX, -.278F, emitter + .008F};
+}
+
 // A band of the eyepiece in the foreground pass. The inner and outer edges
 // can fade independently so the lens stays clear at the center.
 void lens_band(DrawList &d, Vec3 at, float inner, float outer, Color a, Color b) {
@@ -1665,16 +2008,15 @@ void lens_band(DrawList &d, Vec3 at, float inner, float outer, Color a, Color b)
     }
 }
 
-void pilot_lens(DrawList &d, const PilotGun &gun, Vec3 at, float r, float ads, float roll,
-                float width, float height) {
+void prism_lens(DrawList &d, const PilotGun &gun, Vec3 at, float r, float ads, float roll,
+                float height) {
     constexpr Color dark{.032F, .041F, .045F, 1}, rim{.17F, .21F, .23F, 1};
     const float unit = std::max(1.F, height / 720.F);
-    const bool sniper = gun.sight == PilotSight::scope, prism = gun.sight == PilotSight::prism;
     const float aligned = sight_opacity(ads);
     const auto bar = [&](float x, float y, float w, float h, Color c) {
         d.rect(at.x + x - w * .5F, at.y + y - h * .5F, w, h, c);
     };
-    if (!sniper || aligned < 1) {
+    {
         // Stepped adjustment caps and a ribbed mounting shoe.
         const auto start = d.vertices.size();
         bar(0, r * 1.15F, r * 1.22F, r * .49F, rubber);
@@ -1700,11 +2042,7 @@ void pilot_lens(DrawList &d, const PilotGun &gun, Vec3 at, float r, float ads, f
             }
         }
     }
-    const float edge = std::lerp(1.24F, sniper ? 1.10F : 1.20F, aligned);
-    if (sniper && aligned > 0) {
-        const Color mask{.008F, .012F, .016F, aligned};
-        lens_band(d, at, r * edge, std::hypot(width, height), mask, mask);
-    }
+    const float edge = std::lerp(1.24F, 1.20F, aligned);
     lens_band(d, at, r, r * edge, dark, dark);
     lens_band(d, at, r * 1.013F, r * 1.03F, rim, dark);
     lens_band(d, at, r * (edge - .061F), r * (edge - .022F), rim, rubber);
@@ -1718,31 +2056,22 @@ void pilot_lens(DrawList &d, const PilotGun &gun, Vec3 at, float r, float ads, f
     const Color ink{.016F, .021F, .024F, aligned};
     for (float s : {-1.F, 1.F}) {
         bar(s * .76F * r, 0, r * .48F, 4 * unit, ink);
-        if (!prism)
-            bar(0, s * .76F * r, 4 * unit, r * .48F, ink);
         for (int i = 1; i <= 6; ++i) {
             const float pos = i * r * .078F, tick = (i % 2 ? .035F : .06F) * r;
             bar(s * pos, 0, 1.5F * unit, tick, ink);
-            if (!prism)
-                bar(0, s * pos, tick, 1.5F * unit, ink);
         }
         bar(s * .31F * r, 0, .46F * r, 1.6F * unit, ink);
     }
-    if (prism) {
-        bar(0, .47F * r, 1.6F * unit, .72F * r, ink);
-        for (int j = 0; j < 4; ++j)
-            bar(0, (.19F + .12F * j) * r, (.22F - j * .04F) * r, 1.8F * unit, ink);
-        if (gun.shot.id == WeaponId::lmg)
-            return;
-        for (float s : {-1.F, 1.F}) {
-            const auto end = Vec3{s * 12 * unit, 10 * unit, 0};
-            tri(d, at - Vec3{0, unit, 0}, at + end * 1.17F, at + Vec3{0, 7 * unit, 0}, ink);
-            tri(d, at, at + end, at + Vec3{0, 5 * unit, 0}, {1, .20F, .06F, aligned});
-        }
-    } else {
-        bar(0, 0, .16F * r, 1.6F * unit, ink);
-        bar(0, 0, 1.6F * unit, 1.08F * r, ink);
-        bar(0, 0, 3 * unit, 3 * unit, {1.F, .29F, .12F, aligned});
+
+    bar(0, .47F * r, 1.6F * unit, .72F * r, ink);
+    for (int j = 0; j < 4; ++j)
+        bar(0, (.19F + .12F * j) * r, (.22F - j * .04F) * r, 1.8F * unit, ink);
+    if (gun.shot.id == WeaponId::lmg)
+        return;
+    for (float s : {-1.F, 1.F}) {
+        const auto end = Vec3{s * 12 * unit, 10 * unit, 0};
+        tri(d, at - Vec3{0, unit, 0}, at + end * 1.17F, at + Vec3{0, 7 * unit, 0}, ink);
+        tri(d, at, at + end, at + Vec3{0, 5 * unit, 0}, {1, .20F, .06F, aligned});
     }
 }
 
@@ -1752,42 +2081,63 @@ void barrel_flare(DrawList &layer, Vec3 port, const Player &p, float height) {
                              : muzzle_gain(p.muzzleFlash);
     if (!gain)
         return;
-    const float size = pilot ? .078F + .42F * pilot_gun(p.selected).recoil.setback
-                             : p.chassis == Chassis::heavy ? .158F : .13F;
+    const float size = pilot ? std::min(.11F, .078F + .42F * pilot_gun(p.selected).recoil.setback)
+                             : p.chassis == Chassis::heavy ? .13F : .12F;
     const float radius = height * size;
-    const auto tint = pilot && (p.selected == chargeRifleSlot || p.selected == railDmrSlot)
-                          ? pilot_gun(p.selected).shot.color
-                          : muzzle_tint(p.chassis);
+    auto tint = muzzle_tint(p.chassis);
+    if (pilot)
+        tint = pilot_flash_tint(p.selected, tint);
+    // Keep red muzzle flares below XAG 118's R/(R+G+B) >= 0.8 saturated-red threshold.
+    const float rgbSum = tint.r + tint.g + tint.b;
+    if (rgbSum > .001F && tint.r / rgbSum >= .78F)
+        tint = blend(tint, {1.F, .62F, .22F, 1.F}, .35F);
     birch::draw_projected_glow(layer, port, tint, radius, 2.35F, gain);
-    // Asymmetrical tongues open around the bore. Only the accepted shot
-    // changes the pattern, so a held trigger doesn't shimmer between frames.
-    const Color hot = blend(tint, {1.F, .99F, .85F, 1}, .76F);
-    const float reach = radius * gain;
-    for (int i = 0; i < 9; ++i) {
-        const float angle = .69813F * i + .53F * p.ammo;
-        const Vec3 axis{std::cos(angle), std::sin(angle), 0};
-        const auto edge = Vec3{-axis.y, axis.x, 0} * (.074F * reach);
-        const auto tip = port + axis * (reach * (.31F + .12F * ((i * 7 + p.ammo) % 4)));
-        layer.vertices.push_back({port - edge, {0, 0, 1}, hot});
-        layer.vertices.push_back({port + edge, {0, 0, 1}, hot});
-        layer.vertices.push_back({tip, {0, 0, 1}, {tint.r, tint.g, tint.b, .06F}});
+    // Mirror a fixed grid per shot so the steps stay square throughout recoil.
+    const float cell = radius * gain / 9.F;
+    const float flip = (p.ammo & 1) ? -1.F : 1.F;
+    struct Block {
+        float x, y, w, h, heat;
+    };
+    const Block blocks[] = {
+        {0, 0, 3, 3, .94F},    {-.5F, -2, 2, 1, .76F}, {-1, -3, 1, 1, .56F},
+        {2.5F, -.5F, 2, 2, .76F}, {4, -1, 1, 1, .56F}, {-2.5F, 1, 2, 1, .76F},
+        {1, 2.5F, 1, 2, .76F}, {-4, -2, 1, 1, .56F},
+        {2, (p.ammo & 2) ? -5.F : -4.F, 1, 1, .76F}, {5, 2, 1, 1, .56F},
+    };
+    const auto center = [&](const Block &b) {
+        return port + Vec3{flip * b.x * cell, b.y * cell, 0};
+    };
+    // Like a Cavern bolt, each bright square owns a tinted halo. Draw all
+    // halos first so neighbouring cells never blur the stepped silhouette.
+    for (const auto &b : blocks) {
+        const float spread = 2.F * std::max(b.w, b.h) * radius / 9.F;
+        birch::draw_projected_glow(layer, center(b), tint, spread, 1.65F, gain);
     }
-    birch::draw_projected_glow(layer, port, hot, radius * .46F, 2.F, gain);
+    for (const auto &b : blocks) {
+        const auto at = center(b);
+        const float dx = .5F * b.w * cell, dy = .5F * b.h * cell;
+        const Vec3 corners[] = {{at.x - dx, at.y - dy, at.z}, {at.x + dx, at.y - dy, at.z},
+                                {at.x + dx, at.y + dy, at.z}, {at.x - dx, at.y + dy, at.z}};
+        auto color = blend(tint, {1.F, 1.F, 1.F, 1.F}, b.heat * gain);
+        color.a = gain;
+        for (int i : {0, 1, 2, 0, 2, 3})
+            layer.vertices.push_back({corners[i], {0, 0, 1}, color});
+    }
 }
 
 void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, float bobScale,
              float width, float height, float fov, Vec3 &socket, Vec3 &pilotTip,
-             const Player *display = nullptr) {
+             const Player *display = nullptr, const birch::CameraAxes *axes = nullptr) {
     // Hold the foreground rig at a comfortable eye distance through a deep pilot zoom.
     const float itemFov = std::max(fov, 60.F);
-    const float focal = height * .5F / std::tan(itemFov * std::numbers::pi_v<float> / 360.F);
+    float focal = height * .5F / std::tan(itemFov * std::numbers::pi_v<float> / 360.F);
     const auto &p = display ? *display : game.player();
     const auto chassis = p.chassis;
     const auto shell = signal[index(chassis)];
     DrawList model;
     Vec3 eyepiece{}, barrelTip{};
     float lensRadius = 0.F;
-    const auto project = [=](Vec3 v) {
+    const auto project = [&](Vec3 v) {
         return Vec3{width * .5F + focal * v.x / v.z, height * .5F - focal * v.y / v.z, 0};
     };
     const float ads = p.pilot_ads();
@@ -1856,12 +2206,14 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const float snap = pilot_stroke(p);
         constexpr std::array<float, pilotSlots> lengthBySlot{.90F, .52F,  1.64F, 1.23F, 1.26F,
                                                              .86F, 1.15F, 1.18F, 1.52F, .34F,
-                                                             .76F, .66F,  .535F, 1.20F};
+                                                             .76F, .66F,  .535F, 1.20F, .915F};
         const bool launcher = sight == PilotSight::launcher;
         const bool pistol = slot == pistolSlot;
         const bool sniper = slot == 2;
         const bool railDmr = slot == railDmrSlot;
         const float tube = lengthBySlot[slot];
+        Vec3 muzzleLocal = pistol ? Vec3{railX, -.162F, 1.50F}
+                                  : Vec3{railX, -.28F, 1.365F + tube};
         const float thick = launcher                              ? .29F
                             : slot == heavyARSlot                 ? .15F
                             : slot == lightARSlot                 ? .115F
@@ -1870,7 +2222,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const float removal =
             sniper ? ease((reloadPhase - .22F) * 5.F) * (1.F - ease((reloadPhase - .56F) * 5.5F))
                    : ease((reloadPhase - .10F) * 4.F) * (1.F - ease((reloadPhase - .53F) * 4.8F));
-        const Color graphite{.22F, .285F, .345F, 1}, ceramic{.79F, .82F, .81F, 1};
+        const Color ceramic{.79F, .82F, .81F, 1};
         const Color anodized{.29F, .39F, .47F, 1};
         const auto tint = blend(graphite, gun.shot.color, .16F);
         const auto trim = blend(gun.shot.color, ceramic, .18F);
@@ -1914,8 +2266,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             }
         }
 
-        const bool magnified = sight == PilotSight::scope || sight == PilotSight::prism ||
-                               sight == PilotSight::marksman;
+        const bool scoped = sight == PilotSight::scope || sight == PilotSight::marksman;
         float magY = -.47F - removal * .31F, magX = .36F - removal * .11F;
         Vec3 rearLug{};
         Vec3 foreLug{};
@@ -2004,6 +2355,20 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             rearLug = {railX + .011F, -.48F, .78F};
             rest = {railX - .113F, -.39F, 1.43F};
             loader = mag + Vec3{-.112F, -.067F, .01F};
+        } else if (slot == f303bSlot) {
+            const Vec3 mag{magX, magY - .08F, .625F - .07F * removal};
+            const int cycle = gun.cooldown_after(p.ammo);
+            const float energy =
+                p.reloadTicks ? 0.F
+                : cycle == gun.burstCooldown
+                    ? std::clamp(1.F - float(p.cooldown[0]) / float(gun.burstCooldown), 0.F, 1.F)
+                    : 1.F;
+            muzzleLocal = f303b_model(model, mag, snap, energy, gun.shot.color);
+            open_sight(model, PilotSight::reflex);
+            ammo_meter({railX, -.162F, .625F}, .44F, loaded, 3);
+            rearLug = {railX + .012F, -.48F, .92F};
+            rest = {railX - .108F, -.39F, 1.38F};
+            loader = mag + Vec3{-.095F, -.06F, .02F};
         } else {
             part(.36F, -.34F, .71F, {.18F, .22F, .48F}, graphite, .018F);
             part(.36F, -.29F, 1.01F, {thick + .09F, thick + .055F, .49F}, tint, .026F);
@@ -2075,13 +2440,15 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                 const float energy = p.reloadTicks ? 0.F :
                     std::clamp(1.F - float(p.cooldown[0]) / gun.shot.cooldownTicks, 0.F, 1.F);
                 const float slideZ = .105F * (1.F - ease(energy * 1.6F));
+                const float railEnd = 2.47F - slideZ;
+                muzzleLocal = {railX, -.28F, railEnd + .145F};
                 const auto glow = blend(gun.shot.color, paper, .74F * snap);
                 part(.36F, -.31F, 1.18F, {.30F, .195F, .50F}, graphite, .036F);
                 part(.36F, -.405F, 1.55F, {.174F, .056F, .57F}, rubber, .014F);
                 for (float side : {-1.F, 1.F}) {
                     const float x = railX + side * .094F;
                     part(x, -.28F, 1.83F - slideZ, {.101F, .135F, 1.51F}, iron, .017F);
-                    part(x, -.28F, 2.47F - slideZ, {.129F, .16F, .29F}, ceramic, .025F);
+                    part(x, -.28F, railEnd, {.129F, .16F, .29F}, ceramic, .025F);
                     brick(model, {x - side * .051F, -.24F, 1.99F - slideZ},
                           {.014F, .033F, 1.22F}, glow, true);
                     part(x + side * .03F, -.285F, 1.F, {.115F, .164F, .53F}, ceramic, .024F);
@@ -2206,10 +2573,14 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                         part(.36F, -.28F, 1.63F + i * .14F, {.305F, .305F, .047F}, signal[5]);
                 }
             }
-            if (magnified) {
+            if (sniper) {
+                sniper_scope(model, gun.shot.color, ads);
+            } else if (railDmr) {
+                rail_sight(model, gun.shot.color, ads);
+            } else if (sight == PilotSight::prism) {
                 part(railX, -.154F, .96F, {.158F, .084F, .31F}, rubber);
                 part(railX, -.17F, .95F, {.194F, .023F, .34F}, anodized);
-                const float length = sight == PilotSight::scope ? .63F : .42F;
+                constexpr float length = .42F;
                 part(railX, -.099F, .87F + length * .5F, {.135F, .125F, length}, graphite, .023F);
                 for (float z : {1.03F, .83F + length})
                     part(railX, -.102F, z, {.154F, .14F, .057F}, rubber);
@@ -2318,7 +2689,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         const float climb =
             gun.recoil.rise * (.48F * snap + 2.95F * shoulder) * (1.F - raise) +
             boltCant * .09F * (1.F - raise * .8F);
-        const float axisY = sight == PilotSight::irons ? postY : lensY;
+        const float axisY = sniper ? scopeY : sight == PilotSight::irons ? postY : lensY;
         const float cant =
             roll + climb * (p.ammo % 2 ? -.31F : .19F) - boltCant * .24F * (1.F - raise * .8F);
         const float c = std::cos(cant), s = std::sin(cant);
@@ -2337,19 +2708,21 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                         -.40F + q.y * c + q.x * s - stow * .42F + tilt * .06F, q.z + stow * .18F};
         };
         float drop = 0.F;
-        if (magnified) {
+        // Bring the whole rifle into view together, keeping the sight line
+        // through both collars and the reticle on the same projection.
+        const float scopeZoom = scoped ? std::lerp(1.F, sniper ? 2.7F : 1.55F,
+                                                   ease((ads - .52F) / .48F)) : 1.F;
+        focal *= scopeZoom;
+        if (sight == PilotSight::prism) {
             const auto mount = pose({railX, lensY, .85F});
             eyepiece = project(mount);
-            const float radius = sight == PilotSight::scope   ? .43F
-                                 : sight == PilotSight::prism ? .265F
-                                                              : .185F;
             const float approach = ease((ads - .48F) / .52F);
             lensRadius =
-                std::lerp(.075F * focal / mount.z, radius * std::min(width, height), approach);
+                std::lerp(.075F * focal / mount.z, .265F * std::min(width, height), approach);
             // Clear the projected receiver before the glass becomes transparent.
             drop = lensRadius * ease(2.F * ads) / focal;
         }
-        const auto muzzle = pose(pistol ? Vec3{railX, -.162F, 1.50F} : Vec3{.36F, -.28F, 1.365F + tube});
+        const auto muzzle = pose(muzzleLocal);
         pilotTip = muzzle - Vec3{0, drop * muzzle.z, 0};
         barrelTip = project(pilotTip);
         // Undo the foreground FOV clamp so the world cable meets the cuff at zoom.
@@ -2357,12 +2730,13 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         socket.y -= drop * socket.z;
         const float depthScale = std::tan(itemFov * std::numbers::pi_v<float> / 360.F) /
                                  std::tan(fov * std::numbers::pi_v<float> / 360.F);
-        socket.z *= depthScale;
-        pilotTip.z *= depthScale;
-        const Color flash = slot == chargeRifleSlot ? gun.shot.color : Color{1.F, .56F, .18F, 1.F};
+        socket.z *= depthScale / scopeZoom;
+        pilotTip.z *= depthScale / scopeZoom;
+        const Color flash = pilot_flash_tint(slot, {1.F, .56F, .18F, 1.F});
         for (auto &v : model.vertices) {
             // Light the forward hardware without putting a flare on the optic.
-            if (snap && v.position.z > 1.25F)
+            if (snap && v.position.z > 1.25F &&
+                !(slot == lightARSlot && v.normal == kEmissiveWorldNormal))
                 v.color = blend(v.color, flash,
                                 snap * std::min(.52F, (v.position.z - 1.25F) * .55F));
             v.position = pose(v.position);
@@ -2612,7 +2986,8 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         screen.z = 1.F - .05F / v.z;
         return screen;
     };
-    auto flat = flatten(model, [](Vec3 p, Vec3 n) { return std::pair{-dot(n, p), p.z}; }, surface);
+    auto flat = flatten(model, [](Vec3 p, Vec3 n) { return std::pair{-dot(n, p), p.z}; }, surface,
+                        axes);
     if (p.cloakTicks)
         for (auto &v : flat.vertices)
             v.color = {.54F, .88F, 1, .055F};
@@ -2631,19 +3006,26 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     if (chassis != Chassis::pilot && !is_aircraft(chassis) && !p.cloakTicks)
         barrel_flare(foreground, barrelTip, p, height);
     if (lensRadius > 0 && displayedGun)
-        pilot_lens(foreground, *displayedGun, eyepiece, lensRadius, ads, roll, width, height);
-    if (sight == PilotSight::reflex && ads > seated) {
+        prism_lens(foreground, *displayedGun, eyepiece, lensRadius, ads, roll, height);
+    if ((sight == PilotSight::reflex || sight == PilotSight::marksman) && ads > seated) {
         const Vec3 center{width * .5F, height * .5F, 0};
-        const float dot = std::max(1.25F, height * .0016F), light = sight_opacity(ads);
-        const bool volt = chassis == Chassis::pilot && p.selected == lightARSlot;
-        soft_disc(foreground, center, {dot * 2.4F, 0, 0}, {0, dot * 2.4F, 0},
-                  volt ? Color{.10F, .86F, 1.F, .30F * light} : Color{1, .03F, 0, .28F * light});
-        lens_band(foreground, center, 0, dot * 1.25F,
-                  volt ? Color{.04F, .28F, .36F, light} : Color{.25F, 0, 0, light},
-                  volt ? Color{.08F, .38F, .46F, light} : Color{.33F, 0, 0, light});
-        lens_band(foreground, center, 0, dot,
-                  volt ? Color{.68F, .98F, 1.F, light} : Color{1, .47F, .31F, light},
-                  volt ? Color{.12F, .88F, 1.F, light} : Color{1, .04F, .02F, light});
+        const float light = sight_opacity(ads);
+        if (sight == PilotSight::marksman || p.selected == lightARSlot || p.selected == f303bSlot) {
+            // Keep the luminous point the same apparent size through either optic.
+            const float dot = std::max(1.5F, height * .0025F);
+            auto accent = pilot_gun(p.selected).shot.color;
+            accent.a = light;
+            auto halo = accent;
+            halo.a *= .34F;
+            lens_band(foreground, center, dot, dot * 3.F, halo, {halo.r, halo.g, halo.b, 0});
+            lens_band(foreground, center, 0, dot, accent, accent);
+        } else {
+            const float dot = std::max(1.25F, height * .0016F);
+            soft_disc(foreground, center, {dot * 2.4F, 0, 0}, {0, dot * 2.4F, 0},
+                      {1, .03F, 0, .28F * light});
+            lens_band(foreground, center, 0, dot * 1.25F, {.25F, 0, 0, light}, {.33F, 0, 0, light});
+            lens_band(foreground, center, 0, dot, {1, .47F, .31F, light}, {1, .04F, .02F, light});
+        }
     }
 }
 
@@ -3808,6 +4190,7 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
     const auto [facing, right, vertical] = camera.axes();
     birch::LightingVolume lights{};
     std::array<float, lights.lights.size()> ranks{};
+    float cutoffRank = 0.F;
     // Large districts have thousands of lit windows, but only nearby
     // fixtures use an irradiance slot. Emissive glass is a single batch.
     using Kind = Arena::Lamp::Kind;
@@ -3825,6 +4208,7 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
             const float rank = lamp.radius * lamp.radius / (d2 + 3);
             auto weakest = std::min_element(ranks.begin(), ranks.end());
             if (rank > *weakest) {
+                cutoffRank = std::max(cutoffRank, *weakest);
                 const auto c = lamp.color;
                 const float fade =
                     std::clamp(1.25F - d2 / (5.F * lamp.radius * lamp.radius), 0.F, 1.F);
@@ -3832,6 +4216,8 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
                     lamp.center, lamp.radius,
                     Vec3{c.r * c.r, c.g * c.g, c.b * c.b} * (dusk * fade * pulse * 5.4F), true};
                 *weakest = rank;
+            } else {
+                cutoffRank = std::max(cutoffRank, rank);
             }
         }
         const float depth = dot(delta, facing);
@@ -3842,15 +4228,18 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
             continue;
         const bool bulb = lamp.normal == Vec3{};
         const float distance = std::sqrt(d2);
-        const float opacity =
+        float opacity =
             dusk * pulse * std::clamp((range - distance) / (range * .18F), 0.F, 1.F);
-        if (!bulb && std::max(lamp.width, lamp.height) < .55F && distance > 240)
-            continue;
+        if (!bulb && std::max(lamp.width, lamp.height) < .55F) {
+            if (distance > 240.F)
+                continue;
+            opacity *= std::clamp((240.F - distance) / 40.F, 0.F, 1.F);
+        }
         // Keep the glow in front of its own fixture at long range, still
         // depth-tested against buildings and other solid cover.
         auto p = lamp.center - delta * (std::min(1.2F, .016F + .000002F * d2) / distance);
         const auto axis = bulb ? right : cross(Vec3{0, 1, 0}, lamp.normal);
-        const float bulbSize = std::max(lamp.width, depth * halfView * .004F);
+        const float bulbSize = std::max(lamp.width, depth * halfView * .0075F);
         const auto x = axis * ((bulb ? bulbSize : lamp.width) * .5F);
         const auto y = (bulb ? vertical : Vec3{0, 1, 0}) * ((bulb ? bulbSize : lamp.height) * .5F);
         // Bright panes still fade into fog, but hold their colour across the bay.
@@ -3868,20 +4257,93 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
         alpha.vertices.insert(alpha.vertices.end(), {a, b, e, a, e, f});
         if (bulb) {
             const float spread =
-                birch::glow_radius(camera, p, lamp.width * 3.5F, beacon ? .010F : .005F, .095F);
-            c.a = opacity * (beacon ? .8F : .54F);
+                birch::glow_radius(camera, p, lamp.width * 3.0F, beacon ? .011F : .0065F, .045F);
+            c.a = opacity * (beacon ? .72F : .46F);
             if (spread > 0.F)
-                soft_disc(alpha, p, right * spread, vertical * spread, c);
+                light_disc(alpha, p, right * spread, vertical * spread, c);
         }
-        if (lamp.kind == Kind::street && distance > 25.F) {
+        if (lamp.kind == Kind::street && distance > 25.F && lamp.center.y < 14.F) {
             // The nearest lamps already illuminate the pavement. At distance,
             // keep their pools on the road without allocating more light slots.
             c.a = opacity * .34F * std::clamp((distance - 25.F) / 32.F, 0.F, 1.F);
-            soft_disc(alpha, {lamp.center.x, .09F, lamp.center.z}, {7.F, 0, 0}, {0, 0, 11.F}, c);
+            light_disc(alpha, {lamp.center.x, .09F, lamp.center.z}, {7.F, 0, 0}, {0, 0, 11.F}, c);
         }
     }
-    if (*std::max_element(ranks.begin(), ranks.end()) > 0)
+    if (*std::max_element(ranks.begin(), ranks.end()) > 0) {
+        // Smoothly fade fixtures near the 8-slot rank boundary so walking past
+        // dense rows of lamps never hard-snaps lights on or off.
+        if (cutoffRank > 0.F) {
+            for (std::size_t i = 0; i < ranks.size(); ++i) {
+                if (ranks[i] <= 0.F)
+                    continue;
+                const float t = std::clamp((ranks[i] / cutoffRank - 1.F) * 2.5F, 0.F, 1.F);
+                lights.lights[i].color *= t * t * (3.F - 2.F * t);
+            }
+        }
         camera.lighting = lights;
+    }
+}
+
+void draw_campus(DrawList &scene, DrawList &glass, const Game &game) {
+    constexpr Color teal{.08F, .93F, .89F}, amber{1, .42F, .08F}, carriage{.17F, .24F, .28F};
+    for (float side : {-1.F, 1.F}) {
+        brick(glass, {side * 12.75F, 5.35F, 20}, {10.5F, 10.7F, .045F}, {.39F, .81F, .92F, .095F});
+        brick(glass, {side * 7.5F, 11.1F, 34}, {15, .04F, 29}, {.42F, .78F, .88F, .08F});
+    }
+    brick(glass, {-35, 3.5F, 12}, {30, 7, .04F}, {.37F, .82F, .94F, .15F});
+    // Water highlights move independently of the practice rail.
+    for (int i = 0; i < 18; ++i) {
+        const float t = float(game.tick() % 3600) / 60.F;
+        const float fall = std::fmod(t * 17.F + i * 13.7F, 40.F);
+        brick(glass, {-97.F + (i % 11) * .85F, 41.F - fall, -114.1F}, {.38F, 3.F, .08F},
+              {.8F, .98F, 1.F, .63F});
+        const float x = 6.4F + std::sin(t * 1.15F + i) * .42F;
+        brick(glass, {x, .125F, 28.2F + i * .55F}, {.95F, .012F, .075F}, {.82F, 1.F, 1.F, .43F});
+    }
+    auto display = [&](Chassis type, Vec3 feet, float heading) {
+        if (is_aircraft(type)) {
+            birch::FlightState flight;
+            flight.position = feet + Vec3{0, type == Chassis::goliath ? 4.F : 1.6F, 0};
+            flight.heading = heading;
+            if (type == Chassis::goliath)
+                gunship(scene, flight, 0);
+            else
+                airframe(scene, flight);
+        } else {
+            WalkerPose pose{};
+            pose.advance(feet, heading, frame(type).height, {}, type == Chassis::heavy);
+            mech(scene, type, feet, heading, pose, 0);
+        }
+    };
+    display(Chassis::heavy, campus::exhibit, -2.3F);
+    for (auto bay : campus::bays) {
+        display(bay.chassis, bay.stand(), bay.chassis == Chassis::light ? -2.7F : 0.F);
+        brick(scene, bay.console() + Vec3{0, 1.27F, 0}, {.52F, .035F, .44F}, teal, true);
+    }
+    for (auto station : campus::stations) {
+        brick(scene, station.button(false) + Vec3{0, 1.3F, 0}, {.42F, .08F, .42F},
+              station.lane == game.active_lane() ? teal : amber, true);
+        if (station.lane == campus::Lane::traverse)
+            for (float dx : {-.12F, .12F})
+                brick(scene, station.button(true) + Vec3{dx, 1.3F, 0}, {.12F, .08F, .44F},
+                      game.rail_running() ? teal : amber, true);
+    }
+    for (const auto &target : game.targets()) {
+        const auto it = game.allies().find(target.actor);
+        const auto feet = it == game.allies().end() ? target.feet : it->second.feet;
+        const float width = target.chassis == Chassis::pilot ? 1.35F : 4.F;
+        if (!is_aircraft(target.chassis)) {
+            brick(scene, feet - Vec3{0, .07F, 0}, {width, .12F, width}, carriage);
+            if (target.respawn) {
+                // Fold the carriage into its socket, then extend before the target comes back.
+                float h = 1.5F * std::clamp((std::abs(target.respawn - 90) - 60) / 30.F, 0.F, 1.F);
+                brick(scene, feet + Vec3{0, h * .5F, 0}, {.24F, h + .04F, .24F}, carriage);
+                brick(scene, feet + Vec3{0, h, 0}, {width * .7F, .12F, .38F}, amber, true);
+            }
+        }
+        brick(scene, feet + Vec3{0, .01F, width * .5F}, {width, .11F, .09F},
+              target.flash ? amber : teal, true);
+    }
 }
 
 // Fixtures are paired with the static overhead cranes. Use only the
@@ -4055,6 +4517,13 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                                .shadows = .95F,
                                .bloom = .17F};
         works_lights(camera, scene, translucent, game.tick());
+    } else if (game.firing_range()) {
+        camera.atmosphere = birch::sample_atmosphere(
+            game.cycleDay ? std::fmod(13.5F + game.tick() / 2100.F, 24.F) : 13.5F,
+            1.F, {.64F, 2.4F, 1.F});
+        camera.atmosphere.horizon = {.62F, .83F, .97F, camera.atmosphere.horizon[3]};
+        camera.atmosphere.zenith = {.12F, .39F, .77F, camera.atmosphere.zenith[3]};
+        camera.haze_scale = game.haze * .34F;
     } else {
         // Dusk leaves enough ambient fill to distinguish both sides of steelwork while
         // the industrial horizon and local impacts supply the warm light.
@@ -4111,8 +4580,9 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     if (!boarding && p.armor > 0 && !p.orbit && p.firstPerson && !selecting) {
         const bool running = !p.traversal.sliding && !p.airborne;
         const float walk = p.chassis == Chassis::pilot && !running ? 0.F : gait;
+        const auto camAxes = camera.axes();
         cockpit(foreground, game, recoil, walk, keys.bob, static_cast<float>(width),
-                static_cast<float>(height), camera.fov_deg, socket, pilotTip);
+                static_cast<float>(height), camera.fov_deg, socket, pilotTip, nullptr, &camAxes);
     }
     if (game.domination() || game.mission().roam())
         domination_world(scene, game, keys);
@@ -4136,6 +4606,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                 scan.reveal(scene, first, drone.position, Chassis::pilot);
         }
     }
+    if (game.firing_range())
+        draw_campus(scene, translucent, game);
     for (const auto &[id, other] : game.allies()) {
         if (other.armor <= 0 ||
             lengthSquared(other.feet - camera.eye) > camera.far_distance * camera.far_distance)
@@ -4285,7 +4757,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         const auto origin = p.orbit ? camera.eye + forward - up * half + right * (half * p.orbitSide)
                                     : game.muzzle() + birch::flight_frame(p.flight).forward * 2.F;
         const float radius = p.orbit ? half * 1.35F : 2.8F;
-        soft_disc(translucent, origin, right * radius, up * radius,
+        light_disc(translucent, origin, right * radius, up * radius,
                   {1.F, .72F, .31F, .8F * fade});
     }
     for (const auto &shot : game.projectiles())
@@ -4297,8 +4769,9 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         // first-person wake on the projected tip, leaving the swept end intact.
         const bool pilotRound = t.trail == Trail::pilot || t.laser();
         const auto tip = pilotRound ? pilotTip : socket;
+        const bool firing = pilotRound ? p.muzzleFlash > 0 || t.laser() : stroke.flash > 0.F;
         if (t.localLaunch && p.firstPerson && !selecting && tip.z > 0.F &&
-            (stroke.flash > 0.F || t.laser()) && t.trail != Trail::standard &&
+            firing && t.trail != Trail::standard &&
             lengthSquared(a - camera.eye) < 36.F) {
             const float depth = dot(b - camera.eye, dir);
             if (depth > .25F)
@@ -4396,7 +4869,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                 const auto across = normalized(cross(axis, camera.eye - a));
                 if (across != Vec3{}) {
                     const float spread = w * (rail ? 3.4F : 2.35F);
-                    soft_disc(translucent, (a + b) * .5F, across * spread, (b - a) * .50F,
+                    light_disc(translucent, (a + b) * .5F, across * spread, (b - a) * .50F,
                               {t.color.r, t.color.g, t.color.b, rail ? .58F : .39F});
                 }
             }
@@ -4413,13 +4886,13 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             // The hot tip still reads end-on when the pilot looks along the shot.
             const auto along = cross(eye, across);
             const float radius = t.width * 3.7F;
-            soft_disc(translucent, mid + eye * t.width, across * radius,
+            light_disc(translucent, mid + eye * t.width, across * radius,
                       (b - a) * .69F + along * t.width, {1, .39F, .035F, .71F});
             shot_glow(scene, translucent, camera, b, t.color, t.width * 1.3F, .010F);
             continue;
         }
         // The glow surrounds just the moving slug, even on its first visible tick.
-        soft_disc(translucent, mid, across * t.width * 2.F,
+        light_disc(translucent, mid, across * t.width * 2.F,
                   (b - a) * .57F + cross(eye, across) * t.width * .75F,
                   {t.color.r, t.color.g, t.color.b, .30F});
     }

@@ -309,9 +309,31 @@ void ControlReplay::check_weapons_and_flight() {
             });
         };
         const bool shotgun = game.player().selected == model2097Slot;
-        if (atCenter(ui) != (!aimed && !shotgun) || (aimed && !atCenter(fg)))
-            throw std::runtime_error("pilot sight/crosshair alignment");
         const auto &gun = pilot_gun(game.player().selected);
+        const bool cyanDot = game.player().selected == railDmrSlot ||
+                             game.player().selected == lightARSlot || game.player().selected == f303bSlot;
+        if (atCenter(ui) != (!aimed && !shotgun) || (aimed && !cyanDot && !atCenter(fg)))
+            throw std::runtime_error("pilot sight/crosshair alignment");
+        if (aimed && cyanDot) {
+            // Exclude the matching weapon accents at model depth and the translucent halo.
+            float left = static_cast<float>(renderer.width()), right = 0;
+            float top = static_cast<float>(renderer.height()), bottom = 0;
+            for (const auto &v : fg.vertices) {
+                if (v.position.z != 0.F || v.color != gun.shot.color)
+                    continue;
+                left = std::min(left, v.position.x);
+                right = std::max(right, v.position.x);
+                top = std::min(top, v.position.y);
+                bottom = std::max(bottom, v.position.y);
+            }
+            const auto readable = [&](float size) {
+                return size >= renderer.height() * .0045F && size <= renderer.height() * .0055F;
+            };
+            expect(std::abs(left + right - renderer.width()) <= 2.F &&
+                       std::abs(top + bottom - renderer.height()) <= 2.F &&
+                       readable(right - left) && readable(bottom - top),
+                   "cyan sight color, size or alignment");
+        }
         if (aimed && gun.sight == PilotSight::prism) {
             const bool chevron = std::ranges::any_of(fg.vertices, [](const auto &v) {
                 return v.color == Color{1.F, .20F, .06F, 1.F};
@@ -360,6 +382,8 @@ void ControlReplay::check_weapons_and_flight() {
         checkSight(optic);
         if (i == model2097Slot)
             snap("model2097-irons");
+        if (i == f303bSlot)
+            snap("f303b-reflex");
         sendButton(SDL_BUTTON_LEFT, true);
         if (i == chargeRifleSlot)
             for (int t = 0; t < chargeTicks; ++t)
@@ -508,10 +532,10 @@ void ControlReplay::check_weapon_feedback() {
         if (slot == chargeRifleSlot)
             expect(tracer.trail == Trail::beam && length(b - course::anchors.front()) < 1.5F,
                    "laser crossed the grapple anchor");
-        else if (slot == railDmrSlot)
+        else if (slot == railDmrSlot || slot == f303bSlot)
             expect(tracer.speed == 72.F && tracer.drop == 0 && tracer.drag == 0 &&
                        tracer.long_trail() && length(a - tracer.from) < .001F && length(b - a) > 15.F,
-                   "Rail DMR straight launch and luminous trail");
+                   "Rail weapon straight launch and luminous trail");
         else
             expect(length(a - tracer.from) > 15.F && tracer.speed >= 20.F && length(b - a) < 1.2F &&
                        length(b - a) > .25F && tracer.width > .02F,
@@ -527,6 +551,8 @@ void ControlReplay::check_weapon_feedback() {
                 snap(j == 7 ? "dmr-recharging" : "dmr-ready");
             if (slot == model2097Slot && j == 21)
                 snap(name + "-pump");
+            if (slot == f303bSlot && (j == 4 || j == 12))
+                snap(j == 4 ? "f303b-burst" : "f303b-recharging");
         }
         expect(game.player().ammo == game.magazine() - rounds, "pilot sound replay shot count");
         expect(game.player().aimKick < .001F && game.player().aimDrift < .001F,
@@ -549,6 +575,7 @@ void ControlReplay::check_weapon_feedback() {
     expect(feedback(lightARSlot, "light-ar", 7) < arKick, "light AR low energy recoil");
     expect(feedback(xm64Slot, "xm64", 8) < arKick * .6F, "XM64 Compact recoil");
     expect(feedback(model2097Slot, "model2097") > arKick * 2.F, "Model 2097 recoil");
+    expect(feedback(f303bSlot, "f303b", 3) < arKick, "F-303B burst recoil");
     feedback(chargeRifleSlot, "charge-rifle");
     feedback(1, "smg", 9);
     feedback(3, "lmg", 6);
@@ -649,8 +676,12 @@ void ControlReplay::check_pause_and_settings() {
     expect(menu.loadout.draft.primary == model2097Slot && menu.loadout.distance == 8,
            "Model 2097 dropdown and close-range graph");
     snap("loadout-model2097");
+    pointer(595, 82, true);
+    pointer(477, 521, true);
+    expect(menu.loadout.draft.primary == f303bSlot, "F-303B dropdown");
+    snap("loadout-f303b");
     pointer(638, 553, true);
-    expect(menu.page == Screen::play && Loadout::unpack(menu.submit).primary == model2097Slot,
+    expect(menu.page == Screen::play && Loadout::unpack(menu.submit).primary == f303bSlot,
            "pointer confirmation lost the selection");
     menu.submit = -1;
     menu.online = menu.downtown = false;
@@ -717,21 +748,21 @@ void ControlReplay::check_pause_and_settings() {
     expect(keys.menu.bindings.active, "key bindings page");
     snap("bindings");
     tap(SDL_SCANCODE_LEFT);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RIGHT);
     tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_RETURN);
     tap(SDL_SCANCODE_J);
     tick();
-    expect(menu.bindings.translate(SDL_SCANCODE_J) == SDL_SCANCODE_RIGHTBRACKET,
-           "last binding page did not edit slot 14");
+    expect(menu.bindings.translate(SDL_SCANCODE_J) == SDL_SCANCODE_BACKSLASH,
+           "last binding page did not edit slot 15");
     snap("bindings-slots");
-    const MenuSheet bindingSheet(renderer, 7);
+    const MenuSheet bindingSheet(renderer, 8);
     const auto railX = bindingSheet.body.x - 90 * bindingSheet.s;
-    point(railX, bindingSheet.rail.rowTop(5) + 10 * bindingSheet.s, true);
+    point(railX, bindingSheet.rail.rowTop(6) + 10 * bindingSheet.s, true);
     expect(prefs.current.keyBindings.empty() &&
-               menu.bindings.translate(SDL_SCANCODE_RIGHTBRACKET) == SDL_SCANCODE_RIGHTBRACKET,
+               menu.bindings.translate(SDL_SCANCODE_BACKSLASH) == SDL_SCANCODE_BACKSLASH,
            "reset bindings by mouse");
     point(railX, bindingSheet.rail.rowTop(0) + 10 * bindingSheet.s, false);
     point(bindingSheet.body.left() + 10 * bindingSheet.s,
@@ -750,7 +781,7 @@ void ControlReplay::check_pause_and_settings() {
                keys.menu.bindings.prompts.reload == "W",
            "remap, conflict swap and persistence");
     // Old layouts may already use a newly added weapon's default key.
-    for (int count : {19, 25, 27, 28, 31, 32, 33}) {
+    for (int count : {19, 25, 27, 28, 31, 32, 33, 34}) {
         auto oldMap = prefs.current.keyBindings;
         size_t end = 0;
         for (int i = 0; i < count; ++i)
@@ -762,6 +793,7 @@ void ControlReplay::check_pause_and_settings() {
                          : count == 31 ? SDL_SCANCODE_LEFTBRACKET
                          : count == 32 ? SDL_SCANCODE_RIGHTBRACKET
                          : count == 33 ? SDL_SCANCODE_H
+                         : count == 34 ? SDL_SCANCODE_BACKSLASH
                                        : SDL_SCANCODE_MINUS;
         oldMap.replace(0, oldMap.find(','), std::to_string(used));
         restored.restore(oldMap);
@@ -774,6 +806,7 @@ void ControlReplay::check_pause_and_settings() {
                     : count == 31 ? restored.prompts.slots[xm64Slot] != "["
                     : count == 32 ? restored.prompts.slots[model2097Slot] != "]"
                     : count == 33 ? restored.prompts.smoke != "H"
+                    : count == 34 ? restored.prompts.slots[f303bSlot] != "\\"
                                   : restored.prompts.slots[lightARSlot] != "-"),
                "legacy bindings migrated without duplicate shortcuts");
     }

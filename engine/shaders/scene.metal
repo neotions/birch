@@ -78,14 +78,21 @@ struct Atmosphere {
     float4 sun, horizon, zenith, key, ambient;
     float4 volumeMin, volumeMax, lightPosition[8], lightColor[8];
     float4 spotPosition, spotAxis, spotColor;
-    float4 movingPosition, movingColor;
+    float4 dynamicPosition[8], dynamicColor[8];
     float4 haze, surfaceParams, roof[16];
     float4 surfaceStyle, graphicsEffects;
+    float4 lightingExt, foregroundAnchor, foregroundParams;
     float4x4 shadowVP;
 };
 
 float bandDirect(float light, float strength) {
     return mix(light, floor(light * 4.0 + 0.5) * 0.25, strength);
+}
+
+float3 softCapIrradiance(float3 extra, float cap) {
+    if (cap <= 0.0) return extra;
+    float l = dot(extra, float3(0.2126, 0.7152, 0.0722));
+    return l > 0.0001 ? extra * (cap / (cap + l)) : extra;
 }
 
 float3 pointDiffuse(float3 position, float3 normal, float4 light, float3 tint,
@@ -196,14 +203,16 @@ float4 movingWater(float3 world, float3 eye, float3 face, float4 tint, bool inte
             light += surfaceLight(world, at.lightPosition[i], at.lightColor[i].rgb);
     if (!interior && at.graphicsEffects.w > 0.0)
         light += portableSurfaceLight(world, at);
-    if (at.movingPosition.w > 0.0)
-        light += surfaceLight(world, at.movingPosition, at.movingColor.rgb);
+    float3 dynLight = float3(0.0);
+    for (int i = 0; i < int(at.lightingExt.x); ++i)
+        dynLight += surfaceLight(world, at.dynamicPosition[i], at.dynamicColor[i].rgb);
     if (at.spotPosition.w > 0.0) {
         float3 beam = world - at.spotPosition.xyz;
         float facing = dot(beam * rsqrt(max(0.0001, dot(beam, beam))), at.spotAxis.xyz);
-        light += surfaceLight(world, at.spotPosition, at.spotColor.rgb) *
-                 smoothstep(at.spotAxis.w, at.spotColor.w, facing);
+        dynLight += surfaceLight(world, at.spotPosition, at.spotColor.rgb) *
+                    smoothstep(at.spotAxis.w, at.spotColor.w, facing);
     }
+    light += softCapIrradiance(dynLight, at.lightingExt.z * 0.25);
     float day = mix(1.0, at.ambient.w, at.sun.a);
     float illumination = interior ? sqrt(max(0.0, at.volumeMax.w)) : mix(0.32, 1.0, day);
     // The current is pigment, not an emitter. At night the outdoor
@@ -251,7 +260,56 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
         return float4(in.color.rgb, in.color.a * uiAtlas.sample(uiSampler, in.normal.xy).r);
     }
     if (in.viewDistance < -1.5) { return float4(sceneSky(in.normal, at), 1.0); }
-    if (in.viewDistance < 0.0) { return in.color; }
+    if (in.viewDistance < 0.0) {
+        float nLen = length(in.normal);
+        if (at.lightingExt.w > 0.5 && nLen > 0.25 && nLen < 0.75) {
+            float3 n = in.normal / nLen;
+            float3 anchor = at.foregroundAnchor.xyz;
+            float openness = 0.5 + 0.5 * n.y;
+            float3 fgAmbient = mix(float3(0.65, 0.69, 0.76), float3(0.78, 0.81, 0.83), openness);
+            float3 fgDirect = float3(0.25, 0.21, 0.15) * max(dot(n, sunDirection), 0.0) * at.foregroundParams.y;
+            if (at.sun.a > 0.0) {
+                float sunTerm = max(dot(n, at.sun.xyz), 0.0) * at.foregroundParams.y;
+                float3 local = at.ambient.rgb * mix(0.60, 1.0, openness) + at.key.rgb * sunTerm;
+                fgAmbient = mix(fgAmbient + fgDirect, displayColor(local), at.sun.a);
+                fgDirect = float3(0.0);
+            }
+            float3 base = in.color.rgb;
+            float3 lit = base * max(fgAmbient + fgDirect, float3(at.foregroundAnchor.w));
+            float3 extra = float3(0.0);
+            bool inVol = at.volumeMin.w > 0.0 && all(anchor >= at.volumeMin.xyz) &&
+                         all(anchor <= at.volumeMax.xyz);
+            for (int i = 0; i < int(at.surfaceParams.z); ++i) {
+                if (inVol || at.lightColor[i].w > 0.0) {
+                    float3 d = at.lightPosition[i].xyz - anchor;
+                    float d2 = dot(d, d);
+                    float sup = at.lightPosition[i].w * at.lightPosition[i].w;
+                    if (at.lightPosition[i].w > 0.0 && d2 < sup) {
+                        float f = 1.0 - d2 / sup;
+                        float face = max(0.0, 0.75 * dot(n, d * rsqrt(max(d2, 0.0001))) + 0.25);
+                        extra += at.lightColor[i].rgb * (f * f * face);
+                    }
+                }
+            }
+            for (int i = 0; i < int(at.lightingExt.x); ++i) {
+                float3 d = at.dynamicPosition[i].xyz - anchor;
+                float d2 = dot(d, d);
+                float sup = at.dynamicPosition[i].w * at.dynamicPosition[i].w;
+                if (at.dynamicPosition[i].w > 0.0 && d2 < sup) {
+                    float f = 1.0 - d2 / sup;
+                    float face = max(0.0, 0.75 * dot(n, d * rsqrt(max(d2, 0.0001))) + 0.25);
+                    extra += at.dynamicColor[i].rgb * (f * f * face);
+                }
+            }
+            extra *= at.foregroundParams.x;
+            if (any(extra != float3(0.0))) {
+                extra = softCapIrradiance(extra, at.lightingExt.z);
+                lit = displayColor(lit * lit + base * base * extra);
+            }
+            return float4(clamp(lit, 0.0, 1.0), in.color.a);
+        }
+        return in.color;
+    }
     float fog = clamp(1.0 - exp(-pow(in.viewDistance * 0.0075, 1.55)), 0.0, 0.88);
     float3 fogTint = at.sun.a > 0.0
         ? mix(horizon, atmosphereColor(normalize(-in.toEye), false, at), at.sun.a) : horizon;
@@ -273,7 +331,7 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
         fog = min(0.96, 1.0 - exp(-in.viewDistance * at.haze.w));
     }
     if (in.normal.z < -1.5) {
-        return float4(mix(in.color.rgb, fogTint, fog), in.color.a);
+        return float4(mix(in.color.rgb, fogTint, fog * at.lightingExt.y), in.color.a);
     }
     if (at.surfaceParams.x > 0.0 && in.color.a < 0.998 &&
         (in.normal.y > 0.9 || abs(in.normal.y + 0.75) < 0.03)) {
@@ -285,6 +343,10 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
         float4 surface = water(in.world.xz, in.toEye, in.color, at);
         if (at.graphicsEffects.w > 0.0)
             surface.rgb += portableSurfaceLight(in.world, at);
+        float3 dynWater = float3(0.0);
+        for (int i = 0; i < int(at.lightingExt.x); ++i)
+            dynWater += surfaceLight(in.world, at.dynamicPosition[i], at.dynamicColor[i].rgb);
+        surface.rgb += softCapIrradiance(dynWater, at.lightingExt.z * 0.25);
         return float4(mix(surface.rgb, fogTint, fog), surface.a);
     }
     float3 n = normalize(in.normal + float3(0.0001));
@@ -347,16 +409,18 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
         if (any(extra != float3(0.0)))
             lit = displayColor(lit * lit + base * base * extra);
     }
-    if (at.movingPosition.w > 0.0) {
-        float3 extra = pointDiffuse(in.world, n, at.movingPosition, at.movingColor.rgb, in.toEye, at, true);
-        lit = displayColor(lit * lit + base * base * extra);
-    }
+    float3 dynExtra = float3(0.0);
+    for (int i = 0; i < int(at.lightingExt.x); ++i)
+        dynExtra += pointDiffuse(in.world, n, at.dynamicPosition[i], at.dynamicColor[i].rgb, in.toEye, at, true);
     if (at.spotPosition.w > 0.0) {
         float3 beam = in.world - at.spotPosition.xyz;
         float facing = dot(beam * rsqrt(max(dot(beam, beam), 0.0001)), at.spotAxis.xyz);
-        float3 extra = pointDiffuse(in.world, n, at.spotPosition, at.spotColor.rgb, in.toEye, at, true) *
-                       smoothstep(at.spotAxis.w, at.spotColor.w, facing);
-        lit = displayColor(lit * lit + base * base * extra);
+        dynExtra += pointDiffuse(in.world, n, at.spotPosition, at.spotColor.rgb, in.toEye, at, true) *
+                    smoothstep(at.spotAxis.w, at.spotColor.w, facing);
+    }
+    if (any(dynExtra != float3(0.0))) {
+        dynExtra = softCapIrradiance(dynExtra, at.lightingExt.z);
+        lit = displayColor(lit * lit + base * base * dynExtra);
     }
     if (any(at.surfaceStyle.yzw != float3(0.0))) {
         float brightness = dot(lit, float3(0.2126, 0.7152, 0.0722));
@@ -373,6 +437,7 @@ fragment float4 birch_fragment(VertexOutput in [[stage_in]], texture2d<float> ui
                                sampler voxelSampler [[sampler(1)]]) [[color(0)]] {
     Atmosphere current{};
     current.surfaceStyle.x = 1.10;
+    current.lightingExt.y = 1.0;
     return shadeScene(in, uiAtlas, uiSampler, voxelTiles, voxelSampler, current);
 }
 
@@ -428,6 +493,75 @@ fragment float4 birch_shadow_fragment(VertexOutput in [[stage_in]],
     return shadeScene(in, uiAtlas, uiSampler, voxelTiles, voxelSampler, at, legacy, weather);
 }
 
+struct SceneMrtOutput {
+    float4 color [[color(0)]];
+    float4 emission [[color(1)]];
+};
+
+float4 computeEmission(VertexOutput in, Atmosphere at) {
+    if (in.viewDistance < -1.5) return float4(0.0, 0.0, 0.0, in.color.a);
+    if (in.viewDistance < 0.0) {
+        float nLen = length(in.normal);
+        if (at.lightingExt.w > 0.5 && nLen > 0.25 && nLen < 0.75)
+            return float4(0.0, 0.0, 0.0, in.color.a);
+        float fgPeak = max(in.color.r, max(in.color.g, in.color.b));
+        return float4(in.color.rgb * smoothstep(0.55, 0.85, fgPeak), in.color.a);
+    }
+    if (in.normal.z < -1.5) {
+        float fog = clamp(1.0 - exp(-pow(in.viewDistance * 0.0075, 1.55)), 0.0, 0.88);
+        bool interior = at.volumeMin.w > 0.0 && all(in.world >= at.volumeMin.xyz) &&
+                        all(in.world <= at.volumeMax.xyz);
+        if (interior && at.surfaceParams.w > 0.0) {
+            float u = clamp(15.0 * (in.world.z - at.volumeMin.z) / (at.volumeMax.z - at.volumeMin.z), 0.0, 15.0);
+            int i = min(14, int(u));
+            float2 lip = mix(at.roof[i].xy, at.roof[i+1].xy, u - float(i));
+            float reach = at.surfaceParams.w;
+            float shelter = smoothstep(-0.23 * reach, reach, in.world.x - lip.x)
+                          * smoothstep(0.0, 0.65, lip.y - in.world.y);
+            fog *= 1.0 - 0.72 * shelter;
+        }
+        if (interior && at.haze.w > 0.0)
+            fog = min(0.96, 1.0 - exp(-in.viewDistance * at.haze.w));
+        float emitWeight = in.color.a >= 0.99 ? 1.0 : in.color.a * in.color.a * 0.55;
+        return float4(mix(in.color.rgb, float3(0.0), fog * at.lightingExt.y) * emitWeight, in.color.a);
+    }
+    return float4(0.0, 0.0, 0.0, in.color.a);
+}
+
+fragment SceneMrtOutput birch_mrt_fragment(VertexOutput in [[stage_in]],
+                                           texture2d<float> uiAtlas [[texture(0)]],
+                                           sampler uiSampler [[sampler(0)]],
+                                           texture2d_array<float> voxelTiles [[texture(1)]],
+                                           sampler voxelSampler [[sampler(1)]],
+                                           constant Atmosphere &at [[buffer(0)]]) {
+    return {shadeScene(in, uiAtlas, uiSampler, voxelTiles, voxelSampler, at),
+            computeEmission(in, at)};
+}
+
+fragment SceneMrtOutput birch_shadow_mrt_fragment(VertexOutput in [[stage_in]],
+                                                  texture2d<float> uiAtlas [[texture(0)]],
+                                                  texture2d_array<float> voxelTiles [[texture(1)]],
+                                                  depth2d<float> shadowDepth [[texture(2)]],
+                                                  sampler uiSampler [[sampler(0)]],
+                                                  sampler voxelSampler [[sampler(1)]],
+                                                  sampler compareDepth [[sampler(2)]],
+                                                  constant Atmosphere &at [[buffer(0)]]) {
+    float legacy = 1.0, weather = 1.0;
+    bool enclosed = at.volumeMin.w > 0.0 && at.surfaceParams.w <= 0.0 &&
+                    all(in.world >= at.volumeMin.xyz) && all(in.world <= at.volumeMax.xyz);
+    bool specialWater = in.color.a < 0.998 && (in.normal.y > 0.9 ||
+                        (at.surfaceParams.x > 0.0 && abs(in.normal.y + 0.75) < 0.03));
+    if (in.viewDistance >= 0.0 && in.normal.z >= -1.5 && !enclosed && !specialWater) {
+        float3 n = normalize(in.normal + float3(0.0001));
+        if (at.graphicsEffects.z > 0.0)
+            weather = directVisibility(in.world, n, at.sun.xyz, at, shadowDepth, compareDepth);
+        else
+            legacy = directVisibility(in.world, n, sunDirection, at, shadowDepth, compareDepth);
+    }
+    return {shadeScene(in, uiAtlas, uiSampler, voxelTiles, voxelSampler, at, legacy, weather),
+            computeEmission(in, at)};
+}
+
 // Post-processing mirrors graphics.vert and graphics.frag. The color entry
 // handles operations 0 through 3. The depth entry has a second texture for
 // distance blur (2) and outlines (4). Both receive settings in buffer 0.
@@ -441,10 +575,20 @@ vertex FilterVertex birch_filter_vertex(uint index [[vertex_id]]) {
     return {float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0), uv};
 }
 
-float3 filterSeed(texture2d<float> image, uint2 p, bool glow) {
+float3 filterSeed(texture2d<float> image, uint2 p, bool glow, bool chromaAware) {
     uint2 size = uint2(image.get_width(), image.get_height());
     float3 c = image.read(min(p, size - 1)).rgb;
-    return glow ? c * smoothstep(0.69, 0.89, dot(c, float3(0.2126, 0.7152, 0.0722))) : c;
+    if (!glow) return c;
+    float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+    if (chromaAware) {
+        float hi = max(c.r, max(c.g, c.b));
+        float lo = min(c.r, min(c.g, c.b));
+        float sat = hi > 0.0001 ? (hi - lo) / hi : 0.0;
+        float gate = max(smoothstep(0.92, 0.99, luma),
+                         smoothstep(0.85, 0.98, hi) * smoothstep(0.45, 0.75, sat));
+        return c * gate;
+    }
+    return c * smoothstep(0.69, 0.89, luma);
 }
 
 float filterDepth(depth2d<float> depth, sampler nearest, int2 p, float farPlane) {
@@ -472,9 +616,10 @@ fragment float4 birch_filter_fragment(FilterVertex in [[stage_in]],
     if (op == 0) {
         uint2 p = uint2(in.position.xy) * 2;
         bool glow = settings.y > 0.0;
-        return float4(0.25 * (filterSeed(image, p, glow) + filterSeed(image, p + uint2(1,0), glow) +
-                              filterSeed(image, p + uint2(0,1), glow) +
-                              filterSeed(image, p + uint2(1,1), glow)), 1.0);
+        bool chroma = settings.z > 0.5;
+        return float4(0.25 * (filterSeed(image, p, glow, chroma) + filterSeed(image, p + uint2(1,0), glow, chroma) +
+                              filterSeed(image, p + uint2(0,1), glow, chroma) +
+                              filterSeed(image, p + uint2(1,1), glow, chroma)), 1.0);
     }
     if (op == 1) {
         float2 d = settings.y / float2(image.get_width(), image.get_height());
@@ -485,7 +630,8 @@ fragment float4 birch_filter_fragment(FilterVertex in [[stage_in]],
         float3 diagonal = image.sample(linear, in.uv + d).rgb + image.sample(linear, in.uv - d).rgb +
                           image.sample(linear, in.uv + float2(d.x, -d.y)).rgb +
                           image.sample(linear, in.uv + float2(-d.x, d.y)).rgb;
-        return float4((4.0 * image.sample(linear, in.uv).rgb + 2.0 * axial + diagonal) / 16.0, 1.0);
+        float gain = settings.z > 0.0 ? settings.z : 1.0;
+        return float4(gain * (4.0 * image.sample(linear, in.uv).rgb + 2.0 * axial + diagonal) / 16.0, 1.0);
     }
     if (op == 2)
         return float4(image.sample(linear, in.uv).rgb, settings.y);

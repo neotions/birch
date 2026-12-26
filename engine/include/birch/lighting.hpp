@@ -5,11 +5,23 @@
 
 namespace birch {
 
+inline constexpr std::size_t kMaxDynamicPointLights = 8;
+
 struct PointLight {
     Vec3 position{};
     float radius{}; // Zero disables the slot.
     Vec3 color{}; // Linear RGB irradiance scale.
     bool worldSpace{}; // LightingVolume entries may reach past the volume's bounds.
+};
+
+// Opt-in analytic lighting for the projected first-person foreground pass.
+// Disabled by default so HUD, overlays and existing games stay bit-for-bit unchanged.
+struct ForegroundLighting {
+    bool enabled{};
+    Vec3 worldAnchor{};
+    float ambientFloor = .18F;
+    float localLightGain = 1.F;
+    float sunGain = .65F;
 };
 
 struct SpotLight {

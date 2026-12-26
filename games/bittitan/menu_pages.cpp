@@ -352,14 +352,15 @@ namespace {
 // These indices refer to the persisted action order in KeyBindings. Grouping
 // actions for display must never change an existing player's saved bindings.
 constexpr std::array keyOrder{0,  1,  2,  3,  4,  5,  6,  7,  9,  10, 33, 11, 12, 30, 8,  20, 21, 22,
-                              23, 24, 13, 14, 15, 16, 17, 18, 19, 25, 26, 27, 28, 29, 31, 32};
+                              23, 24, 13, 14, 15, 16, 17, 18, 19, 25, 26, 27, 28, 29, 31, 32, 34};
 struct BindingPage {
     std::string_view name;
     int first;
 };
 constexpr std::array bindingPages{
-    BindingPage{"Movement", 0}, BindingPage{"Combat", 7}, BindingPage{"View and targeting", 14},
-    BindingPage{"Slots 1 to 7", 20}, BindingPage{"Slots 8 to 14", 27}};
+    BindingPage{"Movement", 0},      BindingPage{"Combat", 7},
+    BindingPage{"View and targeting", 14}, BindingPage{"Slots 1 to 5", 20},
+    BindingPage{"Slots 6 to 10", 25}, BindingPage{"Slots 11 to 15", 30}};
 constexpr int groups = int(bindingPages.size());
 constexpr int group_rows(int group) {
     return (group + 1 < groups ? bindingPages[group + 1].first : int(keyOrder.size())) -

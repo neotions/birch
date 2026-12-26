@@ -1,4 +1,5 @@
 #include "arena.hpp"
+#include "game.hpp"
 #include "gauntlet.hpp"
 #include "surface_mesh.hpp"
 
@@ -842,10 +843,261 @@ Arena::Arena(Layout layout)
     kilnworks::freight(training);
 }
 
+// The range looks north (-Z). Keep the central aisle and the flight approach open.
+namespace {
+constexpr Color porcelain{.88F, .92F, .91F}, pool{.12F, .67F, .74F}, cedar{.69F, .39F, .21F},
+    spruce{.08F, .31F, .26F}, moss{.36F, .64F, .31F}, signal{1, .36F, .09F};
+
+void alpine_valley(Yard &y) {
+    // Irregular triangular ridges with a broken snow line.
+    unsigned seed = 621;
+    auto noise = [&] {
+        seed = scramble(seed + 1);
+        return (seed & 65535) / 65536.F;
+    };
+    for (int i = 0; i < 40; ++i) {
+        const float angle = i * .15708F, r = 310 + noise() * 45;
+        const Vec3 center{r * std::sin(angle), -6, r * std::cos(angle)};
+        const float h = 62 + noise() * 116;
+        const Vec3 summit = center + Vec3{noise() * 48 - 24, h, noise() * 35};
+        Vec3 foot{}, snow{};
+        for (int k = 0; k <= 12; ++k) {
+            const float a = k * .523599F;
+            auto p = center + Vec3{98 * std::sin(a), 0, 86 * std::cos(a)};
+            auto q = p + (summit - p) * (.53F + .25F * noise());
+            if (k) {
+                facet(y, foot, p, snow, marine);
+                facet(y, p, q, snow, {.41F, .50F, .56F});
+                facet(y, snow, q, summit, porcelain);
+            }
+            foot = p;
+            snow = q;
+        }
+    }
+    for (float side : {-1.F, 1.F}) {
+        for (int j = 0; j < 26; ++j) {
+            const float z = -222 + j * 15.F, x = side * (135 + noise() * 25);
+            const float h = 10 + noise() * 36;
+            y.solid(x, -1, z, 27, h, 22, marine);
+            y.art(x, h - 1, z, 27, .7F, 22, moss);
+            y.art(x - side * 12, 0, z, 11, h * .62F, 14, slate);
+        }
+        for (int j = 0; j < 120; ++j) {
+            const float x = side * (88 + noise() * 42), z = -211 + noise() * 207;
+            const float h = 5 + noise() * 14;
+            y.collide({{x - .26F, 0, z - .26F}, {x + .26F, h * .7F, z + .26F}});
+            y.mesh.box({x - .26F, 0, z - .26F}, {.52F, h * .7F, .52F}, rust);
+            for (int tier = 0; tier < 3; ++tier)
+                course(y, {x, h * (.15F + tier * .21F), z}, h * (.22F - tier * .034F), .04F,
+                       h * .47F, tier == 2 ? Color{.19F, .46F, .34F} : spruce);
+        }
+    }
+    y.solid(-94, 0, -125, 29, 43, 19, slate);
+    for (int i = 0; i < 11; ++i) {
+        const float x = -97 + i * .85F;
+        y.art(x, 0, -114.9F, .86F, 43.1F, 1.4F, i % 3 ? pool : mint);
+        y.art(x, 0, -113, 1, noise() * 2 + 1, 4, porcelain);
+    }
+}
+
+void garden(Yard &y, float x, float z) {
+    course(y, {x, 0, z}, 2.35F, 2.35F, .48F, porcelain);
+    course(y, {x, .48F, z}, 2.2F, 2.2F, .13F, moss);
+    y.collide({{x - 1.7F, 0, z - 1.7F}, {x + 1.7F, .61F, z + 1.7F}});
+    y.solid(x, .6F, z, .5F, 5, .5F, cedar);
+    for (int i = 0; i < 8; ++i) {
+        float a = i * 2.4F;
+        Vec3 crown{x + std::cos(a) * 1.6F, 4.3F + i * .43F, z + std::sin(a) * 1.6F};
+        girder(y, {x, 2, z}, crown, .22F, .22F, cedar);
+        course(y, crown, 2, 1.35F, 1.55F, i % 2 ? moss : spruce);
+    }
+}
+
+void campus_atrium(Yard &y) {
+    y.art(0, 0, 34, 38, .025F, 30, porcelain);
+    for (float side : {-1.F, 1.F}) {
+        for (int i = 0; i < 9; ++i) {
+            const float z = 21 + i * 3.F;
+            y.art(side * 3.4F, .03F, z, .38F, .015F, 2.8F, marine);
+            y.art(side * 3.4F, .05F, z, .08F, .01F, 1.5F, mint);
+        }
+    }
+    for (float side : {-1.F, 1.F}) {
+        y.art(3 * side, .026F, 28, .15F, .016F, 41, pool);
+        y.solid(side * 18, 0, 35, 1, 12, 2, porcelain);
+        y.solid(side * 18, 0, 20, 1, 12, 1, porcelain);
+        y.solid(side * 18, 0, 48, 1, 12, 1, porcelain);
+        y.solid(side * 17, 11, 34, 5, 1, 30, porcelain);
+        y.art(side * 15, 10.8F, 34, .28F, .21F, 30, pool);
+        for (int i = 0; i < 10; ++i) {
+            float z = 20 + i * 3.F;
+            girder(y, {side * 15, 11, z}, {0, 14, z}, .22F, .32F, porcelain);
+        }
+        garden(y, side * 11, 41);
+        // Gallery steps and an open balustrade.
+        for (int i = 0; i < 16; ++i)
+            y.solid(side * 15, 0, 44 - i * .55F, 3, .25F * (i + 1), .55F, porcelain);
+        y.solid(side * 15, 3.65F, 27, 3, .35F, 17, porcelain);
+        y.solid(side * 13.6F, 4, 27, .13F, 1, 17, marine);
+        y.art(side * 15, 3.58F, 27, .25F, .08F, 17, mint);
+        for (float z : {24.F, 32.F, 40.F}) {
+            y.art(side * 18, 0, z, .25F, 11, .25F, marine);
+            girder(y, {side * 18, 7, z}, {side * 14.8F, 11, z}, .35F, .4F, cedar);
+        }
+    }
+    y.solid(0, 0, 49, 39, 12, 1, marine);
+    for (int i = -18; i <= 18; ++i)
+        y.art(float(i), 0, 48.3F, .26F, 11, .45F, cedar);
+    garden(y, -11, 28);
+    y.art(9, .03F, 33, 8, .08F, 11, pool);
+    for (int i = 0; i < 6; ++i)
+        y.art(6 + i * .18F, .115F, 29 + i * 1.4F, 1.4F, .01F, .055F, mint);
+    const auto base = campus::exhibit;
+    course(y, base - Vec3{0, .54F, 0}, 3, 2.7F, .54F, marine);
+    y.collide({base - Vec3{2, .65F, 2}, base + Vec3{2, 4.35F, 2}});
+    for (int i = 0; i < 12; ++i) {
+        const float a = i * .523599F;
+        const Vec3 v{std::cos(a), 0, std::sin(a)};
+        girder(y, base + v * 2.2F, base + v * 2.65F, .1F, .025F, mint);
+    }
+    for (float z : {24.F, 33.F, 42.F}) {
+        y.solid(-8, 0, z, 3, .46F, 1, cedar);
+        y.solid(-8, .46F, z + .44F, 3, .55F, .14F, marine);
+        y.art(-8, .46F, z - .08F, 2.9F, .1F, .8F, mint);
+    }
+    // Tall window frames around the open exit.
+    for (float x : {-12.F, -7.5F, 7.5F, 12.F})
+        y.solid(x, 0, 20, .16F, 11, .16F, marine);
+    for (float side : {-1.F, 1.F})
+        y.collide({{side * 12.75F - 5.25F, 0, 19.975F}, {side * 12.75F + 5.25F, 10.7F, 20.025F}});
+    y.collide({{-15, 11.08F, 19.5F}, {15, 11.12F, 48.5F}});
+    y.art(0, 10.7F, 20, 36, .5F, .55F, porcelain);
+}
+
+void campus_labs(Yard &y) {
+    y.solid(-35, 7, 25, 32, .65F, 29, porcelain);
+    y.solid(-50, 0, 25, 1, 7, 29, slate);
+    y.collide({{-50, 0, 11.98F}, {-20, 7, 12.02F}});
+    for (float x : {-47.F, -38.F, -29.F, -20.F}) {
+        y.solid(x, 0, 12, .4F, 7, .4F, porcelain);
+        y.art(x, 6.8F, 25, .35F, .2F, 24, mint);
+    }
+    for (float x : {-44.F, -33.F, -23.F}) {
+        y.solid(x, 0, 23, 5, 1, 2, marine);
+        y.art(x, 1, 23, 5.2F, .12F, 2.2F, porcelain);
+        // A suspended inspection head scans the armor cross sections.
+        y.art(x, 3.1F, 23, .18F, 3.9F, .18F, marine);
+        y.art(x, 2.85F, 23, 3, .25F, .65F, porcelain);
+        y.art(x, 2.8F, 23, 2.8F, .05F, .52F, pool);
+        for (float dx : {-2.3F, 2.3F}) {
+            y.art(x + dx, 1.12F, 23, .18F, .85F, .18F, ink);
+            y.art(x + dx, 1.95F, 23, .32F, .25F, .35F, signal);
+        }
+        for (int j = 0; j < 5; ++j) {
+            float u = x - 1.6F + j * .8F;
+            y.art(u, 1.12F, 23, .58F, .24F + j * .12F, 1, slate);
+            y.art(u, 1.15F, 23.51F, .28F, .13F, .05F, signal);
+        }
+        y.solid(x, 0, 15, 4, .5F, 1, cedar);
+        y.art(x, .5F, 15.46F, 4, .7F, .16F, spruce);
+    }
+    // The stairwell fills the east half of the cut in the deck.
+    for (int j = 0; j < 20; ++j)
+        y.solid(-26.5F - j * .5F, -5, 34, .5F, 5 - j * .25F, 8, porcelain);
+    y.solid(-43, -5.4F, 34, 14, .4F, 8, slate);
+    for (float z : {30.2F, 37.8F}) {
+        y.solid(-43, -5, z, 14, 5, .4F, marine);
+        y.art(-43, -1, z + (z < 34 ? .25F : -.25F), 13, .13F, .2F, pool);
+    }
+    y.solid(-46, -5, 34, 2, 2, 3, ink);
+    for (int j = 0; j < 5; ++j)
+        y.art(-44.94F, -4.5F + j * .3F, 34, .17F, .25F, 2.6F, j == 3 ? signal : cream);
+    y.solid(-44, -.35F, 34, 12, .35F, 8, porcelain);
+}
+
+void campus_bays(Yard &y) {
+    // A forward service bay faces the atrium across the deployment apron.
+    y.solid(17, 7, 10, 10, .55F, 9, porcelain);
+    y.solid(17, 0, 6, 10, 7, .55F, marine);
+    y.collide({{15.6F, 0, 8.6F}, {18.4F, 3.5F, 11.4F}});
+    for (float x : {13.F, 21.F}) {
+        y.solid(x, 0, 13, .5F, 7, .5F, porcelain);
+        y.art(x, 3, 13.28F, .5F, 1.8F, .1F, signal);
+        y.art(x, 6.65F, 10, .32F, .35F, 9, pool);
+    }
+    y.art(17, 6.4F, 10, .8F, .6F, 8, saffron);
+    y.art(17, 0, 10, 8, .07F, 7, slate);
+    y.solid(71, 0, 39, 101, 14, 1, marine);
+    y.solid(71, 14, 27, 101, .65F, 25, porcelain);
+    y.art(71, 12.9F, 14.6F, 101, 1.1F, .5F, slate);
+    for (auto bay : campus::bays) {
+        if (bay.chassis == Chassis::light)
+            continue;
+        float x = bay.x;
+        float w = is_aircraft(bay.chassis) ? 14.F : 8.F;
+        y.solid(x - w * .5F, 0, 25, .65F, 14, 1, porcelain);
+        y.art(x - w * .5F, 1, 24.45F, .68F, 3, .15F, signal);
+        y.art(x, 0, 28, w, .05F, 12, slate);
+        y.art(x, 13, 26, .6F, 1, 22, saffron);
+        y.art(x, 11.9F, 29, 2, 1.1F, 3, ink);
+        for (float side : {-1.F, 1.F}) {
+            y.art(x + side * w * .45F, .06F, 28, .12F, .02F, 12, saffron);
+            y.art(x + side * 2, 2, 38.4F, .5F, 10, .3F, pool);
+            girder(y, {x + side * .6F, 12, 29}, {x + side * 2, 8, 29}, .09F, .09F, ink);
+            y.art(x + side * 2, 7.5F, 29, .6F, .6F, 2, signal);
+        }
+        if (!is_aircraft(bay.chassis)) {
+            // Counterweighted maintenance arms cradle the shoulder plates.
+            for (float side : {-1.F, 1.F}) {
+                const Vec3 elbow{x + side * 3.3F, 5, 29};
+                girder(y, {x + side * 3.5F, 1, 31}, elbow, .55F, .65F, marine);
+                girder(y, elbow, {x + side * 2.F, 3.5F, 27}, .36F, .4F, saffron);
+                y.art(elbow.x, 4.65F, 29, .85F, .8F, .9F, signal);
+                y.art(x + side * 2.F, 3.2F, 27, .4F, .7F, .45F, ink);
+            }
+        }
+        if (!is_aircraft(bay.chassis))
+            y.collide({{x - 1.3F, 0, 26.7F}, {x + 1.3F, frame(bay.chassis).height, 29.3F}});
+        else
+            y.collide({{x - 3, 0, 24}, {x + 3, 4, 34}});
+    }
+    auto pedestal = [&](Vec3 v, Color cap) {
+        y.solid(v.x, 0, v.z, .7F, 1, .7F, ink);
+        y.art(v.x, 1, v.z, .94F, .15F, .92F, porcelain);
+        y.art(v.x, 1.15F, v.z, .65F, .11F, .56F, cap);
+    };
+    for (auto bay : campus::bays)
+        pedestal(bay.console(), pool);
+    for (auto s : campus::stations) {
+        pedestal(s.button(false), signal);
+        if (s.lane == campus::Lane::traverse)
+            pedestal(s.button(true), pool);
+    }
+    for (int i = 0; i < 3; ++i) {
+        float z = -30 - i * 35.F;
+        y.art(-48, 0, z, 23, .065F, .75F, ink);
+        y.art(-48, .065F, z, 23, .01F, .16F, mint);
+        for (float x : {-59.F, -37.F})
+            y.solid(x, 0, z, .6F, .5F, 1, signal);
+    }
+}
+} // namespace
+
 void Arena::build_range() {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
     // Wide flat deck supports ground walkers, pilot movement, and open-sky aircraft tests.
-    yard.solid(0.F, -2.F, -80.F, 480.F, 2.F, 480.F, concrete);
+    // Split the slab around the below-grade impact lab.
+    yard.solid(0, -6, -145, 480, 6, 350, concrete);
+    yard.solid(0, -6, 99, 480, 6, 122, concrete);
+    yard.solid(-145, -6, 34, 190, 6, 8, concrete);
+    yard.solid(107, -6, 34, 266, 6, 8, concrete);
+    campus_atrium(yard);
+    campus_labs(yard);
+    campus_bays(yard);
+    // Distant cliff faces need no floor seams or form-tie geometry.
+    Yard valley{geometry_, physics_, solids_, navigation_->blocks, {}};
+    alpine_valley(valley);
+    emit_surfaces(geometry_, valley.surfaces, false);
     // Firing line apron and lane dividers.
     yard.art(0.F, .01F, 4.F, 72.F, .04F, 12.F, slate);
     yard.art(0.F, .02F, 0.F, 72.F, .04F, .45F, saffron);
@@ -859,6 +1111,35 @@ void Arena::build_range() {
             yard.solid(side, 0.F, z, .7F, 2.4F, .7F, ink);
             for (int bar = 0; bar < step; ++bar)
                 yard.art(side, .35F + bar * .32F, z, .78F, .16F, .78F, saffron);
+        }
+    }
+    // The apron markings lead from the ready bay to the walker pad.
+    for (float x : {24.F, 34.F}) {
+        yard.art(x, .065F, 8, .17F, .02F, 14, porcelain);
+        for (int i = 0; i < 7; ++i)
+            yard.art(x + .45F, .065F, 2 + i * 2.F, .68F, .02F, .35F, saffron);
+    }
+    for (float x : {-62.F, -34.F, -27.F, -10.F, 0.F, 65.F}) {
+        yard.art(x, .035F, -73, .2F, .012F, 145, porcelain);
+        for (int j = 1; j <= 6; ++j) {
+            const float z = -20.F * j;
+            yard.art(x, .05F, z, 1.6F, .02F, .3F, pool);
+            yard.art(x, .05F, z + .6F, .85F, .02F, .15F, porcelain);
+        }
+    }
+    // Repeated backstop modules and raised side ribs give the lanes scale.
+    for (int j = -8; j <= 8; ++j) {
+        const float x = j * 9.F;
+        yard.solid(x, 0, -163, 1.3F, 16, 2, porcelain);
+        yard.art(x, 5, -161.95F, .65F, 9, .14F, pool);
+        yard.art(x, 1, -161.95F, .66F, 2, .14F, signal);
+    }
+    for (float side : {-1.F, 1.F}) {
+        for (int j = 0; j < 8; ++j) {
+            const float z = -j * 20.F;
+            yard.solid(side * 78, 0, z, 2, 8, 3, porcelain);
+            yard.art(side * 76.95F, 2, z, .15F, 4, 2, pool);
+            girder(yard, {side * 78, 7, z}, {side * 74, .1F, z}, .75F, .7F, slate);
         }
     }
     // Concrete backstop and low flank berms keep the range framed while leaving airspace open.

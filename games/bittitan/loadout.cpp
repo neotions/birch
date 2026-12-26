@@ -332,6 +332,7 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                       : id == WeaponId::rocketLauncher ? "Unguided rocket"
                       : id == WeaponId::sideWinder ? "Automatic rockets    /    Direct hits only"
                       : id == WeaponId::dmr        ? "Semi-auto railgun    /    200 RPM"
+                      : id == WeaponId::f303b      ? "3-round burst railgun    /    900 RPM burst"
                       : id == WeaponId::sniper     ? "Bolt action"
                       : id == WeaponId::model2097  ? "Pump-action shotgun    /    12 pellets per shell"
                       : gun.semiAuto               ? "Semi-auto"
@@ -384,6 +385,10 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                 row("Fire rate", number(60.F / (stepSeconds * gun.shot.cooldownTicks)) + " rpm");
         } else if (tab == 0) {
             const auto rate = [](const PilotGun &g) {
+                if (g.burst > 1)
+                    return std::round(60.F * g.burst /
+                                      (stepSeconds * ((g.burst - 1) * g.shot.cooldownTicks +
+                                                      g.burstCooldown)));
                 return std::round(60.F * g.fireRatePercent /
                                   (100.F * stepSeconds * g.shot.cooldownTicks));
             };

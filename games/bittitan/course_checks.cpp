@@ -90,7 +90,7 @@ static void check_shotgun(ControlReplay &drill) {
     drill.tap(SDL_SCANCODE_RIGHTBRACKET);
     drill.sendKey(SDL_SCANCODE_W, true);
     drill.sendKey(SDL_SCANCODE_LSHIFT, true);
-    for (int t = 0; t < 300 && distance() > 8.4F; ++t) {
+    for (int t = 0; t < 600 && distance() > 8.4F; ++t) {
         const auto delta = feet + Vec3{0, 1.2F, 0} - game.camera().eye;
         drill.mouse(std::atan2(delta.x, -delta.z),
                     std::atan2(delta.y, std::hypot(delta.x, delta.z)));
@@ -100,6 +100,7 @@ static void check_shotgun(ControlReplay &drill) {
     drill.sendKey(SDL_SCANCODE_LSHIFT, false);
     for (int t = 0; t < 30; ++t)
         drill.tick();
+    std::cout << "Shotgun approach distance " << distance() << " m, z " << game.player().feet.z << '\n';
     drill.expect(game.player().selected == model2097Slot && distance() > 7.5F && distance() <= 8.F,
                  "Model 2097 range approach");
     drill.snap("model2097-chest");

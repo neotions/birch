@@ -128,20 +128,30 @@ struct alignas(16) SceneFragmentUniforms {
     std::array<float, 4> volumeMin{}, volumeMax{};
     std::array<std::array<float, 4>, 8> lightPosition{}, lightColor{};
     std::array<float, 4> spotPosition{}, spotAxis{}, spotColor{};
-    std::array<float, 4> movingPosition{}, movingColor{};
+    std::array<std::array<float, 4>, kMaxDynamicPointLights> dynamicPosition{}, dynamicColor{};
     std::array<float, 4> haze{}, surface{};
     std::array<std::array<float, 4>, 16> roof{};
     std::array<float, 4> surfaceStyle{}, graphicsEffects{};
+    // dynamicCount, emissiveFogScale, localLightSoftCap, foregroundEnabled
+    std::array<float, 4> lightingExt{0.F, 1.F, 0.F, 0.F};
+    // worldAnchor.xyz, ambientFloor
+    std::array<float, 4> foregroundAnchor{};
+    // localLightGain, sunGain, unused, unused
+    std::array<float, 4> foregroundParams{};
     Matrix shadowVP{};
 };
-static_assert(sizeof(SceneFragmentUniforms) == 832);
-static_assert(offsetof(SceneFragmentUniforms, surfaceStyle) == 736);
-static_assert(offsetof(SceneFragmentUniforms, shadowVP) == 768);
-static_assert(offsetof(SceneFragmentUniforms, movingPosition) == 416);
+static_assert(sizeof(SceneFragmentUniforms) == 1104);
 static_assert(offsetof(SceneFragmentUniforms, volumeMin) == 80);
 static_assert(offsetof(SceneFragmentUniforms, lightPosition) == 112);
 static_assert(offsetof(SceneFragmentUniforms, lightColor) == 240);
-static_assert(offsetof(SceneFragmentUniforms, surface) == 464);
+static_assert(offsetof(SceneFragmentUniforms, dynamicPosition) == 416);
+static_assert(offsetof(SceneFragmentUniforms, dynamicColor) == 544);
+static_assert(offsetof(SceneFragmentUniforms, surface) == 688);
+static_assert(offsetof(SceneFragmentUniforms, surfaceStyle) == 960);
+static_assert(offsetof(SceneFragmentUniforms, lightingExt) == 992);
+static_assert(offsetof(SceneFragmentUniforms, foregroundAnchor) == 1008);
+static_assert(offsetof(SceneFragmentUniforms, foregroundParams) == 1024);
+static_assert(offsetof(SceneFragmentUniforms, shadowVP) == 1040);
 static_assert(LightingVolume{}.lights.size() == SceneFragmentUniforms{}.lightColor.size());
 static_assert(sizeof(DrawVertex) == 40);
 static_assert(offsetof(DrawVertex, normal) == 12);
@@ -615,14 +625,32 @@ struct Renderer::Impl {
     struct Filters {
         explicit Filters(SDL_GPUDevice *gpu)
             : replace(nullptr, {gpu}), soft(nullptr, {gpu}), bloom(nullptr, {gpu}),
-              half(nullptr, {gpu}), quarter(nullptr, {gpu}) {}
-        Pipeline replace, soft, bloom;
-        Texture half, quarter;
+              additive(nullptr, {gpu}), half(nullptr, {gpu}), quarter(nullptr, {gpu}),
+              eighth(nullptr, {gpu}), sixteenth(nullptr, {gpu}) {}
+        Pipeline replace, soft, bloom, additive;
+        Texture half, quarter, eighth, sixteenth;
+        Uint32 width{}, height{};
+    };
+    struct EmissionMrt {
+        explicit EmissionMrt(SDL_GPUDevice *gpu)
+            : color(nullptr, {gpu}), samplesTexture(nullptr, {gpu}), fragment(nullptr, {gpu}),
+              shadowFragment(nullptr, {gpu}), sky(nullptr, {gpu}), foreground(nullptr, {gpu}),
+              world(nullptr, {gpu}), packed(nullptr, {gpu}), translucent(nullptr, {gpu}),
+              water(nullptr, {gpu}), shadowWorld(nullptr, {gpu}), shadowPacked(nullptr, {gpu}),
+              shadowTranslucent(nullptr, {gpu}), shadowWater(nullptr, {gpu}) {}
+        Texture color, samplesTexture;
+        Shader fragment, shadowFragment;
+        Pipeline sky, foreground, world, packed, translucent, water;
+        Pipeline shadowWorld, shadowPacked, shadowTranslucent, shadowWater;
+        SDL_GPUSampleCount samples{};
         Uint32 width{}, height{};
     };
     std::unique_ptr<Filters> filters;
+    std::unique_ptr<EmissionMrt> emissionMrt;
     bool filterInitFailed{};
+    bool mrtInitFailed{};
     std::array<Uint32, 2> filterSizeFailed{};
+    std::array<Uint32, 2> mrtSizeFailed{};
     struct DepthMap {
         explicit DepthMap(SDL_GPUDevice *gpu)
             : world(nullptr, {gpu}), packed(nullptr, {gpu}), texture(nullptr, {gpu}) {}
@@ -779,6 +807,7 @@ struct Renderer::Impl {
             // The resource deleters borrow gpu. Run them here, before
             // SDL_DestroyGPUDevice and the implicit member destructors.
             filters.reset();
+            emissionMrt.reset();
             sceneDepth.reset();
             shadows.reset();
             terrainLayers.clear();
@@ -890,24 +919,26 @@ struct Renderer::Impl {
             fail("graphics effects sampler");
         return sampler;
     }
-    enum class FilterBlend { replace, soft, bloom };
+    enum class FilterBlend { replace, soft, bloom, additive };
     Pipeline filter_pipeline(SDL_GPUShader *vertex, SDL_GPUShader *fragment, FilterBlend blend) {
         SDL_GPUColorTargetDescription target{};
         target.format = sceneFormat;
         if (blend != FilterBlend::replace) {
             // Soft blends use the shader's alpha as a mixing weight. Bloom
             // uses screen blending, src + dst * (1 - src), per RGB channel.
-            // Both leave the scene alpha intact for subsequent passes.
+            // Additive accumulates progressive pyramid mip levels.
+            // All leave the scene alpha intact for subsequent passes.
             auto &state = target.blend_state;
             state.enable_blend = state.enable_color_write_mask = true;
             state.color_write_mask =
                 SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
-            state.src_color_blendfactor = blend == FilterBlend::bloom
+            state.src_color_blendfactor =
+                blend == FilterBlend::soft ? SDL_GPU_BLENDFACTOR_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE;
+            state.dst_color_blendfactor = blend == FilterBlend::additive
                                               ? SDL_GPU_BLENDFACTOR_ONE
-                                              : SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-            state.dst_color_blendfactor = blend == FilterBlend::bloom
-                                              ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR
-                                              : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                                              : blend == FilterBlend::bloom
+                                                    ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR
+                                                    : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
             state.color_blend_op = state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
             state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
             state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -936,6 +967,8 @@ struct Renderer::Impl {
                 next->replace = filter_pipeline(vertex.get(), fragment.get(), FilterBlend::replace);
                 next->soft = filter_pipeline(vertex.get(), fragment.get(), FilterBlend::soft);
                 next->bloom = filter_pipeline(vertex.get(), fragment.get(), FilterBlend::bloom);
+                next->additive =
+                    filter_pipeline(vertex.get(), fragment.get(), FilterBlend::additive);
                 filters = std::move(next);
             }
             if (!filters)
@@ -949,8 +982,14 @@ struct Renderer::Impl {
             auto half = effect_texture((width + 1) / 2, (height + 1) / 2, sceneFormat, filterUsage);
             auto quarter =
                 effect_texture((width + 3) / 4, (height + 3) / 4, sceneFormat, filterUsage);
+            auto eighth =
+                effect_texture((width + 7) / 8, (height + 7) / 8, sceneFormat, filterUsage);
+            auto sixteenth =
+                effect_texture((width + 15) / 16, (height + 15) / 16, sceneFormat, filterUsage);
             filters->half = std::move(half);
             filters->quarter = std::move(quarter);
+            filters->eighth = std::move(eighth);
+            filters->sixteenth = std::move(sixteenth);
             filters->width = width;
             filters->height = height;
             filterSizeFailed = {};
@@ -1014,7 +1053,7 @@ struct Renderer::Impl {
         SDL_EndGPURenderPass(pass);
         ++graphicsStatus.filterPasses;
     }
-    void run_filter(SDL_GPUCommandBuffer *cmd, bool bloom) {
+    void run_filter(SDL_GPUCommandBuffer *cmd, bool bloom, bool chromaAware = false) {
         // settings.x selects the operation in graphics.frag. Downsample
         // twice (0), then blur (1) back into half. Each pass reads a
         // different texture from its target. The caller composites half
@@ -1022,9 +1061,28 @@ struct Renderer::Impl {
         auto *half = filters->half.get();
         auto *quarter = filters->quarter.get();
         auto *replace = filters->replace.get();
-        filter_pass(cmd, half, color, replace, {0, bloom ? 1.F : 0.F, 0, 0}, false);
+        filter_pass(cmd, half, color, replace,
+                    {0, bloom ? 1.F : 0.F, bloom && chromaAware ? 1.F : 0.F, 0}, false);
         filter_pass(cmd, quarter, half, replace, {0, 0, 0, 0}, false);
         filter_pass(cmd, half, quarter, replace, {1, bloom ? 1.55F : 1.F, 0, 0}, false);
+    }
+    void run_bloom_pyramid(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *source, bool thresholdChroma) {
+        // 4-level progressive downsample + 3-level additive tent upsample
+        // for smooth, multi-scale optical bloom without boxy single-radius edges.
+        auto *half = filters->half.get();
+        auto *quarter = filters->quarter.get();
+        auto *eighth = filters->eighth.get();
+        auto *sixteenth = filters->sixteenth.get();
+        auto *replace = filters->replace.get();
+        auto *add = filters->additive.get();
+        filter_pass(cmd, half, source, replace,
+                    {0, thresholdChroma ? 1.F : 0.F, thresholdChroma ? 1.F : 0.F, 0}, false);
+        filter_pass(cmd, quarter, half, replace, {0, 0, 0, 0}, false);
+        filter_pass(cmd, eighth, quarter, replace, {0, 0, 0, 0}, false);
+        filter_pass(cmd, sixteenth, eighth, replace, {0, 0, 0, 0}, false);
+        filter_pass(cmd, eighth, sixteenth, add, {1, 1.35F, .72F, 0}, true);
+        filter_pass(cmd, quarter, eighth, add, {1, 1.35F, .75F, 0}, true);
+        filter_pass(cmd, half, quarter, add, {1, 1.35F, .78F, 0}, true);
     }
     void load_font_atlas() {
         constexpr Uint32 width = menu_font::width;
@@ -1109,7 +1167,7 @@ struct Renderer::Impl {
     SDL_GPUGraphicsPipeline *pipeline(Pass layer, SDL_GPUSampleCount count,
                                       bool packedTerrain = false,
                                       SDL_GPUShader *optionalFragment = nullptr,
-                                      bool depthOnly = false) {
+                                      bool depthOnly = false, Uint32 colorTargets = 1) {
         SDL_GPUVertexBufferDescription vb{0, sizeof(DrawVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
         SDL_GPUVertexAttribute attrs[] = {
             {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(DrawVertex, position)},
@@ -1158,8 +1216,9 @@ struct Renderer::Impl {
         // Opaque surfaces occlude water and particles. A translucent
         // fragment must still let later layers blend through the same pixel.
         info.depth_stencil_state.enable_depth_write = layer == Pass::world || layer == Pass::foreground;
-        info.target_info = {depthOnly ? nullptr : &ct,
-                            depthOnly ? 0U : 1U,
+        const std::array<SDL_GPUColorTargetDescription, 2> targets{ct, ct};
+        info.target_info = {depthOnly ? nullptr : targets.data(),
+                            depthOnly ? 0U : colorTargets,
                             depthFormat,
                             layer != Pass::ui,
                             0,
@@ -1266,12 +1325,99 @@ struct Renderer::Impl {
             return false;
         }
     }
+    bool prepare_emission_mrt(Uint32 width, Uint32 height, bool needShadow) {
+        try {
+            if (!emissionMrt && !mrtInitFailed) {
+                auto next = std::make_unique<EmissionMrt>(gpu);
+                next->fragment =
+                    load_optional(optional_shader("scene_mrt.frag.spv", "birch_mrt_fragment"),
+                                  SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
+                next->shadowFragment = load_optional(
+                    optional_shader("scene_shadow_mrt.frag.spv", "birch_shadow_mrt_fragment"),
+                    SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 3);
+                emissionMrt = std::move(next);
+            }
+            if (!emissionMrt)
+                return false;
+            if (emissionMrt->width != width || emissionMrt->height != height ||
+                emissionMrt->samples != samples) {
+                if (mrtSizeFailed == std::array{width, height} && emissionMrt->samples == samples)
+                    return false;
+                auto resolved = effect_texture(width, height, sceneFormat, filterUsage);
+                Texture msaa(nullptr, {gpu});
+                if (samples != SDL_GPU_SAMPLECOUNT_1) {
+                    SDL_GPUTextureCreateInfo info{};
+                    info.type = SDL_GPU_TEXTURETYPE_2D;
+                    info.format = sceneFormat;
+                    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+                    info.width = width;
+                    info.height = height;
+                    info.layer_count_or_depth = info.num_levels = 1;
+                    info.sample_count = samples;
+                    msaa.reset(SDL_CreateGPUTexture(gpu, &info));
+                    if (!msaa)
+                        fail("emission MRT multisample target creation");
+                }
+                const auto makeMrt = [&](Pass pass, bool packed, SDL_GPUShader *frag) {
+                    return Pipeline(pipeline(pass, samples, packed, frag, false, 2), {gpu});
+                };
+                if (!emissionMrt->world || emissionMrt->samples != samples) {
+                    auto *frag = emissionMrt->fragment.get();
+                    auto *sFrag = emissionMrt->shadowFragment.get();
+                    auto skyP = makeMrt(Pass::sky, false, frag);
+                    auto fgP = makeMrt(Pass::foreground, false, frag);
+                    auto worldP = makeMrt(Pass::world, false, frag);
+                    auto packedP = makeMrt(Pass::world, true, frag);
+                    auto transP = makeMrt(Pass::translucent, false, frag);
+                    auto waterP = makeMrt(Pass::translucent, true, frag);
+                    auto sWorldP = makeMrt(Pass::world, false, sFrag);
+                    auto sPackedP = makeMrt(Pass::world, true, sFrag);
+                    auto sTransP = makeMrt(Pass::translucent, false, sFrag);
+                    auto sWaterP = makeMrt(Pass::translucent, true, sFrag);
+                    emissionMrt->sky = std::move(skyP);
+                    emissionMrt->foreground = std::move(fgP);
+                    emissionMrt->world = std::move(worldP);
+                    emissionMrt->packed = std::move(packedP);
+                    emissionMrt->translucent = std::move(transP);
+                    emissionMrt->water = std::move(waterP);
+                    emissionMrt->shadowWorld = std::move(sWorldP);
+                    emissionMrt->shadowPacked = std::move(sPackedP);
+                    emissionMrt->shadowTranslucent = std::move(sTransP);
+                    emissionMrt->shadowWater = std::move(sWaterP);
+                }
+                emissionMrt->color = std::move(resolved);
+                emissionMrt->samplesTexture = std::move(msaa);
+                emissionMrt->width = width;
+                emissionMrt->height = height;
+                emissionMrt->samples = samples;
+                mrtSizeFailed = {};
+            }
+            (void)needShadow;
+            return true;
+        } catch (const std::exception &e) {
+            if (!emissionMrt)
+                mrtInitFailed = true;
+            else
+                mrtSizeFailed = {width, height};
+            SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Optional emission MRT: %s", e.what());
+            return false;
+        }
+    }
     std::size_t effect_texture_bytes() const noexcept {
         std::size_t bytes = 0;
         if (filters && filters->half) {
             const auto width = std::size_t(filters->width), height = std::size_t(filters->height);
             bytes += 4 * (((width + 1) / 2) * ((height + 1) / 2) +
-                          ((width + 3) / 4) * ((height + 3) / 4));
+                          ((width + 3) / 4) * ((height + 3) / 4) +
+                          ((width + 7) / 8) * ((height + 7) / 8) +
+                          ((width + 15) / 16) * ((height + 15) / 16));
+        }
+        if (emissionMrt && emissionMrt->color) {
+            const auto pixels = std::size_t(emissionMrt->width) * emissionMrt->height;
+            const std::size_t mult = emissionMrt->samplesTexture
+                                         ? (std::size_t{1} << static_cast<unsigned>(emissionMrt->samples))
+                                         : 0U;
+            bytes += 4 * pixels * (1 + mult);
         }
         if (sceneDepth)
             bytes += 4 * std::size_t(sceneDepth->width) * sceneDepth->height;
@@ -1799,6 +1945,13 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     if (profile.shadows == 0.F)
         i.shadowSamplesFailed.reset();
     profile.shadows = shadow ? shadow->strength : 0.F;
+    bool useMrt = profile.bloom > 0.F && profile.bloomMode == BloomMode::emissionMrt;
+    if (useMrt && !i.prepare_emission_mrt(sw, sh, shadow.has_value())) {
+        useMrt = false;
+        profile.bloomMode = BloomMode::chromaAwareSdr;
+    } else if (!useMrt) {
+        i.mrtSizeFailed = {};
+    }
     i.graphicsStatus.active = profile;
     i.graphicsStatus.cachedTextureBytes = i.effect_texture_bytes();
     i.graphicsStatus.filterPasses = i.graphicsStatus.depthDraws = i.graphicsStatus.shadowDraws = 0;
@@ -1911,14 +2064,25 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
 
     // SDL_EndGPURenderPass resolves MSAA samples into i.color. With MSAA off
     // we draw there directly. Either way the next pass reads one value per pixel.
-    SDL_GPUColorTargetInfo color{};
-    color.texture = i.sceneSamples ? i.sceneSamples : i.color;
-    color.clear_color = {.66F, .82F, .83F, 1};
-    color.load_op = SDL_GPU_LOADOP_CLEAR;
-    color.store_op = i.sceneSamples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
-    color.resolve_texture = i.sceneSamples ? i.color : nullptr;
-    color.cycle_resolve_texture = i.sceneSamples != nullptr;
-    color.cycle = true;
+    SDL_GPUColorTargetInfo colorTargets[2]{};
+    colorTargets[0].texture = i.sceneSamples ? i.sceneSamples : i.color;
+    colorTargets[0].clear_color = {.66F, .82F, .83F, 1};
+    colorTargets[0].load_op = SDL_GPU_LOADOP_CLEAR;
+    colorTargets[0].store_op = i.sceneSamples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
+    colorTargets[0].resolve_texture = i.sceneSamples ? i.color : nullptr;
+    colorTargets[0].cycle_resolve_texture = i.sceneSamples != nullptr;
+    colorTargets[0].cycle = true;
+    if (useMrt) {
+        auto *emSamples = i.emissionMrt->samplesTexture.get();
+        auto *emResolved = i.emissionMrt->color.get();
+        colorTargets[1].texture = emSamples ? emSamples : emResolved;
+        colorTargets[1].clear_color = {0, 0, 0, 0};
+        colorTargets[1].load_op = SDL_GPU_LOADOP_CLEAR;
+        colorTargets[1].store_op = emSamples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
+        colorTargets[1].resolve_texture = emSamples ? emResolved : nullptr;
+        colorTargets[1].cycle_resolve_texture = emSamples != nullptr;
+        colorTargets[1].cycle = true;
+    }
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = i.depth;
     depth.clear_depth = 0;
@@ -1927,7 +2091,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.cycle = true;
-    auto *pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+    auto *pass = SDL_BeginGPURenderPass(cmd, colorTargets, useMrt ? 2U : 1U, &depth);
     if (!pass)
         fail("render pass");
     uniform.vp = ortho(float(sw), float(sh));
@@ -1985,14 +2149,39 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             fragment.spotAxis = {spot.direction.x, spot.direction.y, spot.direction.z, spot.outerCos};
             fragment.spotColor = {light.color.x, light.color.y, light.color.z, spot.innerCos};
         }
-        if (camera.movingLight) {
-            const auto &light = *camera.movingLight;
-            fragment.movingPosition = {light.position.x, light.position.y, light.position.z, light.radius};
-            fragment.movingColor = {light.color.x, light.color.y, light.color.z, 0.F};
+        std::size_t activeDynamic = 0;
+        const auto pushDynamic = [&](const PointLight &light) {
+            if (activeDynamic >= kMaxDynamicPointLights || !(light.radius > 0.F) ||
+                !std::isfinite(light.radius) || !finite(light.position) || !finite(light.color))
+                return;
+            fragment.dynamicPosition[activeDynamic] = {light.position.x, light.position.y,
+                                                       light.position.z, light.radius};
+            fragment.dynamicColor[activeDynamic++] = {light.color.x, light.color.y, light.color.z,
+                                                      0.F};
+        };
+        if (!camera.dynamicLights.empty()) {
+            for (const auto &light : camera.dynamicLights)
+                pushDynamic(light);
+        } else if (camera.movingLight) {
+            pushDynamic(*camera.movingLight);
+        }
+        const bool fgEnabled = camera.foregroundLighting.enabled &&
+                               finite(camera.foregroundLighting.worldAnchor) &&
+                               std::isfinite(camera.foregroundLighting.ambientFloor) &&
+                               std::isfinite(camera.foregroundLighting.localLightGain) &&
+                               std::isfinite(camera.foregroundLighting.sunGain);
+        fragment.lightingExt = {static_cast<float>(activeDynamic), profile.emissiveFogScale,
+                                profile.localLightSoftCap, fgEnabled ? 1.F : 0.F};
+        if (fgEnabled) {
+            const auto &fg = camera.foregroundLighting;
+            fragment.foregroundAnchor = {fg.worldAnchor.x, fg.worldAnchor.y, fg.worldAnchor.z,
+                                         std::clamp(fg.ambientFloor, 0.F, 1.F)};
+            fragment.foregroundParams = {std::clamp(fg.localLightGain, 0.F, 4.F),
+                                         std::clamp(fg.sunGain, 0.F, 2.F), 0.F, 0.F};
         }
         SDL_PushGPUFragmentUniformData(cmd, 0, &fragment, sizeof(fragment));
     }
-    SDL_BindGPUGraphicsPipeline(pass, i.skyPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, useMrt ? i.emissionMrt->sky.get() : i.skyPipeline);
     i.bind_atlas(pass);
     SDL_GPUBufferBinding background{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &background, 1);
@@ -2020,13 +2209,23 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     // Streamed columns and patches share the 20-byte layout. Switch back
     // to 40-byte DrawVertex before set_world geometry and dynamic draws.
-    SDL_BindGPUGraphicsPipeline(pass, shadow ? i.shadows->packed.get() : i.terrainPipeline);
+    auto *packedPipe = useMrt ? (shadow ? i.emissionMrt->shadowPacked.get() : i.emissionMrt->packed.get())
+                              : (shadow ? i.shadows->packed.get() : i.terrainPipeline);
+    auto *worldPipe = useMrt ? (shadow ? i.emissionMrt->shadowWorld.get() : i.emissionMrt->world.get())
+                             : (shadow ? i.shadows->world.get() : i.worldPipeline);
+    auto *transPipe = useMrt
+                          ? (shadow ? i.emissionMrt->shadowTranslucent.get()
+                                    : i.emissionMrt->translucent.get())
+                          : (shadow ? i.shadows->translucent.get() : i.translucentPipeline);
+    auto *waterPipe = useMrt ? (shadow ? i.emissionMrt->shadowWater.get() : i.emissionMrt->water.get())
+                             : (shadow ? i.shadows->water.get() : i.terrainWaterPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, packedPipe);
     i.bind_atlas(pass, shadow.has_value());
     if (terrainLayer) {
         Impl::draw_distant(pass, frustum, *terrainLayer);
         Impl::draw_columns(pass, frustum, *terrainLayer);
     }
-    SDL_BindGPUGraphicsPipeline(pass, shadow ? i.shadows->world.get() : i.worldPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, worldPipe);
     i.bind_atlas(pass, shadow.has_value());
     if (i.terrain && i.selectedTerrainLayer == 0)
         Impl::draw_ranges(pass, frustum, i.terrain, i.ranges);
@@ -2034,20 +2233,18 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     if (!scene.vertices.empty())
         SDL_DrawGPUPrimitives(pass, Uint32(scene.vertices.size()), 1, 6, 0);
     if (!behindTransparentTerrain.empty()) {
-        SDL_BindGPUGraphicsPipeline(pass,
-                                    shadow ? i.shadows->translucent.get() : i.translucentPipeline);
+        SDL_BindGPUGraphicsPipeline(pass, transPipe);
         i.bind_atlas(pass, shadow.has_value());
         SDL_DrawGPUPrimitives(pass, Uint32(behindTransparentTerrain.size()), 1, Uint32(behindTerrainStart), 0);
     }
     // Draw the connected water surface after the bed, banks and wildlife so
     // it blends with the scene behind it and respects foreground depth.
-    SDL_BindGPUGraphicsPipeline(pass, shadow ? i.shadows->water.get() : i.terrainWaterPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, waterPipe);
     i.bind_atlas(pass, shadow.has_value());
     if (terrainLayer)
         Impl::draw_columns(pass, frustum, *terrainLayer, true);
     if (!translucent.empty()) {
-        SDL_BindGPUGraphicsPipeline(pass,
-                                    shadow ? i.shadows->translucent.get() : i.translucentPipeline);
+        SDL_BindGPUGraphicsPipeline(pass, transPipe);
         i.bind_atlas(pass, shadow.has_value());
         SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         SDL_DrawGPUPrimitives(pass, Uint32(translucent.size()), 1, Uint32(translucentStart), 0);
@@ -2061,7 +2258,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         uniform.vp[14] = 1.F;
         uniform.params[0] = 1;
         SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
-        SDL_BindGPUGraphicsPipeline(pass, i.foregroundPipeline);
+        SDL_BindGPUGraphicsPipeline(pass, useMrt ? i.emissionMrt->foreground.get() : i.foregroundPipeline);
         i.bind_atlas(pass);
         SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         SDL_DrawGPUPrimitives(pass, Uint32(foreground.size()), 1, Uint32(foregroundStart), 0);
@@ -2078,9 +2275,17 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     // Each composite updates i.color. Distance blur therefore sees bloom,
     // while outlines stay sharp. Both blur controls share one filter run.
     if (profile.bloom > 0.F) {
-        i.run_filter(cmd, true);
-        i.filter_pass(cmd, i.color, i.filters->half.get(), i.filters->bloom.get(),
-                      {3, profile.bloom, 0, 0}, true);
+        if (profile.bloomMode == BloomMode::legacyLuma) {
+            i.run_filter(cmd, true, false);
+            i.filter_pass(cmd, i.color, i.filters->half.get(), i.filters->bloom.get(),
+                          {3, profile.bloom, 0, 0}, true);
+        } else {
+            i.run_bloom_pyramid(cmd, useMrt ? i.emissionMrt->color.get() : i.color, !useMrt);
+            // Multi-mip pyramid accumulates 4 scales into half; scale composite gain
+            // so wide glows stay lush without blowing out cores.
+            i.filter_pass(cmd, i.color, i.filters->half.get(), i.filters->bloom.get(),
+                          {3, profile.bloom * .62F, 0, 0}, true);
+        }
     }
     if (profile.softBlend > 0.F || profile.distanceBlur > 0.F) {
         i.run_filter(cmd, false);

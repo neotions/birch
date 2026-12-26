@@ -233,17 +233,17 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         step();
     check(view.match().live() && view.match().localEquipTicks > 0, "private opening or equip timer");
     auto &player = g.squad_.at(1);
-    check(seat.current.primary == model2097Slot && player.player.selected == model2097Slot &&
-              view.player().selected == model2097Slot && view.player().ammo == 6,
-          "Model 2097 lobby choice did not reach the host and client");
+    check(seat.current.primary == f303bSlot && player.player.selected == f303bSlot &&
+              view.player().selected == f303bSlot && view.player().ammo == 30,
+          "F-303B lobby choice did not reach the host and client");
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_LEFT);
     press(SDL_SCANCODE_SPACE);
     for (int k = 0; k < 12; ++k)
         step();
-    check(seat.current.primary == xm64Slot && player.player.selected == xm64Slot &&
-              view.player().selected == xm64Slot && view.player().ammo == 30,
-          "XM64 Compact spawn choice did not reach the host and client");
+    check(seat.current.primary == model2097Slot && player.player.selected == model2097Slot &&
+              view.player().selected == model2097Slot && view.player().ammo == 6,
+          "Model 2097 spawn choice did not reach the host and client");
     const auto life = player.entity;
     client.send({.toggleCamera = true});
     for (int k = 0; k < 6; ++k)
@@ -266,7 +266,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
               player.motor->height() > 1.5F, "pilot stayed crouched after release");
     std::cout << "PASS network pilot crouch, collider and release\n";
     press(SDL_SCANCODE_L);
-    press(SDL_SCANCODE_RIGHT); // XM64 -> Model 2097 -> AR, then pick SMG from the list.
+    press(SDL_SCANCODE_RIGHT); // Model 2097 -> F-303B -> AR, then pick SMG from the list.
     press(SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_RETURN);
     press(SDL_SCANCODE_DOWN);

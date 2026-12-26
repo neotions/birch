@@ -25,7 +25,15 @@ inline void apply_lighting(birch::CameraView &camera, const Game &game,
     profile.shadows = profile.shadows > 0.F ? std::min(1.F, profile.shadows * 1.18F) : 1.F;
     profile.highResolutionShadows = true;
     profile.contactOcclusion = settings.contactLevel == 0 ? 0.F : settings.contactLevel == 1 ? .45F : .9F;
-    profile.bloom = std::clamp(profile.bloom * .72F, .08F, .22F);
+    // Source-selective Emission MRT isolates true emitters from sky and concrete,
+    // allowing a wider multi-mip optical glow at night and crisp weapon flashes by day.
+    const float maxBloom = std::lerp(.52F, .24F, daylight);
+    profile.bloom = std::clamp(profile.bloom * std::lerp(.95F, .85F, daylight), .12F, maxBloom);
+    profile.bloomMode = birch::BloomMode::emissionMrt;
+    profile.emissiveFogScale = std::lerp(.18F, 1.F, daylight);
+    profile.localLightSoftCap = 6.5F;
+    const auto [forward, right, up] = camera.axes();
+    camera.foregroundLighting = {true, camera.eye + forward * .65F - up * .18F, .22F, .90F, .85F};
 }
 
 } // namespace bittitan

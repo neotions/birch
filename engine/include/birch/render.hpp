@@ -39,6 +39,10 @@ struct CameraView {
     // terrain already casts; games supply dynamic casters with this view.
     std::span<const ShadowCasterRange> shadowCasters{};
     float roll{}; // Radians. A positive bank tips the camera's right edge down.
+    // Bounded dynamic point lights (up to kMaxDynamicPointLights). When empty,
+    // movingLight maps to slot 0 so existing callers remain unchanged.
+    std::span<const PointLight> dynamicLights{};
+    ForegroundLighting foregroundLighting{};
 
     [[nodiscard]] CameraAxes axes() const noexcept {
         const auto forward = normalized(target - eye);

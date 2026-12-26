@@ -1,10 +1,14 @@
 #pragma once
 
+#include <cstdint>
+
 namespace birch {
 
 // Requested sampling quality. A device may step down when it cannot support
 // both the color and depth targets at the requested count.
 enum class Antialiasing { off, msaa2, msaa4, msaa8 };
+
+enum class BloomMode : std::uint8_t { legacyLuma, chromaAwareSdr, emissionMrt };
 
 struct GraphicsProfile {
     float saturation = 1.10F;
@@ -12,6 +16,9 @@ struct GraphicsProfile {
     float shadows{}, bloom{}, softBlend{}, distanceBlur{}, outlines{}, banding{};
     float contactOcclusion{};
     bool highResolutionShadows{};
+    float emissiveFogScale = 1.F;
+    float localLightSoftCap{};
+    BloomMode bloomMode = BloomMode::legacyLuma;
 
     bool operator==(const GraphicsProfile &) const = default;
 };
@@ -25,7 +32,10 @@ struct GraphicsProfile {
            within(p.shadows, 0.F, 1.F) && within(p.bloom, 0.F, 1.F) &&
            within(p.softBlend, 0.F, 1.F) && within(p.distanceBlur, 0.F, 1.F) &&
            within(p.outlines, 0.F, 1.F) && within(p.banding, 0.F, 1.F) &&
-           within(p.contactOcclusion, 0.F, 1.F);
+           within(p.contactOcclusion, 0.F, 1.F) && within(p.emissiveFogScale, 0.F, 1.F) &&
+           within(p.localLightSoftCap, 0.F, 64.F) &&
+           (p.bloomMode == BloomMode::legacyLuma || p.bloomMode == BloomMode::chromaAwareSdr ||
+            p.bloomMode == BloomMode::emissionMrt);
 }
 
 } // namespace birch

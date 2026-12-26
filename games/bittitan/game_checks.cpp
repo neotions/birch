@@ -1040,6 +1040,24 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
     capture(view, "model2097-pump.bmp");
     advance(30);
     require(!view.player().cooldown[0], "Model 2097 pump did not finish on owner");
+    first.send({.weapon = f303bSlot});
+    advance(22);
+    require(view.player().selected == f303bSlot && view.player().ammo == 30 &&
+                std::ranges::any_of(clients[1]->view.allies(),
+                                    [](const auto &other) {
+                                        return other.second.chassis == Chassis::pilot &&
+                                               other.second.selected == f303bSlot;
+                                    }),
+            "remote F-303B");
+    first.send({.fire = true});
+    advance(1);
+    first.send({});
+    advance(12);
+    require(view.player().ammo == 27 && view.player().cooldown[0] > 0,
+            "F-303B three-round burst did not complete on owner");
+    capture(view, "f303b.bmp");
+    advance(20);
+    require(!view.player().cooldown[0], "F-303B burst cooldown did not finish on owner");
     first.send({.pitchDelta = -.16F});
     advance(4);
     auto landing = view.drop_site(Chassis::light, view.player());
@@ -1205,6 +1223,15 @@ bool run_game_checks() {
                                         {35.01F, 0.F}})
         require(approx(pilot_weapon_damage(buckshot.id, buckshot.damage, meters), damage),
                 "Model 2097 damage bands");
+    const auto &burstRail = pilot_gun(f303bSlot).shot;
+    require(burstRail.id == WeaponId::f303b && weapon_name(burstRail.id) == "F-303B" &&
+                burstRail.name == weapon_name(burstRail.id) && PilotClass{f303bSlot, 5}.valid() &&
+                !PilotClass{0, f303bSlot}.valid(),
+            "F-303B primary registration");
+    for (const auto [meters, damage] :
+         {std::pair{10.F, 34.F}, {45.F, 34.F}, {45.1F, 25.F}, {120.F, 25.F}})
+        require(approx(pilot_weapon_damage(burstRail.id, burstRail.damage, meters), damage),
+                "F-303B damage bands");
 
     Arena rangeArena(Arena::Layout::range);
     Game range(rangeArena, Chassis::pilot);
@@ -1217,6 +1244,8 @@ bool run_game_checks() {
         seenChassis[static_cast<size_t>(target.chassis)] = true;
         initialPositions[id] = target.feet;
         if (target.chassis == Chassis::pilot) {
+            if (target.callsign == "Rail")
+                continue;
             if (target.callsign == "Grunt") {
                 require(approx(target.armor, 80.F), "firing range grunt health 80");
                 ++gruntTargets;
@@ -1229,21 +1258,90 @@ bool run_game_checks() {
     for (int c = 0; c < deploymentCount; ++c)
         require(seenChassis[c], "every chassis present downrange in firing range");
     require(pilotTargets == 6 && gruntTargets == 6, "20m interval pilot and grunt targets");
-    for (int t = 0; t < 30; ++t)
+    for (int t = 0; t < 150; ++t)
         range.step({});
     require(range.player().armor == 100.F, "firing range targets never fire at player");
     for (const auto &[id, target] : range.allies())
-        require(lengthSquared(target.feet - initialPositions[id]) < 1.e-6F,
-                "firing range targets never move");
+        if (target.callsign == "Rail")
+            require(lengthSquared(target.feet - initialPositions[id]) > .01F, "rail travels");
+        else
+            require(lengthSquared(target.feet - initialPositions[id]) < 1.e-6F,
+                    "firing range targets never move");
     // Deploy into every Titan chassis in Firing Range and confirm it works.
-    for (auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx,
-                         Chassis::ares, Chassis::ion, Chassis::aircraft, Chassis::goliath,
-                         Chassis::pilot}) {
+    for (auto chassis :
+         {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx, Chassis::ares,
+          Chassis::ion, Chassis::aircraft, Chassis::goliath, Chassis::pilot}) {
         range.deploy(chassis);
         range.step({});
         require(range.player().chassis == chassis && range.player().armor > 0.F,
                 "firing range deploy every chassis");
     }
+    // Approach the actual consoles through the open atrium aisle.
+    Game visitor(rangeArena, Chassis::pilot);
+    auto walk = [&](float x, float z) {
+        for (int tick = 0; tick < 900; ++tick) {
+            Vec3 delta = Vec3{x, 0, z} - visitor.player().feet;
+            float d = std::hypot(delta.x, delta.z);
+            if (d < .22F)
+                break;
+            visitor.step({.forward = -delta.z / d, .right = -delta.x / d});
+        }
+        for (int tick = 0; tick < 15; ++tick)
+            visitor.step({});
+        if (lengthSquared(visitor.player().feet - Vec3{x, 0, z}) >= 1.F)
+            std::cerr << "Walk to " << x << ", " << z << " stopped at " << visitor.player().feet.x
+                      << ", " << visitor.player().feet.z << '\n';
+        require(lengthSquared(visitor.player().feet - Vec3{x, 0, z}) < 1.F,
+                "walk from atrium to range controls");
+    };
+    walk(0, 9);
+    walk(-39.4F, 9);
+    walk(-39.4F, 4.4F);
+    visitor.step({.interact = true});
+    const auto rail = visitor.targets().back().actor;
+    const float paused = visitor.allies().at(rail).feet.x;
+    for (int tick = 0; tick < 30; ++tick)
+        visitor.step({.interact = true});
+    require(!visitor.rail_running() && visitor.active_lane() == campus::Lane::traverse &&
+                visitor.allies().at(rail).feet.x == paused,
+            "held motion switch toggles once");
+    // Shoot the paused carriage at its actual position, then change lanes without firing.
+    visitor.step({.weapon = pistolSlot});
+    while (visitor.player().equipTicks)
+        visitor.step({});
+    const auto moving = std::ranges::find_if(visitor.targets(), [](const auto &target) {
+        return target.lane == campus::Lane::traverse;
+    });
+    const auto movingId = moving->actor;
+    const Vec3 delta = visitor.allies().at(movingId).feet + Vec3{0, 1.F, 0} - visitor.camera().eye;
+    visitor.step({.yawDelta = -std::atan2(delta.x, -delta.z),
+                  .pitchDelta = std::atan2(delta.y, std::hypot(delta.x, delta.z))});
+    visitor.step({.fire = true});
+    for (int tick = 0; tick < 10 && !moving->flash; ++tick)
+        visitor.step({});
+    require(moving->flash && visitor.allies().at(movingId).armor < 100.F,
+            "shot lights rail target");
+    visitor.step({.yawDelta = visitor.player().yaw, .pitchDelta = -visitor.player().pitch});
+    visitor.step({.interact = true});
+    require(visitor.rail_running(), "second press resumes motion");
+    walk(-39, 9);
+    walk(-24, 9);
+    walk(-24, 4.4F);
+    visitor.step({.interact = true});
+    require(visitor.active_lane() == campus::Lane::fixed, "station selects its own lane");
+    walk(-24, 9);
+    walk(10, 9);
+    walk(10, 15.4F);
+    walk(17, 15.4F);
+    visitor.step({.interact = true});
+    require(visitor.player().chassis == Chassis::light &&
+                lengthSquared(visitor.player().feet - campus::pad) < 1.F,
+            "hangar deploys on apron");
+    require(visitor.allies().at(movingId).armor < 100.F, "deployment preserves other lane damage");
+    visitor.restart(Chassis::pilot);
+    require(visitor.active_lane() == campus::Lane::none && visitor.rail_running() &&
+                visitor.allies().at(movingId).armor == 100.F,
+            "a new range visit restores all lanes");
     // Shoot the 20m Pilot target with Pistol (beyond 10m -> 25 damage) and verify hit damage pulse.
     range.deploy(Chassis::pilot);
     range.step({.weapon = pistolSlot});
@@ -1261,7 +1359,9 @@ bool run_game_checks() {
     require(range.player().hits.ticks[0] > 0 && approx(range.player().hits.damages[0], 25.F),
             "firing range records exact shot damage next to hit marker");
 
+    require(range.active_lane() == campus::Lane::fixed, "confirmed shot selects fixed lane");
     range.deploy(Chassis::pilot);
+    require(range.allies().at(200).armor == 100.F, "deployment refreshes active target");
     range.step({.weapon = sideWinderSlot});
     while (range.player().equipTicks)
         range.step({});
@@ -1328,6 +1428,43 @@ bool run_game_checks() {
                     "Model 2097 pellet count or shell consumption");
     }
     require(!range.player().ammo && range.player().reloadTicks == 144, "Model 2097 empty reload");
+
+    // F-303B: 3-round burst at 900 RPM (0, +4, +8 ticks), 16-tick delay, 5-tick click buffer,
+    // straight railgun trajectory, and 30-round magazine (10 bursts).
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = f303bSlot});
+    while (range.player().equipTicks)
+        range.step({});
+    // Single tap fires exactly 3 rounds at ticks 0, 4, 8 and waits 16 ticks before ready at 24.
+    int burstShots = 0;
+    for (int t = 0; t <= 24; ++t) {
+        range.step({.fire = t == 0 || t == 20}); // Second tap buffered 4 ticks early -> fires at 24.
+        if (range.sounds().primary) {
+            require(t == 0 || t == 4 || t == 8 || t == 24, "F-303B burst or buffered start timing");
+            ++burstShots;
+        }
+    }
+    require(burstShots == 4 && range.player().ammo == 26 && range.player().burstRemaining == 2,
+            "F-303B burst count or buffered second burst");
+    // Reload mid-burst cleanly cancels the remaining rounds of the active burst.
+    range.step({.reload = true});
+    require(range.player().reloadTicks == 84 && !range.player().burstRemaining,
+            "F-303B mid-burst reload cancellation");
+    for (int t = 0; t < 84; ++t)
+        range.step({});
+    require(range.player().ammo == 30 && !range.player().reloadTicks, "F-303B reload completion");
+    // Drain all 10 bursts across a full 30-round magazine.
+    int totalRailShots = 0;
+    for (int t = 0; t <= pilot_gun(f303bSlot).shot_tick(29); ++t) {
+        range.step({.fire = t % 24 == 0});
+        if (range.sounds().primary) {
+            require(t == pilot_gun(f303bSlot).shot_tick(totalRailShots), "F-303B full-mag timing");
+            ++totalRailShots;
+        }
+    }
+    require(totalRailShots == 30 && !range.player().ammo && range.player().reloadTicks == 84,
+            "F-303B 30-round magazine or auto-reload");
+    std::cout << "PASS F-303B 3-round burst railgun (900 RPM burst, 30 rounds, 84-tick reload)\n";
     std::cout << "PASS Model 2097 48-tick pump, 6 shells and 12 pellets per shot\n";
 
     // Semi-auto trigger checks: Pistol (no trigger-finger limit), Rail DMR (buffered), Sniper.

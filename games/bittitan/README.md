@@ -1,6 +1,10 @@
-# Bit Titans 0.20.3 on Birch 0.7.1
+# Bit Titans 0.20.4 on Birch 0.7.1
 
 Launch `bittitan.exe`. **Battles** offers **Online** and **Play vs AI** for 12v12 Domination, plus **Heavenfall** for 8v8 Team Deathmatch. Choose **City Roam** for a private city with day, night or a day/night cycle. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
+
+**Training → Firing Range** opens the solo alpine campus. Walk straight through the atrium to practice. Press **F** or click the right stick at a hangar pedestal to deploy the machine behind it. **Tab** keeps quick deployment available anywhere. Ground Titans start on the apron and aircraft start in flight.
+
+A hit or station interaction selects a lane. Use the square button to restore that lane’s targets. The paired bars beside the moving lane pause or resume travel. Deploying refreshes only the last lane you used. Walking past a station and missing a shot leave that selection alone.
 
 In **Play vs AI**, move the pointer or use the arrow keys to preview the first map. Click the map name on the left, press Enter or use the **Play vs AI** button to start. The full-height image on the right is a preview. **Random** chooses between Downtown and New Eden. Choose Cinder Basin or Fissure directly to start there. Esc or **Back** returns to the previous menu.
 
@@ -83,8 +87,9 @@ Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, 
 The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
 - Choose a primary and an anti-Titan weapon. The amber graph shows pilot body damage per shot out to 120 m. Move the pointer across it to read the damage at a distance. A dashed line compares a new primary with your equipped weapon. Anti-Titan weapons show direct hits against both pilots and Titans.
-- From the default AR, press **Left** once for the **Model 2097** pump-action shotgun. A centered chest shot drops a full-health Pilot through 8 m. Release the trigger and let the pump return before firing again. The graph shows the maximum damage if all 12 pellets land.
-- Press **Left** twice from the AR for the **XM64 Compact**, a steady automatic with a 1.15× red dot. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
+- From the default AR, press **Left** once for the **F-303B** three-round burst railgun. One burst at 900 RPM drops a full-health Pilot through 45 m if all three rounds land, with straight railgun launch and a 1.35× reflex sight.
+- Press **Left** twice from the AR for the **Model 2097** pump-action shotgun. A centered chest shot drops a full-health Pilot through 8 m. Release the trigger and let the pump return before firing again. The graph shows the maximum damage if all 12 pellets land.
+- Press **Left** three times from the AR for the **XM64 Compact**, a steady automatic with a 1.15× red dot. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
 - Press **1** for your primary, **2** for your pistol or **3** for your anti-Titan weapon. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
 - In **Edit loadout**, open **Ordnance** (shortcut **4**) and choose **Frag grenade** or **Smoke grenade** from the dropdown. Equip at spawn or save for the next spawn. **G** or controller **Y** throws the equipped grenade.
 - With a frag equipped, tap to throw or hold to cook the four-second fuse and release to throw. Each segment under the reticle represents one second. Aim higher for distance or bank a throw off a wall. Frags deal up to 220 damage, falling to zero at 10 m. Cover stops the blast. You can kill yourself by holding too long or standing too close. In the Gauntlet, **G** still retries the course.
@@ -114,7 +119,7 @@ Ground bots see 55° to either side of their aim. After you break sight, a pilot
 
 Pilots look for nearby cover or step back across the line of fire when they see their opponent shooting toward them. Even a miss can make them move. A hit keeps them on the defensive for about 1.5 seconds. Pilots defending a flag try to stay inside the ring.
 
-On foot, AI pilots engage infantry up to 12 m with a Model 2097, 35 m with an SMG, 45 m with an XM64, 55 m with an AR, Heavy AR, Light AR or LMG, 65 m with a DMR and 80 m with a sniper rifle. At 20 m and beyond, they wait at least 0.7 seconds after spotting you, or 1 second with a sniper rifle. Automatic fire comes in 0.25-second bursts with 0.55-second pauses.
+On foot, AI pilots engage infantry up to 12 m with a Model 2097, 35 m with an SMG, 45 m with an XM64, 55 m with an AR, Heavy AR, Light AR or LMG, 60 m with an F-303B, 65 m with a DMR and 80 m with a sniper rifle. At 20 m and beyond, they wait at least 0.7 seconds after spotting you, or 1 second with a sniper rifle. Automatic fire comes in 0.25-second bursts with 0.55-second pauses.
 
 When a fight starts inside 10 m, each pilot takes an extra 0.2–0.47 seconds to open fire. Automatic bursts last about 0.17 seconds, with 0.63 seconds between them. Their aim can drift past your shoulder even if you stand still. These adjustments taper off between 10 and 20 m and apply to both teams in private and shared matches.
 
@@ -280,7 +285,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 | Goliath night vision · thermal override | N · 2 | D-pad left · D-pad up |
 | Pause · deployment | Esc · Tab | Start · Back |
 
-**Full Pilot rack** · Keys **1–9**, **0**, **-**, **=**, **[** and **]** select AR, SMG, Sniper, LMG, Rail DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR, Side Winder, XM64 Compact and Model 2097. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
+**Full Pilot rack** · Keys **1–9**, **0**, **-**, **=**, **[**, **]** and **\\** select AR, SMG, Sniper, LMG, Rail DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR, Side Winder, XM64 Compact, Model 2097 and F-303B. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
 
 - **1 · AR** fires 600 rounds per minute.
 - **= · Side Winder** fires six mini-rockets per second from a 30-round magazine. Each hit deals 50 damage to Titans or 33.4 to pilots. Its rockets are one third the size of a Rocket Launcher round and travel at two thirds the speed.
@@ -290,6 +295,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 - **- · Light AR** is a low-recoil energy carbine with a 33-round power cell and a 1.20× cyan reflex sight. It fires 12 rounds per second, dealing 20 damage through 35 m and 16.7 beyond.
 - **[ · XM64 Compact** fires 750 rounds per minute from a 30-round magazine and reloads in 1.2 seconds. Each round deals 25 damage through 18 m, 20 through 45 m and 14.3 beyond. It kicks less than the SMG but fires more slowly.
 - **] · Model 2097** carries six shells, cycles the pump in 0.8 seconds and reloads in 2.4 seconds. The dashed circle shows the spread of the 12 pellets when firing from the hip. Raise the iron sights for a clear view. Each pellet deals 9 damage through 8 m, 7 through 15 m, 5 through 22 m and 3 through 35 m. Hits below the waist deal half damage. Titan armor stops the pellets.
+- **\\ · F-303B** is a bullpup three-round burst railgun with a 30-round magazine (10 bursts), a 1.35× reflex sight and a 1.4-second reload. Each pull fires three straight-launch rail rounds at 900 RPM with a 0.27-second pause between bursts (450 RPM sustained). Each round deals 34 damage through 45 m (102 per full burst) and 25 beyond. Titan armor stops Pilot rail rounds.
 
 **Anti-Titan damage** applies to direct hits. Charge Rifle deals 400, Rocket Launcher 600 and Sparrow 500. The normal 1.5× weak-point bonus applies only to damage reaching the hull. Rocket Launcher and Sparrow keep their usual splash, based on 108 and 155 damage respectively. A direct hit never adds splash to the same target.
 

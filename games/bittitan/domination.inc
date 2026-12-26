@@ -670,6 +670,8 @@ constexpr PilotEngagement pilot_engagement(int weapon) {
         return {45.F, pilotProfile.reactionTicks, true};
     case model2097Slot:
         return {12.F, pilotProfile.reactionTicks, false};
+    case f303bSlot:
+        return {60.F, pilotProfile.reactionTicks, false};
     case 2: // Sniper
         return {80.F, pilotProfile.sniperReactionTicks, false};
     case 4: // DMR
@@ -1227,7 +1229,8 @@ Input Game::bot_input(int id) {
             trigger = firing >= 0 && (!tuning.automatic || firing % cycleTicks < target.burstTicks);
             // Semi-auto guns need a fresh trigger edge for each ready round.
             if (pilot_gun(i.weapon).semiAuto &&
-                (p.triggerHeld || p.cooldown[0] > 1 || p.reloadTicks > 1 || p.equipTicks > 1))
+                (p.triggerHeld || p.burstRemaining > 0 || p.cooldown[0] > 1 ||
+                 p.reloadTicks > 1 || p.equipTicks > 1))
                 trigger = false;
         }
         if (ship) {

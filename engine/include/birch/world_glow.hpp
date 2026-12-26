@@ -59,8 +59,14 @@ inline void draw_world_glow(DrawList &opaque, DrawList &translucent, Vec3 center
     const float mid = std::lerp(inner, glow.radius, .375F);
     const float opacity = gain * glow.intensity;
     const auto hot = emit(.86F * gain, gain);
-    const auto bright = emit(.35F, std::min(1.F, .53F * opacity));
-    const auto color = emit(0.F, std::min(1.F, .19F * opacity));
+    // Preserve tiny distant sources. As the halo grows in view, taper its
+    // outer half more steeply so the polygon boundary disappears.
+    const float soften = std::clamp((glow.radius * gain / length(eye - center) - .035F) / .125F,
+                                    0.F, 1.F);
+    const auto bright = emit(.35F, std::min(1.F, std::lerp(.53F, .39F, soften) * opacity));
+    const auto color = emit(0.F, std::min(1.F, std::lerp(.19F, .125F, soften) * opacity));
+    const auto tail = emit(0.F, color.a * std::lerp(.5F, .13F, soften));
+    const float shoulder = std::lerp(mid, glow.radius, .5F);
     const auto clear = emit(0.F, 0.F);
     constexpr float d = .70710678F;
     constexpr std::array<Vec3, 8> ring{
@@ -78,7 +84,13 @@ inline void draw_world_glow(DrawList &opaque, DrawList &translucent, Vec3 center
         const auto s = vertex(a, glow.radius, clear), t = vertex(b, glow.radius, clear);
         if (inner > rim)
             out.insert(out.end(), {vertex({}, 0, hot), x, y});
-        out.insert(out.end(), {x, y, v, x, v, u, u, v, t, u, t, s});
+        out.insert(out.end(), {x, y, v, x, v, u});
+        if (soften > 0.F) {
+            const auto m = vertex(a, shoulder, tail), n = vertex(b, shoulder, tail);
+            out.insert(out.end(), {u, v, n, u, n, m, m, n, t, m, t, s});
+        } else {
+            out.insert(out.end(), {u, v, t, u, t, s});
+        }
         a = b;
     }
 }

@@ -281,17 +281,49 @@ def pilot_shots(directory):
         c.layer(.046, .042, 1.1, noise=.047, attack=.009)
         c.save(directory)
 
-    # Light AR (Volt-inspired energy carbine): tight plasma crack + crisp chirp.
-    for suffix in ("", "2", "3"):
-        c = Clip("light-ar" + suffix, .16)
-        pitch = 210. * c.rng.uniform(.96, 1.04)
-        c.layer(0, .008, 2.85, noise=.62, attack=.0002)
-        c.layer(.002, .032, 1.95, pitch, pitch * 2.6)
-        c.layer(.003, .024, 1.25, pitch * 3.4, pitch * 1.5)
-        c.layer(.004, .034, 4.6, noise=.11)
-        c.layer(.016, .022, .95, noise=.22, attack=.002)
+    # F-303B (3-round burst railgun): razor-sharp supersonic rail crack + harmonic ping
+    # that stays clean at 900 RPM (67 ms spacing) and settles cleanly in the burst pause.
+    for suffix, pitch in (("", 94.), ("-2", 99.), ("-3", 91.)):
+        c = Clip("f303b" + suffix, .22)
+        c.layer(0, .006, 2.85, noise=.86, attack=.00015)
+        c.layer(.001, .013, 1.18, 660, 2950, attack=.00025)
+        c.layer(.003, .034, 1.52, pitch, 195, attack=.0005)
+        c.layer(.004, .024, .86, pitch * 2.35, 340)
+        c.layer(.005, .029, 3.4, noise=.14)
+        c.layer(.008, .028, .44, 445, 890)
+        c.layer(.011, .036, .24, 920, 1280)
+        at = c.rng.uniform(.034, .040)
+        mechanism(c, at, .64)
+        c.layer(at + .005, .011, .18, 1460, 190)
+        c.layer(.024, .044, 1.35, noise=.06, attack=.006)
         for i in range(len(c.frames)):
-            c.frames[i] *= .48 + .52 * math.exp(-max(0., i / RATE - .032) / .026)
+            c.frames[i] *= .44 + .56 * math.exp(-max(0., i / RATE - .042) / .028)
+        c.save(directory)
+
+    # Light AR: a pressure pulse excites a few damped coil resonances.
+    # Filter noise through the coils so the tail has texture without a fixed buzz.
+    for suffix in ("", "2", "3"):
+        c = Clip("light-ar" + suffix, .155)
+        pitch = c.rng.uniform(.96, 1.04)
+        c.layer(0, .004, 1.55, noise=.48, attack=.00025)
+        c.layer(.001, .012, 2.6, noise=.18, attack=.0005)
+        c.layer(.001, .021, 1.28, 107 * pitch, 125, attack=.0008)
+        c.layer(.003, .021, 3.2, noise=.075)
+        c.layer(.002, .016, .72, 345 * pitch, 235, attack=.0015)
+        c.layer(.006, .023, .43, 521 * pitch, 160, attack=.002)
+        c.layer(.003, .019, .36, 746 * pitch, 328, attack=.001)
+        c.layer(.009, .028, .26, 672 * pitch, -142, attack=.005)
+        for hz, bandwidth, gain in ((385, 46, .62), (815, 92, .48), (1530, 180, .21)):
+            decay = math.exp(-math.pi * bandwidth / RATE)
+            angle = math.tau * hz * pitch / RATE
+            pole = decay * complex(math.cos(angle), math.sin(angle))
+            drive = gain * math.sqrt(6 * (1 - decay * decay))
+            mode = 0j
+            for i in range(len(c.frames)):
+                t = i / RATE
+                mode = pole * mode + drive * c.rng.uniform(-1, 1)
+                c.frames[i] += mode.imag * min(1., t / .004) * math.exp(-t / .032)
+        c.layer(.024, .032, 1.55, noise=.044, attack=.007)
         c.save(directory)
 
     # Overlap short, rising sweeps so a cancelled charge dies away quickly.

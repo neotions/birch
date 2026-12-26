@@ -14,8 +14,19 @@ layout(set=3,binding=0) uniform Filter {
 
 vec3 seed(ivec2 pixel) {
     vec3 c = texelFetch(image, min(pixel, textureSize(image, 0) - 1), 0).rgb;
-    if (settings.y > 0.0)
-        c *= smoothstep(0.69, 0.89, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+    if (settings.y > 0.0) {
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        if (settings.z > 0.5) {
+            float hi = max(c.r, max(c.g, c.b));
+            float lo = min(c.r, min(c.g, c.b));
+            float sat = hi > 0.0001 ? (hi - lo) / hi : 0.0;
+            float gate = max(smoothstep(0.92, 0.99, luma),
+                             smoothstep(0.85, 0.98, hi) * smoothstep(0.45, 0.75, sat));
+            c *= gate;
+        } else {
+            c *= smoothstep(0.69, 0.89, luma);
+        }
+    }
     return c;
 }
 
@@ -96,7 +107,9 @@ void main() {
                      tap(vec2(0, d.y)) + tap(vec2(0, -d.y));
         vec3 diagonal = tap(d) + tap(-d) + tap(vec2(d.x, -d.y)) + tap(vec2(-d.x, d.y));
         // The center tap keeps an isolated bright pixel from forming a dark ring.
-        outColor = vec4((4.0 * tap(vec2(0)) + 2.0 * axial + diagonal) / 16.0, 1.0);
+        // Optional settings.z > 0 scales mip energy during progressive tent upsampling.
+        float gain = settings.z > 0.0 ? settings.z : 1.0;
+        outColor = vec4(gain * (4.0 * tap(vec2(0)) + 2.0 * axial + diagonal) / 16.0, 1.0);
     } else if (op == 2) {
         float soft = settings.y;
 #ifdef BIRCH_FILTER_DEPTH

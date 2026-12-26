@@ -15,6 +15,14 @@ struct DrawVertex {
 // from UI/sky, whose modes branch before world shading.
 inline constexpr Vec3 kEmissiveWorldNormal{0.F,0.F,-2.F};
 
+// Encodes a unit world-space normal for opt-in lit projected foreground geometry.
+// Length 0.5 stays distinct from unlit overlays ({0,0,1}, length 1.0) and
+// foreground text atlas glyphs (normal.z < -1.5).
+inline Vec3 encode_foreground_normal(Vec3 worldNormal) noexcept {
+    const auto n = normalized(worldNormal);
+    return lengthSquared(n) > 0.F ? n * .5F : Vec3{0.F, .5F, 0.F};
+}
+
 // Transport encoding used only by the column worker and packed terrain uploader.
 inline Vec3 encode_voxel_face(Vec3 normal, unsigned layer, float occlusionFactor) noexcept {
     return layer ? normal * (2.F + static_cast<float>(layer) + occlusionFactor * .5F) : normal;

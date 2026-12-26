@@ -17,8 +17,8 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.details = menu.bindings.prompts.details;
     labels.bob = menu.bindings.prompts.bob;
     labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y", "LS"};
-    labels.slots = {"RB",    "Up",    "Right", "Down",  "Left", "RS",
-                    "RS x2", "RS x3", "RS x4", "RS x5", "RS x6", "RS x7", "RS x8", "RS x9"};
+    labels.slots = {"RB",    "Up",    "Right", "Down",  "Left",  "RS",    "RS x2", "RS x3",
+                    "RS x4", "RS x5", "RS x6", "RS x7", "RS x8", "RS x9", "RS x10"};
     labels.deploy = "Back";
     labels.left = "LS";
     labels.right = "LS";

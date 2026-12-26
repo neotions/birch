@@ -229,6 +229,145 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
                 renderer.graphics_status().depthDraws == 0,
             "reset avoids optional passes with cached attachments");
 
+    // Stage 1 capabilities: bounded dynamic point-light array + soft cap,
+    // emissive fog resistance, lit projected foreground, and chroma-aware SDR bloom.
+    {
+        DrawList s1Scene, s1Ui, s1Fg;
+        CameraView s1Cam{{0, 0, 0}, {0, 0, 1}, 90.F, 300.F, 1.F};
+        s1Cam.atmosphere = sample_atmosphere(22.F, 1.F);
+        // Dark walls on left and right at z = 6 m.
+        const auto add_wall = [&](float x0, float x1, float y0, float y1, float z, Color c,
+                                  Vec3 n = {0, 0, -1}) {
+            const std::array<Vec3, 4> corners{{{x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}}};
+            for (int idx : {0, 1, 2, 0, 2, 3})
+                s1Scene.vertices.push_back({corners[std::size_t(idx)], n, c});
+        };
+        add_wall(-6.F, -1.F, -3.F, 3.F, 6.F, {.30F, .30F, .32F, 1.F});
+        add_wall(1.F, 6.F, -3.F, 3.F, 6.F, {.30F, .30F, .32F, 1.F});
+        // Distant saturated red emissive quad at z = 180 m (affected by fog).
+        add_wall(-15.F, 15.F, 20.F, 50.F, 180.F, {1.F, .25F, .05F, 1.F}, kEmissiveWorldNormal);
+        // Near saturated red emissive patch and bright desaturated concrete patch for bloom test.
+        add_wall(-0.8F, -0.3F, -0.4F, 0.4F, 4.F, {1.F, .25F, .05F, 1.F}, kEmissiveWorldNormal);
+        add_wall(0.3F, 0.8F, -0.4F, 0.4F, 4.F, {.82F, .82F, .82F, 1.F}, kEmissiveWorldNormal);
+        // Foreground: lit face (encoded world normal) + unlit overlay ({0,0,1}).
+        const auto add_fg_rect = [&](float x, float y, float rw, float rh, Color c, Vec3 n) {
+            const Vec3 p[] = {{x, y, .5F}, {x + rw, y, .5F}, {x + rw, y + rh, .5F}, {x, y + rh, .5F}};
+            for (int idx : {0, 1, 2, 0, 2, 3})
+                s1Fg.vertices.push_back({p[idx], n, c});
+        };
+        add_fg_rect(180.F, 120.F, 32.F, 32.F, {.55F, .55F, .58F, 1.F},
+                    encode_foreground_normal({0, 0, -1}));
+        add_fg_rect(220.F, 120.F, 32.F, 32.F, {.20F, .75F, .35F, 1.F}, {0, 0, 1});
+
+        const auto snap = [&](std::string_view tag) {
+            renderer.draw(s1Cam, s1Scene, s1Ui, {}, {}, s1Fg.vertices);
+            return capture(renderer, out / (std::string(tag) + ".bmp"));
+        };
+        const auto darkRef = snap("stage1-dark");
+        const std::array<PointLight, 2> twoLights{{
+            {{-3.5F, 0.F, 4.5F}, 6.F, {6.F, 3.F, 1.F}},
+            {{3.5F, 0.F, 4.5F}, 6.F, {1.F, 4.F, 8.F}},
+        }};
+        s1Cam.dynamicLights = twoLights;
+        const auto litTwo = snap("stage1-two-lights");
+        require(pixel(litTwo.get(), 55, 96)[0] > pixel(darkRef.get(), 55, 96)[0] + 20,
+                "dynamic light slot 0 illuminates left wall");
+        require(pixel(litTwo.get(), 232, 96)[2] > pixel(darkRef.get(), 232, 96)[2] + 20,
+                "dynamic light slot 1 illuminates right wall simultaneously");
+        // Verify foreground stays bit-for-bit unchanged while foregroundLighting.enabled is false.
+        expect(litTwo.get(), 196, 136, pixel(darkRef.get(), 196, 136),
+               "disabled foregroundLighting leaves encoded foreground unlit", 0);
+        expect(litTwo.get(), 236, 136, pixel(darkRef.get(), 236, 136),
+               "disabled foregroundLighting leaves unlit overlay untouched", 0);
+
+        // Soft-cap bounds overlapping intense dynamic lights.
+        const std::array<PointLight, 4> stacked{{
+            {{-3.5F, 0.F, 4.5F}, 8.F, {10.F, 4.F, 1.F}},
+            {{-3.5F, 0.F, 4.5F}, 8.F, {10.F, 4.F, 1.F}},
+            {{-3.5F, 0.F, 4.5F}, 8.F, {10.F, 4.F, 1.F}},
+            {{-3.5F, 0.F, 4.5F}, 8.F, {10.F, 4.F, 1.F}},
+        }};
+        s1Cam.dynamicLights = stacked;
+        s1Cam.graphics.localLightSoftCap = 0.F;
+        const auto uncapped = snap("stage1-uncapped");
+        s1Cam.graphics.localLightSoftCap = 4.F;
+        const auto capped = snap("stage1-capped");
+        require(pixel(capped.get(), 55, 96)[0] < pixel(uncapped.get(), 55, 96)[0],
+                "localLightSoftCap bounds overlapping dynamic light irradiance");
+
+        // Emissive fog resistance preserves distant emissive color.
+        s1Cam.dynamicLights = {};
+        s1Cam.graphics = {};
+        const auto fullFog = snap("stage1-fog-full");
+        s1Cam.graphics.emissiveFogScale = .25F;
+        const auto resistFog = snap("stage1-fog-resist");
+        require(pixel(resistFog.get(), w / 2, 65)[0] > pixel(fullFog.get(), w / 2, 65)[0] + 25,
+                "emissiveFogScale preserves distant emissive brightness through fog");
+
+        // Opt-in lit projected foreground reacts to local dynamic lights while unlit overlays do not.
+        s1Cam.graphics = {};
+        s1Cam.foregroundLighting = {true, {0.F, 0.F, .5F}, .18F, 1.F, .65F};
+        const auto fgDark = snap("stage1-fg-dark");
+        const PointLight muzzle{{0.F, 0.F, 0.F}, 4.F, {8.F, 4.F, 1.5F}};
+        s1Cam.dynamicLights = {&muzzle, 1};
+        const auto fgLit = snap("stage1-fg-lit");
+        require(pixel(fgLit.get(), 196, 136)[0] > pixel(fgDark.get(), 196, 136)[0] + 25,
+                "lit projected foreground brightens under nearby dynamic light");
+        expect(fgLit.get(), 236, 136, pixel(darkRef.get(), 236, 136),
+               "unlit foreground overlay ignores foregroundLighting", 0);
+
+        // Chroma-aware SDR bloom blooms saturated red emissive while suppressing 0.82 grey.
+        if (capabilities.filtersSupported) {
+            s1Cam.dynamicLights = {};
+            s1Cam.foregroundLighting = {};
+            s1Cam.graphics = {};
+            s1Cam.graphics.bloom = 1.F;
+            s1Cam.graphics.bloomMode = BloomMode::legacyLuma;
+            const auto legacyBloom = snap("stage1-bloom-legacy");
+            s1Cam.graphics.bloomMode = BloomMode::chromaAwareSdr;
+            const auto chromaBloom = snap("stage1-bloom-chroma");
+            // Neighbor of saturated red patch (left of center) blooms more under chromaAwareSdr.
+            require(pixel(chromaBloom.get(), 116, 96)[0] > pixel(legacyBloom.get(), 116, 96)[0] + 8,
+                    "chromaAwareSdr blooms saturated red emissive");
+            // Neighbor of 0.82 grey patch (right of center) blooms less under chromaAwareSdr.
+            require(pixel(chromaBloom.get(), 171, 96)[0] < pixel(legacyBloom.get(), 171, 96)[0] - 4,
+                    "chromaAwareSdr suppresses desaturated 0.82 grey");
+
+            // Stage 2A: Emission MRT + 4-mip progressive pyramid blooms true emissives
+            // cleanly with wide multi-scale falloff while rejecting non-emissive bright surfaces.
+            DrawList mrtScene;
+            const auto add_mrt_quad = [&](float x0, float x1, float y0, float y1, float z, Color c,
+                                          Vec3 n) {
+                const std::array<Vec3, 4> corners{
+                    {{x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}}};
+                for (int idx : {0, 1, 2, 0, 2, 3})
+                    mrtScene.vertices.push_back({corners[std::size_t(idx)], n, c});
+            };
+            // Dark backdrop, left saturated blue emissive, right bright non-emissive white quad.
+            add_mrt_quad(-10.F, 10.F, -10.F, 10.F, 10.F, {.02F, .02F, .03F, 1.F}, {0, 0, -1});
+            add_mrt_quad(-1.2F, -0.7F, -0.4F, 0.4F, 4.F, {.15F, .45F, 1.F, 1.F},
+                         kEmissiveWorldNormal);
+            add_mrt_quad(0.7F, 1.2F, -0.4F, 0.4F, 4.F, {1.F, 1.F, 1.F, 1.F}, {0, 0, -1});
+            CameraView mrtCam{{0, 0, 0}, {0, 0, 1}, 90.F, 300.F, 0.F};
+            mrtCam.graphics.bloom = 0.F;
+            renderer.draw(mrtCam, mrtScene, s1Ui);
+            const auto mrtBase = capture(renderer, out / "stage2a-mrt-base.bmp");
+            mrtCam.graphics.bloom = 1.F;
+            mrtCam.graphics.bloomMode = BloomMode::emissionMrt;
+            renderer.draw(mrtCam, mrtScene, s1Ui);
+            const auto mrtBloom = capture(renderer, out / "stage2a-mrt-bloom.bmp");
+            require(renderer.graphics_status().active.bloomMode == BloomMode::emissionMrt &&
+                        renderer.graphics_status().filterPasses == 8,
+                    "emissionMrt uses the 4-mip progressive bloom pyramid (8 filter passes)");
+            // Wide blue glow reaches 16 pixels outside the blue emissive quad.
+            require(pixel(mrtBloom.get(), 80, 96)[2] > pixel(mrtBase.get(), 80, 96)[2] + 10,
+                    "emissionMrt produces a wide multi-mip halo around saturated blue emissives");
+            // Bright non-emissive white quad on the right does not bloom into its dark neighbor.
+            expect(mrtBloom.get(), 208, 96, pixel(mrtBase.get(), 208, 96),
+                   "emissionMrt rejects bright non-emissive surfaces completely", 1);
+        }
+    }
+
     if (capabilities.shadowsSupported) {
         camera = {{0, 2, -6}, {0, 1, 0}, 60.F, 120.F, 0.F};
         camera.atmosphere = sample_atmosphere(8.F, 1.F);

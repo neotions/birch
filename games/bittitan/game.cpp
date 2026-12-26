@@ -349,6 +349,7 @@ std::string_view weapon_name(WeaponId id) {
         pilotGrenade.name,
         "XM64 Compact",
         "Model 2097",
+        "F-303B",
     };
     const auto index = static_cast<size_t>(id);
     return index < names.size() ? names[index] : std::string_view{};
@@ -368,7 +369,7 @@ const PilotGun &pilot_gun(int slot) {
           PilotSight::reflex,
           1.25F,
           {.031F, .82F, .131F, .072F}},
-         {{"SMG", ray, ice, 4, 25.F, 0, WeaponId::smg},
+         {{"SMG", ray, gold, 4, 25.F, 0, WeaponId::smg},
           38,
           57,
           11,
@@ -480,7 +481,20 @@ const PilotGun &pilot_gun(int slot) {
           PilotSight::irons,
           1.12F,
           {.096F, .87F, .208F, .128F},
-          true}}};
+          true},
+         // Bullpup 3-round burst railgun: 900 RPM inside the burst (4 ticks), 16-tick cycle pause.
+         {{"F-303B", ray, {.16F, .84F, 1.F, 1.F}, 4, 34.F, 0, WeaponId::f303b},
+          30,
+          84,
+          18,
+          .98F,
+          PilotSight::reflex,
+          1.35F,
+          {.024F, .81F, .122F, .056F},
+          true,
+          100,
+          3,
+          16}}};
     return rack.at(slot);
 }
 
@@ -505,6 +519,7 @@ std::span<const DamageBand> pilot_damage_bands(WeaponId id) noexcept {
     // The loadout compares whole shots. Only pellets that connect contribute at impact.
     static constexpr DamageBand buckshot[]{
         {8, 108}, {15, 84}, {22, 60}, {scatterRange, 36}, {end, 0}};
+    static constexpr DamageBand burstRail[]{{45, 34}, {end, 25}};
     switch (id) {
     case WeaponId::pistol:
         return pistol;
@@ -526,6 +541,8 @@ std::span<const DamageBand> pilot_damage_bands(WeaponId id) noexcept {
         return compact;
     case WeaponId::model2097:
         return buckshot;
+    case WeaponId::f303b:
+        return burstRail;
     default:
         return {};
     }
@@ -574,9 +591,10 @@ void Game::set_arena(Arena &next) {
 void Game::restart(Chassis chassis) {
     if (gauntlet_)
         chassis = Chassis::pilot;
-    const Vec3 spawn = gauntlet_        ? course::spawn
-                       : firing_range() ? Vec3{0.F, .12F, 4.F}
-                                        : Arena::player_spawn();
+    const Vec3 spawn = gauntlet_ ? course::spawn
+                       : firing_range()
+                           ? (chassis == Chassis::pilot ? campus::arrival : campus::pad)
+                           : Arena::player_spawn();
     entities_ = birch::EntityRegistry(open_airspace() ? 4096 : 96);
     if (arena_->layout() == Arena::Layout::title)
         return;
@@ -1112,6 +1130,13 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
     const float effective =
         disabled ? before : before - (slot.player.armor + slot.player.ares.overshield);
     player_.hits.confirm(tick_, *result, effective);
+    if (firing_range())
+        for (auto &target : rangeTargets_)
+            if (target.actor == static_cast<std::uint64_t>(slot.player.actor)) {
+                activeLane_ = target.lane;
+                target.flash = 14;
+                break;
+            }
     sounds_.hit = true;
     if (domination() && slot.player.chassis == Chassis::goliath) {
         slot.player.lastAttacker = source;
@@ -1563,6 +1588,8 @@ void Game::reload() {
     }
     if (player_.reloadTicks == 0 && player_.ammo < magazine()) {
         player_.reloadTicks = reload_duration();
+        player_.burstRemaining = 0;
+        player_.queuedRailTick = -1;
         sounds_.reload = true;
     }
 }
@@ -1731,6 +1758,12 @@ void Game::fire(unsigned slot) {
     if (slot == 0) {
         if (!player_.infinite_belt())
             --player_.ammo;
+        if (pilotGun && pilotGun->burst > 1) {
+            if (player_.burstRemaining > 0)
+                --player_.burstRemaining;
+            else
+                player_.burstRemaining = player_.ammo % pilotGun->burst;
+        }
         player_.muzzleFlash = std::max(2, std::min(6, weapon.cooldownTicks - 1));
         sounds_.primary = true;
     } else
@@ -1871,9 +1904,9 @@ void Game::fire(unsigned slot) {
 
         constexpr std::array<float, pilotSlots> widths{.040F, .029F, .102F, .058F, .064F,
                                                        0.F,   0.F,   .069F, 0.F,   .026F,
-                                                       .034F, 0.F,   .031F, .022F};
+                                                       .034F, 0.F,   .031F, .022F, .046F};
         constexpr std::array<int, pilotSlots> persistence{4, 3, 10, 5, 6, 0, 0,
-                                                          6, 0, 3,  4, 0, 3, 3};
+                                                          6, 0, 3,  4, 0, 3, 3, 5};
         const bool sunbolt = player_.chassis == Chassis::aircraft;
         tracers_.push_back({start, start + direction * range, weapon.color,
                             onFoot ? persistence[player_.selected] : (slot ? 8 : 5),
@@ -1932,7 +1965,7 @@ void Game::fire(unsigned slot) {
                                                        : .000012F;
         if (weapon.kind == longbow)
             round.speed = 55.F;
-        if (weapon.id == WeaponId::dmr) {
+        if (weapon.id == WeaponId::dmr || weapon.id == WeaponId::f303b) {
             round.speed = 72.F;
             round.drag = round.drop = 0.F;
             round.span = Tracer::instantRange;
@@ -3289,6 +3322,10 @@ void Game::move_player(const Input &input) {
                        : g.arena_->eden()
                            ? std::max(std::abs(to.x), std::abs(to.z)) < eden::groundLimit - radius
                            : g.arena_->inside(to, radius);
+            // Ground travel stays on the campus slab. The flight volume extends past it.
+            if (g.firing_range())
+                return std::abs(to.x) < 124.F - radius && to.z > -163.F + radius &&
+                       to.z < 50.F - radius;
             if (g.gauntlet_)
                 return std::abs(to.x - course::origin) < 52.F && to.z < course::deck.front().z &&
                        to.z > course::deck.back().z;
@@ -3400,6 +3437,11 @@ void Game::step(const Input &input) {
     ++tick_;
     const Vec3 previousFeet = player_.feet;
     age_effects();
+    if (firing_range()) {
+        if (input.interact && !rangeHeld_ && player_.chassis == Chassis::pilot)
+            range_interact();
+        rangeHeld_ = input.interact;
+    }
     advance_player(input);
     finish_combat();
     if (gauntlet_)
@@ -3415,6 +3457,7 @@ void Player::select_pilot_weapon(int weapon) {
     if (chassis != Chassis::pilot || weapon < 0 || weapon >= pilotSlots || weapon == selected)
         return;
     queuedRailTick = -1;
+    burstRemaining = 0;
     clips[selected] = ammo;
     previousWeapon = selected;
     muzzleFlash = 0;
@@ -3543,6 +3586,8 @@ void Game::perform_attacks(const Input &input) {
         if (smokeRound && effects_.size() + fieldReservations_ >= FieldEffect::capacity)
             return;
         player_.beamCharge = 0;
+        player_.burstRemaining = 0;
+        player_.queuedRailTick = -1;
         if (domination())
             pilotSpawns_.at(player_.actor).fired = true;
         player_.throwTicks = throwDuration;
@@ -3554,13 +3599,17 @@ void Game::perform_attacks(const Input &input) {
     // Accept one slightly early click. The host still fires on the exact cycle,
     // and holding the trigger cannot repeat the shot or bank another click.
     const bool railDmr = gun && gun->shot.id == WeaponId::dmr;
-    if (railDmr && firePressed && !player_.reloadTicks && !player_.equipTicks &&
-        player_.ammo && player_.cooldown[0] > 0 && player_.cooldown[0] <= 5)
+    const bool burstRail = gun && gun->burst > 1;
+    if ((railDmr || burstRail) && firePressed && !player_.reloadTicks && !player_.equipTicks &&
+        !player_.burstRemaining && player_.ammo && player_.cooldown[0] > 0 &&
+        player_.cooldown[0] <= 5)
         player_.queuedRailTick = tick_ + player_.cooldown[0];
-    const bool queuedRail = railDmr && player_.queuedRailTick == tick_;
+    const bool queuedRail = (railDmr || burstRail) && player_.queuedRailTick == tick_;
     const bool semi = gun && gun->semiAuto;
-    const bool continuingBurst = gun && gun->shot.id == WeaponId::gruntServiceRifle &&
-                                 player_.ammo > 0 && player_.ammo < gun->magazine;
+    const bool continuingBurst =
+        (gun && gun->shot.id == WeaponId::gruntServiceRifle && player_.ammo > 0 &&
+         player_.ammo < gun->magazine) ||
+        (burstRail && player_.burstRemaining > 0 && player_.ammo > 0);
     if (!input.fire || player_.equipTicks || player_.reloadTicks ||
         player_.selected != chargeRifleSlot)
         player_.beamCharge = 0;
@@ -3604,7 +3653,7 @@ void Game::perform_attacks(const Input &input) {
         const float scale = onFoot ? 1.F : titanRecoilScale;
         const float impulse = baseImpulse * scale;
         player_.aimKick = std::min(.135F * scale, player_.aimKick + impulse);
-        if (!railDmr)
+        if (!railDmr && !burstRail)
             player_.aimDrift = std::clamp(
                 player_.aimDrift + (++player_.shotIndex % 3 == 0 ? -.22F : .14F) * impulse,
                 -.027F * scale, .027F * scale);
@@ -3769,9 +3818,60 @@ void Game::remove_member(std::uint64_t id) {
 }
 #include "city_combat.inc"
 #include "domination.inc"
+void Game::reset_lane(campus::Lane lane) {
+    for (size_t i = 0; i < rangeTargets_.size(); ++i)
+        if (rangeTargets_[i].lane == lane)
+            spawn_range_target(i);
+}
+
+void Game::deploy(Chassis chassis) {
+    gauntlet_ = false;
+    if (!firing_range() || rangeTargets_.empty()) {
+        restart(chassis);
+        return;
+    }
+    // Retire outgoing fire before refreshing targets. Preserve the other lanes.
+    for (const auto &shot : projectiles_)
+        if (entities_.alive(shot.id))
+            entities_.destroy(shot.id);
+    projectiles_.clear();
+    if (entities_.alive(pilot_))
+        entities_.destroy(pilot_);
+    reset_player(chassis, chassis == Chassis::pilot ? campus::arrival : campus::pad);
+    phase_ = Phase::active;
+    reset_lane(activeLane_);
+}
+
+void Game::range_interact() {
+    const auto nearControl = [&](Vec3 pos) {
+        return lengthSquared(player_.feet - pos) < 2.1F * 2.1F;
+    };
+    for (const auto &bay : campus::bays)
+        if (nearControl(bay.console())) {
+            deploy(bay.chassis);
+            return;
+        }
+    for (const auto &station : campus::stations) {
+        const bool motion =
+            station.lane == campus::Lane::traverse && player_.feet.x > station.x + .8F;
+        if (!nearControl(station.button(motion)))
+            continue;
+        activeLane_ = station.lane;
+        if (motion)
+            railRunning_ = !railRunning_;
+        else
+            reset_lane(activeLane_);
+        return;
+    }
+}
+
+static float rail_position(Vec3 home, int tick) {
+    return -48.F + 10.F * std::sin(tick * (2.F * std::numbers::pi_v<float> / 600.F) + home.z);
+}
+
 void Game::spawn_range_target(size_t index) {
     auto &spec = rangeTargets_[index];
-    spec.respawn = 0;
+    spec.respawn = spec.flash = 0;
     auto &slot = squad_[spec.actor];
     if (entities_.alive(slot.entity))
         entities_.destroy(slot.entity);
@@ -3781,6 +3881,8 @@ void Game::spawn_range_target(size_t index) {
     p.chassis = spec.chassis;
     p.callsign = spec.callsign;
     p.feet = spec.feet;
+    if (spec.lane == campus::Lane::traverse)
+        p.feet.x = rail_position(spec.feet, railTick_);
     p.yaw = p.hullYaw = spec.yaw;
     p.armor = spec.maxHealth;
     if (spec.chassis != Chassis::pilot)
@@ -3804,6 +3906,10 @@ void Game::populate_range() {
     squad_.clear();
     allies_.clear();
     rangeTargets_.clear();
+    activeLane_ = campus::Lane::none;
+    rangeHeld_ = false;
+    railRunning_ = true;
+    railTick_ = 0;
     constexpr float facingLine = std::numbers::pi_v<float>;
     std::uint64_t nextId = 200; // Keep range dummies outside Domination actor slots.
     // Distance-lane Pilot (100 HP) and Grunt (80 HP) targets every 20 m from z = 0.
@@ -3837,17 +3943,35 @@ void Game::populate_range() {
     }};
     for (const auto &spot : titans)
         rangeTargets_.push_back({nextId++, spot.chassis, spot.feet, spot.yaw,
-                                 frame(spot.chassis).armor, frame(spot.chassis).name, 0});
+                                 frame(spot.chassis).armor, frame(spot.chassis).name, 0,
+                                 campus::Lane::heavy});
+    for (int i = 0; i < 3; ++i)
+        rangeTargets_.push_back({nextId++,
+                                 Chassis::pilot,
+                                 {-48.F, .12F, -30.F - 35.F * i},
+                                 facingLine,
+                                 100.F,
+                                 "Rail",
+                                 0,
+                                 campus::Lane::traverse});
     for (size_t i = 0; i < rangeTargets_.size(); ++i)
         spawn_range_target(i);
 }
 
 void Game::step_firing_range() {
+    if (railRunning_)
+        railTick_ = (railTick_ + 1) % 600;
     allies_.clear();
     for (size_t i = 0; i < rangeTargets_.size(); ++i) {
         auto &spec = rangeTargets_[i];
         auto &slot = squad_[spec.actor];
         auto &p = slot.player;
+        spec.flash = decay(spec.flash);
+        if (spec.lane == campus::Lane::traverse) {
+            spec.feet.x = rail_position(spec.feet, railTick_);
+            p.feet.x = spec.feet.x;
+            entities_.setPosition(slot.entity, p.feet);
+        }
         p.damageFlash = decay(p.damageFlash);
         p.breakFlash = decay(p.breakFlash);
         if (p.armor <= 0.F) {

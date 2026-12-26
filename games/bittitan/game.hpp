@@ -37,6 +37,37 @@ enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx, ares,
 inline constexpr std::array deploymentOrder{Chassis::light,    Chassis::lynx,    Chassis::medium,
                                             Chassis::ion,      Chassis::heavy,   Chassis::ares,
                                             Chassis::aircraft, Chassis::goliath, Chassis::pilot};
+namespace campus {
+inline constexpr Vec3 arrival{0, .12F, 46}, pad{29, .12F, 6}, exhibit{10, .65F, 33};
+enum class Lane { none, fixed, traverse, heavy };
+struct Station {
+    Lane lane;
+    float x;
+    Vec3 button(bool motion) const {
+        return {x + (motion ? 1.6F : 0.F), 0, 3};
+    }
+};
+inline constexpr std::array<Station, 3> stations{
+    {{Lane::fixed, -24}, {Lane::traverse, -41}, {Lane::heavy, 6}}};
+struct Bay {
+    Chassis chassis;
+    float x;
+    Vec3 stand() const {
+        return {x, 0, chassis == Chassis::light ? 10.F : 28.F};
+    }
+    Vec3 console() const {
+        return {x, 0, chassis == Chassis::light ? 14.F : 19.F};
+    }
+};
+inline constexpr std::array<Bay, 8> bays{{{Chassis::light, 17},
+                                          {Chassis::lynx, 35},
+                                          {Chassis::medium, 44},
+                                          {Chassis::ion, 53},
+                                          {Chassis::heavy, 62},
+                                          {Chassis::ares, 71},
+                                          {Chassis::aircraft, 84},
+                                          {Chassis::goliath, 107}}};
+} // namespace campus
 constexpr int weight_class(Chassis c) {
     for (int i = 0; i < 8; ++i)
         if (deploymentOrder[i] == c)
@@ -172,6 +203,7 @@ enum class WeaponId : std::uint8_t {
     frag,
     xm64Compact,
     model2097,
+    f303b,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -199,14 +231,20 @@ struct PilotGun {
     PilotRecoil recoil;
     bool semiAuto{};
     int fireRatePercent{100};
+    int burst{1}, burstCooldown{};
 
     // Round each shot's time from the start of the magazine to avoid accumulating
     // timing error when the interval is a fractional number of simulation ticks.
     int shot_tick(int index) const {
+        if (burst > 1)
+            return (index / burst) * ((burst - 1) * shot.cooldownTicks + burstCooldown) +
+                   (index % burst) * shot.cooldownTicks;
         return (index * shot.cooldownTicks * 100 + fireRatePercent / 2) / fireRatePercent;
     }
     int cooldown_after(int ammoRemaining) const {
         const int fired = magazine - ammoRemaining;
+        if (burst > 1)
+            return fired > 0 && fired % burst == 0 ? burstCooldown : shot.cooldownTicks;
         return shot_tick(fired) - shot_tick(fired - 1);
     }
 };
@@ -223,8 +261,8 @@ struct DamageBand {
 std::span<const DamageBand> pilot_damage_bands(WeaponId id) noexcept;
 [[nodiscard]] float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept;
 inline constexpr int railDmrSlot = 4, heavyARSlot = 7, chargeRifleSlot = 8, pistolSlot = 9, lightARSlot = 10,
-                     sideWinderSlot = 11, xm64Slot = 12, model2097Slot = 13;
-inline constexpr int pilotSlots = model2097Slot + 1;
+                     sideWinderSlot = 11, xm64Slot = 12, model2097Slot = 13, f303bSlot = 14;
+inline constexpr int pilotSlots = f303bSlot + 1;
 inline constexpr int scatterPellets = 12;
 static_assert(pilotSlots <= 16); // Domination packs each loadout slot into four bits.
 inline constexpr int chargeTicks = 60;
@@ -519,7 +557,7 @@ struct Player {
     int defeatTicks{}; // Solo freezes the mission clock while the last damage arcs fade.
     void record_damage(Vec3 toward, int tick);
     bool firstPerson{true}, airborne{}, triggerHeld{};
-    int queuedRailTick{-1};
+    int queuedRailTick{-1}, burstRemaining{};
     int selected{}, previousWeapon{}, equipTicks{};
     std::array<int, pilotSlots> clips{};
     int beamCharge{};
@@ -762,10 +800,24 @@ class Game {
     float pilot_heading(int id, Vec3 feet) const;
     std::optional<Vec3> drop_site(Chassis type, const Player &pilot) const;
     explicit Game(Arena &arena, Chassis chassis = Chassis::medium);
-    void deploy(Chassis chassis) {
-        gauntlet_ = false;
-        restart(chassis);
+    struct RangeTarget {
+        std::uint64_t actor{};
+        Chassis chassis{Chassis::pilot};
+        Vec3 feet{};
+        float yaw{}, maxHealth{};
+        std::string_view callsign;
+        int respawn{};
+        campus::Lane lane{campus::Lane::fixed};
+        int flash{};
+    };
+    void deploy(Chassis chassis);
+    std::span<const RangeTarget> targets() const {
+        return rangeTargets_;
     }
+    campus::Lane active_lane() const {
+        return activeLane_;
+    }
+    bool rail_running() const { return railRunning_; }
     void start_gauntlet() {
         gauntlet_ = true;
         restart(Chassis::pilot);
@@ -1097,14 +1149,11 @@ class Game {
         Vec3 home;
         int tick;
     };
-    struct RangeTarget {
-        std::uint64_t actor{};
-        Chassis chassis{Chassis::pilot};
-        Vec3 feet{};
-        float yaw{}, maxHealth{};
-        std::string_view callsign;
-        int respawn{};
-    };
+    campus::Lane activeLane_{};
+    bool railRunning_{true}, rangeHeld_{};
+    int railTick_{};
+    void reset_lane(campus::Lane lane);
+    void range_interact();
     std::vector<RangeTarget> rangeTargets_;
     std::vector<Reinforcement> reinforcements_;
     std::vector<Defender> defenders_;

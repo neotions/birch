@@ -907,6 +907,81 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
 // Reuse the same vertices, caster ranges and map time for both exposures.
 void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
+    const auto *diagFlag = SDL_getenv("BITTITAN_LIGHTING_DIAG");
+    if (diagFlag && std::string_view(diagFlag) == "1") {
+        const auto read_patch_stats = [](const std::filesystem::path &bmp, int cx, int cy,
+                                         int half) {
+            using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+            Surface s(SDL_LoadBMP(birch::path_to_utf8(bmp).c_str()), SDL_DestroySurface);
+            require(bool(s), "Failed to load diagnostic BMP: " + bmp.string());
+            double rSum = 0, gSum = 0, bSum = 0, maxLuma = 0;
+            int peakR = 0, peakG = 0, peakB = 0, count = 0;
+            const int x0 = std::clamp(cx - half, 0, s->w - 1),
+                      x1 = std::clamp(cx + half, 0, s->w - 1);
+            const int y0 = std::clamp(cy - half, 0, s->h - 1),
+                      y1 = std::clamp(cy + half, 0, s->h - 1);
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    Uint8 r{}, g{}, b{}, a{};
+                    SDL_ReadSurfacePixel(s.get(), x, y, &r, &g, &b, &a);
+                    rSum += r;
+                    gSum += g;
+                    bSum += b;
+                    peakR = std::max(peakR, int(r));
+                    peakG = std::max(peakG, int(g));
+                    peakB = std::max(peakB, int(b));
+                    const double luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                    maxLuma = std::max(maxLuma, luma);
+                    ++count;
+                }
+            }
+            const double inv = count > 0 ? 1.0 / double(count) : 1.0;
+            return std::array<double, 7>{rSum * inv, gSum * inv, bSum * inv, double(peakR),
+                                         double(peakG), double(peakB), maxLuma};
+        };
+        Arena arena(Arena::Layout::downtown);
+        upload_arena(renderer, arena);
+        const auto center = DominationMatch::flag(2);
+        const birch::CameraView nightCam{center + Vec3{16, 2.2F, 3.7F}, center + Vec3{-2, 3.5F, -1},
+                                         68.F, 1350.F};
+        const auto capture_regime = [&](const std::string &label, HarborTime time, bool ultra,
+                                        bool withForeground, bool stripBloom) {
+            Game game(arena);
+            game.start_match();
+            game.harborTime = time;
+            auto cam = nightCam;
+            birch::DrawList scene, alpha, ui, foreground;
+            const auto casters = draw_game(game, cam, scene, alpha, ui, foreground,
+                                           renderer.width(), renderer.height());
+            auto settings = defaults().settings;
+            settings.enhancedLighting = ultra;
+            apply_lighting(cam, game, settings);
+            if (stripBloom)
+                cam.graphics.bloom = 0.F;
+            present(renderer, game, cam, scene, alpha, {},
+                    withForeground ? foreground : birch::DrawList{}, false, casters);
+            const auto path = out / (label + ".bmp");
+            renderer.capture(path);
+            const auto skyStats = read_patch_stats(path, renderer.width() / 2, 120, 16);
+            const auto wallStats =
+                read_patch_stats(path, renderer.width() / 2, renderer.height() / 2, 16);
+            const auto fgStats = read_patch_stats(path, int(renderer.width() * 0.74),
+                                                  int(renderer.height() * 0.78), 16);
+            const auto status = renderer.graphics_status();
+            std::cout << "DIAG " << label << " bloom=" << status.active.bloom
+                      << " filterPasses=" << status.filterPasses << " skyMean=("
+                      << int(skyStats[0]) << "," << int(skyStats[1]) << "," << int(skyStats[2])
+                      << ") wallMean=(" << int(wallStats[0]) << "," << int(wallStats[1]) << ","
+                      << int(wallStats[2]) << ") fgMean=(" << int(fgStats[0]) << ","
+                      << int(fgStats[1]) << "," << int(fgStats[2]) << ")\n";
+        };
+        capture_regime("downtown-day-standard", HarborTime::day, false, true, false);
+        capture_regime("downtown-day-ultra", HarborTime::day, true, true, false);
+        capture_regime("downtown-night-standard", HarborTime::night, false, true, false);
+        capture_regime("downtown-night-ultra", HarborTime::night, true, true, false);
+        capture_regime("downtown-night-ultra-nobloom", HarborTime::night, true, true, true);
+        return;
+    }
     const auto *flag = SDL_getenv("BITTITAN_LIGHTING_BATCH");
     const bool profile = flag && std::string_view(flag) == "1";
     const auto pair = [&](Arena::Layout layout, std::string name, birch::CameraView camera) {
@@ -962,8 +1037,11 @@ void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &ou
 // Compare both districts along the same orbit. Timings include submission and
 // any renderer waits, excluding map construction, upload, file I/O and warmup.
 void profile_map(birch::Renderer &renderer, std::string_view name) {
-    require(name == "eden" || name == "downtown", "Choose eden or downtown");
-    Arena arena(name == "eden" ? Arena::Layout::edenRoam : Arena::Layout::roam);
+    require(name == "eden" || name == "downtown" || name == "range",
+            "Choose eden, downtown or range");
+    Arena arena(name == "range"  ? Arena::Layout::range
+                : name == "eden" ? Arena::Layout::edenRoam
+                                 : Arena::Layout::roam);
     upload_arena(renderer, arena);
     Game game(arena);
     birch::DrawList scene, translucent, ui, foreground;
@@ -971,6 +1049,11 @@ void profile_map(birch::Renderer &renderer, std::string_view name) {
     for (int i = -30; i < int(ms.size()); ++i) {
         const float a = i * 6.2831853F / float(ms.size());
         birch::CameraView camera{{220 * std::sin(a), 148, 220 * std::cos(a)}, {0, 20, 0}, 68, 1350};
+        if (arena.range()) {
+            const float z = 46.F - 43.F * std::clamp(float(i) / 239.F, 0.F, 1.F);
+            camera = {{0, 1.65F, z}, {0, 1.65F, z - 1}, 73, 520};
+            game.step({});
+        }
         const auto start = SDL_GetTicksNS();
         scene.vertices.clear();
         translucent.vertices.clear();
@@ -1016,7 +1099,20 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
     shot(Layout::eden, "map-eden", {-237, 63, 59}, {0, 12, -3}, 54);
     shot(Layout::downtown, "map-downtown", {-217, 190, -258}, {16, 55, 12}, 62);
     shot(Layout::mountain, "map-basin", {-67, 106, 148}, {8, 32, -93}, 62);
-    shot(Layout::range, "map-range", {-17, 3, -7}, {0, 3, -36}, 60);
+    {
+        Arena range(Layout::range);
+        upload_arena(renderer, range);
+        Game pilot(range, Chassis::pilot);
+        views.render(pilot, "map-range", false, pilot.camera());
+        views.render(pilot, "range-gallery", false,
+                     birch::CameraView{{-15, 5.6F, 19}, {2, 2, -20}, 70, 520});
+        views.render(pilot, "range-hangar", false,
+                     birch::CameraView{{30, 2, 17}, {45, 3, 28}, 70, 520});
+        views.render(pilot, "range-lab", false,
+                     birch::CameraView{{-21, 1.7F, 18}, {-34, 1.7F, 23}, 68, 520});
+        views.render(pilot, "range-line", false,
+                     birch::CameraView{{-17, 3, -7}, {0, 3, -36}, 60, 520});
+    }
     shot(Layout::training, "map-gauntlet", course::point(-42, 41, -240), course::point(4, 6, -350),
          63);
 }
@@ -1452,6 +1548,44 @@ void capture_run(birch::Renderer &renderer, Arena &arena, const std::filesystem:
         }
     }
     capture.render(game, "gauntlet-start");
+    game.step({.fire = true});
+    require(game.sounds().primary, "missing gauntlet muzzle flash shot");
+    capture.render(game, "gauntlet-muzzle");
+    for (int slot : {1, lightARSlot, 2, railDmrSlot}) {
+        game.start_gauntlet();
+        game.step({.weapon = slot});
+        for (int i = 0; i < 45; ++i)
+            game.step({});
+        require(game.player().selected == slot && !game.player().equipTicks, "capture equip");
+        if (slot == 1 || slot == lightARSlot) {
+            game.step({.fire = true});
+            require(game.sounds().primary, "capture carbine shot");
+            capture.render(game, slot == 1 ? "smg-muzzle" : "light-ar-muzzle");
+            if (slot == lightARSlot) {
+                for (int i = 0; i < 30; ++i)
+                    game.step({.focus = true});
+                require(game.player().pilot_ads() == 1.F, "capture light AR aim");
+                capture.render(game, "light-ar-aim");
+            }
+        } else {
+            const std::string name = slot == 2 ? "sniper" : "rail-dmr";
+            capture.render(game, name + "-hip");
+            if (slot == railDmrSlot) {
+                game.step({.fire = true});
+                require(game.sounds().primary, "capture rail shot");
+                capture.render(game, "rail-dmr-muzzle");
+            }
+            for (int i = 0; i < 30; ++i)
+                game.step({.focus = true});
+            require(game.player().pilot_ads() == 1.F, "capture rifle aim");
+            capture.render(game, name + "-aim");
+            if (slot == railDmrSlot) {
+                game.step({.focus = true, .fire = true});
+                require(game.sounds().primary, "capture aimed rail shot");
+                capture.render(game, "rail-dmr-aim-fire");
+            }
+        }
+    }
 }
 #if defined(_WIN32) || defined(__linux__)
 // Replay actual client inputs through a loopback host at simulation speed.

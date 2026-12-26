@@ -238,7 +238,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             if (!rangeGame)
                 rangeGame = std::make_unique<Game>(*rangeArena, Chassis::pilot);
             else
-                rangeGame->deploy(Chassis::pilot);
+                rangeGame->restart(Chassis::pilot);
             apply_view_settings(*rangeGame, sound, prefs.current);
             inRange = true;
             sound.new_run();
