@@ -17,6 +17,7 @@ void profile_map(birch::Renderer &renderer, std::string_view name);
 void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_heavenfall(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out);
+void capture_olympus(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_eden(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_streets(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out);

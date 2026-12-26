@@ -260,7 +260,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.skipCam = true;
         return;
     } else if (code == SDL_SCANCODE_TAB) {
-        if (game.gauntlet())
+        if (game.gauntlet() || game.mission().olympus())
             return;
         menu.preview = -1;
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);

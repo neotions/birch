@@ -113,7 +113,7 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     expect(menu.at_start(), "time back to title");
-    click(StartMenu::rows[7].top + 12);
+    click(StartMenu::rows[8].top + 12);
     expect(menu.page == Screen::settings, "title settings");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
@@ -131,6 +131,17 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     expect(menu.at_start(), "Escape launched a hidden mission");
+    click(StartMenu::rows[7].top + 12);
+    expect(menu.startOlympus && !keys.paused(), "title Olympus Demo");
+    menu.startOlympus = false;
+    menu.inOlympus = true;
+    menu.open(Screen::pause);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.at_start(), "Olympus Demo return to title");
+    menu.inOlympus = false;
     menu.open(Screen::play);
     menu.open(Screen::pause);
     tap(SDL_SCANCODE_RETURN);

@@ -35,9 +35,11 @@ inline void subtract_face(std::vector<FaceRect> &pieces, FaceRect cut) {
 }
 // Index zero keeps the painted markings and indicator colors. Other IDs match the
 // order of the game-owned opaque tiles installed in the stock renderer.
-inline constexpr std::array<float, 7> tileLuma{1.F, .60F, .36F, .50F, .59F, .46F, .46F};
-inline constexpr std::array<const char *, 6> tileNames{"concrete.png", "paint.png", "steel.png",
-                                                       "floor.png",    "oxide.png", "petrol.png"};
+inline constexpr std::array<float, 9> tileLuma{1.F, .60F, .36F, .50F, .59F, .46F, .46F, .51F, .30F};
+inline constexpr std::array<const char *, 8> tileNames{
+    "concrete.png", "paint.png", "steel.png", "floor.png",
+    "oxide.png", "petrol.png", "regolith.png", "basalt.png"};
+inline constexpr unsigned regolithTile = 7, basaltTile = 8;
 inline void emit_surfaces(birch::DrawList &mesh, const std::vector<SurfaceBox> &boxes,
                           bool fine = true) {
     const auto vals = [](birch::Vec3 v) { return std::array{v.x, v.y, v.z}; };

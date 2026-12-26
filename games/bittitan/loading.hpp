@@ -50,7 +50,7 @@ class Loading {
         const auto total = arena->geometry().vertices.size();
         const auto upload = [&](size_t submitted) {
             service(map, "Uploading terrain", poll,
-                    arena->basin() && total ? std::optional{float(submitted) / float(total)}
+                    (arena->basin() || arena->olympus()) && total ? std::optional{float(submitted) / float(total)}
                                             : std::nullopt);
         };
         upload(0);

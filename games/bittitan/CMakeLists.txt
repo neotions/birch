@@ -93,7 +93,7 @@ foreach(shader IN LISTS BIRCH_SHADERS)
   list(APPEND bittitan_shaders "${copy}")
 endforeach()
 set(bittitan_tiles)
-foreach(tile concrete paint steel floor oxide petrol map-eden map-downtown map-basin map-range map-gauntlet map-heavenfall map-fissure
+foreach(tile concrete paint steel floor oxide petrol regolith basalt map-eden map-downtown map-basin map-range map-gauntlet map-heavenfall map-fissure
              map-downtown-day map-eden-night)
   set(copy "${bittitan_assets}/${tile}.png")
   add_custom_command(OUTPUT "${copy}" COMMAND ${CMAKE_COMMAND} -E make_directory "${bittitan_assets}"

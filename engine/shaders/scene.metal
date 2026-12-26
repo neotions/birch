@@ -82,6 +82,7 @@ struct Atmosphere {
     float4 haze, surfaceParams, roof[16];
     float4 surfaceStyle, graphicsEffects;
     float4 lightingExt, foregroundAnchor, foregroundParams;
+    float4 limb, bank, drift, scatterLow, scatterHigh;
     float4x4 shadowVP;
 };
 

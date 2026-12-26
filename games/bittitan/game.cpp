@@ -26,6 +26,8 @@ constexpr float reach = 140.F;
 constexpr float launchGravity = 29.F;
 constexpr unsigned fieldContact = 0xEDE;
 float gravity_scale(const Arena &arena, Vec3 feet) {
+    if (arena.olympus())
+        return .8F;
     if (arena.heavenfall() && feet.z > 47.F)
         return .65F;
     return arena.eden() ? eden::gravity(feet) : 1.F;
@@ -582,6 +584,7 @@ Game::Game(Arena &arena, Chassis chassis) : arena_(&arena) {
 void Game::set_arena(Arena &next) {
     // Destroy every motor bound to the previous PhysicsWorld before rebinding.
     motor_.reset();
+    hoists_.reset();
     squad_.clear();
     passengers_ = {};
     coopPilots_.clear();
@@ -589,9 +592,16 @@ void Game::set_arena(Arena &next) {
 }
 
 void Game::restart(Chassis chassis) {
-    if (gauntlet_)
+    if (arena_->olympus()) {
+        if (!hoists_)
+            hoists_ = std::make_unique<std::array<olympus::Hoist, 2>>();
+        for (int i = 0; i < 2; ++i)
+            (*hoists_)[i].sync(arena_->physics(), olympus::Car(0, i));
+    }
+    if (gauntlet_ || arena_->olympus())
         chassis = Chassis::pilot;
-    const Vec3 spawn = gauntlet_ ? course::spawn
+    const Vec3 spawn = arena_->olympus() ? Arena::olympus_spawn()
+                       : gauntlet_ ? course::spawn
                        : firing_range()
                            ? (chassis == Chassis::pilot ? campus::arrival : campus::pad)
                            : Arena::player_spawn();
@@ -707,6 +717,10 @@ void Game::reset_player(Chassis chassis, Vec3 spawn) {
     }
     player_.firstPerson = !is_aircraft(chassis);
     player_.pitch = chassis == Chassis::pilot ? .018F : -.115F;
+    if (arena_->olympus()) {
+        player_.yaw = player_.hullYaw = Arena::olympusYaw;
+        player_.pitch = Arena::olympusPitch;
+    }
     for (int i = 0; i < pilotSlots; ++i)
         player_.clips[i] = pilot_gun(i).magazine;
     player_.gait.advance(player_.feet, 0, spec.height, {}, chassis == Chassis::heavy);
@@ -773,7 +787,7 @@ birch::CameraView Game::camera(const Input &pending) const {
     const auto &spec = frame(player_.chassis);
     flight::LookAngles aim{player_.yaw, player_.pitch};
     // Preview only the input that has not yet been consumed by the fixed step.
-    if ((basin() || is_aircraft(player_.chassis)) && player_.armor > 0 &&
+    if ((basin() || arena_->olympus() || is_aircraft(player_.chassis)) && player_.armor > 0 &&
         (pending.yawDelta != 0 || pending.pitchDelta != 0))
         aim = flight::predict_look(player_, pending.yawDelta, pending.pitchDelta,
                                    !basin() || pending.freeLook);
@@ -3297,7 +3311,66 @@ bool Game::ride_fissure_transport() {
     return true;
 }
 
+bool Game::ride_olympus_hoist() {
+    auto &p = player_;
+    // Carry out of the old position before raising a floor, and lower it
+    // before sweeping a passenger down. Otherwise the floor blocks its own rider.
+    bool carried = false;
+    for (int i = 0; i < 2; ++i) {
+        auto &lift = (*hoists_)[i];
+        const olympus::Car previous(tick_ - 1, i), car(tick_, i);
+        const bool rising = car.deck.y > previous.deck.y;
+        if (!p.ridingLift && car.time >= olympus::dwell) {
+            const auto delta = p.feet - previous.deck;
+            const bool plate = car.time < olympus::dwell + olympus::transfer &&
+                               std::abs(delta.x) <= 5 && delta.z >= 8 && delta.z <= 16;
+            const bool aboard =
+                std::abs(delta.x) < olympus::halfWidth && std::abs(delta.z) <= olympus::halfLength;
+            const bool standing = motor_->grounded() && std::abs(delta.y) < .3F;
+            const bool overtaken = rising && delta.y >= 0 && p.feet.y <= car.deck.y;
+            if ((standing && (plate || aboard)) || (aboard && overtaken)) {
+                p.ridingLift = true;
+                p.liftCar = i;
+                p.liftOffset = {std::clamp(delta.x, -6.4F, 6.4F), .08F,
+                                plate ? delta.z : std::clamp(delta.z, -6.7F, 6.7F)};
+                p.traversal = {};
+                p.hook.active = 0;
+            }
+        }
+        if (!rising)
+            lift.sync(arena_->physics(), car);
+        if (p.ridingLift && p.liftCar == i) {
+            const int remain = (olympus::leg - car.time) % olympus::leg;
+            auto offset = p.liftOffset;
+            // A plate rider transfers across the sill. A walk-on rider stays
+            // inside the cage during both transfers and is free at the stop.
+            if (offset.z >= olympus::halfLength) {
+                offset.z *= 1.F - std::clamp(float(std::min(remain, olympus::travel - remain)) /
+                                                 olympus::transfer,
+                                             0.F, 1.F);
+            }
+            carried = motor_->carry_to(car.deck + offset);
+            if (!carried || !remain) {
+                p.ridingLift = false;
+                p.liftCar = -1;
+            }
+        }
+        if (rising)
+            lift.sync(arena_->physics(), car);
+    }
+    if (!carried)
+        return false;
+    p.feet = motor_->position();
+    p.velocity = {};
+    p.airborne = false;
+    p.hullYaw = p.yaw;
+    entities_.setPosition(pilot_, p.feet);
+    return true;
+}
+
 void Game::move_player(const Input &input) {
+    if (arena_->olympus() && ride_olympus_hoist())
+        return;
     if (arena_->fissure() && !is_aircraft(player_.chassis) && ride_fissure_transport())
         return;
     if (arena_->downtown() && player_.chassis == Chassis::pilot && ride_lift())
@@ -3317,6 +3390,8 @@ void Game::move_player(const Input &input) {
                                           city_layout::Lift::in_shaft(to.x, to.z, radius)) ||
                                          city_layout::hq::in_shaft(to.x, to.y, to.z, radius)))
                 return false;
+            if (g.arena_->olympus())
+                return g.arena_->inside(to, radius);
             if (g.basin())
                 return g.arena_->fissure() ? fissure::in_bounds(to, radius, false)
                        : g.arena_->eden()
@@ -3444,6 +3519,10 @@ void Game::step(const Input &input) {
     }
     advance_player(input);
     finish_combat();
+    if (arena_->olympus() && player_.feet.y < -80.F) {
+        entities_.destroy(pilot_);
+        reset_player(Chassis::pilot, Arena::olympus_spawn());
+    }
     if (gauntlet_)
         time_course(previousFeet);
     else if (player_.armor <= 0.F)
@@ -3477,7 +3556,7 @@ void Game::advance_player(const Input &input) {
     if (player_.chassis != Chassis::pilot)
         recharge(pilot_, player_.shields, player_.armor, maximum, is_aircraft(player_.chassis),
                  frame(player_.chassis).shield);
-    else if (basin() && !DominationMatch::grunt(player_.actor)) {
+    else if ((basin() || arena_->olympus()) && !DominationMatch::grunt(player_.actor)) {
         if (player_.shields.delay)
             --player_.shields.delay;
         else if (player_.armor < maximum)

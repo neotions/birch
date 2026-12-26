@@ -68,6 +68,8 @@ void map_pair(DrawList &ui, const MenuSheet &sheet) {
 }
 
 std::string_view current_location(const Game &game) {
+    if (game.mission().olympus())
+        return "Olympus Demo";
     if (game.mission().roam())
         return game.mission().eden() ? "New Eden" : "Downtown";
     if (game.firing_range())
@@ -292,7 +294,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     const auto name = online ? (downtown ? match.mode_name() : "City Roam"sv) : "Paused"sv;
     const auto action = [&](int i) {
         if (!online)
-            return pauseRows[i].label;
+            return solo_rows()[i].label;
         if (i == 2 && downtown)
             return "Edit loadout"sv;
         if (downtown && i == 3)

@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Olympus · The missing car | Bit Titans</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--paper:#fff0d4;--teal:#88e9e0;--gold:#ffbe61;--line:#3b484e;--panel:#111c22}
+body{margin:0;background:#0a1217;color:var(--paper);font:16px/1.45 "Segoe UI",Arial,sans-serif}
+main{max-width:1420px;margin:auto;padding:22px 3vw 36px}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-top:3px solid var(--gold);padding:16px 0 19px}
+header p{max-width:480px;color:#d4d9d7}
+h1,h2,h3,p,figure{margin:0}h1{font:900 clamp(31px,3.7vw,53px)/1.12 Arial;letter-spacing:-.045em}
+small,nav,a,output,label,button,footer{font:600 12px/1.45 Consolas,monospace;letter-spacing:.055em;color:var(--gold);text-transform:uppercase}
+a{text-underline-offset:4px}nav{justify-content:flex-start;gap:17px}header small{display:block;margin-bottom:3px}
+article{display:grid;grid-template-columns:minmax(0,2fr) minmax(340px,1fr);border:1px solid var(--line);background:var(--panel)}
+figure{align-self:center;min-width:0}svg{display:block;width:100%;font-family:Consolas,monospace}
+svg text{fill:#fcebd2;stroke:#18242a;stroke-width:4;paint-order:stroke;stroke-linejoin:round;font:bold 13px Consolas,monospace;letter-spacing:1px}
+svg .flag{font:bold 17px Arial;fill:#152329;stroke:none;letter-spacing:0}
+svg .loc{font:bold 18px "Segoe UI",sans-serif;letter-spacing:0}
+svg .dim{font:12px Consolas,monospace;letter-spacing:.5px}
+aside{padding:16px 22px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
+#tabs{display:grid;gap:6px;margin-top:9px}
+button{color:#c2ccce;background:#18262d;border:1px solid #3e5158;cursor:pointer;text-align:left;font-size:13px;letter-spacing:0;padding:10px 12px;border-radius:3px}
+button:hover{border-color:var(--teal)}button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+button span{float:right}button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#162129}
+#info{min-height:106px}#info p,#note{color:#c4cfd1;font-size:15px;margin-top:6px}
+h2{font-size:23px;letter-spacing:-.02em}
+h3{font-size:19px}
+output{font-size:16px;color:var(--teal);letter-spacing:0}
+.slider{border-top:1px solid var(--line);padding-top:14px}
+input[type=range]{width:100%;cursor:pointer;accent-color:var(--teal);margin:13px 0 5px}
+#phase{accent-color:var(--gold)}#clock{color:var(--gold)}
+.ends{font:12px Consolas,monospace;color:#c6cacf}
+#readout{color:var(--teal);font-size:14px;margin-top:7px}
+#bands{display:flex;gap:9px;margin-top:10px}
+#bands div{flex:1;background:#223139;padding:6px 8px 9px;border-radius:2px;font:14px Consolas,monospace}
+#bands i{display:block;background:var(--gold);height:4px;margin-top:7px}
+figcaption{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font:12px/1.5 Consolas,monospace;color:#c3cacc;padding:9px 16px;background:#0d161c}
+strong{color:var(--paper)}
+section{display:grid;grid-template-columns:repeat(3,1fr);gap:25px;padding:21px 0}
+section p{margin-top:5px;color:#bec9cb;font-size:15px}
+footer{border-top:1px solid var(--line);padding-top:15px;color:#a2b1b9;letter-spacing:0;text-transform:none}
+@media(max-width:940px){article,section{display:block}aside{border:0;border-top:1px solid var(--line)}section div{margin-bottom:16px}header p{max-width:100%}#info{min-height:0}}
+@media(max-width:520px){main{padding:12px 2vw}aside{padding:14px}.dim{display:none}}
+</style>
+<main>
+<header>
+<div><small>Olympus &nbsp; / &nbsp; Domination study 03 &nbsp; · &nbsp; Mars</small><h1>THE MISSING CAR</h1></div>
+<p>When the crew set the emergency brake, a tank carrier stopped halfway into its side tunnel. From the tanker you can see orange lamps around an empty rectangle. That's the fast way down.</p>
+</header>
+<article>
+<figure>
+<svg id="board" viewBox="0 0 860 704" role="img" aria-label="Cutaway of the proposed dock, brake house and railhead. Compare two pilot drops and a protected freight ascent.">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#16202b"/><stop offset=".45" stop-color="#593637"/><stop offset="1" stop-color="#b26444"/></linearGradient>
+ <linearGradient id="dust" x2="0" y2="1"><stop stop-color="#ffb161" stop-opacity=".03"/><stop offset=".27" stop-color="#f79851" stop-opacity=".3"/><stop offset="1" stop-color="#b55d37" stop-opacity=".68"/></linearGradient>
+ <pattern id="grid" patternUnits="userSpaceOnUse" width="55" height="55"><path d="M55 0H0V55" stroke="#eef3e8" stroke-opacity=".045" fill="none"/></pattern>
+ <pattern id="strata" patternUnits="userSpaceOnUse" width="90" height="48" patternTransform="rotate(6)"><path d="M0 12H90M0 22H90M0 27H90" stroke="#ff9664" stroke-opacity=".14" stroke-width="3"/><path d="M0 4H90M0 31H90" stroke="#231c28" stroke-opacity=".31" stroke-width="5"/></pattern>
+ <marker id="arrow" viewBox="0 0 10 10" markerWidth="3" markerHeight="3" refX="8" refY="5" orient="auto"><path d="M0 0L10 5 0 10Z" fill="#92fff0"/></marker>
+</defs>
+<rect width="860" height="704" fill="url(#sky)"/>
+<path d="M0 71L120 83 192 70 353 122 549 101 649 108 739 69 860 85V704H0Z" fill="#653b33"/>
+<path d="M0 96L151 125 232 114 220 203 186 215 185 282 151 285 146 375 65 399 48 501 0 530Z" fill="#392a30"/>
+<path d="M860 94L765 121 729 185 712 267 647 284 630 374 601 387 589 468 552 481 518 598 446 704H860Z" fill="#372830"/>
+<path d="M0 75L192 73 410 129 620 115 765 84 860 85V704H0Z" fill="url(#strata)"/>
+<rect width="860" height="704" fill="url(#grid)"/>
+<g id="works"></g>
+<rect id="fog" width="860" height="710" fill="url(#dust)"/>
+<g id="route"></g>
+<g id="labels"></g>
+</svg>
+<figcaption><span><strong>Section B → E → C</strong> &nbsp; · &nbsp; Looking inland from the gorge</span><span>Concept geometry &nbsp; / &nbsp; vertical scale compressed</span></figcaption>
+</figure>
+<aside>
+<div>
+<small>Choose a route</small>
+<div id="tabs" role="group" aria-label="Select route">
+<button aria-pressed="false">Pilot · Brake House <span>B → E</span></button>
+<button aria-pressed="true">Pilot · Through to rail <span>B → C</span></button>
+<button aria-pressed="false">Titan · Freight ascent <span>C → B</span></button>
+</div>
+</div>
+<div id="info" aria-live="polite"></div>
+<div class="slider" id="speedBox">
+<div class="row"><label for="speed">Speed off the lip</label><output id="pace"></output></div>
+<input id="speed" type="range" min="6.85" max="10.72" step=".01" value="10.72">
+<div class="row ends"><span>Run</span><span>Full sprint</span></div>
+</div>
+<div class="slider">
+<div class="row"><label for="travel">Time in transit</label><output id="elapsed"></output></div>
+<input id="travel" type="range" min="0" max="6.5" value="4.6" step=".01">
+<div class="row ends"><span id="start"></span><span id="finish"></span></div>
+<p id="readout"></p>
+</div>
+<div class="slider">
+<div class="row"><label for="phase">Storm at departure</label><output id="clock"></output></div>
+<input id="phase" type="range" min="0" max="125" value="32">
+<div class="row ends"><span>0 s</span><span>Peak at 68 s</span><span>126 s</span></div>
+<div id="bands"></div>
+<p id="note"></p>
+</div>
+</aside>
+</article>
+<section>
+<div><small>01 &nbsp; / &nbsp; Earth</small><h3>Leave the train behind.</h3><p>Two pilots hold C. Send a walker up while its partner keeps the opposite hoist in sight. At E the doors open onto a screened bay. Stay aboard to pass the fight and threaten the launch clamps.</p></div>
+<div><small>02 &nbsp; / &nbsp; Mars</small><h3>Make the pilot choose.</h3><p>Leave the clamps on the inner strip to reinforce E. Sprint off the outer strip to bypass the defenders and steal the train. A solid cargo wall keeps the landing out of sight of C. Listen for boots on the empty wagon.</p></div>
+<div><small>03 &nbsp; / &nbsp; Counterplay</small><h3>Make camping cost a flag.</h3><p>The hoists are 136 m apart. Each landing splits behind a blast wall. A team sitting on both exits gives up bodies in the ring. Two pilots there can cancel the capture pressure of one occupied walker.</p></div>
+</section>
+<footer><span>Planning estimates only. Falls assume a steady horizontal speed with no jump or grapple. Storm values describe local immersion.</span><nav><a href="olympus-incline.html">All five flags ↗</a><a href="olympus.html">First layout ↗</a></nav></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const project=([x,y,z])=>[450+2.9*(x-96)+1.12*(z+40),139+.77*(1050-y)-.64*(z+40)+.24*(x-96)];
+const pts=a=>a.map(p=>project(p).map(v=>v.toFixed(1)).join(',')).join(' ');
+const line=(a,c,w=2,d='')=>'<polyline fill="none" stroke="'+c+'" stroke-width="'+w+'" points="'+pts(a)+'" '+d+'/>';
+const face=(a,c)=>'<polygon fill="'+c+'" stroke="#16242b" stroke-width=".85" points="'+pts(a)+'"/>';
+const label=(x,y,t,cl='',anchor='start')=>'<text x="'+x+'" y="'+y+'" class="'+cl+'" text-anchor="'+anchor+'">'+t+'</text>';
+const steel=['#7e9091','#394b51','#223038'],white=['#fff1ce','#d6c9aa','#887c6b'],dark=['#3c4a4d','#222e34','#152128'],paint=['#ffbc60','#d57035','#87412b'],blue=['#61a6ac','#2f6a72','#1c4048'];
+function box(x,y,z,w,h,d,p=steel){
+ const corners=Y=>[[x-w/2,Y,z-d/2],[x+w/2,Y,z-d/2],[x+w/2,Y,z+d/2],[x-w/2,Y,z+d/2]];
+ const [a,b,c,f]=corners(y),[A,B,C,F]=corners(y-h);
+ return face([a,A,B,b],p[1])+face([b,B,C,c],p[2])+face([a,b,c,f],p[0]);
+}
+let g='';
+const add=(...args)=>g+=box(...args);
+const rail=(x,z1,y1,z2,y2)=>{
+ for(const dx of [-7,7]){
+ const span=[[x+dx,y1,z1],[x+dx,y2,z2]];
+ g+=line(span,'#131e26',8)+line(span,'#a88668',2);
+ }
+ const at=(dx,t)=>[x+dx,y1+(y2-y1)*t,z1+(z2-z1)*t];
+ for(let i=0;i<7;i++){
+  const s=i/7,e=(i+1)/7;
+  g+=line([at(-7,s),at(7,s),at(-7,e)],'#293035',3);
+ }
+ g+=line([at(0,0),at(0,1)],'#f0b775',1.4);
+};
+for(const x of [28,164]){
+ rail(x,-34,1050,-96,804);
+ rail(x,-96,804,-190,560);
+}
+function walkway(a,b,w){
+ const dx=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(dx,dz);
+ const move=(p,side,dy=0)=>[p[0]+side*w*dz/len/2,p[1]+dy,p[2]-side*w*dx/len/2];
+ for(const s of [-1,1])g+=face([move(a,s),move(b,s),move(b,s,-9),move(a,s,-9)],dark[1]);
+ g+=face([move(a,-1),move(a,1),move(b,1),move(b,-1)],steel[0]);
+ for(const s of [-1,1])g+=line([move(a,.86*s),move(b,.86*s)],'#ffca70',1.8);
+ g+=line([a,b],'#3a5057',1.5,'stroke-dasharray="7 4"');
+}
+for(const [y,z,port] of [[560,-144,-190],[804,-60,-96],[1050,-24,-34]]){
+ for(const x of [28,164]){
+  walkway([x,y,port],[96,y,z],18);
+  add(x,y,port,24,10,24);
+  add(x,y+12,port+8,22,12,4,dark);
+  add(x,y+13,port+8,10,1,4,white);
+  for(const dx of [-9,9]){
+   add(x+dx,y+12,port-9,3,12,3,paint);
+   add(x+dx,y+14,port-9,1.8,2,2,white);
+  }
+ }
+ add(96,y,z,53,13,35);
+ add(96,y-3,z-17.5,50,5,1,paint);
+ for(const side of [-1,1])add(96+side*19,y+12,z+10,9,12,9,blue);
+}
+// Railhead. Stagger wagons to split the path from the catch deck to the ring.
+add(132,560,-120,28,9,40);
+add(125,560,-144,38,8,16);
+for(const x of [73,99,125]){
+ add(x,562,-155,24,2,9,dark);
+ add(x,574,-155,22,12,8,x===99?paint:white);
+ for(let k=-9;k<=9;k+=3)add(x+k,573,-159.1,.55,10,.4,steel);
+}
+add(119,568,-136,4,8,23,blue);
+add(140,566,-130,4,6,12,paint);
+for(const x of [123,141])g+=line([[x,561,-103],[x,561,-124]],'#ffdf94',2.4,'stroke-dasharray="5 3"');
+// E. Leave a real rectangular aperture through the loading floor.
+add(129,804,-80,46,8,16);
+g+=face([[124,794,-88],[140,794,-88],[140,794,-106],[124,794,-106]],'#151a21');
+add(115,804,-97,18,8,18);
+add(146,804,-97,12,8,18);
+add(129,804,-110,46,8,8);
+g+=line([[124,805,-88],[140,805,-88],[140,805,-106],[124,805,-106],[124,805,-88]],'#ffad43',3.6);
+for(const x of [124,140])for(const z of [-88,-106])add(x,807,z,1.6,2,2,white);
+for(const x of [68,83]){
+ add(x,813,-63,13,9,18,steel);
+ for(const offset of [-4,0,4])add(x+offset,822,-63,2,9,14,paint);
+}
+// B. The service forks are staggered beside the suspended tanker.
+add(125,1050,-36,34,7,24);
+for(const x of [114,132])g+=line([[x,1051,-22],[x,1051,-48]],x===114?'#fff9db':'#ffbb41',4);
+for(const x of [78,102]){
+ add(x,1125,-49,7,82,8,paint);
+ for(let i=0;i<5;i++)add(x,1057+i*14,-49,8,4,9,dark);
+ add(x,1129,-49,4,4,5,white);
+}
+add(90,1107,-49,32,8,6,paint);
+add(87,1042,-64,12,13,12,dark);
+add(87,1032,-64,15,5,15,steel);
+add(87,1048,-64,14,13,14,dark);
+add(87,1058,-64,20,10,19,blue);
+add(87,1090,-64,21,32,20,white);
+add(87,1101,-64,21,11,20,paint);
+add(87,1124,-64,21,23,20,white);
+for(let i=0;i<5;i++)add(87,1128+i*4,-64,18-i*3,4,18-i*3,white);
+add(87,1118,-74,12,5,1,dark);
+for(const x of [75,99])add(x,1063,-60,5,22,14,steel);
+add(88,1091,-75,26,4,3,steel);
+$('#works').innerHTML=g;
+const flag=(x,y,id,name,h)=>'<circle cx="'+x+'" cy="'+y+'" r="14" fill="#ffcb77" stroke="#152128" stroke-width="2"/>'+label(x,y+6,id,'flag','middle')+label(x+23,y+5,name,'loc')+label(x+23,y+23,h+' m','dim');
+$('#labels').innerHTML=label(27,34,'OLYMPUS  /  OUTBOARD WORKS')+label(27,54,'Freight elevation · proposal','dim')+
+ '<path d="M392 100L343 79H280" stroke="#d6b68c" stroke-width="1.5" fill="none"/>'+label(275,82,'SECOND SHIFT','dim','end')+
+ flag(628,65,'B','Launch Cradle',1050)+flag(615,308,'E','Brake House',804)+flag(562,607,'C','Railhead',560)+
+ label(207,282,'WEST HOIST','dim','end')+label(740,241,'EAST HOIST','dim','middle')+
+ '<path d="M509 387L556 449H577" stroke="#ffcb77" stroke-width="1.6" fill="none"/>'+label(586,451,'EMPTY BAY')+label(586,470,'16 × 18 m','dim')+
+ label(33,683,'EARTH  /  WEST','dim')+label(827,683,'MARS  /  EAST','dim','end');
+
+const gravity=29*.8;
+let speed=10.72;
+const mid=Math.sqrt(2*246/gravity),bottom=Math.sqrt(2*490/gravity);
+const descriptions=[
+ ['Catch the inner deck','Leave the strip nearest the tanker. You land beside the opening on E. Cross the winch floor to reach the ring. A defender at the drum can hear you land.',mid],
+ ['Thread the empty bay','Move 18 metres along the lip before you sprint. Keep the same speed. Pass through the amber frame to reach the open wagon at C. A slower approach lands you at E.',bottom],
+ ['Ride past the fight','Board the west car at C. It stops for three seconds behind the winding drum at E. Stay inside for B or take either screened exit. The clock starts when the car leaves.',19]
+];
+const decks=[['B',1050,-24],['E',804,-60],['C',560,-144]];
+const ramp=n=>{const x=Math.max(0,Math.min(n,1));return x*x*(3-2*x)};
+const lerp=(a,b,t)=>a+(b-a)*t;
+let mode=1;
+function point(t,i){
+ if(i<2)return [i===0?114:132,1050-gravity*t*t/2,-48-speed*t];
+ const up=ramp(t/8),top=ramp((t-11)/8);
+ return [28,560+244*up+246*top,-190+94*up+62*top];
+}
+function show(){
+ const duration=durationFor(mode),s=+$('#travel').value;
+ const t=mode<2&&Math.abs(s-mid)<.005?mid:Math.min(s,duration);
+ const pos=point(t,mode),[px,py]=project(pos);
+ const phase=(+$('#phase').value+t)%126;
+ const lift=ramp((phase-14)/52)*(1-ramp((phase-79)/39));
+ const height=z=>544+906*lift+26*Math.sin(phase*.53)-(.022+.18*lift*(1-lift))*z;
+ const immersion=(y,z)=>Math.round(100*ramp((height(z)-y-1.65+54)/308));
+ const trace=(i,stop)=>Array.from({length:65},(_,j)=>point(j*stop/64,i));
+ let art='';
+ for(let i=0;i<3;i++){
+  const active=i===mode;
+  art+=line(trace(i,durationFor(i)),active?'#c8fff3':'#ffeabd',active?2.8:1.8,'stroke-dasharray="6 5" opacity="'+(active?1:.49)+'"');
+ }
+ art+=line(trace(mode,t),'#10292b',7)+line(trace(mode,t),'#92fff0',3.6);
+ if(mode===2)art+=box(pos[0],pos[1]+5,pos[2],16,7,16,blue);
+ art+='<circle cx="'+px+'" cy="'+py+'" r="11" fill="#8ef8e9" fill-opacity=".32" stroke="#9ffff1"/><circle cx="'+px+'" cy="'+py+'" r="5" fill="#d2fff6" stroke="#142b2c" stroke-width="2"/>';
+ $('#route').innerHTML=art;
+ $('#fog').setAttribute('y',Math.max(-350,project([96,height(-80),-80])[1]-85));
+ $('#elapsed').textContent=t.toFixed(1)+' s';
+ $('#clock').textContent=$('#phase').value+' s';
+ $('#readout').textContent=Math.round(pos[1])+' m elevation · '+(mode===2?(t>=duration-.01?'At B':t<8?'Climbing to E':t<=11?'Holding at E':'Climbing to B'):Math.round(speed*t)+' m out from lip');
+ $('#bands').innerHTML=decks.map(([id,y,z])=>{const n=immersion(y,z);return '<div>'+id+' '+n+'%<i style="width:'+n+'%"></i></div>'}).join('');
+ $('#note').textContent='At '+phase.toFixed(1)+' s in the storm cycle, local immersion along this route is '+immersion(pos[1],pos[2])+'%. The bars show conditions on each flag deck.';
+}
+function durationFor(i){
+ return i===1 && speed*mid<=40 ? mid : descriptions[i][2];
+}
+function select(i){
+ mode=i;
+ const [title,desc]=descriptions[i],duration=durationFor(i);
+ $('#speedBox').hidden=i===2;
+ const short=i===1&&duration===mid;
+ const clearance=speed*mid-40;
+ $('#pace').textContent=speed.toFixed(2)+' m/s';
+ const warning=Math.abs(clearance)<1?'Less than a metre from the edge. Treat this as a risky landing until we test the pilot capsule.':'';
+ const heading=short?'Caught on the loading floor':title;
+ const detail=i===1&&warning?warning:short?'The pilot falls short of the opening by '+(-clearance).toFixed(1)+' m. You land at E, where the winch crew left a way around the machinery.':desc;
+ document.querySelectorAll('#tabs button').forEach((b,k)=>b.setAttribute('aria-pressed',i===k));
+ $('#info').innerHTML='<h2>'+heading+'</h2><p>'+detail+'</p>';
+ $('#travel').max=Math.ceil(duration*100)/100;
+ $('#travel').value=i===2?9.5:Math.round(mid*100)/100;
+ $('#start').textContent=i===2?'C · Railhead':'B · Launch Cradle';
+ $('#finish').textContent=['E · Brake House','C · Railhead','B · Launch Cradle'][short?0:i]+' · '+duration.toFixed(1)+' s';
+ show();
+}
+document.querySelectorAll('#tabs button').forEach((b,i)=>b.onclick=()=>select(i));
+$('#speed').oninput=()=>{speed=+$('#speed').value;select(mode)};
+$('#travel').oninput=show;
+$('#phase').oninput=show;
+select(1);
+</script>
+</html>

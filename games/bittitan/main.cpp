@@ -22,6 +22,7 @@ int main(int argc, char **argv) {
     std::filesystem::path database;
     try {
         const std::string_view option = argc > 1 ? argv[1] : "";
+        const bool olympusDemo = argc == 2 && option == "--olympus-demo";
         const bool courseCheck = argc == 3 && option == "--gauntlet-check";
         const bool courseFilm = argc == 3 && option == "--record-gauntlet";
         const bool menus =
@@ -102,11 +103,11 @@ int main(int argc, char **argv) {
                           option == "--lighting-diag" || domViews || bakeMaps ||
                           option == "--street-views" || option == "--heavenfall-views" ||
                           option == "--fissure-views" || option == "--eden-views" ||
-                          option == "--map-profile");
+                          option == "--map-profile" || option == "--olympus-views");
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
-        if (argc != 1 && !capture && !check && invite.empty()) {
+        if (argc != 1 && !capture && !check && !olympusDemo && invite.empty()) {
             std::cerr << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | "
                          "--playtest-small DIR | --domination-controls-check [DIR] | "
                          "--menu-check DIR | --menu-check-small DIR | --capture "
@@ -114,10 +115,10 @@ int main(int argc, char **argv) {
                          "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
                          "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
                          "| --fissure-check | --fissure-views DIR | --heavenfall-check | --heavenfall-views DIR | --map-backdrops DIR | "
-                         "--map-profile eden|downtown|range | --lighting-views DIR | --eden-views DIR | --city-views "
+                         "--map-profile eden|downtown|range|olympus | --lighting-views DIR | --eden-views DIR | --city-views "
                          "DIR | --basin-check "
                          "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
-                         "--audio-check | --engine-version]\n";
+                         "--olympus-demo | --olympus-views DIR | --audio-check | --engine-version]\n";
             return 2;
         }
         if ((capture || check) &&
@@ -156,6 +157,10 @@ int main(int argc, char **argv) {
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+        if (cityViews && option == "--olympus-views") {
+            capture_olympus(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if (cityViews && option == "--lighting-views") {
             capture_lighting(renderer, birch::path_from_utf8(argv[2]));
             return 0;
@@ -248,7 +253,7 @@ int main(int argc, char **argv) {
             CourseRecord highScore(database.empty()
                                        ? database
                                        : database.parent_path() / "course-kilnworks-01.sqlite");
-            play(renderer, arena, assets, prefs, highScore, invite);
+            play(renderer, arena, assets, prefs, highScore, invite, olympusDemo);
         }
         return 0;
     } catch (const std::exception &error) {

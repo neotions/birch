@@ -11,7 +11,8 @@ layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 outEmission;
 #endif
 #ifndef BIRCH_WEBGL
-layout(set=2,binding=0) uniform sampler2D uiAtlas;
+// Projected passes bind glyphs, high-altitude sky and world bind cloud coverage.
+layout(set=2,binding=0) uniform sampler2D coverage;
 layout(set=2,binding=1) uniform sampler2DArray voxelTiles;
 layout(location=5) flat in int vVoxelLayer;
 #endif
@@ -35,6 +36,7 @@ layout(set=3,binding=0) uniform Atmosphere {
     vec4 haze, surfaceParams, roof[16];
     vec4 surfaceStyle, graphicsEffects;
     vec4 lightingExt, foregroundAnchor, foregroundParams;
+    vec4 limb, bank, drift, scatterLow, scatterHigh;
 #ifdef BIRCH_SUN_SHADOWS
     mat4 shadowVP;
 #endif
@@ -117,6 +119,111 @@ float broadNoise(vec2 p) {
     return mix(mix(lattice(cell), lattice(cell + vec2(1, 0)), f.x),
                mix(lattice(cell + vec2(0, 1)), lattice(cell + vec2(1, 1)), f.x), f.y);
 }
+
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+// The apparent limb is a cone of constant depression around the vertical.
+// Sampling it in ray space preserves curvature under pitch, roll and zoom.
+vec3 highSky(vec3 d) {
+    float altitude = (d.y + limb.x) / limb.y;
+    float solar = max(dot(d, atSun.xyz), 0.0);
+    vec3 rim = sqrt(atHorizon.rgb) * (0.78 + 0.5 * pow(solar, 6.0));
+    vec3 space = sqrt(atZenith.rgb);
+    vec3 skyLight = mix(space, rim * vec3(0.73, 0.51, 0.7), exp(-max(altitude, 0.0)));
+    skyLight += rim * exp(-abs(altitude) * 4.0) * 0.92;
+    skyLight += vec3(0.55, 0.49, 0.41) * exp(-abs(altitude - 0.035) * 45.0);
+    if (altitude > 0.45) {
+        // Octahedral direction coordinates anchor pinpoints to the sky.
+        vec2 st = d.xz / dot(abs(d), vec3(1.0)) * 630.0;
+        float h = lattice(floor(st));
+        float star = max(0.0, 1.0 - 3.6 * length(fract(st) - 0.5));
+        skyLight += star * smoothstep(0.986, 1.0, h) * limb.z * smoothstep(0.45, 2.1, altitude);
+    }
+    vec3 core = vec3(1.0, 0.85, 0.6);
+    skyLight += atKey.w * (vec3(0.35, 0.16, 0.10) * pow(solar, 23.0)
+                 + core * (0.45 * pow(solar, 270.0) + 0.86 * pow(solar, 2100.0)));
+    skyLight = mix(skyLight, vec3(1.0, 1.0, 0.93), smoothstep(0.99974, 0.99982, solar) * atKey.w);
+    return mix(skyLight, rim, smoothstep(0.0, 0.32, -altitude));
+}
+
+// Soft, wind-advected inversion layer. Trace only the interval in which
+// the view can intersect the rolling surface, bounded by the first solid.
+// bank = mean height, relief, slope along -Z, horizontal feature size.
+// drift.xyz is integrated wind travel, w is the dense local veil.
+float billows(vec2 uv) {
+    // cloud_coverage.hpp bakes the five warped octaves once. Explicit LOD
+    // is needed because neighbouring rays can stop at different depths.
+    return 2.0 * textureLod(coverage, uv / 16.0 + 0.5, 0.0).r;
+}
+vec4 scattering(vec3 eye, vec3 d, float reach) {
+    float sun = max(0.0, dot(d, atSun.xyz));
+    float deep = drift.w;
+    bool skyRay = reach > 1e5;
+    float od = skyRay ? 0.0 : reach * limb.w;
+    float hazeWeight = 1.0 - exp(-od);
+    vec3 horizonGlow = sqrt(atHorizon.rgb) * (0.78 + 0.5 * pow(sun, 6.0));
+    vec3 air = mix(scatterLow.rgb, horizonGlow, 0.35 + 0.65 * smoothstep(500.0, 8200.0, reach));
+    // Let the last silhouettes recede into the same thin shell as the sky.
+    float distanceFade = skyRay ? 0.0 : smoothstep(5600.0, 8100.0, reach);
+    if (distanceFade > 0.0) {
+        air = mix(air, highSky(d), distanceFade);
+        hazeWeight = mix(hazeWeight, 1.0, distanceFade);
+    }
+    float drop = d.y + d.z * bank.z;
+    float alt = eye.y - bank.x + eye.z * bank.z;
+    float span = bank.y;
+    float first = 0.0, last = min(4700.0, reach);
+    // Clip to the two crossings of the curved layer's upper bound.
+    // Rays looking into space miss it entirely, including near the limb.
+    float bend = limb.x / 2600.0;
+    float root = sqrt(max(0.0, drop * drop - 4.0 * bend * (alt - span)));
+    first = max(0.0, (-drop - root) / (2.0 * bend));
+    last = min(last, (-drop + root) / (2.0 * bend));
+    if (drop < -0.0001)
+        last = min(last, max(0.0, (-span-alt) / drop) + 240.0);
+    float weight = 0.0;
+    vec3 dust = vec3(0.0);
+    if (last > first && deep < 0.995) {
+        float stride = (last - first) / 18.0;
+        float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711056,0.00583715))));
+        float dist = first + stride * (0.22 + jitter * 0.56);
+        for (int i = 0; i < 18; ++i, dist += stride) {
+            vec3 p = (eye - drift.xyz + d * dist) / bank.w;
+            vec2 uv = p.xz + p.y * vec2(0.32, -0.55);
+            // The remote deck falls away below the limb as the ground curves.
+            float relief = (alt + drop * dist + dist * dist * bend) / span;
+            float density = (billows(uv) - 0.92) - relief;
+            if (density <= 0.0) continue;
+            // Lit crowns and crevices on the sunward side of each billow.
+            float occlusion = billows(uv + atSun.xz * 0.24) - 0.92 - relief;
+            float scatter = clamp(0.48 + 0.48 * relief - 0.93 * occlusion + 0.2 * sun, 0.0, 1.0);
+            vec3 light = mix(scatterLow.rgb, scatterHigh.rgb, scatter);
+            float opacity = (1.0 - exp(-min(1.0, density) * stride * 0.024))
+                          * (1.0 - smoothstep(0.8, 0.995, deep));
+            float a = opacity * (1.0-weight);
+            dust += a * mix(light, horizonGlow, smoothstep(1300.0, 4900.0, dist));
+            weight += a;
+            if (weight > 0.985) break;
+        }
+    }
+    // Composite front to back. Return unassociated RGB and coverage for
+    // the same fog blend used by lit surfaces and translucent particles.
+    vec3 result = dust + (1.0 - weight) * hazeWeight * air;
+    weight += (1.0 - weight) * hazeWeight;
+    if (deep > 0.0) {
+        vec3 p = (eye - drift.xyz * 0.36 + d * min(36.0, reach)) * vec3(0.047, 0.12, 0.056);
+        float swirl = billows(p.xy + vec2(0.54, 0.36) * p.z);
+        swirl += 0.24 * (billows(3.9 * p.xy + p.z) - 0.95);
+        float veil = 1.0 - exp(-min(reach, 240.0) * max(0.004, 0.012 + 0.038 * swirl) * deep);
+        vec3 tint = mix(scatterLow.rgb, scatterHigh.rgb,
+                        clamp(-0.08 + 0.43 * swirl + 0.25 * sun + 0.17*d.y, 0.0, 1.0));
+        float shaft = 0.5 + 0.5 * sin(dot(drift.xyz, vec3(0.013, 0.18, 0.029)));
+        tint *= mix(1.0, 0.52 + 0.3 * shaft + 0.21 * sun, deep);
+        result = mix(result, tint, veil);
+        weight = mix(weight, 1.0, veil);
+    }
+    return vec4(result / max(weight, 0.0001), weight);
+}
+#endif
 
 vec3 sky(vec3 ray) {
     vec3 d = normalize(ray);
@@ -287,7 +394,7 @@ void main() {
 #endif
 #ifndef BIRCH_WEBGL
     if (vDistance < -2.5) {
-        outColor = vec4(vColor.rgb, vColor.a * texture(uiAtlas, vNormal.xy).r);
+        outColor = vec4(vColor.rgb, vColor.a * texture(coverage, vNormal.xy).r);
 #ifdef BIRCH_EMISSION_MRT
         outEmission = vec4(0.0, 0.0, 0.0, outColor.a);
 #endif
@@ -297,6 +404,13 @@ void main() {
     // Negative distances are the unlit presentation layers, not world geometry.
     if (vDistance < -1.5) {
         outColor = vec4(sceneSky(vNormal), 1.0);
+#if defined(BIRCH_ATMOSPHERE) && !defined(BIRCH_WEBGL)
+        if (limb.x > 0.0) {
+            vec3 dir = normalize(vNormal);
+            vec4 air = scattering(vWorld + vToEye, dir, 1e6);
+            outColor.rgb = mix(highSky(dir), air.rgb, air.a);
+        }
+#endif
 #ifdef BIRCH_EMISSION_MRT
         outEmission = vec4(0.0, 0.0, 0.0, 1.0);
 #endif
@@ -368,6 +482,11 @@ void main() {
 #ifdef BIRCH_ATMOSPHERE
     atmosphericFog = fogColor(normalize(-vToEye), atSun.a);
 #ifndef BIRCH_WEBGL
+    if (limb.x > 0.0) {
+        vec4 air = scattering(vWorld + vToEye, normalize(-vToEye), length(vToEye));
+        atmosphericFog = air.rgb;
+        fog = air.a;
+    }
     bool interior = volumeMin.w > 0.0 && all(greaterThanEqual(vWorld, volumeMin.xyz)) &&
                     all(lessThanEqual(vWorld, volumeMax.xyz));
     float shelter = 1.0;

@@ -105,7 +105,7 @@ function Write-BitTitanArchive([string]$dir,[string[]]$files) {
 }
 $common=@('bittitan_accounts.exe',$settings,'LICENSE','THIRD_PARTY_NOTICES.md','third_party/go/GO-LICENSE.txt','third_party/dependencies.lock.json')
 $common+=@('AtkinsonHyperlegibleNext','feather','Jolt','Lua','lucide','miniaudio','SDL3','sol2','stb_image','yaml-cpp') | ForEach-Object { "third_party/licenses/$_.txt" }
-$assets=@('concrete','floor','oxide','paint','petrol','steel') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
+$assets=@('concrete','floor','oxide','paint','petrol','steel','regolith','basalt') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
 $assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','downtown-day','eden-night') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }
 $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dmr','rocket','vector','orion','sledge','dart','incoming','rupture','armor','stomp','boot','boot2','boot3','tread','tread2','tread3','pulse','reload','confirm','advance','winch','score','lurch','boom',
            'sparrow','rattler','rattler2','rattler3','rundown','hammer','colossus','thunder','longbow','acquire','locked','tracked','urgent','optics','thermal','expire','spinup',

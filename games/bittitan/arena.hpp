@@ -36,7 +36,8 @@ class Arena {
         fissureHost,
         heavenfall,
         heavenfallHost,
-        range
+        range,
+        olympus
     };
     explicit Arena(Layout layout = Layout::fixture);
     Layout layout() const noexcept {
@@ -116,7 +117,17 @@ class Arena {
     bool range() const {
         return range_;
     }
+    bool olympus() const noexcept {
+        return layout_ == Layout::olympus;
+    }
+    static constexpr float olympusExtent = 1024.F;
+    static constexpr float olympusYaw = 0.F, olympusPitch = -.34F;
+    static constexpr birch::Vec3 olympus_spawn() noexcept {
+        return {0, 1110.12F, 0};
+    }
     bool inside(birch::Vec3 p, float margin) const {
+        if (olympus())
+            return std::max(std::abs(p.x), std::abs(p.z)) < olympusExtent - margin;
         if (fissure())
             return fissure::in_bounds(p, margin, true);
         if (heavenfall())
@@ -162,6 +173,8 @@ class Arena {
     void build_fissure(bool render);
     void build_eden(bool render);
     void build_range();
+    void build_olympus();
+    float olympus_height(float x, float z) const;
     float mountain_height(float x, float z) const;
     std::vector<float> heights_;
     std::vector<Section> sections_;

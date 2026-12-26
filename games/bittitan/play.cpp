@@ -60,7 +60,8 @@ struct EdenAccounts : BasinAccounts {
 } // namespace
 
 void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
-          stock::PreferencesStore &prefs, CourseRecord &record, std::string invite) {
+          stock::PreferencesStore &prefs, CourseRecord &record, std::string invite,
+          bool olympusDemo) {
     std::unique_ptr<Arena> courseArena;
     Game solo(arena);
     solo.load_best(record.best());
@@ -85,6 +86,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     sound.step(solo, true);
     using Request = PauseMenu::Request;
     auto &menu = controls.menu;
+    std::unique_ptr<Arena> olympusArena;
+    std::unique_ptr<Game> olympusGame;
+    menu.startOlympus = olympusDemo;
     std::unique_ptr<Arena> rangeArena;
     std::unique_ptr<Game> rangeGame;
     bool inRange{};
@@ -156,6 +160,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         averaged = std::lerp(averaged, elapsed, .06);
         const bool wasSelecting = controls.paused();
         Game *activeGame = inRange && rangeGame ? rangeGame.get() : &solo;
+        if (menu.inOlympus)
+            activeGame = olympusGame.get();
 #if defined(_WIN32) || defined(__linux__)
         if (client && client->ready())
             activeGame = &client->view;
@@ -204,9 +210,18 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         } else
 #endif
             events(controls, game, sound, renderer, prefs, &lab, elapsed);
-        if (menu.startTraining || menu.startRange) {
+        if (menu.inOlympus && menu.at_start()) {
+            menu.inOlympus = false;
+            olympusGame.reset();
+            olympusArena.reset();
+            sound.new_run();
+            controls.clear();
+            accumulated = 0;
+            continue;
+        }
+        if (menu.startTraining || menu.startRange || menu.startOlympus) {
             const auto back = [&](std::string message) {
-                menu.startTraining = menu.startRange = false;
+                menu.startTraining = menu.startRange = menu.startOlympus = false;
                 if (!inRange && !solo.gauntlet())
                     menu.open_start();
                 else
@@ -216,6 +231,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 accumulated = 0;
             };
             try {
+                if (menu.startOlympus)
+                    olympusArena = loading.finish(loading.prepare_map(Arena::Layout::olympus),
+                                                  "Olympus Demo");
                 if (menu.startRange && !rangeArena)
                     rangeArena =
                         loading.finish(loading.prepare_map(Arena::Layout::range), "Firing Range");
@@ -232,6 +250,18 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 continue;
             }
             previous = Clock::now();
+        }
+        if (menu.startOlympus) {
+            menu.startOlympus = false;
+            olympusGame = std::make_unique<Game>(*olympusArena, Chassis::pilot);
+            apply_view_settings(*olympusGame, sound, prefs.current);
+            menu.inOlympus = true;
+            menu.open(Screen::play);
+            SDL_SetWindowRelativeMouseMode(window, true);
+            sound.new_run();
+            controls.clear();
+            accumulated = 0;
+            continue;
         }
         if (menu.startRange) {
             menu.startRange = false;

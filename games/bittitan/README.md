@@ -2,6 +2,16 @@
 
 Launch `bittitan.exe`. **Battles** offers **Online** and **Play vs AI** for 12v12 Domination, plus **Heavenfall** for 8v8 Team Deathmatch. Choose **City Roam** for a private city with day, night or a day/night cycle. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
 
+**Olympus Demo** starts a solo pilot at the rim of a volcanic gorge. Turn left to see *Second Shift* suspended above the freight incline. Back up about 15 m from spawn to reach the lit service road. Follow it toward the ship. The inland stairs lead to the Tank Farm and Cold Plant. Drop from the end of the short lookout onto the launch deck or use the switchback stairs. The storm repeats every 126 seconds.
+
+Sprint straight along the **white chevrons** to land at the Brake House. Sprint off the **amber chevrons** without jumping and keep pressing forward to fall through the empty loading bay to the Railhead. Slow down before the amber edge and you land at the Brake House instead. The stairs behind the cable drums lead up to the service gallery. At the Railhead, use the steps on either side of the train to enter the cab or cross through the open freight car.
+
+Two lift cars connect the Railhead, Brake House and launch deck. A striped gate closes across an empty shaft. Walk onto a docked car when the entrance lights turn cyan, or wait on the cyan boarding plate for automatic pickup. The overhead lights count down the three-second stop. Walk back out of the car or leave the plate to get off. Stay aboard or on the plate to continue.
+
+Use the normal pilot weapons, movement, grapple and jump kit. **G** throws a grenade, **H** throws smoke and **R** reloads or restarts after defeat. **Esc → Return to title** leaves the map. This solo version of the [depot layout](../../docs/research/bittitan/OLYMPUS.md) has no opponents, Titan deployment or active capture points.
+
+Run `bittitan.exe --olympus-demo` for direct entry. On Windows Vulkan, `bittitan.exe --olympus-views DIRECTORY` captures the rim, depot and storm, walks back and fires the pilot's rifle, then checks three pilot landings, a two-leg freight ascent, walking onto a car, riding down to the middle exit and walking against a closed gate. The curved horizon and storm layer use the Vulkan high-altitude sky effect.
+
 **Training → Firing Range** opens the solo alpine campus. Walk straight through the atrium to practice. Press **F** or click the right stick at a hangar pedestal to deploy the machine behind it. **Tab** keeps quick deployment available anywhere. Ground Titans start on the apron and aircraft start in flight.
 
 A hit or station interaction selects a lane. Use the square button to restore that lane’s targets. The paired bars beside the moving lane pause or resume travel. Deploying refreshes only the last lane you used. Walking past a station and missing a shot leave that selection alone.
@@ -410,6 +420,14 @@ $bin = 'build/windows-release/Release'
 ```
 
 The focused host check covers the Roam map and capacity, playlist, score boundaries, Garden, indoor routes and bot activity. The longer Domination check also covers the regular rotation. The view command renders the district and interiors. The profile runs the same 240-frame orbit in both cities after 30 warmup frames. It reports CPU frame time including renderer waits. It excludes load time, active fights and map transitions.
+
+### Olympus cliff performance
+
+Run `build/windows-release/Release/bittitan.exe --map-profile olympus` to sample the opening cliff view with the pilot's rifle and HUD. The profile advances the simulation and measures 240 offscreen frames after 30 warmup frames. CPU wall time includes drawing and renderer waits. It excludes simulation, initial uploads and the one-time cloud texture bake.
+
+On Windows Vulkan at 1920 × 1080 with a Radeon RX 5700 XT, two runs averaged 19.00 and 19.35 ms per frame before caching cloud coverage. With the 1 MiB coverage texture, both runs averaged 3.02 ms and the 95th percentiles were 3.33 and 3.34 ms. Both versions used the same 4,726,806 terrain vertices and 18 storm samples per ray at most. These measurements cover the opening view only. Live frame rates and later storm phases can differ.
+
+With the freight depot, moving cars, shadows and detailed surfaces in place, the same 1080p opening view averaged 3.53 ms over 240 frames. The 95th percentile was 3.84 ms. The static map contained 5,941,122 vertices.
 
 ### Focused headless airspace check
 

@@ -1876,6 +1876,8 @@ float Arena::downtown_ground(float x, float z) noexcept {
 #include "fissure.inc"
 
 float Arena::ground(float x, float z) const {
+    if (olympus())
+        return olympus_height(x, z);
     if (fissure())
         return fissure::ground(x, z);
     if (heavenfall())

@@ -11,6 +11,8 @@
 #include "flag_navigation.hpp"
 #include "game.hpp"
 #include "harbor_flight.hpp"
+#include "olympus_weather.hpp"
+#include "olympus_depot.hpp"
 
 #include <algorithm>
 #include <array>
@@ -3220,8 +3222,9 @@ void result(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
     centered(d, w * .5F, y + 66, std::to_string(g.kills()) + " kills     " + elapsed(g.tick()), 2.F,
              muted);
     centered(d, w * .5F, y + 102,
-             keys.reload + (g.basin() ? "   Redeploy     " : "   Restart     ") + keys.deploy +
-                 "   Chassis",
+             g.mission().olympus() ? keys.reload + "   Restart"
+                                   : keys.reload + (g.basin() ? "   Redeploy     " : "   Restart     ") +
+                                         keys.deploy + "   Chassis",
              1.9F);
 }
 
@@ -4158,6 +4161,7 @@ void draw_headquarters_lifts(birch::DrawList &scene, birch::DrawList &alpha, int
 
 #include "heavenfall_view.inc"
 #include "fissure_view.inc"
+#include "olympus_view.inc"
 
 void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode) {
     const auto hour = harbor_hour(mode, tick);
@@ -4182,9 +4186,10 @@ void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode)
 
 void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alpha, float storm) {
     const float dusk = arena.heavenfall() ? .79F
-                       : arena.fissure()  ? std::lerp(.62F, .98F, storm)
-                                          : std::clamp((.86F - camera.atmosphere.ambient[3]) * 1.45F,
-                                                       0.F, 1.F);
+                       : arena.olympus()  ? .86F
+                       : arena.fissure()
+                           ? std::lerp(.62F, .98F, storm)
+                           : std::clamp((.86F - camera.atmosphere.ambient[3]) * 1.45F, 0.F, 1.F);
     if (dusk == 0)
         return;
     const auto [facing, right, vertical] = camera.axes();
@@ -4440,7 +4445,13 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     const auto vision = thermal                     ? birch::VisionMode::thermal
                         : liveView && p.nightVision ? birch::VisionMode::night
                                                     : birch::VisionMode::optical;
-    if (game.basin()) {
+    if (game.mission().olympus()) {
+        draw_olympus(camera, translucent, game.tick());
+        camera.surfaceSeconds = game.tick() / 60.F;
+        if (!thermal)
+            harbor_lights(camera, game.mission(), translucent, 0.F);
+        draw_hoists(scene, game.tick());
+    } else if (game.basin()) {
         basin_sky(camera, game.haze, game.tick(), game.harborTime);
         float fissureStorm = 0.F;
         if (game.mission().heavenfall()) {
@@ -4974,6 +4985,7 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
              birch::ShadowCasterRange actorCasters) {
     // Camera roll keeps the city in its culled static layer during wall runs.
     renderer.set_terrain_layer(game.mission().layout() == Arena::Layout::title ? 7
+                               : game.mission().olympus()                       ? 8
                                : game.basin()                                  ? 5
                                : game.firing_range()                           ? 6
                                : game.gauntlet() ? (reverseTerrain ? 4 : 3)
@@ -4981,7 +4993,8 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
     if (camera.graphics.shadows > 0.F)
         camera.shadowCasters = {&actorCasters, 1};
     renderer.draw(camera, scene, ui, alpha.vertices, {}, foreground.vertices);
-    if (game.basin() || game.firing_range() || game.gauntlet() || reverseTerrain)
+    if (game.basin() || game.mission().olympus() || game.firing_range() || game.gauntlet() ||
+        reverseTerrain)
         renderer.set_terrain_layer(0);
 }
 #include "round_view.inc"

@@ -1,6 +1,8 @@
 #include "arena.hpp"
 #include "game.hpp"
 #include "gauntlet.hpp"
+#include "olympus_materials.hpp"
+#include "olympus_depot.hpp"
 #include "surface_mesh.hpp"
 
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <utility>
 
 namespace bittitan {
 namespace {
@@ -711,6 +714,9 @@ void push_mountain_section(const birch::DrawList &mesh, std::vector<Arena::Secti
 }
 } // namespace
 
+#include "olympus_terrain.inc"
+#include "olympus_depot.inc"
+
 float Arena::mountain_height(float x, float z) const {
     if (heights_.empty())
         return 0.F;
@@ -788,9 +794,21 @@ void Arena::build_mountain(bool render) {
 Arena::Arena(Layout layout)
     : layout_(layout), range_(layout == Layout::range),
       basin_(layout != Layout::title && layout != Layout::fixture && layout != Layout::training &&
-             layout != Layout::range),
+             layout != Layout::range && layout != Layout::olympus),
       navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    if (olympus()) {
+        build_olympus();
+        depot::Port port{yard, sections_, lamps_, geometry_.vertices.size()};
+        depot::ridge(port);
+        depot::launch(port);
+        depot::brake(port);
+        depot::railhead(port);
+        depot::hoists(port);
+        depot::switchback(port);
+        depot::footings(port);
+        return;
+    }
     if (layout == Layout::title) {
         const auto feet = player_spawn();
         yard.solid(feet.x, feet.y - 1.F, feet.z, 26.F, 1.F, 22.F, concrete);

@@ -89,15 +89,17 @@ void load_materials(birch::Renderer &renderer, const std::filesystem::path &asse
     std::array<std::filesystem::path, tileNames.size()> files;
     std::transform(tileNames.begin(), tileNames.end(), files.begin(),
                    [&](const char *n) { return assets / n; });
-    renderer.set_voxel_texture_files(files);
+    // Geological tiles carry partial coverage so local strata and contact
+    // shading survive the mip chain. The original six tiles stay opaque.
+    renderer.set_voxel_texture_files(files, regolithTile);
 }
 void upload_arena(birch::Renderer &renderer, const Arena &arena,
                   const std::function<void(size_t)> &progress) {
-    if (arena.basin()) {
+    if (arena.basin() || arena.olympus()) {
         // Harbor and Downtown alternate in the single city column. Stage the
         // whole replacement before releasing the previously published mesh.
         const auto previousLayer = renderer.terrain_layer();
-        renderer.set_terrain_layer(5);
+        renderer.set_terrain_layer(arena.olympus() ? 8 : 5);
         const auto vertices = std::span(arena.geometry().vertices);
         const bool replace = renderer.triangles() != 0;
         bool staged = false;
@@ -1037,9 +1039,10 @@ void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &ou
 // Compare both districts along the same orbit. Timings include submission and
 // any renderer waits, excluding map construction, upload, file I/O and warmup.
 void profile_map(birch::Renderer &renderer, std::string_view name) {
-    require(name == "eden" || name == "downtown" || name == "range",
-            "Choose eden, downtown or range");
-    Arena arena(name == "range"  ? Arena::Layout::range
+    require(name == "eden" || name == "downtown" || name == "range" || name == "olympus",
+            "Choose eden, downtown, range or olympus");
+    Arena arena(name == "olympus" ? Arena::Layout::olympus
+                : name == "range"  ? Arena::Layout::range
                 : name == "eden" ? Arena::Layout::edenRoam
                                  : Arena::Layout::roam);
     upload_arena(renderer, arena);
@@ -1049,7 +1052,10 @@ void profile_map(birch::Renderer &renderer, std::string_view name) {
     for (int i = -30; i < int(ms.size()); ++i) {
         const float a = i * 6.2831853F / float(ms.size());
         birch::CameraView camera{{220 * std::sin(a), 148, 220 * std::cos(a)}, {0, 20, 0}, 68, 1350};
-        if (arena.range()) {
+        if (arena.olympus()) {
+            game.step({});
+            camera = game.camera();
+        } else if (arena.range()) {
             const float z = 46.F - 43.F * std::clamp(float(i) / 239.F, 0.F, 1.F);
             camera = {{0, 1.65F, z}, {0, 1.65F, z - 1}, 73, 520};
             game.step({});
@@ -1061,14 +1067,21 @@ void profile_map(birch::Renderer &renderer, std::string_view name) {
         foreground.vertices.clear();
         auto span = draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
                               renderer.height(), false);
-        present(renderer, game, camera, scene, translucent, {}, {}, false, span);
+        if (arena.olympus())
+            present(renderer, game, camera, scene, translucent, ui, foreground, false, span);
+        else
+            present(renderer, game, camera, scene, translucent, {}, {}, false, span);
         if (i >= 0)
             ms[i] = double(SDL_GetTicksNS() - start) / 1e6;
     }
+    double total = 0;
+    for (double frame : ms)
+        total += frame;
     std::sort(ms.begin(), ms.end());
     std::cout << name << " " << renderer.width() << "x" << renderer.height() << " vertices "
               << arena.geometry().vertices.size() << " CPU frame ms p50 " << ms[119] << " p95 "
-              << ms[227] << " p99 " << ms[237] << " max " << ms.back() << '\n';
+              << ms[227] << " p99 " << ms[237] << " max " << ms.back() << " mean "
+              << total / ms.size() << '\n';
 }
 
 // Bake HUD-free views from the playable layouts. The loading path must never
@@ -1115,6 +1128,97 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
     }
     shot(Layout::training, "map-gauntlet", course::point(-42, 41, -240), course::point(4, 6, -350),
          63);
+}
+
+void capture_olympus(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::olympus);
+    upload_arena(renderer, arena);
+    Game game(arena, Chassis::pilot);
+    Captures views{renderer, out};
+    const auto shot = [&](const char *name, int seconds) {
+        for (int i = game.tick(); i < seconds * 60; ++i)
+            game.step({});
+        views.render(game, name);
+    };
+    shot("olympus-rim", 1);
+    const auto survey = [&](const char *name, Vec3 eye, Vec3 target) {
+        views.render(game, name, false, birch::CameraView{eye, target, 68, 14000});
+    };
+    survey("olympus-ship", {0, 1112, 0}, {88, 1080, -58});
+    survey("olympus-launch", {121, 1054, -18}, {103, 1059, -63});
+    survey("olympus-works", {298, 1218, -322}, {98, 973, -60});
+    survey("olympus-brake", {127, 821, -62}, {127, 802, -95});
+    survey("olympus-rail", {144, 566, -127}, {110, 564, -155});
+    survey("olympus-ridge", {220, 1210, 384}, {90, 1110, 162});
+    survey("olympus-tanks", {96, 1136, 181}, {104, 1140, 216});
+    survey("olympus-plant", {96, 1167, 340}, {96, 1172, 372});
+    survey("olympus-gates", {166, 1054, -99}, {168, 1051, -120});
+    survey("olympus-control", {90, 1052, -27}, {64, 1053, -27});
+    survey("olympus-winch", {97, 806, -68}, {72, 809, -59});
+    survey("olympus-carrier", {116, 807, -85}, {128, 810, -57});
+    survey("olympus-cab", {131, 564, -154.5F}, {136, 563.7F, -156});
+    survey("olympus-crossing", {26, 1112, 15}, {71, 1115, 17});
+    survey("olympus-cradle", {172, 1097, -138}, {92, 1075, -44});
+    shot("olympus-front", 36);
+    shot("olympus-redout", 68);
+    shot("olympus-clearing", 105);
+    // Use real pilot inputs to back away from the lip and fire over it.
+    const auto start = game.player().feet;
+    for (int i = 0; i < 24; ++i)
+        game.step({.forward = -1.F});
+    const int rounds = game.player().ammo;
+    game.step({.fire = true});
+    require(game.player().chassis == Chassis::pilot && game.player().firstPerson &&
+                game.player().feet.z > start.z + .4F && game.player().ammo < rounds,
+            "Olympus pilot could not walk and fire");
+    views.render(game, "olympus-pilot");
+    const auto place = [&](Vec3 at) {
+        game.entities_.destroy(game.pilot_);
+        game.reset_player(Chassis::pilot, at);
+    };
+    const auto drop = [&](float x, bool sprint, float deck) {
+        place({x, 1050.12F, -26});
+        for (int i = 0; i < 660; ++i) {
+            game.step({.forward = 1.F, .sprint = sprint});
+            if (game.player().feet.y < 1000 && game.motor_->grounded())
+                break;
+        }
+        const auto p = game.player().feet;
+        std::cout << "Olympus drop " << x << " sprint " << sprint << " landed " << p.x << " " << p.y
+                  << " " << p.z << '\n';
+        require(game.motor_->grounded() && std::abs(p.y - deck) < .25F, "Olympus pilot landing");
+    };
+    drop(114, true, 804);
+    drop(132, false, 804);
+    drop(132, true, 560);
+    game.restart(Chassis::pilot);
+    place({160, 560.12F, -112});
+    for (int i = 0; i < 1330; ++i)
+        game.step({});
+    require(std::abs(game.player().feet.y - 1050.F) < .25F, "Olympus freight ascent");
+
+    // The other car is docked at the upper floor at startup. Walk out over
+    // open air before the automatic boarding tick and ride the actual deck.
+    game.restart(Chassis::pilot);
+    place({176, 1050.12F, -112});
+    for (int i = 0; i < olympus::leg; ++i) {
+        game.step({.forward = i < 106 ? 1.F : 0.F});
+        const auto car = olympus::Car(game.tick(), 1);
+        require(std::abs(game.player().feet.y - car.deck.y) < .25F, "Olympus walk-on lost floor");
+        if (i == 130)
+            require(game.player().feet.z < -122 && game.motor_->grounded(),
+                    "Olympus upper car is not walkable");
+    }
+    for (int i = 0; i < 155; ++i)
+        game.step({.forward = -1.F});
+    require(game.player().feet.z > -108.F && std::abs(game.player().feet.y - 804.F) < .25F,
+            "Olympus middle exit");
+    game.restart(Chassis::pilot);
+    place({160, 1050.12F, -112});
+    for (int i = 0; i < 100; ++i)
+        game.step({.forward = 1.F});
+    require(game.player().feet.z > -116 && game.motor_->grounded(), "Unoccupied lift gate");
 }
 
 void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out) {

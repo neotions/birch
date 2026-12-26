@@ -10,6 +10,7 @@
 #include "start_menu.hpp"
 #include <chrono>
 #include <fstream>
+#include <span>
 namespace bittitan {
 namespace stock = birch::app;
 enum class Screen { play, pause, settings, deploy, lobby, timeOfDay, loadout, titan, spawn };
@@ -52,6 +53,15 @@ class PauseMenu {
         {SoloAction::range, "Firing Range"},
         {SoloAction::quit, "Quit Bit Titans"},
     }};
+    static constexpr std::array<PauseRow, 4> demoRows{{
+        {SoloAction::resume, "Resume"},
+        {SoloAction::settings, "Settings"},
+        {SoloAction::title, "Return to title"},
+        {SoloAction::quit, "Quit Bit Titans"},
+    }};
+    std::span<const PauseRow> solo_rows() const {
+        return inOlympus ? std::span<const PauseRow>(demoRows) : pauseRows;
+    }
     bool starting{};
     int startFocus{};
     static constexpr std::array<std::string_view, 6> onlineLabels{
@@ -288,6 +298,7 @@ class PauseMenu {
     HarborTime launchTime{HarborTime::day};
     bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
         editingName{};
+    bool startOlympus{}, inOlympus{};
     birch::identity::ServerStatus server;
     std::string pilotName{"Pilot"}, draft;
     std::string address;
@@ -324,7 +335,7 @@ class PauseMenu {
         if (at_start())
             return static_cast<int>(StartMenu::rows.size());
         return online ? static_cast<int>(onlineLabels.size()) - (hosting ? 0 : 1) + int(downtown)
-                      : static_cast<int>(pauseRows.size());
+                      : static_cast<int>(solo_rows().size());
     }
     void open(Screen screen) {
         spawnChoice = -1;
@@ -586,7 +597,7 @@ class PauseMenu {
                 quit = true;
         } else {
             const auto action =
-                at_start() ? StartMenu::rows[focus].action : pauseRows[focus].action;
+                at_start() ? StartMenu::rows[focus].action : solo_rows()[focus].action;
             switch (action) {
             case SoloAction::resume:
                 open(Screen::play);
@@ -626,6 +637,13 @@ class PauseMenu {
             case SoloAction::range:
                 startRange = true;
                 open(Screen::play);
+                break;
+            case SoloAction::olympus:
+                startOlympus = true;
+                open(Screen::play);
+                break;
+            case SoloAction::title:
+                open_start();
                 break;
             case SoloAction::quit:
                 quit = true;

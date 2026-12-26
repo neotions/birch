@@ -13,6 +13,7 @@ inline constexpr float fighterCeiling = 350.F;
 #include "heavenfall.hpp"
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
+#include "olympus_depot.hpp"
 
 #include <algorithm>
 #include <array>
@@ -927,6 +928,7 @@ class Game {
     friend void check_transports();
     friend void check_fissure();
     friend void capture_fissure(birch::Renderer &, const std::filesystem::path &);
+    friend void capture_olympus(birch::Renderer &, const std::filesystem::path &);
     friend void check_heavenfall();
     friend void capture_heavenfall(birch::Renderer &, const std::filesystem::path &);
     friend void check_pilot_timing(Arena &arena);
@@ -1113,6 +1115,7 @@ class Game {
     void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard);
     void reload();
     bool ride_lift();
+    bool ride_olympus_hoist();
     bool ride_fissure_transport();
     void move_player(const Input &input);
     void update_lurch(const Input &input, Vec3 direction);
@@ -1139,6 +1142,7 @@ class Game {
     std::array<Arena *, DominationMatch::mapCount> domArenas_{};
     birch::EntityRegistry entities_{256};
     birch::EntityHandle pilot_;
+    std::unique_ptr<std::array<olympus::Hoist, 2>> hoists_;
     std::unique_ptr<birch::CharacterMotor> motor_;
     Player player_;
     std::map<std::uint64_t, CoopPilotState> coopPilots_;

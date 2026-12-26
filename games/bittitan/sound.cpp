@@ -1,6 +1,7 @@
 #include "sound.hpp"
 #include "arena.hpp"
 #include "game.hpp"
+#include "olympus_weather.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -400,7 +401,11 @@ void Sound::step(const Game &game, bool paused) {
     auto loop = [&](birch::SoundLoopId id, float strength) {
         snapshot.sources[snapshot.count++] = {id, p.feet, SoundCue::none, strength, id};
     };
-    if (game.basin()) {
+    if (game.mission().olympus()) {
+        const auto storm = olympus::weather(game.tick(), p.feet);
+        loop(1, .31F + .56F * storm.gale);
+        loop(2, .08F + .9F * storm.gale);
+    } else if (game.basin()) {
         const auto wet = Arena::wetness(p.feet.x, p.feet.z);
         mix_air(game, snapshot);
         loop(1, .43F + .34F * wet);

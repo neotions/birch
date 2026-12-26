@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Olympus · Bit Titans / Domination study</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#fff1d7;--muted:#bcc2c2;--gold:#ffbf67;--aqua:#85ebe5;--line:#394044;--bg:#10171c}
+body{margin:0;background:#0b1014;color:var(--ink);font:16px/1.5 "Segoe UI",sans-serif}
+main{max-width:1390px;padding:24px 3.5vw 48px;margin:auto}
+header,.row,nav,.key,footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,footer,.spread{justify-content:space-between}
+header{border-top:3px solid var(--gold);padding:16px 0 20px}
+h1,h2,p{margin:0}
+h1{font:900 clamp(36px,4vw,62px)/1 Arial;letter-spacing:-2px}
+h2{font:750 28px/1.12 "Segoe UI";letter-spacing:-.6px}
+.k,button,.mono,small,footer{font:600 12px/1.4 Consolas,monospace;letter-spacing:.07em;text-transform:uppercase}
+.k,small,.mono{color:var(--gold)}
+.description{max-width:510px;color:#dfddd2;font-size:16px}
+.layout{display:grid;grid-template-columns:minmax(0,2.23fr) minmax(310px,1fr);border:1px solid var(--line);background:var(--bg)}
+.map{position:relative;align-self:center}
+svg{display:block;width:100%}
+#map{background:url(olympus-relief.jpg) center/100% 100% no-repeat}
+svg text{fill:#fff1dc;font:600 11px Consolas,monospace;pointer-events:none;letter-spacing:.06em;paint-order:stroke;stroke:#121a20;stroke-width:3;stroke-linejoin:round}
+svg text.place{font:bold 14px "Segoe UI";letter-spacing:.02em}
+svg text.micro{font-size:10px;fill:#e9dac4}
+#map .site{cursor:pointer;outline:none}
+.site text.id{font:bold 15px Arial;fill:#11191d;stroke:none;text-anchor:middle}
+.site:hover .halo,.site:focus .halo,.site.on .halo{stroke-width:2;stroke:var(--gold)}
+.site.on .pin{fill:var(--gold)}
+.pin{fill:var(--ink);stroke:#16191d;stroke-width:2}
+#plan .roads,#plan .foot{transition:opacity .2s}
+#plan[data-view=foot] .roads,#plan[data-view=roads] .foot{opacity:.16}
+#plan[data-view=bare] #features{display:none}
+.key{background:#0c1217;padding:11px 15px;font:12px Consolas;color:#d5d2c8;gap:18px}
+.key i{display:inline-block;margin-right:6px;width:22px;height:4px;vertical-align:middle;background:var(--ink)}
+.key i.alt{height:0;border-top:2px dashed var(--aqua);background:none}
+.key i.ring{height:12px;width:12px;background:none;border:1px solid var(--gold);border-radius:50%}
+aside{border-left:1px solid var(--line);padding:clamp(14px,1.65vw,26px);display:flex;flex-direction:column;gap:17px}
+nav{gap:5px}
+button{color:#ebede8;background:#1b242a;border:1px solid #475159;cursor:pointer;padding:8px 10px;border-radius:3px;letter-spacing:.025em}
+button:hover{border-color:var(--gold)}button[aria-pressed=true]{color:#16191c;background:var(--gold);border-color:var(--gold)}
+#tabs button{flex:1;font-size:15px}
+p{color:#c8d0d0}
+#details p{margin:10px 0 0}
+#details .mono{color:var(--aqua);margin:9px 0 15px}
+hr{width:100%;border:none;border-top:1px solid var(--line);margin:0}
+#terrain{color:var(--ink)}
+#view{margin-top:auto}
+#view nav{padding-top:9px}
+#view button{font-size:11px}
+section{background:var(--bg);border:1px solid var(--line);border-top:none;display:grid;grid-template-columns:minmax(0,2.23fr) minmax(310px,1fr)}
+section>div{padding:18px 22px;min-width:0}
+#cut{padding:18px 20px 9px}
+#timeline{border-left:1px solid var(--line)}
+input{width:100%;accent-color:var(--gold);cursor:pointer;margin:16px 0}
+#time{font-size:18px;color:var(--gold)}
+#timeline button{padding:5px 7px;font-size:11px}
+#weather{font-size:14px;margin-top:12px;color:#c5ced0}
+#section text{font-size:12px}
+footer{color:#9daeb5;padding-top:15px;text-transform:none;letter-spacing:0}
+@media(max-width:940px){.layout,section{display:block}aside,#timeline{border:0;border-top:1px solid var(--line)}aside{gap:11px}.description{max-width:100%}main{padding:14px 2.4vw}#cut{padding:12px 4px}.key{gap:9px;font-size:11px}}
+</style>
+<main>
+<header>
+<div><div class="k">Bit Titans &nbsp; / &nbsp; Mars &nbsp; + &nbsp; Domination study &nbsp; 01</div><h1>OLYMPUS</h1></div>
+<p class="description">A rescue tanker hangs off the rim of Olympus Mons. Earth needs the depot for its blockade. Mars needs one more launch.</p>
+</header>
+<div class="layout" id="plan">
+<div class="map">
+<svg id="map" viewBox="-284 -120 760 576" aria-label="Proposed depot, looking down with the gorge at the top. Select a flag to inspect it.">
+<defs>
+<pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0H0V100" fill="none" stroke="#fff0cb" opacity=".18" stroke-width="1.1"/></pattern>
+<g id="tank" stroke="#232930" fill="#e3d7be" stroke-width="2"><circle r="10"/><circle r="6" fill="#939994"/><path d="M-8 -3H8 M-8 3H8"/></g>
+<g id="fin" fill="#27373d" stroke="#dcc193" stroke-width="1.2"><rect width="36" height="12" x="-18" y="-6"/><path d="M-13 0h26 m-23 -5v10m7 -10v10m7 -10v10m7 -10v10"/></g>
+<path id="lanes" d="M-136 240L-106 240 -92 208 -64 208 -16 208 14 192 64 192 96 208 M-136 240L-124 174 -48 122 -4 56 32 4 58 -24 96 -24 M-136 240L-114 284 -58 308 -34 346 20 346 54 368 96 368"/>
+<g id="twin"><use href="#lanes"/><use href="#lanes" transform="translate(192 0) scale(-1 1)"/></g>
+<path id="pilots" d="M96 -24V208L110 238 84 276 84 318 96 368M-64 208L-76 164 -48 122M256 208L268 164 240 122M0 0L40 40 96 40"/>
+<g id="pad" fill="#343d41" stroke="#d6c39f" stroke-width="1.2"><path d="M-33 -17L-17 -33H17L33 -17V17L17 33H-17L-33 17Z"/><path d="M-25 -15L-15 -25H15L25 -15V15L15 25H-15L-25 15Z" fill="#575b57" stroke-dasharray="7 3"/></g>
+<g id="dock" fill="#343d41" stroke="#d6c39f" stroke-width="1.4"><path d="M-22 -24H12L25 -12V12L12 24H-22Z"/><path d="M-17 -17H-5V17H-17Z" fill="#829093"/><path d="M-15 -11H-7M-15 -5H-7M-15 1H-7M-15 7H-7M-15 13H-7"/></g>
+</defs>
+<rect x="-284" y="-120" width="760" height="576" fill="url(#grid)"/>
+<text x="-258" y="-89" style="letter-spacing:2px">G O R G E</text>
+<text x="-258" y="-71" class="micro">−Z  /  OUTBOARD</text>
+<path d="M440 -66V-96L434 -84 440 -87 446 -84 440 -96" stroke="#eddec0" fill="none" stroke-width="1.6"/>
+<text x="440" y="-53" text-anchor="middle">N</text>
+<path d="M-257 426h100m-100 -5v10m50 -10v10m50 -10v10" stroke="#fff0d6" stroke-width="2"/>
+<text x="-257" y="415">0</text><text x="-157" y="415" text-anchor="end">100 m</text>
+<text x="449" y="428" text-anchor="end">+Z  /  UPHILL</text>
+<g id="features">
+<g class="roads" fill="none" stroke-linejoin="round" stroke-linecap="round">
+<use href="#twin" stroke="#131c20" stroke-width="17"/>
+<use href="#twin" stroke="#cabfaf" stroke-width="13"/>
+<use href="#twin" stroke="#595e5d" stroke-width="10"/>
+<use href="#twin" stroke="#ffedc8" stroke-width="1.7" stroke-dasharray="7 5"/>
+</g>
+<g transform="translate(-136 240)"><use href="#dock"/></g>
+<g transform="translate(328 240) scale(-1 1)"><use href="#dock"/></g>
+<text x="-167" y="237" text-anchor="end" class="place" style="fill:#9ed8ff">EARTH</text>
+<text x="-167" y="251" text-anchor="end" class="micro">Rail landing</text>
+<text x="359" y="237" class="place" style="fill:#ffb99f">MARS</text>
+<text x="359" y="251" class="micro">Crew berth</text>
+<use href="#pad" x="-64" y="208"/><use href="#pad" x="256" y="208"/>
+<use href="#pad" x="96" y="368"/><use href="#pad" x="96" y="208"/>
+<use href="#pad" x="96" y="-24"/>
+<g fill="#343d41" stroke="#ebce93" stroke-width="1.3">
+<path d="M74 -41V-74L86 -86H106L118 -74V-41Z"/>
+<rect x="76" y="-76" width="6" height="32"/><rect x="110" y="-76" width="6" height="32"/>
+<path d="M65 175H82V194H65ZM110 222H127V241H110Z"/>
+<path d="M221 173H233V206H221ZM279 210H291V243H279Z"/>
+</g>
+<g stroke="#172126" fill="#e5e1ce" stroke-width="1.8">
+<path d="M96 -82L102 -69V-53L108 -46H84L90 -53V-69Z"/><path d="M90 -58H102M91 -65H101" stroke="#bc5b36" stroke-width="3"/>
+</g>
+<use href="#tank" x="-88" y="184"/><use href="#tank" x="-65" y="179"/><use href="#tank" x="-42" y="234"/>
+<use href="#fin" x="271" y="183"/><use href="#fin" x="241" y="233"/>
+<use href="#fin" x="74" y="340"/><use href="#fin" x="118" y="340"/>
+<use href="#fin" x="74" y="394"/><use href="#fin" x="118" y="394"/>
+<g class="foot" stroke-linejoin="round" fill="none"><use href="#pilots" stroke="#142324" stroke-width="6"/><use href="#pilots" stroke="#85ebe5" stroke-width="3" stroke-dasharray="5 4"/></g>
+<path d="M0 0L-11 -32H11Z" fill="#ffdc8e" opacity=".45"/>
+<circle r="5" fill="#fff" stroke="#332821" stroke-width="2"/>
+<text x="-14" y="4" text-anchor="end">DEMO RIM</text>
+<text x="122" y="-65" class="micro">SECOND SHIFT</text>
+<text x="-61" y="63" text-anchor="middle" transform="rotate(-54 -61 63)">Rock tunnel</text>
+<text x="251" y="65" text-anchor="middle" transform="rotate(54 251 65)">Skybridge</text>
+<text x="108" y="86">Feed gallery</text>
+<text x="108" y="100" class="micro">Pilot lift at lip</text>
+<text x="99" y="297">Return duct</text>
+<g id="sites"></g>
+</g>
+</svg>
+<div class="key"><span><i></i>Walker + pilot</span><span><i class="alt"></i>Pilot link</span><span><i class="ring"></i>12 m radius</span><span>10 m contours · 100 m grid</span></div>
+</div>
+<aside>
+<div class="k">Inspect a proposed flag</div>
+<nav id="tabs" aria-label="Select a site"></nav>
+<div id="details" aria-live="polite"></div>
+<hr>
+<div id="timing"><div class="k">Opening sprint &nbsp; / &nbsp; estimate</div>
+<div class="row spread" style="margin-top:5px"><b id="run"></b><span class="mono" id="arrival"></span></div>
+<p style="font-size:13px">To the near edge of the ring at 10.72 m/s. Excludes acceleration, fighting and traffic.</p></div>
+<div id="view"><div class="k">Route overlay</div>
+<nav aria-label="Select route overlay"><button data-view="all" aria-pressed="true">All</button><button data-view="roads">Walkers</button><button data-view="foot">Pilots</button><button data-view="bare">Terrain</button></nav>
+</div>
+</aside>
+</div>
+<section>
+<div id="cut">
+<div class="row spread"><small>Ridge section &nbsp; / &nbsp; x +96 m</small><small>Gorge → summit</small></div>
+<svg id="section" viewBox="0 0 760 164" aria-label="Profile from launch cradle to cold plant with the current height of the dust bank">
+<defs><linearGradient id="mist" x2="0" y2="1"><stop stop-color="#e88344" stop-opacity=".58"/><stop offset="1" stop-color="#f0a25f" stop-opacity=".14"/></linearGradient></defs>
+<g id="guides"></g><path id="bank" fill="url(#mist)"/><path id="edge" fill="none" stroke="#ffbc70" stroke-width="2" stroke-dasharray="6 4"/>
+<path id="rock" fill="#673f35" stroke="#d79772" stroke-width="1.5"/>
+<g id="sectionSites"></g>
+</svg>
+</div>
+<div id="timeline">
+<div class="row spread"><label class="k" for="clock">Storm cycle</label><output id="time"></output></div>
+<input id="clock" type="range" min="0" max="125" value="47" aria-label="Seconds into the storm">
+<nav aria-label="Jump to storm phase"><button data-t="1">Clear</button><button data-t="47">Rising</button><button data-t="68">Redout</button><button data-t="94">Easing</button></nav>
+<p id="weather" aria-live="polite"></p>
+</div>
+</section>
+<footer><span>760 × 576 m detail of the 2,048 m square map. Heights use the game’s local datum. Vertical scale compressed.</span><span>Existing relief · Proposed structures</span></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const locations=[
+['A','Oxygen',-64,1098,208,1097,-5,62,'Three white storage spheres. The old ambulance loading rack still has a pair of empty cradles sized for the tanker’s reserve bottles.','Fight at ground level between the blast berms. A recessed drain takes a pilot around the outer vessel and out onto the tunnel approach.'],
+['B','Launch Cradle',96,1050,-24,834,107,-15,'Second Shift hangs between two hold-down towers. Its nose rises above the cliff. The rescue stripe on its hull is visible through the open end of the loading hall.','Take the rear service deck. Walkers arrive by tunnel or covered bridge. Pilots can descend the feed gallery from C and step out behind the clamps.'],
+['C','Manifold',96,1122,208,1122,-50,54,'Two pipelines meet under the old dispatch hall. One coupling is still locked to the tanker. The other has snapped back into its catch tray.','Offset pump blocks bend the central road around the ring. Drop into the pipe trench to switch sides. Only the street above it captures.'],
+['D','Cold Plant',96,1152,368,1156,0,53,'Black radiator banks face the sky in four rows like an open book. A frost line runs from the working compressor to the edge of the rock cut.','Take the recessed compressor yard from either uphill road. The return duct leads downhill to C. A solid parapet breaks the view of both spawns.'],
+['E','Methane',256,1098,208,1097,8,62,'Low insulated drums and orange saddle frames mark the fuel side. A hauler has stopped halfway through the wind doors, leaving one lane open.','Pass through the open loading bay in a walker or climb the hauler on foot. Its inspection pit feeds the skybridge approach.']
+];
+const profile=[734,769,784,821,834,842,860,906,978,1051,1094,1098,1098,1097,1097,1098,1098,1098,1100,1100,1097,1094,1094,1099,1104,1106,1105,1106,1108,1110,1111,1115,1121,1121,1123,1123,1125,1126,1124,1123,1130,1136,1140,1144,1145,1146,1148,1152,1148,1148,1152,1152,1156,1156,1152,1152,1152];
+const X=z=>58+(z+56)*1.52, Y=y=>150-(y-700)*.242;
+const sx=x=>(x>0?'+':'')+x;
+let active=1;
+function pick(i){
+ active=i;
+ const [id,name,x,y,z,raw,,,lore,fight]=locations[i];
+ document.querySelectorAll('#tabs button').forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+ document.querySelectorAll('.site').forEach((b,k)=>b.classList.toggle('on',k===i));
+ $('#run').textContent=['Home lane','Gorge road','Main road','Uphill road','Home lane'][i];
+ $('#arrival').textContent=['81 m · 7.5 s','371 m · 34.6 s','251 m · 23.4 s','286 m · 26.7 s','81 m · 7.5 s'][i];
+ const foundation=y===raw?'The deck meets the ridge here.':y>raw?'Deck '+(y-raw)+' m above the rock at centre.':'Cut '+(raw-y)+' m into the ridge at centre.';
+ $('#details').innerHTML='<h2>'+name+'</h2><div class="mono">X '+sx(x)+' &nbsp; Y '+y+' &nbsp; Z '+sx(z)+' m</div><p id="terrain">'+foundation+'</p><p>'+lore+'</p><p>'+fight+'</p>';
+ weather();
+}
+locations.forEach(([id,name,x,y,z,h,dx,dz],i)=>{
+ $('#tabs').insertAdjacentHTML('beforeend','<button aria-label="'+id+' '+name+'">'+id+'</button>');
+ $('#sites').insertAdjacentHTML('beforeend','<g class="site" tabindex="0" role="button" aria-label="'+id+' '+name+'" transform="translate('+x+' '+z+')"><circle class="halo" r="17" stroke="#ffc679" fill="#241f19" fill-opacity=".35" stroke-dasharray="3 3"/><circle class="pin" r="12"/><text class="id" y="5">'+id+'</text><text text-anchor="middle" x="'+dx+'" y="'+dz+'" class="place">'+name+'</text></g>');
+});
+document.querySelectorAll('#tabs button,.site').forEach((b,k)=>{
+ b.onclick=()=>pick(k%5);
+ if(k>=5)b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(k%5)}};
+});
+for(const b of document.querySelectorAll('#view button'))b.onclick=()=>{
+ $('#plan').dataset.view=b.dataset.view;
+ for(const t of document.querySelectorAll('#view button'))t.setAttribute('aria-pressed',t===b);
+};
+for(const y of [800,1000,1200])$('#guides').innerHTML+='<path d="M54 '+Y(y)+'H742" stroke="#364147"/><text x="46" y="'+(Y(y)+4)+'" text-anchor="end">'+y+'</text>';
+$('#rock').setAttribute('d','M58 161 L'+profile.map((h,i)=>X(i*8-56)+' '+Y(h)).join(' L')+' V161Z');
+for(const i of [1,2,3]){
+ const [id,name,x,y,z]=locations[i];
+ const px=X(z),py=Y(y);
+ $('#sectionSites').innerHTML+='<path d="M'+(px-19)+' '+py+'h38" stroke="#ffe3b1" stroke-width="4"/><text text-anchor="middle" x="'+px+'" y="'+(py-14)+'">'+id+' · '+y+' m</text>';
+}
+$('#sectionSites').innerHTML+='<path d="M'+X(-24)+' '+(Y(1050)+3)+'V'+Y(834)+'" stroke="#ffd38b" stroke-dasharray="3 2"/><text x="118" y="98">216 m</text>';
+function ramp(t){const a=Math.min(1,Math.max(0,t));return a*a*(3-2*a)}
+function weather(){
+ const t=+$('#clock').value;
+ const lift=ramp((t-14)/52)*(1-ramp((t-79)/39));
+ const top=z=>544+906*lift+26*Math.sin(t*.53)-(.022+.18*lift*(1-lift))*z;
+ const [id,name,x,y,z]=locations[active];
+ const veil=Math.round(100*ramp((top(z)-y-1.65+54)/308));
+ const line='M58 '+Y(top(-56))+' L'+X(392)+' '+Y(top(392));
+ $('#bank').setAttribute('d',line+' V161H58Z');$('#edge').setAttribute('d',line);
+ $('#time').textContent=t+' / 126 s';
+ $('#weather').textContent=id+' · '+name+' — '+veil+'% storm immersion at pilot eye height. '+(top(z)<700?'The bank is below the section.':top(z)>1320?'The bank is above the section.':'The dashed line shows the mean bank height.');
+ for(const b of document.querySelectorAll('[data-t]'))b.setAttribute('aria-pressed',+b.dataset.t===t);
+}
+$('#clock').oninput=weather;
+for(const b of document.querySelectorAll('[data-t]'))b.onclick=()=>{$('#clock').value=b.dataset.t;weather()};
+pick(1);
+</script>
+</html>

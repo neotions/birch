@@ -23,6 +23,16 @@ struct ShadowCasterRange {
 struct CameraAxes {
     Vec3 forward, right, up;
 };
+// Optional Vulkan high-altitude view. The owner advances the bank and its
+// wind displacement in world metres. Scattering colours are display RGB.
+struct HighAltitudeSky {
+    float horizonDip{}; // Sine of the angle below horizontal. Zero disables.
+    float limbWidth{}, starGain{}, extinction{};
+    float bankHeight{}, bankRelief{}, bankSlope{}, bankScale{};
+    Vec3 displacement{};
+    float immersion{};
+    Vec3 shadow{}, sunlight{};
+};
 struct CameraView {
     Vec3 eye, target;
     float fov_deg = 78;
@@ -43,6 +53,7 @@ struct CameraView {
     // movingLight maps to slot 0 so existing callers remain unchanged.
     std::span<const PointLight> dynamicLights{};
     ForegroundLighting foregroundLighting{};
+    HighAltitudeSky altitudeSky{};
 
     [[nodiscard]] CameraAxes axes() const noexcept {
         const auto forward = normalized(target - eye);

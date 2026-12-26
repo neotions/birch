@@ -12,6 +12,8 @@ enum class SoloAction {
     explore,
     domination,
     range,
+    olympus,
+    title,
     quit
 };
 
@@ -22,7 +24,7 @@ struct StartMenu {
         float top;
         std::string_view label, detail;
     };
-    static constexpr std::array<Row, 9> rows{{
+    static constexpr std::array<Row, 10> rows{{
         {SoloAction::onlineDomination, 88, "Online", "12v12 Discord"},
         {SoloAction::domination, 132, "Play vs AI", "12v12 Domination"},
         {SoloAction::heavenfall, 176, "Heavenfall", "8v8 Team Deathmatch"},
@@ -30,14 +32,15 @@ struct StartMenu {
         {SoloAction::multiplayer, 296, "Multiplayer", "Discord / LAN"},
         {SoloAction::gauntlet, 376, "Pilot's Gauntlet", {}},
         {SoloAction::range, 420, "Firing Range", {}},
-        {SoloAction::settings, 487, "Settings", "K   Key bindings"},
-        {SoloAction::quit, 531, "Quit", {}},
+        {SoloAction::olympus, 487, "Olympus Demo", {}},
+        {SoloAction::settings, 554, "Settings", "K   Key bindings"},
+        {SoloAction::quit, 598, "Quit", {}},
     }};
     static constexpr float width = 306, rowHeight = 40;
     float w, h, s, x, y;
     explicit StartMenu(const birch::Renderer &r)
-        : w(float(r.width())), h(float(r.height())), s(std::min(w / 780.F, h / 652.F)),
-          x(.064F * w), y((h - 592 * s) * .5F) {}
+        : w(float(r.width())), h(float(r.height())), s(std::min(w / 780.F, h / 719.F)),
+          x(.064F * w), y((h - 659 * s) * .5F) {}
 
     int hit(float px, float py) const {
         if (px < x || px >= x + width * s)
@@ -79,6 +82,7 @@ struct StartMenu {
         section(228, "CITY");
         section(352, "TRAINING");
         ui.rect(x, y + 473 * s, width * s, s, {.7F, .84F, 1, .24F});
+        ui.rect(x, y + 540 * s, width * s, s, {.7F, .84F, 1, .24F});
         for (int i = 0; i < int(rows.size()); ++i) {
             const auto &row = rows[i];
             const bool selected = focus == i;
@@ -101,7 +105,7 @@ struct StartMenu {
         }
         const std::string footer = message.empty() ? "v" BITTITAN_VERSION : std::string(message);
         const float size = std::min(1.45F * s, width * s / ui.text_width(footer, 1));
-        ui.text(x, y + 587 * s, footer, size, muted);
+        ui.text(x, y + 654 * s, footer, size, muted);
     }
 };
 } // namespace bittitan

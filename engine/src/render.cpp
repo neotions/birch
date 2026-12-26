@@ -14,6 +14,7 @@
 #include "birch/chunk_streamer.hpp"
 #include "birch/path.hpp"
 #include <SDL3/SDL.h>
+#include "cloud_coverage.hpp"
 #include "voxel_texture_assets.inl"
 #include <algorithm>
 #include <array>
@@ -138,9 +139,10 @@ struct alignas(16) SceneFragmentUniforms {
     std::array<float, 4> foregroundAnchor{};
     // localLightGain, sunGain, unused, unused
     std::array<float, 4> foregroundParams{};
+    std::array<float, 4> limb{}, bank{}, drift{}, scatterLow{}, scatterHigh{};
     Matrix shadowVP{};
 };
-static_assert(sizeof(SceneFragmentUniforms) == 1104);
+static_assert(sizeof(SceneFragmentUniforms) == 1184);
 static_assert(offsetof(SceneFragmentUniforms, volumeMin) == 80);
 static_assert(offsetof(SceneFragmentUniforms, lightPosition) == 112);
 static_assert(offsetof(SceneFragmentUniforms, lightColor) == 240);
@@ -151,7 +153,8 @@ static_assert(offsetof(SceneFragmentUniforms, surfaceStyle) == 960);
 static_assert(offsetof(SceneFragmentUniforms, lightingExt) == 992);
 static_assert(offsetof(SceneFragmentUniforms, foregroundAnchor) == 1008);
 static_assert(offsetof(SceneFragmentUniforms, foregroundParams) == 1024);
-static_assert(offsetof(SceneFragmentUniforms, shadowVP) == 1040);
+static_assert(offsetof(SceneFragmentUniforms, limb) == 1040);
+static_assert(offsetof(SceneFragmentUniforms, shadowVP) == 1120);
 static_assert(LightingVolume{}.lights.size() == SceneFragmentUniforms{}.lightColor.size());
 static_assert(sizeof(DrawVertex) == 40);
 static_assert(offsetof(DrawVertex, normal) == 12);
@@ -702,6 +705,8 @@ struct Renderer::Impl {
     std::size_t nextLargeUpload = 0, nextSmallUpload = 0;
     SDL_GPUTexture *color = nullptr, *sceneSamples = nullptr, *depth = nullptr;
     SDL_GPUTexture *fontCoverage = nullptr;
+    SDL_GPUTextureSamplerBinding cloudCoverage{};
+    bool cloudInitFailed{};
     struct Backdrop { SDL_GPUTexture *texture{}; Uint32 w{},h{}; };
     std::array<Backdrop, Renderer::backdropSlots> backdrops{};
     SDL_GPUSampler *fontSampler = nullptr;
@@ -835,6 +840,10 @@ struct Renderer::Impl {
             for (auto &bg:backdrops) if(bg.texture) SDL_ReleaseGPUTexture(gpu,bg.texture);
             if (fontCoverage)
                 SDL_ReleaseGPUTexture(gpu, fontCoverage);
+            if (cloudCoverage.texture)
+                SDL_ReleaseGPUTexture(gpu, cloudCoverage.texture);
+            if (cloudCoverage.sampler)
+                SDL_ReleaseGPUSampler(gpu, cloudCoverage.sampler);
             if (color)
                 SDL_ReleaseGPUTexture(gpu, color);
             if (sceneSamples)
@@ -907,11 +916,11 @@ struct Renderer::Impl {
             fail("graphics effects texture");
         return texture;
     }
-    Sampler effect_sampler(SDL_GPUFilter filter, bool compare = false) {
+    Sampler effect_sampler(SDL_GPUFilter filter, bool compare = false,
+                           SDL_GPUSamplerAddressMode address = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE) {
         SDL_GPUSamplerCreateInfo info{};
         info.min_filter = info.mag_filter = filter;
-        info.address_mode_u = info.address_mode_v = info.address_mode_w =
-            SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        info.address_mode_u = info.address_mode_v = info.address_mode_w = address;
         info.enable_compare = compare;
         info.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
         Sampler sampler(SDL_CreateGPUSampler(gpu, &info), {gpu});
@@ -1084,29 +1093,9 @@ struct Renderer::Impl {
         filter_pass(cmd, quarter, eighth, add, {1, 1.35F, .75F, 0}, true);
         filter_pass(cmd, half, quarter, add, {1, 1.35F, .78F, 0}, true);
     }
-    void load_font_atlas() {
-        constexpr Uint32 width = menu_font::width;
-        const Uint32 height = menu_font::height + (localFont ? personalAtlasRows : 0);
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
-        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = width;
-        info.height = height;
-        info.layer_count_or_depth = info.num_levels = 1;
-        info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        fontCoverage = SDL_CreateGPUTexture(gpu, &info);
-        if (!fontCoverage)
-            fail("font atlas texture");
-
-        SDL_GPUSamplerCreateInfo sampler{};
-        sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
-        sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w =
-            SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        fontSampler = SDL_CreateGPUSampler(gpu, &sampler);
-        if (!fontSampler)
-            fail("font atlas sampler");
-
+    Texture upload_coverage(Uint32 width, Uint32 height, auto fill) {
+        auto texture = effect_texture(width, height, SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+                                      SDL_GPU_TEXTUREUSAGE_SAMPLER);
         SDL_GPUTransferBufferCreateInfo staging{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, width * height,
                                                 0};
         const auto release = [this](SDL_GPUTransferBuffer *buffer) {
@@ -1115,30 +1104,25 @@ struct Renderer::Impl {
         const std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> atlasTransfer(
             SDL_CreateGPUTransferBuffer(gpu, &staging), release);
         if (!atlasTransfer)
-            fail("font atlas staging buffer");
+            fail("coverage texture staging buffer");
         auto *dst =
             static_cast<std::uint8_t *>(SDL_MapGPUTransferBuffer(gpu, atlasTransfer.get(), false));
         if (!dst)
-            fail("font atlas staging map");
-        for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2) {
-            std::fill_n(dst, menu_font::coverage[j], menu_font::coverage[j + 1]);
-            dst += menu_font::coverage[j];
-        }
-        if (localFont)
-            std::copy(localFont->coverage.begin(), localFont->coverage.end(), dst);
+            fail("coverage texture staging map");
+        fill(dst);
         SDL_UnmapGPUTransferBuffer(gpu, atlasTransfer.get());
 
         auto *cmd = SDL_AcquireGPUCommandBuffer(gpu);
         if (!cmd)
-            fail("font atlas upload command buffer");
+            fail("coverage texture upload command buffer");
         auto *copy = SDL_BeginGPUCopyPass(cmd);
         if (!copy) {
             SDL_CancelGPUCommandBuffer(cmd);
-            fail("font atlas copy pass");
+            fail("coverage texture copy pass");
         }
         const SDL_GPUTextureTransferInfo from{atlasTransfer.get(), 0, width, height};
         SDL_GPUTextureRegion to{};
-        to.texture = fontCoverage;
+        to.texture = texture.get();
         to.w = width;
         to.h = height;
         to.d = 1;
@@ -1147,14 +1131,44 @@ struct Renderer::Impl {
         // SDL keeps staging alive until this command finishes. The immutable
         // atlas is only bound for sampling after this upload is submitted.
         if (!SDL_SubmitGPUCommandBuffer(cmd))
-            fail("font atlas submission");
+            fail("coverage texture submission");
+        return texture;
     }
 
-    void bind_atlas(SDL_GPURenderPass *pass, bool shadow = false) const {
-        // Array indices match the fragment bindings in scene.frag, even
-        // for a draw that uses just one of the two atlases.
+    void load_font_atlas() {
+        const Uint32 height = menu_font::height + (localFont ? personalAtlasRows : 0);
+        fontSampler = effect_sampler(SDL_GPU_FILTER_LINEAR).release();
+        fontCoverage = upload_coverage(menu_font::width, height, [this](std::uint8_t *dst) {
+            for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2) {
+                std::fill_n(dst, menu_font::coverage[j], menu_font::coverage[j + 1]);
+                dst += menu_font::coverage[j];
+            }
+            if (localFont)
+                std::copy(localFont->coverage.begin(), localFont->coverage.end(), dst);
+        }).release();
+    }
+
+    bool prepare_cloud_coverage() {
+        if (!cloudCoverage.texture && !cloudInitFailed) {
+            try {
+                auto sampler = effect_sampler(SDL_GPU_FILTER_LINEAR, false,
+                                              SDL_GPU_SAMPLERADDRESSMODE_REPEAT);
+                auto tile = upload_coverage(cloud_coverage::edge, cloud_coverage::edge,
+                                            cloud_coverage::bake);
+                cloudCoverage = {tile.release(), sampler.release()};
+            } catch (const std::exception &e) {
+                cloudInitFailed = true;
+                SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Optional cloud coverage: %s", e.what());
+            }
+        }
+        return cloudCoverage.texture != nullptr;
+    }
+
+    void bind_atlas(SDL_GPURenderPass *pass, bool shadow = false, bool bank = false) const {
+        // Only projected draws can sample glyphs. Sky and world draws can
+        // share their binding for the high-altitude cloud coverage instead.
         const SDL_GPUTextureSamplerBinding bindings[]{
-            {fontCoverage, fontSampler},
+            bank ? cloudCoverage : SDL_GPUTextureSamplerBinding{fontCoverage, fontSampler},
             {voxelTexture, voxelSampler},
             {shadow ? shadows->map.texture.get() : nullptr,
              shadow ? shadows->compare.get() : nullptr}};
@@ -1404,7 +1418,7 @@ struct Renderer::Impl {
         }
     }
     std::size_t effect_texture_bytes() const noexcept {
-        std::size_t bytes = 0;
+        std::size_t bytes = cloudCoverage.texture ? cloud_coverage::edge * cloud_coverage::edge : 0;
         if (filters && filters->half) {
             const auto width = std::size_t(filters->width), height = std::size_t(filters->height);
             bytes += 4 * (((width + 1) / 2) * ((height + 1) / 2) +
@@ -1867,6 +1881,10 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.graphicsStatus.failure = "Invalid graphics profile";
     if (!i.weather)
         clouds = {};
+    const auto &sky = camera.altitudeSky;
+    const bool useBank = i.weather && nativeBackend.format == SDL_GPU_SHADERFORMAT_SPIRV &&
+                         sky.horizonDip > 0 && sky.limbWidth > 0 && sky.bankScale > 0 &&
+                         sky.bankRelief > 0 && i.prepare_cloud_coverage();
     // Pack all transient geometry into one upload. These starts are vertex
     // indices for SDL_DrawGPUPrimitives. Only the copy uses byte counts.
     // The first six vertices form the sky quad, so scene starts at 6.
@@ -2099,6 +2117,14 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     if (i.weather) {
         SceneFragmentUniforms fragment{camera.atmosphere};
+        const auto &a = camera.altitudeSky;
+        if (useBank) {
+            fragment.limb = {a.horizonDip, a.limbWidth, a.starGain, a.extinction};
+            fragment.bank = {a.bankHeight, a.bankRelief, a.bankSlope, a.bankScale};
+            fragment.drift = {a.displacement.x, a.displacement.y, a.displacement.z, a.immersion};
+            fragment.scatterLow = {a.shadow.x, a.shadow.y, a.shadow.z, 0};
+            fragment.scatterHigh = {a.sunlight.x, a.sunlight.y, a.sunlight.z, 0};
+        }
         fragment.surfaceStyle = {profile.saturation, profile.darkWarmth, profile.lightWarmth,
                                  profile.lift};
         fragment.graphicsEffects[0] = profile.banding;
@@ -2182,7 +2208,7 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_PushGPUFragmentUniformData(cmd, 0, &fragment, sizeof(fragment));
     }
     SDL_BindGPUGraphicsPipeline(pass, useMrt ? i.emissionMrt->sky.get() : i.skyPipeline);
-    i.bind_atlas(pass);
+    i.bind_atlas(pass, false, useBank);
     SDL_GPUBufferBinding background{i.dynamic, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &background, 1);
     SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
@@ -2220,13 +2246,13 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     auto *waterPipe = useMrt ? (shadow ? i.emissionMrt->shadowWater.get() : i.emissionMrt->water.get())
                              : (shadow ? i.shadows->water.get() : i.terrainWaterPipeline);
     SDL_BindGPUGraphicsPipeline(pass, packedPipe);
-    i.bind_atlas(pass, shadow.has_value());
+    i.bind_atlas(pass, shadow.has_value(), useBank);
     if (terrainLayer) {
         Impl::draw_distant(pass, frustum, *terrainLayer);
         Impl::draw_columns(pass, frustum, *terrainLayer);
     }
     SDL_BindGPUGraphicsPipeline(pass, worldPipe);
-    i.bind_atlas(pass, shadow.has_value());
+    i.bind_atlas(pass, shadow.has_value(), useBank);
     if (i.terrain && i.selectedTerrainLayer == 0)
         Impl::draw_ranges(pass, frustum, i.terrain, i.ranges);
     SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
@@ -2234,18 +2260,18 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(scene.vertices.size()), 1, 6, 0);
     if (!behindTransparentTerrain.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, transPipe);
-        i.bind_atlas(pass, shadow.has_value());
+        i.bind_atlas(pass, shadow.has_value(), useBank);
         SDL_DrawGPUPrimitives(pass, Uint32(behindTransparentTerrain.size()), 1, Uint32(behindTerrainStart), 0);
     }
     // Draw the connected water surface after the bed, banks and wildlife so
     // it blends with the scene behind it and respects foreground depth.
     SDL_BindGPUGraphicsPipeline(pass, waterPipe);
-    i.bind_atlas(pass, shadow.has_value());
+    i.bind_atlas(pass, shadow.has_value(), useBank);
     if (terrainLayer)
         Impl::draw_columns(pass, frustum, *terrainLayer, true);
     if (!translucent.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, transPipe);
-        i.bind_atlas(pass, shadow.has_value());
+        i.bind_atlas(pass, shadow.has_value(), useBank);
         SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         SDL_DrawGPUPrimitives(pass, Uint32(translucent.size()), 1, Uint32(translucentStart), 0);
     }
