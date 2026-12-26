@@ -104,6 +104,7 @@ function Write-BitTitanArchive([string]$dir,[string[]]$files) {
     "Verified $($files.Count) files in $zip  SHA256 $hash"
 }
 $common=@('bittitan_accounts.exe',$settings,'LICENSE','THIRD_PARTY_NOTICES.md','third_party/go/GO-LICENSE.txt','third_party/dependencies.lock.json')
+$common+=@('github.com/ncruces/go-sqlite3/LICENSE','github.com/ncruces/julianday/LICENSE','github.com/tetratelabs/wazero/LICENSE','github.com/tetratelabs/wazero/NOTICE','golang.org/x/sys/LICENSE') | ForEach-Object { "third_party/go/$_" }
 $common+=@('AtkinsonHyperlegibleNext','feather','Jolt','Lua','lucide','miniaudio','SDL3','sol2','stb_image','yaml-cpp') | ForEach-Object { "third_party/licenses/$_.txt" }
 $assets=@('concrete','floor','oxide','paint','petrol','steel','regolith','basalt') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
 $assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','downtown-day','eden-night') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }

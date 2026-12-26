@@ -2,6 +2,9 @@
 
 package main
 
+// Cavern uses its character store and never starts Bit Titan competitive rooms.
+func openIdentities(string) (identityRegistry, error) { return nil, errProtocol }
+
 const (
 	gameTitle            = "Dangerous Cavern"
 	gameFolder           = "DangerousCavern"

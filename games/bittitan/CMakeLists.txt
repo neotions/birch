@@ -34,19 +34,23 @@ if(BIRCH_GO_EXECUTABLE)
     set(helper_target bittitan_accounts)
     set(helper_component BitTitan)
   endif()
+  set(account_vendor "${account_dir}/vendor")
+  file(GLOB_RECURSE account_dependencies CONFIGURE_DEPENDS "${account_vendor}/*")
   add_custom_command(OUTPUT "${helper}"
     COMMAND ${CMAKE_COMMAND} -E env "CGO_ENABLED=0" "GOWORK=off" "GOPROXY=off" "GOTOOLCHAIN=local"
       "GOCACHE=${CMAKE_BINARY_DIR}/../go-cache"
-      "${BIRCH_GO_EXECUTABLE}" build -tags bittitan -trimpath -buildvcs=false
+      "${BIRCH_GO_EXECUTABLE}" build -mod=vendor -tags bittitan -trimpath -buildvcs=false
       "-ldflags=-X main.gameVersion=${BITTITAN_VERSION}" -o "${helper}" .
     WORKING_DIRECTORY "${account_dir}"
-    DEPENDS ${account_sources} "${account_dir}/go.mod" CMakeLists.txt
+    DEPENDS ${account_sources} ${account_dependencies} "${account_dir}/go.mod" "${account_dir}/go.sum" CMakeLists.txt
     COMMENT "Building BitTitan's account service" VERBATIM)
   # Ninja reserves the output filename as a target in a single-config build.
   add_custom_target(${helper_target} DEPENDS "${helper}")
   add_dependencies(bittitan_host ${helper_target})
   install(PROGRAMS "${helper}" DESTINATION . COMPONENT ${helper_component} EXCLUDE_FROM_ALL)
   install(FILES "${account_dir}/GO-LICENSE.txt" DESTINATION third_party/go COMPONENT ${helper_component} EXCLUDE_FROM_ALL)
+  install(DIRECTORY "${account_vendor}/" DESTINATION third_party/go COMPONENT ${helper_component}
+    EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "LICENSE" PATTERN "NOTICE")
 endif()
 
 if(BIRCH_DEDICATED_SERVER)

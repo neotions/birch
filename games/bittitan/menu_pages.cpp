@@ -232,11 +232,12 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
                   !state.map.empty() ? std::string_view(state.map)
                   : focus == 7       ? "New Eden"sv
                                      : "Downtown or New Eden"sv);
-            field(3, "Pilot name", pilotName);
+            field(3, focus == 0 ? "Pilot name" : "First sign-in", pilotName);
             if (!state.endpoint.empty())
                 field(4, "Address", state.endpoint);
             if (message.empty())
-                note(354, "Sign in through Discord to join this server.");
+                note(354, focus == 0 ? "Sign in through Discord to join this server."
+                                     : "First sign-in claims your pilot name permanently.");
         } else if (focus == 1 || focus == 4) {
             const bool name = focus == 1;
             const auto value = name ? (editingName ? draft + "_" : pilotName)
@@ -246,7 +247,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
             sheet.box(ui, 198, 73, 256, 46, birch::ui::panelBorder, 4);
             sheet.box(ui, 199, 74, 254, 44, birch::ui::panelInset, 4);
             sheet.text(ui, 212, 89, value, 1.74F, stock::menuText, 228);
-            note(148, name ? "Use 1 to 16 letters, numbers, spaces, hyphens or underscores."
+            note(148, name ? "Competitive names use 3-16 letters, digits, - or _. No spaces."
                            : "Players on your network can join using your invite.");
         } else if (focus == 6) {
             map_pair(ui, sheet);

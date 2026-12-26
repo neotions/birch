@@ -129,6 +129,12 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 		}
 	}
 	switch line {
+	case "NAME_INVALID":
+		return "", errInvalidUsername
+	case "NAME_TAKEN":
+		return "", errTakenUsername
+	case "ACCOUNT_UNAVAILABLE":
+		return "", errors.New("Bit Titan accounts are unavailable. Try again later.")
 	case "DENIED":
 		return "", errors.New("This host requires Discord. Choose Join with Discord.")
 	case "REJECTED":

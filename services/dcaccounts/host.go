@@ -24,6 +24,16 @@ const loopback = "127.0.0.1"
 const playerLimit = 5
 const dominationLimit = 24
 
+var (
+	errInvalidUsername = errors.New("Choose a 3-16 character pilot name using letters, numbers, - or _. No spaces.")
+	errTakenUsername   = errors.New("That Bit Titan username is taken. Choose another pilot name.")
+)
+
+type identityRegistry interface {
+	resolve(ctx context.Context, subject, requested string) (id, name string, err error)
+	Close() error
+}
+
 type hostConfig struct {
 	timeOfDay, roamMap     string
 	runtime                runtimeConfig
@@ -74,6 +84,7 @@ func validTicket(token string) bool {
 }
 
 type accountHost struct {
+	identities       identityRegistry
 	domination, eden *accountHost
 	recorder         *runtimeRecorder
 	nextConnection   atomic.Uint64
@@ -228,6 +239,24 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		}
 	default:
 		return
+	}
+	// Only authenticated competitive rooms use permanent Bit Titan names.
+	// Never issue a ticket with the provider ID if storage fails.
+	if h.identities != nil {
+		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+		subject, name, err = h.identities.resolve(lookup, subject, name)
+		cancel()
+		switch {
+		case errors.Is(err, errInvalidUsername):
+			fmt.Fprintln(conn, "NAME_INVALID")
+			return
+		case errors.Is(err, errTakenUsername):
+			fmt.Fprintln(conn, "NAME_TAKEN")
+			return
+		case err != nil:
+			fmt.Fprintln(conn, "ACCOUNT_UNAVAILABLE")
+			return
+		}
 	}
 	issue := h.issue
 	if h.issueVerified != nil && providerName != "" && subject != "0" {
@@ -415,6 +444,13 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	h := accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}
 	h.issueVerified = game.issueVerified
 	if !persistentCharacters && cfg.serverKey != nil {
+		identities, err := openIdentities(cfg.profileDir)
+		if err != nil {
+			abort()
+			_ = cmd.Wait()
+			return err
+		}
+		defer identities.Close()
 		room, closeRoom, startErr := startCompetitive(ctx, hostPath, cfg, p, cancel, "--domination")
 		if startErr != nil {
 			abort()
@@ -422,6 +458,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 			return startErr
 		}
 		defer closeRoom()
+		room.identities = identities
 		h.domination = room
 		eden, closeEden, startErr := startCompetitive(ctx, hostPath, cfg, p, cancel, "--eden-playlist")
 		if startErr != nil {
@@ -430,6 +467,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 			return startErr
 		}
 		defer closeEden()
+		eden.identities = identities
 		h.eden = eden
 	}
 	if !persistentCharacters && (cfg.runtime.log || cfg.runtime.trace) {

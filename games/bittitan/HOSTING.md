@@ -12,6 +12,36 @@ The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP
 
 Run `.\bittitan_accounts.exe status 0.20.4`, `.\bittitan_accounts.exe domination-status 0.20.4` and `.\bittitan_accounts.exe eden-status 0.20.4` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer → City Roam / Discord** or select **Domination / Discord** or **New Eden 24/7 / Discord** in the game. LAN guest invites are a separate, local mode.
 
+## Competitive accounts
+
+Domination and New Eden 24/7 share a private SQLite identity store. Before the
+first competitive Discord sign-in, set **Multiplayer → Pilot name**. Successful
+verification claims that name permanently, even if the ticket expires before
+deployment. Names use 3–16 ASCII letters, digits, underscores or hyphens with
+at least one letter or digit. Capitalization is preserved. Two accounts cannot
+claim names that differ only by case.
+
+A returning account uses its stored name even if the local pilot field differs.
+The competitive host receives the internal account number and stored name.
+City Roam, LAN and offline play do not reserve names. This version saves
+identity only. Match scores still expire with the session.
+
+The service stores `bittitan-accounts.sqlite` under
+`%APPDATA%\Birch\BitTitan\Server` on Windows and
+`$XDG_CONFIG_HOME/Birch/BitTitan/Server` on Linux (normally
+`~/.config/Birch/BitTitan/Server`). Keep the database private. For a backup,
+stop the service cleanly and copy the database to protected storage. For a
+restore, stop the service, retain a separate copy of the current database,
+and restore the backed-up file before starting. A missing file creates a new
+registry. Do not delete it during a gameplay reset. An unsupported schema
+prevents startup.
+
+The Go module vendors the SQLite driver and its embedded runtime for offline
+builds with CGO disabled. Run `go test -tags bittitan -count=1 .` and
+`go test -count=1 .` in `services/dcaccounts`. Set `BITTITAN_TEST_NATIVE_HOST`
+to the absolute Release host path to exercise both real competitive ticket
+pipes with simulated Discord responses.
+
 ## Linux dedicated build
 
 Build the `bittitan_host` target with `BIRCH_DEDICATED_SERVER=ON`. Keep
