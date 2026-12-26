@@ -145,7 +145,7 @@ func TestIdentityCompetitiveHandoff(t *testing.T) {
 		}
 		return host
 	}
-	h := &accountHost{domination: room("--domination"), eden: room("--eden-playlist")}
+	h := &accountHost{domination: room("--domination"), eden: room("--featured")}
 	join := func(prefix, name, want string) {
 		t.Helper()
 		issued = ""

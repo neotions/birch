@@ -11,7 +11,7 @@ void ControlReplay::check_start_menu() {
     snap("start");
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(menu.page == Screen::lobby && menu.card_focus() == 5 && menu.start_backdrop() &&
+    expect(menu.page == Screen::lobby && menu.card_focus() == 0 && menu.start_backdrop() &&
                menu.request == PauseMenu::Request::none,
            "title should open multiplayer without joining");
     snap("start-lobby");
@@ -19,7 +19,7 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(menu.page == Screen::timeOfDay && menu.downtown, "title Domination map selection");
+    expect(menu.page == Screen::mapPicker && menu.downtown, "title Domination map selection");
     snap("random-picker");
     tap(SDL_SCANCODE_RETURN);
     tick();
@@ -30,7 +30,7 @@ void ControlReplay::check_start_menu() {
     menu.downtown = false;
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(menu.page == Screen::timeOfDay && menu.downtown, "reopen map picker");
+    expect(menu.page == Screen::mapPicker && menu.downtown, "reopen map picker");
     for (int i = 0; i < 4; ++i)
         tap(SDL_SCANCODE_DOWN);
     tick();
@@ -53,10 +53,11 @@ void ControlReplay::check_start_menu() {
     point(left, (sheet.rowTop(2) - 2) * sheet.s, true);
     expect(menu.card_focus() == 0 && menu.request == PauseMenu::Request::none, "map gap activated");
     using Map = DominationMatch::Map;
-    constexpr std::array expected{Map::downtown, Map::mountain, Map::eden, Map::fissure};
+    constexpr std::array expected{Map::downtown, Map::mountain, Map::eden, Map::fissure,
+                                  Map::olympus};
     for (int i = 0; i < int(expected.size()); ++i) {
         point(left, row(i + 1), false);
-        expect(menu.page == Screen::timeOfDay && menu.card_focus() == i + 1 &&
+        expect(menu.page == Screen::mapPicker && menu.card_focus() == i + 1 &&
                    menu.request == PauseMenu::Request::none,
                "preview started a match");
         birch::DrawList pickerUi;
@@ -87,7 +88,7 @@ void ControlReplay::check_start_menu() {
         tap(SDL_SCANCODE_RETURN);
         tick();
     }
-    point(left, row(5), true);
+    point(left, row(int(expected.size()) + 1), true);
     expect(menu.at_start() && menu.card_focus() == 1 && menu.request == PauseMenu::Request::none,
            "Back lost title focus or launched a map");
     pad(SDL_GAMEPAD_BUTTON_SOUTH);
@@ -96,7 +97,7 @@ void ControlReplay::check_start_menu() {
     tick();
     expect(menu.at_start() && menu.card_focus() == 1 && menu.request == PauseMenu::Request::none,
            "cancelled a map with gamepad");
-    std::cout << "PASS map preview, gap, four launch targets, double click, action and cancel\n";
+    std::cout << "PASS map preview, gap, five launch targets, double click, action and cancel\n";
     const StartMenu layout(renderer);
     const auto click = [&](float top) {
         point(layout.x + StartMenu::width * layout.s * .5F, layout.y + top * layout.s, true);
@@ -105,15 +106,15 @@ void ControlReplay::check_start_menu() {
     expect(menu.at_start() && !menu.leaveRange, "title gap activated a mode");
     click(StartMenu::rows[2].top + 12);
     expect(menu.request == PauseMenu::Request::host && menu.downtown &&
-               menu.launchMap == DominationMatch::Map::heavenfall && !menu.edenPlaylist,
+               menu.launchMap == DominationMatch::Map::heavenfall && !menu.featured,
            "title Heavenfall team deathmatch");
     menu.request = {};
     click(StartMenu::rows[3].top + 12);
-    expect(menu.page == Screen::timeOfDay, "title City Roam");
+    expect(menu.page == Screen::lobby, "title Multiplayer");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    expect(menu.at_start(), "time back to title");
-    click(StartMenu::rows[8].top + 12);
+    expect(menu.at_start(), "lobby back to title");
+    click(StartMenu::rows[7].top + 12);
     expect(menu.page == Screen::settings, "title settings");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
@@ -131,17 +132,15 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     expect(menu.at_start(), "Escape launched a hidden mission");
-    click(StartMenu::rows[7].top + 12);
-    expect(menu.startOlympus && !keys.paused(), "title Olympus Demo");
-    menu.startOlympus = false;
-    menu.inOlympus = true;
-    menu.open(Screen::pause);
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_RETURN);
+    click(StartMenu::rows[6].top + 12);
+    expect(menu.page == Screen::lobby && menu.card_focus() == 5 &&
+               menu.featured_name() == "Olympus 24/7" && !menu.startOlympus,
+           "title featured server");
+    menu.featuredServer.map = "Fissure";
+    expect(menu.featured_name() == "Fissure 24/7", "curated server map");
+    menu.featuredServer.map.clear();
+    tap(SDL_SCANCODE_ESCAPE);
     tick();
-    expect(menu.at_start(), "Olympus Demo return to title");
-    menu.inOlympus = false;
     menu.open(Screen::play);
     menu.open(Screen::pause);
     tap(SDL_SCANCODE_RETURN);
@@ -857,7 +856,8 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.page == Screen::lobby, "multiplayer entry");
-    keys.menu.server = {birch::identity::ServerStatus::State::online, "127.0.0.1:38121", 2, 5};
+    keys.menu.downtownServer = {birch::identity::ServerStatus::State::online, "127.0.0.1:38121", 2,
+                                DominationMatch::seats};
     snap("multiplayer");
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
@@ -882,7 +882,7 @@ void ControlReplay::check_pause_and_settings() {
     expect(keys.menu.pilotName == "Sky Pilot" && keys.menu.request == PauseMenu::Request::discord,
            "configured server join action");
     keys.menu.request = {};
-    keys.menu.server.state = birch::identity::ServerStatus::State::mismatch;
+    keys.menu.downtownServer.state = birch::identity::ServerStatus::State::mismatch;
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(keys.menu.request == PauseMenu::Request::none, "version mismatch must block sign-in");
@@ -891,9 +891,9 @@ void ControlReplay::check_pause_and_settings() {
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(keys.menu.page == Screen::timeOfDay && keys.menu.request == PauseMenu::Request::none,
-           "host clock choice");
-    snap("time-of-day");
+    expect(keys.menu.page == Screen::mapPicker && keys.menu.request == PauseMenu::Request::none,
+           "host map choice");
+    snap("host-map");
     tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_UP);
     tick();
@@ -901,39 +901,15 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(menu.request == PauseMenu::Request::host && menu.downtown &&
-               menu.launchMap == DominationMatch::Map::heavenfall && !menu.edenPlaylist,
+               menu.launchMap == DominationMatch::Map::heavenfall && !menu.featured,
            "shared Heavenfall host");
     menu.request = {};
-    tap(SDL_SCANCODE_RETURN);
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&
-               keys.menu.launchTime == HarborTime::night,
-           "local night host action");
-    keys.menu.request = {};
     tap(SDL_SCANCODE_ESCAPE);
-    tap(SDL_SCANCODE_UP);
-    tap(SDL_SCANCODE_UP);
-    tap(SDL_SCANCODE_UP);
-    tap(SDL_SCANCODE_UP);
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(keys.menu.page == Screen::timeOfDay, "private city clock choice");
-    snap("city-night");
-    tap(SDL_SCANCODE_DOWN);
-    tick();
-    snap("city-cycle");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.address == "127.0.0.1" &&
-               keys.menu.launchTime == HarborTime::cycle,
-           "City Roam must open a private city");
-    keys.menu.request = {};
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.page == Screen::timeOfDay && keys.menu.downtown, "opening map choice");
+    expect(keys.menu.page == Screen::mapPicker && keys.menu.downtown, "opening map choice");
     for (int i = 0; i < 3; ++i)
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);

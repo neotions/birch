@@ -35,7 +35,7 @@ right. Use this arrangement for equipment comparisons.
 | Map selection | Map choices, terrain, landmarks, Back and launch | Edge-to-edge in-game view |
 | Pause | Actions available in this session | Current map or activity, session state and the consequence of the focused action |
 | Multiplayer | Join, host, local play and profile actions | Server availability, capacity, pilot name or address as appropriate |
-| City Roam and hosting | Destinations, lighting and session rules | Full-height preview of the selected lighting |
+| Private hosting | Domination maps and Heavenfall | Full-height map preview |
 | Settings and bindings | Categories | Controls, current values, conflicts and reset actions |
 | Loadout | Equipment slots and equipped items | Item preview, comparisons and when changes take effect |
 

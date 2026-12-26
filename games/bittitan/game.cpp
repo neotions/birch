@@ -593,10 +593,14 @@ void Game::set_arena(Arena &next) {
 
 void Game::restart(Chassis chassis) {
     if (arena_->olympus()) {
-        if (!hoists_)
-            hoists_ = std::make_unique<std::array<olympus::Hoist, 2>>();
-        for (int i = 0; i < 2; ++i)
-            (*hoists_)[i].sync(arena_->physics(), olympus::Car(0, i));
+        match_.flags = {};
+        match_.map = DominationMatch::Map::olympus;
+        if (!domination()) {
+            if (!hoists_)
+                hoists_ = std::make_unique<std::array<olympus::Hoist, 2>>();
+            for (int i = 0; i < 2; ++i)
+                (*hoists_)[i].sync(arena_->physics(), olympus::Car(0, i));
+        }
     }
     if (gauntlet_ || arena_->olympus())
         chassis = Chassis::pilot;
@@ -717,7 +721,7 @@ void Game::reset_player(Chassis chassis, Vec3 spawn) {
     }
     player_.firstPerson = !is_aircraft(chassis);
     player_.pitch = chassis == Chassis::pilot ? .018F : -.115F;
-    if (arena_->olympus()) {
+    if (arena_->olympus() && !domination()) {
         player_.yaw = player_.hullYaw = Arena::olympusYaw;
         player_.pitch = Arena::olympusPitch;
     }
@@ -3311,13 +3315,21 @@ bool Game::ride_fissure_transport() {
     return true;
 }
 
+// Update each shared body just once per tick. Descending cars move before
+// all rider sweeps, ascending cars after the last passenger has moved.
+void Game::sync_olympus_hoists(bool rising) {
+    for (int i = 0; i < 2; ++i) {
+        const olympus::Car previous(tick_ - 1, i), car(tick_, i);
+        if ((car.deck.y > previous.deck.y) == rising)
+            (*hoists_)[i].sync(arena_->physics(), car);
+    }
+}
 bool Game::ride_olympus_hoist() {
     auto &p = player_;
     // Carry out of the old position before raising a floor, and lower it
     // before sweeping a passenger down. Otherwise the floor blocks its own rider.
     bool carried = false;
     for (int i = 0; i < 2; ++i) {
-        auto &lift = (*hoists_)[i];
         const olympus::Car previous(tick_ - 1, i), car(tick_, i);
         const bool rising = car.deck.y > previous.deck.y;
         if (!p.ridingLift && car.time >= olympus::dwell) {
@@ -3337,8 +3349,6 @@ bool Game::ride_olympus_hoist() {
                 p.hook.active = 0;
             }
         }
-        if (!rising)
-            lift.sync(arena_->physics(), car);
         if (p.ridingLift && p.liftCar == i) {
             const int remain = (olympus::leg - car.time) % olympus::leg;
             auto offset = p.liftOffset;
@@ -3355,8 +3365,6 @@ bool Game::ride_olympus_hoist() {
                 p.liftCar = -1;
             }
         }
-        if (rising)
-            lift.sync(arena_->physics(), car);
     }
     if (!carried)
         return false;
@@ -3517,8 +3525,16 @@ void Game::step(const Input &input) {
             range_interact();
         rangeHeld_ = input.interact;
     }
+    if (arena_->olympus())
+        sync_olympus_hoists(false);
     advance_player(input);
+    if (arena_->olympus())
+        sync_olympus_hoists(true);
     finish_combat();
+    if (arena_->olympus()) {
+        for (int k = 0; k < DominationMatch::flagCount; ++k)
+            match_.flags[k].step(in_capture_ring(player_, k) ? 5 : 0, 0);
+    }
     if (arena_->olympus() && player_.feet.y < -80.F) {
         entities_.destroy(pilot_);
         reset_player(Chassis::pilot, Arena::olympus_spawn());

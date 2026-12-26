@@ -366,9 +366,8 @@ void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) 
         map.rect(0, 1840, 1920, 80, ink);
         map.rect(0, 80, 80, 1760, ink);
         map.rect(1840, 80, 80, 1760, ink);
-        map.text(80, 24,
-                 close ? "BIT TITANS    /    CENTRAL STRIP" : "BIT TITANS    /    CITY ROAM", 3.2F,
-                 white);
+        map.text(80, 24, close ? "BIT TITANS    /    CENTRAL STRIP" : "BIT TITANS    /    DOWNTOWN",
+                 3.2F, white);
         map.text(1550, 24, close ? "150 M   x   150 M" : "1.37 KM   x   1.37 KM", 2.35F, white);
         map.rect(80, 1870, 20, 20, cyan);
         map.text(120, 1865, "Deployment", 2.55F, white);
@@ -385,7 +384,7 @@ void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) 
         renderer.draw({{0, 10, 1}, {0, 0, 0}}, {}, map);
         renderer.capture(out / (close ? "strip.bmp" : "basin.bmp"));
     }
-    std::cout << "City Roam: " << game.defenders().size() << " defenders, " << mesh.size() / 3
+    std::cout << "Downtown: " << game.defenders().size() << " defenders, " << mesh.size() / 3
               << " triangles" << std::endl;
 }
 #if defined(_WIN32) || defined(__linux__)
@@ -739,7 +738,7 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         }
         auto playlist = m;
         playlist.map = DominationMatch::Map::eden;
-        playlist.edenPlaylist = playlist.deathmatch = true;
+        playlist.featured = playlist.deathmatch = true;
         playlist.remaining = 408;
         playlist.local = 2;
         results.clear_geometry();
@@ -1108,6 +1107,7 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
         }
     };
     shot(Layout::heavenfall, "map-heavenfall", {-18, 14, -14}, {-5, 12, 10}, 75);
+    shot(Layout::olympus, "map-olympus", {172, 1097, -138}, {92, 1075, -44}, 68);
     shot(Layout::fissure, "map-fissure", {42, 110, 296}, {0, 105, -35}, 59);
     shot(Layout::eden, "map-eden", {-237, 63, 59}, {0, 12, -3}, 54);
     shot(Layout::downtown, "map-downtown", {-217, 190, -258}, {16, 55, 12}, 62);
@@ -1219,6 +1219,55 @@ void capture_olympus(birch::Renderer &renderer, const std::filesystem::path &out
     for (int i = 0; i < 100; ++i)
         game.step({.forward = 1.F});
     require(game.player().feet.z > -116 && game.motor_->grounded(), "Unoccupied lift gate");
+    for (int k = 0; k < DominationMatch::flagCount; ++k) {
+        const auto center = game.match().flag_pos(k);
+        place(center + Vec3{0, .12F, 0});
+        for (int n = 0; n < 360; ++n)
+            game.step({});
+        require(game.match().flags[k].secure(0) && game.motor_->grounded(),
+                "Olympus capture floor");
+        auto above = game.player();
+        above.feet.y += 5;
+        require(!game.in_capture_ring(above, k), "Olympus wrong floor counted");
+    }
+    survey("olympus-secured", {96, 1136, 181}, {96, 1137, 208});
+#if defined(_WIN32) || defined(__linux__)
+    using Match = DominationMatch;
+    auto host =
+        std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true, Match::Map::olympus);
+    Arena battlefield(Arena::Layout::olympusMatch);
+    BasinClient client(battlefield, host->invite());
+    for (int n = 0; n < 250 && !client.ready(); ++n) {
+        host->pump();
+        client.poll();
+        SDL_Delay(1);
+    }
+    const auto &match = client.view.match();
+    require(client.ready() && match.map == Match::Map::olympus && !match.featured,
+            "Olympus local admission");
+    Input ready;
+    ready.loadout = Loadout{}.packed();
+    client.send(ready);
+    const auto step = [&] {
+        host->pump();
+        host->pump();
+        client.poll();
+    };
+    for (int n = 0; n < 420 && !match.live(); ++n)
+        step();
+    require(match.live() && client.view.player().feet.y > 1049, "Olympus launch deck spawn");
+    views.render(client.view, "olympus-ready");
+    std::array<bool, Match::flagCount> reached{};
+    for (int n = 0; n < 1000; ++n) {
+        step();
+        for (const auto &[id, pilot] : client.view.allies())
+            for (int k = 0; k < Match::flagCount; ++k)
+                reached[k] |= client.view.in_capture_ring(pilot, k);
+    }
+    require(std::ranges::all_of(reached, [](bool flag) { return flag; }),
+            "Olympus bots must reach all five flags");
+    views.render(client.view, "olympus-battle");
+#endif
 }
 
 void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out) {
@@ -1248,7 +1297,7 @@ void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out
     shot("overview", {190.F, 335.F, 280.F}, {0.F, 100.F, -30.F}, 64.F);
     game.match_.flags[1].owner = 0;
     game.match_.flags[1].progress = DominationMatch::full;
-    for (int id = 49; id < 69; id += 2)
+    for (int id = DominationMatch::parkedLast + 1; id < DominationMatch::parkedLast + 21; id += 2)
         game.squad_.at(id).player.armor = 0;
     for (int id = 0; id < 8; ++id)
         game.retire_drone(game.drones_[id]);

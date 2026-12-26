@@ -1,20 +1,20 @@
-# Bit Titans 0.20.4 · City Roam and Domination
+# Bit Titans 0.20.5 · Domination and 24/7
 
-Update the client and server bundle together. All three rooms require the matching map and mode protocol. The 15-second join ticket and 15-second online lobby run independently. The first valid loadout starts the lobby. The server runs the five-second opening and all subsequent map changes.
+Use client and server builds from the same revision. One account service starts two 32-seat hosts. The rooms have separate admission tickets, occupancy and simulation state. The first loadout starts a 15-second lobby followed by a five-second opening. Bots fill open seats.
 
-Use matching 0.20.4 client and server bundles. One account service starts three native hosts on loopback. City Roam has five human slots. Domination has twenty-four pilot seats (12v12), filled by bots between human visits. The three rooms have separate admission tickets, occupancy and simulation state. Domination starts randomly on Downtown or New Eden and alternates between them. New Eden 24/7 has its own 24 seats and alternates Domination with Team Deathmatch. Both competitive rooms stay in daylight. The launcher's lighting setting and the headed City Roam monitor apply to City Roam.
+Domination starts at a random point in the Downtown → New Eden → Olympus rotation. The featured room stays on one map and alternates Domination and Team Deathmatch.
 
-Extract the server ZIP on the Windows account used for setup. Open **Start-BitTitan.cmd** and choose the Roam map and lighting before the server starts. At the first prompt press **D** for Downtown or **E** for New Eden. At the second prompt press **D** for day, **N** for night or **C** for a continuous 14-minute cycle. The launcher starts in daylight after 15 seconds without input.
+Open **Start-BitTitan.cmd** on the Windows account used for setup. The launcher defaults to Olympus. Set `BITTITAN_FEATURED` before starting it to select another map. The live monitor follows the Domination host.
 
-For unattended launch, run `.\bittitan_accounts.exe server --map eden --time night` from this directory. The map options are `downtown` (default) and `eden`. Restart to change the map. Valid lighting modes are `day` (default), `night` and `cycle`. Add `--headed --log --trace` for the same diagnostics as the launcher. The host broadcasts the mode and simulation tick to all clients, including late joins. Ctrl+C stops the host. Restarting resets the match and clock.
+For unattended launch, run `.\bittitan_accounts.exe server --featured olympus`. Valid selections are `olympus`, `eden`, `downtown`, `basin` and `fissure`. Add `--headed --log --trace` for launcher diagnostics. Stop with Ctrl+C and restart to change the featured map.
 
 The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Bit Titans uses its own public Discord app (`1583534967881736416`) with redirect `http://127.0.0.1:51234/callback`. Both games share local callback port 51234, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe status 0.20.4`, `.\bittitan_accounts.exe domination-status 0.20.4` and `.\bittitan_accounts.exe eden-status 0.20.4` from the client directory to check the version, connection and occupancy. Local checks on the host bypass DNS. Check from another network to verify the router forward. To join, use **Multiplayer → City Roam / Discord** or select **Domination / Discord** or **New Eden 24/7 / Discord** in the game. LAN guest invites are a separate, local mode.
+Run `.\bittitan_accounts.exe domination-status 0.20.5` and `.\bittitan_accounts.exe featured-status 0.20.5` from the client directory to check the version, connection and occupancy. The featured response also includes the selected map. Choose **Online** or **Olympus 24/7** in the game. LAN invites are separate.
 
 ## Competitive accounts
 
-Domination and New Eden 24/7 share a private SQLite identity store. Before the
+Domination and 24/7 share a private SQLite identity store. Before the
 first competitive Discord sign-in, set **Multiplayer → Pilot name**. Successful
 verification claims that name permanently, even if the ticket expires before
 deployment. Names use 3–16 ASCII letters, digits, underscores or hyphens with
@@ -23,7 +23,7 @@ claim names that differ only by case.
 
 A returning account uses its stored name even if the local pilot field differs.
 The competitive host receives the internal account number and stored name.
-City Roam, LAN and offline play do not reserve names. This version saves
+LAN and offline play do not reserve names. This version saves
 identity only. Match scores still expire with the session.
 
 The service stores `bittitan-accounts.sqlite` under
@@ -54,7 +54,7 @@ For an existing server, restore its matching settings and private data before
 starting it. The default private directory is `~/.config/Birch/BitTitan/Server`
 or `$XDG_CONFIG_HOME/Birch/BitTitan/Server` when set.
 
-Start with `./bittitan_accounts server --map eden --time day`. The account
+Start with `./bittitan_accounts server --featured olympus`. The account
 service launches the native hosts over private pipes. Clients need the matching
 version and public JSON. Keep the private directory out of client bundles.
 

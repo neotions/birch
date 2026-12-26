@@ -168,7 +168,9 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
         box(x, 85, 377, 344, {.029F, .042F, .062F, .92F}, 8);
         box(x + 6, 91, 365, 36, {team.r, team.g, team.b, .12F}, 4);
         box(x + 6, 97, 3, 24, team);
-        const auto faction = m.station() ? (t ? "Mars" : "Earth") : (t ? "Red team" : "Blue team");
+        const auto faction = (m.station() || m.map == DominationMatch::Map::olympus)
+                                 ? (t ? "Mars" : "Earth")
+                                 : (t ? "Red team" : "Blue team");
         label(x + 18, 99, faction, 2.22F, team);
         if (result) {
             label(x + 139, 96, std::to_string(m.score[t]), 2.72F, frost, 60);
@@ -181,17 +183,20 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
                 label(x + 140, 102, "Your team", 1.55F, slateText);
             label(x + 358, 102, "Status", 1.72F, slateText, 110, true);
         }
-        for (int row = 0; row < m.active_seats() / 2; ++row) {
+        const int rows = m.active_seats() / 2;
+        const float rowHeight = 288.F / rows;
+        const float stripe = std::min(24.F, rowHeight);
+        for (int row = 0; row < rows; ++row) {
             const int id = 2 * row + t + 1;
             const auto &now = m.roster[id];
             const auto &then = m.standings[id];
-            const float y = 136.F + row * (m.station() ? 35.F : 24.F);
+            const float y = 136.F + row * rowHeight;
             const bool me = id == m.local;
             if (me) {
-                box(x + 6, y - 4, 365, 24, {team.r, team.g, team.b, .21F}, 3);
-                box(x + 6, y - 2, 3, 20, team);
+                box(x + 6, y - 4, 365, stripe, {team.r, team.g, team.b, .21F}, 3);
+                box(x + 6, y - 2, 3, stripe - 4, team);
             } else if (row % 2)
-                box(x + 6, y - 4, 365, 24, {1, 1, 1, .037F}, 3);
+                box(x + 6, y - 4, 365, stripe, {1, 1, 1, .037F}, 3);
             label(x + 18, y, result ? then.name : now.name, 1.75F, me ? team : frost, 186);
             if (result) {
                 label(x + 250, y, std::to_string(then.kills), 1.7F, frost, 43, true);
@@ -254,6 +259,9 @@ bool opening_camera(const DominationMatch &m, birch::CameraView &camera) {
     if (m.station()) {
         camera.eye = {-32.F + 18 * t, 14.F - 12 * t, -15.F + 3 * t};
         camera.target = {7, 8, 2};
+    } else if (m.map == DominationMatch::Map::olympus) {
+        camera.eye = {215.F - 44 * t, 1127.F - 31 * t, -198.F + 61 * t};
+        camera.target = {92, 1075, -44};
     } else if (m.map == DominationMatch::Map::fissure) {
         camera.eye = {-38.F + 84 * t, 132.F - 40 * t, 284.F - 105 * t};
         camera.target = {0.F, 102.F, -36.F};

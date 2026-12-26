@@ -148,7 +148,7 @@ void BasinHost::check_turns() {
                 !match.roster[seat].awaitingMap || game.squad_.at(seat).input.fire)
                 throw std::runtime_error("Late map packet interrupted bot coverage");
             replacement.apply(host.snapshot(grant.session));
-            replacement.set_arena(*host.alternateArena_);
+            replacement.set_arena(*game.domArenas_[size_t(match.map)]);
             receive(replacement.prepare_input({}, -1));
             if (match.roster[seat].awaitingMap || !match.live() || match.elapsed)
                 throw std::runtime_error("Map acknowledgement reset the round or kept the bot");
@@ -327,8 +327,8 @@ void BasinHost::check_snapshot(Arena &arena) {
         v.effects().front().start != g.effects_.front().start ||
         v.effects().back().seed != g.effects_.back().seed ||
         v.effects().back().point != g.effects_.back().point ||
-        v.tracers().size() != maxTracers - trim_pairs(FieldEffect::capacity) ||
-        v.bursts().size() != maxBursts - trim_pairs(FieldEffect::capacity) || !p.escalated ||
+        v.tracers().size() != snapshot_limits(FieldEffect::capacity).tracers ||
+        v.bursts().size() != snapshot_limits(FieldEffect::capacity).bursts || !p.escalated ||
         p.orionKills != 50 || p.ammo != orion.ammo || p.ammo <= 100)
         throw std::runtime_error("Field priority, age or enhanced capacity lost on the wire");
     auto unknownField = full;

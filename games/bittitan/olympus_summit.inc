@@ -408,7 +408,7 @@ void cold_plant(Port &p) {
             drain(y, 96 + side * 2.75F, plant, z);
         for (float z = 341; z < 393; z += 6)
             y.art(96 + side * 1.95F, plant + .03F, z, .22F, .024F, 5.4F, gold);
-        for (float z : {360.F, 368.F, 376.F}) {
+        for (float z : {360.F, 376.F}) {
             for (float dy : {6.4F, 8.8F, 10.3F})
                 y.art(pump, plant + dy, z, 1.47F, .39F, 1.47F, marine);
             y.art(pump, plant + 1.77F, z - 3.17F, 2.96F, 2.8F, .14F, ink);
@@ -432,8 +432,9 @@ void cold_plant(Port &p) {
             y.art(x, plant + 5.6F, z - 5 * t, 3.28F, 2.8F, 5.15F, glass);
             y.solid(x, plant, z - 5 * t, 3, 2, 5, marine);
         }
-        y.solid(96 + 6 * s, plant, 368, 4.5F, 1.36F, 23, ink);
-        for (float z : {360.F, 368.F, 376.F}) {
+
+        for (float z : {360.F, 376.F}) {
+            y.solid(96 + 6 * s, plant, z, 4.5F, 1.36F, 7, ink);
             y.solid(96 + 6 * s, plant + 1.36F, z, 3.6F, 3.6F, 6.3F, blue);
             y.solid(96 + 6 * s, plant + 4.96F, z, 2, 1, 6, ivory);
             for (float dz = -2; dz <= 2; dz += 1)

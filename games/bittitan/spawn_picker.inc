@@ -24,6 +24,8 @@ struct SpawnMap {
         half = .56F * std::max(extentX * height / right, z1 - z0);
         altitude = std::max(1000.F, half * 14.F);
         center = {(x0 + x1) * .5F - half * list.split / height, 0, (z0 + z1) * .5F};
+        if (game.mission().olympus())
+            center.y = olympus::wireDatum;
         view.eye = center - Vec3{0, -altitude, .25F};
         view.target = center;
         view.far_distance = altitude * 1.35F;

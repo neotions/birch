@@ -923,7 +923,7 @@ class Game {
 
   private:
     friend class BasinHost;
-    friend void check_domination();
+    friend void check_domination(bool capacityOnly);
     friend void check_eden();
     friend void check_transports();
     friend void check_fissure();
@@ -1115,6 +1115,7 @@ class Game {
     void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard);
     void reload();
     bool ride_lift();
+    void sync_olympus_hoists(bool rising);
     bool ride_olympus_hoist();
     bool ride_fissure_transport();
     void move_player(const Input &input);

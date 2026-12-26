@@ -121,7 +121,7 @@ void report_pilots(const bittitan::Game &world) {
 
 // Poll anonymous pipes without ever waiting for a partially written request.
 // An orphaned child exits as soon as its parent's input pipe closes.
-int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, bool playlist) {
+int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool playlist) {
 #ifdef _WIN32
     const auto input = GetStdHandle(STD_INPUT_HANDLE);
     if (GetFileType(input) != FILE_TYPE_PIPE ||
@@ -131,9 +131,7 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, b
         !nonblocking_pipe(STDOUT_FILENO))
 #endif
         throw std::runtime_error(launchHint);
-    BasinHost host(time, runtime ? report_peer : nullptr, domination,
-                   eden ? std::optional{bittitan::DominationMatch::Map::eden} : std::nullopt,
-                   playlist);
+    BasinHost host(bittitan::HarborTime::day, runtime ? report_peer : nullptr, true, map, playlist);
     std::cout << "READY " << host.port() << std::endl;
     birch::net::HostTickPacer clock(120);
     std::string line;
@@ -214,7 +212,7 @@ int serve(bool runtime, bittitan::HarborTime time, bool domination, bool eden, b
             if (tick % 7200 == 0)
                 std::cout << "METRICS " << sample << std::endl;
             if (runtime)
-                // Only the four common timing counters apply to City Roam.
+                // Only the four common timing counters apply to Bit Titans.
                 std::cout << "RUNTIME " << sample << " 0 0 0 0 0 0 0 0 0 0 0 0" << std::endl;
         }
     }
@@ -241,9 +239,13 @@ int main(int argc, char **argv) {
             bittitan::check_pilot_timing(arena);
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--capacity-check") {
+            bittitan::check_domination(true);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--domination-check") {
-            // Release the 24-client fixture before building the New Eden rooms.
-            bittitan::check_domination();
+            // Release the 32-client fixture before building the New Eden rooms.
+            bittitan::check_domination(false);
             bittitan::check_eden();
             std::cout << "PASS Domination" << std::endl;
             return 0;
@@ -253,24 +255,34 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc >= 2 && std::string_view(argv[1]) == "--account-pipe") {
-            bool runtime = false, domination = false, eden = false, playlist = false;
-            auto time = bittitan::HarborTime::day;
+            bool runtime = false, domination = false, playlist = false;
+            using Map = bittitan::DominationMatch::Map;
+            std::optional<Map> map;
             for (int i = 2; i < argc; ++i) {
                 std::string_view option = argv[i];
-                if (option == "--new-eden")
-                    eden = true;
-                else if (option == "--eden-playlist")
+                if (option == "--featured" && i + 1 < argc) {
+                    const std::string_view selected = argv[++i];
+                    if (selected == "olympus")
+                        map = Map::olympus;
+                    else if (selected == "downtown")
+                        map = Map::downtown;
+                    else if (selected == "eden")
+                        map = Map::eden;
+                    else if (selected == "fissure")
+                        map = Map::fissure;
+                    else if (selected == "basin")
+                        map = Map::mountain;
+                    else
+                        return 2;
                     playlist = domination = true;
-                else if (option == "--domination")
+                } else if (option == "--domination")
                     domination = true;
                 else if (option == "--runtime-stats")
                     runtime = true;
-                else if (option == "--time" && i + 1 < argc)
-                    time = bittitan::parse_harbor_time(argv[++i]);
                 else
                     return 2;
             }
-            return serve(runtime, time, domination, eden, playlist);
+            return domination ? serve(runtime, map, playlist) : 2;
         }
         std::cerr << launchHint << '\n';
         return 2;

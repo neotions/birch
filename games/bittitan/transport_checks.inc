@@ -1,5 +1,6 @@
 void check_transports() {
     using M = DominationMatch;
+    constexpr int firstGrunt = M::parkedLast + 1;
     auto expect = [](bool ok, const char *why) {
         if (!ok)
             throw std::runtime_error(why);
@@ -27,7 +28,7 @@ void check_transports() {
                 g.step_transports();
             }
         };
-        for (int i = 49; i <= 68; ++i)
+        for (int i = firstGrunt; i <= firstGrunt + 19; ++i)
             g.squad_.at(i).player.armor = 0;
         for (auto &d : g.drones_)
             if (d.slot % Drone::hornets < 8 && d.hornet())
@@ -55,11 +56,11 @@ void check_transports() {
         const auto &remote = client.view.transports()[0];
         expect(remote.stall == 1 && remote.shield == 0 && remote.hull == 3000 &&
                    remote.released == 2 && !remote.riders[0].actor && c.released == 1 &&
-                   g.squad_.at(49).player.armor > 0,
+                   g.squad_.at(firstGrunt).player.armor > 0,
                "EMP release or replication");
         step(2);
         sync();
-        expect(client.view.transports()[0].riders[0].actor == 53, "missing rider");
+        expect(client.view.transports()[0].riders[0].actor == firstGrunt + 4, "missing rider");
         step(36);
         expect(c.released == 3, "side bay cadence");
         g.player_.actor = 4;
@@ -71,16 +72,16 @@ void check_transports() {
         expect(g.drones_[2].health > 0 && g.drones_[3].health <= 0, "carrier payload");
         g.hit_transport(v, 3000);
         step(150);
-        expect(g.squad_.at(53).player.armor > 0 && g.squad_.at(53).player.armor < 80 &&
-                   g.squad_.at(57).player.armor <= 0,
+        expect(g.squad_.at(firstGrunt + 4).player.armor > 0 && g.squad_.at(firstGrunt + 4).player.armor < 80 &&
+                   g.squad_.at(firstGrunt + 8).player.armor <= 0,
                "fall damage");
         step(1650);
         expect(c.age == 0 && c.active() && v.active(), "destruction cooldown");
         step(1200 + 145 * 5 + 720);
-        expect(!v.active() && !c.active() && g.squad_.at(67).player.armor > 0, "safe exit");
+        expect(!v.active() && !c.active() && g.squad_.at(firstGrunt + 18).player.armor > 0, "safe exit");
         g.start_match();
         expect(!v.active() && !v.available, "match reset");
-        g.squad_.at(49).player.armor = 0;
+        g.squad_.at(firstGrunt).player.armor = 0;
         step(1800);
         expect(!v.active(), "partial load early");
         step(1);
@@ -102,10 +103,10 @@ void check_transports() {
         step(1200 + 145);
         expect(v.phase == Transport::returning, "return phase");
         g.hit_transport(v, 3500);
-        expect(v.phase == Transport::wreck && g.squad_.at(49).player.armor > 0,
+        expect(v.phase == Transport::wreck && g.squad_.at(firstGrunt).player.armor > 0,
                "departure destruction");
         step(1800);
-        g.squad_.at(49).player.armor = 0;
+        g.squad_.at(firstGrunt).player.armor = 0;
         step(1801);
         expect(v.active(), "missing last flight");
         g.start_match();
@@ -113,7 +114,7 @@ void check_transports() {
 
         // Overflow must wait for the original flight and exactly 15 seconds
         // after exit, even when the first request has aged past 30 seconds.
-        for (int id = 49; id <= 69; id += 2)
+        for (int id = firstGrunt; id <= firstGrunt + 20; id += 2)
             g.squad_.at(id).player.armor = 0;
         for (int slot = 0; slot < 9; ++slot)
             g.retire_drone(g.drones_[slot]);
@@ -127,7 +128,7 @@ void check_transports() {
         step(1);
         expect(c.active() && c.count == 1 && c.manifest[0] == 8, "drone queue overflow");
         step(start + 1200 + 725 + 720 + 900 - g.tick_);
-        expect(v.active() && v.count == 1 && v.manifest[0] == 69, "grunt queue overflow");
+        expect(v.active() && v.count == 1 && v.manifest[0] == firstGrunt + 20, "grunt queue overflow");
         step(1200);
         g.player_.actor = 2;
         // Exercise the actual Goliath ability and the player weapon path.
@@ -139,20 +140,20 @@ void check_transports() {
                "Goliath EMP on VTOL");
         g.hit_transport(v, 3500);
         step(160);
-        expect(g.squad_.at(69).player.armor <= 0, "high fall must be fatal");
+        expect(g.squad_.at(firstGrunt + 20).player.armor <= 0, "high fall must be fatal");
         if (map == M::Map::eden && !m.deathmatch) {
             g.start_match();
             m.flags[4].owner = 1;
             m.flags[4].progress = -M::full;
-            g.squad_.at(70).player.armor = 0;
+            g.squad_.at(firstGrunt + 21).player.armor = 0;
             step(3200);
-            auto at = g.squad_.at(70).player.feet;
+            auto at = g.squad_.at(firstGrunt + 21).player.feet;
             std::cout << "Terminal landing " << at.x << " " << at.y << " " << at.z << std::endl;
-            expect(g.squad_.at(70).player.armor > 0 && length(at - m.flag_pos(4)) < 48.F,
+            expect(g.squad_.at(firstGrunt + 21).player.armor > 0 && length(at - m.flag_pos(4)) < 48.F,
                    "terminal approach");
         }
         g.start_match();
-        for (int id = 49; id <= 57; id += 2)
+        for (int id = firstGrunt; id <= firstGrunt + 8; id += 2)
             g.squad_.at(id).player.armor = 0;
         step(1201);
         auto &shooter = g.squad_.at(2);

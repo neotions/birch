@@ -69,18 +69,11 @@ int main(int argc, char **argv) {
             auto [ptr, ec] = std::from_chars(number.data(), end, port);
             if (ec != std::errc{} || ptr != end)
                 return 2;
-            int arg = 3;
-            std::string_view address = "127.0.0.1";
-            if (arg < argc && std::string_view(argv[arg]) != "--time")
-                address = argv[arg++];
-            auto time = HarborTime::day;
-            if (arg < argc) {
-                if (arg + 2 != argc || std::string_view(argv[arg]) != "--time")
-                    return 2;
-                time = parse_harbor_time(argv[arg + 1]);
-            }
-            BasinHost host(address, port, time);
-            std::cout << "City Roam invite=" << host.invite() << std::endl;
+            if (argc > 4)
+                return 2;
+            const std::string_view address = argc == 4 ? argv[3] : "127.0.0.1";
+            BasinHost host(address, port, HarborTime::day, true);
+            std::cout << "Domination invite=" << host.invite() << std::endl;
             host.run({});
             return 0;
         }
@@ -108,17 +101,20 @@ int main(int argc, char **argv) {
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
         if (argc != 1 && !capture && !check && !olympusDemo && invite.empty()) {
-            std::cerr << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | "
-                         "--playtest-small DIR | --domination-controls-check [DIR] | "
-                         "--menu-check DIR | --menu-check-small DIR | --capture "
-                         "DIR | --sweep DIR | "
-                         "--coop-host PORT [IPv4] [--time day|night|cycle] | --coop-join INVITE | "
-                         "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
-                         "| --fissure-check | --fissure-views DIR | --heavenfall-check | --heavenfall-views DIR | --map-backdrops DIR | "
-                         "--map-profile eden|downtown|range|olympus | --lighting-views DIR | --eden-views DIR | --city-views "
-                         "DIR | --basin-check "
-                         "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
-                         "--olympus-demo | --olympus-views DIR | --audio-check | --engine-version]\n";
+            std::cerr
+                << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | "
+                   "--playtest-small DIR | --domination-controls-check [DIR] | "
+                   "--menu-check DIR | --menu-check-small DIR | --capture "
+                   "DIR | --sweep DIR | "
+                   "--coop-host PORT [IPv4] | --coop-join INVITE | "
+                   "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
+                   "| --fissure-check | --fissure-views DIR | --heavenfall-check | "
+                   "--heavenfall-views DIR | --map-backdrops DIR | "
+                   "--map-profile eden|downtown|range|olympus | --lighting-views DIR | "
+                   "--eden-views DIR | --city-views "
+                   "DIR | --basin-check "
+                   "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
+                   "--olympus-demo | --olympus-views DIR | --audio-check | --engine-version]\n";
             return 2;
         }
         if ((capture || check) &&

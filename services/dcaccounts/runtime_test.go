@@ -18,10 +18,10 @@ import (
 
 const sampleFields = "7200 215 241 1 1 2 3 4 31 4 1 42 40 2 1 99"
 
-func TestLaunchTime(t *testing.T) {
-	for _, mode := range []string{"day", "night", "cycle", "midday", ""} {
-		err := multiplayerCommand(context.Background(), []string{"server", "--config", filepath.Join(t.TempDir(), "missing.json"), "--time", mode})
-		valid := !persistentCharacters && (mode == "day" || mode == "night" || mode == "cycle")
+func TestFeaturedMapOption(t *testing.T) {
+	for _, mode := range []string{"olympus", "eden", "downtown", "basin", "fissure", "heavenfall", ""} {
+		err := multiplayerCommand(context.Background(), []string{"server", "--config", filepath.Join(t.TempDir(), "missing.json"), "--featured", mode})
+		valid := !persistentCharacters && (mode != "heavenfall" && mode != "")
 		if err == nil || errors.Is(err, errServerConfig) != valid {
 			t.Fatalf("unexpected launch option result for %q: %v", mode, err)
 		}
@@ -169,7 +169,7 @@ func TestMonitorFileSafetyAndLegacyHeartbeat(t *testing.T) {
 	if err := runMonitor(context.Background(), []string{"--follow", file, "--once"}, &b); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(b.String(), "0.321 ms") || !strings.Contains(b.String(), "2 / 5 online") || strings.Contains(b.String(), "Knockwater") || strings.Contains(b.String(), "private") || strings.Contains(b.String(), "\x1b") {
+	if !strings.Contains(b.String(), "0.321 ms") || !strings.Contains(b.String(), fmt.Sprintf("2 / %d online", monitorCapacity())) || strings.Contains(b.String(), "Knockwater") || strings.Contains(b.String(), "private") || strings.Contains(b.String(), "\x1b") {
 		t.Fatal(b.String())
 	}
 	h, err := runtimeTail(file)

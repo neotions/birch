@@ -22,7 +22,7 @@ void write_dom_pose(Writer &w, const Player &p) {
     const unsigned combat = equipment_pose(p) |
                             unsigned(p.lastStand) << 10 | unsigned(p.meleePose) << 11 |
                             unsigned(p.meleeKick) << 17 | unsigned(p.crunch) << 18;
-    w.compact(p.feet);
+    w.point(p.feet);
     w.compact(p.velocity);
     w.angle(p.yaw);
     w.angle(p.pitch);
@@ -48,14 +48,14 @@ void write_dom_pose(Writer &w, const Player &p) {
     if (p.chassis == Chassis::pilot) {
         w.byte(static_cast<unsigned>(std::clamp(p.hook.active, 0, Hook::maxTicks)));
         if (p.hook.active)
-            w.compact(p.hook.anchor);
+            w.point(p.hook.anchor);
     }
 }
 
 void read_dom_pose(Reader &r, Player &p, int ticks) {
     const auto previousFeet = p.feet;
     const auto chassis = static_cast<Chassis>(r.byte(deploymentCount - 1));
-    const auto feet = r.compact();
+    const auto feet = r.point();
     if (chassis != p.chassis || lengthSquared(p.feet - feet) > 100)
         p = Player{};
     p.chassis = chassis;
@@ -117,7 +117,7 @@ void read_dom_pose(Reader &r, Player &p, int ticks) {
     p.airborne = airborne;
     p.hook.active = chassis == Chassis::pilot ? r.byte(Hook::maxTicks) : 0;
     if (p.hook.active)
-        p.hook.anchor = r.compact();
+        p.hook.anchor = r.point();
     const auto &kit = frame(chassis);
     const bool walker = chassis != Chassis::pilot && !is_aircraft(chassis);
     // A remote walker may have crossed several metres of ramp since the last
@@ -145,6 +145,8 @@ void read_dom_pose(Reader &r, Player &p, int ticks) {
 
 void write_match(Writer &w, const Match &m, int local,
                  const std::map<std::uint64_t, SquadMember> &actors) {
+    if (m.map == Match::Map::olympus)
+        w.datum = olympus::wireDatum;
     w.word(local);
     w.word(m.elapsed);
     w.word(m.round);
@@ -152,7 +154,7 @@ void write_match(Writer &w, const Match &m, int local,
     // Bits 4 and 5 already carry playlist flags. Keep the original four map IDs
     // byte-compatible and put the high map bit above them.
     const auto map = unsigned(m.map);
-    w.word(unsigned(m.winner + 1) | ((map & 3u) << 2) | (unsigned(m.edenPlaylist) << 4) |
+    w.word(unsigned(m.winner + 1) | ((map & 3u) << 2) | (unsigned(m.featured) << 4) |
            (unsigned(m.deathmatch) << 5) | ((map & 4u) << 4));
     for (auto score : m.score)
         w.word(score);
@@ -178,7 +180,7 @@ void write_match(Writer &w, const Match &m, int local,
                unsigned(std::clamp(s.captures, 0, 1023)) << 20);
         w.word(s.respawn | s.drop << 10 | s.board << 18 | int(s.rejected > 0) << 25);
         w.byte(static_cast<unsigned>(std::clamp(p.critical, 0, 180)));
-        w.compact(s.landing);
+        w.point(s.landing);
         if (m.results()) {
             const auto &row = m.standings[id];
             w.short_name(row.name);
@@ -206,7 +208,7 @@ void write_match(Writer &w, const Match &m, int local,
             w.word(unsigned(id) | unsigned(p.chassis) << 8 | unsigned(p.muzzleFlash) << 12 |
                    unsigned(p.leftBarrel) << 15 | defense << 16 | unsigned(p.lastStand) << 29 |
                    unsigned(p.crunch > 0) << 30);
-            w.compact(p.feet);
+            w.point(p.feet);
             w.angle(p.yaw);
             w.angle(p.pitch);
             w.hp(p.armor);
@@ -214,7 +216,7 @@ void write_match(Writer &w, const Match &m, int local,
         }
     for (int id = Match::parkedLast + 1; id <= Match::parkedLast + m.grunts(); ++id) {
         const auto &p = actors.at(id).player;
-        w.compact(p.feet);
+        w.point(p.feet);
         w.byte(unsigned(int(std::lround(flight::wrap(p.yaw) * 40.743665F)) & 255));
         // One eighth HP, three flash bits and three bits of spawn generation.
         const auto health = std::clamp(int(std::lround(p.armor * 8.F)), p.armor > 0 ? 1 : 0, 640);
@@ -250,14 +252,15 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     m.winner = winnerCode - 1;
     Reader::require(m.results() == (m.winner >= 0));
     const unsigned mapIndex = ((matchState >> 2) & 3u) | ((matchState >> 4) & 4u);
-    m.edenPlaylist = (matchState & 16) != 0;
+    m.featured = (matchState & 16) != 0;
     m.deathmatch = (matchState & 32) != 0;
-    Reader::require((!m.edenPlaylist || mapIndex == unsigned(Match::Map::eden)) &&
-                    (mapIndex == unsigned(Match::Map::heavenfall)
-                         ? m.deathmatch
-                         : !m.deathmatch || m.edenPlaylist));
+    Reader::require((!m.featured || mapIndex != unsigned(Match::Map::heavenfall)) &&
+                    (mapIndex == unsigned(Match::Map::heavenfall) ? m.deathmatch
+                                                                  : !m.deathmatch || m.featured));
     Reader::require(mapIndex < Match::mapCount);
     m.map = static_cast<Match::Map>(mapIndex);
+    if (m.map == Match::Map::olympus)
+        r.datum = olympus::wireDatum;
     Reader::require(m.local <= m.active_seats());
     for (auto &score : m.score)
         score = r.word(INT_MAX);
@@ -296,7 +299,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         s.next = {(a >> 19) & 15, (a >> 23) & 15, (a >> 30) & 1};
         Reader::require(s.current.valid() && s.next.valid() && s.meter <= Match::cost &&
                         int(s.vehicle) < deploymentCount &&
-                        (!m.station() || !is_aircraft(s.vehicle)));
+                        (!m.ground_only() || !is_aircraft(s.vehicle)));
         const unsigned tally = r.word((1u << 30) - 1);
         s.kills = int(tally & 1023);
         s.deaths = int((tally >> 10) & 1023);
@@ -307,7 +310,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         s.board = (times >> 18) & 127;
         s.rejected = times >> 25;
         const int burn = int(r.byte(180));
-        s.landing = r.compact();
+        s.landing = r.point();
         if (id == m.local)
             critical = burn;
         if (m.results()) {
@@ -363,7 +366,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
                                                                       : 0U));
         p.conversionTicks = p.chassis == Chassis::light ? defense : 0;
         p.barrierTicks = p.chassis == Chassis::heavy ? defense : 0;
-        p.feet = r.compact();
+        p.feet = r.point();
         p.velocity = {};
         p.yaw = p.hullYaw = r.angle();
         p.pitch = r.angle(2.F);
@@ -379,7 +382,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     }
     for (int id = Match::parkedLast + 1; id <= Match::parkedLast + m.grunts(); ++id) {
         auto &p = actors[id];
-        const auto feet = r.compact();
+        const auto feet = r.point();
         const float yaw = flight::wrap(float(r.byte(255)) * .024543693F);
         const auto bits = r.half(65535);
         const float hp = float(bits & 1023) / 8.F;

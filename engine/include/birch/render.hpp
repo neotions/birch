@@ -125,7 +125,7 @@ class Renderer {
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
     // One-based slots 1..backdropSlots. Upload before rendering. Reject invalid PNGs without altering the slot.
-    static constexpr unsigned backdropSlots = 9;
+    static constexpr unsigned backdropSlots = 10;
     [[nodiscard]] bool set_backdrop(unsigned slot, const std::filesystem::path &path);
     SDL_Window *window() const noexcept;
     // Complete a requested window resize before acquiring another swapchain

@@ -10,7 +10,7 @@
 
 namespace bittitan {
 #if defined(_WIN32) || defined(__linux__)
-void check_domination();
+void check_domination(bool capacityOnly);
 void check_eden();
 void check_transports();
 void check_fissure();
@@ -28,11 +28,10 @@ class BasinHost {
                                                   const SquadMember *, std::uint32_t)>;
     explicit BasinHost(HarborTime time = HarborTime::day, ConnectionObserver observe = {},
                        bool domination = false, std::optional<DominationMatch::Map> startMap = {},
-                       bool edenPlaylist = false);
+                       bool featured = false);
     explicit BasinHost(std::string_view address, std::uint16_t port = 0,
                        HarborTime time = HarborTime::day, bool domination = false,
-                       std::optional<DominationMatch::Map> startMap = {},
-                       bool edenPlaylist = false);
+                       std::optional<DominationMatch::Map> startMap = {}, bool featured = false);
     std::optional<std::uint64_t> issue_ticket(std::uint64_t account, std::string_view name);
     auto port() const {
         return server_.port();
@@ -60,12 +59,12 @@ class BasinHost {
   private:
     BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
               ConnectionObserver observe, bool domination, DominationMatch::Map startMap,
-              bool edenPlaylist);
+              bool featured);
     birch::net::AdmitOutcome admit(std::uint64_t token, std::string name);
     void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
     birch::net::GameSnapshotWire snapshot(birch::net::SessionId id);
     void step_game();
-    friend void check_domination();
+    friend void check_domination(bool capacityOnly);
     friend void check_eden();
     friend void check_transports();
     friend void check_fissure();
@@ -74,7 +73,7 @@ class BasinHost {
     birch::net::LobbySnapshot lobby_{};
     std::uint64_t seat_for(std::uint64_t actor) const;
     Arena arena_{Arena::Layout::basinHost};
-    std::unique_ptr<Arena> alternateArena_, thirdArena_;
+    std::array<std::unique_ptr<Arena>, DominationMatch::mapCount> rotationArenas_;
     Game game_{arena_};
     birch::net::SessionScheduler scheduler_;
     birch::net::SessionLoopbackServer server_;
@@ -113,7 +112,7 @@ class BasinClient {
     void set_arena(Arena &next);
 
   private:
-    friend void check_domination();
+    friend void check_domination(bool capacityOnly);
     friend void check_eden();
     friend void check_transports();
     friend void check_fissure();

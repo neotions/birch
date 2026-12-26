@@ -17,7 +17,7 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x425467;
+constexpr unsigned partySize = 5, dominationProtocol = 0x425468;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 38, maxShots = 32, maxTracers = 32, maxBursts = 24;
@@ -31,7 +31,7 @@ constexpr unsigned maxName = birch::identity::maxPlayerNameLength;
 constexpr unsigned droneBytes = 25;    // Slot, lifetime ID, two fixed-point vectors, health.
 constexpr unsigned maxPoseBytes = 108; // Includes the optional grapple anchor.
 constexpr unsigned publicBudget = payloadLimit;
-constexpr unsigned squadPublicDrones = 60, matchPublicDrones = 36;
+constexpr unsigned squadPublicDrones = 60, matchPublicDrones = 4;
 constexpr unsigned maxDroneOverflow =
     droneBytes *
     std::max(Drone::capacity - squadPublicDrones, Drone::downtownCount - matchPublicDrones);
@@ -46,12 +46,22 @@ constexpr unsigned ownerWords = 91 + 2 + 8 + 1 + 3; // Includes the private spaw
 constexpr unsigned privateBudget = ownerWords * 4 + maxPoseBytes + maxName + bearingBytes +
                                    24 * maxShots + 36 * maxTracers + 24 * maxBursts +
                                    28 * TitanDeath::capacity;
-constexpr unsigned trim_pairs(unsigned fields, unsigned droneOverflow = 0) {
-    const unsigned worst = privateBudget + fieldBytes * fields + droneOverflow;
-    return worst <= payloadLimit ? 0 : (worst - payloadLimit + 59) / 60;
+// Reserve all persistent state first. Under extreme load keep the closest
+// projectiles (including the viewer's incoming/outgoing shots) ahead of FX.
+struct SnapshotLimits {
+    unsigned shots, tracers, bursts;
+};
+constexpr SnapshotLimits snapshot_limits(unsigned fields, unsigned overflow = 0) {
+    constexpr unsigned fixed = privateBudget - 24 * maxShots - 36 * maxTracers - 24 * maxBursts;
+    const unsigned reserved = fixed + fieldBytes * fields + overflow;
+    const unsigned room = reserved < payloadLimit ? payloadLimit - reserved : 0;
+    const auto shots = std::min(maxShots, room / 24);
+    const auto fx = room - shots * 24;
+    const auto pairs = std::min(maxBursts, fx / 60);
+    return {shots, std::min(maxTracers, (fx - 24 * pairs) / 36), pairs};
 }
 static_assert(publicBudget <= payloadLimit && privateBudget <= payloadLimit &&
-              trim_pairs(FieldEffect::capacity, maxDroneOverflow + 92) < std::min(maxTracers, maxBursts));
+              snapshot_limits(FieldEffect::capacity, maxDroneOverflow + 92).shots > 0);
 static_assert(std::max(Drone::capacity, Drone::downtownCount) <= 128 && Arena::extent < 1023.F);
 constexpr unsigned timerLimit = 60 * 60;
 
@@ -107,6 +117,13 @@ struct Writer {
     }
     // Signed 1/32 metre samples cover the entire harbor and flight volume.
     // Each drone retains a full lifetime ID. No extrapolation across respawn.
+    // Olympus crosses the signed 1/32 m ceiling. Keep motion vectors
+    // unbiased and encode positions relative to the mountain instead.
+    float datum{};
+    void point(Vec3 v) {
+        v.y -= datum;
+        compact(v);
+    }
     void compact(Vec3 v) {
         for (float f : {v.x, v.y, v.z}) {
             const auto n =
@@ -121,7 +138,7 @@ struct Writer {
             bytes.push_back(static_cast<std::byte>(c));
     }
     // All three defenses are chassis-exclusive. Reuse this word to stay within
-    // the full 24-player snapshot budget.
+    // the full 32-player snapshot budget.
     void protections(const Player &p) {
         if (p.chassis == Chassis::ares) {
             const auto &kit = p.ares;
@@ -278,6 +295,12 @@ struct Reader {
             *tag = n >> 24;
         auto channel = [](unsigned value) { return static_cast<float>(value & 255) / 255.F; };
         return {channel(n), channel(n >> 8), channel(n >> 16), 1};
+    }
+    float datum{};
+    Vec3 point() {
+        Vec3 v = compact();
+        v.y += datum;
+        return v;
     }
     Vec3 compact() {
         require(bytes.size() >= 6);
@@ -524,24 +547,38 @@ Match::Map BasinHost::opening_map(bool domination, std::optional<Match::Map> req
     return Match::rotation[pick(random)];
 }
 
+namespace {
+Arena::Layout host_layout(Match::Map map) {
+    using Layout = Arena::Layout;
+    switch (map) {
+    case Match::Map::olympus:
+        return Layout::olympusHost;
+    case Match::Map::heavenfall:
+        return Layout::heavenfallHost;
+    case Match::Map::fissure:
+        return Layout::fissureHost;
+    case Match::Map::mountain:
+        return Layout::mountainHost;
+    case Match::Map::eden:
+        return Layout::edenHost;
+    case Match::Map::downtown:
+        return Layout::downtownHost;
+    }
+    throw std::invalid_argument("Invalid competitive map");
+}
+} // namespace
 BasinHost::BasinHost(HarborTime time, ConnectionObserver observe, bool domination,
-                     std::optional<DominationMatch::Map> startMap, bool edenPlaylist)
+                     std::optional<DominationMatch::Map> startMap, bool featured)
     : BasinHost("127.0.0.1", 0, true, time, std::move(observe), domination,
-                edenPlaylist ? Match::Map::eden : opening_map(domination, startMap), edenPlaylist) {
-}
+                opening_map(domination, startMap), featured) {}
 BasinHost::BasinHost(std::string_view address, std::uint16_t port, HarborTime time, bool domination,
-                     std::optional<DominationMatch::Map> startMap, bool edenPlaylist)
-    : BasinHost(address, port, false, time, {}, domination,
-                edenPlaylist ? Match::Map::eden : opening_map(domination, startMap), edenPlaylist) {
-}
+                     std::optional<DominationMatch::Map> startMap, bool featured)
+    : BasinHost(address, port, false, time, {}, domination, opening_map(domination, startMap),
+                featured) {}
 BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
                      ConnectionObserver observe, bool domination, DominationMatch::Map startMap,
-                     bool edenPlaylist)
-    : arena_(domination ? (startMap == Match::Map::heavenfall ? Arena::Layout::heavenfallHost
-                           : startMap == Match::Map::fissure  ? Arena::Layout::fissureHost
-                           : startMap == Match::Map::mountain ? Arena::Layout::mountainHost
-                           : startMap == Match::Map::eden     ? Arena::Layout::edenHost
-                                                              : Arena::Layout::downtownHost)
+                     bool featured)
+    : arena_(domination                     ? host_layout(startMap)
              : startMap == Match::Map::eden ? Arena::Layout::edenRoamHost
                                             : Arena::Layout::roamHost),
       scheduler_(domination ? downtownVisit : basinVisit,
@@ -570,16 +607,14 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
     }
     game_.harborTime = domination ? HarborTime::day : time;
     if (domination) {
-        game_.match_.edenPlaylist = edenPlaylist;
+        game_.match_.featured = featured;
         game_.domArenas_[size_t(startMap)] = &arena_;
-        if (!edenPlaylist && !arena_.heavenfall()) {
+        if (!featured && !arena_.heavenfall()) {
             for (auto map : Match::rotation) {
                 if (map == startMap)
                     continue;
-                auto &other = alternateArena_ ? thirdArena_ : alternateArena_;
-                other = std::make_unique<Arena>(map == Match::Map::downtown
-                                                    ? Arena::Layout::downtownHost
-                                                    : Arena::Layout::edenHost);
+                auto &other = rotationArenas_[size_t(map)];
+                other = std::make_unique<Arena>(host_layout(map));
                 game_.domArenas_[size_t(map)] = other.get();
             }
         }
@@ -875,8 +910,7 @@ void BasinHost::pump() {
                 }
                 if (sessions_.empty() && lobby_.start) {
                     lobby_.start.reset();
-                    if (game_.match_.online && !game_.match_.edenPlaylist &&
-                        !game_.match_.station())
+                    if (game_.match_.online && !game_.match_.featured && !game_.match_.station())
                         game_.set_arena(*game_.domArenas_[size_t(opening_map(true, {}))]);
                     game_.start_match();
                 }
@@ -917,6 +951,8 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     const auto &slot = game_.squad_.at(actor);
     const auto &p = slot.player;
     Writer pub, own;
+    if (game_.mission().olympus())
+        own.datum = olympus::wireDatum;
     pub.bytes.reserve(publicBudget);
     own.bytes.reserve(payloadLimit);
     const bool dom = game_.domination();
@@ -985,7 +1021,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
             own.byte(t.phase);
             if (t.phase == Transport::idle)
                 continue;
-            own.compact(t.position);
+            own.point(t.position);
             own.hp(t.hull);
             own.hp(t.shield);
             own.half(t.age);
@@ -1000,23 +1036,23 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
                     own.hp(t.riders[j].actor ? t.position.y - t.riders[j].height : 0);
                 }
         }
-    const auto trim = trim_pairs(fields, static_cast<unsigned>(own.bytes.size()));
+    const auto limits = snapshot_limits(fields, static_cast<unsigned>(own.bytes.size()));
     own.word(fields);
     for (const auto &field : game_.effects_) {
         const int age = game_.tick() - field.start;
         Reader::require(age >= 0 && age <= 128 * 60);
         own.word(unsigned(field.kind) | unsigned(age) << 8 |
                  unsigned(std::ceil(std::max(0.F, field.durability))) << 22);
-        own.compact(field.point);
+        own.point(field.point);
         own.word(field.seed);
     }
     auto shots = nearest(
-        game_.projectiles_, p, [](const Projectile &s) { return s.position; }, maxShots,
+        game_.projectiles_, p, [](const Projectile &s) { return s.position; }, limits.shots,
         [&](const Projectile &s) { return s.target == slot.entity || s.source == slot.entity; });
     own.word(static_cast<unsigned>(shots.size()));
     for (auto *s : shots) {
         own.word(static_cast<unsigned>(s->kind) | static_cast<unsigned>(s->effect) << 2);
-        own.compact(s->position);
+        own.point(s->position);
         own.compact(s->velocity);
         own.scalar(s->size);
         own.color(s->color);
@@ -1035,7 +1071,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         own.word(unsigned(spawn.kind) | unsigned(spawn.location + 1) << 2 |
                  unsigned(spawn.descent) << 5);
         if (spawn.descent)
-            own.compact(spawn.feet);
+            own.point(spawn.feet);
     }
     own.word(p.ammo);
     own.word(p.reloadTicks);
@@ -1108,7 +1144,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     for (const auto &t : game_.tracers_)
         if (t.source == slot.entity || tracer_distance_sq(t) < tracerInterestSq)
             tracers.push_back(&t);
-    const auto tracerLimit = maxTracers - trim;
+    const auto tracerLimit = limits.tracers;
     if (tracers.size() > tracerLimit) {
         std::nth_element(
             tracers.begin(), tracers.begin() + tracerLimit, tracers.end(),
@@ -1129,7 +1165,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         own.scalar(t->span);
     }
     auto bursts =
-        nearest(game_.bursts_, p, [](const Burst &b) { return b.position; }, maxBursts - trim);
+        nearest(game_.bursts_, p, [](const Burst &b) { return b.position; }, limits.bursts);
     own.word(static_cast<unsigned>(bursts.size()));
     for (auto *b : bursts) {
         own.vec(b->position);
@@ -1161,7 +1197,7 @@ BasinClient::BasinClient(Arena &arena, std::string_view invite) : BasinClient(ar
     port_ = ref->port;
     if (!socket_.connect_nonblocking(ref->host, ref->port) ||
         !socket_.enqueue_join(ref->inviteToken, "Pilot"))
-        throw std::runtime_error("Could not reach City Roam.");
+        throw std::runtime_error("Could not reach the match.");
 }
 bool BasinClient::poll() {
     socket_.pump_io();
@@ -1220,7 +1256,7 @@ bool BasinClient::poll() {
             return false;
         }
         if (socket_.close_reason() == ConnectionClose::eof)
-            throw std::runtime_error("Connection to City Roam closed.");
+            throw std::runtime_error("Connection to the match closed.");
         throw std::runtime_error("Connection lost. Check the host and invite.");
     }
     if (std::chrono::steady_clock::now() - last_ > std::chrono::seconds(6))
@@ -1328,9 +1364,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     auto allies = std::move(view.allies_);
     view.allies_.clear();
     int critical = 0;
-    if (view.domination())
+    if (view.domination()) {
         critical = read_match(pub, view.match_, view.allies_, allies, view.tick_ - previousTick);
-    else {
+        own.datum = pub.datum;
+    } else {
         const auto room = pub.word(8 + partySize);
         view.match_.map = room & 8 ? Match::Map::eden : Match::Map::downtown;
         view.match_.local = int(room & 7);
@@ -1426,7 +1463,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
             t.phase = Transport::Phase(phase);
             if (t.phase == Transport::idle)
                 continue;
-            t.position = own.compact();
+            t.position = own.point();
             t.hull = own.hp(3000);
             t.shield = own.hp(500);
             t.age = own.half(1200);
@@ -1449,6 +1486,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     overflow = static_cast<unsigned>(snapshot.privatePayload.size() - own.bytes.size());
     view.effects_.clear();
     const auto fields = own.word(FieldEffect::capacity);
+    const auto limits = snapshot_limits(fields, overflow);
     for (unsigned i = 0; i < fields; ++i) {
         FieldEffect field{};
         const auto bits = own.word();
@@ -1460,17 +1498,17 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
                         age <= unsigned(view.tick_));
         field.kind = static_cast<FieldKind>(kind);
         field.start = view.tick_ - int(age);
-        field.point = own.compact();
+        field.point = own.point();
         field.seed = own.word();
         view.effects_.push_back(field);
     }
     view.projectiles_.clear();
-    for (auto count = own.word(maxShots); count; --count) {
+    for (auto count = own.word(limits.shots); count; --count) {
         Projectile s{};
         const auto kind = own.word((static_cast<unsigned>(ShotKind::count) << 2) - 1);
         s.kind = static_cast<ProjectileKind>(kind & 3);
         s.effect = static_cast<ShotKind>(kind >> 2);
-        s.position = own.compact();
+        s.position = own.point();
         s.velocity = own.compact();
         s.size = own.scalar(16);
         s.color = own.color();
@@ -1505,7 +1543,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
                         spawn.location <= Match::home && (spawn.pending() || !state) &&
                         (!spawn.descent || spawn.location >= 0));
         if (spawn.descent)
-            spawn.feet = own.compact();
+            spawn.feet = own.point();
     }
     p.ammo = own.word(INT_MAX);
     p.reloadTicks = own.word(500);
@@ -1595,7 +1633,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     }
     view.animate_player();
     view.tracers_.clear();
-    for (auto count = own.word(maxTracers - trim_pairs(fields, overflow)); count; --count) {
+    for (auto count = own.word(limits.tracers); count; --count) {
         auto from = own.vec(), to = own.vec();
         unsigned tag{};
         Tracer t(from, to, own.color(&tag), 0);
@@ -1611,7 +1649,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         view.tracers_.push_back(t);
     }
     view.bursts_.clear();
-    for (auto count = own.word(maxBursts - trim_pairs(fields, overflow)); count; --count) {
+    for (auto count = own.word(limits.bursts); count; --count) {
         unsigned tag{};
         Burst b{own.vec(), own.color(&tag), own.scalar(200), 0, 0};
         Reader::require(tag <= static_cast<unsigned>(Contact::shieldBreak));

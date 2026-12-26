@@ -254,7 +254,7 @@ func main() {
 		fmt.Println(gameVersion)
 		return
 	}
-	if (len(args) == 1 || len(args) == 2) && (args[0] == "status" || !persistentCharacters && (args[0] == "domination-status" || args[0] == "eden-status")) {
+	if (len(args) == 1 || len(args) == 2) && (args[0] == "status" || !persistentCharacters && (args[0] == "domination-status" || args[0] == "eden-status" || args[0] == "featured-status")) {
 		client := ""
 		if len(args) == 2 {
 			client = args[1]
@@ -286,7 +286,7 @@ func main() {
 		fmt.Println(gameExecutable + "_accounts setup [--address HOST:PORT] [--profile-dir DIR] [--config FILE]")
 		fmt.Println(gameExecutable + "_accounts server [--headless | --headed] [--log] [--trace] [--profile-dir DIR] [--config FILE]")
 		if !persistentCharacters {
-			fmt.Println("Choose Roam with server --map downtown|eden --time day|night|cycle. Defaults to Downtown by day.")
+			fmt.Println("Use server --featured olympus|eden|downtown|basin|fissure for 24/7. Defaults to Olympus.")
 		}
 		fmt.Println(gameExecutable + "_accounts monitor [--profile-dir DIR | --follow FILE] [--once] [--plain]")
 		fmt.Println("Headless by default. --log records changes. --trace writes one sample per second to runtime/trace.jsonl.")

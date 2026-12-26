@@ -57,7 +57,7 @@ func decodeRecord(line []byte, modified time.Time) (runtimeSample, bool, bool) {
 		}
 		v.Time = modified.UTC()
 		v.Event = "legacy"
-		return v, true, v.Online >= 0 && v.Online <= playerLimit
+		return v, true, v.Online >= 0 && v.Online <= monitorCapacity()
 	default:
 		var stamp string
 		n, err := fmt.Sscanf(string(line), runtimeLogFormat, &stamp, &v.Event, &v.Ticks, &v.Online, &v.Brook, &v.Cave, &v.Hunt, &v.Attempt, &v.Openings, &v.Phase, &v.Complete, &v.P95, &v.P99, &v.Queue, &v.Rejected, &v.Saves, &v.Dropped)

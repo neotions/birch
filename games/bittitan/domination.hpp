@@ -48,15 +48,23 @@ struct TitanClass {
                                            Chassis::ion};
 };
 struct DominationMatch {
-    static constexpr int seats = 24, parkedLast = 2 * seats, gruntCount = 60;
+    static constexpr int seats = 32, parkedLast = 2 * seats, gruntCount = 60;
+    static_assert(seats == 2 * olympus::orders.size());
     static constexpr int lastActor = parkedLast + gruntCount;
     static constexpr int hornetKill = lastActor + 1, locustKill = lastActor + 2;
     static constexpr int harpoonKill = lastActor + 3;
     static constexpr int flagCount = 5, target = 600, cost = 20, full = 6 * 60 * 5;
     static constexpr float spacing = city_layout::spacing;
-    enum class Map : unsigned { downtown = 0, mountain = 1, eden = 2, heavenfall = 3, fissure = 4 };
-    static constexpr unsigned mapCount = 5;
-    static constexpr std::array rotation{Map::downtown, Map::eden};
+    enum class Map : unsigned {
+        downtown = 0,
+        mountain = 1,
+        eden = 2,
+        heavenfall = 3,
+        fissure = 4,
+        olympus = 5
+    };
+    static constexpr unsigned mapCount = 6;
+    static constexpr std::array rotation{Map::downtown, Map::eden, Map::olympus};
     static constexpr int capacity(Map map) {
         return map == Map::heavenfall ? orbital::pilots : seats;
     }
@@ -64,11 +72,14 @@ struct DominationMatch {
     bool station() const {
         return map == Map::heavenfall;
     }
+    bool ground_only() const {
+        return station() || map == Map::olympus;
+    }
     int active_seats() const {
         return capacity(map);
     }
     int grunts() const {
-        return station() ? 0 : gruntCount;
+        return ground_only() ? 0 : gruntCount;
     }
     int score_limit() const {
         return station() ? 400 : target;
@@ -83,13 +94,16 @@ struct DominationMatch {
         return Map::eden;
     }
     static constexpr std::string_view map_name(Map current) {
-        return current == Map::heavenfall ? "Heavenfall"
-               : current == Map::fissure ? "Fissure"
-               : current == Map::eden     ? "New Eden"
-               : current == Map::mountain ? "Cinder Basin"
-                                          : "Downtown";
+        return current == Map::olympus      ? "Olympus"
+               : current == Map::heavenfall ? "Heavenfall"
+               : current == Map::fissure    ? "Fissure"
+               : current == Map::eden       ? "New Eden"
+               : current == Map::mountain   ? "Cinder Basin"
+                                            : "Downtown";
     }
     static constexpr Vec3 flag(int index, Map map = Map::downtown) {
+        if (map == Map::olympus)
+            return olympus::objectives[index];
         if (map == Map::heavenfall)
             return orbital::posts[index];
         if (map == Map::fissure)
@@ -246,12 +260,12 @@ struct DominationMatch {
     }
     int local{}, elapsed{}, winner{-1};
     Map map{Map::downtown};
-    bool edenPlaylist{}, deathmatch{};
+    bool featured{}, deathmatch{};
     Map upcoming_map() const {
-        return edenPlaylist ? Map::eden : next_map(map);
+        return featured ? map : next_map(map);
     }
     std::string_view mode_name(bool next = false) const {
-        return (deathmatch != (next && edenPlaylist)) ? "Team Deathmatch" : "Domination";
+        return (deathmatch != (next && featured)) ? "Team Deathmatch" : "Domination";
     }
     constexpr Vec3 flag_pos(int index) const {
         return flag(index, map);
@@ -262,7 +276,7 @@ struct DominationMatch {
         if (location == home)
             return true;
         return location >= 0 && location < flagCount && flags[location].owner == team(id) &&
-               flags[location].airLead == team(id);
+               (map == Map::olympus || flags[location].airLead == team(id));
     }
     bool choosing_spawn() const {
         const auto &s = roster[local];

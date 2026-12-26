@@ -34,7 +34,7 @@ struct PilotPlan {
         if (objective >= 0 && !match.flags[objective].secure(team) && match.elapsed < nextReview)
             return objective;
 
-        // Distance is a travel penalty in metres. Keep the three reserves
+        // Distance is a travel penalty in metres. Keep the reserves
         // spread across B/C/D when tactical needs are otherwise comparable.
         const int suggested = advice.flag(match, team);
         int best = lane;

@@ -15,6 +15,11 @@ void Game::retire_actor(int id) {
 }
 float Game::pilot_heading(int id, Vec3 feet) const {
     const float side = Match::team(id) ? 1.F : -1.F;
+    if (arena_->olympus() && id >= 1 && id <= Match::seats &&
+        length(feet - olympus::spawn(id)) < 1.F) {
+        const float lane = olympus::approaches[olympus::assignment(id)].lane;
+        return std::atan2(-side * 7.F, feet.z - lane);
+    }
     if (arena_->fissure() && std::abs(feet.x) > 250 && std::abs(feet.z) < 10) {
         // Face the nearer opening around the blast screen on the center spawn pads.
         const float offset = std::atan2(12.F - std::abs(feet.z), std::abs(feet.x) - 250.F);
@@ -103,6 +108,8 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
 
 Vec3 Game::home_pad(int id) const {
     const float side = Match::team(id) ? 1.F : -1.F;
+    if (arena_->olympus())
+        return olympus::spawn(id);
     if (arena_->heavenfall()) {
         // Preserve starting lanes, but relocate a respawn when the bay is occupied
         // or an enemy can see through either of its entrances.
@@ -236,17 +243,24 @@ void Game::start_match() {
     const auto clock = tick_;
     restart(Chassis::pilot);
     tick_ = clock;
+    if (arena_->olympus()) {
+        if (!hoists_)
+            hoists_ = std::make_unique<std::array<olympus::Hoist, 2>>();
+        for (int i = 0; i < 2; ++i)
+            (*hoists_)[i].sync(arena_->physics(), olympus::Car(tick_, i));
+    }
     match_ = {};
     match_.online = previous.online;
     match_.round = previous.round + 1;
-    match_.edenPlaylist = previous.edenPlaylist;
-    match_.deathmatch = arena_->heavenfall() ||
-                        (previous.edenPlaylist && previous.results() && !previous.deathmatch);
-    match_.map = arena_->heavenfall() ? Match::Map::heavenfall
-                 : arena_->fissure()  ? Match::Map::fissure
-                 : arena_->eden()     ? Match::Map::eden
-                 : arena_->mountain() ? Match::Map::mountain
-                                      : Match::Map::downtown;
+    match_.featured = previous.featured;
+    match_.deathmatch =
+        arena_->heavenfall() || (previous.featured && previous.results() && !previous.deathmatch);
+    match_.map = arena_->olympus()      ? Match::Map::olympus
+                 : arena_->heavenfall() ? Match::Map::heavenfall
+                 : arena_->fissure()    ? Match::Map::fissure
+                 : arena_->eden()       ? Match::Map::eden
+                 : arena_->mountain()   ? Match::Map::mountain
+                                        : Match::Map::downtown;
     passengers_ = {};
     airPresence_ = {};
     packs_ = {};
@@ -263,7 +277,7 @@ void Game::start_match() {
         match_.roster[id].awaitingMap =
             previous.results() && old.human && old.ready && previous.online;
     }
-    if (match_.station())
+    if (match_.ground_only())
         return;
     for (int id = Match::parkedLast + 1; id <= Match::lastActor; ++id)
         spawn_actor(id, Chassis::pilot, home_pad(id));
@@ -355,7 +369,15 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
             (arena_->eden() && (std::max(std::abs(at.x), std::abs(at.z)) >= eden::groundLimit - r ||
                                 eden::radial(at) < 1.F)))
             continue;
-        if (arena_->fissure()) {
+        if (arena_->olympus()) {
+            const auto floor = arena_->physics().raycast(raised(at, 3.F), {0, -9.F, 0});
+            if (!floor || floor->normal.y < minNormal || floor->position.y < 559.F)
+                continue;
+            at = floor->position;
+            if (arena_->physics().sweep_sphere(raised(at, orbital::dropHeight + frame(type).height),
+                                               raised(at, r + .12F), r))
+                continue;
+        } else if (arena_->fissure()) {
             if (!fissure::in_bounds(at, r, false))
                 continue;
             const float probeTop = (hit ? base.y : p.feet.y) + 3.5F;
@@ -540,7 +562,7 @@ void Game::step_control(int id) {
             idle.ammo = idle.magazine();
     }
     if (p.armor <= 0) {
-        if (arena_->fissure()) {
+        if (arena_->fissure() || arena_->olympus()) {
             p.ridingLift = false;
             p.liftCar = -1;
         }
@@ -604,7 +626,7 @@ void Game::step_control(int id) {
             in.weapon = -1;
         if (TitanClass{Chassis(deploy)}.valid() && seat.can_call()) {
             const auto type = Chassis(deploy);
-            if ((match_.station() && is_aircraft(type)) ||
+            if ((match_.ground_only() && is_aircraft(type)) ||
                 (type == Chassis::goliath && !match_.goliath_available())) {
                 seat.rejected = 90;
                 return;
@@ -1006,11 +1028,11 @@ Input Game::bot_input(int id) {
                                                    : enemyHome;
         }
     }
-    // The last three pairs are mobile reserves. Keep dedicated flankers,
+    // The remaining pairs reinforce the three central lanes. Keep dedicated flankers,
     // joining humans, Titan orders and deathmatch patrols on their own routes.
     if (foot && !grunt && group >= 9 && !seat.human && !seat.owns() && match_.live() &&
-        !match_.deathmatch && !match_.station())
-        flag = bots_[id].plan.choose(match_, p.feet, team, group - 8, pilotAdvice_);
+        !match_.deathmatch && !match_.ground_only())
+        flag = bots_[id].plan.choose(match_, p.feet, team, 1 + group % 3, pilotAdvice_);
     if (arena_->downtown() && flag == 3 && !foot && !air)
         flag = 2; // Walkers cannot board the tower lifts.
     if (match_.deathmatch) {
@@ -1018,6 +1040,16 @@ Input Game::bot_input(int id) {
         // center patrol stays on the gate route while the flanks trade sides.
         const int wing = (grunt ? group / pack_size : group) % 3;
         flag = wing == 0 ? 2 : (wing == 1) != ((match_.elapsed / 5400) % 2 != 0) ? 1 : 3;
+    }
+    if (arena_->olympus()) {
+        // After a drop, fight on the new deck instead of steering into a wall
+        // towards the original objective hundreds of metres overhead.
+        flag = olympus::assignment(id);
+        for (int k = 0; k < Match::flagCount; ++k) {
+            const auto delta = p.feet - match_.flag_pos(k);
+            if (std::abs(delta.y) < 18.F && std::abs(delta.z) < 70.F)
+                flag = k;
+        }
     }
     Vec3 goal = match_.flag_pos(flag);
     goal.z += float((id / 2) % 5 - 2) * 1.6F;
@@ -1033,8 +1065,8 @@ Input Game::bot_input(int id) {
             goal.z += role == 2 ? -36.F : 36.F;
         }
     }
-    if (!arena_->eden() && !arena_->fissure() && !match_.station() && !grunt && foot && !seat.owns() &&
-        (group == 4 || group == 5)) {
+    if (!arena_->eden() && !arena_->fissure() && !match_.ground_only() && !grunt && foot &&
+        !seat.owns() && (group == 4 || group == 5)) {
         const float side = team ? 1.F : -1.F;
         const int targetFlag = group == 4 ? 1 : 3;
         std::array<Vec3, 3> route{};
@@ -1106,8 +1138,8 @@ Input Game::bot_input(int id) {
     } else if (foot && !onDeck && !grunt && !flanking && !seat.owns() && seat.meter >= Match::cost &&
                !seat.rejected) {
         constexpr auto options = TitanClass::botChoices;
-        slot.deployment = match_.station() ? int(TitanClass::vehicles[group % 6])
-                                           : int(options[group % options.size()]);
+        slot.deployment = match_.ground_only() ? int(TitanClass::vehicles[group % 6])
+                                               : int(options[group % options.size()]);
     }
     const Vec3 eye = raised(p.feet, foot ? 1.5F : frame(p.chassis).height * .7F);
     if (p.targeting || (p.core_ready() && (tick_ + id) % 12 == 0 &&
@@ -1178,6 +1210,8 @@ Input Game::bot_input(int id) {
     if (pack && pack->regroup && !liftLane && !holding &&
         std::abs(pack->rally.y - p.feet.y) < 5.F)
         goal = pack->rally + grunt_post(id, flag, tick_) * .47F;
+    if (arena_->olympus() && onTask && !holding)
+        goal = olympus::approach(p.feet, flag, goal);
     if (arena_->fissure() && onTask && !holding)
         goal = fissure::route(p.feet, flag, goal, team);
     if (arena_->eden() && onTask && !holding)
@@ -1497,9 +1531,11 @@ void Game::step_domination() {
         w.player.dome = decay(w.player.dome);
     age_effects();
     ++match_.elapsed;
-    if (!match_.station() && match_.elapsed % 15 == 0)
+    if (!match_.ground_only() && match_.elapsed % 15 == 0)
         direct_packs();
-    const int last = match_.station() ? match_.active_seats() : Match::lastActor;
+    if (arena_->olympus())
+        sync_olympus_hoists(false);
+    const int last = match_.ground_only() ? match_.active_seats() : Match::lastActor;
     for (int id = 1; id <= last; ++id) {
         if (Match::parked(id))
             continue;
@@ -1533,10 +1569,17 @@ void Game::step_domination() {
             continue;
         exchange(slot);
         advance_player(slot.input);
+        // Below the receiving floor there is no return route from the gorge.
+        if (arena_->olympus() && player_.feet.y < 525 && player_.armor > 0) {
+            entities_.changeHealth(pilot_, -player_.armor);
+            player_.armor = 0;
+        }
         exchange(slot);
     }
+    if (arena_->olympus())
+        sync_olympus_hoists(true);
     update_domes();
-    if (!match_.station())
+    if (!match_.ground_only())
         update_drones();
     for (auto &[id, slot] : squad_) {
         if (Match::parked(int(id)))
@@ -1564,7 +1607,7 @@ void Game::step_domination() {
         capture_flags();
         advance_spawns();
     }
-    if (!match_.station() && !match_.results())
+    if (!match_.ground_only() && !match_.results())
         step_transports();
     entities_.drainFacts(facts_);
 }

@@ -1,28 +1,34 @@
-# Bit Titans 0.20.4 on Birch 0.7.1
+# Bit Titans 0.20.5 on Birch 0.7.1
 
-Launch `bittitan.exe`. **Battles** offers **Online** and **Play vs AI** for 12v12 Domination, plus **Heavenfall** for 8v8 Team Deathmatch. Choose **City Roam** for a private city with day, night or a day/night cycle. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
+Launch `bittitan.exe`. **Battles** offers **Online** and **Play vs AI** for 16v16 Domination, plus **Heavenfall** for 8v8 Team Deathmatch. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
 
-**Olympus Demo** starts a solo pilot at the rim of a volcanic gorge. Turn left to see *Second Shift* suspended above the freight incline. Back up about 15 m from spawn to reach the lit service road. Follow it toward the ship. The inland stairs lead to the Tank Farm and Cold Plant. Drop from the end of the short lookout onto the launch deck or use the switchback stairs. The storm repeats every 126 seconds.
+**Olympus 24/7** opens the featured Discord room. The host picks one map for repeated 16v16 Domination and Team Deathmatch rounds. The shortcut follows the server's selection. For a local match choose **Play vs AI → Olympus**.
+
+## Olympus
+
+Fight for A at the Tank Farm, B at the Launch Cradle, C at the Railhead, D at the Cold Plant and E at the Brake House. Only pilots on the capture floor count. Both teams start on all five levels. Owned flags allow respawns without air superiority. Olympus has pilots and six ground Titans. Aircraft, ambient infantry and drones are absent.
+
+For a solo walk through the [depot](../../docs/research/bittitan/OLYMPUS.md), launch with `--olympus-demo`. You start at the rim of a volcanic gorge. Turn left to see *Second Shift* suspended above the freight incline. Back up about 15 m from spawn to reach the lit service road. Follow it toward the ship. The inland stairs lead to the Tank Farm and Cold Plant. Drop from the end of the short lookout onto the launch deck or use the switchback stairs. The storm repeats every 126 seconds.
 
 Sprint straight along the **white chevrons** to land at the Brake House. Sprint off the **amber chevrons** without jumping and keep pressing forward to fall through the empty loading bay to the Railhead. Slow down before the amber edge and you land at the Brake House instead. The stairs behind the cable drums lead up to the service gallery. At the Railhead, use the steps on either side of the train to enter the cab or cross through the open freight car.
 
 Two lift cars connect the Railhead, Brake House and launch deck. A striped gate closes across an empty shaft. Walk onto a docked car when the entrance lights turn cyan, or wait on the cyan boarding plate for automatic pickup. The overhead lights count down the three-second stop. Walk back out of the car or leave the plate to get off. Stay aboard or on the plate to continue.
 
-Use the normal pilot weapons, movement, grapple and jump kit. **G** throws a grenade, **H** throws smoke and **R** reloads or restarts after defeat. **Esc → Return to title** leaves the map. This solo version of the [depot layout](../../docs/research/bittitan/OLYMPUS.md) has no opponents, Titan deployment or active capture points.
+Use the normal pilot weapons, movement, grapple and jump kit. **G** throws a grenade, **H** throws smoke and **R** reloads or restarts after defeat. **Esc → Return to title** leaves the map. On the solo walk you can capture each flag in six seconds without opposition.
 
-Run `bittitan.exe --olympus-demo` for direct entry. On Windows Vulkan, `bittitan.exe --olympus-views DIRECTORY` captures the rim, depot and storm, walks back and fires the pilot's rifle, then checks three pilot landings, a two-leg freight ascent, walking onto a car, riding down to the middle exit and walking against a closed gate. The curved horizon and storm layer use the Vulkan high-altitude sky effect.
+On Windows Vulkan, `bittitan.exe --olympus-views DIRECTORY` captures the rim, depot and storm, walks back and fires the pilot's rifle, then checks three pilot landings, a two-leg freight ascent, walking onto a car, riding down to the middle exit and walking against a closed gate. It also checks all five flag floors and joins a local match to verify bot arrivals. The curved horizon and storm layer use the Vulkan high-altitude sky effect.
 
 **Training → Firing Range** opens the solo alpine campus. Walk straight through the atrium to practice. Press **F** or click the right stick at a hangar pedestal to deploy the machine behind it. **Tab** keeps quick deployment available anywhere. Ground Titans start on the apron and aircraft start in flight.
 
 A hit or station interaction selects a lane. Use the square button to restore that lane’s targets. The paired bars beside the moving lane pause or resume travel. Deploying refreshes only the last lane you used. Walking past a station and missing a shot leave that selection alone.
 
-In **Play vs AI**, move the pointer or use the arrow keys to preview the first map. Click the map name on the left, press Enter or use the **Play vs AI** button to start. The full-height image on the right is a preview. **Random** chooses between Downtown and New Eden. Choose Cinder Basin or Fissure directly to start there. Esc or **Back** returns to the previous menu.
+In **Play vs AI**, move the pointer or use the arrow keys to preview the first map. Click the map name on the left, press Enter or use the **Play vs AI** button to start. The full-height image on the right is a preview. **Random** chooses Downtown, New Eden or Olympus. Choose Cinder Basin or Fissure directly to start there. Esc or **Back** returns to the previous menu.
 
 The HUD shows one segment per round in a magazine. Timers, heat and other continuous resources use a rounded meter. Health follows the gear bar. Translucent cards use background blur when the renderer supports color filters. Match results show the map just played, and the next roster shows the upcoming map.
 
 The loading screen and leaderboard show views captured in the game. When the host has yet to identify the map, a Titan appears instead. The upload percentage tracks terrain vertices submitted to the renderer. Map construction and sign-in show an animated bar. After a match, click **Next roster** or press **Tab** to see the upcoming map and teams. Click **Final standings** or press **Tab** again to return.
 
-To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Save all nine images at 1920 × 1080, including the two lighting variants. Use PNG with the capture’s base name in `games/bittitan/materials/`, then rebuild `bittitan`.
+To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Save all ten images at 1920 × 1080, including the two lighting variants. Use PNG with the capture’s base name in `games/bittitan/materials/`, then rebuild `bittitan`.
 
 ## Experimental lighting
 
@@ -72,11 +78,11 @@ All sixteen pilots can field a walker at once. There are six ground chassis, wit
 
 **New Eden - Noctis Labyrinthus - Mars** places the colony in the [Labyrinth of Night](https://www.esa.int/Science_Exploration/Space_Science/Mars_Express/Martian_labyrinth). The Garden sits on the valley floor, surrounded by the high plateaus of western Valles Marineris.
 
-Choose **City Roam → New Eden** and a lighting option to explore the colony. Roam starts on the west rim of a 960 m district. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
+Choose **Play vs AI → New Eden** to fight across the 960 m district. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
 
 The Garden has two walk-through blue gates. Pilots and Titans can fight inside. Fire and splash damage cannot cross the gates. A Sledge strike on C lands on the dome if confirmed outside or on the Garden floor if confirmed inside. The dome separates the blast and radiation on either side.
 
-**Multiplayer → New Eden 24/7** alternates 12v12 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet or Harpoon 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
+The featured **24/7** room alternates 16v16 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet or Harpoon 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
 
 ## Pilot’s Gauntlet · Kilnworks
 
@@ -90,9 +96,9 @@ Run `bittitan.exe --gauntlet-check DIRECTORY` for an offscreen SDL replay of the
 
 ## Domination
 
-Choose **Play vs AI** for a private 12v12 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss.
+Choose **Play vs AI** for a private 16v16 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss.
 
-**Random** and new online sessions start on Downtown or New Eden. Rounds alternate between those two maps in daylight. To play Cinder Basin or Fissure, choose it as your starting map in **Play vs AI**. **Play Again** then takes you to New Eden.
+**Random** and new online sessions start at a random point in the daylight rotation of Downtown → New Eden → Olympus → Downtown. To play Cinder Basin or Fissure, choose it as your starting map in **Play vs AI**. **Play Again** then takes you to New Eden.
 
 The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
@@ -159,30 +165,15 @@ Each team starts with 24 Hornets, six Locusts and two Harpoons. Destroy a Hornet
 
 From a Windows Release build, `bittitan.exe --domination-controls-check` checks all camera toggles, the 600-point victory and overtime, AI firing cadence, next-spawn loadouts, ejection credit, incoming hit feedback, Titan deployment and Domination spawn selection over loopback. Add an output directory to capture the spawn map, overhead view and approach. Run `bittitan_host.exe --domination-check` for the local multiplayer and round check, or `bittitan.exe --domination-views DIRECTORY` to render both daylight openings, load screens, lobbies and the itch.io gallery. In the source checkout, see the [UI guide](UI_GUIDE.md), [kit guide](CLASSES.md), [capture list](ITCH.md) and [verification record](ROUND_CHECKS.md). The variants `--domination-views-small` and `--domination-views-hd` check 800 × 600 and 1280 × 720.
 
-## Play together in City Roam
+## Local guest sessions
 
-Use clients and a host built from the same revision. The larger drone formations require the updated snapshot format on both ends. The server operator selects Downtown or New Eden at startup. A dedicated City Roam server has five slots. The menu shows the map and online count. Choose **Pilot name** to set a name of up to 16 characters, press Enter, then choose **City Roam / Discord**. Finish sign-in in your browser and return to the game. Press Esc to cancel. Bit Titans uses its own Discord application and pinned server connection on **TCP 38121**.
+1. Choose **Multiplayer → Host on LAN**, enter the host PC's local IPv4 address and select a map. Use **Host on this PC** for multiple clients on one machine.
+2. Once deployed, choose **Esc → Copy invite** and share it privately on the same trusted network.
+3. Guests copy the invite and select **Multiplayer → Join from clipboard**. Choose a loadout and confirm to play.
 
-You start in Orion. Press **Tab** and click a card to switch instantly. On foot, press **T** to call a Titan. Leaving the world frees your slot and resets your personal score. The server keeps running until the operator stops it. Keep the helper and `bittitan-multiplayer.json` beside the game.
+Use clients and a host built from the same revision. LAN traffic is plaintext. Closing the host ends the session.
 
-### Local guest sessions
-
-1. On the host PC choose **Host on LAN**. Enter that PC's local IPv4 address and press Enter. For multiple clients on a single PC choose **Host on this PC** instead.
-2. Once deployed, press **Esc → Copy invite**. Share the invite privately with up to four other players on the same trusted network. Resume to play.
-3. Each player copies the complete invite, opens Bit Titans and selects **Multiplayer → Join from clipboard**. Everyone starts in Orion. Use **Tab**, then **1–9** to redeploy. Press **R** after defeat.
-4. **Esc** stops local input. The world keeps running. A guest can leave and rejoin with the same invite while the host is up. The host's **End world for everyone** closes the session.
-
-This is a guest session using Birch TCP and invites. The invitation grants access for up to 24 hours. Keep it on a trusted network. Traffic is plaintext. There is no public listing, Discord sign-in or saved campaign. Each join creates a new deployment. The host owns the population, shared kill count, movement, damage and ammunition. Closing the host resets the world.
-
-## City Roam
-
-The host chooses the lighting at launch. Day holds the city in midafternoon, Night sets it to 22:00, and Cycle runs a full day in 14 minutes starting in midafternoon. Players joining later see the same time. At dusk, warm and cool office floors light up across the skyline, rooftop beacons pulse and streetlights cast pools of light along the avenues. Rockets, seekers and the gunship's rounds carry a bright core and colored halo visible against the sky. Solo lighting still follows your settings.
-
-City Roam lets you explore New Eden or the same Downtown streets, elevated Headquarters, glass elevators and rooftop helipad above Sky-Park Station as Domination. The city stays open without flags, rounds or map rotation. Other players can damage you. Your score persists across deployments until you disconnect.
-
-**Tab** switches instantly between the eight Titans and Pilot. **T** opens the Titan picker on foot. Solo, Host on this PC, LAN and dedicated City Roam all allow unlimited calls with no meter cost or cooldown. Confirming a replacement cancels the previous descent or removes your parked walker without a kill or reward. A canceled or invalid drop leaves it in place.
-
-### Deployments
+## Deployments
 
 Click a card to choose a chassis. Light, Medium, Heavy and Flight appear from left to right. Pilot is available only for instant switching. The table lists the keyboard and controller shortcuts.
 
@@ -265,7 +256,7 @@ With Core full, press **4** or **D-pad down** in Sledge or Lynx. Move the circle
 
 The blue shield takes the first hit. When it breaks, luminous fragments scatter and any remaining damage comes off red health.
 
-Walker shields start recharging after six seconds without damage and refill from empty in three seconds. Dart and Goliath wait twelve seconds and refill in six. Conversion and Shield Lance restore shield only. Pilots have health only and keep their automatic recovery in City Roam.
+Walker shields start recharging after six seconds without damage and refill from empty in three seconds. Dart and Goliath wait twelve seconds and refill in six. Conversion and Shield Lance restore shield only. Pilots have health only.
 
 Red arcs around your crosshair point toward incoming fire on foot, in a Titan and in flight. An arc above the crosshair means ahead, below means behind. The arcs turn as you look around and fade over 1.5 seconds. Pilots get a wider red arc that stays visible through a lethal hit and clears on respawn. You can see up to three incoming directions at once, including hits absorbed by your rechargeable shield.
 
@@ -334,13 +325,13 @@ A spark shows contact with an actor, including a deflection on armor. The short 
 
 In manual flight, aim with the mouse to set your bearing. The aircraft turns toward your aim. Bank with **A/D** to turn the camera with the aircraft.
 
-**Damage and crashes in City Roam.** Blue flashes show shield hits. Red flashes show hull damage. Aircraft trail smoke as the hull deteriorates. At 25% health or below, the screen edges pulse red. Recharging your shield leaves hull damage intact.
+**Damage and crashes.** Blue flashes show shield hits. Red flashes show hull damage. Aircraft trail smoke as the hull deteriorates. At 25% health or below, the screen edges pulse red. Recharging your shield leaves hull damage intact.
 
 **Collision ahead** warns when your current course puts the fuselage or a wing on a collision path. Striking a building or other solid obstacle destroys Dart or Goliath, even with Skyshield active. Normal runway landings and the automatic turn at the map edge remain safe.
 
 After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You stay down until you press **R** or controller **X** to redeploy, or choose another chassis with **Tab** or **Back**. Both aircraft return in flight.
 
-**Dart** starts in the air. Hold climb and throttle, then release climb to hold altitude. In open air, Space climbs and Ctrl descends at up to 40 m/s. Cruise is 17 m/s, full throttle 54 m/s and brake 10 m/s. In City Roam the nose marker shows where the Sunbolt fires, even if the camera looks elsewhere. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds and refills in three seconds. The 350 m ceiling applies even during a boost. Dart's single flare recharges in ten seconds.
+**Dart** starts in the air. Hold climb and throttle, then release climb to hold altitude. In open air, Space climbs and Ctrl descends at up to 40 m/s. Cruise is 17 m/s, full throttle 54 m/s and brake 10 m/s. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds and refills in three seconds. The 350 m ceiling applies even during a boost. Dart's single flare recharges in ten seconds.
 
 **Air locks.** Hold focus with Dart, Lynx or Sparrow until the lock completes. Dart follows the nose marker. Airborne enemy aircraft, Hornets and Harpoons are eligible; landed aircraft are ineligible. The lock takes 0.75 seconds, pauses briefly behind cover and never transfers progress to another actor. Dart and Lynx keep the 465 m lock limit; a pilot's Sparrow extends lock range (720 m) and flight time against airborne enemy Goliaths so clear near and far orbit passes from Downtown spawn and objectives can be intercepted. Dart can also use its first ability without a completed lock. Lynx's first ability and the pilot's Sparrow require a complete lock. Aircraft receive separate **Tracked** and **Incoming** warnings. A flare breaks tracking. A missed seeker cannot turn around for another pass.
 
@@ -348,15 +339,13 @@ After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You 
 
 **Ground counters.** All four walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker are the main walker counters to Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct rocket hit. Vector can punish Goliath below 90 m. In the air, watch for player-controlled Darts and other Goliaths.
 
-**Neutral drones.** In City Roam, 24 neutral Hornets patrol the skyline up to 350 m at 10 m/s. They pursue airborne Darts at 14 m/s and ignore Goliaths. Dart can pull away at cruise speed. Two neutral Harpoons hunt occupied walkers. City Roam also has four flocks of twelve Locusts. They fly below 45 m at up to 10 m/s and mark exposed ground players. They ignore aircraft, even low Goliaths. A direct hit from any rocket or guided missile destroys any of the three drones in one shot. Nearby drones take ordinary splash damage. Hit a Locust to scatter the flock, break sight behind a roof or use Lynx's cloak to drop a mark.
-
 **Street relay.** Walk onto the ready pad near X −142, Z 0 to start an eight-second protected crossing. Ground players within its 24 m radius and below its 11 m height are safe from aircraft damage and Locust marking. Ground combat continues inside. The pad takes 30 seconds to recover after the field closes.
 
 ### Goliath
 
 Goliath enters above Downtown. Cruise is 12 m/s, full throttle 28 m/s and the ceiling is 450 m. Guns fire forward in manual flight.
 
-1. Release bank and altitude controls at 90 m or higher, then press **C** or controller **LB** to enter a 224 m radius orbit. City Roam centers the orbit over Downtown. If the circle is blocked, climb or reposition. The side camera faces into the district as the aircraft joins the circle. Press C again, bank or change altitude to resume manual control.
+1. Release bank and altitude controls at 90 m or higher, then press **C** or controller **LB** to enter a 224 m radius orbit. If the circle is blocked, climb or reposition. The side camera faces into the district as the aircraft joins the circle. Press C again, bank or change altitude to resume manual control.
 2. **Watch a point or follow a Titan.** In orbit, press F near visible Titans, Hornets or Harpoons to follow one. Q cycles through up to three candidates. With no candidate, F holds a visible terrain point. Press F again to release. Cover and the side camera's travel limits can break tracking. Individual pilots and Locusts stay out of the list.
 3. **Choose a gun.** Rattler has a short spin-up, 6× zoom and a heat limit. Rattler rounds deal 8 direct damage and up to 3 splash damage within 1.5 m to other infantry, drones and Titans, whether the round hits terrain or an actor. Hammer uses 4× zoom and reloads its twelve-shot magazine automatically. Colossus is a single-shot cannon with 2× zoom and a six-second reload. All three guns fire along the side sight in orbit and can aim 88° below the horizon. In manual flight they fire straight ahead. A direct Colossus hit deals exactly the target Titan’s maximum hull health. Even one point of shield saves a full-health Titan. A shieldless Titan goes down or enters the Domination emergency window. Skyshield absorbs one direct hit and breaks. Splash damage falls off. Each gun recovers independently while another is selected.
 4. **Manage visibility and protection.** Night vision toggles freely. Thermal overrides the current view for ten seconds, then recharges for 25 seconds. Neither mode reveals actors through solid cover. Key 5 or left stick click releases a flare from your two charges. Spend them at least one second apart. One charge returns every twelve seconds without restarting the first recharge. Ability 3 raises Skyshield for three seconds on an eighteen-second cooldown.
@@ -393,7 +382,7 @@ Run these from the repository root after building the Windows Release client.
 & build/windows-release/Release/bittitan.exe --fissure-views artifacts/fissure
 ```
 
-The first command compares host and client collision, drives characters against cover and through exits, and checks drops, lift travel, flag heights, airspace and a 12v12 bot match. The second captures the routes and landmarks in clear weather and during the snowstorm. On Windows and Linux, it also joins a local host, shows the lobby and drives a pilot from the west spawn into the A ring.
+The first command compares host and client collision, drives characters against cover and through exits, and checks drops, lift travel, flag heights, airspace and a 16v16 bot match. The second captures the routes and landmarks in clear weather and during the snowstorm. On Windows and Linux, it also joins a local host, shows the lobby and drives a pilot from the west spawn into the A ring.
 
 ### Heavenfall checks
 
@@ -419,7 +408,7 @@ $bin = 'build/windows-release/Release'
 & "$bin/bittitan.exe" --map-profile eden
 ```
 
-The focused host check covers the Roam map and capacity, playlist, score boundaries, Garden, indoor routes and bot activity. The longer Domination check also covers the regular rotation. The view command renders the district and interiors. The profile runs the same 240-frame orbit in both cities after 30 warmup frames. It reports CPU frame time including renderer waits. It excludes load time, active fights and map transitions.
+The focused host check covers the featured playlist, score boundaries, Garden, indoor routes and bot activity. The longer Domination check also covers the regular rotation. The view command renders the district and interiors. The profile runs the same 240-frame orbit in both cities after 30 warmup frames. It reports CPU frame time including renderer waits. It excludes load time, active fights and map transitions.
 
 ### Olympus cliff performance
 
@@ -462,14 +451,12 @@ py -3 scripts/native_env.py -- cmake --build --preset windows-release --parallel
 & build/windows-release/Release/bittitan.exe --basin-check artifacts/bittitan-basin
 & build/windows-release/Release/bittitan.exe --overhead artifacts/bittitan-basin
 & build/windows-release/Release/bittitan.exe --city-views artifacts/bittitan-city/views
-& build/windows-release/Release/bittitan.exe --coop-host 0 --time night
+& build/windows-release/Release/bittitan.exe --coop-host 0
 # In a second terminal, use the invite printed by the host.
 & build/windows-release/Release/bittitan.exe --coop-join '<invite>'
 ```
 
 `--check` replays pilot input, checks the centered sight and hip crosshair during firing and reload, and mixes full magazines with simultaneous hit confirmations at maximum master and effects volume. The two playtest commands also save offscreen sight transitions and 48 kHz stereo float audio for the pilot shots. The five-client check covers the first four sights, the first-person camera lock, the Heavy AR red dot and a Charge Rifle shot seen by another client.
-
-The five-client City Roam check covers named and guest admission, clock selection, Downtown collision, all deployments, replacing pending and landed walkers, disconnects, late joins and stale input.
 
 On Windows with Go installed, the BitTitan target builds the matching native host and helper. On the designated hosting PC run `build/windows-release/Release/bittitan_accounts.exe setup` and then `scripts/package-bittitan-itch.ps1`. Only the client in `artifacts/itch` belongs on itch. The separate operator package in `artifacts/bittitan-server` includes HOSTING.md. The following install stages just the game component without configured server settings.
 

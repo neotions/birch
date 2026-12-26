@@ -37,7 +37,9 @@ class Arena {
         heavenfall,
         heavenfallHost,
         range,
-        olympus
+        olympus,
+        olympusMatch,
+        olympusHost
     };
     explicit Arena(Layout layout = Layout::fixture);
     Layout layout() const noexcept {
@@ -97,7 +99,8 @@ class Arena {
         return mountain_;
     }
     bool domination() const {
-        return heavenfall() || fissure() || ((downtown_ || eden()) && !roam()) || mountain_;
+        return layout_ == Layout::olympusMatch || layout_ == Layout::olympusHost || heavenfall() ||
+               fissure() || ((downtown_ || eden()) && !roam()) || mountain_;
     }
     bool fissure() const {
         return layout_ == Layout::fissure || layout_ == Layout::fissureHost;
@@ -118,7 +121,8 @@ class Arena {
         return range_;
     }
     bool olympus() const noexcept {
-        return layout_ == Layout::olympus;
+        return layout_ == Layout::olympus || layout_ == Layout::olympusMatch ||
+               layout_ == Layout::olympusHost;
     }
     static constexpr float olympusExtent = 1024.F;
     static constexpr float olympusYaw = 0.F, olympusPitch = -.34F;

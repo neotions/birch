@@ -562,23 +562,6 @@ void check_eden() {
             throw std::runtime_error(what);
     };
     {
-        for (auto map : {Match::Map::downtown, Match::Map::eden}) {
-            auto roam = std::make_unique<BasinHost>(HarborTime::night, nullptr, false, map);
-            for (int id = 1; id <= 5; ++id) {
-                auto token = roam->issue_ticket(id, "Pilot" + std::to_string(id)).value();
-                BasinClient c(roam->arena_);
-                c.grant_ = roam->admit(token, {}).grant.value();
-                roam->step_game();
-                c.apply(roam->snapshot(c.grant_->session));
-                check(!c.view.domination() && c.view.match().map == map &&
-                          c.view.harborTime == HarborTime::night && c.view.match().local == id,
-                      "Roam admission map, pad or lighting");
-            }
-            check(!roam->issue_ticket(6, "Extra"), "Roam overbooked");
-        }
-        std::cout << "PASS both Roam maps, five admissions, night and capacity\n";
-    }
-    {
         auto host =
             std::make_unique<BasinHost>(HarborTime::day, nullptr, true, Match::Map::eden, true);
         auto &world = host->game_;
@@ -592,7 +575,7 @@ void check_eden() {
         admit(first, 1);
         world.replace_seat(1, "Pilot1", Loadout{1, 5});
         m.stage = Match::Stage::live;
-        check(m.edenPlaylist && !m.deathmatch && m.map == Match::Map::eden, "wrong opening mode");
+        check(m.featured && !m.deathmatch && m.map == Match::Map::eden, "wrong opening mode");
         check_pilot_pads(world);
         for (int i = 0; i < 3; ++i)
             m.flags[i].owner = 0;
@@ -853,24 +836,85 @@ void check_eden() {
                 for (auto &f : m.flags)
                     check(f.owner < 0 && !f.progress, "Deathmatch captured a flag");
         }
-        std::cout << "PASS New Eden 24/7 Domination, Team Deathmatch, Domination, late join, tie, "
+        std::cout << "PASS featured room Domination, Team Deathmatch, Domination, late join, tie, "
                      "gates and targeting\n";
     }
 }
 
-void check_domination() {
+void check_domination(bool capacityOnly) {
     const auto check = [](bool ok, const char *what) {
         if (!ok)
             throw std::runtime_error(what);
     };
     std::cout << std::unitbuf;
     {
+        auto room =
+            std::make_unique<BasinHost>(HarborTime::day, nullptr, true, Match::Map::olympus, true);
+        auto &world = room->game_;
+        auto &m = world.match_;
+        BasinClient client(room->arena_);
+        const auto token = room->issue_ticket(1, "OlympusPilot").value();
+        client.grant_ = room->admit(token, {}).grant.value();
+        world.replace_seat(1, "OlympusPilot", Loadout{1, 5});
+        m.stage = Match::Stage::live;
+        const auto refresh = [&] { client.apply(room->snapshot(client.grant_->session)); };
+        refresh();
+        check(m.featured && client.view.match().featured &&
+                  client.view.match().map == Match::Map::olympus &&
+                  client.view.allies().at(4).feet.y > 1134.F,
+              "Olympus high-altitude remote spawn");
+        for (int id = 1; id <= Match::seats; ++id) {
+            auto &slot = world.squad_.at(id);
+            check(std::abs(slot.player.feet.y - world.home_pad(id).y) < .25F, "Olympus spawn pad");
+            for (int other = 1; other < id; ++other)
+                check(length(world.home_pad(id) - world.home_pad(other)) >= 2.F,
+                      "overlapping Olympus pads");
+        }
+        for (int k = 0; k < Match::flagCount; ++k)
+            world.spawn_actor(1 + 2 * k, Chassis::pilot, m.flag_pos(k) + Vec3{0, .12F, 0});
+        world.spawn_actor(2, Chassis::pilot, m.flag_pos(0) + Vec3{0, .12F, 0});
+        world.capture_flags();
+        check(m.flags[0].contested && !m.flags[0].progress, "Olympus opposing pilots");
+        world.spawn_actor(2, Chassis::pilot, world.home_pad(2));
+        m.elapsed = 1;
+        for (int i = 0; i < 360; ++i)
+            world.capture_flags();
+        m.score_tick();
+        refresh();
+        check(client.view.match().score[0] == 5 && client.view.match().flags[4].secure(0) &&
+                  client.view.match().can_spawn(1, 4) && !client.view.match().can_spawn(2, 4),
+              "Olympus flag scoring");
+        m.score[0] = Match::target;
+        m.score_tick();
+        for (int n = 0; n < Match::lobbyTicks + Match::openingTicks; ++n)
+            room->step_game();
+        refresh();
+        check(m.live() && m.deathmatch && client.view.match().map == Match::Map::olympus &&
+                  client.view.match().deathmatch,
+              "Olympus featured replay");
+        for (int n = 0; n < 1200; ++n)
+            room->step_game();
+        refresh();
+        check(m.score[0] + m.score[1] > 0, "Olympus bots never engaged");
+        for (int id = 2; id <= Match::seats; ++id) {
+            const auto ticket = room->issue_ticket(id, "Pilot" + std::to_string(id));
+            check(ticket && room->admit(*ticket, {}).grant.has_value(), "Olympus admission");
+        }
+        refresh();
+        check(!room->issue_ticket(Match::seats + 1, "Extra") &&
+                  std::ranges::count(client.view.match().roster, true, &Match::Seat::human) == 32,
+              "Olympus room capacity");
+        std::cout
+            << "PASS Olympus 24/7 spawns, five captures, scoring, altitude, combat and replay\n";
+    }
+    {
         // Exercise the dedicated ticket path without relying on a Discord service or wall time.
-        const auto server = std::make_unique<BasinHost>(HarborTime::day, nullptr, true);
+        const auto server = std::make_unique<BasinHost>(HarborTime::day, nullptr, true, Match::Map::downtown);
         auto &dedicated = *server;
         auto &game = dedicated.game_;
         auto &m = game.match_;
-        check((m.map == Match::Map::downtown || m.map == Match::Map::eden) &&
+        check((m.map == Match::Map::downtown || m.map == Match::Map::eden ||
+               m.map == Match::Map::olympus) &&
                   !game.domArenas_[size_t(Match::Map::mountain)],
               "regular Domination selected or preloaded Cinder Basin");
         const auto join = [&](int id, BasinClient &c) {
@@ -895,7 +939,14 @@ void check_domination() {
             c.apply(snapshot);
             return snapshot;
         };
-        BasinClient blue(dedicated.arena_), red(dedicated.arena_);
+        // Each view owns a full simulation, including all 32 passenger slots.
+        const auto makeClient = [&] {
+            return std::unique_ptr<BasinClient>(new BasinClient(dedicated.arena_));
+        };
+        const auto blueClient = makeClient();
+        const auto redClient = makeClient();
+        auto &blue = *blueClient;
+        auto &red = *redClient;
         join(1, blue);
         send(blue, 33);
         dedicated.step_game();
@@ -913,7 +964,8 @@ void check_domination() {
         for (int i = 0; i < 180; ++i)
             dedicated.step_game();
         check(m.opening() && m.remaining == 300, "opening deadline");
-        BasinClient late(dedicated.arena_);
+        const auto lateClient = makeClient();
+        auto &late = *lateClient;
         join(3, late);
         check(late.view.match().opening(), "join during flyover");
         auto &pilot = game.squad_.at(1);
@@ -940,7 +992,8 @@ void check_domination() {
         dedicated.step_game();
         check(m.roster[1].current.primary == 1, "lobby consumed the spawn window");
         // Join a live round through the same grant, kit and input path as a remote client.
-        BasinClient newcomer(dedicated.arena_);
+        const auto newcomerClient = makeClient();
+        auto &newcomer = *newcomerClient;
         const auto covered = game.squad_.at(4).entity;
         join(4, newcomer);
         send(newcomer, 15);
@@ -970,11 +1023,12 @@ void check_domination() {
               "live join handoff or remote pilot mismatch");
         std::cout << "PASS live spawn reservation, neutral rejection and single handoff\n";
         for (int id = 5; id <= Match::seats; ++id) {
-            BasinClient arriving(dedicated.arena_);
+            const auto arrivingClient = makeClient();
+            auto &arriving = *arrivingClient;
             join(id, arriving);
             check(arriving.view.match().live(), "late join rewound live play");
         }
-        check(!dedicated.issue_ticket(25, "Extra"), "overbooked a full room");
+        check(!dedicated.issue_ticket(Match::seats + 1, "Extra"), "overbooked a full room");
         for (int id = 1; id <= Match::seats; ++id) {
             game.squad_.at(id).player.hook.active = 1;
             // Packet stress only. No second motor can occupy the pilot's exact position.
@@ -990,13 +1044,29 @@ void check_domination() {
         check(air.size() == Drone::downtownCount && air.at(diver.slot).harpoon() &&
                   air.at(diver.slot).diving && air.back().id == game.drones_.back().id &&
                   air.back().locust(), "crowded snapshot lost a drone or dive warning");
+        // The busiest frame keeps every persistent hazard and drone even
+        // with all 32 pilots grappling and all their walkers on the ground.
+        const auto effects = game.effects_;
+        const auto projectiles = game.projectiles_;
+        game.effects_.resize(FieldEffect::capacity);
+        game.projectiles_.resize(maxShots);
+        const auto crowded = refresh(blue);
+        check(blue.view.effects().size() == FieldEffect::capacity &&
+                  blue.view.drones().size() == Drone::downtownCount &&
+                  blue.view.allies().size() == Match::lastActor - 1,
+              "full match lost hazards or actors");
+        std::cout << "PASS 32 pilots and walkers, 60 grunts, 64 drones, 96 hazards: "
+                  << crowded.publicPayload.size() << " + " << crowded.privatePayload.size() << '\n';
+        game.effects_ = effects;
+        game.projectiles_ = projectiles;
         diver.diving = false;
         for (int id = 1; id <= Match::seats; ++id)
             game.squad_.erase(id + Match::seats);
         const auto malformed = [&](size_t offset, unsigned byte) {
             auto bad = full;
             bad.publicPayload.at(offset) = std::byte(byte);
-            BasinClient reader(dedicated.arena_);
+            const auto readerClient = makeClient();
+            auto &reader = *readerClient;
             reader.grant_ = blue.grant_;
             try {
                 reader.apply(bad);
@@ -1008,8 +1078,7 @@ void check_domination() {
         check(malformed(0, 0) && malformed(28, 7) && malformed(29, 255),
               "bad protocol, stage or duration accepted");
         for (int round = 0; round < 3; ++round) {
-            const auto expected =
-                m.map == Match::Map::downtown ? Match::Map::eden : Match::Map::downtown;
+            const auto expected = Match::next_map(m.map);
             const auto number = m.round;
             m.score = {Match::target, Match::target};
             m.flags = {};
@@ -1054,6 +1123,8 @@ void check_domination() {
             dedicated.step_game();
         check(m.results() && !m.remaining, "reserved seat started an empty round");
     }
+    if (capacityOnly)
+        return;
     {
         // Cinder Basin remains available as an explicit private opening map.
         const auto server = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true,
@@ -1123,7 +1194,7 @@ void check_domination() {
               "missing Cinder Basin multi-front combat, capture or deployment");
         check(g.match_.winner >= 0 && g.harborTime == HarborTime::day,
               "Cinder Basin match did not finish in daylight");
-        std::cout << "PASS Cinder Basin 12v12 match, final " << g.match_.score[0] << "-"
+        std::cout << "PASS Cinder Basin 16v16 match, final " << g.match_.score[0] << "-"
                   << g.match_.score[1] << " after " << g.match_.elapsed / 60 << " s\n";
         for (int k = 0; k < 910; ++k)
             g.step_domination();
@@ -1230,7 +1301,8 @@ void check_domination() {
         std::cout << "PASS reserve flights, Harpoon exclusions, warning, interception and impact\n";
     }
     {
-        Game sim(host.arena_);
+        const auto simulation = std::make_unique<Game>(host.arena_);
+        auto &sim = *simulation;
         sim.start_match();
         auto &wing = sim.drones_.front();
         const auto b = Match::flag(1);
@@ -1265,7 +1337,8 @@ void check_domination() {
     }
     check_grunt_lift(host.arena_);
     {
-        Game sim(host.arena_);
+        const auto simulation = std::make_unique<Game>(host.arena_);
+        auto &sim = *simulation;
         sim.start_match();
         check(sim.squad_.size() == Match::seats + 60, "missing grunts");
         for (int team : {0, 1}) {
@@ -1338,7 +1411,7 @@ void check_domination() {
     {
         using namespace city_layout;
         const auto &a = host.arena_;
-        check(Match::seats == 24 && a.inside({330.49F, 0, 0}, 0) && !a.inside({0, 0, -330.51F}, 0),
+        check(Match::seats == 32 && a.inside({330.49F, 0, 0}, 0) && !a.inside({0, 0, -330.51F}, 0),
               "Downtown roster or boundary");
         const auto d = Match::flag(3);
         check(std::round(-Match::flag(0).x) == 123 && std::round(Match::flag(4).x) == 123 &&
@@ -1358,7 +1431,8 @@ void check_domination() {
         const auto b = Match::flag(1) + Vec3{0, 1.6F, 0};
         for (auto from : {Vec3{42, 0, 0}, Vec3{-42, 0, 0}, Vec3{0, 0, 35}})
             check(!a.physics().sweep_sphere(b + from, b, 1.5F), "blocked Citadel lane");
-        Game sim(host.arena_);
+        const auto simulation = std::make_unique<Game>(host.arena_);
+        auto &sim = *simulation;
         sim.restart(Chassis::pilot);
         sim.match_ = {};
         for (float side : {-1.F, 1.F}) {
@@ -1482,7 +1556,8 @@ void check_domination() {
             << "PASS C station capture, subway, 150 m headquarters, both lifts and roof stairs\n";
     }
     {
-        Game sim(host.arena_);
+        const auto simulation = std::make_unique<Game>(host.arena_);
+        auto &sim = *simulation;
         sim.start_match();
         sim.replace_seat(1, "Pilot", Loadout{0, 5});
         sim.match_.stage = Match::Stage::live;
@@ -1515,7 +1590,8 @@ void check_domination() {
     {
         // Isolate two actors on the flat Market Quarter boulevard (Z = +spacing, Y = 0).
         // Tick 11 is a scheduled search for pilot 1, who spawns facing east.
-        Game sim(host.arena_);
+        const auto simulation = std::make_unique<Game>(host.arena_);
+        auto &sim = *simulation;
         constexpr float laneZ = Match::spacing;
         constexpr int firstGrunt = Match::parkedLast + 1;
         const auto duel = [&](int weapon, float distance, int id = 1,
@@ -1895,7 +1971,8 @@ void check_domination() {
     // Socket admission time must not select the initial patrol angle. Run from the same
     // simulation tick and allow one eleven-post cycle, including the longest watch.
     {
-        Game watch(host.arena_);
+        const auto spectator = std::make_unique<Game>(host.arena_);
+        auto &watch = *spectator;
         watch.start_match();
         watch.match_.stage = Match::Stage::live;
         for (int i = 1; i <= Match::seats; ++i)
@@ -2072,7 +2149,7 @@ void check_domination() {
         }), "stationary or missing multiplayer patrols");
     }
     std::cout << "PASS sentry patrol, " << air.size() << " moving Downtown drones, "
-              << clients[0]->publicBytes << " public bytes with 24 parked walkers\n";
+              << clients[0]->publicBytes << " public bytes with 32 parked walkers\n";
     clients.pop_back();
     for (int k = 0; k < 620; ++k) {
         host.pump();
@@ -2080,7 +2157,7 @@ void check_domination() {
             c->poll();
     }
     check(host.online() == Match::seats - 1 && !g.match_.roster[Match::seats].human, "bot return");
-    // Exercise the complete 12v12 local match across all five objectives.
+    // Exercise the complete 16v16 local match across all five objectives.
     for (int id = 2; id <= Match::seats; ++id)
         g.replace_seat(id, {});
     g.start_match();
@@ -2134,7 +2211,7 @@ void check_domination() {
     std::cout << "PASS multi-front captures (North B, Center C, South D), first damage at tick "
               << firstHit << " and vehicle deployment\n";
     check(g.match_.winner >= 0, "AI match did not finish");
-    std::cout << "PASS 24 clients, resume, vehicle transfers, bot fill, final " << g.match_.score[0]
+    std::cout << "PASS 32 clients, resume, vehicle transfers, bot fill, final " << g.match_.score[0]
               << "-" << g.match_.score[1] << " after " << g.match_.elapsed / 60 << " s. Snapshot "
               << clients[0]->publicBytes << " + " << clients[0]->privateBytes << " bytes\n";
     for (int k = 0; k < 910; ++k)
@@ -2161,7 +2238,20 @@ void check_domination() {
     g.step_domination();
     for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
         g.step_domination();
-    check(g.match_.live(), "New Eden replay timeout");
+    check(g.match_.live() && g.match_.map == Match::Map::olympus && g.mission().olympus(),
+          "New Eden to Olympus");
+    clients[0]->set_arena(*g.arena_);
+    clients[0]->apply(host.snapshot(host.sessions_.begin()->second.id));
+    check(clients[0]->view.match().map == Match::Map::olympus &&
+              clients[0]->view.player().feet.y > 1024.F,
+          "Olympus snapshot clipped above launch deck");
+    g.match_.score[0] = Match::target;
+    g.match_.score_tick();
+    g.squad_.at(1).input.restart = true;
+    g.step_domination();
+    for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
+        g.step_domination();
+    check(g.match_.live(), "Olympus replay timeout");
     check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
               g.match_.map == Match::Map::downtown && g.mission().downtown() &&
               g.harborTime == HarborTime::day,

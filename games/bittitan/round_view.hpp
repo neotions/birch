@@ -13,6 +13,7 @@ inline constexpr std::array mapViews{
     MapView{"Firing Range", "Firing Range", "map-range.png"},
     MapView{"Pilot's Gauntlet", "Pilot's Gauntlet", "map-gauntlet.png"},
     MapView{"Heavenfall", "Heavenfall - Orbital Transit", "map-heavenfall.png"},
+    MapView{"Olympus", "Olympus Mons - Mars", "map-olympus.png"},
     MapView{"Fissure", "Fissure - Cordillera Darwin - Chile", "map-fissure.png"},
     // Lighting variants for map selection. Loading and results use
     // the first matching name to keep their original artwork.

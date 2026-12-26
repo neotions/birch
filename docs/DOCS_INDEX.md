@@ -6,6 +6,7 @@
 | --- | --- |
 | Brief project summary, principles, priorities | [Project direction](PROJECT_DIRECTION.md) |
 | Engineering philosophy, coding and evidence standards | [Engineering standards](ENGINEERING_STANDARDS.md) |
+| Worked code reviews and a reusable audit prompt | [Birch SWE Bible](BIRCH_SWE_BIBLE.md) and [Find and remove AI slop](FIND_AND_REMOVE_AI_SLOP.md) |
 | What owns world data, entities, logic and rendering | [Architecture](ARCHITECTURE.md) |
 | How a draw reaches the GPU, terrain uploads, shaders and frame captures | [Native renderer](renderer.md) |
 | Bit Titans menus, focus, controls and map previews | [Bit Titans UI guide](../games/bittitan/UI_GUIDE.md) |

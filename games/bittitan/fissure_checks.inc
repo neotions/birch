@@ -298,7 +298,7 @@ void check_fissure() {
     }
 
     // 1. Rotation, snowstorm weather envelope, shelter volumes & playlist contracts.
-    check(Match::rotation.size() == 2 && Match::mapCount == 5, "rotation counts");
+    check(Match::rotation.size() == 3 && Match::mapCount == 6, "rotation counts");
     check(
         fissure::storm_intensity(0) == 0.F && fissure::storm_intensity(30 * 60) == 0.F &&
             fissure::storm_intensity(46 * 60) > .3F && fissure::storm_intensity(46 * 60) < .7F &&
@@ -317,7 +317,8 @@ void check_fissure() {
               !fissure::sheltered({-110.F, 7.F, 125.F}),
           "Fissure snowstorm interior shelter volumes");
     check(Match::next_map(Match::Map::fissure) == Match::Map::eden &&
-              Match::next_map(Match::Map::eden) == Match::Map::downtown &&
+              Match::next_map(Match::Map::eden) == Match::Map::olympus &&
+              Match::next_map(Match::Map::olympus) == Match::Map::downtown &&
               Match::next_map(Match::Map::heavenfall) == Match::Map::heavenfall,
           "Domination rotation cycle");
 
@@ -702,7 +703,7 @@ void check_fissure() {
     g.start_match();
     m.flags[1].owner = 0;
     m.flags[1].progress = Match::full;
-    auto &reserve = g.squad_.at(105).player;
+    auto &reserve = g.squad_.at(Match::parkedLast + 57).player;
     reserve.armor = 0;
     for (int i = 0; i < 3200; ++i) {
         ++g.tick_;
@@ -742,7 +743,7 @@ void check_fissure() {
                                      char('A' + k));
     }
     check(m.results() && deployed && m.winner >= 0, "incomplete Fissure round");
-    std::cout << "PASS Fissure 12v12 bots reached and captured all five flags, final " << m.score[0]
+    std::cout << "PASS Fissure 16v16 bots reached and captured all five flags, final " << m.score[0]
               << "-" << m.score[1] << " after " << m.elapsed / 60 << " s\n";
     g.rotate_match();
     check(m.map == Match::Map::eden && g.mission().eden(), "Fissure replay destination");

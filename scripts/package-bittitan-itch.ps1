@@ -1,5 +1,5 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
-param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.20.4',
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.20.5',
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel,
       [ValidatePattern('^bittitan(?:_[a-z0-9_]+)?\.exe$')][string]$ClientExe='bittitan.exe')
 $ErrorActionPreference='Stop'
@@ -44,19 +44,8 @@ $manifest=@('[[actions]]','name = "play"','path = "bittitan.exe"','platform = "w
 $launcher=@(
     '@echo off',
     'setlocal',
-    'choice /C DE /N /T 15 /D D /M "Roam map   [D] Downtown   [E] New Eden   "',
-    'if errorlevel 3 exit /b 1',
-    'if not errorlevel 1 exit /b 1',
-    'set "ROAM_MAP=downtown"',
-    'if errorlevel 2 set "ROAM_MAP=eden"',
-    'echo Choose Roam lighting. Both 12v12 rooms run in daylight.',
-    'choice /C DNC /N /T 15 /D D /M "[D] Day   [N] Night   [C] Cycle (14 min)   "',
-    'if errorlevel 4 exit /b 1',
-    'if not errorlevel 1 exit /b 1',
-    'set "HARBOR_TIME=day"',
-    'if errorlevel 2 set "HARBOR_TIME=night"',
-    'if errorlevel 3 set "HARBOR_TIME=cycle"',
-    '"%~dp0bittitan_accounts.exe" server --headed --log --trace --map %ROAM_MAP% --time %HARBOR_TIME%',
+    'if not defined BITTITAN_FEATURED set "BITTITAN_FEATURED=olympus"',
+    '"%~dp0bittitan_accounts.exe" server --headed --log --trace --featured %BITTITAN_FEATURED%',
     'if errorlevel 1 pause'
 )
 [IO.File]::WriteAllLines((Join-Path $server 'Start-BitTitan.cmd'),$launcher,$utf8)
@@ -107,7 +96,7 @@ $common=@('bittitan_accounts.exe',$settings,'LICENSE','THIRD_PARTY_NOTICES.md','
 $common+=@('github.com/ncruces/go-sqlite3/LICENSE','github.com/ncruces/julianday/LICENSE','github.com/tetratelabs/wazero/LICENSE','github.com/tetratelabs/wazero/NOTICE','golang.org/x/sys/LICENSE') | ForEach-Object { "third_party/go/$_" }
 $common+=@('AtkinsonHyperlegibleNext','feather','Jolt','Lua','lucide','miniaudio','SDL3','sol2','stb_image','yaml-cpp') | ForEach-Object { "third_party/licenses/$_.txt" }
 $assets=@('concrete','floor','oxide','paint','petrol','steel','regolith','basalt') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
-$assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','downtown-day','eden-night') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }
+$assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','olympus','downtown-day','eden-night') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }
 $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dmr','rocket','vector','orion','sledge','dart','incoming','rupture','armor','stomp','boot','boot2','boot3','tread','tread2','tread3','pulse','reload','confirm','advance','winch','score','lurch','boom',
            'sparrow','rattler','rattler2','rattler3','rundown','hammer','colossus','thunder','longbow','acquire','locked','tracked','urgent','optics','thermal','expire','spinup',
            'vector2','vector3','orion2','orion3','sledge2','sledge3','longbow2','longbow3','cab','cabHeavy','chip','strike','sniper2','sniper3','shield-break','pilot-hit','pilot-kill',

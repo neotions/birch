@@ -1,4 +1,4 @@
-// Fissure: Patagonian fjord 12v12 Domination map for Bit Titans.
+// Fissure: Patagonian fjord 16v16 Domination map for Bit Titans.
 // Structural geometry and traversal surfaces are authored once for host and client.
 // clang-format off
 #include "fissure_detail.inc"

@@ -193,7 +193,7 @@ func (d *dashboard) render(h runtimeHistory, now time.Time) []string {
 	}
 	clock := v.Time.UTC().Format("15:04:05 UTC")
 	if w < 65 || d.height < 15 {
-		put(ice, fmt.Sprintf(" %d/5 online   %s", v.Online, clock))
+		put(ice, fmt.Sprintf(" %d/%d online   %s", v.Online, monitorCapacity(), clock))
 		put("", fmt.Sprintf(" p99 %s   p95 %s", millis(v.P99), millis(v.P95)))
 		put("", fmt.Sprintf(" Tick %d   Queue max %d", v.Ticks, v.Queue))
 		if persistentCharacters && v.Event != "legacy" {
@@ -203,8 +203,8 @@ func (d *dashboard) render(h runtimeHistory, now time.Time) []string {
 		put(slate, " "+footer)
 		return lines
 	}
-	slots := strings.Repeat("● ", v.Online) + strings.Repeat("○ ", playerLimit-v.Online)
-	put("", fmt.Sprintf("  %s %d / 5 online    Sim %s    %s", slots, v.Online, tickClock(v.Ticks), clock))
+	slots := strings.Repeat("●", v.Online) + strings.Repeat("○", monitorCapacity()-v.Online)
+	put("", fmt.Sprintf("  %s %d / %d online    Sim %s    %s", slots, v.Online, monitorCapacity(), tickClock(v.Ticks), clock))
 	// A split table keeps the action and its cost visible on the same row.
 	left := (w - 3) / 2
 	right := w - 3 - left

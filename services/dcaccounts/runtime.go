@@ -66,8 +66,15 @@ func parseRuntime(payload string) (runtimeSample, bool) {
 	return s, s.valid()
 }
 
+func monitorCapacity() int {
+	if persistentCharacters {
+		return playerLimit
+	}
+	return dominationLimit
+}
+
 func (v runtimeSample) valid() bool {
-	return v.Online >= 0 && v.Online <= playerLimit && v.Brook <= playerLimit && v.Cave <= playerLimit && v.Brook+v.Cave <= playerLimit && v.Phase <= 4 && v.Openings <= 31 && v.Complete <= 1
+	return v.Online >= 0 && v.Online <= monitorCapacity() && v.Brook <= playerLimit && v.Cave <= playerLimit && v.Brook+v.Cave <= playerLimit && v.Phase <= 4 && v.Openings <= 31 && v.Complete <= 1
 }
 
 type runtimeSink struct {

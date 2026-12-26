@@ -87,6 +87,34 @@ void colony_beacon(DrawList &scene, Vec3 base, int k, float side, Color team) {
         }
     }
 }
+// The streamers are world geometry. The mast lamps climb with the same
+// signed progress the host sends to the score strip.
+void olympus_pennant(DrawList &scene, Vec3 at, const DominationMatch::Flag &flag, int tick) {
+    const Color owner = team_color(flag.owner);
+    const Color leading = flag.progress < 0 ? teamRed : teamBlue;
+    const auto storm = olympus::weather(tick, at);
+    const float phase = storm.seconds * (4.F + 4.F * storm.gale) + at.z;
+    brick(scene, at + Vec3{0, .42F, 0}, {.86F, .84F, .86F}, iron);
+    brick(scene, at + Vec3{0, .84F, 0}, {.93F, .16F, .93F}, owner, true);
+    brick(scene, at + Vec3{0, 3.62F, 0}, {.22F, 5.46F, .22F}, iron);
+    for (int i = 0; i < 12; ++i) {
+        const bool lit = std::abs(flag.progress) * 12 >= (i + 1) * DominationMatch::full;
+        brick(scene, at + Vec3{0, 1.25F + .26F * i, 0}, {.32F, .17F, .32F}, lit ? leading : neutral,
+              lit);
+    }
+    brick(scene, at + Vec3{0, 6.43F, 0}, {.38F, .32F, .38F},
+          flag.contested ? Color{1, .56F, .08F} : owner, true);
+    Vec3 last = at + Vec3{0, 5.49F, 0};
+    for (int i = 1; i <= 12; ++i) {
+        const float t = i / 12.F;
+        const float flutter = t * .37F * std::sin(phase - t * 7);
+        const auto next = at + Vec3{-2.56F * t + flutter * .55F,
+                                    5.49F + t * (.2F * storm.gale - .21F) + .14F * flutter,
+                                    1.7F * t + flutter * .82F};
+        strut(scene, last, next, .125F, 1.32F, i == 2 ? iron : owner, true);
+        last = next;
+    }
+}
 void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     const auto &m = g.match();
     const auto &arena = g.mission();
@@ -110,13 +138,20 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
             }
         }
     }
-    if (g.domination() && !m.deathmatch)
-        for (int k = 0; !m.deathmatch && k < DominationMatch::flagCount; ++k) {
+    if ((g.domination() || arena.olympus()) && !m.deathmatch)
+        for (int k = 0; k < DominationMatch::flagCount; ++k) {
             const auto tint = team_color(m.flags[k].owner);
             const auto center = m.flag_pos(k);
             objective_ring(scene, arena, center, 12, tint);
             for (float side : {-1.F, 1.F}) {
                 auto base = center + Vec3{0, 0, side * 11.8F};
+                if (arena.olympus()) {
+                    // Keep the lower pair clear of the train and the open cliff edge.
+                    if (k == 2)
+                        base = center + Vec3{11.8F * side, 0, 0};
+                    olympus_pennant(scene, base, m.flags[k], g.tick());
+                    continue;
+                }
                 if (arena.mountain())
                     base.y = arena.ground(base.x, base.z);
                 if (arena.eden() && k != 2) {
@@ -137,7 +172,8 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
         if (!s.drop)
             continue;
         const float t = float(s.drop) / 150.F;
-        const float height = (m.station() ? orbital::dropHeight : 240.F) * t * (1.28F - .28F * t);
+        const float height =
+            (m.ground_only() ? orbital::dropHeight : 240.F) * t * (1.28F - .28F * t);
         const auto tint = team_color(DominationMatch::team(id));
         objective_ring(scene, arena, s.landing, 4, tint);
         const auto at = s.landing + Vec3{0, height, 0};
@@ -476,12 +512,14 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         caption(d, x, h * .5F - 148, t ? "RED" : "BLUE", 1.75F, team_color(t));
         caption(d, x + 195, h * .5F - 148,
                 m.deathmatch ? "K          D" : "K          D          CAP", 1.45F, muted);
-        for (int row = 0; row < m.active_seats() / 2; ++row) {
+        const int rows = m.active_seats() / 2;
+        const float rowHeight = std::min(24.F, 288.F / rows);
+        for (int row = 0; row < rows; ++row) {
             const int id = row * 2 + t + 1;
             const auto &a = m.roster[id];
-            const float line = h * .5F - 120 + row * 24;
+            const float line = h * .5F - 120 + row * rowHeight;
             if (id == m.local)
-                d.rect(x - 6, line - 3, 337, 22, {.36F, .55F, .72F, .33F});
+                d.rect(x - 6, line - 3, 337, rowHeight - 2, {.36F, .55F, .72F, .33F});
             caption(d, x, line, a.name, 1.55F, paper);
             centered(d, x + 201, line, std::to_string(a.kills), 1.55F, paper);
             centered(d, x + 254, line, std::to_string(a.deaths), 1.55F, paper);

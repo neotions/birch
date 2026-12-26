@@ -107,6 +107,8 @@ void Game::tick_abilities(Player &p) {
 std::array<float, 4> Game::strike_bounds() const {
     if (!open_airspace())
         return {-22.9F, 22.9F, -30.5F, 27.9F};
+    if (arena_->olympus())
+        return {-30.F, 240.F, -212.F, 440.F};
     if (arena_->fissure())
         return {-fissure::groundHalfX, fissure::groundHalfX, fissure::groundMinZ,
                 fissure::groundMaxZ};
@@ -126,7 +128,8 @@ std::optional<Vec3> Game::strike_site(float x,float z,const Player* caller) cons
     if (arena_->eden() && source.chassis == Chassis::heavy && eden::garden(source.feet) &&
         eden::radial({x, 0, z}) < 1.F)
         return Vec3{x, .08F, z};
-    const auto hit = arena_->physics().raycast({x, 550, z}, {0, -600, 0});
+    const float sky = arena_->olympus() ? 1350.F : 550.F;
+    const auto hit = arena_->physics().raycast({x, sky, z}, {0, -sky - 50.F, 0});
     if (!hit || hit->normal.y < .5F || (arena_->fissure() && hit->position.y < 2.5F))
         return {};
     return raised(hit->position, .08F);

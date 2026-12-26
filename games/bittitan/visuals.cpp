@@ -3056,13 +3056,14 @@ std::string elapsed(int tick) {
 
 void selection(DrawList &d, float w, float h, const Player &p, const Arena &arena, const Prompts &keys) {
     const bool roam = arena.roam();
-    const int count = keys.calling ? (arena.heavenfall() ? 6 : 8) : deploymentCount;
+    const int count =
+        keys.calling ? ((arena.heavenfall() || arena.olympus()) ? 6 : 8) : deploymentCount;
     const float x = 27.F, y = (h - 290.F) * .5F;
     const float card = (w - 2 * x - (count - 1) * 8.F) / count;
     d.rect(0, 0, w, h, {.035F, .05F, .057F, .78F});
     caption(d, x, y - 42,
             keys.calling ? (keys.callReady ? "Call Titan" : "Titan unavailable")
-                         : (roam ? "City Roam" : "Firing Range"),
+                         : (roam ? "Downtown" : "Firing Range"),
             3.1F);
     for (int i = 0; i < count; ++i) {
         const auto c = deploymentOrder[i];
@@ -4595,7 +4596,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         cockpit(foreground, game, recoil, walk, keys.bob, static_cast<float>(width),
                 static_cast<float>(height), camera.fov_deg, socket, pilotTip, nullptr, &camAxes);
     }
-    if (game.domination() || game.mission().roam())
+    if (game.domination() || game.mission().roam() || game.mission().olympus())
         domination_world(scene, game, keys);
     if (game.mission().downtown())
         draw_headquarters_lifts(scene, translucent, game.match().elapsed);

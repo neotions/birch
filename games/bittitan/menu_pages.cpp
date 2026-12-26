@@ -27,6 +27,8 @@ MapInfo map_info(Map map) {
         return {"A colony on Mars", "Iceworks, Garden, shuttle terminal"};
     case Map::fissure:
         return {"A glacial fjord with a 216 m drop", "Crown, Crosshead, Tide Dock"};
+    case Map::olympus:
+        return {"Olympus Mons, Mars", "Tank Farm, Launch Cradle, Railhead"};
     case Map::heavenfall:
         return {"Orbital transit station", "Aqueduct, gardens, train wreck"};
     }
@@ -58,18 +60,18 @@ void map_preview(DrawList &ui, const MenuSheet &sheet, std::string_view map, flo
 }
 
 void map_pair(DrawList &ui, const MenuSheet &sheet) {
-    static_assert(Match::rotation.size() == 2);
+    constexpr float width = 440.F / Match::rotation.size();
     for (size_t i = 0; i < Match::rotation.size(); ++i) {
-        const float x = 22 + 220 * float(i);
+        const float x = 22 + width * float(i);
         const auto name = Match::map_name(Match::rotation[i]);
-        map_preview(ui, sheet, name, x, 212);
-        sheet.text(ui, x, 326, name, 1.85F, stock::menuText, 212);
+        map_preview(ui, sheet, name, x, width - 8);
+        sheet.text(ui, x, 326, name, 1.7F, stock::menuText, width - 8);
     }
 }
 
 std::string_view current_location(const Game &game) {
     if (game.mission().olympus())
-        return "Olympus Demo";
+        return "Olympus";
     if (game.mission().roam())
         return game.mission().eden() ? "New Eden" : "Downtown";
     if (game.firing_range())
@@ -88,20 +90,15 @@ void PauseMenu::draw_map_picker(DrawList &ui, const birch::Renderer &r, const Pr
     const float s = layout.s, w = layout.width, h = layout.height;
     const int back = layout.count - 1;
     const int selected = lastMapRow;
-    const bool random = downtown && selected == 0;
-    const bool station = shared_host_menu() && selected == hostRows - 2;
+    const bool random = selected == 0;
     const auto mapAt = [&](int i) {
-        if (downtown)
-            return i ? startingMaps[i - 1] : Match::rotation.front();
-        return i == hostRows - 2 ? Map::heavenfall : i < 3 ? Map::downtown : Map::eden;
+        if (i == mapRows - 1)
+            return Map::heavenfall;
+        return i ? startingMaps[i - 1] : Match::rotation.front();
     };
     const auto choice = mapAt(selected);
-    const auto time = downtown || station ? HarborTime::day : static_cast<HarborTime>(selected % 3);
-    const bool cycle = time == HarborTime::cycle;
-    const auto mode = downtown             ? "Domination   /   12 vs 12"sv
-                      : station            ? "Team Deathmatch   /   8 vs 8"sv
-                      : shared_host_menu() ? "Host a game   /   City Roam"sv
-                                           : "City Roam"sv;
+    const auto mode = choice == Map::heavenfall ? "Team Deathmatch   /   8 vs 8"sv
+                                                : "Domination   /   16 vs 16"sv;
     ui.text_style = DrawList::TextStyle::modern;
     ui.rect(0, 0, float(r.width()), float(r.height()), ui_neutral(.08F, 1));
     const auto view = [&](Map map, HarborTime lighting, int y, int height) {
@@ -112,13 +109,14 @@ void PauseMenu::draw_map_picker(DrawList &ui, const birch::Renderer &r, const Pr
         ui.images.push_back(
             {map_image(name, lighting), layout.split, y, r.width() - layout.split, height});
     };
-    if (random || cycle) {
-        const int half = r.height() / 2;
-        view(random ? Match::rotation.front() : choice, HarborTime::day, 0, half - 1);
-        view(random ? Match::rotation.back() : choice, cycle ? HarborTime::night : HarborTime::day,
-             half + 1, r.height() - half - 1);
+    if (random) {
+        const int count = int(Match::rotation.size());
+        for (int i = 0; i < count; ++i) {
+            const int top = i * r.height() / count, bottom = (i + 1) * r.height() / count;
+            view(Match::rotation[i], HarborTime::day, top, bottom - top - (i + 1 < count ? 1 : 0));
+        }
     } else
-        view(choice, time, 0, r.height());
+        view(choice, HarborTime::day, 0, r.height());
 
     const auto box = [&](float x, float y, float width, float height, birch::Color c,
                          float radius = 0) {
@@ -143,13 +141,10 @@ void PauseMenu::draw_map_picker(DrawList &ui, const birch::Renderer &r, const Pr
             if (i == selected)
                 box(layout.inset, top + 8, 2, height - 16, stock::menuAccent);
         }
-        const auto label = i == back            ? "Back"sv
-                           : downtown && i == 0 ? "Random"sv
-                                                : Match::map_name(mapAt(i));
-        const auto key = i == back           ? (keys.pad ? "B"sv : "Esc"sv)
-                         : downtown          ? ""sv
-                         : i == hostRows - 2 ? "8 vs 8"sv
-                                             : times[i % 3];
+        const auto label = i == back ? "Back"sv : i == 0 ? "Random"sv : Match::map_name(mapAt(i));
+        const auto key = i == back          ? (keys.pad ? "B"sv : "Esc"sv)
+                         : i == mapRows - 1 ? "8 vs 8"sv
+                                            : ""sv;
         const auto keyWidth = ui.text_width(key, 1.46F);
         text(32, top + (height - 14) * .5F, label, 1.83F,
              current || i == selected ? stock::menuText : stock::menuMuted, width - keyWidth - 32);
@@ -158,17 +153,14 @@ void PauseMenu::draw_map_picker(DrawList &ui, const birch::Renderer &r, const Pr
     }
     const auto info = map_info(choice);
     rule(h - 179);
-    text(30, h - 157, random ? "Downtown or New Eden"sv : info.terrain, 1.8F, stock::menuText,
-         w - 60);
+    text(30, h - 157, random ? "Downtown, New Eden or Olympus"sv : info.terrain, 1.8F,
+         stock::menuText, w - 60);
     text(30, h - 129,
          random  ? "The first map is chosen at random."sv
-         : cycle ? "Day and night cycle every 14 minutes."sv
                  : info.landmarks,
          1.57F, stock::menuMuted, w - 60);
     rule(h - 89);
-    const auto action = downtown             ? "Play vs AI"sv
-                        : shared_host_menu() ? "Host game"sv
-                                             : "Start City Roam"sv;
+    const auto action = shared_host_menu() ? "Host game"sv : "Play vs AI"sv;
     const float buttonWidth = w - layout.inset - layout.actionX();
     box(layout.actionX(), layout.actionY(), buttonWidth, layout.actionH,
         actionFocus ? stock::menuAccent : ui_neutral(.88F, 1), 5);
@@ -209,35 +201,30 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     };
 
     if (page == Screen::lobby) {
-        const bool discord = focus == 0 || focus == 5 || focus == 7;
-        const auto &state = focus == 0 ? server : focus == 7 ? edenServer : downtownServer;
-        const auto type = discord      ? "Discord"sv
-                          : focus == 4 ? "LAN"sv
-                          : focus == 6 ? "12 vs 12"sv
-                                       : ""sv;
-        sheet.begin(ui, "Multiplayer", lobbyLabels[focus], type);
+        const bool discord = focus == 0 || focus == featuredRow;
+        const auto &state = focus == featuredRow ? featuredServer : downtownServer;
+        const auto type = discord ? "Discord"sv : focus == 4 ? "LAN"sv : ""sv;
+        const auto curated = featured_name();
+        sheet.begin(ui, "Multiplayer",
+                    focus == featuredRow ? std::string_view(curated) : lobbyLabels[focus], type);
         for (int i = 0; i < count; ++i) {
-            const auto key = i == 0 || i == 5 || i == 7 ? "Discord"sv
+            const auto key = i == 0 || i == featuredRow ? "Discord"sv
                              : i == count - 1           ? cancel
                                                         : ""sv;
-            row(i, lobbyLabels[i], key);
+            row(i, i == featuredRow ? std::string_view(curated) : lobbyLabels[i], key);
         }
         if (discord) {
             field(0, "Server", server_status(state));
             field(1, "Mode",
-                  focus == 0   ? "City Roam"
-                  : focus == 7 ? "Domination and Team Deathmatch"
-                               : "Domination");
+                  focus == featuredRow ? "Domination and Team Deathmatch" : "Domination");
             field(2, "Map",
-                  !state.map.empty() ? std::string_view(state.map)
-                  : focus == 7       ? "New Eden"sv
-                                     : "Downtown or New Eden"sv);
-            field(3, focus == 0 ? "Pilot name" : "First sign-in", pilotName);
+                  focus == featuredRow ? Match::map_name(featured_map())
+                                       : "Downtown, New Eden, Olympus"sv);
+            field(3, "First sign-in", pilotName);
             if (!state.endpoint.empty())
                 field(4, "Address", state.endpoint);
             if (message.empty())
-                note(354, focus == 0 ? "Sign in through Discord to join this server."
-                                     : "First sign-in claims your pilot name permanently.");
+                note(354, "First sign-in claims your pilot name permanently.");
         } else if (focus == 1 || focus == 4) {
             const bool name = focus == 1;
             const auto value = name ? (editingName ? draft + "_" : pilotName)
@@ -249,23 +236,17 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
             sheet.text(ui, 212, 89, value, 1.74F, stock::menuText, 228);
             note(148, name ? "Competitive names use 3-16 letters, digits, - or _. No spaces."
                            : "Players on your network can join using your invite.");
-        } else if (focus == 6) {
-            map_pair(ui, sheet);
-            if (message.empty())
-                note(357, "Choose a starting map and play Domination against bots.");
         } else if (focus == 3) {
-            field(0, "Host", "This PC");
-            field(1, "City Roam", "Downtown or New Eden");
-            field(2, "Team Deathmatch", "Heavenfall");
+            map_pair(ui, sheet);
+            note(357, "Host Domination or Heavenfall Team Deathmatch.");
         } else if (focus == 2) {
             note(83, "Join a private game using an invite from your clipboard.");
             field(1, "Pilot name", pilotName);
         } else
             note(83, starting ? "Return to the title screen." : "Return to the pause menu.");
         feedback();
-        constexpr std::array actions{"Join City Roam", "Edit name",     "Join game",
-                                     "Choose map",     "Enter address", "Join Domination",
-                                     "Choose map",     "Join New Eden", "Back"};
+        constexpr std::array actions{"Join Domination", "Edit name", "Join game", "Choose map",
+                                     "Enter address",   "Join 24/7", "Back"};
         bottom(editingName ? "Save name" : editingIp ? "Continue" : actions[focus]);
         return;
     }
@@ -292,7 +273,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     }
 
     const auto &match = game.match();
-    const auto name = online ? (downtown ? match.mode_name() : "City Roam"sv) : "Paused"sv;
+    const auto name = online ? match.mode_name() : "Paused"sv;
     const auto action = [&](int i) {
         if (!online)
             return solo_rows()[i].label;
@@ -310,14 +291,15 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     const auto context = !online           ? "Solo"sv
                          : !downtown       ? "Multiplayer"sv
                          : match.station() ? "Multiplayer   /   8 vs 8"sv
-                                           : "Multiplayer   /   12 vs 12"sv;
+                                           : "Multiplayer   /   16 vs 16"sv;
     sheet.begin(ui, name, location.empty() ? "Current run"sv : location, context);
     for (int i = 0; i < count; ++i)
         row(i, action(i), i == 0 ? cancel : i == 1 && !keys.pad ? "K"sv : ""sv);
     if (online && downtown) {
         for (int side = 0; side < 2; ++side) {
-            const auto faction =
-                match.station() ? (side ? "Mars" : "Earth") : (side ? "Red team" : "Blue team");
+            const auto faction = (match.station() || match.map == Match::Map::olympus)
+                                     ? (side ? "Mars" : "Earth")
+                                     : (side ? "Red team" : "Blue team");
             const bool ours = match.local > 0 && Match::team(match.local) == side;
             field(side, std::string(faction) + (ours ? " (you)" : ""),
                   std::to_string(match.score[side]) + "   /   " +
@@ -338,8 +320,9 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     else if (focus == count - 1)
         note(354, "Quit Bit Titans and return to the desktop.");
     else if (online && downtown && focus == 3) {
-        const auto destination = match.station() ? (Match::team(match.local) ? "Earth" : "Mars")
-                                                 : (Match::team(match.local) ? "Blue" : "Red");
+        const auto destination = (match.station() || match.map == Match::Map::olympus)
+                                     ? (Match::team(match.local) ? "Earth" : "Mars")
+                                     : (Match::team(match.local) ? "Blue" : "Red");
         note(354, match.opposite_seat(match.local)
                       ? std::string("Redeploy on the ") + destination + " team."
                       : std::string(destination) + " team is full.");

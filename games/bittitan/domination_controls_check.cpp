@@ -116,21 +116,24 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
             pilot.poll();
             SDL_Delay(1);
         }
-        check((first == DominationMatch::Map::downtown || first == DominationMatch::Map::eden) &&
+        check((first == DominationMatch::Map::downtown || first == DominationMatch::Map::eden ||
+               first == DominationMatch::Map::olympus) &&
                   first == selected && pilot.ready() && pilot.view.match().map == first &&
                   !fresh.arena_.mountain() &&
                   fresh.arena_.downtown() == (first == DominationMatch::Map::downtown) &&
-                  fresh.arena_.eden() == (first == DominationMatch::Map::eden),
+                  fresh.arena_.eden() == (first == DominationMatch::Map::eden) &&
+                  fresh.arena_.olympus() == (first == DominationMatch::Map::olympus),
               "private opening map disagrees with terrain or first snapshot");
         std::cout << "PASS private Domination started on " << DominationMatch::map_name(first)
                   << '\n';
     }
     BasinHost host("127.0.0.1", 0, HarborTime::day, true, DominationMatch::Map::mountain);
     check_pilot_timing(host.arena_);
-    check_pilot_timing(*host.alternateArena_);
-    check_grunt_lift(*host.alternateArena_);
+    check_pilot_timing(*host.rotationArenas_[size_t(DominationMatch::Map::downtown)]);
+    check_grunt_lift(*host.rotationArenas_[size_t(DominationMatch::Map::downtown)]);
     {
-        auto sim = std::make_unique<Game>(*host.thirdArena_);
+        auto sim =
+            std::make_unique<Game>(*host.rotationArenas_[size_t(DominationMatch::Map::eden)]);
         sim->start_match();
         auto &m = sim->match_;
         m.stage = Match::Stage::live;

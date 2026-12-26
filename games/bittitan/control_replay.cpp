@@ -96,7 +96,7 @@ void ControlReplay::snap(const std::string &name) {
     std::filesystem::create_directories(evidence);
     auto cam = game.camera();
     birch::DrawList scene, alpha, ui, fg;
-    if (keys.menu.page == Screen::timeOfDay) {
+    if (keys.menu.page == Screen::mapPicker) {
         keys.menu.draw(ui, renderer, prefs.current, game, keys.menu.bindings.prompts);
         renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
         renderer.capture(evidence / (name + ".bmp"));

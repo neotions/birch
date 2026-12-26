@@ -12,8 +12,8 @@ void check_heavenfall() {
               m.active_seats() == orbital::pilots && g.squad_.size() == orbital::pilots &&
               g.drones_.empty() && host->lobby_.capacity == orbital::pilots,
           "Heavenfall population");
-    check(Match::next_map(Match::Map::eden) == Match::Map::downtown &&
-              Match::capacity(Match::Map::eden) == 24 && m.upcoming_map() == station,
+    check(Match::next_map(Match::Map::eden) == Match::Map::olympus &&
+              Match::capacity(Match::Map::eden) == 32 && m.upcoming_map() == station,
           "playlist isolation");
 
     const auto &physics = arena.physics();

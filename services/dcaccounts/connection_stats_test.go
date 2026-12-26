@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-func TestThreeRoomsShareTLS(t *testing.T) {
+func TestTwoRoomsShareTLS(t *testing.T) {
 	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")
 	if exe == "" {
 		t.Skip("Set BITTITAN_TEST_NATIVE_HOST to the Release host")
@@ -33,24 +33,24 @@ func TestThreeRoomsShareTLS(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cfg := hostConfig{profileDir: t.TempDir(), serverKey: key, discordOnly: true, roamMap: "eden"}
+	cfg := hostConfig{profileDir: t.TempDir(), serverKey: key, discordOnly: true}
 	room, closeRoom, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, cancel, "--domination")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeRoom()
-	eden, closeEden, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, cancel, "--eden-playlist")
+	eden, closeEden, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, cancel, "--featured")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeEden()
-	h := &accountHost{config: cfg, online: func() int32 { return 5 }, domination: room, eden: eden}
+	h := &accountHost{config: cfg, domination: room, eden: eden}
 	p := startParty(t, h)
 	settings := serverConfig{Address: p.address.String(), ClientID: defaultDiscordID, Fingerprint: rawURL.EncodeToString(p.pin[:])}
-	for _, status := range []string{"status", "domination-status", "eden-status"} {
-		want := "ONLINE " + settings.Address + " 5 5 eden"
-		if status != "status" {
-			want = "ONLINE " + settings.Address + " 0 24"
+	for _, status := range []string{"status", "domination-status", "featured-status", "eden-status"} {
+		want := "ONLINE " + settings.Address + " 0 32"
+		if status == "eden-status" || status == "featured-status" {
+			want += " olympus"
 		}
 		if got := queryStatusFor(ctx, settings, t.TempDir(), gameVersion, status); got != want {
 			t.Fatalf("status %s, wanted %s", got, want)
@@ -92,7 +92,7 @@ func TestThreeRoomsShareTLS(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Snapshot revision, visit ID and public payload length precede the mode.
-			if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x425467) {
+			if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x425468) {
 				t.Fatal("wrong Domination snapshot protocol")
 			}
 		}
@@ -237,14 +237,14 @@ func TestHostRelayMarksUnmodifiedClients(t *testing.T) {
 
 // Opt-in Windows fixture. Exercise the actual private pipe and public TLS
 // relay with a synthetic account and a legacy client that sends no diagnostics.
-func TestBitTitanNativeFlightDisconnect(t *testing.T) {
+func TestBitTitanNativeMatchDisconnect(t *testing.T) {
 	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")
 	if exe == "" {
 		t.Skip("Set BITTITAN_TEST_NATIVE_HOST to the absolute path of bittitan_host.exe")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "--account-pipe", "--runtime-stats")
+	cmd := exec.CommandContext(ctx, exe, "--account-pipe", "--featured", "olympus", "--runtime-stats")
 	cmd.Dir = t.TempDir()
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -309,16 +309,20 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 	if kind != 12 || len(grant) < 40 {
 		t.Fatal("missing control grant")
 	}
-	// A deployment must target the entity granted in the first Harbor snapshot.
+	// Use the current round and controlled pilot from the first match snapshot.
 	kind, snap := receive()
-	if kind != 16 || len(snap) < 30 || le.Uint32(snap[26:]) != 0x425466 {
-		t.Fatal("missing named Harbor snapshot")
+	if kind != 16 || len(snap) < 58 || le.Uint32(snap[26:]) != 0x425468 {
+		t.Fatal("missing Domination snapshot")
 	}
 	private := 26 + int(le.Uint16(snap[24:]))
 	if private+2 > len(snap) || private+2+int(le.Uint16(snap[private:])) != len(snap) {
 		t.Fatal("bad private snapshot length")
 	}
-	own := snap[private+2:]
+	// Olympus has no drone overflow and the four transport slots are idle.
+	if len(snap) < private+6 {
+		t.Fatal("missing transport slots")
+	}
+	own := snap[private+6:]
 	// Skip the variable-length fields and projectiles, then the input acknowledgement.
 	if len(own) < 4 {
 		t.Fatal("missing fields")
@@ -332,16 +336,19 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 		t.Fatal("missing controlled entity")
 	}
 	input := le.AppendUint32(grant[16:40:40], 1)
-	input = le.AppendUint16(input, 52)
-	for _, word := range []uint32{0x425465, 0, 0, 0, 0, 0, 0, 6, 0} {
+	input = le.AppendUint16(input, 64)
+	for _, word := range []uint32{0x425468, 0, 0, 0, 0, 0, 0, 0, 0} {
 		input = le.AppendUint32(input, word)
 	}
 	input = append(input, own[entity:entity+8]...)
 	input = append(input, make([]byte, 8)...) // No strike target.
+	input = le.AppendUint32(input, 0) // No loadout change.
+	input = le.AppendUint32(input, le.Uint32(snap[50:]))
+	input = le.AppendUint32(input, le.Uint32(snap[54:])&7)
 	send(17, input)
 	for i := 0; i < 6; i++ {
 		if kind, _ := receive(); kind != 16 {
-			t.Fatal("expected flight snapshot")
+			t.Fatal("expected match snapshot")
 		}
 	}
 	c.Close()
@@ -358,9 +365,9 @@ func TestBitTitanNativeFlightDisconnect(t *testing.T) {
 				t.Fatal("mismatched connection")
 			}
 			if v.First == "native" && (v.Reason == "eof" || v.Reason == "read_error") {
-				native = v.Deployment == 6 && v.Flying == 1 && v.Sequence == 1 && v.Drops == 0
+				native = v.Deployment == 5 && v.Flying == 0 && v.Sequence == 1 && v.Drops == 0
 				if !native {
-					t.Fatal("lost authoritative flight state")
+					t.Fatal("lost authoritative pilot state")
 				}
 			} else if v.First == "client_read" && v.Reason == "eof" {
 				relayClosed = true

@@ -161,6 +161,7 @@ float Arena::olympus_height(float x, float z) const {
 }
 
 void Arena::build_olympus() {
+    const bool render = layout_ != Layout::olympusHost;
     constexpr int n = olympusTile;
     constexpr int size = olympusWidth * olympusWidth;
     heights_.resize(size);
@@ -176,7 +177,14 @@ void Arena::build_olympus() {
             // the playable area larger benches keep the distant ridges legible.
             const float step = extentFromRim < 32.F ? 1.F / 3 : extentFromRim < 320.F ? 1.F : 4.F;
             heights_[k] = step * std::round(base / step) + static_cast<float>(rubble) / 3;
-            surfaces[k] = surface_at(x, z, rubble);
+            // Excavated space behind each team's protected cross-deck entrance.
+            for (size_t lane = 0; lane < olympus::approaches.size(); ++lane) {
+                const auto &a = olympus::approaches[lane];
+                if (x >= a.west - 26 && x <= a.east + 26 && std::abs(z - a.lane) < 12)
+                    heights_[k] = std::min(heights_[k], olympus::objectives[lane].y - 7.F);
+            }
+            if (render)
+                surfaces[k] = surface_at(x, z, rubble);
         }
     }
     // Count exposed faces once. This avoids relocating the entire terrain when
@@ -190,11 +198,14 @@ void Arena::build_olympus() {
             if (j && heights_[k] != heights_[k - olympusWidth])
                 ++faces;
         }
-    geometry_.vertices.reserve(faces * 6);
+    if (render)
+        geometry_.vertices.reserve(faces * 6);
     for (int iz = -halfTiles; iz < halfTiles; ++iz) {
         for (int ix = -halfTiles; ix < halfTiles; ++ix) {
             const int baseX = (ix + halfTiles) * n, baseZ = (iz + halfTiles) * n;
             const bool playable = ix >= -8 && ix < 8 && iz >= -8 && iz < 8;
+            if (!render && !playable)
+                continue;
             birch::SectionMesh tile{};
             tile.section = {ix, 0, iz};
             tile.revision = 1;
@@ -232,6 +243,8 @@ void Arena::build_olympus() {
                                 tile.collisionIndices.end(),
                                 {first, first + 1, first + 2, first, first + 2, first + 3});
                         }
+                        if (!render)
+                            return;
                         const std::array positions{a, b, c, d};
                         for (int corner : {0, 1, 2, 0, 2, 3}) {
                             const float occlusion = shades[corner];
@@ -270,7 +283,8 @@ void Arena::build_olympus() {
             }
             if (playable && !physics_.set_section_mesh(tile))
                 throw std::runtime_error("Olympus terrain collision failed");
-            push_mountain_section(geometry_, sections_, begin);
+            if (render)
+                push_mountain_section(geometry_, sections_, begin);
         }
     }
 }

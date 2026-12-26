@@ -233,7 +233,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
                 (!state.ready || state.owns() || game.player().armor <= 0))
                 return;
             menu.titanPoints = state.meter;
-            menu.cancelTitan = game.match().station() ? 6 : int(TitanClass::vehicles.size());
+            menu.cancelTitan = game.match().ground_only() ? 6 : int(TitanClass::vehicles.size());
             if (code == SDL_SCANCODE_L)
                 menu.edit_loadout(game.match());
             else {
@@ -604,7 +604,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
             if (controls.clickedCard && event.button.clicks > 1)
                 continue;
-            controls.clickedCard = controls.menu.page == Screen::timeOfDay ||
+            controls.clickedCard = controls.menu.page == Screen::mapPicker ||
                                    controls.menu.page == Screen::spawn ||
                                    controls.menu.page == Screen::pause ||
                                    controls.menu.page == Screen::lobby ||

@@ -1,4 +1,4 @@
-# Domination practice host. BitTitan starts all three rooms together.
+# Domination practice host. BitTitan starts both rooms together.
 # The readiness check selects Domination. Use one replica per private identity.
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: setup
-          image: bittitan:0.20.3
+          image: bittitan:0.20.5
           imagePullPolicy: Never
           command: ["/app/bittitan_accounts"]
           args:
@@ -58,7 +58,7 @@ spec:
               mountPath: /data
       containers:
         - name: accounts
-          image: bittitan:0.20.3
+          image: bittitan:0.20.5
           imagePullPolicy: Never
           command: ["/app/bittitan_accounts"]
           args:
@@ -79,7 +79,7 @@ spec:
                 - /bin/sh
                 - -ec
                 - |
-                  case "$(/app/bittitan_accounts domination-status 0.20.3)" in
+                  case "$(/app/bittitan_accounts domination-status 0.20.5)" in
                     "ONLINE "*) exit 0 ;;
                     *) exit 1 ;;
                   esac

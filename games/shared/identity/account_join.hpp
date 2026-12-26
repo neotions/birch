@@ -309,6 +309,9 @@ class ServerStatusProbe {
                 if constexpr (requires { Game::read_map(status); })
                     if (!alternate && status.starts_with("ONLINE "))
                         map = Game::read_map(status);
+                if constexpr (requires { Game::read_alternate_map(status); })
+                    if (alternate && status.starts_with("ONLINE "))
+                        map = Game::read_alternate_map(status);
                 if (const auto result = party_protocol::parse_status(status, maxPlayers)) {
                     status_ = *result;
                     status_.map = map;

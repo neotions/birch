@@ -10,10 +10,16 @@ struct Port {
     std::vector<Arena::Section> &sections;
     std::vector<Arena::Lamp> &lights;
     size_t start;
+    bool render;
 
     void finish(bool fine = true) {
         // Use the range's panel seams, drain slots and fasteners at pilot
         // scale. Avoid subdividing the full height of the cliff supports.
+        if (!render) {
+            y.mesh.vertices.clear();
+            y.surfaces.clear();
+            return;
+        }
         emit_surfaces(y.mesh, y.surfaces, fine);
         y.surfaces.clear();
         push_mountain_section(y.mesh, sections, start);
@@ -147,6 +153,38 @@ void footings(Port &p) {
             y.solid(x, h - 118, z + 26, 3, 106, 3, marine);
         }
         p.finish(false);
+    }
+}
+
+// Two short entry bays at each level keep both teams off the point at spawn.
+// Alternating offset blast screens break the direct shot between opposing pads.
+void berths(Port &p) {
+    auto &y = p.y;
+    for (size_t k = 0; k < olympus::objectives.size(); ++k) {
+        const auto &a = olympus::approaches[k];
+        const float h = olympus::objectives[k].y, z = a.lane;
+        for (float s : {-1.F, 1.F}) {
+            const float edge = s < 0 ? a.west : a.east;
+            const float x = edge + 14 * s;
+            const Color paint = s < 0 ? petrol : rust;
+            p.deck(edge + 12 * s, h, z, 24, 18);
+            y.solid(edge + 23 * s, h, z, 2, 9, 18, marine);
+            y.solid(x, h + 8, z, 19, 1, 18, paint);
+            for (float t : {-1.F, 1.F}) {
+                y.solid(x, h, z + 8 * t, 18, 8, 1.8F, paint);
+                y.art(x, h + 1.5F, z + 7 * t, 17, .46F, .24F, ivory);
+                y.solid(edge + 5 * s, h, z + 8 * t, 1.55F, 8, 2, slate);
+                y.art(edge + 5 * s, h + 1, z + 8 * t, 1.7F, .68F, 2.1F, orange);
+                y.art(x, h + 7.87F, z + 4 * t, 12, .16F, .48F, ivory);
+                p.lamp(x, h + 7.62F, z + 4 * t, ivory, .66F);
+                y.art(x, h, z + 4 * t, 14, .04F, .19F, gold);
+            }
+            y.solid(edge + 9 * s, h, z + 4.6F * s, 1.78F, 4, 6, petrol);
+            y.art(edge + 9 * s, h + 3.87F, z + 4.6F * s, 1.93F, .35F, 6.12F, orange);
+            y.solid(edge + 11 * s, h - 12, z, 4, 7, 13, marine);
+            girder(y, {edge + 12 * s, h - 12, z}, {edge - 3 * s, h - 6, z}, 3, 2, slate);
+            p.finish();
+        }
     }
 }
 

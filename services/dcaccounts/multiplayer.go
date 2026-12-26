@@ -48,7 +48,8 @@ func queryStatus(ctx context.Context, cfg serverConfig, dir string) string {
 func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string, room string) string {
 	request := "STATUS\n"
 	limit := playerLimit
-	if room == "eden-status" && !persistentCharacters {
+	featured := (room == "featured-status" || room == "eden-status") && !persistentCharacters
+	if featured {
 		request = "EDEN STATUS\n"
 		limit = dominationLimit
 	} else if room == "domination-status" && !persistentCharacters {
@@ -75,6 +76,10 @@ func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string, r
 	r := bufio.NewReaderSize(conn, maxLine)
 	line, err := readLine(r)
 	fields := strings.Split(line, " ")
+	// The generic probe also understands older five-seat server bundles.
+	if !persistentCharacters && room == "status" && len(fields) == 3 && fields[2] == strconv.Itoa(dominationLimit) {
+		limit = dominationLimit
+	}
 	if err != nil || len(fields) != 3 || fields[0] != "ONLINE" || fields[2] != strconv.Itoa(limit) {
 		return offline
 	}
@@ -96,16 +101,17 @@ func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string, r
 		}
 	}
 	status := fmt.Sprintf("ONLINE %s %d %d", cfg.Address, n, limit)
-	if !persistentCharacters && limit == playerLimit && client != "" {
+	if featured && client != "" {
 		line, err := readLine(r)
-		if err == nil {
-			if line != "MAP downtown" && line != "MAP eden" {
-				return offline
-			}
-			status += " " + strings.TrimPrefix(line, "MAP ")
-		} else if !errors.Is(err, io.EOF) {
+		if errors.Is(err, io.EOF) {
+			// Hosts predating map selection only ran New Eden on this route.
+			return status + " eden"
+		}
+		name, ok := strings.CutPrefix(line, "MAP ")
+		if err != nil || !ok || !validFeaturedMap(name) {
 			return offline
 		}
+		status += " " + name
 	}
 	return status
 }
@@ -126,6 +132,14 @@ func multiplayerEndpoint(ctx context.Context) (party, error) {
 	return party{address: addr, pin: config.pin(), key: "server"}, nil
 }
 
+func validFeaturedMap(name string) bool {
+	switch name {
+	case "olympus", "downtown", "eden", "basin", "fissure":
+		return true
+	}
+	return false
+}
+
 func multiplayerCommand(ctx context.Context, args []string) error {
 	dir, path, err := serverPaths()
 	if err != nil {
@@ -138,13 +152,12 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	var address string
 	var options runtimeConfig
 	var headless bool
-	var timeOfDay, roamMap string
+	var featuredMap string
 	if args[0] == "setup" {
 		flags.StringVar(&address, "address", "", "host:port")
 	} else {
 		if !persistentCharacters {
-			flags.StringVar(&roamMap, "map", "downtown", "Roam map")
-			flags.StringVar(&timeOfDay, "time", "day", "Roam lighting: day, night or cycle")
+			flags.StringVar(&featuredMap, "featured", "olympus", "24/7 map: olympus, downtown, eden, basin or fissure")
 		}
 		flags.BoolVar(&headless, "headless", false, "run without a dashboard (default)")
 		flags.BoolVar(&options.headed, "headed", false, "show the live server monitor")
@@ -154,11 +167,8 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || dir == "" || path == "" {
 		return errors.New("Check the server options in HOSTING.md.")
 	}
-	if !persistentCharacters && args[0] == "server" && timeOfDay != "day" && timeOfDay != "night" && timeOfDay != "cycle" {
-		return errors.New("Choose day, night or cycle for --time.")
-	}
-	if !persistentCharacters && args[0] == "server" && roamMap != "downtown" && roamMap != "eden" {
-		return errors.New("Choose downtown or eden for --map.")
+	if !persistentCharacters && args[0] == "server" && !validFeaturedMap(featuredMap) {
+		return errors.New("Choose olympus, downtown, eden, basin or fissure for --featured.")
 	}
 	if headless && options.headed {
 		return errors.New("Choose either --headed or --headless.")
@@ -182,7 +192,7 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	if address, err := netip.ParseAddrPort(cfg.Address); err == nil && address.Addr().IsLoopback() {
 		bind = address.Addr()
 	}
-	return runHost(ctx, hostConfig{roamMap: roamMap, timeOfDay: timeOfDay, bind: bind, port: cfg.port(), discordOnly: true, discord: discordProvider{clientID: cfg.ClientID}, profileDir: dir, serverKey: key, runtime: options}, os.Stdout)
+	return runHost(ctx, hostConfig{featuredMap: featuredMap, bind: bind, port: cfg.port(), discordOnly: true, discord: discordProvider{clientID: cfg.ClientID}, profileDir: dir, serverKey: key, runtime: options}, os.Stdout)
 }
 
 // Only an authenticated helper can reach the private game socket. Its

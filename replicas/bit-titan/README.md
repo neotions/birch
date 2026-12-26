@@ -1,25 +1,28 @@
 # BitTitan on a single K3s node
 
-Pick one starter for a private practice host. Each runs the same [account service](../../services/dcaccounts/host.go), which launches all three rooms. The selected room determines the readiness check. Applying the entire directory starts three complete hosts.
+**[Start K3s and play from Windows](PLAY_K3S.md)** covers setup, resuming a host, the SSH tunnel, client settings, and troubleshooting.
+
+Pick one starter for a private practice host. Each runs the same [account service](../../services/dcaccounts/host.go), which launches both rooms. The selected room determines the readiness check. Applying the entire directory starts two complete hosts.
 
 | File | Room checked | Local TCP port | Status command |
 | --- | --- | --- | --- |
-| `city-roam.yaml` | City Roam, Downtown with cycling light | 38121 | `status` |
 | `domination.yaml` | Domination | 38122 | `domination-status` |
-| `new-eden.yaml` | New Eden 24/7, alternating Domination and Team Deathmatch | 38123 | `eden-status` |
+| `new-eden.yaml` | Featured 24/7, defaulting to Olympus | 38123 | `featured-status` |
+
+The featured starter preserves its previous filename and volume identity. Set `--featured` in its argument list to change maps.
 
 The [existing Domination manifest](../../manifests/bit-titans/domination.yaml) is an identical copy. Apply either path in the same namespace.
 
 ## Prerequisites
 
-Import the Linux image `bittitan:0.20.3` into K3s on the node first. Both containers use `imagePullPolicy: Never`. The image needs matching `/app/bittitan_accounts` and `/app/bittitan_host` binaries, their runtime dependencies, CA certificates, `/bin/sh` for the probe and `cat` for the export below. Use the BitTitan build of the account helper. The manifests use K3s local-path storage and run as UID 10001.
+Import the Linux image `bittitan:0.20.5` into K3s on the node first. Both containers use `imagePullPolicy: Never`. The image needs matching `/app/bittitan_accounts` and `/app/bittitan_host` binaries, their runtime dependencies, CA certificates, `/bin/sh` for the probe and `cat` for the export below. Use the BitTitan build of the account helper. The manifests use K3s local-path storage and run as UID 10001.
 
 From the Ubuntu checkout root, build and import the local image. Use the dedicated build directory as the context. The Dockerfile copies only the two executables.
 
 ```bash
 set -o pipefail
-docker build -f replicas/bit-titan/Dockerfile -t bittitan:0.20.3 build/linux-dedicated &&
-  docker save bittitan:0.20.3 | sudo k3s ctr images import -
+docker build -f replicas/bit-titan/Dockerfile -t bittitan:0.20.5 build/linux-dedicated &&
+  docker save bittitan:0.20.5 | sudo k3s ctr images import -
 sudo k3s crictl images | grep bittitan
 ```
 

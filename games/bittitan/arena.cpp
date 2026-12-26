@@ -799,7 +799,8 @@ Arena::Arena(Layout layout)
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
     if (olympus()) {
         build_olympus();
-        depot::Port port{yard, sections_, lamps_, geometry_.vertices.size()};
+        depot::Port port{yard, sections_, lamps_, geometry_.vertices.size(),
+                         layout != Layout::olympusHost};
         depot::ridge(port);
         depot::launch(port);
         depot::brake(port);
@@ -807,6 +808,7 @@ Arena::Arena(Layout layout)
         depot::hoists(port);
         depot::switchback(port);
         depot::footings(port);
+        depot::berths(port);
         return;
     }
     if (layout == Layout::title) {
