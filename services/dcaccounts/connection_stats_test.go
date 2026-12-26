@@ -22,6 +22,9 @@ import (
 	"time"
 )
 
+// Match dominationProtocol in games/bittitan/basin.cpp.
+const dominationProtocol = 0x42546b
+
 func TestTwoRoomsShareTLS(t *testing.T) {
 	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")
 	if exe == "" {
@@ -92,7 +95,7 @@ func TestTwoRoomsShareTLS(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Snapshot revision, visit ID and public payload length precede the mode.
-			if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != 0x425468) {
+			if kind == 16 && (len(body) < 30 || le.Uint32(body[26:]) != dominationProtocol) {
 				t.Fatal("wrong Domination snapshot protocol")
 			}
 		}
@@ -311,7 +314,7 @@ func TestBitTitanNativeMatchDisconnect(t *testing.T) {
 	}
 	// Use the current round and controlled pilot from the first match snapshot.
 	kind, snap := receive()
-	if kind != 16 || len(snap) < 58 || le.Uint32(snap[26:]) != 0x425468 {
+	if kind != 16 || len(snap) < 58 || le.Uint32(snap[26:]) != dominationProtocol {
 		t.Fatal("missing Domination snapshot")
 	}
 	private := 26 + int(le.Uint16(snap[24:]))
@@ -337,12 +340,12 @@ func TestBitTitanNativeMatchDisconnect(t *testing.T) {
 	}
 	input := le.AppendUint32(grant[16:40:40], 1)
 	input = le.AppendUint16(input, 64)
-	for _, word := range []uint32{0x425468, 0, 0, 0, 0, 0, 0, 0, 0} {
+	for _, word := range []uint32{dominationProtocol, 0, 0, 0, 0, 0, 0, 0, 0} {
 		input = le.AppendUint32(input, word)
 	}
 	input = append(input, own[entity:entity+8]...)
 	input = append(input, make([]byte, 8)...) // No strike target.
-	input = le.AppendUint32(input, 0) // No loadout change.
+	input = le.AppendUint32(input, 0)         // No loadout change.
 	input = le.AppendUint32(input, le.Uint32(snap[50:]))
 	input = le.AppendUint32(input, le.Uint32(snap[54:])&7)
 	send(17, input)

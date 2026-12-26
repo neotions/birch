@@ -404,6 +404,38 @@ void submunitions(const Game &game, DrawList &alpha, const FieldEffect &field, i
 }
 } // namespace fields
 
+void emp_wave(DrawList &alpha, Vec3 at, float range, int age, int duration, bool voxel = false) {
+    using namespace fields;
+    const float radius = age * (range / duration);
+    const float width = range * (3.F / 200.F);
+    const Color pulse{.25F, .82F, 1, 1.F - float(age) / duration};
+    const float step = range / duration;
+    if (voxel && !age) {
+        brick(alpha, at, {step, step, step}, pulse, true);
+        return;
+    }
+    const auto band = [&](Vec3 x, Vec3 y) {
+        if (!voxel) {
+            field_ring(alpha, at, x, y, radius, width, pulse);
+            return;
+        }
+        // At pilot scale the wave advances one block per tick along each axis.
+        for (int i = 1; i < age; ++i)
+            for (float sx : {-1.F, 1.F})
+                for (float sy : {-1.F, 1.F})
+                    brick(alpha, at + x * (sx * i * step) + y * (sy * (age - i) * step),
+                          {step, step, step}, pulse, true);
+    };
+    band(east, north);
+    band(east, vertical);
+    band(north, vertical);
+    // Each axis belongs to two bands. Draw its tips only once.
+    if (voxel)
+        for (auto axis : {east, north, vertical})
+            for (float sign : {-1.F, 1.F})
+                brick(alpha, at + axis * (sign * radius), {step, step, step}, pulse, true);
+}
+
 void world_fields(const Game &game, DrawList &scene, DrawList &alpha,
                   const birch::CameraView &view) {
     using namespace fields;
@@ -466,14 +498,9 @@ void world_fields(const Game &game, DrawList &scene, DrawList &alpha,
                 fallout_field(alpha, at, age - 480, detailed && range < 300 * 300);
             }
             break;
-        case FieldKind::emp: {
-            const auto r = age * (200.F / 60.F);
-            Color pulse{.25F, .82F, 1, 1.F - age / 60.F};
-            field_ring(alpha, at, east, north, r, 3, pulse);
-            field_ring(alpha, at, east, vertical, r, 3, pulse);
-            field_ring(alpha, at, north, vertical, r, 3, pulse);
+        case FieldKind::emp:
+            emp_wave(alpha, at, 200.F, age, 60);
             break;
-        }
         case FieldKind::tripwire: {
             const auto pylons = game.tripwire_pylons(effect);
             const bool armed = age >= 30;

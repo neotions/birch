@@ -1140,7 +1140,8 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
     const auto source = pilot_;
     const bool previousCritical = slot.player.critical || slot.player.lastStand;
     const float before = slot.player.armor + slot.player.ares.overshield;
-    const auto result = hurt_member(slot, source, amount, direct ? region : 0, incoming);
+    const auto result = hurt_member(slot, source, amount, direct ? region : 0, incoming,
+                                    kind == pilotEmp);
     if (!result)
         return 0.F;
     const bool disabled = !previousCritical && (slot.player.critical || slot.player.lastStand);
@@ -1206,10 +1207,10 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
     return effective;
 }
 
-void Game::damage(Defender &unit, float amount, unsigned region) {
+void Game::damage(Defender &unit, float amount, unsigned region, bool pulse) {
     if (unit.health <= 0)
         return;
-    if (unit.shield)
+    if (unit.shield && !pulse)
         amount *= .35F;
     else
         amount = region_damage(amount, region, unit.shields);
@@ -1249,12 +1250,12 @@ void Player::record_damage(Vec3 toward, int tick) {
 }
 
 std::optional<HitKind> Game::hurt(birch::EntityHandle source, float amount, unsigned region,
-                                  Vec3 incoming) {
-    if (player_.dome || player_.critical)
+                                  Vec3 incoming, bool pulse) {
+    if ((!pulse && player_.dome) || player_.critical)
         return {};
     // The moving doors are drawn from the match clock, outside the static
     // collision mesh. Don't let splash enter a closed express car.
-    if (arena_->downtown() && player_.ridingLift &&
+    if (!pulse && arena_->downtown() && player_.ridingLift &&
         city_layout::hq::in_shaft(player_.feet.x, player_.feet.y, player_.feet.z, 0))
         return {};
     if (player_.chassis == Chassis::ares) {
@@ -1263,7 +1264,7 @@ std::optional<HitKind> Game::hurt(birch::EntityHandle source, float amount, unsi
             return {};
         auto &kit = player_.ares;
         const auto direction = horizontal(incoming);
-        if (kit.deployed && !kit.transition && lengthSquared(direction) > .0001F &&
+        if (!pulse && kit.deployed && !kit.transition && lengthSquared(direction) > .0001F &&
             dot(normalized(direction), look(player_.yaw)) >= .5F)
             amount *= .6F;
         if (kit.overshield > 0) {
@@ -1279,7 +1280,7 @@ std::optional<HitKind> Game::hurt(birch::EntityHandle source, float amount, unsi
             }
         }
     }
-    if (player_.conversionTicks && player_.armor > 0 && std::isfinite(amount) && amount > 0 &&
+    if (!pulse && player_.conversionTicks && player_.armor > 0 && std::isfinite(amount) && amount > 0 &&
         source != pilot_ && entities_.alive(source)) {
         restore_shield(amount);
         return {};
@@ -2374,7 +2375,9 @@ void Game::update_defenders() {
             d.gait.advance(d.feet, d.yaw, d.height, d.velocity, d.unit == Unit::bulwark);
     }
 }
-void Game::throw_grenade(bool smokeRound, bool drop) {
+void Game::throw_grenade(int slot, bool drop) {
+    const bool smokeRound = slot == Loadout::smokeSlot;
+    const bool pulse = slot == Loadout::empSlot;
     if (smokeRound && effects_.size() + fieldReservations_ >= FieldEffect::capacity)
         return;
     const auto view = camera();
@@ -2383,27 +2386,51 @@ void Game::throw_grenade(bool smokeRound, bool drop) {
     const auto velocity = drop ? Vec3{0, -1, 0}
                                : normalized(aim + Vec3{0, .15F, 0}) * 32.F +
                                      horizontal(motor_->velocity()) * .35F;
-    const int remaining = smokeRound ? smokeFuseTicks : std::exchange(player_.fragFuse, 0);
+    // EMP has a cleanup timeout only. A missed throw expires without a pulse.
+    const int remaining = pulse ? 600 : smokeRound ? smokeFuseTicks : std::exchange(player_.fragFuse, 0);
+    const auto &weapon = pulse ? empGrenade : pilotGrenade;
     projectiles_.push_back({entities_.spawn({start}), ProjectileKind::heavyRound, start,
-                            velocity, smokeRound ? Color{.65F, .86F, .94F} : pilotGrenade.color,
-                            smokeRound ? 0.F : pilotGrenade.damage,
-                            smokeRound ? 0.F : pilotGrenade.radius, .22F, remaining, pilot_, {},
-                            smokeRound ? smoke : frag, smokeRound ? WeaponId::none : WeaponId::frag});
+                            velocity, smokeRound ? Color{.65F, .86F, .94F} : weapon.color,
+                            smokeRound || pulse ? 0.F : weapon.damage,
+                            smokeRound ? 0.F : weapon.radius, .22F, remaining, pilot_, {},
+                            smokeRound ? smoke : weapon.kind, smokeRound ? WeaponId::none : weapon.id});
     if (smokeRound) {
         projectiles_.back().pendingField = field_source(FieldKind::smoke, start);
         ++fieldReservations_;
     }
-    player_.cooldown[1] = pilotGrenade.cooldownTicks;
+    player_.cooldown[1] = weapon.cooldownTicks;
     sounds_.ability = true;
 }
 
 void Game::advance_grenade(Projectile &p) {
     // Resting grenades keep their fuse without repeatedly sweeping the same floor.
-    if (lengthSquared(p.velocity) > 0) {
+    if (p.effect == pilotEmp || lengthSquared(p.velocity) > 0) {
         p.velocity.y -= 22.F * stepSeconds;
         const auto travel = p.velocity * stepSeconds;
         const auto hit = trace(p.position, p.position + travel, false, p.size * .5F, p.source);
         p.position += travel * hit.fraction;
+        if (p.effect == pilotEmp) {
+            if (hit.status == birch::HitStatus::clear && --p.life) {
+                entities_.setPosition(p.id, p.position);
+                return;
+            }
+            if (hit.status != birch::HitStatus::clear) {
+                const auto direct = hit.entity.value_or(birch::EntityHandle{});
+                if (!basin())
+                    emp_impact(p.position, empGrenade, direct);
+                else
+                    for (auto &[actor, slot] : squad_)
+                        if (slot.entity == p.source) {
+                            exchange(slot);
+                            emp_impact(p.position, empGrenade, direct);
+                            exchange(slot);
+                            break;
+                        }
+            }
+            entities_.destroy(p.id);
+            p.life = 0;
+            return;
+        }
         if (hit.status != birch::HitStatus::clear) {
             const auto normal = hit.voxel ? hit.voxel->normal : -normalized(p.velocity);
             p.position += normal * .006F;
@@ -2453,12 +2480,12 @@ void Game::update_projectiles() {
         if (slot.player.armor <= 0 && slot.player.throwTicks > throwRelease) {
             slot.player.throwTicks = 0;
             exchange(slot);
-            throw_grenade(player_.throwingSmoke, true);
+            throw_grenade(player_.throwSlot, true);
             exchange(slot);
         }
     constexpr float flareRadius = 12.F;
     for (Projectile &p : projectiles_) {
-        if (p.effect == frag || p.effect == smoke) {
+        if (p.effect == frag || p.effect == smoke || p.effect == pilotEmp) {
             advance_grenade(p);
             continue;
         }
@@ -2610,6 +2637,12 @@ void Game::update_lurch(const Input &input, Vec3 direction) {
 }
 
 void Game::fly(const Input &input) {
+    if (player_.empSlow) {
+        if (player_.chassis == Chassis::goliath && domination())
+            ++player_.orbitPauseTicks;
+        player_.flight.velocity = player_.velocity = {};
+        return;
+    }
     // The stock motion proposal drives pitch, bank, heading and takeoff roll.
     // Each chassis adds its own speed, ceiling and swept hull to this proposal.
     static constexpr birch::FlightTuning tuning{
@@ -2621,7 +2654,7 @@ void Game::fly(const Input &input) {
     if (heavy && domination()) {
         auto &p = player_;
         const float previous = state.heading;
-        state.heading = downtown_heading(p.actor, match_.elapsed);
+        state.heading = downtown_heading(p.actor, match_.elapsed - p.orbitPauseTicks);
         state.position = downtown_position(state.heading, p.orbitCenter);
         state.velocity = look(state.heading) * profile.throttle;
         p.feet = state.position - Vec3{0, 1.1F, 0};
@@ -3642,13 +3675,13 @@ void Game::perform_attacks(const Input &input) {
             --player_.throwTicks;
         if (player_.fragFuse == 1) {
             player_.throwTicks = 0;
-            throw_grenade(false, true);
+            throw_grenade(Loadout::fragSlot, true);
         } else if (player_.throwTicks == throwRelease)
-            throw_grenade(player_.throwingSmoke, false);
+            throw_grenade(player_.throwSlot, false);
         else if (player_.fragFuse)
             --player_.fragFuse;
         if (!player_.throwTicks)
-            player_.throwingSmoke = false;
+            player_.throwSlot = Loadout::fragSlot;
         return;
     }
     if (player_.actionLockTick == tick_ || player_.targeting ||
@@ -3675,9 +3708,10 @@ void Game::perform_attacks(const Input &input) {
     if ((input.grenade || input.smoke) && onFoot && !gauntlet_ &&
         !DominationMatch::grunt(player_.actor) && !player_.cooldown[1] &&
         player_.armor > 0 && !player_.meleePose) {
-        const bool equippedSmoke =
-            domination() && match_.roster.at(player_.actor).current.ordnance == Loadout::smokeSlot;
-        const bool smokeRound = input.grenade ? equippedSmoke : input.smoke;
+        const int slot = !input.grenade ? Loadout::smokeSlot
+                         : domination() ? match_.roster.at(player_.actor).current.ordnance
+                         : input.empThrow ? Loadout::empSlot : Loadout::fragSlot;
+        const bool smokeRound = slot == Loadout::smokeSlot;
         if (smokeRound && effects_.size() + fieldReservations_ >= FieldEffect::capacity)
             return;
         player_.beamCharge = 0;
@@ -3686,8 +3720,8 @@ void Game::perform_attacks(const Input &input) {
         if (domination())
             pilotSpawns_.at(player_.actor).fired = true;
         player_.throwTicks = throwDuration;
-        player_.throwingSmoke = smokeRound;
-        if (!smokeRound)
+        player_.throwSlot = slot;
+        if (slot == Loadout::fragSlot)
             player_.fragFuse = fragFuseTicks - 1;
         return;
     }
@@ -3824,12 +3858,12 @@ void Game::exchange(SquadMember &slot) {
     std::swap(sounds_, slot.cues);
 }
 std::optional<HitKind> Game::hurt_member(SquadMember &slot, birch::EntityHandle source,
-                                         float amount, unsigned region, Vec3 incoming) {
+                                         float amount, unsigned region, Vec3 incoming, bool pulse) {
     if (lengthSquared(incoming) < .0001F)
         if (const auto *attacker = entities_.get(source))
             incoming = attacker->position - slot.player.feet;
     exchange(slot);
-    const auto result = hurt(source, amount, region, incoming);
+    const auto result = hurt(source, amount, region, incoming, pulse);
     exchange(slot);
     return result;
 }

@@ -427,6 +427,13 @@ Input Controls::combat_input(const Game &game) {
         return idle;
     }
     auto input = consume(p.chassis == Chassis::goliath);
+    if (!game.domination() && input.grenade) {
+        input.empThrow = menu.grenadeSlot == Loadout::empSlot;
+        if (menu.grenadeSlot == Loadout::smokeSlot) {
+            input.grenade = false;
+            input.smoke = true;
+        }
+    }
     // Entering the overhead view with a held trigger must not call a strike.
     // The confirming trigger must also come up before it can fire the primary.
     const bool opening = input.core && p.core_ready() &&

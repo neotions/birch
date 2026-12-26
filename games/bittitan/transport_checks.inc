@@ -48,6 +48,10 @@ void check_transports() {
         step(1);
         expect(v.released == 2 && c.released == 1, "first delivery");
         g.player_.actor = 2;
+        g.emp_impact(v.position, empGrenade, v.id);
+        sync();
+        expect(client.view.transports()[0].stall == 180 && !v.shield && v.hull == 3000,
+               "pilot EMP transport stall, shield or replication");
         g.hit_transport(v, 0, true);
         g.hit_transport(c, 0, true);
         step(299);

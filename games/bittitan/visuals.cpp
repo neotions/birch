@@ -425,7 +425,7 @@ void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, 
 }
 enum class InfantryRole { grunt, pilot };
 
-void grenade_model(DrawList &d, Vec3 center, bool smokeRound = false);
+void grenade_model(DrawList &d, Vec3 center, int ordnance = Loadout::fragSlot);
 
 struct ThrowPose {
     float lift, swing, recover;
@@ -518,7 +518,7 @@ void soldier(DrawList &d, const Defender &u, InfantryRole role, bool friendly,
             hand = lerp(hand, lerp(Vec3{.39F, 1.68F, .09F}, {.16F, 1.53F, -.64F},
                                    pose.swing) + Vec3{0, .22F * arc, 0}, throwBlend);
             if (attacker->throwTicks > throwRelease)
-                grenade_model(d, hand + Vec3{0, .10F, 0}, attacker->throwingSmoke);
+                grenade_model(d, hand + Vec3{0, .10F, 0}, attacker->throwSlot);
         }
         strut(d, {side * .26F, 1.27F, 0}, elbow, .16F, .18F, iron);
         brick(d, {side * .29F, 1.26F, 0}, {.20F, pilot ? .14F : .22F, .25F}, shell);
@@ -707,8 +707,15 @@ void shot_glow(DrawList &scene, DrawList &alpha, const birch::CameraView &camera
                                {std::min(size, radius * .36F), radius, 1.8F});
 }
 
-void grenade_model(DrawList &d, Vec3 center, bool smokeRound) {
-    if (smokeRound) {
+void grenade_model(DrawList &d, Vec3 center, int ordnance) {
+    if (ordnance == Loadout::empSlot) {
+        brick(d, center, {.16F, .24F, .16F}, iron);
+        for (int i = -1; i <= 1; ++i)
+            brick(d, center + Vec3{0, i * .064F, 0}, {.18F, .026F, .18F}, empGrenade.color, true);
+        brick(d, center + Vec3{0, .14F, 0}, {.1F, .04F, .1F}, steel);
+        return;
+    }
+    if (ordnance == Loadout::smokeSlot) {
         brick(d, center, {.16F, .27F, .16F}, steel);
         brick(d, center, {.17F, .095F, .17F}, {.65F, .86F, .94F}, true);
         brick(d, center + Vec3{0, .16F, 0}, {.09F, .05F, .09F}, rubber);
@@ -727,7 +734,11 @@ void grenade_model(DrawList &d, Vec3 center, bool smokeRound) {
 void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
                 const Projectile &shot) {
     if (shot.effect == ShotKind::smoke) {
-        grenade_model(d, shot.position, true);
+        grenade_model(d, shot.position, Loadout::smokeSlot);
+        return;
+    }
+    if (shot.effect == ShotKind::pilotEmp) {
+        grenade_model(d, shot.position, Loadout::empSlot);
         return;
     }
     if (shot.effect == ShotKind::frag) {
@@ -2771,7 +2782,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             if (p.throwTicks > throwRelease) {
                 const auto first = model.vertices.size();
                 const auto center = end + Vec3{.035F, .074F, .026F};
-                grenade_model(model, center, p.throwingSmoke);
+                grenade_model(model, center, p.throwSlot);
                 for (auto i = first; i < model.vertices.size(); ++i) {
                     auto &v = model.vertices[i].position;
                     v = center + (v - center) * .68F;
@@ -4035,14 +4046,14 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
 } // namespace
 
 void draw_loadout_item(DrawList &ui, const Game &game, std::optional<int> gun, float centerX,
-                       float centerY, float width, float height, bool smokeRound) {
+                       float centerY, float width, float height, int ordnance) {
     // Project once per item. No simulated ammo, camera or selection is changed.
     struct Preview {
         DrawList mesh;
         Vec3 size;
     };
-    static std::array<Preview, pilotSlots + 2> previews;
-    auto &preview = previews.at(gun.value_or(pilotSlots + int(smokeRound)));
+    static std::array<Preview, pilotSlots + Loadout::ordnanceSlots.size()> previews;
+    auto &preview = previews.at(gun.value_or(pilotSlots + ordnance));
     if (preview.mesh.vertices.empty()) {
         DrawList model;
         if (gun) {
@@ -4053,7 +4064,7 @@ void draw_loadout_item(DrawList &ui, const Game &game, std::optional<int> gun, f
             Vec3 socket{}, tip{};
             cockpit(model, game, 0, 0, 0, 1, 1, 73, socket, tip, &pose);
         } else {
-            grenade_model(model, {}, smokeRound);
+            grenade_model(model, {}, ordnance);
         }
         const Vec3 eye = normalized(Vec3{-.95F, .28F, .34F});
         const auto right = normalized(cross({0, 1, 0}, eye)), up = cross(eye, right);
@@ -4919,8 +4930,12 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         else
             collapse(scene, translucent, game.mission(), d);
     }
-    for (const auto &b : game.bursts())
-        eruption(scene, translucent, camera.eye, b);
+    for (const auto &b : game.bursts()) {
+        if (b.contact == Contact::empPulse)
+            emp_wave(translucent, b.position, b.radius, b.duration - b.life, b.duration, true);
+        else
+            eruption(scene, translucent, camera.eye, b);
+    }
 
     if (thermal) {
         birch::thermal_signature(std::span{scene.vertices}.subspan(firstEffect), 1.F);

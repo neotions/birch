@@ -275,6 +275,13 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     const auto &match = game.match();
     const auto name = online ? match.mode_name() : "Paused"sv;
     const auto action = [&](int i) {
+        if (grenade_row(i)) {
+            constexpr std::array labels{"Grenade   /   Frag"sv, "Grenade   /   Smoke"sv,
+                                        "Grenade   /   EMP"sv};
+            return labels[grenadeSlot];
+        }
+        if (grenade_row(i - 1))
+            --i;
         if (!online)
             return solo_rows()[i].label;
         if (i == 2 && downtown)

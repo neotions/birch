@@ -742,6 +742,11 @@ void Sound::step(const Game &game, bool paused) {
         if (b.contact == Contact::standard || static_cast<unsigned>(b.duration - b.life) >= elapsed)
             continue;
         const float distance = length(b.position - p.feet);
+        if (b.contact == Contact::empPulse) {
+            if (distance < 140.F)
+                emit(emp, .88F, b.position);
+            continue;
+        }
         if (distance < 140.F && b.radius / (8.F + distance) > best) {
             best = b.radius / (8.F + distance);
             contact = &b;

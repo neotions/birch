@@ -174,11 +174,12 @@ void write_match(Writer &w, const Match &m, int local,
         w.word(s.meter | int(s.vehicle) << 5 | s.human << 9 | s.ready << 10 |
                s.current.primary << 11 | s.current.anti << 15 | s.next.primary << 19 |
                s.next.anti << 23 | s.disconnected << 27 | s.participated << 28 |
-               s.current.ordnance << 29 | s.next.ordnance << 30);
+               s.current.ordnance << 29);
         w.word(unsigned(std::clamp(s.kills, 0, 1023)) |
                unsigned(std::clamp(s.deaths, 0, 1023)) << 10 |
                unsigned(std::clamp(s.captures, 0, 1023)) << 20);
-        w.word(s.respawn | s.drop << 10 | s.board << 18 | int(s.rejected > 0) << 25);
+        w.word(s.respawn | s.drop << 10 | s.board << 18 | int(s.rejected > 0) << 25 |
+               s.next.ordnance << 26);
         w.byte(static_cast<unsigned>(std::clamp(p.critical, 0, 180)));
         w.point(s.landing);
         if (m.results()) {
@@ -295,8 +296,8 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         s.vehicle = Chassis((a >> 5) & 15);
         s.human = a & 512;
         s.ready = a & 1024;
-        s.current = {(a >> 11) & 15, (a >> 15) & 15, (a >> 29) & 1};
-        s.next = {(a >> 19) & 15, (a >> 23) & 15, (a >> 30) & 1};
+        s.current = {(a >> 11) & 15, (a >> 15) & 15, (a >> 29) & 3};
+        s.next = {(a >> 19) & 15, (a >> 23) & 15, Loadout::fragSlot};
         Reader::require(s.current.valid() && s.next.valid() && s.meter <= Match::cost &&
                         int(s.vehicle) < deploymentCount &&
                         (!m.ground_only() || !is_aircraft(s.vehicle)));
@@ -304,11 +305,13 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         s.kills = int(tally & 1023);
         s.deaths = int((tally >> 10) & 1023);
         s.captures = int((tally >> 20) & 1023);
-        const int times = r.word((1 << 26) - 1);
+        const int times = r.word((1 << 28) - 1);
+        s.next.ordnance = times >> 26;
+        Reader::require(s.next.valid());
         s.respawn = times & 1023;
         s.drop = (times >> 10) & 255;
         s.board = (times >> 18) & 127;
-        s.rejected = times >> 25;
+        s.rejected = (times >> 25) & 1;
         const int burn = int(r.byte(180));
         s.landing = r.point();
         if (id == m.local)

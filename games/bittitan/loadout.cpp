@@ -136,6 +136,8 @@ void draw_graph(const Canvas &c, const Weapon &w, const Weapon *base, int meters
     c.box({cursor - 3.5F, dotY - 3.5F, 7, 7}, amber, 3.5F);
 }
 std::string_view grenade_name(int slot) {
+    if (slot == Loadout::empSlot)
+        return empGrenade.name;
     return slot == Loadout::smokeSlot ? "Smoke grenade" : pilotGrenade.name;
 }
 void draw_options(const Canvas &c, int tab, int selected, int highlight) {
@@ -162,7 +164,7 @@ void draw_options(const Canvas &c, int tab, int selected, int highlight) {
         if (tab == 3) {
             const int fuse = list[i] == Loadout::smokeSlot ? smokeFuseTicks : fragFuseTicks;
             c.text(396, r.y + 12, grenade_name(list[i]), 1.68F);
-            c.text(708, r.y + 12, number(fuse * stepSeconds) + " s", 1.65F, paper, 1);
+            c.text(708, r.y + 12, list[i] == Loadout::empSlot ? "Impact" : number(fuse * stepSeconds) + " s", 1.65F, paper, 1);
             continue;
         }
         const auto &w = pilot_gun(list[i]).shot;
@@ -306,6 +308,7 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
            1.49F, muted, 1);
     c.rule(55);
     const bool fixed = tab == 2;
+    const bool empRound = tab == 3 && draft.ordnance == Loadout::empSlot;
     const bool smokeRound = tab == 3 && draft.ordnance == Loadout::smokeSlot;
     const int slot = tab == 0 ? draft.primary : tab == 1 ? draft.anti : pistolSlot;
     const int original = tab == 0 ? baseKit.primary : tab == 1 ? baseKit.anti : pistolSlot;
@@ -323,9 +326,10 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
             c.box({704.F + i, 81.F + i, 10.F - 2 * i, 1}, muted);
     }
     draw_loadout_item(ui, game, tab == 3 ? std::nullopt : std::optional{slot}, c.x + 479 * c.s,
-                      c.y + 153 * c.s, 365 * c.s, 86 * c.s, smokeRound);
+                      c.y + 153 * c.s, 365 * c.s, 86 * c.s, draft.ordnance);
     const auto id = gun.shot.id;
-    const auto type = smokeRound ? "Obscures vision. Bullets pass through the cloud."
+    const auto type = empRound ? "Disrupts machines through cover. Destroys drones."
+                      : smokeRound ? "Obscures vision. Bullets pass through the cloud."
                       : tab == 3 ? "Bounces before detonation. Cover blocks the blast."
                       : id == WeaponId::chargeRifle ? "Piercing beam    /    Hold to charge"
                       : id == WeaponId::sparrow     ? "Homing missile    /    Airborne targets only"
@@ -356,7 +360,12 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
             compare && std::abs(diff) > .005F ? (diff > 0 ? "+" : "") + number(diff) : "");
     };
     if (tab == 3) {
-        if (smokeRound) {
+        if (empRound) {
+            row("Shield drain", number(empGrenade.damage));
+            row("Pulse radius", number(empGrenade.radius) + " m");
+            row("Disruption", number(empDisruptionTicks * stepSeconds) + " s");
+            row("Impact throw", keys.grenade);
+        } else if (smokeRound) {
             row("Smoke duration", number(smokeDuration * stepSeconds) + " s");
             row("Fuse", number(smokeFuseTicks * stepSeconds) + " s");
             row("Throw", keys.grenade);

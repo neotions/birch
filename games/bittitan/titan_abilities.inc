@@ -308,12 +308,19 @@ void Game::launch_salvo() {
 }
 
 void Game::emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle direct) {
-    burst(point, weapon.color, weapon.radius * .68F);
-    sounds_.blast = true;
+    const bool pilotPulse = weapon.kind == pilotEmp;
+    if (pilotPulse)
+        burst(point, weapon.color, weapon.radius, Contact::empPulse);
+    else {
+        burst(point, weapon.color, weapon.radius * .68F);
+        sounds_.blast = true;
+    }
     const auto inside = [&](birch::EntityHandle id, Vec3 center, float radius) {
         if (id == direct)
             return true;
         const auto delta = center - point;
+        if (pilotPulse)
+            return lengthSquared(delta) <= weapon.radius * weapon.radius;
         return length(delta) <= weapon.radius + radius && !arena_->physics().raycast(point, delta) &&
                !blocked_by_barrier(point, center, pilot_);
     };
@@ -324,21 +331,32 @@ void Game::emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle dire
             target.chassis == Chassis::pilot || target.shieldTicks ||
             !inside(slot.entity, raised(target.feet, spec.height * .5F), spec.radius))
             continue;
-        if (!is_aircraft(target.chassis))
-            target.empSlow = 180;
+        if (pilotPulse || !is_aircraft(target.chassis))
+            target.empSlow = empDisruptionTicks;
         // No damage passes through to the hull, even when only one shield point remains.
         const float amount = std::min(weapon.damage, target.shields.charge + target.ares.overshield);
         if (amount > 0)
-            hit_player(slot, amount, impactEmp, false, 0, point - target.feet, weapon.id);
+            hit_player(slot, amount, weapon.kind, false, 0, point - target.feet, weapon.id);
     }
     for (auto &unit : defenders_) {
         if (unit.health <= 0 || unit.unit == Unit::rifleman ||
             !inside(unit.id, center(unit), unit.radius))
             continue;
-        unit.empSlow = 180;
+        unit.empSlow = empDisruptionTicks;
         if (unit.shields.charge > 0)
-            damage(unit, std::min(weapon.damage, unit.shields.charge));
+            damage(unit, std::min(weapon.damage, unit.shields.charge), 0, pilotPulse);
     }
+    if (!pilotPulse)
+        return;
+    for (auto &drone : drones_)
+        if (drone.health > 0 && inside(drone.id, drone.position, 0.F))
+            damage(drone, drone.health);
+    for (auto &ship : transports_)
+        if (ship.active() && player_.actor > 0 && DominationMatch::team(player_.actor) != ship.team &&
+            inside(ship.id, ship.position, 0.F)) {
+            ship.stall = std::max(ship.stall, empDisruptionTicks);
+            hit_transport(ship, std::min(ship.shield, weapon.damage));
+        }
 }
 
 void Game::shield_lance(const Weapon &weapon) {

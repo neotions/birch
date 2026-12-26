@@ -17,12 +17,12 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x425468;
+constexpr unsigned partySize = 5, dominationProtocol = 0x42546b;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 38, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425465;
-constexpr unsigned namedSquadProtocol = 0x425466;
+constexpr unsigned protocol = 0x425469;
+constexpr unsigned namedSquadProtocol = 0x42546a;
 
 // Fill the public block with whole drone records, then continue in the owner
 // block. Both arrive in the same snapshot. Never drop a drone or truncate its ID.
@@ -71,7 +71,11 @@ constexpr unsigned timerLimit = 60 * 60;
 unsigned equipment_pose(const Player &p) {
     if (p.chassis != Chassis::pilot)
         return p.dome;
-    return unsigned(p.selected) | unsigned(p.throwTicks) << 4 | unsigned(p.throwingSmoke) << 9;
+    // After release the hand is empty, so all three throws share the recovery poses.
+    constexpr int windup = throwDuration - throwRelease;
+    static_assert(throwRelease + 3 * windup < 64);
+    const int pose = p.throwTicks + (p.throwTicks > throwRelease ? p.throwSlot * windup : 0);
+    return unsigned(p.selected) | unsigned(pose) << 4;
 }
 
 struct Writer {
@@ -360,12 +364,15 @@ struct Reader {
     static void equipment_pose(Player &p, unsigned combat) {
         p.dome = p.chassis == Chassis::pilot ? 0 : combat & 1023;
         p.throwTicks = 0;
-        p.throwingSmoke = false;
+        p.throwSlot = Loadout::fragSlot;
         if (p.chassis == Chassis::pilot) {
             p.selected = combat & 15;
-            p.throwTicks = (combat >> 4) & 31;
-            p.throwingSmoke = combat & 512;
-            require(p.selected < pilotSlots && p.throwTicks <= throwDuration);
+            const int pose = (combat >> 4) & 63;
+            constexpr int windup = throwDuration - throwRelease;
+            if (pose > throwRelease)
+                p.throwSlot = (pose - throwRelease - 1) / windup;
+            p.throwTicks = pose - p.throwSlot * windup;
+            require(p.selected < pilotSlots && p.throwSlot <= Loadout::empSlot);
         }
         require(p.dome <= 600);
     }
@@ -749,7 +756,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.pitchDelta = r.scalar(8);
         i.weapon = static_cast<int>(r.word(pilotSlots)) - 1;
         const int deploy = static_cast<int>(r.word(deploymentCount)) - 1;
-        const auto bits = r.word((1U << 31) - 1);
+        const auto bits = r.word();
         const birch::EntityHandle controlled{r.word(), r.word()};
         const float strikeX = r.scalar(Arena::extent), strikeZ = r.scalar(Arena::extent);
         const bool targeting = bits & (1U << 25);
@@ -764,7 +771,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.interact = (bits & (1 << 18)) != 0;
         i.eject = (bits & (1 << 19)) || prev.eject;
         if (dom) {
-            i.loadout = int(r.word(Loadout::ordnanceStride + pilotSlots * 10)) - 1;
+            i.loadout = int(r.word(2 * Loadout::ordnanceStride + pilotSlots * 10)) - 1;
             if (i.loadout < 0)
                 i.loadout = prev.loadout;
             else if (!Loadout::unpack(i.loadout).valid())
@@ -831,6 +838,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         }
         if (deploy < 0 && slot.deployment < 0) {
             i.grenade = (bits & (1U << 28)) || prev.grenade;
+            i.empThrow = !dom && (prev.grenade ? prev.empThrow : (bits >> 31) != 0);
             i.grenadeHeld = bits & (1U << 29);
             i.smoke = (bits & (1U << 30)) || prev.smoke;
             i.core = (bits & (1U << 20)) || prev.core;
@@ -1324,7 +1332,8 @@ ActorInputWire BasinClient::prepare_input(Input i, int deployment) {
            i.freeLook << 13 | i.nightVision << 14 | i.track << 15 | i.cycleTarget << 16 |
            i.skipCam << 17 | i.interact << 18 | i.eject << 19 | i.core << 20 | i.flare << 21 |
            i.orbit << 22 | i.confirmStrike << 23 | i.cancelStrike << 24 | targeting << 25 |
-           i.melee << 26 | i.callDrop << 27 | i.grenade << 28 | i.grenadeHeld << 29 | i.smoke << 30);
+           i.melee << 26 | i.callDrop << 27 | i.grenade << 28 | i.grenadeHeld << 29 | i.smoke << 30 |
+           unsigned(i.empThrow) << 31);
     w.word(controlled_.index);
     w.word(controlled_.generation);
     w.scalar(i.confirmStrike ? i.strikeX : 0.F);
@@ -1652,7 +1661,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     for (auto count = own.word(limits.bursts); count; --count) {
         unsigned tag{};
         Burst b{own.vec(), own.color(&tag), own.scalar(200), 0, 0};
-        Reader::require(tag <= static_cast<unsigned>(Contact::shieldBreak));
+        Reader::require(tag <= static_cast<unsigned>(Contact::empPulse));
         b.contact = static_cast<Contact>(tag);
         b.duration = Burst::lifetime(b.contact);
         b.life = static_cast<int>(own.word(b.duration));

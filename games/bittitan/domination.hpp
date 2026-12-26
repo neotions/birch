@@ -5,8 +5,8 @@ struct PilotClass {
                                              model2097Slot, f303bSlot};
     static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
     static constexpr int sidearm = pistolSlot;
-    static constexpr int fragSlot = 0, smokeSlot = 1;
-    static constexpr std::array ordnanceSlots{fragSlot, smokeSlot};
+    static constexpr int fragSlot = 0, smokeSlot = 1, empSlot = 2;
+    static constexpr std::array ordnanceSlots{fragSlot, smokeSlot, empSlot};
     static constexpr int ordnanceStride = 160;
     int primary{}, anti{5}, ordnance{fragSlot};
     constexpr std::array<int, 3> weapons() const {
@@ -26,7 +26,7 @@ struct PilotClass {
     constexpr bool valid() const {
         return std::ranges::find(primarySlots, primary) != primarySlots.end() &&
                std::ranges::find(antiSlots, anti) != antiSlots.end() &&
-               (ordnance == fragSlot || ordnance == smokeSlot);
+               (ordnance == fragSlot || ordnance == smokeSlot || ordnance == empSlot);
     }
 };
 using Loadout = PilotClass;

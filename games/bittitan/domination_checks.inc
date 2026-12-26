@@ -423,6 +423,71 @@ void check_pilot_timing(Arena &arena) {
     sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
     sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
     sim.tick_ = 11;
+    sim.spawn_actor(3, Chassis::medium, {-25, .12F, laneZ + 4});
+    sim.spawn_actor(4, Chassis::medium, {-25, .12F, laneZ - 4});
+    auto &empPilot = sim.squad_.at(1);
+    auto &foe = sim.squad_.at(4).player;
+    foe.dome = 200;
+    const float shield = foe.shields.charge;
+    const float hull = foe.armor - shield;
+    sim.match_.roster[1].current.ordnance = Loadout::empSlot;
+    sim.exchange(empPilot);
+    sim.perform_attacks({.grenade = true});
+    for (int t = 0; t < throwDuration - throwRelease; ++t)
+        sim.perform_attacks({.grenadeHeld = true});
+    sim.exchange(empPilot);
+    check(sim.projectiles_.size() == 1 && sim.projectiles_.front().effect == ShotKind::pilotEmp &&
+              empPilot.player.cooldown[1] == 720, "EMP release or shared recharge");
+    auto &pulse = sim.projectiles_.front();
+    pulse.position = {-23, .55F, laneZ};
+    pulse.velocity = {0, -12, 0};
+    for (int t = 0; t < 5; ++t)
+        sim.update_projectiles();
+    check(sim.projectiles_.empty() && foe.empSlow == 180 &&
+              foe.shields.charge == std::max(0.F, shield - 500.F) &&
+              foe.armor - foe.shields.charge == hull &&
+              !sim.squad_.at(3).player.empSlow && sim.squad_.at(2).player.armor == 100 &&
+              std::ranges::count(sim.bursts_, Contact::empPulse, &Burst::contact) == 1,
+          "EMP first impact, shield drain, slow, friendly or infantry immunity");
+    sim.exchange(empPilot);
+    const auto middle = foe.feet + Vec3{0, frame(foe.chassis).height * .5F, 0};
+    foe.empSlow = 0;
+    sim.emp_impact(middle + Vec3{10.01F, 0, 0}, empGrenade, {});
+    check(!foe.empSlow, "EMP beyond radius");
+    sim.emp_impact(middle + Vec3{10.F, 0, 0}, empGrenade, {});
+    check(foe.empSlow == 180 && foe.armor - foe.shields.charge == hull, "EMP radius or hull spill");
+    const auto below = foe.feet - Vec3{0, 2, 0};
+    check(bool(arena.physics().raycast(middle, below - middle)), "missing EMP cover fixture");
+    foe.empSlow = 0;
+    sim.emp_impact(below, empGrenade, {});
+    check(foe.empSlow == 180, "solid cover stopped the EMP");
+    sim.exchange(empPilot);
+    sim.spawn_actor(6, Chassis::aircraft, {-23, 40, laneZ});
+    auto &jet = sim.squad_.at(6);
+    sim.exchange(empPilot);
+    sim.emp_impact(jet.player.flight.position, empGrenade, jet.entity);
+    sim.exchange(empPilot);
+    check(jet.player.empSlow == 180, "EMP aircraft stall");
+    sim.exchange(jet);
+    const auto stalled = sim.player_.flight.position;
+    for (int n = 0; n < 180; ++n) {
+        ++sim.tick_;
+        sim.advance_player({.forward = 1.F});
+        check(sim.player_.empSlow == 179 - n, "EMP recovery timer");
+    }
+    check(sim.player_.flight.position == stalled && sim.player_.flight.velocity == Vec3{},
+          "stalled aircraft moved");
+    ++sim.tick_;
+    sim.advance_player({.forward = 1.F});
+    check(sim.player_.flight.position != stalled, "aircraft did not recover from EMP");
+    sim.exchange(jet);
+    std::cout << "PASS pilot EMP impact, range, immunity, shields and recharge\n";
+
+    sim.restart(Chassis::pilot);
+    sim.match_ = {};
+    sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+    sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
+    sim.tick_ = 11;
     auto &thrower = sim.squad_.at(1);
     const auto ammo = thrower.player.ammo;
     sim.exchange(thrower);
@@ -521,8 +586,20 @@ void check_pilot_timing(Arena &arena) {
     sim.update_projectiles();
     check(pilot.player.armor <= 0 && sim.projectiles_.empty(), "overcooked frag");
     std::cout << "PASS grenade cooking, bounce, kill attribution, recharge, falloff, exclusions and smoke\n";
-    if (arena.downtown())
+    if (arena.downtown()) {
+        sim.start_match();
+        auto &wing = sim.drones_.front();
+        auto &ally = sim.drones_[Drone::hornets];
+        ally.position = wing.position;
+        const float allyHealth = ally.health;
+        sim.exchange(sim.squad_.at(2));
+        sim.emp_impact(wing.position, empGrenade, {});
+        sim.exchange(sim.squad_.at(2));
+        check(wing.health == 0 && allyHealth > 0 && ally.health == allyHealth,
+              "pilot EMP enemy and friendly drones");
+        std::cout << "PASS pilot EMP destroys only enemy drones\n";
         check_spawn_selection(sim);
+    }
 }
 
 void check_grunt_lift(Arena &arena) {

@@ -500,7 +500,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     press(SDL_SCANCODE_H);
     for (int k = 0; k < 10; ++k)
         step();
-    check(view.player().throwingSmoke && view.player().throwTicks > throwRelease,
+    check(view.player().throwSlot == Loadout::smokeSlot && view.player().throwTicks > throwRelease,
           "network smoke windup");
     capturePilot("smoke-windup.bmp");
     for (int k = 0; k < smokeFuseTicks + throwDuration; ++k)
@@ -592,6 +592,15 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     std::cout << "PASS ordnance dropdown, queued smoke, immediate frag and smoke on G\n";
     std::cout << "PASS unskipped camera, controller confirmation and timed Flag C arrival\n";
 
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_4);
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_SPACE);
+    for (int n = 0; n < 12; ++n)
+        step();
+    check(view.match().roster[1].next.ordnance == Loadout::empSlot &&
+              view.match().roster[1].current.ordnance == Loadout::smokeSlot,
+          "EMP queued loadout over network");
     const auto switchMenu = [&] {
         press(SDL_SCANCODE_ESCAPE);
         for (int n = 0; n < 3; ++n)
@@ -618,6 +627,32 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(keys.menu.page == Screen::play && view.player().armor > 0 &&
               length(view.player().feet - g.home_pad(2)) < 1.F,
           "did not deploy on the opposite team");
+
+    check(view.match().roster[2].current.ordnance == Loadout::empSlot, "EMP respawn");
+    press(SDL_SCANCODE_G);
+    for (int n = 0; n < 9; ++n)
+        step();
+    check(view.player().throwSlot == Loadout::empSlot, "EMP network windup");
+    for (int n = 0; n < 12; ++n)
+        step();
+    check(std::ranges::any_of(view.projectiles(), [](const auto &shot) {
+              return shot.effect == ShotKind::pilotEmp;
+          }), "EMP network projectile");
+    bool sawPulse = false;
+    for (int n = 0; n < 180 && !sawPulse; ++n) {
+        step();
+        for (const auto &burst : view.bursts())
+            if (burst.contact == Contact::empPulse) {
+                const auto point = burst.position;
+                for (int k = 0; k < 5; ++k)
+                    step();
+                capturePilot("emp-impact.bmp", &point);
+                sawPulse = true;
+                break;
+            }
+    }
+    check(sawPulse, "EMP impact missing from client");
+    std::cout << "PASS EMP queue, spawn, windup, projectile and pulse replication\n";
 
     // Reserve every blue slot, including a disconnected pilot. Exercise
     // both the menu block and an already in-flight request on the host.

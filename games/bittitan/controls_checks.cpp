@@ -227,6 +227,12 @@ void ControlReplay::check_bindings() {
         if (keys.consume().weapon != 5 + (clicks - 1) % cycle)
             throw std::runtime_error("gamepad pilot weapon cycle");
     }
+    keys.menu.grenadeSlot = Loadout::empSlot;
+    keys.controller(SDL_GAMEPAD_BUTTON_NORTH, game, sound);
+    const auto pulse = keys.combat_input(game);
+    if (!pulse.grenade || !pulse.empThrow || pulse.smoke)
+        throw std::runtime_error("pilot EMP controller throw");
+    keys.menu.grenadeSlot = Loadout::fragSlot;
     Player gunship;
     gunship.chassis = Chassis::goliath;
     keys.cycle_equipment(gunship, -1);
@@ -670,6 +676,10 @@ void ControlReplay::check_pause_and_settings() {
     expect(menu.loadout.draft.ordnance == Loadout::smokeSlot &&
                menu.loadout.draft.anti == sideWinderSlot, "smoke dropdown changed anti-Titan slot");
     snap("loadout-smoke");
+    pointer(595, 82, true);
+    pointer(477, 241, true);
+    expect(menu.loadout.draft.ordnance == Loadout::empSlot, "EMP dropdown");
+    snap("loadout-emp");
     pointer(69, 333, true);
     expect(menu.page == Screen::play && menu.submit < 0, "Back submitted the draft");
     menu.edit_loadout(game.match());
@@ -850,6 +860,16 @@ void ControlReplay::check_pause_and_settings() {
     tick();
     expect(keys.menu.page == Screen::play && keys.running, "Escape closed game");
     tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(keys.menu.grenadeSlot == Loadout::empSlot && keys.paused(), "pause EMP selector");
+    snap("pause-emp");
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    tap(SDL_SCANCODE_ESCAPE);
     tick();
     for (int i = 0; i < 3; ++i)
         tap(SDL_SCANCODE_DOWN);
@@ -905,7 +925,7 @@ void ControlReplay::check_pause_and_settings() {
            "shared Heavenfall host");
     menu.request = {};
     tap(SDL_SCANCODE_ESCAPE);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         tap(SDL_SCANCODE_UP);
     tap(SDL_SCANCODE_RETURN);
     tick();

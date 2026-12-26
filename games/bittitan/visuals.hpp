@@ -11,7 +11,7 @@ class Game;
 class Arena;
 void draw_match_status(birch::DrawList &ui, float width, float height, std::string_view readouts);
 void draw_loadout_item(birch::DrawList &ui, const Game &game, std::optional<int> gun,
-                       float centerX, float centerY, float width, float height, bool smokeRound);
+                       float centerX, float centerY, float width, float height, int ordnance);
 enum class HarborTime : unsigned;
 void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode);
 

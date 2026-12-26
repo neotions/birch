@@ -285,6 +285,11 @@ class PauseMenu {
                                        birch::DrawList &alpha, birch::DrawList &ui,
                                        birch::DrawList &gun, const birch::Renderer &r,
                                        const Game &game, float subTick = 0) const;
+    int grenadeSlot{Loadout::fragSlot};
+    bool grenade_row(int index) const {
+        return page == Screen::pause && !at_start() && !(online && downtown) &&
+               index == row_count() - 2;
+    }
     LoadoutMenu loadout;
     birch::identity::ServerStatus downtownServer, featuredServer;
     static constexpr auto vehicles = TitanClass::vehicles;
@@ -335,8 +340,8 @@ class PauseMenu {
             return static_cast<int>(lobbyLabels.size());
         if (at_start())
             return static_cast<int>(StartMenu::rows.size());
-        return online ? static_cast<int>(onlineLabels.size()) - (hosting ? 0 : 1) + int(downtown)
-                      : static_cast<int>(solo_rows().size());
+        return online ? static_cast<int>(onlineLabels.size()) + int(hosting)
+                      : static_cast<int>(solo_rows().size()) + 1;
     }
     void open(Screen screen) {
         spawnChoice = -1;
@@ -564,6 +569,8 @@ class PauseMenu {
                 message = "Type this PC's LAN IPv4 address and press Enter.";
             } else
                 open(Screen::pause);
+        } else if (grenade_row(focus)) {
+            grenadeSlot = (grenadeSlot + 1) % int(Loadout::ordnanceSlots.size());
         } else if (online) {
             if (focus == 0)
                 open(Screen::play);
@@ -588,7 +595,7 @@ class PauseMenu {
                 quit = true;
         } else {
             const auto action =
-                at_start() ? StartMenu::rows[focus].action : solo_rows()[focus].action;
+                at_start() ? StartMenu::rows[focus].action : solo_rows()[focus - int(focus == row_count() - 1)].action;
             switch (action) {
             case SoloAction::resume:
                 open(Screen::play);

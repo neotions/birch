@@ -147,6 +147,7 @@ enum class ShotKind {
     laserCore,
     frag,
     smoke,
+    pilotEmp,
     count
 };
 enum class WeaponId : std::uint8_t {
@@ -252,6 +253,9 @@ struct PilotGun {
 const PilotGun &pilot_gun(int slot);
 inline constexpr Weapon pilotGrenade{"Frag grenade", ShotKind::frag, {1.F, .63F, .1F, 1.F},
                                      720, 220.F, 10.F, WeaponId::frag};
+inline constexpr Weapon empGrenade{"EMP grenade", ShotKind::pilotEmp, {.08F, .55F, 1.F, 1.F},
+                                   pilotGrenade.cooldownTicks, 500.F, 10.F, WeaponId::emp};
+inline constexpr int empDisruptionTicks = 180;
 inline constexpr int throwDuration = 30, throwReady = 22, throwRelease = 16;
 inline constexpr int fragFuseTicks = 240, smokeFuseTicks = 90, smokeDuration = 600;
 float titan_direct(const Weapon &weapon);
@@ -298,7 +302,7 @@ struct Input {
     int loadout{-1};
     int spawnChoice{-1};
     bool switchTeam{};
-    bool interact{}, eject{}, callDrop{}, melee{}, grenade{}, grenadeHeld{}, smoke{};
+    bool interact{}, eject{}, callDrop{}, melee{}, grenade{}, grenadeHeld{}, smoke{}, empThrow{};
     float lift{};
     std::array<bool, 3> ability{};
     bool freeLook{}, nightVision{}, track{}, cycleTarget{}, skipCam{};
@@ -308,7 +312,7 @@ struct Input {
         yawDelta = pitchDelta = 0;
         ability = {};
         jump = toggleCamera = slide = reload = grapple = lurch = eject = melee = callDrop = false;
-        grenade = smoke = false;
+        grenade = smoke = empThrow = false;
         nightVision = track = cycleTarget = skipCam = false;
         core = flare = orbit = confirmStrike = cancelStrike = false;
         weapon = loadout = spawnChoice = -1;
@@ -451,7 +455,7 @@ struct IonKit {
 struct Player {
     AresKit ares;
     IonKit ion;
-    int empSlow{};
+    int empSlow{}, orbitPauseTicks{};
     bool minigun_ready() const {
         return chassis == Chassis::ares && spin == AresKit::spoolTicks;
     }
@@ -544,7 +548,7 @@ struct Player {
     static constexpr int jetCapacity = 120;
     int jetFuel{jetCapacity}, jetTicks{};
     int shotIndex{}, jumpPrep{}, fragFuse{}, throwTicks{};
-    bool throwingSmoke{};
+    int throwSlot{};
     float yaw{}, hullYaw{}, pitch{}, armor{}, stride{}, cruiseHeight{10.F}, cruiseSpeed{};
     int ammo{}, reloadTicks{}, damageFlash{};
     TitanShield shields;
@@ -666,7 +670,7 @@ struct TitanDeath {
 };
 // Cosmetic tags never determine damage, flight or hit confirmation.
 enum class Trail { standard, pilot, vector, orion, sledge, longbow, charged, beam, targeting };
-enum class Contact { standard, debris, sparks, fracture, spall, shieldBreak };
+enum class Contact { standard, debris, sparks, fracture, spall, shieldBreak, empPulse };
 struct Burst {
     static constexpr int impactTicks = 22, breakTicks = 36;
     static constexpr int lifetime(Contact type) {
@@ -1084,9 +1088,9 @@ class Game {
     void spawn_unit(Unit unit, Vec3 feet, int delay);
     void finish_combat();
     std::optional<HitKind> hurt_member(SquadMember &slot, birch::EntityHandle source, float amount,
-                                       unsigned region = 0, Vec3 incoming = {});
+                                       unsigned region = 0, Vec3 incoming = {}, bool pulse = false);
     void update_defenders();
-    void throw_grenade(bool smokeRound, bool drop);
+    void throw_grenade(int slot, bool drop);
     void advance_grenade(Projectile &p);
     void update_projectiles();
     void advance_rounds();
@@ -1102,9 +1106,9 @@ class Game {
     friend bool airspace_checks();
     friend void check_flight(Game &host);
     friend void check_drones(Game &host);
-    void damage(Defender &unit, float amount, unsigned region = 0);
+    void damage(Defender &unit, float amount, unsigned region = 0, bool pulse = false);
     std::optional<HitKind> hurt(birch::EntityHandle source, float amount, unsigned region,
-                                Vec3 incoming);
+                                Vec3 incoming, bool pulse = false);
     void resolve_damage(bool crash, bool lethal = false);
     void break_shield(Player &victim);
     void recharge(birch::EntityHandle id, TitanShield &shields, float &total, float maximum,
