@@ -30,6 +30,10 @@ func openIdentities(dir string) (identityRegistry, error) {
 		db.Close()
 		return nil, fmt.Errorf("open Bit Titan accounts: %w", err)
 	}
+	if err := store.recoverAwards(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("recover pending awards: %w", err)
+	}
 	return store, nil
 }
 
@@ -67,6 +71,9 @@ func (s *identityStore) migrate() error {
 		}
 	default:
 		return fmt.Errorf("unsupported account schema %d", version)
+	}
+	if err := initCareer(tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

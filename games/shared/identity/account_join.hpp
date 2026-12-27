@@ -35,7 +35,7 @@ namespace birch::identity {
 template <class Game>
 class AccountProcess {
   public:
-    enum class Command { join, status, clientStatus, feedback, presence };
+    enum class Command { join, status, clientStatus, feedback, profile, presence };
     [[nodiscard]] static std::filesystem::path helper_path() {
         std::wstring path(32768, L'\0');
         const auto size = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
@@ -117,7 +117,7 @@ class AccountProcess {
             return false;
         const bool status = commandType == Command::status || commandType == Command::clientStatus;
         const auto argument = commandType == Command::join ? L"join" :
-                              status ? L"status" :
+                              status ? L"status" : commandType == Command::profile ? L"profile" :
                               commandType == Command::feedback ? L"feedback" : L"presence";
         auto command = L"\"" + executable.native() + L"\" ";
         if constexpr (requires { Game::alternateStatus; })

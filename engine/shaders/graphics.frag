@@ -9,6 +9,7 @@ layout(set=3,binding=0) uniform Filter {
     // Renderer::Impl::filter_pass supplies one operation for the whole draw.
     // 0 downsamples, 1 blurs, 2 mixes, 3 blooms and 4 draws depth outlines.
     // 5 composites contact AO and uses .z for focal length in pixels.
+    // 6 fades UI blur across the region starting at .z with width .w in pixels.
     vec4 settings; // operation, strength, distance strength, far plane (metres)
 };
 
@@ -110,6 +111,9 @@ void main() {
         // Optional settings.z > 0 scales mip energy during progressive tent upsampling.
         float gain = settings.z > 0.0 ? settings.z : 1.0;
         outColor = vec4(gain * (4.0 * tap(vec2(0)) + 2.0 * axial + diagonal) / 16.0, 1.0);
+    } else if (op == 6) {
+        float t = (gl_FragCoord.x - settings.z) / settings.w;
+        outColor = vec4(tap(vec2(0)), 1.0 - smoothstep(0.0, 1.0, t));
     } else if (op == 2) {
         float soft = settings.y;
 #ifdef BIRCH_FILTER_DEPTH

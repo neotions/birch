@@ -1,14 +1,33 @@
 #pragma once
 // Included after the BitTitan chassis and weapon definitions.
+enum class Hero { doc, ghost, echo, pixel, pyro, dexter, count };
+struct HeroSpec {
+    std::string_view name, ability, description;
+    int duration, cooldown; // simulation ticks
+    bool electronic;
+};
+inline constexpr std::array<HeroSpec, int(Hero::count)> heroes{{
+    {"Doc", "Stim", "Restore up to 50 HP.", 180, 1200, false},
+    {"Ghost", "Cloak", "Fade from sight until you fire.", 480, 1500, true},
+    {"Echo", "Echolocation", "Reveal enemies within 35 m to nearby allies.", 240, 1500, true},
+    {"Pixel", "Split", "Send out a moving double that draws fire.", 720, 1500, true},
+    {"Pyro", "Flamethrower", "Hold fire to burn enemies within 12 m.", 300, 1800, false},
+    {"Dexter", "Jammer", "Disable enemy electronics within 10 m.", 300, 1800, true},
+}};
 struct PilotClass {
     static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot, xm64Slot,
                                              model2097Slot, f303bSlot};
     static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
     static constexpr int sidearm = pistolSlot;
-    static constexpr int fragSlot = 0, smokeSlot = 1, empSlot = 2;
-    static constexpr std::array ordnanceSlots{fragSlot, smokeSlot, empSlot};
+    static constexpr int fragSlot = 0, smokeSlot = 1, empSlot = 2, stickySlot = 3;
+    static constexpr std::array ordnanceSlots{fragSlot, smokeSlot, empSlot, stickySlot};
     static constexpr int ordnanceStride = 160;
+    // Append sticky classes after the existing six heroes' saved codes.
+    static constexpr int heroStride = 3 * ordnanceStride;
+    static constexpr int stickyBase = heroStride * int(Hero::count);
+    static constexpr int limit = stickyBase + ordnanceStride * int(Hero::count);
     int primary{}, anti{5}, ordnance{fragSlot};
+    Hero hero{Hero::doc};
     constexpr std::array<int, 3> weapons() const {
         return {primary, sidearm, anti};
     }
@@ -17,16 +36,21 @@ struct PilotClass {
     }
     // Reserve unused anti code 9 so older slot identifiers keep their original values.
     constexpr int packed() const {
-        return ordnance * ordnanceStride + primary * 10 + (anti == sideWinderSlot ? 9 : anti);
+        const int base = ordnance == stickySlot ? stickyBase + int(hero) * ordnanceStride
+                                                : int(hero) * heroStride + ordnance * ordnanceStride;
+        return base + primary * 10 + (anti == sideWinderSlot ? 9 : anti);
     }
     static constexpr PilotClass unpack(int n) {
+        const bool sticky = n >= stickyBase;
         return {(n % ordnanceStride) / 10, n % 10 == 9 ? sideWinderSlot : n % 10,
-                n / ordnanceStride};
+                sticky ? stickySlot : (n % heroStride) / ordnanceStride,
+                Hero(sticky ? (n - stickyBase) / ordnanceStride : n / heroStride)};
     }
     constexpr bool valid() const {
-        return std::ranges::find(primarySlots, primary) != primarySlots.end() &&
+        return hero >= Hero::doc && hero < Hero::count &&
+               std::ranges::find(primarySlots, primary) != primarySlots.end() &&
                std::ranges::find(antiSlots, anti) != antiSlots.end() &&
-               (ordnance == fragSlot || ordnance == smokeSlot || ordnance == empSlot);
+               std::ranges::find(ordnanceSlots, ordnance) != ordnanceSlots.end();
     }
 };
 using Loadout = PilotClass;

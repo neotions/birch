@@ -1,4 +1,5 @@
 #include "loadout.hpp"
+#include "pause.hpp"
 #include "../../app/world_menu.hpp"
 #include "round_view.hpp"
 #include "visuals.hpp"
@@ -10,7 +11,7 @@ namespace {
 using birch::ui::hud_rounded_fill;
 using birch::ui::ui_neutral;
 constexpr Color paper{.96F, .95F, .93F, 1}, muted{.75F, .74F, .71F, 1}, amber{.93F, .77F, .52F, 1};
-constexpr int confirm = 4, back = 5;
+constexpr int heroTab = 4, confirm = 5, back = 6;
 constexpr float rangeMeters = 120;
 struct Rect {
     float x, y, w, h;
@@ -20,9 +21,28 @@ struct Rect {
 };
 constexpr Rect sheet{0, 0, 752, 586}, selectBox{505, 65, 222, 37}, button{530, 529, 197, 40};
 constexpr Rect graph{248, 265, 457, 76};
+constexpr Rect classGraph{248, 475, 464, 76};
 constexpr Rect rail(int i) {
     return {12, 68.F + i * 61.F, 186, 57};
 }
+constexpr Rect classHeader{224, 0, 528, 78}, classButton{575, 19, 157, 40};
+constexpr Rect classRow(int i) {
+    return i < 5 ? rail(i) : Rect{12, 456.F + (i - 5) * 61.F, 186, 57};
+}
+constexpr std::array<Rect, 4> equipment{{
+    {224, 90, 322, 264},  // Primary
+    {224, 366, 322, 220}, // Anti-Titan
+    {558, 90, 194, 228},  // Sidearm
+    {558, 330, 194, 256}, // Ordnance
+}};
+constexpr Rect heroTile{0, 213, 210, 201};
+constexpr Rect saveClass{16, 96, 178, 41}, cancelClass{16, 147, 178, 39};
+constexpr std::array<Rect, 4> editorTiles{{
+    {222, 0, 306, 207},
+    {222, 219, 306, 195},
+    {540, 0, 212, 231},
+    {540, 243, 212, 171},
+}};
 constexpr Rect option(int i) {
     return {366, 143.F + i * 40.F, 356, 39};
 }
@@ -48,8 +68,20 @@ struct Canvas : Layout {
     void rule(float y0) const {
         box({231, y0, 496, 1}, ui_neutral(1, .11F));
     }
+    void begin(const birch::Renderer &renderer, const Game &game) const {
+        ui.text_style = birch::DrawList::TextStyle::nunito;
+        ui.rect(0, 0, float(renderer.width()), float(renderer.height()),
+                ui_neutral(.02F, in_round_panel(game) ? .97F : .53F));
+    }
+    void panel(Rect rect) const {
+        birch::app::menu_sheet(ui, x + rect.x * s, y + rect.y * s, rect.w * s, rect.h * s, s, true);
+    }
 };
 std::span<const int> choices(int tab) {
+    static constexpr std::array heroChoices{0, 1, 2, 3, 4, 5};
+    static_assert(heroChoices.size() == heroes.size());
+    if (tab == heroTab)
+        return heroChoices;
     if (tab == 0)
         return PilotClass::primarySlots;
     if (tab == 1)
@@ -71,32 +103,37 @@ std::string number(float value) {
 float damage(const Weapon &w, float meters) {
     return pilot_weapon_damage(w.id, w.damage, meters);
 }
-void draw_graph(const Canvas &c, const Weapon &w, const Weapon *base, int meters) {
+float max_fire_rate(const PilotGun &g) {
+    if (g.burst > 1)
+        return std::round(60.F * g.burst /
+                          (stepSeconds * ((g.burst - 1) * g.shot.cooldownTicks + g.burstCooldown)));
+    return std::round(60.F * g.fireRatePercent / (100.F * stepSeconds * g.shot.cooldownTicks));
+}
+void draw_graph(const Canvas &c, const Weapon &w, const Weapon *base, int meters, Rect plot) {
     const auto bands = pilot_damage_bands(w.id);
     const float peak = std::max(damage(w, 0), base ? damage(*base, 0) : 0.F);
     const float ceiling = std::ceil(peak * 1.3F / 2) * 2;
-    const auto px = [](float m) { return graph.x + m * graph.w / rangeMeters; };
-    const auto py = [&](float amount) { return graph.y + graph.h * (1 - amount / ceiling); };
-    c.rule(226);
-    c.text(235, 237, "Damage per shot", 1.66F);
+    const auto px = [&](float m) { return plot.x + m * plot.w / rangeMeters; };
+    const auto py = [&](float amount) { return plot.y + plot.h * (1 - amount / ceiling); };
+    c.text(plot.x - 13, plot.y - 28, "Damage per shot", 1.66F);
     const std::string comparison =
         base ? "    " + std::string(base->name) + "  " + number(damage(*base, float(meters))) : "";
-    c.text(723, 237,
+    c.text(plot.x + plot.w + 18, plot.y - 28,
            std::to_string(meters) + " m     " + number(damage(w, float(meters))) + " damage" +
                comparison,
            1.55F, amber, 1, 307);
     for (float y : {0.F, ceiling * .5F, ceiling}) {
-        c.box({graph.x, py(y), graph.w, 1}, ui_neutral(1, .13F));
-        c.text(graph.x - 6, py(y) - 5, number(y), 1.30F, muted, 1);
+        c.box({plot.x, py(y), plot.w, 1}, ui_neutral(1, .13F));
+        c.text(plot.x - 6, py(y) - 5, number(y), 1.30F, muted, 1);
     }
     for (int m = 0; m <= 120; m += 20) {
         if (m && std::ranges::any_of(bands,
                                      [&](auto b) { return std::abs(b.throughMeters - m) < 11.F; }))
             continue;
-        c.text(px(float(m)), 348, std::to_string(m) + (m == 120 ? " m" : ""), 1.35F, muted, .5F);
+        c.text(px(float(m)), py(0) + 7, std::to_string(m) + (m == 120 ? " m" : ""), 1.35F, muted, .5F);
     }
     const auto trace = [&](std::span<const DamageBand> profile, bool dashed) {
-        float left = graph.x, previous = 0;
+        float left = plot.x, previous = 0;
         for (auto band : profile) {
             const float right = px(std::min(rangeMeters, band.throughMeters)), y = py(band.damage);
             if (dashed) {
@@ -116,7 +153,7 @@ void draw_graph(const Canvas &c, const Weapon &w, const Weapon *base, int meters
                 if (band.throughMeters < rangeMeters) {
                     for (float t = y + 4; t < py(0); t += 5)
                         c.box({right, t, 1, 2}, {amber.r, amber.g, amber.b, .48F});
-                    c.text(right, 348, number(band.throughMeters), 1.35F, amber, .5F);
+                    c.text(right, py(0) + 7, number(band.throughMeters), 1.35F, amber, .5F);
                 }
             }
             if (band.throughMeters >= rangeMeters)
@@ -126,7 +163,7 @@ void draw_graph(const Canvas &c, const Weapon &w, const Weapon *base, int meters
         }
     };
     const float cursor = px(float(meters));
-    for (float t = graph.y; t < py(0); t += 5)
+    for (float t = plot.y; t < py(0); t += 5)
         c.box({cursor, t, 1, 3}, ui_neutral(1, .44F));
     if (base)
         trace(pilot_damage_bands(base->id), true);
@@ -136,16 +173,23 @@ void draw_graph(const Canvas &c, const Weapon &w, const Weapon *base, int meters
     c.box({cursor - 3.5F, dotY - 3.5F, 7, 7}, amber, 3.5F);
 }
 std::string_view grenade_name(int slot) {
-    if (slot == Loadout::empSlot)
-        return empGrenade.name;
-    return slot == Loadout::smokeSlot ? "Smoke grenade" : pilotGrenade.name;
+    return grenades.at(slot).name;
+}
+int fuse_ticks(int slot) {
+    return slot == Loadout::smokeSlot ? smokeFuseTicks
+           : slot == Loadout::stickySlot ? stickyFuseTicks
+                                         : fragFuseTicks;
 }
 void draw_options(const Canvas &c, int tab, int selected, int highlight) {
     const auto list = choices(tab);
     const float height = 42.F + 40.F * list.size();
     birch::app::menu_sheet(c.ui, c.x + 360 * c.s, c.y + 106 * c.s, 368 * c.s, height * c.s, c.s,
                            true);
-    if (tab == 3) {
+    if (tab == heroTab) {
+        c.text(396, 118, "Pilot", 1.48F, muted);
+        c.text(504, 118, "Ability", 1.48F, muted);
+        c.text(708, 118, "Cooldown", 1.48F, muted, 1);
+    } else if (tab == 3) {
         c.text(396, 118, "Grenade", 1.48F, muted);
         c.text(708, 118, "Fuse", 1.48F, muted, 1);
     } else {
@@ -161,8 +205,15 @@ void draw_options(const Canvas &c, int tab, int selected, int highlight) {
             for (int j = 0; j < 12; ++j)
                 c.box({374.F + j, r.y + 22.F - std::abs(j - 4), 2, 2}, paper);
         }
+        if (tab == heroTab) {
+            const auto &spec = heroes[i];
+            c.text(396, r.y + 12, spec.name, 1.68F);
+            c.text(504, r.y + 12, spec.ability, 1.58F, paper, 0, 132);
+            c.text(708, r.y + 12, std::to_string(spec.cooldown / 60) + " s", 1.65F, paper, 1);
+            continue;
+        }
         if (tab == 3) {
-            const int fuse = list[i] == Loadout::smokeSlot ? smokeFuseTicks : fragFuseTicks;
+            const int fuse = fuse_ticks(list[i]);
             c.text(396, r.y + 12, grenade_name(list[i]), 1.68F);
             c.text(708, r.y + 12, list[i] == Loadout::empSlot ? "Impact" : number(fuse * stepSeconds) + " s", 1.65F, paper, 1);
             continue;
@@ -188,7 +239,14 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
         k == SDL_SCANCODE_UP || (k == SDL_SCANCODE_TAB && (event.key.mod & SDL_KMOD_SHIFT));
     const bool move = up || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB;
     const auto list = choices(tab);
-    int &slot = tab == 3 ? draft.ordnance : tab == 0 ? draft.primary : draft.anti;
+    const int slot = tab == heroTab ? int(draft.hero) : tab == 3 ? draft.ordnance
+                                                    : tab == 0 ? draft.primary : draft.anti;
+    const auto choose = [&](int value) {
+        if (tab == heroTab)
+            draft.hero = Hero(value);
+        else
+            (tab == 3 ? draft.ordnance : tab == 0 ? draft.primary : draft.anti) = value;
+    };
     const int count = int(list.size());
     const int index = int(std::ranges::find(list, slot) - list.begin());
     float x = -1, y = -1;
@@ -208,35 +266,67 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
                 if (option(i).contains(x, y)) {
                     dropdown = i;
                     if (click) {
-                        slot = list[i];
+                        choose(list[i]);
                         dropdown = -1;
                     }
                     return Action::none;
                 }
         }
         if (enter)
-            slot = list[dropdown];
+            choose(list[dropdown]);
         if (click || enter || k == SDL_SCANCODE_ESCAPE)
             dropdown = -1;
         return Action::none;
     }
+    if (!titleEdit && (k == SDL_SCANCODE_C || k == SDL_SCANCODE_B ||
+                       (click && x >= 10 && x <= 200 && y >= 10 && y < 55)))
+        return Action::classes;
     if (k == SDL_SCANCODE_ESCAPE)
         return Action::cancel;
     if (move) {
-        focus = (focus + 6 + (up ? -1 : 1)) % 6;
-        if (focus < 4)
+        focus = (focus + 7 + (up ? -1 : 1)) % 7;
+        if (focus <= heroTab)
             tab = focus;
     }
-    if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_4)
+    if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_5)
         tab = focus = k - SDL_SCANCODE_1;
     if (click || motion) {
+        if (click && (titleEdit ? heroTile : rail(heroTab)).contains(x, y)) {
+            focus = tab = heroTab;
+            dropdown = int(draft.hero);
+            return Action::none;
+        }
+        if (titleEdit) {
+            if ((tab == 0 || tab == 2) && classGraph.contains(x, y))
+                distance = int(std::round((x - classGraph.x) * rangeMeters / classGraph.w));
+            if (!click)
+                return Action::none;
+            if (saveClass.contains(x, y))
+                return Action::confirm;
+            if (cancelClass.contains(x, y))
+                return Action::cancel;
+            for (int i = 0; i < 4; ++i) {
+                if (!editorTiles[i].contains(x, y))
+                    continue;
+                const auto tile = editorTiles[i];
+                if (i != 3 && y >= tile.y + tile.h - 45)
+                    return Action::none;
+                focus = tab = i;
+                const auto options = choices(i);
+                const int current = i == 0 ? draft.primary : i == 1 ? draft.anti : draft.ordnance;
+                if (!options.empty())
+                    dropdown = int(std::ranges::find(options, current) - options.begin());
+                break;
+            }
+            return Action::none;
+        }
         if (graph.contains(x, y))
             distance = int(std::round((x - graph.x) * rangeMeters / graph.w));
         if (!click)
             return Action::none;
         if (button.contains(x, y))
             return Action::confirm;
-        if (rail(4).contains(x, y))
+        if (rail(5).contains(x, y))
             return Action::cancel;
         for (int i = 0; i < 4; ++i)
             if (rail(i).contains(x, y)) {
@@ -257,79 +347,160 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
         if (enter)
             dropdown = index;
         if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT)
-            slot = list[(index + count + (k == SDL_SCANCODE_LEFT ? -1 : 1)) % count];
+            choose(list[(index + count + (k == SDL_SCANCODE_LEFT ? -1 : 1)) % count]);
     }
     return Action::none;
 }
 
+int PauseMenu::class_hit(const birch::Renderer &r, float x, float y) {
+    const Layout layout(r);
+    x = (x - layout.x) / layout.s;
+    y = (y - layout.y) / layout.s;
+    for (int i = 0; i < 7; ++i)
+        if (classRow(i).contains(x, y))
+            return i;
+    if (classButton.contains(x, y))
+        return 7;
+    for (int i = 0; i < 4; ++i)
+        if (equipment[i].contains(x, y))
+            return 8 + i;
+    return -1;
+}
+
+void PauseMenu::draw_classes(birch::DrawList &ui, const birch::Renderer &r, const Game &game,
+                             const Prompts &keys) const {
+    const Canvas c(ui, r);
+    c.begin(r, game);
+    c.panel({0, 0, 210, sheet.h});
+    c.panel(classHeader);
+    c.text(23, 25, "Classes", 2.F, muted);
+    for (int i = 0; i < 7; ++i) {
+        const auto rect = classRow(i);
+        if (i == classSlot || i == focus)
+            c.box(rect, ui_neutral(1, i == focus ? .17F : .07F), 8);
+        if (i < 5) {
+            const auto &entry = presets.slots[i];
+            c.text(23, rect.y + 10, entry.name, 1.72F, paper, 0, 164);
+            c.text(23, rect.y + 32, pilot_gun(entry.kit.primary).shot.name, 1.46F, muted, 0, 108);
+            if (i == presets.selected)
+                c.text(187, rect.y + 32, "Active", 1.4F, paper, 1);
+        } else {
+            c.text(23, rect.y + 20, i == 5 ? "Rename" : "Back", 1.7F, muted);
+            if (i == 6)
+                c.text(187, rect.y + 21, keys.pad ? "B" : "Esc", 1.5F, muted, 1);
+        }
+    }
+    const auto &entry = presets.slots[classSlot];
+    const auto &kit = entry.kit;
+    if (renameClass)
+        c.box({238, 9, 320, 36}, ui_neutral(1, .1F), 6);
+    c.text(246, 16, renameClass ? draft + "_" : entry.name, 2.52F, paper, 0, 305);
+    c.text(246, 49,
+           !message.empty() ? message : renameClass ? "Enter saves, Esc cancels" : "Pilot loadout",
+           1.49F, muted, 0, 310);
+    c.box(classButton, Color{.82F, .81F, .78F, 1}, 6);
+    c.text(classButton.x + classButton.w / 2, classButton.y + 13,
+           renameClass ? "Save name" : "Edit class", 1.68F, ui_neutral(.07F, 1), .5F, 140);
+    constexpr std::array labels{"Primary", "Anti-Titan", "Sidearm", "Ordnance"};
+    const std::array weapons{kit.primary, kit.anti, pistolSlot};
+    for (int i = 0; i < 4; ++i) {
+        const auto tile = equipment[i];
+        c.panel(tile);
+        if (classItem == i)
+            c.box(tile, ui_neutral(1, .11F), 12);
+        const auto gun = i == 3 ? std::nullopt : std::optional{weapons[i]};
+        c.text(tile.x + 16, tile.y + 12, labels[i], 1.46F, muted);
+        if (gun && !accountName.empty())
+            c.text(tile.x + tile.w - 16, tile.y + 12,
+                   "Lv. " + std::to_string(career_level(weaponXP[*gun], true)), 1.45F, muted, 1);
+        c.text(tile.x + 16, tile.y + tile.h - 41,
+               gun ? pilot_gun(*gun).shot.name : grenade_name(kit.ordnance),
+               2.15F, paper, 0, tile.w - 32);
+        draw_loadout_item(ui, game, gun, c.x + (tile.x + tile.w / 2) * c.s,
+                          c.y + (tile.y + tile.h / 2 - 5) * c.s, tile.w * .68F * c.s,
+                          tile.h * .40F * c.s, kit.ordnance);
+    }
+}
+
+namespace {
+void draw_editor(const Canvas &c, const Game &game, const LoadoutMenu &menu) {
+    const auto &kit = menu.draft;
+    c.panel({0, 0, 210, 201});
+    c.text(17, 18, "Edit class", 1.6F, muted);
+    c.text(17, 47, menu.className, 2.42F, paper, 0, 176);
+    c.box(saveClass, menu.focus == confirm ? paper : ui_neutral(.84F, 1), 7);
+    c.text(105, 109, "Save class", 1.72F, ui_neutral(.06F, 1), .5F);
+    c.box(cancelClass, ui_neutral(1, menu.focus == back ? .2F : .07F), 7);
+    c.text(105, 159, "Back", 1.65F, paper, .5F);
+    c.panel(heroTile);
+    const auto &hero = heroes[int(kit.hero)];
+    if (menu.tab == heroTab)
+        c.box(heroTile, ui_neutral(1, .095F), 12);
+    c.text(17, 230, "Hero", 1.7F, muted);
+    c.text(17, 263, hero.name, 2.65F, paper);
+    c.text(17, 301, hero.ability, 1.86F, amber, 0, 176);
+    c.text(17, 364, std::to_string(hero.duration / 60) + " s active", 1.52F, muted);
+    c.text(17, 384, std::to_string(hero.cooldown / 60) + " s cooldown", 1.52F, muted);
+    constexpr std::array labels{"Primary", "Anti-Titan", "Sidearm", "Ordnance"};
+    const std::array weapons{kit.primary, kit.anti, pistolSlot};
+    for (int i = 0; i < 4; ++i) {
+        const auto tile = editorTiles[i];
+        c.panel(tile);
+        if (i == menu.tab)
+            c.box(tile, ui_neutral(1, .095F), 12);
+        const auto gun = i == 3 ? std::nullopt : std::optional{weapons[i]};
+        c.text(tile.x + 16, tile.y + 15, labels[i], 1.5F, muted);
+        c.text(tile.x + 16, tile.y + 36,
+               gun ? pilot_gun(*gun).shot.name : grenade_name(kit.ordnance),
+               2.05F, paper, 0, tile.w - 48);
+        if (i != 2) {
+            for (int j = 0; j < 5; ++j)
+                c.box({tile.x + tile.w - 28 + j, tile.y + 42 + j, 10.F - j * 2, 1}, muted);
+        }
+        draw_loadout_item(c.ui, game, gun, c.x + (tile.x + tile.w / 2) * c.s,
+                          c.y + (tile.y + tile.h / 2 + (gun ? 7 : 23)) * c.s,
+                          tile.w * .64F * c.s, tile.h * .37F * c.s, kit.ordnance);
+        if (!gun)
+            continue;
+        const float slotY = tile.y + tile.h - 40;
+        c.text(tile.x + 16, slotY + 7, "Attachments", 1.43F, muted, 0, tile.w - 130);
+        for (int j = 0; j < 3; ++j)
+            c.box({tile.x + tile.w - 106 + j * 32.F, slotY, 26, 26},
+                  ui_neutral(1, .085F), 4);
+    }
+    c.panel({0, 426, sheet.w, 160});
+}
+} // namespace
+
 void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, const Game &game,
-                       const Prompts &keys) const {
+                       const Prompts &keys, const Loadout *saved) const {
     const Canvas c(ui, renderer);
-    ui.text_style = birch::DrawList::TextStyle::nunito;
-    ui.rect(0, 0, float(renderer.width()), float(renderer.height()),
-            ui_neutral(.02F, in_round_panel(game) ? .97F : .53F));
-    birch::app::menu_sheet(ui, c.x, c.y, sheet.w * c.s, sheet.h * c.s, c.s, true);
-    c.box({210, 16, 1, sheet.h - 32}, ui_neutral(1, .14F));
-    c.text(23, 25, "Pilot loadout", 2.43F, muted);
+    c.begin(renderer, game);
     const auto &m = game.match();
     const auto &seat = m.roster[m.local];
     const bool lobby = !seat.ready || !m.live();
     const bool nextRound = m.results();
     const bool immediate = !lobby && m.localEquipTicks > 0;
     const bool queued = !lobby && !immediate;
-    const auto &baseKit = lobby ? seat.next : seat.current;
+    const auto &baseKit = saved ? *saved : lobby ? seat.next : seat.current;
+    const auto &spec = heroes[int(draft.hero)];
     const std::array names{pilot_gun(draft.primary).shot.name, pilot_gun(draft.anti).shot.name,
-                           pilot_gun(pistolSlot).shot.name, grenade_name(draft.ordnance)};
-    constexpr std::array tabs{"Primary", "Anti-Titan", "Sidearm", "Ordnance"};
-    constexpr std::array titles{"Primary weapon", "Anti-Titan weapon", "Sidearm", "Ordnance"};
+                           pilot_gun(pistolSlot).shot.name, grenade_name(draft.ordnance), spec.name};
+    constexpr std::array tabs{"Primary", "Anti-Titan", "Sidearm", "Ordnance", "Hero"};
+    constexpr std::array titles{"Primary weapon", "Anti-Titan weapon", "Sidearm", "Ordnance", "Pilot hero"};
     const std::array railWeapons{draft.primary, draft.anti, pistolSlot};
-    for (int i = 0; i < 4; ++i) {
-        const auto rect = rail(i);
-        if (tab == i)
-            c.box(rect, ui_neutral(1, .085F), 6);
-        if (tab == i && focus == i)
-            c.box({rect.x, rect.y + 10, 2, rect.h - 20}, paper);
-        c.text(23, rect.y + 10, tabs[i], 1.72F);
-        c.text(23, rect.y + 32, names[i], 1.46F, muted, 0, 135);
-        const auto &key = i == 3 ? keys.grenade : keys.slots[draft.slot_for(railWeapons[i])];
-        c.text(187, rect.y + 22, key, 1.42F, muted, 1, 33);
-    }
-    if (focus == back)
-        c.box(rail(4), ui_neutral(1, .13F), 6);
-    c.text(23, rail(4).y + 20, "Back", 1.7F, muted);
-    c.text(187, rail(4).y + 21, keys.pad ? "B" : "Esc", 1.5F, muted, 1);
-    c.text(234, 23, titles[tab], 2.52F);
-    c.text(723, 27,
-           nextRound                  ? "Results"
-           : lobby                    ? "Match lobby"
-           : immediate                ? "At spawn"
-           : game.player().armor <= 0 ? "Respawning"
-                                      : "In combat",
-           1.49F, muted, 1);
-    c.rule(55);
     const bool fixed = tab == 2;
     const bool empRound = tab == 3 && draft.ordnance == Loadout::empSlot;
     const bool smokeRound = tab == 3 && draft.ordnance == Loadout::smokeSlot;
+    const bool stickyRound = tab == 3 && draft.ordnance == Loadout::stickySlot;
     const int slot = tab == 0 ? draft.primary : tab == 1 ? draft.anti : pistolSlot;
     const int original = tab == 0 ? baseKit.primary : tab == 1 ? baseKit.anti : pistolSlot;
-    const bool compare = slot != original;
+    const bool compare = tab != heroTab && slot != original;
     const auto &gun = pilot_gun(slot), &base = pilot_gun(original);
-    if (fixed) {
-        c.text(235, 76, names[tab], 1.77F);
-        c.text(722, 77, "Standard issue", 1.55F, muted, 1);
-    } else {
-        c.text(235, 76, tab == 3 ? "Grenade" : "Weapon", 1.72F);
-        c.box(selectBox, ui_neutral(1, .3F), 4);
-        c.box({506, 66, 220, 35}, ui_neutral(.06F, 1), 3);
-        c.text(517, 76, names[tab], 1.68F);
-        for (int i = 0; i < 5; ++i)
-            c.box({704.F + i, 81.F + i, 10.F - 2 * i, 1}, muted);
-    }
-    draw_loadout_item(ui, game, tab == 3 ? std::nullopt : std::optional{slot}, c.x + 479 * c.s,
-                      c.y + 153 * c.s, 365 * c.s, 86 * c.s, draft.ordnance);
     const auto id = gun.shot.id;
-    const auto type = empRound ? "Disrupts machines through cover. Destroys drones."
+    const std::string_view type = tab == heroTab ? spec.description : empRound ? "Disrupts machines through cover. Destroys drones."
                       : smokeRound ? "Obscures vision. Bullets pass through the cloud."
+                      : stickyRound ? "Sticks to surfaces and units. Fuse starts on release."
                       : tab == 3 ? "Bounces before detonation. Cover blocks the blast."
                       : id == WeaponId::chargeRifle ? "Piercing beam    /    Hold to charge"
                       : id == WeaponId::sparrow     ? "Homing missile    /    Airborne targets only"
@@ -341,11 +512,82 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                       : id == WeaponId::model2097  ? "Pump-action shotgun    /    12 pellets per shell"
                       : gun.semiAuto               ? "Semi-auto"
                                                    : "Automatic";
-    c.text(478, 204, type, 1.49F, muted, .5F);
-    if (tab == 0 || tab == 2)
-        draw_graph(c, gun.shot, compare ? &base.shot : nullptr, distance);
+    const bool ranged = tab == 0 || tab == 2;
+    if (titleEdit) {
+        draw_editor(c, game, *this);
+        c.text(20, 443, names[tab], 1.95F, paper, 0, 181);
+        if (!ranged)
+            c.text(730, 445, type, 1.5F, muted, 1, 490);
+    } else {
+        c.panel(sheet);
+        c.box({210, 16, 1, sheet.h - 32}, ui_neutral(1, .14F));
+        c.text(23, 25,
+               className.empty() ? "Pilot loadout"
+                                 : className + (keys.pad ? "   [Y]" : "   [C]"),
+               2.0F, muted, 0, 170);
+        for (int i = 0; i <= heroTab; ++i) {
+            const auto rect = rail(i);
+            if (tab == i)
+                c.box(rect, ui_neutral(1, .085F), 6);
+            if (tab == i && focus == i)
+                c.box({rect.x, rect.y + 10, 2, rect.h - 20}, paper);
+            c.text(23, rect.y + 10, tabs[i], 1.72F);
+            c.text(23, rect.y + 32, names[i], 1.46F, muted, 0, 135);
+            if (i == heroTab) {
+                c.text(187, rect.y + 22, keys.pad ? "Down" : keys.cycleTarget, 1.42F, muted, 1, 38);
+                continue;
+            }
+            const auto &key = i == 3 ? keys.grenade : keys.slots[draft.slot_for(railWeapons[i])];
+            c.text(187, rect.y + 22, key, 1.42F, muted, 1, 33);
+        }
+        if (focus == back)
+            c.box(rail(5), ui_neutral(1, .13F), 6);
+        c.text(23, rail(5).y + 20, "Back", 1.7F, muted);
+        c.text(187, rail(5).y + 21, keys.pad ? "B" : "Esc", 1.5F, muted, 1);
+        c.text(234, 23, titles[tab], 2.52F);
+        c.text(723, 27,
+               nextRound                ? "Results"
+               : lobby                    ? "Match lobby"
+               : immediate                ? "At spawn"
+               : game.player().armor <= 0 ? "Respawning"
+                                          : "In combat",
+               1.49F, muted, 1);
+        c.rule(55);
+        if (fixed) {
+            c.text(235, 76, names[tab], 1.77F);
+            c.text(722, 77, "Standard issue", 1.55F, muted, 1);
+        } else {
+            c.text(235, 76, tab == heroTab ? "Pilot" : tab == 3 ? "Grenade" : "Weapon", 1.72F);
+            c.box(selectBox, ui_neutral(1, .3F), 4);
+            c.box({506, 66, 220, 35}, ui_neutral(.06F, 1), 3);
+            c.text(517, 76, names[tab], 1.68F);
+            for (int i = 0; i < 5; ++i)
+                c.box({704.F + i, 81.F + i, 10.F - 2 * i, 1}, muted);
+        }
+        if (tab == heroTab)
+            c.text(478, 144, spec.ability, 2.68F, amber, .5F);
+        else
+            draw_loadout_item(ui, game, tab == 3 ? std::nullopt : std::optional{slot}, c.x + 479 * c.s,
+                          c.y + 153 * c.s, 365 * c.s, 86 * c.s, draft.ordnance);
+        c.text(478, 204, type, 1.49F, muted, .5F);
+        if (ranged)
+            c.rule(226);
+    }
+    if (ranged)
+        draw_graph(c, gun.shot, compare ? &base.shot : nullptr, distance,
+                   titleEdit ? classGraph : graph);
+    int statIndex = 0;
     float y = tab == 1 || tab == 3 ? 226.F : 368.F;
     const auto row = [&](std::string_view label, std::string value, std::string delta = {}) {
+        if (titleEdit) {
+            const float x = ranged ? 20.F : 20.F + 244.F * (statIndex % 3);
+            const float top = ranged ? 477.F + 25.F * statIndex : 481.F + 49.F * (statIndex / 3);
+            c.text(x, top, label, 1.46F, muted, 0, ranged ? 95.F : 122.F);
+            c.text(x + (ranged ? 181.F : 219.F), top, value, 1.5F, paper, 1,
+                   ranged ? 85.F : 92.F);
+            ++statIndex;
+            return;
+        }
         c.rule(y);
         const float top = y + (tab == 1 || tab == 3 ? 16 : 10);
         c.text(235, top, label, 1.62F, muted);
@@ -359,7 +601,11 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
         row(label, number(value) + unit,
             compare && std::abs(diff) > .005F ? (diff > 0 ? "+" : "") + number(diff) : "");
     };
-    if (tab == 3) {
+    if (tab == heroTab) {
+        row("Ability", std::string(spec.ability));
+        row("Duration", std::to_string(spec.duration / 60) + " s");
+        row("Cooldown", std::to_string(spec.cooldown / 60) + " s");
+    } else if (tab == 3) {
         if (empRound) {
             row("Shield drain", number(empGrenade.damage));
             row("Pulse radius", number(empGrenade.radius) + " m");
@@ -367,17 +613,19 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
             row("Impact throw", keys.grenade);
         } else if (smokeRound) {
             row("Smoke duration", number(smokeDuration * stepSeconds) + " s");
+            row("Cloud radius", number(smokeGrenade.radius) + " m");
             row("Fuse", number(smokeFuseTicks * stepSeconds) + " s");
             row("Throw", keys.grenade);
         } else {
-            row("Peak damage", number(pilotGrenade.damage));
-            row("Blast radius", number(pilotGrenade.radius) + " m");
-            row("Fuse", number(fragFuseTicks * stepSeconds) + " s");
-            row("Cook / release", keys.grenade);
+            const auto &grenade = grenades.at(draft.ordnance);
+            row("Peak damage", number(grenade.damage));
+            row("Blast radius", number(grenade.radius) + " m");
+            row("Fuse", number(fuse_ticks(draft.ordnance) * stepSeconds) + " s");
+            row(stickyRound ? "Throw" : "Cook / release", keys.grenade);
         }
         row("Recharge", number(pilotGrenade.cooldownTicks * stepSeconds) + " s");
         const int cooldown = game.player().cooldown[1];
-        if (!lobby && game.player().chassis == Chassis::pilot && game.player().armor > 0)
+        if (!titleEdit && !lobby && game.player().chassis == Chassis::pilot && game.player().armor > 0)
             row("Status",
                 cooldown ? std::to_string((cooldown + 59) / 60) + " s remaining" : "Ready");
     } else {
@@ -393,15 +641,7 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
             else
                 row("Fire rate", number(60.F / (stepSeconds * gun.shot.cooldownTicks)) + " rpm");
         } else if (tab == 0) {
-            const auto rate = [](const PilotGun &g) {
-                if (g.burst > 1)
-                    return std::round(60.F * g.burst /
-                                      (stepSeconds * ((g.burst - 1) * g.shot.cooldownTicks +
-                                                      g.burstCooldown)));
-                return std::round(60.F * g.fireRatePercent /
-                                  (100.F * stepSeconds * g.shot.cooldownTicks));
-            };
-            stat("Max fire rate", rate(gun), rate(base), " rpm");
+            stat("Max fire rate", max_fire_rate(gun), max_fire_rate(base), " rpm");
         } else
             row("Equip time", number(std::round(gun.equip * stepSeconds * 1000)) + " ms");
         stat("Magazine", float(gun.magazine), float(base.magazine),
@@ -411,6 +651,11 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                                     "Prism", "Marksman", "Launcher"};
         row("Optic",
             std::string(sights.at(int(gun.sight))) + "   " + number(gun.magnification) + "x");
+    }
+    if (titleEdit) {
+        if (dropdown >= 0)
+            draw_options(c, tab, tab == heroTab ? int(draft.hero) : tab == 3 ? draft.ordnance : slot, dropdown);
+        return;
     }
     if (compare) {
         const auto label = "Compared with " + std::string(base.shot.name);
@@ -449,6 +694,6 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                         : "Confirm and ready",
            1.68F, ui_neutral(.07F, 1), .5F, 181);
     if (dropdown >= 0)
-        draw_options(c, tab, tab == 3 ? draft.ordnance : slot, dropdown);
+        draw_options(c, tab, tab == heroTab ? int(draft.hero) : tab == 3 ? draft.ordnance : slot, dropdown);
 }
 } // namespace bittitan

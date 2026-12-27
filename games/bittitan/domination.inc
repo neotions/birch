@@ -66,6 +66,7 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
         auto &seat = match_.roster[Match::owner(id)];
         p.callsign = seat.name;
         if (type == Chassis::pilot) {
+            abilities_[Match::owner(id)].activeUntil = 0;
             pilotSpawns_[Match::owner(id)] = {p.feet, tick_};
             seat.current = seat.next;
             p.selected = seat.current.primary;
@@ -190,6 +191,7 @@ void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit,
     for (auto &t : transports_)
         t.damage[id] = 0;
     auto &s = match_.roster[id];
+    clear_hero(id);
     ++seatGeneration_[id];
     s = {};
     s.human = !name.empty();
@@ -198,7 +200,8 @@ void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit,
         s.next = *kit;
     s.name = s.human ? name : "CPU " + std::to_string(id);
     if (!s.human)
-        s.next = {PilotClass::primarySlots[((id - 1) / 2) % 5], id % 3 ? 5 : chargeRifleSlot};
+        s.next = {PilotClass::primarySlots[((id - 1) / 2) % 5], id % 3 ? 5 : chargeRifleSlot,
+                  PilotClass::fragSlot, Hero(((id - 1) / 2) % int(Hero::count))};
     retire_actor(id + Match::seats);
     if (entities_.alive(passengers_[id].entity))
         entities_.destroy(passengers_[id].entity);
@@ -215,8 +218,10 @@ int Game::switch_team(int id) {
 
     // Both bodies get fresh entity generations. Delayed input and parked
     // vehicles from either seat must never transfer to the new pilot.
+    const auto charge = abilities_[id];
     replace_seat(id, {});
     replace_seat(target, old.name, old.next);
+    abilities_[target] = {charge.readyAt, charge.recharge};
     auto &seat = match_.roster[target];
     if (!old.spawn.joining()) {
         seat.kills = old.kills;
@@ -300,6 +305,21 @@ void Game::grant_points(int id, int victim, int value, WeaponId weapon) {
     if (Match::grunt(id))
         return;
     auto &s = match_.roster[Match::owner(id)];
+    if (collectCareer_ && s.human && s.ready && !s.disconnected && !s.spawn.joining() &&
+        !s.awaitingMap && match_.live() && (value >= 5 || Match::grunt(victim))) {
+        int gun = -1;
+        if (weapon != WeaponId::none)
+            for (int n = 0; n < pilotSlots; ++n)
+                if (pilot_gun(n).shot.id == weapon) {
+                    gun = n;
+                    break;
+                }
+        careerEvents_.push_back({Match::owner(id), gun,
+                                 !victim       ? 0
+                                 : value == 10 ? 2
+                                 : value == 5  ? 1
+                                               : 3});
+    }
     // Match points belong to the seat, even when the pilot changes bodies.
     if (victim && match_.deathmatch && match_.live())
         match_.score[Match::team(id)] += value;
@@ -437,6 +457,8 @@ void Game::board(int id) {
     bots_[id] = {};
     auto &s = match_.roster[id];
     auto &slot = squad_.at(id);
+    abilities_[id].activeUntil = 0;
+    slot.player.cloakTicks = slot.player.burnUntil = 0;
     passengers_[id] = std::move(slot);
     passengers_[id].player.hook = {};
     passengers_[id].player.beamCharge = 0;
@@ -562,6 +584,8 @@ void Game::step_control(int id) {
             idle.ammo = idle.magazine();
     }
     if (p.armor <= 0) {
+        abilities_[id].activeUntil = 0;
+        p.cloakTicks = p.burnUntil = 0;
         if (arena_->fissure() || arena_->olympus()) {
             p.ridingLift = false;
             p.liftCar = -1;
@@ -774,7 +798,7 @@ const Player *Game::bot_target(int id, Vec3 eye) {
             (ship && Match::parked(e.actor)))
             return false;
         const bool scanned = p.scanTicks && lengthSquared(e.feet - p.feet) <= 250.F * 250.F;
-        if (e.cloakTicks && !p.thermalTicks && !scanned)
+        if (e.cloakTicks && !p.thermalTicks && !scanned && !reveal_time(id, e.actor))
             return false;
         const auto delta = raised(e.feet, frame(e.chassis).height * .56F) - eye;
         const float d = length(delta);
@@ -802,6 +826,17 @@ const Player *Game::bot_target(int id, Vec3 eye) {
         for (const auto &[key, enemy] : squad_)
             if (visible(enemy.player))
                 nearest = &enemy;
+        const PilotDouble *projection = nullptr;
+        for (const auto &[key, copy] : doubles_)
+            if (visible(copy.body))
+                projection = &copy;
+        if (projection) {
+            const auto &copy = projection->body;
+            const birch::EntityHandle life{unsigned(copy.actor), unsigned(projection->born + 1)};
+            if (target.searching || target.actor != copy.actor || target.entity != life)
+                target = {copy.actor, tick_, life};
+            return &copy;
+        }
         if (nearest) {
             if (target.searching || nearest->entity != target.entity ||
                 nearest->player.actor != target.actor)
@@ -809,20 +844,32 @@ const Player *Game::bot_target(int id, Vec3 eye) {
             return &nearest->player;
         }
     } else if (target.actor && !target.searching) {
-        const auto it = squad_.find(target.actor);
-        if (it != squad_.end() && it->second.entity == target.entity) {
-            const auto &e = it->second.player;
-            if (visible(e))
-                return &e;
+        if (const auto *e = contact(target.actor, target.entity); e && visible(*e))
+            return e;
+    }
+    // A pulse can turn a pilot toward a contact behind cover. Only a normal
+    // line-of-sight search above can start tracking it or open fire.
+    if (!grunt && p.chassis == Chassis::pilot && p.jamUntil <= tick_) {
+        float closest = std::numeric_limits<float>::max();
+        for (const auto &s : scans_[id]) {
+            const auto *e = contact(s.target, s.subject);
+            if (!e || s.until <= tick_)
+                continue;
+            const auto center = raised(e->feet, frame(e->chassis).height * .56F);
+            const float distance = lengthSquared(center - eye);
+            if (distance < closest) {
+                target = {s.target, tick_, s.subject, center, tick_, true};
+                closest = distance;
+            }
         }
+        if (closest < std::numeric_limits<float>::max())
+            return nullptr;
     }
     // A remembered position never grants a lock. Even a quick re-peek needs
     // a fresh visibility search, reaction delay and tracking history.
     if (target.actor && !grunt && p.chassis == Chassis::pilot &&
         tick_ - target.seenTick < pilotMemoryTicks) {
-        const auto it = squad_.find(target.actor);
-        if (it != squad_.end() && it->second.entity == target.entity &&
-            it->second.player.armor > 0) {
+        if (contact(target.actor, target.entity)) {
             target.searching = true;
             return nullptr;
         }
@@ -1435,6 +1482,8 @@ Input Game::bot_input(int id) {
     }
     if (!foot)
         bot_kit(*this, i, p, enemy, holding, underFire);
+    else if (!grunt && !seat.human && !boarding)
+        bot_hero(i, p, enemy, underFire);
     return i;
 }
 
@@ -1531,6 +1580,7 @@ void Game::step_domination() {
         w.player.dome = decay(w.player.dome);
     age_effects();
     ++match_.elapsed;
+    step_heroes();
     if (!match_.ground_only() && match_.elapsed % 15 == 0)
         direct_packs();
     if (arena_->olympus())

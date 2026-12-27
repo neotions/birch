@@ -47,6 +47,8 @@ class BasinHost {
     }
     static void check_snapshot(Arena &arena);
     static void check_turns();
+    // account, round, weapon slot, event kind. Only the owner thread calls this.
+    std::function<void(std::uint64_t,unsigned,int,int)> onReward;
     void pump();
     void run(std::stop_token stop);
     void suggest_objectives(PilotAdvice advice) {

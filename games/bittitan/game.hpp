@@ -14,6 +14,7 @@ inline constexpr float fighterCeiling = 350.F;
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
 #include "olympus_depot.hpp"
+#include "second_shift.hpp"
 
 #include <algorithm>
 #include <array>
@@ -148,6 +149,7 @@ enum class ShotKind {
     frag,
     smoke,
     pilotEmp,
+    sticky,
     count
 };
 enum class WeaponId : std::uint8_t {
@@ -206,6 +208,7 @@ enum class WeaponId : std::uint8_t {
     xm64Compact,
     model2097,
     f303b,
+    sticky,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -252,12 +255,18 @@ struct PilotGun {
 };
 const PilotGun &pilot_gun(int slot);
 inline constexpr Weapon pilotGrenade{"Frag grenade", ShotKind::frag, {1.F, .63F, .1F, 1.F},
-                                     720, 220.F, 10.F, WeaponId::frag};
+                                     720, 440.F, 20.F, WeaponId::frag};
+inline constexpr Weapon stickyGrenade{"Sticky grenade", ShotKind::sticky, {1.F, .16F, .045F, 1.F},
+                                      pilotGrenade.cooldownTicks, pilotGrenade.damage,
+                                      pilotGrenade.radius, WeaponId::sticky};
 inline constexpr Weapon empGrenade{"EMP grenade", ShotKind::pilotEmp, {.08F, .55F, 1.F, 1.F},
-                                   pilotGrenade.cooldownTicks, 500.F, 10.F, WeaponId::emp};
+                                   pilotGrenade.cooldownTicks, 1000.F, 20.F, WeaponId::emp};
+inline constexpr Weapon smokeGrenade{"Smoke grenade", ShotKind::smoke, {.65F, .86F, .94F, 1.F},
+                                     pilotGrenade.cooldownTicks, 0.F, 10.F};
 inline constexpr int empDisruptionTicks = 180;
 inline constexpr int throwDuration = 30, throwReady = 22, throwRelease = 16;
-inline constexpr int fragFuseTicks = 240, smokeFuseTicks = 90, smokeDuration = 600;
+inline constexpr int fragFuseTicks = 240, stickyFuseTicks = 120, smokeFuseTicks = 90;
+inline constexpr int smokeDuration = 1200;
 float titan_direct(const Weapon &weapon);
 struct DamageBand {
     float throughMeters, damage;
@@ -292,8 +301,17 @@ struct Award {
     int points{}, tick{};
 };
 #include "domination.hpp"
+inline constexpr std::array grenades{pilotGrenade, smokeGrenade, empGrenade, stickyGrenade};
+static_assert(grenades.size() == Loadout::ordnanceSlots.size());
 #include "pilot_tactics.hpp"
 #include "transports.hpp"
+struct Player;
+struct LookAngles {
+    float yaw, pitch, drift, kick;
+    explicit LookAngles(const Player &p);
+    void turn_pilot(float yawDelta, float pitchDelta, bool openAirspace);
+    void apply(Player &p) const;
+};
 struct Input {
     float forward{}, right{}, yawDelta{}, pitchDelta{};
     bool focus{}, fire{}, jump{}, sprint{}, reload{}, toggleCamera{}, restart{};
@@ -302,17 +320,22 @@ struct Input {
     int loadout{-1};
     int spawnChoice{-1};
     bool switchTeam{};
-    bool interact{}, eject{}, callDrop{}, melee{}, grenade{}, grenadeHeld{}, smoke{}, empThrow{};
+    bool interact{}, eject{}, callDrop{}, melee{}, grenade{}, grenadeHeld{}, smoke{};
+    int grenadeSlot{Loadout::fragSlot};
     float lift{};
     std::array<bool, 3> ability{};
     bool freeLook{}, nightVision{}, track{}, cycleTarget{}, skipCam{};
     bool core{}, flare{}, orbit{}, confirmStrike{}, cancelStrike{};
     float strikeX{}, strikeZ{};
+    // Host-only, folded from validated look deltas for this tick. Never read from the wire.
+    std::optional<LookAngles> pilotLook{};
     void clear_edges() {
         yawDelta = pitchDelta = 0;
+        pilotLook.reset();
         ability = {};
         jump = toggleCamera = slide = reload = grapple = lurch = eject = melee = callDrop = false;
-        grenade = smoke = empThrow = false;
+        grenade = smoke = false;
+        grenadeSlot = Loadout::fragSlot;
         nightVision = track = cycleTarget = skipCam = false;
         core = flare = orbit = confirmStrike = cancelStrike = false;
         weapon = loadout = spawnChoice = -1;
@@ -340,6 +363,10 @@ struct PilotMotion {
 struct Hook {
     static constexpr int recharge = 300, maxTicks = 90;
     Vec3 anchor{};
+    // Simulation only. Snapshots already carry the resolved world anchor.
+    birch::EntityHandle titan{};
+    Vec3 localAnchor{};
+    bool climbing{}, riding{};
     // Debt in ticks. A second latch never restarts the first recharge.
     using Pool = birch::Recharge<2, recharge>;
     static constexpr int capacity = Pool::capacity;
@@ -349,6 +376,8 @@ struct Hook {
         return Pool::available(cooldown);
     }
     void latch(Vec3 point, float distance, int tick) {
+        titan = {};
+        climbing = riding = false;
         anchor = point;
         if (!Pool::spend(cooldown))
             return;
@@ -469,6 +498,7 @@ struct Player {
         return chassis == Chassis::ion && coreTicks > 0 && coreTicks <= IonKit::coreDuration;
     }
     int actor{}, critical{};
+    int jamUntil{}, burnUntil{}, burnSource{}, burnGeneration{};
     bool lastStand{}, parked{};
     int dome{}, meleeCooldown{}, meleePose{}, crunch{};
     bool meleeKick{};
@@ -576,6 +606,9 @@ struct Player {
     std::array<int, 4> cooldown{};
 
     [[nodiscard]] float pilot_ads() const;
+    [[nodiscard]] bool can_focus() const {
+        return chassis != Chassis::pilot || (!throwTicks && !reloadTicks && !equipTicks);
+    }
     [[nodiscard]] float recoil_retention() const;
     [[nodiscard]] bool scored_hit(int tick) const {
         return std::ranges::any_of(awards, [tick](auto a) { return a.points && a.tick == tick; });
@@ -654,6 +687,7 @@ struct Projectile {
     WeaponId weapon{WeaponId::none};
     std::optional<FieldEffect> pendingField{};
     int droneTeam{-1};
+    Vec3 stickyOffset{}; // Relative to the generation-checked target on the host.
 };
 // One kill event, independent of the retired actor. All views replay its
 // animation from the same age, chassis and seed.
@@ -790,8 +824,32 @@ struct SquadMember {
     int deployment{-1}, idle{};
     unsigned pad{};
 };
+// Projection IDs preserve team parity and never enter the combat roster.
+struct PilotDouble {
+    Player body;
+    int born{}, generation{};
+    bool moving{};
+};
+struct PilotAbility {
+    int readyAt{}, recharge{}, activeUntil{};
+};
+struct HeroScan {
+    int source{}, target{}, until{};
+    birch::EntityHandle subject{};
+};
 class Game {
   public:
+    static constexpr int doubleBase = DominationMatch::lastActor;
+    static constexpr int lastDouble = doubleBase + DominationMatch::seats;
+    const auto &doubles() const { return doubles_; }
+    int local_pilot() const { return domination() ? match_.local : 0; }
+    Hero hero(int id) const { return id ? match_.roster.at(id).current.hero : rangeHero_; }
+    const PilotAbility &ability(int id) const { return abilities_.at(id); }
+    bool revealed(int actor) const {
+        return actor > 0 && actor < int(revealedUntil_.size()) && revealedUntil_[actor] > tick_;
+    }
+    void practice_hero(Hero choice);
+    bool hero_mode() const { return domination() || firing_range(); }
     const DominationMatch &match() const {
         return match_;
     }
@@ -823,6 +881,9 @@ class Game {
         return activeLane_;
     }
     bool rail_running() const { return railRunning_; }
+    void start_second_shift();
+    bool campaign_shot() const { return shift_.active(); }
+    const SecondShift &second_shift() const { return shift_; }
     void start_gauntlet() {
         gauntlet_ = true;
         restart(Chassis::pilot);
@@ -945,6 +1006,23 @@ class Game {
     friend void capture_lighting(birch::Renderer &, const std::filesystem::path &);
     friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
     DominationMatch match_;
+    Hero rangeHero_{};
+    std::array<PilotAbility, DominationMatch::seats + 1> abilities_{};
+    std::map<int, PilotDouble> doubles_;
+    std::array<std::vector<HeroScan>, DominationMatch::seats + 1> scans_;
+    std::array<int, 256> revealedUntil_{}; // Includes local range targets starting at 200.
+    const Player *contact(int actor, birch::EntityHandle life) const;
+    int reveal_time(int viewer, int actor) const;
+    void step_heroes();
+    void use_hero(const Input &in);
+    void fire_flame();
+    void clear_hero(int id);
+    void bot_hero(Input &in, const Player &pilot, const Player *enemy, bool underFire) const;
+    friend void check_heroes(Arena &arena);
+    // Per simulation step. BasinHost resolves the current seat to its account before publishing.
+    struct CareerEvent { int seat, gun, kind; };
+    std::vector<CareerEvent> careerEvents_;
+    bool collectCareer_{};
     std::array<SquadMember, DominationMatch::seats + 1> passengers_{};
     // Host-only, tied to the pilot's life across vehicle entry and exit.
     struct PilotSpawn {
@@ -1102,6 +1180,7 @@ class Game {
     void guide(Projectile &p);
     void use_gunship(unsigned slot);
     void perform_attacks(const Input &input);
+    bool resolve_attacks(const Input &input);
     void gunship_camera(const Input &input);
     friend bool airspace_checks();
     friend void check_flight(Game &host);
@@ -1137,9 +1216,20 @@ class Game {
     void award(int points);
     float hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
                      unsigned region = 0, Vec3 incoming = {}, WeaponId weapon = WeaponId::none);
+    struct GrapplePose {
+        Vec3 feet;
+        float yaw, height, radius;
+        Vec3 velocity;
+    };
+    std::optional<GrapplePose> grapple_pose(birch::EntityHandle target) const;
+    void follow_titan(Hook &hook) const;
+    bool begin_ride(birch::EntityHandle titan);
+    bool land_on_titan(Vec3 from, Vec3 to);
+    bool ride_titan(const Input &input, birch::MotorMovementGuard limits);
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);
+    SecondShift shift_;
     bool gauntlet_{};
     course::Score score_;
     std::array<birch::EntityHandle, course::plates.size()> plates_{};

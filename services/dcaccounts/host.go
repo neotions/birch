@@ -35,6 +35,7 @@ type identityRegistry interface {
 }
 
 type hostConfig struct {
+	awards                 interface{ official(string, string) error }
 	featuredMap            string
 	runtime                runtimeConfig
 	bind, advertise, allow netip.Addr
@@ -152,6 +153,18 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	op, tail, ok := strings.Cut(first, " ")
+	store, _ := h.identities.(interface {
+		session(string) (string, string, error)
+		issueSession(string) (string, error)
+		profile(string, string) string
+	})
+	if op == "PROFILE" && store != nil && h.config.serverKey != nil {
+		token, request, found := strings.Cut(tail, " ")
+		if found {
+			fmt.Fprintln(conn, store.profile(token, request))
+		}
+		return
+	}
 	key, name, _ := strings.Cut(tail, " ")
 	if !ok {
 		return
@@ -202,57 +215,67 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		}
 		return
 	}
-	if !h.party.authorize(key) || !validName(name) {
+	if !h.party.authorize(key) || (!validName(name) && !(op == "resume@"+gameVersion && len(name) == 43)) {
 		return
 	}
+	login := store != nil && h.config.serverKey != nil && op == "login@"+gameVersion
+	restore := store != nil && h.config.serverKey != nil && op == "resume@"+gameVersion
 	if h.config.serverKey != nil {
 		// Recheck on every join, including when the server updated after
 		// the menu's last status poll. Never start OAuth for a stale build.
-		if op != "discord@"+gameVersion {
+		if !login && !restore && op != "discord@"+gameVersion {
 			fmt.Fprintln(conn, "VERSION", gameVersion)
 			return
 		}
 		op = "discord"
 	}
-	if h.online != nil && h.online() >= int32(limit) {
+	if !login && h.online != nil && h.online() >= int32(limit) {
 		fmt.Fprintln(conn, "FULL")
 		return
 	}
 	subject := "0"
-	var providerName string
-	switch op {
-	case "guest":
-		if h.config.discordOnly {
-			fmt.Fprintln(conn, "DENIED")
+	var provider discordUser
+	if restore {
+		subject, name, err = store.session(name)
+		if err != nil {
+			fmt.Fprintln(conn, "SIGNEDOUT")
 			return
 		}
-	case "discord":
-		if h.config.discord.clientID == "" {
-			fmt.Fprintln(conn, "DISABLED")
+	} else {
+		switch op {
+		case "guest":
+			if h.config.discordOnly {
+				fmt.Fprintln(conn, "DENIED")
+				return
+			}
+		case "discord":
+			if h.config.discord.clientID == "" {
+				fmt.Fprintln(conn, "DISABLED")
+				return
+			}
+			conn.SetDeadline(time.Now().Add(loginTimeout))
+			verifier := randomString(32)
+			sum := sha256.Sum256([]byte(verifier))
+			fmt.Fprintf(conn, "AUTH %s %s\n", h.config.discord.clientID, rawURL.EncodeToString(sum[:]))
+			line, err := readLine(r)
+			code, ok := strings.CutPrefix(line, "CODE ")
+			if err != nil || !ok || !validDiscordCode(code) {
+				return
+			}
+			// Only this host has the verifier. No OAuth token enters the game,
+			// the party invite, the game wire or the browser callback page.
+			subject, err = h.config.discord.identifyAccount(ctx, code, verifier, &provider)
+			if err != nil || !validDiscordID(subject) {
+				fmt.Fprintln(conn, "REJECTED")
+				return
+			}
+		default:
 			return
 		}
-		conn.SetDeadline(time.Now().Add(loginTimeout))
-		verifier := randomString(32)
-		sum := sha256.Sum256([]byte(verifier))
-		fmt.Fprintf(conn, "AUTH %s %s\n", h.config.discord.clientID, rawURL.EncodeToString(sum[:]))
-		line, err := readLine(r)
-		code, ok := strings.CutPrefix(line, "CODE ")
-		if err != nil || !ok || !validDiscordCode(code) {
-			return
-		}
-		// Only this host has the verifier. No OAuth token enters the game,
-		// the party invite, the game wire or the browser callback page.
-		subject, err = h.config.discord.identifyAccount(ctx, code, verifier, &providerName)
-		if err != nil || !validDiscordID(subject) {
-			fmt.Fprintln(conn, "REJECTED")
-			return
-		}
-	default:
-		return
 	}
 	// Only authenticated competitive rooms use permanent Bit Titan names.
 	// Never issue a ticket with the provider ID if storage fails.
-	if h.identities != nil {
+	if h.identities != nil && !restore {
 		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
 		subject, name, err = h.identities.resolve(lookup, subject, name)
 		cancel()
@@ -268,10 +291,19 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 	}
+	if login {
+		token, e := store.issueSession(subject)
+		if e == nil {
+			// Older helpers read only the first line. Only the signed-in owner's
+			// helper gets the CDN path, never the match host or the roster.
+			fmt.Fprintf(conn, "SESSION %s\nAVATAR %s\n", token, provider.avatarPath())
+		}
+		return
+	}
 	issue := h.issue
-	if h.issueVerified != nil && providerName != "" && subject != "0" {
+	if h.issueVerified != nil && provider.Username != "" && subject != "0" {
 		issue = func(id, display string) (string, error) {
-			return h.issueVerified(id, display, providerName)
+			return h.issueVerified(id, display, provider.Username)
 		}
 	}
 	ticket, err := issue(subject, name)
@@ -338,6 +370,7 @@ func startCompetitive(ctx context.Context, path string, cfg hostConfig, p party,
 	}
 	game := newCampaign(in, &profileStore{dir: cfg.profileDir, clientID: cfg.discord.clientID})
 	game.limit = dominationLimit
+	game.awards = cfg.awards
 	game.operations = io.Discard
 	done := make(chan struct{})
 	go func() {
@@ -469,6 +502,8 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 		defer identities.Close()
 		// The primary child owns the rotation and feeds the live monitor.
 		h.identities = identities
+		cfg.awards, _ = identities.(interface{ official(string, string) error })
+		game.awards = cfg.awards
 		h.domination = &h
 		eden, closeEden, startErr := startCompetitive(ctx, hostPath, cfg, p, cancel, "--featured")
 		if startErr != nil {

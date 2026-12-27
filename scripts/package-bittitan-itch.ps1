@@ -1,5 +1,5 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
-param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.20.5',
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.22.0',
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel,
       [ValidatePattern('^bittitan(?:_[a-z0-9_]+)?\.exe$')][string]$ClientExe='bittitan.exe')
 $ErrorActionPreference='Stop'
@@ -73,7 +73,15 @@ function Write-BitTitanArchive([string]$dir,[string[]]$files) {
     }
     $staged=@(Get-ChildItem -LiteralPath $dir -File -Force -Recurse)
     if ($staged.Count -ne $files.Count) { throw "Unexpected files in $dir" }
-    [IO.Compression.ZipFile]::CreateFromDirectory($dir,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
+    # CMake can leave empty Go package directories when installing licenses.
+    # Add precisely the verified files, keeping ZIP paths portable.
+    $output=[IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($path in $files) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $output,(Join-Path $dir $path),$path,[IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally { $output.Dispose() }
     $archive=[IO.Compression.ZipFile]::OpenRead($zip)
     try {
         if ($archive.Entries.Count -ne $files.Count) { throw "Incorrect archive file count in $zip" }

@@ -65,9 +65,16 @@ func (p discordProvider) identify(ctx context.Context, code, verifier string) (s
 	return p.identifyAccount(ctx, code, verifier, nil)
 }
 
+type discordUser struct {
+	ID            string `json:"id"`
+	Username      string `json:"username"`
+	Avatar        string `json:"avatar"`
+	Discriminator string `json:"discriminator"`
+}
+
 // A provider username may narrow a private grant but can never identify a
 // character on its own. Never forward the username or token to the client.
-func (p discordProvider) identifyAccount(ctx context.Context, code, verifier string, username *string) (string, error) {
+func (p discordProvider) identifyAccount(ctx context.Context, code, verifier string, profile *discordUser) (string, error) {
 	if !validDiscordID(p.clientID) || !validDiscordCode(code) || !discordVerifier.MatchString(verifier) {
 		return "", errDiscordAuth
 	}
@@ -106,15 +113,12 @@ func (p discordProvider) identifyAccount(ctx context.Context, code, verifier str
 		return "", errDiscordAuth
 	}
 	req.Header.Set("Authorization", "Bearer "+token.Access)
-	var user struct {
-		ID       string `json:"id"`
-		Username string `json:"username"`
-	}
+	var user discordUser
 	if !discordResponse(client, req, &user) || !validDiscordID(user.ID) {
 		return "", errDiscordAuth
 	}
-	if username != nil {
-		*username = user.Username
+	if profile != nil {
+		*profile = user
 	}
 	return user.ID, nil
 }

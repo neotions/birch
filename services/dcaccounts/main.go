@@ -65,6 +65,10 @@ func parseHost(args []string) (hostConfig, error) {
 }
 
 func (p *party) requestTicket(ctx context.Context, mode, name string, open func(string) error) (string, error) {
+	login := mode == "profile" && !persistentCharacters && p.key == "server"
+	if login {
+		mode = "domination"
+	}
 	prefix := ""
 	if (mode == "domination" || mode == "eden") && !persistentCharacters && p.key == "server" {
 		prefix = "DOM "
@@ -87,6 +91,15 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 	op := mode
 	if p.key == "server" && mode == "discord" {
 		op += "@" + gameVersion
+		if login {
+			op = "login@" + gameVersion
+		} else if prefix != "" && !persistentCharacters {
+			if token := loadSession(p.pin); len(token) == 43 {
+				op = "resume@" + gameVersion
+				name = token
+				mode = "resume"
+			}
+		}
 	}
 	if _, err = fmt.Fprintln(conn, prefix+op, p.key, name); err != nil {
 		return "", errConnect
@@ -127,6 +140,13 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 		if err != nil {
 			return "", errConnect
 		}
+	}
+	if login && strings.HasPrefix(line, "SESSION ") && len(line) == 51 {
+		// A server predating profile pictures closes the stream after SESSION.
+		return profileSession(line[8:], r), nil
+	}
+	if line == "SIGNEDOUT" {
+		return "", errors.New("Session expired. Sign in from Level.")
 	}
 	switch line {
 	case "NAME_INVALID":
@@ -250,6 +270,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "profile" && !persistentCharacters {
+		profileClient(ctx)
+		return
+	}
 	if len(args) == 1 && args[0] == "--version" {
 		fmt.Println(gameVersion)
 		return

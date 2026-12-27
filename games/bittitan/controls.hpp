@@ -22,6 +22,7 @@ class Controls {
     void cycle_equipment(const Player &player, int direction);
     void physical(Key code, bool down, Game &game, Sound &sound);
     void controller(SDL_GamepadButton button, Game &game, Sound &sound);
+    void translate_menu(SDL_Event &event);
     bool paused() const;
     bool scoreboard() const;
     void clear();
@@ -42,6 +43,9 @@ class Controls {
     Prompts padPrompts_;
     std::array<bool, SDL_SCANCODE_COUNT> held_{};
     bool trigger_{};
+    std::optional<Uint64> rangeDown_;
+  public:
+    void range_down(bool pressed, Uint64 now, const Game &game);
     bool releaseFire_{}, releaseAim_{};
 };
 

@@ -101,7 +101,10 @@ void check_spawn_selection(Game &sim) {
                  "round-end cancellation\n";
 }
 
+#include "hero_checks.inc"
+
 void check_pilot_timing(Arena &arena) {
+    check_heroes(arena);
     {
         Game reserve(arena);
         reserve.restart(Chassis::pilot);
@@ -326,7 +329,6 @@ void check_pilot_timing(Arena &arena) {
         shooter.cues = {};
         sim.exchange(shooter);
         sim.tick_abilities(sim.player_);
-        sim.player_.aimKick *= sim.player_.recoil_retention();
         if (!t) {
             const auto aim = sim.squad_.at(2).player.feet + Vec3{0, 1.2F, 0} - sim.camera().eye;
             sim.player_.yaw = std::atan2(aim.x, -aim.z);
@@ -444,17 +446,18 @@ void check_pilot_timing(Arena &arena) {
     for (int t = 0; t < 5; ++t)
         sim.update_projectiles();
     check(sim.projectiles_.empty() && foe.empSlow == 180 &&
-              foe.shields.charge == std::max(0.F, shield - 500.F) &&
+              shield == 1000.F && foe.shields.charge == 0.F &&
               foe.armor - foe.shields.charge == hull &&
               !sim.squad_.at(3).player.empSlow && sim.squad_.at(2).player.armor == 100 &&
-              std::ranges::count(sim.bursts_, Contact::empPulse, &Burst::contact) == 1,
+              std::ranges::count(sim.bursts_, Contact::empPulse, &Burst::contact) == 1 &&
+              std::ranges::find(sim.bursts_, Contact::empPulse, &Burst::contact)->radius == 20.F,
           "EMP first impact, shield drain, slow, friendly or infantry immunity");
     sim.exchange(empPilot);
     const auto middle = foe.feet + Vec3{0, frame(foe.chassis).height * .5F, 0};
     foe.empSlow = 0;
-    sim.emp_impact(middle + Vec3{10.01F, 0, 0}, empGrenade, {});
+    sim.emp_impact(middle + Vec3{20.01F, 0, 0}, empGrenade, {});
     check(!foe.empSlow, "EMP beyond radius");
-    sim.emp_impact(middle + Vec3{10.F, 0, 0}, empGrenade, {});
+    sim.emp_impact(middle + Vec3{20.F, 0, 0}, empGrenade, {});
     check(foe.empSlow == 180 && foe.armor - foe.shields.charge == hull, "EMP radius or hull spill");
     const auto below = foe.feet - Vec3{0, 2, 0};
     check(bool(arena.physics().raycast(middle, below - middle)), "missing EMP cover fixture");
@@ -485,7 +488,7 @@ void check_pilot_timing(Arena &arena) {
 
     sim.restart(Chassis::pilot);
     sim.match_ = {};
-    sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+    sim.spawn_actor(1, Chassis::pilot, {-45, .12F, laneZ});
     sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
     sim.tick_ = 11;
     auto &thrower = sim.squad_.at(1);
@@ -506,7 +509,8 @@ void check_pilot_timing(Arena &arena) {
     check(!sim.projectiles_.empty() && sim.projectiles_.front().velocity.y < initial,
           "grenade did not arc");
     auto &round = sim.projectiles_.front();
-    check(std::abs(length(round.velocity) - 32.F) < .5F &&
+    check(std::abs(length(round.velocity) - 64.F) < .8F &&
+              round.damage == 440.F && round.radius == 20.F &&
               round.life == fragFuseTicks - (throwDuration - throwRelease) - 1, "frag launch");
     round.position = {-23, .55F, laneZ};
     round.velocity = {0, -12, 0};
@@ -521,7 +525,10 @@ void check_pilot_timing(Arena &arena) {
     sim.update_projectiles();
     const auto &target = sim.squad_.at(2).player;
     check(sim.projectiles_.empty() && target.armor <= 0 &&
-              target.killWeapon == WeaponId::frag && thrower.player.armor == 100,
+              target.killWeapon == WeaponId::frag && thrower.player.armor == 100 &&
+              std::ranges::any_of(sim.bursts_, [](const Burst &b) {
+                  return std::abs(b.radius - 9.8F) < .001F;
+              }),
           "grenade fuse or kill attribution");
     sim.exchange(thrower);
     for (int n = 0; n < throwRelease; ++n)
@@ -545,7 +552,7 @@ void check_pilot_timing(Arena &arena) {
     sim.spawn_actor(2, Chassis::pilot, {-25, .12F, laneZ});
     const auto &victim = sim.squad_.at(2);
     const auto point = victim.player.feet +
-                       Vec3{7.5F + frame(Chassis::pilot).radius,
+                       Vec3{17.5F + frame(Chassis::pilot).radius,
                             victim.motor->height() * .5F, 0};
     sim.spawn_actor(3, Chassis::pilot, {-22, .12F, laneZ + 1});
     sim.spawn_actor(4, Chassis::medium, {-22, .12F, laneZ - 3});
@@ -572,9 +579,9 @@ void check_pilot_timing(Arena &arena) {
               sim.projectiles_.empty() && pilot.player.armor == 100 && !sim.fieldReservations_,
           "smoke deployment");
     sim.tick_ += 60;
-    const auto cloud = sim.effects_.front().point + Vec3{0, 1, 0};
-    check(sim.smoke_obscures(cloud - Vec3{10, 0, 0}, {20, 0, 0}) &&
-              !sim.smoke_obscures(cloud - Vec3{10, 0, 8}, {20, 0, 0}), "smoke sightline");
+    const auto cloud = sim.effects_.front().point + Vec3{0, 3.2F, 0};
+    check(smokeDuration == 1200 && sim.smoke_obscures(cloud - Vec3{10, 0, 9.99F}, {20, 0, 0}) &&
+              !sim.smoke_obscures(cloud - Vec3{10, 0, 10.01F}, {20, 0, 0}), "smoke sightline");
     sim.tick_ += smokeDuration - 60;
     sim.update_fields();
     check(sim.effects_.empty(), "smoke expiry");
@@ -586,6 +593,50 @@ void check_pilot_timing(Arena &arena) {
     sim.update_projectiles();
     check(pilot.player.armor <= 0 && sim.projectiles_.empty(), "overcooked frag");
     std::cout << "PASS grenade cooking, bounce, kill attribution, recharge, falloff, exclusions and smoke\n";
+    for (bool respawn : {false, true}) {
+        sim.restart(Chassis::pilot);
+        sim.match_ = {};
+        sim.match_.roster[1].next.ordnance = Loadout::stickySlot;
+        sim.spawn_actor(1, Chassis::pilot, {-35, .12F, laneZ});
+        sim.spawn_actor(2, Chassis::pilot, {-10, .12F, laneZ});
+        sim.tick_ = 11;
+        auto &owner = sim.squad_.at(1);
+        auto &carrier = sim.squad_.at(2);
+        sim.exchange(owner);
+        sim.player_.yaw = flight::halfPi;
+        sim.player_.pitch = -.032F;
+        for (int n = 0; n <= throwDuration - throwRelease; ++n)
+            sim.perform_attacks({.grenade = n == 0, .grenadeHeld = true});
+        sim.exchange(owner);
+        check(sim.projectiles_.size() == 1 && owner.player.cooldown[1] == 720 &&
+                  !owner.player.fragFuse && sim.projectiles_.front().life == 120,
+              "sticky release, fuse or cooldown");
+        for (int n = 0; n < 30; ++n)
+            sim.update_projectiles();
+        auto &charge = sim.projectiles_.at(0);
+        check(charge.effect == ShotKind::sticky && charge.target == carrier.entity &&
+                  charge.velocity == Vec3{} && carrier.player.armor == 100,
+              "sticky grenade did not attach to pilot");
+        const auto contact = charge.position;
+        carrier.player.feet.x += 2.F;
+        sim.entities_.setPosition(carrier.entity, carrier.player.feet);
+        sim.update_projectiles();
+        check(length(charge.position - contact - Vec3{2, 0, 0}) < .001F,
+              "sticky grenade lost moving pilot");
+        const auto last = charge.position;
+        if (respawn)
+            sim.spawn_actor(2, Chassis::pilot, {25, .12F, laneZ});
+        for (int n = 31; n < 119; ++n)
+            sim.update_projectiles();
+        check(charge.life == 1 && charge.position == last && carrier.player.armor == 100 &&
+                  (!respawn || !charge.target.generation), "sticky fuse or replacement target");
+        sim.update_projectiles();
+        check(sim.projectiles_.empty() && owner.player.armor == 100 &&
+                  (respawn ? carrier.player.armor == 100
+                           : carrier.player.armor == 0 && carrier.player.killWeapon == WeaponId::sticky),
+              "sticky detonation or kill attribution");
+    }
+    std::cout << "PASS sticky grenade attachment, movement, fuse, respawn and kill attribution\n";
     if (arena.downtown()) {
         sim.start_match();
         auto &wing = sim.drones_.front();
@@ -994,10 +1045,12 @@ void check_domination(bool capacityOnly) {
                m.map == Match::Map::olympus) &&
                   !game.domArenas_[size_t(Match::Map::mountain)],
               "regular Domination selected or preloaded Cinder Basin");
+        std::array<BasinClient *, Match::seats + 1> viewers{};
         const auto join = [&](int id, BasinClient &c) {
             const std::string name = "Pilot000000000" + std::to_string(10 + id);
             const auto token = dedicated.issue_ticket(id, name).value();
             c.grant_ = dedicated.admit(token, {}).grant.value();
+            viewers[id] = &c;
             c.apply(dedicated.snapshot(c.grant_->session));
         };
         const auto send = [&](BasinClient &c, int kit) {
@@ -1099,9 +1152,9 @@ void check_domination(bool capacityOnly) {
                   length(blue.view.allies().at(4).feet - newcomer.view.player().feet) < .15F,
               "live join handoff or remote pilot mismatch");
         std::cout << "PASS live spawn reservation, neutral rejection and single handoff\n";
+        std::vector<std::unique_ptr<BasinClient>> arrivals;
         for (int id = 5; id <= Match::seats; ++id) {
-            const auto arrivingClient = makeClient();
-            auto &arriving = *arrivingClient;
+            auto &arriving = *arrivals.emplace_back(makeClient());
             join(id, arriving);
             check(arriving.view.match().live(), "late join rewound live play");
         }
@@ -1127,15 +1180,64 @@ void check_domination(bool capacityOnly) {
         const auto projectiles = game.projectiles_;
         game.effects_.resize(FieldEffect::capacity);
         game.projectiles_.resize(maxShots);
+        const auto savedRoster = m.roster;
+        const auto savedTransports = game.transports_;
+        for (int n = 0; n < 4; ++n) {
+            auto &t = game.transports_[n];
+            t.carrier = n % 2 != 0;
+            t.phase = Transport::wreck;
+        }
+        for (int id = 1; id <= Match::seats; ++id) {
+            auto &seat = m.roster[id];
+            seat.current.hero = Hero::pixel;
+            seat.next.hero = Hero(id % int(Hero::count));
+            auto &copy = game.doubles_[Game::doubleBase + id];
+            copy = {game.squad_.at(id).player, game.tick_ - id, id, true};
+            copy.body.actor = Game::doubleBase + id;
+        }
+        game.abilities_[1] = {game.tick_ + 720, 1500, game.tick_ + 1};
+        game.scans_[1].push_back({3, Game::doubleBase + 2, game.tick_ + 240,
+                                  {Game::doubleBase + 2, unsigned(game.tick_ - 1)}});
         const auto crowded = refresh(blue);
+        check(blue.view.doubles().size() == 32 && blue.view.revealed(Game::doubleBase + 2) &&
+                  blue.view.doubles().at(Game::lastDouble).born == game.tick_ - 32 &&
+                  blue.view.ability(1).readyAt == game.tick_ + 720 &&
+                  blue.view.projectiles().size() >= 15, "hero payload or projectile priority");
+        for (int n = 1; n <= Match::seats; ++n)
+            check(blue.view.match().roster[n].current.hero == Hero::pixel &&
+                      blue.view.match().roster[n].next.hero == m.roster[n].next.hero,
+                  "current and queued hero round trip");
+        refresh(red);
+        check(!red.view.revealed(Game::doubleBase + 2), "private Echo leaked");
+        for (int id = 1; id <= Match::seats; ++id) {
+            auto *probe = viewers[id];
+            refresh(*probe);
+            check(probe->view.doubles().size() == 32 &&
+                      probe->view.revealed(Game::doubleBase + 2) == (id == 1),
+                  "missing decoy or disclosure to another seat");
+        }
+        game.scans_[1].clear();
+        game.abilities_[1] = {};
+        for (auto &[id, copy] : game.doubles_)
+            copy.born = game.tick_ - heroes[int(Hero::pixel)].duration;
+        game.step_heroes();
+        for (int id = 1; id <= Match::seats; ++id) {
+            refresh(*viewers[id]);
+            check(viewers[id]->view.doubles().empty(), "expired projection persisted on client");
+        }
+        game.transports_ = savedTransports;
+        m.roster = savedRoster;
         check(blue.view.effects().size() == FieldEffect::capacity &&
                   blue.view.drones().size() == Drone::downtownCount &&
                   blue.view.allies().size() == Match::lastActor - 1,
               "full match lost hazards or actors");
-        std::cout << "PASS 32 pilots and walkers, 60 grunts, 64 drones, 96 hazards: "
+        std::cout << "PASS 32 pilots, walkers and decoys, 60 grunts, 64 drones, 96 hazards: "
                   << crowded.publicPayload.size() << " + " << crowded.privatePayload.size() << '\n';
         game.effects_ = effects;
         game.projectiles_ = projectiles;
+        refresh(blue);
+        check(blue.view.doubles().empty() && !blue.view.revealed(Game::doubleBase + 2),
+              "replacement snapshot left a stale decoy");
         diver.diving = false;
         for (int id = 1; id <= Match::seats; ++id)
             game.squad_.erase(id + Match::seats);
@@ -1175,6 +1277,9 @@ void check_domination(bool capacityOnly) {
                   "score transferred with seat");
             for (int i = 0; i < 899; ++i)
                 dedicated.step_game();
+            game.doubles_[Game::doubleBase + 2].born = game.tick_ - 899;
+            refresh(red);
+            check(red.view.doubles().empty(), "expired projection in frozen results");
             check(m.results() && m.remaining == 1 && m.score[0] == Match::target + 1,
                   "results changed or expired early");
             dedicated.step_game();

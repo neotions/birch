@@ -425,7 +425,7 @@ void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, 
 }
 enum class InfantryRole { grunt, pilot };
 
-void grenade_model(DrawList &d, Vec3 center, int ordnance = Loadout::fragSlot);
+void grenade_model(DrawList &d, Vec3 center, int ordnance = Loadout::fragSlot, bool lit = true);
 
 struct ThrowPose {
     float lift, swing, recover;
@@ -707,7 +707,32 @@ void shot_glow(DrawList &scene, DrawList &alpha, const birch::CameraView &camera
                                {std::min(size, radius * .36F), radius, 1.8F});
 }
 
-void grenade_model(DrawList &d, Vec3 center, int ordnance) {
+void grenade_model(DrawList &d, Vec3 center, int ordnance, bool lit) {
+    if (ordnance == Loadout::stickySlot) {
+        constexpr Color olive{.34F, .38F, .19F, 1}, brass{.83F, .61F, .24F, 1};
+        const auto lamp = lit ? stickyGrenade.color : Color{.32F, .035F, .015F, 1};
+        // Individually raised pads leave dark grooves around the adhesive shell.
+        brick(d, center, {.135F, .15F, .135F}, rubber);
+        for (int i = 0; i < 8; ++i) {
+            const float angle = i * std::numbers::pi_v<float> / 4.F;
+            const Vec3 out{std::cos(angle), 0, std::sin(angle)};
+            const Vec3 edge = center + out * .093F;
+            const Vec3 side = Vec3{-out.z, 0, out.x} * .036F;
+            strut(d, edge - side, edge + side, .026F, .085F, i % 2 ? iron : rubber);
+            for (float sign : {-1.F, 1.F})
+                strut(d, edge + Vec3{0, .04F * sign, 0},
+                      center + out * .055F + Vec3{0, .087F * sign, 0}, .055F, .02F, olive);
+            strut(d, edge - side + out * .014F, edge + side + out * .014F, .005F, .014F, lamp, lit);
+        }
+        brick(d, center - Vec3{0, .088F, 0}, {.104F, .024F, .104F}, rubber);
+        brick(d, center + Vec3{0, .09F, 0}, {.116F, .025F, .116F}, iron);
+        brick(d, center + Vec3{0, .11F, 0}, {.084F, .018F, .084F}, brass);
+        brick(d, center + Vec3{0, .133F, 0}, {.075F, .034F, .075F}, rubber);
+        brick(d, center + Vec3{0, .16F, 0}, {.047F, .022F, .047F}, lamp, lit);
+        for (float sign : {-1.F, 1.F})
+            brick(d, center + Vec3{0, .148F, sign * .036F}, {.067F, .054F, .012F}, steel);
+        return;
+    }
     if (ordnance == Loadout::empSlot) {
         brick(d, center, {.16F, .24F, .16F}, iron);
         for (int i = -1; i <= 1; ++i)
@@ -733,6 +758,14 @@ void grenade_model(DrawList &d, Vec3 center, int ordnance) {
 
 void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
                 const Projectile &shot) {
+    if (shot.effect == ShotKind::sticky) {
+        const int period = shot.life > 60 ? 24 : shot.life > 24 ? 12 : 6;
+        const bool lit = shot.life % period < period / 2;
+        grenade_model(d, shot.position, Loadout::stickySlot, lit);
+        if (lit)
+            shot_glow(d, alpha, camera, shot.position + Vec3{0, .16F, 0}, shot.color, .16F, .024F);
+        return;
+    }
     if (shot.effect == ShotKind::smoke) {
         grenade_model(d, shot.position, Loadout::smokeSlot);
         return;
@@ -743,7 +776,7 @@ void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
     }
     if (shot.effect == ShotKind::frag) {
         grenade_model(d, shot.position);
-        shot_glow(d, alpha, camera, shot.position, shot.color, .22F, .022F);
+        shot_glow(d, alpha, camera, shot.position, shot.color, .44F, .044F);
         return;
     }
     const auto axis = normalized(shot.velocity);
@@ -2138,6 +2171,8 @@ void barrel_flare(DrawList &layer, Vec3 port, const Player &p, float height) {
     }
 }
 
+#include "hero_visuals.inc"
+
 void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, float bobScale,
              float width, float height, float fov, Vec3 &socket, Vec3 &pilotTip,
              const Player *display = nullptr, const birch::CameraAxes *axes = nullptr) {
@@ -2653,6 +2688,25 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
                          : Vec3{magX - (slot == 3 ? .16F : .06F) - .054F, magY - .045F,
                                 slot == 1 ? .80F : 1.02F};
         }
+        if (!display && using_torch(game, p)) {
+            model.vertices.clear();
+            const Color orangeTank{.99F, .46F, .08F, 1};
+            brick(model, {.29F,-.29F,.93F}, {.18F,.21F,.83F}, iron);
+            brick(model, {.29F,-.24F,1.52F}, {.11F,.11F,.55F}, steel);
+            for (int j = 0; j < 4; ++j)
+                brick(model, {.29F,-.24F,1.53F + .075F*j}, {.15F,.15F,.036F}, j == 3 ? brass : rubber);
+            for (float x : {.17F, .41F}) {
+                brick(model, {x,-.34F,.85F}, {.13F,.19F,.68F}, orangeTank);
+                for (float z : {.65F,1.08F})
+                    brick(model, {x,-.34F,z}, {.14F,.20F,.062F}, rubber);
+            }
+            brick(model, {.29F,-.18F,1.78F}, {.026F,.049F,.027F}, orangeTank, true);
+            rearLug = {.26F,-.37F,.69F};
+            rest = {.16F,-.39F,1.14F};
+            displayedGun = nullptr;
+            lensRadius = 0;
+            sight = PilotSight::launcher;
+        }
         // Use the held mesh before arms, recoil and first-person projection.
         if (display) {
             foreground = std::move(model);
@@ -2699,12 +2753,13 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         // as the hands catch it. At full aim only the axial travel remains.
         const float shoulder = p.kick.phase() * (p.equipTicks ? 0.F : 1.F);
         const float travel = gun.recoil.setback * (snap + .66F * shoulder);
+        // The bolt and hand can cycle under a seated scope. Rotating the receiver
+        // around the shoulder would drag the etched point off the camera axis.
         const float climb =
-            gun.recoil.rise * (.48F * snap + 2.95F * shoulder) * (1.F - raise) +
-            boltCant * .09F * (1.F - raise * .8F);
+            (gun.recoil.rise * (.48F * snap + 2.95F * shoulder) + boltCant * .09F) * (1.F - raise);
         const float axisY = sniper ? scopeY : sight == PilotSight::irons ? postY : lensY;
         const float cant =
-            roll + climb * (p.ammo % 2 ? -.31F : .19F) - boltCant * .24F * (1.F - raise * .8F);
+            roll + climb * (p.ammo % 2 ? -.31F : .19F) - boltCant * .24F * (1.F - raise);
         const float c = std::cos(cant), s = std::sin(cant);
         const float cp = std::cos(climb), sp = std::sin(climb);
         const float setback = std::lerp(travel, .103F + travel * .34F, raise);
@@ -2758,10 +2813,11 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         if (p.throwTicks) {
             const ThrowPose throwPose(p.throwTicks);
             const float throwBlend = throwPose.lift * (1 - throwPose.recover);
+            // Keep the optic on axis until the hip crosshair takes over.
             for (auto &v : model.vertices)
-                v.position.y -= .38F * throwBlend * v.position.z;
-            lensRadius = 0;
-            sight = PilotSight::none;
+                v.position.y -= .38F * throwBlend * (1.F - raise) * v.position.z;
+            if (ads <= seated)
+                lensRadius = 0;
 
             // The support arm draws back beside the eye, sweeps overhand, then
             // follows through across the sight before returning to the foregrip.
@@ -3023,10 +3079,12 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     if ((sight == PilotSight::reflex || sight == PilotSight::marksman) && ads > seated) {
         const Vec3 center{width * .5F, height * .5F, 0};
         const float light = sight_opacity(ads);
-        if (sight == PilotSight::marksman || p.selected == lightARSlot || p.selected == f303bSlot) {
+        const auto &shot = displayedGun->shot;
+        if (sight == PilotSight::marksman || shot.id == WeaponId::lightAr ||
+            shot.id == WeaponId::f303b) {
             // Keep the luminous point the same apparent size through either optic.
             const float dot = std::max(1.5F, height * .0025F);
-            auto accent = pilot_gun(p.selected).shot.color;
+            auto accent = shot.color;
             accent.a = light;
             auto halo = accent;
             halo.a *= .34F;
@@ -3609,6 +3667,15 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                        2, false);
             }
         }
+        for (const auto &[id, copy] : g.doubles()) {
+            const auto &other = copy.body;
+            if (!p.friendly(other) &&
+                (p.chassis == Chassis::goliath ||
+                 g.mission().physics().raycast(view.eye, other.feet + Vec3{0, .9F, 0} - view.eye)))
+                continue;
+            if (auto at = on_map(other.feet, true))
+                radar_contact(d, *at, team_color(DominationMatch::team(id)), Chassis::pilot, false, 0);
+        }
         for (const auto &[id, other] : g.allies()) {
             if (other.armor <= 0)
                 continue;
@@ -3627,7 +3694,7 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                 !other.cloakTicks && !hiddenInfantry &&
                 (!checkCover || !g.mission().physics().raycast(view.eye, body - view.eye));
             // Radio contacts never confer line of sight for the world-space overlays.
-            if (g.domination() && (ally || visible || other.radarTicks)) {
+            if (g.domination() && (ally || visible || (other.radarTicks && !other.cloakTicks))) {
                 const auto pos = ally || visible ? other.feet : other.radarOrigin;
                 if (auto at = on_map(pos, !grunt))
                     radar_contact(d, *at, marker, other.chassis, grunt, other.radarTicks);
@@ -3650,7 +3717,7 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             const auto &target = frame(other.chassis);
             // Keep Domination names on the scoreboard and in the kill feed.
             std::string tag;
-            if (!g.domination() && !other.parked)
+            if (!g.domination() && !other.parked && other.callsign != "Practice")
                 tag = other.callsign.empty() ? "Pilot " + std::to_string(id) : other.callsign;
             if (other.chassis != Chassis::pilot &&
                 combat_bars(other.feet, target.height, other.armor + other.ares.overshield,
@@ -3672,6 +3739,12 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         const auto self = g.domination() ? team_color(DominationMatch::team(p.actor)) : cyan;
         dot_at(p.feet, self, 8, true);
         d.rect(radarCenter.x - 1, radarCenter.y - 10, 2, 7, self);
+        if (p.jamUntil > g.tick()) {
+            d.rect(margin, radarTop, radarWidth, radarWidth, {.06F,.10F,.14F,1});
+            for (int i = 0; i < 48; ++i)
+                d.rect(margin + (i * 37 + g.tick() % 113) % 94, radarTop + i * 3 + 3,
+                       12.F + float((i * 29) % 44), 1, {.47F,.87F,1.F,.41F});
+        }
     } else if (g.gauntlet()) {
         const auto &s = g.score();
         card_caption(d, margin + 13, 51.F,
@@ -3741,14 +3814,18 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     }
     if (pilot) {
         const auto &hook = p.hook;
-        const float top = paired ? radarTop + radarWidth + 6.F : foot - (g.gauntlet() ? 38.F : 76.F);
+        const float top = paired ? radarTop + radarWidth + 6.F
+                                 : foot - (g.gauntlet() ? 38.F : g.firing_range() ? 110.F : 76.F);
         const float width = paired ? radarWidth : 197.F;
         birch::ui::glass_card(d, margin, top, width, 35);
         const auto charges = std::to_string(hook.charges()) + "/2";
         const auto label = hook.active      ? "Release " + charges
                            : hook.charges() ? charges
                                             : decimal_tenth(hook.cooldown - Hook::recharge);
-        card_meter(d, margin + 11, top + 3, width - 22, keys.grapple + "   Grapple", label,
+        pilot_icon(d, margin + 9, top + 8, grappleIcon, {1.F, .76F, .13F, 1});
+        if (g.hero_mode())
+            hero_meter(d, g, margin, top + 38, width);
+        card_meter(d, margin + 35, top + 3, width - 45, keys.grapple + "   Grapple", label,
                    float(Hook::capacity - hook.cooldown), float(Hook::capacity),
                    {1.F, .73F, .05F, 1});
     }
@@ -4083,6 +4160,8 @@ void draw_loadout_item(DrawList &ui, const Game &game, std::optional<int> gun, f
         preview.size = high - low;
         for (auto &v : preview.mesh.vertices) {
             v.position = v.position - (low + high) * .5F;
+            if (!gun && ordnance == Loadout::stickySlot)
+                continue;
             const float l =
                 std::min(1.F, .07F + v.color.r * .42F + v.color.g * .8F + v.color.b * .18F);
             v.color = v.color.r > .8F && v.color.b < .3F ? Color{.89F, .68F, .36F, 1}
@@ -4430,6 +4509,8 @@ birch::ShadowCasterRange draw_start_scene(const Game &game, birch::CameraView &c
     return {first, scene.vertices.size() - first};
 }
 
+#include "second_shift_view.inc"
+
 birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, DrawList &scene,
                                    DrawList &translucent, DrawList &ui, DrawList &foreground,
                                    int width, int height, bool selecting, const Prompts &keys) {
@@ -4458,6 +4539,12 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                         : liveView && p.nightVision ? birch::VisionMode::night
                                                     : birch::VisionMode::optical;
     if (game.mission().olympus()) {
+        if (game.campaign_shot()) {
+            draw_olympus(camera, translucent, game.second_shift().ticks);
+            const auto first = scene.vertices.size();
+            draw_second_shift(game.second_shift(), scene, translucent, camera);
+            return {first, scene.vertices.size() - first};
+        }
         draw_olympus(camera, translucent, game.tick());
         camera.surfaceSeconds = game.tick() / 60.F;
         if (!thermal)
@@ -4631,6 +4718,17 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     }
     if (game.firing_range())
         draw_campus(scene, translucent, game);
+    hero_effects(translucent, game, p, camera, true);
+    for (const auto &[key, copy] : game.doubles()) {
+        const auto &other = copy.body;
+        const auto first = scene.vertices.size();
+        jump_kit(scene, other, game.tick());
+        draw_infantry(scene, other, InfantryRole::pilot, !game.firing_range() &&
+                      DominationMatch::team(key) == 0);
+        if (!p.friendly(other))
+            scan.reveal(scene, first, other.feet, other.chassis, nullptr, 0, 0, game.revealed(key));
+        deck_contact(translucent, game.mission(), other.feet, frame(other.chassis).radius);
+    }
     for (const auto &[id, other] : game.allies()) {
         if (other.armor <= 0 ||
             lengthSquared(other.feet - camera.eye) > camera.far_distance * camera.far_distance)
@@ -4641,11 +4739,13 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             continue;
         const auto *flight = is_aircraft(other.chassis) ? &other.flight : nullptr;
         const bool hostile = !p.friendly(other);
+        const bool echo = game.revealed(other.actor);
+        hero_effects(translucent, game, other, camera, false);
         if (other.cloakTicks) {
             const auto first = translucent.vertices.size();
             cloaked_model(translucent, other, camera, game.tick(), thermal);
             if (hostile)
-                scan.reveal(translucent, first, other.feet, other.chassis, flight);
+                scan.reveal(translucent, first, other.feet, other.chassis, flight, 0, 0, echo);
             continue;
         }
         const auto first = scene.vertices.size();
@@ -4669,7 +4769,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                      (game.domination() && DominationMatch::team(other.actor) == 1),
                  other.yaw - other.hullYaw, 0, other.leftBarrel, false, &other, game.tick());
         if (hostile)
-            scan.reveal(scene, first, other.feet, other.chassis, flight);
+            scan.reveal(scene, first, other.feet, other.chassis, flight, 0, 0, echo);
         if (other.critical) {
             const Vec3 at = other.feet + Vec3{0, frame(other.chassis).height * .73F, 0};
             birch::draw_world_glow(scene, translucent, at, teamRed, camera.eye, {.6F, 6.F, 3.F},
@@ -4702,7 +4802,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         return camera.eye + axes.forward * port.z + axes.right * port.x + axes.up * port.y;
     };
     auto tether = [&](const Player &pilot, bool firstPerson) {
-        if (!pilot.hook.active || pilot.armor <= 0)
+        if (!pilot.hook.active || pilot.armor <= 0 || pilot.cloakTicks)
             return;
         const auto end = pilot.hook.anchor;
         const Vec3 left{std::cos(pilot.yaw), 0, std::sin(pilot.yaw)};

@@ -1,5 +1,5 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.20.5")
+set(BITTITAN_VERSION "0.22.0")
 add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_net birch_identity)
@@ -72,6 +72,13 @@ birch_target_options(bittitan)
 
 # Keep run-from-anywhere assets next to this game's executable, in its own folder.
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(discord_icon "${CMAKE_CURRENT_BINARY_DIR}/discord_icon.inc")
+add_custom_command(OUTPUT "${discord_icon}"
+  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/art/discord_icon.py" "${discord_icon}"
+  DEPENDS art/discord.svg art/discord_icon.py "${CMAKE_SOURCE_DIR}/scripts/generate_ui_icons.py"
+  VERBATIM)
+target_sources(bittitan PRIVATE "${discord_icon}")
+target_include_directories(bittitan PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 set(bittitan_assets "${CMAKE_BINARY_DIR}/$<CONFIG>/bittitan-foundry-assets")
 set(bittitan_audio)
 foreach(cue ar ar2 ar3 smg smg2 smg3 sniper lmg lmg2 lmg3 dmr rocket vector orion sledge dart incoming

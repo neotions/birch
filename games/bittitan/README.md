@@ -1,8 +1,59 @@
-# Bit Titans 0.20.5 on Birch 0.7.1
+# Bit Titans 0.22.0 on Birch 0.8.0
 
-Launch `bittitan.exe`. **Battles** offers **Online** and **Play vs AI** for 16v16 Domination, plus **Heavenfall** for 8v8 Team Deathmatch. **Multiplayer** has the dedicated and LAN options. **Training** includes Pilot's Gauntlet and the Firing Range. Esc cancels loading and sign-in. Leaving a session returns you to the title or the solo run you paused.
+Launch `bittitan.exe` to open **Play**. Choose a public room or **Private Match** for hosting and invites. **Play vs AI** offers 16v16 Domination and Heavenfall 8v8 Team Deathmatch. Training includes Pilot's Gauntlet and the Firing Range. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
-**Olympus 24/7** opens the featured Discord room. The host picks one map for repeated 16v16 Domination and Team Deathmatch rounds. The shortcut follows the server's selection. For a local match choose **Play vs AI → Olympus**.
+In a lobby, during the opening countdown or on the results screen, **Esc** or **B** asks before leaving. **Stay** is selected first. Press Esc or B again to cancel, or choose the second option and confirm with Enter, A or a click. During play, Esc still opens pause. Leaving, returning to the title and quitting from a session all ask first. If you're hosting, ending the session disconnects everyone.
+
+## Pilot heroes
+
+In **Classes**, choose a preset and select **Edit class → Hero**. In a match press **L**, then **5** to open Hero. Use the arrows or D-pad to pick an ability and confirm your loadout. Older kits start with Doc. Each hero keeps your weapons, ordnance and grapple.
+
+Press **Q** or tap **D-pad Down** on foot. The hook icon shows grapple charges. The icon and horizontal bar underneath show hero recharge. A full bar turns mint when ready. A striped bar means electronic interference.
+
+| Pilot | Ability | Active | Cooldown |
+| --- | --- | --- | --- |
+| Doc | Stim restores up to 50 HP. Full health costs no charge. | 3 s | 20 s |
+| Ghost | Cloak hides you and your weapon until you fire. | 8 s | 25 s |
+| Echo | Scan enemies within 35 m through cover. Allies within 35 m share the scan. Ghost and both Pixels show up. | 4 s | 25 s |
+| Pixel | Split sends a moving double to draw fire. Shots pass through it. | 12 s | 25 s |
+| Pyro | Hold fire to spray a 12 m cone. Infantry burn for another two seconds. Vehicles take a quarter of the direct damage. | 5 s | 30 s |
+| Dexter | Jam enemy radar, locks, scans, cloak and electronic hero activations within 10 m. | 5 s | 30 s |
+
+Cooldowns start on use and keep running through death, boarding and changes of class. A successful activation ends the immediate equip window at spawn. Boarding or dying ends personal effects. A deployed double, reveal or jammer lasts until its original expiry.
+
+The **Firing Range** starts with your selected class. From pause, use **Change hero** to cycle the six abilities without saving over the class. Selecting Doc sets up an injury for Stim. Hold **D-pad Down** for 300 ms to pick weapon 4 instead of using the ability. The nearby practice pilot lets you try the jammer and flames.
+
+### Development menu
+
+Select **Domination** to open its queue and pick maps. The menu remembers the selection during this session. The public server currently runs the full rotation, so joining requires all three maps. **24/7** joins the featured map directly. If you need to sign in, the game remembers your room and continues after sign-in. **Private Match** opens the invite and hosting options.
+
+Use **Sign in with Discord** on Play to log in before choosing a server. Confirm a pilot name and finish in your browser. A new account keeps this name permanently. Returning players keep their original name. Windows tries to restore a saved session at launch. Guests can play offline and import edited classes when they sign in.
+
+**Level** shows account XP, progress to level 55 and how much of the daily AI allowance you have used. Select your account on Play to open Level or sign out.
+
+**Classes** holds five editable pilot presets. Select a class and open Rename to change its name. In a match press **L**, then **C** or click the class name to choose another preset. Confirmed edits save to that preset even if equipment changes must wait for a respawn. Cancel leaves the saved kit alone. Reconnecting syncs class edits and asks which copy to keep when the same slot changed on two devices.
+
+Official rooms award full player and weapon XP. Weapon levels stop at 30. Local AI awards a quarter of normal XP while connected. At 3,000 AI player XP, both awards pause until midnight UTC. Leaving early keeps earned XP. Disconnected play, private matches and training award none. Only official matches advance challenges and ranking XP.
+
+**Olympus 24/7** opens the featured Discord room. The host picks one map for repeated 16v16 Domination and Team Deathmatch rounds. The shortcut follows the server's selection. For a local match choose **Play vs AI → Domination → Olympus**.
+
+## Second Shift
+
+Choose **Second Shift** on the Play menu for the solo Olympus opening.
+Watch the depot recede through the transport's rear ramp. An Earth frigate
+warps in over the sun and fires. Space skips ahead to the missile strike.
+
+When the view turns to Orion, press **F** or click the right stick to board.
+Once the canopy closes, press **Space** or controller **A** to jump clear.
+You have eight seconds from the cargo bay reveal to complete both actions.
+Staying aboard restarts the emergency at the strike. Escape in time and
+you take control of Orion at the Railhead after the transport crashes.
+This first mission segment ends in free play. Esc lets you return to title.
+
+The flight, escape trajectory and crash are scripted. The playable Titan uses normal movement
+and collision. The transport does not leave a persistent wreck.
+`--olympus-views DIRECTORY` also captures the opening and exercises boarding,
+the missed rescue, and movement after landing.
 
 ## Olympus
 
@@ -14,7 +65,7 @@ Sprint straight along the **white chevrons** to land at the Brake House. Sprint 
 
 Two lift cars connect the Railhead, Brake House and launch deck. A striped gate closes across an empty shaft. Walk onto a docked car when the entrance lights turn cyan, or wait on the cyan boarding plate for automatic pickup. The overhead lights count down the three-second stop. Walk back out of the car or leave the plate to get off. Stay aboard or on the plate to continue.
 
-Use the normal pilot weapons, movement, grapple and jump kit. **G** throws a grenade, **H** throws smoke and **R** reloads or restarts after defeat. **Esc → Return to title** leaves the map. On the solo walk you can capture each flag in six seconds without opposition.
+Use the normal pilot weapons, movement, grapple and jump kit. **G** throws a grenade, **H** throws smoke and **R** reloads or restarts after defeat. Choose **Esc → Return to title** and confirm to leave the map. On the solo walk you can capture each flag in six seconds without opposition.
 
 On Windows Vulkan, `bittitan.exe --olympus-views DIRECTORY` captures the rim, depot and storm, walks back and fires the pilot's rifle, then checks three pilot landings, a two-leg freight ascent, walking onto a car, riding down to the middle exit and walking against a closed gate. It also checks all five flag floors and joins a local match to verify bot arrivals. The curved horizon and storm layer use the Vulkan high-altitude sky effect.
 
@@ -64,7 +115,7 @@ at this resolution and can stay cached after returning to Standard.
 
 An evacuation train has derailed as Earth and the breakaway Mars colony fight for a rotating habitat. The breach has torn away the cargo side of the ring. Look through the station roof to see the opposite district hanging upside down.
 
-Select **Heavenfall** on the title screen, choose your pilot kit and deploy. Bots fill the other seats. **Play Again** keeps the same map and rules. For a shared room, choose **Multiplayer → Host on LAN**, enter the host PC's local IPv4 address, then select **Heavenfall**. Once deployed, press **Esc → Copy invite**. Up to fifteen guests on the same trusted network can use **Multiplayer → Join from clipboard** with the complete invite. Use the same game build on every PC.
+Select **Heavenfall** on the title screen, choose your pilot kit and deploy. Bots fill the other seats. **Play Again** keeps the same map and rules. For a shared room, choose **Multiplayer → Private Match → Host on LAN**, enter the host PC's local IPv4 address, then select **Heavenfall**. Once deployed, press **Esc → Copy invite**. Up to fifteen guests on the same trusted network can use **Multiplayer → Private Match → Join from clipboard** with the complete invite. Use the same game build on every PC.
 
 - **Gardens** has a high and a low road. The aqueduct rises 11 metres above the falls. Take the stairs through the apartments to reach it, or slip beneath it through the waterworks.
 - **Central Station** splits at the clock. One Titan route drops eight metres to the rails. The other climbs nine metres onto the viaduct. Pilots can climb through the tilted train, cut beneath the wreck or cross the upper galleries.
@@ -78,7 +129,7 @@ All sixteen pilots can field a walker at once. There are six ground chassis, wit
 
 **New Eden - Noctis Labyrinthus - Mars** places the colony in the [Labyrinth of Night](https://www.esa.int/Science_Exploration/Space_Science/Mars_Express/Martian_labyrinth). The Garden sits on the valley floor, surrounded by the high plateaus of western Valles Marineris.
 
-Choose **Play vs AI → New Eden** to fight across the 960 m district. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
+Choose **Play vs AI → Domination → New Eden** to fight across the 960 m district. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
 
 The Garden has two walk-through blue gates. Pilots and Titans can fight inside. Fire and splash damage cannot cross the gates. A Sledge strike on C lands on the dome if confirmed outside or on the Garden floor if confirmed inside. The dome separates the blast and radiation on either side.
 
@@ -96,7 +147,7 @@ Run `bittitan.exe --gauntlet-check DIRECTORY` for an offscreen SDL replay of the
 
 ## Domination
 
-Choose **Play vs AI** for a private 16v16 match on this PC. For a shared match, select **Online**, set **Pilot name** if needed, then select **Domination / Discord**. Finish sign-in in your browser and return to the game. A bot covers each open seat and takes over during a brief connection loss.
+Choose **Play vs AI → Domination** for a local 16v16 match on this PC. For a shared match, sign in and choose **Multiplayer → Domination**. A bot covers each open seat and takes over during a brief connection loss.
 
 **Random** and new online sessions start at a random point in the daylight rotation of Downtown → New Eden → Olympus → Downtown. To play Cinder Basin or Fissure, choose it as your starting map in **Play vs AI**. **Play Again** then takes you to New Eden.
 
@@ -107,12 +158,13 @@ The lobby shows both teams. Select **Choose loadout** or press **L**. Open the w
 - Press **Left** twice from the AR for the **Model 2097** pump-action shotgun. A centered chest shot drops a full-health Pilot through 8 m. Release the trigger and let the pump return before firing again. The graph shows the maximum damage if all 12 pellets land.
 - Press **Left** three times from the AR for the **XM64 Compact**, a steady automatic with a 1.15× red dot. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
 - Press **1** for your primary, **2** for your pistol or **3** for your anti-Titan weapon. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
-- In **Edit loadout**, open **Ordnance** (shortcut **4**) and choose **Frag grenade**, **Smoke grenade** or **EMP grenade** from the dropdown. Equip at spawn or save for the next spawn. **G** or controller **Y** throws the equipped grenade.
-- With a frag equipped, tap to throw or hold to cook the four-second fuse and release to throw. Each segment under the reticle represents one second. Aim higher for distance or bank a throw off a wall. Frags deal up to 220 damage, falling to zero at 10 m. Cover stops the blast. You can kill yourself by holding too long or standing too close. In the Gauntlet, **G** still retries the course.
-- With smoke equipped, tap to throw. **H** (D-pad left in Domination) also throws smoke directly. The canister bounces for 1.5 seconds before emitting a ten-second cloud. Smoke obscures vision and leaves bullets free to pass through. All three grenades share a 12-second recharge. Check **Ordnance** for availability.
-- An EMP grenade pulses on first impact. The pulse travels 10 m through walls and energy barriers. It destroys enemy drones, drains up to 500 shield points, slows enemy walkers by 30% and stalls enemy aircraft. Both movement effects last three seconds. Infantry, friendly units and hulls take no damage.
-- Outside Domination, pause and activate the **Grenade** row to cycle Frag, Smoke and EMP. Resume and press **G** or controller **Y** to throw. Switching keeps the remaining recharge. Gauntlet controls stay the same.
-- Multiplayer hosts and clients need matching builds for the three grenade choices.
+- In **Edit loadout**, open **Ordnance** (shortcut **4**) and choose **Frag**, **Smoke**, **EMP** or **Sticky**. Equip at spawn or save for the next spawn. Press **G** or controller **Y** to throw. All four share a 12-second recharge and launch at 64 m/s from a standstill.
+- **Frag** bounces. Tap to throw or hold to cook the four-second fuse and release to throw. Each segment under the reticle represents one second. Aim higher for distance or bank a throw off a wall.
+- **Sticky** sticks to the first surface or unit it hits. Its two-second fuse starts on release. The red light flashes faster as detonation approaches. Frag and Sticky both deal up to 440 damage, falling to zero at 20 m. Cover blocks the blast. Both can kill the thrower.
+- **Smoke** bounces for 1.5 seconds before emitting a 20-second cloud with a 10 m radius. Smoke obscures vision and lets bullets pass through. **H** (D-pad left in Domination) throws smoke directly.
+- **EMP** pulses on first impact. The pulse travels 20 m through walls and energy barriers. It destroys enemy drones, drains up to 1,000 shield points, slows enemy walkers by 30% and stalls enemy aircraft. Both movement effects last three seconds. Infantry, friendly units and hulls take no damage.
+- Outside Domination, pause and activate the **Grenade** row to cycle Frag, Smoke, EMP and Sticky. Switching keeps the remaining recharge. In the Gauntlet, **G** still retries the course.
+- Multiplayer hosts and clients need matching builds for the four grenade choices.
 - Hold **Tab** for names and scores. The shaded score belongs to your team. A plane below a flag shows which team has air superiority there. The bright line marks an active capture bonus.
 - On foot, the thin bar above your weapons tracks Titan deployment progress.
 - Radar dots are grunts, triangles are pilots, hollow squares are Titans and planes are air units. Colors match the score strip. Teammates remain visible behind cover. A ring marks a firing position for 1.5 seconds after a muzzle flash reaches the client.
@@ -170,9 +222,9 @@ From a Windows Release build, `bittitan.exe --domination-controls-check` checks 
 
 ## Local guest sessions
 
-1. Choose **Multiplayer → Host on LAN**, enter the host PC's local IPv4 address and select a map. Use **Host on this PC** for multiple clients on one machine.
+1. Choose **Multiplayer → Private Match → Host on LAN**, enter the host PC's local IPv4 address and select a map. Use **Host on this PC** for multiple clients on one machine.
 2. Once deployed, choose **Esc → Copy invite** and share it privately on the same trusted network.
-3. Guests copy the invite and select **Multiplayer → Join from clipboard**. Choose a loadout and confirm to play.
+3. Guests copy the invite and select **Multiplayer → Private Match → Join from clipboard**. Choose a loadout and confirm to play.
 
 Use clients and a host built from the same revision. LAN traffic is plaintext. Closing the host ends the session.
 
@@ -225,7 +277,7 @@ The dome blocks attacks across its surface from either direction. Enemy infantry
 - **Orion** fires ten 30-damage rounds per second with a 30-round magazine. Missile Salvo launches six rockets. Instant Reload refreshes Missile Salvo and Shield Lance only. The blue lance returns up to 400 shield based on actual damage to another Titan. Escalation adds 15% fire rate and magazine capacity for this life, then another five percentage points for each subsequent Titan kill, with no gameplay cap. The extra rounds become available on reload.
 - **Sledge** hits for 240 damage every 0.6 seconds. Slag rounds deal up to 155 splash damage within 4.25 m. Cluster Missile triggers six secondary explosions after impact. Titan Mines drops two mines that only enemy Titans can trigger, each dealing 500 damage. Shoot a mine for 100 damage to destroy it. Weapon Shield blocks attacks crossing the barrier in front of the gun for seven seconds. Allies can shelter behind it.
 - **Ares** takes 0.75 seconds to spin up. Hold **right click** to aim and spin without firing, or hold **left click** to spin up and fire automatically. At full spin, movement speed drops by 35%. The minigun fires 60 rounds per second from a 400-round belt and deals 500 damage per second if every round hits. At 50 m, the spread radius is 2.25 m while mobile and 1.8 m in Lockdown. Reloading takes three seconds.
-- Press **1** to fire an impact grenade with an 8 m EMP radius. It removes up to 500 shield points without damaging the hull and slows enemy walkers by 30% for three seconds. Cooldown is 15 seconds.
+- Press **1** to fire an impact grenade with a 16 m EMP radius. It removes up to 1,000 shield points without damaging the hull and slows enemy walkers by 30% for three seconds. Cooldown is 15 seconds.
 - Press **2** on the ground to enter or leave Lockdown. Both transitions lock controls for three seconds. Once deployed, Ares stays in place, traverses 90° to either side of the starting heading, fires a tighter grouping and takes 40% less damage within 60° of its current aim. Press **3** for 1,500 extra shield points that expire after ten seconds, with a 30-second cooldown. Press **4** when charged for ten seconds of double-rate fire without belt consumption.
 - **Lynx** fires one 400-damage Longbow round per second. Skybreaker needs an airborne lock. Recon Scan replaces Overcharge and reveals enemy silhouettes and weak points through cover for eight seconds within 250 m. Weapons still collide with cover.
 - **Dart** fires five 60-damage rounds per second with light splash. Drop Napalm Bomb beneath the jet to ignite a 15 m radius for ten seconds. Fire deals 40 damage per second. Dart has no Core in this version.
@@ -277,6 +329,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 | Jump, jets, climb or skip kill camera | Space | A |
 | Descend or land | Left Ctrl | B |
 | Sprint · crouch/slide · grapple | Shift · C or left Ctrl · E | Left stick click · B · LB |
+| Pilot hero | Q | D-pad Down (tap) |
 | Ordinance · Tactical · Defensive · Core | 1 · 2 · 3 · 4 | RB · D-pad up · right · down |
 | Walker dash | C | B |
 | Dart free look · Sonic Boom | Hold left Alt · C | Hold LB · right stick click |
@@ -312,7 +365,8 @@ While you move on foot, the lower-left HUD shows your horizontal speed in m/s be
 - **Walkers** can sprint, tap jump or hold through liftoff for a low, steerable boost. Release to coast. A full burn lasts one second. A second on the ground refills an empty pack.
 - **Pilot** can hold C while stationary to crouch. Release C or start moving to stand when there is headroom. You can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to fire a brief directional jump-kit boost while preserving horizontal momentum. Gravity continues acting during the boost and takes over fully once it ends. Landing or establishing a run on a fresh wall recharges the kit. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
 - **Slide into a jump.** Hold C, left Ctrl or the east face button as you land, or tap up to eight simulation ticks early (133 ms). A running start still gets a single 12% kick. Landing fast carries the speed you already have, even with the stick centered. Steer down a metro ramp to accelerate, pull back to brake, then jump to carry your speed. With a slide queued, a jump just above a walkable floor can wait up to four ticks for contact, saving your jump kit.
-- **Grapple** with E or the left bumper on foot. Aim at a solid surface 3–46 m away, tap E and steer across the pull with WASD. Press E again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. The black and yellow line stays attached as you swing past the anchor. You have two charges. Each successful latch spends one and they refill one at a time every five seconds without restarting an active recharge. A miss costs nothing.
+- **Grapple** with E or the left bumper on foot. Aim at terrain or a friendly or enemy ground Titan 3–46 m away, tap E and steer across the pull with WASD. A hook on a Titan follows its movement and rotation and releases if the Titan is destroyed. Press E again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. The black and yellow line stays attached as you swing past the anchor. You have two charges. Each successful latch spends one and they refill one at a time every five seconds without restarting an active recharge. A miss costs nothing.
+- **Ride a Titan** by landing on top of a friendly or enemy ground Titan or letting the grapple pull you all the way in. One pilot can ride outside, look around and fire their own weapons while the driver stays in control. Jump to launch off in the direction you're facing, or tap grapple to let go. Landing costs no grapple charge. A blocked path or destroyed Titan ends the ride.
 - **Descent** on pilots uses full unassisted gravity on normal jumps, post-boost falls, ledge drops, grapple releases and ejections. Unpowered walkers keep their separate fall cushion toward 10.5 m/s and brake near a landing. A full Vector burn takes 91 ticks to descend from 8.24 m in the 60 Hz flat-deck replay.
 - **Dash** with C. Walkers dash in the direction held with WASD, or forward if no direction is held. Vector stores three charges, Orion two, Sledge and Lynx one each. The blue meter refills one charge every three seconds, independently of jet fuel. Press C again for each dash. On foot, C still slides.
 
@@ -338,6 +392,8 @@ After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You 
 
 **Air locks.** Hold focus with Dart, Lynx or Sparrow until the lock completes. Dart follows the nose marker. Airborne enemy aircraft, Hornets and Harpoons are eligible; landed aircraft are ineligible. The lock takes 0.75 seconds, pauses briefly behind cover and never transfers progress to another actor. Dart and Lynx keep the 465 m lock limit; a pilot's Sparrow extends lock range (720 m) and flight time against airborne enemy Goliaths so clear near and far orbit passes from Downtown spawn and objectives can be intercepted. Dart can also use its first ability without a completed lock. Lynx's first ability and the pilot's Sparrow require a complete lock. Aircraft receive separate **Tracked** and **Incoming** warnings. A flare breaks tracking. A missed seeker cannot turn around for another pass.
 
+**Pilot aim and recoil.** Each round uses the sight direction after your latest look input, before recovery and the next kick. Pulling against recoil cancels that much of the return on each axis. Pull farther to move your resting aim. The Sniper's bolt cycles with the scope centered. See the [FPS Bible](../../docs/FPS_BIBLE.md) for the range drills and checks.
+
 **Bullet travel and tracers.** Ballistic rounds and visible tracers continue through playable sight lines (640 m for standard pilot, walker and Dart guns; 700 m for Rattler; 800 m for Sniper and Longbow) with drop, bounded lifetime and solid cover collision while keeping the 60 m same-tick close-range sweep. Multiplayer prioritizes relevant travelling tracer segments within the 32-tracer snapshot cap.
 
 **Ground counters.** All four walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker are the main walker counters to Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct rocket hit. Vector can punish Goliath below 90 m. In the air, watch for player-controlled Darts and other Goliaths.
@@ -362,6 +418,22 @@ Enemy player kills start a death camera (up to 1.5 seconds in Domination, 3.5 se
 For a first build, follow [Windows setup](../../docs/DEVELOPMENT.md#windows-1011-x64)
 and [build and launch Bit Titans](../../docs/DEVELOPMENT.md#bit-titans).
 The default build skips `bittitan`. The checks below are optional for local play.
+
+### Pilot hero checks
+
+Run these commands from the repository root after a Windows Release build.
+
+```powershell
+$bin = 'build/windows-release/Release'
+& "$bin/bittitan_host.exe" --pilot-check
+& "$bin/bittitan_host.exe" --capacity-check
+& "$bin/bittitan.exe" --domination-controls-check artifacts/pilot-controls
+& "$bin/bittitan.exe" --domination-views-small artifacts/pilot-hud-small
+& "$bin/bittitan.exe" --domination-views-hd artifacts/pilot-hud-hd
+& "$bin/bittitan.exe" --domination-views artifacts/pilot-hud
+```
+
+The pilot check covers the six range abilities, bot choices, cover, jamming and effect expiry. The capacity check sends 32 simultaneous doubles to 32 viewers. The controls replay connects five clients and captures `echo-subway.bmp` with three silhouettes behind the pillar. It also compares Cinder Basin simulation times with abilities on cooldown, ordinary bots and 32 moving doubles. The view commands capture each ability icon beside the grapple display at 800 × 600, 1280 × 720 and 1920 × 1080.
 
 ### Pilot AI experiment
 

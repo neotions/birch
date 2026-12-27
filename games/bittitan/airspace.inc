@@ -57,7 +57,7 @@ void Game::update_systems(const Input &input) {
         p.spin = 0;
         p.heat = std::max(0, p.heat - 2);
     }
-    if (p.orbit)
+    if (p.orbit && p.jamUntil <= tick_)
         gunship_camera(input);
     else
         p.targetCount = p.tracking = 0;
@@ -176,7 +176,7 @@ void Game::use_gunship(unsigned slot) {
     if (slot) {
         if (slot == 1)
             p.selected = (p.selected + 1) % 3;
-        else if (slot == 2 && !p.thermalTicks && !p.thermalCooldown)
+        else if (slot == 2 && p.jamUntil <= tick_ && !p.thermalTicks && !p.thermalCooldown)
             p.thermalTicks = 10 * 60;
         else if (slot == 3 && !p.cooldown[3]) {
             p.shieldTicks = 180;
@@ -253,7 +253,7 @@ void Game::update_locks(const Input &input) {
         p.lockTicks = p.lockGrace = 0;
         p.lockTarget = {};
     };
-    if (!eligible || !input.focus || p.freeLook || p.equipTicks || p.reloadTicks) {
+    if (p.jamUntil > tick_ || !eligible || !input.focus || p.freeLook || p.equipTicks || p.reloadTicks) {
         clear();
         return;
     }

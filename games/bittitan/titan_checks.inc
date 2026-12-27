@@ -121,6 +121,102 @@ void check_titan_kits() {
         std::cout
             << "PASS two City Roam riders up and down, boarding disconnect and redeployment\n";
     }
+    for (int actor : {2, 3}) {
+        deploy(Chassis::pilot);
+        game.spawn_actor(actor, Chassis::medium, lane(-24));
+        auto &target = game.squad_.at(actor);
+        game.grapple({.grapple = true}, {});
+        require(p.hook.active && p.hook.titan == target.entity && p.hook.charges() == 1,
+                "pilot grapple missed ground Titan");
+        const auto first = p.hook.anchor;
+        target.player.feet.z += 2.F;
+        game.grapple({}, {});
+        require(p.hook.active && length(p.hook.anchor - first - Vec3{0, 0, 2}) < .001F,
+                "grapple did not follow moving Titan");
+        target.player.hullYaw += std::numbers::pi_v<float>;
+        game.grapple({}, {});
+        require(p.hook.active && p.hook.anchor.x > target.player.feet.x,
+                "grapple did not turn with Titan");
+        target.player.armor = 0;
+        game.grapple({}, {});
+        require(!p.hook.active && p.hook.charges() == 1, "destroyed Titan held grapple");
+    }
+    std::cout << "PASS friendly and enemy Titan grapple, translation, rotation and destruction\n";
+    for (int actor : {2, 3}) {
+        deploy(Chassis::pilot);
+        game.spawn_actor(actor, Chassis::medium, lane(-24));
+        auto &carrier = game.squad_.at(actor).player;
+        for (int i = 0; i < 100 && !p.hook.riding; ++i) {
+            ++game.tick_;
+            game.advance_player({.grapple = i == 0});
+        }
+        require(p.hook.riding && !p.hook.active && p.hook.charges() == 1 &&
+                    p.feet.y > carrier.feet.y + 5.F,
+                "grapple did not carry pilot onto Titan");
+        const auto before = p.feet;
+        carrier.feet.z += .15F;
+        carrier.velocity.z = 9.F;
+        const float aimBefore = p.yaw;
+        ++game.tick_;
+        game.advance_player({.yawDelta = .3F});
+        require(p.hook.riding && length(p.feet - before - Vec3{0, 0, .15F}) < .001F &&
+                    p.yaw != aimBefore,
+                "Titan rider lost movement or free aim");
+        const int ammo = p.ammo;
+        game.perform_attacks({.fire = true});
+        require(p.hook.riding && p.ammo == ammo - 1, "rider could not fire");
+        if (actor == 2) {
+            ++game.tick_;
+            game.advance_player({.jump = true});
+            require(!p.hook.riding && p.velocity.y > 4.F && p.velocity.z > 4.F,
+                    "Titan jump lost inherited movement");
+        } else {
+            carrier.armor = 0;
+            ++game.tick_;
+            game.advance_player({});
+            require(!p.hook.riding && p.velocity.y < 0, "rider held by destroyed Titan");
+        }
+    }
+    std::cout << "PASS grapple mount, ride, aim, fire, jump and loss of carrier\n";
+    {
+        deploy(Chassis::pilot);
+        game.spawn_actor(2, Chassis::light, lane(-24));
+        const auto &carrier = game.squad_.at(2);
+        const auto roof = carrier.player.feet + Vec3{0, frame(Chassis::light).height, 0};
+        require(!game.land_on_titan(roof - Vec3{0, 1, 0}, roof + Vec3{0, 1, 0}) &&
+                    !game.land_on_titan(roof + Vec3{3, 1, 0}, roof + Vec3{3, -1, 0}) &&
+                    !game.land_on_titan(lane(-24, 1), lane(-24)),
+                "passing beside or rising through Titan mounted the pilot");
+        p.feet = roof + Vec3{0, .5F, 0};
+        require(game.motor_->teleport(p.feet), "pilot above Titan");
+        for (int k = 0; k < 40 && !p.hook.riding; ++k) {
+            ++game.tick_;
+            game.advance_player({});
+        }
+        require(p.hook.riding && p.hook.titan == carrier.entity && p.hook.charges() == 2,
+                "landing on Titan should mount without a charge");
+        game.spawn_actor(3, Chassis::pilot, lane(-16));
+        auto &second = game.squad_.at(3);
+        game.exchange(second);
+        require(!game.begin_ride(carrier.entity), "two pilots occupied one Titan");
+        game.exchange(second);
+        const auto safe = game.motor_->position();
+        const birch::MotorMovementGuard blocked{nullptr, [](void *, Vec3, Vec3, float) {
+                                                   return false;
+                                               }};
+        require(!game.ride_titan({}, blocked) && !p.hook.riding &&
+                    length(game.motor_->position() - safe) < .001F,
+                "blocked ride crossed movement boundary");
+        require(game.begin_ride(carrier.entity), "empty Titan could not be remounted");
+        ++game.tick_;
+        game.advance_player({});
+        require(p.hook.riding, "second mount");
+        game.spawn_actor(2, Chassis::light, lane(-24));
+        ++game.tick_;
+        game.advance_player({});
+        require(!p.hook.riding && !p.hook.climbing, "rider transferred to replacement Titan");
+    }
+    std::cout << "PASS Titan roof landing, side misses and replacement\n";
     // Depleting the last few HP must not cancel a running kit or report
     // the new reserve health as healing on the attacker's HUD.
     for (auto type : {Chassis::ares, Chassis::ion}) {
@@ -534,6 +630,12 @@ void check_titan_kits() {
     Arena range(Arena::Layout::range);
     Game practice(range);
     durability(Chassis::ares, 2500, 1500);
+    game.fire(1);
+    require(game.projectiles_.size() == 1 && game.projectiles_.front().effect == ShotKind::impactEmp &&
+                game.projectiles_.front().radius == 16.F && game.projectiles_.front().damage == 1000.F &&
+                std::abs(length(game.projectiles_.front().velocity - Vec3{0, 10.F, 0}) - 116.F) < .01F &&
+                p.cooldown[1] == 900, "Ares impact grenade range, drain or recharge");
+    deploy(Chassis::ares);
     for (int i = 1; i < AresKit::spoolTicks; ++i)
         tick({.fire = true});
     require(p.ammo == 400 && game.tracers_.empty() && !game.sounds_.primary && !p.muzzleFlash,

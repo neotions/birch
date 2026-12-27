@@ -23,7 +23,7 @@ import (
 )
 
 // Match dominationProtocol in games/bittitan/basin.cpp.
-const dominationProtocol = 0x42546b
+const dominationProtocol = 0x42546f
 
 func TestTwoRoomsShareTLS(t *testing.T) {
 	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")
@@ -322,15 +322,16 @@ func TestBitTitanNativeMatchDisconnect(t *testing.T) {
 		t.Fatal("bad private snapshot length")
 	}
 	// Olympus has no drone overflow and the four transport slots are idle.
-	if len(snap) < private+6 {
+	const heroBytes = 6 + 8 + 16 + 78 // timers, pilot masks, burns and viewer-specific scans
+	if len(snap) < private+6+heroBytes {
 		t.Fatal("missing transport slots")
 	}
-	own := snap[private+6:]
+	own := snap[private+6+heroBytes:]
 	// Skip the variable-length fields and projectiles, then the input acknowledgement.
 	if len(own) < 4 {
 		t.Fatal("missing fields")
 	}
-	shots := 4 + 14*int(le.Uint32(own))
+	shots := 4 + 13*int(le.Uint32(own))
 	if shots+4 > len(own) {
 		t.Fatal("missing projectile count")
 	}

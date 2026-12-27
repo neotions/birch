@@ -1014,9 +1014,9 @@ struct Renderer::Impl {
     }
     void filter_pass(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, SDL_GPUTexture *source,
                      SDL_GPUGraphicsPipeline *pipeline, std::array<float, 4> settings, bool load,
-                     SDL_GPUTexture *depthSource = nullptr,
-                     SDL_GPUSampler *depthSampler = nullptr,
-                     std::span<const DrawList::BlurRegion> regions = {}) {
+                     SDL_GPUTexture *depthSource = nullptr, SDL_GPUSampler *depthSampler = nullptr,
+                     std::span<const DrawList::BlurRegion> regions = {},
+                     const SDL_GPUViewport *viewport = nullptr) {
         SDL_GPUColorTargetInfo info{};
         info.texture = target;
         // A full overwrite can discard old pixels. Compositing needs them
@@ -1027,6 +1027,8 @@ struct Renderer::Impl {
         if (!pass)
             fail("graphics filter pass");
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        if (viewport)
+            SDL_SetGPUViewport(pass, viewport);
         const SDL_GPUTextureSamplerBinding bindings[]{{source, fontSampler},
                                                       {depthSource, depthSampler}};
         SDL_BindGPUFragmentSamplers(pass, 0, bindings, depthSource ? 2U : 1U);
@@ -1052,11 +1054,17 @@ struct Renderer::Impl {
                 if (!(region.w > 0 && region.h > 0 && region.radius >= 0) ||
                     !std::isfinite(region.x + region.y + region.w + region.h + region.radius))
                     continue;
+                if (region.fadeRight) {
+                    const std::array<float, 4> fade{6, 1, region.x, region.w};
+                    SDL_PushGPUFragmentUniformData(cmd, 0, fade.data(), sizeof(fade));
+                }
                 const float r = std::min({region.radius, region.w * .5F, region.h * .5F});
                 const float bottom = region.y + region.h;
                 band(region.y, region.y + r * .5F, r);
                 band(region.y + r * .5F, bottom - r * .5F, r * .15F);
                 band(bottom - r * .5F, bottom, r);
+                if (region.fadeRight)
+                    SDL_PushGPUFragmentUniformData(cmd, 0, settings.data(), sizeof(settings));
             }
         }
         SDL_EndGPURenderPass(pass);
@@ -1921,8 +1929,10 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     // Resolve the requested effects against this frame's actual targets.
     // Only the local profile changes on failure. The caller can compare
     // graphicsStatus.active with the original request in camera.graphics.
-    const bool hasBackdrop =
-        ui.backdrop && ui.backdrop <= i.backdrops.size() && i.backdrops[ui.backdrop - 1].texture;
+    const auto has_image = [&](unsigned slot) {
+        return slot && slot <= i.backdrops.size() && i.backdrops[slot - 1].texture;
+    };
+    const bool hasBackdrop = has_image(ui.backdrop);
     if (hasBackdrop)
         profile = {};
     const auto needsDepth = [&] {
@@ -1938,9 +1948,11 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.depthSizeFailed = {};
     }
     bool blurUi = !ui.blurRegions.empty() && !ui.vertices.empty();
-    if (blurUi || profile.bloom > 0.F || profile.softBlend > 0.F || profile.distanceBlur > 0.F) {
+    bool blendBackdrop = hasBackdrop && !ui.backdropLayers.empty();
+    if (blurUi || blendBackdrop || profile.bloom > 0.F || profile.softBlend > 0.F ||
+        profile.distanceBlur > 0.F) {
         if (!i.graphicsStatus.filtersSupported || !i.prepare_filters(sw, sh)) {
-            blurUi = false;
+            blurUi = blendBackdrop = false;
             profile.bloom = profile.softBlend = profile.distanceBlur = 0.F;
             i.graphicsStatus.failure = "Color filter resources unavailable";
         }
@@ -2331,20 +2343,22 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
                       {4, profile.outlines, 0, camera.far_distance}, true,
                       i.sceneDepth->map.texture.get(), i.sceneDepth->nearest.get());
     }
+    const auto image_crop = [&](unsigned slot, Uint32 w, Uint32 h) {
+        const auto &bg = i.backdrops[slot - 1];
+        SDL_GPUBlitRegion crop{};
+        crop.texture = bg.texture;
+        crop.w = Uint32(std::clamp<Uint64>(Uint64(bg.h) * w / h, 1, bg.w));
+        crop.h = Uint32(std::clamp<Uint64>(Uint64(bg.w) * h / w, 1, bg.h));
+        crop.x = (bg.w - crop.w) / 2;
+        crop.y = (bg.h - crop.h) / 2;
+        return crop;
+    };
     const auto blit_image = [&](unsigned slot, Uint32 x, Uint32 y, Uint32 w, Uint32 h,
                                 SDL_GPULoadOp load) {
-        if (!slot || slot > i.backdrops.size() || !w || !h || x >= sw || y >= sh || w > sw - x ||
-            h > sh - y)
-            return;
-        const auto &bg = i.backdrops[slot - 1];
-        if (!bg.texture)
+        if (!has_image(slot) || !w || !h || x >= sw || y >= sh || w > sw - x || h > sh - y)
             return;
         SDL_GPUBlitInfo b{};
-        b.source.texture = bg.texture;
-        b.source.w = Uint32(std::clamp<Uint64>(Uint64(bg.h) * w / h, 1, bg.w));
-        b.source.h = Uint32(std::clamp<Uint64>(Uint64(bg.w) * h / w, 1, bg.h));
-        b.source.x = (bg.w - b.source.w) / 2;
-        b.source.y = (bg.h - b.source.h) / 2;
+        b.source = image_crop(slot, w, h);
         b.destination.texture = i.color;
         b.destination.x = x;
         b.destination.y = y;
@@ -2356,8 +2370,33 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     };
     if (hasBackdrop)
         blit_image(ui.backdrop, 0, 0, sw, sh, SDL_GPU_LOADOP_DONT_CARE);
+    if (blendBackdrop) {
+        for (const auto &layer : ui.backdropLayers) {
+            if (!has_image(layer.slot) || !(layer.opacity > 0.F))
+                continue;
+            // Map the same source crop as the opaque blit onto the drawable.
+            // This keeps both images aligned without a full-size scratch texture.
+            const auto &bg = i.backdrops[layer.slot - 1];
+            const auto crop = image_crop(layer.slot, sw, sh);
+            const float sx = float(sw) / crop.w, sy = float(sh) / crop.h;
+            const SDL_GPUViewport viewport{
+                -float(crop.x) * sx, -float(crop.y) * sy, bg.w * sx, bg.h * sy, 0, 1};
+            i.filter_pass(cmd, i.color, bg.texture, i.filters->soft.get(),
+                          {2, std::min(layer.opacity, 1.F), 0, 0}, true, nullptr, nullptr, {},
+                          &viewport);
+        }
+    }
     if (blurUi) {
         i.run_filter(cmd, false);
+        // Broaden the kernel for fading backdrops without softening ordinary HUD cards.
+        // Reuse the two filter targets so the wider blur needs no extra textures.
+        if (hasBackdrop && std::ranges::any_of(ui.blurRegions, &DrawList::BlurRegion::fadeRight)) {
+            auto *half = i.filters->half.get();
+            auto *quarter = i.filters->quarter.get();
+            auto *replace = i.filters->replace.get();
+            i.filter_pass(cmd, quarter, half, replace, {1, 2.5F, 0, 0}, false);
+            i.filter_pass(cmd, half, quarter, replace, {1, 2.F, 0, 0}, false);
+        }
         i.filter_pass(cmd, i.color, i.filters->half.get(), i.filters->soft.get(),
                       {2, 1, 0, 0}, true, nullptr, nullptr, ui.blurRegions);
     }

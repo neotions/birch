@@ -24,6 +24,8 @@ constexpr Color ember{1.F, .28F, .07F, 1.F};
 constexpr Color acid{.55F, 1.F, .16F, 1.F};
 constexpr float reach = 140.F;
 constexpr float launchGravity = 29.F;
+// Scale launch and drop together so the arc doubles at each fuse tick, even on high throws.
+constexpr float grenadeRangeScale = 2.F;
 constexpr unsigned fieldContact = 0xEDE;
 float gravity_scale(const Arena &arena, Vec3 feet) {
     if (arena.olympus())
@@ -208,7 +210,7 @@ constexpr std::array<Frame, deploymentCount> frames{{
      180,
      1,
      {{{"Minigun", ray, gold, 1, 500.F / 60.F, 0, WeaponId::minigun},
-       {"EMP Impact Grenade", impactEmp, ice, 900, 500, 8, WeaponId::emp},
+       {"EMP Impact Grenade", impactEmp, ice, 900, 1000, 16, WeaponId::emp},
        {"Lockdown", lockdown, gold, 0, 0, 0},
        {"Shield Overcharge", shieldOvercharge, ice, 1800, 0, 0}}},
      1500,
@@ -352,6 +354,7 @@ std::string_view weapon_name(WeaponId id) {
         "XM64 Compact",
         "Model 2097",
         "F-303B",
+        stickyGrenade.name,
     };
     const auto index = static_cast<size_t>(id);
     return index < names.size() ? names[index] : std::string_view{};
@@ -557,6 +560,30 @@ float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) n
     return baseDamage;
 }
 
+LookAngles::LookAngles(const Player &p)
+    : yaw(p.yaw), pitch(p.pitch), drift(p.aimDrift), kick(p.aimKick) {}
+
+void LookAngles::turn_pilot(float yawDelta, float pitchDelta, bool openAirspace) {
+    // Spend opposing input on visible recoil first. Only excess travel moves the
+    // resting angle, so recovery cannot repeat a correction the player already made.
+    const auto compensate = [](float delta, float &offset) {
+        const float used = std::clamp(-delta, std::min(0.F, offset), std::max(0.F, offset));
+        offset -= used;
+        return delta + used;
+    };
+    yaw = flight::wrap(yaw + compensate(-yawDelta, drift));
+    pitch = flight::ground_pitch(pitch, compensate(pitchDelta, kick), openAirspace);
+    // A kick near the upper stop must never carry the camera past vertical.
+    kick = std::min(kick, flight::ground_pitch_limit(openAirspace) - pitch);
+}
+
+void LookAngles::apply(Player &p) const {
+    p.yaw = yaw;
+    p.pitch = pitch;
+    p.aimDrift = drift;
+    p.aimKick = kick;
+}
+
 float Player::recoil_retention() const {
     if (chassis == Chassis::pilot)
         return infantry_gun().recoil.retention;
@@ -588,10 +615,24 @@ void Game::set_arena(Arena &next) {
     squad_.clear();
     passengers_ = {};
     coopPilots_.clear();
+    shift_ = {};
     arena_ = &next;
 }
 
+void Game::start_second_shift() {
+    if (arena_->layout() != Arena::Layout::olympus)
+        return;
+    shift_.ticks = 0;
+    restart(Chassis::pilot);
+}
+
 void Game::restart(Chassis chassis) {
+    doubles_.clear();
+    abilities_ = {};
+    scans_ = {};
+    revealedUntil_.fill(0);
+    if (shift_.ticks >= 0)
+        shift_ = SecondShift{0};
     if (arena_->olympus()) {
         match_.flags = {};
         match_.map = DominationMatch::Map::olympus;
@@ -604,7 +645,8 @@ void Game::restart(Chassis chassis) {
     }
     if (gauntlet_ || arena_->olympus())
         chassis = Chassis::pilot;
-    const Vec3 spawn = arena_->olympus() ? Arena::olympus_spawn()
+    const Vec3 spawn = shift_.ticks >= 0 ? SecondShift::landing
+                       : arena_->olympus() ? Arena::olympus_spawn()
                        : gauntlet_ ? course::spawn
                        : firing_range()
                            ? (chassis == Chassis::pilot ? campus::arrival : campus::pad)
@@ -724,6 +766,10 @@ void Game::reset_player(Chassis chassis, Vec3 spawn) {
     if (arena_->olympus() && !domination()) {
         player_.yaw = player_.hullYaw = Arena::olympusYaw;
         player_.pitch = Arena::olympusPitch;
+        if (shift_.ticks >= 0) {
+            player_.yaw = player_.hullYaw = std::numbers::pi_v<float> * .5F;
+            player_.pitch = 0;
+        }
     }
     for (int i = 0; i < pilotSlots; ++i)
         player_.clips[i] = pilot_gun(i).magazine;
@@ -788,18 +834,20 @@ void Game::spawn_unit(Unit unit, Vec3 position, int delay) {
     defenders_.push_back(d);
 }
 birch::CameraView Game::camera(const Input &pending) const {
+    if (campaign_shot())
+        return shift_.camera(viewFov);
     const auto &spec = frame(player_.chassis);
-    flight::LookAngles aim{player_.yaw, player_.pitch};
+    LookAngles aim(player_);
     // Preview only the input that has not yet been consumed by the fixed step.
-    if ((basin() || arena_->olympus() || is_aircraft(player_.chassis)) && player_.armor > 0 &&
-        (pending.yawDelta != 0 || pending.pitchDelta != 0))
+    if ((player_.chassis == Chassis::pilot || basin() || arena_->olympus() ||
+         is_aircraft(player_.chassis)) &&
+        player_.armor > 0 && (pending.yawDelta != 0 || pending.pitchDelta != 0))
         aim = flight::predict_look(player_, pending.yawDelta, pending.pitchDelta,
-                                   !basin() || pending.freeLook);
-    const float sightPitch =
-        player_.orbit
-            ? std::clamp(aim.pitch + player_.aimKick, flight::orbitPitchMin, flight::orbitPitchMax)
-            : aim.pitch + player_.aimKick;
-    const Vec3 forward = look(aim.yaw + player_.aimDrift, sightPitch);
+                                   !basin() || pending.freeLook, open_airspace());
+    const float sightPitch = player_.orbit ? std::clamp(aim.pitch + aim.kick, flight::orbitPitchMin,
+                                                        flight::orbitPitchMax)
+                                           : aim.pitch + aim.kick;
+    const Vec3 forward = look(aim.yaw + aim.drift, sightPitch);
     if (player_.armor <= 0 && player_.killCamTicks > 0 && !player_.wreckTicks) {
         // Keep the eye at the victim so roofs still occlude the flyover.
         const auto pivot = raised(player_.feet, spec.height * .47F);
@@ -1482,11 +1530,11 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
         return;
     if (weapon.kind == impactEmp)
         return emp_impact(point, weapon, direct);
-    const bool damagesTitans =
-        weapon.kind != frag && can_damage_titan(player_.chassis, weapon.kind);
+    const bool fragBlast = weapon.kind == frag || weapon.kind == sticky;
+    const bool damagesTitans = !fragBlast && can_damage_titan(player_.chassis, weapon.kind);
     const float radial = blast_damage(weapon);
     const auto splashDamage = [&](float distance) {
-        const float falloff = weapon.kind == frag ? 1.F : .45F;
+        const float falloff = fragBlast ? 1.F : .45F;
         return radial * (1.F - falloff * distance / weapon.radius);
     };
     if (weapon.radius > 0)
@@ -1561,7 +1609,7 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
             hit_player(slot, splashDamage(distance), weapon.kind, false, 0, incoming, weapon.id);
     }
     for (Drone &d : drones_) {
-        if (d.health <= 0 || weapon.kind == frag)
+        if (d.health <= 0 || fragBlast)
             continue;
         if (direct == d.id && (weapon.kind == rocket || weapon.kind == seeker))
             damage(d, d.health);
@@ -1623,12 +1671,13 @@ bool Game::smoke_obscures(Vec3 eye, Vec3 delta) const {
             continue;
         const int age = tick_ - field.start;
         const float scale = std::clamp(std::min(age / 60.F, (smokeDuration - age) / 90.F), 0.F, 1.F);
-        auto center = raised(field.point, 1.6F * scale) - eye;
+        const float radius = smokeGrenade.radius * scale;
+        auto center = raised(field.point, .32F * radius) - eye;
         auto path = delta;
         path.y *= 1.6F;
         center.y *= 1.6F;
         const float t = std::clamp(dot(center, path) / lengthSquared(path), 0.F, 1.F);
-        if (lengthSquared(center - path * t) < 25.F * scale * scale)
+        if (lengthSquared(center - path * t) < radius * radius)
             return true;
     }
     return false;
@@ -1691,6 +1740,8 @@ void Game::fire(unsigned slot) {
     if (pilotGun)
         weapon.cooldownTicks = pilotGun->cooldown_after(player_.ammo - 1);
     if (weapon.id == WeaponId::minigun && !player_.minigun_ready())
+        return;
+    if (player_.jamUntil > tick_ && (weapon.kind == scan || weapon.kind == cloak))
         return;
     if (weapon.name.empty() || (weapon.kind == seeker && player_.lockTicks < Player::lockTime))
         return;
@@ -1840,7 +1891,7 @@ void Game::fire(unsigned slot) {
         projectiles_.push_back({id,
                                 ProjectileKind::heavyRound,
                                 start,
-                                axis * 58.F + Vec3{0, 5.F, 0},
+                                (axis * 58.F + Vec3{0, 5.F, 0}) * grenadeRangeScale,
                                 weapon.color,
                                 weapon.damage,
                                 weapon.radius,
@@ -2376,24 +2427,24 @@ void Game::update_defenders() {
     }
 }
 void Game::throw_grenade(int slot, bool drop) {
+    const auto &weapon = grenades.at(slot);
     const bool smokeRound = slot == Loadout::smokeSlot;
-    const bool pulse = slot == Loadout::empSlot;
     if (smokeRound && effects_.size() + fieldReservations_ >= FieldEffect::capacity)
         return;
     const auto view = camera();
     const auto start = drop ? raised(player_.feet, .85F) : view.eye;
     const auto aim = normalized(view.target - view.eye);
     const auto velocity = drop ? Vec3{0, -1, 0}
-                               : normalized(aim + Vec3{0, .15F, 0}) * 32.F +
+                               : normalized(aim + Vec3{0, .15F, 0}) * (32.F * grenadeRangeScale) +
                                      horizontal(motor_->velocity()) * .35F;
     // EMP has a cleanup timeout only. A missed throw expires without a pulse.
-    const int remaining = pulse ? 600 : smokeRound ? smokeFuseTicks : std::exchange(player_.fragFuse, 0);
-    const auto &weapon = pulse ? empGrenade : pilotGrenade;
-    projectiles_.push_back({entities_.spawn({start}), ProjectileKind::heavyRound, start,
-                            velocity, smokeRound ? Color{.65F, .86F, .94F} : weapon.color,
-                            smokeRound || pulse ? 0.F : weapon.damage,
-                            smokeRound ? 0.F : weapon.radius, .22F, remaining, pilot_, {},
-                            smokeRound ? smoke : weapon.kind, smokeRound ? WeaponId::none : weapon.id});
+    const int remaining = weapon.kind == pilotEmp ? 600
+                          : smokeRound            ? smokeFuseTicks
+                          : weapon.kind == sticky ? stickyFuseTicks
+                                                  : std::exchange(player_.fragFuse, 0);
+    projectiles_.push_back({entities_.spawn({start}), ProjectileKind::heavyRound, start, velocity,
+                            weapon.color, weapon.damage, weapon.radius, .22F, remaining, pilot_, {},
+                            weapon.kind, weapon.id});
     if (smokeRound) {
         projectiles_.back().pendingField = field_source(FieldKind::smoke, start);
         ++fieldReservations_;
@@ -2403,9 +2454,15 @@ void Game::throw_grenade(int slot, bool drop) {
 }
 
 void Game::advance_grenade(Projectile &p) {
-    // Resting grenades keep their fuse without repeatedly sweeping the same floor.
-    if (p.effect == pilotEmp || lengthSquared(p.velocity) > 0) {
-        p.velocity.y -= 22.F * stepSeconds;
+    // Keep the last contact point if the target despawns. Never follow a reused slot.
+    if (p.effect == sticky && p.target.generation) {
+        if (const auto *target = entities_.get(p.target)) {
+            p.position = target->position + p.stickyOffset;
+            entities_.setPosition(p.id, p.position);
+        } else
+            p.target = {};
+    } else if (p.effect == pilotEmp || lengthSquared(p.velocity) > 0) {
+        p.velocity.y -= 22.F * grenadeRangeScale * stepSeconds;
         const auto travel = p.velocity * stepSeconds;
         const auto hit = trace(p.position, p.position + travel, false, p.size * .5F, p.source);
         p.position += travel * hit.fraction;
@@ -2434,10 +2491,19 @@ void Game::advance_grenade(Projectile &p) {
         if (hit.status != birch::HitStatus::clear) {
             const auto normal = hit.voxel ? hit.voxel->normal : -normalized(p.velocity);
             p.position += normal * .006F;
-            const auto inward = normal * dot(p.velocity, normal);
-            p.velocity = (p.velocity - inward) * .52F - inward * .35F;
-            if (normal.y > .7F && lengthSquared(p.velocity) < 1.F)
+            if (p.effect == sticky) {
                 p.velocity = {};
+                if (hit.entity)
+                    if (const auto *target = entities_.get(*hit.entity)) {
+                        p.target = *hit.entity;
+                        p.stickyOffset = p.position - target->position;
+                    }
+            } else {
+                const auto inward = normal * dot(p.velocity, normal);
+                p.velocity = (p.velocity - inward) * .52F - inward * .35F;
+                if (normal.y > .7F && lengthSquared(p.velocity) < 1.F)
+                    p.velocity = {};
+            }
         }
         entities_.setPosition(p.id, p.position);
     }
@@ -2453,7 +2519,7 @@ void Game::advance_grenade(Projectile &p) {
         return;
     }
     const auto detonate = [&] {
-        splash(p.position, pilotGrenade);
+        splash(p.position, p.effect == sticky ? stickyGrenade : pilotGrenade);
         if (player_.chassis != Chassis::pilot || player_.armor <= 0)
             return;
         const auto delta = raised(player_.feet, motor_->height() * .5F) - p.position;
@@ -2485,7 +2551,7 @@ void Game::update_projectiles() {
         }
     constexpr float flareRadius = 12.F;
     for (Projectile &p : projectiles_) {
-        if (p.effect == frag || p.effect == smoke || p.effect == pilotEmp) {
+        if (p.effect == frag || p.effect == sticky || p.effect == smoke || p.effect == pilotEmp) {
             advance_grenade(p);
             continue;
         }
@@ -2514,7 +2580,7 @@ void Game::update_projectiles() {
         if (p.target.generation)
             guide(p);
         if (p.effect == napalm || p.effect == impactEmp)
-            p.velocity.y -= launchGravity * stepSeconds;
+            p.velocity.y -= launchGravity * stepSeconds * (p.effect == impactEmp ? grenadeRangeScale : 1.F);
         const Vec3 end = p.position + p.velocity * stepSeconds;
         const bool hostile =
             p.kind == ProjectileKind::pulse || p.kind == ProjectileKind::hostileShell;
@@ -2902,6 +2968,35 @@ void Game::fly(const Input &input) {
 float Game::body_height() const {
     return motor_ ? motor_->height() : frame(player_.chassis).height;
 }
+std::optional<Game::GrapplePose> Game::grapple_pose(birch::EntityHandle target) const {
+    if (!entities_.alive(target))
+        return {};
+    for (const auto &[actor, slot] : squad_) {
+        const auto &p = slot.player;
+        if (slot.entity == target && p.armor > 0 && p.chassis != Chassis::pilot &&
+            !is_aircraft(p.chassis))
+            return GrapplePose{p.feet, p.hullYaw, frame(p.chassis).height,
+                               frame(p.chassis).radius, p.velocity};
+    }
+    for (const auto &d : defenders_)
+        if (d.id == target && d.health > 0 && d.unit != Unit::rifleman)
+            return GrapplePose{d.feet, d.yaw, d.height, d.radius, d.velocity};
+    return {};
+}
+
+void Game::follow_titan(Hook &hook) const {
+    if (!hook.active || !hook.titan.generation)
+        return;
+    const auto pose = grapple_pose(hook.titan);
+    if (!pose) {
+        hook.active = 0;
+        return;
+    }
+    const auto local = hook.localAnchor;
+    hook.anchor = raised(pose->feet, local.y) + screen_right(pose->yaw) * local.x +
+                  look(pose->yaw) * local.z;
+}
+
 // The winch only pulls along the line. Keep sideways momentum for swings,
 // allow the pilot to pump a turn, and carry speed through a manual release.
 void Game::grapple(const Input &in, Vec3 steering) {
@@ -2914,27 +3009,48 @@ void Game::grapple(const Input &in, Vec3 steering) {
     }
     if (!hook.active && in.grapple && hook.charges()) {
         const auto view = camera();
-        const auto hit =
-            arena_->physics().raycast(view.eye, normalized(view.target - view.eye) * 46.F);
-        if (!hit)
-            return;
-        const auto anchor = hit->position + hit->normal * .08F;
+        const auto ray = normalized(view.target - view.eye) * 46.F;
+        const auto hit = trace(view.eye, view.eye + ray, false, 0, pilot_);
+        const auto pose = hit.entity ? grapple_pose(*hit.entity) : std::nullopt;
+        Vec3 anchor;
+        if (pose) {
+            anchor = hit.point;
+        } else {
+            // Preserve terrain grapples past non-grappleable actors.
+            const auto surface = arena_->physics().raycast(view.eye, ray);
+            if (!surface)
+                return;
+            anchor = surface->position + surface->normal * .08F;
+        }
         const auto delta = anchor - chest;
         if (lengthSquared(delta) < 3.F * 3.F || lengthSquared(delta) > 46.F * 46.F ||
             arena_->physics().raycast(chest, delta))
             return;
         hook.latch(anchor, length(delta), tick_);
+        if (pose) {
+            hook.titan = *hit.entity;
+            const auto offset = anchor - pose->feet;
+            hook.localAnchor = {dot(offset, screen_right(pose->yaw)), offset.y,
+                                dot(offset, look(pose->yaw))};
+        }
         burst(anchor, ice, .31F);
         if (motor_->grounded())
             motor_->add_impulse({0, 5.6F, 0});
     }
+    follow_titan(hook);
     if (!hook.active)
         return;
     const Vec3 delta = hook.anchor - chest;
     const float distance = length(delta);
-    if (--hook.active == 0 || distance < 2.3F || distance > 49.F ||
+    if (--hook.active == 0 || distance > 49.F ||
         arena_->physics().raycast(chest, delta)) {
         hook.active = 0;
+        return;
+    }
+    if (distance < 2.3F) {
+        hook.active = 0;
+        if (hook.titan.generation)
+            begin_ride(hook.titan);
         return;
     }
     const Vec3 line = delta / distance, v = motor_->velocity();
@@ -2951,17 +3067,115 @@ void Game::grapple(const Input &in, Vec3 steering) {
         next = normalized(next) * 27.F;
     apply_impulse(*motor_, next - v);
 }
+bool Game::begin_ride(birch::EntityHandle titan) {
+    if (player_.ridingLift || DominationMatch::grunt(player_.actor))
+        return false;
+    for (const auto &[id, slot] : squad_) {
+        const auto &other = slot.player;
+        if (other.armor > 0 && other.hook.titan == titan &&
+            (other.hook.climbing || other.hook.riding))
+            return false;
+    }
+    player_.hook.titan = titan;
+    player_.hook.climbing = true;
+    player_.hook.active = 0;
+    return true;
+}
+
+bool Game::land_on_titan(Vec3 from, Vec3 to) {
+    if (to.y >= from.y)
+        return false;
+    // Only a downward crossing of the roof counts. Test the pilot's position
+    // at contact so a fast diagonal swing cannot catch the side of a walker.
+    const auto crosses = [&](Vec3 feet, float height, float radius) {
+        const float roof = feet.y + height;
+        if (from.y < roof || to.y > roof)
+            return false;
+        const Vec3 contact = from + (to - from) * ((from.y - roof) / (from.y - to.y));
+        return lengthSquared(horizontal(contact - feet)) <= radius * radius;
+    };
+    for (const auto &[id, slot] : squad_) {
+        const auto &p = slot.player;
+        if (p.armor <= 0 || p.chassis == Chassis::pilot || is_aircraft(p.chassis))
+            continue;
+        const auto &spec = frame(p.chassis);
+        if (crosses(p.feet, spec.height, spec.radius) && begin_ride(slot.entity))
+            return true;
+    }
+    for (const auto &d : defenders_)
+        if (d.health > 0 && d.unit != Unit::rifleman && crosses(d.feet, d.height, d.radius) &&
+            begin_ride(d.id))
+            return true;
+    return false;
+}
+
+bool Game::ride_titan(const Input &input, birch::MotorMovementGuard limits) {
+    auto &p = player_;
+    auto &hook = p.hook;
+    const auto pose = grapple_pose(hook.titan);
+    const auto detach = [&] {
+        hook.riding = hook.climbing = false;
+        hook.titan = {};
+        p.traversal.momentum = true;
+    };
+    if (!pose || input.jump || input.grapple) {
+        detach();
+        if (input.jump) {
+            const Vec3 launch = look(p.yaw) * 5.F + Vec3{0, 8.F, 0};
+            apply_impulse(*motor_, launch);
+        }
+        return false;
+    }
+    // Sweep the pilot up the hull instead of snapping the camera through cover.
+    const Vec3 seat =
+        raised(pose->feet, pose->height * .96F) - look(pose->yaw) * (pose->radius * .66F);
+    Vec3 delta = seat - motor_->position();
+    // Stay outside the torso until the pilot clears the shoulders.
+    const bool ascending = hook.climbing && delta.y > .45F;
+    if (ascending) {
+        const auto radial = horizontal(motor_->position() - pose->feet);
+        const auto away = lengthSquared(radial) > .001F ? normalized(radial) : look(pose->yaw);
+        delta = raised(pose->feet, pose->height) + away * (pose->radius + .45F) -
+                motor_->position();
+    }
+    constexpr float climb = 24.F * stepSeconds;
+    const bool reached = !ascending && lengthSquared(delta) <= climb * climb;
+    const auto next =
+        hook.climbing && !reached ? motor_->position() + normalized(delta) * climb : seat;
+    const float maxGap = hook.climbing ? 12.F : 3.F;
+    if (lengthSquared(delta) > maxGap * maxGap ||
+        !limits.allows(limits.context, motor_->position(), next, frame(Chassis::pilot).radius) ||
+        !motor_->carry_to(next)) {
+        detach();
+        return false;
+    }
+    if (reached) {
+        hook.climbing = false;
+        hook.riding = true;
+    }
+    p.traversal = {};
+    p.jetTicks = 0;
+    apply_impulse(*motor_, pose->velocity);
+    return true;
+}
+
 void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard limits) {
     auto &motion = player_.traversal;
     auto &hook = player_.hook;
     const bool attachedBefore = hook.active != 0;
-    grapple(in, direction);
+    const bool mounted = hook.riding || hook.climbing;
+    if (mounted)
+        hook.cooldown = decay(hook.cooldown);
+    else
+        grapple(in, direction);
+    if ((hook.climbing || hook.riding) && ride_titan(in, limits))
+        return;
     const auto velocity = motor_->velocity();
     const auto flat = horizontal(velocity);
     const float speed = length(flat);
     const float base = frame(Chassis::pilot).speed;
     const bool grounded = motor_->grounded();
-    bool jump = in.jump;
+    bool jump = in.jump && !mounted;
     const bool requested = motion.request_slide(grounded, in.slide, in.slideHeld);
     const bool slide = requested || (grounded && motion.jumpBuffer > 0);
     const bool wasSliding = motor_->sliding();
@@ -3185,6 +3399,9 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
         {.direction = direction, .jump_pressed = jump, .sprint = sprint, .slide_pressed = slide,
          .crouch_held = crouch},
         stepSeconds, limits, medium);
+    if (!mounted && !grounded && !in.jump && !in.grapple &&
+        land_on_titan(player_.feet, motor_->position()) && ride_titan(in, limits))
+        return;
     motion.landed = !grounded && motor_->grounded();
     if (!motor_->grounded() && (wasSliding || (medium.catch_slide && jump)))
         motion.momentum = true;
@@ -3537,6 +3754,35 @@ void Game::move_player(const Input &input) {
 }
 void Game::step(const Input &input) {
     sounds_ = {};
+    if (campaign_shot()) {
+        auto &flight = shift_;
+        if (input.jump && flight.ticks < SecondShift::hit)
+            flight.ticks = SecondShift::hit - 1;
+        ++flight.ticks;
+        if (flight.ticks == SecondShift::launch)
+            sounds_.incoming = true;
+        if (flight.ticks == SecondShift::hit || flight.ticks == SecondShift::impact)
+            sounds_.blast = true;
+        if (flight.ticks >= SecondShift::bay && flight.ticks < SecondShift::plunge) {
+            if (input.interact && flight.boarded < 0) {
+                flight.boarded = flight.ticks;
+                sounds_.ability = true;
+            } else if (input.jump && flight.boarding() >= 1 && flight.jumped < 0) {
+                flight.jumped = flight.ticks;
+            }
+        }
+        if (flight.ticks == SecondShift::end) {
+            if (flight.jumped < 0) {
+                flight = SecondShift{SecondShift::hit};
+                sounds_.blast = true;
+            } else {
+                entities_.destroy(pilot_);
+                reset_player(Chassis::medium, SecondShift::landing);
+                sounds_.advance = true;
+            }
+        }
+        return;
+    }
     if (input.restart) {
         restart(player_.chassis);
         return;
@@ -3554,6 +3800,7 @@ void Game::step(const Input &input) {
     const Vec3 previousFeet = player_.feet;
     age_effects();
     if (firing_range()) {
+        step_heroes();
         if (input.interact && !rangeHeld_ && player_.chassis == Chassis::pilot)
             range_interact();
         rangeHeld_ = input.interact;
@@ -3570,7 +3817,7 @@ void Game::step(const Input &input) {
     }
     if (arena_->olympus() && player_.feet.y < -80.F) {
         entities_.destroy(pilot_);
-        reset_player(Chassis::pilot, Arena::olympus_spawn());
+        reset_player(Chassis::pilot, shift_.ticks < 0 ? Arena::olympus_spawn() : SecondShift::landing);
     }
     if (gauntlet_)
         time_course(previousFeet);
@@ -3608,10 +3855,18 @@ void Game::advance_player(const Input &input) {
     else if ((basin() || arena_->olympus()) && !DominationMatch::grunt(player_.actor)) {
         if (player_.shields.delay)
             --player_.shields.delay;
-        else if (player_.armor < maximum)
+        else if (player_.armor < maximum &&
+                 !(domination() && hero(player_.actor) == Hero::doc &&
+                   ability(player_.actor).activeUntil > tick_))
             repair_player(maximum / 600.F);
     }
     tick_abilities(player_);
+    const bool heroPilot = hero_mode() && player_.chassis == Chassis::pilot &&
+                           player_.actor <= DominationMatch::seats;
+    if (heroPilot)
+        use_hero(input);
+    const bool torch = heroPilot && hero(player_.actor) == Hero::pyro &&
+                       ability(player_.actor).activeUntil > tick_;
     if (player_.chassis != Chassis::pilot) {
         update_kit(input);
         if (player_.actionLockTick == tick_) {
@@ -3632,23 +3887,33 @@ void Game::advance_player(const Input &input) {
     if (input.weapon >= 0 && ((player_.chassis == Chassis::lynx && input.weapon < 2) ||
                               (player_.chassis == Chassis::goliath && input.weapon < 3)))
         player_.selected = input.weapon;
-    player_.yaw = flight::walker_yaw(player_, input.yawDelta);
-    player_.pitch = open_airspace() ? flight::look_pitch(player_, input.pitchDelta, input.freeLook)
-                                    : std::clamp(player_.pitch + input.pitchDelta, -1.35F, 1.35F);
     const bool onFoot = player_.chassis == Chassis::pilot;
+    if (onFoot) {
+        if (input.pilotLook)
+            input.pilotLook->apply(player_);
+        else
+            flight::predict_look(player_, input.yawDelta, input.pitchDelta, false, open_airspace())
+                .apply(player_);
+    } else {
+        player_.yaw = flight::walker_yaw(player_, input.yawDelta);
+        player_.pitch = open_airspace()
+                            ? flight::look_pitch(player_, input.pitchDelta, input.freeLook)
+                            : flight::ground_pitch(player_.pitch, input.pitchDelta, false);
+    }
     if (input.toggleCamera && is_aircraft(player_.chassis))
         player_.firstPerson = !player_.firstPerson;
-    player_.select_pilot_weapon(input.weapon);
-    player_.focus.retarget(input.focus &&
-                           (!onFoot || (!player_.throwTicks && !player_.reloadTicks &&
-                                        !player_.equipTicks)));
+    if (!torch)
+        player_.select_pilot_weapon(input.weapon);
+    player_.focus.retarget(!torch && input.focus && player_.can_focus());
     player_.focus.advance(stepSeconds);
     // Let the side sight settle before the impact even at 6x. The shot
     // has already left along the pre-kick view and never follows the sight.
-    const bool settling = player_.chassis == Chassis::goliath &&
-                          player_.colossusCooldown > Player::colossusCycle - 14;
-    player_.aimKick *= player_.recoil_retention();
-    player_.aimDrift *= settling ? .66F : .86F;
+    if (!onFoot) {
+        const bool settling = player_.chassis == Chassis::goliath &&
+                              player_.colossusCooldown > Player::colossusCycle - 14;
+        player_.aimKick *= player_.recoil_retention();
+        player_.aimDrift *= settling ? .66F : .86F;
+    }
     update_systems(input);
     if (player_.ares.deployed) {
         player_.velocity = {};
@@ -3660,14 +3925,15 @@ void Game::advance_player(const Input &input) {
     player_.damageFlash = decay(player_.damageFlash);
     if (player_.reloadTicks && --player_.reloadTicks == 0)
         player_.ammo = magazine();
-    if (input.reload)
+    if (input.reload && !torch)
         reload();
     player_.equipTicks = decay(player_.equipTicks);
     if (!basin())
         perform_attacks(input);
 }
 
-void Game::perform_attacks(const Input &input) {
+// Return whether an accepted attack should kick the sight this tick.
+bool Game::resolve_attacks(const Input &input) {
     if (player_.throwTicks) {
         // Pause at the cocked pose while cooking. The fuse runs through the forward swing.
         const bool hold = player_.throwTicks == throwReady && player_.fragFuse && input.grenadeHeld;
@@ -3682,17 +3948,17 @@ void Game::perform_attacks(const Input &input) {
             --player_.fragFuse;
         if (!player_.throwTicks)
             player_.throwSlot = Loadout::fragSlot;
-        return;
+        return false;
     }
     if (player_.actionLockTick == tick_ || player_.targeting ||
         (arena_->downtown() && player_.ridingLift &&
          city_layout::hq::at_station_lift(player_.feet.z)))
-        return;
+        return false;
     close_combat(input);
     if (player_.ion_core_active()) {
         if (player_.ion_laser_firing())
             fire_laser_core();
-        return;
+        return false;
     }
     const bool onFoot = player_.chassis == Chassis::pilot;
     if (open_airspace())
@@ -3702,7 +3968,7 @@ void Game::perform_attacks(const Input &input) {
     if (player_.chassis == Chassis::ion && player_.ion.vortex) {
         if (firePressed)
             release_vortex();
-        return;
+        return false;
     }
     const auto *gun = onFoot ? &player_.infantry_gun() : nullptr;
     if ((input.grenade || input.smoke) && onFoot && !gauntlet_ &&
@@ -3710,10 +3976,11 @@ void Game::perform_attacks(const Input &input) {
         player_.armor > 0 && !player_.meleePose) {
         const int slot = !input.grenade ? Loadout::smokeSlot
                          : domination() ? match_.roster.at(player_.actor).current.ordnance
-                         : input.empThrow ? Loadout::empSlot : Loadout::fragSlot;
+                                        : input.grenadeSlot;
         const bool smokeRound = slot == Loadout::smokeSlot;
         if (smokeRound && effects_.size() + fieldReservations_ >= FieldEffect::capacity)
-            return;
+            return false;
+        player_.cloakTicks = 0;
         player_.beamCharge = 0;
         player_.burstRemaining = 0;
         player_.queuedRailTick = -1;
@@ -3723,7 +3990,7 @@ void Game::perform_attacks(const Input &input) {
         player_.throwSlot = slot;
         if (slot == Loadout::fragSlot)
             player_.fragFuse = fragFuseTicks - 1;
-        return;
+        return false;
     }
     // Accept one slightly early click. The host still fires on the exact cycle,
     // and holding the trigger cannot repeat the shot or bank another click.
@@ -3766,8 +4033,28 @@ void Game::perform_attacks(const Input &input) {
         if (player_.chassis == Chassis::medium && input.ability[2])
             fire(3);
     }
-    if (sounds_.primary || (sounds_.ability && (input.ability[0] || player_.salvoTicks) &&
-                            player_.chassis != Chassis::goliath)) {
+    return sounds_.primary || (!onFoot && sounds_.ability && (input.ability[0] || player_.salvoTicks) &&
+                               player_.chassis != Chassis::goliath);
+}
+
+void Game::perform_attacks(const Input &input) {
+    // Launch through the view the pilot just aimed. Recover only the outstanding
+    // recoil, even on a rejected shot, then add the new impulse for the next view.
+    if (hero_mode() && player_.chassis == Chassis::pilot && player_.actor <= DominationMatch::seats &&
+        hero(player_.actor) == Hero::pyro && ability(player_.actor).activeUntil > tick_) {
+        if (input.fire)
+            fire_flame();
+        player_.triggerHeld = input.fire;
+        return;
+    }
+    const bool kicked = resolve_attacks(input);
+    const bool onFoot = player_.chassis == Chassis::pilot;
+    if (onFoot) {
+        player_.aimKick *= player_.recoil_retention();
+        player_.aimDrift *= .86F;
+    }
+    if (kicked) {
+        const auto *gun = onFoot ? &player_.infantry_gun() : nullptr;
         constexpr std::array<float, deploymentCount> titanImpulse{.016F, .027F, .038F,  .010F, 0.F,
                                                                   0.F,   .062F, .0024F, .020F};
         // A magnified view turns a small angular kick into a large screen jump.
@@ -3781,8 +4068,11 @@ void Game::perform_attacks(const Input &input) {
         // Scale the limits too so sustained fire keeps the same reduction as the first shot.
         const float scale = onFoot ? 1.F : titanRecoilScale;
         const float impulse = baseImpulse * scale;
-        player_.aimKick = std::min(.135F * scale, player_.aimKick + impulse);
-        if (!railDmr && !burstRail)
+        const float ceiling =
+            onFoot ? std::min(.135F, flight::ground_pitch_limit(open_airspace()) - player_.pitch)
+                   : .135F * scale;
+        player_.aimKick = std::min(ceiling, player_.aimKick + impulse);
+        if (!gun || (gun->shot.id != WeaponId::dmr && gun->burst <= 1))
             player_.aimDrift = std::clamp(
                 player_.aimDrift + (++player_.shotIndex % 3 == 0 ? -.22F : .14F) * impulse,
                 -.027F * scale, .027F * scale);
@@ -3836,6 +4126,10 @@ void Game::finish_combat() {
         ++kills_;
         return true;
     });
+    // A target may have moved or died after its pilot's movement turn.
+    follow_titan(player_.hook);
+    for (auto &[id, slot] : squad_)
+        follow_titan(slot.player.hook);
 }
 void Game::animate_player() {
     if (!is_aircraft(player_.chassis)) {
@@ -3947,6 +4241,7 @@ void Game::remove_member(std::uint64_t id) {
 }
 #include "city_combat.inc"
 #include "domination.inc"
+#include "pilot_heroes.inc"
 void Game::reset_lane(campus::Lane lane) {
     for (size_t i = 0; i < rangeTargets_.size(); ++i)
         if (rangeTargets_[i].lane == lane)
@@ -3959,6 +4254,7 @@ void Game::deploy(Chassis chassis) {
         restart(chassis);
         return;
     }
+    abilities_[0].activeUntil = 0;
     // Retire outgoing fire before refreshing targets. Preserve the other lanes.
     for (const auto &shot : projectiles_)
         if (entities_.alive(shot.id))
@@ -4083,6 +4379,10 @@ void Game::populate_range() {
                                  "Rail",
                                  0,
                                  campus::Lane::traverse});
+    // Within jammer and torch reach from arrival. Keep the sight line to
+    // the distance lanes clear and give the practice target no floating tag.
+    rangeTargets_.push_back({nextId++, Chassis::pilot, {-4.F,.12F,39.F}, facingLine,
+                             100.F, "Practice", 0, campus::Lane::fixed});
     for (size_t i = 0; i < rangeTargets_.size(); ++i)
         spawn_range_target(i);
 }

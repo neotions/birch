@@ -79,6 +79,43 @@ void BasinHost::check_turns() {
         if (!client.pending_.empty())
             throw std::runtime_error("Turn queue did not drain");
 
+        // Pull the sight back onto target, then reverse in the same host tick. Neither
+        // a snapshot before the tick nor the ACK may restore the cancelled recoil.
+        auto &pilot = game.squad_.at(seat).player;
+        const float yawAtRest = pilot.yaw;
+        const float pitchAtRest = pilot.pitch;
+        pilot.aimKick = .04F;
+        pilot.aimDrift = -.01F;
+        client.apply(host.snapshot(grant.session));
+        receive(client.prepare_input({.yawDelta = -.01F, .pitchDelta = -.04F}, -1));
+        receive(client.prepare_input({.yawDelta = .005F, .pitchDelta = .02F}, -1));
+        const auto checkCorrection = [&] {
+            check(yaw(), yawAtRest - .005F, "repeated yaw correction after recoil");
+            check(client.view.player().pitch, pitchAtRest + .02F, "repeated pitch correction");
+            check(client.view.player().aimKick, 0.F, "restored vertical recoil");
+            check(client.view.player().aimDrift, 0.F, "restored horizontal recoil");
+        };
+        checkCorrection();
+        client.apply(host.snapshot(grant.session));
+        checkCorrection();
+        host.pump();
+        host.pump();
+        client.apply(host.snapshot(grant.session));
+        checkCorrection();
+        if (!client.pending_.empty())
+            throw std::runtime_error("Recoil correction not acknowledged");
+
+        const int resumeTick = game.tick();
+        if (downtown) {
+            // Rejoin partway through a cooldown, a teammate's scan and a Split.
+            game.abilities_[seat] = {resumeTick + 420, 1800};
+            auto &copy = game.doubles_[Game::doubleBase + 2];
+            copy = {game.squad_.at(2).player, resumeTick - 5, 1, true};
+            copy.body.actor = Game::doubleBase + 2;
+            game.scans_[seat].push_back({3, copy.body.actor, resumeTick + 47,
+                                         {unsigned(copy.body.actor), unsigned(copy.born + 1)}});
+        }
+        const auto beforeResume = host.snapshot(grant.session);
         const auto before = yaw();
         receive(client.prepare_input({.yawDelta = .25F}, -1));
         const auto resumed = host.scheduler_.resume_session(grant.session, grant.resumeProof.token);
@@ -93,9 +130,43 @@ void BasinHost::check_turns() {
               "Resume retained previous controller input");
         if (!replacement.pending_.empty())
             throw std::runtime_error("Resume did not acknowledge the new controller");
+        if (downtown) {
+            const int actor = Game::doubleBase + 2;
+            const auto &view = replacement.view;
+            const int current = view.tick();
+            replacement.apply(beforeResume);
+            if (current <= resumeTick || view.tick() != current ||
+                view.ability(int(seat)).readyAt != resumeTick + 420 ||
+                view.revealedUntil_[actor] != resumeTick + 47 ||
+                view.doubles().at(actor).born != resumeTick - 5)
+                throw std::runtime_error("Resume or reordered packet reset hero timers");
+            std::cout << "PASS resumed cooldown, original Split age and remaining allied scan\n";
+        }
+        auto &slot = game.squad_.at(seat);
+        // A co-op selection must survive a second packet in the same tick.
+        // In a match, the confirmed kit wins even if the client requests an EMP.
+        if (downtown)
+            game.match_.roster[seat].current.ordnance = Loadout::stickySlot;
+        receive(replacement.prepare_input(
+            {.grenade = true, .grenadeSlot = downtown ? Loadout::empSlot : Loadout::stickySlot}, -1));
+        receive(replacement.prepare_input({}, -1));
+        for (int n = 0; n <= throwDuration - throwRelease; ++n) {
+            host.pump();
+            host.pump();
+            replacement.apply(host.snapshot(grant.session));
+            if (n == 0 && (replacement.view.player().throwSlot != Loadout::stickySlot ||
+                           replacement.view.player().throwTicks != throwDuration))
+                throw std::runtime_error("Sticky windup lost across snapshots");
+        }
+        const auto &shots = replacement.view.projectiles();
+        if (!std::ranges::any_of(shots, [](const Projectile &shot) {
+                return shot.effect == ShotKind::sticky && shot.life == stickyFuseTicks - 1;
+            }))
+            throw std::runtime_error("Sticky projectile or fuse lost in transit");
+        std::cout << "PASS sticky input, windup and fuse replication\n";
+
         // A confirmation is a press, not held fire. Tie it to the controller's
         // actual body and discard its map deltas on the camera replay path.
-        auto &slot = game.squad_.at(seat);
         const auto sledge = [&] {
             if (downtown)
                 game.spawn_actor(int(seat), Chassis::heavy,
@@ -148,6 +219,9 @@ void BasinHost::check_turns() {
                 !match.roster[seat].awaitingMap || game.squad_.at(seat).input.fire)
                 throw std::runtime_error("Late map packet interrupted bot coverage");
             replacement.apply(host.snapshot(grant.session));
+            if (replacement.view.ability(int(seat)).readyAt > replacement.view.tick() ||
+                !replacement.view.doubles().empty() || replacement.view.revealed(Game::doubleBase + 2))
+                throw std::runtime_error("Hero state carried into the next round");
             replacement.set_arena(*game.domArenas_[size_t(match.map)]);
             receive(replacement.prepare_input({}, -1));
             if (match.roster[seat].awaitingMap || !match.live() || match.elapsed)
@@ -155,7 +229,7 @@ void BasinHost::check_turns() {
             std::cout << "PASS slow map handoff and stale round input rejection\n";
         }
         std::cout << "PASS " << (downtown ? "Downtown" : "City Roam")
-                  << " preview, 40 late turns, delayed sweep, pitch and resume\n";
+                  << " preview, 40 late turns, delayed sweep, pitch, recoil reversal and resume\n";
     }
 }
 

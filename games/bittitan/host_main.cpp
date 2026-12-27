@@ -133,6 +133,11 @@ int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool 
         throw std::runtime_error(launchHint);
     BasinHost host(bittitan::HarborTime::day, runtime ? report_peer : nullptr, true, map, playlist);
     std::cout << "READY " << host.port() << std::endl;
+    std::uint64_t sequence{};
+    host.onReward = [&](std::uint64_t account, unsigned round, int gun, int kind) {
+        std::cout << "REWARD " << account << ' ' << round << ' ' << ++sequence << ' ' << gun
+                  << ' ' << kind << '\n';
+    };
     birch::net::HostTickPacer clock(120);
     std::string line;
     std::size_t online{};
@@ -187,7 +192,10 @@ int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool 
                 }
             }
         }
+        const auto before = sequence;
         host.pump();
+        if (sequence != before)
+            std::cout.flush();
         if (measure) {
             const bool results = host.world().match().results();
             if (results && !reported)

@@ -391,7 +391,9 @@ bool Sound::check_output() {
 void Sound::step(const Game &game, bool paused) {
     if (!ensure_output())
         return;
-    const auto tick = static_cast<std::uint64_t>(game.tick());
+    // The ground simulation stays parked during the flight.
+    const auto tick = static_cast<std::uint64_t>(
+        game.campaign_shot() ? game.second_shift().ticks : game.tick());
     const auto &p = game.player();
     birch::SoundSnapshot snapshot{.session = session_,
                                   .tick = tick,
@@ -402,6 +404,10 @@ void Sound::step(const Game &game, bool paused) {
         snapshot.sources[snapshot.count++] = {id, p.feet, SoundCue::none, strength, id};
     };
     if (game.mission().olympus()) {
+        if (game.campaign_shot() && tick < SecondShift::impact)
+            loop(heavyEngines, tick < SecondShift::hit ? .7F : .28F);
+        if (game.campaign_shot() && game.second_shift().jumped >= 0)
+            loop(turbine, tick < SecondShift::impact ? .8F : .35F);
         const auto storm = olympus::weather(game.tick(), p.feet);
         loop(1, .31F + .56F * storm.gale);
         loop(2, .08F + .9F * storm.gale);
@@ -449,6 +455,20 @@ void Sound::step(const Game &game, bool paused) {
                         .strength = strength,
                         .gameCue = cue});
     };
+    if (game.campaign_shot()) {
+        if (tick == SecondShift::warp)
+            emit(thunder, .81F);
+        if (game.second_shift().jumped == game.second_shift().ticks)
+            emit(rupture, .64F);
+        if (game.sounds().incoming)
+            emit(incoming, .8F);
+        if (game.sounds().blast)
+            emit(tick == SecondShift::impact ? thunder : rupture, 1.F);
+        if (game.sounds().ability)
+            emit(armor, .85F);
+        previousTick_ = tick;
+        return;
+    }
     if (game.domination() && !game.match().live()) {
         const auto &m = game.match();
         if (m.opening() && m.remaining <= 180) {

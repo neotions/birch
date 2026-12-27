@@ -17,12 +17,12 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x42546b;
+constexpr unsigned partySize = 5, dominationProtocol = 0x42546f;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 38, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x425469;
-constexpr unsigned namedSquadProtocol = 0x42546a;
+constexpr unsigned protocol = 0x42546d;
+constexpr unsigned namedSquadProtocol = 0x42546e;
 
 // Fill the public block with whole drone records, then continue in the owner
 // block. Both arrive in the same snapshot. Never drop a drone or truncate its ID.
@@ -31,7 +31,7 @@ constexpr unsigned maxName = birch::identity::maxPlayerNameLength;
 constexpr unsigned droneBytes = 25;    // Slot, lifetime ID, two fixed-point vectors, health.
 constexpr unsigned maxPoseBytes = 108; // Includes the optional grapple anchor.
 constexpr unsigned publicBudget = payloadLimit;
-constexpr unsigned squadPublicDrones = 60, matchPublicDrones = 4;
+constexpr unsigned squadPublicDrones = 60, matchPublicDrones = 6;
 constexpr unsigned maxDroneOverflow =
     droneBytes *
     std::max(Drone::capacity - squadPublicDrones, Drone::downtownCount - matchPublicDrones);
@@ -51,9 +51,9 @@ constexpr unsigned privateBudget = ownerWords * 4 + maxPoseBytes + maxName + bea
 struct SnapshotLimits {
     unsigned shots, tracers, bursts;
 };
-constexpr SnapshotLimits snapshot_limits(unsigned fields, unsigned overflow = 0) {
+constexpr SnapshotLimits snapshot_limits(unsigned fields, unsigned overflow = 0, bool match = false) {
     constexpr unsigned fixed = privateBudget - 24 * maxShots - 36 * maxTracers - 24 * maxBursts;
-    const unsigned reserved = fixed + fieldBytes * fields + overflow;
+    const unsigned reserved = fixed + (match ? 13 : fieldBytes) * fields + overflow;
     const unsigned room = reserved < payloadLimit ? payloadLimit - reserved : 0;
     const auto shots = std::min(maxShots, room / 24);
     const auto fx = room - shots * 24;
@@ -61,21 +61,20 @@ constexpr SnapshotLimits snapshot_limits(unsigned fields, unsigned overflow = 0)
     return {shots, std::min(maxTracers, (fx - 24 * pairs) / 36), pairs};
 }
 static_assert(publicBudget <= payloadLimit && privateBudget <= payloadLimit &&
-              snapshot_limits(FieldEffect::capacity, maxDroneOverflow + 92).shots > 0);
+              snapshot_limits(FieldEffect::capacity, (Drone::downtownCount - matchPublicDrones) *
+                  droneBytes + 92 + 114, true).shots >= 15);
 static_assert(std::max(Drone::capacity, Drone::downtownCount) <= 128 && Arena::extent < 1023.F);
 constexpr unsigned timerLimit = 60 * 60;
 
 // Only render data crosses this boundary, never native structs or registry pointers.
-// Pilots use four of the ten shield bits for their weapon. The remaining
-// six carry the throw phase and grenade type for both local and remote views.
+// Both pose formats have eleven equipment bits. Pilots share the dome field
+// with walkers and carry the exact throw phase and ordnance during windup.
 unsigned equipment_pose(const Player &p) {
     if (p.chassis != Chassis::pilot)
         return p.dome;
-    // After release the hand is empty, so all three throws share the recovery poses.
-    constexpr int windup = throwDuration - throwRelease;
-    static_assert(throwRelease + 3 * windup < 64);
-    const int pose = p.throwTicks + (p.throwTicks > throwRelease ? p.throwSlot * windup : 0);
-    return unsigned(p.selected) | unsigned(pose) << 4;
+    static_assert(throwDuration < 32 && Loadout::ordnanceSlots.size() <= 4);
+    const int slot = p.throwTicks > throwRelease ? p.throwSlot : Loadout::fragSlot;
+    return unsigned(p.selected) | unsigned(p.throwTicks) << 4 | unsigned(slot) << 9;
 }
 
 struct Writer {
@@ -164,9 +163,9 @@ struct Writer {
     void pose(const Player &p) {
         word(static_cast<unsigned>(p.chassis));
         word(equipment_pose(p) |
-             unsigned(p.lastStand) << 10 | unsigned(p.critical) << 11 |
-             unsigned(p.meleePose) << 19 | unsigned(p.meleeKick) << 25 | unsigned(p.crunch) << 26 |
-             unsigned(p.parked) << 30);
+             unsigned(p.lastStand) << 11 | unsigned(p.critical) << 12 |
+             unsigned(p.meleePose) << 20 | unsigned(p.meleeKick) << 26 | unsigned(p.crunch) << 27 |
+             unsigned(p.parked) << 31);
         vec(p.feet);
         vec(p.velocity);
         scalar(p.yaw);
@@ -362,34 +361,32 @@ struct Reader {
                 p.barrierTicks <= (p.chassis == Chassis::heavy ? 420 : 0));
     }
     static void equipment_pose(Player &p, unsigned combat) {
-        p.dome = p.chassis == Chassis::pilot ? 0 : combat & 1023;
+        p.dome = p.chassis == Chassis::pilot ? 0 : combat & 2047;
         p.throwTicks = 0;
         p.throwSlot = Loadout::fragSlot;
         if (p.chassis == Chassis::pilot) {
             p.selected = combat & 15;
-            const int pose = (combat >> 4) & 63;
-            constexpr int windup = throwDuration - throwRelease;
-            if (pose > throwRelease)
-                p.throwSlot = (pose - throwRelease - 1) / windup;
-            p.throwTicks = pose - p.throwSlot * windup;
-            require(p.selected < pilotSlots && p.throwSlot <= Loadout::empSlot);
+            p.throwTicks = (combat >> 4) & 31;
+            p.throwSlot = (combat >> 9) & 3;
+            require(p.selected < pilotSlots && p.throwTicks <= throwDuration &&
+                    (p.throwTicks > throwRelease || p.throwSlot == Loadout::fragSlot));
         }
         require(p.dome <= 600);
     }
     void pose(Player &p) {
         auto chassis = static_cast<Chassis>(word(deploymentCount - 1));
-        auto combat = word((1u << 31) - 1);
+        auto combat = word();
         auto feet = vec();
         if (chassis != p.chassis || lengthSquared(p.feet - feet) > 100)
             p = Player{};
         p.chassis = chassis;
         equipment_pose(p, combat);
-        p.lastStand = (combat >> 10) & 1;
-        p.critical = (combat >> 11) & 255;
-        p.meleePose = (combat >> 19) & 63;
-        p.meleeKick = (combat >> 25) & 1;
-        p.crunch = (combat >> 26) & 15;
-        p.parked = combat >> 30;
+        p.lastStand = (combat >> 11) & 1;
+        p.critical = (combat >> 12) & 255;
+        p.meleePose = (combat >> 20) & 63;
+        p.meleeKick = (combat >> 26) & 1;
+        p.crunch = (combat >> 27) & 15;
+        p.parked = combat >> 31;
         p.feet = feet;
         p.velocity = vec();
         p.yaw = scalar();
@@ -771,7 +768,7 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
         i.interact = (bits & (1 << 18)) != 0;
         i.eject = (bits & (1 << 19)) || prev.eject;
         if (dom) {
-            i.loadout = int(r.word(2 * Loadout::ordnanceStride + pilotSlots * 10)) - 1;
+            i.loadout = int(r.word(Loadout::limit)) - 1;
             if (i.loadout < 0)
                 i.loadout = prev.loadout;
             else if (!Loadout::unpack(i.loadout).valid())
@@ -837,10 +834,14 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
             return;
         }
         if (deploy < 0 && slot.deployment < 0) {
-            i.grenade = (bits & (1U << 28)) || prev.grenade;
-            i.empThrow = !dom && (prev.grenade ? prev.empThrow : (bits >> 31) != 0);
+            // Domination resolves G from the confirmed kit. Only co-op sends a selection.
+            const bool useEquipped = bits & (1U << 28);
+            const int ordnance = int(bits >> 30);
+            i.grenade = useEquipped || prev.grenade;
+            if (!dom && i.grenade)
+                i.grenadeSlot = prev.grenade ? prev.grenadeSlot : ordnance;
             i.grenadeHeld = bits & (1U << 29);
-            i.smoke = (bits & (1U << 30)) || prev.smoke;
+            i.smoke = (!useEquipped && ordnance == Loadout::smokeSlot) || prev.smoke;
             i.core = (bits & (1U << 20)) || prev.core;
             i.flare = (bits & (1U << 21)) || prev.flare;
             i.orbit = (bits & (1U << 22)) || prev.orbit;
@@ -856,14 +857,20 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
             i.ability = {};
         if (i.weapon < 0)
             i.weapon = prev.weapon;
-        i.yawDelta += prev.yawDelta;
         if (!targeting && !is_aircraft(slot.player.chassis) && deploy < 0 && slot.deployment < 0) {
-            // Clamp each ground look just as the client does. A reversal after
-            // hitting the pitch limit must not cancel against excess travel.
-            const float pitch = flight::look_pitch(slot.player, prev.pitchDelta);
-            i.pitchDelta = flight::ground_pitch(pitch, i.pitchDelta) - slot.player.pitch;
+            if (slot.player.chassis == Chassis::pilot) {
+                // A reversal after pulling out recoil or reaching a pitch stop cannot
+                // be reconstructed from summed deltas. Commit only at the fixed step.
+                i.pilotLook = prev.pilotLook.value_or(LookAngles(slot.player));
+                i.pilotLook->turn_pilot(i.yawDelta, i.pitchDelta, true);
+                i.pitchDelta += prev.pitchDelta;
+            } else {
+                const float pitch = flight::look_pitch(slot.player, prev.pitchDelta);
+                i.pitchDelta = flight::ground_pitch(pitch, i.pitchDelta) - slot.player.pitch;
+            }
         } else
             i.pitchDelta += prev.pitchDelta;
+        i.yawDelta += prev.yawDelta;
         if (deploy >= 0)
             slot.deployment = deploy;
         slot.input = i;
@@ -875,7 +882,24 @@ void BasinHost::input(SessionId id, std::uint32_t seq, std::span<const std::byte
 }
 
 void BasinHost::step_game() {
+    auto &match=game_.match_;
+    const bool live = match.live();
+    game_.careerEvents_.clear();
+    game_.collectCareer_ = bool(onReward);
     game_.step_basin();
+    if (onReward)
+        for (const auto &[actor, session] : sessions_) {
+            // A local AI host credits its first pilot only, never a LAN guest.
+            if (!session.pilot.account && actor != 1)
+                continue;
+            for (const auto &reward : game_.careerEvents_)
+                if (reward.seat == session.seat)
+                    onReward(session.pilot.account, match.round, reward.gun, reward.kind);
+            const auto &s = match.roster[session.seat];
+            if (live && match.results() && s.participated && !s.disconnected && !s.awaitingMap)
+                onReward(session.pilot.account, match.round, -1,
+                         match.winner == DominationMatch::team(session.seat) ? 5 : 4);
+        }
     // A completed step has consumed the batch, or explicitly discarded it
     // (death, bot takeover, intermission). Receipt alone never advances the ACK.
     for (auto &[actor, session] : sessions_)
@@ -968,9 +992,10 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     pub.word(game_.tick());
     pub.word(static_cast<unsigned>(game_.harborTime));
     pub.word(game_.kills());
-    if (dom)
+    if (dom) {
         write_match(pub, game_.match_, int(actor), game_.squad_);
-    else {
+        write_doubles(pub, game_);
+    } else {
         pub.word(slot.pad + 1 + (game_.mission().eden() ? 8u : 0u));
         for (unsigned n = 1; n <= partySize; ++n) {
             const auto &s = game_.match_.roster[n];
@@ -1044,13 +1069,45 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
                     own.hp(t.riders[j].actor ? t.position.y - t.riders[j].height : 0);
                 }
         }
-    const auto limits = snapshot_limits(fields, static_cast<unsigned>(own.bytes.size()));
+    if (dom) {
+        const auto &ability = game_.ability(int(actor));
+        own.half(unsigned(std::max(0, ability.readyAt - game_.tick())));
+        own.half(ability.recharge);
+        own.half(unsigned(std::max(0, p.jamUntil - game_.tick())));
+        unsigned active = 0, jammed = 0;
+        for (int n = 1; n <= game_.match_.active_seats(); ++n) {
+            if (game_.ability(n).activeUntil > game_.tick())
+                active |= 1u << (n - 1);
+            if (game_.squad_.at(n).player.jamUntil > game_.tick())
+                jammed |= 1u << (n - 1);
+        }
+        own.word(active);
+        own.word(jammed);
+        for (int start = 1; start <= Match::lastActor; start += 32) {
+            unsigned burning = 0;
+            for (int n = start; n < start + 32; ++n) {
+                const auto it = game_.squad_.find(n);
+                if (it != game_.squad_.end() && it->second.player.burnUntil > game_.tick())
+                    burning |= 1u << (n - start);
+            }
+            own.word(burning);
+        }
+        for (int n = Match::team(int(actor)) ? 1 : 2; n <= Game::lastDouble; n += 2)
+            own.byte(game_.reveal_time(int(actor), n));
+    }
+    const auto limits = snapshot_limits(fields, static_cast<unsigned>(own.bytes.size()), dom);
     own.word(fields);
     for (const auto &field : game_.effects_) {
         const int age = game_.tick() - field.start;
         Reader::require(age >= 0 && age <= 128 * 60);
-        own.word(unsigned(field.kind) | unsigned(age) << 8 |
-                 unsigned(std::ceil(std::max(0.F, field.durability))) << 22);
+        const auto durability = unsigned(std::ceil(std::max(0.F, field.durability)));
+        if (dom) {
+            static_assert(unsigned(FieldKind::smoke) < 8);
+            Reader::require(durability <= 100);
+            own.half(unsigned(field.kind) | unsigned(age) << 3);
+            own.byte(durability);
+        } else
+            own.word(unsigned(field.kind) | unsigned(age) << 8 | durability << 22);
         own.point(field.point);
         own.word(field.seed);
     }
@@ -1063,7 +1120,8 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         own.point(s->position);
         own.compact(s->velocity);
         own.scalar(s->size);
-        own.color(s->color);
+        static_assert(stickyFuseTicks <= 255);
+        own.color(s->color, s->effect == ShotKind::sticky ? unsigned(s->life) : 0U);
     }
     own.word(session.resolvedSequence);
     own.word(slot.entity.index);
@@ -1125,14 +1183,12 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         game_.sounds_.blast && std::ranges::any_of(game_.bursts_, [&](const Burst &b) {
             return b.life == b.duration && lengthSquared(b.position - p.feet) < 100 * 100;
         });
-    own.word(
-        static_cast<int>(s.primary) | s.ability << 1 | (s.hit != 0) << 2 | s.hurt << 3 |
-        s.reload << 4 | s.footfall << 5 | (s.blast || localBlast) << 6 |
-        (slot.input.focus && (p.chassis != Chassis::pilot || (!p.reloadTicks && !p.equipTicks)))
-            << 7 |
-        (game_.sounds_.incoming && lengthSquared(game_.sounds_.hostilePort - p.feet) < 90 * 90)
-            << 8 |
-        s.shieldBreak << 9);
+    own.word(static_cast<int>(s.primary) | s.ability << 1 | (s.hit != 0) << 2 | s.hurt << 3 |
+             s.reload << 4 | s.footfall << 5 | (s.blast || localBlast) << 6 |
+             (slot.input.focus && p.can_focus()) << 7 |
+             (game_.sounds_.incoming && lengthSquared(game_.sounds_.hostilePort - p.feet) < 90 * 90)
+                 << 8 |
+             s.shieldBreak << 9);
     own.vec(game_.sounds_.hostilePort);
     std::vector<const Tracer *> tracers;
     constexpr float tracerInterestSq = 820.F * 820.F;
@@ -1278,9 +1334,7 @@ bool BasinClient::poll() {
 }
 
 void BasinClient::Look::apply(Player &player) const {
-    const auto angles = flight::predict_look(player, yaw, pitch, freeLook);
-    player.yaw = angles.yaw;
-    player.pitch = angles.pitch;
+    flight::predict_look(player, yaw, pitch, freeLook).apply(player);
 }
 
 void BasinClient::set_arena(Arena &next) {
@@ -1332,8 +1386,8 @@ ActorInputWire BasinClient::prepare_input(Input i, int deployment) {
            i.freeLook << 13 | i.nightVision << 14 | i.track << 15 | i.cycleTarget << 16 |
            i.skipCam << 17 | i.interact << 18 | i.eject << 19 | i.core << 20 | i.flare << 21 |
            i.orbit << 22 | i.confirmStrike << 23 | i.cancelStrike << 24 | targeting << 25 |
-           i.melee << 26 | i.callDrop << 27 | i.grenade << 28 | i.grenadeHeld << 29 | i.smoke << 30 |
-           unsigned(i.empThrow) << 31);
+           i.melee << 26 | i.callDrop << 27 | i.grenade << 28 | i.grenadeHeld << 29 |
+           unsigned(i.grenade ? i.grenadeSlot : i.smoke ? Loadout::smokeSlot : 0) << 30);
     w.word(controlled_.index);
     w.word(controlled_.generation);
     w.scalar(i.confirmStrike ? i.strikeX : 0.F);
@@ -1376,6 +1430,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     if (view.domination()) {
         critical = read_match(pub, view.match_, view.allies_, allies, view.tick_ - previousTick);
         own.datum = pub.datum;
+        read_doubles(pub, view.match_, view.tick_, view.doubles_);
     } else {
         const auto room = pub.word(8 + partySize);
         view.match_.map = room & 8 ? Match::Map::eden : Match::Map::downtown;
@@ -1492,17 +1547,49 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
                     r.height = t.position.y - own.hp(1024);
                 }
         }
+    int localJam = 0;
+    bool localBurn = false;
+    if (view.domination()) {
+        const int local = view.match_.local;
+        view.abilities_ = {};
+        auto &ability = view.abilities_[local];
+        const int wait = int(own.half(1800));
+        ability.readyAt = view.tick_ + wait;
+        ability.recharge = int(own.half(1800));
+        Reader::require(wait <= ability.recharge);
+        localJam = int(own.half(300));
+        const auto active = own.word(), jammed = own.word();
+        for (int n = 1; n <= view.match_.active_seats(); ++n) {
+            if (active & (1u << (n - 1)))
+                view.abilities_[n].activeUntil = view.tick_ + 1;
+            if (view.allies_.contains(n))
+                view.allies_.at(n).jamUntil = (jammed & (1u << (n - 1))) ? view.tick_ + 1 : 0;
+        }
+        for (int start = 1; start <= Match::lastActor; start += 32) {
+            const auto burning = own.word();
+            for (int n = start; n < start + 32; ++n) {
+                const bool lit = burning & (1u << (n - start));
+                if (n == local)
+                    localBurn = lit;
+                else if (view.allies_.contains(n))
+                    view.allies_.at(n).burnUntil = lit ? view.tick_ + 1 : 0;
+            }
+        }
+        view.revealedUntil_.fill(0);
+        for (int n = Match::team(local) ? 1 : 2; n <= Game::lastDouble; n += 2)
+            view.revealedUntil_[n] = view.tick_ + int(own.byte(240));
+    }
     overflow = static_cast<unsigned>(snapshot.privatePayload.size() - own.bytes.size());
     view.effects_.clear();
     const auto fields = own.word(FieldEffect::capacity);
-    const auto limits = snapshot_limits(fields, overflow);
+    const auto limits = snapshot_limits(fields, overflow, view.domination());
     for (unsigned i = 0; i < fields; ++i) {
         FieldEffect field{};
-        const auto bits = own.word();
-        const auto kind = bits & 255;
-        field.durability = float(bits >> 22);
+        const auto bits = view.domination() ? own.half() : own.word();
+        const auto kind = bits & (view.domination() ? 7u : 255u);
+        field.durability = float(view.domination() ? own.byte(100) : bits >> 22);
         Reader::require(field.durability <= 100);
-        const auto age = (bits >> 8) & 16383;
+        const auto age = view.domination() ? bits >> 3 : (bits >> 8) & 16383;
         Reader::require(kind <= unsigned(FieldKind::smoke) && age <= 128 * 60 &&
                         age <= unsigned(view.tick_));
         field.kind = static_cast<FieldKind>(kind);
@@ -1520,7 +1607,11 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         s.position = own.point();
         s.velocity = own.compact();
         s.size = own.scalar(16);
-        s.color = own.color();
+        unsigned fuse{};
+        s.color = own.color(&fuse);
+        Reader::require(s.effect == ShotKind::sticky ? fuse > 0 && fuse <= unsigned(stickyFuseTicks)
+                                                    : fuse == 0);
+        s.life = int(fuse);
         view.projectiles_.push_back(s);
     }
     auto ack = own.word(sequence_);
@@ -1534,6 +1625,8 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     if (view.domination()) {
         p.actor = view.match_.local;
         p.critical = critical;
+        p.jamUntil = view.tick_ + localJam;
+        p.burnUntil = localBurn ? view.tick_ + 1 : 0;
         p.callsign = view.match_.roster[p.actor].name;
     }
     view.phase_ = p.armor <= 0 ? Phase::defeat : Phase::active;
@@ -1565,10 +1658,6 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     // Only the active magazine is sent. Keep its last count for the stow animation.
     if (p.chassis == Chassis::pilot)
         p.clips[p.selected] = p.ammo;
-    if (p.armor > 0 && !p.targeting)
-        for (const auto &delta : pending_)
-            if (delta.controlled == controlled_)
-                delta.apply(p);
     p.previousWeapon = own.word(pilotSlots - 1);
     p.damageFlash = own.word(30);
     p.breakFlash = own.word(Burst::breakTicks);
@@ -1603,6 +1692,11 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     p.fragFuse = timers >> 8;
     p.aimKick = own.scalar(1);
     p.aimDrift = own.scalar(1);
+    // Replay against this snapshot's recoil, never the previous frame's prediction.
+    if (p.armor > 0 && !p.targeting)
+        for (const auto &delta : pending_)
+            if (delta.controlled == controlled_)
+                delta.apply(p);
     p.traversal.stance = own.scalar(1);
     p.traversal.lean = own.scalar(1);
     p.traversal.wallSide = static_cast<int>(own.word(2)) - 1;

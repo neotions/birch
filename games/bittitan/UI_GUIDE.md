@@ -9,6 +9,51 @@ Keep the opening [Bit Titans title screen](start_menu.hpp) and its full
 scene. The two-column layout starts when the player opens a menu from
 that screen or pauses a session.
 
+Play arranges categories in horizontal rows beneath the fixed navigation.
+Keep the title, category headings and first tiles on a shared left margin
+as the wheel turns. Blur the backdrop most on the left and fade to a
+sharp image on the right. Draw all menu content after that filter.
+Vertical scrolling rotates whole rows through the center, wrapping at
+either end. Horizontal scrolling selects a mode within the centered row.
+Hover changes the highlight and full-screen map preview without shifting
+the list under the pointer. Only a click or confirmation opens a mode.
+Use the same animated rectangles for drawing and hit testing. Keep gaps
+inactive and restore the selection when leaving a submenu.
+Use rounded black cards with charcoal selection and a white focus mark
+on Play, the queue and Private Match. Keep color in the map artwork.
+
+On Play, the Discord symbol sits beside **Sign in with Discord**. After
+sign-in the same button shows the symbol, a circular Discord picture and
+the pilot name. The pilot's initial fills in while the picture loads or if
+it's unavailable. Select the button to open Level and see the full name and XP.
+
+Domination opens the queue with one toggle per map in the public rotation.
+Keep at least one map selected.
+Until the service can honor a subset, require an explicit return to all
+maps before joining. The featured tile joins its fixed room directly.
+If sign-in is required, remember the room
+until sign-in completes or the player cancels. Private Match shows only
+invite, hosting and pilot name controls. The solo pause menu retains both
+public and private choices.
+Level shows account progress or sign-in for a guest. In Classes, scroll
+through five saved kits or hover over the list to preview equipment.
+Select an item to open its section in Edit class. The Hero tile opens all
+six abilities and their cooldowns. Attachment slots stay inactive. In a
+match, Hero is the fifth equipment choice above Back. The bottom panel shows
+the selected item's stats. For primary weapons and sidearms, move the
+pointer across the damage graph to inspect a range. The dashed line
+compares the draft primary weapon with the one saved in that class.
+Saving on the title screen never readies a match seat. In a match use C,
+the top controller face button or the class name to reopen the list.
+
+### Pilot ability controls
+
+Use Q or D-pad Down on foot. The range distinguishes a tap from a 300 ms
+hold for weapon 4. Keep Goliath target cycling and vehicle controls intact.
+Pair the yellow grapple hook and charge count with the selected hero's icon
+and horizontal bar below. Leave the jump kit and weapon rack unobstructed.
+The range pause menu cycles temporary heroes without editing a saved class.
+
 ## Two reference screens
 
 ### Settings · choose a category, then change a value
@@ -37,6 +82,8 @@ right. Use this arrangement for equipment comparisons.
 | Multiplayer | Join, host, local play and profile actions | Server availability, capacity, pilot name or address as appropriate |
 | Private hosting | Domination maps and Heavenfall | Full-height map preview |
 | Settings and bindings | Categories | Controls, current values, conflicts and reset actions |
+| Level | Account actions and Back | Player level, lifetime XP, progress and AI allowance |
+| Classes | Five presets, Rename and Back | Kit summary and weapon levels |
 | Loadout | Equipment slots and equipped items | Item preview, comparisons and when changes take effect |
 
 Keep the menu stable while focus moves. Leave space when a page only needs
@@ -97,6 +144,10 @@ clear of extra labels and menu instructions.
 - **Return.** Esc cancels an edit before leaving the page. Back returns to
   the previous screen with its original focus. A paused solo run stays
   frozen. In multiplayer make it clear that the match continues.
+- **Leave.** Ask before ending a run or disconnecting, including during
+  countdowns, results and map rotation. Start on Stay. Esc or B dismisses
+  the question and preserves focus. Warn hosts that everyone will disconnect.
+  Keep sign-in and initial loading cancellable in one step.
 - **Controller.** Use the existing D-pad, south-button confirm and
   east-button cancel translations. Show the active input's prompts.
 - **Pointer.** Convert window coordinates to drawable pixels once. Draw
@@ -159,6 +210,7 @@ Windows client.
 ```powershell
 & build/windows-release/Release/bittitan.exe --menu-check-small artifacts/ui-small
 & build/windows-release/Release/bittitan.exe --menu-check artifacts/ui-standard
+& build/windows-release/Release/bittitan.exe --domination-controls-check artifacts/ui-lobby
 & build/windows-release/Release/bittitan.exe --fissure-views artifacts/ui-match
 ```
 

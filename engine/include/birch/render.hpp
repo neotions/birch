@@ -80,6 +80,7 @@ struct DrawList {
     // Optional pixel-space masks for scene blur before the sharp UI pass.
     struct BlurRegion {
         float x, y, w, h, radius;
+        bool fadeRight{}; // Blend from fully blurred at x to sharp at x + w.
     };
     std::vector<BlurRegion> blurRegions;
     // Opaque, aspect-fill images above UI geometry in drawable pixels. The
@@ -90,10 +91,18 @@ struct DrawList {
         int x, y, w, h;
     };
     std::vector<Image> images;
+    // Optional aspect-fill images composited in order over backdrop, before UI blur.
+    // Missing slots or unavailable color filters leave the base image visible.
+    struct BackdropLayer {
+        unsigned slot;
+        float opacity;
+    };
+    std::vector<BackdropLayer> backdropLayers;
     void clear_geometry() {
         vertices.clear();
         blurRegions.clear();
         images.clear();
+        backdropLayers.clear();
     }
     float text_width(std::string_view text, float scale) const noexcept;
     void box(Vec3 minimum, Vec3 size, Color color);

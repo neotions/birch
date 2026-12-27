@@ -2,15 +2,18 @@
 // Pilots carry grapple data, aircraft carry three extra flight angles.
 namespace {
 using Match = DominationMatch;
-constexpr unsigned domRosterMaxBytes = (1 + maxName) + 4 + 4 + 4 + 1 + 6;
-constexpr unsigned domPoseMaxBytes = 1 + 6 + 6 + 6 + 4 + 4 + 12 + 5 + 7;
+constexpr unsigned domRosterMaxBytes = (1 + maxName) + 4 + 4 + 4 + 1;
+constexpr unsigned domPoseMaxBytes = 1 + 6 + 6 + 6 + 2 + 4 + 8 + 3 + 7;
+constexpr unsigned doublesBytes = 4 + Match::seats * 12;
+// A pending landing (6) replaces a parked walker (18). A mounted vehicle
+// adds at most 8 defense bytes and 6 flight bytes but loses the 7-byte hook.
 constexpr unsigned domParkedBytes = 4 + 6 + 4 + 4; // stationary, preserves both aim angles
 constexpr unsigned domGruntBytes = 9; // Fixed slot order, position, heading, HP and flash.
 constexpr unsigned domHeaderBytes = 144;
-static_assert(domHeaderBytes + Match::seats * (domRosterMaxBytes + 1 + maxName + 4) +
+static_assert(domHeaderBytes + Match::seats * (domRosterMaxBytes + 6 + 1 + maxName + 4) +
                   matchPublicDrones * droneBytes <=
               payloadLimit);
-static_assert(domHeaderBytes + Match::seats * domRosterMaxBytes +
+static_assert(domHeaderBytes + doublesBytes + Match::seats * domRosterMaxBytes +
                   (Match::seats - 1) * domPoseMaxBytes + Match::seats * domParkedBytes +
                   Match::gruntCount * domGruntBytes + matchPublicDrones * droneBytes <=
               payloadLimit);
@@ -20,8 +23,8 @@ void write_dom_pose(Writer &w, const Player &p) {
     // Pack these into spare bits of the travel and motion words. A separate
     // word per remote player would overflow a fully occupied public packet.
     const unsigned combat = equipment_pose(p) |
-                            unsigned(p.lastStand) << 10 | unsigned(p.meleePose) << 11 |
-                            unsigned(p.meleeKick) << 17 | unsigned(p.crunch) << 18;
+                            unsigned(p.lastStand) << 11 | unsigned(p.meleePose) << 12 |
+                            unsigned(p.meleeKick) << 18 | unsigned(p.crunch) << 19;
     w.point(p.feet);
     w.compact(p.velocity);
     w.angle(p.yaw);
@@ -33,7 +36,8 @@ void write_dom_pose(Writer &w, const Player &p) {
         w.angle(p.flight.bank);
     }
     w.hp(p.armor);
-    w.hp(p.shields.charge);
+    if (p.chassis != Chassis::pilot)
+        w.hp(p.shields.charge);
     w.scalar(p.stride);
     w.word(unsigned(p.flight.grounded) | unsigned(p.jetFuel) << 1 | unsigned(p.jetTicks) << 8 |
            unsigned(p.lurch.active) << 12 | unsigned(p.flareTicks) << 19 | combat << 25);
@@ -41,8 +45,10 @@ void write_dom_pose(Writer &w, const Player &p) {
            unsigned(p.traversal.low) << 2 | unsigned(p.leftBarrel) << 3 |
            unsigned(p.muzzleFlash) << 4 | unsigned(p.orbit) << 7 | unsigned(p.orbitSide < 0) << 8 |
            unsigned(p.beamCharge) << 9 | (combat >> 7) << 16);
-    w.protections(p);
-    w.half(static_cast<unsigned>(std::clamp(p.shieldTicks, 0, int(timerLimit))));
+    if (p.chassis != Chassis::pilot) {
+        w.protections(p);
+        w.half(static_cast<unsigned>(std::clamp(p.shieldTicks, 0, int(timerLimit))));
+    }
     w.half(static_cast<unsigned>(std::clamp(p.cloakTicks, 0, int(timerLimit))));
     w.byte(static_cast<unsigned>(std::clamp(p.markedTicks, 0, 255)));
     if (p.chassis == Chassis::pilot) {
@@ -74,7 +80,7 @@ void read_dom_pose(Reader &r, Player &p, int ticks) {
     const float maximum = frame(chassis).armor;
     const float capacity = frame(chassis).shield;
     p.armor = r.hp(maximum);
-    p.shields.charge = std::min(p.armor, r.hp(capacity));
+    p.shields.charge = chassis == Chassis::pilot ? 0.F : std::min(p.armor, r.hp(capacity));
     Reader::require(p.shields.charge >= 0.F &&
                     p.armor - p.shields.charge <= maximum - capacity + .13F);
     p.stride = r.scalar(1.e8F);
@@ -88,13 +94,13 @@ void read_dom_pose(Reader &r, Player &p, int ticks) {
                     p.lurch.active <= (chassis == Chassis::aircraft ? Lurch::boomTicks
                                       : chassis == Chassis::pilot  ? 0 : Lurch::dashTicks) &&
                     p.flareTicks <= (is_aircraft(chassis) ? Player::flareDuration : 0));
-    const auto motion = r.word((1u << 31) - 1);
+    const auto motion = r.word();
     const auto combat = (travel >> 25) | (motion >> 16) << 7;
     Reader::equipment_pose(p, combat);
-    p.lastStand = (combat >> 10) & 1;
-    p.meleePose = (combat >> 11) & 63;
-    p.meleeKick = (combat >> 17) & 1;
-    p.crunch = combat >> 18;
+    p.lastStand = (combat >> 11) & 1;
+    p.meleePose = (combat >> 12) & 63;
+    p.meleeKick = (combat >> 18) & 1;
+    p.crunch = combat >> 19;
     const auto movement = motion & 65535;
     Reader::require(movement < (chargeTicks << 9));
     p.beamCharge = movement >> 9;
@@ -104,8 +110,11 @@ void read_dom_pose(Reader &r, Player &p, int ticks) {
     p.orbitSide = (movement & 256) ? -1.F : 1.F;
     Reader::require(p.muzzleFlash <= 6 && (!p.orbit || chassis == Chassis::goliath));
     p.leftBarrel = movement & 8;
-    r.protections(p);
-    p.shieldTicks = r.half(timerLimit);
+    if (chassis != Chassis::pilot) {
+        r.protections(p);
+        p.shieldTicks = r.half(timerLimit);
+    } else
+        p.shieldTicks = p.barrierTicks = p.conversionTicks = 0;
     p.cloakTicks = r.half(timerLimit);
     p.markedTicks = r.byte(255);
     const bool airborne = movement & 1;
@@ -174,14 +183,16 @@ void write_match(Writer &w, const Match &m, int local,
         w.word(s.meter | int(s.vehicle) << 5 | s.human << 9 | s.ready << 10 |
                s.current.primary << 11 | s.current.anti << 15 | s.next.primary << 19 |
                s.next.anti << 23 | s.disconnected << 27 | s.participated << 28 |
-               s.current.ordnance << 29);
+               s.current.ordnance << 29 | (unsigned(s.current.hero) & 1u) << 31);
         w.word(unsigned(std::clamp(s.kills, 0, 1023)) |
                unsigned(std::clamp(s.deaths, 0, 1023)) << 10 |
-               unsigned(std::clamp(s.captures, 0, 1023)) << 20);
+               unsigned(std::clamp(s.captures, 0, 1023)) << 20 |
+               (unsigned(s.current.hero) >> 1) << 30);
         w.word(s.respawn | s.drop << 10 | s.board << 18 | int(s.rejected > 0) << 25 |
-               s.next.ordnance << 26);
+               s.next.ordnance << 26 | unsigned(s.next.hero) << 28);
         w.byte(static_cast<unsigned>(std::clamp(p.critical, 0, 180)));
-        w.point(s.landing);
+        if (s.drop)
+            w.point(s.landing);
         if (m.results()) {
             const auto &row = m.standings[id];
             w.short_name(row.name);
@@ -289,7 +300,8 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     for (int id = 1; id <= m.active_seats(); ++id) {
         auto &s = m.roster[id];
         s.name = r.short_name();
-        const int a = r.word((1U << 31) - 1);
+        const unsigned equipment = r.word();
+        const int a = int(equipment & 0x7fffffff);
         s.disconnected = a & (1 << 27);
         s.participated = a & (1 << 28);
         s.meter = a & 31;
@@ -301,19 +313,22 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         Reader::require(s.current.valid() && s.next.valid() && s.meter <= Match::cost &&
                         int(s.vehicle) < deploymentCount &&
                         (!m.ground_only() || !is_aircraft(s.vehicle)));
-        const unsigned tally = r.word((1u << 30) - 1);
+        const unsigned tally = r.word();
+        s.current.hero = Hero((equipment >> 31) | (tally >> 30) << 1);
+        Reader::require(s.current.valid());
         s.kills = int(tally & 1023);
         s.deaths = int((tally >> 10) & 1023);
         s.captures = int((tally >> 20) & 1023);
-        const int times = r.word((1 << 28) - 1);
-        s.next.ordnance = times >> 26;
+        const int times = int(r.word(0x7fffffffu));
+        s.next.ordnance = (times >> 26) & 3;
+        s.next.hero = Hero(times >> 28);
         Reader::require(s.next.valid());
         s.respawn = times & 1023;
         s.drop = (times >> 10) & 255;
         s.board = (times >> 18) & 127;
         s.rejected = (times >> 25) & 1;
         const int burn = int(r.byte(180));
-        s.landing = r.point();
+        s.landing = s.drop ? r.point() : Vec3{};
         if (id == m.local)
             critical = burn;
         if (m.results()) {
@@ -441,5 +456,59 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         }
     }
     return critical;
+}
+void write_doubles(Writer &w, const Game &game) {
+    if (game.match().results()) {
+        w.word(0);
+        return;
+    }
+    unsigned mask = 0;
+    for (const auto &[id, copy] : game.doubles())
+        mask |= 1u << (id - Game::doubleBase - 1);
+    w.word(mask);
+    for (const auto &[id, copy] : game.doubles()) {
+        const auto &p = copy.body;
+        const unsigned age = unsigned(game.tick() - copy.born);
+        Reader::require(age < 720);
+        w.point(p.feet);
+        w.byte(unsigned(int(std::lround(flight::wrap(p.yaw) * 40.743665F))) & 255);
+        w.byte(unsigned(std::clamp(int(std::lround(p.pitch * 64)) + 128, 0, 255)));
+        w.word(age | (unsigned(copy.generation) & 16383u) << 10 | unsigned(p.selected) << 24 |
+               unsigned(copy.moving) << 28 | unsigned(p.airborne) << 29 |
+               unsigned(p.traversal.low) << 30 | unsigned(p.traversal.sliding) << 31);
+    }
+}
+
+void read_doubles(Reader &r, const Match &m, int tick, std::map<int, PilotDouble> &copies) {
+    copies.clear();
+    const auto mask = r.word(m.active_seats() == 32 ? ~0u : (1u << m.active_seats()) - 1);
+    for (int owner = 1; owner <= m.active_seats(); ++owner) {
+        if (!(mask & (1u << (owner - 1))))
+            continue;
+        const int actor = Game::doubleBase + owner;
+        auto &copy = copies[actor];
+        auto &p = copy.body;
+        p.actor = actor;
+        p.callsign = m.roster[owner].name;
+        p.chassis = Chassis::pilot;
+        p.armor = frame(p.chassis).armor;
+        p.feet = r.point();
+        p.yaw = p.hullYaw = float(r.byte()) / 40.743665F;
+        p.pitch = float(int(r.byte()) - 128) / 64.F;
+        const auto bits = r.word();
+        const int age = int(bits & 1023);
+        copy.born = tick - age;
+        copy.generation = (bits >> 10) & 16383;
+        p.selected = (bits >> 24) & 15;
+        Reader::require(age < 720 && copy.born >= 0 && p.selected < pilotSlots);
+        copy.moving = (bits >> 28) & 1;
+        p.airborne = (bits >> 29) & 1;
+        p.traversal.low = (bits >> 30) & 1;
+        p.traversal.sliding = (bits >> 31) & 1;
+        p.traversal.stance = p.traversal.low ? 1.F : 0.F;
+        p.stride = float(age) * .12F;
+        if (copy.moving)
+            p.velocity = Vec3{std::sin(p.yaw), 0, -std::cos(p.yaw)} * 7.2F;
+    }
 }
 } // namespace

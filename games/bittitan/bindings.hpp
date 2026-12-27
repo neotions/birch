@@ -46,7 +46,7 @@ class KeyBindings {
                             Action{"Dart free look", SDL_SCANCODE_LALT},
                             Action{"Night vision", SDL_SCANCODE_N},
                             Action{"Track / release", SDL_SCANCODE_F},
-                            Action{"Cycle target", SDL_SCANCODE_Q},
+                            Action{"Hero / Cycle target", SDL_SCANCODE_Q},
                             Action{"Cycle gun / optic", SDL_SCANCODE_X},
                             Action{"Slot 8 / Heavy AR", SDL_SCANCODE_8},
                             Action{"Slot 9 / Charge Rifle", SDL_SCANCODE_9},

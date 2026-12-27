@@ -64,6 +64,22 @@ void Controls::physical(Key code, bool down, Game &game, Sound &sound) {
         key(code, down, game, sound);
 }
 
+void Controls::range_down(bool pressed, Uint64 now, const Game &game) {
+    if (paused() || !game.firing_range() || game.player().chassis != Chassis::pilot) {
+        rangeDown_.reset();
+        return;
+    }
+    if (pressed)
+        rangeDown_ = now;
+    else if (rangeDown_) {
+        if (now - *rangeDown_ >= 300)
+            pending.weapon = 3;
+        else
+            pending.ability[0] = true;
+        rangeDown_.reset();
+    }
+}
+
 void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
     usingPad = true;
     const auto chassis = game.player().chassis;
@@ -115,7 +131,14 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
         code = SDL_SCANCODE_3;
         break;
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
-        code = SDL_SCANCODE_4;
+        if (!selecting && chassis == Chassis::pilot && game.hero_mode()) {
+            if (game.firing_range()) {
+                range_down(true, SDL_GetTicks(), game);
+                return;
+            }
+            code = SDL_SCANCODE_Q;
+        } else
+            code = SDL_SCANCODE_4;
         break;
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
         if (!selecting && chassis == Chassis::aircraft)
@@ -155,8 +178,23 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
         held_[code] = held;
 }
 
+void Controls::translate_menu(SDL_Event &event) {
+    // Track the input device before converting a controller button to a key.
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_WHEEL ||
+        event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_MOTION ||
+        event.type == SDL_EVENT_GAMEPAD_REMOVED)
+        usingPad = false;
+    if (!pad)
+        return;
+    if ((event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad->owns(event.gbutton.which)) ||
+        (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && pad->owns(event.gaxis.which) &&
+         std::abs(int(event.gaxis.value)) > 7000))
+        usingPad = true;
+    pad->translate(event, true, true);
+}
+
 bool Controls::paused() const {
-    return menu.page != Screen::play;
+    return menu.page != Screen::play || menu.confirming_exit();
 }
 
 bool Controls::scoreboard() const {
@@ -164,6 +202,7 @@ bool Controls::scoreboard() const {
 }
 
 void Controls::clear() {
+    rangeDown_.reset();
     pending = {};
     held_.fill(false);
     trigger_ = false;
@@ -320,9 +359,12 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.melee = true;
             break;
         case SDL_SCANCODE_F:
+            pending.interact = game.campaign_shot();
             pending.track = game.player().chassis == Chassis::goliath;
             break;
         case SDL_SCANCODE_Q:
+            if (game.hero_mode() && game.player().chassis == Chassis::pilot && !paused())
+                pending.ability[0] = true;
             pending.cycleTarget = game.player().chassis == Chassis::goliath;
             break;
         case SDL_SCANCODE_X:
@@ -426,14 +468,11 @@ Input Controls::combat_input(const Game &game) {
         idle.cancelStrike = p.targeting;
         return idle;
     }
+    if (rangeDown_ && SDL_GetTicks() - *rangeDown_ >= 300)
+        range_down(false, SDL_GetTicks(), game);
     auto input = consume(p.chassis == Chassis::goliath);
-    if (!game.domination() && input.grenade) {
-        input.empThrow = menu.grenadeSlot == Loadout::empSlot;
-        if (menu.grenadeSlot == Loadout::smokeSlot) {
-            input.grenade = false;
-            input.smoke = true;
-        }
-    }
+    if (!game.domination() && input.grenade)
+        input.grenadeSlot = menu.grenadeSlot;
     // Entering the overhead view with a held trigger must not call a strike.
     // The confirming trigger must also come up before it can fire the primary.
     const bool opening = input.core && p.core_ready() &&
@@ -474,7 +513,7 @@ Input Controls::consume(bool gunship) {
     input.fire |= trigger_;
     input.focus = focusing;
     // F and right stick already control target tracking in the gunship.
-    input.interact = held_[gunship ? SDL_SCANCODE_E : SDL_SCANCODE_F];
+    input.interact |= held_[gunship ? SDL_SCANCODE_E : SDL_SCANCODE_F];
     if (pad) {
         input.forward = std::clamp(input.forward - pad->axis(SDL_GAMEPAD_AXIS_LEFTY), -1.F, 1.F);
         input.right = std::clamp(input.right + pad->axis(SDL_GAMEPAD_AXIS_LEFTX), -1.F, 1.F);
@@ -519,16 +558,38 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                                        (settings.invertY && !targeting ? -look : look);
     }
     SDL_Event event;
+    controls.menu.rangePractice = game.firing_range();
     while (SDL_PollEvent(&event)) {
-        if (game.domination() && !game.match().live() && !controls.paused() &&
-            event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-            if (controls.pad)
-                controls.pad->translate(event, true, true);
+        if (event.type == SDL_EVENT_GAMEPAD_BUTTON_UP && controls.pad &&
+            controls.pad->owns(event.gbutton.which) &&
+            event.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN)
+            controls.range_down(false, SDL_GetTicks(), game);
+        const bool round = game.domination() && !game.match().live() && !controls.paused();
+        if (!round && !controls.menu.panel() && controls.pad &&
+            event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+            controls.pad->owns(event.gbutton.which)) {
+            const bool paused = controls.paused();
+            controls.controller(static_cast<SDL_GamepadButton>(event.gbutton.button), game, sound);
+            if (window && paused != controls.paused())
+                SDL_SetWindowRelativeMouseMode(window, !controls.paused());
+            if (!paused && controls.paused())
+                sound.step(game, true);
+            continue;
+        }
+        controls.translate_menu(event);
+        // A double click belongs to its original menu, including the round panel.
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+            if (controls.clickedCard && event.button.clicks > 1)
+                continue;
+            controls.clickedCard = controls.paused() || in_round_panel(game);
+        }
+        if (round && event.type != SDL_EVENT_QUIT &&
+            event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             const auto key = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat
                                  ? event.key.scancode
                                  : SDL_SCANCODE_UNKNOWN;
             if (key == SDL_SCANCODE_ESCAPE) {
-                controls.menu.request = PauseMenu::Request::leave;
+                controls.menu.ask_leave();
                 continue;
             }
             if (game.match().opening())
@@ -559,7 +620,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             if (click || key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER ||
                 key == SDL_SCANCODE_L) {
                 if (key != SDL_SCANCODE_L && focus == panel.buttons() - 1)
-                    controls.menu.request = PauseMenu::Request::leave;
+                    controls.menu.ask_leave();
                 else if (key != SDL_SCANCODE_L && panel.replay() && focus == 0)
                     controls.replay = true;
                 else {
@@ -567,30 +628,6 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 }
             }
             continue;
-        }
-        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_WHEEL ||
-            event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_MOTION)
-            controls.usingPad = false;
-        if (controls.pad) {
-            if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION &&
-                controls.pad->owns(event.gaxis.which) && std::abs(int(event.gaxis.value)) > 7000)
-                controls.usingPad = true;
-            if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
-                controls.usingPad = false;
-            const bool edge = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-            if (edge && controls.pad->owns(event.gbutton.which) && !controls.menu.panel()) {
-                const bool paused = controls.paused();
-                controls.controller(static_cast<SDL_GamepadButton>(event.gbutton.button), game,
-                                    sound);
-                if (window && paused != controls.paused())
-                    SDL_SetWindowRelativeMouseMode(window, !controls.paused());
-                if (!paused && controls.paused())
-                    sound.step(game, true);
-                continue;
-            }
-            if (edge && controls.pad->owns(event.gbutton.which))
-                controls.usingPad = true;
-            controls.pad->translate(event, true, true);
         }
         if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && controls.menu.bindings.active)
             controls.menu.bindings.event(event, renderer, prefs.current.keyBindings);
@@ -606,19 +643,6 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
         }
         if (lab && lab->event(event) && event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
             continue;
-        // A double click belongs to its original picker. Keep the second
-        // press away from the next menu, weapon or ground target.
-        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
-            if (controls.clickedCard && event.button.clicks > 1)
-                continue;
-            controls.clickedCard = controls.menu.page == Screen::mapPicker ||
-                                   controls.menu.page == Screen::spawn ||
-                                   controls.menu.page == Screen::pause ||
-                                   controls.menu.page == Screen::lobby ||
-                                   controls.menu.page == Screen::deploy ||
-                                   controls.menu.page == Screen::loadout ||
-                                   controls.menu.page == Screen::titan;
-        }
         const bool wasSelecting = controls.paused();
         if (controls.menu.panel() && event.type != SDL_EVENT_QUIT &&
             event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
@@ -628,6 +652,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                 controls.menu.spawn_event(event, renderer, game);
             else
                 controls.menu.event(event, renderer, prefs, game.match());
+            if (std::exchange(controls.menu.cyclePractice, false) && game.firing_range())
+                game.practice_hero(Hero((int(game.hero(0)) + 1) % int(Hero::count)));
             auto &currentSettings = prefs.current.settings;
             if (before.settings.antialiasing != currentSettings.antialiasing) {
                 try {
@@ -713,7 +739,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             }
         if (wasSelecting != controls.paused()) {
             if (window)
-                SDL_SetWindowRelativeMouseMode(window, !controls.paused());
+                SDL_SetWindowRelativeMouseMode(
+                    window, !controls.paused() && (!game.domination() || game.match().live()));
             if (controls.paused())
                 sound.step(game, true);
         }

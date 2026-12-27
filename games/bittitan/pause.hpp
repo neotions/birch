@@ -8,12 +8,13 @@
 #include "menu_sheet.hpp"
 #include "sound.hpp"
 #include "start_menu.hpp"
+#include "presets.hpp"
 #include <chrono>
 #include <fstream>
 #include <span>
 namespace bittitan {
 namespace stock = birch::app;
-enum class Screen { play, pause, settings, deploy, lobby, mapPicker, loadout, titan, spawn };
+enum class Screen { play, pause, settings, deploy, lobby, mapPicker, loadout, titan, spawn, classes, career, queue };
 inline stock::WorldPreferences defaults() {
     stock::WorldPreferences p;
     p.settings.window = {1280, 720};
@@ -63,6 +64,7 @@ class PauseMenu {
     }
     bool starting{};
     int startFocus{};
+    StartMenu::Wheel wheel;
     static constexpr std::array<std::string_view, 6> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit Bit Titans"};
     static constexpr std::array<std::string_view, 7> lobbyLabels{
@@ -134,6 +136,13 @@ class PauseMenu {
     }
 
     int focus{};
+    enum class Exit { leave, title, quit };
+    std::optional<Exit> pendingExit;
+    bool exitSelected{};
+    void ask_exit(Exit action) {
+        pendingExit = action;
+        exitSelected = false;
+    }
     stock::SettingEditor editor;
     std::string message;
     static bool desktop(SDL_Window *w) {
@@ -214,7 +223,7 @@ class PauseMenu {
             trace_action(code == SDL_SCANCODE_F7);
             break;
         case SDL_SCANCODE_F8:
-            editor.returnChoice = 0;
+            ask_exit(Exit::quit);
             break;
         case SDL_SCANCODE_F10: {
             auto *w = r.window();
@@ -247,10 +256,106 @@ class PauseMenu {
     }
 
   public:
+    Presets presets;
+    int classSlot{};
+    int classItem{-1};
+    static int class_hit(const birch::Renderer &r, float x, float y);
+    void draw_classes(birch::DrawList &ui, const birch::Renderer &r, const Game &game,
+                      const Prompts &keys) const;
+    int draftSlot{};
+    bool renameClass{};
+    std::string accountName;
+    std::optional<ProfileAvatar> accountAvatar;
+    std::string account_label() const {
+        return accountName.empty()
+                   ? "Guest"
+                   : accountName + "   Lv. " + std::to_string(career_level(careerXP));
+    }
+    std::int64_t careerXP{}, aiUsed{};
+    std::array<std::int64_t, pilotSlots> weaponXP{};
+    std::string profileRequest;
+    bool enteringAccount{}, loginPending{}, cancelLogin{}, aiHost{}, importGuest{};
+    void sign_in(birch::Renderer &r) {
+#ifdef _WIN32
+        if (loginPending || enteringAccount)
+            return;
+        enteringAccount = true;
+        draft = pilotName != "Pilot" && pilotName.find(' ') == std::string::npos ? pilotName : "";
+        message.clear();
+        if (r.window())
+            SDL_StartTextInput(r.window());
+#else
+        feedback("Discord sign-in requires the Windows build.");
+#endif
+    }
+    struct MapQueue {
+        static constexpr int count = int(DominationMatch::rotation.size());
+        static constexpr int play = count, back = count + 1;
+        std::array<bool, count> enabled{true, true, true};
+        Uint64 started{};
+        static LobbyLayout::Tile box(int i) {
+            if (i == play)
+                return {480, 523, 266, 61};
+            if (i == back)
+                return {0, 620, 132, 40};
+            return {254.F * i, 181, 238, 294};
+        }
+        static int hit(const StartMenu &layout, float x, float y) {
+            for (int i = 0; i <= back; ++i)
+                if (box(i).contains((x - layout.x) / layout.s, (y - layout.y) / layout.s))
+                    return i;
+            return -1;
+        }
+        bool all() const {
+            return std::ranges::all_of(enabled, [](bool on) { return on; });
+        }
+    } queue;
+    void draw_queue(birch::DrawList &ui, const birch::Renderer &r,
+                    std::string_view status = {}) const;
+    std::optional<bool> joinAfterLogin;
+    void join_public(birch::Renderer &r, bool curated) {
+        const auto &state = curated ? featuredServer : downtownServer;
+        message.clear();
+        if (state.version_mismatch())
+            feedback("Update the full game on itch.io before joining.");
+        else if (state.state == birch::identity::ServerStatus::State::online &&
+                 state.players >= state.capacity)
+            feedback("The server is full. Try again when a slot opens.");
+        else if (accountName.empty()) {
+            sign_in(r);
+            if (enteringAccount)
+                joinAfterLogin = curated;
+        } else {
+            featured = curated;
+            downtown = true;
+            aiHost = false;
+            if (page == Screen::queue)
+                queue.started = SDL_GetTicks();
+            request = Request::discord;
+        }
+    }
+    void resume_join(birch::Renderer &r) {
+        if (!joinAfterLogin || enteringAccount || loginPending)
+            return;
+        const bool curated = *joinAfterLogin;
+        joinAfterLogin.reset();
+        if (!accountName.empty())
+            join_public(r, curated);
+    }
+    void draw_login(birch::DrawList &ui, const birch::Renderer &r) const;
+    std::array<Preset, 5> guestClasses{};
+    int conflict() const {
+        for (int i = 0; i < 5; ++i)
+            if (presets.conflicts[i])
+                return i;
+        return -1;
+    }
     KeyBindings bindings;
     unsigned publicBytes{}, privateBytes{};
     Screen page{Screen::play};
     void update(birch::Renderer &r, stock::WorldSettings &s, const Game &g, double elapsed) {
+        if (at_start())
+            wheel.update(elapsed);
         if (editor.trial && editor.trial->remaining(SDL_GetTicks()) == 0)
             editor.finish_trial(r.window(), s, false);
         if (trace.is_open()) {
@@ -275,6 +380,14 @@ class PauseMenu {
 
     enum class Request { none, host, join, discord, leave, copy };
     Request request{};
+    bool confirming_exit() const {
+        return pendingExit.has_value();
+    }
+    void ask_leave() {
+        ask_exit(Exit::leave);
+    }
+    void exit_event(const SDL_Event &e, const birch::Renderer &r);
+    void draw_exit(birch::DrawList &ui, const birch::Renderer &r, bool lobby, bool pad) const;
     bool downtown{}, featured{}, locked{};
     std::optional<DominationMatch::Map> launchMap;
     int preview{-1}, submit{-1}, titanPoints{};
@@ -286,6 +399,11 @@ class PauseMenu {
                                        birch::DrawList &gun, const birch::Renderer &r,
                                        const Game &game, float subTick = 0) const;
     int grenadeSlot{Loadout::fragSlot};
+    bool rangePractice{}, cyclePractice{};
+    bool practice_row(int index) const {
+        return rangePractice && !online && page == Screen::pause && !at_start() &&
+               index == row_count() - 3;
+    }
     bool grenade_row(int index) const {
         return page == Screen::pause && !at_start() && !(online && downtown) &&
                index == row_count() - 2;
@@ -296,7 +414,7 @@ class PauseMenu {
     int cancelTitan = int(vehicles.size());
     bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
         editingName{};
-    bool startOlympus{}, inOlympus{};
+    bool startOlympus{}, inOlympus{}, startCampaign{};
     DominationMatch::Map featured_map() const {
         for (auto map : startingMaps)
             if (DominationMatch::map_name(map) == featuredServer.map)
@@ -311,12 +429,14 @@ class PauseMenu {
     void feedback(std::string text) {
         message = std::move(text);
     }
+    const StartMenu::Wheel &start_wheel() const { return wheel; }
     int card_focus() const {
         return focus;
     }
     void open_start() {
         starting = true;
         startFocus = 0;
+        wheel = {};
         open(Screen::pause);
     }
     bool at_start() const {
@@ -326,10 +446,7 @@ class PauseMenu {
         return starting && !online && panel();
     }
     bool panel() const {
-        if (page == Screen::spawn)
-            return true;
-        return page == Screen::loadout || page == Screen::titan || page == Screen::pause ||
-               page == Screen::lobby || page == Screen::settings || page == Screen::mapPicker;
+        return confirming_exit() || (page != Screen::play && page != Screen::deploy);
     }
     int row_count() const {
         if (page == Screen::titan)
@@ -344,16 +461,20 @@ class PauseMenu {
                       : static_cast<int>(solo_rows().size()) + 1;
     }
     void open(Screen screen) {
+        pendingExit.reset();
+        classItem = -1;
         spawnChoice = -1;
         switchTeam = false;
-        if (at_start() && screen != Screen::pause)
+        if (at_start() && screen != Screen::pause) {
             startFocus = focus;
+            wheel.fade = 1;
+        }
         // An online session can return to the title without ever starting a solo run.
         if (!online && screen == Screen::play)
             starting = false;
         actionFocus = false;
         page = screen;
-        focus = at_start() ? startFocus : 0;
+        focus = at_start() ? startFocus : starting && screen == Screen::lobby ? 2 : 0;
         editor = {};
         bindings.active = false;
         message.clear();
@@ -362,6 +483,10 @@ class PauseMenu {
         preview = -1;
         loadout = {};
         loadout.draft = submit < 0 ? match.roster[match.local].next : Loadout::unpack(submit);
+        classSlot = presets.selected;
+        if (!match.roster[match.local].ready && submit < 0 && presets.db)
+            loadout.draft = presets.slots[classSlot].kit;
+        loadout.className = presets.slots[classSlot].name;
         open(Screen::loadout);
     }
     static int card_hit(const birch::Renderer &r, Vec3 pixel, int n) {
@@ -375,12 +500,33 @@ class PauseMenu {
     }
     void event(const SDL_Event &e, birch::Renderer &r, stock::PreferencesStore &prefs,
                const DominationMatch &match) {
+        if (confirming_exit()) {
+            exit_event(e, r);
+            return;
+        }
         if (page == Screen::loadout) {
             const auto action = loadout.event(e, r);
-            if (action == LoadoutMenu::Action::confirm)
-                submit = loadout.draft.packed();
-            if (action != LoadoutMenu::Action::none)
-                open(Screen::play);
+            if (action == LoadoutMenu::Action::classes) {
+                draftSlot = classSlot;
+                open(Screen::classes);
+                focus = classSlot;
+                return;
+            }
+            if (action == LoadoutMenu::Action::confirm) {
+                auto &slot = presets.slots[classSlot];
+                slot.dirty |= slot.kit.packed() != loadout.draft.packed();
+                slot.kit = loadout.draft;
+                presets.selected = classSlot;
+                if (!loadout.titleEdit)
+                    submit = loadout.draft.packed();
+            }
+            if (action != LoadoutMenu::Action::none) {
+                open(loadout.titleEdit ? Screen::classes : Screen::play);
+                if (loadout.titleEdit)
+                    focus = classSlot;
+                if (action == LoadoutMenu::Action::confirm && !presets.persist())
+                    feedback("Class could not be saved locally");
+            }
             return;
         }
         bool key = e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat;
@@ -390,6 +536,94 @@ class PauseMenu {
         bool enter = k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER;
         if (page == Screen::settings) {
             settings_event(e, r, prefs);
+            return;
+        }
+        if (enteringAccount || loginPending) {
+            if (click) {
+                const auto pt = stock::drawable_pointer(r, e.button.x, e.button.y);
+                const StartMenu layout(r, wheel);
+                float x = (pt.x - layout.x) / layout.s, y = (pt.y - layout.y) / layout.s;
+                enter = LobbyLayout::confirmLogin.contains(x, y);
+                if (LobbyLayout::cancelLogin.contains(x, y))
+                    k = SDL_SCANCODE_ESCAPE;
+            }
+            if (k == SDL_SCANCODE_ESCAPE) {
+                if (enteringAccount && r.window())
+                    SDL_StopTextInput(r.window());
+                if (loginPending) {
+                    profileRequest.clear();
+                    cancelLogin = true;
+                }
+                enteringAccount = loginPending = false;
+                joinAfterLogin.reset();
+                message.clear();
+                return;
+            }
+            if (loginPending)
+                return;
+            if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
+                for (char c : std::string_view(e.text.text))
+                    if (draft.size() < 16 && c != ' ' && birch::identity::player_name_char(c))
+                        draft += c;
+            if (k == SDL_SCANCODE_BACKSPACE && !draft.empty())
+                draft.pop_back();
+            if (enter) {
+                if (draft.size() < 3 || !birch::identity::valid_player_name(draft)) {
+                    message = "Enter a valid name with 3 to 16 characters.";
+                    return;
+                }
+                profileRequest = "LOGIN " + draft;
+                message = "Connecting to Discord...";
+                enteringAccount = false;
+                loginPending = true;
+                if (r.window())
+                    SDL_StopTextInput(r.window());
+            }
+            return;
+        }
+        if (page == Screen::queue) {
+            if (click || motion) {
+                const auto pt = stock::drawable_pointer(r, motion ? e.motion.x : e.button.x,
+                                                        motion ? e.motion.y : e.button.y);
+                const int hit = MapQueue::hit(StartMenu(r, wheel), pt.x, pt.y);
+                if (hit < 0)
+                    return;
+                focus = hit;
+            }
+            if (k == SDL_SCANCODE_ESCAPE || ((click || enter) && focus == MapQueue::back)) {
+                open(Screen::pause);
+                return;
+            }
+            if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_TAB ||
+                e.type == SDL_EVENT_MOUSE_WHEEL) {
+                const bool prev =
+                    k == SDL_SCANCODE_LEFT ||
+                    (k == SDL_SCANCODE_TAB && (e.key.mod & SDL_KMOD_SHIFT)) ||
+                    (e.type == SDL_EVENT_MOUSE_WHEEL &&
+                     (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? e.wheel.y < 0 : e.wheel.y > 0));
+                const int n = k != SDL_SCANCODE_TAB && focus < MapQueue::count ? MapQueue::count
+                                                                               : MapQueue::back + 1;
+                focus = (focus + n + (prev ? -1 : 1)) % n;
+            }
+            if (k == SDL_SCANCODE_UP)
+                focus = focus == MapQueue::back ? MapQueue::play : 0;
+            if (k == SDL_SCANCODE_DOWN)
+                focus = focus < MapQueue::count ? MapQueue::play : MapQueue::back;
+            if (enter || click || k == SDL_SCANCODE_SPACE) {
+                message.clear();
+                if (focus < MapQueue::count) {
+                    auto &on = queue.enabled[focus];
+                    if (on && std::ranges::count(queue.enabled, true) == 1)
+                        feedback("Keep at least one map selected.");
+                    else
+                        on = !on;
+                } else if (focus == MapQueue::play) {
+                    if (queue.all())
+                        join_public(r, false);
+                    else
+                        queue.enabled.fill(true);
+                }
+            }
             return;
         }
         if (page == Screen::pause && k == SDL_SCANCODE_K) {
@@ -402,10 +636,120 @@ class PauseMenu {
         if (click || motion)
             pixel = stock::drawable_pointer(r, motion ? e.motion.x : e.button.x,
                                             motion ? e.motion.y : e.button.y);
+        if (page == Screen::classes || page == Screen::career) {
+            bool classes = page == Screen::classes;
+            int count = classes ? 7 : 2;
+            MenuSheet sheet(r, count);
+            if (renameClass) {
+                if (click && class_hit(r, pixel.x, pixel.y) == 7)
+                    enter = true;
+                if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
+                    for (char c : std::string_view(e.text.text))
+                        if (draft.size() < 16 && birch::identity::player_name_char(c))
+                            draft += c;
+                if (k == SDL_SCANCODE_BACKSPACE && !draft.empty())
+                    draft.pop_back();
+                if (enter || k == SDL_SCANCODE_ESCAPE) {
+                    if (enter && !birch::identity::valid_player_name(draft)) {
+                        message = "Choose a valid class name.";
+                        return;
+                    }
+                    message.clear();
+                    if (enter) {
+                        auto &slot = presets.slots[classSlot];
+                        slot.name = draft;
+                        slot.dirty = true;
+                        if (!presets.persist())
+                            feedback("Class could not be saved locally");
+                    }
+                    if (r.window())
+                        SDL_StopTextInput(r.window());
+                    renameClass = false;
+                    focus = classSlot;
+                }
+                return;
+            }
+            if (classes && e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y != 0) {
+                const bool up = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? e.wheel.y < 0
+                                                                           : e.wheel.y > 0;
+                focus = classSlot = (classSlot + (up ? 4 : 1)) % 5;
+                classItem = -1;
+                return;
+            }
+            if (classes && (motion || click || key))
+                classItem = -1;
+            if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB || k == SDL_SCANCODE_UP)
+                focus = (focus + count + (k == SDL_SCANCODE_UP ? -1 : 1)) % count;
+            if (click || motion) {
+                int hit = classes ? class_hit(r, pixel.x, pixel.y) : sheet.hit(pixel.x, pixel.y);
+                if (classes && hit >= 7) {
+                    focus = classSlot;
+                    classItem = hit - 8;
+                } else if (hit >= 0)
+                    focus = hit;
+                else if (classes || !sheet.action_hit(pixel.x, pixel.y))
+                    return;
+            }
+            if (classes && focus < 5)
+                classSlot = focus;
+            if (!classes && (importGuest || conflict() >= 0) && (enter || click)) {
+                if (importGuest) {
+                    if (focus == 0)
+                        for (int i = 0; i < 5; ++i) {
+                            if (!guestClasses[i].dirty)
+                                continue;
+                            auto remote = presets.slots[i];
+                            presets.slots[i] = guestClasses[i];
+                            if (remote.revision)
+                                presets.conflicts[i] = remote;
+                        }
+                    importGuest = false;
+                } else {
+                    int i = conflict();
+                    auto remote = *presets.conflicts[i];
+                    if (focus == 0)
+                        presets.slots[i].revision = remote.revision;
+                    else
+                        presets.slots[i] = remote;
+                    presets.conflicts[i].reset();
+                }
+                presets.persist();
+                focus = 0;
+                return;
+            }
+            if (k == SDL_SCANCODE_ESCAPE || ((click || enter) && focus == count - 1)) {
+                open(online ? Screen::loadout : Screen::pause);
+                classSlot = online ? draftSlot : presets.selected;
+                return;
+            }
+            if (!(enter || click))
+                return;
+            if (!classes) {
+                if (!accountName.empty())
+                    profileRequest = "LOGOUT";
+                else
+                    sign_in(r);
+                return;
+            }
+            if (focus == 5) {
+                renameClass = true;
+                draft.clear();
+                if (r.window())
+                    SDL_StartTextInput(r.window());
+                return;
+            }
+            loadout = {};
+            loadout.titleEdit = !online;
+            loadout.tab = loadout.focus = std::max(0, classItem);
+            loadout.className = presets.slots[classSlot].name;
+            loadout.draft = presets.slots[classSlot].kit;
+            open(Screen::loadout);
+            return;
+        }
         if (click && (editingName || editingIp)) {
-            const MenuSheet sheet(r, row_count());
-            enter = sheet.action_hit(pixel.x, pixel.y);
-            if (sheet.hit(pixel.x, pixel.y) == row_count() - 1)
+            const int hit = LobbyLayout::hit(StartMenu(r, wheel), pixel.x, pixel.y, starting);
+            enter = hit == 7;
+            if (hit == 6)
                 k = SDL_SCANCODE_ESCAPE;
         }
         if (editingName) {
@@ -423,7 +767,7 @@ class PauseMenu {
                 }
                 if (enter) {
                     pilotName = draft;
-                    focus = 0;
+                    focus = starting ? 2 : 0;
                 }
                 if (r.window())
                     SDL_StopTextInput(r.window());
@@ -476,17 +820,50 @@ class PauseMenu {
                 enter = true;
             }
         }
-        if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB) {
+        if (at_start() && e.type == SDL_EVENT_MOUSE_WHEEL) {
+            const float sign = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.F : 1.F;
+            focus = wheel.scroll(sign * e.wheel.x, -sign * e.wheel.y, focus);
+            return;
+        }
+        if (page == Screen::lobby && (key || e.type == SDL_EVENT_MOUSE_WHEEL)) {
+            if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+                const float sign = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.F : 1.F;
+                if (std::abs(e.wheel.x) > std::abs(e.wheel.y))
+                    k = sign * e.wheel.x > 0 ? SDL_SCANCODE_RIGHT : SDL_SCANCODE_LEFT;
+                else if (e.wheel.y)
+                    k = sign * e.wheel.y > 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN;
+            }
+            const int next = LobbyLayout::navigate(focus, k, key && (e.key.mod & SDL_KMOD_SHIFT), starting);
+            if (next != focus) {
+                actionFocus = false;
+                message.clear();
+                focus = next;
+            }
+        } else if (at_start() && key) {
+            const int next = StartMenu::navigate(focus, k, (e.key.mod & SDL_KMOD_SHIFT) != 0);
+            if (next != focus)
+                wheel.select(next);
+            focus = next;
+        } else if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB) {
             const bool previous =
                 k == SDL_SCANCODE_UP || (k == SDL_SCANCODE_TAB && (e.key.mod & SDL_KMOD_SHIFT));
             focus = (focus + total + (previous ? -1 : 1)) % total;
             actionFocus = false;
             message.clear();
         }
-        if (!at_start() && page != Screen::titan &&
+        if (!at_start() && page != Screen::titan && page != Screen::lobby &&
             (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT))
             actionFocus = k == SDL_SCANCODE_RIGHT;
-        if (click || motion) {
+        if (page == Screen::lobby && (click || motion)) {
+            const int hit = LobbyLayout::hit(StartMenu(r, wheel), pixel.x, pixel.y, starting);
+            if (hit < 0)
+                return;
+            actionFocus = hit == 7;
+            if (!actionFocus && hit != focus) {
+                focus = hit;
+                message.clear();
+            }
+        } else if (click || motion) {
             const MenuSheet sheet(r, total);
             const bool picker = page == Screen::mapPicker;
             const MapPickerLayout layout(r, total);
@@ -496,7 +873,7 @@ class PauseMenu {
                 actionFocus = true;
             } else {
                 const int hit = page == Screen::titan ? card_hit(r, pixel, cancelTitan)
-                                : at_start()          ? StartMenu(r).hit(pixel.x, pixel.y)
+                                : at_start()          ? StartMenu(r, wheel).hit(pixel.x, pixel.y)
                                 : picker              ? layout.hit(pixel.x, pixel.y)
                                                       : sheet.hit(pixel.x, pixel.y);
                 if (hit < 0)
@@ -505,6 +882,11 @@ class PauseMenu {
                     message.clear();
                 actionFocus = false;
                 focus = hit;
+                if (at_start() && !StartMenu::rows[hit].group.empty()) {
+                    wheel.preview_item(hit);
+                    if (click)
+                        wheel.select(hit);
+                }
             }
         }
         if (page == Screen::mapPicker) {
@@ -532,6 +914,7 @@ class PauseMenu {
                     launchMap = DominationMatch::Map::heavenfall;
                 else if (focus)
                     launchMap = startingMaps[focus - 1];
+                aiHost=!shared_host_menu();
                 request = Request::host;
             }
             back_from_map();
@@ -539,18 +922,13 @@ class PauseMenu {
         }
         if (page == Screen::lobby) {
             message.clear();
-            featured = focus == featuredRow;
+            if (focus == 0 || focus == featuredRow) {
+                join_public(r, focus == featuredRow);
+                return;
+            }
+            featured = false;
             downtown = true;
-            if (focus == 0 || featured) {
-                const auto &state = featured ? featuredServer : downtownServer;
-                if (state.version_mismatch())
-                    message = "Update the full game on itch.io before joining.";
-                else if (state.state == birch::identity::ServerStatus::State::online &&
-                         state.players == state.capacity)
-                    message = "The server is full. Try again when a slot opens.";
-                else
-                    request = Request::discord;
-            } else if (focus == 1) {
+            if (focus == 1) {
                 editingName = true;
                 draft.clear();
                 if (r.window())
@@ -569,6 +947,8 @@ class PauseMenu {
                 message = "Type this PC's LAN IPv4 address and press Enter.";
             } else
                 open(Screen::pause);
+        } else if (practice_row(focus)) {
+            cyclePractice = true;
         } else if (grenade_row(focus)) {
             grenadeSlot = (grenadeSlot + 1) % int(Loadout::ordnanceSlots.size());
         } else if (online) {
@@ -588,32 +968,59 @@ class PauseMenu {
                 else
                     switchTeam = true;
             } else if (focus == 3 + int(downtown))
-                request = Request::leave;
+                ask_leave();
             else if (focus == 4 + int(downtown) && hosting)
                 request = Request::copy;
             else
-                quit = true;
+                ask_exit(Exit::quit);
         } else {
-            const auto action =
-                at_start() ? StartMenu::rows[focus].action : solo_rows()[focus - int(focus == row_count() - 1)].action;
+            const auto action = at_start()
+                                    ? StartMenu::rows[focus].action
+                                    : solo_rows()[focus - int(focus == row_count() - 1)].action;
             switch (action) {
+            case SoloAction::home:
+                focus = wheel.preview;
+                wheel.select(focus);
+                break;
+            case SoloAction::signIn:
+                if (accountName.empty())
+                    sign_in(r);
+                else
+                    open(Screen::career);
+                break;
+            case SoloAction::level:
+                open(Screen::career);
+                break;
+            case SoloAction::classes:
+                open(Screen::classes);
+                focus = classSlot = presets.selected;
+                break;
             case SoloAction::resume:
                 open(Screen::play);
                 break;
             case SoloAction::settings:
                 settings(r);
                 break;
+            case SoloAction::campaign:
+                startOlympus = startCampaign = true;
+                open(Screen::play);
+                break;
             case SoloAction::gauntlet:
                 startTraining = true;
                 open(Screen::play);
                 break;
             case SoloAction::onlineDomination:
-                open(Screen::lobby);
+                open(Screen::queue);
+                focus = MapQueue::play;
+                break;
+            case SoloAction::featured:
+                join_public(r, true);
                 break;
             case SoloAction::multiplayer:
                 open(Screen::lobby);
                 break;
             case SoloAction::heavenfall:
+                aiHost = true;
                 featured = false;
                 downtown = true;
                 address = "127.0.0.1";
@@ -630,28 +1037,92 @@ class PauseMenu {
                 startRange = true;
                 open(Screen::play);
                 break;
-            case SoloAction::featured:
-                open(Screen::lobby);
-                focus = featuredRow;
-                break;
             case SoloAction::title:
-                open_start();
+                ask_exit(Exit::title);
                 break;
             case SoloAction::quit:
-                quit = true;
+                if (at_start())
+                    quit = true;
+                else
+                    ask_exit(Exit::quit);
                 break;
             }
         }
     }
     void draw(birch::DrawList &ui, birch::Renderer &r, const stock::WorldPreferences &p,
               const Game &game, const Prompts &keys) const {
+        if (confirming_exit()) {
+            draw_exit(ui, r, in_round_panel(game), keys.pad);
+            return;
+        }
+        if (enteringAccount || loginPending) {
+            draw_login(ui, r);
+            return;
+        }
+        if (page == Screen::queue) {
+            draw_queue(ui,r);
+            return;
+        }
         if (at_start()) {
-            StartMenu(r).draw(ui, focus, message, featured_name());
+            StartMenu(r, wheel).draw(ui, focus, message, DominationMatch::map_name(featured_map()),
+                                     accountName, accountAvatar);
             return;
         }
         ui.text_style = birch::DrawList::TextStyle::nunito;
+        if (starting && (page == Screen::classes || page == Screen::loadout)) {
+            ui.backdrop = wheel.artwork(DominationMatch::map_name(featured_map()));
+            ui.blurRegions.push_back({0, 0, float(r.width()), float(r.height()), 0});
+        }
         if (page == Screen::loadout) {
-            loadout.draw(ui, r, game, keys);
+            loadout.draw(ui, r, game, keys, loadout.titleEdit ? &presets.slots[classSlot].kit : nullptr);
+            return;
+        }
+        if (page == Screen::classes) {
+            draw_classes(ui, r, game, keys);
+            return;
+        }
+        if (page == Screen::career) {
+            ui.rect(0, 0, float(r.width()), float(r.height()), {.02F, .03F, .05F, .65F});
+            MenuSheet sheet(r, 2);
+            sheet.begin(ui, "Level", account_label(), "");
+            int slot = conflict();
+            const auto first = importGuest           ? "Import guest classes"
+                               : slot >= 0           ? "Keep local"
+                               : accountName.empty() ? "Sign In"
+                                                     : "Sign Out";
+            const auto second = importGuest ? "Skip import"
+                                : slot >= 0 ? "Use account"
+                                            : "Back";
+            sheet.row(ui, 0, first, "", focus == 0, focus == 0);
+            sheet.row(ui, 1, second, "", focus == 1, focus == 1);
+            auto line = [&](float y, std::string text) {
+                sheet.text(ui, 22, y, text, 1.9F, stock::menuText, 418);
+            };
+            if (importGuest)
+                line(92, "Import the classes you edited as a guest?");
+            else if (slot >= 0) {
+                line(92, "Class " + std::to_string(slot + 1) + " changed on both devices");
+                line(148, "Local     " + presets.slots[slot].name);
+                line(192, "Account     " + presets.conflicts[slot]->name);
+            } else if (accountName.empty())
+                line(92, "Sign in to earn player and weapon XP.");
+            else {
+                int level = career_level(careerXP);
+                line(92, "Level " + std::to_string(level) + "   /   55");
+                line(140, std::to_string(careerXP) + " lifetime XP");
+                float progress = 1;
+                if (level < 55) {
+                    line(185,
+                         std::to_string(threshold(level + 1) - careerXP) + " XP to next level");
+                    progress = float(careerXP - threshold(level)) /
+                               float(threshold(level + 1) - threshold(level));
+                }
+                sheet.box(ui, 22, 230, 418, 7, stock::menuMuted);
+                sheet.box(ui, 22, 230, 418 * progress, 7, stock::menuAccent);
+                line(288, "Play vs AI    " + std::to_string(aiUsed) + " / 3,000 XP");
+                line(326, "Resets at midnight UTC");
+            }
+            sheet.footer(ui, message, focus ? second : first, false);
             return;
         }
         if (page == Screen::mapPicker) {

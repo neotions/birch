@@ -29,6 +29,13 @@ The unmodified SVGs are under `engine/assets/ui/lucide`. Keep the [Lucide ISC no
 and the [Feather MIT notice](../third_party/licenses/feather.txt) when redistributing them or their derived geometry.
 Run `python scripts/generate_ui_icons.py` to regenerate the checked-in native geometry.
 
+## Bit Titans sign-in
+
+The Discord symbol belongs to Discord Inc. Bit Titans uses the
+[white SVG](https://cdn.prod.website-files.com/6257adef93867e50d84d30e2/66e3d7f4ef6498ac018f2c55_Symbol.svg)
+from [Discord's brand assets](https://discord.com/branding) to identify Discord sign-in.
+The build converts `games/bittitan/art/discord.svg` to native menu geometry.
+
 ## World UI font
 
 Atkinson Hyperlegible Next is redistributed under the SIL Open Font License 1.1

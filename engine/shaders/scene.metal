@@ -634,6 +634,10 @@ fragment float4 birch_filter_fragment(FilterVertex in [[stage_in]],
         float gain = settings.z > 0.0 ? settings.z : 1.0;
         return float4(gain * (4.0 * image.sample(linear, in.uv).rgb + 2.0 * axial + diagonal) / 16.0, 1.0);
     }
+    if (op == 6) {
+        float t = (in.position.x - settings.z) / settings.w;
+        return float4(image.sample(linear, in.uv).rgb, 1.0 - smoothstep(0.0, 1.0, t));
+    }
     if (op == 2)
         return float4(image.sample(linear, in.uv).rgb, settings.y);
     return float4(clamp(1.6 * settings.y * image.sample(linear, in.uv).rgb, 0.0, 1.0), 1.0);

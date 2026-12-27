@@ -1,6 +1,7 @@
 #pragma once
 #include "arena.hpp"
 #include "capture.hpp"
+#include "controls.hpp"
 #include "round_view.hpp"
 #include <SDL3/SDL.h>
 #include <future>
@@ -11,8 +12,8 @@ namespace bittitan {
 class Loading {
   public:
     struct Cancelled {};
-    explicit Loading(birch::Renderer &renderer, bool &running)
-        : renderer_(renderer), running_(running) {}
+    Loading(birch::Renderer &renderer, Controls &controls)
+        : renderer_(renderer), controls_(controls) {}
 
     template <class Build> auto prepare(Build build) {
         std::erase_if(jobs_, [](auto &job) {
@@ -67,23 +68,46 @@ class Loading {
   private:
     void service(std::string_view map, std::string_view status, const std::function<void()> &poll,
                  std::optional<float> upload = {}) {
+        auto &menu = controls_.menu;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-                running_ = false;
-            if (!running_ ||
-                (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
-                (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                 e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST))
+                controls_.running = false;
+            if (!controls_.running)
                 throw Cancelled{};
+            controls_.translate_menu(e);
+            if (menu.confirming_exit()) {
+                menu.exit_event(e, renderer_);
+                if (menu.quit) {
+                    controls_.running = false;
+                    throw Cancelled{};
+                }
+                if (menu.request == PauseMenu::Request::leave) {
+                    menu.request = PauseMenu::Request::none;
+                    throw Cancelled{};
+                }
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+                       e.key.scancode == SDL_SCANCODE_ESCAPE) {
+                // Cancelling a rotation would also disconnect an admitted pilot.
+                if (!menu.online)
+                    throw Cancelled{};
+                menu.ask_leave();
+            }
         }
         if (poll)
             poll();
+        if (menu.confirming_exit()) {
+            birch::DrawList ui;
+            ui.backdrop = map_image(map);
+            menu.draw_exit(ui, renderer_, true, controls_.usingPad);
+            renderer_.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
+            return;
+        }
         show(map, status, upload);
     }
 
     birch::Renderer &renderer_;
-    bool &running_;
+    Controls &controls_;
     std::vector<std::future<void>> jobs_;
 };
 } // namespace bittitan

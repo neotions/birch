@@ -7,7 +7,9 @@
 #include "loading.hpp"
 #include "visuals.hpp"
 #include <algorithm>
+#include <chrono>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -23,8 +25,8 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     };
     Sound sound(assets, false);
     {
-        bool running = true;
-        Loading loading(renderer, running);
+        Controls controls;
+        Loading loading(renderer, controls);
         Arena title(Arena::Layout::title);
         Game menuGame(title);
         upload_arena(renderer, title);
@@ -44,7 +46,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         } catch (const Loading::Cancelled &) {
             returned = true;
         }
-        check(returned && running, "cancel did not return to menu");
+        check(returned && controls.running, "cancel did not return to menu");
         bool failed = false;
         try {
             auto fault = loading.prepare([]() -> std::unique_ptr<Arena> {
@@ -54,14 +56,26 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         } catch (const std::runtime_error &error) {
             failed = std::string_view(error.what()) == "map fixture failed";
         }
-        check(failed && running, "map build failure did not reach the menu");
+        check(failed && controls.running, "map build failure did not reach the menu");
         auto mission =
             loading.finish(loading.prepare_map(Arena::Layout::training), "Pilot's Gauntlet");
         Game solo(*mission);
         solo.start_gauntlet();
         solo.step({.forward = 1});
         const auto feet = solo.player().feet;
-        auto map = loading.finish(loading.prepare_map(Arena::Layout::mountain), "Cinder Basin");
+        controls.menu.online = true;
+        check(SDL_PushEvent(&escape), "queue rotation exit");
+        bool prompted = false;
+        auto map =
+            loading.finish(loading.prepare_map(Arena::Layout::mountain), "Cinder Basin", [&] {
+                if (!prompted && controls.menu.confirming_exit()) {
+                    prompted = true;
+                    check(SDL_PushEvent(&escape), "queue rotation stay");
+                }
+            });
+        check(prompted && !controls.menu.confirming_exit() &&
+                  controls.menu.request == PauseMenu::Request::none,
+              "rotation did not offer to stay connected");
         const auto previousLayer = renderer.terrain_layer();
         bool interrupted = false;
         try {
@@ -128,6 +142,43 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
                   << '\n';
     }
     BasinHost host("127.0.0.1", 0, HarborTime::day, true, DominationMatch::Map::mountain);
+    if (!evidence.empty()) {
+        // Replay identical openings without transport or rendering. Lock charges
+        // for the control, then measure normal bot choices and 32 moving copies.
+        Arena benchmark(Arena::Layout::mountain);
+        for (int mode = 0; mode < 3; ++mode) {
+            auto sim = std::make_unique<Game>(benchmark);
+            sim->start_match();
+            sim->match_.stage = Match::Stage::live;
+            for (int id = 1; id <= Match::seats; ++id) {
+                if (!mode)
+                    sim->abilities_[id] = {1800, 1800};
+                if (mode == 2) {
+                    sim->match_.roster[id].current.hero = Hero::pixel;
+                    auto &slot = sim->squad_.at(id);
+                    sim->exchange(slot);
+                    Input split;
+                    split.ability[0] = true;
+                    sim->use_hero(split);
+                    sim->exchange(slot);
+                }
+            }
+            std::array<double, 240> timings{};
+            for (int n = 0; n < 30; ++n)
+                sim->step_domination();
+            for (auto &ms : timings) {
+                const auto start = std::chrono::steady_clock::now();
+                sim->step_domination();
+                ms = std::chrono::duration<double, std::milli>(
+                         std::chrono::steady_clock::now() - start).count();
+            }
+            check(mode != 2 || sim->doubles().size() == Match::seats, "missing benchmark decoy");
+            std::ranges::sort(timings);
+            constexpr std::array names{"charges locked", "normal", "32 Split"};
+            std::cout << "Cinder Basin " << names[mode] << " simulation ms p95 " << timings[227]
+                      << " p99 " << timings[237] << " max " << timings.back() << '\n';
+        }
+    }
     check_pilot_timing(host.arena_);
     check_pilot_timing(*host.rotationArenas_[size_t(DominationMatch::Map::downtown)]);
     check_grunt_lift(*host.rotationArenas_[size_t(DominationMatch::Map::downtown)]);
@@ -152,7 +203,98 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         check(sim->switch_team(1) == 1 && !m.roster[1].human, "bot switched teams");
         m.stage = Match::Stage::results;
         check(sim->switch_team(2) == 2 && m.roster[2].human, "team changed after results");
+        m.stage = Match::Stage::live;
+        auto &pilot = m.roster[2];
+        pilot.spawn = {};
+        pilot.ready = pilot.human = true;
+        pilot.disconnected = pilot.awaitingMap = false;
+        sim->collectCareer_ = true;
+        sim->grant_points(2, 1, 5, WeaponId::smg);
+        pilot.disconnected = true;
+        sim->grant_points(2, 1, 5, WeaponId::ar);
+        check(sim->careerEvents_.size() == 1 && sim->careerEvents_[0].gun == 1 &&
+                  sim->careerEvents_[0].seat == 2 && sim->careerEvents_[0].kind == 1,
+              "career credited the wrong gun or bot takeover");
         std::cout << "PASS Deathmatch switch, stats, team scores, bot and results guards\n";
+    }
+    {
+        // Separate local connections receive the same match and individual scan results.
+        auto room = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true,
+                                                Match::Map::downtown);
+        auto &world = room->game_;
+        std::vector<std::unique_ptr<BasinClient>> pilots;
+        const auto advance = [&](int ticks) {
+            for (int n = 0; n < ticks; ++n) {
+                room->pump();
+                room->pump();
+                for (const auto &pilot : pilots)
+                    pilot->poll();
+            }
+        };
+        for (int n = 1; n <= 5; ++n) {
+            auto &pilot = pilots.emplace_back(
+                std::make_unique<BasinClient>(room->arena_, room->invite()));
+            for (int k = 0; k < 100 && !pilot->ready(); ++k) {
+                advance(1);
+                SDL_Delay(1);
+            }
+            check(pilot->ready() && pilot->view.local_pilot() == n, "hero room admission");
+        }
+        constexpr std::array selection{Hero::echo, Hero::ghost, Hero::doc, Hero::pixel, Hero::dexter};
+        for (int n = 0; n < 5; ++n) {
+            Loadout kit;
+            kit.hero = selection[n];
+            pilots[n]->send({.loadout = kit.packed()});
+        }
+        advance(Match::openingTicks + 10);
+        check(world.match_.live(), "hero room opening");
+        const std::array<Vec3, 5> pads{{{-4, -5.88F, 0}, {6, -5.88F, -2}, {-7, -5.88F, 1},
+                                        {6, -5.88F, 0}, world.home_pad(5)}};
+        for (int n = 1; n <= 5; ++n)
+            world.spawn_actor(n, Chassis::pilot, pads[n - 1]);
+        world.squad_.at(1).player.yaw = std::numbers::pi_v<float> / 2;
+        world.squad_.at(4).player.yaw = std::numbers::pi_v<float>;
+        auto &medic = world.squad_.at(3);
+        world.entities_.changeHealth(medic.entity, -70.F);
+        medic.player.armor = 30;
+        medic.player.shields.delay = 400;
+        advance(8);
+        for (int n : {2, 3, 4}) {
+            Controls pad;
+            pad.controller(SDL_GAMEPAD_BUTTON_DPAD_DOWN, pilots[n - 1]->view, sound);
+            pilots[n - 1]->send(pad.consume());
+        }
+        advance(20);
+        Input pulse;
+        pulse.ability[0] = true;
+        pilots[0]->send(pulse);
+        advance(6);
+        auto &echo = pilots[0]->view;
+        check(echo.allies().at(2).cloakTicks && echo.doubles().contains(Game::doubleBase + 4),
+              "remote cloak or split");
+        for (int n = 0; n < 5; ++n)
+            for (int actor : {2, 4, Game::doubleBase + 4})
+                check(pilots[n]->view.revealed(actor) == (n == 0 || n == 2),
+                      "Echo recipient mismatch");
+        if (!evidence.empty()) {
+            std::filesystem::create_directories(evidence);
+            Arena visible(Arena::Layout::downtown);
+            upload_arena(renderer, visible);
+            auto camera = echo.camera();
+            birch::DrawList scene, alpha, ui, gun;
+            const auto casters = draw_game(echo, camera, scene, alpha, ui, gun,
+                                           renderer.width(), renderer.height());
+            present(renderer, echo, camera, scene, alpha, ui, gun, false, casters);
+            renderer.capture(evidence / "echo-subway.bmp");
+        }
+        const auto deadline = pilots[2]->view.ability(3).readyAt;
+        advance(160);
+        check(medic.player.armor == 80 && deadline > world.tick_ &&
+                  pilots[2]->view.ability(3).readyAt == deadline, "live controller Stim");
+        advance(85);
+        check(!echo.revealed(2) && !pilots[2]->view.revealed(4) &&
+                  echo.doubles().contains(Game::doubleBase + 4), "remote scan or Split lifetime");
+        std::cout << "PASS five clients, three Echo silhouettes, range boundary, controller Stim\n";
     }
     BasinClient client(host.arena_, host.invite());
     auto &g = host.game_;
@@ -210,10 +352,53 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(client.ready() && view.match().local == 1, "Domination connection");
     const auto &seat = view.match().roster[1];
     check(!seat.ready && !view.match().live(), "admission bypassed the loadout");
+    using Request = PauseMenu::Request;
+    press(SDL_SCANCODE_ESCAPE);
+    check(keys.paused() && keys.menu.confirming_exit() && keys.menu.request == Request::none,
+          "Escape left the lobby");
+    if (!evidence.empty()) {
+        std::filesystem::create_directories(evidence);
+        birch::DrawList dialog;
+        RoundPanel(view.match(), renderer).draw(dialog, renderer, keys.roundFocus, keys.showRoster);
+        keys.menu.draw(dialog, renderer, prefs.current, view, keys.menu.bindings.prompts);
+        renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, dialog);
+        renderer.capture(evidence / "leave-lobby.bmp");
+    }
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_DOWN);
+    SDL_Event repeat{};
+    repeat.type = SDL_EVENT_KEY_DOWN;
+    repeat.key.repeat = true;
+    for (auto key : {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_RETURN}) {
+        repeat.key.scancode = key;
+        check(SDL_PushEvent(&repeat), "queue held key");
+    }
+    events(keys, view, sound, renderer, prefs);
+    check(keys.menu.confirming_exit() && keys.menu.request == Request::none,
+          "key repeat answered the exit prompt");
+    press(SDL_SCANCODE_ESCAPE);
+    step();
+    check(!keys.paused() && !seat.ready && keys.menu.request == Request::none &&
+              keys.roundFocus == 0 && client.ready(),
+          "lobby cancel changed focus, opened loadout or lost the seat");
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_RETURN);
+    check(keys.menu.confirming_exit() && keys.menu.request == Request::none,
+          "Main Menu skipped confirmation");
+    press(SDL_SCANCODE_RETURN);
+    check(!keys.paused() && keys.menu.request == Request::none && keys.roundFocus == 1,
+          "Enter did not default to Stay");
+    press(SDL_SCANCODE_LEFT);
     press(SDL_SCANCODE_TAB);
     check(!keys.showRoster, "lobby toggled unavailable standings");
     press(SDL_SCANCODE_RETURN);
     check(keys.menu.page == Screen::loadout, "roster did not open loadout");
+    press(SDL_SCANCODE_C);
+    check(keys.menu.page == Screen::classes && !seat.ready, "classes readied a lobby pilot");
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RETURN);
+    check(keys.menu.page == Screen::loadout && keys.menu.classSlot == 1 && !seat.ready,
+          "selecting a class should only change the draft");
     press(SDL_SCANCODE_RETURN);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_ESCAPE);
@@ -226,12 +411,23 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_DOWN); // Hero
+    press(SDL_SCANCODE_RIGHT); // Ghost
     press(SDL_SCANCODE_DOWN);
     press(SDL_SCANCODE_RETURN);
     for (int k = 0; k < 12; ++k)
         step();
+    check(seat.next.hero == Hero::ghost && view.match().roster[1].next.hero == Hero::ghost,
+          "pilot hero lobby round trip");
     check(seat.ready && !keys.paused(), "initial loadout");
+    check(keys.menu.presets.slots[keys.menu.presets.selected].kit.primary == f303bSlot,
+          "confirmed lobby kit did not update the selected class");
     check(view.match().opening(), "private confirmation should skip the lobby");
+    press(stock::gamepad_key(SDL_GAMEPAD_BUTTON_EAST, true));
+    check(keys.menu.confirming_exit() && keys.menu.request == Request::none,
+          "Back left the opening countdown");
+    press(stock::gamepad_key(SDL_GAMEPAD_BUTTON_EAST, true));
+    check(!keys.paused() && keys.menu.request == Request::none, "Back did not cancel leaving");
     for (int k = 0; k < DominationMatch::openingTicks + 12 && !view.match().live(); ++k)
         step();
     check(view.match().live() && view.match().localEquipTicks > 0, "private opening or equip timer");
@@ -282,11 +478,20 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(player.entity == life && seat.current.primary == 1 && seat.current.anti == chargeRifleSlot &&
               view.player().selected == 1 && view.player().ammo == pilot_gun(1).magazine,
           "loadout did not change in place near spawn");
+    press(SDL_SCANCODE_Q);
+    for (int k = 0; k < 6; ++k)
+        step();
+    check(view.player().cloakTicks && view.ability(1).readyAt > view.tick() &&
+              !view.match().localEquipTicks, "host rejected Q or failed to replicate Cloak");
+    const int readyAt = view.ability(1).readyAt;
+    keys.controller(SDL_GAMEPAD_BUTTON_DPAD_DOWN, view, sound);
     keys.trigger(true);
     step();
     keys.trigger(false);
     for (int k = 0; k < 8; ++k)
         step();
+    check(!view.player().cloakTicks && view.ability(1).readyAt == readyAt,
+          "fire did not break Cloak or repeated input changed cooldown");
     check(view.player().ammo < pilot_gun(1).magazine && !view.match().localEquipTicks,
           "spawn shot did not close equip timer");
     press(SDL_SCANCODE_L);
@@ -448,7 +653,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         camera = view.camera();
         if (cloud) {
             camera.target = *cloud + Vec3{0, 1.6F, 0};
-            camera.eye = camera.target + normalized(camera.eye - camera.target) * 13.F;
+            camera.eye = camera.target + normalized(camera.eye - camera.target) * 26.F;
         }
         scene.vertices.clear();
         alpha.vertices.clear();
@@ -654,6 +859,42 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(sawPulse, "EMP impact missing from client");
     std::cout << "PASS EMP queue, spawn, windup, projectile and pulse replication\n";
 
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_4);
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_SPACE);
+    for (int n = 0; n < 12; ++n)
+        step();
+    check(view.match().roster[2].next.ordnance == Loadout::stickySlot, "sticky queue");
+    // Open another spawn window at the same pad to test a live sticky throw.
+    g.spawn_actor(2, Chassis::pilot, g.home_pad(2));
+    for (int n = 0; n < 8; ++n)
+        step();
+    check(view.match().roster[2].current.ordnance == Loadout::stickySlot, "sticky spawn");
+    press(SDL_SCANCODE_G);
+    for (int n = 0; n < 9; ++n)
+        step();
+    check(view.player().throwSlot == Loadout::stickySlot, "sticky network windup");
+    capturePilot("sticky-ready.bmp");
+    for (int n = 0; n < 12; ++n)
+        step();
+    const auto charge = [&] {
+        return std::ranges::find(view.projectiles(), ShotKind::sticky, &Projectile::effect);
+    };
+    check(charge() != view.projectiles().end() && charge()->life > 0 &&
+              charge()->life < stickyFuseTicks, "sticky network fuse");
+    for (int n = 0; n < stickyFuseTicks && charge() != view.projectiles().end(); ++n)
+        step();
+    const auto blast = std::ranges::find_if(view.bursts(), [](const Burst &b) {
+        return std::abs(b.radius - 9.8F) < .001F && b.color.g < .2F;
+    });
+    check(blast != view.bursts().end(), "sticky network blast");
+    const auto center = blast->position;
+    for (int n = 0; n < 6; ++n)
+        step();
+    capturePilot("sticky-impact.bmp", &center);
+    std::cout << "PASS sticky queue, windup, projectile and blast replication\n";
+
     // Reserve every blue slot, including a disconnected pilot. Exercise
     // both the menu block and an already in-flight request on the host.
     for (int id = 1; id <= Match::seats; id += 2)
@@ -724,6 +965,13 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
           "standings click activated an action");
     toggle();
     check(keys.showRoster, "roster click did not switch views");
+    click(panel.left + 690 * panel.scale, panel.top + 505 * panel.scale);
+    check(keys.menu.confirming_exit() && keys.menu.request == Request::none,
+          "results click bypassed confirmation");
+    press(SDL_SCANCODE_ESCAPE);
+    check(!keys.paused() && keys.showRoster && !keys.replay && keys.menu.request == Request::none,
+          "results cancel lost the roster or started a replay");
+    press(SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_SPACE);
@@ -740,6 +988,12 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
               seat.current.packed() == keys.menu.loadout.draft.packed(),
           "private Play Again lost kit or started a second lobby");
     std::cout << "PASS roster, back, results edit and private replay into New Eden\n";
+    press(SDL_SCANCODE_ESCAPE);
+    press(SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RETURN);
+    check(keys.menu.request == Request::leave && !keys.menu.confirming_exit() && keys.running,
+          "explicit confirmation did not request leave");
+    std::cout << "PASS lobby, countdown, results, Stay and confirmed leave\n";
 }
 } // namespace bittitan
 #endif

@@ -22,6 +22,7 @@ const maxCampaignLine = 512 // Native account pipe limit, excluding line endings
 // The native simulation is the only producer of SAVE records. No game socket
 // or browser request supplies a class or an experience value.
 type campaign struct {
+	awards     interface{ official(string, string) error }
 	limit      int
 	mu         sync.Mutex
 	in         io.Writer
@@ -98,6 +99,7 @@ func (l location) wire() string {
 }
 
 func (c *campaign) readEvents(stream *bufio.Reader) error {
+	instance := randomString(18)
 	defer close(c.replies)
 	for {
 		line, err := readLine(stream)
@@ -109,6 +111,12 @@ func (c *campaign) readEvents(stream *bufio.Reader) error {
 		}
 		if c.stopped.Load() {
 			return errProtocol
+		}
+		if event, ok := strings.CutPrefix(line, "REWARD "); ok && c.awards != nil {
+			if err := c.awards.official(instance, event); err != nil {
+				return err
+			}
+			continue
 		}
 		if line == "STOPPED" {
 			c.stopped.Store(true)

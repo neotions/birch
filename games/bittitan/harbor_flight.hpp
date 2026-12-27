@@ -24,8 +24,11 @@ inline constexpr float colossusOrbitRange = 560.F;
 inline float pitch_limit(Chassis chassis) {
     return chassis == Chassis::goliath ? .38F : 1.03F;
 }
-inline float ground_pitch(float pitch, float delta) {
-    return std::clamp(pitch + delta, -1.35F, 1.48F);
+inline float ground_pitch_limit(bool openAirspace) {
+    return openAirspace ? 1.48F : 1.35F;
+}
+inline float ground_pitch(float pitch, float delta, bool openAirspace = true) {
+    return std::clamp(pitch + delta, -1.35F, ground_pitch_limit(openAirspace));
 }
 inline float look_pitch(const Player &p, float delta, bool freeLook = false) {
     if (p.orbit)
@@ -50,9 +53,6 @@ inline float side_yaw(const Player &p, float yaw) {
 
 // Use the same limits for unsent frame input and unacknowledged client input.
 // A tracked orbit camera belongs to the host until the pilot releases it.
-struct LookAngles {
-    float yaw, pitch;
-};
 inline float walker_yaw(const Player &p, float delta) {
     if (!p.ares.deployed)
         return wrap(p.yaw - delta);
@@ -60,10 +60,18 @@ inline float walker_yaw(const Player &p, float delta) {
     const float relative = wrap(p.yaw - p.ares.anchor);
     return wrap(p.ares.anchor + std::clamp(relative - delta, -halfPi, halfPi));
 }
-inline LookAngles predict_look(const Player &p, float yaw, float pitch, bool freeLook) {
+inline LookAngles predict_look(const Player &p, float yaw, float pitch, bool freeLook,
+                               bool openAirspace = true) {
+    LookAngles aim(p);
     if ((p.orbit && p.tracking) || p.ares.transition)
-        return {p.yaw, p.pitch};
-    return {p.orbit ? side_yaw(p, p.yaw - yaw) : walker_yaw(p, yaw), look_pitch(p, pitch, freeLook)};
+        return aim;
+    if (p.chassis == Chassis::pilot) {
+        aim.turn_pilot(yaw, pitch, openAirspace);
+    } else {
+        aim.yaw = p.orbit ? side_yaw(p, p.yaw - yaw) : walker_yaw(p, yaw);
+        aim.pitch = look_pitch(p, pitch, freeLook);
+    }
+    return aim;
 }
 
 inline Vec3 side_mount(const Player &p) {

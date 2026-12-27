@@ -144,7 +144,9 @@ void shield_field(DrawList &alpha, const Player &p, int tick) {
 void cloaked_model(DrawList &alpha, const Player &p, const birch::CameraView &view, int tick,
                    bool thermal) {
     const auto first = alpha.vertices.size();
-    if (is_aircraft(p.chassis))
+    if (p.chassis == Chassis::pilot)
+        draw_infantry(alpha, p, InfantryRole::pilot, DominationMatch::team(p.actor) == 0);
+    else if (is_aircraft(p.chassis))
         airframe(alpha, p.flight);
     else
         mech(alpha, p.chassis, p.feet, p.hullYaw, p.gait, 0, p.pitch, 0, false, p.yaw - p.hullYaw);
@@ -172,8 +174,9 @@ struct ReconOverlay {
     size_t remaining{60000};
 
     void reveal(const DrawList &model, size_t first, Vec3 at, Chassis c,
-                const birch::FlightState *flight = nullptr, float height = 0, float radius = 0) {
-        if (!scanner.scanTicks || !remaining || lengthSquared(scanner.feet - at) > 250.F * 250.F)
+                const birch::FlightState *flight = nullptr, float height = 0, float radius = 0,
+                bool echo = false) {
+        if (!remaining || (!echo && (!scanner.scanTicks || lengthSquared(scanner.feet - at) > 250.F * 250.F)))
             return;
         const auto axes = camera.axes();
         const float focal = .5F * h / std::tan(camera.fov_deg * .00872664626F);
@@ -202,7 +205,7 @@ struct ReconOverlay {
             }
         };
         silhouette(model.vertices, first, {1.F, .28F, .08F, .39F});
-        if (c == Chassis::pilot)
+        if (c == Chassis::pilot || (echo && !scanner.scanTicks))
             return;
         if (height <= 0) {
             height = frame(c).height;
@@ -453,7 +456,7 @@ void world_fields(const Game &game, DrawList &scene, DrawList &alpha,
             // Fan the aircraft smoke columns out from the canister. Keep the
             // collapsing edge in step with the simulation's sight test.
             const float fade = std::min(1.F, (smokeDuration - age) / 90.F);
-            const float spread = std::min(.12F + age / 60.F, fade);
+            const float spread = std::min(.12F + age / 60.F, fade) * (smokeGrenade.radius / 5.F);
             const bool nearSmoke = detailed && range < 140.F * 140.F;
             const int columns = nearSmoke ? 24 : 10;
             const float size = (nearSmoke ? 1.55F : 2.15F) * spread;

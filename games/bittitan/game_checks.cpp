@@ -28,10 +28,11 @@ Input aim(const Game &game, Vec3 target) {
     const float worldYaw = std::atan2(delta.x, -delta.z);
     const float pitch = std::atan2(delta.y, std::hypot(delta.x, delta.z));
     Input input;
-    input.yawDelta = std::remainder(game.player().yaw + game.player().aimDrift * .86F - worldYaw,
+    const auto &p = game.player();
+    const bool pilot = p.chassis == Chassis::pilot;
+    input.yawDelta = std::remainder(p.yaw + p.aimDrift * (pilot ? 1.F : .86F) - worldYaw,
                                     2.F * std::numbers::pi_v<float>);
-    input.pitchDelta = pitch - game.player().pitch -
-                       game.player().aimKick * game.player().recoil_retention();
+    input.pitchDelta = pitch - p.pitch - p.aimKick * (pilot ? 1.F : p.recoil_retention());
     return input;
 }
 const Defender *nearest_visible(const Game &game, const Arena &arena) {
@@ -57,7 +58,8 @@ void verify_restart(Game &game) {
 }
 void pilot_rack(Arena &arena) {
     Game thrower(arena, Chassis::pilot);
-    thrower.step({.pitchDelta = .3F, .grenade = true, .grenadeHeld = true});
+    // The longer arc now crosses the first gate. Aim through its offset opening.
+    thrower.step({.yawDelta = .18F, .pitchDelta = .3F, .grenade = true, .grenadeHeld = true});
     for (int t = 1; t < 30; ++t)
         thrower.step({.grenadeHeld = true});
     require(thrower.player().fragFuse == fragFuseTicks - 30, "solo frag cook");
@@ -66,10 +68,27 @@ void pilot_rack(Arena &arena) {
         thrower.step({});
     require(std::ranges::any_of(thrower.projectiles(), [&](const auto &shot) {
                 return shot.effect == ShotKind::frag && shot.life == fragFuseTicks - 90 &&
-                       length(shot.position - origin) > 24.F &&
-                       length(shot.position - origin) < 30.F && !thrower.player().throwTicks;
+                       length(shot.position - origin) > 48.F &&
+                       length(shot.position - origin) < 60.F && !thrower.player().throwTicks;
             }), "solo frag throw range and fuse");
-    std::cout << "PASS solo frag cook, release, 24-30 m after one second and recovery\n";
+    std::cout << "PASS solo frag cook, release, 48-60 m after one second and recovery\n";
+    thrower.restart(Chassis::pilot);
+    // Pitch down to hit bare concrete before the Lancer in the center lane.
+    thrower.step({.pitchDelta = -.55F, .grenade = true, .grenadeSlot = Loadout::stickySlot});
+    for (int t = 1; t < 75; ++t)
+        thrower.step({});
+    const auto stuck = [&] {
+        return std::ranges::find(thrower.projectiles(), ShotKind::sticky, &Projectile::effect);
+    };
+    require(stuck() != thrower.projectiles().end() && stuck()->velocity == Vec3{} &&
+                !stuck()->target.generation && std::abs(stuck()->position.y - .11F) < .02F,
+            "sticky bounced off the foundry floor");
+    const auto fixed = stuck()->position;
+    for (int t = 0; t < 30; ++t)
+        thrower.step({});
+    require(stuck() != thrower.projectiles().end() && stuck()->position == fixed,
+            "sticky moved after surface contact");
+    std::cout << "PASS stationary sticky on the foundry floor\n";
     for (int i = 0; i < pilotSlots; ++i) {
         Game game(arena, Chassis::pilot);
         // Test even the longest reload without live defenders killing the stationary pilot.
@@ -159,6 +178,127 @@ void pilot_rack(Arena &arena) {
     require(retained.player().ammo == pilot_gun(0).magazine - 1 && !retained.player().reloadTicks,
             "stowing a partial magazine must cancel and preserve it");
 }
+void pilot_aim(Arena &arena) {
+    Game game(arena, Chassis::pilot);
+    const auto equip = [&](int slot, bool gauntlet = true) {
+        if (gauntlet)
+            game.start_gauntlet();
+        else
+            game.deploy(Chassis::pilot);
+        game.step({.pitchDelta = .55F, .weapon = slot});
+        for (int t = 0; t < 60; ++t)
+            game.step({.focus = true});
+        require(game.player().pilot_ads() == 1.F && game.player().selected == slot,
+                "pilot aim fixture did not seat the optic");
+    };
+    // Sample the etched point on the submitted mesh, including the middle of the bolt
+    // stroke. Testing for any foreground vertex near center misses a wandering optic.
+    const auto dotError = [&](int width, int height) {
+        auto view = game.camera();
+        birch::DrawList scene, alpha, ui, weapon;
+        draw_game(game, view, scene, alpha, ui, weapon, width, height);
+        float left = float(width), top = float(height), right = 0, bottom = 0;
+        for (const auto &v : weapon.vertices) {
+            if (v.color != Color{1.F, .29F, .12F, 1.F})
+                continue;
+            left = std::min(left, v.position.x);
+            right = std::max(right, v.position.x);
+            top = std::min(top, v.position.y);
+            bottom = std::max(bottom, v.position.y);
+        }
+        require(left < right && top < bottom, "missing sniper dot during bolt cycle");
+        return .5F * std::hypot(left + right - width, top + bottom - height);
+    };
+    float worstDot = 0.F;
+    for (float fov : {55.F, 73.F, 100.F}) {
+        game.viewFov = fov;
+        equip(2);
+        for (int t = 0; t <= pilot_gun(2).shot.cooldownTicks; ++t) {
+            game.step({.focus = true, .fire = t == 0});
+            require(game.sounds().primary == (t == 0), "sniper did not cycle exactly once");
+            worstDot = std::max(worstDot, dotError(1920, 1080));
+            if (t == pilot_gun(2).shot.cooldownTicks / 2)
+                worstDot = std::max(worstDot, dotError(801, 601));
+        }
+    }
+    game.viewFov = 73.F;
+    equip(2, false);
+    game.step({.focus = true, .grenade = true});
+    game.step({.focus = true});
+    require(game.player().throwTicks && !game.player().can_focus() && dotError(1920, 1080) <= .5F,
+            "scope shifted before the grenade crosshair took over");
+
+    equip(pistolSlot);
+    const auto baseline = game.camera().axes().forward;
+    for (int t = 0; t < 9; ++t)
+        game.step({.focus = true, .fire = t % 2 == 0});
+    const auto &p = game.player();
+    require(p.ammo == game.magazine() - 5 && p.aimKick > 0 && p.aimDrift != 0,
+            "rapid pistol taps must generate recoil on both axes");
+    const Input pull{.yawDelta = p.aimDrift, .pitchDelta = -p.aimKick, .focus = true};
+    const float previewError = length(game.camera(pull).axes().forward - baseline);
+    game.step(pull);
+    require(p.aimKick == 0 && p.aimDrift == 0, "compensated recoil still pending");
+    for (int t = 0; t < 60; ++t)
+        game.step({.focus = true});
+    const float returnError = length(game.camera().axes().forward - baseline);
+
+    // Recover only the uncorrected half. Travel beyond that remainder is deliberate
+    // player input and must survive the rest of the recovery.
+    game.step({.focus = true, .fire = true});
+    const float kick = p.aimKick, drift = p.aimDrift;
+    require(kick > 0 && drift < 0, "sixth pistol tap should kick to the other side");
+    const float yaw = p.yaw, pitch = p.pitch;
+    game.step({.yawDelta = drift * .5F, .pitchDelta = -kick * .5F, .focus = true});
+    require(std::abs(p.aimKick - kick * .5F * p.recoil_retention()) < 1.e-6F &&
+                std::abs(p.aimDrift - drift * .5F * .86F) < 1.e-6F && p.pitch == pitch &&
+                p.yaw == yaw,
+            "partial correction changed resting aim");
+    game.step({.yawDelta = p.aimDrift - .03F, .pitchDelta = -p.aimKick - .02F, .focus = true});
+    for (int t = 0; t < 30; ++t)
+        game.step({.focus = true});
+    require(std::abs(p.pitch - pitch + .02F) < 1.e-6F && std::abs(p.yaw - yaw - .03F) < 1.e-6F,
+            "lost excess recoil correction");
+
+    // Use a clear sky to isolate convergence from cover and drop. Check both a
+    // stationary burst and continuous fire while reversing horizontal tracking.
+    const auto launchError = [&](int slot, int rounds) {
+        equip(slot);
+        float worst = 0.F;
+        int shots = 0;
+        const int last = pilot_gun(slot).shot_tick(rounds - 1);
+        for (int t = 0; t <= last; ++t) {
+            Input input{.focus = true, .fire = t == 0 || slot == 0};
+            if (slot == 0) {
+                input.yawDelta = t < last / 2 ? .008F : -.008F;
+                input.pitchDelta = -.001F;
+            }
+            const auto view = game.camera(input);
+            game.step(input);
+            if (!game.sounds().primary)
+                continue;
+            ++shots;
+            require(!game.tracers().empty(), "missing launch on accepted shot");
+            const auto &shot = game.tracers().back();
+            require(shot.age == 0 && shot.payload.id == pilot_gun(slot).shot.id,
+                    "expected this tick's pilot round");
+            const auto expected = normalized(view.eye + view.axes().forward * 640.F - shot.from);
+            worst = std::max(worst, length(normalized(shot.to - shot.from) - expected));
+        }
+        require(shots == rounds, "unexpected shot count during tracking");
+        return worst;
+    };
+    const float worstBurst = launchError(f303bSlot, 3);
+    const float worstAuto = launchError(0, 12);
+    require(worstDot <= .5F, "seated scope wandered during bolt cycle");
+    require(previewError < .0001F, "pilot look not previewed between ticks");
+    require(returnError < .0001F, "recovery repeated manual recoil compensation");
+    require(worstBurst < .0001F && worstAuto < .0001F, "round left the pre-kick sight line");
+    std::cout << "PASS pilot aim: sniper dot " << worstDot << " px, direction errors (preview "
+              << previewError << ", compensated rest " << returnError << ", burst " << worstBurst
+              << ", automatic " << worstAuto << ")\n";
+}
+
 void pilot_feedback(Arena &arena) {
     HitPulses pulses;
     pulses.confirm(12);
@@ -305,6 +445,18 @@ void walker_feedback(Arena &arena) {
     std::cout << "PASS ground Titan shot stages, Longbow, Lynx 3x/12x optics, terrain and restart\n";
 }
 void titan_armor_checks(Arena &arena) {
+    {
+        Game game(arena, Chassis::pilot);
+        const auto &titan = game.defenders().at(2);
+        auto latch = aim(game, target_point(titan));
+        latch.grapple = true;
+        game.step(latch);
+        require(game.player().hook.active && game.player().hook.titan == titan.id,
+                "grapple missed AI Lancer");
+        game.step({.grapple = true});
+        require(!game.player().hook.active && game.player().hook.charges() == 1,
+                "manual Titan release");
+    }
     for (int slot = 0; slot < pilotSlots; ++slot) {
         Game game(arena, Chassis::pilot);
         const auto &titan = game.defenders().at(2);
@@ -1161,6 +1313,7 @@ bool run_game_checks() {
     std::cout << "PASS 60 m same-tick sweep, decreasing speed and increasing drop\n";
     walker_feedback(arena);
     pilot_rack(arena);
+    pilot_aim(arena);
     pilot_feedback(arena);
     titan_armor_checks(arena);
     motion(arena);
@@ -1236,6 +1389,16 @@ bool run_game_checks() {
     Arena rangeArena(Arena::Layout::range);
     Game range(rangeArena, Chassis::pilot);
     require(range.firing_range() && !range.basin() && range.open_airspace(), "firing range flags");
+    range.step({.weapon = 2});
+    while (range.player().equipTicks)
+        range.step({});
+    const Input upward{.pitchDelta = 2.F, .fire = true};
+    const auto sky = range.camera(upward).axes().forward;
+    range.step(upward);
+    require(range.sounds().primary && sky.y > .99F && sky.z < 0 &&
+                range.camera().axes().forward.z < 0 && range.player().aimKick == 0,
+            "range pitch preview or sniper kick crossed vertical");
+    range.deploy(Chassis::pilot);
     // Verify all 6 Titan types + 6x20m Pilot/Grunt targets exist and stay stationary & non-firing.
     std::array<bool, deploymentCount> seenChassis{};
     int gruntTargets = 0, pilotTargets = 0;
@@ -1244,7 +1407,7 @@ bool run_game_checks() {
         seenChassis[static_cast<size_t>(target.chassis)] = true;
         initialPositions[id] = target.feet;
         if (target.chassis == Chassis::pilot) {
-            if (target.callsign == "Rail")
+            if (target.callsign == "Rail" || target.callsign == "Practice")
                 continue;
             if (target.callsign == "Grunt") {
                 require(approx(target.armor, 80.F), "firing range grunt health 80");
@@ -1370,14 +1533,18 @@ bool run_game_checks() {
         require(range.sounds().primary == (t % 10 == 0), "Side Winder firing interval");
     }
     require(!range.player().ammo && range.player().reloadTicks, "Side Winder magazine");
-    for (int primary : PilotClass::primarySlots)
-        for (int anti : PilotClass::antiSlots)
-            for (int ordnance : PilotClass::ordnanceSlots) {
-                const PilotClass load{primary, anti, ordnance};
-                const auto decoded = PilotClass::unpack(load.packed());
-                require(decoded.valid() && decoded.primary == primary && decoded.anti == anti &&
-                            decoded.ordnance == ordnance, "pilot loadout encoding");
-            }
+    int validKits = 0;
+    for (int code = -1; code <= PilotClass::limit; ++code) {
+        const auto kit = PilotClass::unpack(code);
+        if (!kit.valid())
+            continue;
+        ++validKits;
+        const bool sticky = code >= 2880;
+        require(kit.packed() == code && int(kit.hero) == (sticky ? (code - 2880) / 160 : code / 480) &&
+                    kit.ordnance == (sticky ? Loadout::stickySlot : code % 480 / 160),
+                "pilot loadout encoding");
+    }
+    require(validKits == 960, "hero loadout count");
     std::cout << "PASS 30 Side Winder rockets at 6 per second and all pilot loadouts\n";
     range.deploy(Chassis::pilot);
     range.step({.weapon = heavyARSlot});

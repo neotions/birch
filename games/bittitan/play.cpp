@@ -9,6 +9,7 @@
 #include "lighting.hpp"
 #include "loading.hpp"
 #include "record_store.hpp"
+#include "profile_client.hpp"
 #include "visuals.hpp"
 #include <chrono>
 #include <iostream>
@@ -87,7 +88,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     bool wasSliding = false, wasBoosting = false;
     Controls controls;
     controls.pad = &controller;
-    Loading loading(renderer, controls.running);
+    Loading loading(renderer, controls);
     controls.menu.bindings.restore(prefs.current.keyBindings);
     controls.menu.bindings.refresh(prefs.current.settings);
     apply_view_settings(solo, sound, prefs.current);
@@ -105,6 +106,15 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     auto &menu = controls.menu;
     std::unique_ptr<Arena> olympusArena;
     std::unique_ptr<Game> olympusGame;
+    std::filesystem::path classPath;
+    if (auto *dir = SDL_GetPrefPath("Birch", "BitTitan")) {
+        classPath = birch::path_from_utf8(dir) / "classes.sqlite";
+        SDL_free(dir);
+    }
+    ClassDatabase classDb(classPath);
+    menu.presets.db = classDb.db;
+    if (!menu.presets.restore())
+        menu.feedback("Class storage unavailable");
     menu.startOlympus = olympusDemo;
     std::unique_ptr<Arena> rangeArena;
     std::unique_ptr<Game> rangeGame;
@@ -116,6 +126,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     std::jthread worker;
 #ifdef _WIN32
     birch::identity::AccountJoin<BasinAccounts> account;
+    ProfileClient<BasinAccounts> profile(classDb.db);
     birch::identity::AccountJoin<FeaturedAccounts> featuredAccount;
     std::optional<birch::identity::ServerStatusProbe<FeaturedAccounts>> featuredProbe;
     std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> downtownProbe;
@@ -149,6 +160,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
 #endif
         signingIn = false;
         worker = std::jthread{};
+#ifdef _WIN32
+        profile.leave();
+#endif
         host.reset();
         menu.online = menu.hosting = menu.featured = menu.downtown = false;
         menu.preview = menu.submit = -1;
@@ -156,7 +170,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         controls.deployment = -1;
         if (!inRange && !solo.gauntlet())
             menu.open_start();
-        menu.open(message.empty() ? Screen::pause : Screen::lobby);
+        menu.open(message.empty() || menu.at_start() ? Screen::pause : Screen::lobby);
         menu.feedback(std::move(message));
         SDL_SetWindowRelativeMouseMode(window, false);
         sound.new_run();
@@ -186,6 +200,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         auto &game = *activeGame;
 #if defined(_WIN32) || defined(__linux__)
 #ifdef _WIN32
+        profile.poll(menu);
         if (menu.page == Screen::lobby && !signingIn && !client) {
             if (!downtownProbe)
                 downtownProbe.emplace();
@@ -203,6 +218,15 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
 #endif
         menu.publicBytes = client ? client->publicBytes : 0;
         menu.privateBytes = client ? client->privateBytes : 0;
+        const auto joinStatus = [&](std::string_view status) {
+            if (menu.page != Screen::queue) {
+                loading.show(destination, status);
+                return;
+            }
+            birch::DrawList panel;
+            menu.draw_queue(panel, renderer, status);
+            renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, panel);
+        };
         if (signingIn || (client && !client->ready())) {
             // Modal while joining. A second Host action must never replace
             // the server still owned by the current worker.
@@ -213,7 +237,15 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     continue;
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
                     controls.running = false;
-                if ((event.type == SDL_EVENT_KEY_DOWN &&
+                if (menu.page == Screen::queue && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                    event.button.button == SDL_BUTTON_LEFT) {
+                    const auto pt =
+                        stock::drawable_pointer(renderer, event.button.x, event.button.y);
+                    const auto hit = PauseMenu::MapQueue::hit(
+                        StartMenu(renderer, menu.start_wheel()), pt.x, pt.y);
+                    cancel |= hit == PauseMenu::MapQueue::play || hit == PauseMenu::MapQueue::back;
+                }
+                if ((event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
                      event.key.scancode == SDL_SCANCODE_ESCAPE) ||
                     (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                      event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST))
@@ -237,7 +269,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         }
         if (menu.startTraining || menu.startRange || menu.startOlympus) {
             const auto back = [&](std::string message) {
-                menu.startTraining = menu.startRange = menu.startOlympus = false;
+                menu.startTraining = menu.startRange = menu.startOlympus = menu.startCampaign = false;
                 if (!inRange && !solo.gauntlet())
                     menu.open_start();
                 else
@@ -270,6 +302,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         if (menu.startOlympus) {
             menu.startOlympus = false;
             olympusGame = std::make_unique<Game>(*olympusArena, Chassis::pilot);
+            if (std::exchange(menu.startCampaign, false))
+                olympusGame->start_second_shift();
             apply_view_settings(*olympusGame, sound, prefs.current);
             menu.inOlympus = true;
             menu.open(Screen::play);
@@ -285,6 +319,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 rangeGame = std::make_unique<Game>(*rangeArena, Chassis::pilot);
             else
                 rangeGame->restart(Chassis::pilot);
+            rangeGame->practice_hero(menu.presets.slots[menu.presets.selected].kit.hero);
             apply_view_settings(*rangeGame, sound, prefs.current);
             inRange = true;
             sound.new_run();
@@ -319,6 +354,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         }
         if (!controls.running)
             break;
+        menu.resume_join(renderer);
         auto request = std::exchange(menu.request, Request::none);
 #if defined(_WIN32) || defined(__linux__)
         try {
@@ -385,9 +421,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     browserOpened = true;
                 }
                 if (ticket.empty()) {
-                    loading.show(destination, browserOpened
-                                                  ? "Finish Discord sign-in in your browser"
-                                                  : "Contacting the account server");
+                    joinStatus(browserOpened ? "Finish Discord sign-in in your browser"
+                                             : "Contacting the account server");
                     SDL_Delay(8);
                     continue;
                 }
@@ -407,6 +442,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             if (request == Request::host || request == Request::join) {
                 if (request == Request::host) {
                     invite = host->invite();
+#ifdef _WIN32
+                    if (menu.aiHost)
+                        profile.attach(*host, menu);
+#endif
                     worker = std::jthread([server = host.get()](std::stop_token stop) {
                         try {
                             server->run(stop);
@@ -458,7 +497,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 }
                 if (initial) {
                     if (!client->ready()) {
-                        loading.show(destination, "Connecting to the host");
+                        joinStatus("Connecting to the host");
                         SDL_Delay(5);
                         continue;
                     }
@@ -533,7 +572,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 accumulated += std::min(.15, elapsed);
             while (accumulated >= stepSeconds) {
                 const bool active = game.phase() == Phase::active;
+                const bool shot = game.campaign_shot();
                 game.step(controls.combat_input(game));
+                if (shot != game.campaign_shot())
+                    controls.clear();
                 if (active && game.gauntlet() && game.phase() == Phase::victory) {
                     if (!record.submit(game.score().adjusted()))
                         std::cerr << "Gauntlet record could not be saved\n";
@@ -554,7 +596,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         wasSliding = pilot.traversal.sliding;
         wasBoosting = pilot.jetTicks != 0;
         auto camera = game.camera(
-            game.domination() && !game.match().live() ? Input{} : controls.pending_input());
+            game.campaign_shot() || (game.domination() && !game.match().live()) ? Input{} : controls.pending_input());
         const bool flyover = game.domination() && opening_camera(game.match(), camera);
         camera.graphics = lab.resolve();
         scene.vertices.clear();
@@ -581,7 +623,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             RoundPanel(game.match(), renderer)
                 .draw(ui, renderer, controls.roundFocus, controls.showRoster);
             if (controls.paused()) {
-                if (menu.page != Screen::loadout)
+                if (menu.page != Screen::loadout && !menu.confirming_exit())
                     ui.rect(0, 0, float(renderer.width()), float(renderer.height()),
                             {.015F, .033F, .05F, .85F});
                 menu.draw(ui, renderer, prefs.current, game, prompts);
@@ -606,6 +648,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         }
         if (!spawning && !lab.overrides_profile())
             apply_lighting(camera, game, prefs.current.settings);
+        if (game.campaign_shot()) {
+            ui.clear_geometry();
+            foreground.vertices.clear();
+        }
         if (game.domination() && game.match().opening()) {
             ui.clear_geometry();
             if (flyover)

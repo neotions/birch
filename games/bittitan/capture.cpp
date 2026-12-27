@@ -5,6 +5,7 @@
 #include "birch/content.hpp"
 #include "birch/path.hpp"
 #include "birch/ui_components.hpp"
+#include "controls.hpp"
 #include "flag_navigation.hpp"
 #include "lighting.hpp"
 #include "loadout.hpp"
@@ -601,6 +602,18 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         p.velocity = {12, 0, 0};
         // Fixed-width sample for the version and FPS layout, not a benchmark.
         views.render(game, "pilot-hud", false, {}, "165 FPS");
+        // Show each glyph and exercise the blocked, charging and ready colors.
+        const auto charge = game.abilities_[seat];
+        for (int h = 0; h < int(Hero::count); ++h) {
+            m.roster[seat].current.hero = Hero(h);
+            const auto &spec = heroes[h];
+            p.jamUntil = Hero(h) == Hero::dexter ? game.tick() + 240 : 0;
+            p.armor = 65;
+            const int wait = Hero(h) == Hero::doc ? 0 : (spec.cooldown * h) / 5;
+            game.abilities_[seat] = {game.tick() + wait, spec.cooldown};
+            views.render(game, "pilot-hud-" + std::string(spec.name));
+        }
+        game.abilities_[seat] = charge;
         game.allies_ = std::move(squad);
         game.player_ = body;
         game.match_ = saved;
@@ -764,6 +777,10 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         return mountainClient.view.allies().at(DominationMatch::parkedLast + 1 + j * 2);
     };
     std::array<int, 5> departed{};
+    std::array<float, 5> origin{};
+    for (int j = 0; j < 5; ++j)
+        origin[j] = homeSquad(j).feet.x;
+    std::array<double, 330> pumpTimes{};
     float widest = 0.F;
     int splitPace = 0;
     for (int n = 0; n < 330; ++n) {
@@ -773,8 +790,11 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         // Follow the home squad several metres behind on its approach to A.
         in.forward = n > 114 ? .75F : 0.F;
         mountainClient.send(in);
+        const auto startTick = std::chrono::steady_clock::now();
         mountainHost.pump();
         mountainHost.pump();
+        pumpTimes[n] = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - startTick).count();
         mountainClient.poll();
         const int time = mountainClient.view.match().elapsed;
         if (!time)
@@ -783,7 +803,9 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         for (int j = 0; j < 5; ++j) {
             const auto &soldier = homeSquad(j);
             const float speed = std::hypot(soldier.velocity.x, soldier.velocity.z);
-            if (speed > 1.F && !departed[j])
+            // One quantized position step on the slope reads as 1.875 m/s
+            // even before an order. Count a sustained half-metre advance.
+            if (!departed[j] && speed > 1.F && soldier.feet.x - origin[j] >= .5F)
                 departed[j] = time;
             slow = std::min(slow, speed);
             fast = std::max(fast, speed);
@@ -792,6 +814,9 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         if (time > 90 && fast - slow > 1.F)
             ++splitPace;
     }
+    std::ranges::sort(pumpTimes);
+    std::cout << "Cinder Basin host and local transport ms p95 " << pumpTimes[313]
+              << " p99 " << pumpTimes[326] << " max " << pumpTimes.back() << '\n';
     const auto [first, last] = std::ranges::minmax(departed);
     std::cout << "Home squad start spread " << last - first << " ticks, depth " << widest << " m, "
               << splitPace << " frames with independent pace\n";
@@ -1134,8 +1159,60 @@ void capture_olympus(birch::Renderer &renderer, const std::filesystem::path &out
     std::filesystem::create_directories(out);
     Arena arena(Arena::Layout::olympus);
     upload_arena(renderer, arena);
-    Game game(arena, Chassis::pilot);
     Captures views{renderer, out};
+    {
+        Game mission(arena, Chassis::pilot);
+        mission.start_second_shift();
+        Controls controls;
+        controls.menu.open(Screen::play);
+        Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
+        const auto ammo = mission.player().ammo;
+        for (int i = 0; i < SecondShift::end; ++i) {
+            require(mission.campaign_shot(), "Second Shift ended early");
+            if (i == 60 || i == 195 || i == 246 || i == 330 || i == 430 || i == 550 ||
+                i == 577 || i == 627 || i == 810 || i == 930 || i == 1010 || i == 1300 ||
+                i == 1410 || i == 1480)
+                views.render(mission, "shift-" + std::to_string(i), false, mission.camera());
+            if (i == 840 || i == 960) {
+                const auto key = i == 840 ? SDL_SCANCODE_F : SDL_SCANCODE_SPACE;
+                controls.physical(key, true, mission, sound);
+                controls.physical(key, false, mission, sound);
+                mission.step(controls.combat_input(mission));
+                if (i == 960)
+                    require(mission.second_shift().jumped == 961, "Orion did not jump");
+            } else
+                mission.step({.forward = 1, .fire = true});
+            if (i == 400)
+                require(mission.player().ammo == ammo && mission.tick() == 0,
+                        "Second Shift leaked gameplay");
+        }
+        require(!mission.campaign_shot() && mission.player().chassis == Chassis::medium &&
+                    mission.motor_->grounded(), "Second Shift Titan landing");
+        views.render(mission, "shift-survivor");
+        const auto start = mission.player().feet;
+        for (int i = 0; i < 60; ++i)
+            mission.step({.forward = 1});
+        require(length(mission.player().feet - start) > 1, "Second Shift Titan stuck");
+        mission.restart(Chassis::pilot);
+        mission.step({.jump = true, .interact = true});
+        require(mission.second_shift().ticks == SecondShift::hit, "Second Shift skip");
+        for (int i = SecondShift::hit; i < SecondShift::end; ++i)
+            mission.step({});
+        require(mission.campaign_shot() && mission.second_shift().ticks == SecondShift::hit &&
+                    mission.player().chassis == Chassis::pilot, "Unprotected pilot survived");
+        for (int i = SecondShift::hit; i < SecondShift::end; ++i) {
+            mission.step({.jump = i == 805, .interact = i == 800});
+            if (i == 900)
+                require(mission.second_shift().boarded >= 0 && mission.second_shift().jumped < 0,
+                        "Jump accepted before boarding finished");
+        }
+        require(mission.second_shift().ticks == SecondShift::hit &&
+                    mission.second_shift().boarded < 0 && mission.second_shift().jumped < 0,
+                "Staying aboard survived or retry kept escape state");
+    }
+    Game game(arena, Chassis::pilot);
+    require(!game.campaign_shot() && length(game.player().feet - Arena::olympus_spawn()) < .3F,
+            "Olympus walk entered campaign");
     const auto shot = [&](const char *name, int seconds) {
         for (int i = game.tick(); i < seconds * 60; ++i)
             game.step({});

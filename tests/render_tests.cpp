@@ -155,6 +155,13 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
                 "card backdrop diffuses the emitter");
         expect(glass.get(), 135, 65, pixel(current.get(), 135, 65), "outside card stays sharp", 0);
         protected_pixels(current.get(), glass.get());
+        // Move the same emitter from the left to the right end of a fading mask.
+        ui.blurRegions = {{143, 55, 35, 26, 0, true}};
+        const auto left = frame("graphics-fade-left");
+        expect(left.get(), 143, 65, pixel(glass.get(), 143, 65), "left side is blurred", 1);
+        ui.blurRegions = {{109, 55, 35, 26, 0, true}};
+        const auto right = frame("graphics-fade-right");
+        expect(right.get(), 143, 65, pixel(current.get(), 143, 65), "right side stays sharp", 1);
         ui.blurRegions.clear();
         const auto plain = frame("graphics-plain");
         require(renderer.graphics_status().filterPasses == 0, "no masks skip backdrop work");
@@ -1431,6 +1438,31 @@ void voxel_texture_contract(const std::filesystem::path &shaders, const std::fil
             "both inset images visible");
     overlay.clear_geometry();
     require(overlay.images.empty(), "stale UI image after clearing");
+    require(renderer.set_backdrop(2, texture.parent_path() / "stone.png"), "load second backdrop");
+    const auto backdrop = [&](unsigned slot, const char *name) {
+        overlay.backdrop = slot;
+        renderer.draw(camera, {}, overlay);
+        return capture(renderer, output / name);
+    };
+    const auto dirt = backdrop(1, "backdrop-dirt.bmp");
+    const auto stone = backdrop(2, "backdrop-stone.bmp");
+    overlay.backdropLayers = {{1, .5F}, {0, 1.F}, {3, 1.F}};
+    const auto mixed = backdrop(2, "backdrop-blend.bmp");
+    // Both aspect-fill crops must match their settled frames, including at the edges.
+    int contrast = 0;
+    for (int y = 0; y < renderer.height(); y += 7)
+        for (int x = 0; x < renderer.width(); x += 5) {
+            const auto a = pixel(dirt.get(), x, y), b = pixel(stone.get(), x, y);
+            auto expected = b;
+            for (int c = 0; c < 3; ++c) {
+                contrast = std::max(contrast, std::abs(a[c] - b[c]));
+                expected[c] = (a[c] + b[c] + 1) / 2;
+            }
+            expect(mixed.get(), x, y, expected, "backdrop crossfade");
+        }
+    require(contrast > 12, "backdrop fixtures are visually distinct");
+    overlay.clear_geometry();
+    require(overlay.backdropLayers.empty(), "stale backdrop blend after clearing");
     const std::array files{texture};
     renderer.set_voxel_texture_files(files);
     const auto patterned = draw("voxel-texture-dirt.bmp");

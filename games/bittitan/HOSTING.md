@@ -1,4 +1,17 @@
-# Bit Titans 0.20.5 · Domination and 24/7
+# Bit Titans 0.22.0 · Domination and 24/7
+
+Use the matching 0.22.0 client, native host and account helper. Match protocol
+`0x42546f` carries current and queued heroes, public decoys, viewer-specific
+reveals and all four grenade choices. Co-op uses `0x42546d` and named squads
+use `0x42546e`. The updated helper accepts sticky grenades in saved classes
+and preserves earlier class codes. Run `bittitan_host.exe --pilot-check`
+for hero and grenade behavior, `--turn-check` for throw replication and
+`--capacity-check` for the full snapshot.
+
+The local helper scopes account class caches and pending awards to the
+server fingerprint and pilot ID. After a server identity change, sign in
+again. Do not copy numeric account rows into the new profile. Guest classes
+retain their separate local owner.
 
 Use client and server builds from the same revision. One account service starts two 32-seat hosts. The rooms have separate admission tickets, occupancy and simulation state. The first loadout starts a 15-second lobby followed by a five-second opening. Bots fill open seats.
 
@@ -10,12 +23,12 @@ For unattended launch, run `.\bittitan_accounts.exe server --featured olympus`. 
 
 The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Bit Titans uses its own public Discord app (`1583534967881736416`) with redirect `http://127.0.0.1:51234/callback`. Both games share local callback port 51234, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe domination-status 0.20.5` and `.\bittitan_accounts.exe featured-status 0.20.5` from the client directory to check the version, connection and occupancy. The featured response also includes the selected map. Choose **Online** or **Olympus 24/7** in the game. LAN invites are separate.
+Run `.\bittitan_accounts.exe domination-status 0.22.0` and `.\bittitan_accounts.exe featured-status 0.22.0` from the client directory to check the version, connection and occupancy. The featured response also includes the selected map. Choose **Multiplayer → Domination** or **Olympus 24/7** in the game. LAN invites are separate.
 
 ## Competitive accounts
 
 Domination and 24/7 share a private SQLite identity store. Before the
-first competitive Discord sign-in, set **Multiplayer → Pilot name**. Successful
+first competitive Discord sign-in, confirm the pilot name in **Play → Sign in with Discord**. Successful
 verification claims that name permanently, even if the ticket expires before
 deployment. Names use 3–16 ASCII letters, digits, underscores or hyphens with
 at least one letter or digit. Capitalization is preserved. Two accounts cannot
@@ -23,8 +36,21 @@ claim names that differ only by case.
 
 A returning account uses its stored name even if the local pilot field differs.
 The competitive host receives the internal account number and stored name.
-LAN and offline play do not reserve names. This version saves
-identity only. Match scores still expire with the session.
+LAN and offline play do not reserve names. The 0.21.1 development service also
+stores career XP, gun progress, per-class revisions and reward receipts. Match
+scores still expire with the session. Upgrade the client, helper and both
+native hosts together. The native account pipe now includes reward events.
+
+The Windows helper protects the remembered session and its optional Discord
+avatar path together with Windows DPAPI. A fresh Discord sign-in with the
+updated account service supplies the path. Older saved sessions still work
+and show the pilot's initial until the next sign-in. The helper downloads
+the thumbnail from Discord in the background and sends pixels only to the
+local menu. Sign out and back in to refresh a changed picture.
+Sessions expire after 30 days. Sign Out revokes the current session online.
+Local AI reports are not independently verified. The account service limits
+these rewards per account and excludes them from ranking XP and challenges.
+Keep pending reward records and receipts together when restoring the database.
 
 The service stores `bittitan-accounts.sqlite` under
 `%APPDATA%\Birch\BitTitan\Server` on Windows and
