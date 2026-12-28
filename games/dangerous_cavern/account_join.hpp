@@ -6,6 +6,7 @@
 
 namespace dangerous_cavern::campaign {
 struct CavernAccounts {
+    static constexpr auto gameId = L"dangerous_cavern";
     static constexpr auto helper = L"dangerous_cavern_accounts.exe";
     static constexpr auto version = BIRCH_CAVERN_VERSION;
 };

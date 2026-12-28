@@ -40,7 +40,7 @@ struct Presets {
         }
         sqlite3_finalize(q);
     }
-    bool restore() {
+    bool restore(std::string_view confirmedOwner = {}) {
         std::string account = "guest";
         sqlite3_stmt *q{};
         if (db &&
@@ -50,6 +50,10 @@ struct Presets {
             sqlite3_column_bytes(q, 0) <= 64)
             account = reinterpret_cast<const char *>(sqlite3_column_text(q, 0));
         sqlite3_finalize(q);
+        // An older unscoped owner is retained in storage but never assumed to be
+        // the same account after a server reset.
+        if (account != confirmedOwner)
+            account = "guest";
         return select_owner(account);
     }
     void merge(int i, const Preset &remote) {
@@ -132,8 +136,6 @@ struct ClassDatabase {
             sqlite3_exec(db,
                          "CREATE TABLE IF NOT EXISTS active_profile(id INTEGER PRIMARY KEY,owner "
                          "TEXT NOT NULL);"
-                         "CREATE TABLE IF NOT EXISTS pending_ai(owner TEXT,request TEXT,PRIMARY "
-                         "KEY(owner,request));"
                          "CREATE TABLE IF NOT EXISTS pilot_classes(owner TEXT,slot INTEGER,name "
                          "TEXT NOT NULL,kit INTEGER,revision INTEGER,dirty INTEGER,active "
                          "INTEGER,PRIMARY KEY(owner,slot))",

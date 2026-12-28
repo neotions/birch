@@ -1,8 +1,8 @@
 # Bit Titans 0.22.0 on Birch 0.8.0
 
-Launch `bittitan.exe` to open **Play**. Choose a public room or **Private Match** for hosting and invites. **Play vs AI** offers 16v16 Domination and Heavenfall 8v8 Team Deathmatch. Training includes Pilot's Gauntlet and the Firing Range. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
+Launch `bittitan.exe` to open **Play**. Choose **Domination** or the featured **24/7** room for multiplayer. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and **Second Shift** work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
-In a lobby, during the opening countdown or on the results screen, **Esc** or **B** asks before leaving. **Stay** is selected first. Press Esc or B again to cancel, or choose the second option and confirm with Enter, A or a click. During play, Esc still opens pause. Leaving, returning to the title and quitting from a session all ask first. If you're hosting, ending the session disconnects everyone.
+In a lobby, during the opening countdown or on the results screen, **Esc** or **B** asks before leaving. **Stay** is selected first. Press Esc or B again to cancel, or choose the second option and confirm with Enter, A or a click. During play, Esc still opens pause. Leaving, returning to the title and quitting from a session all ask first.
 
 ## Pilot heroes
 
@@ -23,19 +23,23 @@ Cooldowns start on use and keep running through death, boarding and changes of c
 
 The **Firing Range** starts with your selected class. From pause, use **Change hero** to cycle the six abilities without saving over the class. Selecting Doc sets up an injury for Stim. Hold **D-pad Down** for 300 ms to pick weapon 4 instead of using the ability. The nearby practice pilot lets you try the jammer and flames.
 
-### Development menu
+## Play and your pilot
 
-Select **Domination** to open its queue and pick maps. The menu remembers the selection during this session. The public server currently runs the full rotation, so joining requires all three maps. **24/7** joins the featured map directly. If you need to sign in, the game remembers your room and continues after sign-in. **Private Match** opens the invite and hosting options.
+Select **Domination** to preview the maps in rotation. Your filters last for this session. To join the current server, select all three maps. The **24/7** shortcut takes you to the featured room instead. A full room or a version mismatch leaves you in the menu.
 
-Use **Sign in with Discord** on Play to log in before choosing a server. Confirm a pilot name and finish in your browser. A new account keeps this name permanently. Returning players keep their original name. Windows tries to restore a saved session at launch. Guests can play offline and import edited classes when they sign in.
+On Windows, Play checks for a saved session in the background. You can start a local mode or edit classes as a guest. When you choose a public room, sign in through Discord in your browser if prompted. Cancel to return to your selection. You can also select **Sign in with Discord** on Play to open your profile without choosing a room.
 
-**Level** shows account XP, progress to level 55 and how much of the daily AI allowance you have used. Select your account on Play to open Level or sign out.
+Returning players keep their Bit Titans pilot. After your first Discord verification, choose a unique pilot name of 3–16 letters, digits, hyphens or underscores with at least one letter or digit. If the name is taken, try another in the same form. Once you have a pilot, the game continues to the room you chose.
 
-**Classes** holds five editable pilot presets. Select a class and open Rename to change its name. In a match press **L**, then **C** or click the class name to choose another preset. Confirmed edits save to that preset even if equipment changes must wait for a respawn. Cancel leaves the saved kit alone. Reconnecting syncs class edits and asks which copy to keep when the same slot changed on two devices.
+Open **Level** or select your portrait to see your full name and progress to level 55. Choose **Rename pilot** to change your name without affecting your classes or XP. Pilot names are unique regardless of case. Your old name stays reserved while any ticket or active session still uses it, including reconnect time. **Sign out** returns you to your local guest classes.
 
-Official rooms award full player and weapon XP. Weapon levels stop at 30. Local AI awards a quarter of normal XP while connected. At 3,000 AI player XP, both awards pause until midnight UTC. Leaving early keeps earned XP. Disconnected play, private matches and training award none. Only official matches advance challenges and ranking XP.
+**Classes** holds five editable pilot presets. Select a class and open Rename to change its name. In a match press **L**, then **C** or click the class name to choose another preset. Confirmed edits save to that preset even if equipment changes must wait for a respawn. Cancel leaves the saved kit alone. Open Classes or Level to import guest edits or choose which copy to keep when the same slot changed on two devices.
 
-**Olympus 24/7** opens the featured Discord room. The host picks one map for repeated 16v16 Domination and Team Deathmatch rounds. The shortcut follows the server's selection. For a local match choose **Play vs AI → Domination → Olympus**.
+Official rooms award player and weapon XP. Weapon levels stop at 30. Leaving early keeps earned XP. Solo play and training award none.
+
+## Roam
+
+Choose **Solo → Roam** to start on a level field. Run, slide and jump at your own pace. There are no bots, objectives, match clock or account requirements. Press **Esc** or the controller menu button to pause. Choose **Return to title** and confirm to leave.
 
 ## Second Shift
 
@@ -73,13 +77,11 @@ On Windows Vulkan, `bittitan.exe --olympus-views DIRECTORY` captures the rim, de
 
 A hit or station interaction selects a lane. Use the square button to restore that lane’s targets. The paired bars beside the moving lane pause or resume travel. Deploying refreshes only the last lane you used. Walking past a station and missing a shot leave that selection alone.
 
-In **Play vs AI**, move the pointer or use the arrow keys to preview the first map. Click the map name on the left, press Enter or use the **Play vs AI** button to start. The full-height image on the right is a preview. **Random** chooses Downtown, New Eden or Olympus. Choose Cinder Basin or Fissure directly to start there. Esc or **Back** returns to the previous menu.
-
 The HUD shows one segment per round in a magazine. Timers, heat and other continuous resources use a rounded meter. Health follows the gear bar. Translucent cards use background blur when the renderer supports color filters. Match results show the map just played, and the next roster shows the upcoming map.
 
 The loading screen and leaderboard show views captured in the game. When the host has yet to identify the map, a Titan appears instead. The upload percentage tracks terrain vertices submitted to the renderer. Map construction and sign-in show an animated bar. After a match, click **Next roster** or press **Tab** to see the upcoming map and teams. Click **Final standings** or press **Tab** again to return.
 
-To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Save all ten images at 1920 × 1080, including the two lighting variants. Use PNG with the capture’s base name in `games/bittitan/materials/`, then rebuild `bittitan`.
+To refresh the map artwork after a layout change, run `bittitan.exe --map-backdrops DIRECTORY`. Save all ten images at 1920 × 1080, including Roam and the daylight view of Downtown. Use PNG with the capture’s base name in `games/bittitan/materials/`, then rebuild `bittitan`.
 
 ## Experimental lighting
 
@@ -115,7 +117,7 @@ at this resolution and can stay cached after returning to Standard.
 
 An evacuation train has derailed as Earth and the breakaway Mars colony fight for a rotating habitat. The breach has torn away the cargo side of the ring. Look through the station roof to see the opposite district hanging upside down.
 
-Select **Heavenfall** on the title screen, choose your pilot kit and deploy. Bots fill the other seats. **Play Again** keeps the same map and rules. For a shared room, choose **Multiplayer → Private Match → Host on LAN**, enter the host PC's local IPv4 address, then select **Heavenfall**. Once deployed, press **Esc → Copy invite**. Up to fifteen guests on the same trusted network can use **Multiplayer → Private Match → Join from clipboard** with the complete invite. Use the same game build on every PC.
+The 8v8 station remains available in development checks. It is outside the public playlist for 0.22.0.
 
 - **Gardens** has a high and a low road. The aqueduct rises 11 metres above the falls. Take the stairs through the apartments to reach it, or slip beneath it through the waterworks.
 - **Central Station** splits at the clock. One Titan route drops eight metres to the rails. The other climbs nine metres onto the viaduct. Pilots can climb through the tilted train, cut beneath the wreck or cross the upper galleries.
@@ -129,7 +131,7 @@ All sixteen pilots can field a walker at once. There are six ground chassis, wit
 
 **New Eden - Noctis Labyrinthus - Mars** places the colony in the [Labyrinth of Night](https://www.esa.int/Science_Exploration/Space_Science/Mars_Express/Martian_labyrinth). The Garden sits on the valley floor, surrounded by the high plateaus of western Valles Marineris.
 
-Choose **Play vs AI → Domination → New Eden** to fight across the 960 m district. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
+New Eden is a 960 m district in the Domination rotation. Cross the curved viaduct to the Garden, take the apartment stairs to the roof café or follow the suspended ore line up to the Iceworks. On the other side of the valley a glazed footbridge runs above the market road. All twelve buildings have interiors. The apartment block has an upstairs flat. The underground service passage links the Iceworks and power station. Pilots and walkers experience 20% less gravity outside.
 
 The Garden has two walk-through blue gates. Pilots and Titans can fight inside. Fire and splash damage cannot cross the gates. A Sledge strike on C lands on the dome if confirmed outside or on the Garden floor if confirmed inside. The dome separates the blast and radiation on either side.
 
@@ -147,9 +149,9 @@ Run `bittitan.exe --gauntlet-check DIRECTORY` for an offscreen SDL replay of the
 
 ## Domination
 
-Choose **Play vs AI → Domination** for a local 16v16 match on this PC. For a shared match, sign in and choose **Multiplayer → Domination**. A bot covers each open seat and takes over during a brief connection loss.
+Choose **Multiplayer → Domination** to join a shared 16v16 match. A bot covers each open seat and takes over during a brief connection loss.
 
-**Random** and new online sessions start at a random point in the daylight rotation of Downtown → New Eden → Olympus → Downtown. To play Cinder Basin or Fissure, choose it as your starting map in **Play vs AI**. **Play Again** then takes you to New Eden.
+Domination rotates through Downtown → New Eden → Olympus → Downtown. The featured 24/7 room stays on the map selected by the operator.
 
 The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
@@ -192,7 +194,7 @@ Pilots look for nearby cover or step back across the line of fire when they see 
 
 On foot, AI pilots engage infantry up to 12 m with a Model 2097, 35 m with an SMG, 45 m with an XM64, 55 m with an AR, Heavy AR, Light AR or LMG, 60 m with an F-303B, 65 m with a DMR and 80 m with a sniper rifle. At 20 m and beyond, they wait at least 0.7 seconds after spotting you, or 1 second with a sniper rifle. Automatic fire comes in 0.25-second bursts with 0.55-second pauses.
 
-When a fight starts inside 10 m, each pilot takes an extra 0.2–0.47 seconds to open fire. Automatic bursts last about 0.17 seconds, with 0.63 seconds between them. Their aim can drift past your shoulder even if you stand still. These adjustments taper off between 10 and 20 m and apply to both teams in private and shared matches.
+When a fight starts inside 10 m, each pilot takes an extra 0.2–0.47 seconds to open fire. Automatic bursts last about 0.17 seconds, with 0.63 seconds between them. Their aim can drift past your shoulder even if you stand still. These adjustments taper off between 10 and 20 m and apply to both teams.
 
 ### Reinforcement flights
 
@@ -219,14 +221,6 @@ Each team starts with 24 Hornets, six Locusts and two Harpoons. Destroy a Hornet
 - Listen for a two-second turbine whine when a Hornet dives. Get behind cover, destroy it or deal 52.5 damage during the run to drive it off. Each flag allows one pass every 20 seconds, including aborted runs.
 
 From a Windows Release build, `bittitan.exe --domination-controls-check` checks all camera toggles, the 600-point victory and overtime, AI firing cadence, next-spawn loadouts, ejection credit, incoming hit feedback, Titan deployment and Domination spawn selection over loopback. Add an output directory to capture the spawn map, overhead view and approach. Run `bittitan_host.exe --domination-check` for the local multiplayer and round check, or `bittitan.exe --domination-views DIRECTORY` to render both daylight openings, load screens, lobbies and the itch.io gallery. In the source checkout, see the [UI guide](UI_GUIDE.md), [kit guide](CLASSES.md), [capture list](ITCH.md) and [verification record](ROUND_CHECKS.md). The variants `--domination-views-small` and `--domination-views-hd` check 800 × 600 and 1280 × 720.
-
-## Local guest sessions
-
-1. Choose **Multiplayer → Private Match → Host on LAN**, enter the host PC's local IPv4 address and select a map. Use **Host on this PC** for multiple clients on one machine.
-2. Once deployed, choose **Esc → Copy invite** and share it privately on the same trusted network.
-3. Guests copy the invite and select **Multiplayer → Private Match → Join from clipboard**. Choose a loadout and confirm to play.
-
-Use clients and a host built from the same revision. LAN traffic is plaintext. Closing the host ends the session.
 
 ## Deployments
 
@@ -513,7 +507,7 @@ ctest --test-dir build/release -R '^bittitan_airspace$' --output-on-failure
 
 ### Client and multiplayer checks
 
-Run these PowerShell commands from the checkout root. The host command runs until stopped. Port 0 chooses an available port. Supply a local IPv4 after the port for LAN play.
+Run these PowerShell commands from the checkout root. The co-op test uses local loopback networking and does not require a public account.
 
 ```powershell
 py -3 scripts/native_env.py -- cmake --build --preset windows-release --parallel 1 --target bittitan bittitan_coop_acceptance_tests bittitan_motion_tests physics_tests -- /nodeReuse:false
@@ -526,18 +520,16 @@ py -3 scripts/native_env.py -- cmake --build --preset windows-release --parallel
 & build/windows-release/Release/bittitan.exe --basin-check artifacts/bittitan-basin
 & build/windows-release/Release/bittitan.exe --overhead artifacts/bittitan-basin
 & build/windows-release/Release/bittitan.exe --city-views artifacts/bittitan-city/views
-& build/windows-release/Release/bittitan.exe --coop-host 0
-# In a second terminal, use the invite printed by the host.
-& build/windows-release/Release/bittitan.exe --coop-join '<invite>'
+py -3 scripts/native_env.py -- ctest --preset windows-release -R '^bittitan_coop_acceptance$' --output-on-failure
 ```
 
 `--check` replays pilot input, checks the centered sight and hip crosshair during firing and reload, and mixes full magazines with simultaneous hit confirmations at maximum master and effects volume. The two playtest commands also save offscreen sight transitions and 48 kHz stereo float audio for the pilot shots. The five-client check covers the first four sights, the first-person camera lock, the Heavy AR red dot and a Charge Rifle shot seen by another client.
 
-On Windows with Go installed, the BitTitan target builds the matching native host and helper. On the designated hosting PC run `build/windows-release/Release/bittitan_accounts.exe setup` and then `scripts/package-bittitan-itch.ps1`. Only the client in `artifacts/itch` belongs on itch. The separate operator package in `artifacts/bittitan-server` includes HOSTING.md. The following install stages just the game component without configured server settings.
+On Windows with Go installed, the Bit Titans target builds the matching native host and helper. Follow the [hosting guide](HOSTING.md) to export the server settings before packaging the public client. The following install stages just the game component without configured server settings.
 
 ```powershell
 & .tools/python/cmake/data/bin/cmake.exe --install build/windows-release --config Release `
-    --component BitTitan --prefix artifacts/birch071/BitTitan
+    --component BitTitan --prefix artifacts/birch080/BitTitan
 ```
 
 The executable loads the adjacent `bittitan-foundry-assets` directory from any working directory. Its materials are local Bit Titans textures. The WAVs are generated by `audio.py` and the SPIR-V files are the shared Birch shaders from this build. Distribution includes the repository license, third-party notices, and dependency lock. The [audio comparison](../../docs/research/bittitan/README.md) is a separate local fixture.

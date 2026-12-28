@@ -23,23 +23,29 @@ For unattended launch, run `.\bittitan_accounts.exe server --featured olympus`. 
 
 The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Bit Titans uses its own public Discord app (`1583534967881736416`) with redirect `http://127.0.0.1:51234/callback`. Both games share local callback port 51234, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe domination-status 0.22.0` and `.\bittitan_accounts.exe featured-status 0.22.0` from the client directory to check the version, connection and occupancy. The featured response also includes the selected map. Choose **Multiplayer → Domination** or **Olympus 24/7** in the game. LAN invites are separate.
+Run `.\bittitan_accounts.exe domination-status 0.22.0` and `.\bittitan_accounts.exe featured-status 0.22.0` from the client directory to check the version, connection and occupancy. The featured response also includes the selected map. Choose **Multiplayer → Domination** or **Olympus 24/7** in the game. Roam is offline. Play vs AI and LAN are unavailable in 0.22.0.
 
 ## Competitive accounts
 
-Domination and 24/7 share a private SQLite identity store. Before the
-first competitive Discord sign-in, confirm the pilot name in **Play → Sign in with Discord**. Successful
-verification claims that name permanently, even if the ticket expires before
-deployment. Names use 3–16 ASCII letters, digits, underscores or hyphens with
-at least one letter or digit. Capitalization is preserved. Two accounts cannot
-claim names that differ only by case.
+One Go process runs the account service, matchmaking and gateway. The account
+service owns a private SQLite database shared by the two rooms. A pilot can
+sign in, view a profile and edit classes even when neither room is accepting
+players. A failed room restarts independently and loses its tickets, live
+matches and resume grants. Restarting the gateway stops both rooms.
 
-A returning account uses its stored name even if the local pilot field differs.
-The competitive host receives the internal account number and stored name.
-LAN and offline play do not reserve names. The 0.21.1 development service also
-stores career XP, gun progress, per-class revisions and reward receipts. Match
-scores still expire with the session. Upgrade the client, helper and both
-native hosts together. The native account pipe now includes reward events.
+Online play requires Discord. A returning player recovers their pilot.
+New players confirm a pilot name after verification. Names use 3–16 ASCII
+letters, digits, underscores or hyphens with at least one letter or digit.
+Capitalization is preserved. Two players cannot claim names that differ
+only by case. The profile allows renaming without losing career XP, weapon
+progress or saved classes. Another player may claim a previous name after
+all tickets and live or reconnectable sessions using it have ended in both
+rooms. A failed room query keeps the name reserved until use can be checked.
+
+Upgrade clients, helpers and hosts together. The private pipe now includes
+a room instance identifier for reward receipts and a name-use query.
+The native room receives the account number and pilot name only. A saved
+sign-in grants no admission on its own. The room issues a single-use ticket.
 
 The Windows helper protects the remembered session and its optional Discord
 avatar path together with Windows DPAPI. A fresh Discord sign-in with the
@@ -48,8 +54,7 @@ and show the pilot's initial until the next sign-in. The helper downloads
 the thumbnail from Discord in the background and sends pixels only to the
 local menu. Sign out and back in to refresh a changed picture.
 Sessions expire after 30 days. Sign Out revokes the current session online.
-Local AI reports are not independently verified. The account service limits
-these rewards per account and excludes them from ranking XP and challenges.
+Offline play awards no competitive progress.
 Keep pending reward records and receipts together when restoring the database.
 
 The service stores `bittitan-accounts.sqlite` under
@@ -83,6 +88,12 @@ or `$XDG_CONFIG_HOME/Birch/BitTitan/Server` when set.
 Start with `./bittitan_accounts server --featured olympus`. The account
 service launches the native hosts over private pipes. Clients need the matching
 version and public JSON. Keep the private directory out of client bundles.
+
+For production see the [0.22.0 operator walkthrough](../../replicas/bit-titan/RELEASE_0_22.md).
+Use `gateway-status --local` for gateway readiness. Check each room
+separately with `domination-status 0.22.0 --local` and
+`featured-status 0.22.0 --local`. Append `--config PATH` to each command
+if the public configuration is outside the executable directory.
 
 ## Airspace checks
 

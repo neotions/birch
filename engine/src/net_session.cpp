@@ -157,6 +157,9 @@ bool SessionScheduler::detach_permanent(SessionId session) {
         retiredSessions_.pop_front();
     retiredSessions_.push_back(session);
     std::erase(sessionOrder_, session);
+    if (groups_enabled())
+        for (const auto id : memberships(session))
+            remove_member(groups_.at(id), session, GroupChangeKind::detached);
     ++snapshotRevision_;
     return true;
 }

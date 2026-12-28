@@ -10,31 +10,8 @@ namespace bittitan {
 namespace {
 using Match = DominationMatch;
 using Status = birch::identity::ServerStatus;
-using Map = Match::Map;
 using birch::DrawList;
 using birch::ui::ui_neutral;
-
-struct MapInfo {
-    std::string_view terrain, landmarks;
-};
-
-MapInfo map_info(Map map) {
-    switch (map) {
-    case Map::downtown:
-        return {"City streets and rooftops", "Subway, Sky-Park Station, Citadel"};
-    case Map::mountain:
-        return {"Desert, forest and mountain passes", "West Desert, Central Runway, North Summit"};
-    case Map::eden:
-        return {"A colony on Mars", "Iceworks, Garden, shuttle terminal"};
-    case Map::fissure:
-        return {"A glacial fjord with a 216 m drop", "Crown, Crosshead, Tide Dock"};
-    case Map::olympus:
-        return {"Olympus Mons, Mars", "Tank Farm, Launch Cradle, Railhead"};
-    case Map::heavenfall:
-        return {"Orbital transit station", "Aqueduct, gardens, train wreck"};
-    }
-    return {};
-}
 
 std::string server_status(const Status &server) {
     if (server.version_mismatch())
@@ -45,6 +22,8 @@ std::string server_status(const Status &server) {
 }
 
 std::string_view current_location(const Game &game) {
+    if (game.superflat())
+        return "Roam";
     if (game.mission().olympus())
         return "Olympus";
     if (game.mission().roam())
@@ -99,11 +78,9 @@ void PauseMenu::exit_event(const SDL_Event &e, const birch::Renderer &r) {
 void PauseMenu::draw_exit(DrawList &ui, const birch::Renderer &r, bool lobby, bool pad) const {
     const auto action = pendingExit == Exit::quit    ? "Quit Bit Titans"
                         : pendingExit == Exit::title ? "Return to title"
-                        : hosting                    ? "End session"
                         : lobby                      ? "Leave lobby"
                                                      : "Leave match";
-    const auto detail = hosting    ? "This ends the session for everyone."
-                        : online   ? "You'll disconnect from this session."
+    const auto detail = online   ? "You'll disconnect from this session."
                         : starting ? "You'll return to the desktop."
                                    : "Your current run will end.";
     ui.text_style = DrawList::TextStyle::modern;
@@ -113,88 +90,6 @@ void PauseMenu::draw_exit(DrawList &ui, const birch::Renderer &r, bool lobby, bo
     stock::menu_row(ui, layout, 0, "Stay", {}, pad ? "B" : "Esc", {}, !exitSelected);
     stock::menu_row(ui, layout, 1, action, {}, exitSelected ? (pad ? "A" : "Enter") : "", {},
                     exitSelected);
-}
-
-void PauseMenu::draw_map_picker(DrawList &ui, const birch::Renderer &r, const Prompts &keys) const {
-    using namespace std::literals;
-    const MapPickerLayout layout(r, row_count());
-    const float s = layout.s, w = layout.width, h = layout.height;
-    const int back = layout.count - 1;
-    const int selected = lastMapRow;
-    const bool random = selected == 0;
-    const auto mapAt = [&](int i) {
-        if (i == mapRows - 1)
-            return Map::heavenfall;
-        return i ? startingMaps[i - 1] : Match::rotation.front();
-    };
-    const auto choice = mapAt(selected);
-    const auto mode = choice == Map::heavenfall ? "Team Deathmatch   /   8 vs 8"sv
-                                                : "Domination   /   16 vs 16"sv;
-    ui.text_style = DrawList::TextStyle::modern;
-    ui.rect(0, 0, float(r.width()), float(r.height()), ui_neutral(.08F, 1));
-    const auto view = [&](Map map, HarborTime lighting, int y, int height) {
-        const auto name = Match::map_name(map);
-        const float font = 2 * s;
-        ui.text((layout.split + r.width() - ui.text_width(name, font)) * .5F, y + height * .5F,
-                std::string(name), font, stock::menuMuted);
-        ui.images.push_back(
-            {map_image(name, lighting), layout.split, y, r.width() - layout.split, height});
-    };
-    if (random) {
-        const int count = int(Match::rotation.size());
-        for (int i = 0; i < count; ++i) {
-            const int top = i * r.height() / count, bottom = (i + 1) * r.height() / count;
-            view(Match::rotation[i], HarborTime::day, top, bottom - top - (i + 1 < count ? 1 : 0));
-        }
-    } else
-        view(choice, HarborTime::day, 0, r.height());
-
-    const auto box = [&](float x, float y, float width, float height, birch::Color c,
-                         float radius = 0) {
-        birch::ui::hud_rounded_fill(ui, x * s, y * s, width * s, height * s, radius * s, c);
-    };
-    const auto text = [&](float x, float y, std::string_view label, float size, birch::Color c,
-                          float limit) {
-        const float font = s * std::min(size, limit / std::max(1.F, ui.text_width(label, 1)));
-        ui.text(x * s, y * s, std::string(label), font, c);
-    };
-    const auto rule = [&](float y) { box(28, y, w - 56, 1, ui_neutral(.78F, .16F)); };
-    text(30, 26, "Select map", 3.05F, stock::menuText, w - 60);
-    text(30, 61, mode, 1.62F, stock::menuMuted, w - 60);
-    rule(89);
-    for (int i = 0; i <= back; ++i) {
-        const bool current = i == focus && !actionFocus;
-        const float top = layout.rowTop(i), height = layout.rowHeight(i),
-                    width = layout.rowWidth(i);
-        if (current || i == selected) {
-            box(layout.inset, top, width, height,
-                current ? ui_neutral(.56F, .38F) : ui_neutral(.48F, .18F), 6);
-            if (i == selected)
-                box(layout.inset, top + 8, 2, height - 16, stock::menuAccent);
-        }
-        const auto label = i == back ? "Back"sv : i == 0 ? "Random"sv : Match::map_name(mapAt(i));
-        const auto key = i == back          ? (keys.pad ? "B"sv : "Esc"sv)
-                         : i == mapRows - 1 ? "8 vs 8"sv
-                                            : ""sv;
-        const auto keyWidth = ui.text_width(key, 1.46F);
-        text(32, top + (height - 14) * .5F, label, 1.83F,
-             current || i == selected ? stock::menuText : stock::menuMuted, width - keyWidth - 32);
-        text(layout.inset + width - 12 - keyWidth, top + (height - 11) * .5F, key, 1.46F,
-             stock::menuMuted, keyWidth);
-    }
-    const auto info = map_info(choice);
-    rule(h - 179);
-    text(30, h - 157, random ? "Downtown, New Eden or Olympus"sv : info.terrain, 1.8F,
-         stock::menuText, w - 60);
-    text(30, h - 129, random ? "The first map is chosen at random."sv : info.landmarks, 1.57F,
-         stock::menuMuted, w - 60);
-    rule(h - 89);
-    const auto action = shared_host_menu() ? "Host game"sv : "Play vs AI"sv;
-    const float buttonWidth = w - layout.inset - layout.actionX();
-    box(layout.actionX(), layout.actionY(), buttonWidth, layout.actionH,
-        actionFocus ? stock::menuAccent : ui_neutral(.88F, 1), 5);
-    text(layout.actionX() + (buttonWidth - ui.text_width(action, 1.75F)) * .5F,
-         layout.actionY() + 15, action, 1.75F, ui_neutral(.08F, 1), buttonWidth - 12);
 }
 
 void PauseMenu::draw_queue(DrawList &ui, const birch::Renderer &r, std::string_view status) const {
@@ -216,6 +111,7 @@ void PauseMenu::draw_queue(DrawList &ui, const birch::Renderer &r, std::string_v
     text(250, 15, "Multiplayer", 2.45F, white, 240);
     box(244, 47, 154, 3, white);
     text(0, 83, "Domination", 4.4F, white, 365);
+    text(400, 99, server_status(downtownServer), 2.1F, white, 344);
     text(0, 144, "MAP FILTERS", 1.9F, white, 240);
     const auto selected = std::ranges::count(queue.enabled, true);
     text(520, 144,
@@ -254,10 +150,14 @@ void PauseMenu::draw_queue(DrawList &ui, const birch::Renderer &r, std::string_v
     }
     box(button.x, button.y, button.w, button.h, focus == MapQueue::play ? white : StartMenu::buttonFill);
     text(button.x + 18, button.y + 20,
-         joining               ? "Cancel"
-         : !queue.all()        ? "Select all maps"
-         : accountName.empty() ? "Sign in to queue"
-                               : "Join queue",
+         joining                                           ? "Cancel"
+         : !queue.all()                                    ? "Select all maps"
+         : downtownServer.version_mismatch()               ? "Update required"
+         : downtownServer.state == Status::State::checking ? "Checking server"
+         : downtownServer.state == Status::State::offline  ? "Server offline"
+         : downtownServer.players >= downtownServer.capacity ? "Room full"
+         : accountName.empty()                             ? "Sign in to queue"
+                                                           : "Join queue",
          2.25F, dark, button.w - 36);
     text(0, 634, joining ? "Esc   Cancel" : "Esc   Back", 1.9F, white, 132);
 }
@@ -354,26 +254,36 @@ void PauseMenu::draw_login(DrawList &ui, const birch::Renderer &r) const {
         ui.text(layout.x + x * s, layout.y + y * s, std::string(value),
                 s * std::min(size, 480.F / std::max(1.F, ui.text_width(value, 1))), color);
     };
-    auto box = [&](LobbyLayout::Tile b, birch::Color c) {
+    auto box = [&](AccountLayout::Tile b, birch::Color c) {
         birch::ui::hud_rounded_fill(ui, layout.x + b.x * s, layout.y + b.y * s,
                                     b.w * s, b.h * s, 10 * s, c);
     };
     box({-22, 128, 524, 372}, StartMenu::dark);
     StartMenu::discord_icon(ui, layout.x, layout.y + 160 * s, 36 * s);
-    text(48, 157, "Sign in with Discord", 3.65F, white);
+    const bool rename = profileStep == ProfileStep::rename;
+    text(48, 157, rename ? "Rename pilot" : editing_pilot() ? "Create your pilot"
+                                                            : "Sign in with Discord",
+         3.45F, white);
     if (joinAfterLogin)
-        text(0, 195, *joinAfterLogin ? "Join " + featured_name() : "Join Domination", 1.8F, white);
-    text(0, 218, "PILOT NAME", 1.8F, white);
-    box({0, 247, 472, 56}, {.18F, .18F, .18F, 1});
-    text(16, 262, draft + (enteringAccount ? "_" : ""), 2.5F, white);
-    text(0, 322, "New pilots keep this name permanently.", 1.85F, white);
-    text(0, 350, "Returning pilots keep their original name.", 1.85F, white);
-    text(0, 383, message.empty() ? "3-16 letters, digits, - or _" : message, 1.7F, white);
-    box(LobbyLayout::confirmLogin, loginPending ? dark : white);
-    text(18, 436, loginPending ? "Waiting for Discord" : "Continue to Discord", 2.1F,
-         loginPending ? white : dark);
-    box(LobbyLayout::cancelLogin, {.22F, .22F, .22F, 1});
-    text(348, 436, "Cancel", 2.1F, white);
+        text(0, 201, *joinAfterLogin ? "Join " + featured_name() : "Join Domination", 1.8F, white);
+    if (editing_pilot()) {
+        text(0, 235, "PILOT NAME", 1.8F, white);
+        box({0, 263, 472, 56}, {.18F, .18F, .18F, 1});
+        text(16, 278, draft + (submittingName ? "" : "_"), 2.5F, white);
+        text(0, 337, "3-16 letters, digits, - or _", 1.8F, white);
+        if (!submittingName) {
+            box(AccountLayout::confirmLogin, white);
+            text(18, 436, rename ? "Save name" : "Create pilot", 2.1F, dark);
+        }
+    } else {
+        text(0, 265, "Continue in your browser.", 2.5F, white);
+        text(0, 313, "Your pilot and classes will load here.", 1.9F, white);
+    }
+    text(0, 377, message, 1.8F, white);
+    if (!submittingName) {
+        box(AccountLayout::cancelLogin, {.22F, .22F, .22F, 1});
+        text(348, 436, "Cancel", 2.1F, white);
+    }
 }
 
 void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &game,
@@ -407,95 +317,6 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
         if (!text.empty())
             sheet.text(ui, 22, 354, text, 1.52F, stock::menuAccent, 432);
     };
-
-    if (page == Screen::lobby) {
-        const StartMenu layout(r, wheel);
-        const auto featuredMap = Match::map_name(featured_map());
-        const auto scene = focus == featuredRow ? featuredMap
-                           : focus == 0         ? "Downtown"sv
-                           : focus == 2         ? "Fissure"sv
-                           : focus == 3         ? "New Eden"sv
-                           : focus == 4         ? "Cinder Basin"sv
-                                                : ""sv;
-        layout.background(ui, scene.empty() ? wheel.artwork(featuredMap) : map_image(scene));
-        const float s = layout.s;
-        constexpr auto white = StartMenu::white, muted = StartMenu::muted;
-        auto box = [&](LobbyLayout::Tile tile, birch::Color color) {
-            birch::ui::hud_rounded_fill(ui, layout.x + tile.x * s, layout.y + tile.y * s,
-                                    tile.w * s, tile.h * s, 10 * s, color);
-        };
-        auto text = [&](float x, float y, std::string_view value, float size, birch::Color color,
-                        float width) {
-            const float font = std::min(size, width / std::max(1.F, ui.text_width(value, 1))) * s;
-            ui.text(layout.x + x * s, layout.y + y * s, std::string(value), font, color);
-        };
-        text(250, 15, starting ? "Private Match" : "Multiplayer", 2.45F, white, 290);
-        box({244, 47, 154, 3}, white);
-        const auto heading = [&](float y, std::string_view label) {
-            box({0, y, 4, 19}, white);
-            text(14, y, label, 1.9F, white, 400);
-        };
-        if (!starting)
-            heading(84, "PUBLIC SERVERS");
-        heading(starting ? 138.F : 246.F, starting ? "JOIN OR HOST" : "PRIVATE MATCH");
-        heading(starting ? 335.F : 400.F, "PILOT NAME");
-        const std::array<std::string, 6> captions{server_status(downtownServer),
-                                                  "",
-                                                  "Clipboard invite",
-                                                  "Choose a map",
-                                                  "Network address",
-                                                  server_status(featuredServer)};
-        const auto curated = featured_name();
-        for (int i : LobbyLayout::order) {
-            const auto b = LobbyLayout::tile(i, starting);
-            if (!b.w)
-                continue;
-            StartMenu::card(ui, layout.x + b.x * s, layout.y + b.y * s, b.w * s, b.h * s, s,
-                            i == focus);
-            if (i == 6) {
-                text(14, b.y + 11, editingName || editingIp ? "Cancel" : "Back", 2, white, 90);
-            } else if (i == 1) {
-                text(19, b.y + 21, editingName ? draft + "_" : pilotName, 2.8F, white, 440);
-                text(550, b.y + 25, editingName ? "Editing" : "Edit name", 1.9F, white, 150);
-            } else {
-                auto label = i == featuredRow ? std::string_view(curated)
-                             : i == 2         ? "Join game"sv
-                                              : lobbyLabels[i];
-                text(b.x + 18, b.y + 21, label, 2.8F, white, b.w - 36);
-                text(b.x + 18, b.y + 63, i == 4 && editingIp ? address + "_" : captions[i], 1.85F,
-                     muted, b.w - 36);
-            }
-        }
-        const bool publicRoom = focus == 0 || focus == featuredRow;
-        constexpr std::array hints{"Downtown, New Eden and Olympus",
-                                   "Use 1-16 letters, numbers, spaces, - or _.",
-                                   "Copy an invite, then select Join game.",
-                                   "Host Domination or Heavenfall on this PC.",
-                                   "Use this PC's LAN IPv4 address.",
-                                   "Domination and Team Deathmatch",
-                                   ""};
-        constexpr std::array actions{"Join Domination", "Edit name", "Join game", "Choose map",
-                                     "Enter address",   "Join 24/7", "Back"};
-        box({0, 522, 720, 88}, StartMenu::dark);
-        text(18, 538, focus == 6 ? (starting ? "Return to Play" : "Return to pause") : hints[focus],
-             1.95F, white, 445);
-        const auto profile = account_label();
-        const auto helper = publicRoom ? (accountName.empty() ? "Sign in with Discord to join."sv
-                                                              : std::string_view(profile))
-                                       : (keys.pad ? "A selects     B goes back"sv
-                                                   : "Enter selects     Esc goes back"sv);
-        text(18, 572, message.empty() ? helper : std::string_view(message), 1.7F,
-             message.empty() ? muted : white, 445);
-        const auto title = editingName                         ? "Save name"
-                           : editingIp                         ? "Continue"
-                           : publicRoom && accountName.empty() ? "Sign in to join"
-                                                               : actions[focus];
-        const auto button = LobbyLayout::action;
-        box(button, actionFocus ? white : StartMenu::buttonFill);
-        text(button.x + 18, button.y + 17, title, 2.15F, StartMenu::dark, button.w - 36);
-        text(139, 633, cancel, 1.7F, muted, 95);
-        return;
-    }
 
     if (page == Screen::titan) {
         const bool ready = titanPoints == Match::cost;
@@ -538,9 +359,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
             return match.opposite_seat(match.local) ? "Switch team"sv : "Switch team (full)"sv;
         if (downtown && i > 3)
             --i;
-        if (i == 3 && hosting)
-            return "End world for everyone"sv;
-        return onlineLabels[!hosting && i == 4 ? 5 : i];
+        return onlineLabels[i];
     };
     const auto location = online && downtown ? Match::map_name(match.map) : current_location(game);
     const auto context = !online           ? "Solo"sv
@@ -562,7 +381,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
         }
         field(2, "Deployment", frame(game.player().chassis).name);
     } else {
-        field(0, "Pilot name", pilotName);
+        field(0, "Pilot name", accountName.empty() ? "Guest" : accountName);
         field(1, "Deployment", frame(game.player().chassis).name);
         field(2, "Kills", std::to_string(game.kills()));
     }
@@ -587,8 +406,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
                       ? std::string("Redeploy on the ") + destination + " team."
                       : std::string(destination) + " team is full.");
     } else if (online && focus == 3 + int(downtown))
-        note(354, hosting ? "End this session for all connected players."
-                          : "Disconnect from this session.");
+        note(354, "Disconnect from this session.");
     else if (!online)
         note(354, BIRCH_HUD_VERSION);
     bottom(action(focus));

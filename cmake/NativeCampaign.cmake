@@ -41,6 +41,10 @@ if(WIN32 OR BIRCH_DEDICATED_SERVER)
     endif()
     string(APPEND account_exe "/dangerous_cavern_accounts${CMAKE_EXECUTABLE_SUFFIX}")
     file(GLOB account_sources CONFIGURE_DEPENDS "${account_dir}/*.go")
+    # Both helpers import the internal service packages. Avoid globbing vendor
+    # into the Cavern build, which doesn't use the Bit Titans SQLite driver.
+    file(GLOB_RECURSE account_internal CONFIGURE_DEPENDS "${account_dir}/internal/*.go")
+    list(APPEND account_sources ${account_internal})
     list(FILTER account_sources EXCLUDE REGEX "_test[.]go$")
     add_custom_command(OUTPUT "${account_exe}"
       COMMAND ${CMAKE_COMMAND} -E env "CGO_ENABLED=0" "GOWORK=off" "GOPROXY=off" "GOTOOLCHAIN=local"

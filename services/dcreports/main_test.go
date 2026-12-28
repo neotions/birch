@@ -104,6 +104,11 @@ func TestBirch070Reports(t *testing.T) {
 	if !schema.MatchString(valley) || schema.MatchString(strings.Replace(valley, "brook16", "brook15", 1)) {
 		t.Fatal("DC 0.5.1 requires Brook 16")
 	}
+	unified := strings.NewReplacer("0.5.1", "0.22.0", "0.7.1", "0.8.0").Replace(valley)
+	if !schema.MatchString(unified) || schema.MatchString(strings.Replace(unified, "0.8.0", "0.7.1", 1)) ||
+		schema.MatchString(strings.Replace(unified, "brook16", "brook15", 1)) {
+		t.Fatal("DC 0.22.0 requires Birch 0.8.0 and Brook 16")
+	}
 	for _, version := range []string{"0.4.9", "0.5.0"} {
 		report := strings.NewReplacer("0.4.2.1", version, "0.6.4.1", "0.7.0",
 			"brook11-knockwater5", "brook14-knockwater6").Replace(valid)

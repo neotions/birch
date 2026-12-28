@@ -29,6 +29,7 @@ struct ControlReplay {
     void mouse(float yaw, float pitch);
 
     void check_bindings();
+    void check_profile();
     void check_start_menu();
     void check_weapons_and_flight();
     void check_grips(bool training);

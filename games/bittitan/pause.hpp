@@ -14,7 +14,7 @@
 #include <span>
 namespace bittitan {
 namespace stock = birch::app;
-enum class Screen { play, pause, settings, deploy, lobby, mapPicker, loadout, titan, spawn, classes, career, queue };
+enum class Screen { play, pause, settings, deploy, loadout, titan, spawn, classes, career, queue };
 inline stock::WorldPreferences defaults() {
     stock::WorldPreferences p;
     p.settings.window = {1280, 720};
@@ -44,12 +44,11 @@ class PauseMenu {
         SoloAction action;
         std::string_view label;
     };
-    static constexpr std::array<PauseRow, 7> pauseRows{{
+    static constexpr std::array<PauseRow, 6> pauseRows{{
         {SoloAction::resume, "Resume"},
         {SoloAction::settings, "Settings"},
         {SoloAction::gauntlet, "Pilot's Gauntlet"},
-        {SoloAction::multiplayer, "Multiplayer"},
-        {SoloAction::domination, "Play vs AI"},
+        {SoloAction::title, "Return to title"},
         {SoloAction::range, "Firing Range"},
         {SoloAction::quit, "Quit Bit Titans"},
     }};
@@ -60,41 +59,19 @@ class PauseMenu {
         {SoloAction::quit, "Quit Bit Titans"},
     }};
     std::span<const PauseRow> solo_rows() const {
-        return inOlympus ? std::span<const PauseRow>(demoRows) : pauseRows;
+        return inStandalone ? std::span<const PauseRow>(demoRows) : pauseRows;
     }
     bool starting{};
     int startFocus{};
     StartMenu::Wheel wheel;
-    static constexpr std::array<std::string_view, 6> onlineLabels{
-        "Resume", "Settings", "Change deployment", "Leave world", "Copy invite", "Quit Bit Titans"};
-    static constexpr std::array<std::string_view, 7> lobbyLabels{
-        "Domination", "Pilot name", "Join from clipboard", "Host on this PC", "Host on LAN",
-        "24/7",       "Back"};
-    static constexpr int featuredRow = 5;
+    static constexpr std::array<std::string_view, 5> onlineLabels{
+        "Resume", "Settings", "Change deployment", "Leave world", "Quit Bit Titans"};
     static constexpr std::array startingMaps{
         DominationMatch::Map::downtown, DominationMatch::Map::mountain, DominationMatch::Map::eden,
         DominationMatch::Map::fissure, DominationMatch::Map::olympus};
-    static constexpr int mapRows = int(startingMaps.size()) + 2;
     bool actionFocus{};
-    int lastMapRow{};
-    void draw_map_picker(birch::DrawList &ui, const birch::Renderer &r, const Prompts &keys) const;
     void draw_pages(birch::DrawList &ui, const birch::Renderer &r, const Game &game,
                     const Prompts &keys) const;
-    Screen hostOrigin{Screen::pause};
-    int hostRow{};
-    bool shared_host_menu() const {
-        return hostOrigin == Screen::lobby;
-    }
-    void choose_map() {
-        hostOrigin = page;
-        hostRow = focus;
-        open(Screen::mapPicker);
-        focus = lastMapRow = 0;
-    }
-    void back_from_map() {
-        open(hostOrigin);
-        focus = hostRow;
-    }
     std::ofstream trace;
     unsigned markers{};
     void trace_action(bool mark) {
@@ -271,29 +248,67 @@ class PauseMenu {
                    ? "Guest"
                    : accountName + "   Lv. " + std::to_string(career_level(careerXP));
     }
-    std::int64_t careerXP{}, aiUsed{};
+    std::int64_t careerXP{};
     std::array<std::int64_t, pilotSlots> weaponXP{};
     std::string profileRequest;
-    bool enteringAccount{}, loginPending{}, cancelLogin{}, aiHost{}, importGuest{};
-    void sign_in(birch::Renderer &r) {
+    enum class ProfileStep { idle, discord, newPilot, rename, signOut };
+    ProfileStep profileStep{};
+    // Each explicit interaction supersedes any older background reply, even
+    // when the player cancels and retries within the same SDL event drain.
+    std::uint64_t profileGeneration{};
+    bool submittingName{}, importGuest{}, resolveBeforeClasses{};
+    bool editing_pilot() const {
+        return profileStep == ProfileStep::newPilot || profileStep == ProfileStep::rename;
+    }
+    bool profile_busy() const {
+        return profileStep != ProfileStep::idle;
+    }
+    void sign_in() {
 #ifdef _WIN32
-        if (loginPending || enteringAccount)
+        if (profile_busy())
             return;
-        enteringAccount = true;
-        draft = pilotName != "Pilot" && pilotName.find(' ') == std::string::npos ? pilotName : "";
-        message.clear();
-        if (r.window())
-            SDL_StartTextInput(r.window());
+        ++profileGeneration;
+        profileStep = ProfileStep::discord;
+        profileRequest = "LOGIN";
+        draft.clear();
+        message = "Connecting to Discord...";
 #else
         feedback("Discord sign-in requires the Windows build.");
 #endif
+    }
+    void edit_pilot(SDL_Window *window, bool rename) {
+        if (rename && profileStep != ProfileStep::rename) {
+            ++profileGeneration;
+            draft = accountName;
+        } else if (profileStep == ProfileStep::discord)
+            draft.clear();
+        profileStep = rename ? ProfileStep::rename : ProfileStep::newPilot;
+        submittingName = false;
+        message.clear();
+        if (window)
+            SDL_StartTextInput(window);
+    }
+    void finish_profile(SDL_Window *window, bool success) {
+        if (editing_pilot() && window)
+            SDL_StopTextInput(window);
+        if (!success)
+            joinAfterLogin.reset();
+        ++profileGeneration;
+        submittingName = false;
+        profileStep = ProfileStep::idle;
+        profileRequest.clear();
+        draft.clear();
+        message.clear();
+    }
+    int career_rows() const {
+        return accountName.empty() || importGuest || conflict() >= 0 ? 2 : 3;
     }
     struct MapQueue {
         static constexpr int count = int(DominationMatch::rotation.size());
         static constexpr int play = count, back = count + 1;
         std::array<bool, count> enabled{true, true, true};
         Uint64 started{};
-        static LobbyLayout::Tile box(int i) {
+        static AccountLayout::Tile box(int i) {
             if (i == play)
                 return {480, 523, 266, 61};
             if (i == back)
@@ -313,34 +328,37 @@ class PauseMenu {
     void draw_queue(birch::DrawList &ui, const birch::Renderer &r,
                     std::string_view status = {}) const;
     std::optional<bool> joinAfterLogin;
-    void join_public(birch::Renderer &r, bool curated) {
+    void join_public(bool curated) {
         const auto &state = curated ? featuredServer : downtownServer;
         message.clear();
-        if (state.version_mismatch())
+        if (state.state == birch::identity::ServerStatus::State::checking)
+            feedback("Checking the server. Try again in a moment.");
+        else if (state.state == birch::identity::ServerStatus::State::offline)
+            feedback("The server is offline. Try again later.");
+        else if (state.version_mismatch())
             feedback("Update the full game on itch.io before joining.");
         else if (state.state == birch::identity::ServerStatus::State::online &&
                  state.players >= state.capacity)
             feedback("The server is full. Try again when a slot opens.");
         else if (accountName.empty()) {
-            sign_in(r);
-            if (enteringAccount)
+            sign_in();
+            if (profileStep == ProfileStep::discord)
                 joinAfterLogin = curated;
         } else {
             featured = curated;
             downtown = true;
-            aiHost = false;
             if (page == Screen::queue)
                 queue.started = SDL_GetTicks();
             request = Request::discord;
         }
     }
-    void resume_join(birch::Renderer &r) {
-        if (!joinAfterLogin || enteringAccount || loginPending)
+    void resume_join() {
+        if (!joinAfterLogin || profile_busy())
             return;
         const bool curated = *joinAfterLogin;
         joinAfterLogin.reset();
         if (!accountName.empty())
-            join_public(r, curated);
+            join_public(curated);
     }
     void draw_login(birch::DrawList &ui, const birch::Renderer &r) const;
     std::array<Preset, 5> guestClasses{};
@@ -378,7 +396,7 @@ class PauseMenu {
         trace_action(k == SDL_SCANCODE_F7);
     }
 
-    enum class Request { none, host, join, discord, leave, copy };
+    enum class Request { none, discord, leave };
     Request request{};
     bool confirming_exit() const {
         return pendingExit.has_value();
@@ -389,7 +407,6 @@ class PauseMenu {
     void exit_event(const SDL_Event &e, const birch::Renderer &r);
     void draw_exit(birch::DrawList &ui, const birch::Renderer &r, bool lobby, bool pad) const;
     bool downtown{}, featured{}, locked{};
-    std::optional<DominationMatch::Map> launchMap;
     int preview{-1}, submit{-1}, titanPoints{};
     int spawnChoice{-1};
     bool switchTeam{};
@@ -412,9 +429,8 @@ class PauseMenu {
     birch::identity::ServerStatus downtownServer, featuredServer;
     static constexpr auto vehicles = TitanClass::vehicles;
     int cancelTitan = int(vehicles.size());
-    bool quit{}, startTraining{}, startRange{}, leaveRange{}, online{}, hosting{}, editingIp{},
-        editingName{};
-    bool startOlympus{}, inOlympus{}, startCampaign{};
+    bool quit{}, startTraining{}, startRange{}, online{};
+    bool startOlympus{}, startRoam{}, inStandalone{}, startCampaign{};
     DominationMatch::Map featured_map() const {
         for (auto map : startingMaps)
             if (DominationMatch::map_name(map) == featuredServer.map)
@@ -424,8 +440,7 @@ class PauseMenu {
     std::string featured_name() const {
         return std::string(DominationMatch::map_name(featured_map())) + " 24/7";
     }
-    std::string pilotName{"Pilot"}, draft;
-    std::string address;
+    std::string draft;
     void feedback(std::string text) {
         message = std::move(text);
     }
@@ -451,13 +466,9 @@ class PauseMenu {
     int row_count() const {
         if (page == Screen::titan)
             return cancelTitan + 1;
-        if (page == Screen::mapPicker)
-            return mapRows + int(shared_host_menu());
-        if (page == Screen::lobby)
-            return static_cast<int>(lobbyLabels.size());
         if (at_start())
             return static_cast<int>(StartMenu::rows.size());
-        return online ? static_cast<int>(onlineLabels.size()) + int(hosting)
+        return online ? static_cast<int>(onlineLabels.size()) + 1
                       : static_cast<int>(solo_rows().size()) + 1;
     }
     void open(Screen screen) {
@@ -474,7 +485,7 @@ class PauseMenu {
             starting = false;
         actionFocus = false;
         page = screen;
-        focus = at_start() ? startFocus : starting && screen == Screen::lobby ? 2 : 0;
+        focus = at_start() ? startFocus : 0;
         editor = {};
         bindings.active = false;
         message.clear();
@@ -538,28 +549,24 @@ class PauseMenu {
             settings_event(e, r, prefs);
             return;
         }
-        if (enteringAccount || loginPending) {
+        if (profile_busy()) {
             if (click) {
                 const auto pt = stock::drawable_pointer(r, e.button.x, e.button.y);
                 const StartMenu layout(r, wheel);
                 float x = (pt.x - layout.x) / layout.s, y = (pt.y - layout.y) / layout.s;
-                enter = LobbyLayout::confirmLogin.contains(x, y);
-                if (LobbyLayout::cancelLogin.contains(x, y))
+                enter = AccountLayout::confirmLogin.contains(x, y);
+                if (AccountLayout::cancelLogin.contains(x, y))
                     k = SDL_SCANCODE_ESCAPE;
             }
+            // A submitted rename or sign-out can already have committed.
+            // Keep its result visible instead of promising to cancel it.
+            if (profileStep == ProfileStep::signOut || submittingName)
+                return;
             if (k == SDL_SCANCODE_ESCAPE) {
-                if (enteringAccount && r.window())
-                    SDL_StopTextInput(r.window());
-                if (loginPending) {
-                    profileRequest.clear();
-                    cancelLogin = true;
-                }
-                enteringAccount = loginPending = false;
-                joinAfterLogin.reset();
-                message.clear();
+                finish_profile(r.window(), false);
                 return;
             }
-            if (loginPending)
+            if (!editing_pilot())
                 return;
             if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
                 for (char c : std::string_view(e.text.text))
@@ -572,10 +579,9 @@ class PauseMenu {
                     message = "Enter a valid name with 3 to 16 characters.";
                     return;
                 }
-                profileRequest = "LOGIN " + draft;
-                message = "Connecting to Discord...";
-                enteringAccount = false;
-                loginPending = true;
+                profileRequest = (profileStep == ProfileStep::rename ? "RENAME " : "NAME ") + draft;
+                message = "Saving pilot name...";
+                submittingName = true;
                 if (r.window())
                     SDL_StopTextInput(r.window());
             }
@@ -619,7 +625,7 @@ class PauseMenu {
                         on = !on;
                 } else if (focus == MapQueue::play) {
                     if (queue.all())
-                        join_public(r, false);
+                        join_public(false);
                     else
                         queue.enabled.fill(true);
                 }
@@ -638,7 +644,8 @@ class PauseMenu {
                                             motion ? e.motion.y : e.button.y);
         if (page == Screen::classes || page == Screen::career) {
             bool classes = page == Screen::classes;
-            int count = classes ? 7 : 2;
+            int count = classes ? 7 : career_rows();
+            focus = std::min(focus, count - 1);
             MenuSheet sheet(r, count);
             if (renameClass) {
                 if (click && class_hit(r, pixel.x, pixel.y) == 7)
@@ -713,11 +720,18 @@ class PauseMenu {
                         presets.slots[i] = remote;
                     presets.conflicts[i].reset();
                 }
-                presets.persist();
+                if (!presets.persist())
+                    feedback("Could not save classes locally.");
                 focus = 0;
+                if (resolveBeforeClasses && !importGuest && conflict() < 0) {
+                    resolveBeforeClasses = false;
+                    open(Screen::classes);
+                    focus = classSlot = presets.selected;
+                }
                 return;
             }
             if (k == SDL_SCANCODE_ESCAPE || ((click || enter) && focus == count - 1)) {
+                resolveBeforeClasses = false;
                 open(online ? Screen::loadout : Screen::pause);
                 classSlot = online ? draftSlot : presets.selected;
                 return;
@@ -725,10 +739,16 @@ class PauseMenu {
             if (!(enter || click))
                 return;
             if (!classes) {
-                if (!accountName.empty())
+                if (accountName.empty())
+                    sign_in();
+                else if (focus == 0)
+                    edit_pilot(r.window(), true);
+                else {
+                    ++profileGeneration;
+                    profileStep = ProfileStep::signOut;
                     profileRequest = "LOGOUT";
-                else
-                    sign_in(r);
+                    message = "Signing out...";
+                }
                 return;
             }
             if (focus == 5) {
@@ -746,53 +766,6 @@ class PauseMenu {
             open(Screen::loadout);
             return;
         }
-        if (click && (editingName || editingIp)) {
-            const int hit = LobbyLayout::hit(StartMenu(r, wheel), pixel.x, pixel.y, starting);
-            enter = hit == 7;
-            if (hit == 6)
-                k = SDL_SCANCODE_ESCAPE;
-        }
-        if (editingName) {
-            if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
-                for (char c : std::string_view(e.text.text))
-                    if (birch::identity::player_name_char(c) &&
-                        draft.size() < birch::identity::maxPlayerNameLength)
-                        draft += c;
-            if (k == SDL_SCANCODE_BACKSPACE && !draft.empty())
-                draft.pop_back();
-            if (k == SDL_SCANCODE_ESCAPE || enter) {
-                if (enter && !birch::identity::valid_player_name(draft)) {
-                    message = "Use 1-16 letters, numbers, single spaces, - or _.";
-                    return;
-                }
-                if (enter) {
-                    pilotName = draft;
-                    focus = starting ? 2 : 0;
-                }
-                if (r.window())
-                    SDL_StopTextInput(r.window());
-                editingName = false;
-                message.clear();
-            }
-            return;
-        }
-        if (editingIp) {
-            if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
-                for (char c : std::string_view(e.text.text))
-                    if (((c >= '0' && c <= '9') || c == '.') && address.size() < 15)
-                        address += c;
-            if (k == SDL_SCANCODE_BACKSPACE && !address.empty())
-                address.pop_back();
-            if (k == SDL_SCANCODE_ESCAPE || enter) {
-                if (r.window())
-                    SDL_StopTextInput(r.window());
-                editingIp = false;
-                if (enter && !address.empty())
-                    choose_map();
-                message.clear();
-            }
-            return;
-        }
         if (k == SDL_SCANCODE_ESCAPE) {
             if (at_start())
                 return;
@@ -800,10 +773,7 @@ class PauseMenu {
                 open(Screen::play);
                 return;
             }
-            if (page == Screen::mapPicker)
-                back_from_map();
-            else
-                open(page == Screen::pause ? Screen::play : Screen::pause);
+            open(page == Screen::pause ? Screen::play : Screen::pause);
             return;
         }
         const int total = row_count();
@@ -825,21 +795,7 @@ class PauseMenu {
             focus = wheel.scroll(sign * e.wheel.x, -sign * e.wheel.y, focus);
             return;
         }
-        if (page == Screen::lobby && (key || e.type == SDL_EVENT_MOUSE_WHEEL)) {
-            if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-                const float sign = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.F : 1.F;
-                if (std::abs(e.wheel.x) > std::abs(e.wheel.y))
-                    k = sign * e.wheel.x > 0 ? SDL_SCANCODE_RIGHT : SDL_SCANCODE_LEFT;
-                else if (e.wheel.y)
-                    k = sign * e.wheel.y > 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN;
-            }
-            const int next = LobbyLayout::navigate(focus, k, key && (e.key.mod & SDL_KMOD_SHIFT), starting);
-            if (next != focus) {
-                actionFocus = false;
-                message.clear();
-                focus = next;
-            }
-        } else if (at_start() && key) {
+        if (at_start() && key) {
             const int next = StartMenu::navigate(focus, k, (e.key.mod & SDL_KMOD_SHIFT) != 0);
             if (next != focus)
                 wheel.select(next);
@@ -851,30 +807,17 @@ class PauseMenu {
             actionFocus = false;
             message.clear();
         }
-        if (!at_start() && page != Screen::titan && page != Screen::lobby &&
+        if (!at_start() && page != Screen::titan &&
             (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT))
             actionFocus = k == SDL_SCANCODE_RIGHT;
-        if (page == Screen::lobby && (click || motion)) {
-            const int hit = LobbyLayout::hit(StartMenu(r, wheel), pixel.x, pixel.y, starting);
-            if (hit < 0)
-                return;
-            actionFocus = hit == 7;
-            if (!actionFocus && hit != focus) {
-                focus = hit;
-                message.clear();
-            }
-        } else if (click || motion) {
+        if (click || motion) {
             const MenuSheet sheet(r, total);
-            const bool picker = page == Screen::mapPicker;
-            const MapPickerLayout layout(r, total);
-            const bool onAction =
-                picker ? layout.action_hit(pixel.x, pixel.y) : sheet.action_hit(pixel.x, pixel.y);
+            const bool onAction = sheet.action_hit(pixel.x, pixel.y);
             if (!at_start() && page != Screen::titan && onAction) {
                 actionFocus = true;
             } else {
                 const int hit = page == Screen::titan ? card_hit(r, pixel, cancelTitan)
                                 : at_start()          ? StartMenu(r, wheel).hit(pixel.x, pixel.y)
-                                : picker              ? layout.hit(pixel.x, pixel.y)
                                                       : sheet.hit(pixel.x, pixel.y);
                 if (hit < 0)
                     return;
@@ -889,12 +832,6 @@ class PauseMenu {
                 }
             }
         }
-        if (page == Screen::mapPicker) {
-            if (actionFocus)
-                focus = lastMapRow;
-            if (focus != total - 1)
-                lastMapRow = focus;
-        }
         if (page == Screen::titan) {
             if (enter || click) {
                 if (focus != cancelTitan && (titanPoints < DominationMatch::cost ||
@@ -907,47 +844,7 @@ class PauseMenu {
         }
         if (!click && !enter)
             return;
-        if (page == Screen::mapPicker) {
-            if (focus < row_count() - 1) {
-                launchMap.reset();
-                if (focus == mapRows - 1)
-                    launchMap = DominationMatch::Map::heavenfall;
-                else if (focus)
-                    launchMap = startingMaps[focus - 1];
-                aiHost=!shared_host_menu();
-                request = Request::host;
-            }
-            back_from_map();
-            return;
-        }
-        if (page == Screen::lobby) {
-            message.clear();
-            if (focus == 0 || focus == featuredRow) {
-                join_public(r, focus == featuredRow);
-                return;
-            }
-            featured = false;
-            downtown = true;
-            if (focus == 1) {
-                editingName = true;
-                draft.clear();
-                if (r.window())
-                    SDL_StartTextInput(r.window());
-                message = "Type your pilot name. Enter saves and Esc cancels.";
-            } else if (focus == 2)
-                request = Request::join;
-            else if (focus == 3) {
-                address = "127.0.0.1";
-                choose_map();
-            } else if (focus == 4) {
-                address.clear();
-                editingIp = true;
-                if (r.window())
-                    SDL_StartTextInput(r.window());
-                message = "Type this PC's LAN IPv4 address and press Enter.";
-            } else
-                open(Screen::pause);
-        } else if (practice_row(focus)) {
+        if (practice_row(focus)) {
             cyclePractice = true;
         } else if (grenade_row(focus)) {
             grenadeSlot = (grenadeSlot + 1) % int(Loadout::ordnanceSlots.size());
@@ -969,8 +866,6 @@ class PauseMenu {
                     switchTeam = true;
             } else if (focus == 3 + int(downtown))
                 ask_leave();
-            else if (focus == 4 + int(downtown) && hosting)
-                request = Request::copy;
             else
                 ask_exit(Exit::quit);
         } else {
@@ -984,7 +879,7 @@ class PauseMenu {
                 break;
             case SoloAction::signIn:
                 if (accountName.empty())
-                    sign_in(r);
+                    sign_in();
                 else
                     open(Screen::career);
                 break;
@@ -992,6 +887,11 @@ class PauseMenu {
                 open(Screen::career);
                 break;
             case SoloAction::classes:
+                if (importGuest || conflict() >= 0) {
+                    resolveBeforeClasses = true;
+                    open(Screen::career);
+                    break;
+                }
                 open(Screen::classes);
                 focus = classSlot = presets.selected;
                 break;
@@ -1014,24 +914,11 @@ class PauseMenu {
                 focus = MapQueue::play;
                 break;
             case SoloAction::featured:
-                join_public(r, true);
+                join_public(true);
                 break;
-            case SoloAction::multiplayer:
-                open(Screen::lobby);
-                break;
-            case SoloAction::heavenfall:
-                aiHost = true;
-                featured = false;
-                downtown = true;
-                address = "127.0.0.1";
-                launchMap = DominationMatch::Map::heavenfall;
-                request = Request::host;
-                break;
-            case SoloAction::domination:
-                featured = false;
-                downtown = true;
-                address = "127.0.0.1";
-                choose_map();
+            case SoloAction::roam:
+                startRoam = true;
+                open(Screen::play);
                 break;
             case SoloAction::range:
                 startRange = true;
@@ -1055,7 +942,7 @@ class PauseMenu {
             draw_exit(ui, r, in_round_panel(game), keys.pad);
             return;
         }
-        if (enteringAccount || loginPending) {
+        if (profile_busy() && profileStep != ProfileStep::signOut) {
             draw_login(ui, r);
             return;
         }
@@ -1083,18 +970,20 @@ class PauseMenu {
         }
         if (page == Screen::career) {
             ui.rect(0, 0, float(r.width()), float(r.height()), {.02F, .03F, .05F, .65F});
-            MenuSheet sheet(r, 2);
+            MenuSheet sheet(r, career_rows());
             sheet.begin(ui, "Level", account_label(), "");
             int slot = conflict();
             const auto first = importGuest           ? "Import guest classes"
                                : slot >= 0           ? "Keep local"
                                : accountName.empty() ? "Sign In"
-                                                     : "Sign Out";
+                                                     : "Rename pilot";
             const auto second = importGuest ? "Skip import"
                                 : slot >= 0 ? "Use account"
-                                            : "Back";
+                                : accountName.empty() ? "Back" : "Sign out";
             sheet.row(ui, 0, first, "", focus == 0, focus == 0);
             sheet.row(ui, 1, second, "", focus == 1, focus == 1);
+            if (career_rows() == 3)
+                sheet.row(ui, 2, "Back", "", focus == 2, focus == 2);
             auto line = [&](float y, std::string text) {
                 sheet.text(ui, 22, y, text, 1.9F, stock::menuText, 418);
             };
@@ -1119,14 +1008,8 @@ class PauseMenu {
                 }
                 sheet.box(ui, 22, 230, 418, 7, stock::menuMuted);
                 sheet.box(ui, 22, 230, 418 * progress, 7, stock::menuAccent);
-                line(288, "Play vs AI    " + std::to_string(aiUsed) + " / 3,000 XP");
-                line(326, "Resets at midnight UTC");
             }
-            sheet.footer(ui, message, focus ? second : first, false);
-            return;
-        }
-        if (page == Screen::mapPicker) {
-            draw_map_picker(ui, r, keys);
+            sheet.footer(ui, message, focus == 2 ? "Back" : focus ? second : first, false);
             return;
         }
         ui.rect(0, 0, static_cast<float>(r.width()), static_cast<float>(r.height()),

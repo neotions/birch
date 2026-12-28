@@ -1,0 +1,15 @@
+# Apply only after checking both rooms and the public settings in production.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bittitan-public
+  namespace: bittitan-022-production
+spec:
+  type: LoadBalancer
+  selector:
+    app: bittitan
+  ports:
+    - name: game
+      port: 38121
+      targetPort: 38121
+      protocol: TCP

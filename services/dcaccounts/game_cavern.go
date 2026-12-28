@@ -2,8 +2,10 @@
 
 package main
 
+import "birch.local/dcaccounts/internal/accounts"
+
 // Cavern uses its character store and never starts Bit Titan competitive rooms.
-func openIdentities(string) (identityRegistry, error) { return nil, errProtocol }
+func openIdentities(string) (accounts.Store, error) { return nil, errProtocol }
 
 const (
 	gameTitle            = "Dangerous Cavern"

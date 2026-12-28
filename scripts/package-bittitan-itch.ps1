@@ -1,5 +1,6 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
 param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.22.0',
+      [ValidatePattern('^[A-Za-z0-9_-]{43}$')][string]$ProductionFingerprint=$env:BITTITAN_022_PRODUCTION_FINGERPRINT,
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel,
       [ValidatePattern('^bittitan(?:_[a-z0-9_]+)?\.exe$')][string]$ClientExe='bittitan.exe')
 $ErrorActionPreference='Stop'
@@ -20,6 +21,10 @@ foreach ($dir in @($client,$server)) {
 foreach ($exe in @('bittitan.exe','bittitan_host.exe','bittitan_accounts.exe')) {
     $expected=if ($exe -eq 'bittitan.exe') { "Bit Titans $Version" } else { $Version }
     $source=if ($exe -eq 'bittitan.exe') { $ClientExe } else { $exe }
+    if ($exe -ne 'bittitan.exe') {
+        $game=& (Join-Path $release $source) --game-id
+        if ($LASTEXITCODE -or "$game" -cne 'bittitan') { throw "Wrong game identity for $exe." }
+    }
     $actual=& (Join-Path $release $source) --version
     if ($LASTEXITCODE -or "$actual" -cne $expected) { throw "Rebuild $exe for $Version." }
 }
@@ -29,6 +34,9 @@ if ((($config.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'address,c
     $config.address -cne 'dangerous-cavern.squadserver.net:38121' -or
     $config.client_id -cne '1583534967881736416' -or
     $config.fingerprint -cnotmatch '^[A-Za-z0-9_-]{43}$') { throw 'Unexpected public server settings.' }
+if (!$ProductionFingerprint -or $config.fingerprint -cne $ProductionFingerprint) {
+    throw 'Supply -ProductionFingerprint from the fresh 0.22.0 production setup. Refusing unverified settings.'
+}
 
 & $cmake --install $build --config Release --component BitTitan --prefix $client
 if ($LASTEXITCODE) { throw 'Client install failed.' }
@@ -104,7 +112,7 @@ $common=@('bittitan_accounts.exe',$settings,'LICENSE','THIRD_PARTY_NOTICES.md','
 $common+=@('github.com/ncruces/go-sqlite3/LICENSE','github.com/ncruces/julianday/LICENSE','github.com/tetratelabs/wazero/LICENSE','github.com/tetratelabs/wazero/NOTICE','golang.org/x/sys/LICENSE') | ForEach-Object { "third_party/go/$_" }
 $common+=@('AtkinsonHyperlegibleNext','feather','Jolt','Lua','lucide','miniaudio','SDL3','sol2','stb_image','yaml-cpp') | ForEach-Object { "third_party/licenses/$_.txt" }
 $assets=@('concrete','floor','oxide','paint','petrol','steel','regolith','basalt') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
-$assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','olympus','downtown-day','eden-night') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }
+$assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','olympus','downtown-day','roam') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }
 $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dmr','rocket','vector','orion','sledge','dart','incoming','rupture','armor','stomp','boot','boot2','boot3','tread','tread2','tread3','pulse','reload','confirm','advance','winch','score','lurch','boom',
            'sparrow','rattler','rattler2','rattler3','rundown','hammer','colossus','thunder','longbow','acquire','locked','tracked','urgent','optics','thermal','expire','spinup',
            'vector2','vector3','orion2','orion3','sledge2','sledge3','longbow2','longbow3','cab','cabHeavy','chip','strike','sniper2','sniper3','shield-break','pilot-hit','pilot-kill',

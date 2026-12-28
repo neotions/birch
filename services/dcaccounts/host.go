@@ -18,24 +18,18 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"birch.local/dcaccounts/internal/accounts"
+	"birch.local/dcaccounts/internal/gateway"
+	"birch.local/dcaccounts/internal/matchmaking"
 )
 
 const loopback = "127.0.0.1"
 const playerLimit = 5
 const dominationLimit = 32
 
-var (
-	errInvalidUsername = errors.New("Choose a 3-16 character pilot name using letters, numbers, - or _. No spaces.")
-	errTakenUsername   = errors.New("That Bit Titan username is taken. Choose another pilot name.")
-)
-
-type identityRegistry interface {
-	resolve(ctx context.Context, subject, requested string) (id, name string, err error)
-	Close() error
-}
-
 type hostConfig struct {
-	awards                 interface{ official(string, string) error }
+	awards                 *accounts.Service
 	featuredMap            string
 	runtime                runtimeConfig
 	bind, advertise, allow netip.Addr
@@ -85,10 +79,12 @@ func validTicket(token string) bool {
 }
 
 type accountHost struct {
-	identities       identityRegistry
-	domination, eden *accountHost
-	recorder         *runtimeRecorder
-	nextConnection   atomic.Uint64
+	users          *accounts.Service
+	rooms          *matchmaking.Directory[*accountHost]
+	nameInUse      func(context.Context, string) (bool, error)
+	exited         <-chan struct{}
+	recorder       *runtimeRecorder
+	nextConnection atomic.Uint64
 
 	online        func() int32
 	config        hostConfig
@@ -108,30 +104,33 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	limit := playerLimit
-	// EDEN is the existing authenticated route for the curated room.
-	featured := strings.HasPrefix(first, "EDEN ")
-	if featured {
-		if h.eden == nil {
+	featured := false
+	if h.rooms != nil {
+		dest, which, request := gateway.Decode(first)
+		switch dest {
+		case gateway.User:
+			h.userRequest(ctx, conn, r, request)
+			return
+		case gateway.Health:
+			fmt.Fprintln(conn, "READY", gameExecutable, gameVersion)
+			return
+		case gateway.Feedback:
+			// Public feedback is a gateway operation even with no live rooms.
+		case gateway.Game:
+			if request != "STATUS" && !strings.HasPrefix(request, "PLAY ") {
+				h.place(conn, which, request)
+				return
+			}
+			featured = which == matchmaking.Featured
+			h = h.rooms.Current(which)
+			if h == nil {
+				return
+			}
+			first = request
+			limit = dominationLimit
+		default:
 			return
 		}
-		h = h.eden
-		limit = dominationLimit
-		first = strings.TrimPrefix(first, "EDEN ")
-	} else if strings.HasPrefix(first, "DOM ") {
-		if h.domination == nil {
-			return
-		}
-		h = h.domination
-		limit = dominationLimit
-		first = strings.TrimPrefix(first, "DOM ")
-	} else if h.domination != nil && !persistentCharacters {
-		// Public status and feedback still accept the unprefixed helper protocol.
-		// A retired client must not be admitted to a match as a free-roam pilot.
-		if first != "STATUS" && !strings.HasPrefix(first, "FEEDBACK ") {
-			return
-		}
-		h = h.domination
-		limit = dominationLimit
 	}
 	if first == "STATUS" && h.config.serverKey != nil && h.online != nil {
 		// Older status probes and feedback read only the first line.
@@ -145,7 +144,7 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		// Public menu action on the configured server only. Never issue a
 		// ticket, reserve a player slot or touch a character for feedback.
 		peer, tcp := conn.RemoteAddr().(*net.TCPAddr)
-		if !tcp || h.config.serverKey == nil || h.online == nil || h.config.profileDir == "" {
+		if !tcp || h.config.serverKey == nil || (h.online == nil && h.rooms == nil) || h.config.profileDir == "" {
 			fmt.Fprintln(conn, "UNAVAILABLE")
 			return
 		}
@@ -153,18 +152,6 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	op, tail, ok := strings.Cut(first, " ")
-	store, _ := h.identities.(interface {
-		session(string) (string, string, error)
-		issueSession(string) (string, error)
-		profile(string, string) string
-	})
-	if op == "PROFILE" && store != nil && h.config.serverKey != nil {
-		token, request, found := strings.Cut(tail, " ")
-		if found {
-			fmt.Fprintln(conn, store.profile(token, request))
-		}
-		return
-	}
 	key, name, _ := strings.Cut(tail, " ")
 	if !ok {
 		return
@@ -196,6 +183,13 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 		defer game.Close()
+		if h.exited != nil {
+			select {
+			case <-h.exited:
+				return
+			default:
+			}
+		}
 		if stats != nil {
 			// Mark only this private loopback stream. Unmodified clients send
 			// the same join frame and the native host still checks their ticket.
@@ -215,89 +209,34 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		}
 		return
 	}
-	if !h.party.authorize(key) || (!validName(name) && !(op == "resume@"+gameVersion && len(name) == 43)) {
+	if !h.party.authorize(key) || !validName(name) {
 		return
 	}
-	login := store != nil && h.config.serverKey != nil && op == "login@"+gameVersion
-	restore := store != nil && h.config.serverKey != nil && op == "resume@"+gameVersion
 	if h.config.serverKey != nil {
-		// Recheck on every join, including when the server updated after
-		// the menu's last status poll. Never start OAuth for a stale build.
-		if !login && !restore && op != "discord@"+gameVersion {
+		if op != "discord@"+gameVersion {
 			fmt.Fprintln(conn, "VERSION", gameVersion)
 			return
 		}
 		op = "discord"
 	}
-	if !login && h.online != nil && h.online() >= int32(limit) {
+	if h.online != nil && h.online() >= int32(limit) {
 		fmt.Fprintln(conn, "FULL")
 		return
 	}
 	subject := "0"
 	var provider discordUser
-	if restore {
-		subject, name, err = store.session(name)
-		if err != nil {
-			fmt.Fprintln(conn, "SIGNEDOUT")
+	switch op {
+	case "guest":
+		if h.config.discordOnly {
+			fmt.Fprintln(conn, "DENIED")
 			return
 		}
-	} else {
-		switch op {
-		case "guest":
-			if h.config.discordOnly {
-				fmt.Fprintln(conn, "DENIED")
-				return
-			}
-		case "discord":
-			if h.config.discord.clientID == "" {
-				fmt.Fprintln(conn, "DISABLED")
-				return
-			}
-			conn.SetDeadline(time.Now().Add(loginTimeout))
-			verifier := randomString(32)
-			sum := sha256.Sum256([]byte(verifier))
-			fmt.Fprintf(conn, "AUTH %s %s\n", h.config.discord.clientID, rawURL.EncodeToString(sum[:]))
-			line, err := readLine(r)
-			code, ok := strings.CutPrefix(line, "CODE ")
-			if err != nil || !ok || !validDiscordCode(code) {
-				return
-			}
-			// Only this host has the verifier. No OAuth token enters the game,
-			// the party invite, the game wire or the browser callback page.
-			subject, err = h.config.discord.identifyAccount(ctx, code, verifier, &provider)
-			if err != nil || !validDiscordID(subject) {
-				fmt.Fprintln(conn, "REJECTED")
-				return
-			}
-		default:
+	case "discord":
+		subject, provider, ok = h.verify(ctx, conn, r)
+		if !ok {
 			return
 		}
-	}
-	// Only authenticated competitive rooms use permanent Bit Titan names.
-	// Never issue a ticket with the provider ID if storage fails.
-	if h.identities != nil && !restore {
-		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
-		subject, name, err = h.identities.resolve(lookup, subject, name)
-		cancel()
-		switch {
-		case errors.Is(err, errInvalidUsername):
-			fmt.Fprintln(conn, "NAME_INVALID")
-			return
-		case errors.Is(err, errTakenUsername):
-			fmt.Fprintln(conn, "NAME_TAKEN")
-			return
-		case err != nil:
-			fmt.Fprintln(conn, "ACCOUNT_UNAVAILABLE")
-			return
-		}
-	}
-	if login {
-		token, e := store.issueSession(subject)
-		if e == nil {
-			// Older helpers read only the first line. Only the signed-in owner's
-			// helper gets the CDN path, never the match host or the roster.
-			fmt.Fprintf(conn, "SESSION %s\nAVATAR %s\n", token, provider.avatarPath())
-		}
+	default:
 		return
 	}
 	issue := h.issue
@@ -315,73 +254,7 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 		fmt.Fprintln(conn, "BUSY")
 		return
 	}
-	if h.config.serverKey != nil {
-		key := h.access.issue()
-		if key == "" {
-			fmt.Fprintln(conn, "BUSY")
-			return
-		}
-		fmt.Fprintln(conn, "TICKET", ticket, key)
-		return
-	}
-	fmt.Fprintln(conn, "TICKET", ticket)
-}
-
-// Run each competitive simulation behind the same authenticated TLS endpoint.
-// Each world has its own loopback listener, one-use tickets and tunnel grants.
-func startCompetitive(ctx context.Context, path string, cfg hostConfig, p party, cancel context.CancelFunc, mode string) (*accountHost, func(), error) {
-	child, stop := context.WithCancel(ctx)
-	cmd := exec.CommandContext(child, path, "--account-pipe", mode)
-	if mode == "--featured" {
-		if cfg.featuredMap == "" {
-			cfg.featuredMap = "olympus"
-		}
-		cmd.Args = append(cmd.Args, cfg.featuredMap)
-	}
-	separateCampaign(cmd)
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		stop()
-		return nil, nil, err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		in.Close()
-		stop()
-		return nil, nil, err
-	}
-	cmd.Stderr = os.Stderr
-	if err = cmd.Start(); err != nil {
-		in.Close()
-		stop()
-		return nil, nil, err
-	}
-	stream := bufio.NewReaderSize(out, maxLine)
-	deadline := time.AfterFunc(45*time.Second, stop)
-	line, err := readLine(stream)
-	deadline.Stop()
-	port, ok := strings.CutPrefix(line, "READY ")
-	n, parseErr := strconv.ParseUint(port, 10, 16)
-	if err != nil || !ok || parseErr != nil || n == 0 {
-		stop()
-		in.Close()
-		_ = cmd.Wait()
-		return nil, nil, errors.New("Could not start competitive room " + mode + ".")
-	}
-	game := newCampaign(in, &profileStore{dir: cfg.profileDir, clientID: cfg.discord.clientID})
-	game.limit = dominationLimit
-	game.awards = cfg.awards
-	game.operations = io.Discard
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = game.readEvents(stream)
-		stop()
-		_ = cmd.Wait()
-		cancel()
-	}()
-	closeRoom := func() { stop(); in.Close(); <-done }
-	return &accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}, closeRoom, nil
+	h.writeTicket(conn, ticket)
 }
 
 func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
@@ -416,20 +289,22 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 		return err
 	}
 	hostPath := filepath.Join(filepath.Dir(exe), nativeHostExecutable)
-	if cfg.serverKey != nil {
-		check, stop := context.WithTimeout(ctx, 5*time.Second)
-		version, err := exec.CommandContext(check, hostPath, "--version").Output()
-		stop()
-		if err != nil || strings.TrimSpace(string(version)) != gameVersion {
-			return errors.New("Game host and account service versions differ. Install the matching server bundle.")
+	check, stop := context.WithTimeout(ctx, 5*time.Second)
+	version, err := exec.CommandContext(check, hostPath, "--version").Output()
+	gameID, gameErr := exec.CommandContext(check, hostPath, "--game-id").Output()
+	stop()
+	if err != nil || gameErr != nil || strings.TrimSpace(string(gameID)) != gameExecutable || strings.TrimSpace(string(version)) != gameVersion {
+		return errors.New("Game host and account service identities or versions differ. Install the matching server bundle.")
+	}
+	if !persistentCharacters {
+		if cfg.serverKey == nil {
+			return errServerConfig
 		}
+		return runCompetitive(ctx, tls.NewListener(listener, tlsCfg), hostPath, cfg, p, output)
 	}
 	childCtx, abort := context.WithCancel(context.Background())
 	defer abort()
 	cmd := exec.CommandContext(childCtx, hostPath, "--account-pipe")
-	if !persistentCharacters {
-		cmd.Args = append(cmd.Args, "--domination")
-	}
 	separateCampaign(cmd)
 	if cfg.runtime.active() {
 		cmd.Args = append(cmd.Args, "--runtime-stats")
@@ -463,9 +338,6 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 		return errors.New("The private " + gameTitle + " host could not load the world.")
 	}
 	game := newCampaign(in, &profileStore{dir: cfg.profileDir, clientID: cfg.discord.clientID})
-	if !persistentCharacters {
-		game.limit = dominationLimit
-	}
 	game.runtime, err = startRecorder(cfg.runtime, cfg.profileDir)
 	if err != nil {
 		abort()
@@ -492,39 +364,9 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	defer stopDrain()
 	h := accountHost{online: game.online.Load, config: cfg, party: p, gameAddr: net.JoinHostPort(loopback, port), issue: game.issue}
 	h.issueVerified = game.issueVerified
-	if !persistentCharacters && cfg.serverKey != nil {
-		identities, err := openIdentities(cfg.profileDir)
-		if err != nil {
-			abort()
-			_ = cmd.Wait()
-			return err
-		}
-		defer identities.Close()
-		// The primary child owns the rotation and feeds the live monitor.
-		h.identities = identities
-		cfg.awards, _ = identities.(interface{ official(string, string) error })
-		game.awards = cfg.awards
-		h.domination = &h
-		eden, closeEden, startErr := startCompetitive(ctx, hostPath, cfg, p, cancel, "--featured")
-		if startErr != nil {
-			abort()
-			_ = cmd.Wait()
-			return startErr
-		}
-		defer closeEden()
-		eden.identities = identities
-		h.eden = eden
-	}
-	if !persistentCharacters && (cfg.runtime.log || cfg.runtime.trace) {
-		h.recorder = game.runtime
-	}
 	if cfg.serverKey != nil {
-		if persistentCharacters {
-			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
-			fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
-		} else {
-			fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Domination %d / %s 24/7 %d.\n", gameTitle, p.address.Port(), dominationLimit, h.eden.config.featuredMap, dominationLimit)
-		}
+		fmt.Fprintf(output, "%s multiplayer ready on TCP %d. Discord required. Five player slots.\n", gameTitle, p.address.Port())
+		fmt.Fprintln(output, "Leave this window open. Press Ctrl+C to stop. Class and XP save automatically.")
 	} else {
 		fmt.Fprintf(output, "Dangerous Cavern account host listening=%s invite=%s\nlocal_invite=%s\n", p.address, p.invite(cfg.advertise)+cfg.loginHint(), p.invite(cfg.bind)+cfg.loginHint())
 		fmt.Fprintln(output, "Send only the first invite privately. Press Ctrl+C to end the campaign.")
@@ -546,11 +388,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 		}
 		finished <- err
 	}()
-	connectionLimit := 20
-	if h.domination != nil {
-		connectionLimit = 96
-	}
-	err = serve(ctx, tls.NewListener(listener, tlsCfg), cfg.allows, connectionLimit, func(c net.Conn) { h.handle(ctx, c) })
+	err = serve(ctx, tls.NewListener(listener, tlsCfg), cfg.allows, 20, func(c net.Conn) { h.handle(ctx, c) })
 	cancel()
 	stopErr := game.stop()
 	in.Close()

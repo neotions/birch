@@ -39,7 +39,8 @@ class Arena {
         range,
         olympus,
         olympusMatch,
-        olympusHost
+        olympusHost,
+        superflat
     };
     explicit Arena(Layout layout = Layout::fixture);
     Layout layout() const noexcept {
@@ -119,6 +120,9 @@ class Arena {
     }
     bool range() const {
         return range_;
+    }
+    bool superflat() const noexcept {
+        return layout_ == Layout::superflat;
     }
     bool olympus() const noexcept {
         return layout_ == Layout::olympus || layout_ == Layout::olympusMatch ||

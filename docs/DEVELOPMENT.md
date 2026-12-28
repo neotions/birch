@@ -176,6 +176,62 @@ timeout exits nonzero. Windows and Linux use the existing nonblocking IPv4 trans
    `idle`. Closing a client without completing the leave can hold the slot for grace.
    `host.close()` ends the room and releases its listener.
 
+### Groups inside a game server
+
+Link `birch_net`. Each [SessionScheduler](../engine/include/birch/net_session.hpp)
+owns one room's groups. For example, a guest can belong to a public team
+and a private party. Leaving the party keeps the team membership.
+
+```cpp
+using namespace birch::net;
+SessionScheduler room({1, 1}, {.enableGroups = true});
+const auto team = room.create_group(GroupVisibility::room);
+const auto party = room.create_group(GroupVisibility::members);
+SessionLoopbackClient client(GroupProtocol::v1);
+```
+
+1. Check both group IDs before use. Creation returns an empty ID when
+   disabled, full or given an invalid visibility. Choose `server_only`
+   (default), `members` or `room`. Change the audience with
+   `set_group_visibility`. The host can query `group_roster(id)` and
+   `memberships(session)` regardless of visibility.
+2. The game registers its own action with `register_command`. Validate the
+   request against the host's state and use the server-bound `ctx.session`.
+   For instance, call `room.add_group_member(party, ctx.session)` on an
+   approved join or `room.remove_group_member(party, ctx.session)` on leave.
+   Check `GroupResult`. Only `changed` commits a change. A duplicate returns
+   `unchanged`. Group IDs convey no permission, identity or gameplay effect.
+3. Observe membership on the owner thread with `SchedulerConfig::onGroupChange`.
+   The callback runs once for each addition or removal, including each member
+   lost through disbanding or session expiry. Keep callbacks read-only and
+   nonthrowing. Queue any follow-up action for a later simulation step.
+   Disconnecting retains membership for the existing grace period. A resume
+   keeps the same session. A fresh admission always starts with no groups.
+   Empty groups persist until the game calls `disband_group`.
+4. Enable the same protocol on both sides of the
+   [TCP connection](../engine/include/birch/net_loopback.hpp). A mismatch
+   rejects join or resume before spending a proof. Check
+   `client.group_protocol_mismatch()`. Both options default to disabled,
+   preserving the original wire format.
+5. Pump and drain the socket as usual. Read `client.group_snapshot()` after
+   `pump_io()` or `recv_frame()`. Revision zero means the baseline is pending.
+   Each later view replaces the entire list, even when empty. Copy the view
+   if needed beyond the next I/O call. Disconnect clears it. Group updates
+   carry only the visible groups and session IDs, with their own revision
+   independent of game ticks. Group events and messages never travel here.
+
+The upper bound is 32 simultaneous groups with 32 members each. The largest
+version 1 roster body is 8,538 bytes in its own frame, leaving both game
+payloads untouched. Invalid or oversized rosters fail as a unit. The
+[network tests](../tests/net_groups_tests.cpp) exercise three clients,
+authorization, retries, reconnects, room isolation, full occupancy and a
+game with groups disabled.
+
+```powershell
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --target net_package_b_tests
+py -3 scripts/native_env.py -- ctest --preset windows-release -R '^net_package_b$' --output-on-failure
+```
+
 ### Gullrock Light
 
 Press **8** in the picker or run `build/windows-release/Release/world_playtest.exe --gullrock-light`. **9** still selects Rainwatch Bend. Follow the path toward the lighthouse and turn right at the fork for the keeper's covered porch.

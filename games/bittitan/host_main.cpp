@@ -1,4 +1,5 @@
 #include "basin.hpp"
+#include "../shared/identity/player_name.hpp"
 #ifdef __linux__
 #include "pilot_advisor.hpp"
 #endif
@@ -18,6 +19,7 @@
 #include <array>
 #include <charconv>
 #include <cstdlib>
+#include <random>
 #include <sstream>
 #include <iostream>
 #include <stdexcept>
@@ -85,6 +87,11 @@ void report_peer(const birch::net::ConnectionObservation &event,
 }
 
 void issue(BasinHost &host, std::string_view line) {
+    constexpr std::string_view query = "NAME_IN_USE ";
+    if (line.starts_with(query) && birch::identity::valid_player_name(line.substr(query.size()))) {
+        std::cout << (host.name_in_use(line.substr(query.size())) ? "IN_USE" : "FREE") << std::endl;
+        return;
+    }
     if (line.starts_with("ISSUE ")) {
         line.remove_prefix(6);
         const auto space = line.find(' ');
@@ -132,7 +139,13 @@ int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool 
 #endif
         throw std::runtime_error(launchHint);
     BasinHost host(bittitan::HarborTime::day, runtime ? report_peer : nullptr, true, map, playlist);
-    std::cout << "READY " << host.port() << std::endl;
+    // Bind reward sequences to the room process, independent of the Go pipe reader.
+    std::random_device random;
+    std::uniform_int_distribution<unsigned> hexDigit(0, 15);
+    std::string instance(32, '0');
+    for (char &digit : instance)
+        digit = "0123456789abcdef"[hexDigit(random)];
+    std::cout << "READY " << host.port() << "\nINSTANCE " << instance << std::endl;
     std::uint64_t sequence{};
     host.onReward = [&](std::uint64_t account, unsigned round, int gun, int kind) {
         std::cout << "REWARD " << account << ' ' << round << ' ' << ++sequence << ' ' << gun
@@ -256,6 +269,10 @@ int main(int argc, char **argv) {
             bittitan::check_domination(false);
             bittitan::check_eden();
             std::cout << "PASS Domination" << std::endl;
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--game-id") {
+            std::cout << "bittitan\n";
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--version") {

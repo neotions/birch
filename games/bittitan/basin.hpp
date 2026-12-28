@@ -33,6 +33,7 @@ class BasinHost {
                        HarborTime time = HarborTime::day, bool domination = false,
                        std::optional<DominationMatch::Map> startMap = {}, bool featured = false);
     std::optional<std::uint64_t> issue_ticket(std::uint64_t account, std::string_view name);
+    [[nodiscard]] bool name_in_use(std::string_view name) const;
     auto port() const {
         return server_.port();
     }

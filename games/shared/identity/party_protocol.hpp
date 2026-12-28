@@ -53,6 +53,18 @@ template <typename T>
     return parsed.ec == std::errc{} && parsed.ptr == end && value != 0;
 }
 
+// A local profile belongs to a server fingerprint and a positive account ID.
+// This value selects the expected owner. The helper still has to verify the
+// current credential before it can request a room ticket.
+[[nodiscard]] inline bool valid_owner(std::string_view owner) noexcept {
+    if (owner.size() <= 44 || owner.size() > 64 || owner[43] != '.' || owner[44] == '0')
+        return false;
+    return positive_number<std::uint64_t>(owner.substr(44)) &&
+           std::ranges::all_of(owner.substr(0, 43), [](char c) {
+               return player_name_alphanumeric(c) || c == '-' || c == '_';
+           });
+}
+
 // Only a public DNS name or numeric IPv4 endpoint may reach the menu. Do
 // not display an unexpected helper line, URI, query parameter or diagnostic.
 [[nodiscard]] inline bool status_endpoint(std::string_view endpoint) noexcept {

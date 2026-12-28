@@ -1,13 +1,21 @@
 #include "control_replay.hpp"
+#include "profile_client.hpp"
 #include "visuals.hpp"
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
 
 namespace bittitan {
+#include "profile_checks.inc"
+
 void ControlReplay::check_start_menu() {
     auto &menu = keys.menu;
     menu.open_start();
+    using Status = birch::identity::ServerStatus;
+    using Card = StartMenu;
+    const Status ready{Status::State::online, "127.0.0.1:38121", 2, DominationMatch::seats};
+    menu.downtownServer = menu.featuredServer = ready;
+    check_profile();
     snap("start");
     tap(SDL_SCANCODE_RETURN);
     tick();
@@ -32,16 +40,30 @@ void ControlReplay::check_start_menu() {
     tick();
     expect(menu.queue.all() && menu.request == PauseMenu::Request::none,
            "restore all maps without joining");
+    for (auto state : {Status::State::checking, Status::State::offline, Status::State::mismatch,
+                       Status::State::helperMismatch, Status::State::online}) {
+        menu.downtownServer.state = state;
+        menu.downtownServer.players = menu.downtownServer.capacity;
+        tap(SDL_SCANCODE_RETURN);
+        tick();
+        expect(!menu.profile_busy() && menu.profileRequest.empty() &&
+                   menu.request == PauseMenu::Request::none,
+               "a full or unavailable room prompted for a login");
+    }
+    snap("server-full");
+    menu.downtownServer = ready;
 #ifdef _WIN32
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(menu.page == Screen::queue && menu.enteringAccount && menu.joinAfterLogin == false &&
+    expect(menu.page == Screen::queue && menu.profileRequest == "LOGIN" &&
+               !menu.editing_pilot() && menu.joinAfterLogin == false &&
                menu.request == PauseMenu::Request::none,
            "guest Domination sign-in");
     snap("join-domination");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    expect(!menu.joinAfterLogin && !menu.enteringAccount, "cancelled join retained destination");
+    expect(!menu.joinAfterLogin && !menu.profile_busy() && menu.profileRequest.empty(),
+           "cancelled join retained destination");
 #endif
     menu.accountName = "Scout";
     tap(SDL_SCANCODE_RETURN);
@@ -53,91 +75,54 @@ void ControlReplay::check_start_menu() {
     tick();
     menu.request = {};
     menu.accountName.clear();
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.page == Screen::mapPicker && menu.downtown, "title Domination map selection");
-    snap("random-picker");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.at_start() && menu.request == PauseMenu::Request::host && menu.downtown &&
-               !menu.launchMap,
-           "title Domination vs AI");
-    menu.request = {};
     menu.downtown = false;
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.page == Screen::mapPicker && menu.downtown, "reopen map picker");
-    for (int i = 0; i < 4; ++i)
-        tap(SDL_SCANCODE_DOWN);
-    tick();
-    snap("fissure-picker");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.at_start() && menu.request == PauseMenu::Request::host &&
-               menu.launchMap == DominationMatch::Map::fissure && menu.downtown,
-           "Play vs AI should launch Fissure");
-    menu.request = {};
-    menu.downtown = false;
-    menu.launchMap.reset();
     const auto pad = [&](SDL_GamepadButton button) { tap(stock::gamepad_key(button, true, true)); };
     pad(SDL_GAMEPAD_BUTTON_SOUTH);
     tick();
-    const MapPickerLayout sheet(renderer, menu.row_count());
-    const float left = 60 * sheet.s;
-    const auto row = [&](int i) { return (sheet.rowTop(i) + sheet.rowHeight(i) * .5F) * sheet.s; };
-    point(float(sheet.split + 1), row(3), true);
-    point(left, (sheet.rowTop(2) - 2) * sheet.s, true);
-    expect(menu.card_focus() == 0 && menu.request == PauseMenu::Request::none, "map gap activated");
-    using Map = DominationMatch::Map;
-    constexpr std::array expected{Map::downtown, Map::mountain, Map::eden, Map::fissure,
-                                  Map::olympus};
-    for (int i = 0; i < int(expected.size()); ++i) {
-        point(left, row(i + 1), false);
-        expect(menu.page == Screen::mapPicker && menu.card_focus() == i + 1 &&
-                   menu.request == PauseMenu::Request::none,
-               "preview started a match");
-        birch::DrawList pickerUi;
-        menu.draw(pickerUi, renderer, prefs.current, game, menu.bindings.prompts);
-        expect(pickerUi.images.size() == 1, "single map preview");
-        const auto &preview = pickerUi.images.front();
-        expect(preview.slot && preview.x == sheet.split && preview.y == 0 &&
-                   preview.x + preview.w == renderer.width() && preview.h == renderer.height(),
-               "map preview must fill the right pane");
-        if (i == 1) {
-            snap("basin-picker");
-            point((sheet.actionX() + 40) * sheet.s,
-                  (sheet.actionY() + .5F * sheet.actionH) * sheet.s, true);
-        } else if (i == 2) {
-            pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-            pad(SDL_GAMEPAD_BUTTON_SOUTH);
-            tick();
-        } else {
-            point(left, row(i + 1), true);
-            point(left, row(i + 1), true, 2);
-        }
-        expect(menu.at_start() && menu.request == PauseMenu::Request::host &&
-                   menu.launchMap == expected[i],
-               "map selection did not match preview");
-        menu.request = {};
-        menu.downtown = false;
-        menu.launchMap.reset();
-        tap(SDL_SCANCODE_RETURN);
+    const StartMenu layout(renderer, menu.start_wheel());
+    const auto queuePoint = [&](float x, float y, bool activate, Uint8 clicks = 1) {
+        point(layout.x + x * layout.s, layout.y + y * layout.s, activate, clicks);
+    };
+    queuePoint(246, 220, true);
+    expect(menu.queue.all() && menu.card_focus() == PauseMenu::MapQueue::play,
+           "queue gap activated");
+    for (int i = 0; i < PauseMenu::MapQueue::count; ++i) {
+        const auto box = PauseMenu::MapQueue::box(i);
+        queuePoint(box.x + 20, box.y + 30, false);
+        expect(menu.page == Screen::queue && menu.card_focus() == i && menu.queue.all(),
+               "map preview launched or changed selection");
+        birch::DrawList preview;
+        menu.draw(preview, renderer, prefs.current, game, menu.bindings.prompts);
+        expect(preview.images.size() == DominationMatch::rotation.size() &&
+                   preview.backdrop == map_image(DominationMatch::map_name(DominationMatch::rotation[i])),
+               "queue preview disagrees with selection");
+        queuePoint(box.x + 20, box.y + 30, true);
+        queuePoint(box.x + 20, box.y + 30, true, 2);
+        expect(!menu.queue.enabled[i], "queue double click activated twice");
+        pad(SDL_GAMEPAD_BUTTON_SOUTH);
         tick();
     }
-    point(left, row(int(expected.size()) + 1), true);
-    expect(menu.at_start() && menu.card_focus() == 1 && menu.request == PauseMenu::Request::none,
-           "Back lost title focus or launched a map");
-    pad(SDL_GAMEPAD_BUTTON_SOUTH);
-    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     pad(SDL_GAMEPAD_BUTTON_EAST);
     tick();
-    expect(menu.at_start() && menu.card_focus() == 1 && menu.request == PauseMenu::Request::none,
-           "cancelled a map with gamepad");
-    std::cout << "PASS map preview, gap, five launch targets, double click, action and cancel\n";
-    const StartMenu layout(renderer, menu.start_wheel());
-    expect(layout.box(0).left == 0 && layout.box(1).left == 0 && layout.box(4).left == 0,
-           "title categories share the left margin");
+    expect(menu.at_start() && menu.card_focus() == Card::domination && menu.queue.all() &&
+               menu.request == PauseMenu::Request::none,
+           "cancelled queue changed title focus or launched a room");
+    std::array<bool, Card::itemCount> visited{};
+    int tabFocus = Card::home;
+    for (int n = 0; n < Card::itemCount; ++n) {
+        expect(!visited[tabFocus], "repeated item in title tab order");
+        visited[tabFocus] = true;
+        const int next = Card::navigate(tabFocus, SDL_SCANCODE_TAB, false);
+        expect(Card::navigate(next, SDL_SCANCODE_TAB, true) == tabFocus, "title reverse tab order");
+        tabFocus = next;
+    }
+    expect(tabFocus == Card::home, "title tab order did not wrap");
+    std::cout << "PASS queue preview, gaps, double click, status, selection and cancel\n";
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    tick();
+    menu.update(renderer, prefs.current.settings, game, 1);
+    expect(layout.box(Card::domination).left == 0 && layout.box(Card::roam).left == 0 &&
+               layout.box(Card::gauntlet).left == 0, "title categories share the left margin");
     const auto sendScroll = [&](float amount, bool flipped = false, float horizontal = 0.F) {
         SDL_Event event{};
         event.type = SDL_EVENT_MOUSE_WHEEL;
@@ -157,20 +142,20 @@ void ControlReplay::check_start_menu() {
         return ui;
     };
     scroll(-.5F);
-    expect(menu.card_focus() == 1 && startPreview().backdropLayers.empty(), "partial wheel input");
+    expect(menu.card_focus() == Card::roam && startPreview().backdropLayers.empty(), "partial wheel input");
     sendScroll(-.5F);
     menu.update(renderer, prefs.current.settings, game, 1. / 60);
-    const auto moving = layout.box(4);
-    expect(moving.top > 289 && moving.top < 520 && moving.top == layout.box(5).top &&
+    const auto moving = layout.box(Card::gauntlet);
+    expect(moving.top > 289 && moving.top < 520 && moving.top == layout.box(Card::range).top &&
                layout.hit(layout.x + (moving.left + 50) * layout.s,
-                          layout.y + (moving.top + 20) * layout.s) == 4,
+                          layout.y + (moving.top + 20) * layout.s) == Card::gauntlet,
            "animated wheel hit test");
-    expect(menu.card_focus() == 4, "wheel training");
+    expect(menu.card_focus() == Card::gauntlet, "wheel training");
     menu.update(renderer, prefs.current.settings, game, .075 - 1. / 60);
     const auto halfway = startPreview();
     expect(halfway.backdrop == map_image("Pilot's Gauntlet") &&
                halfway.backdropLayers.size() == 1 &&
-               halfway.backdropLayers[0].slot == map_image("New Eden") &&
+               halfway.backdropLayers[0].slot == map_image("Roam") &&
                std::abs(halfway.backdropLayers[0].opacity - .5F) < .01F,
            "wheel crossfades the previous map into training");
     snap("start-scroll");
@@ -183,42 +168,42 @@ void ControlReplay::check_start_menu() {
            "rapid scroll retains the visible mix");
     sendScroll(1);
     menu.update(renderer, prefs.current.settings, game, .16);
-    expect(startPreview().backdropLayers.empty() && menu.card_focus() == 4,
+    expect(startPreview().backdropLayers.empty() && menu.card_focus() == Card::gauntlet,
            "reverse scroll settles on training");
     snap("start-training");
     scroll(-1);
     expect(menu.card_focus() == 0, "wheel wrap");
     scroll(-1, true);
-    expect(menu.card_focus() == 4 && menu.at_start(), "reverse wheel wrap");
+    expect(menu.card_focus() == Card::gauntlet && menu.at_start(), "reverse wheel wrap");
     scroll(-1);
-    const auto hover = layout.box(6);
+    const auto hover = layout.box(Card::featuredRoom);
     point(layout.x + (hover.left + 50) * layout.s, layout.y + (hover.top + 30) * layout.s, false);
-    expect(menu.card_focus() == 6 &&
+    expect(menu.card_focus() == Card::featuredRoom &&
                menu.start_wheel().artwork("Olympus") == map_image("Olympus") &&
-               menu.start_wheel().center == 0 && layout.box(0).top == hover.top &&
-               layout.box(3).top == hover.top,
+               menu.start_wheel().center == 0 && layout.box(Card::domination).top == hover.top,
            "horizontal multiplayer preview");
     menu.update(renderer, prefs.current.settings, game, .16);
     snap("start-featured");
     scroll(-1);
-    expect(menu.card_focus() == 2 &&
-               menu.start_wheel().artwork("Olympus") == map_image("Heavenfall") &&
-               layout.box(1).top == layout.box(2).top && menu.at_start(),
-           "wheel preserves second column");
-    snap("start-ai");
+    expect(menu.card_focus() == Card::roam && menu.at_start(),
+           "wheel clamps to the single Roam card");
+    snap("start-roam");
     const auto preview = startPreview();
-    expect(preview.backdrop == map_image("Heavenfall"), "AI backdrop");
+    expect(preview.backdrop && preview.backdrop == map_image("Roam"), "Roam backdrop");
     expect(preview.blurRegions.size() == 2 && !preview.blurRegions.front().fadeRight &&
                preview.blurRegions.front().w >= renderer.width() * .25F &&
                preview.blurRegions.front().w == preview.blurRegions.back().x &&
                preview.blurRegions.back().fadeRight &&
                preview.blurRegions.back().x + preview.blurRegions.back().w == renderer.width(),
            "title backdrop stays blurred on the left before fading to sharp");
+    scroll(-1);
     pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
     tick();
-    expect(menu.card_focus() == 1 && menu.start_wheel().center == 1, "horizontal AI selection");
+    expect(menu.card_focus() == Card::campaign && menu.start_wheel().center == 2,
+           "horizontal training selection");
     scroll(0, false, 1);
-    expect(menu.card_focus() == 2 && menu.start_wheel().center == 1, "horizontal wheel selection");
+    expect(menu.card_focus() == Card::gauntlet && menu.start_wheel().center == 2,
+           "horizontal wheel selection");
     const auto click = [&](int index, float inset = 12.F) {
         if (!StartMenu::rows[index].group.empty()) {
             scroll(float(menu.start_wheel().center - StartMenu::index(index)));
@@ -227,38 +212,26 @@ void ControlReplay::check_start_menu() {
         point(layout.x + (a.left + a.width * .5F) * layout.s, layout.y + (a.top + inset) * layout.s,
               true);
     };
-    click(2, -2);
-    expect(menu.at_start() && !menu.leaveRange, "title gap activated a mode");
+    click(Card::range, -2);
+    expect(menu.at_start() && !menu.startRange, "title gap activated a mode");
 #ifdef _WIN32
-    click(12);
-    expect(menu.at_start() && menu.enteringAccount, "Play opens Discord directly");
+    click(Card::signIn);
+    expect(menu.at_start() && !menu.editing_pilot() && menu.profileRequest == "LOGIN",
+           "Play must verify Discord before asking for a name");
     snap("discord-start");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.enteringAccount && menu.profileRequest.empty(), "empty login name");
-    SDL_Event login{};
-    login.type = SDL_EVENT_TEXT_INPUT;
-    login.text.text = "Scout";
-    expect(SDL_PushEvent(&login), "Discord name input");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.loginPending && menu.profileRequest == "LOGIN Scout" &&
-               menu.request == PauseMenu::Request::none, "login requested a match");
-    snap("discord-pending");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    expect(!menu.loginPending && menu.profileRequest.empty() && menu.at_start(),
-           "cancel login returns to Play");
-    menu.cancelLogin = false;
+    expect(!menu.profile_busy() && menu.profileRequest.empty() && menu.at_start() &&
+               menu.card_focus() == Card::signIn, "cancel login returns to Play");
 #endif
-    click(10);
+    click(Card::level);
     expect(menu.page == Screen::career, "Level tab");
     snap("level-guest");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     ClassDatabase db({});
     menu.presets.db = db.db;
-    click(11);
+    click(Card::classes);
     expect(menu.page == Screen::classes, "Classes tab");
     scroll(1);
     expect(menu.classSlot == 4 && menu.presets.selected == 0, "wheel previews last class");
@@ -331,7 +304,7 @@ void ControlReplay::check_start_menu() {
     snap("classes-edited");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    expect(menu.card_focus() == 11, "class return focus");
+    expect(menu.card_focus() == Card::classes, "class return focus");
     menu.presets.slots[1].name = "Scout";
     expect(menu.presets.persist(), "save five classes");
     expect(restored.restore() && restored.selected == 1 && restored.slots[1].name == "Scout" &&
@@ -341,15 +314,23 @@ void ControlReplay::check_start_menu() {
     expect(restored.conflicts[1] && restored.slots[1].name == "Scout", "conflicting remote edit");
     restored.merge(2, {"Assault", Loadout{}, 1});
     expect(restored.slots[2].name == "Assault", "unrelated class must still sync");
-    expect(restored.select_owner("42") && restored.slots[1].name != "Scout", "guest isolation");
-    restored.remember("42");
-    expect(restored.restore() && restored.owner == "42", "offline account restore");
+    const auto installation = std::string(43, 'A') + ".";
+    const auto other = std::string(43, 'B') + ".";
+    expect(restored.select_owner(installation + "42") && restored.slots[1].name != "Scout",
+           "guest isolation");
+    restored.remember(installation + "42");
+    expect(restored.restore(other + "42") && restored.owner == "guest" &&
+               restored.slots[1].name == "Scout",
+           "new server inherited an offline profile");
+    expect(restored.restore(installation + "43") && restored.owner == "guest",
+           "same server with a different user inherited an offline profile");
+    expect(restored.restore(installation + "42") && restored.owner == installation + "42",
+           "offline account restore");
     expect(career_level(674999) == 54 && career_level(675000) == 55 &&
                career_level(1000000) == 55 && career_level(threshold(30, true), true) == 30,
            "player and gun level caps");
     menu.accountName = "WWWWWWWWWWWWWWWW";
     menu.careerXP = threshold(24) + 500;
-    menu.aiUsed = 1025;
     snap("discord-fallback");
     // Exercise the same RGB payload as the profile helper without a live account.
     std::string portrait;
@@ -370,27 +351,28 @@ void ControlReplay::check_start_menu() {
            "Discord thumbnail decoding and circular crop");
     menu.accountName = "Scout";
     snap("discord-profile");
-    click(12);
+    click(Card::signIn);
     expect(menu.page == Screen::career && menu.account_label() == "Scout   Lv. 24" &&
-               !menu.enteringAccount && menu.profileRequest.empty(),
+               !menu.profile_busy() && menu.profileRequest.empty(),
            "signed-in profile opens Level without another login");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
-    click(10);
+    click(Card::level);
     expect(menu.page == Screen::career, "signed-in Level tab");
     snap("level");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     menu.accountName.clear();
     menu.accountAvatar.reset();
-    menu.aiUsed = menu.careerXP = 0;
+    menu.careerXP = 0;
     menu.presets = {};
-    expect(StartMenu::navigate(5, SDL_SCANCODE_RIGHT, false) == 13, "campaign navigation");
-    click(13);
+    expect(Card::navigate(Card::range, SDL_SCANCODE_RIGHT, false) == Card::campaign,
+           "campaign navigation");
+    click(Card::campaign);
     expect(menu.startCampaign && menu.startOlympus && menu.page == Screen::play,
            "Second Shift campaign launch");
     menu.startCampaign = menu.startOlympus = false;
-    menu.inOlympus = true;
+    menu.inStandalone = true;
     tap(SDL_SCANCODE_ESCAPE);
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_DOWN);
@@ -407,25 +389,32 @@ void ControlReplay::check_start_menu() {
     pad(SDL_GAMEPAD_BUTTON_SOUTH);
     tick();
     expect(menu.at_start() && keys.running, "confirmed campaign exit did not return to title");
-    menu.inOlympus = false;
-    click(2);
-    expect(menu.request == PauseMenu::Request::host && menu.downtown &&
-               menu.launchMap == DominationMatch::Map::heavenfall && !menu.featured,
-           "title Heavenfall team deathmatch");
-    menu.request = {};
-    click(3);
-    expect(menu.page == Screen::lobby && menu.card_focus() == 2, "title private match");
-    snap("lobby-private");
-    tap(SDL_SCANCODE_UP);
-    tick();
-    expect(menu.card_focus() == 6, "private menu exposed public servers");
-    tap(SDL_SCANCODE_DOWN);
-    tick();
-    expect(menu.card_focus() == 2, "private menu wrap");
+    menu.inStandalone = false;
+    click(Card::roam);
+    expect(menu.startRoam && menu.page == Screen::play && !menu.online &&
+               menu.request == PauseMenu::Request::none && menu.profileRequest.empty(),
+           "Roam should launch solo without a login");
+    menu.startRoam = false;
+    menu.inStandalone = true;
     tap(SDL_SCANCODE_ESCAPE);
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
     tick();
-    expect(menu.at_start(), "lobby back to title");
-    click(7);
+    expect(menu.at_start() && keys.running, "exit Roam to title");
+    menu.inStandalone = false;
+    click(Card::range);
+    expect(menu.startRange && !menu.quit && menu.request == PauseMenu::Request::none,
+           "Firing Range mapped to the wrong action");
+    menu.startRange = false;
+    menu.open_start();
+    click(Card::gauntlet);
+    expect(menu.startTraining && !menu.quit, "Pilot's Gauntlet mapped to the wrong action");
+    menu.startTraining = false;
+    menu.open_start();
+    click(Card::settings);
     expect(menu.page == Screen::settings, "title settings");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
@@ -444,22 +433,18 @@ void ControlReplay::check_start_menu() {
     tick();
     expect(menu.at_start(), "Escape launched a hidden mission");
 #ifdef _WIN32
-    click(6);
-    expect(menu.enteringAccount && menu.joinAfterLogin == true, "remember featured destination");
-    expect(SDL_PushEvent(&login), "featured login name");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    menu.resume_join(renderer);
-    expect(menu.loginPending && menu.request == PauseMenu::Request::none,
+    click(Card::featuredRoom);
+    expect(menu.profileRequest == "LOGIN" && menu.joinAfterLogin == true,
+           "remember featured destination");
+    menu.resume_join();
+    expect(menu.profile_busy() && menu.request == PauseMenu::Request::none,
            "featured join started before sign-in");
-    // Simulate the profile helper completing without contacting Discord.
-    menu.profileRequest.clear();
-    menu.loginPending = false;
+    menu.finish_profile(nullptr, true);
     menu.accountName = "Scout";
-    menu.resume_join(renderer);
+    menu.resume_join();
 #else
     menu.accountName = "Scout";
-    click(6);
+    click(Card::featuredRoom);
 #endif
     expect(menu.at_start() && menu.request == PauseMenu::Request::discord && menu.featured &&
                menu.featured_name() == "Olympus 24/7" && !menu.startOlympus,
@@ -1027,18 +1012,16 @@ void ControlReplay::check_pause_and_settings() {
     expect(!menu.confirming_exit() && menu.card_focus() == 4 &&
                menu.request == PauseMenu::Request::none,
            "Stay did not restore the pause selection");
-    menu.hosting = true;
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(menu.confirming_exit() && menu.request == PauseMenu::Request::none,
-           "host ended the session without confirmation");
+           "match ended without confirmation");
     point(dialogX, leaveY, false);
-    snap("end-session");
+    snap("confirm-leave");
     point(dialogX, leaveY, true);
     expect(!menu.confirming_exit() && menu.request == PauseMenu::Request::leave && keys.running,
-           "confirmed end session did not request a disconnect");
+           "confirmed leave did not request a disconnect");
     menu.request = {};
-    menu.hosting = false;
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_DOWN);
@@ -1296,80 +1279,9 @@ void ControlReplay::check_pause_and_settings() {
         tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(keys.menu.page == Screen::lobby, "multiplayer entry");
-    menu.accountName = "Scout";
-    keys.menu.downtownServer = {birch::identity::ServerStatus::State::online, "127.0.0.1:38121", 2,
-                                DominationMatch::seats};
-    snap("multiplayer");
-    tap(SDL_SCANCODE_RIGHT);
-    tick();
-    expect(menu.card_focus() == 5 && menu.request == PauseMenu::Request::none,
-           "featured lobby tile");
-    snap("lobby-featured");
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_DOWN);
-    tick();
-    expect(menu.card_focus() == 1, "lobby pilot row");
-    snap("lobby-name");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.editingName, "pilot name editor");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.editingName && menu.pilotName == "Pilot", "empty pilot name accepted");
-    snap("pilot-name");
-    const StartMenu lobby(renderer, menu.start_wheel());
-    const auto back = LobbyLayout::tiles[6];
-    point(lobby.x + (back.x + 15) * lobby.s, lobby.y + (back.y + 12) * lobby.s, true);
-    expect(!menu.editingName && menu.page == Screen::lobby, "Back should cancel the draft");
-    tap(SDL_SCANCODE_RETURN);
-    SDL_Event name{};
-    name.type = SDL_EVENT_TEXT_INPUT;
-    name.text.text = "Sky Pilot";
-    SDL_PushEvent(&name);
-    tap(SDL_SCANCODE_RETURN);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.pilotName == "Sky Pilot" && keys.menu.request == PauseMenu::Request::discord,
-           "configured server join action");
-    keys.menu.request = {};
-    menu.accountName.clear();
-    keys.menu.downtownServer.state = birch::identity::ServerStatus::State::mismatch;
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.request == PauseMenu::Request::none, "version mismatch must block sign-in");
-    snap("server-error");
-    tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_RIGHT);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.page == Screen::mapPicker && keys.menu.request == PauseMenu::Request::none,
-           "host map choice");
-    snap("host-map");
-    tap(SDL_SCANCODE_UP);
-    tap(SDL_SCANCODE_UP);
-    tick();
-    snap("heavenfall-picker");
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(menu.request == PauseMenu::Request::host && menu.downtown &&
-               menu.launchMap == DominationMatch::Map::heavenfall && !menu.featured,
-           "shared Heavenfall host");
-    menu.request = {};
+    expect(menu.confirming_exit() && menu.request == PauseMenu::Request::none,
+           "return to title should confirm instead of opening a private lobby");
     tap(SDL_SCANCODE_ESCAPE);
-    for (int i = 0; i < 4; ++i)
-        tap(SDL_SCANCODE_UP);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.page == Screen::mapPicker && keys.menu.downtown, "opening map choice");
-    for (int i = 0; i < 3; ++i)
-        tap(SDL_SCANCODE_DOWN);
-    tap(SDL_SCANCODE_RETURN);
-    tick();
-    expect(keys.menu.request == PauseMenu::Request::host && keys.menu.downtown &&
-               keys.menu.launchMap == DominationMatch::Map::eden,
-           "local Domination menu");
-    keys.menu.request = {};
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();

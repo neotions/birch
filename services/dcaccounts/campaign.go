@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -22,7 +23,8 @@ const maxCampaignLine = 512 // Native account pipe limit, excluding line endings
 // The native simulation is the only producer of SAVE records. No game socket
 // or browser request supplies a class or an experience value.
 type campaign struct {
-	awards     interface{ official(string, string) error }
+	instance   string
+	awards     interface{ Official(string, string) error }
 	limit      int
 	mu         sync.Mutex
 	in         io.Writer
@@ -98,8 +100,15 @@ func (l location) wire() string {
 	return string(b)
 }
 
+func (c *campaign) identify(value string) error {
+	if _, err := hex.DecodeString(value); err != nil || len(value) != 32 || value != strings.ToLower(value) || c.instance != "" {
+		return errProtocol
+	}
+	c.instance = value
+	return nil
+}
+
 func (c *campaign) readEvents(stream *bufio.Reader) error {
-	instance := randomString(18)
 	defer close(c.replies)
 	for {
 		line, err := readLine(stream)
@@ -112,8 +121,17 @@ func (c *campaign) readEvents(stream *bufio.Reader) error {
 		if c.stopped.Load() {
 			return errProtocol
 		}
+		if value, ok := strings.CutPrefix(line, "INSTANCE "); ok && !persistentCharacters {
+			if err := c.identify(value); err != nil {
+				return err
+			}
+			continue
+		}
 		if event, ok := strings.CutPrefix(line, "REWARD "); ok && c.awards != nil {
-			if err := c.awards.official(instance, event); err != nil {
+			if c.instance == "" {
+				return errProtocol
+			}
+			if err := c.awards.Official(c.instance, event); err != nil {
 				return err
 			}
 			continue
@@ -179,7 +197,7 @@ func (c *campaign) readEvents(stream *bufio.Reader) error {
 			}
 			continue
 		}
-		if line == "ERROR" || strings.HasPrefix(line, "TICKET ") {
+		if line == "ERROR" || strings.HasPrefix(line, "TICKET ") || (!persistentCharacters && (line == "IN_USE" || line == "FREE")) {
 			select {
 			case c.replies <- line:
 			default:
@@ -326,4 +344,34 @@ func (c *campaign) issueVerified(id, name, providerName string) (string, error) 
 		return "", errProtocol
 	}
 	return token, nil
+}
+
+// Name probes share the serialized issue pipe. Never let a late reply become
+// the answer to a different command. If a request times out, one goroutine
+// drains it under the same lock. Other probes fail closed while it is busy.
+func (c *campaign) nameInUse(ctx context.Context, name string) (bool, error) {
+	if !validName(name) || strings.Contains(name, " ") || !c.mu.TryLock() {
+		return false, errProtocol
+	}
+	reply := make(chan string, 1)
+	go func() {
+		defer c.mu.Unlock()
+		defer close(reply)
+		if _, err := fmt.Fprintln(c.in, "NAME_IN_USE", name); err == nil {
+			reply <- <-c.replies
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case line := <-reply:
+		switch line {
+		case "IN_USE":
+			return true, nil
+		case "FREE":
+			return false, nil
+		default:
+			return false, errProtocol
+		}
+	}
 }

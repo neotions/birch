@@ -794,9 +794,27 @@ void Arena::build_mountain(bool render) {
 Arena::Arena(Layout layout)
     : layout_(layout), range_(layout == Layout::range),
       basin_(layout != Layout::title && layout != Layout::fixture && layout != Layout::training &&
-             layout != Layout::range && layout != Layout::olympus),
+             layout != Layout::range && layout != Layout::olympus && layout != Layout::superflat),
       navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    if (superflat()) {
+        // One continuous collider avoids seams. Subtle tile variation gives
+        // the pilot a sense of speed without adding obstacles to the plane.
+        yard.collide({{-extent, -1, -extent}, {extent, 0, extent}});
+        constexpr int tiles = 128;
+        const auto edge = [](int i) { return extent * (2.F * i / tiles - 1.F); };
+        for (int z = 0; z < tiles; ++z) {
+            for (int x = 0; x < tiles; ++x) {
+                const auto shade = (x + z) % 2 ? Color{.35F, .49F, .31F} : Color{.32F, .46F, .28F};
+                const Vec3 a{edge(x), 0, edge(z)}, b{edge(x), 0, edge(z + 1)};
+                const Vec3 c{edge(x + 1), 0, edge(z + 1)}, d{edge(x + 1), 0, edge(z)};
+                facet(yard, a, b, c, shade);
+                facet(yard, a, c, d, shade);
+            }
+        }
+        sections_.push_back({0, geometry_.vertices.size(), {}, extent});
+        return;
+    }
     if (olympus()) {
         build_olympus();
         depot::Port port{yard, sections_, lamps_, geometry_.vertices.size(),

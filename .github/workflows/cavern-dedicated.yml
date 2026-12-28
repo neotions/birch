@@ -48,7 +48,16 @@ jobs:
       - name: Build native and Go hosts with representative world packs
         run: |
           cmake --build build/linux-dedicated --parallel 4 --target \
-            dangerous_cavern_host net_package_b_tests cavern_campaign_network_tests
+            dangerous_cavern_host net_package_b_tests net_lobby_tests birch_lobby_example \
+            cavern_campaign_network_tests
+      - name: Verify the matching Bit Titans Linux host and gateway
+        if: matrix.kind == 'release'
+        run: |
+          cmake --build build/linux-dedicated --parallel 4 --target bittitan_host
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -f replicas/bit-titan/Dockerfile -t bittitan:0.22.0 build/linux-dedicated
+          export BITTITAN_TEST_NATIVE_HOST="$PWD/build/linux-dedicated/bittitan_host"
+          (cd services/dcaccounts && go test -mod=vendor -tags bittitan -count=1 '-ldflags=-X main.gameVersion=0.22.0' ./...)
       - name: Run TCP transport and campaign tests
         run: ctest --test-dir build/linux-dedicated --output-on-failure
       - name: Stage and smoke-test the extracted Linux bundle
@@ -66,13 +75,13 @@ jobs:
             sha256sum -c ./*.sha256
           )
           mkdir "$extract"
-          tar -xzf "$stage"/Dangerous-Cavern-0.4.7-linux-x86_64-server.tar.gz -C "$extract"
-          release="$extract/Dangerous-Cavern-0.4.7-linux-x86_64-server"
+          tar -xzf "$stage"/Dangerous-Cavern-0.22.0-linux-x86_64-server.tar.gz -C "$extract"
+          release="$extract/Dangerous-Cavern-0.22.0-linux-x86_64-server"
           python3 scripts/smoke-cavern-linux.py "$release"
           export DC_TEST_NATIVE_HOST="$release/dangerous_cavern_host"
           export DC_TEST_NATIVE_CLIENT="$PWD/build/linux-dedicated/cavern_campaign_network_tests"
-          (cd services/dcaccounts && go test -count=1 '-ldflags=-X main.gameVersion=0.4.7' ./...)
+          (cd services/dcaccounts && go test -count=1 '-ldflags=-X main.gameVersion=0.22.0' ./...)
       - name: Run service unit tests for the sanitizer configuration
         if: matrix.kind == 'sanitizer'
         working-directory: services/dcaccounts
-        run: go test -count=1 '-ldflags=-X main.gameVersion=0.4.7' ./...
+        run: go test -count=1 '-ldflags=-X main.gameVersion=0.22.0' ./...

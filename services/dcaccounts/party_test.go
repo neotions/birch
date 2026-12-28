@@ -228,6 +228,17 @@ func TestInvitePrivacyAndDisabledDiscord(t *testing.T) {
 }
 
 func TestJoinHelperKeepsTunnelForResumeAndStopsWithGame(t *testing.T) {
+	if !persistentCharacters {
+		// Bit Titans keeps public admission and has no direct LAN join.
+		p := party{address: netip.MustParseAddrPort("127.0.0.1:38120"), key: randomString(16)}
+		for _, destination := range []string{p.invite(p.address.Addr()), "server"} {
+			line := "discord@" + gameVersion + " " + destination + " Pilot\n"
+			if err := runJoin(t.Context(), strings.NewReader(line), io.Discard); !errors.Is(err, errInvite) {
+				t.Fatal("retired route reached the network", err)
+			}
+		}
+		return
+	}
 	listener, err := net.Listen("tcp4", loopback+":0")
 	if err != nil {
 		t.Fatal(err)

@@ -119,7 +119,9 @@ class AccountProcess {
         const auto argument = commandType == Command::join ? L"join" :
                               status ? L"status" : commandType == Command::profile ? L"profile" :
                               commandType == Command::feedback ? L"feedback" : L"presence";
-        auto command = L"\"" + executable.native() + L"\" ";
+        // The games share a release number. Check the intended helper before
+        // it can read credentials, restore a profile or select a server.
+        auto command = L"\"" + executable.native() + L"\" --for-game " + Game::gameId + L" ";
         if constexpr (requires { Game::alternateStatus; })
             command += alternate && status ? Game::alternateStatus : argument;
         else
@@ -213,11 +215,14 @@ class AccountJoin {
     [[nodiscard]] bool active() const noexcept { return process_.active(); }
 
     [[nodiscard]] bool start(PartyLogin login, std::string_view invite, std::string_view name,
-                             std::string &error, bool alternate = false) {
+                             std::string &error, bool alternate = false,
+                             std::string_view expectedOwner = {}) {
         stop();
         const bool validDestination = invite == configuredServer ? login == PartyLogin::discord
                                                                  : valid_party_invite(invite);
-        if (login == PartyLogin::none || !validDestination || !valid_player_name(name)) {
+        if (login == PartyLogin::none || !validDestination || !valid_player_name(name) ||
+            (!expectedOwner.empty() &&
+             (invite != configuredServer || !party_protocol::valid_owner(expectedOwner)))) {
             error = "Check the multiplayer server settings and player name.";
             return false;
         }
@@ -233,7 +238,10 @@ class AccountJoin {
         if constexpr (requires { Game::alternateRoom; })
             if (alternate && invite == configuredServer)
                 invite = Game::alternateRoom;
-        line.append(invite).append(" ").append(name).append("\n");
+        line.append(invite).append(" ").append(name);
+        if (!expectedOwner.empty())
+            line.append(" ").append(expectedOwner);
+        line.append("\n");
         if (!process_.write_request(line)) {
             stop();
             error = "Could not send the multiplayer connection request.";

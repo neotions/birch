@@ -850,6 +850,7 @@ class Game {
     }
     void practice_hero(Hero choice);
     bool hero_mode() const { return domination() || firing_range(); }
+    bool superflat() const;
     const DominationMatch &match() const {
         return match_;
     }

@@ -298,6 +298,10 @@ class AccountPipe {
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--game-id") {
+            std::cout << "dangerous_cavern\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--version") {
             std::cout << BIRCH_CAVERN_VERSION << '\n';
             return 0;

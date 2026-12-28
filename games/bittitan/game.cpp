@@ -643,7 +643,7 @@ void Game::restart(Chassis chassis) {
                 (*hoists_)[i].sync(arena_->physics(), olympus::Car(0, i));
         }
     }
-    if (gauntlet_ || arena_->olympus())
+    if (gauntlet_ || arena_->olympus() || superflat())
         chassis = Chassis::pilot;
     const Vec3 spawn = shift_.ticks >= 0 ? SecondShift::landing
                        : arena_->olympus() ? Arena::olympus_spawn()
@@ -697,6 +697,9 @@ bool Game::basin() const {
 }
 bool Game::firing_range() const {
     return arena_->range();
+}
+bool Game::superflat() const {
+    return arena_->superflat();
 }
 void Game::reset_player(Chassis chassis, Vec3 spawn) {
     const Frame &spec = frame(chassis);
@@ -3648,7 +3651,7 @@ void Game::move_player(const Input &input) {
                                           city_layout::Lift::in_shaft(to.x, to.z, radius)) ||
                                          city_layout::hq::in_shaft(to.x, to.y, to.z, radius)))
                 return false;
-            if (g.arena_->olympus())
+            if (g.arena_->olympus() || g.superflat())
                 return g.arena_->inside(to, radius);
             if (g.basin())
                 return g.arena_->fissure() ? fissure::in_bounds(to, radius, false)

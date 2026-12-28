@@ -14,9 +14,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"birch.local/dcaccounts/internal/accounts"
 )
 
 // The Release build supplies the same version for client, host and bridge.
@@ -65,19 +68,32 @@ func parseHost(args []string) (hostConfig, error) {
 }
 
 func (p *party) requestTicket(ctx context.Context, mode, name string, open func(string) error) (string, error) {
-	login := mode == "profile" && !persistentCharacters && p.key == "server"
-	if login {
-		mode = "domination"
-	}
+	return p.requestCredentials(ctx, mode, name, open, nil)
+}
+
+func (p *party) requestCredentials(ctx context.Context, mode, name string, open func(string) error, choose func(string) (string, error)) (string, error) {
+	login := mode == "profile" && !persistentCharacters && p.key == "server" && choose != nil
 	prefix := ""
+	var expected string
 	if (mode == "domination" || mode == "eden") && !persistentCharacters && p.key == "server" {
+		// The menu may outlive a different process changing the saved login.
+		// Send only the expected numeric owner to the pinned server.
+		pilot, owner, tagged := strings.Cut(name, " ")
+		id, same := strings.CutPrefix(owner, p.localOwner(""))
+		if !tagged || !same || !validDiscordID(id) {
+			return "", accounts.ErrChanged
+		}
+		name, expected = pilot, id
 		prefix = "DOM "
 		if mode == "eden" {
 			prefix = "EDEN "
 		}
 		mode = "discord"
 	}
-	if (mode != "discord" && mode != "guest") || !validName(name) {
+	if login {
+		mode = "discord"
+		prefix = "USER "
+	} else if (mode != "discord" && mode != "guest") || !validName(name) {
 		return "", errInvite
 	}
 	conn, err := p.dial(ctx)
@@ -94,14 +110,21 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 		if login {
 			op = "login@" + gameVersion
 		} else if prefix != "" && !persistentCharacters {
-			if token := loadSession(p.pin); len(token) == 43 {
-				op = "resume@" + gameVersion
-				name = token
-				mode = "resume"
+			token := loadSession(p.pin)
+			if len(token) != 43 {
+				return "", accounts.ErrSignedOut
 			}
+			op = "resume@" + gameVersion
+			name = token + " " + expected
+			mode = "resume"
 		}
 	}
-	if _, err = fmt.Fprintln(conn, prefix+op, p.key, name); err != nil {
+	if login {
+		_, err = fmt.Fprintln(conn, prefix+op, p.key)
+	} else {
+		_, err = fmt.Fprintln(conn, prefix+op, p.key, name)
+	}
+	if err != nil {
 		return "", errConnect
 	}
 	r := bufio.NewReaderSize(conn, maxLine)
@@ -117,6 +140,9 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 	}
 	if mode == "discord" {
 		if line == "DISABLED" {
+			if !persistentCharacters && p.key == "server" {
+				return "", errors.New("Discord sign-in is unavailable. Try again later.")
+			}
 			return "", errors.New("This host has no Discord application ID. Join as a guest.")
 		}
 		parts := strings.Split(line, " ")
@@ -141,18 +167,40 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 			return "", errConnect
 		}
 	}
-	if login && strings.HasPrefix(line, "SESSION ") && len(line) == 51 {
-		// A server predating profile pictures closes the stream after SESSION.
-		return profileSession(line[8:], r), nil
+	if login {
+		conn.SetDeadline(time.Now().Add(loginTimeout))
+		for line == "NAME_REQUIRED" || line == "NAME_TAKEN" || line == "NAME_INVALID" {
+			display, e := choose(line)
+			if e != nil || strings.ContainsAny(display, "\r\n") {
+				return "", errProtocol
+			}
+			if _, e = fmt.Fprintln(conn, "NAME", display); e != nil {
+				return "", errConnect
+			}
+			line, err = readLine(r)
+			if err != nil {
+				return "", errors.New("Name confirmation expired. Sign in again.")
+			}
+		}
+	}
+	if details, ok := strings.CutPrefix(line, "SESSION "); login && ok {
+		token, id, scoped := strings.Cut(details, " ")
+		if !scoped || len(token) != 43 || !validDiscordID(id) {
+			return "", errProtocol
+		}
+		return profileSession(details, r), nil
+	}
+	if line == "CHANGED" {
+		return "", accounts.ErrChanged
 	}
 	if line == "SIGNEDOUT" {
-		return "", errors.New("Session expired. Sign in from Level.")
+		return "", accounts.ErrSignedOut
 	}
 	switch line {
 	case "NAME_INVALID":
-		return "", errInvalidUsername
+		return "", accounts.ErrInvalidName
 	case "NAME_TAKEN":
-		return "", errTakenUsername
+		return "", accounts.ErrNameTaken
 	case "ACCOUNT_UNAVAILABLE":
 		return "", errors.New("Bit Titan accounts are unavailable. Try again later.")
 	case "DENIED":
@@ -161,8 +209,13 @@ func (p *party) requestTicket(ctx context.Context, mode, name string, open func(
 		return "", errors.New("Discord could not verify this account. Check the host's app settings.")
 	case "PROFILE":
 		return "", errors.New("The server could not load your character. Ask the host to check the save folder.")
+	case "UNAVAILABLE":
+		return "", errors.New("Room is unavailable. Try again shortly.")
 	case "BUSY":
 		return "", errors.New("Already connected or reconnecting. Wait 15 seconds and try again.")
+	}
+	if login {
+		return "", errProtocol
 	}
 	ticket, ok := strings.CutPrefix(line, "TICKET ")
 	if p.key == "server" {
@@ -231,12 +284,18 @@ func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {
 		if mode != "discord@"+gameVersion {
 			return errors.New("Game and account helper versions differ. Update the full game on itch.io.")
 		}
+		if !persistentCharacters && prefix == "" {
+			return errInvite
+		}
 		mode = "discord"
 		if prefix != "" {
 			mode = room
 		}
 		p, err = multiplayerEndpoint(ctx)
 	} else {
+		if !persistentCharacters {
+			return errInvite
+		}
 		p, err = parseParty(uri)
 	}
 	if err != nil {
@@ -270,24 +329,33 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "--for-game" {
+		if len(args) < 2 || args[1] != gameExecutable {
+			fmt.Println("ERROR Game and account helper identities differ.")
+			os.Exit(1)
+		}
+		args = args[2:]
+	}
 	if len(args) == 1 && args[0] == "profile" && !persistentCharacters {
 		profileClient(ctx)
+		return
+	}
+	if len(args) == 1 && args[0] == "--game-id" {
+		fmt.Println(gameExecutable)
 		return
 	}
 	if len(args) == 1 && args[0] == "--version" {
 		fmt.Println(gameVersion)
 		return
 	}
-	if (len(args) == 1 || len(args) == 2) && (args[0] == "status" || !persistentCharacters && (args[0] == "domination-status" || args[0] == "eden-status" || args[0] == "featured-status")) {
-		client := ""
-		if len(args) == 2 {
-			client = args[1]
-			if client != gameVersion {
-				fmt.Println("HELPER", gameVersion)
-				return
-			}
+	if len(args) > 0 && (args[0] == "status" || !persistentCharacters && (args[0] == "domination-status" || args[0] == "eden-status" || args[0] == "featured-status" || args[0] == "gateway-status")) {
+		result, healthy := statusCommand(ctx, args)
+		fmt.Println(result)
+		// Preserve the native client's text-only error handling. Probes used
+		// by an orchestrator must fail on a mismatched or unavailable host.
+		if !healthy && (args[0] == "gateway-status" || slices.Contains(args, "--local")) {
+			os.Exit(1)
 		}
-		fmt.Println(serverStatus(ctx, client, args[0]))
 		return
 	}
 	if persistentCharacters && len(args) == 1 && args[0] == "presence" {
@@ -310,6 +378,7 @@ func main() {
 		fmt.Println(gameExecutable + "_accounts setup [--address HOST:PORT] [--profile-dir DIR] [--config FILE]")
 		fmt.Println(gameExecutable + "_accounts server [--headless | --headed] [--log] [--trace] [--profile-dir DIR] [--config FILE]")
 		if !persistentCharacters {
+			fmt.Println("bittitan_accounts gateway-status | domination-status | featured-status [VERSION] [--local] [--config FILE]")
 			fmt.Println("Use server --featured olympus|eden|downtown|basin|fissure for 24/7. Defaults to Olympus.")
 		}
 		fmt.Println(gameExecutable + "_accounts monitor [--profile-dir DIR | --follow FILE] [--once] [--plain]")

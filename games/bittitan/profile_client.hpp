@@ -1,78 +1,33 @@
 #pragma once
-#include "../shared/identity/account_join.hpp"
+#include "../shared/identity/party_protocol.hpp"
 #include "pause.hpp"
-#include <deque>
-#include <mutex>
 #include <sstream>
 
-#ifdef _WIN32
 namespace bittitan {
-// A local host runs on a separate thread. Never wait for network I/O on that thread.
-struct LocalEarnings {
-    std::mutex lock;
-    std::deque<std::string> changes;
-    std::string round;
-    unsigned sequence{};
-    Uint64 validUntil{};
-    void award(int gun, int kind) {
-        std::lock_guard guard(lock);
-        if (round.empty() || SDL_GetTicks() >= validUntil || changes.size() >= 256)
-            return;
-        changes.push_back("AI " + round + " " + std::to_string(++sequence) + " " +
-                          std::to_string(gun) + " " + std::to_string(kind));
-    }
-};
-template <class Endpoint> class ProfileClient {
-    using Process = birch::identity::AccountProcess<Endpoint>;
-    Process process;
+// Only this process owns the Discord challenge. A new UI action closes the
+// old pipe so a late restore, sign-in or avatar can never complete that action.
+template <class Process> class ProfileClient {
+    using Step = PauseMenu::ProfileStep;
+    Process &process;
     std::string pending;
-    Uint64 next{}, sent{};
-    bool connected{}, needRound{};
-    std::shared_ptr<LocalEarnings> local;
-    std::string owner;
-    sqlite3 *db{};
-    bool queued{true};
-    bool journal(const std::string &account, const std::string &request, bool remove) {
-        sqlite3_stmt *q{};
-        if (!db || sqlite3_prepare_v2(db,
-                                      remove ? "DELETE FROM pending_ai WHERE owner=? AND request=?"
-                                             : "INSERT OR IGNORE INTO pending_ai VALUES(?,?)",
-                                      -1, &q, nullptr) != SQLITE_OK)
-            return false;
-        sqlite3_bind_text(q, 1, account.c_str(), -1, SQLITE_STATIC);
-        sqlite3_bind_text(q, 2, request.c_str(), -1, SQLITE_STATIC);
-        bool ok = sqlite3_step(q) == SQLITE_DONE;
-        sqlite3_finalize(q);
-        queued = true;
-        return ok;
-    }
-    bool oldest(const std::string &account) {
-        sqlite3_stmt *q{};
-        if (!db || !queued ||
-            sqlite3_prepare_v2(
-                db, "SELECT request FROM pending_ai WHERE owner=? ORDER BY rowid LIMIT 1", -1, &q,
-                nullptr) != SQLITE_OK)
-            return false;
-        sqlite3_bind_text(q, 1, account.c_str(), -1, SQLITE_STATIC);
-        if (sqlite3_step(q) == SQLITE_ROW && sqlite3_column_bytes(q, 0) > 0 &&
-            sqlite3_column_bytes(q, 0) < 96) {
-            std::string value = reinterpret_cast<const char *>(sqlite3_column_text(q, 0));
-            if (value.starts_with("AI ") && value.find_first_of("\r\n") == value.npos)
-                pending = value;
-        }
-        sqlite3_finalize(q);
-        queued = !pending.empty();
-        return queued;
-    }
+    std::uint64_t generation{};
+    Uint64 next{}, sent{}, nameDeadline{};
+    bool connected{}, checkOwner{true}, opened{}, visitedClasses{};
     int saving{-1};
     Preset submitted;
+
     bool apply(PauseMenu &m, const std::string &line) {
         std::istringstream in(line);
         std::string state, id, name;
+        // The retired AI allowance still occupies its original wire field.
         std::int64_t xp{}, used{};
         auto guns = m.weaponXP;
-        if (!(in >> state >> id >> name >> xp >> used) || state != "STATE" || xp < 0 || used < 0 ||
-            used > 3000)
+        if (!(in >> state >> id >> name >> xp >> used) || state != "STATE" ||
+            !birch::identity::party_protocol::valid_owner(id) || name.size() < 3 ||
+            !birch::identity::valid_player_name(name) ||
+            xp < 0 || used < 0 || used > 3000)
+            return false;
+        if ((saving >= 0 || m.profileStep == Step::rename) && id != m.presets.owner)
             return false;
         for (auto &x : guns)
             if (!(in >> x) || x < 0)
@@ -82,7 +37,7 @@ template <class Endpoint> class ProfileClient {
             int packed{};
             if (!(in >> a.revision >> packed) || in.get() != ' ' ||
                 !std::getline(in, a.name, '|') || !birch::identity::valid_player_name(a.name) ||
-                a.revision < 0)
+                a.revision < 0 || packed < 0 || packed >= Loadout::limit)
                 return false;
             a.kit = Loadout::unpack(packed);
             if (!a.kit.valid())
@@ -92,25 +47,25 @@ template <class Endpoint> class ProfileClient {
         bool changed = p.owner != id;
         if (changed) {
             auto guest = p.slots;
-            bool offer =
+            const bool offer =
                 p.owner == "guest" && std::ranges::any_of(guest, [](auto &a) { return a.dirty; });
             if (!p.select_owner(id))
                 return false;
             m.accountAvatar.reset();
             p.remember(id);
-            queued = true;
-            if (offer) {
+            m.importGuest = offer;
+            m.resolveBeforeClasses = false;
+            if (offer)
                 m.guestClasses = guest;
-                m.importGuest = true;
-            }
         }
         for (int i = 0; i < 5; ++i) {
             auto &a = p.slots[i];
             auto &remote = slots[i];
             if (a.revision == remote.revision && !a.dirty && !changed)
                 continue;
-            if (i == saving && submitted.revision + 1 == remote.revision &&
-                submitted.name == remote.name && submitted.kit.packed() == remote.kit.packed())
+            if (i == saving && submitted.revision < remote.revision &&
+                submitted.revision == remote.revision - 1 && submitted.name == remote.name &&
+                submitted.kit.packed() == remote.kit.packed())
                 a.revision = remote.revision;
             changed |= a.revision != remote.revision ||
                        (a.dirty && a.name == remote.name && a.kit.packed() == remote.kit.packed());
@@ -118,160 +73,151 @@ template <class Endpoint> class ProfileClient {
         }
         if (changed && !p.persist())
             m.feedback("Could not save classes locally");
-        // The optional thumbnail can arrive on a later refresh than the account.
+        // A missing thumbnail is normal on the first response.
         std::string field;
         if (in >> field && field == "AVATAR" && in >> field)
             m.accountAvatar = ProfileAvatar::decode(field);
         m.accountName = name;
-        m.pilotName = name;
         m.careerXP = xp;
-        m.aiUsed = used;
         m.weaponXP = guns;
-        if ((m.importGuest || m.conflict() >= 0) && m.at_start())
-            m.open(Screen::career);
         return true;
     }
-    void drain() {
-        if (!local)
-            return;
-        std::deque<std::string> batch;
-        {
-            std::lock_guard guard(local->lock);
-            if (local->changes.empty())
-                return;
-            batch.swap(local->changes);
-        }
-        while (!batch.empty()) {
-            if (!journal(owner, batch.front(), false)) {
-                std::lock_guard guard(local->lock);
-                local->changes.insert(local->changes.begin(), batch.begin(), batch.end());
-                return;
+
+    void stop() {
+        process.stop();
+        pending.clear();
+        saving = -1;
+        opened = false;
+        nameDeadline = 0;
+    }
+    void fail(PauseMenu &m, SDL_Window *window, std::string message) {
+        stop();
+        if (m.profile_busy()) {
+            m.finish_profile(window, false);
+            m.feedback(std::move(message));
+        } else if (m.page == Screen::career)
+            m.feedback("Account offline. Progress paused.");
+        connected = false;
+        next = SDL_GetTicks() + 5000;
+    }
+    static void clear_account(PauseMenu &m) {
+        if (m.presets.owner != "guest") {
+            m.presets.remember("guest");
+            if (!m.presets.select_owner("guest")) {
+                Presets guest;
+                guest.db = m.presets.db;
+                m.presets = std::move(guest);
             }
-            batch.pop_front();
         }
+        m.accountName.clear();
+        m.accountAvatar.reset();
+        m.importGuest = m.resolveBeforeClasses = false;
+        m.weaponXP = {};
+        m.careerXP = 0;
+    }
+    void receive(PauseMenu &m, SDL_Window *window, const std::string &reply, Uint64 now) {
+        if (pending == "LOGIN" && !opened && reply.starts_with("OPEN ") &&
+            birch::identity::party_protocol::discord_url(reply.substr(5))) {
+            opened = true;
+            if (!SDL_OpenURL(reply.c_str() + 5))
+                fail(m, window, "Could not open Discord in your browser.");
+            else
+                m.feedback("Waiting for Discord...");
+            return;
+        }
+        if (pending == "LOGIN" && reply == "NAME_REQUIRED") {
+            nameDeadline = now + 150000;
+            m.edit_pilot(window, false);
+        } else if (m.submittingName && (reply == "NAME_TAKEN" || reply == "NAME_INVALID")) {
+            m.edit_pilot(window, m.profileStep == Step::rename);
+            m.feedback(reply == "NAME_TAKEN" ? "That name is taken. Try another."
+                                             : "Choose a different pilot name.");
+        } else if (pending == "OWNER" && reply == "UNKNOWN") {
+            next = 0;
+        } else if (pending == "OWNER" && reply.starts_with("OWNER ") &&
+                   birch::identity::party_protocol::valid_owner(std::string_view(reply).substr(6))) {
+            // The helper binds the cached owner to the saved credential and server.
+            // Never replace a class edited during this launch. Prior guest edits
+            // remain on disk after the user imports or declines them.
+            if (!visitedClasses && !m.presets.restore(std::string_view(reply).substr(6)))
+                m.feedback("Could not restore local classes.");
+            next = 0;
+        } else if (reply == "SIGNEDOUT" || reply == "CHANGED") {
+            const auto step = m.profileStep;
+            if (m.profile_busy())
+                m.finish_profile(window, false);
+            clear_account(m);
+            if (step != Step::idle && step != Step::signOut)
+                m.feedback("Discord sign-in expired. Try again.");
+            connected = false;
+            next = now + (reply == "CHANGED" ? 0 : 30000);
+        } else if (pending != "OWNER" && pending != "LOGOUT" && apply(m, reply)) {
+            if (m.profile_busy()) {
+                const bool rename = m.profileStep == Step::rename;
+                m.finish_profile(window, true);
+                generation = m.profileGeneration;
+                nameDeadline = 0;
+                m.feedback(rename ? "Pilot name saved" : "Signed in");
+            }
+            connected = true;
+            next = now + 3000;
+        } else {
+            fail(m, window, reply.starts_with("FAIL ") ? reply.substr(5)
+                            : pending == "LOGOUT" ? "Sign out failed. Reconnect and try again."
+                                                  : "Account unavailable. Try again later.");
+            return;
+        }
+        pending.clear();
+        saving = -1;
     }
 
   public:
-    explicit ProfileClient(sqlite3 *store) : db(store) {}
-    ~ProfileClient() {
-        drain();
-    }
-    void attach(BasinHost &host, PauseMenu &m) {
-        if (!connected || m.accountName.empty())
-            return;
-        owner = m.presets.owner;
-        local = std::make_shared<LocalEarnings>();
-        needRound = true;
-        host.onReward = [state = local](std::uint64_t, unsigned, int gun, int kind) {
-            state->award(gun, kind);
-        };
-    }
-    void leave() {
-        drain();
-        local.reset();
-        needRound = false;
+    explicit ProfileClient(Process &pipe) : process(pipe) {}
+    void refresh() {
         next = 0;
     }
-    void poll(PauseMenu &m) {
-        drain();
-        auto now = SDL_GetTicks();
-        if (std::exchange(m.cancelLogin, false) && pending.starts_with("LOGIN ")) {
-            process.stop();
-            pending.clear();
-            next = now + 3000;
+    void expire(PauseMenu &m) {
+        stop();
+        clear_account(m);
+        connected = false;
+        next = 0;
+    }
+    void poll(PauseMenu &m, SDL_Window *window) {
+        const auto now = SDL_GetTicks();
+        visitedClasses |= m.page == Screen::classes || m.page == Screen::loadout;
+        if (generation != m.profileGeneration) {
+            stop();
+            generation = m.profileGeneration;
+            checkOwner = false;
+            next = std::max(next, now + 3000);
         }
+        if (nameDeadline && !m.submittingName && now >= nameDeadline) {
+            fail(m, window, "Name selection expired. Sign in again.");
+            return;
+        }
+        // Only the title and account pages may change class ownership.
+        if (!m.profile_busy() && !m.at_start() && m.page != Screen::queue &&
+            m.page != Screen::career)
+            return;
         if (!pending.empty()) {
             std::string error;
-            auto reply = process.read_line(error);
-            if (!reply && error.empty() &&
-                now - sent < (pending.starts_with("LOGIN ") ? 180000u : 8000u))
-                return;
-            if (reply && reply->starts_with("OPEN ") && pending.starts_with("LOGIN ") &&
-                birch::identity::party_protocol::discord_url(reply->substr(5))) {
-                const auto url = reply->substr(5);
-                if (SDL_OpenURL(url.c_str())) {
-                    m.feedback("Finish signing in through your browser.");
-                    return;
-                }
-                process.stop();
-                reply = "FAIL Could not open Discord in your browser.";
-            }
-            const bool login = pending.starts_with("LOGIN ");
-            if (login)
-                m.loginPending = false;
-            auto response = reply.value_or("OFFLINE");
-            if (!reply)
-                process.stop();
-            if (response == "SIGNEDOUT") {
-                if (m.presets.owner != "guest") {
-                    m.presets.remember("guest");
-                    m.presets.select_owner("guest");
-                }
-                if (login)
-                    m.feedback("Discord sign-in expired. Try again.");
-                m.accountName.clear();
-                m.accountAvatar.reset();
-                m.pilotName = "Pilot";
-                m.importGuest = false;
-                m.weaponXP = {};
-                m.aiUsed = m.careerXP = 0;
-                connected = false;
-                next = now + 30000;
-            } else if (response.starts_with("ROUND ") && pending == "ROUND") {
-                if (local && needRound) {
-                    std::lock_guard guard(local->lock);
-                    local->round = response.substr(6);
-                    needRound = false;
-                }
-                connected = true;
-            } else if (response == "EXPIRED" && pending.starts_with("AI ")) {
-                journal(m.presets.owner, pending, true);
-            } else if (apply(m, response)) {
-                if (m.enteringAccount) {
-                    m.enteringAccount = false;
-                    m.profileRequest.clear();
-                    if (auto *window = SDL_GetKeyboardFocus())
-                        SDL_StopTextInput(window);
-                }
-                if (m.profileRequest.starts_with("LOGIN ")) {
-                    m.profileRequest.clear();
-                    m.loginPending = false;
-                }
-                if (pending.starts_with("AI "))
-                    journal(m.presets.owner, pending, true);
-                if (pending.starts_with("LOGIN "))
-                    m.feedback("Signed in");
-                connected = true;
-                next = now + 3000;
-            } else {
-                connected = false;
-                next = now + 5000;
-                if (pending == "LOGOUT")
-                    m.feedback("Sign out failed. Reconnect and try again.");
-                else if (response.starts_with("FAIL "))
-                    m.feedback(response.substr(5));
-                else if (login || m.page == Screen::career)
-                    m.feedback("Account offline. Progress paused.");
-            }
-            if (local) {
-                std::lock_guard guard(local->lock);
-                local->validUntil = connected && owner == m.presets.owner ? now + 6000 : 0;
-            }
-            saving = -1;
-            pending.clear();
+            const auto reply = process.read_line(error);
+            if (reply)
+                receive(m, window, *reply, now);
+            else if (!error.empty() || now - sent >= (pending == "LOGIN" ? 180000u : 10000u))
+                fail(m, window, "Account request timed out. Try again.");
+            return;
         }
         if (!m.profileRequest.empty())
             pending = std::exchange(m.profileRequest, {});
-        else if (!connected && now < next)
+        else if (m.profile_busy())
             return;
-        else if (!connected)
-            pending = "GET";
-        else if (needRound)
-            pending = "ROUND";
-        else if (!oldest(m.presets.owner)) {
+        else if (std::exchange(checkOwner, false))
+            pending = "OWNER";
+        else if (connected && !m.importGuest) {
             for (int i = 0; i < 5; ++i) {
                 const auto &a = m.presets.slots[i];
-                if (!a.dirty || m.presets.conflicts[i] || m.importGuest)
+                if (!a.dirty || m.presets.conflicts[i])
                     continue;
                 saving = i;
                 submitted = a;
@@ -279,27 +225,18 @@ template <class Endpoint> class ProfileClient {
                           std::to_string(a.kit.packed()) + " " + a.name;
                 break;
             }
-            if (pending.empty() && now < next)
+        }
+        if (pending.empty()) {
+            if (now < next)
                 return;
-            if (pending.empty())
-                pending = "GET";
+            pending = "GET";
         }
         sent = now;
+        const bool scoped = saving >= 0 || pending == "LOGOUT" || pending.starts_with("RENAME ");
+        const auto command = scoped ? "ACCOUNT " + m.presets.owner + " " + pending : pending;
         if ((!process.active() && !process.launch(Process::Command::profile)) ||
-            !process.write_request((pending == "GET" || pending.starts_with("LOGIN ")
-                                        ? pending
-                                        : "ACCOUNT " + m.presets.owner + " " + pending) +
-                                   "\n")) {
-            if (pending.starts_with("LOGIN ")) {
-                m.loginPending = false;
-                m.feedback("Account service unavailable. Try again later.");
-            }
-            process.stop();
-            pending.clear();
-            next = now + 5000;
-            connected = false;
-        }
+            !process.write_request(command + "\n"))
+            fail(m, window, "Account service unavailable. Try again later.");
     }
 };
 } // namespace bittitan
-#endif

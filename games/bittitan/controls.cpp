@@ -299,7 +299,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.skipCam = true;
         return;
     } else if (code == SDL_SCANCODE_TAB) {
-        if (game.gauntlet() || game.mission().olympus())
+        if (game.gauntlet() || game.mission().olympus() || game.superflat())
             return;
         menu.preview = -1;
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
@@ -584,7 +584,8 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
             controls.clickedCard = controls.paused() || in_round_panel(game);
         }
         if (round && event.type != SDL_EVENT_QUIT &&
-            event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+            event.type != SDL_EVENT_WINDOW_FOCUS_LOST && event.type != SDL_EVENT_KEY_UP) {
             const auto key = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat
                                  ? event.key.scancode
                                  : SDL_SCANCODE_UNKNOWN;

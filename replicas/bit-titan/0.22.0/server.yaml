@@ -1,0 +1,76 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bittitan-state
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bittitan
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bittitan
+  template:
+    metadata:
+      labels:
+        app: bittitan
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: setup
+          image: bittitan:0.22.0
+          imagePullPolicy: Never
+          env:
+            - name: ADVERTISE
+              valueFrom:
+                configMapKeyRef:
+                  name: bittitan-endpoint
+                  key: address
+          args: [setup, --address, "$(ADVERTISE)", --profile-dir, /data/private, --config, /data/bittitan-multiplayer.json]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /data
+      containers:
+        - name: accounts
+          image: bittitan:0.22.0
+          imagePullPolicy: Never
+          args: [server, --headless, --featured, olympus, --profile-dir, /data/private, --config, /data/bittitan-multiplayer.json]
+          # A restarting room must not take sign-in or the other room offline.
+          readinessProbe:
+            exec:
+              command: [/app/bittitan_accounts, gateway-status, --local, --config, /data/bittitan-multiplayer.json]
+            periodSeconds: 10
+            timeoutSeconds: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /data
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: bittitan-state

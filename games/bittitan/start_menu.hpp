@@ -8,10 +8,8 @@ enum class SoloAction {
     resume,
     settings,
     gauntlet,
-    multiplayer,
+    roam,
     onlineDomination,
-    heavenfall,
-    domination,
     range,
     featured,
     campaign,
@@ -50,12 +48,12 @@ struct StartMenu {
         std::string_view label, group{}, detail{}, scene{};
         float left{}, width{};
     };
-    static constexpr std::array<Row, 14> rows{
+    // The same item IDs drive drawing, hit testing, focus and keyboard order.
+    enum Item { domination, roam, gauntlet, range, featuredRoom, settings, quit, home, level,
+                classes, signIn, campaign, itemCount };
+    static constexpr std::array<Row, itemCount> rows{
         {{SoloAction::onlineDomination, "Domination", "MULTIPLAYER", "16 vs 16", "Downtown"},
-         {SoloAction::domination, "Domination", "PLAY VS AI", "16 vs 16", "New Eden"},
-         {SoloAction::heavenfall, "Heavenfall", "PLAY VS AI", "Team Deathmatch   /   8 vs 8",
-          "Heavenfall"},
-         {SoloAction::multiplayer, "Private Match", "MULTIPLAYER", "Host or join", "Fissure"},
+         {SoloAction::roam, "Roam", "SOLO", "Superflat", "Roam"},
          {SoloAction::gauntlet, "Pilot's Gauntlet", "TRAINING", "Movement course",
           "Pilot's Gauntlet"},
          {SoloAction::range, "Firing Range", "TRAINING", "Weapon practice", "Firing Range"},
@@ -68,10 +66,11 @@ struct StartMenu {
          {SoloAction::signIn, "Sign in with Discord", {}, {}, {}, 733, 259},
          {SoloAction::campaign, "Second Shift", "CAMPAIGN", "Olympus  /  F board  /  Space jump",
           "Olympus"}}};
-    static constexpr int groups[][3] = {{0, 6, 3}, {1, 2, -1}, {4, 5, 13}};
+    static constexpr int groups[][3] = {{domination, featuredRoom, -1}, {roam, -1, -1},
+                                        {gauntlet, range, campaign}};
     static constexpr int count = int(std::size(groups));
     static int columns(int group) {
-        return groups[group][2] < 0 ? 2 : 3;
+        return groups[group][1] < 0 ? 1 : groups[group][2] < 0 ? 2 : 3;
     }
     static int index(int item) {
         for (int g = 0; g < count; ++g)
@@ -142,7 +141,7 @@ struct StartMenu {
             return preview;
         }
         static unsigned image(int item, std::string_view featured) {
-            return map_image(item == 6 ? featured : rows[item].scene);
+            return map_image(item == StartMenu::featuredRoom ? featured : rows[item].scene);
         }
         unsigned artwork(std::string_view featured) const {
             return image(preview, featured);
@@ -172,7 +171,7 @@ struct StartMenu {
     Box box(int item) const {
         const auto &a = rows[item];
         if (a.group.empty())
-            return {a.left, item == 8 ? 625.F : 0.F, a.width, item == 8 ? 38.F : 50.F, 1};
+            return {a.left, item == quit ? 625.F : 0.F, a.width, item == quit ? 38.F : 50.F, 1};
         // Project the visible arc of a drum. Both input and paint use this animated position.
         const float distance =
             std::remainder(float(index(item) - wheel.center) + wheel.offset, float(count));
@@ -196,7 +195,8 @@ struct StartMenu {
         return -1;
     }
     static int navigate(int current, SDL_Scancode key, bool shift) {
-        constexpr std::array order{9, 10, 11, 7, 12, 0, 6, 3, 1, 2, 4, 5, 13, 8};
+        constexpr std::array<int, itemCount> order{home, level, classes, settings, signIn, domination,
+                                                    featuredRoom, roam, gauntlet, range, campaign, quit};
         const int n = int(order.size());
         const int pos = int(std::ranges::find(order, current) - order.begin());
         if (pos == n)
@@ -206,15 +206,15 @@ struct StartMenu {
         const int group = index(current);
         if (key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_UP) {
             bool up = key == SDL_SCANCODE_UP;
-            if (current == 8)
-                return up ? groups[count - 1][0] : 9;
+            if (current == quit)
+                return up ? groups[count - 1][0] : home;
             if (group == count)
-                return up ? 8 : groups[0][0];
+                return up ? quit : groups[0][0];
             int next = group + (up ? -1 : 1);
             if (next < 0)
-                return 9;
+                return home;
             if (next == count)
-                return 8;
+                return quit;
             return groups[next][std::min(column(current), columns(next) - 1)];
         }
         if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT) {
@@ -223,7 +223,7 @@ struct StartMenu {
                 int size = columns(group);
                 return groups[group][(column(current) + size + step) % size];
             }
-            if (current != 8)
+            if (current != quit)
                 return order[(pos + 5 + step) % 5];
         }
         return current;
@@ -261,7 +261,7 @@ struct StartMenu {
                 if (active || a.action == SoloAction::signIn)
                     birch::ui::hud_rounded_fill(ui, l, t, b.width * s, b.height * s, 9 * s,
                                                 active ? birch::Color{.25F, .25F, .25F, 1} : dark);
-                if (active || i == 9)
+                if (active || i == home)
                     birch::ui::hud_rounded_fill(ui, l + 12 * s, t + (b.height - 3) * s,
                                                 (b.width - 24) * s, 3 * s, 1.5F * s, white);
                 if (a.action == SoloAction::signIn) {
@@ -279,7 +279,7 @@ struct StartMenu {
             const float depth = std::clamp((1 - b.width / 320) * 3.125F, 0.F, 1.F);
             const float alpha = b.opacity * (selected ? 1.F : 1 - .30F * depth);
             if (column(i) == 0) {
-                auto heading = i == 4 ? "TRAINING & CAMPAIGN" : std::string(a.group);
+                auto heading = i == gauntlet ? "TRAINING & CAMPAIGN" : std::string(a.group);
                 const float font = 2.1F * q;
                 const float labelWidth = ui.text_width(heading, font) + 36 * q;
                 birch::ui::hud_rounded_fill(ui, l, t - 37 * q, labelWidth, 32 * q, 8 * q,
@@ -288,7 +288,7 @@ struct StartMenu {
             }
             const float width = b.width * s, height = b.height * s;
             card(ui, l, t, width, height, q, selected, b.opacity * (1 - .18F * depth));
-            const auto label = i == 6 ? std::string(featured) + " 24/7" : std::string(a.label);
+            const auto label = i == StartMenu::featuredRoom ? std::string(featured) + " 24/7" : std::string(a.label);
             float size = std::min(3.05F * q, 282 * q / ui.text_width(label, 1));
             ui.text(l + 19 * q, t + 33 * q, label, size, {1, 1, 1, alpha});
             auto detail = std::string(a.detail);
@@ -309,70 +309,13 @@ struct StartMenu {
     }
 };
 
-struct LobbyLayout {
+struct AccountLayout {
     struct Tile {
         float x, y, w, h;
         bool contains(float px, float py) const {
             return px >= x && px < x + w && py >= y && py < y + h;
         }
     };
-    static constexpr std::array<Tile, 7> tiles{{{0, 117, 352, 103},
-                                                {0, 433, 720, 69},
-                                                {0, 279, 230, 97},
-                                                {245, 279, 230, 97},
-                                                {490, 279, 230, 97},
-                                                {368, 117, 352, 103},
-                                                {0, 621, 122, 39}}};
     static constexpr Tile confirmLogin{0, 419, 302, 56}, cancelLogin{318, 419, 154, 56};
-    static constexpr Tile action{480, 539, 240, 54};
-    static constexpr std::array order{0, 5, 2, 3, 4, 1, 6};
-    static Tile tile(int i, bool privateOnly) {
-        auto b = tiles[i];
-        if (privateOnly && i != 6) {
-            if (i == 0 || i == 5)
-                return {};
-            if (i == 1)
-                b.y = 368;
-            else {
-                b.y = 171;
-                b.h = 117;
-            }
-        }
-        return b;
-    }
-    static int navigate(int current, SDL_Scancode key, bool shift, bool privateOnly) {
-        if (privateOnly) {
-            if (key == SDL_SCANCODE_UP && current >= 2 && current <= 4)
-                return 6;
-            if (key == SDL_SCANCODE_DOWN && current == 6)
-                return 2;
-            if (key == SDL_SCANCODE_TAB && current == (shift ? 2 : 6))
-                return shift ? 6 : 2;
-        }
-        constexpr int up[]{6, 2, 0, 5, 5, 6, 1}, down[]{2, 6, 1, 1, 1, 3, 0};
-        if (key == SDL_SCANCODE_UP)
-            return up[current];
-        if (key == SDL_SCANCODE_DOWN)
-            return down[current];
-        if (key == SDL_SCANCODE_TAB) {
-            int pos = int(std::ranges::find(order, current) - order.begin());
-            return order[(pos + (shift ? 6 : 1)) % 7];
-        }
-        if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT) {
-            if (current == 0 || current == 5)
-                return 5 - current;
-            if (current >= 2 && current <= 4)
-                return 2 + (current - 2 + (key == SDL_SCANCODE_LEFT ? 2 : 1)) % 3;
-        }
-        return current;
-    }
-    static int hit(const StartMenu &layout, float x, float y, bool privateOnly) {
-        x = (x - layout.x) / layout.s;
-        y = (y - layout.y) / layout.s;
-        for (int i : order)
-            if (tile(i, privateOnly).contains(x, y))
-                return i;
-        return action.contains(x, y) ? 7 : -1;
-    }
 };
 } // namespace bittitan

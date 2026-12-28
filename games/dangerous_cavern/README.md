@@ -1,6 +1,6 @@
-# Dangerous Cavern 0.5.1
+# Dangerous Cavern 0.22.0
 
-[From Ice to Sea](../../docs/DANGEROUS_CAVERN_0_5_1_PLAN.md) runs on Birch 0.7.1.
+[From Ice to Sea](../../docs/DANGEROUS_CAVERN_0_5_1_PLAN.md) runs on Birch 0.8.0.
 The new Brook 16 terrain requires a matching host and client. A character carrying
 Strange Matter can jump through the Upfall in solo or multiplayer. Dungeon Test
 still allows anyone to cross without changing the campaign character.

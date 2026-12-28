@@ -24,6 +24,14 @@ inline constexpr WireMessageType kMsgGameReceipt = static_cast<WireMessageType>(
 inline constexpr WireMessageType kMsgGameSnapshot = static_cast<WireMessageType>(16);
 inline constexpr WireMessageType kMsgActorInput = static_cast<WireMessageType>(17);
 inline constexpr WireMessageType kMsgConnectionNumber = static_cast<WireMessageType>(18);
+inline constexpr WireMessageType kMsgGroupSnapshot = static_cast<WireMessageType>(19);
+
+// An enabled client and server must agree at join and resume. Disabled peers
+// use the original handshake and never exchange group frames.
+enum class GroupProtocol : std::uint8_t { disabled = 0, v1 = 1 };
+enum class GroupUpdate { applied, stale, invalid };
+// Common transport rejection before either admission or resume is attempted.
+inline constexpr std::uint8_t kGroupProtocolMismatch = 0xfe;
 
 enum class ConnectionClose { none, eof, read, write, connect, protocol, timeout, replaced };
 enum class ConnectionEvent { admitted, resumed, join_rejected, resume_rejected, closed };
@@ -47,11 +55,13 @@ struct ActorInputWire {
 struct GuestJoinWire {
     std::uint64_t inviteToken{};
     std::string displayName{};
+    GroupProtocol groups{};
 };
 
 struct GuestResumeWire {
     SessionId session{};
     std::uint64_t resumeToken{};
+    GroupProtocol groups{};
 };
 
 struct GameSnapshotWire {
@@ -78,6 +88,11 @@ struct GameSnapshotWire {
 
 [[nodiscard]] std::vector<std::byte> encode_game_snapshot(const GameSnapshotWire &snap);
 [[nodiscard]] std::optional<GameSnapshotWire> decode_game_snapshot(std::span<const std::byte> body);
+
+// Full replacement in its own bounded frame. No truncation. Initialize the
+// receiving snapshot from the viewer and generation on each control grant.
+[[nodiscard]] std::vector<std::byte> encode_group_snapshot(const GroupSnapshot &snapshot);
+[[nodiscard]] GroupUpdate apply_group_snapshot(GroupSnapshot &current, std::span<const std::byte> body);
 
 [[nodiscard]] std::vector<std::byte> encode_actor_input(const ActorInputWire &input);
 [[nodiscard]] std::optional<ActorInputWire> decode_actor_input(std::span<const std::byte> body);
@@ -132,6 +147,7 @@ class SessionLoopbackServer {
 class SessionLoopbackClient {
   public:
     SessionLoopbackClient();
+    explicit SessionLoopbackClient(GroupProtocol groups);
     ~SessionLoopbackClient();
 
     SessionLoopbackClient(const SessionLoopbackClient &) = delete;
@@ -162,6 +178,10 @@ class SessionLoopbackClient {
     [[nodiscard]] ConnectionClose close_reason() const noexcept;
     [[nodiscard]] std::size_t pending_tx_bytes() const noexcept;
     [[nodiscard]] std::size_t pending_rx_frames() const noexcept;
+    // Updated independently of game snapshot revisions by pump_io/recv_frame.
+    // Borrow until the next I/O call. A zero revision means no baseline yet.
+    [[nodiscard]] const GroupSnapshot &group_snapshot() const noexcept;
+    [[nodiscard]] bool group_protocol_mismatch() const noexcept;
 
   private:
     struct Impl;

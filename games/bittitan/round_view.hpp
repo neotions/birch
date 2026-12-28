@@ -15,10 +15,10 @@ inline constexpr std::array mapViews{
     MapView{"Heavenfall", "Heavenfall - Orbital Transit", "map-heavenfall.png"},
     MapView{"Olympus", "Olympus Mons - Mars", "map-olympus.png"},
     MapView{"Fissure", "Fissure - Cordillera Darwin - Chile", "map-fissure.png"},
-    // Lighting variants for map selection. Loading and results use
-    // the first matching name to keep their original artwork.
+    // The queue uses a day view for Downtown. Loading and results
+    // keep the original artwork via the first matching name.
     MapView{"Downtown", "Downtown", "map-downtown-day.png"},
-    MapView{"New Eden", "New Eden", "map-eden-night.png", HarborTime::night}};
+    MapView{"Roam", "Roam", "map-roam.png"}};
 static_assert(mapViews.size() <= birch::Renderer::backdropSlots);
 
 inline unsigned map_image(std::string_view name, std::optional<HarborTime> time = {}) {

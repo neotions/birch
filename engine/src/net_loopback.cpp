@@ -97,7 +97,45 @@ struct Reader {
         return out;
     }
     [[nodiscard]] bool end() const noexcept { return off == data.size(); }
+    [[nodiscard]] std::optional<GroupProtocol> group_protocol() noexcept {
+        if (end())
+            return GroupProtocol::disabled;
+        const auto version = u8();
+        if (!version || !*version || !end())
+            return std::nullopt;
+        return static_cast<GroupProtocol>(*version);
+    }
 };
+
+// Version, viewer, controller generation, revision and count, followed by
+// group ID, visibility, count and the admitted session IDs in each roster.
+constexpr std::size_t maxGroupBytes = 26 + kMaxGroups * (10 + 8 * kMaxGroupMembers);
+static_assert(maxGroupBytes + kWireHeaderBytes <= kMaxWireFrameBytes);
+static_assert(kMaxGroups <= 255 && kMaxGroupMembers <= 255);
+
+bool valid_group_snapshot(const GroupSnapshot &snapshot) {
+    if (!snapshot.viewer || !snapshot.controlGeneration || !snapshot.revision ||
+        snapshot.rosters.size() > kMaxGroups)
+        return false;
+    GroupId previous{};
+    for (const auto &roster : snapshot.rosters) {
+        if (roster.id <= previous || roster.members.size() > kMaxGroupMembers)
+            return false;
+        previous = roster.id;
+        SessionId last{};
+        bool includesViewer = false;
+        for (const auto member : roster.members) {
+            if (member <= last)
+                return false;
+            last = member;
+            includesViewer |= member == snapshot.viewer;
+        }
+        if (roster.visibility != GroupVisibility::room &&
+            !(roster.visibility == GroupVisibility::members && includesViewer))
+            return false;
+    }
+    return true;
+}
 
 } // namespace
 
@@ -105,6 +143,8 @@ std::vector<std::byte> encode_guest_join(const GuestJoinWire &msg) {
     std::vector<std::byte> out;
     put_u64(out, msg.inviteToken);
     put_str(out, msg.displayName);
+    if (msg.groups != GroupProtocol::disabled)
+        put_u8(out, static_cast<std::uint8_t>(msg.groups));
     return out;
 }
 
@@ -112,14 +152,17 @@ std::optional<GuestJoinWire> decode_guest_join(std::span<const std::byte> body) 
     Reader r{body};
     const auto tok = r.u64();
     const auto name = r.str();
-    if (!tok || !name || !r.end()) return std::nullopt;
-    return GuestJoinWire{*tok, *name};
+    const auto groups = r.group_protocol();
+    if (!tok || !name || !groups) return std::nullopt;
+    return GuestJoinWire{*tok, *name, *groups};
 }
 
 std::vector<std::byte> encode_guest_resume(const GuestResumeWire &msg) {
     std::vector<std::byte> out;
     put_u64(out, msg.session.value);
     put_u64(out, msg.resumeToken);
+    if (msg.groups != GroupProtocol::disabled)
+        put_u8(out, static_cast<std::uint8_t>(msg.groups));
     return out;
 }
 
@@ -127,8 +170,9 @@ std::optional<GuestResumeWire> decode_guest_resume(std::span<const std::byte> bo
     Reader r{body};
     const auto sid = r.u64();
     const auto tok = r.u64();
-    if (!sid || !tok || !r.end()) return std::nullopt;
-    return GuestResumeWire{SessionId{*sid}, *tok};
+    const auto groups = r.group_protocol();
+    if (!sid || !tok || !groups) return std::nullopt;
+    return GuestResumeWire{SessionId{*sid}, *tok, *groups};
 }
 
 std::vector<std::byte> encode_control_grant(const ControlGrant &grant) {
@@ -247,6 +291,63 @@ std::optional<GameSnapshotWire> decode_game_snapshot(std::span<const std::byte> 
     if (!rev || !inst || !inc || !pub || !priv || !r.end())
         return std::nullopt;
     return GameSnapshotWire{*rev, VisitId{*inst, *inc}, *pub, *priv};
+}
+
+std::vector<std::byte> encode_group_snapshot(const GroupSnapshot &snapshot) {
+    if (!valid_group_snapshot(snapshot))
+        return {};
+    std::vector<std::byte> out;
+    put_u8(out, static_cast<std::uint8_t>(GroupProtocol::v1));
+    put_u64(out, snapshot.viewer.value);
+    put_u64(out, snapshot.controlGeneration);
+    put_u64(out, snapshot.revision);
+    put_u8(out, static_cast<std::uint8_t>(snapshot.rosters.size()));
+    for (const auto &roster : snapshot.rosters) {
+        put_u64(out, roster.id.value);
+        put_u8(out, static_cast<std::uint8_t>(roster.visibility));
+        put_u8(out, static_cast<std::uint8_t>(roster.members.size()));
+        for (const auto member : roster.members)
+            put_u64(out, member.value);
+    }
+    return out;
+}
+
+GroupUpdate apply_group_snapshot(GroupSnapshot &current, std::span<const std::byte> body) {
+    if (body.size() > maxGroupBytes)
+        return GroupUpdate::invalid;
+    Reader reader{body};
+    const auto version = reader.u8();
+    const auto viewer = reader.u64();
+    const auto generation = reader.u64();
+    const auto rev = reader.u64();
+    const auto count = reader.u8();
+    if (version != static_cast<std::uint8_t>(GroupProtocol::v1) || viewer != current.viewer.value ||
+        generation != current.controlGeneration || !rev || !count || *count > kMaxGroups)
+        return GroupUpdate::invalid;
+
+    GroupSnapshot next{current.viewer, current.controlGeneration, *rev};
+    next.rosters.reserve(*count);
+    for (unsigned i = 0; i < *count; ++i) {
+        const auto id = reader.u64();
+        const auto visibility = reader.u8();
+        const auto size = reader.u8();
+        if (!id || !visibility || !size || *size > kMaxGroupMembers)
+            return GroupUpdate::invalid;
+        auto &roster = next.rosters.emplace_back(GroupId{*id}, static_cast<GroupVisibility>(*visibility));
+        roster.members.reserve(*size);
+        for (unsigned j = 0; j < *size; ++j) {
+            const auto member = reader.u64();
+            if (!member)
+                return GroupUpdate::invalid;
+            roster.members.push_back(SessionId{*member});
+        }
+    }
+    if (!reader.end() || !valid_group_snapshot(next))
+        return GroupUpdate::invalid;
+    if (next.revision <= current.revision)
+        return GroupUpdate::stale;
+    current = std::move(next);
+    return GroupUpdate::applied;
 }
 
 std::vector<std::byte> encode_actor_input(const ActorInputWire &input) {
@@ -394,6 +495,8 @@ struct SessionLoopbackServer::Impl {
         std::uint64_t bytesIn{0};
         std::uint64_t bytesOut{0};
         std::uint64_t lastSentRevision{0};
+        std::uint64_t lastGroupRevision{};
+        std::uint64_t groupFrameEnd{};
         std::uint32_t lastInputSeq{0};
         std::chrono::steady_clock::time_point admittedBy{std::chrono::steady_clock::now() + std::chrono::seconds(6)};
         unsigned handshakeAttempts{};
@@ -419,11 +522,39 @@ struct SessionLoopbackServer::Impl {
     std::uint64_t retiredIn{}, retiredOut{};
     std::set<std::uint64_t> dropNextReceiptSessions{};
 
+    void publish_groups(Peer &peer) const {
+        if (peer.closed || !peer.session || peer.bytesOut < peer.groupFrameEnd)
+            return;
+        const auto revision = scheduler.group_revision(*peer.session);
+        if (!revision || peer.lastGroupRevision == revision)
+            return;
+        const auto snapshot = scheduler.group_snapshot(*peer.session);
+        if (!snapshot)
+            return;
+        const auto body = encode_group_snapshot(*snapshot);
+        if (body.empty()) {
+            peer.close(ConnectionClose::protocol);
+            return;
+        }
+        // Allow at most one queued roster. Coalesce changes while a previous
+        // frame drains and retry the latest view after backpressure.
+        if (peer.tx.enqueue_frame(encode_wire_frame(kMsgGroupSnapshot, body))) {
+            peer.lastGroupRevision = revision;
+            peer.groupFrameEnd = peer.bytesOut + peer.tx.queued_bytes();
+        }
+    }
+
     void report(const Peer &peer, ConnectionEvent event, std::uint8_t rejection = 0) const {
         if (observe && peer.connectionNumber)
             observe({peer.connectionNumber, event, peer.closeReason, rejection,
                      peer.session ? scheduler.session_actor(*peer.session) : std::nullopt,
                      peer.tx.queued_bytes(), peer.tx.backpressure_drops()});
+    }
+
+    void reject(Peer &peer, ConnectionEvent event, std::uint8_t reason) const {
+        report(peer, event, reason);
+        const std::byte code{reason};
+        (void)peer.tx.enqueue_frame(encode_wire_frame(kMsgSessionReject, std::span(&code, 1)));
     }
 };
 
@@ -503,6 +634,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
 
     // 2. Non-blocking per-peer reads + framing.
     const auto now = std::chrono::steady_clock::now();
+    const auto groups = impl_->scheduler.groups_enabled() ? GroupProtocol::v1 : GroupProtocol::disabled;
     for (auto &p : impl_->peers) {
         if (!p.session && now >= p.admittedBy) p.close(ConnectionClose::timeout);
         if (p.closed)
@@ -551,6 +683,10 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
             }
             if (frame.type == kMsgGuestJoin && !p.session) {
                 const auto req = decode_guest_join(frame.body);
+                if (req && req->groups != groups) {
+                    impl_->reject(p, ConnectionEvent::join_rejected, kGroupProtocolMismatch);
+                    continue;
+                }
                 const auto adm = req && impl_->onAdmit ? impl_->onAdmit(req->inviteToken, req->displayName)
                                                        : AdmitOutcome{};
                 if (adm.status == AdmitStatus::admitted && adm.grant) {
@@ -563,12 +699,14 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                         (void)p.tx.enqueue_frame(encode_wire_frame(kMsgGameSnapshot, encode_game_snapshot(snap)));
                     }
                 } else {
-                    impl_->report(p, ConnectionEvent::join_rejected, static_cast<std::uint8_t>(adm.status));
-                    const std::byte code{static_cast<std::uint8_t>(adm.status)};
-                    (void)p.tx.enqueue_frame(encode_wire_frame(kMsgSessionReject, std::span<const std::byte>(&code, 1)));
+                    impl_->reject(p, ConnectionEvent::join_rejected, static_cast<std::uint8_t>(adm.status));
                 }
             } else if (frame.type == kMsgGuestResume && !p.session) {
                 const auto req = decode_guest_resume(frame.body);
+                if (req && req->groups != groups) {
+                    impl_->reject(p, ConnectionEvent::resume_rejected, kGroupProtocolMismatch);
+                    continue;
+                }
                 const auto res = req ? impl_->scheduler.resume_session(req->session, req->resumeToken)
                                      : ResumeOutcome{};
                 if (res.status == ResumeStatus::resumed && res.grant) {
@@ -588,9 +726,7 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
                         (void)p.tx.enqueue_frame(encode_wire_frame(kMsgGameSnapshot, encode_game_snapshot(snap)));
                     }
                 } else {
-                    impl_->report(p, ConnectionEvent::resume_rejected, static_cast<std::uint8_t>(res.status));
-                    const std::byte code{static_cast<std::uint8_t>(res.status)};
-                    (void)p.tx.enqueue_frame(encode_wire_frame(kMsgSessionReject, std::span<const std::byte>(&code, 1)));
+                    impl_->reject(p, ConnectionEvent::resume_rejected, static_cast<std::uint8_t>(res.status));
                 }
             } else if (frame.type == kMsgGameCommand && p.session) {
                 if (const auto env = decode_game_command(frame.body)) {
@@ -639,6 +775,12 @@ void SessionLoopbackServer::pump_and_step(const SessionScheduler::StepCallback &
             }
         }
     }
+
+    // A join or resume starts with a fresh peer cursor, so it also receives
+    // an empty baseline even if game replication is paused or unchanged.
+    if (impl_->scheduler.groups_enabled())
+        for (auto &peer : impl_->peers)
+            impl_->publish_groups(peer);
 
     // 4. Push revisioned public + owner-private snapshots when revision advances or forced (20 Hz).
     if (pushSnapshots && impl_->onSnapshot) {
@@ -708,19 +850,64 @@ struct SessionLoopbackClient::Impl {
     bool nonblocking{false};
     bool connecting{false};
     ConnectionClose closeReason{};
+    GroupProtocol groups{};
+    GroupSnapshot groupView{};
+    bool groupMismatch{};
+
+    // Bind each full view to this socket's current grant. Old-controller
+    // packets cannot restore a revoked roster even with a higher revision.
+    enum class Delivery { accept, skip, invalid };
+    Delivery receive(const WireFrame &frame) {
+        if (frame.type == kMsgSessionReject && frame.body.size() == 1) {
+            groupMismatch = frame.body.front() == std::byte{kGroupProtocolMismatch};
+        }
+        if (frame.type == kMsgControlGrant && groups != GroupProtocol::disabled) {
+            const auto grant = decode_control_grant(frame.body);
+            if (!grant || !grant->session || !grant->controlGeneration)
+                return Delivery::invalid;
+            groupView = {grant->session, grant->controlGeneration};
+        }
+        if (frame.type == kMsgGroupSnapshot) {
+            const auto update = apply_group_snapshot(groupView, frame.body);
+            if (update == GroupUpdate::invalid)
+                return Delivery::invalid;
+            if (update == GroupUpdate::stale)
+                return Delivery::skip;
+            std::erase_if(rxQueue, [](const WireFrame &pending) { return pending.type == kMsgGroupSnapshot; });
+        }
+        return Delivery::accept;
+    }
 
     void close(ConnectionClose reason, bool keepFrames = false) {
         if (sock != invalidSocket) close_socket(sock);
         sock = invalidSocket;
         rx = FrameStreamReader{kMaxPeerRxBytes};
         tx = FrameStreamWriter{kMaxPeerTxBytes};
-        if (!keepFrames) rxQueue.clear();
+        if (!keepFrames) {
+            rxQueue.clear();
+            groupMismatch = false;
+        } else {
+            std::erase_if(rxQueue, [](const WireFrame &pending) { return pending.type == kMsgGroupSnapshot; });
+        }
+        groupView = {};
         nonblocking = connecting = false;
         closeReason = reason;
     }
 };
 
-SessionLoopbackClient::SessionLoopbackClient() : impl_(new Impl{}) {}
+SessionLoopbackClient::SessionLoopbackClient() : SessionLoopbackClient(GroupProtocol::disabled) {}
+
+SessionLoopbackClient::SessionLoopbackClient(GroupProtocol groups) : impl_(new Impl{}) {
+    impl_->groups = groups;
+}
+
+const GroupSnapshot &SessionLoopbackClient::group_snapshot() const noexcept {
+    return impl_->groupView;
+}
+
+bool SessionLoopbackClient::group_protocol_mismatch() const noexcept {
+    return impl_->groupMismatch;
+}
 
 SessionLoopbackClient::~SessionLoopbackClient() {
     disconnect();
@@ -797,7 +984,7 @@ bool SessionLoopbackClient::set_nonblocking(bool enabled) {
 bool SessionLoopbackClient::enqueue_join(std::uint64_t inviteToken, std::string_view displayName) {
     if (!impl_ || impl_->sock == invalidSocket) return false;
     return impl_->tx.enqueue_frame(
-        encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName)})));
+        encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName), impl_->groups})));
 }
 
 bool SessionLoopbackClient::enqueue_connection_number(std::uint64_t number) {
@@ -810,7 +997,7 @@ bool SessionLoopbackClient::enqueue_connection_number(std::uint64_t number) {
 bool SessionLoopbackClient::enqueue_resume(SessionId session, std::uint64_t resumeToken) {
     if (!impl_ || impl_->sock == invalidSocket) return false;
     return impl_->tx.enqueue_frame(
-        encode_wire_frame(kMsgGuestResume, encode_guest_resume({session, resumeToken})));
+        encode_wire_frame(kMsgGuestResume, encode_guest_resume({session, resumeToken, impl_->groups})));
 }
 
 bool SessionLoopbackClient::enqueue_command(const GameCommandEnvelope &env) {
@@ -871,7 +1058,13 @@ void SessionLoopbackClient::pump_io() {
             return;
         }
         if (st == FrameDecodeStatus::complete) {
-            impl_->rxQueue.push_back(std::move(frame));
+            const auto delivery = impl_->receive(frame);
+            if (delivery == Impl::Delivery::invalid) {
+                impl_->close(ConnectionClose::protocol);
+                return;
+            }
+            if (delivery == Impl::Delivery::accept)
+                impl_->rxQueue.push_back(std::move(frame));
             continue;
         }
         if (!remaining)
@@ -927,7 +1120,8 @@ std::size_t SessionLoopbackClient::pending_rx_frames() const noexcept {
 
 std::optional<ControlGrant> SessionLoopbackClient::join(std::uint64_t inviteToken, std::string_view displayName,
                                                         int timeoutMs) {
-    const auto frame = encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName)}));
+    const auto frame = encode_wire_frame(kMsgGuestJoin, encode_guest_join({inviteToken, std::string(displayName),
+                                                                         impl_->groups}));
     if (impl_->sock == invalidSocket || !send_all_blocking(impl_->sock, frame))
         return std::nullopt;
     const auto reply = recv_frame(timeoutMs);
@@ -938,7 +1132,7 @@ std::optional<ControlGrant> SessionLoopbackClient::join(std::uint64_t inviteToke
 
 std::optional<ControlGrant> SessionLoopbackClient::resume(SessionId session, std::uint64_t resumeToken,
                                                           int timeoutMs) {
-    const auto frame = encode_wire_frame(kMsgGuestResume, encode_guest_resume({session, resumeToken}));
+    const auto frame = encode_wire_frame(kMsgGuestResume, encode_guest_resume({session, resumeToken, impl_->groups}));
     if (impl_->sock == invalidSocket || !send_all_blocking(impl_->sock, frame))
         return std::nullopt;
     const auto reply = recv_frame(timeoutMs);
@@ -961,19 +1155,39 @@ std::optional<WireFrame> SessionLoopbackClient::recv_frame(int timeoutMs) {
     WireFrame out;
     while (std::chrono::steady_clock::now() < deadline) {
         const auto st = impl_->rx.pop_frame(out);
-        if (st == FrameDecodeStatus::complete)
-            return out;
-        if (st == FrameDecodeStatus::protocol_error)
+        if (st == FrameDecodeStatus::complete) {
+            const auto delivery = impl_->receive(out);
+            if (delivery == Impl::Delivery::invalid) {
+                impl_->close(ConnectionClose::protocol);
+                return std::nullopt;
+            }
+            if (delivery == Impl::Delivery::accept)
+                return out;
+            continue;
+        }
+        if (st == FrameDecodeStatus::protocol_error) {
+            impl_->close(ConnectionClose::protocol);
             return std::nullopt;
+        }
         const int ready = await_socket(impl_->sock, false, 10);
-        if (ready < 0)
+        if (ready < 0) {
+            impl_->close(ConnectionClose::read);
             return std::nullopt;
+        }
         if (ready == 0)
             continue;
         std::byte buf[4096];
         const auto n = recv(impl_->sock, reinterpret_cast<char *>(buf), sizeof(buf), 0);
-        if (n <= 0 || !impl_->rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n))))
+        if (n < 0 && socket_retry())
+            continue;
+        if (n <= 0) {
+            impl_->close(n == 0 ? ConnectionClose::eof : ConnectionClose::read);
             return std::nullopt;
+        }
+        if (!impl_->rx.push_bytes(std::span<const std::byte>(buf, static_cast<std::size_t>(n)))) {
+            impl_->close(ConnectionClose::protocol);
+            return std::nullopt;
+        }
     }
     return std::nullopt;
 }

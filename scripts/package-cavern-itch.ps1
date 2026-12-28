@@ -1,5 +1,5 @@
 # Package the already-built Cavern Windows Release for itch. No upload.
-param([string]$Version='0.5.1',[ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
+param([string]$Version='0.22.0',[ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel)
 $ErrorActionPreference='Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$'){throw 'Expected a numeric game version.'}
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -18,6 +18,10 @@ if($LASTEXITCODE -ne 0 -or -not "$versionText".StartsWith("Dangerous Cavern $Ver
     throw "Build version mismatch. Expected Dangerous Cavern $Version, got $versionText"
 }
 foreach($component in @('dangerous_cavern_host.exe','dangerous_cavern_accounts.exe')){
+    $game = & (Join-Path $release $component) --game-id
+    if ($LASTEXITCODE -ne 0 -or "$game" -cne 'dangerous_cavern') {
+        throw "Wrong game identity for $component."
+    }
     $builtVersion = & (Join-Path $release $component) --version
     if($LASTEXITCODE -ne 0 -or "$builtVersion" -cne $Version){
         throw "Rebuild the matching game, host and account service for $Version before packaging."

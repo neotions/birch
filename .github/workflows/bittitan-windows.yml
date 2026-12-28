@@ -16,51 +16,20 @@ env:
 
 jobs:
   settings:
-    name: Recover public multiplayer settings
+    name: Validate the production multiplayer export
     if: github.event.deleted == false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       settings: ${{ steps.public.outputs.settings }}
     steps:
-      - &install-butler
-        name: Install Butler 15.32.0
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 --silent --show-error \
-            https://broth.itch.zone/butler/linux-amd64/15.32.0/archive/default -o butler.zip
-          echo "2335971394ef6596f95ded0833e85ee28755e13761716ef4c91d6b11f69162f5  butler.zip" | sha256sum --check
-          unzip -q butler.zip -d itch
-          chmod +x itch/butler
-          echo "$RUNNER_TEMP/itch" >> "$GITHUB_PATH"
-
-      # Never generate a fresh server identity on the runner.
-      - name: Fetch the existing Windows client unless settings were supplied
-        if: vars.BITTITAN_MULTIPLAYER_JSON == ''
-        env:
-          BUTLER_API_KEY: ${{ secrets.ITCH_API_KEY }}
-        run: |
-          : "${BUTLER_API_KEY:?Missing ITCH_API_KEY repository secret}"
-          butler fetch "$ITCH_TARGET" previous || {
-            echo "::error::Could not fetch the published client. Check the itch channel and key, or set BITTITAN_MULTIPLAYER_JSON."
-            exit 1
-          }
-
       - name: Extract only the public client configuration
         id: public
         shell: bash
         env:
           SETTINGS: ${{ vars.BITTITAN_MULTIPLAYER_JSON }}
         run: |
-          if [[ -z "$SETTINGS" ]]; then
-            file=previous/bittitan-multiplayer.json
-            if [[ ! -f "$file" || -L "$file" ]]; then
-              echo "::error::Set BITTITAN_MULTIPLAYER_JSON to the live client's public bittitan-multiplayer.json."
-              exit 1
-            fi
-            SETTINGS=$(cat "$file")
-          fi
+          : "${SETTINGS:?Set BITTITAN_MULTIPLAYER_JSON from the new production server}"
           settings=$(jq -cse '
             select(length == 1) | .[0] |
             select(keys == ["address","client_id","fingerprint"]) |
@@ -101,6 +70,7 @@ jobs:
         shell: pwsh
         env:
           SETTINGS: ${{ needs.settings.outputs.settings }}
+          BITTITAN_022_PRODUCTION_FINGERPRINT: ${{ vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
         run: |
           $release = 'build/windows-release/Release'
           $version = & "$release/bittitan_host.exe" --version
@@ -141,7 +111,16 @@ jobs:
         with:
           name: bittitan-client
           path: dist
-      - *install-butler
+      - name: Install Butler 15.32.0
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://broth.itch.zone/butler/linux-amd64/15.32.0/archive/default -o butler.zip
+          echo "2335971394ef6596f95ded0833e85ee28755e13761716ef4c91d6b11f69162f5  butler.zip" | sha256sum --check
+          unzip -q butler.zip -d itch
+          chmod +x itch/butler
+          echo "$RUNNER_TEMP/itch" >> "$GITHUB_PATH"
       - name: Verify the client ZIP and release commit
         id: verify
         working-directory: dist

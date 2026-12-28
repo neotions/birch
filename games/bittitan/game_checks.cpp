@@ -1053,6 +1053,8 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
             return birch::identity::encode_opaque_invite({"127.0.0.1", dedicated.port(), *token});
         };
         const auto invite = ticket(1, "Cloud Pilot");
+        require(dedicated.name_in_use("CLOUD pilot") && !dedicated.name_in_use("Cloud"),
+                "a pending ticket holds exactly its pilot name");
         BasinClient first(arena, invite), second(arena, ticket(2, "Finch"));
         auto advance = [&] {
             dedicated.pump();
@@ -1067,7 +1069,8 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
                     second.view.harborTime == HarborTime::night &&
                     harbor_hour(first.view.harborTime, first.view.tick()) == 22.F,
                 "dedicated night lost on join");
-        require(dedicated.online() == 2 && !dedicated.issue_ticket(1, "Duplicate") &&
+        require(dedicated.online() == 2 && dedicated.name_in_use("cloud pilot") &&
+                    dedicated.name_in_use("FINCH") && !dedicated.issue_ticket(1, "Duplicate") &&
                     !first.view.allies().empty() &&
                     first.view.allies().begin()->second.callsign == "Finch" &&
                     !second.view.allies().empty() &&
@@ -1298,7 +1301,41 @@ void check_basin(birch::Renderer &renderer, const std::filesystem::path &out) {
 }
 #endif
 #include "titan_checks.inc"
+static void check_superflat() {
+    Arena arena(Arena::Layout::superflat);
+    Game game(arena);
+    require(game.superflat() && !game.basin() && !game.gauntlet() && !game.domination() &&
+                !game.firing_range() && game.player().chassis == Chassis::pilot,
+            "Roam must start as a solo pilot");
+    const auto &mesh = arena.geometry().vertices;
+    require(!mesh.empty() && std::ranges::all_of(mesh, [](const auto &v) { return v.position.y == 0; }),
+            "Roam terrain must be level");
+    for (float x : {-650.F, 0.F, 650.F})
+        for (float z : {-650.F, 0.F, 650.F}) {
+            const auto ground = arena.physics().raycast({x, 5, z}, {0, -10, 0});
+            require(ground && std::abs(ground->fraction - .5F) < .001F,
+                    "Roam ground and collision must agree");
+        }
+    for (int tick = 0; tick < 60; ++tick)
+        game.step({});
+    const Vec3 start = game.player().feet;
+    float peak = start.y;
+    for (int tick = 0; tick < 600; ++tick) {
+        game.step({.forward = 1, .jump = tick == 10, .sprint = true});
+        peak = std::max(peak, game.player().feet.y);
+    }
+    require(peak > start.y + .5F && std::abs(game.player().feet.y - start.y) < .1F &&
+                birch::length(game.player().feet - start) > 50.F && game.defenders().empty() &&
+                game.phase() == Phase::active && game.score().started < 0,
+            "Roam traversal, jump, landing and free play");
+    game.step({.restart = true});
+    require(game.player().chassis == Chassis::pilot && game.tick() == 0,
+            "Roam restart must return to pilot spawn");
+    std::cout << "PASS solo superflat Roam collision, movement, jump, landing and restart\n";
+}
+
 bool run_game_checks() {
+    check_superflat();
     check_titan_kits();
     Arena arena;
     Tracer test({0, 0, 0}, {0, 0, -140}, {1, 1, 1, 1}, 4);

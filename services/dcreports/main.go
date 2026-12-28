@@ -44,6 +44,8 @@ packs=brook14-knockwater6|version=0\.5\.0
 birch=0\.7\.0
 packs=brook15-knockwater6|version=0\.5\.1
 birch=0\.7\.1
+packs=brook16-knockwater6|version=0\.22\.0
+birch=0\.8\.0
 packs=brook16-knockwater6)
 utc=([0-9TZ:-]{20})
 build=([0-9a-f]{1,8})

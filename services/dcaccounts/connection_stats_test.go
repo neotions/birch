@@ -3,6 +3,7 @@
 package main
 
 import (
+	"birch.local/dcaccounts/internal/matchmaking"
 	"bufio"
 	"bytes"
 	"context"
@@ -37,17 +38,20 @@ func TestTwoRoomsShareTLS(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cfg := hostConfig{profileDir: t.TempDir(), serverKey: key, discordOnly: true}
-	room, closeRoom, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, cancel, "--domination")
+	room, closeRoom, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, nil, "--domination")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeRoom()
-	eden, closeEden, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, cancel, "--featured")
+	eden, closeEden, err := startCompetitive(ctx, exe, cfg, party{key: "server"}, nil, "--featured")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeEden()
-	h := &accountHost{config: cfg, domination: room, eden: eden}
+	rooms := &matchmaking.Directory[*accountHost]{}
+	rooms.Set(matchmaking.Domination, room)
+	rooms.Set(matchmaking.Featured, eden)
+	h := &accountHost{config: cfg, rooms: rooms}
 	p := startParty(t, h)
 	settings := serverConfig{Address: p.address.String(), ClientID: defaultDiscordID, Fingerprint: rawURL.EncodeToString(p.pin[:])}
 	for _, status := range []string{"status", "domination-status", "featured-status", "eden-status"} {

@@ -20,7 +20,7 @@ the list under the pointer. Only a click or confirmation opens a mode.
 Use the same animated rectangles for drawing and hit testing. Keep gaps
 inactive and restore the selection when leaving a submenu.
 Use rounded black cards with charcoal selection and a white focus mark
-on Play, the queue and Private Match. Keep color in the map artwork.
+on Play and the queue. Keep color in the map artwork.
 
 On Play, the Discord symbol sits beside **Sign in with Discord**. After
 sign-in the same button shows the symbol, a circular Discord picture and
@@ -31,11 +31,21 @@ Domination opens the queue with one toggle per map in the public rotation.
 Keep at least one map selected.
 Until the service can honor a subset, require an explicit return to all
 maps before joining. The featured tile joins its fixed room directly.
-If sign-in is required, remember the room
-until sign-in completes or the player cancels. Private Match shows only
-invite, hosting and pilot name controls. The solo pause menu retains both
-public and private choices.
-Level shows account progress or sign-in for a guest. In Classes, scroll
+Check availability and capacity before sending a guest to Discord. Remember
+the selected room while signing in. Restore returning pilots directly.
+Only a new pilot needs a name after Discord verification. Keep a rejected
+draft editable. Cancel returns to the previous selection.
+
+Roam launches offline on a flat field. Preserve the pilot movement controls,
+pause and exit confirmation. Private hosting, invite handling and Play vs AI
+are absent from the release menu.
+
+Level offers pilot renaming and sign-out, or sign-in for a guest. Keep
+renaming a pilot separate from renaming a class. Present guest imports and
+class conflicts only when the player opens Classes or Level. A background
+restore must never take over a menu or interrupt play.
+
+In Classes, scroll
 through five saved kits or hover over the list to preview equipment.
 Select an item to open its section in Edit class. The Hero tile opens all
 six abilities and their cooldowns. Attachment slots stay inactive. In a
@@ -77,12 +87,10 @@ right. Use this arrangement for equipment comparisons.
 
 | Screen | Left column | Right column |
 | --- | --- | --- |
-| Map selection | Map choices, terrain, landmarks, Back and launch | Edge-to-edge in-game view |
+| Domination queue | Map filters and Back | Server status, selected count and queue action |
 | Pause | Actions available in this session | Current map or activity, session state and the consequence of the focused action |
-| Multiplayer | Join, host, local play and profile actions | Server availability, capacity, pilot name or address as appropriate |
-| Private hosting | Domination maps and Heavenfall | Full-height map preview |
 | Settings and bindings | Categories | Controls, current values, conflicts and reset actions |
-| Level | Account actions and Back | Player level, lifetime XP, progress and AI allowance |
+| Level | Rename pilot, Sign out and Back | Pilot name, player level, lifetime XP and progress |
 | Classes | Five presets, Rename and Back | Kit summary and weapon levels |
 | Loadout | Equipment slots and equipped items | Item preview, comparisons and when changes take effect |
 
@@ -146,7 +154,7 @@ clear of extra labels and menu instructions.
   frozen. In multiplayer make it clear that the match continues.
 - **Leave.** Ask before ending a run or disconnecting, including during
   countdowns, results and map rotation. Start on Stay. Esc or B dismisses
-  the question and preserves focus. Warn hosts that everyone will disconnect.
+  the question and preserves focus.
   Keep sign-in and initial loading cancellable in one step.
 - **Controller.** Use the existing D-pad, south-button confirm and
   east-button cancel translations. Show the active input's prompts.
@@ -158,34 +166,20 @@ clear of extra labels and menu instructions.
 
 ## Applied examples
 
-### Select map
+### Queue for Domination
 
-![Fissure selected in Play vs AI with a view of Crosshead, terrain, landmarks and launch button.](../../docs/images/bittitan-ui/map-picker.png)
-
-Fill the right side with an actual [map capture](round_view.hpp). Keep the header,
-facts and action outside the image so snow, sky and night scenes can all
-use the same text colours. A short route description should help players
-distinguish the maps. Use the same map name for preview, loading and lobby.
-Match the preview to the starting light. Stack day above night for Cycle
-and Downtown above New Eden for Random.
-
-**Random** draws from Downtown and New Eden. Cinder Basin and Fissure are
-manual opening choices. Heavenfall has its own 8v8 Team Deathmatch entry.
-Keep these choices aligned with [the actual playlist](domination.hpp).
-
-The [map picker](menu_pages.cpp) uses a solid left column between 33% and
-43% of the drawable width. Keep the main landmark near the middle of each
-capture so it survives centre cropping. The right side has no controls or
-overlays. Keep Back and the launch button together at the bottom left.
-Use the same MapPickerLayout for drawing and input.
+Use the [public rotation](domination.hpp) for the displayed map order.
+Pair each map with its [in-game capture](round_view.hpp). Keep the toggle
+inside the same hit target as the preview. The gap between previews is
+inactive. The primary button offers to select all maps when any are excluded.
+Show the selected room's status and keep an unavailable room from starting sign-in.
 
 ### In a match
 
 ![Domination menu open in a live Fissure match with team scores and the current deployment.](../../docs/images/bittitan-ui/match-pause.png)
 
 Keep Resume first and Quit last. Show the current map, scores and deployment
-while the player browses. Mark their team in text. Make leaving a match
-distinct from ending it for everyone. Esc resumes play from this screen.
+while the player browses. Mark their team in text. Esc resumes play from this screen.
 
 ## Implementation notes
 
@@ -210,6 +204,7 @@ Windows client.
 ```powershell
 & build/windows-release/Release/bittitan.exe --menu-check-small artifacts/ui-small
 & build/windows-release/Release/bittitan.exe --menu-check artifacts/ui-standard
+& build/windows-release/Release/bittitan.exe --playtest artifacts/ui-controls
 & build/windows-release/Release/bittitan.exe --domination-controls-check artifacts/ui-lobby
 & build/windows-release/Release/bittitan.exe --fissure-views artifacts/ui-match
 ```
@@ -219,7 +214,7 @@ cancel and return, the longest feedback message and the brightest map.
 Confirm the selected action reaches the requested session. Record physical
 controller testing separately from replayed button translations.
 
-Settings, loadout and map selection come from the native 1280 × 720 replay.
+Settings and loadout come from the native 1280 × 720 replay.
 The match example comes from a 1920 × 1080 local host and client run. See
 [Settings drawing](../../app/world_menu.hpp), [Pilot loadout](loadout.cpp)
 and [menu input](pause.hpp) when updating this guide.

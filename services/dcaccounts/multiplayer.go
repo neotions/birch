@@ -29,16 +29,66 @@ func serverPaths() (string, string, error) {
 	return dir, filepath.Join(filepath.Dir(exe), publicSettings), nil
 }
 
-func serverStatus(ctx context.Context, client string, room string) string {
+func statusCommand(ctx context.Context, args []string) (string, bool) {
+	room := args[0]
+	args = args[1:]
+	client := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		client, args = args[0], args[1:]
+		if client != gameVersion {
+			return "HELPER " + gameVersion, false
+		}
+	}
 	dir, path, err := serverPaths()
 	if err != nil {
-		return "OFFLINE"
+		return "OFFLINE", false
+	}
+	flags := flag.NewFlagSet(room, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	local := flags.Bool("local", false, "probe the gateway on loopback")
+	flags.StringVar(&path, "config", path, "public settings")
+	if flags.Parse(args) != nil || flags.NArg() != 0 {
+		return "OFFLINE", false
 	}
 	cfg, err := loadServerConfig(path)
 	if err != nil {
-		return "OFFLINE"
+		return "OFFLINE", false
 	}
-	return queryStatusFor(ctx, cfg, dir, client, room)
+	if *local {
+		// A pod need not resolve the advertised name or have a public route.
+		// Keep the configured port, Discord application and TLS fingerprint.
+		cfg.Address = netip.AddrPortFrom(netip.MustParseAddr(loopback), cfg.port()).String()
+		client = gameVersion
+	}
+	if room == "gateway-status" {
+		return queryGateway(ctx, cfg, dir)
+	}
+	result := queryStatusFor(ctx, cfg, dir, client, room)
+	return result, strings.HasPrefix(result, "ONLINE ")
+}
+
+func queryGateway(ctx context.Context, cfg serverConfig, dir string) (string, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	addr, err := cfg.resolve(ctx, dir)
+	if err != nil {
+		return "OFFLINE", false
+	}
+	conn, err := (party{address: addr, pin: cfg.pin()}).dial(ctx)
+	if err != nil {
+		return "OFFLINE", false
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	if _, err = io.WriteString(conn, "GATEWAY STATUS\n"); err != nil {
+		return "OFFLINE", false
+	}
+	reply, err := readLine(bufio.NewReaderSize(conn, maxLine))
+	if err != nil || reply != "READY "+gameExecutable+" "+gameVersion {
+		return "OFFLINE", false
+	}
+	return reply, true
 }
 
 func queryStatus(ctx context.Context, cfg serverConfig, dir string) string {

@@ -1,5 +1,10 @@
 # Birch 0.8.0 and the unified 0.22.0 release
 
+This is the approved plan and its starting assumptions. See the
+[integration record](RELEASE_0_8_0.md) for implemented behavior and
+the [operator walkthrough](../replicas/bit-titan/RELEASE_0_22.md)
+for the handoff. The operator controls Kubernetes and production.
+
 **One release on `main`.** All participating agents' changes belong to
 one coordinated update. Birch, Demo and Fabric target **0.8.0**. Bit Titans
 and Dangerous Cavern target **0.22.0** across their clients, native servers

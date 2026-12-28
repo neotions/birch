@@ -4627,7 +4627,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
                                .shadows = .95F,
                                .bloom = .17F};
         works_lights(camera, scene, translucent, game.tick());
-    } else if (game.firing_range()) {
+    } else if (game.firing_range() || game.superflat()) {
         camera.atmosphere = birch::sample_atmosphere(
             game.cycleDay ? std::fmod(13.5F + game.tick() / 2100.F, 24.F) : 13.5F,
             1.F, {.64F, 2.4F, 1.F});
@@ -5101,7 +5101,7 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
              birch::ShadowCasterRange actorCasters) {
     // Camera roll keeps the city in its culled static layer during wall runs.
     renderer.set_terrain_layer(game.mission().layout() == Arena::Layout::title ? 7
-                               : game.mission().olympus()                       ? 8
+                               : game.mission().olympus() || game.superflat()   ? 8
                                : game.basin()                                  ? 5
                                : game.firing_range()                           ? 6
                                : game.gauntlet() ? (reverseTerrain ? 4 : 3)
@@ -5109,8 +5109,8 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
     if (camera.graphics.shadows > 0.F)
         camera.shadowCasters = {&actorCasters, 1};
     renderer.draw(camera, scene, ui, alpha.vertices, {}, foreground.vertices);
-    if (game.basin() || game.mission().olympus() || game.firing_range() || game.gauntlet() ||
-        reverseTerrain)
+    if (game.basin() || game.mission().olympus() || game.superflat() || game.firing_range() ||
+        game.gauntlet() || reverseTerrain)
         renderer.set_terrain_layer(0);
 }
 #include "round_view.inc"

@@ -96,11 +96,11 @@ void load_materials(birch::Renderer &renderer, const std::filesystem::path &asse
 }
 void upload_arena(birch::Renderer &renderer, const Arena &arena,
                   const std::function<void(size_t)> &progress) {
-    if (arena.basin() || arena.olympus()) {
+    if (arena.basin() || arena.olympus() || arena.superflat()) {
         // Harbor and Downtown alternate in the single city column. Stage the
         // whole replacement before releasing the previously published mesh.
         const auto previousLayer = renderer.terrain_layer();
-        renderer.set_terrain_layer(arena.olympus() ? 8 : 5);
+        renderer.set_terrain_layer(arena.olympus() || arena.superflat() ? 8 : 5);
         const auto vertices = std::span(arena.geometry().vertices);
         const bool replace = renderer.triangles() != 0;
         bool staged = false;
@@ -1126,11 +1126,8 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
             game.harborTime = HarborTime::night;
         }
         views.render(game, name, false, view);
-        if (layout == Layout::eden) {
-            game.harborTime = HarborTime::night;
-            views.render(game, "map-eden-night", false, view);
-        }
     };
+    shot(Layout::superflat, "map-roam", {-16, 7, 12}, {38, 1, -29}, 67);
     shot(Layout::heavenfall, "map-heavenfall", {-18, 14, -14}, {-5, 12, 10}, 75);
     shot(Layout::olympus, "map-olympus", {172, 1097, -138}, {92, 1075, -44}, 68);
     shot(Layout::fissure, "map-fissure", {42, 110, 296}, {0, 105, -35}, 59);

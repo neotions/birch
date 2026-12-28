@@ -352,6 +352,23 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(client.ready() && view.match().local == 1, "Domination connection");
     const auto &seat = view.match().roster[1];
     check(!seat.ready && !view.match().live(), "admission bypassed the loadout");
+    // Releasing a held movement key during the lobby must reach the input latch.
+    keys.key(SDL_SCANCODE_W, true, view, sound);
+    SDL_Event released{};
+    released.type = SDL_EVENT_KEY_UP;
+    released.key.scancode = SDL_SCANCODE_W;
+    check(SDL_PushEvent(&released), "queue lobby release");
+    events(keys, view, sound, renderer, prefs);
+    check(!keys.consume().forward && !keys.paused(), "lobby swallowed movement release");
+    keys.key(SDL_SCANCODE_D, true, view, sound);
+    SDL_Event lost{};
+    lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    check(SDL_PushEvent(&lost), "queue lobby focus loss");
+    events(keys, view, sound, renderer, prefs);
+    check(keys.menu.page == Screen::pause && !keys.consume().right,
+          "lobby focus loss did not reset held input");
+    press(SDL_SCANCODE_ESCAPE);
+    check(!keys.paused(), "lobby focus recovery did not return to the round panel");
     using Request = PauseMenu::Request;
     press(SDL_SCANCODE_ESCAPE);
     check(keys.paused() && keys.menu.confirming_exit() && keys.menu.request == Request::none,

@@ -3,10 +3,14 @@
 package main
 
 import (
+	"birch.local/dcaccounts/internal/accounts"
+	"birch.local/dcaccounts/internal/gateway"
+	"birch.local/dcaccounts/internal/matchmaking"
 	"bufio"
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +27,7 @@ func TestProfileWithoutRoomAdmission(t *testing.T) {
 		return discordReply(200, fmt.Sprintf(`{"id":"%s","username":"discord_name","avatar":"%s"}`, discordTestUser, hash)), nil
 	})}
 	full := true
-	room := &accountHost{identities: s, config: hostConfig{serverKey: []byte{1}, discordOnly: true, discord: provider},
+	room := &accountHost{config: hostConfig{serverKey: []byte{1}, discordOnly: true, discord: provider},
 		party: party{key: "server"}, online: func() int32 {
 			if full {
 				return dominationLimit
@@ -36,7 +40,8 @@ func TestProfileWithoutRoomAdmission(t *testing.T) {
 			}
 			return "abc", nil
 		}}
-	h := &accountHost{domination: room}
+	rooms := &matchmaking.Directory[*accountHost]{}
+	h := &accountHost{config: room.config, party: room.party, rooms: rooms, users: accounts.New(s, rooms.NameInUse)}
 	exchange := func(line string) string {
 		t.Helper()
 		client, server := net.Pipe()
@@ -44,7 +49,7 @@ func TestProfileWithoutRoomAdmission(t *testing.T) {
 		client.SetDeadline(time.Now().Add(5 * time.Second))
 		done := make(chan struct{})
 		go func() { defer close(done); defer server.Close(); h.handle(t.Context(), server) }()
-		fmt.Fprintln(client, "DOM", line)
+		fmt.Fprintln(client, line)
 		reader := bufio.NewReader(client)
 		resp, err := readLine(reader)
 		if strings.HasPrefix(resp, "AUTH ") {
@@ -62,20 +67,28 @@ func TestProfileWithoutRoomAdmission(t *testing.T) {
 		}
 		return resp
 	}
-	token, ok := strings.CutPrefix(exchange("login@"+gameVersion+" server Flight_1"), "SESSION ")
-	if !ok || len(token) != 43 {
+	credentials, ok := strings.CutPrefix(exchange("USER login@"+gameVersion+" server"), "SESSION ")
+	token, expected, _ := strings.Cut(credentials, " ")
+	if !ok || len(token) != 43 || id != expected {
 		t.Fatal("missing profile session")
 	}
-	state := exchange("PROFILE " + token + " GET")
+	state := exchange("USER PROFILE " + token + " GET")
 	if !strings.HasPrefix(state, "STATE "+id+" Flight_1 ") || strings.Contains(state, discordTestUser) ||
 		strings.Contains(state, hash) || strings.Contains(state, "discord_name") {
 		t.Fatal("wrong profile")
 	}
-	if exchange("resume@"+gameVersion+" server "+token) != "FULL" {
+	if exchange("DOM resume@"+gameVersion+" server "+credentials) != "UNAVAILABLE" {
+		t.Fatal("admitted without room")
+	}
+	rooms.Set(matchmaking.Domination, room)
+	if exchange("DOM resume@"+gameVersion+" server "+credentials) != "FULL" {
 		t.Fatal("full room admitted player")
 	}
 	full = false
-	if !strings.HasPrefix(exchange("resume@"+gameVersion+" server "+token), "TICKET ") {
+	if exchange("DOM resume@"+gameVersion+" server "+token+" 99") != "CHANGED" {
+		t.Fatal("admitted a different account")
+	}
+	if !strings.HasPrefix(exchange("DOM resume@"+gameVersion+" server "+credentials), "TICKET ") {
 		t.Fatal("resume failed")
 	}
 }
@@ -83,7 +96,7 @@ func TestProfileWithoutRoomAdmission(t *testing.T) {
 func testCareer(t *testing.T) (*identityStore, string) {
 	t.Helper()
 	s := testRegistry(t, t.TempDir()).(*identityStore)
-	id, _, err := s.resolve(t.Context(), discordTestUser, "Flight_1")
+	id, _, err := accounts.New(s, nil).Confirm(t.Context(), discordTestUser, "Flight_1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +106,7 @@ func TestCareerMilestones(t *testing.T) {
 	s, id := testCareer(t)
 	for i := 1; i <= 10; i++ {
 		for range 2 {
-			if err := s.official("host", fmt.Sprintf("%s 1 %d 0 1", id, i)); err != nil {
+			if err := accounts.New(s, nil).Official("host", fmt.Sprintf("%s 1 %d 0 1", id, i)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -103,14 +116,14 @@ func TestCareerMilestones(t *testing.T) {
 		t.Fatal(c, err)
 	}
 	for _, kind := range []int{1, 2, 1, 2} {
-		if err = c.award(5, kind, false); err != nil {
+		if err = c.Award(5, kind, false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if c.Counts[5] != 2 || c.Guns[5] != 700*4 || c.XP != (3400+700+2400)*4 {
 		t.Fatal(c)
 	}
-	if c.award(15, 1, true) == nil || c.award(0, -1, true) == nil {
+	if c.Award(15, 1, true) == nil || c.Award(0, -1, true) == nil {
 		t.Fatal("invalid reward")
 	}
 }
@@ -122,11 +135,11 @@ func TestCareerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := registry.(*identityStore)
-	id, _, err := s.resolve(t.Context(), discordTestUser, "Pilot_1")
+	id, _, err := accounts.New(s, nil).Confirm(t.Context(), discordTestUser, "Pilot_1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.official("host", id+" 1 1 0 1"); err != nil {
+	if err = accounts.New(s, nil).Official("host", id+" 1 1 0 1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.db.Exec("INSERT INTO pending_official VALUES(?, 'host/1/1',0,1),(?, 'host/1/2',1,1)", id, id); err != nil {
@@ -162,47 +175,47 @@ func TestCareerCapAcrossDevices(t *testing.T) {
 	}
 	wg.Wait()
 	c, err := s.change(id, now, nil)
-	if err != nil || c.Used != dailyLimit || c.XP != dailyLimit || c.Guns[0] != dailyLimit || c.Counts[0] != 0 || c.Ranked != 0 {
+	if err != nil || c.Used != accounts.DailyLimit || c.XP != accounts.DailyLimit || c.Guns[0] != accounts.DailyLimit || c.Counts[0] != 0 || c.Ranked != 0 {
 		t.Fatal(c, err)
 	}
 	c, err = s.reward(id, "0", 0, 1, "round", now.Add(time.Second))
-	if err != nil || c.Used != 0 || c.XP != dailyLimit {
+	if err != nil || c.Used != 0 || c.XP != accounts.DailyLimit {
 		t.Fatal(c, err)
 	}
 	c, err = s.reward(id, "new", 5, 2, "round", now.Add(time.Second))
 	if err != nil || c.Used != 250 || c.Guns[5] != 250 {
 		t.Fatal(c, err)
 	}
-	c.Used = dailyLimit - 40
-	if c.award(1, 1, true) != nil || c.Guns[1] != 40 || c.Used != dailyLimit {
+	c.Used = accounts.DailyLimit - 40
+	if c.Award(1, 1, true) != nil || c.Guns[1] != 40 || c.Used != accounts.DailyLimit {
 		t.Fatal(c)
 	}
 }
 func TestCareerSessionAndClasses(t *testing.T) {
 	s, id := testCareer(t)
-	token, err := s.issueSession(id)
+	token, err := s.IssueSession(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.profile("bad", "GET") != "SIGNEDOUT" {
+	if gateway.Profile(t.Context(), accounts.New(s, nil), "bad", "GET") != "SIGNEDOUT" {
 		t.Fatal("unverified session")
 	}
-	if got := s.profile(token, "SAVE 2 0 15 Scout"); !strings.Contains(got, " 1 15 Scout|") {
+	if got := gateway.Profile(t.Context(), accounts.New(s, nil), token, "SAVE 2 0 15 Scout"); !strings.Contains(got, " 1 15 Scout|") {
 		t.Fatal(got)
 	}
-	if got := s.profile(token, "SAVE 2 0 25 Conflict"); !strings.Contains(got, " 1 15 Scout|") {
+	if got := gateway.Profile(t.Context(), accounts.New(s, nil), token, "SAVE 2 0 25 Conflict"); !strings.Contains(got, " 1 15 Scout|") {
 		t.Fatal(got)
 	}
-	if s.profile(token, "SAVE 2 1 4000 Invalid") != "ERROR" {
+	if gateway.Profile(t.Context(), accounts.New(s, nil), token, "SAVE 2 1 4000 Invalid") != "ERROR" {
 		t.Fatal("invalid kit")
 	}
-	if got := s.profile(token, "SAVE 2 1 3829 Sticky"); !strings.Contains(got, " 2 3829 Sticky|") {
+	if got := gateway.Profile(t.Context(), accounts.New(s, nil), token, "SAVE 2 1 3829 Sticky"); !strings.Contains(got, " 2 3829 Sticky|") {
 		t.Fatal(got)
 	}
-	if got := s.profile(token, "GET"); !strings.Contains(got, " 2 3829 Sticky|") {
+	if got := gateway.Profile(t.Context(), accounts.New(s, nil), token, "GET"); !strings.Contains(got, " 2 3829 Sticky|") {
 		t.Fatal("lost Dexter sticky class", got)
 	}
-	if s.profile(token, "LOGOUT") != "SIGNEDOUT" || s.profile(token, "GET") != "SIGNEDOUT" {
+	if gateway.Profile(t.Context(), accounts.New(s, nil), token, "LOGOUT") != "SIGNEDOUT" || gateway.Profile(t.Context(), accounts.New(s, nil), token, "GET") != "SIGNEDOUT" {
 		t.Fatal("revocation")
 	}
 }
@@ -220,8 +233,8 @@ func TestHeroKits(t *testing.T) {
 		}
 	}
 	for kit := -1; kit <= 3840; kit++ {
-		if validKit(kit) != valid[kit] {
-			t.Fatalf("kit %d accepted=%v", kit, validKit(kit))
+		if accounts.ValidKit(kit) != valid[kit] {
+			t.Fatalf("kit %d accepted=%v", kit, accounts.ValidKit(kit))
 		}
 	}
 }
@@ -237,14 +250,76 @@ func TestHeroServerIsolation(t *testing.T) {
 		t.Fatal("reused account ID inherited a former installation's classes")
 	}
 	s, id := testCareer(t)
-	token, err := s.issueSession(id)
+	token, err := s.IssueSession(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.profile(token, "SAVE 2 0 2405 Jammer"); !strings.Contains(got, " 1 2405 Jammer|") {
+	if got := gateway.Profile(t.Context(), accounts.New(s, nil), token, "SAVE 2 0 2405 Jammer"); !strings.Contains(got, " 1 2405 Jammer|") {
 		t.Fatal(got)
 	}
-	if got := s.profile(token, "SAVE 2 0 5 Stale"); !strings.Contains(got, " 1 2405 Jammer|") {
+	if got := gateway.Profile(t.Context(), accounts.New(s, nil), token, "SAVE 2 0 5 Stale"); !strings.Contains(got, " 1 2405 Jammer|") {
 		t.Fatal("stale device overwrote hero")
 	}
+}
+
+// Synthetic contention, not a capacity claim. Use the same single writer
+// and account operations as the two live native room readers.
+func TestConcurrentCareerOperations(t *testing.T) {
+	s, id := testCareer(t)
+	users := accounts.New(s, nil)
+	const batches = 20
+	var work sync.WaitGroup
+	start := make(chan struct{})
+	durations := make(chan time.Duration, batches*5)
+	before := s.db.Stats()
+	began := time.Now()
+	run := func(operation func(int) error) {
+		work.Add(1)
+		go func() {
+			defer work.Done()
+			<-start
+			for i := range batches {
+				at := time.Now()
+				if err := operation(i); err != nil {
+					t.Error(err)
+				}
+				durations <- time.Since(at)
+			}
+		}()
+	}
+	run(func(i int) error {
+		_, err := users.IssueSession(id)
+		return err
+	})
+	run(func(i int) error { return users.Rename(t.Context(), id, fmt.Sprintf("Pilot_%d", i)) })
+	run(func(i int) error {
+		saved, e := users.SaveClass(id, 1, accounts.Class{Name: "Scout", Revision: i, Kit: 3829})
+		if e == nil && saved.Slots[1].Revision != i+1 {
+			return errProtocol
+		}
+		return e
+	})
+	for _, room := range []string{"dom", "eden"} {
+		run(func(i int) error { return users.Official(room, fmt.Sprintf("%s 1 %d 0 0", id, i+1)) })
+	}
+	close(start)
+	work.Wait()
+	elapsed := time.Since(began)
+	close(durations)
+	after := s.db.Stats()
+	var times []time.Duration
+	for d := range durations {
+		times = append(times, d)
+	}
+	slices.Sort(times)
+	var outstanding int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM pending_official").Scan(&outstanding); err != nil || outstanding != 0 {
+		t.Fatal("pending rewards", err, outstanding)
+	}
+	c, err := users.ReadCareer(id)
+	if err != nil || c.Slots[1].Revision != batches || c.XP != 2*batches*200*4 {
+		t.Fatal("lost change", err)
+	}
+	t.Logf("synthetic writes=%d clients=5 elapsed=%v ops/s=%.1f p95=%v p99=%v connection waits=%d total wait=%v remaining awards=%d",
+		len(times), elapsed, float64(len(times))/elapsed.Seconds(), times[94], times[98], after.WaitCount-before.WaitCount, after.WaitDuration-before.WaitDuration, outstanding)
 }

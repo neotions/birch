@@ -12,7 +12,6 @@
 #include "sound.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -52,7 +51,6 @@ int main(int argc, char **argv) {
                       << (discord.configured() ? "discord+guest" : "guest") << "\n";
             return 0;
         }
-        std::string invite;
 #if defined(_WIN32) || defined(__linux__)
         if (argc == 2 && option == "--heavenfall-check") {
             check_heavenfall();
@@ -62,25 +60,6 @@ int main(int argc, char **argv) {
             check_fissure();
             return 0;
         }
-        if (argc >= 3 && option == "--coop-host") {
-            std::uint16_t port{};
-            std::string_view number = argv[2];
-            const auto end = number.data() + number.size();
-            auto [ptr, ec] = std::from_chars(number.data(), end, port);
-            if (ec != std::errc{} || ptr != end)
-                return 2;
-            if (argc > 4)
-                return 2;
-            const std::string_view address = argc == 4 ? argv[3] : "127.0.0.1";
-            BasinHost host(address, port, HarborTime::day, true);
-            std::cout << "Domination invite=" << host.invite() << std::endl;
-            host.run({});
-            return 0;
-        }
-        if (argc == 3 && option == "--coop-join")
-            invite = argv[2];
-#endif
-#if defined(_WIN32) || defined(__linux__)
         const bool basinFilm = argc == 3 && option == "--record-basin";
 #else
         const bool basinFilm = false;
@@ -100,13 +79,12 @@ int main(int argc, char **argv) {
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
-        if (argc != 1 && !capture && !check && !olympusDemo && invite.empty()) {
+        if (argc != 1 && !capture && !check && !olympusDemo) {
             std::cerr
                 << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | "
                    "--playtest-small DIR | --domination-controls-check [DIR] | "
                    "--menu-check DIR | --menu-check-small DIR | --capture "
                    "DIR | --sweep DIR | "
-                   "--coop-host PORT [IPv4] | --coop-join INVITE | "
                    "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
                    "| --fissure-check | --fissure-views DIR | --heavenfall-check | "
                    "--heavenfall-views DIR | --map-backdrops DIR | "
@@ -175,7 +153,8 @@ int main(int argc, char **argv) {
             for (const auto &view : mapViews) {
                 if (renderer.set_backdrop(++slot, assets / view.image))
                     continue;
-                if (domViews || controlsCheck || menus || option == "--fissure-views")
+                if (domViews || controlsCheck || menus || option == "--heavenfall-views" ||
+                    option == "--fissure-views")
                     throw std::runtime_error("Missing map view: " + std::string(view.image));
                 std::cerr << "Could not load " << view.image << '\n';
             }
@@ -249,7 +228,7 @@ int main(int argc, char **argv) {
             CourseRecord highScore(database.empty()
                                        ? database
                                        : database.parent_path() / "course-kilnworks-01.sqlite");
-            play(renderer, arena, assets, prefs, highScore, invite, olympusDemo);
+            play(renderer, arena, assets, prefs, highScore, olympusDemo);
         }
         return 0;
     } catch (const std::exception &error) {

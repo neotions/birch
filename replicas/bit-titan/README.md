@@ -1,4 +1,10 @@
-# Bit Titan 0.21.0 on a single K3s node
+# Bit Titans on a single K3s node
+
+Use the [0.22.0 operator walkthrough](RELEASE_0_22.md) for the new
+`bit-titans` account, private rehearsal, fresh production state and public
+gateway. Apply only the named resources for the chosen environment.
+
+## Historical 0.21.0 lab
 
 **[Deploy from an SSH session on patelserver](DEPLOY.md)** covers the existing City Roam host, the 0.21.0 baseline and the later 0.21.1 update test.
 

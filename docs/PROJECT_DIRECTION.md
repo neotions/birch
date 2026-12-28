@@ -23,6 +23,7 @@ The work on `main` is one unified update. **Birch 0.8.0** goes with
 **Bit Titans and Dangerous Cavern 0.22.0** across clients, native servers
 and Go helpers. The [shared release plan](RELEASE_0_8_0_PLAN.md) covers
 all contributors, packaging, verification and the guided K3s rollout.
+See the [Windows candidate and remaining launch checks](RELEASE_0_8_0.md).
 
 The [0.7.0 Windows candidate](RELEASE_0_7_0.md) adds Rainwatch Bend to Birch Demo,
 optional graphics profiles, Dangerous Cavern 0.4.9 and BitTitan 0.7.2. See the

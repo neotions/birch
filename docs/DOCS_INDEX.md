@@ -5,7 +5,7 @@
 | Need | Canonical entry |
 | --- | --- |
 | Brief project summary, principles, priorities | [Project direction](PROJECT_DIRECTION.md) |
-| Planned update on `main` | [Birch 0.8.0 and the unified 0.22.0 release](RELEASE_0_8_0_PLAN.md) |
+| Unified update on `main` | [Birch 0.8.0 and the 0.22.0 games](RELEASE_0_8_0.md) · [Plan](RELEASE_0_8_0_PLAN.md) · [Operator walkthrough](../replicas/bit-titan/RELEASE_0_22.md) |
 | Engineering philosophy, coding and evidence standards | [Engineering standards](ENGINEERING_STANDARDS.md) |
 | Worked code reviews and a reusable audit prompt | [Birch SWE Bible](BIRCH_SWE_BIBLE.md) and [Find and remove AI slop](FIND_AND_REMOVE_AI_SLOP.md) |
 | What owns world data, entities, logic and rendering | [Architecture](ARCHITECTURE.md) |

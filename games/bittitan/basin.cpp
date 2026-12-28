@@ -639,6 +639,25 @@ std::uint64_t BasinHost::seat_for(std::uint64_t actor) const {
     return it == sessions_.end() ? 0 : it->second.seat;
 }
 
+bool BasinHost::name_in_use(std::string_view name) const {
+    // The ticket and its admitted session are exchanged on this same host tick.
+    // Include disconnected players until the scheduler ends their resume window.
+    const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : int(c); };
+    const auto matches = [&](const Pilot &pilot) {
+        return std::ranges::equal(pilot.name, name, std::ranges::equal_to{}, fold, fold);
+    };
+    for (const auto &[token, ticket] : pending_)
+        if (scheduler_.host_tick() <= ticket.expiry && matches(ticket.pilot))
+            return true;
+    for (const auto &[actor, session] : sessions_)
+        if (matches(session.pilot)) {
+            const auto life = scheduler_.session_lifecycle(session.id);
+            if (life && *life != SessionLifecycle::detached)
+                return true;
+        }
+    return false;
+}
+
 std::optional<std::uint64_t> BasinHost::issue_ticket(std::uint64_t account, std::string_view name) {
     if (!invite_.empty() || !account || !birch::identity::valid_player_name(name) ||
         pending_.size() + sessions_.size() >=

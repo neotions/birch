@@ -50,6 +50,7 @@ struct BasinAccounts {
     }
     static constexpr auto alternateStatus = L"domination-status";
     static constexpr auto alternateRoom = "domination";
+    static constexpr auto gameId = L"bittitan";
     static constexpr auto helper = L"bittitan_accounts.exe";
     static constexpr auto version = BITTITAN_VERSION;
 };
@@ -78,8 +79,7 @@ struct FeaturedAccounts : BasinAccounts {
 } // namespace
 
 void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
-          stock::PreferencesStore &prefs, CourseRecord &record, std::string invite,
-          bool olympusDemo) {
+          stock::PreferencesStore &prefs, CourseRecord &record, bool olympusDemo) {
     std::unique_ptr<Arena> courseArena;
     Game solo(arena);
     solo.load_best(record.best());
@@ -104,8 +104,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     sound.step(solo, true);
     using Request = PauseMenu::Request;
     auto &menu = controls.menu;
-    std::unique_ptr<Arena> olympusArena;
-    std::unique_ptr<Game> olympusGame;
+    std::unique_ptr<Arena> standaloneArena;
+    std::unique_ptr<Game> standaloneGame;
     std::filesystem::path classPath;
     if (auto *dir = SDL_GetPrefPath("Birch", "BitTitan")) {
         classPath = birch::path_from_utf8(dir) / "classes.sqlite";
@@ -113,7 +113,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     }
     ClassDatabase classDb(classPath);
     menu.presets.db = classDb.db;
-    if (!menu.presets.restore())
+    // A previous installation may have used the same numeric account ID.
+    // The helper checks its saved credential and fingerprint before offline restore.
+    if (!menu.presets.select_owner("guest"))
         menu.feedback("Class storage unavailable");
     menu.startOlympus = olympusDemo;
     std::unique_ptr<Arena> rangeArena;
@@ -121,16 +123,14 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     bool inRange{};
 #if defined(_WIN32) || defined(__linux__)
     std::unique_ptr<Arena> basin;
-    std::unique_ptr<BasinHost> host;
-    std::string_view destination;
-    std::jthread worker;
+    std::string destination;
 #ifdef _WIN32
     birch::identity::AccountJoin<BasinAccounts> account;
-    ProfileClient<BasinAccounts> profile(classDb.db);
+    birch::identity::AccountProcess<BasinAccounts> profileProcess;
+    ProfileClient profile(profileProcess);
     birch::identity::AccountJoin<FeaturedAccounts> featuredAccount;
     std::optional<birch::identity::ServerStatusProbe<FeaturedAccounts>> featuredProbe;
     std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> downtownProbe;
-    bool browserOpened{};
 #endif
     bool signingIn{};
     std::unique_ptr<BasinClient> client;
@@ -145,39 +145,29 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                : map == DominationMatch::Map::mountain   ? Arena::Layout::mountain
                                                          : Arena::Layout::downtown;
     };
-    if (!invite.empty())
-        menu.request = Request::join;
     auto leave = [&](std::string message) {
         client.reset();
         upcoming = {};
         controls.showRoster = controls.replay = false;
         controls.roundFocus = 0;
-        invite.clear();
+        const bool wasOnline = menu.online;
 #ifdef _WIN32
         account.stop();
         featuredAccount.stop();
-        browserOpened = false;
+        profile.refresh();
 #endif
         signingIn = false;
-        worker = std::jthread{};
-#ifdef _WIN32
-        profile.leave();
-#endif
-        host.reset();
-        menu.online = menu.hosting = menu.featured = menu.downtown = false;
+        menu.online = menu.featured = menu.downtown = false;
         menu.preview = menu.submit = -1;
         controls.clear();
         controls.deployment = -1;
-        if (!inRange && !solo.gauntlet())
+        if (wasOnline)
             menu.open_start();
-        menu.open(message.empty() || menu.at_start() ? Screen::pause : Screen::lobby);
         menu.feedback(std::move(message));
         SDL_SetWindowRelativeMouseMode(window, false);
         sound.new_run();
         apply_view_settings(inRange ? *rangeGame : solo, sound, prefs.current);
     };
-#else
-    (void)invite;
 #endif
     birch::DrawList scene, translucent, ui, foreground;
     using Clock = std::chrono::steady_clock;
@@ -191,8 +181,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         averaged = std::lerp(averaged, elapsed, .06);
         const bool wasSelecting = controls.paused();
         Game *activeGame = inRange && rangeGame ? rangeGame.get() : &solo;
-        if (menu.inOlympus)
-            activeGame = olympusGame.get();
+        if (menu.inStandalone)
+            activeGame = standaloneGame.get();
 #if defined(_WIN32) || defined(__linux__)
         if (client && client->ready())
             activeGame = &client->view;
@@ -200,15 +190,14 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         auto &game = *activeGame;
 #if defined(_WIN32) || defined(__linux__)
 #ifdef _WIN32
-        profile.poll(menu);
-        if (menu.page == Screen::lobby && !signingIn && !client) {
+        if (menu.page == Screen::queue && !signingIn && !client) {
             if (!downtownProbe)
                 downtownProbe.emplace();
             menu.downtownServer = downtownProbe->poll(DominationMatch::seats, true, true);
         } else {
             downtownProbe.reset();
         }
-        if ((menu.at_start() || menu.page == Screen::lobby) && !signingIn && !client) {
+        if (menu.at_start() && !signingIn && !client) {
             if (!featuredProbe)
                 featuredProbe.emplace();
             menu.featuredServer = featuredProbe->poll(DominationMatch::seats, true, true);
@@ -228,8 +217,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, panel);
         };
         if (signingIn || (client && !client->ready())) {
-            // Modal while joining. A second Host action must never replace
-            // the server still owned by the current worker.
+            // Joining is modal. Escape and the controller Back action both cancel.
             SDL_Event event;
             bool cancel = false;
             while (SDL_PollEvent(&event)) {
@@ -258,18 +246,26 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         } else
 #endif
             events(controls, game, sound, renderer, prefs, &lab, elapsed);
-        if (menu.inOlympus && menu.at_start()) {
-            menu.inOlympus = false;
-            olympusGame.reset();
-            olympusArena.reset();
+#ifdef _WIN32
+        // Let Cancel invalidate the old attempt before reading its reply.
+        // No further SDL event can change the destination before resume_join.
+        if (!signingIn && !client && menu.request == Request::none)
+            profile.poll(menu, window);
+#endif
+        if ((inRange || menu.inStandalone) && menu.at_start()) {
+            inRange = false;
+            menu.inStandalone = false;
+            standaloneGame.reset();
+            standaloneArena.reset();
             sound.new_run();
             controls.clear();
             accumulated = 0;
             continue;
         }
-        if (menu.startTraining || menu.startRange || menu.startOlympus) {
+        if (menu.startTraining || menu.startRange || menu.startOlympus || menu.startRoam) {
             const auto back = [&](std::string message) {
-                menu.startTraining = menu.startRange = menu.startOlympus = menu.startCampaign = false;
+                menu.startTraining = menu.startRange = menu.startOlympus = false;
+                menu.startRoam = menu.startCampaign = false;
                 if (!inRange && !solo.gauntlet())
                     menu.open_start();
                 else
@@ -279,9 +275,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 accumulated = 0;
             };
             try {
-                if (menu.startOlympus)
-                    olympusArena =
-                        loading.finish(loading.prepare_map(Arena::Layout::olympus), "Olympus");
+                if (menu.startOlympus || menu.startRoam) {
+                    const auto layout = menu.startRoam ? Arena::Layout::superflat
+                                                       : Arena::Layout::olympus;
+                    standaloneArena = loading.finish(loading.prepare_map(layout),
+                                                     menu.startRoam ? "Roam" : "Olympus");
+                }
                 if (menu.startRange && !rangeArena)
                     rangeArena =
                         loading.finish(loading.prepare_map(Arena::Layout::range), "Firing Range");
@@ -299,13 +298,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             }
             previous = Clock::now();
         }
-        if (menu.startOlympus) {
-            menu.startOlympus = false;
-            olympusGame = std::make_unique<Game>(*olympusArena, Chassis::pilot);
+        if (menu.startOlympus || menu.startRoam) {
+            menu.startOlympus = menu.startRoam = false;
+            standaloneGame = std::make_unique<Game>(*standaloneArena, Chassis::pilot);
             if (std::exchange(menu.startCampaign, false))
-                olympusGame->start_second_shift();
-            apply_view_settings(*olympusGame, sound, prefs.current);
-            menu.inOlympus = true;
+                standaloneGame->start_second_shift();
+            apply_view_settings(*standaloneGame, sound, prefs.current);
+            menu.inStandalone = true;
             menu.open(Screen::play);
             SDL_SetWindowRelativeMouseMode(window, true);
             sound.new_run();
@@ -327,15 +326,6 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             accumulated = 0;
             continue;
         }
-        if (menu.leaveRange) {
-            menu.leaveRange = false;
-            if (inRange) {
-                inRange = false;
-                apply_view_settings(solo, sound, prefs.current);
-                accumulated = 0;
-                continue;
-            }
-        }
         if (menu.startTraining) {
             menu.startTraining = false;
             inRange = false;
@@ -354,7 +344,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         }
         if (!controls.running)
             break;
-        menu.resume_join(renderer);
+        menu.resume_join();
         auto request = std::exchange(menu.request, Request::none);
 #if defined(_WIN32) || defined(__linux__)
         try {
@@ -362,36 +352,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 leave({});
                 continue;
             }
-            if (request == Request::host) {
-                const auto map = BasinHost::opening_map(true, menu.launchMap);
-                destination = DominationMatch::map_name(map);
-                host = loading.await(loading.prepare([address = menu.address, map] {
-                    return std::make_unique<BasinHost>(address, 0, HarborTime::day, true, map);
-                }),
-                                     destination, "Starting the local host");
-                // Check the host layout before the worker starts, even with a cached arena.
-                const auto layout = layout_for(host->world().match().map);
-                if (!basin || basin->layout() != layout)
-                    basin = loading.finish(loading.prepare_map(layout), destination);
-            } else if (request == Request::discord || request == Request::join) {
-                // Read the LAN room hint before preparing the map.
-                if (request == Request::join && invite.empty()) {
-                    std::unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(),
-                                                                    SDL_free);
-                    if (text && std::string_view(text.get()).size() <= 128)
-                        invite = text.get();
-                }
-                const bool stationInvite = request == Request::join && invite.starts_with("HF-");
-                menu.downtown = true;
-                if (stationInvite)
-                    invite.erase(0, 3);
-                destination = stationInvite   ? "Heavenfall"
-                              : menu.featured ? menu.featured_name()
-                                              : "Domination";
-                // Build the expected map before spending a short-lived account ticket.
-                const auto layout = stationInvite   ? Arena::Layout::heavenfall
-                                    : menu.featured ? layout_for(menu.featured_map())
-                                                    : Arena::Layout::downtown;
+            if (request == Request::discord) {
+                destination = menu.featured ? menu.featured_name() : "Domination";
+                // Finish building the map before asking for a short-lived room ticket.
+                const auto layout = menu.featured ? layout_for(menu.featured_map())
+                                                  : Arena::Layout::downtown;
                 if (!basin || basin->layout() != layout)
                     basin = loading.finish(loading.prepare_map(layout), destination);
             }
@@ -400,10 +365,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 std::string error;
                 if (menu.featured ? !featuredAccount.start(birch::identity::PartyLogin::discord,
                                                            birch::identity::configuredServer,
-                                                           menu.pilotName, error, true)
+                                                           menu.accountName, error, true,
+                                                           menu.presets.owner)
                                   : !account.start(birch::identity::PartyLogin::discord,
                                                    birch::identity::configuredServer,
-                                                   menu.pilotName, error, menu.downtown))
+                                                   menu.accountName, error, menu.downtown,
+                                                   menu.presets.owner))
                     throw std::runtime_error(error);
                 signingIn = true;
             }
@@ -413,55 +380,37 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     featuredAccount.poll(url, ticket, error);
                 else
                     account.poll(url, ticket, error);
+                if (error == "account-changed") {
+                    leave("Your saved account changed. Check your profile and try again.");
+                    profile.expire(menu);
+                    continue;
+                }
+                if (error == "session-expired") {
+                    const bool curated = menu.featured;
+                    leave({});
+                    profile.expire(menu);
+                    menu.join_public(curated);
+                    continue;
+                }
                 if (!error.empty())
                     throw std::runtime_error(error);
-                if (!url.empty()) {
-                    if (!SDL_OpenURL(url.c_str()))
-                        throw std::runtime_error("Could not open Discord in your browser.");
-                    browserOpened = true;
-                }
+                if (!url.empty())
+                    throw std::runtime_error("Update the account helper before joining.");
                 if (ticket.empty()) {
-                    joinStatus(browserOpened ? "Finish Discord sign-in in your browser"
-                                             : "Contacting the account server");
+                    joinStatus("Contacting the account server");
                     SDL_Delay(8);
                     continue;
                 }
                 signingIn = false;
-                invite = std::move(ticket);
-                request = Request::join;
+                // AccountJoin accepts only a ticket pointing at the helper's local relay.
+                client = std::make_unique<BasinClient>(*basin, std::move(ticket));
+                apply_view_settings(client->view, sound, prefs.current);
+                accumulated = 0;
             }
 #else
             if (request == Request::discord)
                 throw std::runtime_error("Discord play requires the Windows build.");
 #endif
-            if (request == Request::copy && host) {
-                const auto code = (game.mission().heavenfall() ? "HF-" : "") + host->invite();
-                menu.feedback(SDL_SetClipboardText(code.c_str()) ? "Invite copied."
-                                                                 : "Clipboard unavailable.");
-            }
-            if (request == Request::host || request == Request::join) {
-                if (request == Request::host) {
-                    invite = host->invite();
-#ifdef _WIN32
-                    if (menu.aiHost)
-                        profile.attach(*host, menu);
-#endif
-                    worker = std::jthread([server = host.get()](std::stop_token stop) {
-                        try {
-                            server->run(stop);
-                        } catch (const std::exception &error) {
-                            std::cerr << "Basin host: " << error.what() << '\n';
-                        }
-                    });
-                }
-                if (!birch::identity::decode_opaque_invite(invite)) {
-                    invite.clear();
-                    throw std::runtime_error("Copy a Bit Titans invite first.");
-                }
-                client = std::make_unique<BasinClient>(*basin, std::exchange(invite, {}));
-                apply_view_settings(client->view, sound, prefs.current);
-                accumulated = 0;
-            }
             if (client) {
                 const bool initial = !client->ready();
                 const auto prior = client->view.match().stage;
@@ -502,7 +451,6 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                         continue;
                     }
                     menu.online = true;
-                    menu.hosting = bool(host);
                     controls.clear();
                     if (menu.downtown && !in_round_panel(client->view) &&
                         !client->view.match().roster[client->view.match().local].ready)
@@ -557,7 +505,6 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             leave({});
             continue;
         } catch (const std::exception &error) {
-            invite.clear();
             leave(error.what());
             continue;
         }
@@ -611,14 +558,6 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         prompts.callLocked = menu.locked;
         prompts.callReady = menu.titanPoints >= DominationMatch::cost;
         prompts.scoreboard = controls.scoreboard();
-        // The split map browser covers the full drawable. Skip the title
-        // Titan and the paused world while browsing the uploaded captures.
-        if (menu.page == Screen::mapPicker) {
-            menu.draw(ui, renderer, prefs.current, game, prompts);
-            renderer.draw({{0, 0, 0}, {0, 0, 1}, 78, 48}, {}, ui);
-            SDL_Delay(5);
-            continue;
-        }
         if (in_round_panel(game)) {
             RoundPanel(game.match(), renderer)
                 .draw(ui, renderer, controls.roundFocus, controls.showRoster);

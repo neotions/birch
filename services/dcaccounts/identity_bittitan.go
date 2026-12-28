@@ -3,6 +3,7 @@
 package main
 
 import (
+	"birch.local/dcaccounts/internal/accounts"
 	"context"
 	"database/sql"
 	"errors"
@@ -19,7 +20,7 @@ import (
 // Character saves and Bit Titan gameplay data do not own username reservations.
 type identityStore struct{ db *sql.DB }
 
-func openIdentities(dir string) (identityRegistry, error) {
+func openIdentities(dir string) (accounts.Store, error) {
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "bittitan-accounts.sqlite"))
 	if err != nil {
 		return nil, err
@@ -72,15 +73,70 @@ func (s *identityStore) migrate() error {
 	default:
 		return fmt.Errorf("unsupported account schema %d", version)
 	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS former_names(
+        version INTEGER PRIMARY KEY AUTOINCREMENT,
+        name_key TEXT NOT NULL UNIQUE,
+        owner INTEGER NOT NULL REFERENCES accounts(id)
+    ) STRICT`); err != nil {
+		return err
+	}
 	if err := initCareer(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// Resolve a verified subject first. On subsequent joins the client cannot rename
-// the account or take another player's name by changing its local pilot field.
-func (s *identityStore) resolve(ctx context.Context, subject, requested string) (string, string, error) {
+func (s *identityStore) Lookup(ctx context.Context, subject string) (id, name string, err error) {
+	if !validDiscordID(subject) {
+		return "", "", errProtocol
+	}
+	err = s.db.QueryRowContext(ctx, "SELECT id,username FROM accounts WHERE discord_id=?", subject).Scan(&id, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return
+}
+
+func (s *identityStore) Reservation(ctx context.Context, key string) (r accounts.Reservation, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT version,owner FROM former_names WHERE name_key=?", key).Scan(&r.Version, &r.Owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return accounts.Reservation{}, nil
+	}
+	return
+}
+
+// A rename or a competing claim may have taken place during the room probes.
+// The generation is never reused, even for two changes by the same owner.
+func consumeReservation(ctx context.Context, tx *sql.Tx, name string, r accounts.Reservation) error {
+	if !accounts.ValidName(name) {
+		return accounts.ErrInvalidName
+	}
+	key := strings.ToLower(name)
+	if r.Version == 0 {
+		var held bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM former_names WHERE name_key=?)", key).Scan(&held); err != nil {
+			return err
+		}
+		if held {
+			return accounts.ErrNameTaken
+		}
+		return nil
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM former_names WHERE name_key=? AND version=? AND owner=?", key, r.Version, r.Owner)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return accounts.ErrNameTaken
+	}
+	return nil
+}
+
+func (s *identityStore) Claim(ctx context.Context, subject, requested string, checked accounts.Reservation) (string, string, error) {
 	if !validDiscordID(subject) {
 		return "", "", errProtocol
 	}
@@ -91,23 +147,55 @@ func (s *identityStore) resolve(ctx context.Context, subject, requested string) 
 	defer tx.Rollback()
 	var id int64
 	var name string
-	err = tx.QueryRowContext(ctx, "SELECT id, username FROM accounts WHERE discord_id = ?", subject).Scan(&id, &name)
+	err = tx.QueryRowContext(ctx, "SELECT id, username FROM accounts WHERE discord_id=?", subject).Scan(&id, &name)
 	if errors.Is(err, sql.ErrNoRows) {
-		if len(requested) < 3 || !validName(requested) || strings.Contains(requested, " ") {
-			return "", "", errInvalidUsername
+		if err = consumeReservation(ctx, tx, requested, checked); err != nil {
+			return "", "", err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO accounts(discord_id, username)
-            VALUES (?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING id, username`,
+		err = tx.QueryRowContext(ctx, `INSERT INTO accounts(discord_id,username)
+            VALUES (?,?) ON CONFLICT(name_key) DO NOTHING RETURNING id, username`,
 			subject, requested).Scan(&id, &name)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", "", errTakenUsername
+			return "", "", accounts.ErrNameTaken
 		}
 	}
 	if err != nil {
 		return "", "", err
 	}
-	if err := tx.Commit(); err != nil {
+	if err = tx.Commit(); err != nil {
 		return "", "", err
 	}
 	return strconv.FormatInt(id, 10), name, nil
+}
+
+func (s *identityStore) Rename(ctx context.Context, id, requested string, checked accounts.Reservation) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var previous string
+	if err = tx.QueryRowContext(ctx, "SELECT name_key FROM accounts WHERE id=?", id).Scan(&previous); err != nil {
+		return err
+	}
+	if err = consumeReservation(ctx, tx, requested, checked); err != nil {
+		return err
+	}
+	if previous != strings.ToLower(requested) {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO former_names(name_key,owner) VALUES(?,?)", previous, id); err != nil {
+			return err
+		}
+	}
+	result, err := tx.ExecContext(ctx, "UPDATE OR IGNORE accounts SET username=? WHERE id=?", requested, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return accounts.ErrNameTaken
+	}
+	return tx.Commit()
 }

@@ -114,6 +114,42 @@ struct GameAdmissionResult {
     std::optional<GameCommandReceipt> immediateReceipt{};
 };
 
+// Group IDs and SessionIds belong to one live scheduler. Neither identifies an
+// account or authorizes a request. Only the game decides which actions to allow.
+struct GroupId {
+    std::uint64_t value{};
+    constexpr auto operator<=>(const GroupId &) const = default;
+    constexpr explicit operator bool() const noexcept { return value != 0; }
+};
+
+inline constexpr std::size_t kMaxGroups = 32;
+inline constexpr std::size_t kMaxGroupMembers = 32;
+enum class GroupVisibility : std::uint8_t { server_only, members, room };
+enum class GroupResult { changed, unchanged, disabled, unknown_group, unknown_session, full, invalid_visibility };
+enum class GroupChangeKind { added, removed, disbanded, detached };
+
+struct GroupChange {
+    GroupId group{};
+    SessionId session{};
+    GroupChangeKind kind{};
+    bool operator==(const GroupChange &) const = default;
+};
+
+struct GroupRoster {
+    GroupId id{};
+    GroupVisibility visibility{};
+    std::vector<SessionId> members{}; // Sorted, unique, includes reconnect grace.
+    bool operator==(const GroupRoster &) const = default;
+};
+
+struct GroupSnapshot {
+    SessionId viewer{};
+    std::uint64_t controlGeneration{};
+    std::uint64_t revision{}; // Independent per viewer, zero until first publication.
+    std::vector<GroupRoster> rosters{}; // Full replacement, including an empty list.
+    bool operator==(const GroupSnapshot &) const = default;
+};
+
 struct SchedulerConfig {
     std::uint64_t tieBreakSeed{0};
     std::uint32_t tickDivisor{1}; // 1 = 120 Hz (WorldPlay), 2 = 60 Hz (BitTitan) when driven at 120 Hz.
@@ -126,6 +162,10 @@ struct SchedulerConfig {
     // Multi-instance games keep each session's visit authoritative. By default
     // the host's global visit also invalidates commands during world changes.
     bool independentVisits{};
+    bool enableGroups{};
+    // Synchronous, owner-thread notification after commit. Observers may read
+    // state and queue future game intent, but must not mutate or throw.
+    std::function<void(GroupChange)> onGroupChange{};
 };
 
 // Shared single-writer session admission, rotating-resume reconnect, bounded
@@ -188,6 +228,20 @@ class SessionScheduler {
     [[nodiscard]] std::optional<std::uint64_t> session_control_generation(SessionId session) const noexcept;
     [[nodiscard]] std::optional<VisitId> session_visit(SessionId session) const noexcept;
 
+    // Call these owner-side operations from validated game command handlers or
+    // a simulation step. Empty groups live until explicitly disbanded.
+    [[nodiscard]] bool groups_enabled() const noexcept { return config_.enableGroups; }
+    // Returns an empty ID if disabled, full, or given an invalid audience.
+    [[nodiscard]] GroupId create_group(GroupVisibility visibility = GroupVisibility::server_only);
+    [[nodiscard]] GroupResult disband_group(GroupId id);
+    [[nodiscard]] GroupResult set_group_visibility(GroupId id, GroupVisibility visibility);
+    [[nodiscard]] GroupResult add_group_member(GroupId id, SessionId member);
+    [[nodiscard]] GroupResult remove_group_member(GroupId id, SessionId member);
+    [[nodiscard]] std::optional<GroupRoster> group_roster(GroupId id) const;
+    [[nodiscard]] std::vector<GroupId> memberships(SessionId member) const;
+    [[nodiscard]] std::uint64_t group_revision(SessionId viewer) const noexcept;
+    [[nodiscard]] std::optional<GroupSnapshot> group_snapshot(SessionId viewer) const;
+
     // Submit a command from an active controller.
     [[nodiscard]] GameAdmissionResult submit(SessionId session, GameCommandEnvelope envelope);
 
@@ -228,10 +282,13 @@ class SessionScheduler {
         std::deque<CommandRequestId> receiptOrder{};
         std::unordered_map<std::uint64_t, CachedReceipt> receipts{};
         std::uint64_t retiredThrough{0};
+        std::uint64_t groupRevision{1};
     };
 
     bool register_raw_command(std::uint16_t commandType, ProjectionAudience audience, RawHandler handler);
     [[nodiscard]] std::uint64_t next_token() const;
+    void dirty_group(const GroupRoster &roster, SessionId removed = {});
+    void remove_member(GroupRoster &roster, SessionId member, GroupChangeKind kind);
     void retire_invite(std::uint64_t token, AdmitStatus reason);
     static constexpr std::size_t retiredHistoryLimit = 128;
     void cache_receipt(SessionEntry &state, const GameCommandEnvelope &env, const GameCommandReceipt &receipt);
@@ -247,6 +304,7 @@ class SessionScheduler {
     std::deque<std::pair<std::uint64_t, AdmitStatus>> retiredInvites_{};
     std::map<std::uint16_t, RegisteredCommand> commands_{};
     std::map<SessionId, SessionEntry> sessions_{};
+    std::map<GroupId, GroupRoster> groups_{};
     std::deque<SessionId> retiredSessions_{};
     std::vector<SessionId> sessionOrder_{};
     std::size_t totalQueued_{0};
