@@ -310,7 +310,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     pilot_ = saved;
     if (!basin() || owner) {
         if (harborPoints)
-            award(harborPoints);
+            award(harborPoints, AwardSource::strike);
         if (infantryCharge && !player_.escalated)
             credit_titan(infantryCharge);
         for (int i = 0; i < vehicleKills; ++i)

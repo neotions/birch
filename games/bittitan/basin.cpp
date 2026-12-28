@@ -9,6 +9,7 @@
 #include <bitset>
 #include <iostream>
 #include <random>
+#include <source_location>
 #include <stdexcept>
 #include <type_traits>
 
@@ -17,7 +18,7 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x42546f;
+constexpr unsigned partySize = 5, dominationProtocol = 0x425473;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 38, maxShots = 32, maxTracers = 32, maxBursts = 24;
@@ -31,10 +32,14 @@ constexpr unsigned maxName = birch::identity::maxPlayerNameLength;
 constexpr unsigned droneBytes = 25;    // Slot, lifetime ID, two fixed-point vectors, health.
 constexpr unsigned maxPoseBytes = 108; // Includes the optional grapple anchor.
 constexpr unsigned publicBudget = payloadLimit;
-constexpr unsigned squadPublicDrones = 60, matchPublicDrones = 6;
+constexpr unsigned squadPublicDrones = 60, matchDroneBytes = 16;
+constexpr unsigned publicGrunts = 86, gruntBytes = 8;
+constexpr unsigned extraGrunts = (DominationMatch::gruntCount - publicGrunts) * gruntBytes;
+constexpr unsigned matchExtras = 92 + 14 + 4 * ((DominationMatch::lastActor + 31) / 32) +
+                                 Game::lastDouble / 2 + 100; // Ships, heroes, fire, scans, convoys.
 constexpr unsigned maxDroneOverflow =
-    droneBytes *
-    std::max(Drone::capacity - squadPublicDrones, Drone::downtownCount - matchPublicDrones);
+    std::max((Drone::capacity - squadPublicDrones) * droneBytes,
+             Drone::downtownCount * matchDroneBytes);
 static_assert(96 + (partySize * 2 - 1) * (4 + maxPoseBytes + 4 + maxName) + 32 * maxUnits +
                   droneBytes * squadPublicDrones <=
               publicBudget);
@@ -53,7 +58,8 @@ struct SnapshotLimits {
 };
 constexpr SnapshotLimits snapshot_limits(unsigned fields, unsigned overflow = 0, bool match = false) {
     constexpr unsigned fixed = privateBudget - 24 * maxShots - 36 * maxTracers - 24 * maxBursts;
-    const unsigned reserved = fixed + (match ? 13 : fieldBytes) * fields + overflow;
+    // The match reward history uses 32 bytes, versus 24 in legacy co-op.
+    const unsigned reserved = fixed + (match ? 8 + 13 * fields : fieldBytes * fields) + overflow;
     const unsigned room = reserved < payloadLimit ? payloadLimit - reserved : 0;
     const auto shots = std::min(maxShots, room / 24);
     const auto fx = room - shots * 24;
@@ -61,8 +67,8 @@ constexpr SnapshotLimits snapshot_limits(unsigned fields, unsigned overflow = 0,
     return {shots, std::min(maxTracers, (fx - 24 * pairs) / 36), pairs};
 }
 static_assert(publicBudget <= payloadLimit && privateBudget <= payloadLimit &&
-              snapshot_limits(FieldEffect::capacity, (Drone::downtownCount - matchPublicDrones) *
-                  droneBytes + 92 + 114, true).shots >= 15);
+              snapshot_limits(FieldEffect::capacity, Drone::downtownCount * matchDroneBytes +
+                  extraGrunts + matchExtras, true).shots >= 15);
 static_assert(std::max(Drone::capacity, Drone::downtownCount) <= 128 && Arena::extent < 1023.F);
 constexpr unsigned timerLimit = 60 * 60;
 
@@ -89,6 +95,23 @@ struct Writer {
     void half(unsigned n) {
         byte(n);
         byte(n >> 8);
+    }
+    void awards(const std::array<Award, 3> &recent, bool career) {
+        // Transmit the totals once. Consecutive payouts on this card are at
+        // most one window apart, leaving room for a full counter on every row.
+        static_assert(Award::windowTicks <= 255);
+        word(recent.front().total);
+        word(career ? recent.front().totalXP : 0);
+        for (size_t i = 0; i < recent.size(); ++i) {
+            const auto &a = recent[i];
+            if (i == 0)
+                word(a.tick);
+            else
+                byte(a.points ? recent[i - 1].tick - a.tick : 0);
+            word(a.chain);
+            const unsigned xp = career ? a.baseXP / 25 : 0;
+            half(unsigned(a.points) | unsigned(a.source) << 5 | xp << 9);
+        }
     }
     void angle(float radians) {
         const auto wrapped = flight::wrap(radians);
@@ -237,17 +260,17 @@ struct Writer {
 };
 struct Reader {
     std::span<const std::byte> bytes;
-    static void require(bool ok) {
+    static void require(bool ok, std::source_location where = std::source_location::current()) {
         if (!ok)
-            throw std::runtime_error("Invalid Basin data");
+            throw std::runtime_error("Invalid Basin data at line " + std::to_string(where.line()));
     }
-    unsigned word(unsigned limit = 0xffffffffu) {
+    unsigned word(unsigned limit = 0xffffffffu, std::source_location where = std::source_location::current()) {
         require(bytes.size() >= 4);
         unsigned n = 0;
         for (unsigned i = 0; i < 4; ++i)
             n |= std::to_integer<unsigned>(bytes[i]) << (8 * i);
         bytes = bytes.subspan(4);
-        require(n <= limit);
+        require(n <= limit, where);
         return n;
     }
     unsigned byte(unsigned limit = 255) {
@@ -264,6 +287,28 @@ struct Reader {
         bytes = bytes.subspan(2);
         require(n <= limit);
         return n;
+    }
+    void awards(Player &p, int tick) {
+        int total = word(p.points);
+        int xp = word(INT_MAX);
+        for (size_t i = 0; i < p.awards.size(); ++i) {
+            auto &a = p.awards[i];
+            const int at = i == 0 ? int(word(tick)) : p.awards[i - 1].tick - int(byte(Award::windowTicks));
+            a.chain = word(p.points);
+            const unsigned bits = half();
+            a.points = bits & 31;
+            a.source = static_cast<AwardSource>((bits >> 5) & 15);
+            a.baseXP = (bits >> 9) * 25;
+            require(at >= 0 && a.points <= 20 && a.source <= AwardSource::piston &&
+                    a.baseXP <= 250 && total >= a.points && xp >= a.baseXP);
+            if (!a.points)
+                require(!bits && !a.chain && !total && !xp);
+            a.tick = a.points ? at : 0;
+            a.total = total;
+            a.totalXP = xp;
+            total -= a.points;
+            xp -= a.baseXP;
+        }
     }
     float angle(float limit = 4.F) {
         const auto raw = static_cast<std::int16_t>(static_cast<std::uint16_t>(half()));
@@ -541,6 +586,71 @@ auto nearest(const Range &items, const Player &viewer, Position position, unsign
 } // namespace
 
 #include "domination_wire.inc"
+
+namespace {
+// Two fixed team slots. A mask replaces the entire previous snapshot,
+// including departed trucks and destroyed loads, even on a late join.
+void write_convoy(Writer &w, const Convoy &c) {
+    const auto &m = c.mule;
+    const unsigned mask = unsigned(m.phase) | unsigned(c.units[0].hull > 0) << 2 |
+                          unsigned(c.units[1].hull > 0) << 3;
+    w.byte(mask);
+    if (!mask)
+        return;
+    w.angle(c.heading());
+    if (m.active()) {
+        w.point(m.position);
+        w.hp(m.hull);
+        w.half(m.age);
+        w.half(m.stall);
+        w.byte(m.doors);
+        w.byte(m.count | m.released << 2);
+    }
+    for (const auto &p : c.units)
+        if (p.hull > 0) {
+            w.point(p.feet);
+            w.hp(p.hull);
+            w.angle(p.yaw);
+            w.angle(p.pitch);
+            w.angle(p.camera);
+            w.byte(p.reload);
+            w.byte(p.settle);
+        }
+}
+
+void read_convoy(Reader &r, Convoy &c, int team) {
+    const unsigned mask = r.byte(15);
+    if (!mask)
+        return;
+    auto &m = c.mule;
+    m.team = team;
+    m.phase = Transport::Phase(mask & 3);
+    const float yaw = r.angle();
+    c.forward = {std::sin(yaw), 0, -std::cos(yaw)};
+    if (m.active()) {
+        m.position = r.point();
+        m.hull = r.hp(Convoy::armor);
+        m.age = r.half(Convoy::approach);
+        m.stall = r.half(300);
+        m.doors = r.byte(Convoy::ramp);
+        const auto cargo = r.byte(10);
+        m.count = cargo & 3;
+        m.released = cargo >> 2;
+        Reader::require(m.count && m.count <= 2 && m.released <= m.count);
+    }
+    for (int j = 0; j < 2; ++j)
+        if (mask & (4u << j)) {
+            auto &p = c.units[j];
+            p.feet = r.point();
+            p.hull = r.hp(Piston::armor);
+            p.yaw = r.angle();
+            p.pitch = r.angle(2.F);
+            p.camera = r.angle();
+            p.reload = r.byte(180);
+            p.settle = r.byte(59);
+        }
+}
+} // namespace
 Match::Map BasinHost::opening_map(bool domination, std::optional<Match::Map> requested) {
     if (!domination)
         return requested == Match::Map::eden ? Match::Map::eden : Match::Map::downtown;
@@ -1012,7 +1122,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     pub.word(static_cast<unsigned>(game_.harborTime));
     pub.word(game_.kills());
     if (dom) {
-        write_match(pub, game_.match_, int(actor), game_.squad_);
+        write_match(pub, own, game_.match_, int(actor), game_.squad_);
         write_doubles(pub, game_);
     } else {
         pub.word(slot.pad + 1 + (game_.mission().eden() ? 8u : 0u));
@@ -1058,7 +1168,11 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     for (const auto &d : game_.drones_) {
         if (!alive(d))
             continue;
-        auto &out = pub.bytes.size() + droneBytes <= publicBudget ? pub : own;
+        auto &out = pub.bytes.size() + (dom ? matchDroneBytes : droneBytes) <= publicBudget ? pub : own;
+        if (dom) {
+            write_match_drone(out, d);
+            continue;
+        }
         out.byte(d.slot | (d.diving ? 128 : 0));
         out.word(d.id.index);
         out.word(d.id.generation);
@@ -1114,6 +1228,9 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         for (int n = Match::team(int(actor)) ? 1 : 2; n <= Game::lastDouble; n += 2)
             own.byte(game_.reveal_time(int(actor), n));
     }
+    if (dom)
+        for (const auto &c : game_.convoys_)
+            write_convoy(own, c);
     const auto limits = snapshot_limits(fields, static_cast<unsigned>(own.bytes.size()), dom);
     own.word(fields);
     for (const auto &field : game_.effects_) {
@@ -1185,10 +1302,13 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     own.word(p.lurch.stamina);
     const auto *score = dom ? &game_.match_.roster[actor] : nullptr;
     own.word(score ? score->points : p.points);
-    for (auto a : score ? score->awards : p.awards) {
-        own.word(a.points);
-        own.word(a.tick);
-    }
+    if (score)
+        own.awards(score->awards, session.pilot.account != 0);
+    else
+        for (const auto &a : p.awards) {
+            own.word(a.points);
+            own.word(a.tick);
+        }
     own.word(p.jumpPrep | p.fragFuse << 8);
     own.scalar(p.aimKick);
     own.scalar(p.aimDrift);
@@ -1447,7 +1567,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.allies_.clear();
     int critical = 0;
     if (view.domination()) {
-        critical = read_match(pub, view.match_, view.allies_, allies, view.tick_ - previousTick);
+        critical = read_match(pub, own, view.match_, view.allies_, allies, view.tick_ - previousTick);
         own.datum = pub.datum;
         read_doubles(pub, view.match_, view.tick_, view.doubles_);
     } else {
@@ -1513,26 +1633,31 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     std::bitset<Drone::capacity> seen;
     const auto maxDrones = view.domination() ? Drone::downtownCount : Drone::capacity;
     const auto liveDrones = pub.word(maxDrones);
+    const unsigned recordSize = view.domination() ? matchDroneBytes : droneBytes;
     const auto available =
-        (publicBudget - snapshot.publicPayload.size() + pub.bytes.size()) / droneBytes;
+        (publicBudget - snapshot.publicPayload.size() + pub.bytes.size()) / recordSize;
     const auto publicDrones = std::min<size_t>(liveDrones, available);
-    Reader::require(pub.bytes.size() == publicDrones * droneBytes);
-    auto overflow = static_cast<unsigned>(liveDrones - publicDrones) * droneBytes;
+    Reader::require(pub.bytes.size() == publicDrones * recordSize);
+    auto overflow = static_cast<unsigned>(liveDrones - publicDrones) * recordSize;
     Reader::require(overflow <= maxDroneOverflow);
     for (unsigned i = 0; i < liveDrones; ++i) {
         Drone d{};
         auto &in = i < publicDrones ? pub : own;
-        const auto code = in.byte(255);
-        d.assign(code & 127, view.domination());
-        d.diving = (code & 128) != 0;
+        if (view.domination())
+            read_match_drone(in, d);
+        else {
+            const auto code = in.byte(255);
+            d.assign(code & 127, false);
+            d.diving = (code & 128) != 0;
+            d.id = {in.word(), in.word()};
+            d.position = in.compact();
+            d.velocity = in.compact();
+            d.health = in.scalar(d.max_health());
+        }
         Reader::require(!d.diving || d.harpoon() || (view.domination() && d.hornet()));
         Reader::require(d.slot < maxDrones && !seen.test(d.slot));
         seen.set(d.slot);
-        d.id = {in.word(), in.word()};
-        d.position = in.compact();
-        d.velocity = in.compact();
-        d.health = in.scalar(d.max_health());
-        Reader::require(d.id.generation && d.health > 0.F);
+        Reader::require(d.id.generation && d.health > 0.F && d.health <= d.max_health());
         view.drones_.push_back(d);
     }
     view.transports_ = {};
@@ -1598,6 +1723,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         for (int n = Match::team(local) ? 1 : 2; n <= Game::lastDouble; n += 2)
             view.revealedUntil_[n] = view.tick_ + int(own.byte(240));
     }
+    view.convoys_ = {};
+    if (view.domination())
+        for (int team : {0, 1})
+            read_convoy(own, view.convoys_[team], team);
     overflow = static_cast<unsigned>(snapshot.privatePayload.size() - own.bytes.size());
     view.effects_.clear();
     const auto fields = own.word(FieldEffect::capacity);
@@ -1700,10 +1829,19 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     Reader::require(p.traversal.slidePose >= 0.F);
     p.lurch.stamina = own.word(frame(p.chassis).lurchCharges * Lurch::charge);
     p.points = own.word(0x7fffffff);
-    for (auto &a : p.awards) {
-        // One committed strike can credit all four other Harbor pilots.
-        a.points = own.word(5 * (partySize - 1));
-        a.tick = own.word(view.tick_);
+    if (view.domination()) {
+        own.awards(p, view.tick_);
+    } else {
+        // Legacy co-op only carries the three individual point values and ticks.
+        std::array<Award, 3> events{};
+        for (auto &a : events) {
+            a.points = own.word(5 * (partySize - 1));
+            a.tick = own.word(view.tick_);
+        }
+        p.awards = {};
+        for (auto it = events.rbegin(); it != events.rend(); ++it)
+            if (it->points)
+                record_award(p.awards, *it);
     }
     const auto timers = own.word((fragFuseTicks << 8) | 30);
     p.jumpPrep = timers & 255;

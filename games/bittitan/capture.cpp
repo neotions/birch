@@ -602,6 +602,11 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         p.velocity = {12, 0, 0};
         // Fixed-width sample for the version and FPS layout, not a benchmark.
         views.render(game, "pilot-hud", false, {}, "165 FPS");
+        // Keep ownership and scores fixed while switching the viewer's side.
+        m.local = p.actor = DominationMatch::team(seat) == 0 ? 4 : 1;
+        views.render(game, "pilot-hud-opposite", false, {}, "165 FPS");
+        m.local = seat;
+        p.actor = body.actor;
         // Show each glyph and exercise the blocked, charging and ready colors.
         const auto charge = game.abilities_[seat];
         for (int h = 0; h < int(Hero::count); ++h) {
@@ -1385,6 +1390,45 @@ void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out
     shot("vtol", vtol + Vec3{21, -10, 8}, vtol - Vec3{0, 3, 0}, 49);
     shot("ropes", vtol + Vec3{19, -23, -17}, vtol - Vec3{0, 11, 0}, 65);
     shot("carrier", carrier + Vec3{23, -6, 29}, carrier, 44);
+    require(game.launch_convoy(0) && game.launch_convoy(1), "Fissure Mule lanes");
+    for (int i = 0; i < Convoy::approach; ++i)
+        game.step_convoys();
+    const auto observer = game.player_.actor;
+    game.player_.actor = 1; // EEF perspective for the formation views.
+    auto &earth = game.convoys_[0];
+    const auto stop = earth.mule.position;
+    shot("mule-front", stop + Vec3{-10, 4.7F, -9}, stop + Vec3{-1, 1.47F, 0}, 50);
+    const auto east = game.convoys_[1].mule.position;
+    shot("mule-mra", east + Vec3{10, 4.7F, 9}, east + Vec3{1, 1.47F, 0}, 50);
+    // Stage both host-spawned variants in the same light for silhouette checks.
+    auto &martian = game.convoys_[1];
+    const auto original = martian;
+    martian.forward = earth.forward;
+    martian.mule.position = stop + Vec3{2, 0, -5};
+    shot("mules", stop + Vec3{-12, 6, -11}, stop + Vec3{.5F, 1.4F, -2.5F}, 48);
+    martian = original;
+    for (int i = 0; i < Convoy::ramp + 2 * Convoy::deploy / 3; ++i)
+        game.step_convoys();
+    shot("mule", stop + Vec3{14, 5, -11}, stop + Vec3{2, 1, 0}, 48);
+    for (int i = 0; i < 2 * Convoy::deploy; ++i)
+        game.step_convoys();
+    const auto crawler = game.convoys_[0].units[0].feet;
+    shot("piston", crawler + Vec3{5, 2.45F, -4}, crawler + Vec3{0, 1, 0}, 44);
+    shot("piston-rear", crawler + Vec3{-3, 2.9F, 4}, crawler + Vec3{0, 1, 0}, 53);
+    require(game.convoys_[0].units[0].hull && martian.units[0].hull, "Both Piston deployments");
+    const auto other = martian.units[0].feet;
+    shot("piston-mra", other + Vec3{-5, 2.45F, 4}, other + Vec3{0, 1, 0}, 44);
+    earth.units[1] = {};
+    earth.mule.phase = Transport::idle;
+    martian.forward = earth.forward;
+    martian.units[0].feet = crawler + Vec3{2.55F, 0, 3.5F};
+    martian.units[0].yaw = martian.units[0].camera = martian.heading();
+    const auto center = crawler + Vec3{1.28F, 1.14F, 1.75F};
+    const auto eye = center + Vec3{6.7F, 1.88F, -4.89F};
+    shot("pistons", eye, center, 49);
+    game.player_.actor = 2;
+    shot("pistons-reverse-iff", eye, center, 49);
+    game.player_.actor = observer;
     game.start_match();
 
     // Peak Patagonian mountain snowstorm captures (t = 75 s, storm_intensity == 1.0).

@@ -193,7 +193,8 @@ inline Vec3 spawn_pad(int id, bool grunt) noexcept {
         const int rank = n / 3;
         const float pz = lane == 0 ? 0.F : (lane == 1 ? -16.F : 16.F);
         const float px = side * (224.F + float(rank % 5) * 3.5F);
-        return {px, midY + .12F, pz + float((rank / 5) - 1) * 3.2F};
+        // Four files share the original 3.2 m strip inside the blast screens.
+        return {px, midY + .12F, pz - 3.2F + float(rank / 5) * (3.2F / 3.F)};
     }
     const int n = (id - 1) / 2;
     const int exit = n % 3;

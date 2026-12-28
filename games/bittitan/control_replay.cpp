@@ -133,14 +133,14 @@ static void check_award_feedback(birch::Renderer &renderer, const std::filesyste
             present(renderer, game, camera, scene, alpha, ui, gun);
             renderer.capture(evidence / name);
         }
-        // Only the newest row. The previous award sits 34 logical pixels higher
-        // and can still be fading when the Titan is destroyed.
+        // Measure only the gold total. The contribution rows must stay still.
         const float scale = std::min(w / 1080.F, h / 640.F);
-        const float rowTop = h * .5F - (20.F + 17.F) * scale;
+        const float rowTop = h * .5F - 50.F * scale;
         float top = float(h), bottom = 0;
         for (const auto &v : ui.vertices) {
             const float x = v.position.x, y = v.position.y;
-            if (x < w * .52F || x > w * .62F || y < rowTop || y > h * .5F || v.color.r != 1.F ||
+            if (v.normal.z != 1.F || x < w * .52F || x > w * .62F || y < rowTop ||
+                y > h * .5F || v.color.r != 1.F ||
                 v.color.g < .8F || v.color.b > .55F)
                 continue;
             ControlReplay::expect(std::abs(x - std::round(x)) < .001F &&
@@ -164,7 +164,8 @@ static void check_award_feedback(birch::Renderer &renderer, const std::filesyste
     const float start = at(0), peak = at(2, "award-impact.bmp");
     const float settled = at(10, "award-settled.bmp");
     ControlReplay::expect(settled > 0 && start > settled && peak > start &&
-                              peak > settled * 1.25F && at(25) == settled && at(68) == 0.F,
+                              peak > settled * 1.25F && at(25) == settled &&
+                              at(Award::lifetime) == 0.F,
                           "score did not pop, settle and expire");
     std::cout << "PASS pixel-aligned score " << peak << " to " << settled << " px\n";
 }

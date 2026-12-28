@@ -31,10 +31,8 @@ void ControlReplay::check_start_menu() {
     snap("queue-filter");
     tap(SDL_SCANCODE_LEFT);
     tap(SDL_SCANCODE_RETURN);
-    tap(SDL_SCANCODE_LEFT);
-    tap(SDL_SCANCODE_RETURN);
     tick();
-    expect(menu.queue.enabled[2], "last map excluded");
+    expect(menu.queue.enabled[0] && !menu.queue.enabled[1], "last map excluded");
     tap(SDL_SCANCODE_DOWN);
     tap(SDL_SCANCODE_RETURN);
     tick();
@@ -83,7 +81,7 @@ void ControlReplay::check_start_menu() {
     const auto queuePoint = [&](float x, float y, bool activate, Uint8 clicks = 1) {
         point(layout.x + x * layout.s, layout.y + y * layout.s, activate, clicks);
     };
-    queuePoint(246, 220, true);
+    queuePoint(PauseMenu::MapQueue::box(0).w + 8, 220, true);
     expect(menu.queue.all() && menu.card_focus() == PauseMenu::MapQueue::play,
            "queue gap activated");
     for (int i = 0; i < PauseMenu::MapQueue::count; ++i) {
@@ -506,6 +504,18 @@ void ControlReplay::check_start_menu() {
 }
 
 void ControlReplay::check_bindings() {
+    {
+        Arena field(Arena::Layout::superflat);
+        auto roam = std::make_unique<Game>(field, Chassis::pilot);
+        for (bool active : {true, false}) {
+            keys.key(SDL_SCANCODE_F9, true, *roam, sound);
+            keys.key(SDL_SCANCODE_F9, false, *roam, sound);
+            roam->step(keys.combat_input(*roam));
+            roam->step(keys.combat_input(*roam));
+            if (roam->convoys()[1].mule.active() != active)
+                throw std::runtime_error("Roam convoy toggle");
+        }
+    }
     for (auto key : {SDL_SCANCODE_W, SDL_SCANCODE_D, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_V,
                      SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4,
                      SDL_SCANCODE_SPACE, SDL_SCANCODE_R, SDL_SCANCODE_C})
@@ -660,11 +670,11 @@ void ControlReplay::check_weapons_and_flight() {
         };
         const bool shotgun = game.player().selected == model2097Slot;
         const auto &gun = pilot_gun(game.player().selected);
-        const bool cyanDot = game.player().selected == railDmrSlot ||
-                             game.player().selected == lightARSlot || game.player().selected == f303bSlot;
-        if (atCenter(ui) != (!aimed && !shotgun) || (aimed && !cyanDot && !atCenter(fg)))
+        const bool coloredDot = gun.sight == PilotSight::marksman ||
+                                game.player().selected == lightARSlot || game.player().selected == f303bSlot;
+        if (atCenter(ui) != (!aimed && !shotgun) || (aimed && !coloredDot && !atCenter(fg)))
             throw std::runtime_error("pilot sight/crosshair alignment");
-        if (aimed && cyanDot) {
+        if (aimed && coloredDot) {
             // Exclude the matching weapon accents at model depth and the translucent halo.
             float left = static_cast<float>(renderer.width()), right = 0;
             float top = static_cast<float>(renderer.height()), bottom = 0;
@@ -682,13 +692,13 @@ void ControlReplay::check_weapons_and_flight() {
             expect(std::abs(left + right - renderer.width()) <= 2.F &&
                        std::abs(top + bottom - renderer.height()) <= 2.F &&
                        readable(right - left) && readable(bottom - top),
-                   "cyan sight color, size or alignment");
+                   "sight dot color, size or alignment");
         }
-        if (aimed && gun.sight == PilotSight::prism) {
+        if (aimed && (gun.sight == PilotSight::prism || gun.shot.id == WeaponId::chargeRifle)) {
             const bool chevron = std::ranges::any_of(fg.vertices, [](const auto &v) {
                 return v.color == Color{1.F, .20F, .06F, 1.F};
             });
-            expect(chevron == (gun.shot.id == WeaponId::chargeRifle), "prism sight chevron");
+            expect(!chevron, "unexpected prism sight chevron");
         }
         if (shotgun) {
             // Sample the middle of every dash and gap at the projected spread radius.
@@ -731,6 +741,16 @@ void ControlReplay::check_weapons_and_flight() {
         const auto &gun = pilot_gun(i);
         const bool optic = gun.sight != PilotSight::launcher;
         checkSight(optic);
+        if (i == chargeRifleSlot) {
+            const auto &dmr = pilot_gun(railDmrSlot);
+            expect(gun.sight == PilotSight::marksman && gun.sight == dmr.sight &&
+                       gun.magnification == dmr.magnification &&
+                       gun.shot.color == Color{1.F, .045F, .017F, 1.F},
+                   "Charge Rifle must use the Rail DMR optic in red");
+            snap("charge-rifle-ads");
+        }
+        if (i == railDmrSlot)
+            snap("rail-dmr-ads");
         if (i == model2097Slot)
             snap("model2097-irons");
         if (i == f303bSlot)

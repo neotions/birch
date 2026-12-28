@@ -128,7 +128,7 @@ A retry after partial setup needs review of what already exists.
   set -euo pipefail
   [[ "$image" =~ ^docker.io/library/bittitan@sha256:[a-f0-9]{64}$ ]]
   case "$ns/$address" in
-    bittitan-022-rehearsal/127.0.0.1:38122|bittitan-022-production/dangerous-cavern.squadserver.net:38121) ;;
+    bittitan-022-rehearsal/127.0.0.1:38122|bittitan-022-production/bit-titans.squadserver.net:38121) ;;
     *) exit 1 ;;
   esac
   sudo k3s kubectl create namespace "$ns"
@@ -181,7 +181,7 @@ current namespace at each call.
 
 ```bash
 ns=bittitan-022-production
-address=dangerous-cavern.squadserver.net:38121
+address=bit-titans.squadserver.net:38121
 ```
 
 Check the production claim and volume IDs differ from both older

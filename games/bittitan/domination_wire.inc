@@ -8,15 +8,58 @@ constexpr unsigned doublesBytes = 4 + Match::seats * 12;
 // A pending landing (6) replaces a parked walker (18). A mounted vehicle
 // adds at most 8 defense bytes and 6 flight bytes but loses the 7-byte hook.
 constexpr unsigned domParkedBytes = 4 + 6 + 4 + 4; // stationary, preserves both aim angles
-constexpr unsigned domGruntBytes = 9; // Fixed slot order, position, heading, HP and flash.
+static_assert(publicGrunts <= Match::gruntCount && Drone::downtownCount <= 64);
 constexpr unsigned domHeaderBytes = 144;
-static_assert(domHeaderBytes + Match::seats * (domRosterMaxBytes + 6 + 1 + maxName + 4) +
-                  matchPublicDrones * droneBytes <=
+static_assert(domHeaderBytes + Match::seats * (domRosterMaxBytes + 6 + 1 + maxName + 4) <=
               payloadLimit);
 static_assert(domHeaderBytes + doublesBytes + Match::seats * domRosterMaxBytes +
                   (Match::seats - 1) * domPoseMaxBytes + Match::seats * domParkedBytes +
-                  Match::gruntCount * domGruntBytes + matchPublicDrones * droneBytes <=
+                  publicGrunts * gruntBytes <=
               payloadLimit);
+
+// Only open maps have grunts and drones. 15/14/15 signed bits preserve
+// 1/16 m positions over +/-1024 m horizontally and +/-512 m vertically.
+using Packed = std::uint64_t;
+Packed crowd_point(Vec3 p) {
+    const auto quantize = [](float v, int bias) {
+        return Packed(std::clamp(int(std::lround(v * 16.F)), -bias, bias - 1) + bias);
+    };
+    return quantize(p.x, 16384) | quantize(p.y, 8192) << 15 | quantize(p.z, 16384) << 29;
+}
+Vec3 crowd_point(Packed bits) {
+    return {float(int(bits & 32767) - 16384) / 16, float(int((bits >> 15) & 16383) - 8192) / 16,
+            float(int((bits >> 29) & 32767) - 16384) / 16};
+}
+void write_crowd(Writer &w, Packed bits) {
+    w.word(unsigned(bits));
+    w.word(unsigned(bits >> 32));
+}
+Packed read_crowd(Reader &r) {
+    const Packed low = r.word();
+    return low | (Packed(r.word()) << 32);
+}
+// The host registry has 4096 slots. Keep all 32 generation bits and
+// quantize presentation velocity at half m/s, including a Harpoon dive.
+void write_match_drone(Writer &w, const Drone &d) {
+    Reader::require(d.id.index < 4096 && d.slot >= 0 && d.slot < Drone::downtownCount);
+    const auto hp = Packed(std::clamp(int(std::lround(d.health * 2)), 1, 511));
+    write_crowd(w, crowd_point(d.position) | hp << 44 | Packed(d.slot) << 53 |
+                       Packed(d.diving) << 59 | Packed(d.id.index & 15) << 60);
+    w.byte(d.id.index >> 4);
+    w.word(d.id.generation);
+    for (float v : {d.velocity.x, d.velocity.y, d.velocity.z})
+        w.byte(unsigned(std::clamp(int(std::lround(v * 2)), -128, 127) + 128));
+}
+void read_match_drone(Reader &r, Drone &d) {
+    const auto bits = read_crowd(r);
+    d.position = crowd_point(bits);
+    d.health = float((bits >> 44) & 511) * .5F;
+    d.assign(int((bits >> 53) & 63), true);
+    d.diving = (bits >> 59) & 1;
+    d.id = {unsigned(bits >> 60) | r.byte() << 4, r.word()};
+    auto speed = [&] { return float(int(r.byte()) - 128) * .5F; };
+    d.velocity = {speed(), speed(), speed()};
+}
 
 void write_dom_pose(Writer &w, const Player &p) {
     w.byte(static_cast<unsigned>(p.chassis));
@@ -152,7 +195,7 @@ void read_dom_pose(Reader &r, Player &p, int ticks) {
     }
 }
 
-void write_match(Writer &w, const Match &m, int local,
+void write_match(Writer &w, Writer &own, const Match &m, int local,
                  const std::map<std::uint64_t, SquadMember> &actors) {
     if (m.map == Match::Map::olympus)
         w.datum = olympus::wireDatum;
@@ -228,16 +271,15 @@ void write_match(Writer &w, const Match &m, int local,
         }
     for (int id = Match::parkedLast + 1; id <= Match::parkedLast + m.grunts(); ++id) {
         const auto &p = actors.at(id).player;
-        w.point(p.feet);
-        w.byte(unsigned(int(std::lround(flight::wrap(p.yaw) * 40.743665F)) & 255));
-        // One eighth HP, three flash bits and three bits of spawn generation.
-        const auto health = std::clamp(int(std::lround(p.armor * 8.F)), p.armor > 0 ? 1 : 0, 640);
-        w.half(unsigned(health) | (unsigned(p.muzzleFlash) << 10) |
-               ((actors.at(id).entity.generation & 7u) << 13));
+        auto &out = id <= Match::parkedLast + publicGrunts ? w : own;
+        const auto yaw = Packed(int(std::lround(flight::wrap(p.yaw) * 20.371833F)) & 127);
+        const auto hp = Packed(std::clamp(int(std::lround(p.armor)), p.armor > 0 ? 1 : 0, 80));
+        write_crowd(out, crowd_point(p.feet) | yaw << 44 | hp << 51 | Packed(p.muzzleFlash) << 58 |
+                             Packed(actors.at(id).entity.generation & 7u) << 61);
     }
 }
 
-int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
+int read_match(Reader &r, Reader &own, Match &m, std::map<std::uint64_t, Player> &actors,
                const std::map<std::uint64_t, Player> &previous, int ticks) {
     const auto previousMap = m.map;
     const auto previousRound = m.round;
@@ -292,7 +334,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         Reader::require(weapon < weaponCount);
         e = {int(bits & 255), int((bits >> 8) & 255), int((bits >> 16) & 255),
              int(r.word(INT_MAX)), static_cast<WeaponId>(weapon)};
-        Reader::require(e.source <= Match::lastActor && e.victim <= Match::harpoonKill &&
+        Reader::require(e.source <= Match::lastActor && e.victim <= Match::pistonKill &&
                         e.value <= 10 &&
                         (e.source ? e.victim > 0 : !e.victim && !e.value && !e.tick && !weapon));
     }
@@ -400,12 +442,12 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
     }
     for (int id = Match::parkedLast + 1; id <= Match::parkedLast + m.grunts(); ++id) {
         auto &p = actors[id];
-        const auto feet = r.point();
-        const float yaw = flight::wrap(float(r.byte(255)) * .024543693F);
-        const auto bits = r.half(65535);
-        const float hp = float(bits & 1023) / 8.F;
-        const auto life = unsigned(bits >> 13);
-        Reader::require(hp <= 80.F && ((bits >> 10) & 7) <= 6);
+        const auto bits = read_crowd(id <= Match::parkedLast + publicGrunts ? r : own);
+        const auto feet = crowd_point(bits);
+        const float yaw = flight::wrap(float((bits >> 44) & 127) * .049087385F);
+        const float hp = float((bits >> 51) & 127);
+        const auto life = unsigned(bits >> 61);
+        Reader::require(hp <= 80.F && ((bits >> 58) & 7) <= 6);
         // Keep independent footfalls even on the first snapshot of a group.
         p.stride = float((id * 17 + life * 13) % 31) * .072F;
         const auto last = previous.find(id);
@@ -429,7 +471,7 @@ int read_match(Reader &r, Match &m, std::map<std::uint64_t, Player> &actors,
         p.feet = feet;
         p.yaw = p.hullYaw = yaw;
         p.armor = hp;
-        p.muzzleFlash = (bits >> 10) & 7;
+        p.muzzleFlash = int((bits >> 58) & 7);
         const auto &spec = frame(p.chassis);
         p.gait.advance(feet, yaw, spec.height, p.velocity, false, spec.speed);
     }

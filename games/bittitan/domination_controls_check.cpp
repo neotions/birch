@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 #include <utility>
@@ -122,26 +123,29 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     }
     {
         const auto selected = BasinHost::opening_map(true, {});
-        BasinHost fresh("127.0.0.1", 0, HarborTime::day, true, selected);
+        auto opening = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true, selected);
+        auto &fresh = *opening;
         const auto first = fresh.world().match().map;
-        BasinClient pilot(fresh.arena_, fresh.invite());
+        auto joining = std::make_unique<BasinClient>(fresh.arena_, fresh.invite());
+        auto &pilot = *joining;
         for (int i = 0; i < 120 && !pilot.ready(); ++i) {
             fresh.pump();
             pilot.poll();
             SDL_Delay(1);
         }
-        check((first == DominationMatch::Map::downtown || first == DominationMatch::Map::eden ||
-               first == DominationMatch::Map::olympus) &&
+        check((first == DominationMatch::Map::downtown || first == DominationMatch::Map::eden) &&
                   first == selected && pilot.ready() && pilot.view.match().map == first &&
                   !fresh.arena_.mountain() &&
                   fresh.arena_.downtown() == (first == DominationMatch::Map::downtown) &&
                   fresh.arena_.eden() == (first == DominationMatch::Map::eden) &&
-                  fresh.arena_.olympus() == (first == DominationMatch::Map::olympus),
+                  !fresh.arena_.olympus(),
               "private opening map disagrees with terrain or first snapshot");
         std::cout << "PASS private Domination started on " << DominationMatch::map_name(first)
                   << '\n';
     }
-    BasinHost host("127.0.0.1", 0, HarborTime::day, true, DominationMatch::Map::mountain);
+    auto server = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true,
+                                              DominationMatch::Map::mountain);
+    auto &host = *server;
     if (!evidence.empty()) {
         // Replay identical openings without transport or rendering. Lock charges
         // for the control, then measure normal bot choices and 32 moving copies.
@@ -215,6 +219,35 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         check(sim->careerEvents_.size() == 1 && sim->careerEvents_[0].gun == 1 &&
                   sim->careerEvents_[0].seat == 2 && sim->careerEvents_[0].kind == 1,
               "career credited the wrong gun or bot takeover");
+        check(!pilot.awards[0].baseXP && pilot.awards[1].baseXP == 100,
+              "XP popup without an eligible career event");
+        pilot.disconnected = false;
+        sim->tick_ += 181;
+        sim->grant_points(2, 1, 10);
+        sim->grant_points(2, 1, 5);
+        check(pilot.awards[0].chain == 1 && pilot.awards[1].baseXP == 250,
+              "expired chain or paired Titan and pilot counted twice");
+        sim->grant_points(2, 0, 5);
+        check(!pilot.awards[0].chain && pilot.awards[0].baseXP == 200, "capture as kill");
+        sim->tick_ += 180;
+        sim->grant_points(2, 3, 5);
+        check(pilot.awards[0].chain == 2, "double kill at three seconds");
+        sim->grant_points(2, 5, 5);
+        check(pilot.awards[0].chain == 3, "triple kill");
+        sim->grant_points(2, 7, 5);
+        check(pilot.awards[0].chain == 4 && pilot.awards[0].total == 35 &&
+                  pilot.awards[0].totalXP == 850, "point total reset inside the kill window");
+        sim->grant_points(2, 0, 5);
+        check(pilot.awards[0].total == 40 && pilot.awards[0].totalXP == 1050 &&
+                  pilot.awards[0].source == AwardSource::capture, "fourth reward lost points");
+        sim->grant_points(2, Match::locustKill, 1);
+        sim->grant_points(2, Match::locustKill, 1);
+        check(pilot.awards[0].chain == 6 && pilot.awards[1].chain == 5,
+              "same-tick drone eliminations collapsed or capture counted");
+        sim->tick_ += Award::windowTicks + 1;
+        sim->grant_points(2, 1, 5);
+        check(pilot.awards[0].chain == 1 && pilot.awards[0].total == 5 && !pilot.awards[1].points,
+              "expired multikill kept its old rows");
         std::cout << "PASS Deathmatch switch, stats, team scores, bot and results guards\n";
     }
     {
@@ -276,27 +309,69 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
             for (int actor : {2, 4, Game::doubleBase + 4})
                 check(pilots[n]->view.revealed(actor) == (n == 0 || n == 2),
                       "Echo recipient mismatch");
-        if (!evidence.empty()) {
+        room->sessions_.at(1).pilot.account = 42;
+        room->onReward = [](std::uint64_t, unsigned, int, int) {};
+        advance(1);
+        world.grant_points(1, Match::parkedLast + 2, 1);
+        world.grant_points(3, 2, 5);
+        advance(12);
+        world.grant_points(1, 4, 10);
+        advance(12);
+        const auto &card = echo.player().awards;
+        check(card[0].chain == 2 && card[0].baseXP == 250 && card[0].total == 11 &&
+                  card[0].totalXP == 275 && card[0].source == AwardSource::titan &&
+                  card[1].source == AwardSource::grunt &&
+                  pilots[2]->view.player().awards[0].points == 5 &&
+                  !pilots[2]->view.player().awards[0].baseXP &&
+                  !pilots[2]->view.player().awards[0].totalXP,
+              "private double kill or guest XP");
+        const auto captureRewards = [&](const char *name) {
+            if (evidence.empty())
+                return;
             std::filesystem::create_directories(evidence);
-            Arena visible(Arena::Layout::downtown);
-            upload_arena(renderer, visible);
             auto camera = echo.camera();
             birch::DrawList scene, alpha, ui, gun;
             const auto casters = draw_game(echo, camera, scene, alpha, ui, gun,
                                            renderer.width(), renderer.height());
             present(renderer, echo, camera, scene, alpha, ui, gun, false, casters);
-            renderer.capture(evidence / "echo-subway.bmp");
+            renderer.capture(evidence / name);
+        };
+        if (!evidence.empty()) {
+            Arena visible(Arena::Layout::downtown);
+            upload_arena(renderer, visible);
+            captureRewards("echo-subway.bmp");
         }
         const auto deadline = pilots[2]->view.ability(3).readyAt;
-        advance(160);
+        advance(135); // The reward snapshot checks above consumed 25 ticks.
         check(medic.player.armor == 80 && deadline > world.tick_ &&
                   pilots[2]->view.ability(3).readyAt == deadline, "live controller Stim");
         advance(85);
         check(!echo.revealed(2) && !pilots[2]->view.revealed(4) &&
                   echo.doubles().contains(Game::doubleBase + 4), "remote scan or Split lifetime");
+        // More events than the owner snapshot can list. The expired 11 must
+        // not roll forward, and the two oldest rewards still count.
+        for (int target : {2, 4, 6, 8, 10})
+            world.grant_points(1, target, 10);
+        advance(12);
+        check(card.front().total == 50 && card.front().totalXP == 1250 &&
+                  card[0].chain == 5 && card[1].chain == 4 && card[2].chain == 3,
+              "reward overflow or expired contribution in owner snapshot");
+        captureRewards("reward-total.bmp");
+        for (int i = 0; i < 24; ++i) {
+            advance(1);
+            world.grant_points(1, 2, 10);
+        }
+        advance(12);
+        check(card[0].chain == 29 && card[1].chain == 28 && card[2].chain == 27 &&
+                  card[0].total == 290 && card[0].totalXP == 7250 &&
+                  card[0].tick - card[2].tick == 2,
+              "long multikill truncated the counter, score, XP or hit times");
+        captureRewards("reward-long-chain.bmp");
+        std::cout << "PASS stacked multikills through 29, 290 points and 7250 XP over loopback\n";
         std::cout << "PASS five clients, three Echo silhouettes, range boundary, controller Stim\n";
     }
-    BasinClient client(host.arena_, host.invite());
+    auto connection = std::make_unique<BasinClient>(host.arena_, host.invite());
+    auto &client = *connection;
     auto &g = host.game_;
     auto &view = client.view;
     Controls keys;
@@ -476,11 +551,19 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
     check(crouchHead.entity == player.entity && crouchHead.region != 0 &&
               crouchHead.point.y - feet.y < 1.13F, "crouched helmet did not follow the pilot");
     keys.key(SDL_SCANCODE_C, false, view, sound);
+    keys.key(SDL_SCANCODE_W, true, view, sound);
+    for (int n = 0; n < 18; ++n)
+        step();
+    keys.key(SDL_SCANCODE_W, false, view, sound);
+    check(player.player.traversal.low && view.player().traversal.low &&
+              length(player.player.feet - feet) > .25F && player.motor->height() < 1.1F,
+          "network crouch walk failed");
+    press(SDL_SCANCODE_C);
     for (int n = 0; n < 12; ++n)
         step();
     check(!player.player.traversal.low && !view.player().traversal.low &&
-              player.motor->height() > 1.5F, "pilot stayed crouched after release");
-    std::cout << "PASS network pilot crouch, collider and release\n";
+              player.motor->height() > 1.5F, "pilot stayed crouched after second press");
+    std::cout << "PASS network pilot crouch toggle, collider and movement\n";
     press(SDL_SCANCODE_L);
     press(SDL_SCANCODE_RIGHT); // Model 2097 -> F-303B -> AR, then pick SMG from the list.
     press(SDL_SCANCODE_RIGHT);

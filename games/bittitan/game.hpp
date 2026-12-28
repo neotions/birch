@@ -297,14 +297,50 @@ struct Frame {
 const Frame &frame(Chassis chassis);
 const Weapon &gunship_gun(int slot);
 inline constexpr std::array<int, 3> gunshipZoom{6, 4, 2};
+enum class AwardSource { elimination, grunt, pilot, titan, capture, drone, transport, assist, strike, piston };
 struct Award {
     int points{}, tick{};
+    int chain{}, baseXP{};
+    AwardSource source{};
+    int total{}, totalXP{};
+    static constexpr int windowTicks = 3 * 60;
+    static constexpr int lifetime = windowTicks + 1; // Include the last eligible tick.
+};
+
+// Keep the latest three events for the breakdown. The header also includes
+// contributions that have already scrolled out of the snapshot.
+inline void record_award(std::array<Award, 3> &recent, Award next) {
+    const auto &last = recent.front();
+    next.total = next.points;
+    next.totalXP = next.baseXP;
+    if (last.points && next.tick >= last.tick && next.tick - last.tick <= Award::windowTicks) {
+        next.total += last.total;
+        next.totalXP += last.totalXP;
+    } else {
+        recent = {};
+    }
+    std::move_backward(recent.begin(), recent.end() - 1, recent.end());
+    recent.front() = next;
+}
+
+struct KillChain {
+    int count{}, lastTick{}, victim{};
+    int record(int tick, int target) {
+        // An occupied Titan and its pilot can pay out on the same step.
+        if (count && target && victim == target && tick == lastTick)
+            return count;
+        count = count && tick >= lastTick && tick - lastTick <= Award::windowTicks ? count + 1 : 1;
+        lastTick = tick;
+        victim = target;
+        return count;
+    }
 };
 #include "domination.hpp"
 inline constexpr std::array grenades{pilotGrenade, smokeGrenade, empGrenade, stickyGrenade};
 static_assert(grenades.size() == Loadout::ordnanceSlots.size());
 #include "pilot_tactics.hpp"
 #include "transports.hpp"
+#include "convoy.hpp"
 struct Player;
 struct LookAngles {
     float yaw, pitch, drift, kick;
@@ -319,7 +355,7 @@ struct Input {
     int weapon = -1;
     int loadout{-1};
     int spawnChoice{-1};
-    bool switchTeam{};
+    bool switchTeam{}, convoy{};
     bool interact{}, eject{}, callDrop{}, melee{}, grenade{}, grenadeHeld{}, smoke{};
     int grenadeSlot{Loadout::fragSlot};
     float lift{};
@@ -339,11 +375,11 @@ struct Input {
         nightVision = track = cycleTarget = skipCam = false;
         core = flare = orbit = confirmStrike = cancelStrike = false;
         weapon = loadout = spawnChoice = -1;
-        switchTeam = false;
+        switchTeam = convoy = false;
     }
 };
 struct PilotMotion {
-    bool low{}, sliding{}, wallSpent{}, airJumpUsed{};
+    bool low{}, sliding{}, crouched{}, wallSpent{}, airJumpUsed{};
     int wallTicks{}, wallSide{}, wallGap{};
     Vec3 wallNormal{}, chargedNormal{};
     float chargedPlane{}, wallPlane{};
@@ -572,6 +608,7 @@ struct Player {
     }
     int points{};
     std::array<Award, 3> awards{};
+    KillChain chain{};
     Chassis chassis{};
     Vec3 feet{}, velocity{};
     float aimKick{}, aimDrift{};
@@ -630,7 +667,8 @@ struct Player {
 inline birch::Aabb weak_point(Chassis chassis, float radius, float height) {
     if (!is_aircraft(chassis)) {
         const float r = radius * .64F;
-        return {{-r, height * .78F, -r}, {r, height, r}};
+        // Local -Z faces forward. The visor projects past the shoulder armor.
+        return {{-r, height * .76F, -height * .29F}, {r, height * .96F, height * .20F}};
     }
     const bool ship = chassis == Chassis::goliath;
     const Vec3 center = ship ? Vec3{0, 1.25F, 7.5F} : Vec3{0, .55F, 1.18F};
@@ -914,6 +952,7 @@ class Game {
     const auto &effects() const {
         return effects_;
     }
+    const auto &convoys() const { return convoys_; }
     const auto &transports() const {
         return transports_;
     }
@@ -1124,7 +1163,7 @@ class Game {
         Vec3 rally{};
         bool regroup{};
     };
-    std::array<Pack, 12> packs_{};
+    std::array<Pack, 2 * DominationMatch::packsPerTeam> packs_{};
     struct GruntMove {
         int depart{}, nextMove{}, coverUntil{};
         float pace{}, flank{};
@@ -1133,11 +1172,29 @@ class Game {
     std::array<GruntMove, DominationMatch::gruntCount> gruntMoves_{};
     Vec3 steer_grunt(int id, Vec3 drive, bool holding, bool liftLane, bool fighting);
     void direct_packs();
+    std::array<Convoy, 2> convoys_{};
+    bool drill_{};
+    bool launch_convoy(int team);
+    void toggle_convoy();
+    void step_convoys();
+    void step_piston(Convoy &c, Piston &p);
+    bool hit_convoy(birch::EntityHandle id, float damage, WeaponId weapon, bool radiator = false);
+    void transport_rewards(const Transport &t, int actor, int killer);
     std::array<Transport,4> transports_{};
     bool transport_route(Transport &t);
     void step_transports();
     void hit_transport(Transport &t, float amount, bool emp = false);
     std::vector<Drone> drones_;
+    // Host-only. A flock shares one target life and one firing cadence,
+    // independent of how many scouts survive or return on a carrier.
+    struct LocustHunt {
+        birch::EntityHandle target{};
+        std::uint64_t actor{};
+        Vec3 center{};
+        int age{}, cooldown{}, nextShooter{};
+    };
+    std::array<LocustHunt, Drone::swarms> hunts_{};
+    void update_locusts();
     AirRelay relay_{};
     void populate_drones();
     void update_drones();
@@ -1214,7 +1271,7 @@ class Game {
                                         float radius = 0.F, birch::EntityHandle shooter = {},
                                         std::span<const birch::EntityHandle> pierced = {},
                                         float infantryPadding = 0.F) const;
-    void award(int points);
+    void award(int points, AwardSource source);
     float hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
                      unsigned region = 0, Vec3 incoming = {}, WeaponId weapon = WeaponId::none);
     struct GrapplePose {

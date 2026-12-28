@@ -394,7 +394,9 @@ void main() {
 #endif
 #ifndef BIRCH_WEBGL
     if (vDistance < -2.5) {
-        outColor = vec4(vColor.rgb, vColor.a * texture(coverage, vNormal.xy).r);
+        float glyph = texture(coverage, vNormal.xy).r;
+        if (vNormal.z < -2.5) glyph = smoothstep(0.16, 0.66, glyph);
+        outColor = vec4(vColor.rgb, vColor.a * glyph);
 #ifdef BIRCH_EMISSION_MRT
         outEmission = vec4(0.0, 0.0, 0.0, outColor.a);
 #endif

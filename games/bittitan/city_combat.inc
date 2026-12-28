@@ -78,6 +78,7 @@ void Game::roam_control(std::uint64_t id) {
                 entities_.destroy(slot.entity);
                 w.points = p.points;
                 w.awards = p.awards;
+                w.chain = p.chain;
                 slot = std::move(walker);
                 slot.pad = pad;
                 squad_.erase(it);
@@ -139,6 +140,8 @@ void Game::roam_control(std::uint64_t id) {
     pilot.player.harborOwner = id;
     pilot.player.callsign = p.callsign;
     pilot.player.points = p.points;
+    pilot.player.awards = p.awards;
+    pilot.player.chain = p.chain;
     pilot.player.yaw = p.yaw;
     if (eject) {
         settle_disable(p, false);

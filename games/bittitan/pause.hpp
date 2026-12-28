@@ -306,14 +306,19 @@ class PauseMenu {
     struct MapQueue {
         static constexpr int count = int(DominationMatch::rotation.size());
         static constexpr int play = count, back = count + 1;
-        std::array<bool, count> enabled{true, true, true};
+        std::array<bool, count> enabled = [] {
+            std::array<bool, count> maps{};
+            maps.fill(true);
+            return maps;
+        }();
         Uint64 started{};
         static AccountLayout::Tile box(int i) {
             if (i == play)
                 return {480, 523, 266, 61};
             if (i == back)
                 return {0, 620, 132, 40};
-            return {254.F * i, 181, 238, 294};
+            constexpr float stride = (746.F + 16.F) / count;
+            return {stride * i, 181, stride - 16.F, 294};
         }
         static int hit(const StartMenu &layout, float x, float y) {
             for (int i = 0; i <= back; ++i)

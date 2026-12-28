@@ -280,7 +280,7 @@ func runHost(parent context.Context, cfg hostConfig, output io.Writer) error {
 	if err != nil {
 		return errors.New("Could not prepare the private session certificate.")
 	}
-	p := party{listener.Addr().(*net.TCPAddr).AddrPort(), pin, randomString(16)}
+	p := party{address: listener.Addr().(*net.TCPAddr).AddrPort(), pin: pin, key: randomString(16)}
 	if cfg.serverKey != nil {
 		p.key = "server"
 	}

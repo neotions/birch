@@ -439,8 +439,8 @@ const PilotGun &pilot_gun(int slot) {
           126,
           30,
           .83F,
-          PilotSight::prism,
-          2.5F,
+          PilotSight::marksman,
+          1.8F,
           {.086F, .85F, .21F, .064F}},
          {{"Pistol", ray, gold, 1, 33.4F, 0, WeaponId::pistol},
           12,
@@ -627,6 +627,8 @@ void Game::start_second_shift() {
 }
 
 void Game::restart(Chassis chassis) {
+    convoys_ = {};
+    drill_ = false;
     doubles_.clear();
     abilities_ = {};
     scans_ = {};
@@ -993,9 +995,9 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
             birch::RayHit{{}, solid->position, solid->normal, length(travel) * solid->fraction};
     // Harbor long casts can cross several patrol districts. Short sweeps
     // still broad-phase locally before constructing the hit proxies.
-    // Each outpost has three infantry and up to two walkers, all with two regions.
+    // Each outpost has three two-region infantry and up to two four-region walkers.
     std::array<birch::HitBox,
-               Arena::grid * Arena::grid * 10 + Drone::capacity + 32 + FieldEffect::capacity>
+               Arena::grid * Arena::grid * 14 + Drone::capacity + 32 + FieldEffect::capacity>
         boxes;
     size_t count = 0;
     const auto infantry = [&](birch::EntityHandle id, Vec3 feet, float width, float height) {
@@ -1007,13 +1009,27 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
         boxes.at(count++) = {id, 0, torso};
         boxes.at(count++) = {id, headRegion, body(raised(feet, neck), .19F, .38F, radius)};
     };
-    const auto walker = [&](birch::EntityHandle id, Vec3 feet, float width, float height) {
-        // The cab is narrower than the shoulders. Hits from underneath
-        // encounter the hull first.
-        auto cab = weak_point(Chassis::medium, width, height);
-        const Vec3 pad{radius, radius, radius};
-        boxes.at(count++) = {id, cockpitRegion, {feet + cab.min - pad, feet + cab.max + pad}};
-        boxes.at(count++) = {id, hullRegion, body(feet, width, height * .78F, radius)};
+    const auto walker = [&](birch::EntityHandle id, Vec3 feet, Chassis chassis, float yaw,
+                            float width, float h) {
+        // The legs stay under the motor while the shoulders turn with the cab.
+        const auto cab = weak_point(chassis, width, h);
+        const float cosine = std::cos(yaw), sine = std::sin(yaw);
+        const auto part = [&](unsigned region, Vec3 lo, Vec3 hi) {
+            // Birch rotates around each box center. Place that center on the turret first.
+            const auto v = (lo + hi) * .5F;
+            const auto center =
+                feet + Vec3{v.x * cosine - v.z * sine, v.y, v.x * sine + v.z * cosine};
+            const auto half = (hi - lo) * .5F + Vec3{radius, radius, radius};
+            boxes.at(count++) = {id, region, {center - half, center + half}, {}, false, yaw};
+        };
+        part(cockpitRegion, cab.min, cab.max);
+        boxes.at(count++) = {id, hullRegion, body(feet, width, cab.min.y, radius)};
+        const float span = h * (chassis == Chassis::light   ? .20F
+                                : chassis == Chassis::heavy ? .30F
+                                                            : .34F);
+        const float top = h * (chassis == Chassis::ares ? .99F : .88F);
+        part(hullRegion, {-span, h * .54F, -h * .18F}, {cab.min.x, top, h * .18F});
+        part(hullRegion, {cab.max.x, h * .54F, -h * .18F}, {span, top, h * .18F});
     };
     birch::PointHit airHit;
     const auto vehicle = [&](birch::EntityHandle id, const Player &p, float height) {
@@ -1023,7 +1039,7 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
             return;
         }
         if (!is_aircraft(p.chassis)) {
-            walker(id, p.feet, spec.radius, height);
+            walker(id, p.feet, p.chassis, p.yaw, spec.radius, height);
             return;
         }
         // Cast in the aircraft's own frame so the canopy and wings follow
@@ -1064,7 +1080,8 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
                 continue;
             vehicle(slot.entity, slot.player, slot.motor ? slot.motor->height() : spec.height);
         }
-    } else if (targetPlayer) {
+    }
+    if (targetPlayer && !basin()) {
         vehicle(pilot_, player_, body_height());
     }
     for (const auto &t : transports_)
@@ -1104,7 +1121,7 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
             }
         }
     if (!targetPlayer) {
-        if (gauntlet_)
+        if (gauntlet_ && !drill_)
             for (size_t i = 0; i < plates_.size(); ++i)
                 if (!score_.down[i] && (i == course::count || score_.started >= 0))
                     boxes.at(count++) = {plates_[i], 0,
@@ -1123,7 +1140,9 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
             if (unit.unit == Unit::rifleman)
                 infantry(unit.id, unit.feet, unit.radius, unit.height);
             else
-                walker(unit.id, unit.feet, unit.radius, unit.height);
+                walker(unit.id, unit.feet,
+                       unit.unit == Unit::lancer ? Chassis::light : Chassis::heavy, unit.yaw,
+                       unit.radius, unit.height);
         }
     }
     if (!targetPlayer)
@@ -1132,6 +1151,29 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
                 auto pad = Vec3{.42F + radius, .32F + radius, .42F + radius};
                 boxes.at(count++) = {mine.entity, 0, {mine.point - pad, mine.point + pad}};
             }
+    for (const auto &c : convoys_) {
+        const float yaw = c.heading() - flight::halfPi;
+        auto box = [&](birch::EntityHandle id, Vec3 center, Vec3 half, unsigned part = hullRegion) {
+            if (id == shooter)
+                return;
+            half += Vec3{radius, radius, radius};
+            boxes.at(count++) = {id, part, {center - half, center + half}, {}, false, yaw};
+        };
+        if (c.mule.active()) {
+            const auto &m = c.mule;
+            box(m.id, raised(m.position, .58F), {5, .58F, 1.42F});
+            box(m.id, raised(m.position - c.forward * 3.65F, 1.9F), {1.35F, 1.15F, 1.42F});
+            for (int j = m.released; j < m.count; ++j)
+                box(m.id, raised(c.load(j), .83F), {1.55F, .83F, 1.05F});
+        }
+        for (const auto &p : c.units)
+            if (p.hull > 0) {
+                box(p.id, raised(p.feet, .56F), {1.55F, .56F, 1.05F});
+                box(p.id, raised(p.feet, 1.39F), {.76F, .34F, .7F});
+                box(p.id, raised(p.feet - c.forward * 1.56F, .7F), {.05F, .32F, .62F},
+                    cockpitRegion);
+            }
+    }
     const auto ground = birch::cast_point(from, to, birch::HitTime::snapshot, terrain,
                                           {boxes.data(), count}, pierced);
     auto nearestHit = ground;
@@ -1143,11 +1185,9 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
     return nearestHit;
 }
 
-void Game::award(int points) {
+void Game::award(int points, AwardSource source) {
     player_.points += points;
-    auto &recent = player_.awards;
-    std::move_backward(recent.begin(), recent.end() - 1, recent.end());
-    recent.front() = {points, tick_};
+    record_award(player_.awards, {points, tick_, player_.chain.record(tick_, 0), 0, source});
 }
 
 // A cockpit hit only amplifies the portion that gets through the shield.
@@ -1248,7 +1288,8 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
     }
     if (slot.player.armor <= 0) {
         if (!domination())
-            award(slot.player.chassis == Chassis::pilot ? 5 : slot.player.parked ? 10 : 15);
+            award(slot.player.chassis == Chassis::pilot ? 5 : slot.player.parked ? 10 : 15,
+                  slot.player.chassis == Chassis::pilot ? AwardSource::pilot : AwardSource::titan);
         auto &victim = slot.player;
         if (victim.killer.generation)
             victim.killCamTicks = (is_aircraft(victim.chassis) && !victim.wreckTicks)
@@ -1279,7 +1320,8 @@ void Game::damage(Defender &unit, float amount, unsigned region, bool pulse) {
                                                        : HitKind::titan,
                          amount);
     if (unit.health <= 0) {
-        award(unit.unit == Unit::rifleman ? 1 : 10);
+        award(unit.unit == Unit::rifleman ? 1 : 10,
+              unit.unit == Unit::rifleman ? AwardSource::grunt : AwardSource::titan);
         credit_titan(unit.unit == Unit::rifleman ? Player::gruntCharge : Player::killCharge);
     }
     unit.hitFlash = 7;
@@ -1533,6 +1575,8 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
         return;
     if (weapon.kind == impactEmp)
         return emp_impact(point, weapon, direct);
+    if (direct.generation)
+        hit_convoy(direct, titan_direct(weapon), weapon.id);
     const bool fragBlast = weapon.kind == frag || weapon.kind == sticky;
     const bool damagesTitans = !fragBlast && can_damage_titan(player_.chassis, weapon.kind);
     const float radial = blast_damage(weapon);
@@ -1574,7 +1618,7 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
                 damage(d, 50.F);
         return;
     }
-    if (gauntlet_)
+    if (gauntlet_ && !drill_)
         for (size_t i = 0; i < plates_.size(); ++i) {
             auto delta = course::plates[i] + Vec3{0, 1, 0} - point;
             if (length(delta) <= weapon.radius && !arena_->physics().raycast(point, delta))
@@ -2134,7 +2178,7 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
             burst(impact, weapon.color, .39F);
         return;
     }
-    if (gauntlet_) {
+    if (gauntlet_ && !drill_) {
         auto plate = std::ranges::find(plates_, *hit.entity);
         if (plate != plates_.end())
             strike_plate(static_cast<size_t>(plate - plates_.begin()));
@@ -2156,6 +2200,10 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
     else
         dealt = pilot_weapon_damage(weapon.id, weapon.damage, distance);
     if (dealt <= 0.F)
+        return;
+    if (hit_convoy(*hit.entity, weapon.id == WeaponId::chargeRifle ? titan_direct(weapon) : dealt,
+                   weapon.id, hit.region == cockpitRegion && player_.chassis == Chassis::pilot &&
+                                  weapon.id != WeaponId::chargeRifle))
         return;
     const auto legHit = [&](Vec3 feet, float height) {
         return hit.point.y < feet.y + height * .45F;
@@ -3396,11 +3444,14 @@ void Game::move_pilot(const Input &in, Vec3 direction, birch::MotorMovementGuard
         --motion.glideTicks;
     }
     motion.diveTicks = 0;
-    const bool crouch = (in.slideHeld || in.slide) && !hook.active && grounded &&
-                        speed < .25F && lengthSquared(direction) < .0001F;
+    // Only a grounded press toggles stance. Held input still buffers a landing slide.
+    if (!grounded || hook.active || jump || sprint || wasSliding || medium.catch_slide)
+        motion.crouched = false;
+    else if (in.slide)
+        motion.crouched = !motion.crouched;
     motor_->fixed_step(
         {.direction = direction, .jump_pressed = jump, .sprint = sprint, .slide_pressed = slide,
-         .crouch_held = crouch},
+         .crouch_held = motion.crouched},
         stepSeconds, limits, medium);
     if (!mounted && !grounded && !in.jump && !in.grapple &&
         land_on_titan(player_.feet, motor_->position()) && ride_titan(in, limits))
@@ -3781,6 +3832,7 @@ void Game::step(const Input &input) {
             } else {
                 entities_.destroy(pilot_);
                 reset_player(Chassis::medium, SecondShift::landing);
+                launch_convoy(1);
                 sounds_.advance = true;
             }
         }
@@ -3802,6 +3854,8 @@ void Game::step(const Input &input) {
     ++tick_;
     const Vec3 previousFeet = player_.feet;
     age_effects();
+    if (input.convoy && (superflat() || firing_range() || (gauntlet_ && score_.started < 0)))
+        toggle_convoy();
     if (firing_range()) {
         step_heroes();
         if (input.interact && !rangeHeld_ && player_.chassis == Chassis::pilot)
@@ -3822,7 +3876,9 @@ void Game::step(const Input &input) {
         entities_.destroy(pilot_);
         reset_player(Chassis::pilot, shift_.ticks < 0 ? Arena::olympus_spawn() : SecondShift::landing);
     }
-    if (gauntlet_)
+    if (gauntlet_ && drill_ && player_.feet.y < course::fallLimit)
+        phase_ = Phase::defeat;
+    else if (gauntlet_ && !drill_)
         time_course(previousFeet);
     else if (player_.armor <= 0.F)
         phase_ = Phase::defeat;
@@ -4114,6 +4170,8 @@ void Game::finish_combat() {
     if (!gauntlet_)
         update_defenders();
     update_projectiles();
+    // Resolve lethal hits before cargo can clear the ramp on this tick.
+    step_convoys();
     std::erase_if(defenders_, [this](const Defender &m) {
         if (m.health > 0.F)
             return false;
@@ -4246,6 +4304,8 @@ void Game::remove_member(std::uint64_t id) {
 #include "domination.inc"
 #include "pilot_heroes.inc"
 void Game::reset_lane(campus::Lane lane) {
+    if (lane == campus::Lane::heavy && drill_)
+        toggle_convoy();
     for (size_t i = 0; i < rangeTargets_.size(); ++i)
         if (rangeTargets_[i].lane == lane)
             spawn_range_target(i);

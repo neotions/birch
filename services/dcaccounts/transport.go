@@ -40,9 +40,10 @@ var (
 )
 
 type party struct {
-	address netip.AddrPort
-	pin     [sha256.Size]byte
-	key     string
+	address   netip.AddrPort
+	pin       [sha256.Size]byte
+	key       string
+	localHost string
 }
 
 func (p party) invite(address netip.Addr) string {
@@ -138,11 +139,80 @@ func (p party) dial(ctx context.Context) (net.Conn, error) {
 			return err
 		},
 	}}
-	c, err := dialer.DialContext(ctx, "tcp4", p.address.String())
+	dial := func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+		return dialer.DialContext(ctx, "tcp4", addr.String())
+	}
+	if p.localHost != "" {
+		return p.dialWithLocal(ctx, net.DefaultResolver.LookupNetIP, dial, 350*time.Millisecond)
+	}
+	c, err := dial(ctx, p.address)
 	if err != nil {
 		return nil, errConnect
 	}
 	return c, nil
+}
+
+// Give the public route a head start. On networks without NAT loopback,
+// race it against the local name using the same pinned TLS handshake.
+// No application data is sent until a single connection wins.
+func (p party) dialWithLocal(parent context.Context,
+	lookup func(context.Context, string, string) ([]netip.Addr, error),
+	dial func(context.Context, netip.AddrPort) (net.Conn, error), delay time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(parent, handshakeTimeout)
+	defer cancel()
+	results := make(chan net.Conn)
+	attempt := func(local bool) {
+		addr := p.address
+		if local {
+			addr = netip.AddrPort{}
+			ips, err := lookup(ctx, "ip4", p.localHost)
+			for _, ip := range ips {
+				if err == nil && ip.Is4() && ip.IsPrivate() {
+					addr = netip.AddrPortFrom(ip, p.address.Port())
+					break
+				}
+			}
+		}
+		var conn net.Conn
+		if addr.IsValid() && ctx.Err() == nil {
+			if c, err := dial(ctx, addr); err == nil {
+				conn = c
+			}
+		}
+		select {
+		case results <- conn:
+		case <-ctx.Done():
+			if conn != nil {
+				conn.Close()
+			}
+		}
+	}
+	go attempt(false)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	pending := 1
+	select {
+	case conn := <-results:
+		if conn != nil {
+			return conn, nil
+		}
+		pending = 0
+	case <-timer.C:
+	case <-ctx.Done():
+		return nil, errConnect
+	}
+	go attempt(true)
+	for i := 0; i <= pending; i++ {
+		select {
+		case conn := <-results:
+			if conn != nil {
+				return conn, nil
+			}
+		case <-ctx.Done():
+			return nil, errConnect
+		}
+	}
+	return nil, errConnect
 }
 
 func (p party) authorize(key string) bool {

@@ -190,7 +190,8 @@ constexpr SoundCue pilotHit = SoundCue::gameAction1, pilotKill = SoundCue::gameA
 constexpr float pilotHitGain = .54F;
 constexpr int urgentInterval = 18;
 constexpr birch::SoundLoopId turbine = 4, skid = 5, heavyEngines = 6, hornet = 7, swarm = 8;
-static_assert(swarm <= birch::kAudioLoopAssets);
+constexpr birch::SoundLoopId distantGuns = 9, distantShells = 10;
+static_assert(distantShells <= birch::kAudioLoopAssets);
 constexpr std::array rotaryShots{rotary, rotary2, rotary3};
 auto clips(const std::filesystem::path &assets) {
     std::array<birch::GameSoundAsset, names.size()> bank;
@@ -203,6 +204,48 @@ auto clips(const std::filesystem::path &assets) {
                         : id == strike || id == chip ? 140.F
                                                      : 0.F};
     return bank;
+}
+
+// Diffuse, low-passed reports with a slower reflected tail. Wrap the tails
+// into the head so neither layer needs a pause at its loop boundary.
+birch::AudioLoopAsset battlefield(birch::SoundLoopId id) {
+    const bool shells = id == distantShells;
+    birch::AudioLoopAsset track{id, 12.F, {}};
+    auto &pcm = track.pcm;
+    pcm.resize(birch::kAudioRate * (shells ? 1195U : 1012U) / 100U);
+    unsigned seed = 8239U * id;
+    const auto noise = [&] {
+        seed = seed * 1664525U + 1013904223U;
+        return (seed >> 8) / 8388608.F - 1.F;
+    };
+    const auto report = [&](float at, float gain, float decay) {
+        const auto first = size_t(at * birch::kAudioRate);
+        float low = 0, body = 0;
+        const float filter = shells ? .027F : .145F;
+        const float fall = std::exp(-1.F / (decay * birch::kAudioRate));
+        for (size_t i = 0; i < size_t(7 * decay * birch::kAudioRate); ++i) {
+            low += filter * (noise() - low);
+            body += .006F * (low - body);
+            const float attack = std::min(1.F, i / (shells ? 1050.F : 190.F));
+            pcm[(first + i) % pcm.size()] += (low - body) * attack * gain;
+            gain *= fall;
+        }
+    };
+    if (shells) {
+        for (float at : {.76F, 4.32F, 5.08F, 10.84F}) {
+            report(at, 1.F + .35F * noise(), .39F);
+            report(at + .18F, .48F, .72F);
+        }
+    } else {
+        for (float at : {.38F, 2.08F, 2.94F, 5.71F, 8.54F, 9.82F}) {
+            const int count = 4 + int(3.F * noise());
+            const float interval = .096F + .027F * noise();
+            for (int i = 0; i < count; ++i)
+                report(at + i * interval, .48F + .17F * noise(), .043F);
+            report(at + .15F, .14F, .29F);
+        }
+    }
+    return track;
 }
 
 // Generate seamless engine and environmental loops at load. Frequencies are
@@ -260,8 +303,58 @@ std::vector<birch::AudioLoopAsset> ambience() {
             track.pcm[i] = std::clamp((id == 2 ? .82F : swell) * pcm, -1.F, 1.F);
         }
     }
+    loops.push_back(battlefield(distantGuns));
+    loops.push_back(battlefield(distantShells));
     return loops;
 }
+// The client receives the local pilot separately from all other actors.
+// Pair ground combatants at the same objective, including its approaches.
+float objective_pressure(const DominationMatch &match, const Player &local,
+                         const std::map<std::uint64_t, Player> &others) {
+    if (match.deathmatch)
+        return 0;
+    constexpr float approach = 36.F, audible = 110.F;
+    float strongest = 0;
+    for (int k = 0; k < DominationMatch::flagCount; ++k) {
+        const auto flag = match.flag_pos(k);
+        const float distance = length(local.feet - flag);
+        if (distance >= audible)
+            continue;
+        int sides[2]{};
+        const auto count = [&](int id, const Player &p) {
+            if (id > 0 && !DominationMatch::parked(id) && p.armor > 0 && !p.critical &&
+                !p.cloakTicks && !is_aircraft(p.chassis) &&
+                lengthSquared(p.feet - flag) <= approach * approach)
+                ++sides[DominationMatch::team(id)];
+        };
+        count(match.local, local);
+        for (const auto &[id, other] : others)
+            count(int(id), other);
+        const float pairs = float(std::min(sides[0], sides[1]));
+        // Bound the mix on crowded flags and where two listening ranges overlap.
+        strongest = std::max(strongest, (1.F - distance / audible) * pairs / (pairs + 3.F));
+    }
+    return strongest;
+}
+
+void mix_battlefield(const DominationMatch &match, const Player &local,
+                     const std::map<std::uint64_t, Player> &others, birch::SoundSnapshot &snapshot,
+                     float &level, float ticks) {
+    if (!match.live()) {
+        level = 0;
+        return;
+    }
+    const float target = objective_pressure(match, local, others);
+    // A quick rise and a longer release hide brief crossings of the approach radius.
+    level = std::lerp(level, target, 1.F - std::exp(-ticks / (target > level ? 36.F : 120.F)));
+    for (const auto id : {distantGuns, distantShells}) {
+        if (snapshot.count == snapshot.sources.size())
+            break;
+        const float gain = id == distantGuns ? .064F + .29F * level : .046F + .19F * level;
+        snapshot.sources[snapshot.count++] = {id, snapshot.listener, SoundCue::none, gain, id};
+    }
+}
+
 // One emitter per audible class. As the closest actor changes the mixer
 // keeps the same loop voice, without restarting it for every Locust.
 struct AirEmitter {
@@ -295,8 +388,9 @@ bool mix_drops(const DominationMatch &match, birch::SoundSnapshot &snapshot) {
         if (nearest[1].strength > nearest[0].strength)
             std::swap(nearest[0], nearest[1]);
     }
-    // Four aircraft groups, two ambient loops and up to three local loops.
-    static_assert(birch::kWorldSoundSources >= 4 + 2 + 3 + 2);
+    // Remote and local engines share slots. Allow two ambient loops,
+    // two local movement loops, two drops and both battlefield layers.
+    static_assert(birch::kWorldSoundSources >= 4 + 2 + 2 + 2 + 2);
     for (const auto &source : nearest)
         if (source.strength > 0)
             snapshot.sources[snapshot.count++] = source;
@@ -440,6 +534,13 @@ void Sound::step(const Game &game, bool paused) {
         const float speed = std::hypot(p.velocity.x, p.velocity.z);
         loop(skid, std::clamp(speed / 19.F, .35F, 1.F));
     }
+    if (game.domination()) {
+        if (tick < previousTick_)
+            combatLevel_ = 0;
+        const float ticks = tick > previousTick_ ? float(tick - previousTick_) : 0.F;
+        mix_battlefield(game.match(), p, game.allies(), snapshot, combatLevel_, ticks);
+    } else
+        combatLevel_ = 0;
     auto mix = levels;
     if (p.thermalTicks || p.warning)
         mix.ambience *= .60F;
@@ -541,6 +642,19 @@ void Sound::step(const Game &game, bool paused) {
         if (source.distanceSquared < range * range)
             emit(cue, strength, p.feet + source.offset * (50.F / range));
     };
+    for (const auto &c : game.convoys()) {
+        const auto &m = c.mule;
+        if (m.phase == Transport::unloading && !m.stall && unsigned(m.age) < elapsed)
+            emit(winch, .6F, m.position);
+        for (const auto &unit : c.units) {
+            if (unit.hull <= 0 || lengthSquared(unit.feet - p.feet) > 150.F * 150.F)
+                continue;
+            if (unsigned(180 - unit.reload) < elapsed)
+                emit(hammerShot, .85F, p.feet + (unit.feet - p.feet) * .33F);
+            if (unsigned(135 - unit.reload) < elapsed)
+                emit(reload, .5F, unit.feet);
+        }
+    }
     spatialCue(alarm, siren, 190.F, .85F);
     spatialCue(blast, thunder, 1300.F, 1.05F);
     spatialCue(pulseWave, emp, 500.F, .88F);
@@ -948,6 +1062,82 @@ bool Sound::check() {
         return false;
     std::cout << "PASS Goliath rotor, incoming warning and hit mix\n";
     {
+        DominationMatch match{};
+        match.local = 1;
+        Player local{};
+        local.chassis = Chassis::pilot;
+        local.armor = 100;
+        local.feet = match.flag_pos(2);
+        std::map<std::uint64_t, Player> others;
+        float level = 0;
+        birch::SoundSnapshot scene{.session = ++session_};
+        const auto update = [&](float ticks) {
+            scene.count = 0;
+            scene.listener = local.feet;
+            mix_battlefield(match, local, others, scene, level, ticks);
+        };
+        update(60);
+        if (scene.count)
+            return false;
+        match.stage = DominationMatch::Stage::live;
+        const auto pressure = [&] { return objective_pressure(match, local, others); };
+        others[2] = local;
+        others[2].feet = match.flag_pos(0);
+        if (pressure() != 0)
+            return false;
+        others[2] = local;
+        const float duel = pressure();
+        others[3] = others[5] = others[7] = local;
+        others[4] = others[6] = others[8] = others[34] = local;
+        others[4].armor = 0;
+        others[6].cloakTicks = 60;
+        others[8].chassis = Chassis::aircraft;
+        if (duel <= 0 || pressure() != duel)
+            return false;
+        update(36);
+        if (scene.count != 2 || level <= 0 || level >= duel)
+            return false;
+        others[4] = others[6] = others[8] = local;
+        const float crowd = pressure();
+        if (crowd <= duel || crowd >= 1)
+            return false;
+        local.feet.x += 65.F;
+        if (pressure() <= 0 || pressure() >= crowd)
+            return false;
+        local.feet = match.flag_pos(2);
+        // Measure both complete loops at stock levels, clear of previous one-shots.
+        mixer_.publish(scene, levels);
+        for (int t = 0; t < 60; ++t)
+            mixer_.render(tickPcm);
+        const auto measure = [&] {
+            update(1200);
+            mixer_.publish(scene, levels);
+            double energy = 0;
+            float maximum = 0;
+            for (int t = 0; t < 12 * 60; ++t) {
+                mixer_.render(tickPcm);
+                for (float sample : tickPcm) {
+                    energy += sample * sample;
+                    maximum = std::max(maximum, std::abs(sample));
+                }
+            }
+            return std::pair{std::sqrt(energy / (12 * 60 * tickPcm.size())), maximum};
+        };
+        const auto [busy, loudest] = measure();
+        match.deathmatch = true;
+        update(60);
+        if (level <= 0 || level >= crowd || pressure() != 0)
+            return false;
+        const auto [quiet, basePeak] = measure();
+        match.stage = DominationMatch::Stage::results;
+        update(1);
+        if (scene.count || level != 0 || quiet <= .0001 || busy < 2 * quiet || loudest > .03F ||
+            basePeak >= loudest)
+            return false;
+        std::cout << "PASS battlefield ambience, base RMS " << quiet << ", 4v4 RMS " << busy
+                  << ", peak " << loudest << "\n";
+    }
+    {
         DominationMatch drops{};
         auto &first = drops.roster[1];
         first.landing = {-10.F, 0, 0};
@@ -998,17 +1188,25 @@ bool Sound::check() {
         std::cout
             << "PASS stereo drop approach over 150 ticks, overlapping drops and cancellation\n";
     }
-    for (birch::SoundLoopId id = 1; id <= swarm; ++id) {
+    for (birch::SoundLoopId id = 1; id <= distantShells; ++id) {
         birch::SoundSnapshot snapshot{.session = ++session_};
         snapshot.sources[0] = {id, {}, SoundCue::none, 1.F, id};
         snapshot.count = 1;
         mixer_.publish(snapshot, {});
+        // Clear the previous voice, then include the quiet gaps between bursts.
         for (int block = 0; block < 12; ++block)
             mixer_.render(pcm);
-        if (std::ranges::none_of(pcm, [](float sample) { return std::abs(sample) > .001F; }))
+        bool audible = false;
+        for (int block = 0; block < (id >= distantGuns ? 240 : 1) && !audible; ++block) {
+            mixer_.render(pcm);
+            audible =
+                std::ranges::any_of(pcm, [](float sample) { return std::abs(sample) > .001F; });
+        }
+        if (!audible)
             return false;
     }
-    std::cout << "PASS " << names.size() + confirmations.size() << " one-shots and eight loops mixed offline\n";
+    std::cout << "PASS " << names.size() + confirmations.size() << " one-shots and "
+              << int(distantShells) << " loops mixed offline\n";
     return mixer_.diagnostics().clipping == 0;
 }
 } // namespace bittitan

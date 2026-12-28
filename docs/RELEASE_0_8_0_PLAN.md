@@ -426,7 +426,7 @@ accounts, names, sessions or progression. Keep one writer per profile.
 Windows clients need the production settings and a fresh sign-in.
 
 **Trace a public connection.** The [Windows package](../scripts/package-bittitan-itch.ps1)
-currently targets `dangerous-cavern.squadserver.net:38121`. Verify DNS and
+currently targets `bit-titans.squadserver.net:38121`. Verify DNS and
 the existing owner of that port. Route TCP to the Go gateway and keep the
 native room sockets private. Check that the extracted package contains
 the production address, Discord application ID and actual production

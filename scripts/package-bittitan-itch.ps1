@@ -31,7 +31,7 @@ foreach ($exe in @('bittitan.exe','bittitan_host.exe','bittitan_accounts.exe')) 
 $settings='bittitan-multiplayer.json'
 $config=Get-Content -Raw -LiteralPath (Join-Path $release $settings) | ConvertFrom-Json
 if ((($config.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'address,client_id,fingerprint' -or
-    $config.address -cne 'dangerous-cavern.squadserver.net:38121' -or
+    $config.address -cne 'bit-titans.squadserver.net:38121' -or
     $config.client_id -cne '1583534967881736416' -or
     $config.fingerprint -cnotmatch '^[A-Za-z0-9_-]{43}$') { throw 'Unexpected public server settings.' }
 if (!$ProductionFingerprint -or $config.fingerprint -cne $ProductionFingerprint) {

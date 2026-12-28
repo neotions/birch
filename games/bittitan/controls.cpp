@@ -348,6 +348,9 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         case SDL_SCANCODE_LCTRL:
             pending.slide = true;
             break;
+        case SDL_SCANCODE_F9:
+            pending.convoy = true;
+            break;
         case SDL_SCANCODE_V:
             if (is_aircraft(game.player().chassis))
                 pending.toggleCamera = true;

@@ -152,7 +152,8 @@ Vec3 Game::home_pad(int id) const {
                 28.12F, Match::grunt(id) ? float(n % 6 - 3) * 6 : float(n % 4) * 8 - 12};
     }
     if (Match::grunt(id)) {
-        const int role = pack_index(id) / 2;
+        const int squad = pack_index(id) / 2;
+        const int role = squad % 6;
         // Leave a clear central route for the home squad. The other squads
         // start on the shoulders of the valley or at separate city junctions.
         constexpr std::array<float, 6> valleyZ{0, -260, -21, 260, 21, -239};
@@ -161,7 +162,8 @@ Vec3 Game::home_pad(int id) const {
         const bool valley = arena_->mountain();
         const float row = valley ? valleyZ[role] : streetZ[role];
         const float x = valley ? 320.F : role == 0 || role == 1 ? 219.F : 2.F * Match::spacing;
-        Vec3 at = Vec3{side * x, 0, row} + staging_offset(id, side);
+        // A second echelon uses the same six clear lanes, behind the first.
+        Vec3 at = Vec3{side * (x + 4.F * float(squad / 6)), 0, row} + staging_offset(id, side);
         at.y = arena_->ground(at.x, at.z) + .12F;
         return at;
     }
@@ -190,6 +192,8 @@ void Game::replace_seat(int id, std::string name, std::optional<Loadout> kit,
                         std::optional<Vec3> pad) {
     for (auto &t : transports_)
         t.damage[id] = 0;
+    for (auto &c : convoys_)
+        c.mule.damage[id] = 0;
     auto &s = match_.roster[id];
     clear_hero(id);
     ++seatGeneration_[id];
@@ -305,6 +309,15 @@ void Game::grant_points(int id, int victim, int value, WeaponId weapon) {
     if (Match::grunt(id))
         return;
     auto &s = match_.roster[Match::owner(id)];
+    // Drone feed IDs identify a type, so two drones can share one ID on a tick.
+    const int target = victim <= Match::lastActor ? victim : 0;
+    Award award{value, tick_, victim ? s.chain.record(tick_, target) : 0};
+    award.source = !victim ? AwardSource::capture
+                   : Match::grunt(victim) ? AwardSource::grunt
+                   : victim == Match::pistonKill ? AwardSource::piston
+                   : victim > Match::lastActor ? AwardSource::drone
+                   : value == 10 ? AwardSource::titan
+                                 : AwardSource::pilot;
     if (collectCareer_ && s.human && s.ready && !s.disconnected && !s.spawn.joining() &&
         !s.awaitingMap && match_.live() && (value >= 5 || Match::grunt(victim))) {
         int gun = -1;
@@ -314,18 +327,17 @@ void Game::grant_points(int id, int victim, int value, WeaponId weapon) {
                     gun = n;
                     break;
                 }
-        careerEvents_.push_back({Match::owner(id), gun,
-                                 !victim       ? 0
-                                 : value == 10 ? 2
-                                 : value == 5  ? 1
-                                               : 3});
+        const int kind = !victim ? 0 : value == 10 ? 2 : value == 5 ? 1 : 3;
+        careerEvents_.push_back({Match::owner(id), gun, kind});
+        // Official actionXP in internal/accounts/career.go, before account milestones.
+        constexpr std::array baseXP{200, 100, 250, 25};
+        award.baseXP = baseXP[kind];
     }
     // Match points belong to the seat, even when the pilot changes bodies.
     if (victim && match_.deathmatch && match_.live())
         match_.score[Match::team(id)] += value;
     s.points += value;
-    std::move_backward(s.awards.begin(), s.awards.end() - 1, s.awards.end());
-    s.awards.front() = {value, tick_};
+    record_award(s.awards, award);
     if (victim)
         ++s.kills;
     else
@@ -604,6 +616,8 @@ void Game::step_control(int id) {
             }
         } else if (!seat.respawn) {
             ++seat.deaths;
+            seat.chain = {};
+            seat.awards = {};
             seat.respawn = Match::respawnTicks;
             if (seat.human && seat.ready && !seat.disconnected && !seat.awaitingMap &&
                 !seat.spawn.joining() && !match_.deathmatch) {
@@ -1663,3 +1677,4 @@ void Game::step_domination() {
 }
 
 #include "transports.inc"
+#include "convoy.inc"

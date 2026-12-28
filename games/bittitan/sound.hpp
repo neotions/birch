@@ -17,6 +17,7 @@ class Sound {
         countdownRound_ = countdownBeat_ = 0;
         shotIndex_ = 0;
         footstepIndex_ = 0;
+        combatLevel_ = 0;
         air_ = {};
         titan_ = {};
     }
@@ -36,6 +37,7 @@ class Sound {
     unsigned countdownRound_{}, countdownBeat_{};
     unsigned shotIndex_{}, footstepIndex_{};
     bool sliding_{}, jetting_{};
+    float combatLevel_{};
     // State transitions are evaluated once per new snapshot, never per rendered frame.
     struct AirCues {
         int acquisition{}, warning{}, thermalTicks{}, colossusCooldown{};

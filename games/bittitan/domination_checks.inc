@@ -989,6 +989,8 @@ void check_domination(bool capacityOnly) {
         refresh();
         check(m.featured && client.view.match().featured &&
                   client.view.match().map == Match::Map::olympus &&
+                  client.view.match().upcoming_map() == Match::Map::olympus &&
+                  client.view.player().feet.y > 1024.F &&
                   client.view.allies().at(4).feet.y > 1134.F,
               "Olympus high-altitude remote spawn");
         for (int id = 1; id <= Match::seats; ++id) {
@@ -1041,10 +1043,10 @@ void check_domination(bool capacityOnly) {
         auto &dedicated = *server;
         auto &game = dedicated.game_;
         auto &m = game.match_;
-        check((m.map == Match::Map::downtown || m.map == Match::Map::eden ||
-               m.map == Match::Map::olympus) &&
+        check((m.map == Match::Map::downtown || m.map == Match::Map::eden) &&
+                  !game.domArenas_[size_t(Match::Map::olympus)] &&
                   !game.domArenas_[size_t(Match::Map::mountain)],
-              "regular Domination selected or preloaded Cinder Basin");
+              "regular Domination selected or preloaded a non-rotation map");
         std::array<BasinClient *, Match::seats + 1> viewers{};
         const auto join = [&](int id, BasinClient &c) {
             const std::string name = "Pilot000000000" + std::to_string(10 + id);
@@ -1182,6 +1184,15 @@ void check_domination(bool capacityOnly) {
         game.projectiles_.resize(maxShots);
         const auto savedRoster = m.roster;
         const auto savedTransports = game.transports_;
+        const auto savedConvoys = game.convoys_;
+        for (auto &c : game.convoys_) {
+            c.forward = {1, 0, 0};
+            c.mule.phase = Transport::returning;
+            c.mule.hull = Convoy::armor;
+            c.mule.released = c.mule.count = 2;
+            for (auto &p : c.units)
+                p.hull = Piston::armor;
+        }
         for (int n = 0; n < 4; ++n) {
             auto &t = game.transports_[n];
             t.carrier = n % 2 != 0;
@@ -1225,13 +1236,17 @@ void check_domination(bool capacityOnly) {
             refresh(*viewers[id]);
             check(viewers[id]->view.doubles().empty(), "expired projection persisted on client");
         }
+        check(blue.view.convoys()[1].units[1].hull == Piston::armor &&
+                  blue.view.convoys()[0].mule.phase == Transport::returning,
+              "crowded snapshot lost convoy");
+        game.convoys_ = savedConvoys;
         game.transports_ = savedTransports;
         m.roster = savedRoster;
         check(blue.view.effects().size() == FieldEffect::capacity &&
                   blue.view.drones().size() == Drone::downtownCount &&
                   blue.view.allies().size() == Match::lastActor - 1,
               "full match lost hazards or actors");
-        std::cout << "PASS 32 pilots, walkers and decoys, 60 grunts, 64 drones, 96 hazards: "
+        std::cout << "PASS 32 pilots, walkers and decoys, 120 grunts, 64 drones, 96 hazards: "
                   << crowded.publicPayload.size() << " + " << crowded.privatePayload.size() << '\n';
         game.effects_ = effects;
         game.projectiles_ = projectiles;
@@ -1522,7 +1537,7 @@ void check_domination(bool capacityOnly) {
         const auto simulation = std::make_unique<Game>(host.arena_);
         auto &sim = *simulation;
         sim.start_match();
-        check(sim.squad_.size() == Match::seats + 60, "missing grunts");
+        check(sim.squad_.size() == Match::seats + 120, "missing grunts");
         for (int team : {0, 1}) {
             int fighters = 0, scouts = 0, harpoons = 0;
             for (const auto &d : sim.drones_)
@@ -1588,7 +1603,7 @@ void check_domination(bool capacityOnly) {
         deliver();
         check(length(grunt.feet - sim.home_pad(gruntId)) < 46.F,
               "partly held flag reinforced itself");
-        std::cout << "PASS 60 grunts, forward wave, air weighting, suppression and rewards\n";
+        std::cout << "PASS 120 grunts, forward wave, air weighting, suppression and rewards\n";
     }
     {
         using namespace city_layout;
@@ -2420,20 +2435,7 @@ void check_domination(bool capacityOnly) {
     g.step_domination();
     for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
         g.step_domination();
-    check(g.match_.live() && g.match_.map == Match::Map::olympus && g.mission().olympus(),
-          "New Eden to Olympus");
-    clients[0]->set_arena(*g.arena_);
-    clients[0]->apply(host.snapshot(host.sessions_.begin()->second.id));
-    check(clients[0]->view.match().map == Match::Map::olympus &&
-              clients[0]->view.player().feet.y > 1024.F,
-          "Olympus snapshot clipped above launch deck");
-    g.match_.score[0] = Match::target;
-    g.match_.score_tick();
-    g.squad_.at(1).input.restart = true;
-    g.step_domination();
-    for (int k = 0; k < Match::openingTicks && !g.match_.live(); ++k)
-        g.step_domination();
-    check(g.match_.live(), "Olympus replay timeout");
+    check(g.match_.live(), "New Eden replay timeout");
     check(!g.match_.score[0] && !g.match_.elapsed && g.match_.winner < 0 &&
               g.match_.map == Match::Map::downtown && g.mission().downtown() &&
               g.harborTime == HarborTime::day,

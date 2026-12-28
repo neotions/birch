@@ -7,6 +7,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#elif defined(__linux__)
+#include <cerrno>
+#include <sys/random.h>
 #else
 #include <random>
 #endif
@@ -38,11 +41,18 @@ SessionScheduler::SessionScheduler(VisitId initialVisit, SchedulerConfig config)
 std::uint64_t SessionScheduler::next_token() const {
     // Scheduling stays deterministic. Guest invitations and rotating resume
     // proofs must never be derived from that shared simulation seed.
-    for (;;) {
+    // A broken random source must not spin forever on the host tick thread.
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
         std::uint64_t token{};
 #ifdef _WIN32
         if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&token), sizeof(token),
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+            throw std::runtime_error("Could not generate a session proof");
+#elif defined(__linux__)
+        const auto bytes = ::getrandom(&token, sizeof(token), GRND_NONBLOCK);
+        if (bytes < 0 && errno == EINTR)
+            continue;
+        if (bytes != static_cast<ssize_t>(sizeof(token)))
             throw std::runtime_error("Could not generate a session proof");
 #else
         std::random_device source;
@@ -55,6 +65,7 @@ std::uint64_t SessionScheduler::next_token() const {
             }))
             return token;
     }
+    throw std::runtime_error("Could not generate a unique session proof");
 }
 
 bool SessionScheduler::register_raw_command(std::uint16_t commandType, ProjectionAudience audience,

@@ -298,7 +298,7 @@ void check_fissure() {
     }
 
     // 1. Rotation, snowstorm weather envelope, shelter volumes & playlist contracts.
-    check(Match::rotation.size() == 3 && Match::mapCount == 6, "rotation counts");
+    check(Match::rotation.size() == 2 && Match::mapCount == 6, "rotation counts");
     check(
         fissure::storm_intensity(0) == 0.F && fissure::storm_intensity(30 * 60) == 0.F &&
             fissure::storm_intensity(46 * 60) > .3F && fissure::storm_intensity(46 * 60) < .7F &&
@@ -317,8 +317,8 @@ void check_fissure() {
               !fissure::sheltered({-110.F, 7.F, 125.F}),
           "Fissure snowstorm interior shelter volumes");
     check(Match::next_map(Match::Map::fissure) == Match::Map::eden &&
-              Match::next_map(Match::Map::eden) == Match::Map::olympus &&
-              Match::next_map(Match::Map::olympus) == Match::Map::downtown &&
+              Match::next_map(Match::Map::downtown) == Match::Map::eden &&
+              Match::next_map(Match::Map::eden) == Match::Map::downtown &&
               Match::next_map(Match::Map::heavenfall) == Match::Map::heavenfall,
           "Domination rotation cycle");
 

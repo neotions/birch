@@ -73,7 +73,8 @@ struct GraphicsStatus {
     unsigned filterPasses{}, depthDraws{}, shadowDraws{};
 };
 struct DrawList {
-    enum class TextStyle { legacy, modern, personal, nunito = modern };
+    // sharpMono uses fixed cells and high-contrast glyph coverage for compact readouts.
+    enum class TextStyle { legacy, modern, personal, sharpMono, nunito = modern };
     std::vector<DrawVertex> vertices;
     TextStyle text_style = TextStyle::legacy;
     unsigned backdrop{}; // Optional preloaded, aspect-fill image under the UI. Zero disables.

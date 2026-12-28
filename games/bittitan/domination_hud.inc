@@ -1,6 +1,14 @@
 constexpr Color teamBlue{.22F, .76F, 1}, teamRed{1, .32F, .2F}, neutral{.91F, .90F, .78F};
-Color team_color(int team) {
-    return team < 0 ? neutral : team == 0 ? teamBlue : teamRed;
+constexpr Color side_color(int local, int team) {
+    const int friendly = local > 0 ? DominationMatch::team(local) : 0;
+    return team < 0 ? neutral : team == friendly ? teamBlue : teamRed;
+}
+static_assert(side_color(1, 0) == teamBlue && side_color(1, 1) == teamRed);
+static_assert(side_color(2, 1) == teamBlue && side_color(2, 0) == teamRed);
+static_assert(side_color(1, -1) == neutral && side_color(2, -1) == neutral);
+
+Color team_color(const DominationMatch &m, int team) {
+    return side_color(m.local, team);
 }
 // Follow the rider's vault to the hatch. This affects presentation only.
 // Hit tests and ownership stay with the pilot until the host transfers control.
@@ -89,9 +97,10 @@ void colony_beacon(DrawList &scene, Vec3 base, int k, float side, Color team) {
 }
 // The streamers are world geometry. The mast lamps climb with the same
 // signed progress the host sends to the score strip.
-void olympus_pennant(DrawList &scene, Vec3 at, const DominationMatch::Flag &flag, int tick) {
-    const Color owner = team_color(flag.owner);
-    const Color leading = flag.progress < 0 ? teamRed : teamBlue;
+void olympus_pennant(DrawList &scene, Vec3 at, const DominationMatch &m, int k, int tick) {
+    const auto &flag = m.flags[k];
+    const Color owner = team_color(m, flag.owner);
+    const Color leading = team_color(m, flag.progress < 0 ? 1 : 0);
     const auto storm = olympus::weather(tick, at);
     const float phase = storm.seconds * (4.F + 4.F * storm.gale) + at.z;
     brick(scene, at + Vec3{0, .42F, 0}, {.86F, .84F, .86F}, iron);
@@ -140,7 +149,7 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     }
     if ((g.domination() || arena.olympus()) && !m.deathmatch)
         for (int k = 0; k < DominationMatch::flagCount; ++k) {
-            const auto tint = team_color(m.flags[k].owner);
+            const auto tint = team_color(m, m.flags[k].owner);
             const auto center = m.flag_pos(k);
             objective_ring(scene, arena, center, 12, tint);
             for (float side : {-1.F, 1.F}) {
@@ -149,7 +158,7 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
                     // Keep the lower pair clear of the train and the open cliff edge.
                     if (k == 2)
                         base = center + Vec3{11.8F * side, 0, 0};
-                    olympus_pennant(scene, base, m.flags[k], g.tick());
+                    olympus_pennant(scene, base, m, k, g.tick());
                     continue;
                 }
                 if (arena.mountain())
@@ -166,7 +175,7 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     if (keys.preview >= 0 && !is_aircraft(Chassis(keys.preview)))
         if (const auto at = g.drop_site(Chassis(keys.preview), g.player()))
             objective_ring(scene, arena, *at, frame(Chassis(keys.preview)).radius + 1.F,
-                           team_color(DominationMatch::team(m.local)));
+                           teamBlue);
     for (int id = 1; id <= m.active_seats(); ++id) {
         const auto &s = m.roster[id];
         if (!s.drop)
@@ -174,7 +183,7 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
         const float t = float(s.drop) / 150.F;
         const float height =
             (m.ground_only() ? orbital::dropHeight : 240.F) * t * (1.28F - .28F * t);
-        const auto tint = team_color(DominationMatch::team(id));
+        const auto tint = team_color(m, DominationMatch::team(id));
         objective_ring(scene, arena, s.landing, 4, tint);
         const auto at = s.landing + Vec3{0, height, 0};
         mech(scene, s.vehicle, at, DominationMatch::team(id) ? -1.57F : 1.57F, {}, 0, 0, .7F);
@@ -183,8 +192,9 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
     }
 }
 // A single emblem links each objective on the score strip, radar and world view.
-void flag_badge(DrawList &d, Vec3 at, int k, const DominationMatch::Flag &flag, float radius) {
-    const auto color = team_color(flag.owner);
+void flag_badge(DrawList &d, Vec3 at, int k, const DominationMatch &m, float radius) {
+    const auto &flag = m.flags[k];
+    const auto color = team_color(m, flag.owner);
     const auto diamond = [&](float r, Color ink) {
         Vec3 x{r, 0, 0}, y{0, r, 0};
         tri(d, at - y, at + x, at + y, ink);
@@ -284,7 +294,7 @@ void radar_flags(DrawList &d, const DominationMatch &m, Vec3 feet, Vec3 right, V
         const auto point =
             layout.place(center + v, 21.F, 21.F, center - extent, center + extent,
                          [&](Vec3 p) { return lengthSquared(p - center) < 17 * 17; });
-        flag_badge(d, point, k, m.flags[k], 10.5F);
+        flag_badge(d, point, k, m, 10.5F);
     }
 }
 
@@ -298,8 +308,9 @@ void flag_navigation(DrawList &d, float w, float h, const Game &g, const birch::
         const auto &pin = *it;
         if (pin.opacity <= 0.F)
             continue;
-        const auto &flag = g.match().flags[pin.flag];
-        const auto tint = team_color(flag.owner);
+        const auto &m = g.match();
+        const auto &flag = m.flags[pin.flag];
+        const auto tint = team_color(m, flag.owner);
         const auto pos = pin.position();
         const auto fade_since = [&](size_t first, float alpha) {
             for (auto j = first; j < d.vertices.size(); ++j)
@@ -347,7 +358,7 @@ void flag_navigation(DrawList &d, float w, float h, const Game &g, const birch::
             fade_since(first, pin.opacity * pin.detail);
         }
         const auto first = d.vertices.size();
-        flag_badge(d, pos, pin.flag, flag, 12.5F);
+        flag_badge(d, pos, pin.flag, m, 12.5F);
         fade_since(first, pin.opacity);
     }
 }
@@ -381,7 +392,7 @@ void pilot_status(DrawList &d, float left, float right, float rowTop, const Game
     const auto &p = g.player();
     const auto &m = g.match();
     const auto &seat = m.roster[m.local];
-    const auto tint = team_color(DominationMatch::team(m.local));
+    const auto tint = teamBlue;
     const auto name = frame(p.chassis).name;
     const float pilotX = right - d.text_width(name, 1.5F);
     const float end = pilotX - 14.F, y = rowTop - 26.F;
@@ -414,8 +425,8 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
     };
     birch::ui::hud_card(d, cx - 234, 12, 468, 59);
     for (int j = 0; j < 2; ++j) {
-        const float side = j ? 1.F : -1.F;
-        const auto tint = team_color(j);
+        const float side = j == team ? -1.F : 1.F;
+        const auto tint = team_color(m, j);
         const float x = cx + side * 182;
         if (team == j)
             birch::ui::hud_rounded_fill(d, x - 45, 16, 90, 49, 5, {tint.r, tint.g, tint.b, .17F});
@@ -428,20 +439,20 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         const float x = cx + (k - 2) * 53;
         const auto &flag = m.flags[k];
         if (g.in_capture_ring(p, k)) {
-            const auto ally = team_color(team);
+            const auto ally = teamBlue;
             birch::ui::hud_rounded_fill(d, x - 23, 15, 46, 52, 6, blend(inset, ally, .3F));
             tri(d, {x - 6, 72, 0}, {x + 6, 72, 0}, {x, 79, 0}, ally);
         }
-        flag_badge(d, {x, 30, 0}, k, flag, 14.F);
+        flag_badge(d, {x, 30, 0}, k, m, 14.F);
         const float progress = float(flag.progress) / DominationMatch::full;
         d.rect(x - 20, 49, 40, 4, rubber);
-        d.rect(x - 20, 49, 40 * std::abs(progress), 4, progress >= 0 ? teamBlue : teamRed);
+        d.rect(x - 20, 49, 40 * std::abs(progress), 4, team_color(m, progress < 0 ? 1 : 0));
         if (flag.boost >= 0)
-            d.rect(x - 20, 45, 40, 2, team_color(flag.boost));
+            d.rect(x - 20, 45, 40, 2, team_color(m, flag.boost));
         const bool air = flag.airLead >= 0;
         if (air)
             air_symbol(d, {x + (flag.contested ? 17.F : 0.F), 61, 0}, 6.2F,
-                       team_color(flag.airLead));
+                       team_color(m, flag.airLead));
         if (flag.contested)
             centered(d, x - (air ? 7.F : 0.F), 55, "CONTEST", .95F, neutral);
     }
@@ -452,6 +463,8 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         d.rect(cx - 102, 39, 204 * timeLeft, 5, timeLeft > .1F ? paper : teamRed);
     }
     const auto who = [&](int id) {
+        if (id == DominationMatch::pistonKill)
+            return std::string("Piston");
         if (id == DominationMatch::harpoonKill)
             return std::string("Harpoon");
         if (id == DominationMatch::hornetKill || id == DominationMatch::locustKill)
@@ -469,7 +482,7 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
             const float width = d.text_width(text, 1.42F);
             birch::ui::hud_card(d, w - 31 - width, y - 4, width + 16, 20);
             caption(d, w - 23 - width, y, text, 1.42F,
-                    team_color(DominationMatch::team(kill.source)));
+                    team_color(m, DominationMatch::team(kill.source)));
             y += 22;
         }
     if (!s.ready)
@@ -494,7 +507,7 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
     } else if (s.rejected)
         banner(h * .5F + 68, "Deployment unavailable", teamRed);
     else if (s.drop)
-        banner(h * .5F + 68, "Titan inbound    /    " + decimal_tenth(s.drop), team_color(team));
+        banner(h * .5F + 68, "Titan inbound    /    " + decimal_tenth(s.drop), teamBlue);
     else if (s.board) {
         banner(h * .5F + 68, p.chassis == Chassis::pilot ? "Boarding" : "Disembarking", paper);
         d.rect(cx - 55, h * .5F + 93, 110.F * s.board / 48.F, 4, teamBlue);
@@ -508,8 +521,8 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
     birch::ui::hud_card(d, cx - 392, h * .5F - 202, 784, 404);
     centered(d, cx, h * .5F - 184, m.deathmatch ? "TEAM DEATHMATCH" : "DOMINATION", 2.55F, paper);
     for (int t = 0; t < 2; ++t) {
-        const float x = cx - 365 + 380 * t;
-        caption(d, x, h * .5F - 148, t ? "RED" : "BLUE", 1.75F, team_color(t));
+        const float x = cx - 365 + (t == team ? 0 : 380);
+        caption(d, x, h * .5F - 148, t == team ? "ALLIES" : "ENEMIES", 1.75F, team_color(m, t));
         caption(d, x + 195, h * .5F - 148,
                 m.deathmatch ? "K          D" : "K          D          CAP", 1.45F, muted);
         const int rows = m.active_seats() / 2;

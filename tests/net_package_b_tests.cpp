@@ -1,6 +1,7 @@
 #include "birch/net_session.hpp"
 
 #include <gtest/gtest.h>
+#include <set>
 
 namespace {
 
@@ -18,6 +19,26 @@ std::vector<std::byte> encode_simple(SimpleActionPayload p) {
 std::optional<SimpleActionPayload> decode_simple(std::span<const std::byte> b) {
     const auto parsed = decode_pickup_payload(b);
     return parsed ? std::optional{SimpleActionPayload{parsed->target.value}} : std::nullopt;
+}
+
+TEST(BirchNetPackageB, IndependentRoomsIssueDistinctInvitesAndResumeProofs) {
+    std::set<std::uint64_t> issued;
+    for (unsigned room = 1; room <= 2; ++room) {
+        SessionScheduler scheduler(VisitId{1, room});
+        const auto invite = scheduler.issue_invite(1, 120 * 15);
+        ASSERT_NE(invite.token, 0U);
+        ASSERT_TRUE(issued.insert(invite.token).second);
+        const auto joined = scheduler.admit_guest(invite.token, "Pilot", 1);
+        ASSERT_TRUE(joined.grant);
+        const auto proof = joined.grant->resumeProof.token;
+        ASSERT_NE(proof, 0U);
+        ASSERT_TRUE(issued.insert(proof).second);
+        ASSERT_TRUE(scheduler.mark_disconnected(joined.grant->session, 600));
+        const auto resumed = scheduler.resume_session(joined.grant->session, proof);
+        ASSERT_TRUE(resumed.grant);
+        ASSERT_NE(resumed.grant->resumeProof.token, 0U);
+        ASSERT_TRUE(issued.insert(resumed.grant->resumeProof.token).second);
+    }
 }
 
 TEST(BirchNetPackageB, GuestInviteEnforcesValidityUsesAndExpiry) {

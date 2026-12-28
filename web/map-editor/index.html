@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Birch · Map editor</title>
+<link rel="stylesheet" href="editor.css">
+<script defer src="olympus.js"></script>
+<script defer src="station-data.js"></script>
+<script defer src="station.js"></script>
+<script defer src="environment.js"></script>
+<script defer src="encounter.js"></script>
+<script defer src="editor.js"></script>
+</head>
+<body>
+<header>
+  <strong><svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg>Birch</strong>
+  <input id="title" aria-label="Map name" maxlength="80" value="Olympus">
+  <small id="status" role="status">Local drawing</small>
+  <div class="grow"></div>
+  <button id="undo" title="Undo (Ctrl Z)" aria-label="Undo">↶</button>
+  <button id="redo" title="Redo (Ctrl Shift Z)" aria-label="Redo">↷</button>
+  <button id="new">New</button><button id="open">Open</button><button class="primary" id="save">Save file</button>
+</header>
+<main>
+  <section id="work" aria-label="Drawing workspace">
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg" tabindex="0" aria-label="Map canvas">
+      <defs><pattern id="grid" patternUnits="userSpaceOnUse"><path id="gridline" fill="none" stroke="#476476" stroke-opacity=".21"/></pattern></defs>
+      <image id="base" preserveAspectRatio="none"/>
+      <rect id="mesh" width="100%" height="100%" fill="url(#grid)"/>
+      <g id="art"></g><g id="labels" pointer-events="none"></g><g id="combat" pointer-events="none"></g><g id="overlay"></g><g id="pins"></g>
+    </svg>
+    <nav id="tools" aria-label="Drawing tools"></nav>
+    <div id="zoom"><button id="out" aria-label="Zoom out">−</button><button id="fit" title="Fit drawing (F)">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
+    <div id="scale"></div>
+    <footer><span id="hint"></span><span id="coords"></span></footer>
+  </section>
+  <aside>
+    <section>
+      <h2>Canvas</h2>
+      <div class="row"><select id="background" aria-label="Background"><option value="station">Station terrain</option><option value="olympus">Old topo study</option><option value="none">Blank</option></select><button id="image">Import</button></div>
+      <div class="row"><label><input type="checkbox" id="visible" checked> Background</label><label><input type="checkbox" id="showgrid" checked> Grid</label></div>
+      <div class="row"><label><input type="checkbox" id="snap" checked> Snap to grid</label><select id="step" aria-label="Grid spacing"><option>1</option><option selected>5</option><option>10</option><option>25</option><option>50</option><option>100</option></select> m</div>
+      <small id="datum"></small>
+    </section>
+    <section id="stationPanel">
+      <h2>Olympus</h2>
+      <div class="row"><button id="assault">Assault draft</button><button id="resetSite">Current map</button></div>
+      <div id="layers">
+        <div class="row"><label><input id="decks" type="checkbox" checked> <span id="featureType">Structures</span></label><label><input id="names" type="checkbox" checked> Labels</label></div>
+        <div class="row" id="spawnKey"><label><input id="spawns" type="checkbox" checked> Spawns</label><b style="color:#205f8c">Earth</b><b style="color:#bd5426">Mars</b></div>
+        <div id="levels"></div>
+        <div id="battle" hidden>
+          <h2>Air battle <small id="volley"></small></h2>
+          <div class="row"><b id="shipHP"></b><b id="gunsUp"></b></div>
+          <div class="row"><button id="runBattle" class="primary">Start</button><button id="stepBattle">Step</button><button id="resetBattle">Reset</button></div>
+          <small>Join the fight</small>
+          <div class="row"><label><input type="checkbox" id="earthFire">Earth</label><label><input type="checkbox" id="marsFire">Resistance</label></div>
+          <small id="battleStatus"></small>
+        </div>
+        <div id="devices" hidden>
+          <h2>Environment <button id="resetDevices">Reset</button></h2>
+          <div id="deviceList"></div>
+          <small id="deviceHint"></small>
+        </div>
+        <small id="levelHelp"></small>
+        <div id="liftPanel" hidden>
+          <strong>Hold both to advance</strong>
+          <div class="row">
+            <label><input id="bottomHeld" type="checkbox"> Lower</label>
+            <label><input id="topHeld" type="checkbox"> Upper</label>
+            <button id="resetLift">Reset</button>
+          </div>
+          <small id="liftState" aria-live="polite"></small>
+          <small id="spawnStatus"></small>
+          <div class="row"><select id="liftRoute" aria-label="Passage"></select><button id="crossLift">Trace</button></div>
+          <small id="routeHelp"></small>
+        </div>
+        <div id="machinery" hidden>
+          <small>Mountain cutaway · 940 m floor</small>
+          <div class="row"><button id="gate">Open door</button><button id="shuttle">Move shuttle</button></div>
+          <small>Either green override opens the door. The gold shuttle moves cover across the hall.</small>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2 id="selection">Drawing</h2>
+      <div class="row" id="colors"></div>
+      <div id="props" hidden>
+        <input id="name" maxlength="300" aria-label="Shape name or text">
+        <div class="fields" id="fields"></div>
+        <div class="row"><button id="duplicate">Duplicate</button><button id="remove">Delete</button></div>
+      </div>
+    </section>
+    <section>
+      <h2>Comments <span id="count"></span></h2>
+      <div id="notes"></div>
+      <button id="addNote">+ Add comment</button>
+    </section>
+  </aside>
+</main>
+<input type="file" hidden id="load" accept=".json,application/json">
+<input type="file" hidden id="pick" accept="image/png,image/jpeg,image/webp">
+<dialog id="editor">
+ <form id="form">
+   <h2 id="prompt"></h2>
+   <textarea id="message" rows="4" required maxlength="2000" aria-label="Content"></textarea>
+   <label id="anchor"><input type="checkbox" id="attach"> Attach to object</label>
+   <div class="row"><button type="button" id="deleteNote">Delete</button><div class="grow"></div><button type="button" id="cancel">Cancel</button><button class="primary">Done</button></div>
+ </form>
+</dialog>
+</body></html>

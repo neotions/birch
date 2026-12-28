@@ -1,7 +1,7 @@
 // Adjacent actor IDs alternate teams. A pack owns five consecutive ranks
 // on its side, including the vacancies left by fallen soldiers.
 namespace {
-constexpr int pack_size = 5;
+constexpr int pack_size = Match::packSize;
 constexpr int pack_actor(int pack, int member) {
     return Match::parkedLast + 1 + pack % 2 + (pack / 2 * pack_size + member) * 2;
 }
@@ -117,7 +117,7 @@ void Game::direct_packs() {
                           (flag.airLead == 1 - team ? 2 : 0) +
                           (k == home && (flag.owner == 1 - team || flag.contested) ? 6 : 0);
         }
-        for (int role = 0; role < 6; ++role) {
+        for (int role = 0; role < Match::packsPerTeam; ++role) {
             const int index = role * 2 + team;
             auto &pack = packs_[index];
             Vec3 center{};

@@ -36,7 +36,7 @@ void Game::settle_disable(const Player &victim, bool occupied) {
             }
             exchange(slot);
             if (!domination())
-                award(occupied ? 15 : 10);
+                award(occupied ? 15 : 10, AwardSource::titan);
             credit_titan(Player::killCharge + (occupied ? Player::pilotCharge : 0));
             exchange(slot);
             return;
@@ -192,6 +192,10 @@ void Game::core_input(const Input &in) {
             if (effects_.size() + fieldReservations_ >= FieldEffect::capacity)
                 return;
             add_field(FieldKind::emp, p.flight.position);
+            for (auto &c : convoys_)
+                if (c.mule.active() && (!domination() || DominationMatch::team(p.actor) != c.mule.team) &&
+                    lengthSquared(c.mule.position - p.flight.position) <= 200.F * 200.F)
+                    c.mule.stall = 300;
             for (auto &t : transports_)
                 if (t.active() && lengthSquared(t.position - p.flight.position) <= 200.F * 200.F)
                     hit_transport(t,0,true);
@@ -351,6 +355,10 @@ void Game::emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle dire
     for (auto &drone : drones_)
         if (drone.health > 0 && inside(drone.id, drone.position, 0.F))
             damage(drone, drone.health);
+    for (auto &c : convoys_)
+        if (c.mule.active() && (!domination() || DominationMatch::team(player_.actor) != c.mule.team) &&
+            inside(c.mule.id, c.mule.position, 0.F))
+            c.mule.stall = 300;
     for (auto &ship : transports_)
         if (ship.active() && player_.actor > 0 && DominationMatch::team(player_.actor) != ship.team &&
             inside(ship.id, ship.position, 0.F)) {

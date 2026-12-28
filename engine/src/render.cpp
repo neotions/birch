@@ -404,7 +404,8 @@ static_assert(sizeof(menu_font::coverage) % 2 == 0);
 static_assert(atlasBytes<0> == menu_font::width * menu_font::height);
 
 bool personalGlyph(unsigned char ch, DrawList::TextStyle style) {
-    return localFont && (style == DrawList::TextStyle::personal || (ch >= '0' && ch <= '9'));
+    return localFont && (style == DrawList::TextStyle::personal ||
+                         style == DrawList::TextStyle::sharpMono || (ch >= '0' && ch <= '9'));
 }
 
 const menu_font::Glyph *uiGlyph(unsigned char ch, DrawList::TextStyle style) {
@@ -539,13 +540,14 @@ float DrawList::text_width(std::string_view text, float scale) const noexcept {
         } else if (text_style == TextStyle::legacy) {
             line += 6 * scale;
         } else if (const auto *g = uiGlyph(ch, text_style)) {
-            line += g->advance * menuFontScale(scale);
+            line += (text_style == TextStyle::sharpMono ? 20.F : g->advance) * menuFontScale(scale);
         }
     }
     return std::max(widest, line);
 }
 
 void DrawList::text(float x, float y, const std::string &t, float scale, Color c) {
+    const bool mono = text_style == TextStyle::sharpMono;
     const auto draw_atlas_glyph = [&](const menu_font::Glyph &g, float baseline, float px) {
         if (!g.width || !g.height)
             return;
@@ -560,7 +562,8 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
         const float u0 = float(g.x - 1) * u, u1 = float(g.x + g.width + 1) * u;
         const float v0 = float(g.y - 1) * v, v1 = float(g.y + g.height + 1) * v;
         const Vec3 position[] = {{l, a, 0}, {r, a, 0}, {r, b, 0}, {l, b, 0}};
-        const Vec3 uv[] = {{u0, v0, -2}, {u1, v0, -2}, {u1, v1, -2}, {u0, v1, -2}};
+        const float tag = mono ? -3.F : -2.F;
+        const Vec3 uv[] = {{u0, v0, tag}, {u1, v0, tag}, {u1, v1, tag}, {u0, v1, tag}};
         for (int i : {0, 1, 2, 0, 2, 3})
             vertices.push_back({position[i], uv[i], c});
     };
@@ -580,13 +583,16 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
                 continue;
             // Preserve the measured advances, line breaks and baseline across
             // sizes. Only substitute denser coverage when enlarging public type.
-            if (px >= 1.4F && !personalGlyph(ch, text_style)) {
+            const float cell = x;
+            if (mono)
+                x += (20.F - g->advance) * .5F * px;
+            if ((mono || px >= 1.4F) && !personalGlyph(ch, text_style)) {
                 const auto &large = menu_font::displayGlyphs[g - menu_font::glyphs];
                 draw_atlas_glyph(large, baseline, px * menu_font::pixels / menu_font::displayPixels);
             } else {
                 draw_atlas_glyph(*g, baseline, px);
             }
-            x += g->advance * px;
+            x = cell + (mono ? 20.F : g->advance) * px;
         }
         return;
     }

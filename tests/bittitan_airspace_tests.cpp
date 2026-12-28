@@ -214,7 +214,7 @@ bool airspace_checks() {
     game.restart(Chassis::medium);
     const auto shooter = deploy(2, Chassis::pilot).entity;
     for (const auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx,
-                               Chassis::aircraft, Chassis::goliath}) {
+                               Chassis::ares, Chassis::ion, Chassis::aircraft, Chassis::goliath}) {
         auto &unit = deploy(1, chassis);
         auto &p = unit.player;
         const auto &spec = frame(chassis);
@@ -236,6 +236,35 @@ bool airspace_checks() {
         expect(top.entity == unit.entity && hull.entity == unit.entity && top.region &&
                    hull.region && top.region != hull.region,
                "cab and hull must follow the deployed vehicle");
+        if (!air) {
+            for (float yaw : {0.F, 1.2F}) {
+                p.yaw = yaw;
+                const Vec3 forward{std::sin(yaw), 0, -std::cos(yaw)};
+                const Vec3 across{std::cos(yaw), 0, std::sin(yaw)};
+                const auto shot = [&](float x, float y) {
+                    const auto aim = p.feet + across * x + up * (spec.height * y);
+                    return game.trace(aim + forward * 12, aim, true, 0, shooter);
+                };
+                const auto visor = shot(0, .85F);
+                expect(visor.entity == unit.entity && visor.region == top.region,
+                       "front visor should score a critical hit");
+                const auto center = p.feet + up * (spec.height * .86F);
+                const auto rear = game.trace(center - forward * 12, center, true, 0, shooter);
+                expect(rear.entity == unit.entity && rear.region == top.region,
+                       "rear window should score a critical hit");
+                for (float side : {-1.F, 1.F}) {
+                    const auto flank =
+                        game.trace(center + across * (side * 12), center, true, 0, shooter);
+                    expect(flank.entity == unit.entity && flank.region == hull.region,
+                           "side armor should protect the cab");
+                    const auto shoulder = shot(side * spec.radius * .85F, .82F);
+                    expect(shoulder.entity == unit.entity && shoulder.region == hull.region,
+                           "shoulder should take ordinary damage");
+                    expect(!shot(side * spec.height * .4F, .82F).entity,
+                           "shot outside the shoulder should miss");
+                }
+            }
+        }
         const float charge = p.shields.charge;
         expect(game.hurt_member(unit, shooter, 10, top.region) == HitKind::shield &&
                    p.shields.charge == charge - 10 && !unit.cues.shieldBreak,
@@ -602,6 +631,74 @@ bool airspace_checks() {
     {
         Arena domArena(Arena::Layout::downtownHost);
         Game dom(domArena, Chassis::pilot);
+
+        // Isolate a blue flock over an open street, with a closer ally and
+        // one exposed opponent. Run the normal mark, release and hit paths.
+        {
+            dom.start_match();
+            const Vec3 street{0, .12F, DominationMatch::spacing};
+            dom.spawn_actor(1, Chassis::pilot, street);
+            dom.spawn_actor(2, Chassis::pilot, street + Vec3{12, 0, 0});
+            auto &ally = dom.squad_.at(1).player;
+            auto &enemy = dom.squad_.at(2);
+            auto &lead = dom.drones_[Drone::matchScouts];
+            for (int i = 0; i < Drone::scoutsPerSide; ++i) {
+                auto &d = dom.drones_[Drone::matchScouts + i];
+                d.position = street + Vec3{0, 14, float(2 * i - 5)};
+                dom.entities_.setPosition(d.id, d.position);
+            }
+            const auto scan = [&] {
+                ++dom.tick_;
+                dom.update_locusts();
+            };
+            const auto acquire = [&] {
+                for (int i = 0; i < 306 && !enemy.player.markedTicks; ++i)
+                    scan();
+                expect(enemy.player.markedTicks && !ally.markedTicks,
+                       "team Locusts missed enemy or marked friendly pilot");
+            };
+            acquire();
+            int shots = 0;
+            for (int i = 0; i < 240; ++i) {
+                const auto before = dom.projectiles_.size();
+                scan();
+                if (dom.projectiles_.size() > before) {
+                    expect(dom.projectiles_.back().droneTeam == 0, "Locust pulse lost its team");
+                    ++shots;
+                }
+                dom.update_projectiles();
+            }
+            expect(shots == 4 && enemy.player.armor < 100 && ally.armor == 100 &&
+                       !enemy.player.markedTicks && dom.projectiles_.empty(),
+                   "Locust salvo size, impact, friendly protection or recovery");
+            acquire();
+            for (int i = 1; i < 60; ++i)
+                scan();
+            {
+                const auto roof = enemy.player.feet + Vec3{0, 4, 0};
+                birch::SolidBox cover(domArena.physics(),
+                                      {roof - Vec3{6, .5F, 6}, roof + Vec3{6, .5F, 6}});
+                scan();
+                expect(!enemy.player.markedTicks && dom.projectiles_.empty(),
+                       "Locust fired through cover on release tick");
+            }
+            acquire();
+            enemy.player.cloakTicks = 1;
+            scan();
+            expect(!enemy.player.markedTicks, "Locust ignored cloak");
+            enemy.player.cloakTicks = 0;
+            acquire();
+            dom.spawn_actor(2, Chassis::pilot, street + Vec3{12, 0, 0});
+            scan();
+            expect(!enemy.player.markedTicks, "Locust hunt transferred across deployments");
+            acquire();
+            dom.drone_hit(lead, 1.F, enemy.entity, 2);
+            for (int i = 0; i < 60; ++i)
+                scan();
+            expect(!enemy.player.markedTicks && dom.projectiles_.empty(),
+                   "scattered Locusts continued a volley");
+            std::cout << "PASS Locust volley, teams, cover, cloak, redeployment and scatter\n";
+        }
 
         const auto aim_at = [&](Player &p, Vec3 eye, Vec3 target) {
             const auto d = target - eye;

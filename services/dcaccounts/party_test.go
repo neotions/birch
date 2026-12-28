@@ -63,7 +63,7 @@ func startParty(t *testing.T, h *accountHost) party {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	h.party = party{listener.Addr().(*net.TCPAddr).AddrPort(), pin, randomString(16)}
+	h.party = party{address: listener.Addr().(*net.TCPAddr).AddrPort(), pin: pin, key: randomString(16)}
 	if h.config.serverKey != nil {
 		h.party.key = "server"
 	}

@@ -67,6 +67,14 @@ func statusCommand(ctx context.Context, args []string) (string, bool) {
 	return result, strings.HasPrefix(result, "ONLINE ")
 }
 
+func (cfg serverConfig) clientParty(addr netip.AddrPort) party {
+	p := party{address: addr, pin: cfg.pin(), key: "server"}
+	if !persistentCharacters && cfg.Address == defaultServerAddress && !addr.Addr().IsPrivate() && !addr.Addr().IsLoopback() {
+		p.localHost = "patelserver.local"
+	}
+	return p
+}
+
 func queryGateway(ctx context.Context, cfg serverConfig, dir string) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -74,7 +82,7 @@ func queryGateway(ctx context.Context, cfg serverConfig, dir string) (string, bo
 	if err != nil {
 		return "OFFLINE", false
 	}
-	conn, err := (party{address: addr, pin: cfg.pin()}).dial(ctx)
+	conn, err := cfg.clientParty(addr).dial(ctx)
 	if err != nil {
 		return "OFFLINE", false
 	}
@@ -113,7 +121,7 @@ func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string, r
 	if err != nil {
 		return offline
 	}
-	conn, err := (party{address: addr, pin: cfg.pin()}).dial(ctx)
+	conn, err := cfg.clientParty(addr).dial(ctx)
 	if err != nil {
 		return offline
 	}
@@ -179,7 +187,7 @@ func multiplayerEndpoint(ctx context.Context) (party, error) {
 	if err != nil {
 		return party{}, errors.New("Cannot find the multiplayer server. Check your connection and try again.")
 	}
-	return party{address: addr, pin: config.pin(), key: "server"}, nil
+	return config.clientParty(addr), nil
 }
 
 func validFeaturedMap(name string) bool {

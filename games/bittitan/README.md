@@ -25,7 +25,7 @@ The **Firing Range** starts with your selected class. From pause, use **Change h
 
 ## Play and your pilot
 
-Select **Domination** to preview the maps in rotation. Your filters last for this session. To join the current server, select all three maps. The **24/7** shortcut takes you to the featured room instead. A full room or a version mismatch leaves you in the menu.
+Select **Domination** to preview Downtown and New Eden. Your filters last for this session. Select both maps to join the rotation. The **24/7** shortcut takes you to the featured room. A full room or a version mismatch leaves you in the menu.
 
 On Windows, Play checks for a saved session in the background. You can start a local mode or edit classes as a guest. When you choose a public room, sign in through Discord in your browser if prompted. Cancel to return to your selection. You can also select **Sign in with Discord** on Play to open your profile without choosing a room.
 
@@ -39,7 +39,7 @@ Official rooms award player and weapon XP. Weapon levels stop at 30. Leaving ear
 
 ## Roam
 
-Choose **Solo → Roam** to start on a level field. Run, slide and jump at your own pace. There are no bots, objectives, match clock or account requirements. Press **Esc** or the controller menu button to pause. Choose **Return to title** and confirm to leave.
+Choose **Solo → Roam** to start on an empty level field. Run, slide and jump at your own pace. Press **F9** to send a hostile Mule toward you. Press it again to clear the encounter. Press **Esc** or the controller menu button to pause. Choose **Return to title** and confirm to leave.
 
 ## Second Shift
 
@@ -151,7 +151,9 @@ Run `bittitan.exe --gauntlet-check DIRECTORY` for an offscreen SDL replay of the
 
 Choose **Multiplayer → Domination** to join a shared 16v16 match. A bot covers each open seat and takes over during a brief connection loss.
 
-Domination rotates through Downtown → New Eden → Olympus → Downtown. The featured 24/7 room stays on the map selected by the operator.
+Domination alternates between Downtown and New Eden. The featured 24/7 room stays on the map selected by the operator.
+
+During live rounds, the ambience control also adjusts distant gunfire and muffled blasts. In Domination, the sound builds as you approach a fight and fades as you leave. Each flag pairs opposing pilots, occupied ground Titans and grunts within 36 m, one per side. Six against one sounds like one pair. The strongest nearby fight sets the level, with the boost fading to zero at 110 m. Team Deathmatch keeps the quiet background mix.
 
 The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
@@ -186,7 +188,17 @@ The lobby shows both teams. Select **Choose loadout** or press **L**. Open the w
 - Dart launches in flight. Both teams share one Goliath in Domination (human pilots only; AI pilots do not deploy Goliath). If another pilot claims it first, you keep your 20 points. Blue squares mark visible teammates, including grunts. Hold **E** or controller **X** for 0.8 seconds to eject from a healthy Goliath. This returns you to your pilot in midair and frees the gunship for either team.
 - Press **X** or controller **Y** to eject in Last Stand or during the three-second Flight emergency. An aircraft crash is immediately fatal.
 
-Each team has 30 grunts. Six squads move in groups of four or five. Individuals take different routes, pause to cover teammates and spread out to guard the flag. One guards the home flag, three take B, C and D, and two reinforce or flank. The **Grunt Service Rifle** fires three-round bursts for 10 damage per hit, with at least two seconds between burst starts.
+Downtown, Cinder Basin, Fissure and New Eden have **60 grunts per team**. In Domination, one squad of five guards home, three take B, C and D, and eight reinforce or flank. Individuals take different routes, pause to cover teammates and spread out to guard the flag. The **Grunt Service Rifle** fires three-round bursts for 10 damage per hit, with at least two seconds between burst starts.
+
+### Piston and Mule
+
+The **Earth Expeditionary Forces (EEF)** use white and cobalt armor with a wide sensor visor. The **Martian Revolutionary Army (MRA)** fits rust-red panels, cooling fins and a single camera eye to the same chassis. Both versions have identical combat stats. Watch the identification lights for blue allies and red enemies. The Piston’s eye turns amber as it lines up a shot.
+
+On all six battle maps, each team sends an eight-wheel **Mule** after one minute of live play. The truck backs into position over 20 seconds and lowers its ramps. It carries up to two tracked **Pistons**. The second rolls off at least three seconds after the first. EMP stops the truck and ramps for five seconds. Destroying the truck costs the enemy any cargo still aboard. A new truck can replace losses 90 seconds after launch, once the previous one has left or its 30-second wreck cooldown has ended.
+
+Watch the camera above the turret. The Piston tracks you inside 45 m and commits to its aim half a second before firing. Its single shell deals 75 damage to infantry or 350 to a Titan. Use the three-second reload to flank it. The ribbed radiator takes double small-arms damage. A Piston has 600 hull and awards **4 points**. A Mule has 3,500 hull and uses the transport rewards. Neither unit captures flags. In Team Deathmatch a Piston adds 4 team points and a Mule adds 10.
+
+In **Second Shift**, look for the truck after landing at the Railhead. Press **F9** in the **Firing Range** or before starting the **Pilot’s Gauntlet** clock to try a delivery. Press **F9** again to clear the drill. The freight bridge drill leaves course records alone.
 
 Ground bots see 55° to either side of their aim. After you break sight, a pilot on foot can watch your last visible position for up to three seconds. If you hit a pilot from out of sight, the hit gives them a direction. They need to see you again and react before returning fire.
 
@@ -213,7 +225,7 @@ Run `bittitan_host.exe --transport-check` to verify the flight cycle, damage, re
 Each team starts with 24 Hornets, six Locusts and two Harpoons. Destroy a Hornet or Harpoon for two personal points or a Locust for one. All three fill your deployment meter while you have no vehicle.
 
 - **Hornets** fly in groups of three. Four flights patrol B, C, D and home. Two higher flights circle the flanks in the opposite direction. Every four seconds, two reserve flights pick separate objectives to reinforce. Hornets intercept enemy Hornets, Harpoons and Darts.
-- **Locusts** fly low and mark exposed enemies. Nearby scouts match each other's motion, peel away from an impact and regroup. Hitting one flock leaves the others on patrol.
+- **Locusts** hunt in packs. Each flock marks one exposed ground enemy within 42 m and circles for up to three seconds. After a one-second warning, the scouts take turns firing a total of four pulses, 0.3 seconds apart. Each deals 8 base damage. Hit any scout to scatter its flock. Cloaking or breaking line of sight with every scout also stops further shots. The flock waits five seconds before hunting again.
 - **Harpoons** make one-way dives at occupied enemy Titans. Watch for the flashing amber nose and listen for a two-second warning. Shoot down the drone (90 HP), take cover, cloak or eject to break the attack. Only one Harpoon can dive on a Titan at a time. A hit deals 450 base damage to that walker alone.
 
 - Circle within 35 m of a flag and 15–200 m above its floor for one second. The bonus drops beyond 45 m or when you leave the altitude band, land, cloak or die. Over Downtown D, fly at 199–350 m.
@@ -342,7 +354,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 - **= · Side Winder** fires six mini-rockets per second from a 30-round magazine. Each hit deals 50 damage to Titans or 33.4 to pilots. Its rockets are one third the size of a Rocket Launcher round and travel at two thirds the speed.
 
 - **8 · Heavy AR** fires 500 rounds per minute from a 24-round magazine and uses a 1.45× red dot. Each shot deals 33.4 damage through 50 m and 25 beyond. It kicks harder than the standard AR. Titan armor stops Pilot bullets.
-- **9 · Charge Rifle** carries four shots and has a 2.5× optic. Hold fire for one second. A red targeting line gives opponents a warning as the meter fills and the whine rises. Release early to cancel without using ammunition. The red beam punches through up to four targets and stops at solid cover. It deals 390 base damage out to 420 m, or 400 against each Titan it hits.
+- **9 · Charge Rifle** carries four shots and uses the Rail DMR’s 1.8× sight with a red dot. Hold fire for one second. A red targeting line gives opponents a warning as the meter fills and the whine rises. Release early to cancel without using ammunition. The red beam punches through up to four targets and stops at solid cover. It deals 390 base damage out to 420 m, or 400 against each Titan it hits.
 - **- · Light AR** is a low-recoil energy carbine with a 33-round power cell and a 1.20× cyan reflex sight. It fires 12 rounds per second, dealing 20 damage through 35 m and 16.7 beyond.
 - **[ · XM64 Compact** fires 750 rounds per minute from a 30-round magazine and reloads in 1.2 seconds. Each round deals 25 damage through 18 m, 20 through 45 m and 14.3 beyond. It kicks less than the SMG but fires more slowly.
 - **] · Model 2097** carries six shells, cycles the pump in 0.8 seconds and reloads in 2.4 seconds. The dashed circle shows the spread of the 12 pellets when firing from the hip. Raise the iron sights for a clear view. Each pellet deals 9 damage through 8 m, 7 through 15 m, 5 through 22 m and 3 through 35 m. Hits below the waist deal half damage. Titan armor stops the pellets.
@@ -357,12 +369,12 @@ While you move on foot, the lower-left HUD shows your horizontal speed in m/s be
 ### Street movement
 
 - **Walkers** can sprint, tap jump or hold through liftoff for a low, steerable boost. Release to coast. A full burn lasts one second. A second on the ground refills an empty pack.
-- **Pilot** can hold C while stationary to crouch. Release C or start moving to stand when there is headroom. You can sprint with Shift, slide with C or left Ctrl and jump with Space. Press Space again with a direction to fire a brief directional jump-kit boost while preserving horizontal momentum. Gravity continues acting during the boost and takes over fully once it ends. Landing or establishing a run on a fresh wall recharges the kit. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
+- **Pilot** — Tap C, left Ctrl or controller B while standing or walking to toggle crouch. You can move at reduced speed while crouched. Tap again, sprint or jump to stand when there is headroom. Press the same crouch control during a sprint to slide. Press Space again with a direction to fire a brief directional jump-kit boost while preserving horizontal momentum. Gravity continues acting during the boost and takes over fully once it ends. Landing or establishing a run on a fresh wall recharges the kit. A turquoise bracket beside the reticle shows the attached side. Hold forward through small gaps, then press Space to kick away.
 - **Slide into a jump.** Hold C, left Ctrl or the east face button as you land, or tap up to eight simulation ticks early (133 ms). A running start still gets a single 12% kick. Landing fast carries the speed you already have, even with the stick centered. Steer down a metro ramp to accelerate, pull back to brake, then jump to carry your speed. With a slide queued, a jump just above a walkable floor can wait up to four ticks for contact, saving your jump kit.
 - **Grapple** with E or the left bumper on foot. Aim at terrain or a friendly or enemy ground Titan 3–46 m away, tap E and steer across the pull with WASD. A hook on a Titan follows its movement and rotation and releases if the Titan is destroyed. Press E again to coast or Space to release and use an available jump. The line also releases on arrival, obstruction or timeout. The black and yellow line stays attached as you swing past the anchor. You have two charges. Each successful latch spends one and they refill one at a time every five seconds without restarting an active recharge. A miss costs nothing.
 - **Ride a Titan** by landing on top of a friendly or enemy ground Titan or letting the grapple pull you all the way in. One pilot can ride outside, look around and fire their own weapons while the driver stays in control. Jump to launch off in the direction you're facing, or tap grapple to let go. Landing costs no grapple charge. A blocked path or destroyed Titan ends the ride.
 - **Descent** on pilots uses full unassisted gravity on normal jumps, post-boost falls, ledge drops, grapple releases and ejections. Unpowered walkers keep their separate fall cushion toward 10.5 m/s and brake near a landing. A full Vector burn takes 91 ticks to descend from 8.24 m in the 60 Hz flat-deck replay.
-- **Dash** with C. Walkers dash in the direction held with WASD, or forward if no direction is held. Vector stores three charges, Orion two, Sledge and Lynx one each. The blue meter refills one charge every three seconds, independently of jet fuel. Press C again for each dash. On foot, C still slides.
+- **Dash** with C. Walkers dash in the direction held with WASD, or forward if no direction is held. Vector stores three charges, Orion two, Sledge and Lynx one each. The blue meter refills one charge every three seconds, independently of jet fuel. Press C again for each dash. On foot, C toggles crouch or starts a sprint slide.
 
 Defeated enemies return after 90 seconds once living players are at least 45 metres from their post. Redeployment resets only your own loadout. The shared NPC kill count lasts for the session.
 
@@ -385,6 +397,10 @@ After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You 
 **Dart** starts in the air. Hold climb and throttle, then release climb to hold altitude. In open air, Space climbs and Ctrl descends at up to 40 m/s. Cruise is 17 m/s, full throttle 54 m/s and brake 10 m/s. Hold free look to glance away without steering and release to recenter. Sonic boom lasts two seconds and refills in three seconds. The 350 m ceiling applies even during a boost. Dart's single flare recharges in ten seconds.
 
 **Air locks.** Hold focus with Dart, Lynx or Sparrow until the lock completes. Dart follows the nose marker. Airborne enemy aircraft, Hornets and Harpoons are eligible; landed aircraft are ineligible. The lock takes 0.75 seconds, pauses briefly behind cover and never transfers progress to another actor. Dart and Lynx keep the 465 m lock limit; a pilot's Sparrow extends lock range (720 m) and flight time against airborne enemy Goliaths so clear near and far orbit passes from Downtown spawn and objectives can be intercepted. Dart can also use its first ability without a completed lock. Lynx's first ability and the pilot's Sparrow require a complete lock. Aircraft receive separate **Tracked** and **Incoming** warnings. A flare breaks tracking. A missed seeker cannot turn around for another pass.
+
+**Titan weak spots.** Aim for the bright amber window at the center of the upper body, from the front or back. Direct hits to the cab deal 1.5× damage to exposed hull. Shields absorb normal damage first. Shoulder hits deal normal damage.
+
+**Domination colors.** During play, blue marks your side and red marks opponents, whichever team you joined. Unowned flags stay neutral. The lobby keeps the team names.
 
 **Pilot aim and recoil.** Each round uses the sight direction after your latest look input, before recovery and the next kick. Pulling against recoil cancels that much of the return on each axis. Pull farther to move your resting aim. The Sniper's bolt cycles with the scope centered. See the [FPS Bible](../../docs/FPS_BIBLE.md) for the range drills and checks.
 
@@ -625,7 +641,7 @@ The course uses locally authored industrial geometry and graphics. The control m
 | R / X on foot | Attach or release grapple / reload |
 | R | Reload in a vehicle, or restart after the result |
 | Esc | Pause during play, back out of settings or deployment, or resume from pause |
-| C or Left Ctrl on foot | Slide while sprinting on the ground. Press Space during the slide to jump |
+| C or Left Ctrl on foot | Toggle crouch while standing or walking. Slide while sprinting. Press Space during the slide to jump |
 | Forward alongside a wall while airborne | Run along the wall. The camera leans away from the wall and a turquoise bracket marks the contact side. Press Space to kick away. Holding a wall run on a fresh surface for three ticks restores one air jump. Kicking preserves that jump |
 | Pause menu | Resume current run, Settings, Sunspire assault, Pilot’s Gauntlet, Multiplayer, Quit Bit Titans |
 

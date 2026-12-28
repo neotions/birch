@@ -190,8 +190,7 @@ birch::ShadowCasterRange PauseMenu::spawn_view(birch::CameraView &camera, DrawLi
          stock::menuMuted);
     for (float y : {89.F, h - 89.F})
         box(28, y, w - 56, 1, ui_neutral(.78F, .16F));
-    const Color accent =
-        Match::team(m.local) ? Color{1.F, .55F, .4F, 1} : Color{.36F, .86F, 1.F, 1};
+    constexpr Color accent{.36F, .86F, 1.F, 1};
     for (int row = 0; row < spawnRows; ++row) {
         const int location = spawn_location(row);
         const bool enabled = m.can_spawn(m.local, location);
@@ -226,7 +225,10 @@ birch::ShadowCasterRange PauseMenu::spawn_view(birch::CameraView &camera, DrawLi
         if (selected || active)
             tile(a + 3.F, stock::menuText);
         tile(a, enabled ? accent : ui_neutral(.12F, .93F));
-        const auto ink = enabled ? ui_neutral(.07F, 1) : ui_neutral(.64F, 1);
+        const int owner = row ? m.flags[location].owner : Match::team(m.local);
+        const auto ink = enabled ? ui_neutral(.07F, 1)
+                         : owner < 0 ? ui_neutral(.64F, 1)
+                         : owner == Match::team(m.local) ? accent : Color{1.F, .45F, .32F, 1};
         const auto mark = [&](float x, float y0, float dx, float dy) {
             ui.rect(pt.x + x * a, pt.y + y0 * a, dx * a, dy * a, ink);
         };

@@ -31,7 +31,7 @@ func TestServerConfigSetupPublishesOnlyThePinnedIdentity(t *testing.T) {
 	want := "dangerous-cavern.squadserver.net:38120"
 	wantClientID := "1581133885113114736"
 	if gameFolder == "BitTitan" {
-		want = "dangerous-cavern.squadserver.net:38121"
+		want = "bit-titans.squadserver.net:38121"
 		wantClientID = "1583534967881736416"
 	}
 	if c.Address != want || c.port() != defaultPort || c.ClientID != wantClientID {
@@ -148,7 +148,7 @@ func TestServerConfigResolvesIPv4AndUsesLoopbackOnlyForMatchingHost(t *testing.T
 	queries := 0
 	dns := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 		queries++
-		if _, ok := ctx.Deadline(); !ok || network != "ip4" || host != "dangerous-cavern.squadserver.net" {
+		if _, ok := ctx.Deadline(); !ok || network != "ip4" || host != strings.Split(defaultServerAddress, ":")[0] {
 			t.Fatal("unexpected or unbounded DNS request")
 		}
 		return []netip.Addr{netip.IPv6Loopback(), netip.IPv4Unspecified(), netip.MustParseAddr("192.0.2.19")}, nil

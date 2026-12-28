@@ -5,6 +5,123 @@ void check_transports() {
         if (!ok)
             throw std::runtime_error(why);
     };
+    std::cout << "Checking ground convoys" << std::endl;
+    for (auto map : {M::Map::downtown, M::Map::mountain, M::Map::eden, M::Map::fissure,
+                     M::Map::olympus, M::Map::heavenfall}) {
+        auto host = std::make_unique<BasinHost>(HarborTime::day, nullptr, true, map);
+        auto &game = host->game_;
+        auto &match = game.match_;
+        match.stage = M::Stage::live;
+        match.elapsed = 3599;
+        game.step_convoys();
+        expect(!game.convoys_[0].mule.active(), "early convoy");
+        ++match.elapsed;
+        game.step_convoys();
+        std::cout << M::map_name(map) << std::endl;
+        auto &c = game.convoys_[0];
+        expect(c.mule.active() && game.convoys_[1].mule.active(), "Mule route");
+        const auto advance = [&](int ticks) {
+            while (ticks--) {
+                ++game.tick_;
+                ++match.elapsed;
+                game.step_convoys();
+            }
+        };
+        advance(1439);
+        expect(!c.units[0].hull && c.mule.count == 2, "early ramp release");
+        game.player_.actor = 2;
+        game.player_.chassis = Chassis::pilot;
+        game.emp_impact(c.mule.position, empGrenade, c.mule.id);
+        advance(300);
+        expect(!c.units[0].hull && !c.mule.stall, "EMP failed to hold ramp");
+        advance(1);
+        expect(c.units[0].hull && !c.units[1].hull, "first load");
+        advance(179);
+        expect(!c.units[1].hull, "second load too close");
+        advance(90);
+        for (const auto &fleet : game.convoys_)
+            expect(fleet.units[0].hull && fleet.units[1].hull &&
+                       fleet.mule.phase == Transport::returning, "incomplete deployment");
+        if (map != M::Map::downtown && map != M::Map::heavenfall)
+            continue;
+        const auto grant = host->admit(host->issue_ticket(1, "Scout").value(), {}).grant.value();
+        auto client = std::unique_ptr<BasinClient>(new BasinClient(host->arena_));
+        client->grant_ = grant;
+        auto sync = [&] { client->apply(host->snapshot(grant.session)); };
+        sync();
+        expect(client->view.convoys()[0].mule.released == 2 &&
+                   client->view.convoys()[0].units[1].hull == Piston::armor, "late join cargo");
+        const auto truck = c.mule.id;
+        game.hit_convoy(truck, 3500, WeaponId::rocketLauncher);
+        expect(!game.hit_convoy(truck, 3500, WeaponId::rocketLauncher) &&
+                   c.units[0].hull && match.roster[2].points == 15, "Mule paid twice or lost units");
+        auto &unit = c.units[1];
+        const Vec3 middle = unit.feet + Vec3{0, .7F, 0};
+        const auto rear = game.trace(middle - c.forward * 3, middle);
+        expect(rear.entity == unit.id && rear.region == 1, "radiator missed");
+        Tracer shot(middle - c.forward * 3, middle, {}, 0);
+        shot.payload = pilot_gun(xm64Slot).shot;
+        game.impact(shot, rear);
+        expect(unit.hull == 550, "XM64 radiator damage");
+        game.splash(middle, {"", ShotKind::rocket, {}, 0, 100, 0, WeaponId::rocketLauncher}, unit.id);
+        expect(!unit.hull && match.roster[2].points == 19 && match.roster[2].meter == 19 &&
+                   match.score[1] == (match.deathmatch ? 14 : 0), "Piston reward");
+        sync();
+        expect(!client->view.convoys()[0].units[1].hull && !client->view.convoys()[0].mule.active(),
+               "stale Piston or Mule");
+        match.elapsed = c.nextLaunch - 1;
+        game.step_convoys();
+        expect(!c.mule.active(), "early refill");
+        advance(1);
+        expect(c.mule.active() && c.mule.count == 1, "refill must reserve only the vacancy");
+        advance(1439);
+        game.hit_convoy(c.mule.id, 3500, WeaponId::rocketLauncher);
+        advance(1);
+        expect(!unit.hull && c.units[0].hull, "lost cargo escaped");
+        match.elapsed = c.nextLaunch - 1;
+        advance(1 + Convoy::approach + Convoy::ramp + Convoy::deploy + 360);
+        expect(unit.hull && c.units[0].hull && lengthSquared(unit.feet - c.units[0].feet) >= 16.F,
+               "replacement overlapped surviving Piston");
+        game.start_match();
+        expect(!c.units[0].hull && !c.mule.active() && c.nextLaunch == 3600, "round reset");
+    }
+    for (auto layout : {Arena::Layout::range, Arena::Layout::training, Arena::Layout::olympus,
+                        Arena::Layout::superflat}) {
+        Arena arena(layout);
+        auto game = std::make_unique<Game>(arena, Chassis::pilot);
+        auto &c = game->convoys_[1];
+        expect(!c.mule.active(), "unexpected practice convoy");
+        if (arena.olympus()) {
+            game->start_second_shift();
+            game->shift_.ticks = SecondShift::end - 1;
+            game->shift_.jumped = SecondShift::plunge;
+            game->step({});
+        } else
+            game->step({.convoy = true});
+        expect(c.mule.active(), "missing offline convoy");
+        for (int i = 0; i < 1700; ++i)
+            game->step_convoys();
+        expect(c.units[0].hull && c.units[1].hull, "offline deployment");
+        if (arena.range()) {
+            auto &p = c.units[0];
+            p.remaining = 0;
+            game->player_.feet = p.feet + c.forward * 9.F;
+            game->player_.cloakTicks = 60;
+            for (int i = 0; i < 60; ++i)
+                game->step_piston(c, p);
+            expect(!p.settle && !p.reload, "Piston acquired cloak");
+            game->player_.cloakTicks = 0;
+            const float before = game->player_.armor;
+            for (int i = 0; i < 60; ++i)
+                game->step_piston(c, p);
+            expect(p.reload == 180 && game->player_.armor == before - 75 && game->player_.armor > 0,
+                   "Piston direct shot");
+        }
+        if (!arena.olympus()) {
+            game->step({.convoy = true});
+            expect(!c.mule.active() && !c.units[0].hull && !game->drill_, "drill reset");
+        }
+    }
     bool edenPlayed = false;
     for (auto map :
          {M::Map::fissure, M::Map::mountain, M::Map::downtown, M::Map::eden, M::Map::eden}) {
@@ -176,4 +293,5 @@ void check_transports() {
         expect(v.shield < 500 && v.damage[2] > 0, "sniper interception");
         std::cout << "PASS transport routes, EMP, payload, snapshots and awards" << std::endl;
     }
+    std::cout << "PASS Piston and Mule routes, interception, drill, rewards and reset\n";
 }

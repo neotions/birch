@@ -87,7 +87,7 @@ void strike_view(const Game &g, birch::CameraView &view, DrawList &ui, int width
     if (g.domination() && !g.match().deathmatch)
         for (int i = 0; i < DominationMatch::flagCount; ++i)
             if (const auto flag = project(g.match().flag_pos(i)))
-                flag_badge(ui, {flag->x, flag->y, 0}, i, g.match().flags[i], 13.F * scale);
+                flag_badge(ui, {flag->x, flag->y, 0}, i, g.match(), 13.F * scale);
     if (const auto here = project(p.feet)) {
         const Vec3 center{here->x, here->y, 0};
         const Vec3 dir{-std::sin(p.yaw), -std::cos(p.yaw), 0};

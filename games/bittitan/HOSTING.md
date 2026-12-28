@@ -1,8 +1,9 @@
 # Bit Titans 0.22.0 · Domination and 24/7
 
 Use the matching 0.22.0 client, native host and account helper. Match protocol
-`0x42546f` carries current and queued heroes, public decoys, viewer-specific
-reveals and all four grenade choices. Co-op uses `0x42546d` and named squads
+`0x425473` carries the expanded 120-grunt roster and both ground convoys alongside heroes,
+public decoys, viewer-specific reveals, grenades and multikills. Older match builds are incompatible.
+Co-op uses `0x42546d` and named squads
 use `0x42546e`. The updated helper accepts sticky grenades in saved classes
 and preserves earlier class codes. Run `bittitan_host.exe --pilot-check`
 for hero and grenade behavior, `--turn-check` for throw replication and
@@ -15,13 +16,13 @@ retain their separate local owner.
 
 Use client and server builds from the same revision. One account service starts two 32-seat hosts. The rooms have separate admission tickets, occupancy and simulation state. The first loadout starts a 15-second lobby followed by a five-second opening. Bots fill open seats.
 
-Domination starts at a random point in the Downtown → New Eden → Olympus rotation. The featured room stays on one map and alternates Domination and Team Deathmatch.
+Domination starts on either Downtown or New Eden and alternates between them. The featured room defaults to Olympus and alternates Domination and Team Deathmatch on its selected map.
 
 Open **Start-BitTitan.cmd** on the Windows account used for setup. The launcher defaults to Olympus. Set `BITTITAN_FEATURED` before starting it to select another map. The live monitor follows the Domination host.
 
 For unattended launch, run `.\bittitan_accounts.exe server --featured olympus`. Valid selections are `olympus`, `eden`, `downtown`, `basin` and `fissure`. Add `--headed --log --trace` for launcher diagnostics. Stop with Ctrl+C and restart to change the featured map.
 
-The public endpoint is **dangerous-cavern.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Bit Titans uses its own public Discord app (`1583534967881736416`) with redirect `http://127.0.0.1:51234/callback`. Both games share local callback port 51234, so finish one sign-in before starting another on the same PC.
+The public endpoint is **bit-titans.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Bit Titans uses its own public Discord app (`1583534967881736416`) with redirect `http://127.0.0.1:51234/callback`. Both games share local callback port 51234, so finish one sign-in before starting another on the same PC.
 
 Run `.\bittitan_accounts.exe domination-status 0.22.0` and `.\bittitan_accounts.exe featured-status 0.22.0` from the client directory to check the version, connection and occupancy. The featured response also includes the selected map. Choose **Multiplayer → Domination** or **Olympus 24/7** in the game. Roam is offline. Play vs AI and LAN are unavailable in 0.22.0.
 

@@ -62,18 +62,43 @@ void check_drones(Game &host) {
     p.feet = AirRelay::location;
     step();
     check(!host.relay_.active() && !p.markedTicks, "aircraft triggered a ground relay");
-    // During the Southbank pulse, the same exposed spot marks a pilot
-    // but leaves aircraft alone.
+    // The same exposed spot at Southbank attracts a flock to a pilot but
+    // leaves aircraft alone.
     p.feet = {0, .12F, Arena::spacing * 2};
     p.flight.position = p.feet + Vec3{0, 1.1F, 0};
-    host.tick_ = 10;
+    host.tick_ = 5;
     step();
     check(!p.markedTicks, "Locusts marked a low Goliath");
     member.deployment = static_cast<int>(Chassis::pilot);
     host.add_member(1);
+    host.tick_ = 11;
     p.feet = {0, .12F, Arena::spacing * 2};
     step();
     check(p.markedTicks > 0, "exposed pilot escaped Locust scan");
+    // Move east against the flock's westbound patrol.
+    const auto southbank =
+        std::span{air}.subspan(Drone::neutralScouts + 2 * Drone::swarmSize, Drone::swarmSize);
+    p.feet.x += 16.F;
+    const auto full = p.armor;
+    for (int i = 1; i < 60; ++i)
+        step();
+    check(std::ranges::count_if(southbank, [](const Drone &d) { return d.velocity.x > 0; }) >= 9,
+          "Locust pack stayed on patrol instead of turning after its mark");
+    check(host.projectiles_.empty() && p.armor == full, "Locust fired before the warning elapsed");
+    step();
+    check(host.projectiles_.size() == 1 && host.projectiles_.front().droneTeam == -1,
+          "Locust flock failed to open with a single pulse");
+    const auto shooter = host.projectiles_.front().source;
+    for (int i = 0; i < 18; ++i) {
+        host.update_projectiles();
+        step();
+    }
+    check(p.armor < full && host.projectiles_.size() == 1 &&
+              host.projectiles_.front().source != shooter,
+          "Locust pulse missed stationary pilot or next shooter failed to rotate");
+    for (int i = 0; i < 18; ++i)
+        host.update_projectiles();
+    check(host.projectiles_.empty(), "unresolved Locust pulse");
     p.feet = AirRelay::location;
     step();
     check(!p.markedTicks && host.relay_.active_ticks() == AirRelay::duration &&

@@ -175,7 +175,7 @@ struct ReconOverlay {
 
     void reveal(const DrawList &model, size_t first, Vec3 at, Chassis c,
                 const birch::FlightState *flight = nullptr, float height = 0, float radius = 0,
-                bool echo = false) {
+                bool echo = false, float yaw = 0) {
         if (!remaining || (!echo && (!scanner.scanTicks || lengthSquared(scanner.feet - at) > 250.F * 250.F)))
             return;
         const auto axes = camera.axes();
@@ -219,8 +219,7 @@ struct ReconOverlay {
             for (auto &v : cab.vertices)
                 v.position = flight->position + basis.transform(v.position);
         } else {
-            for (auto &v : cab.vertices)
-                v.position += at;
+            transform(cab, 0, at, yaw, {1, 1, 1});
         }
         silhouette(cab.vertices, 0, {1.F, .96F, .22F, .82F});
     }

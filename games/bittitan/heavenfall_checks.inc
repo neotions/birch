@@ -12,7 +12,7 @@ void check_heavenfall() {
               m.active_seats() == orbital::pilots && g.squad_.size() == orbital::pilots &&
               g.drones_.empty() && host->lobby_.capacity == orbital::pilots,
           "Heavenfall population");
-    check(Match::next_map(Match::Map::eden) == Match::Map::olympus &&
+    check(Match::next_map(Match::Map::eden) == Match::Map::downtown &&
               Match::capacity(Match::Map::eden) == 32 && m.upcoming_map() == station,
           "playlist isolation");
 

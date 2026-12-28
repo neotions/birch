@@ -72,11 +72,13 @@ struct TitanClass {
                                            Chassis::ion};
 };
 struct DominationMatch {
-    static constexpr int seats = 32, parkedLast = 2 * seats, gruntCount = 60;
+    static constexpr int seats = 32, parkedLast = 2 * seats;
+    static constexpr int packSize = 5, packsPerTeam = 12, gruntCount = 2 * packsPerTeam * packSize;
     static_assert(seats == 2 * olympus::orders.size());
     static constexpr int lastActor = parkedLast + gruntCount;
     static constexpr int hornetKill = lastActor + 1, locustKill = lastActor + 2;
-    static constexpr int harpoonKill = lastActor + 3;
+    static constexpr int harpoonKill = lastActor + 3, pistonKill = lastActor + 4;
+    static_assert(pistonKill <= 255);
     static constexpr int flagCount = 5, target = 600, cost = 20, full = 6 * 60 * 5;
     static constexpr float spacing = city_layout::spacing;
     enum class Map : unsigned {
@@ -88,7 +90,7 @@ struct DominationMatch {
         olympus = 5
     };
     static constexpr unsigned mapCount = 6;
-    static constexpr std::array rotation{Map::downtown, Map::eden, Map::olympus};
+    static constexpr std::array rotation{Map::downtown, Map::eden};
     static constexpr int capacity(Map map) {
         return map == Map::heavenfall ? orbital::pilots : seats;
     }
@@ -233,6 +235,7 @@ struct DominationMatch {
         int meter{}, kills{}, captures{}, deaths{}, respawn{}, drop{}, board{}, rejected{};
         int points{};
         std::array<Award, 3> awards{};
+        KillChain chain{};
         Chassis vehicle{Chassis::pilot};
         Vec3 landing{};
         std::string name;

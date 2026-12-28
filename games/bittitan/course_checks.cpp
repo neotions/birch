@@ -509,16 +509,20 @@ void ControlReplay::check_slide_and_walls() {
                "stationary C did not hold a crouch");
     }
     sendKey(SDL_SCANCODE_C, false);
-    tick();
-    expect(!game.player().traversal.low, "release did not stand up");
-    sendKey(SDL_SCANCODE_C, true);
-    tick();
-    expect(game.player().traversal.low, "second crouch failed");
+    const auto start = game.player().feet;
     sendKey(SDL_SCANCODE_W, true);
+    for (int t = 0; t < 18; ++t)
+        tick();
+    expect(game.player().traversal.low && !game.player().traversal.sliding &&
+               length(game.player().feet - start) > .5F,
+           "crouch did not persist during movement");
+    tap(SDL_SCANCODE_C);
     tick();
-    expect(!game.player().traversal.low, "moving did not leave stationary crouch");
-    sendKey(SDL_SCANCODE_C, false);
-    std::cout << "PASS pilot crouch, eye height, release and movement\n";
+    expect(!game.player().traversal.low, "second press did not stand up");
+    tap(SDL_SCANCODE_LCTRL);
+    tick();
+    expect(game.player().traversal.low, "moving crouch failed");
+    std::cout << "PASS pilot crouch toggle, eye height and movement\n";
     sendKey(SDL_SCANCODE_LSHIFT, true);
     for (int t = 0; t < 42; ++t)
         tick();

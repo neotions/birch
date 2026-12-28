@@ -1,211 +1,262 @@
-// Original fixed-pitch score lettering. Both sizes share an 8 by 12 stroke grid
-// so a personal font or a filtered atlas can't change the spacing or soften the pop.
-void award_text(DrawList &d, std::string_view value, float x, float y, float unit, float advance,
-                float thickness, Color ink) {
-    const auto stroke = [&](std::initializer_list<Vec3> points) {
-        const auto path = std::span(points.begin(), points.size());
-        const auto normal = [](Vec3 a, Vec3 b) {
-            return normalized(Vec3{a.y - b.y, b.x - a.x, 0});
-        };
-        const bool closed = path.front() == path.back();
-        auto before = closed ? normal(path[path.size() - 2], path.front()) : Vec3{};
-        const auto end = closed ? normal(path.front(), path[1]) : Vec3{};
-        Vec3 left{}, right{};
-        for (size_t i = 0; i < path.size(); ++i) {
-            const auto p = path[i];
-            const auto after = i + 1 < path.size() ? normal(p, path[i + 1]) : end;
-            // Join the two edges at their intersection so the counters stay open.
-            const auto edge = (before + after) * (.5F * thickness / (1.F + dot(before, after)));
-            const auto center = Vec3{x, y, 0} + p * unit;
-            const auto a = center + edge, b = center - edge;
-            if (i) {
-                tri(d, left, right, b, ink);
-                tri(d, left, b, a, ink);
-            }
-            left = a;
-            right = b;
-            before = after;
-        }
-    };
-    // Butt the strokes together so their opacity doesn't double during the fade.
-    const float half = .5F * thickness / unit;
-    for (char c : value) {
-        switch (c) {
-        case '+':
-            stroke({{-1, 6}, {9, 6}});
-            stroke({{4, 1}, {4, 6 - half}});
-            stroke({{4, 6 + half}, {4, 11}});
-            break;
-        case 'O':
-        case '0':
-            stroke({{2, 0}, {6, 0}, {8, 2}, {8, 10}, {6, 12}, {2, 12}, {0, 10}, {0, 2}, {2, 0}});
-            break;
-        case '1':
-            stroke({{0, 3}, {4, 0}, {5, 0}, {5, 12 - half}});
-            stroke({{0, 12}, {9, 12}});
-            break;
-        case '2':
-            stroke({{0, 3}, {0, 2}, {2, 0}, {6, 0}, {8, 2}, {8, 4}, {0, 11}, {0, 12}, {9, 12}});
-            break;
-        case '3':
-            stroke({{-1, 0}, {6, 0}, {8, 2}, {8, 4}, {6, 6}, {2, 6}});
-            stroke({{6, 6}, {8, 8}, {8, 10}, {6, 12}, {-1, 12}});
-            break;
-        case '4':
-            stroke({{7, 13}, {7, 0}, {6, 0}, {0, 8}, {0, 9}, {10, 9}});
-            break;
-        case '5':
-            stroke({{9, 0}, {0, 0}, {0, 6}, {6, 6}, {8, 8}, {8, 10}, {6, 12}, {-1, 12}});
-            break;
-        case '6':
-            stroke({{8, 0},
-                    {2, 0},
-                    {0, 2},
-                    {0, 10},
-                    {2, 12},
-                    {6, 12},
-                    {8, 10},
-                    {8, 8},
-                    {6, 6},
-                    {0, 6}});
-            break;
-        case '7':
-            stroke({{-1, 0}, {8, 0}, {8, 1}, {2, 13}});
-            break;
-        case '8':
-            for (float top : {0.F, 6.F})
-                stroke({{2, top},
-                        {6, top},
-                        {8, top + 2},
-                        {8, top + 4},
-                        {6, top + 6},
-                        {2, top + 6},
-                        {0, top + 4},
-                        {0, top + 2},
-                        {2, top}});
-            break;
-        case '9':
-            stroke({{0, 12},
-                    {6, 12},
-                    {8, 10},
-                    {8, 2},
-                    {6, 0},
-                    {2, 0},
-                    {0, 2},
-                    {0, 4},
-                    {2, 6},
-                    {8, 6}});
-            break;
-        case 'A':
-            stroke({{0, 13}, {0, 4}, {3, 0}, {5, 0}, {8, 4}, {8, 13}});
-            stroke({{0, 7}, {8, 7}});
-            break;
-        case 'D':
-            stroke({{0, 0}, {5, 0}, {8, 3}, {8, 9}, {5, 12}, {0, 12}, {0, 0}});
-            break;
-        case 'E':
-        case 'L':
-            stroke({{0, -1}, {0, 12}, {9, 12}});
-            if (c == 'E') {
-                stroke({{0, 0}, {9, 0}});
-                stroke({{0, 6}, {7, 6}});
-            }
-            break;
-        case 'I':
-        case 'T':
-            stroke({{-1, 0}, {9, 0}});
-            stroke({{4, 0}, {4, 13}});
-            if (c == 'I')
-                stroke({{0, 12}, {8, 12}});
-            break;
-        case 'N':
-            stroke({{0, 13}, {0, -1}});
-            stroke({{0, 0}, {8, 12}});
-            stroke({{8, 13}, {8, -1}});
-            break;
-        case 'P':
-        case 'R':
-            stroke({{0, 13}, {0, 0}, {6, 0}, {8, 2}, {8, 5}, {6, 7}, {0, 7}});
-            if (c == 'R')
-                stroke({{4, 7}, {8, 13}});
-            break;
-        case 'S':
-            stroke({{9, 0},
-                    {2, 0},
-                    {0, 2},
-                    {0, 4},
-                    {2, 6},
-                    {6, 6},
-                    {8, 8},
-                    {8, 10},
-                    {6, 12},
-                    {-1, 12}});
-            break;
-        case 'U':
-            stroke({{0, -1}, {0, 10}, {2, 12}, {6, 12}, {8, 10}, {8, -1}});
-            break;
-        case 'Z':
-            stroke({{-1, 0}, {8, 0}, {8, 1}, {0, 11}, {0, 12}, {9, 12}});
-            break;
-        }
-        x += advance;
+std::string_view award_name(AwardSource source) {
+    switch (source) {
+    case AwardSource::piston:
+        return "Piston";
+    case AwardSource::grunt:
+        return "Grunt";
+    case AwardSource::pilot:
+        return "Pilot";
+    case AwardSource::titan:
+        return "Titan";
+    case AwardSource::capture:
+        return "Capture";
+    case AwardSource::drone:
+        return "Drone";
+    case AwardSource::transport:
+        return "Transport";
+    case AwardSource::assist:
+        return "Assist";
+    case AwardSource::strike:
+        return "Strike";
+    default:
+        return "Elimination";
     }
 }
 
-void draw_awards(DrawList &d, float cx, float cy, float hudScale, const Game &g) {
-    const int duration = g.domination() ? 120 : 68;
-    float y = cy - 20.F;
-    for (const auto &award : g.player().awards) {
-        const int age = g.tick() - award.tick;
-        if (award.points <= 0 || age < 0 || age >= duration)
-            continue;
+// The score has its own 32-unit cap height. A slimmer plus and short flagged
+// one keep adjacent digits close without changing the spacing of the ledger.
+float score_advance(char c) {
+    return c == '1' ? 17.F : c == '+' ? 38.F : 40.F;
+}
 
-        // Two ticks to punch out, seven to settle. Keep the first frame large
-        // enough to read even when a client coalesces several simulation ticks.
-        const float t = std::clamp((age - 2) / 7.F, 0.F, 1.F);
-        const float pop = age < 2 ? .5F + .25F * age : (1.F - t) * (1.F - t);
-        const float alpha = std::min(1.F, (duration - age) / 20.F);
-        const auto value = "+" + std::to_string(award.points);
-        const float cells = static_cast<float>(value.size());
-        const float base = 1.32F * hudScale;
-        const float unit = base * (1.F + .41F * pop);
-        const float advance = std::round(13.5F * unit);
-        const float thickness = std::max(1.F, std::round(3.F * unit));
-        const float restWidth = cells * std::round(13.5F * base);
-        const float center = (cx + 46.F) * hudScale + restWidth * .5F;
-        const float x = center - (cells - 1.F) * advance * .5F - 4.F * unit;
-        const float top = y * hudScale - 6.F * unit;
-        const float rim = std::max(1.F, std::round(hudScale * .8F));
-        const Color shadow{.055F, .035F, .01F, alpha * .9F};
-        const float flash = std::max(0.F, 1.F - age / 7.F);
-        const Color gold{1.F, .84F + .13F * flash, .07F + .43F * flash, alpha};
-        const auto start = d.vertices.size();
-        award_text(d, value, x, top + rim, unit, advance, thickness + 2 * rim, shadow);
-        award_text(d, value, x, top, unit, advance, thickness, gold);
-
-        // Let the caption appear in its final position as the number contracts.
-        if (age >= 4) {
-            const auto name = award.points == 10 ? "TITAN"
-                              : g.domination()   ? "POINTS"
-                                                 : "NEUTRALIZED";
-            const float label = std::round(center + restWidth * .5F + 7.F * hudScale);
-            const float small = std::max(.60F, .66F * hudScale);
-            const float pitch = std::round(13.F * small);
-            const float stem = std::round(2.2F * small);
-            const float labelTop = y * hudScale - 6.F * small;
-            const float reveal = std::min(1.F, (age - 3) / 4.F);
-            Color labelShadow = shadow;
-            labelShadow.a *= reveal;
-            award_text(d, name, label + rim, labelTop + rim, small, pitch, stem, labelShadow);
-            award_text(d, name, label, labelTop, small, pitch, stem,
-                       {1.F, .93F, .64F, alpha * reveal});
+void score_digits(DrawList &d, std::string_view value, float x, float y, float unit, Color ink) {
+    const auto path = [&](std::initializer_list<Vec3> nodes) {
+        const std::span points(nodes.begin(), nodes.size());
+        const auto perpendicular = [](Vec3 a, Vec3 b) {
+            return normalized(Vec3{a.y - b.y, b.x - a.x, 0});
+        };
+        const bool loop = points.front() == points.back();
+        Vec3 incoming = loop ? perpendicular(points[points.size() - 2], points.front()) : Vec3{};
+        Vec3 a{}, b{};
+        for (size_t i = 0; i < points.size(); ++i) {
+            const Vec3 p = points[i];
+            const Vec3 outgoing = i + 1 < points.size() ? perpendicular(p, points[i + 1])
+                                  : loop                ? perpendicular(points[0], points[1])
+                                                        : Vec3{};
+            const auto edge =
+                (incoming + outgoing) * (3.F * unit / (1.F + dot(incoming, outgoing)));
+            const auto center = Vec3{x, y, 0} + p * unit;
+            if (i) {
+                tri(d, a, b, center - edge, ink);
+                tri(d, a, center - edge, center + edge, ink);
+            }
+            a = center + edge;
+            b = center - edge;
+            incoming = outgoing;
         }
-        // The rest of the HUD is scaled once after layout. Quantize here in
-        // physical pixels so even the in-between sizes have sharp, even stems.
-        for (auto &v : std::span(d.vertices).subspan(start)) {
-            v.position.x = std::round(v.position.x) / hudScale;
-            v.position.y = std::round(v.position.y) / hudScale;
+    };
+    for (const char c : value) {
+        switch (c) {
+        case '+':
+            d.rect(x, y + 14 * unit, 34 * unit, 4 * unit, ink);
+            d.rect(x + 15 * unit, y - unit, 4 * unit, 15 * unit, ink);
+            d.rect(x + 15 * unit, y + 18 * unit, 4 * unit, 15 * unit, ink);
+            break;
+        case '1':
+            path({{1, 5}, {10, 3.5F}, {10, 32}});
+            break;
+        case '0':
+            path({{6, 3},
+                  {30, 3},
+                  {32, 4},
+                  {33, 6},
+                  {33, 26},
+                  {32, 28},
+                  {30, 29},
+                  {6, 29},
+                  {4, 28},
+                  {3, 26},
+                  {3, 6},
+                  {4, 4},
+                  {6, 3}});
+            break;
+        case '2':
+            path({{1, 4},
+                  {9, 3},
+                  {26, 3},
+                  {30, 4},
+                  {33, 7},
+                  {33, 11},
+                  {31, 14},
+                  {26, 16},
+                  {10, 18},
+                  {5, 20},
+                  {3, 23},
+                  {3, 29},
+                  {36, 29}});
+            break;
+        case '3':
+            path({{1, 4},
+                  {8, 3},
+                  {26, 3},
+                  {31, 4},
+                  {33, 7},
+                  {33, 11},
+                  {31, 14},
+                  {27, 16},
+                  {31, 18},
+                  {33, 21},
+                  {33, 25},
+                  {31, 28},
+                  {26, 29},
+                  {8, 29},
+                  {1, 28}});
+            path({{8, 16}, {27, 16}});
+            break;
+        case '4':
+            path({{26, 32}, {26, 3}, {22, 3}, {3, 20}, {3, 21}, {36, 21}});
+            break;
+        case '5':
+            path({{34, 3},
+                  {5, 3},
+                  {4, 14},
+                  {23, 14},
+                  {28, 15},
+                  {32, 18},
+                  {33, 21},
+                  {33, 24},
+                  {31, 27},
+                  {26, 29},
+                  {10, 29},
+                  {2, 28}});
+            break;
+        case '6':
+            path({{34, 4},
+                  {27, 3},
+                  {11, 3},
+                  {6, 5},
+                  {3, 10},
+                  {3, 25},
+                  {5, 28},
+                  {9, 29},
+                  {27, 29},
+                  {31, 28},
+                  {33, 25},
+                  {33, 19},
+                  {31, 16},
+                  {27, 15},
+                  {3, 15}});
+            break;
+        case '7':
+            path({{0, 3}, {33, 3}, {33, 5}, {13, 31}});
+            break;
+        case '8':
+            path({{7, 16},  {4, 14},  {3, 11},  {3, 7},   {4, 4},   {8, 3},   {28, 3},  {32, 4},
+                  {33, 7},  {33, 11}, {32, 14}, {29, 16}, {32, 18}, {33, 21}, {33, 25}, {32, 28},
+                  {28, 29}, {8, 29},  {4, 28},  {3, 25},  {3, 21},  {4, 18},  {7, 16}});
+            path({{7, 16}, {29, 16}});
+            break;
+        case '9':
+            path({{2, 28},
+                  {9, 29},
+                  {25, 29},
+                  {30, 27},
+                  {33, 22},
+                  {33, 7},
+                  {31, 4},
+                  {27, 3},
+                  {9, 3},
+                  {5, 4},
+                  {3, 7},
+                  {3, 13},
+                  {5, 16},
+                  {9, 17},
+                  {33, 17}});
+            break;
         }
-        y -= 34.F;
+        x += score_advance(c) * unit;
     }
+}
+
+// Sample the impact, brief undershoot and recovery at the simulation tick.
+// Only the number moves. The baseline of every contribution stays fixed.
+float award_bounce(int age) {
+    constexpr std::array curve{1.16F, 1.33F, 1.43F, 1.38F, 1.26F, 1.12F, 1.02F, .96F, .98F, 1.01F};
+    return age < int(curve.size()) ? curve[age] : 1.F;
+}
+
+void draw_awards(DrawList &d, float cx, float cy, float hudScale, const Game &g) {
+    const auto &recent = g.player().awards;
+    const auto &last = recent.front();
+    const int age = g.tick() - last.tick;
+    if (!last.points || age < 0 || age >= Award::lifetime)
+        return;
+
+    const float alpha = std::min(1.F, (Award::lifetime - age) / 20.F);
+    const float left = std::round((cx + 46.F) * hudScale);
+    const float middle = std::round((cy - 24.F) * hudScale);
+    const float small = std::max(8.F, std::round(9.F * hudScale)) / 5.F;
+    const float cell = small * 5.F;
+    const float row = std::round(1.85F * cell);
+    const float base = .75F * hudScale;
+    const float line = middle + std::round(3.F * cell);
+    int prior = last.total;
+    for (const auto &a : recent)
+        prior -= a.points;
+    const auto style = d.text_style;
+    d.text_style = DrawList::TextStyle::sharpMono;
+    const auto start = d.vertices.size();
+    const auto number = "+" + std::to_string(last.total);
+    float units = 0;
+    for (char c : number)
+        units += score_advance(c);
+
+    const auto draw = [&](const std::string &text, float x, float y, float size, Color ink) {
+        d.text(x + 1, y - 4.5F * size + 1, text, size, {.012F, .01F, .008F, alpha});
+        d.text(x, y - 4.5F * size, text, size, ink);
+    };
+    const float size = base * award_bounce(age);
+    const float x = left + (base - size) * units * .5F;
+    const float top = middle - 16.F * size;
+    const float drop = std::max(1.F, std::round(1.6F * hudScale));
+    score_digits(d, number, x + drop * .5F, top + drop, size, {.035F, .022F, .01F, .88F * alpha});
+    score_digits(d, number, x, top, size, {1.F, .875F, .46F, alpha});
+    if (last.totalXP) {
+        const auto xp = "+" + std::to_string(last.totalXP) + " XP";
+        draw(xp, left + units * base * 1.22F + cell, middle, small, {.91F, .94F, .99F, alpha});
+    }
+
+    float y = line;
+    const auto detail = [&](int points, std::string_view name, int chainCount) {
+        const auto amount = "+" + std::to_string(points);
+        draw(amount, left + 5.F * cell - d.text_width(amount, small), y, small,
+             {.98F, .98F, .98F, alpha});
+        draw(std::string(name), left + 6.F * cell, y, small, {.84F, .88F, .93F, alpha});
+        if (chainCount >= 2) {
+            const auto tag = chainCount == 2   ? "DK"
+                             : chainCount == 3 ? "TK"
+                                               : "MK" + std::to_string(chainCount);
+            draw(tag, left + (7.F + float(name.size())) * cell, y, small, {1.F, .87F, .48F, alpha});
+        }
+        y += row;
+    };
+    if (prior > 0)
+        detail(prior, "Earlier", 0);
+    // The pilot and the occupied Titan can share a kill. Mark only its last payout.
+    for (auto it = recent.rbegin(); it != recent.rend(); ++it) {
+        if (!it->points)
+            continue;
+        const auto next = it + 1;
+        const bool paired =
+            next != recent.rend() && next->chain == it->chain && next->tick == it->tick;
+        detail(it->points, award_name(it->source), paired ? 0 : it->chain);
+    }
+
+    // The enclosing HUD applies its scale once after layout. Snap every glyph
+    // corner in device pixels, including the intermediate bounce frames.
+    for (auto &v : std::span(d.vertices).subspan(start)) {
+        v.position.x = std::round(v.position.x) / hudScale;
+        v.position.y = std::round(v.position.y) / hudScale;
+    }
+    d.text_style = style;
 }

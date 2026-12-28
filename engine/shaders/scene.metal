@@ -258,7 +258,9 @@ float4 shadeScene(VertexOutput in, texture2d<float> uiAtlas, sampler uiSampler,
                   float legacyVisibility = 1.0, float atmosphereVisibility = 1.0) {
     if (in.viewDistance < -3.5) { return shadeCloud(in, at); }
     if (in.viewDistance < -2.5) {
-        return float4(in.color.rgb, in.color.a * uiAtlas.sample(uiSampler, in.normal.xy).r);
+        float glyph = uiAtlas.sample(uiSampler, in.normal.xy).r;
+        if (in.normal.z < -2.5) glyph = smoothstep(0.16f, 0.66f, glyph);
+        return float4(in.color.rgb, in.color.a * glyph);
     }
     if (in.viewDistance < -1.5) { return float4(sceneSky(in.normal, at), 1.0); }
     if (in.viewDistance < 0.0) {

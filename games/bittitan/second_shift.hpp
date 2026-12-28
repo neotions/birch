@@ -12,7 +12,7 @@ struct SecondShift {
         return ticks >= 0 && ticks < end;
     }
     float since(int event) const {
-        return (ticks - event) / 60.F;
+        return static_cast<float>(ticks - event) / 60.F;
     }
     float seconds() const {
         return since(0);

@@ -10,7 +10,7 @@ const (
 	gameExecutable       = "bittitan"
 	publicSettings       = "bittitan-multiplayer.json"
 	defaultPort          = 38121
-	defaultServerAddress = "dangerous-cavern.squadserver.net:38121"
+	defaultServerAddress = "bit-titans.squadserver.net:38121"
 	defaultDiscordID     = "1583534967881736416"
 	persistentCharacters = false
 )

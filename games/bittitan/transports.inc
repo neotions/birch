@@ -113,6 +113,10 @@ void Game::hit_transport(Transport &t, float amount, bool emp) {
     for (int i = 0; i < 2; ++i)
         if (auto &r = t.riders[i]; r.actor)
             r.fall = r.height - t.feet[i].y;
+    transport_rewards(t, actor, killer);
+}
+
+void Game::transport_rewards(const Transport &t, int actor, int killer) {
     if (match_.deathmatch)
         match_.score[Match::team(actor)] += 10;
     for (int i = 1; i <= Match::seats; ++i) {
@@ -121,8 +125,8 @@ void Game::hit_transport(Transport &t, float amount, bool emp) {
             continue;
         auto &seat = match_.roster[i];
         seat.points += points;
-        std::move_backward(seat.awards.begin(), seat.awards.end() - 1, seat.awards.end());
-        seat.awards.front() = {points, tick_};
+        record_award(seat.awards, {points, tick_, 0, 0,
+                                   i == killer ? AwardSource::transport : AwardSource::assist});
         if (!seat.owns())
             seat.meter = std::min(Match::cost, seat.meter + points);
     }
