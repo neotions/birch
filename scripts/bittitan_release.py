@@ -89,10 +89,19 @@ def check_client(version, *, extract=False):
     return dict(zip=path.name, sha256=checksum, settings_sha256=hashlib.sha256(public).hexdigest())
 
 
-def registry_image(sha, *, publish=False):
+def check_labels(info, sha, version, engine):
+    labels = info["Config"]["Labels"]
+    require(labels["org.opencontainers.image.revision"] == sha, "Wrong image revision")
+    require(labels["org.opencontainers.image.version"] == version, "Wrong Bit Titans image version")
+    require(labels["org.birch.engine.version"] == engine, "Wrong Birch image version")
+
+
+def registry_image(sha, version, engine, *, publish=False):
     tag = f"{IMAGE}:sha-{sha}"
     if publish:
-        local = run("docker", "image", "inspect", "bittitan:tested", "-f", "{{.Id}}")
+        tested = json.loads(run("docker", "image", "inspect", "bittitan:tested"))[0]
+        check_labels(tested, sha, version, engine)
+        local = tested["Id"]
         # Avoid replacing an existing tag, including after an interrupted publication.
         existing = run("docker", "manifest", "inspect", tag,
                        missing=r"manifest unknown|no such manifest|name unknown")
@@ -103,7 +112,7 @@ def registry_image(sha, *, publish=False):
     info = json.loads(run("docker", "image", "inspect", tag))[0]
     if publish:
         require(info["Id"] == local, "Existing registry image differs from the tested image")
-    require(info["Config"]["Labels"]["org.opencontainers.image.revision"] == sha, "Wrong image revision")
+    check_labels(info, sha, version, engine)
     refs = [ref for ref in info["RepoDigests"] if ref.startswith(IMAGE + "@")]
     require(len(refs) == 1 and re.fullmatch(re.escape(IMAGE) + r"@sha256:[a-f0-9]{64}", refs[0]),
             "Expected one registry digest")
@@ -112,11 +121,14 @@ def registry_image(sha, *, publish=False):
 
 def prepare(sha):
     version = os.environ["VERSION"]
+    engine = os.environ["ENGINE_VERSION"]
+    require(re.fullmatch(r"\d+\.\d+\.\d+", engine), "Unexpected Birch version")
     client = check_client(version)
     require(run("docker", "run", "--rm", "--network", "none", "bittitan:tested", "--version") == version,
             "Server and Windows versions differ")
     record = dict(repository=REPO, sha=sha, version=version, run=int(os.environ["GITHUB_RUN_ID"]),
-                  attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]), image=registry_image(sha, publish=True),
+                  attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]), engine_version=engine,
+                  image=registry_image(sha, version, engine, publish=True),
                   **client)
     RECORD.write_text(json.dumps(record, indent=2) + "\n")
 
@@ -198,7 +210,8 @@ def publish_release(record, *, preview):
 
     if not data:
         link = f"https://github.com/{REPO}/actions/runs/{record['run']}"
-        notes = (f"Extract the full ZIP and run bittitan.exe. [Build {sha}]({link})\n\n"
+        notes = (f"Bit Titans {version} on Birch {record['engine_version']}. "
+                 f"Extract the full ZIP and run bittitan.exe. [Build {sha}]({link})\n\n"
                  f"Server image `{record['image']}`")
         if not preview:
             notes += f"\n\n[Prerelease](https://github.com/{REPO}/releases/tag/{prerelease(sha)})"
@@ -229,7 +242,8 @@ def verify(sha):
     files = assets(record, True)
     require({a["name"] for a in data["assets"]} == {p.name for p in files}, "Wrong prerelease assets")
     run("gh", "release", "download", tag, "--dir", DIST, "--pattern", "*.zip*")
-    require(record["image"] == registry_image(sha), "Registry digest changed")
+    require(record["image"] == registry_image(sha, record["version"], record["engine_version"]),
+            "Registry digest changed")
     # Verify the signed hash before unpacking anything.
     require(digest(files[0]) == record["sha256"], "ZIP differs from signed record")
     client = check_client(record["version"], extract=True)

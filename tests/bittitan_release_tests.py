@@ -16,7 +16,8 @@ import bittitan_release as bt
 SHA = "a" * 40
 OTHER = "b" * 40
 IMAGE = bt.IMAGE + "@sha256:" + "1" * 64
-VERSION = "0.22.0"
+VERSION = "0.23.0"
+ENGINE = "0.8.1"
 SETTINGS = dict(address="example.org:1234", client_id="1", fingerprint="A" * 43)
 
 
@@ -24,6 +25,7 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(contextlib.chdir(self.enterContext(tempfile.TemporaryDirectory())))
         self.enterContext(patch.dict(os.environ, {
+            "ENGINE_VERSION": ENGINE,
             "BITTITAN_MULTIPLAYER_JSON": json.dumps(SETTINGS),
             "BITTITAN_022_PRODUCTION_FINGERPRINT": SETTINGS["fingerprint"],
             "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": bt.REPO, "GITHUB_EVENT_NAME": "push",
@@ -61,9 +63,9 @@ class ReleaseTests(unittest.TestCase):
         if args[:3] == ("docker", "manifest", "inspect"):
             return None
         if args[:3] == ("docker", "image", "inspect"):
-            if args[3] == "bittitan:tested":
-                return "local"
-            labels = {"org.opencontainers.image.revision": os.environ["GITHUB_SHA"]}
+            labels = {"org.opencontainers.image.revision": os.environ["GITHUB_SHA"],
+                      "org.opencontainers.image.version": VERSION,
+                      "org.birch.engine.version": ENGINE}
             return json.dumps([dict(Id="local", Config=dict(Labels=labels), RepoDigests=[self.image])])
         if args[0] == "docker":
             self.assertIn(args[1], ["pull", "tag", "push"])
@@ -138,8 +140,16 @@ class ReleaseTests(unittest.TestCase):
                 bt.main("itch")
                 bt.main("stable")
 
+    def test_engine_mismatch_blocks_publication(self):
+        os.environ["ENGINE_VERSION"] = "0.8.0"
+        with self.assertRaisesRegex(SystemExit, "Wrong Birch image version"):
+            bt.main("prepare")
+        self.assertFalse(bt.RECORD.exists())
+        self.assertFalse(self.releases)
+
     def test_promote_and_repeat(self):
         self.build()
+        self.assertEqual(self.record["engine_version"], ENGINE)
         self.promote()
         self.assertEqual(self.releases[self.stable]["assets"][self.path.name], self.path.read_bytes())
         self.writes.clear()

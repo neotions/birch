@@ -1,6 +1,6 @@
-# Bit Titans 0.22.0 · Domination hosting
+# Bit Titans 0.23.0 · Domination hosting
 
-Use the matching 0.22.0 client, native host and account helper. Match protocol
+Use the matching 0.23.0 client, native host and account helper. Match protocol
 `0x425478` carries six individual rewards in the owner's snapshot alongside the
 120-grunt roster, both ground convoys, heroes, public decoys, viewer-specific reveals,
 grenades, selectable sidearms, headshot confirmations and multikills. Older match builds are incompatible.
@@ -25,7 +25,7 @@ For unattended launch, run `.\bittitan_accounts.exe server`. Optional `--feature
 
 The public endpoint is **bit-titans.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Bit Titans uses its own public Discord app (`1583534967881736416`) with redirect `http://127.0.0.1:51234/callback`. Both games share local callback port 51234, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe domination-status 0.22.0` from the client directory. Use `featured-status` only for an explicitly enabled second room. The Play menu offers Domination online and Olympus Assault locally.
+Run `.\bittitan_accounts.exe domination-status 0.23.0` from the client directory. Use `featured-status` only for an explicitly enabled second room. The Play menu offers Domination online and Olympus Assault locally.
 
 ## Competitive accounts
 
@@ -103,8 +103,60 @@ Start with `./bittitan_accounts server`. The account
 service launches the native hosts over private pipes. Clients need the matching
 version and public JSON. Keep the private directory out of client bundles.
 
-For production see the [0.22.0 operator walkthrough](../../replicas/bit-titan/RELEASE_0_22.md).
-Use `gateway-status --local` for gateway readiness. Check `domination-status 0.22.0 --local`. Only check `featured-status 0.22.0 --local` when configured. Append `--config PATH` to each command
+The [0.22.0 operator walkthrough](../../replicas/bit-titan/RELEASE_0_22.md)
+describes the original installation. Preserve the existing volumes and server
+identity during an upgrade.
+
+### Verify the 0.23.0 candidate
+
+After a successful **Bit Titans main builds** run, use a fresh directory
+with GitHub CLI access. Set `sha` to the full commit ID from the run.
+These Bash commands download the candidate and verify the signed record
+without changing the cluster.
+
+```bash
+set -euo pipefail
+[[ ${sha:?Set the tested commit ID} =~ ^[0-9a-f]{40}$ ]]
+gh release download "bit-titans-main-$sha" --repo neotions/birch
+gh attestation verify bittitan-build.json --repo neotions/birch \
+  --signer-workflow neotions/birch/.github/workflows/bittitan-main.yml \
+  --source-ref refs/heads/main --source-digest "$sha" --deny-self-hosted-runners
+jq -e --arg sha "$sha" '
+  .repository == "neotions/birch" and .sha == $sha and
+  .version == "0.23.0" and .engine_version == "0.8.1" and
+  .zip == "BitTitan-0.23.0-windows-x64.zip" and
+  (.image | test("^ghcr[.]io/neotions/bittitan@sha256:[a-f0-9]{64}$"))
+' bittitan-build.json
+jq -r '.sha256 + "  " + .zip' bittitan-build.json | sha256sum -c -
+jq -r .image bittitan-build.json
+```
+
+On patelserver, record the current image references and back up state before
+upgrading. Import the verified image into K3s under the printed digest first.
+Use that same reference for both `setup` and `accounts` in one Deployment
+update. Keep the existing namespace, selector, Service and PVC. Set these
+labels on the Deployment and its pod template in the same update.
+
+```yaml
+app.kubernetes.io/version: "0.23.0"
+birch.engine/version: "0.8.1"
+```
+
+Rehearse in `bittitan-022-rehearsal` first. The namespace name is historical.
+Check the image, both binaries, gateway and a real client join before
+scheduling the production restart. The Recreate strategy interrupts sessions.
+
+```bash
+ns=bittitan-022-rehearsal
+sudo k3s kubectl -n "$ns" rollout status deployment/bittitan --timeout=120s
+sudo k3s kubectl -n "$ns" get pods -L app.kubernetes.io/version,birch.engine/version
+for exe in bittitan_accounts bittitan_host; do
+  sudo k3s kubectl -n "$ns" exec deploy/bittitan -c accounts -- "/app/$exe" --version
+done
+sudo k3s kubectl -n "$ns" exec deploy/bittitan -c accounts -- \
+  /app/bittitan_accounts gateway-status --local --config /data/bittitan-multiplayer.json
+```
+Use `gateway-status --local` for gateway readiness. Check `domination-status 0.23.0 --local`. Only check `featured-status 0.23.0 --local` when configured. Append `--config PATH` to each command
 if the public configuration is outside the executable directory.
 
 ## Airspace checks

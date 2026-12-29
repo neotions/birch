@@ -11,7 +11,9 @@ version=$("$BITTITAN_TEST_NATIVE_HOST" --version)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
 (cd services/dcaccounts && go test -mod=vendor -tags bittitan -count=1 "-ldflags=-X main.gameVersion=$version" ./...)
 cmake --install "$build" --component BitTitanHost --prefix "$build/image"
-docker build --build-arg "GAME_VERSION=$version" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+engine=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$build/CMakeCache.txt")
+[[ $engine =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+docker build --build-arg "ENGINE_VERSION=$engine" --build-arg "GAME_VERSION=$version" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
   --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
   -f replicas/bit-titan/Dockerfile -t bittitan:tested "$build/image"
 

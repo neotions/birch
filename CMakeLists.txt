@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${CMAKE_CURRENT_LIST_DIR}/cmake/AppleDeployment.cmake")
-project(birch VERSION 0.8.0 LANGUAGES C CXX)
+project(birch VERSION 0.8.1 LANGUAGES C CXX)
 option(BIRCH_PLAYTEST_DIAGNOSTICS "Supervise Windows playtest clients and retain private symbols" ON)
 option(BIRCH_DEDICATED_SERVER "Build Linux dedicated servers without desktop dependencies" OFF)
 if(BIRCH_DEDICATED_SERVER AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")

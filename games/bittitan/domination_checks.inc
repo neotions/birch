@@ -433,9 +433,10 @@ void check_pilot_timing(Arena &arena) {
     for (float side : {-1.F, 1.F}) {
         check(buckshot(10.F, chest, side * .14F) == 0, "Model 2097 off-center chest hit");
         check(buckshot(10.01F, chest, side * .14F) == 0, "Model 2097 off-center hit beyond 10 m");
-        const float graze = buckshot(10.F, chest, side * .43F);
+        // Probe the outer part of the 32 cm pattern beyond the padded torso.
+        const float graze = buckshot(10.F, chest, side * .52F);
         check(graze > 0 && graze < 100, "Model 2097 edge of pattern");
-        const float edge = buckshot(10.F, chest, side * .67F);
+        const float edge = buckshot(10.F, chest, side * .64F);
         check(edge > graze && edge < 100.F, "Model 2097 outer pellet");
         check(buckshot(10.F, chest, side * .8F) == 100, "Model 2097 miss");
     }

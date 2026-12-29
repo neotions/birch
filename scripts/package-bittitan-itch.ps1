@@ -1,5 +1,5 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
-param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.22.0',
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.23.0',
       [ValidatePattern('^[A-Za-z0-9_-]{43}$')][string]$ProductionFingerprint=$env:BITTITAN_022_PRODUCTION_FINGERPRINT,
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel,
       [ValidatePattern('^bittitan(?:_[a-z0-9_]+)?\.exe$')][string]$ClientExe='bittitan.exe')
@@ -39,7 +39,7 @@ if ((($config.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'address,c
     $config.client_id -cne '1583534967881736416' -or
     $config.fingerprint -cnotmatch '^[A-Za-z0-9_-]{43}$') { throw 'Unexpected public server settings.' }
 if (!$ProductionFingerprint -or $config.fingerprint -cne $ProductionFingerprint) {
-    throw 'Supply -ProductionFingerprint from the fresh 0.22.0 production setup. Refusing unverified settings.'
+    throw 'Supply -ProductionFingerprint from the verified production server. Refusing unverified settings.'
 }
 
 & $cmake --install $build --config Release --component BitTitan --prefix $client

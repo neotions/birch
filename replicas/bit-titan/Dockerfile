@@ -1,7 +1,8 @@
 # Build context: the installed BitTitanHost component on Ubuntu.
 FROM ubuntu:24.04
-ARG GAME_VERSION=0.22.0
-LABEL org.opencontainers.image.version="$GAME_VERSION" org.birch.engine.version="0.8.0"
+ARG GAME_VERSION=0.23.0
+ARG ENGINE_VERSION=0.8.1
+LABEL org.opencontainers.image.version="$GAME_VERSION" org.birch.engine.version="$ENGINE_VERSION"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
     && rm -rf /var/lib/apt/lists/*

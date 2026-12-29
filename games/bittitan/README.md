@@ -1,4 +1,4 @@
-# Bit Titans 0.22.0 on Birch 0.8.0
+# Bit Titans 0.23.0 on Birch 0.8.1
 
 Launch `bittitan.exe` to open **Play**. Choose **Domination** for multiplayer or **Olympus Assault** for a local 6v6 bot match. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and **Second Shift** work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
@@ -159,7 +159,7 @@ at this resolution and can stay cached after returning to Standard.
 
 An evacuation train has derailed as Earth and the breakaway Mars colony fight for a rotating habitat. The breach has torn away the cargo side of the ring. Look through the station roof to see the opposite district hanging upside down.
 
-The 8v8 station remains available in development checks. It is outside the public playlist for 0.22.0.
+The 8v8 station remains available in development checks. It is outside the public playlist for 0.23.0.
 
 - **Gardens** has a high and a low road. The aqueduct rises 11 metres above the falls. Take the stairs through the apartments to reach it, or slip beneath it through the waterworks.
 - **Central Station** splits at the clock. One Titan route drops eight metres to the rails. The other climbs nine metres onto the viaduct. Pilots can climb through the tilted train, cut beneath the wreck or cross the upper galleries.

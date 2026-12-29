@@ -263,7 +263,10 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         clear();
         return;
     }
-    if (game.team_match() && !paused() && game.phase() == Phase::active) {
+    // The network view marks a dead pilot defeated while the round is still live.
+    const bool respawnLoadout =
+        code == SDL_SCANCODE_L && game.domination() && game.match().live();
+    if (game.team_match() && !paused() && (game.phase() == Phase::active || respawnLoadout)) {
         const auto &state = game.match().roster[game.match().local];
         if (code == SDL_SCANCODE_TAB) {
             held_[SDL_SCANCODE_TAB] = true;

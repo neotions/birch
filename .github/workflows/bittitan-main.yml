@@ -72,14 +72,18 @@ jobs:
         shell: bash
         env:
           SETTINGS: ${{ vars.BITTITAN_MULTIPLAYER_JSON }}
+          PIN: ${{ vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
         run: |
           : "${SETTINGS:?Set BITTITAN_MULTIPLAYER_JSON from the new production server}"
-          settings=$(jq -cse '
+          : "${PIN:?Set BITTITAN_022_PRODUCTION_FINGERPRINT from the verified production server}"
+          settings=$(jq -cse --arg pin "$PIN" '
             select(length == 1) | .[0] |
             select(keys == ["address","client_id","fingerprint"]) |
+            select(.address == "bit-titans.squadserver.net:38121" and
+                   .client_id == "1583534967881736416" and .fingerprint == $pin) |
             select(.fingerprint | test("^[A-Za-z0-9_-]{43}$"))
           ' <<< "$SETTINGS") || {
-            echo "::error::Expected the public bittitan-multiplayer.json with address, client_id and fingerprint."
+            echo "::error::Check the public Bit Titans address, Discord client ID and pinned fingerprint."
             exit 1
           }
           echo "settings=$settings" >> "$GITHUB_OUTPUT"
@@ -92,6 +96,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       version: ${{ steps.package.outputs.version }}
+      engine: ${{ steps.package.outputs.engine }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -127,6 +132,11 @@ jobs:
           Expand-Archive "artifacts/itch/BitTitan-$version-windows-x64.zip" $unpacked
           Push-Location $env:RUNNER_TEMP
           try {
+            $engine = & "$unpacked/bittitan.exe" --engine-version
+            if ($LASTEXITCODE -ne 0 -or $engine -cnotmatch '^Birch (\d+\.\d+\.\d+)$') {
+              throw 'Unexpected Birch engine version'
+            }
+            "engine=$($Matches[1])" >> $env:GITHUB_OUTPUT
             & "$unpacked/bittitan.exe" --heavenfall-check
             if ($LASTEXITCODE) { throw 'Extracted client check failed' }
           } finally { Pop-Location }
@@ -192,6 +202,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.windows.outputs.version }}
+      ENGINE_VERSION: ${{ needs.windows.outputs.engine }}
       BITTITAN_MULTIPLAYER_JSON: ${{ vars.BITTITAN_MULTIPLAYER_JSON }}
       BITTITAN_022_PRODUCTION_FINGERPRINT: ${{ vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
     steps:

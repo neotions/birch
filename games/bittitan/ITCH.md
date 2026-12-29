@@ -57,12 +57,21 @@ checksum and attested build record. These downloads use the public multiplayer
 settings. Temporary Actions artifacts expire after seven days. Promotion uses
 the prerelease, registry and successful workflow run, so retain all three.
 
+For Bit Titans 0.23.0 on Birch 0.8.1, check `version` and `engine_version`
+in `bittitan-build.json`. The Windows job reads the engine version from the
+extracted client. The Linux image must match both values before publication.
+GitHub attests the record containing the client SHA-256, server digest and
+source commit. This does not add Windows Authenticode signatures to the EXEs.
+See the [K3s rehearsal checks](HOSTING.md#verify-the-0230-candidate).
+
 ### Repository setup
 
 - Set the Actions repository secret `ITCH_API_KEY` to a Butler key with access to the project.
 - Set the Actions variable `BITTITAN_MULTIPLAYER_JSON` from the new production
   `bittitan-multiplayer.json`. Set `BITTITAN_022_PRODUCTION_FINGERPRINT` to the
   independently verified production fingerprint. Keep private files on the host.
+  The `022` in the variable name identifies the existing server identity.
+  Keep it when upgrading that server in place.
 - Allow the repository workflow to write the GHCR package and Releases and
   issue artifact attestations. Check package visibility and grant operators
   pull access. Restrict pushes to both branches to trusted maintainers. The
