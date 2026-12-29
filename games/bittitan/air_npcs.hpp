@@ -87,7 +87,7 @@ struct Drone {
             return;
         const float speed2 = previous.x * previous.x + previous.z * previous.z;
         const float turn = previous.x * velocity.z - previous.z * velocity.x;
-        const float rate = speed2 > 9.F ? turn * 60.F / (speed2 * ticks) : 0.F;
+        const float rate = speed2 > 9.F ? turn * 60.F / (speed2 * float(ticks)) : 0.F;
         bank = std::lerp(bank, std::clamp(rate * .76F, -1.05F, 1.05F),
                          1.F - std::exp(-float(ticks) / 9.F));
     }

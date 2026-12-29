@@ -24,7 +24,7 @@ struct Convoy {
                    : 0.F;
     }
     Vec3 load(int index) const {
-        const float start = 3.25F - index * 3.5F;
+        const float start = 3.25F - float(index) * 3.5F;
         const float x = start + (10.5F - start) * roll(index);
         return mule.position + forward * x +
                Vec3{0, 1.15F * std::clamp((8.5F - x) / 3.5F, 0.F, 1.F), 0};
