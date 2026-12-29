@@ -66,7 +66,7 @@ def check_client(version, *, extract=False):
     checksum = digest(path)
     require(Path(f"{path}.sha256").read_text().strip() == f"{checksum}  {path.name}", "Bad ZIP checksum")
     settings = json.loads(os.environ["BITTITAN_MULTIPLAYER_JSON"])
-    pin = os.environ["BITTITAN_022_PRODUCTION_FINGERPRINT"]
+    pin = os.environ["BITTITAN_PRODUCTION_FINGERPRINT"]
     require(set(settings) == {"address", "client_id", "fingerprint"}
             and re.fullmatch(r"[A-Za-z0-9_-]{43}", pin) and settings["fingerprint"] == pin,
             "Invalid public settings")

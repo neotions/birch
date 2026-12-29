@@ -72,10 +72,10 @@ jobs:
         shell: bash
         env:
           SETTINGS: ${{ vars.BITTITAN_MULTIPLAYER_JSON }}
-          PIN: ${{ vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
+          PIN: ${{ vars.BITTITAN_PRODUCTION_FINGERPRINT || vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
         run: |
           : "${SETTINGS:?Set BITTITAN_MULTIPLAYER_JSON from the new production server}"
-          : "${PIN:?Set BITTITAN_022_PRODUCTION_FINGERPRINT from the verified production server}"
+          : "${PIN:?Set BITTITAN_PRODUCTION_FINGERPRINT from the verified production server}"
           settings=$(jq -cse --arg pin "$PIN" '
             select(length == 1) | .[0] |
             select(keys == ["address","client_id","fingerprint"]) |
@@ -119,7 +119,7 @@ jobs:
         shell: pwsh
         env:
           SETTINGS: ${{ needs.settings.outputs.settings }}
-          BITTITAN_022_PRODUCTION_FINGERPRINT: ${{ vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
+          BITTITAN_PRODUCTION_FINGERPRINT: ${{ vars.BITTITAN_PRODUCTION_FINGERPRINT || vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
         run: |
           $release = 'build/windows-release/Release'
           $version = & "$release/bittitan_host.exe" --version
@@ -204,7 +204,7 @@ jobs:
       VERSION: ${{ needs.windows.outputs.version }}
       ENGINE_VERSION: ${{ needs.windows.outputs.engine }}
       BITTITAN_MULTIPLAYER_JSON: ${{ vars.BITTITAN_MULTIPLAYER_JSON }}
-      BITTITAN_022_PRODUCTION_FINGERPRINT: ${{ vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
+      BITTITAN_PRODUCTION_FINGERPRINT: ${{ vars.BITTITAN_PRODUCTION_FINGERPRINT || vars.BITTITAN_022_PRODUCTION_FINGERPRINT }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

@@ -1442,14 +1442,14 @@ void check_assault(bool fullRound) {
                 "Assault team composition");
     }
     using Deployment = assault::Deployment;
-    const auto ship = [&](Deployment deployment) -> const assault::Target & {
+    const auto findGunship = [&](Deployment deployment) -> const assault::Target & {
         for (const auto &t : a.targets)
             if (t.kind == assault::Kind::gunship && t.deployment == deployment)
                 return t;
         throw std::runtime_error("Missing Assault gunship");
     };
-    const auto &escort = ship(Deployment::windScoop);
-    const auto &freight = ship(Deployment::freight);
+    const auto &escort = findGunship(Deployment::windScoop);
+    const auto &freight = findGunship(Deployment::freight);
     const auto hittable = [&](const assault::Target &t) {
         return g.trace(t.pos - Vec3{0, 0, t.half.z + 6}, t.pos).entity == t.entity;
     };

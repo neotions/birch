@@ -33,7 +33,8 @@ constexpr unsigned droneBytes = 25;    // Slot, lifetime ID, two fixed-point vec
 constexpr unsigned maxPoseBytes = 108; // Includes the optional grapple anchor.
 constexpr unsigned publicBudget = payloadLimit;
 constexpr unsigned squadPublicDrones = 60, matchDroneBytes = 16;
-constexpr unsigned publicGrunts = 86, gruntBytes = 8;
+constexpr int publicGrunts = 86;
+constexpr unsigned gruntBytes = 8;
 constexpr unsigned extraGrunts = (DominationMatch::gruntCount - publicGrunts) * gruntBytes;
 constexpr unsigned matchExtras = 92 + 14 + 4 * ((DominationMatch::lastActor + 31) / 32) +
                                  Game::lastDouble / 2 + 100; // Ships, heroes, fire, scans, convoys.

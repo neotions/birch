@@ -1,8 +1,7 @@
 // The shoulder of the mountain below the pump works. The cuts between the
 // long beds climb along the grain, with short overlooks across the ascent.
 {
-    constexpr Color iron{.255F, .099F, .061F}, ochre{.73F, .345F, .171F},
-        shale{.45F, .161F, .092F}, enamel{.155F, .30F, .31F}, amber{1.F, .39F, .072F};
+    constexpr Color shale{.45F, .161F, .092F}, enamel{.155F, .30F, .31F}, amber{1.F, .39F, .072F};
     // Tilted beds emerge from the slope at one end. Both the sloping crown
     // and the exposed strata use the same triangles for footing and fire.
     auto bed = [&](float x, float z, float run, float depth, float rise, float angle) {
@@ -11,6 +10,7 @@
                                      {.35F, 1}, {-.22F, .75F}, {-.86F, .89F}};
         constexpr float scale[] = {1.F, .94F, .82F, .79F, .68F};
         constexpr float lift[] = {0, .41F, .53F, .61F, 1};
+        constexpr Color iron{.255F, .099F, .061F}, ochre{.73F, .345F, .171F};
         constexpr Color layer[] = {iron, shale, ochre, basalt};
         const Vec3 along{std::cos(angle), 0, std::sin(angle)};
         const Vec3 across{-along.z, 0, along.x};

@@ -27,7 +27,7 @@ class ReleaseTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {
             "ENGINE_VERSION": ENGINE,
             "BITTITAN_MULTIPLAYER_JSON": json.dumps(SETTINGS),
-            "BITTITAN_022_PRODUCTION_FINGERPRINT": SETTINGS["fingerprint"],
+            "BITTITAN_PRODUCTION_FINGERPRINT": SETTINGS["fingerprint"],
             "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": bt.REPO, "GITHUB_EVENT_NAME": "push",
             "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": "output", "GITHUB_RUN_ID": "101",
             "GITHUB_RUN_ATTEMPT": "1", "VERSION": VERSION, "ITCH_TARGET": "mock:windows",
