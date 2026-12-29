@@ -54,6 +54,21 @@ struct CameraView {
     std::span<const PointLight> dynamicLights{};
     ForegroundLighting foregroundLighting{};
     HighAltitudeSky altitudeSky{};
+    // Optional owned selection for callers building a transient camera.
+    std::array<PointLight, kMaxDynamicPointLights> selectedLights{};
+    std::size_t selectedCount{};
+    float precipitation{};
+    // Only this leading triangle range of the translucent stream is liquid.
+    std::size_t waterVertices{};
+
+    [[nodiscard]] std::span<const PointLight> point_lights() const {
+        if (!dynamicLights.empty())
+            return dynamicLights;
+        if (selectedCount)
+            return {selectedLights.data(), std::min(selectedCount, selectedLights.size())};
+        return movingLight ? std::span<const PointLight>{&*movingLight, 1}
+                           : std::span<const PointLight>{};
+    }
 
     [[nodiscard]] CameraAxes axes() const noexcept {
         const auto forward = normalized(target - eye);
@@ -71,6 +86,7 @@ struct GraphicsStatus {
     std::string_view failure{};
     std::size_t cachedTextureBytes{}; // Nominal uncompressed size of optional attachments.
     unsigned filterPasses{}, depthDraws{}, shadowDraws{};
+    unsigned localShadowViews{}, scatteringPasses{};
 };
 struct DrawList {
     // sharpMono uses fixed cells and high-contrast glyph coverage for compact readouts.

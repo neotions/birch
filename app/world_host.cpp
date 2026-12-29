@@ -853,6 +853,9 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                           : app::PanelKeys{keyName(SDL_SCANCODE_M), keyName(SDL_SCANCODE_B)};
     };
     auto drawnPanelKeys = panelKeys(false);
+    std::optional<app::GraphicsRuntime> graphicsRuntime;
+    if (standalone && renderer.window())
+        graphicsRuntime.emplace(renderer, preferences);
     auto &settings = preferences.current.settings;
     auto &fov = preferences.current.fov;
     app::SettingEditor editor;
@@ -1924,6 +1927,8 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             samples.push_back(ms);
         syncStandAlone(); // Also reconcile immediately after a console clock edit.
         const bool playing = !console.open && !paused && playerPanel == app::PlayerPanel::closed;
+        if (graphicsRuntime)
+            editor.advisor = graphicsRuntime->update(renderer, settings, playing && play.ready());
         const bool modalOpen = !paused && playerPanel == app::PlayerPanel::modal && modal;
         const bool primaryHeld = modalInput.gameplay_hold(
             (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MASK(primaryMouse())) != 0, modalOpen);
@@ -2401,6 +2406,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             app::draw_vista_zipline(scene,*vistaZipline);
         flowingWater.clear();
         play.terrain().append_liquid_vertices(flowingWater, presentationTick * double{kWorldFixedStep});
+        const auto waterVertices = flowingWater.size();
         play.terrain().append_liquid_flecks(flowingWater, presentationTick * double{kWorldFixedStep});
         auto eye = replica ? replicaFrame.eye : captureEye.value_or(play.eye());
         if (adapter && !captureEye && !sequencePose && !options.stillCamera)
@@ -2446,6 +2452,7 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
             if (adapter)
                 adapter->draw_encounter_fx(behindTransparentTerrain, play, worldRenderAlpha);
         }
+        const std::array opaqueCasters{ShadowCasterRange{0, scene.vertices.size()}};
         app::ProjectileVisualFrame projectileFrame{eye};
         for (const auto &projectile : play.game_projectiles()) {
             if (adapter && adapter->draw_game_projectile(scene, projectile,
@@ -2861,21 +2868,38 @@ app::WorldSessionTask<SessionResult> run_world_session(const Options &options, R
                     const auto d=length(to);
                     if (d<.55F || d>32.F) continue;
                     const auto ray=play.terrain().solid_ray(eye,to/d,d-.45F);
-                    if (ray.hit || ray.status!=QueryStatus::complete) lamp.color=lamp.color*.06F;
+                    if (ray.hit || ray.status != QueryStatus::complete)
+                        lamp.unshadowedGain = .06F;
                 }
             }
             const float surfaceTime=(static_cast<float>(presentationTick % (kWorldTicksPerSecond*3600U))+
                                      worldRenderAlpha)/static_cast<float>(kWorldTicksPerSecond);
             if (playing)
-                graphicsLab.draw(ui, width, height, fps, renderer.graphics_status());
+                graphicsLab.draw(ui, width, height, fps, renderer.graphics_status(),
+                                 editor.advisor.timing.gpuMs);
             if (options.cleanStill || recordIsland) {
                 ui.vertices.clear();
                 foreground.vertices.clear();
             }
-            renderer.draw({eye, eye + aim, viewFov, distance, app::hazeScale[settings.haze],
-                           atmosphere, lights, beam, projectileFrame.light, waterMotion,
-                           surfaceTime, graphicsLab.resolve()},
-                          scene, ui, flowingWater, cloudVertices, foreground.vertices,
+            CameraView frameView{eye,
+                                 eye + aim,
+                                 viewFov,
+                                 distance,
+                                 app::hazeScale[settings.haze],
+                                 atmosphere,
+                                 lights,
+                                 beam,
+                                 projectileFrame.light,
+                                 waterMotion,
+                                 surfaceTime,
+                                 graphicsLab.resolve()};
+            frameView.waterVertices = waterVertices;
+            if (graphicsRuntime && !graphicsLab.overrides_profile())
+                app::apply_graphics(frameView, settings, editor.advisor,
+                                    weather ? weather->rain_at(eye) : 0.F);
+            if (standalone && frameView.graphics.air.steps)
+                frameView.shadowCasters = opaqueCasters;
+            renderer.draw(frameView, scene, ui, flowingWater, cloudVertices, foreground.vertices,
                           behindTransparentTerrain.vertices);
         }
         finishPhase(frameTiming.draw_ms);

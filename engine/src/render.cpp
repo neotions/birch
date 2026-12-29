@@ -8,6 +8,7 @@
 #include <windows.h>
 #endif
 #include "birch/render.hpp"
+#include "birch/video_memory.hpp"
 #include "birch/terrain_capacity.hpp"
 #include "birch/distant_terrain.hpp"
 #include "../assets/menu_font_atlas.hpp"
@@ -15,6 +16,7 @@
 #include "birch/path.hpp"
 #include <SDL3/SDL.h>
 #include "cloud_coverage.hpp"
+#include "scattering.hpp"
 #include "voxel_texture_assets.inl"
 #include <algorithm>
 #include <array>
@@ -141,8 +143,10 @@ struct alignas(16) SceneFragmentUniforms {
     std::array<float, 4> foregroundParams{};
     std::array<float, 4> limb{}, bank{}, drift{}, scatterLow{}, scatterHigh{};
     Matrix shadowVP{};
+    std::array<Matrix, 13> localVP{};
+    std::array<scattering::Vector, 3> localPosition{}, localTile{};
 };
-static_assert(sizeof(SceneFragmentUniforms) == 1184);
+static_assert(sizeof(SceneFragmentUniforms) == 2112);
 static_assert(offsetof(SceneFragmentUniforms, volumeMin) == 80);
 static_assert(offsetof(SceneFragmentUniforms, lightPosition) == 112);
 static_assert(offsetof(SceneFragmentUniforms, lightColor) == 240);
@@ -310,8 +314,9 @@ std::optional<SunShadowView> sun_shadow_view(const CameraView &camera, float str
                                    : normalized(cross(Vec3{0, 0, 1}, f));
     const Vec3 u = cross(f, r);
     const Vec3 center = camera.eye + forward * 12.F;
-    constexpr float halfWidth = 32.F, depthSpan = 128.F;
-    constexpr float xy = 1.F / halfWidth, z = 1.F / depthSpan;
+    const float halfWidth = shadowSize >= 8192 ? 64.F : shadowSize >= 4096 ? 48.F : 32.F;
+    const float xy = 1.F / halfWidth;
+    constexpr float z = 1.F / 128.F;
     const float step = 2.F * halfWidth / float(shadowSize);
     const auto snap = [step](float v) { return std::round(v / step) * step; };
     // The near plane leaves 64 m for casters in the direction of the sun.
@@ -654,6 +659,17 @@ struct Renderer::Impl {
         SDL_GPUSampleCount samples{};
         Uint32 width{}, height{};
     };
+    struct SuperScene {
+        explicit SuperScene(SDL_GPUDevice *gpu)
+            : color(nullptr, {gpu}), msaa(nullptr, {gpu}), depth(nullptr, {gpu}),
+              emission(nullptr, {gpu}), emissionMsaa(nullptr, {gpu}), half(nullptr, {gpu}) {}
+        Texture color, msaa, depth, emission, emissionMsaa, half;
+        Uint32 width{}, height{}, percent{};
+        SDL_GPUSampleCount samples{};
+        std::size_t bytes{};
+    };
+    std::unique_ptr<SuperScene> superScene;
+    std::array<Uint32, 5> scaleRequest{};
     std::unique_ptr<Filters> filters;
     std::unique_ptr<EmissionMrt> emissionMrt;
     bool filterInitFailed{};
@@ -684,8 +700,21 @@ struct Renderer::Impl {
         Sampler compare;
         SDL_GPUSampleCount samples{};
         Uint32 size{};
-        bool highSizeFailed{};
+        Uint32 failedSize{};
     };
+    struct AirPass {
+        explicit AirPass(SDL_GPUDevice *gpu)
+            : local(gpu), color(nullptr, {gpu}), march(nullptr, {gpu}), resolve(nullptr, {gpu}),
+              water(nullptr, {gpu}), flowing(nullptr, {gpu}), compare(nullptr, {gpu}) {}
+        DepthMap local;
+        Texture color;
+        Pipeline march, resolve, water, flowing;
+        Sampler compare;
+        Uint32 tilePixels{};
+        Uint32 width{}, height{};
+    };
+    std::unique_ptr<AirPass> air;
+    std::array<Uint32, 2> airFailed{};
     std::unique_ptr<SceneDepth> sceneDepth;
     std::unique_ptr<Shadows> shadows;
     bool depthInitFailed{};
@@ -819,6 +848,8 @@ struct Renderer::Impl {
             // SDL_DestroyGPUDevice and the implicit member destructors.
             filters.reset();
             emissionMrt.reset();
+            superScene.reset();
+            air.reset();
             sceneDepth.reset();
             shadows.reset();
             terrainLayers.clear();
@@ -908,7 +939,7 @@ struct Renderer::Impl {
                       {gpu});
     }
     Texture effect_texture(Uint32 width, Uint32 height, SDL_GPUTextureFormat format,
-                           SDL_GPUTextureUsageFlags usage) {
+                           SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount count = SDL_GPU_SAMPLECOUNT_1) {
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.format = format;
@@ -916,7 +947,7 @@ struct Renderer::Impl {
         info.width = width;
         info.height = height;
         info.layer_count_or_depth = info.num_levels = 1;
-        info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        info.sample_count = count;
         Texture texture(SDL_CreateGPUTexture(gpu, &info), {gpu});
         if (!texture)
             fail("graphics effects texture");
@@ -1178,15 +1209,23 @@ struct Renderer::Impl {
         return cloudCoverage.texture != nullptr;
     }
 
+    static constexpr Uint32 shadowSamplers =
+        nativeBackend.format == SDL_GPU_SHADERFORMAT_SPIRV ? 4U : 3U;
     void bind_atlas(SDL_GPURenderPass *pass, bool shadow = false, bool bank = false) const {
         // Only projected draws can sample glyphs. Sky and world draws can
         // share their binding for the high-altitude cloud coverage instead.
         const SDL_GPUTextureSamplerBinding bindings[]{
             bank ? cloudCoverage : SDL_GPUTextureSamplerBinding{fontCoverage, fontSampler},
             {voxelTexture, voxelSampler},
-            {shadow ? shadows->map.texture.get() : nullptr,
+            {shadow ? (graphicsStatus.active.shadows > 0 ? shadows->map.texture.get()
+                                                         : air->local.texture.get())
+                    : nullptr,
+             shadow ? shadows->compare.get() : nullptr},
+            {shadow ? (graphicsStatus.localShadowViews ? air->local.texture.get()
+                                                       : shadows->map.texture.get())
+                    : nullptr,
              shadow ? shadows->compare.get() : nullptr}};
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, shadow ? 3U : 2U);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, shadow ? shadowSamplers : 2U);
     }
 
     // These select pipeline state. Several can run inside the same SDL
@@ -1299,7 +1338,7 @@ struct Renderer::Impl {
             return false;
         }
     }
-    bool prepare_shadows(bool high) {
+    bool prepare_shadows(Uint32 requestedSize) {
         if (shadowSamplesFailed == samples)
             return false;
         try {
@@ -1308,7 +1347,7 @@ struct Renderer::Impl {
                 prepare_depth_pipelines(next->map);
                 next->fragment =
                     load_optional(optional_shader("scene_shadow.frag.spv", "birch_shadow_fragment"),
-                                  SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 3);
+                                  SDL_GPU_SHADERSTAGE_FRAGMENT, 1, shadowSamplers);
                 next->compare = effect_sampler(SDL_GPU_FILTER_NEAREST, true);
                 shadows = std::move(next);
             }
@@ -1318,18 +1357,20 @@ struct Renderer::Impl {
                     shadows->size = size;
                 }
             };
-            if (!high)
-                shadows->highSizeFailed = false;
-            if (high && !shadows->highSizeFailed) {
-                try {
-                    resize(highShadowSize);
-                } catch (const std::exception &e) {
-                    shadows->highSizeFailed = true;
-                    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "High resolution shadows: %s", e.what());
+            if (requestedSize && requestedSize != shadows->failedSize) {
+                auto size = requestedSize;
+                for (;;) {
+                    try {
+                        resize(size);
+                        shadows->failedSize = size == requestedSize ? 0U : requestedSize;
+                        break;
+                    } catch (const std::exception &) {
+                        if (size <= standardShadowSize)
+                            throw;
+                        size /= 2;
+                    }
                 }
             }
-            if (!high || shadows->highSizeFailed)
-                resize(standardShadowSize);
             if (!shadows->world || shadows->samples != samples) {
                 const auto make = [&](Pass pass, bool packed) {
                     return Pipeline(pipeline(pass, samples, packed, shadows->fragment.get()),
@@ -1362,7 +1403,7 @@ struct Renderer::Impl {
                                   SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
                 next->shadowFragment = load_optional(
                     optional_shader("scene_shadow_mrt.frag.spv", "birch_shadow_mrt_fragment"),
-                    SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 3);
+                    SDL_GPU_SHADERSTAGE_FRAGMENT, 1, shadowSamplers);
                 emissionMrt = std::move(next);
             }
             if (!emissionMrt)
@@ -1431,8 +1472,154 @@ struct Renderer::Impl {
             return false;
         }
     }
+    bool prepare_air(Uint32 width, Uint32 height, Uint32 tilePixels) {
+        if (airFailed == std::array{width, height})
+            return false;
+        try {
+            if (!air) {
+                auto next = std::make_unique<AirPass>(gpu);
+                auto vert = load_optional(optional_shader("graphics.vert.spv", ""),
+                                          SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+                auto march = load_optional(optional_shader("scattering.frag.spv", ""),
+                                           SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 3);
+                auto resolve = load_optional(optional_shader("scattering_resolve.frag.spv", ""),
+                                             SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
+                auto water = load_optional(optional_shader("water_depth.frag.spv", ""),
+                                           SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+                next->march = filter_pipeline(vert.get(), march.get(), FilterBlend::replace);
+                next->resolve = filter_pipeline(vert.get(), resolve.get(), FilterBlend::bloom);
+                next->water.reset(
+                    pipeline(Pass::world, SDL_GPU_SAMPLECOUNT_1, true, water.get(), true));
+                next->flowing.reset(
+                    pipeline(Pass::world, SDL_GPU_SAMPLECOUNT_1, false, water.get(), true));
+                next->compare = effect_sampler(SDL_GPU_FILTER_NEAREST, true);
+                air = std::move(next);
+            }
+            if (tilePixels && air->tilePixels != tilePixels) {
+                if (!air->local.texture)
+                    prepare_depth_pipelines(air->local);
+                const auto edge = tilePixels * scattering::tilesAcross;
+                air->local.texture = effect_texture(edge, edge, depthFormat, sampledDepthUsage);
+                air->tilePixels = tilePixels;
+            }
+            if (air->width != width || air->height != height) {
+                air->color = effect_texture(width, height, sceneFormat, filterUsage);
+                air->width = width;
+                air->height = height;
+            }
+            airFailed = {};
+            return true;
+        } catch (const std::exception &e) {
+            airFailed = {width, height};
+            SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Optional light scattering: %s", e.what());
+            return false;
+        }
+    }
+
+    void scatter(SDL_GPUCommandBuffer *cmd, const scattering::Frame &frame, bool sun, bool local) {
+        SDL_GPUColorTargetInfo target{};
+        target.texture = air->color.get();
+        target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        auto *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+        if (!pass)
+            fail("light scattering");
+        auto *depthMap = sceneDepth->map.texture.get();
+        const SDL_GPUTextureSamplerBinding bindings[]{
+            {depthMap, sceneDepth->nearest.get()},
+            {sun ? shadows->map.texture.get() : depthMap, air->compare.get()},
+            {local ? air->local.texture.get() : depthMap, air->compare.get()}};
+        SDL_BindGPUGraphicsPipeline(pass, air->march.get());
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 3);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        filter_pass(cmd, color, air->color.get(), air->resolve.get(),
+                    {frame.control[1], 0, 0, frame.origin[3]}, true, depthMap,
+                    sceneDepth->nearest.get());
+        graphicsStatus.scatteringPasses = 2;
+    }
+
+    // Allocate the whole set together. A rejected scale must never leave
+    // MSAA, color, depth or emission at different dimensions.
+    SuperScene *prepare_scale(Uint32 width, Uint32 height, Uint32 requested, bool mrt) {
+        const std::array<Uint32, 5> key{width, height, requested, Uint32(samples), Uint32(mrt)};
+        if (scaleRequest == key)
+            return superScene.get();
+        scaleRequest = key;
+        superScene.reset();
+        if (requested == 100)
+            return nullptr;
+        const auto memory = local_video_memory();
+        for (Uint32 scale : {400U, 200U, 150U}) {
+            if (scale > requested)
+                continue;
+            const auto x = (width * scale + 99) / 100, y = (height * scale + 99) / 100;
+            if (x > 8192 || y > 8192)
+                continue;
+            const auto aa = 1U << Uint32(samples);
+            const auto colors = (mrt ? 2U : 1U) * (1U + (aa > 1 ? aa : 0U));
+            const auto bytes = std::size_t(x) * y * (4 * (aa + colors) + (scale == 400 ? 1 : 0));
+            if (memory && bytes + memory->usage_bytes > memory->budget_bytes * .90)
+                continue;
+            try {
+                auto next = std::make_unique<SuperScene>(gpu);
+                next->width = x;
+                next->height = y;
+                next->percent = scale;
+                next->bytes = bytes;
+                next->samples = samples;
+                next->color = effect_texture(x, y, sceneFormat, filterUsage);
+                next->depth = effect_texture(x, y, depthFormat,
+                                             SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, samples);
+                if (mrt)
+                    next->emission = effect_texture(x, y, sceneFormat, filterUsage);
+                if (aa > 1) {
+                    next->msaa = effect_texture(x, y, sceneFormat,
+                                                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, samples);
+                    if (mrt)
+                        next->emissionMsaa = effect_texture(
+                            x, y, sceneFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, samples);
+                }
+                if (scale == 400)
+                    next->half = effect_texture(x / 2, y / 2, sceneFormat, filterUsage);
+                superScene = std::move(next);
+                break;
+            } catch (const std::exception &e) {
+                SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Supersampling %u%%: %s", scale, e.what());
+            }
+        }
+        return superScene.get();
+    }
+
+    void resolve_scale(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *source, SDL_GPUTexture *output) {
+        auto x = superScene->width, y = superScene->height;
+        const auto blit = [&](SDL_GPUTexture *to, Uint32 width, Uint32 height) {
+            SDL_GPUBlitInfo pass{};
+            pass.source.texture = source;
+            pass.source.w = x;
+            pass.source.h = y;
+            pass.destination.texture = to;
+            pass.destination.w = width;
+            pass.destination.h = height;
+            pass.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            pass.filter = SDL_GPU_FILTER_LINEAR;
+            SDL_BlitGPUTexture(cmd, &pass);
+            source = to;
+            x = width;
+            y = height;
+        };
+        // A 4:1 linear blit misses twelve of sixteen samples. Two exact
+        // 2:1 reductions include every sample before native post and HUD.
+        if (superScene->half)
+            blit(superScene->half.get(), x / 2, y / 2);
+        blit(output, Uint32(w), Uint32(h));
+    }
+
     std::size_t effect_texture_bytes() const noexcept {
         std::size_t bytes = cloudCoverage.texture ? cloud_coverage::edge * cloud_coverage::edge : 0;
+        if (superScene)
+            bytes += superScene->bytes;
         if (filters && filters->half) {
             const auto width = std::size_t(filters->width), height = std::size_t(filters->height);
             bytes += 4 * (((width + 1) / 2) * ((height + 1) / 2) +
@@ -1446,6 +1633,11 @@ struct Renderer::Impl {
                                          ? (std::size_t{1} << static_cast<unsigned>(emissionMrt->samples))
                                          : 0U;
             bytes += 4 * pixels * (1 + mult);
+        }
+        if (air) {
+            bytes += 4 * std::size_t(air->width) * air->height;
+            if (air->local.texture)
+                bytes += 4 * air->tilePixels * air->tilePixels * scattering::tilesAcross * scattering::tilesAcross;
         }
         if (sceneDepth)
             bytes += 4 * std::size_t(sceneDepth->width) * sceneDepth->height;
@@ -1941,11 +2133,20 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     const bool hasBackdrop = has_image(ui.backdrop);
     if (hasBackdrop)
         profile = {};
+    if (profile.air.steps && (nativeBackend.format != SDL_GPU_SHADERFORMAT_SPIRV ||
+                              !i.graphicsStatus.filtersSupported)) {
+        profile.air = {};
+        i.graphicsStatus.failure = "Light scattering unavailable on this backend";
+    }
+    if (!profile.air.steps)
+        i.airFailed = {};
     const auto needsDepth = [&] {
-        return profile.distanceBlur > 0.F || profile.outlines > 0.F || profile.contactOcclusion > 0.F;
+        return profile.air.steps || profile.distanceBlur > 0.F || profile.outlines > 0.F ||
+               profile.contactOcclusion > 0.F;
     };
     if (needsDepth()) {
         if (!i.graphicsStatus.depthSupported || !i.prepare_scene_depth(sw, sh)) {
+            profile.air = {};
             profile.distanceBlur = profile.outlines = profile.contactOcclusion = 0.F;
             i.graphicsStatus.failure = "Scene depth resources unavailable";
         }
@@ -1966,18 +2167,20 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.filterInitFailed = false;
         i.filterSizeFailed = {};
     }
-    const auto requestedSize = profile.highResolutionShadows ? highShadowSize : standardShadowSize;
+    const auto requestedSize = profile.sunMapOverride          ? profile.sunMapOverride
+                               : profile.highResolutionShadows ? highShadowSize
+                                                               : standardShadowSize;
     auto shadow = profile.shadows > 0.F ? sun_shadow_view(camera, profile.shadows, requestedSize)
                                         : std::nullopt;
-    if (shadow && (!i.graphicsStatus.shadowsSupported ||
-                   !i.prepare_shadows(profile.highResolutionShadows))) {
+    if (shadow && (!i.graphicsStatus.shadowsSupported || !i.prepare_shadows(requestedSize))) {
         shadow.reset();
         i.graphicsStatus.failure = "Sun shadow resources unavailable";
     } else if (shadow && i.shadows->size != requestedSize) {
         shadow = sun_shadow_view(camera, profile.shadows, i.shadows->size);
-        i.graphicsStatus.failure = "Using standard shadow resolution";
+        i.graphicsStatus.failure = "Using reduced shadow resolution";
     }
-    profile.highResolutionShadows = shadow && i.shadows->size == highShadowSize;
+    profile.highResolutionShadows = shadow && i.shadows->size >= highShadowSize;
+    profile.sunMapOverride = shadow && i.shadows->size > highShadowSize ? i.shadows->size : 0U;
     if (profile.shadows == 0.F)
         i.shadowSamplesFailed.reset();
     profile.shadows = shadow ? shadow->strength : 0.F;
@@ -1988,6 +2191,42 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     } else if (!useMrt) {
         i.mrtSizeFailed = {};
     }
+    scattering::Plan scatteringPlan;
+    bool drawAir = false;
+    if (profile.air.steps && profile.air.density > 0.F) {
+        scatteringPlan.prepare(camera, profile.air, float(sw) / float(sh));
+        if (shadow) {
+            auto &data = scatteringPlan.frame;
+            data.sunVP = shadow->vp;
+            const auto &key = camera.atmosphere.key;
+            data.sunDir = shadow->atmosphere ? camera.atmosphere.sun
+                                             : scattering::Vector{-.431F, .861F, -.267F, 0.F};
+            const auto gain = .8F * shadow->strength;
+            const auto tint =
+                shadow->atmosphere ? Vec3{key[0], key[1], key[2]} : Vec3{1, .90F, .76F};
+            data.sunlight = scattering::vector(tint * gain, gain);
+        }
+        if (scatteringPlan.views && !shadow && !i.prepare_shadows(0)) {
+            scatteringPlan.views = 0;
+            profile.air.localViews = 0;
+            i.graphicsStatus.failure = "Local shadow resources unavailable";
+        }
+        if (shadow || scatteringPlan.views) {
+            const auto d = profile.air.divisor;
+            drawAir = i.prepare_air((sw + d - 1) / d, (sh + d - 1) / d, scatteringPlan.views ? profile.air.tilePixels : 0U);
+            if (!drawAir) {
+                profile.air = {};
+                i.graphicsStatus.failure = "Light scattering resources unavailable";
+            }
+        }
+    }
+    i.graphicsStatus.localShadowViews = drawAir ? scatteringPlan.views : 0;
+    i.graphicsStatus.scatteringPasses = 0;
+    auto *scaled = hasBackdrop ? nullptr : i.prepare_scale(sw, sh, profile.scenePercent, useMrt);
+    const auto effectiveScale = scaled ? scaled->percent : 100U;
+    if (profile.scenePercent != effectiveScale)
+        i.graphicsStatus.failure = "Reduced render scale for available memory or texture limits";
+    profile.scenePercent = effectiveScale;
     i.graphicsStatus.active = profile;
     i.graphicsStatus.cachedTextureBytes = i.effect_texture_bytes();
     i.graphicsStatus.filterPasses = i.graphicsStatus.depthDraws = i.graphicsStatus.shadowDraws = 0;
@@ -2034,17 +2273,25 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     // pass end. Effects read separate single-sample maps. Both use forward
     // depth and graphics_depth.frag to exclude translucent surfaces.
     const auto drawDepth = [&](const Impl::DepthMap &map, const Matrix &vp, const Frustum &bounds,
-                               bool shadowMap) {
+                               bool shadowMap, int tile = -1) {
         SDL_GPUDepthStencilTargetInfo target{};
         target.texture = map.texture.get();
         target.clear_depth = 1.F;
-        target.load_op = SDL_GPU_LOADOP_CLEAR;
+        target.load_op = tile > 0 ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
         target.store_op = SDL_GPU_STOREOP_STORE;
         target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
         target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
         auto *pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &target);
         if (!pass)
             fail("sampleable depth pass");
+        if (tile >= 0) {
+            const int side = int(i.air->tilePixels);
+            const SDL_Rect scissor{tile % 4 * side, tile / 4 * side, side, side};
+            const SDL_GPUViewport viewport{
+                float(scissor.x), float(scissor.y), float(side), float(side), 0, 1};
+            SDL_SetGPUViewport(pass, &viewport);
+            SDL_SetGPUScissor(pass, &scissor);
+        }
         FrameUniforms depthUniform = uniform;
         depthUniform.vp = vp;
         SDL_PushGPUVertexUniformData(cmd, 0, &depthUniform, sizeof(depthUniform));
@@ -2054,6 +2301,11 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             if (!shadowMap)
                 draws += Impl::draw_distant(pass, bounds, *terrainLayer);
             draws += Impl::draw_columns(pass, bounds, *terrainLayer);
+            // Stop the view ray at the surface, even with a much deeper lake bed.
+            if (drawAir && !shadowMap) {
+                SDL_BindGPUGraphicsPipeline(pass, i.air->water.get());
+                draws += Impl::draw_columns(pass, bounds, *terrainLayer, true);
+            }
         }
         SDL_BindGPUGraphicsPipeline(pass, map.world.get());
         if (i.terrain && i.selectedTerrainLayer == 0)
@@ -2074,6 +2326,13 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             if (!scene.vertices.empty()) {
                 SDL_DrawGPUPrimitives(pass, Uint32(scene.vertices.size()), 1, 6, 0);
                 ++draws;
+            }
+            if (drawAir && camera.waterVertices && camera.waterVertices <= translucent.size() &&
+                camera.waterVertices % 3 == 0) {
+                SDL_BindGPUGraphicsPipeline(pass, i.air->flowing.get());
+                SDL_DrawGPUPrimitives(pass, Uint32(camera.waterVertices), 1,
+                                      Uint32(translucentStart), 0);
+                SDL_BindGPUGraphicsPipeline(pass, map.world.get());
             }
             if (!foreground.empty()) {
                 // Preserve the projected foreground without relying on its
@@ -2098,35 +2357,45 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         i.graphicsStatus.shadowDraws =
             drawDepth(i.shadows->map, shadow->vp, frustumPlanes(shadow->vp), true);
 
-    // SDL_EndGPURenderPass resolves MSAA samples into i.color. With MSAA off
-    // we draw there directly. Either way the next pass reads one value per pixel.
+    for (unsigned tile = 0; tile < i.graphicsStatus.localShadowViews; ++tile) {
+        const auto &vp = scatteringPlan.frame.localVP[tile];
+        i.graphicsStatus.shadowDraws +=
+            drawDepth(i.air->local, vp, frustumPlanes(vp), true, int(tile));
+    }
+
+    // The GPU queue orders these writes after the previous frame's blits.
+    // Reuse one set of supersampled attachments. Cycling a full set for each
+    // in-flight frame would multiply the memory estimate in prepare_scale.
+    const bool cycleScene = scaled == nullptr;
     SDL_GPUColorTargetInfo colorTargets[2]{};
-    colorTargets[0].texture = i.sceneSamples ? i.sceneSamples : i.color;
+    auto *sceneColor = scaled ? scaled->color.get() : i.color;
+    auto *msaa = scaled ? scaled->msaa.get() : i.sceneSamples;
+    colorTargets[0].texture = msaa ? msaa : sceneColor;
     colorTargets[0].clear_color = {.66F, .82F, .83F, 1};
     colorTargets[0].load_op = SDL_GPU_LOADOP_CLEAR;
-    colorTargets[0].store_op = i.sceneSamples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
-    colorTargets[0].resolve_texture = i.sceneSamples ? i.color : nullptr;
-    colorTargets[0].cycle_resolve_texture = i.sceneSamples != nullptr;
-    colorTargets[0].cycle = true;
+    colorTargets[0].store_op = msaa ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
+    colorTargets[0].resolve_texture = msaa ? sceneColor : nullptr;
+    colorTargets[0].cycle_resolve_texture = cycleScene && msaa != nullptr;
+    colorTargets[0].cycle = cycleScene;
     if (useMrt) {
-        auto *emSamples = i.emissionMrt->samplesTexture.get();
-        auto *emResolved = i.emissionMrt->color.get();
+        auto *emSamples = scaled ? scaled->emissionMsaa.get() : i.emissionMrt->samplesTexture.get();
+        auto *emResolved = scaled ? scaled->emission.get() : i.emissionMrt->color.get();
         colorTargets[1].texture = emSamples ? emSamples : emResolved;
         colorTargets[1].clear_color = {0, 0, 0, 0};
         colorTargets[1].load_op = SDL_GPU_LOADOP_CLEAR;
         colorTargets[1].store_op = emSamples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
         colorTargets[1].resolve_texture = emSamples ? emResolved : nullptr;
-        colorTargets[1].cycle_resolve_texture = emSamples != nullptr;
-        colorTargets[1].cycle = true;
+        colorTargets[1].cycle_resolve_texture = cycleScene && emSamples != nullptr;
+        colorTargets[1].cycle = cycleScene;
     }
     SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = i.depth;
+    depth.texture = scaled ? scaled->depth.get() : i.depth;
     depth.clear_depth = 0;
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
     depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depth.cycle = true;
+    depth.cycle = cycleScene;
     auto *pass = SDL_BeginGPURenderPass(cmd, colorTargets, useMrt ? 2U : 1U, &depth);
     if (!pass)
         fail("render pass");
@@ -2135,6 +2404,13 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     if (i.weather) {
         SceneFragmentUniforms fragment{camera.atmosphere};
+        if (i.graphicsStatus.localShadowViews) {
+            const auto &data = scatteringPlan.frame;
+            fragment.localVP = data.localVP;
+            fragment.localPosition = data.position;
+            for (unsigned n = 0; n < scatteringPlan.sources; ++n)
+                fragment.localTile[n] = {data.tint[n][3], data.cone[n][1], 0, 0};
+        }
         const auto &a = camera.altitudeSky;
         if (useBank) {
             fragment.limb = {a.horizonDip, a.limbWidth, a.starGain, a.extinction};
@@ -2158,9 +2434,11 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             const auto pos = [](const PointLight &light) {
                 return std::array{light.position.x, light.position.y, light.position.z, light.radius};
             };
-            const auto tint = [](const PointLight &light) {
-                return std::array{light.color.x, light.color.y, light.color.z,
-                                  light.worldSpace ? 1.F : 0.F};
+            const auto tint = [&](const PointLight &light) {
+                const auto color = light.color * (i.graphicsStatus.localShadowViews
+                                                      ? scatteringPlan.fixture_gain(light)
+                                                      : light.unshadowedGain);
+                return std::array{color.x, color.y, color.z, light.worldSpace ? 1.F : 0.F};
             };
             fragment.volumeMin = {v.bounds.min.x, v.bounds.min.y, v.bounds.min.z, 1.F};
             fragment.volumeMax = {v.bounds.max.x, v.bounds.max.y, v.bounds.max.z, v.ambient};
@@ -2203,12 +2481,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
             fragment.dynamicColor[activeDynamic++] = {light.color.x, light.color.y, light.color.z,
                                                       0.F};
         };
-        if (!camera.dynamicLights.empty()) {
-            for (const auto &light : camera.dynamicLights)
-                pushDynamic(light);
-        } else if (camera.movingLight) {
-            pushDynamic(*camera.movingLight);
-        }
+        for (const auto &light : camera.point_lights())
+            pushDynamic(light);
         const bool fgEnabled = camera.foregroundLighting.enabled &&
                                finite(camera.foregroundLighting.worldAnchor) &&
                                std::isfinite(camera.foregroundLighting.ambientFloor) &&
@@ -2243,7 +2517,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     // Halving reversed depth preserves the D32 mantissa for the world. Keep
     // the upper half for projected models, with a gap at the near clip plane.
     const auto setDepthRange = [&](float nearZ, float farZ) {
-        const SDL_GPUViewport viewport{0, 0, float(sw), float(sh), nearZ, farZ};
+        const SDL_GPUViewport viewport{0, 0, float(scaled ? scaled->width : sw),
+                                      float(scaled ? scaled->height : sh), nearZ, farZ};
         SDL_SetGPUViewport(pass, &viewport);
     };
     if (!foreground.empty())
@@ -2253,24 +2528,27 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
     SDL_PushGPUVertexUniformData(cmd, 0, &uniform, sizeof(uniform));
     // Streamed columns and patches share the 20-byte layout. Switch back
     // to 40-byte DrawVertex before set_world geometry and dynamic draws.
-    auto *packedPipe = useMrt ? (shadow ? i.emissionMrt->shadowPacked.get() : i.emissionMrt->packed.get())
-                              : (shadow ? i.shadows->packed.get() : i.terrainPipeline);
-    auto *worldPipe = useMrt ? (shadow ? i.emissionMrt->shadowWorld.get() : i.emissionMrt->world.get())
-                             : (shadow ? i.shadows->world.get() : i.worldPipeline);
-    auto *transPipe = useMrt
-                          ? (shadow ? i.emissionMrt->shadowTranslucent.get()
-                                    : i.emissionMrt->translucent.get())
-                          : (shadow ? i.shadows->translucent.get() : i.translucentPipeline);
-    auto *waterPipe = useMrt ? (shadow ? i.emissionMrt->shadowWater.get() : i.emissionMrt->water.get())
-                             : (shadow ? i.shadows->water.get() : i.terrainWaterPipeline);
+    const bool mapped = shadow.has_value() || i.graphicsStatus.localShadowViews;
+    auto *packedPipe =
+        useMrt ? (mapped ? i.emissionMrt->shadowPacked.get() : i.emissionMrt->packed.get())
+               : (mapped ? i.shadows->packed.get() : i.terrainPipeline);
+    auto *worldPipe = useMrt
+                          ? (mapped ? i.emissionMrt->shadowWorld.get() : i.emissionMrt->world.get())
+                          : (mapped ? i.shadows->world.get() : i.worldPipeline);
+    auto *transPipe = useMrt ? (mapped ? i.emissionMrt->shadowTranslucent.get()
+                                       : i.emissionMrt->translucent.get())
+                             : (mapped ? i.shadows->translucent.get() : i.translucentPipeline);
+    auto *waterPipe = useMrt
+                          ? (mapped ? i.emissionMrt->shadowWater.get() : i.emissionMrt->water.get())
+                          : (mapped ? i.shadows->water.get() : i.terrainWaterPipeline);
     SDL_BindGPUGraphicsPipeline(pass, packedPipe);
-    i.bind_atlas(pass, shadow.has_value(), useBank);
+    i.bind_atlas(pass, mapped, useBank);
     if (terrainLayer) {
         Impl::draw_distant(pass, frustum, *terrainLayer);
         Impl::draw_columns(pass, frustum, *terrainLayer);
     }
     SDL_BindGPUGraphicsPipeline(pass, worldPipe);
-    i.bind_atlas(pass, shadow.has_value(), useBank);
+    i.bind_atlas(pass, mapped, useBank);
     if (i.terrain && i.selectedTerrainLayer == 0)
         Impl::draw_ranges(pass, frustum, i.terrain, i.ranges);
     SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
@@ -2278,18 +2556,18 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(scene.vertices.size()), 1, 6, 0);
     if (!behindTransparentTerrain.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, transPipe);
-        i.bind_atlas(pass, shadow.has_value(), useBank);
+        i.bind_atlas(pass, mapped, useBank);
         SDL_DrawGPUPrimitives(pass, Uint32(behindTransparentTerrain.size()), 1, Uint32(behindTerrainStart), 0);
     }
     // Draw the connected water surface after the bed, banks and wildlife so
     // it blends with the scene behind it and respects foreground depth.
     SDL_BindGPUGraphicsPipeline(pass, waterPipe);
-    i.bind_atlas(pass, shadow.has_value(), useBank);
+    i.bind_atlas(pass, mapped, useBank);
     if (terrainLayer)
         Impl::draw_columns(pass, frustum, *terrainLayer, true);
     if (!translucent.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, transPipe);
-        i.bind_atlas(pass, shadow.has_value(), useBank);
+        i.bind_atlas(pass, mapped, useBank);
         SDL_BindGPUVertexBuffers(pass, 0, &dyn, 1);
         SDL_DrawGPUPrimitives(pass, Uint32(translucent.size()), 1, Uint32(translucentStart), 0);
     }
@@ -2308,6 +2586,11 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
         SDL_DrawGPUPrimitives(pass, Uint32(foreground.size()), 1, Uint32(foregroundStart), 0);
     }
     SDL_EndGPURenderPass(pass);
+    if (scaled) {
+        i.resolve_scale(cmd, sceneColor, i.color);
+        if (useMrt)
+            i.resolve_scale(cmd, scaled->emission.get(), i.emissionMrt->color.get());
+    }
     // The camera map contains single-sample forward depths even for reversed-Z
     // MSAA scenes. Composite after resolve and before bloom and all HUD draws.
     if (profile.contactOcclusion > 0.F) {
@@ -2316,6 +2599,8 @@ void Renderer::draw(const CameraView &camera, const DrawList &scene, const DrawL
                       {5, profile.contactOcclusion, focalPixels, camera.far_distance}, true,
                       i.sceneDepth->map.texture.get(), i.sceneDepth->nearest.get());
     }
+    if (drawAir)
+        i.scatter(cmd, scatteringPlan.frame, shadow.has_value(), scatteringPlan.views > 0);
     // Each composite updates i.color. Distance blur therefore sees bloom,
     // while outlines stay sharp. Both blur controls share one filter run.
     if (profile.bloom > 0.F) {

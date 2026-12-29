@@ -28,6 +28,9 @@ inline void apply_vision(CameraView &view, VisionMode mode) {
         view.lighting.reset();
         view.spotlight.reset();
         view.movingLight.reset();
+        view.selectedCount = 0;
+        view.dynamicLights = {};
+        view.graphics.air = {};
         view.waterMotion = false;
     }
 }

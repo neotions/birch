@@ -1222,6 +1222,10 @@ TEST(GraphicsLab, ValidatesVersionAndAllFieldsBeforeLoading) {
     const std::string profile = "birch-graphics-1 1.1 -.3 .4 -.15 1 .82 0 .66 .56 .44";
     ASSERT_TRUE(read(profile));
     EXPECT_FLOAT_EQ(read(profile)->distanceBlur, .66F);
+    const auto air = read("birch-graphics-2 1.1 0 0 0 1 .82 0 .66 .56 .44 16 2 7 32 .015");
+    ASSERT_TRUE(air);
+    EXPECT_EQ(air->air.steps, 16U);
+    EXPECT_FALSE(read("birch-graphics-2 1.1 0 0 0 1 .82 0 .66 .56 .44 65 2 7 32 .015"));
     EXPECT_FALSE(read(profile + " unexpected"));
     EXPECT_FALSE(read("birch-graphics-1 1.1 0 0 0 1 .82 0 .66 .56 1.1"));
     EXPECT_FALSE(read("birch-graphics-1 1.1 0 0 0 1 .82 0 .66 .56"));

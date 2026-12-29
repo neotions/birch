@@ -1,5 +1,6 @@
 #pragma once
 #include "stream_settings.hpp"
+#include "graphics_options.hpp"
 #include "birch/distant_terrain.hpp"
 #include "birch/audio.hpp"
 #include "birch/render_settings.hpp"
@@ -55,7 +56,25 @@ struct WorldSettings {
         return percent;
     }
     Antialiasing antialiasing = Antialiasing::msaa4;
-    bool enhancedLighting{};
+    GraphicValues graphics = lightingPresets[0].values;
+    // Preserve legacy contact levels when returning to the authored look.
+    void choose_lighting(std::size_t index) {
+        const auto &preset = lightingPresets.at(index);
+        graphics = preset.values;
+        enhancedLighting = preset.enhanced;
+        contactLevel = preset.contact;
+        contactOverride = index != 0;
+    }
+    int lighting_index() const {
+        for (std::size_t i = 0; i < lightingPresets.size(); ++i) {
+            const auto &preset = lightingPresets[i];
+            if (graphics == preset.values && enhancedLighting == preset.enhanced &&
+                (i == 0 ? !contactOverride : contactLevel == preset.contact))
+                return static_cast<int>(i);
+        }
+        return -1;
+    }
+    bool enhancedLighting{}, contactOverride{};
     std::size_t contactLevel{2};
     bool showFps{true}, showCoordinates{true}, showGameTime{true};
     bool cavernWarriorLeftHanded{false}, showHeldDetails{true};

@@ -772,6 +772,7 @@ inline void draw_uplink_world(birch::CameraView &camera, DrawList &scene, DrawLi
     }
 
     const float localRain = weather.rain_at(camera.eye);
+    camera.precipitation = localRain;
     const float stormMix = std::max(cloud * .74F, localRain);
     camera.far_distance = std::max(camera.far_distance, 1550.F);
     camera.waterMotion = true;

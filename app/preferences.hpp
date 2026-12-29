@@ -29,6 +29,10 @@ class PreferencesStore {
     WorldPreferences current;
     void persist_changes(const WorldPreferences &before);
     void reset();
+    void initialize_lighting(unsigned preset);
+    [[nodiscard]] bool needs_lighting_defaults() const {
+        return db_ && !savedLighting_;
+    }
     [[nodiscard]] const std::string &error() const noexcept { return error_; }
 
   private:
@@ -37,6 +41,7 @@ class PreferencesStore {
     void write(const Values &values);
     void fail(std::string reason);
     const WorldPreferences defaults_;
+    bool savedLighting_{};
     sqlite3 *db_{};
     std::string error_;
 };

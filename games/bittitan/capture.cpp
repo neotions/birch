@@ -8,6 +8,7 @@
 #include "controls.hpp"
 #include "flag_navigation.hpp"
 #include "lighting.hpp"
+#include "../../app/graphics_runtime.hpp"
 #include "loadout.hpp"
 #include "pause.hpp"
 #include "round_view.hpp"
@@ -1141,28 +1142,73 @@ void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &ou
         const auto casters = draw_game(game, camera, scene, alpha, ui, foreground, renderer.width(),
                                        renderer.height());
         auto settings = defaults().settings;
-        for (bool ultra : {false, true}) {
+        const auto *selection = SDL_getenv("BITTITAN_LIGHTING_PROFILES");
+        const bool profiles = selection != nullptr;
+        const bool maximum = profiles && std::string_view(selection) == "maximum";
+        // Keep the original two views available for a like-for-like comparison.
+        // Also measure the same maximum shadows and air with just the
+        // scene scale reduced to 200%, as available in Lighting detail.
+        constexpr unsigned highOffIndex = 6, reducedScaleIndex = 7;
+        for (unsigned preset : {0U, 1U, 2U, 3U, 4U, highOffIndex, reducedScaleIndex, 5U}) {
+            if (!profiles && preset >= 2)
+                break;
+            const bool reduced = preset == reducedScaleIndex;
+            if (maximum ? (preset != 1 && preset != 5 && !reduced) : reduced)
+                continue;
             auto view = camera;
-            settings.enhancedLighting = ultra;
+            const bool ultra = preset == 1;
+            const bool highOff = preset == highOffIndex;
+            const auto index = highOff ? 4U : reduced ? 5U : preset;
+            const auto label = highOff   ? std::string("High-off")
+                               : reduced ? std::string("Enthusiast-200")
+                                         : std::string(birch::app::lightingPresets[index].name);
+            if (profiles) {
+                settings.choose_lighting(index);
+                if (reduced)
+                    settings.graphics[birch::app::sceneScale] = 2;
+            } else
+                settings.enhancedLighting = ultra;
             apply_lighting(view, game, settings);
+            if (profiles)
+                birch::app::apply_graphics(view, settings, {}, view.precipitation);
+            if (highOff)
+                view.graphics.air = {};
             const auto render = [&](int frames) {
-                for (int i = 0; i < frames; ++i)
+                std::array<double, 240> elapsed{};
+                for (int i = 0; i < frames; ++i) {
+                    const auto start = std::chrono::steady_clock::now();
                     present(renderer, game, view, scene, alpha, {}, {}, false, casters);
+                    elapsed[i] = std::chrono::duration<double, std::milli>(
+                                     std::chrono::steady_clock::now() - start)
+                                     .count();
+                }
                 // Synchronous readback drains the queue before the counter sample.
-                renderer.capture(out / (name + (ultra ? "-ultra.bmp" : "-standard.bmp")));
+                const std::string suffix = profiles ? label : (ultra ? "ultra" : "standard");
+                renderer.capture(out / (name + "-" + suffix + ".bmp"));
+                if (frames == static_cast<int>(elapsed.size())) {
+                    std::ranges::sort(elapsed);
+                    std::cout << "Frame ms p95 " << elapsed[227] << " p99 " << elapsed[237]
+                              << " max " << elapsed.back() << '\n';
+                }
             };
             render(profile ? 30 : 1);
             const auto status = renderer.graphics_status();
-            std::cout << name << (ultra ? " Ultra" : " Standard") << " MSAA "
-                      << renderer.antialias_samples() << " depth draws " << status.depthDraws
-                      << " shadow draws " << status.shadowDraws << " filter passes "
-                      << status.filterPasses << " cached bytes " << status.cachedTextureBytes << '\n';
-            require(status.failure.empty() && status.active.highResolutionShadows == ultra &&
-                        (status.depthDraws > 0) == ultra && status.shadowDraws > 0,
+            std::cout << name << ' ' << label << ' ' << renderer.width() << 'x' << renderer.height()
+                      << " scale " << status.active.scenePercent << "% sun override "
+                      << status.active.sunMapOverride << " tile " << status.active.air.tilePixels
+                      << " local views " << status.localShadowViews << " air passes "
+                      << status.scatteringPasses << " MSAA " << renderer.antialias_samples()
+                      << " depth draws " << status.depthDraws << " shadow draws "
+                      << status.shadowDraws << " filter passes " << status.filterPasses
+                      << " cached bytes " << status.cachedTextureBytes << '\n';
+            require(status.failure.empty() &&
+                        (profiles ? (status.scatteringPasses > 0) == (view.graphics.air.steps > 0)
+                                  : status.active.highResolutionShadows == ultra &&
+                                        (status.depthDraws > 0) == ultra && status.shadowDraws > 0),
                     "Lighting capture missing requested effects: " + std::string(status.failure));
             if (profile) {
                 const auto sample = [&](const char *phase) {
-                    std::cout << phase << ' ' << name << (ultra ? " Ultra" : " Standard") << std::endl;
+                    std::cout << phase << ' ' << name << ' ' << label << std::endl;
                     std::string line;
                     require(bool(std::getline(std::cin, line)), "Missing GPU counter sampler");
                 };
@@ -1178,6 +1224,48 @@ void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &ou
     pair(Arena::Layout::downtown, "downtown",
          {center + Vec3{16, 2, 3.7F}, center + Vec3{-2, 3.5F, -1}, 68.F, 1350.F});
     pair(Arena::Layout::heavenfall, "heavenfall", {{-18, 14, -14}, {-5, 12, 10}, 75.F, 1550.F});
+    if (SDL_getenv("BITTITAN_LIGHTING_PROFILES")) {
+        // Keep the real gun, recoil and accepted shot, with a neutral receiver
+        // ahead and a floor below. Freeze input while comparing the passes.
+        Arena fixture;
+        Game pilot(fixture, Chassis::pilot);
+        for (int i = 0; i < 30; ++i)
+            pilot.step({});
+        pilot.step({.fire = true});
+        auto camera = pilot.camera();
+        birch::DrawList scene, alpha, ui, gun, receivers;
+        draw_game(pilot, camera, scene, alpha, ui, gun, renderer.width(), renderer.height());
+        require(camera.spotlight.has_value(), "Fired pilot has no projected flash");
+        const auto axes = camera.axes();
+        const auto wall = camera.eye + axes.forward * 6.F;
+        const Vec3 up{0, 1, 0};
+        const auto quad = [&](Vec3 c, Vec3 x, Vec3 y, Vec3 normal) {
+            for (auto point : {c - x - y, c + x - y, c + x + y, c - x - y, c + x + y, c - x + y})
+                receivers.vertices.push_back({point, normal, {.35F, .35F, .35F, 1.F}});
+        };
+        quad(wall, axes.right * 12.F, axes.up * 7.F, axes.forward * -1.F);
+        quad(camera.eye - up * 1.5F, axes.right * 12.F, normalized(cross(axes.right, up)) * 10.F,
+             up);
+        auto settings = defaults().settings;
+        settings.choose_lighting(4);
+        camera.atmosphere = birch::sample_atmosphere(22.F, 1.F);
+        apply_lighting(camera, pilot, settings);
+        birch::app::apply_graphics(camera, settings, {});
+        camera.graphics.shadows = 0;
+        camera.lighting.reset();
+        camera.selectedCount = 0;
+        camera.movingLight.reset();
+        for (const auto *name : {"combined", "no-bloom", "surface", "unlit"}) {
+            if (std::string_view(name) == "no-bloom")
+                camera.graphics.bloom = 0;
+            if (std::string_view(name) == "surface")
+                camera.graphics.air = {};
+            if (std::string_view(name) == "unlit")
+                camera.spotlight.reset();
+            renderer.draw(camera, receivers, {}, {}, {}, gun.vertices);
+            renderer.capture(out / ("muzzle-" + std::string(name) + ".bmp"));
+        }
+    }
 }
 
 // Fixed views use the same lift renderer as a match without starting a session.

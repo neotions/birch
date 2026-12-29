@@ -12,6 +12,7 @@ struct PointLight {
     float radius{}; // Zero disables the slot.
     Vec3 color{}; // Linear RGB irradiance scale.
     bool worldSpace{}; // LightingVolume entries may reach past the volume's bounds.
+    float unshadowedGain{1.F}; // Camera visibility approximation for unmapped fixtures only.
 };
 
 // Opt-in analytic lighting for the projected first-person foreground pass.

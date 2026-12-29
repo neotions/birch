@@ -1481,42 +1481,17 @@ void detonate(DrawList &scene, DrawList &alpha, Vec3 eye, const TitanDeath &deat
     }
 }
 
-void illumination(birch::CameraView &camera, const Game &game) {
-    // Rank up to kMaxDynamicPointLights combat emitters with deterministic stable-ID
-    // hysteresis and temporally damped automatic-fire muzzle glow (XAG 118 safe).
-    struct Candidate {
-        std::uint64_t id{};
-        float score{};
-        birch::PointLight light{};
-    };
-    struct SlotMemory {
-        std::uint64_t id{};
-        float weight{};
-    };
-    static thread_local std::array<birch::PointLight, birch::kMaxDynamicPointLights> dynamicPool{};
-    static thread_local std::array<SlotMemory, birch::kMaxDynamicPointLights> previousSlots{};
-    static thread_local float smoothedMuzzle{};
-    static thread_local int lastTick = -1;
-
+void illumination(birch::CameraView &camera, const Game &game, CombatLighting &view) {
     const int tick = game.tick();
-    const int deltaTicks = tick - lastTick;
-    if (deltaTicks < 0 || deltaTicks > 30) {
-        previousSlots = {};
-        smoothedMuzzle = 0.F;
-    }
-    lastTick = tick;
-
-    std::vector<Candidate> candidates;
-    candidates.reserve(24);
+    if (view.owner != &game || tick < view.tick || tick - view.tick > 30)
+        view = {};
+    const int deltaTicks = view.tick < 0 ? 1 : tick - view.tick;
+    view.owner = &game;
+    view.tick = tick;
+    auto &smoothedMuzzle = view.muzzle;
+    birch::LightSelection candidates(view.history, .35F * float(deltaTicks));
     const auto pushCandidate = [&](std::uint64_t id, float score, const birch::PointLight &light) {
-        if (!(score > 0.F) || !(light.radius > 0.F))
-            return;
-        for (const auto &prev : previousSlots)
-            if (prev.id == id && prev.weight > .05F) {
-                score *= 1.15F; // Incumbent hysteresis margin prevents slot popping.
-                break;
-            }
-        candidates.push_back({id, score, light});
+        candidates.offer(id, score, light);
     };
 
     const auto engineLight = [&](std::uint64_t id, const Player &jet) {
@@ -1535,38 +1510,42 @@ void illumination(birch::CameraView &camera, const Game &game) {
     const float chargeLight = .18F * float(p.beamCharge) / chargeTicks;
     const float rawFlash = p.chassis == Chassis::pilot ? std::max(pilot_stroke(p), chargeLight)
                                                        : muzzle_gain(p.muzzleFlash);
-    // Fast attack, smooth ~120 ms (7-tick) decay merges rapid auto-fire into a warm glow.
-    const float decayStep = deltaTicks > 0 ? std::pow(.82F, float(deltaTicks)) : 1.F;
+    // The flash follows the barrel. A short tail keeps automatic fire distinct
+    // without turning the space around the pilot into a continuous light.
+    camera.spotlight.reset();
+    const float decayStep = deltaTicks > 0 ? std::pow(.54F, float(deltaTicks)) : 1.F;
     smoothedMuzzle = std::max(rawFlash, smoothedMuzzle * decayStep);
     if (smoothedMuzzle < .02F)
         smoothedMuzzle = 0.F;
     if (smoothedMuzzle > 0.F && p.armor > 0.F && !p.cloakTicks && !is_aircraft(p.chassis)) {
         const Vec3 center = game.muzzle();
         const bool rail = p.chassis == Chassis::lynx;
-        const float range = rail || p.chassis == Chassis::heavy ? 8.F
-                            : p.chassis == Chassis::pilot       ? 4.0F
-                                                                : 5.5F;
-        const float score =
-            smoothedMuzzle * range * range / (25.F + lengthSquared(camera.eye - center));
+        const float range = rail || p.chassis == Chassis::heavy ? 16.F
+                            : p.chassis == Chassis::pilot       ? 10.F
+                                                                : 12.F;
         const bool laser = p.chassis == Chassis::pilot && p.selected == chargeRifleSlot;
-        const Vec3 tint = p.chassis == Chassis::pilot && p.selected == lightARSlot
-                              ? Vec3{1.6F, 5.6F, 11.F}
-                          : p.chassis == Chassis::pilot &&
-                                  (p.selected == railDmrSlot || p.selected == f303bSlot)
-                              ? Vec3{1.8F, 13.F, 19.F}
-                          : p.chassis == Chassis::pilot && p.selected == magnumSlot
-                              ? Vec3{17.F, 8.F, 2.4F}
-                          : laser ? Vec3{16.F, 5.2F, 1.4F}
-                          : rail  ? Vec3{6.F, 4.F, 14.F}
-                                  : Vec3{10.F, 5.4F, 1.9F};
-        pushCandidate(1ULL, score, birch::PointLight{center, range, tint * smoothedMuzzle});
+        const Vec3 tint =
+            p.chassis == Chassis::pilot && p.selected == lightARSlot ? Vec3{1.6F, 5.6F, 11.F}
+            : p.chassis == Chassis::pilot && (p.selected == railDmrSlot || p.selected == f303bSlot)
+                ? Vec3{1.8F, 13.F, 19.F}
+            : p.chassis == Chassis::pilot && p.selected == magnumSlot ? Vec3{17.F, 8.F, 2.4F}
+            : laser                                                   ? Vec3{16.F, 5.2F, 1.4F}
+            : rail                                                    ? Vec3{6.F, 4.F, 14.F}
+                                                                      : Vec3{10.F, 5.4F, 1.9F};
+        // Converge on the sight line ahead of the offset barrel, never on
+        // the ground under the player. A chase camera is not the barrel axis.
+        const float yaw = p.yaw + p.aimDrift, pitch = p.pitch + p.aimKick;
+        const auto direction = p.firstPerson
+                                   ? normalized(camera.eye + camera.axes().forward * range - center)
+                                   : Vec3{std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+                                          -std::cos(yaw) * std::cos(pitch)};
+        camera.spotlight = birch::SpotLight{
+            {center, range, tint * (.42F * smoothedMuzzle)}, direction, .91F, .978F};
     }
     engineLight(2ULL, p);
     for (const auto &[id, other] : game.allies())
-        engineLight(0x10000ULL | static_cast<std::uint64_t>(id), other);
-    std::uint64_t fieldIdx = 0;
+        engineLight((1ULL << 60) | static_cast<std::uint32_t>(id), other);
     for (const auto &field : game.effects()) {
-        ++fieldIdx;
         const auto age = game.tick() - field.start;
         const bool blast = field.kind == FieldKind::fallout && age >= 480 && age < 570;
         if (!blast && field.kind != FieldKind::napalm)
@@ -1575,7 +1554,11 @@ void illumination(birch::CameraView &camera, const Game &game) {
         const float range = blast ? 155.F : 23.F;
         const float gain = blast ? (570.F - age) / 90.F : .7F + .17F * std::sin(age * .25F);
         const float power = gain * range * range / (25.F + lengthSquared(camera.eye - at));
-        pushCandidate(0x20000ULL | fieldIdx, power,
+        const auto identity =
+            field.entity == birch::EntityHandle{}
+                ? (std::uint64_t(field.seed) << 28) | (field.start & 0xfffffff)
+                : (std::uint64_t(field.entity.generation & 0xfffffff) << 32) | field.entity.index;
+        pushCandidate((2ULL << 60) | identity, power,
                       birch::PointLight{at, range, Vec3{13, 5, 1.2F} * gain});
     }
     for (const auto &d : game.deaths()) {
@@ -1586,7 +1569,7 @@ void illumination(birch::CameraView &camera, const Game &game) {
         const auto center = reactor(d);
         const float range = 23.F;
         const float strength = fade * range * range / (25.F + lengthSquared(camera.eye - center));
-        pushCandidate(0x30000ULL | static_cast<std::uint64_t>(d.seed), strength,
+        pushCandidate((3ULL << 60) | static_cast<unsigned>(d.seed), strength,
                       birch::PointLight{center, range, Vec3{17, 8, 2.5F} * fade});
     }
     for (const auto &b : game.bursts()) {
@@ -1601,38 +1584,19 @@ void illumination(birch::CameraView &camera, const Game &game) {
             static_cast<std::uint64_t>(std::llround(b.position.x * 2.F) & 0xFFFF) |
             (static_cast<std::uint64_t>(std::llround(b.position.z * 2.F) & 0xFFFF) << 16);
         // Impacts lie on the struck face. Put the light on the exposed side of that face.
-        pushCandidate(0x40000ULL | posHash, strength,
-                      birch::PointLight{b.position + Vec3{0, .55F, 0} + birch::normalized(toEye) * .48F,
-                                        rad, Vec3{c.r * c.r, c.g * c.g, c.b * c.b} * (8.F * decay)});
+        pushCandidate(
+            (4ULL << 60) | (std::uint64_t((tick - b.duration + b.life) & 0xfffffff) << 32) |
+                posHash,
+            strength,
+            birch::PointLight{b.position + Vec3{0, .55F, 0} + birch::normalized(toEye) * .48F, rad,
+                              Vec3{c.r * c.r, c.g * c.g, c.b * c.b} * (8.F * decay)});
     }
 
-    std::stable_sort(candidates.begin(), candidates.end(),
-                     [](const Candidate &a, const Candidate &b) { return a.score > b.score; });
-    const std::size_t count = std::min(candidates.size(), dynamicPool.size());
-    std::array<SlotMemory, birch::kMaxDynamicPointLights> nextSlots{};
-    for (std::size_t i = 0; i < count; ++i) {
-        float prevWeight = 0.F;
-        for (const auto &prev : previousSlots)
-            if (prev.id == candidates[i].id) {
-                prevWeight = prev.weight;
-                break;
-            }
-        // Smooth 80-100 ms fade-in for newly admitted distant slots; instant for player muzzle.
-        const float blendIn =
-            candidates[i].id == 1ULL || deltaTicks <= 0 ? 1.F : std::min(1.F, prevWeight + .35F * float(deltaTicks));
-        auto light = candidates[i].light;
-        light.color *= blendIn;
-        dynamicPool[i] = light;
-        nextSlots[i] = {candidates[i].id, blendIn};
-    }
-    previousSlots = nextSlots;
+    camera.dynamicLights = {};
     camera.movingLight.reset();
-    if (count > 0) {
-        camera.movingLight = dynamicPool[0];
-        camera.dynamicLights = {dynamicPool.data(), count};
-    } else {
-        camera.dynamicLights = {};
-    }
+    camera.selectedCount = candidates.publish(view.history, camera.selectedLights);
+    if (camera.selectedCount)
+        camera.movingLight = camera.selectedLights[0];
 }
 
 void tri(DrawList &d, Vec3 a, Vec3 b, Vec3 c, Color color, Vec3 normal = {0, 0, 1}) {
@@ -2303,7 +2267,7 @@ void barrel_flare(DrawList &layer, Vec3 port, const Player &p, float height) {
     const float rgbSum = tint.r + tint.g + tint.b;
     if (rgbSum > .001F && tint.r / rgbSum >= .78F)
         tint = blend(tint, {1.F, .62F, .22F, 1.F}, .35F);
-    birch::draw_projected_glow(layer, port, tint, radius, 2.35F, gain);
+    birch::draw_projected_glow(layer, port, tint, radius * .74F, 1.55F, gain);
     // Mirror a fixed grid per shot so the steps stay square throughout recoil.
     const float cell = radius * gain / 9.F;
     const float flip = (p.ammo & 1) ? -1.F : 1.F;
@@ -2319,12 +2283,8 @@ void barrel_flare(DrawList &layer, Vec3 port, const Player &p, float height) {
     const auto center = [&](const Block &b) {
         return port + Vec3{flip * b.x * cell, b.y * cell, 0};
     };
-    // Like a Cavern bolt, each bright square owns a tinted halo. Draw all
-    // halos first so neighbouring cells never blur the stepped silhouette.
-    for (const auto &b : blocks) {
-        const float spread = 2.F * std::max(b.w, b.h) * radius / 9.F;
-        birch::draw_projected_glow(layer, center(b), tint, spread, 1.65F, gain);
-    }
+    // One projected halo covers the stepped core. Ten overlapping halos
+    // here would also seed ten hot spots in the emission bloom pyramid.
     for (const auto &b : blocks) {
         const auto at = center(b);
         const float dx = .5F * b.w * cell, dy = .5F * b.h * cell;
@@ -4715,7 +4675,8 @@ birch::ShadowCasterRange draw_start_scene(const Game &game, birch::CameraView &c
 
 birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, DrawList &scene,
                                    DrawList &translucent, DrawList &ui, DrawList &foreground,
-                                   int width, int height, bool selecting, const Prompts &keys) {
+                                   int width, int height, bool selecting, const Prompts &keys,
+                                   CombatLighting *lighting) {
     const auto &p = game.player();
     // Only the lens transition is local. The confirmed site and warning times
     // always come from simulation, including after a network correction.
@@ -4805,6 +4766,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             const float stormHaze = std::max(game.haze, .55F) * .82F;
             camera.haze_scale = std::lerp(clearHaze, stormHaze, fissureStorm);
             camera.waterMotion = true;
+            camera.precipitation = fissureStorm;
             camera.graphics.saturation = std::lerp(1.16F, .94F, fissureStorm);
             camera.graphics.darkWarmth = std::lerp(-.08F, -.12F, fissureStorm);
             camera.graphics.lightWarmth = std::lerp(.18F, -.03F, fissureStorm);
@@ -4860,7 +4822,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         }
         camera.haze_scale = game.haze;
     }
-    illumination(camera, game);
+    CombatLighting singleFrame;
+    illumination(camera, game, lighting ? *lighting : singleFrame);
     birch::apply_vision(camera, vision);
     const auto firstCaster = scene.vertices.size();
     const auto &spec = frame(p.chassis);
@@ -5341,7 +5304,8 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
                                : game.firing_range()                           ? 6
                                : game.gauntlet() ? (reverseTerrain ? 4 : 3)
                                                  : (reverseTerrain ? 2 : 0));
-    if (camera.graphics.shadows > 0.F)
+    if (camera.graphics.shadows > 0.F ||
+        (camera.graphics.air.steps && camera.graphics.air.localViews))
         camera.shadowCasters = {&actorCasters, 1};
     const std::vector<DrawVertex> noClouds;
     const auto &clouds = game.mission().uplink() ? gUplinkCloudVertices : noClouds;

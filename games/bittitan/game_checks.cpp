@@ -336,7 +336,10 @@ void pilot_feedback(Arena &arena) {
             const bool flare = std::ranges::any_of(foreground.vertices, [](const auto &v) {
                 return v.color.r > 1.F;
             });
-            require(camera.movingLight && flare != focused,
+            require(camera.spotlight && camera.spotlight->light.position == game.muzzle() &&
+                        dot(camera.spotlight->direction, camera.axes().forward) > .99F &&
+                        camera.spotlight->outerCos > .85F && camera.spotlight->light.radius >= 8.F &&
+                        flare != focused,
                     "pilot muzzle flash missing at hip or covering the raised sight");
         }
         require(focused ? count == 32 && std::abs(left + right - width) <= 2.F &&
@@ -410,7 +413,9 @@ void walker_feedback(Arena &arena) {
         auto camera = game.camera();
         birch::DrawList scene, alpha, ui, rig;
         draw_game(game, camera, scene, alpha, ui, rig, 1280, 720);
-        require(camera.movingLight && game.player().muzzleFlash &&
+        require(camera.spotlight && camera.spotlight->light.position == game.muzzle() &&
+                    dot(camera.spotlight->direction, camera.axes().forward) > .97F &&
+                    game.player().muzzleFlash &&
                     std::ranges::any_of(rig.vertices,
                                         [](const auto &v) {
                                             return v.color.r > 1.F && v.color.a > 0 &&

@@ -227,12 +227,13 @@ class PauseMenu {
         open(Screen::settings);
         editor.group_settings(r, online, true);
         editor.pages.offerWindowMode = true;
-        editor.pages.lightingPreset = "Ultra (Experimental)";
-        editor.pages.contactLabel = "Ultra contact AO";
         editor.pages.settings = true;
     }
 
   public:
+    void set_advisor(const stock::AdvisorSnapshot &sample) {
+        editor.advisor = sample;
+    }
     Presets presets;
     int classSlot{};
     int classItem{-1};

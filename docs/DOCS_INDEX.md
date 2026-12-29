@@ -11,6 +11,7 @@
 | Worked code reviews and a reusable audit prompt | [Birch SWE Bible](BIRCH_SWE_BIBLE.md) and [Find and remove AI slop](FIND_AND_REMOVE_AI_SLOP.md) |
 | What owns world data, entities, logic and rendering | [Architecture](ARCHITECTURE.md) |
 | How a draw reaches the GPU, terrain uploads, shaders and frame captures | [Native renderer](renderer.md) |
+| Graphics audit, lighting budgets, advisor and measurement limits | [Birch 0.8.1 graphics](GRAPHICS_0_8_1.md) |
 | Bit Titans menus, focus, controls and map previews | [Bit Titans UI guide](../games/bittitan/UI_GUIDE.md) |
 | Bit Titans aiming, recoil, shot timing and range drills | [FPS Bible](FPS_BIBLE.md) |
 | Bit Titans heavy reinforcements | [Piston and Mule design proposal](research/bittitan/PISTON_AND_MULE.md) |

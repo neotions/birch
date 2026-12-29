@@ -761,7 +761,7 @@ bool airspace_checks() {
             dom.splash(ground.player.feet, frame(p.chassis).weapons[1], ground.entity);
             expect(ground.player.armor == afterDirect, "Hydra damaged a ground target");
             dom.impact(flak, contact);
-            expect(enemy.health == enemy.max_health() - 80 && wing.health == wing.max_health() - 40 &&
+            expect(enemy.health == enemy.max_health() - 72 && wing.health == wing.max_health() - 36 &&
                        ally.health == ally.max_health() && distant.health == distant.max_health() &&
                        ground.player.armor == afterDirect &&
                        dom.bursts_.back().contact == Contact::flakBurst,

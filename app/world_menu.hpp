@@ -8,6 +8,7 @@
 #include "pause_pages.hpp"
 #include "world_settings.hpp"
 #include "preferences.hpp"
+#include "graphics_runtime.hpp"
 #include "world_gamepad.hpp"
 #include "world_ui.hpp"
 
@@ -296,7 +297,13 @@ inline WorldSettings::Size display_size(const Renderer &renderer) {
     return {w, h};
 }
 
+inline bool graphic_control(int row) {
+    return row >= firstGraphic && row < graphicEnd;
+}
+
 inline int choices(int row) {
+    if (graphic_control(row))
+        return int(graphicChoices[row - firstGraphic].count);
     switch (row) {
     case 2:
         return static_cast<int>(resolutions.size()) + 1;
@@ -314,7 +321,7 @@ inline int choices(int row) {
     case antialiasingRow:
         return static_cast<int>(antialiasingChoices.size());
     case lightingRow:
-        return 2;
+        return static_cast<int>(lightingPresets.size());
     case contactRow:
         return static_cast<int>(contactNames.size());
     case walkingBobRow:
@@ -350,16 +357,20 @@ inline int chosen(int row, const Renderer &renderer, const WorldSettings &settin
                                 antialiasingChoices.begin());
     if (row == walkingBobRow)
         return static_cast<int>(settings.walkingBob);
+    if (graphic_control(row))
+        return int(settings.graphics[row - firstGraphic]);
     if (row == lightingRow)
-        return settings.enhancedLighting ? 1 : 0;
+        return settings.lighting_index();
     if (row == contactRow)
         return static_cast<int>(settings.contactLevel);
     return static_cast<int>(std::find(viewFovs.begin(), viewFovs.end(), static_cast<int>(fov)) -
                             viewFovs.begin());
 }
 
-inline std::string choice_label(int row, int item, std::string_view lightingPreset = {}) {
+inline std::string choice_label(int row, int item, std::string_view = {}) {
     const auto i = static_cast<std::size_t>(item);
+    if (graphic_control(row))
+        return std::string(graphicChoices[row - firstGraphic].values[i]);
     switch (row) {
     case 2:
         return i == resolutions.size() ? "Custom..."
@@ -381,7 +392,7 @@ inline std::string choice_label(int row, int item, std::string_view lightingPres
     case walkingBobRow:
         return std::string(walkingBobNames[i]);
     case lightingRow:
-        return i ? std::string(lightingPreset) : "Standard";
+        return i < lightingPresets.size() ? std::string(lightingPresets[i].name) : "Custom";
     case contactRow:
         return std::string(contactNames[i]);
     default:
@@ -396,6 +407,7 @@ class SettingEditor {
     int focus = 0;
     std::optional<int> returnChoice;
     PausePages pages;
+    AdvisorSnapshot advisor;
     SampleChoices samples;
     std::optional<DisplayTrial> trial;
     bool resetPending{};
@@ -404,6 +416,8 @@ class SettingEditor {
 
     void group_settings(const Renderer &renderer, bool online, bool worldClock) {
         pages.enabled = true;
+        pages.lightingPreset = "Ultra";
+        pages.contactLabel = "Contact shading";
         pages.online = online;
         pages.allowClock = !online && worldClock;
         samples.filter([&](Antialiasing mode) { return renderer.supports_antialiasing(mode); });
@@ -516,6 +530,11 @@ class SettingEditor {
         const int row = dropdown.row;
         const auto i = static_cast<std::size_t>(dropdown.item);
         dropdown.cancel();
+        if (graphic_control(row)) {
+            if (i < graphicChoices[row - firstGraphic].count)
+                settings.graphics[row - firstGraphic] = static_cast<unsigned>(i);
+            return;
+        }
         switch (row) {
         case 2:
             if (i == resolutions.size())
@@ -554,10 +573,11 @@ class SettingEditor {
             settings.antialiasing = samples.modes[i];
             break;
         case lightingRow:
-            settings.enhancedLighting = i != 0;
+            settings.choose_lighting(i);
             break;
         case contactRow:
             settings.contactLevel = i;
+            settings.contactOverride = true;
             break;
         case walkingBobRow:
             settings.walkingBob = static_cast<WalkingBob>(i);
@@ -609,7 +629,10 @@ inline PauseInput page_input(SettingEditor &editor, const Renderer &renderer, Wo
         } else if (event.key.repeat) {
             return {true};
         } else if (key == SDL_SCANCODE_ESCAPE && nav.settings) {
-            nav.close_page();
+            if (nav.page == 1 && nav.graphicsSection)
+                nav.graphics_page(nav.graphicsSection == 1 ? 0 : 1);
+            else
+                nav.close_page();
         } else if (key == SDL_SCANCODE_LEFT && nav.settings) {
             nav.select_group(nav.page);
         } else if (key == SDL_SCANCODE_RIGHT && nav.settings && nav.rail != PausePages::back) {
@@ -631,14 +654,21 @@ inline PauseInput page_input(SettingEditor &editor, const Renderer &renderer, Wo
     } else {
         return {};
     }
-    if (action == resetRow) {
+    if (action >= detailRow && action <= graphicsBackRow) {
+        nav.graphics_page(action == detailRow       ? 1
+                          : action == advancedRow   ? 2
+                          : action == advisorRow    ? 3
+                          : nav.graphicsSection > 1 ? 1
+                                                    : 0);
+    } else if (action == resetRow) {
         editor.resetPending = true;
         editor.returnChoice = 0;
     } else if (action == streamRow) {
         return {true, SDL_SCANCODE_P};
     } else if (action == windowModeRow) {
         return {true, SDL_SCANCODE_F10};
-    } else if (action == walkingBobRow || action == lightingRow || action == contactRow) {
+    } else if (action == walkingBobRow || action == lightingRow || action == contactRow ||
+               graphic_control(action)) {
         editor.open_choice(action, renderer, settings, fov);
     } else if (action >= 0) {
         return {true, settingKeys[static_cast<std::size_t>(action)]};
@@ -780,7 +810,11 @@ inline void draw_settings_rail(DrawList &ui, const Renderer &renderer, const Men
     const auto rule = ui_neutral(.78F, .15F);
     ui.rect(body.x, body.y + 16.F*s, s, body.height() - 32.F*s, rule);
     ui.text(x + 22.F*s, body.y + 20.F*s, "Settings", 2.45F*s, menuMuted);
-    menu_text(ui, body, 22.F, 18.F, pauseCategories[nav.page], 2.7F, menuText);
+    constexpr std::array<std::string_view, 4> heading{"Graphics", "Lighting detail", "Advanced",
+                                                      "Performance advisor"};
+    menu_text(ui, body, 22.F, 18.F,
+              nav.page == 1 ? heading[nav.graphicsSection] : pauseCategories[nav.page], 2.7F,
+              menuText);
     ui.rect(body.left(), body.y + 58.F*s, body.right() - body.left(), s, rule);
     int hover = -1;
     if (editor.mouseNavigation && !editor.dropdown.open() && editor.field == EditField::none) {
@@ -803,6 +837,77 @@ inline void draw_settings_rail(DrawList &ui, const Renderer &renderer, const Men
         ui.text(x + 23.F*s, top + (height - 8.F*size)*.5F, std::string(label), size,
                 selected || focused ? menuText : menuMuted);
     }
+}
+
+inline std::string graphics_projection(const Renderer &renderer, const WorldSettings &settings,
+                                       const WorldSettings *before = nullptr) {
+    const auto estimate = [&](const WorldSettings &s) {
+        return scattering_cost(s.graphics, renderer.width(), renderer.height());
+    };
+    const auto value = estimate(settings);
+    const auto samples = [](const ScatteringCost &cost) {
+        return std::to_string(cost.samples / 1000000) + "." +
+               std::to_string(cost.samples / 100000 % 10) + "M";
+    };
+    const auto memory = [](const ScatteringCost &cost) {
+        return std::to_string((cost.bytes + 524288) >> 20);
+    };
+    if (before) {
+        const auto was = estimate(*before);
+        if (was.samples != value.samples || was.views != value.views)
+            return "Air max   " + samples(was) + " to " + samples(value) + " steps   " +
+                   std::to_string(was.views) + " to " + std::to_string(value.views) + " views   ~" +
+                   memory(was) + " to " + memory(value) + " MiB";
+    }
+    if (!value.samples)
+        return "Scattering off   No ray samples or local shadow passes";
+    return "Air   " + samples(value) + " steps max   " + std::to_string(value.views) +
+           " views max   ~" + memory(value) + " MiB incl. depth";
+}
+
+inline void draw_advisor(DrawList &ui, const MenuLayout &menu, const Renderer &renderer,
+                         const SettingEditor &editor, const WorldSettings &settings) {
+    const auto &sample = editor.advisor;
+    const auto &t = sample.timing;
+    const auto milliseconds = [](double value) {
+        if (!(value > 0))
+            return std::string{"Unavailable"};
+        const auto tenths = std::lround(value * 10);
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " ms";
+    };
+    const auto budget = 1000. / sample.targetHz;
+    auto line = [&](int i, std::string_view label, std::string value) {
+        menu_row(ui, menu, i, label, {}, value, {}, false);
+    };
+    line(1, "Target frame",
+         std::to_string(std::lround(sample.targetHz)) + " Hz / " + milliseconds(budget));
+    const auto age = (SDL_GetTicks() - sample.sampleTime) / 1000;
+    line(2, t.sequence ? "Frame avg (" + std::to_string(age) + "s ago)" : "Frame average",
+         milliseconds(t.frameMs));
+    line(3, "CPU main thread", milliseconds(t.mainThreadMs));
+    line(4, "GPU 3D average", milliseconds(t.gpuMs));
+    line(5, "VRAM used / budget",
+         t.memory ? std::to_string(t.memory->usage_bytes >> 20) + " / " +
+                        std::to_string(t.memory->budget_bytes >> 20) + " MiB"
+                  : "Unavailable");
+    auto tip = !t.sequence ? "Play for a few seconds to collect a sample."
+               : t.memory && t.memory->usage_bytes > t.memory->budget_bytes * .9
+                   ? "VRAM high. Reduce terrain detail or MSAA."
+               : t.mainThreadMs > budget && t.mainThreadMs > t.gpuMs
+                   ? "CPU busy. Try a shorter render distance."
+               : t.gpuMs > budget         ? "GPU busy. Reduce scattering size or MSAA."
+               : t.frameMs > budget * 1.1 ? "Below target. Check frame cap and streaming."
+                                          : "Frame time near or below target.";
+    const auto fit = [&](float offset, std::string text, Color color) {
+        const auto size = std::min(1.5F, 420.F / std::max(1.F, ui.text_width(text, 1.F)));
+        menu_text(ui, menu, 22.F, MenuLayout::header + 6 * menu.step + offset, text, size, color);
+    };
+    fit(1, tip, menuText);
+    const auto status = renderer.graphics_status();
+    fit(22,
+        status.failure.empty() ? graphics_projection(renderer, settings)
+                               : std::string(status.failure),
+        menuMuted);
 }
 
 inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::string &title,
@@ -915,9 +1020,22 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
         aaLabel += actual == 1 ? " (off active)" : " (" + std::to_string(actual) + "x active)";
     row(antialiasingRow, "Anti-aliasing", "F2", std::move(aaLabel), true);
     if (nav.enabled && !nav.lightingPreset.empty()) {
-        row(lightingRow, "Lighting", {},
-            choice_label(lightingRow, settings.enhancedLighting, nav.lightingPreset), true);
-        row(contactRow, nav.contactLabel, {}, std::string(contactNames[settings.contactLevel]), true);
+        row(lightingRow, "Lighting", {}, choice_label(lightingRow, settings.lighting_index()),
+            true);
+        row(contactRow, nav.contactLabel, {},
+            settings.contactOverride || settings.enhancedLighting
+                ? std::string(contactNames[settings.contactLevel])
+                : "Game",
+            true);
+        row(detailRow, "Lighting detail", {}, "Open...");
+        row(advancedRow, "Advanced", {}, "Open...");
+        row(advisorRow, "Performance advisor", {}, "Open...");
+        row(graphicsBackRow, "Back", "Esc");
+        for (int control = 0; control < int(controlCount); ++control)
+            row(firstGraphic + control, graphicChoices[control].label, {},
+                choice_label(firstGraphic + control, int(settings.graphics[control])), true);
+        if (nav.page == 1 && nav.graphicsSection == 3)
+            draw_advisor(ui, menu, renderer, editor, settings);
     }
     row(showCoordinatesRow, "Show Coordinates", "C", settings.showCoordinates ? "On" : "Off");
     row(showGameTimeRow, "Show Game Time", "T", settings.showGameTime ? "On" : "Off");
@@ -953,6 +1071,67 @@ inline void draw_settings(DrawList &ui, const Renderer &renderer, const std::str
         hint = "Type a value | Enter to apply | Esc to cancel";
     else if (editor.dropdown.open())
         hint = "Up / Down to choose | Enter applies | Esc closes";
+    if (nav.enabled && nav.page == 1 && editor.message.empty() && editor.field == EditField::none) {
+        const auto entries = nav.items(1);
+        const int index = editor.mouseNavigation && hovered >= 0 ? hovered : nav.selected[1];
+        int action = index >= 0 && index < int(entries.size()) ? entries[index] : -1;
+        if (editor.dropdown.open())
+            action = editor.dropdown.row;
+        if (graphic_control(action))
+            hint = graphicChoices[action - firstGraphic].help;
+        else if (action == lightingRow)
+            hint = "Presets set lighting and render scale. Terrain stays separate.";
+        else if (action == antialiasingRow)
+            hint = "GPU + VRAM   MSAA smooths edges. Lower it to save memory.";
+        else if (action == streamRow)
+            hint = "CPU + VRAM   Controls terrain streaming independently.";
+        else if (action == 4)
+            hint = "CPU + GPU   Shorter views reduce visible terrain.";
+        else if (action == 8)
+            hint = "Distance haze softens the horizon. Low GPU cost.";
+        else if (action == contactRow)
+            hint = "GPU medium   Darken creases and nearby contact points.";
+        else if (action == detailRow)
+            hint = "Shadows, glow, scattering, advanced controls and advisor.";
+        else if (action == advisorRow)
+            hint = "View the last gameplay sample before pausing.";
+        else if (action == graphicsBackRow) {
+            hint = "Esc returns to the previous graphics page.";
+            if (nav.graphicsSection == 3) {
+                const auto status = renderer.graphics_status();
+                hint = "Active   " + std::to_string(status.active.scenePercent) + "%   " +
+                       std::to_string(status.active.air.steps) + " samples   " +
+                       std::to_string(status.localShadowViews) + " local views   Esc back";
+            }
+        }
+        if (editor.dropdown.open() && (graphic_control(action) || action == lightingRow)) {
+            auto preview = settings;
+            if (action == lightingRow)
+                preview.choose_lighting(editor.dropdown.item);
+            else
+                preview.graphics[action - firstGraphic] = unsigned(editor.dropdown.item);
+            const auto control = action - firstGraphic;
+            if (control == sunQuality) {
+                constexpr std::array costs{"Authored sun shadows", "No sun map or sunlight shafts",
+                                           "GPU   1024 x 1024 shadow map   ~4 MiB",
+                                           "GPU   2048 x 2048 shadow map   ~16 MiB",
+                                           "GPU   4096 x 4096 shadows across 96 m   ~64 MiB",
+                                           "GPU   8192 x 8192 shadows across 128 m   ~256 MiB"};
+                hint = costs[editor.dropdown.item];
+            } else if (control == sceneScale || (action == lightingRow && preview.graphics[sceneScale])) {
+                const auto percent = scaleFor[preview.graphics[sceneScale]];
+                const auto x = (renderer.width() * percent + 99) / 100;
+                const auto y = (renderer.height() * percent + 99) / 100;
+                const auto samples = renderer.antialias_samples();
+                const auto mb = percent == 100 ? 0 : (std::uint64_t(x) * y * 4 *
+                    (1 + samples + (samples > 1 ? samples : 0)) + 524288) >> 20;
+                hint = "Scene " + std::to_string(x) + " x " + std::to_string(y) +
+                       "   +" + std::to_string(mb) + " MiB color/depth before bloom";
+            } else if (action == lightingRow || control == airStrength || control == airSteps ||
+                       control == airLights || control == airScale || control == localDetail)
+                hint = graphics_projection(renderer, preview, &settings);
+        }
+    }
     const auto line = hint.size() > 68 ? hint.substr(0, 65) + "..." : hint;
     menu_text(ui, menu, 22, MenuLayout::header + menu.rows * menu.step + 8, line, 1.3F,
               menuMuted);

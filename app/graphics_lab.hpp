@@ -60,11 +60,14 @@ class GraphicsLab {
             if (!file)
                 return false;
             file.imbue(std::locale::classic());
-            file << "birch-graphics-1" << std::setprecision(9);
+            file << "birch-graphics-3" << std::setprecision(9);
             const auto profile = trial_.value_or(base_);
             for (auto c : controls)
                 file << ' ' << profile.*c.field;
-            file << '\n';
+            const auto &air = profile.air;
+            file << ' ' << air.steps << ' ' << air.divisor << ' ' << air.localViews << ' '
+                 << air.reach << ' ' << air.density << ' ' << air.tilePixels << ' '
+                 << profile.scenePercent << ' ' << profile.sunMapOverride << '\n';
             file.close();
             if (file && SDL_RenamePath(temp.c_str(), path.c_str()))
                 return true;
@@ -101,11 +104,19 @@ class GraphicsLab {
         file.imbue(std::locale::classic());
         std::string version;
         GraphicsProfile profile;
-        if (!(file >> std::setw(32) >> version) || version != "birch-graphics-1")
+        if (!(file >> std::setw(32) >> version) ||
+            (version != "birch-graphics-1" && version != "birch-graphics-2" && version != "birch-graphics-3"))
             return {};
         for (auto c : controls)
             if (!(file >> profile.*c.field))
                 return {};
+        auto &air = profile.air;
+        if (version != "birch-graphics-1" &&
+            !(file >> air.steps >> air.divisor >> air.localViews >> air.reach >> air.density))
+            return {};
+        if (version == "birch-graphics-3" &&
+            !(file >> air.tilePixels >> profile.scenePercent >> profile.sunMapOverride))
+            return {};
         file >> std::ws;
         if (!file.eof() || !is_valid_graphics_profile(profile))
             return {};
@@ -178,6 +189,13 @@ class GraphicsLab {
                 (preset_ + (key == SDL_SCANCODE_PAGEUP ? presets.size() - 1 : 1)) % presets.size();
             profile = presets[preset_].values;
             break;
+        case SDL_SCANCODE_V:
+            if (e.key.repeat)
+                return true;
+            profile.air = profile.air.steps ? Volumetrics{} : Volumetrics{16, 2, 7, 32.F, .015F};
+            if (profile.air.steps && profile.shadows == 0.F)
+                profile.shadows = .75F;
+            break;
         case SDL_SCANCODE_HOME:
             trial_.reset();
             previous_ = {};
@@ -199,8 +217,8 @@ class GraphicsLab {
         notice_ = {};
         return true;
     }
-    void draw(DrawList &list, float width, float height, float fps,
-              const GraphicsStatus &status) const {
+    void draw(DrawList &list, float width, float height, float fps, const GraphicsStatus &status,
+              double gpuMs = 0) const {
         if (!open_)
             return;
         const float s = std::min({1.45F, width / 430, height / 466});
@@ -220,7 +238,13 @@ class GraphicsLab {
               : name == presets.end() ? "Custom"
                                       : std::string(name->name),
               1.6F, accent);
-        label(15, 53, std::to_string(static_cast<int>(fps + .5F)) + " FPS    GPU time unavailable",
+        const auto tenths = std::lround(gpuMs * 10);
+        const auto gpu =
+            gpuMs > 0 ? std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " ms"
+                      : "N/A";
+        label(15, 53,
+              std::to_string(static_cast<int>(fps + .5F)) + " FPS   GPU " + gpu + "   V  Air " +
+                  std::to_string(status.active.air.steps),
               1.35F, dim);
         label(15, 73, "PgUp / PgDn   Preset", 1.36F, dim);
         label(259, 73, "Set       Active", 1.36F, dim);

@@ -102,6 +102,7 @@ void ControlReplay::snap(const std::string &name) {
             : draw_game(game, cam, scene, alpha, ui, fg, renderer.width(), renderer.height(),
                         keys.menu.page == Screen::deploy, keys.menu.bindings.prompts);
     apply_lighting(cam, game, prefs.current.settings);
+    stock::apply_graphics(cam, prefs.current.settings, {});
     if (keys.menu.panel()) {
         ui.clear_geometry();
         keys.menu.draw(ui, renderer, prefs.current, game, keys.menu.bindings.prompts);

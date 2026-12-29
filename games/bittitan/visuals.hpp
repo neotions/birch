@@ -1,6 +1,7 @@
 #pragma once
 
 #include "birch/render.hpp"
+#include "birch/light_selection.hpp"
 #include "prompts.hpp"
 #include <optional>
 #include <string_view>
@@ -8,6 +9,12 @@
 namespace bittitan {
 
 class Game;
+struct CombatLighting {
+    birch::LightHistory history{};
+    float muzzle{};
+    int tick{-1};
+    const Game *owner{};
+};
 class Arena;
 void draw_match_status(birch::DrawList &ui, float width, float height, std::string_view readouts);
 void draw_loadout_item(birch::DrawList &ui, const Game &game, std::optional<int> gun,
@@ -28,7 +35,8 @@ birch::ShadowCasterRange draw_start_scene(const Game &game, birch::CameraView &c
 birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera,
                                    birch::DrawList &scene, birch::DrawList &translucent,
                                    birch::DrawList &ui, birch::DrawList &foreground, int width,
-                                   int height, bool selecting = false, const Prompts &keys = {});
+                                   int height, bool selecting = false, const Prompts &keys = {},
+                                   CombatLighting *lighting = nullptr);
 
 void present(birch::Renderer &renderer, const Game &game, birch::CameraView camera,
              const birch::DrawList &scene, const birch::DrawList &alpha, const birch::DrawList &ui,

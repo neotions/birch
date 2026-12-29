@@ -1,4 +1,7 @@
 #version 450
+#ifdef BIRCH_SUN_SHADOWS
+#extension GL_GOOGLE_include_directive : require
+#endif
 // CMake builds the base, atmosphere and sun-shadow variants from this file.
 // Follow a fragment from main() below. Its inputs come from scene.vert.
 layout(location=0) in vec4 vColor;
@@ -19,6 +22,7 @@ layout(location=5) flat in int vVoxelLayer;
 
 #ifdef BIRCH_SUN_SHADOWS
 layout(set=2,binding=2) uniform sampler2DShadow shadowDepth;
+layout(set=2,binding=3) uniform sampler2DShadow localMap;
 #endif
 
 #ifdef BIRCH_ATMOSPHERE
@@ -38,7 +42,8 @@ layout(set=3,binding=0) uniform Atmosphere {
     vec4 lightingExt, foregroundAnchor, foregroundParams;
     vec4 limb, bank, drift, scatterLow, scatterHigh;
 #ifdef BIRCH_SUN_SHADOWS
-    mat4 shadowVP;
+    mat4 shadowVP, localVP[13];
+    vec4 localPosition[3], localTile[3];
 #endif
 };
 #endif
@@ -55,12 +60,24 @@ vec3 softCapIrradiance(vec3 extra, float cap) {
     return l > 0.0001 ? extra * (cap / (cap + l)) : extra;
 }
 
+#ifdef BIRCH_SUN_SHADOWS
+#include "local_visibility.glsl"
+#endif
 vec3 pointDiffuse(vec3 normal, vec4 light, vec3 tint, bool allowHaze) {
     if (light.w <= 0.0) return vec3(0.0);
     vec3 delta = light.xyz - vWorld;
     float d2 = dot(delta, delta);
     float support = light.w * light.w;
     if (d2 >= support) return vec3(0.0);
+#ifdef BIRCH_SUN_SHADOWS
+    for (int j=0; j<3 && localPosition[j].w > 0.0; ++j) {
+        if (all(equal(localPosition[j], light))) {
+            vec3 p = vWorld + normal * .025;
+            tint *= visibilityAt(p, p-light.xyz, int(localTile[j].x), localTile[j].y > .5);
+            break;
+        }
+    }
+#endif
     float falloff = 1.0 - d2 / support;
     float facing = dot(normal, delta * inversesqrt(max(d2, 0.0001)));
     if (!allowHaze || haze.w <= 0.0)
@@ -84,10 +101,11 @@ const vec3 sunDirection = vec3(-0.431, 0.861, -0.267);
 #ifdef BIRCH_SUN_SHADOWS
 float directVisibility(vec3 normal, vec3 sunDirection) {
     float light = max(0.0, dot(normal, sunDirection));
-    if (light <= 0.0) return 1.0;
+    if (light <= 0.0 || graphicsEffects.y <= 0.0) return 1.0;
     // The sun projection is orthographic (w = 1). Offset the receiver
     // along its normal to reduce self-shadowing and fade at the map edges.
-    float texelScale = 1024.0 / float(textureSize(shadowDepth, 0).x);
+    int mapSize = textureSize(shadowDepth, 0).x;
+    float texelScale = (mapSize >= 8192 ? 2048.0 : mapSize >= 4096 ? 1536.0 : 1024.0) / float(mapSize);
     vec3 ndc = (shadowVP * vec4(vWorld + normal * (0.04 * texelScale), 1.0)).xyz;
     float edge = max(abs(ndc.x), abs(ndc.y));
     if (edge >= 1.0 || ndc.z <= 0.0 || ndc.z >= 1.0) return 1.0;
@@ -99,10 +117,11 @@ float directVisibility(vec3 normal, vec3 sunDirection) {
     // Each comparison returns 1 for a lit sample. Averaging nine tests
     // softens the shadow boundary without averaging unrelated depths.
     float visibility = 0.0;
-    for (int y = -1; y <= 1; ++y)
-        for (int x = -1; x <= 1; ++x)
+    int radius = mapSize >= 4096 ? 2 : 1;
+    for (int y = -radius; y <= radius; ++y)
+        for (int x = -radius; x <= radius; ++x)
             visibility += texture(shadowDepth, vec3(uv + vec2(x,y) * stepSize, z));
-    return mix(1.0, visibility / 9.0, graphicsEffects.y * fade);
+    return mix(1.0, visibility / (radius == 2 ? 25.0 : 9.0), graphicsEffects.y * fade);
 }
 #endif
 

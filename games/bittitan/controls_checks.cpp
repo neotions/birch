@@ -1205,6 +1205,46 @@ void ControlReplay::check_pause_and_settings() {
     expect(prefs.current.settings.enhancedLighting && prefs.current.settings.contactLevel == 1,
            "Ultra lighting and light contact shading");
     snap("lighting-ultra");
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN); // Lighting detail
+    tick();
+    snap("lighting-detail");
+    tap(SDL_SCANCODE_RETURN); // Preview a lower sun map and cancel.
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(prefs.current.settings.graphics[stock::sunQuality] == 3,
+           "cancelled shadow choice changed graphics");
+    for (int i = 0; i < 4; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN); // Advanced
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN); // Ray samples
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(prefs.current.settings.graphics[stock::airSteps] == 3 &&
+               prefs.current.settings.graphics[stock::airLights] == 4 &&
+               prefs.current.settings.lighting_index() == -1,
+           "custom settings preserve other limits");
+    snap("lighting-advanced");
+    for (int i = 0; i < 4; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN); // Advisor
+    tick();
+    snap("lighting-advisor");
+    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_ESCAPE);
+    for (int i = 0; i < 3; ++i)
+        tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN); // Reset to Ultra from Custom.
+    tap(SDL_SCANCODE_DOWN);
+    tap(SDL_SCANCODE_RETURN);
+    tap(SDL_SCANCODE_UP);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
     if (!evidence.empty() && renderer.graphics_status().depthSupported)
         expect(renderer.graphics_status().active.contactOcclusion == .45F,
                "lighting selection did not reach the renderer");

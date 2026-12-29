@@ -310,7 +310,9 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
         const auto fullFog = snap("stage1-fog-full");
         s1Cam.graphics.emissiveFogScale = .25F;
         const auto resistFog = snap("stage1-fog-resist");
-        require(pixel(resistFog.get(), w / 2, 65)[0] > pixel(fullFog.get(), w / 2, 65)[0] + 25,
+        // Project the quad centre at 90 degrees vertical FOV. Row 65 is sky.
+        constexpr int fogY = int(h * .5F * (1.F - 35.F / 180.F));
+        require(pixel(resistFog.get(), w / 2, fogY)[0] > pixel(fullFog.get(), w / 2, fogY)[0] + 25,
                 "emissiveFogScale preserves distant emissive brightness through fog");
 
         // Opt-in lit projected foreground reacts to local dynamic lights while unlit overlays do not.
@@ -336,10 +338,14 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
             s1Cam.graphics.bloomMode = BloomMode::chromaAwareSdr;
             const auto chromaBloom = snap("stage1-bloom-chroma");
             // Neighbor of saturated red patch (left of center) blooms more under chromaAwareSdr.
-            require(pixel(chromaBloom.get(), 116, 96)[0] > pixel(legacyBloom.get(), 116, 96)[0] + 8,
+            constexpr int redEdge = int(w * .5F - h * .5F * .8F / 4.F);
+            constexpr int redProbe = redEdge - 2, greyProbe = w - 1 - redProbe;
+            require(pixel(chromaBloom.get(), redProbe, 96)[0] >
+                        pixel(legacyBloom.get(), redProbe, 96)[0] + 8,
                     "chromaAwareSdr blooms saturated red emissive");
             // Neighbor of 0.82 grey patch (right of center) blooms less under chromaAwareSdr.
-            require(pixel(chromaBloom.get(), 171, 96)[0] < pixel(legacyBloom.get(), 171, 96)[0] - 4,
+            require(pixel(chromaBloom.get(), greyProbe, 96)[0] <
+                        pixel(legacyBloom.get(), greyProbe, 96)[0] - 4,
                     "chromaAwareSdr suppresses desaturated 0.82 grey");
 
             // Stage 2A: Emission MRT + 4-mip progressive pyramid blooms true emissives
@@ -369,10 +375,13 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
                         renderer.graphics_status().filterPasses == 8,
                     "emissionMrt uses the 4-mip progressive bloom pyramid (8 filter passes)");
             // Wide blue glow reaches 16 pixels outside the blue emissive quad.
-            require(pixel(mrtBloom.get(), 80, 96)[2] > pixel(mrtBase.get(), 80, 96)[2] + 10,
+            constexpr int blueProbe = int(w * .5F - h * .5F * 1.2F / 4.F + .5F) - 16;
+            require(pixel(mrtBloom.get(), blueProbe, 96)[2] >
+                        pixel(mrtBase.get(), blueProbe, 96)[2] + 10,
                     "emissionMrt produces a wide multi-mip halo around saturated blue emissives");
             // Bright non-emissive white quad on the right does not bloom into its dark neighbor.
-            expect(mrtBloom.get(), 208, 96, pixel(mrtBase.get(), 208, 96),
+            constexpr int whiteProbe = w - 1 - blueProbe;
+            expect(mrtBloom.get(), whiteProbe, 96, pixel(mrtBase.get(), whiteProbe, 96),
                    "emissionMrt rejects bright non-emissive surfaces completely", 1);
         }
     }
@@ -437,6 +446,106 @@ void graphics_contract(const std::filesystem::path &shaders, const std::filesyst
         same(caveWithMap.get(), frame("graphics-cave-shadow-off").get(),
              "enclosed lamp ignores the sun map");
     }
+#ifndef SDL_PLATFORM_MACOS
+    if (capabilities.shadowsSupported && capabilities.filtersSupported) {
+        camera = {{}, {0, 0, 1}, 90.F, 150.F, 0.F};
+        scene = {};
+        foreground = {};
+        world_rect(0, 0, w, h, 12.F, {.09F, .09F, .09F, 1});
+        foreground.rect(114, 83, 15, 20, {.1F, .8F, .22F, 1});
+        camera.spotlight = SpotLight{{{0, 0, .25F}, 9, {4, .1F, .05F}}, {0, 0, 1}, .91F, .96F};
+        const auto off = frame("air-off");
+        camera.graphics.air = {24, 2, 1, 16.F, .055F};
+        const auto cone = frame("air-cone");
+        const auto status = renderer.graphics_status();
+        require(status.scatteringPasses == 2 && status.localShadowViews == 1,
+                "flashlight requires one depth view and two air passes");
+        require(pixel(cone.get(), 143, 96)[0] > pixel(off.get(), 143, 96)[0] + 28,
+                "flashlight must illuminate empty space before a dark wall");
+        expect(cone.get(), 121, 94, pixel(off.get(), 121, 94), "held item masks shafts", 0);
+        expect(cone.get(), 40, 94, pixel(off.get(), 40, 94), "outside cone stays dark", 1);
+        protected_pixels(off.get(), cone.get());
+        // The same transparent quad may be water or an ordinary particle.
+        // Only a marked liquid prefix should truncate the camera ray.
+        const auto wall = scene.vertices.size();
+        world_rect(0, 0, w, h, .9F, {.1F, .12F, .14F, .15F});
+        const auto translucent = std::span{scene.vertices}.subspan(wall);
+        const auto liquid = [&](std::size_t count, const char *file) {
+            camera.waterVertices = count;
+            DrawList opaque;
+            opaque.vertices.assign(scene.vertices.begin(), scene.vertices.begin() + wall);
+            renderer.draw(camera, opaque, ui, translucent, {}, foreground.vertices);
+            return capture(renderer, out / file);
+        };
+        const auto water = liquid(translucent.size(), "air-water.bmp");
+        const auto particles = liquid(0, "air-particles.bmp");
+        require(pixel(particles.get(), 143, 96)[0] > pixel(water.get(), 143, 96)[0] + 20,
+                "water stops the ray while translucent particles let it through");
+        scene.vertices.resize(wall);
+        camera.graphics.air.tilePixels = 512;
+        camera.graphics.air.steps = 64;
+        camera.graphics.bloomMode = BloomMode::emissionMrt;
+        camera.graphics.bloom = .15F;
+        for (unsigned scale : {150U, 200U, 400U}) {
+            camera.graphics.scenePercent = scale;
+            const auto supersampled = frame("air-scale-" + std::to_string(scale));
+            const auto effective = renderer.graphics_status();
+            require(effective.active.scenePercent == scale && effective.active.air.steps == 64 &&
+                        effective.localShadowViews == 1 && effective.failure.empty(),
+                    "supersampling must keep the high detail beam and emission targets");
+            protected_pixels(off.get(), supersampled.get());
+            require(pixel(supersampled.get(), 143, 96)[0] > pixel(off.get(), 143, 96)[0] + 28,
+                    "supersampled scene retains centered cone");
+        }
+        camera.graphics = {};
+        same(off.get(), frame("air-restored").get(),
+             "disabling scattering restores original pixels");
+        require(renderer.graphics_status().scatteringPasses == 0 &&
+                    renderer.graphics_status().localShadowViews == 0,
+                "no residual volume work");
+        camera.spotlight.reset();
+        camera.movingLight = PointLight{{-3, 0, 4}, 7, {.02F, .15F, 4}};
+        camera.graphics.air = {24, 2, 6, 16.F, .06F};
+        const auto clear = frame("air-sphere");
+        require(renderer.graphics_status().localShadowViews == 6, "complete local cube");
+        const auto first = scene.vertices.size();
+        scene.box({-2.2F, -5.F, -2.F}, {.5F, 10.F, 15.F}, {.05F, .05F, .05F, 1});
+        const std::array block{ShadowCasterRange{first, scene.vertices.size() - first}};
+        camera.shadowCasters = block;
+        const auto blocked = frame("air-blocked");
+        require(pixel(clear.get(), 143, 96)[2] > pixel(blocked.get(), 143, 96)[2] + 20,
+                "a blocker beside the camera ray intercepts point light in air");
+        // Reuse the same atlas while moving the emitter across the wall and
+        // back. A stale face or old transform will leak light on the return.
+        camera.graphics.air = {64, 1, 6, 16.F, .06F, 1024};
+        const auto behindWall = frame("air-moving-behind");
+        camera.movingLight->position.x = 1.F;
+        const auto inFront = frame("air-moving-front");
+        require(renderer.graphics_status().localShadowViews == 6 &&
+                    renderer.graphics_status().active.air.tilePixels == 1024 &&
+                    pixel(inFront.get(), 143, 96)[2] > pixel(behindWall.get(), 143, 96)[2] + 20,
+                "a moving emitter clears the blocker at maximum local shadow detail");
+        camera.movingLight->position.x = -3.F;
+        same(behindWall.get(), frame("air-moving-return").get(),
+             "returning the emitter restores the original occlusion");
+        camera.graphics.air = {24, 2, 6, 16.F, .06F};
+        camera.movingLight.reset();
+        camera.graphics.shadows = 1;
+        camera.atmosphere = sample_atmosphere(8.F, 1.F);
+        camera.atmosphere.sun = {-.98F, .2F, 0, 1};
+        camera.atmosphere.key = {1, 1, 1, 1};
+        const auto closed = frame("air-sun-closed");
+        camera.shadowCasters = {};
+        const auto open = frame("air-sun-open");
+        require(pixel(open.get(), 143, 96)[0] > pixel(closed.get(), 143, 96)[0] + 12,
+                "sunlight shafts follow blockers outside the camera ray");
+        camera.lighting = LightingVolume{{{-20, -20, -20}, {20, 20, 20}}};
+        const auto enclosed = frame("air-enclosed");
+        camera.graphics.air = {};
+        same(enclosed.get(), frame("air-enclosed-off").get(),
+             "an enclosed volume must suppress sun shafts");
+    }
+#endif
     std::cout << "PASS: graphics effects and exact reset at odd resolutions, sample support depth="
               << capabilities.depthSupported << ", shadows=" << capabilities.shadowsSupported
               << '\n';
@@ -1842,6 +1951,10 @@ int main(int argc, char **argv) {
         std::filesystem::create_directories(output);
         const auto shaders = path_from_utf8(argv[1]);
         if (graphicsOnly) {
+#ifdef SDL_PLATFORM_WINDOWS
+            require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
+                    "offscreen graphics contract");
+#endif
             graphics_contract(shaders, output);
             volume_light_boundary_contract(shaders, output);
 #ifndef SDL_PLATFORM_MACOS

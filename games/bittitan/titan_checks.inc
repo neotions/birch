@@ -544,7 +544,7 @@ void check_titan_kits() {
     fire(120, 2, 400);
     require(!p.cloakTicks, "Longbow did not break cloak");
     durability(Chassis::viper, 2000, 1000);
-    fire(60, 10, 40);
+    fire(60, 10, 36);
     durability(Chassis::aircraft, 1500, 1000);
     p.flight.grounded = false;
     tick({.ability = {false, true, true}, .core = true, .flare = true});

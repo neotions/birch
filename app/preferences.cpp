@@ -48,9 +48,29 @@ void decode(WorldPreferences &p, std::string_view key, std::string_view text) {
         if (integer >= 0 && integer <= 100)
             value = static_cast<float>(integer) / 100.F;
     };
-    if (key == "game_bindings" && text.size() <= 96) p.keyBindings = std::string(text);
+    if (key == "graphics_v1") {
+        GraphicValues values{};
+        for (unsigned i = 0; i < controlCount; ++i) {
+            // Earlier v1 profiles ended after adaptive quality.
+            if (i == sceneScale && text.empty())
+                break;
+            const auto end = text.find(',');
+            if (end == std::string_view::npos)
+                return;
+            const auto value = WorldSettings::number(text.substr(0, end));
+            if (value < 0 || value >= static_cast<int>(graphicChoices[i].count))
+                return;
+            values[i] = static_cast<unsigned>(value);
+            text.remove_prefix(end + 1);
+        }
+        if (text.empty())
+            p.settings.graphics = values;
+    } else if (key == "game_bindings" && text.size() <= 96)
+        p.keyBindings = std::string(text);
     else if (key == "fps_display") asFlag(p.settings.showFps);
     else if (key == "enhanced_lighting") asFlag(p.settings.enhancedLighting);
+    else if (key == "contact_override")
+        asFlag(p.settings.contactOverride);
     else if (key == "contact_level" && integer >= 0 && integer < static_cast<int>(contactNames.size()))
         p.settings.contactLevel = static_cast<std::size_t>(integer);
     else if (key == "held_details") asFlag(p.settings.showHeldDetails);
@@ -118,21 +138,36 @@ PreferencesStore::Values PreferencesStore::encode(const WorldPreferences &p) {
     const auto samples = s.antialiasing == Antialiasing::off ? 0
                        : s.antialiasing == Antialiasing::msaa2 ? 2
                        : s.antialiasing == Antialiasing::msaa4 ? 4 : 8;
-    return {{"game_bindings", p.keyBindings}, {"anti_aliasing", number(samples)}, {"fps_display", number(s.showFps)},
-            {"held_details",number(s.showHeldDetails)}, {"coordinates_display", number(s.showCoordinates)}, {"game_time_display", number(s.showGameTime)},
-            {"day_night", number(s.dayNight)},
-            {"enhanced_lighting", number(s.enhancedLighting)}, {"contact_level", number(s.contactLevel)},
-            {"cavern_warrior_left_handed", number(s.cavernWarriorLeftHanded)},
-            {"walking_bob", number(static_cast<std::size_t>(s.walkingBob))},
-            {"invert_y", number(s.invertY)}, {"mono", number(s.sound.mono)},
-            {"mouse_sensitivity_percent", number(s.mouseSensitivity)},
-            {"stick_sensitivity_percent", number(s.stickSensitivity)},
-            {"master_percent", percent(s.sound.master)}, {"effects_percent", percent(s.sound.effects)},
-            {"ambience_percent", percent(s.sound.ambience)}, {"fov_degrees", number(std::lround(p.fov))},
-            {"render_metres", number(s.renderDistance)}, {"terrain_stream_v1", stream},
-            {"haze", std::string(hazeKeys.at(s.haze))},
-            {"fps_cap", s.target ? number(WorldSettings::targets.at(s.target)) : "unlimited"},
-            {"resolution", number(p.settings.window.width) + "x" + number(p.settings.window.height)}};
+    std::string graphics;
+    for (const auto value : s.graphics)
+        graphics += number(value) + ",";
+    return {
+        {"graphics_v1", graphics},
+        {"game_bindings", p.keyBindings},
+        {"anti_aliasing", number(samples)},
+        {"fps_display", number(s.showFps)},
+        {"held_details", number(s.showHeldDetails)},
+        {"coordinates_display", number(s.showCoordinates)},
+        {"game_time_display", number(s.showGameTime)},
+        {"day_night", number(s.dayNight)},
+        {"enhanced_lighting", number(s.enhancedLighting)},
+        {"contact_level", number(s.contactLevel)},
+        {"contact_override", number(s.contactOverride)},
+        {"cavern_warrior_left_handed", number(s.cavernWarriorLeftHanded)},
+        {"walking_bob", number(static_cast<std::size_t>(s.walkingBob))},
+        {"invert_y", number(s.invertY)},
+        {"mono", number(s.sound.mono)},
+        {"mouse_sensitivity_percent", number(s.mouseSensitivity)},
+        {"stick_sensitivity_percent", number(s.stickSensitivity)},
+        {"master_percent", percent(s.sound.master)},
+        {"effects_percent", percent(s.sound.effects)},
+        {"ambience_percent", percent(s.sound.ambience)},
+        {"fov_degrees", number(std::lround(p.fov))},
+        {"render_metres", number(s.renderDistance)},
+        {"terrain_stream_v1", stream},
+        {"haze", std::string(hazeKeys.at(s.haze))},
+        {"fps_cap", s.target ? number(WorldSettings::targets.at(s.target)) : "unlimited"},
+        {"resolution", number(p.settings.window.width) + "x" + number(p.settings.window.height)}};
 }
 
 PreferencesStore::PreferencesStore(const std::filesystem::path &database, WorldPreferences defaults)
@@ -171,8 +206,12 @@ PreferencesStore::PreferencesStore(const std::filesystem::path &database, WorldP
         const auto read = prepare(db_, "SELECT key,value FROM preferences "
             "ORDER BY CASE key WHEN 'terrain_quality' THEN 0 WHEN 'terrain_workers' THEN 1 ELSE 2 END");
         int result{};
-        while ((result = sqlite3_step(read.get())) == SQLITE_ROW)
-            decode(candidate, column(read.get(), 0), column(read.get(), 1));
+        while ((result = sqlite3_step(read.get())) == SQLITE_ROW) {
+            const auto key = column(read.get(), 0);
+            savedLighting_ |=
+                key == "graphics_v1" || key == "enhanced_lighting" || key == "contact_level";
+            decode(candidate, key, column(read.get(), 1));
+        }
         require(db_, result, SQLITE_DONE);
         current = candidate;
     } catch (const std::exception &e) {
@@ -219,7 +258,20 @@ void PreferencesStore::persist_changes(const WorldPreferences &before) {
     write(changed);
 }
 
+void PreferencesStore::initialize_lighting(unsigned preset) {
+    if (!needs_lighting_defaults() || preset >= lightingPresets.size())
+        return;
+    current.settings.choose_lighting(preset);
+    const auto encoded = encode(current);
+    write({{"graphics_v1", encoded.at("graphics_v1")},
+           {"enhanced_lighting", encoded.at("enhanced_lighting")},
+           {"contact_level", encoded.at("contact_level")},
+           {"contact_override", encoded.at("contact_override")}});
+    savedLighting_ = true;
+}
+
 void PreferencesStore::reset() {
+    savedLighting_ = true;
     current = defaults_;
     write(encode(current));
 }

@@ -11,7 +11,10 @@ if(check_engine)
     "${CMAKE_CURRENT_BINARY_DIR}/render-captures/$<CONFIG>" --lighting)
   add_test(NAME render_antialiasing COMMAND render_tests "${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders"
     "${CMAKE_CURRENT_BINARY_DIR}/render-captures/$<CONFIG>" --antialiasing)
-  set_tests_properties(render terrain_visual_stage render_lighting render_antialiasing PROPERTIES LABELS "gpu")
+  add_test(NAME render_graphics COMMAND render_tests "${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders"
+    "${CMAKE_CURRENT_BINARY_DIR}/render-captures/$<CONFIG>" --graphics)
+  set_tests_properties(render terrain_visual_stage render_lighting render_antialiasing render_graphics
+    PROPERTIES LABELS "gpu")
 endif()
 if(check_dc)
   target_compile_definitions(render_tests PRIVATE BIRCH_CAVERN_RENDER)

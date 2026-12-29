@@ -5,6 +5,8 @@
 #include "../app/world_console.hpp"
 #include "../app/world_settings.hpp"
 #include "birch/input_actions.hpp"
+#include "birch/light_selection.hpp"
+#include "../engine/src/scattering.hpp"
 #include <array>
 #include <gtest/gtest.h>
 #include <string>
@@ -12,6 +14,105 @@
 namespace {
 using birch::app::MenuLayout;
 using birch::app::WorldSettings;
+
+TEST(Graphics, QualityTargetsAndSustainedLoad) {
+    using namespace birch::app;
+    EXPECT_FLOAT_EQ(target_hz(59.94F, 0), 59.94F);
+    EXPECT_FLOAT_EQ(target_hz(240, 120), 120);
+    EXPECT_FLOAT_EQ(target_hz(0, 0), 60);
+    EXPECT_FLOAT_EQ(target_hz(144, 0), 144);
+    EXPECT_EQ(recommended_lighting(false, 10000, 50e6F), 2U);
+    EXPECT_EQ(recommended_lighting(true, 8000, 100e6F), 4U);
+    EXPECT_EQ(recommended_lighting(true, 8000, 500e6F), 0U);
+    const auto low = scattering_cost(lightingPresets[2].values, 1920, 1080);
+    const auto high = scattering_cost(lightingPresets[4].values, 1920, 1080);
+    EXPECT_EQ(low.bytes, 0U);
+    EXPECT_EQ(high.samples, 960 * 540 * 24);
+    EXPECT_EQ(high.views, 7U);
+    EXPECT_EQ(scattering_cost(lightingPresets[3].values, 287, 193).samples, 72 * 49 * 12);
+    WorldSettings maximum;
+    maximum.choose_lighting(5);
+    EXPECT_EQ(maximum.lighting_index(), 5);
+    EXPECT_EQ(scaleFor[maximum.graphics[sceneScale]], 400U);
+    EXPECT_EQ(tileFor[maximum.graphics[localDetail]], 1024U);
+    EXPECT_EQ(stepsFor[maximum.graphics[airSteps]], 64U);
+    AdaptiveScattering adaptive;
+    for (int n = 0; n < 20; ++n)
+        adaptive.sample(n % 2 ? 17.F : 15.F, 16.F, 2);
+    EXPECT_EQ(adaptive.reduction, 0U);
+    for (int n = 0; n < 6; ++n)
+        adaptive.sample(20.F, 16.F, 2);
+    EXPECT_EQ(adaptive.reduction, 2U);
+    for (int n = 0; n < 5; ++n)
+        adaptive.sample(10.F, 16.F, 2);
+    EXPECT_EQ(adaptive.reduction, 1U);
+    adaptive.sample(0, 16, 2);
+    EXPECT_EQ(adaptive.reduction, 0U);
+}
+
+TEST(Graphics, BudgetReservesWholeCubeAndRejectsInvalidInputs) {
+    using namespace birch;
+    CameraView camera{{}, {0, 0, 1}};
+    camera.spotlight = SpotLight{{{0, 0, 1}, 8, {1, 1, 1}}, {0, 1, 0}, .6F, .8F};
+    camera.movingLight = PointLight{{0, 1, 1}, 4, {0, 0, 1}};
+    const auto plan = [&](unsigned views) {
+        scattering::Plan result;
+        result.prepare(camera, {12, 2, views}, 1.F);
+        return result;
+    };
+    EXPECT_EQ(plan(6).views, 1U);
+    EXPECT_EQ(plan(7).views, 7U);
+    camera.spotlight->outerCos = -1.F;
+    EXPECT_EQ(plan(5).views, 0U);
+    EXPECT_EQ(plan(13).views, 12U);
+    camera.movingLight->radius = -1;
+    EXPECT_EQ(plan(13).views, 6U);
+    GraphicsProfile p;
+    p.air.divisor = 0;
+    EXPECT_FALSE(is_valid_graphics_profile(p));
+    p.air = {32, 2, 14};
+    EXPECT_FALSE(is_valid_graphics_profile(p));
+}
+
+TEST(Graphics, FixtureBudgetUsesContributionAndReplacesVisibilityApproximation) {
+    using namespace birch;
+    CameraView camera{{}, {0, 0, 1}};
+    auto &lamps = camera.lighting.emplace().lights;
+    for (int i = 0; i < 6; ++i)
+        lamps[i] = {{0, 0, float(9 - i)}, 5, {1, 1, 1}, true, .06F};
+    scattering::Plan plan;
+    plan.prepare(camera, {12, 2, 6}, 1.F);
+    EXPECT_EQ(plan.views, 6U);
+    EXPECT_FLOAT_EQ(plan.fixture_gain(lamps[5]), 1.F);
+    EXPECT_FLOAT_EQ(plan.fixture_gain(lamps[0]), .06F);
+    plan.prepare(camera, {12, 2, 0}, 1.F);
+    EXPECT_FLOAT_EQ(plan.fixture_gain(lamps[5]), .06F);
+}
+
+TEST(Graphics, RepeatedDrawAndViewIsolation) {
+    using namespace birch;
+    LightHistory view{};
+    std::array<PointLight, 1> out{};
+    const PointLight light{{}, 3, {1, 1, 1}};
+    LightSelection first(view, .35F);
+    first.offer(3, 1, light);
+    first.offer(2, 1, light);
+    first.offer(2, 1, light);
+    ASSERT_EQ(first.publish(view, out), 1U);
+    EXPECT_EQ(view.slots[0].id, 2U);
+    LightSelection again(view, 0);
+    again.offer(3, 1.1F, light);
+    again.offer(2, 1, light);
+    again.publish(view, out);
+    EXPECT_EQ(view.slots[0].id, 2U);
+    EXPECT_FLOAT_EQ(out[0].color.x, .35F);
+    LightHistory other{};
+    LightSelection separate(other, 1.F);
+    separate.offer(3, 1.1F, light);
+    separate.offer(2, 1, light);
+    separate.publish(other, out);
+    EXPECT_EQ(other.slots[0].id, 3U);
+}
 
 TEST(WorldMenu, GroupedPauseLeavesTheOriginalWorldMenuAloneAndCoversAllSettings) {
     using namespace birch::app;

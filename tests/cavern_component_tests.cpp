@@ -1,4 +1,5 @@
 #include "../app/preferences.hpp"
+#include "../app/graphics_runtime.hpp"
 #include "../app/world_gamepad.hpp"
 #include "../games/dangerous_cavern/character_save.hpp"
 #include "../games/dangerous_cavern/class_equipment_input.hpp"
@@ -29,6 +30,63 @@ struct DisposableDatabase {
         std::filesystem::remove(path, error);
     }
 };
+
+TEST(ReleasePreferences, HardwareChoiceAndCustomGraphicsSurviveRestart) {
+    DisposableDatabase database{test_file("graphics")};
+    {
+        PreferencesStore store(database.path);
+        ASSERT_TRUE(store.needs_lighting_defaults());
+        store.initialize_lighting(4);
+        EXPECT_EQ(store.current.settings.lighting_index(), 4);
+        const auto before = store.current;
+        store.current.settings.graphics[airSteps] = 0;
+        store.current.settings.graphics[adaptiveAir] = 1;
+        store.persist_changes(before);
+    }
+    PreferencesStore again(database.path);
+    EXPECT_FALSE(again.needs_lighting_defaults());
+    again.initialize_lighting(2);
+    EXPECT_EQ(again.current.settings.lighting_index(), -1);
+    EXPECT_EQ(again.current.settings.graphics[airSteps], 0U);
+    EXPECT_EQ(again.current.settings.graphics[adaptiveAir], 1U);
+    EXPECT_TRUE(again.current.settings.enhancedLighting);
+    EXPECT_EQ(again.current.settings.contactLevel, 1U);
+}
+
+TEST(ReleasePreferences, PartialLegacyLightingKeepsTheAuthoredAtmosphere) {
+    DisposableDatabase database{test_file("legacy-lighting")};
+    {
+        PreferencesStore store(database.path);
+        const auto before = store.current;
+        store.current.settings.enhancedLighting = true;
+        store.persist_changes(before);
+    }
+    PreferencesStore again(database.path);
+    ASSERT_FALSE(again.needs_lighting_defaults());
+    again.initialize_lighting(1);
+    auto &s = again.current.settings;
+    EXPECT_TRUE(s.enhancedLighting);
+    EXPECT_EQ(s.graphics[airStrength], 0U);
+    CameraView view{{}, {0, 0, 1}};
+    view.graphics.shadows = .24F;
+    view.graphics.lightWarmth = -.15F;
+    s.choose_lighting(4);
+    AdvisorSnapshot sample;
+    sample.reduction = 2;
+    apply_graphics(view, s, sample);
+    const auto clear = view.graphics.air.density;
+    EXPECT_FLOAT_EQ(view.graphics.shadows, .24F);
+    EXPECT_FLOAT_EQ(view.graphics.lightWarmth, -.15F);
+    EXPECT_EQ(view.graphics.air.steps, 24U);
+    s.graphics[adaptiveAir] = 1;
+    apply_graphics(view, s, sample, 1.F);
+    EXPECT_EQ(view.graphics.air.steps, 12U);
+    EXPECT_FLOAT_EQ(view.graphics.air.density, 2.F * clear);
+    EXPECT_EQ(s.graphics[airSteps], 3U);
+    s.graphics[airStrength] = 0;
+    apply_graphics(view, s, sample);
+    EXPECT_EQ(view.graphics.air.steps, 0U);
+}
 
 TEST(ReleasePreferences, CavernControlsSaveRebindingAndCancelConflicts) {
     DisposableDatabase database{test_file("cavern-keys")};

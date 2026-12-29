@@ -104,6 +104,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     sound.step(solo, true);
     using Request = PauseMenu::Request;
     auto &menu = controls.menu;
+    stock::GraphicsRuntime graphics(renderer, prefs);
     std::unique_ptr<Arena> standaloneArena;
     std::unique_ptr<Game> standaloneGame;
     std::filesystem::path classPath;
@@ -171,6 +172,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         apply_view_settings(inRange ? *rangeGame : solo, sound, prefs.current);
     };
 #endif
+    CombatLighting combatLighting;
     birch::DrawList scene, translucent, ui, foreground;
     using Clock = std::chrono::steady_clock;
     auto previous = Clock::now();
@@ -182,6 +184,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         previous = now;
         averaged = std::lerp(averaged, elapsed, .06);
         const bool wasSelecting = controls.paused();
+        const auto advisor = graphics.update(renderer, prefs.current.settings, !wasSelecting);
+        menu.set_advisor(advisor);
         Game *activeGame = inRange && rangeGame ? rangeGame.get() : &solo;
         if (menu.inStandalone)
             activeGame = standaloneGame.get();
@@ -639,10 +643,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         } else {
             casters = draw_game(game, camera, scene, translucent, ui, foreground, renderer.width(),
                                 renderer.height(), menu.page == Screen::deploy || prompts.calling,
-                                prompts);
+                                prompts, &combatLighting);
         }
-        if (!spawning && !lab.overrides_profile())
+        if (!spawning && !lab.overrides_profile() && !pilot.targeting &&
+            !(pilot.chassis == Chassis::goliath && (pilot.thermalTicks || pilot.nightVision))) {
             apply_lighting(camera, game, prefs.current.settings);
+            stock::apply_graphics(camera, prefs.current.settings, advisor, camera.precipitation);
+        }
         if (game.campaign_shot()) {
             ui.clear_geometry();
             foreground.vertices.clear();
@@ -704,7 +711,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         }
         const auto fps = static_cast<float>(1. / std::max(averaged, .001));
         lab.draw(ui, static_cast<float>(renderer.width()), static_cast<float>(renderer.height()),
-                 fps, renderer.graphics_status());
+                 fps, renderer.graphics_status(), advisor.timing.gpuMs);
         present(renderer, game, camera, scene, translucent, ui, foreground, false, casters);
         if (const int cap = stock::WorldSettings::targets[prefs.current.settings.target]) {
             const double rest =

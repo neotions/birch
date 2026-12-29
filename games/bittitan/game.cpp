@@ -242,7 +242,7 @@ constexpr std::array<Frame, deploymentCount> frames{{
      48,
      96,
      2,
-     {{{"Twin Flak", ray, gold, 6, 40, 8, WeaponId::flak},
+     {{{"Twin Flak", ray, gold, 6, 36, 8, WeaponId::flak},
        {"Hydra", seeker, ember, 240, 220, 6, WeaponId::hydra},
        {"Air Search Radar", scan, ice, 1080, 0, ViperKit::radar},
        {"Jammer", jammer, violet, 900, 0, ViperKit::jammer}}},

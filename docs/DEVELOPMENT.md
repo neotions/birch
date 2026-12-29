@@ -118,9 +118,13 @@ defaults. **F9** saves the trial and **F10** loads it from the game's SDL
 preferences directory, `graphics-v1.txt`. Nothing loads automatically. F12 hides
 the panel and leaves the trial active for this session.
 
+**V** toggles a 16-step scattering trial and enables sun shadows when needed.
+The same file accepts v1 and v2 trials and writes v3 with scattering, render scale and shadow detail.
 The panel shows requested values and the previous frame's active values.
 Unavailable effects show N/A. Memory counts optional textures only. FPS and
-F6 CPU phases cannot measure GPU execution time.
+F6 CPU phases cannot measure GPU execution time. The Windows GPU readout is
+a sampled process 3D average. See [graphics verification](GRAPHICS_0_8_1.md)
+for the benchmark and the limitations of this counter.
 
 ### Working on Birch Demo (legacy only)
 

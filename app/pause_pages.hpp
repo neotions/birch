@@ -17,6 +17,10 @@ inline constexpr int walkingBobRow = controlsRow + 1;
 inline constexpr int windowModeRow = walkingBobRow + 1;
 inline constexpr int streamRow = windowModeRow + 1;
 inline constexpr int lightingRow = streamRow + 1, contactRow = lightingRow + 1;
+inline constexpr int detailRow = contactRow + 1, advancedRow = detailRow + 1,
+                     advisorRow = advancedRow + 1;
+inline constexpr int graphicsBackRow = advisorRow + 1, firstGraphic = graphicsBackRow + 1;
+inline constexpr int graphicEnd = firstGraphic + controlCount;
 inline constexpr int leaveRow = 20, resetRow = 21;
 inline constexpr std::array<std::string_view, 6> pauseCategories{
     "Display", "Graphics", "Audio", "Controls", "Interface & motion", "World & diagnostics"};
@@ -29,6 +33,11 @@ struct PausePages {
     bool enabled{}, online{}, allowClock{true};
     bool settings{}, inPage{}, offerWindowMode{}, offerStreaming{};
     int home{}, rail{}, page{};
+    int graphicsSection{};
+    void graphics_page(int section) {
+        graphicsSection = section;
+        selected[1] = 0;
+    }
     std::array<int, pauseCategories.size()> selected{};
     // A game can offer its own lighting preset alongside the standard view.
     std::string_view lightingPreset{}, contactLabel{};
@@ -36,7 +45,15 @@ struct PausePages {
     [[nodiscard]] std::span<const int> items(int group) const {
         static constexpr std::array display{2, 3, 5, windowModeRow};
         static constexpr std::array graphics{antialiasingRow, 4, 8, streamRow};
-        static constexpr std::array lighting{antialiasingRow, 4, 8, lightingRow, contactRow, streamRow};
+        static constexpr std::array lighting{antialiasingRow, 4,         8,        lightingRow,
+                                             contactRow,      detailRow, streamRow};
+        static constexpr std::array detail{firstGraphic,     firstGraphic + 1, firstGraphic + 2,
+                                           firstGraphic + 3, advancedRow,      advisorRow,
+                                           firstGraphic + int(sceneScale), graphicsBackRow};
+        static constexpr std::array advanced{firstGraphic + 4, firstGraphic + 5, firstGraphic + 6,
+                                             firstGraphic + 7, firstGraphic + 8, advisorRow,
+                                             firstGraphic + int(localDetail), graphicsBackRow};
+        static constexpr std::array advisor{graphicsBackRow};
         static constexpr std::array audio{10, 11, 12, 13};
         static constexpr std::array controls{controlsRow, mouseSensitivityRow, stickSensitivityRow, 14, cavernHandednessRow};
         static constexpr std::array interfaceRows{walkingBobRow, heldDetailsRow, 1, showCoordinatesRow, showGameTimeRow};
@@ -44,8 +61,15 @@ struct PausePages {
         switch (group) {
         case 0: return std::span{display}.first(offerWindowMode ? 4U : 3U);
         case 1:
-            if (!lightingPreset.empty())
-                return std::span{lighting}.first(offerStreaming ? 6U : 5U);
+            if (!lightingPreset.empty()) {
+                if (graphicsSection == 1)
+                    return detail;
+                if (graphicsSection == 2)
+                    return advanced;
+                if (graphicsSection == 3)
+                    return advisor;
+                return std::span{lighting}.first(offerStreaming ? 7U : 6U);
+            }
             return std::span{graphics}.first(offerStreaming ? 4U : 3U);
         case 2: return audio;
         case 3: return controls;
@@ -58,14 +82,16 @@ struct PausePages {
         // Retain the normal width for the option column and its dropdowns.
         // The whole sheet, including the rail, scales as a unit.
         const auto scale = std::min(1.2F, (width - 24.F) / (MenuLayout::panelWidth + railWidth));
-        MenuLayout body{MenuLayout::panelWidth * scale + 24.F, height, back + 1, step};
+        const auto rows = std::max(back + 1, int(items(page).size()));
+        MenuLayout body{MenuLayout::panelWidth * scale + 24.F, height, rows, step * (back + 1) / rows};
         body.x = (width - body.width() + railWidth * body.scale) * .5F;
         return body;
     }
     [[nodiscard]] int rail_hit(const MenuLayout &body, float x, float y) const {
         if (!settings || x < body.x - (railWidth - 12.F) * body.scale || x >= body.x - 12.F * body.scale)
             return -1;
-        return body.hit(body.left(), y);
+        const int index = body.hit(body.left(), y);
+        return index <= back ? index : -1;
     }
     [[nodiscard]] int row_of(int action) const {
         const auto rows = items(page);
@@ -78,6 +104,10 @@ struct PausePages {
         if (rail != back) page = rail;
     }
     bool reveal(int action) {
+        if (graphicsSection &&
+            (action == 4 || action == 8 || action == antialiasingRow || action == lightingRow ||
+             action == contactRow || action == streamRow))
+            graphics_page(0);
         for (int i = 0; i < back; ++i) {
             const auto rows = items(i);
             const auto found = std::ranges::find(rows, action);
@@ -97,6 +127,8 @@ struct PausePages {
         else selected[page] = next(selected[page], static_cast<int>(items(page).size()));
     }
     void close_page() {
+        if (graphicsSection)
+            graphics_page(0);
         settings = inPage = false;
         rail = page;
     }

@@ -90,7 +90,7 @@ constexpr int stand_health(Chassis c) {
 }
 struct ViperKit {
     static constexpr float range = 450.F, radar = 600.F, jammer = 320.F;
-    static constexpr float flakSpeed = 60.F, flakDamage = 80.F, fragmentRange = 17.F;
+    static constexpr float flakSpeed = 60.F, flakDamage = 72.F, fragmentRange = 17.F;
     static constexpr int jamTicks = 240, waveTicks = 60;
     static constexpr int swarmSize = 8, swarmTicks = 15 * 60;
     static constexpr float patrolRadius = 84.F, gunRange = 165.F;

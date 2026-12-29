@@ -128,24 +128,25 @@ check the sizes and offsets copied into those slots. For scene draws, vertex
 slot 0 holds `FrameUniforms`. The lighting variant also uses fragment slot 0
 for `SceneFragmentUniforms`. [`bind_atlas`](../engine/src/render.cpp#L1092)
 binds font coverage, voxel tiles and, for the shadow variant, a comparison
-sampler for the sun map. When changing an input, check the C++ layout, the
+sampler for the sun map. Vulkan also binds the local shadow atlas at slot 3. When changing an input, check the C++ layout, the
 shader resource counts and both the GLSL and Metal declarations together.
 
-## Why there are three depth textures
+## Depth textures and shadow views
 
 A depth texture records which surface is closest from a particular viewpoint.
 Check the projection, clear value and comparison together when investigating
 missing surfaces. [`drawDepth`](../engine/src/render.cpp#L1818) creates the
-two optional views before the scene pass.
+optional views before the scene pass.
 
 | View | Clear and comparison | Who reads it |
 | --- | --- | --- |
 | Main camera | 0, greater wins | Scene depth test. Reversed Z gives distant surfaces more precision in floating point. |
-| Camera for effects | 1, less wins | Contact occlusion, distance blur and outlines share one depth per pixel. |
+| Camera for effects | 1, less wins | Contact occlusion, scattering, distance blur and outlines share one depth per pixel. |
 | Orthographic sun | 1, less wins | [`directVisibility`](../engine/shaders/scene.frag#L73) compares the receiver with nine nearby shadow samples. |
+| Local light atlas on Vulkan | 1, less wins | Up to 13 perspective views share one depth atlas. Surface and air visibility use the same projection and comparison. |
 
 The main attachment can be multisampled and is discarded after the scene.
-The other two maps use [a depth-only fragment shader](../engine/shaders/graphics_depth.frag)
+The optional maps use [a depth-only fragment shader](../engine/shaders/graphics_depth.frag)
 that discards translucent and emissive world fragments. A caster behind the
 camera can still shadow a visible wall, so the sun pass uses its own frustum
 and the game's explicit caster ranges for dynamic geometry.
@@ -167,7 +168,19 @@ depth target or shader disables the depth effects for that frame.
 `highResolutionShadows` requests 2048² instead of 1024² for the same 64 m
 sun projection. Snapping and receiver bias follow the allocated texel size.
 If the larger allocation fails, the renderer attempts the standard map and
-reports the actual selection through `graphics_status()`.
+reports the actual selection through `graphics_status()`. The optional
+`sunMapOverride` requests 4096² over 96 m or 8192² over 128 m. On these
+maps, 25 surface comparisons replace the original nine. A supersampled
+scene resolves to the drawable before post-processing and UI. At 400% the
+two linear reductions cover all sixteen source pixels per display pixel.
+
+On Vulkan, [scattering](../engine/shaders/scattering.frag) integrates light
+along the camera ray after contact shading. It stops at scene depth or the
+requested range. A depth-only water variant includes packed surfaces and
+the host's marked prefix of the translucent stream, leaving spray and rain
+out of the depth map. The resolve rejects samples across depth discontinuities
+and preserves scene alpha. [Graphics audit and measurements](GRAPHICS_0_8_1.md)
+covers selection, presets and fallbacks.
 
 ## How terrain reaches the GPU
 
