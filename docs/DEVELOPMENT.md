@@ -58,7 +58,8 @@ py -3 scripts/build.py --scope bt
 The target builds the host and prepares `bittitan-foundry-assets` beside the
 client. Keep them together. Choose **Battles → Play vs AI** for a local match.
 Go is optional for local play. If CMake finds Go, it also builds the account
-helper, which requires Go 1.24 or newer. See [Bit Titans checks](../games/bittitan/README.md#local-build-and-checks).
+helper. Use Go 1.27.5 on Windows to match CI. Go 1.24.13 fails the Discord
+named-pipe deadline test. See [Bit Titans checks](../games/bittitan/README.md#local-build-and-checks).
 For the server on Ubuntu, see [Linux Bit Titans host](#linux-bit-titans-host).
 
 A push to `main` that changes BT or shared inputs builds a [Bit Titans candidate](../.github/workflows/bittitan-main.yml).
