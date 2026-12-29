@@ -160,14 +160,23 @@ int run_client_child(std::uint16_t port, std::uint64_t inviteToken, int peerInde
     if (!stale || stale->detail != "stale_control_generation")
         return 40;
 
-    // 3. Fire remaining AR shots until the test arena defender is defeated!
-    for (std::uint64_t shot = 0; shot < 12; ++shot) {
+    // Host ticks can lag wall time on a busy runner. A cooldown rejection
+    // spends no ammo, but the next request still needs a fresh ID.
+    const auto fireDeadline = Clock::now() + std::chrono::seconds(5);
+    std::uint64_t request = 10;
+    int committed = 0;
+    while (committed < 12 && Clock::now() < fireDeadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(35));
-        if (!client.send_command({static_cast<std::uint16_t>(PilotCommand::fire_ar), CommandRequestId{10 + shot}, gen,
+        if (!client.send_command({static_cast<std::uint16_t>(PilotCommand::fire_ar), CommandRequestId{request++}, gen,
                                   visit, encode_pilot_fire(aimAtDef)}))
             return 41;
         const auto r = wait_receipt(client);
         if (!r) return 42;
+        if (r->status == CommandStatus::rejected_actor_ineligible && r->detail == "weapon_not_ready")
+            continue;
+        if (r->status != CommandStatus::committed || r->replayed)
+            return 44;
+        ++committed;
         if (r->detail == "defender_defeated")
             return 0;
     }
