@@ -16,7 +16,7 @@ const Prompts &Controls::prompts(Chassis chassis) {
     labels.pad = true;
     labels.details = menu.bindings.prompts.details;
     labels.bob = menu.bindings.prompts.bob;
-    labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y", "LS"};
+    labels.picks = {"RB", "Up", "Right", "Down", "Left", "RS", "LB", "Y", "LS", "X"};
     labels.slots = {"RB",    "Up",    "Right", "Down",  "Left",  "RS",    "RS x2", "RS x3",
                     "RS x4", "RS x5", "RS x6", "RS x7", "RS x8", "RS x9", "RS x10"};
     labels.deploy = "Back";
@@ -58,7 +58,7 @@ void Controls::physical(Key code, bool down, Game &game, Sound &sound) {
     // The deployment picker is a menu with fixed numbered choices.
     const bool matchKey = game.basin() && (code == SDL_SCANCODE_T || code == SDL_SCANCODE_L);
     if (!matchKey &&
-        (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_9))
+        (menu.page != Screen::deploy || code < SDL_SCANCODE_1 || code > SDL_SCANCODE_0))
         code = menu.bindings.translate(code);
     if (code != SDL_SCANCODE_UNKNOWN)
         key(code, down, game, sound);
@@ -103,7 +103,7 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
         code = SDL_SCANCODE_SPACE;
         break;
     case SDL_GAMEPAD_BUTTON_WEST:
-        code = SDL_SCANCODE_R;
+        code = selecting ? SDL_SCANCODE_0 : SDL_SCANCODE_R;
         break;
     case SDL_GAMEPAD_BUTTON_EAST:
         // Holding descend must not activate boom or change orbit.
@@ -275,7 +275,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
                  game.player().armor <= 0))
                 return;
             menu.titanPoints = state.meter;
-            menu.cancelTitan = game.match().ground_only() ? 6 : int(TitanClass::vehicles.size());
+            menu.cancelTitan = game.match().ground_only() ? TitanClass::walkers : int(TitanClass::vehicles.size());
             if (code == SDL_SCANCODE_L)
                 menu.edit_loadout(game.match());
             else {
@@ -308,7 +308,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
         clear();
     } else if (menu.page == Screen::deploy) {
-        if (code == SDL_SCANCODE_8 || code == SDL_SCANCODE_9 ||
+        if (code == SDL_SCANCODE_8 || code == SDL_SCANCODE_9 || code == SDL_SCANCODE_0 ||
             (code >= SDL_SCANCODE_1 &&
              code <= (game.open_airspace() ? SDL_SCANCODE_7 : SDL_SCANCODE_5))) {
             if (game.basin())
@@ -721,7 +721,7 @@ void events(Controls &controls, Game &game, Sound &sound, birch::Renderer &rende
                     event.button.button == SDL_BUTTON_LEFT) {
                     const auto pixel =
                         stock::drawable_pointer(renderer, event.button.x, event.button.y);
-                    int hit = PauseMenu::card_hit(renderer, pixel, 9);
+                    int hit = PauseMenu::card_hit(renderer, pixel, deploymentCount);
                     if (hit >= 0)
                         controls.key(SDL_Scancode(SDL_SCANCODE_1 + int(deploymentOrder[hit])), true,
                                      game, sound);

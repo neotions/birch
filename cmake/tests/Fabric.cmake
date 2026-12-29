@@ -1,0 +1,20 @@
+# Keep the original package contract, alongside the engine's small schema fixture.
+add_executable(content_tests tests/content_tests.cpp)
+target_link_libraries(content_tests PRIVATE birch_content)
+add_test(NAME fabric_content COMMAND content_tests "${CMAKE_SOURCE_DIR}/games/fabric")
+add_executable(course_tests tests/course_tests.cpp)
+target_link_libraries(course_tests PRIVATE birch_content birch_physics)
+target_compile_definitions(course_tests PRIVATE BIRCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME course COMMAND course_tests)
+if(BIRCH_GPU_TESTS)
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/fabric-captures")
+  foreach(camera 1 2 3)
+    add_test(NAME fabric_camera_${camera} COMMAND fabric --game "${CMAKE_SOURCE_DIR}/games/fabric"
+      --smoke --frames 3 --camera ${camera}
+      --capture "${CMAKE_BINARY_DIR}/fabric-captures/camera-${camera}.bmp")
+    set_tests_properties(fabric_camera_${camera} PROPERTIES LABELS gpu)
+  endforeach()
+endif()
+add_test(NAME cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/tests/cli_tests.py" $<TARGET_FILE:fabric> "${CMAKE_SOURCE_DIR}/games/fabric")
+add_test(NAME validate_fabric COMMAND fabric --validate --game "${CMAKE_CURRENT_SOURCE_DIR}/games/fabric" --json)
+add_test(NAME headless_fabric COMMAND fabric --headless --ticks 600 --game "${CMAKE_CURRENT_SOURCE_DIR}/games/fabric")

@@ -1,4 +1,5 @@
 #pragma once
+#include "assault.hpp"
 #include "eden.hpp"
 #include "fissure.hpp"
 #include "heavenfall.hpp"
@@ -142,10 +143,13 @@ class Arena {
     static constexpr birch::Vec3 olympus_spawn() noexcept {
         return {0, 1110.12F, 0};
     }
+    static float assault_east(float z) {
+        return 305 + 120 * std::clamp((z - 551) / 64, 0.F, 1.F);
+    }
     bool inside(birch::Vec3 p, float margin) const {
         if (assault())
             return p.z > -1255 + margin && p.z < 1005 - margin && p.x > -85 + margin &&
-                   p.x < 305 + 120 * std::clamp((p.z-551)/64,0.F,1.F) - margin;
+                   p.x < assault_east(p.z) - margin;
         if (olympus())
             return std::max(std::abs(p.x), std::abs(p.z)) < olympusExtent - margin;
         if (fissure())
@@ -174,6 +178,10 @@ class Arena {
     }
     const birch::DrawList &geometry(bool training = false) const noexcept {
         return training ? training_ : geometry_;
+    }
+
+    std::span<const assault::TankSite> crossing_tanks() const {
+        return crossingTanks_;
     }
 
     static birch::Vec3 player_spawn() noexcept {
@@ -205,6 +213,7 @@ class Arena {
     std::vector<Section> sections_;
     std::vector<Footprint> footprints_;
     std::vector<Lamp> lamps_;
+    std::vector<assault::TankSite> crossingTanks_;
     bool basin_{};
     struct Navigation;
     birch::PhysicsWorld physics_;

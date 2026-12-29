@@ -881,7 +881,8 @@ const Player *Game::bot_target(int id, Vec3 eye) {
         if (e.armor <= 0 || p.friendly(e) || (grunt && e.chassis != Chassis::pilot) ||
             (ship && Match::parked(e.actor)))
             return false;
-        const bool scanned = p.scanTicks && lengthSquared(e.feet - p.feet) <= 250.F * 250.F;
+        const bool scanned = p.chassis == Chassis::lynx && p.scanTicks &&
+                             lengthSquared(e.feet - p.feet) <= 250.F * 250.F;
         if (e.cloakTicks && !p.thermalTicks && !scanned && !reveal_time(id, e.actor))
             return false;
         const auto delta = raised(e.feet, frame(e.chassis).height * .56F) - eye;
@@ -979,7 +980,8 @@ std::optional<Vec3> bot_strike(const Game &game, const Player &p, Vec3 eye, cons
         if (e.armor <= 0 || e.critical || p.friendly(e) || is_aircraft(e.chassis))
             continue;
         const auto delta = raised(e.feet, frame(e.chassis).height * .56F) - eye;
-        const bool scanned = p.scanTicks && lengthSquared(e.feet - p.feet) <= 250.F * 250.F;
+        const bool scanned = p.chassis == Chassis::lynx && p.scanTicks &&
+                             lengthSquared(e.feet - p.feet) <= 250.F * 250.F;
         if (!scanned &&
             (e.cloakTicks || lengthSquared(delta) > 135.F * 135.F ||
              !in_ground_view(look(p.yaw), delta) || game.smoke_obscures(eye, delta) ||
@@ -1129,8 +1131,11 @@ std::optional<Vec3> Game::bot_deployment(int id, Input &in, bool canOrder) {
     if (canOrder && !match_.pilot_only() && seat.can_call() && !seat.rejected) {
         constexpr auto options = TitanClass::botChoices;
         const int group = (id - 1) / 2;
-        squad_.at(id).deployment = match_.ground_only() ? int(TitanClass::vehicles[group % 6])
-                                                        : int(options[group % options.size()]);
+        auto choice = match_.ground_only() ? TitanClass::vehicles[group % TitanClass::walkers]
+                                           : options[group % options.size()];
+        if (choice == Chassis::viper && match_.ground_only() && !assault_)
+            choice = Chassis::medium;
+        squad_.at(id).deployment = int(choice);
     }
     return {};
 }
@@ -1584,7 +1589,9 @@ Input Game::bot_input(int id) {
         i.jump = !grunt && !defending && !(flanking && flag == 3) && lengthSquared(way) > 0 &&
                  lengthSquared(p.velocity) < 1 && (tick_ + id) % 36 == 0;
     }
-    if (!foot)
+    if (p.chassis == Chassis::viper)
+        viper_aim(i, p);
+    else if (!foot)
         bot_kit(*this, i, p, enemy, holding, underFire);
     else if (!grunt && !seat.human && !boarding)
         bot_hero(i, p, enemy, underFire);

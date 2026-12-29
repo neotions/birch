@@ -78,9 +78,10 @@ int main(int argc, char **argv) {
             argc == 3 && (option == "--domination-views" || option == "--domination-views-small" ||
                           option == "--domination-views-hd");
         const bool bakeMaps = argc == 3 && option == "--map-backdrops";
+        const bool viperViews = argc == 3 && option == "--viper-views";
         const bool cityViews =
             argc == 3 && (option == "--city-views" || option == "--lighting-views" ||
-                          option == "--lighting-diag" || domViews || bakeMaps ||
+                          option == "--lighting-diag" || domViews || bakeMaps || viperViews ||
                           option == "--street-views" || option == "--heavenfall-views" ||
                           option == "--uplink-views" || option == "--fissure-views" || option == "--eden-views" ||
                           option == "--map-profile" || option == "--olympus-views" || option == "--assault-views");
@@ -100,7 +101,7 @@ int main(int argc, char **argv) {
                    "--eden-views DIR | --city-views "
                    "DIR | --basin-check "
                    "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
-                   "--assault-check | --assault-rules | --assault-views DIR | --olympus-demo | --olympus-views DIR | --audio-check | --engine-version]\n";
+                   "--assault-check | --assault-rules | --assault-views DIR | --viper-views DIR | --olympus-demo | --olympus-views DIR | --audio-check | --engine-version]\n";
             return 2;
         }
         if ((capture || check) &&
@@ -123,14 +124,14 @@ int main(int argc, char **argv) {
         auto size = prefs.current.settings.window;
         birch::Renderer renderer("Bit Titans", assets,
                                  option == "--domination-views-small"  ? 800
-                                 : option == "--domination-views-hd"   ? 1280
+                                 : option == "--domination-views-hd" || viperViews ? 1280
                                  : (overhead || cityViews)             ? 1920
                                  : small                               ? 800
                                  : sweep                               ? 768
                                  : (courseFilm || basinFilm) ? 960
                                                                        : size.width,
                                  option == "--domination-views-small"  ? 600
-                                 : option == "--domination-views-hd"   ? 720
+                                 : option == "--domination-views-hd" || viperViews ? 720
                                  : overhead                            ? 1920
                                  : cityViews                           ? 1080
                                  : small                               ? (menus ? 550 : 600)
@@ -139,6 +140,10 @@ int main(int argc, char **argv) {
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+        if (viperViews) {
+            capture_viper(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if(cityViews && option=="--assault-views"){
             capture_assault(renderer,birch::path_from_utf8(argv[2]));
             return 0;

@@ -37,10 +37,13 @@ using birch::Color;
 using birch::Vec3;
 class Arena;
 inline constexpr int sectorCount = 3;
-enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx, ares, ion };
+enum class Chassis { light, medium, heavy, aircraft, pilot, goliath, lynx, ares, ion, viper };
 inline constexpr std::array deploymentOrder{Chassis::light,    Chassis::lynx,    Chassis::medium,
-                                            Chassis::ion,      Chassis::heavy,   Chassis::ares,
+                                            Chassis::ion,      Chassis::viper,   Chassis::heavy,
+                                            Chassis::ares,
                                             Chassis::aircraft, Chassis::goliath, Chassis::pilot};
+inline constexpr int deploymentCount = int(deploymentOrder.size());
+static_assert(deploymentOrder.back() == Chassis::pilot && deploymentCount == int(Chassis::viper) + 1);
 namespace campus {
 inline constexpr Vec3 arrival{0, .12F, 46}, pad{29, .12F, 6}, exhibit{10, .65F, 33};
 enum class Lane { none, fixed, traverse, heavy };
@@ -63,7 +66,8 @@ struct Bay {
         return {x, 0, chassis == Chassis::light ? 14.F : 19.F};
     }
 };
-inline constexpr std::array<Bay, 8> bays{{{Chassis::light, 17},
+inline constexpr std::array<Bay, deploymentCount - 1> bays{{{Chassis::light, 17},
+                                          {Chassis::viper, 26},
                                           {Chassis::lynx, 35},
                                           {Chassis::medium, 44},
                                           {Chassis::ion, 53},
@@ -73,15 +77,24 @@ inline constexpr std::array<Bay, 8> bays{{{Chassis::light, 17},
                                           {Chassis::goliath, 107}}};
 } // namespace campus
 constexpr int weight_class(Chassis c) {
-    for (int i = 0; i < 8; ++i)
-        if (deploymentOrder[i] == c)
-            return i / 2;
-    return 4;
+    if (c == Chassis::light || c == Chassis::lynx)
+        return 0;
+    if (c == Chassis::medium || c == Chassis::ion || c == Chassis::viper)
+        return 1;
+    if (c == Chassis::heavy || c == Chassis::ares)
+        return 2;
+    return c == Chassis::pilot ? 4 : 3;
 }
 constexpr int stand_health(Chassis c) {
     return weight_class(c) < 3 ? 400 + 100 * weight_class(c) : 0;
 }
-inline constexpr int deploymentCount = static_cast<int>(Chassis::ion) + 1;
+struct ViperKit {
+    static constexpr float range = 450.F, radar = 600.F, jammer = 320.F;
+    static constexpr float flakSpeed = 60.F, flakDamage = 80.F, fragmentRange = 17.F;
+    static constexpr int jamTicks = 240, waveTicks = 60;
+    static constexpr int swarmSize = 8, swarmTicks = 15 * 60;
+    static constexpr float patrolRadius = 84.F, gunRange = 165.F;
+};
 inline constexpr float titanRecoilScale = .30F;
 static_assert(deploymentCount <= 16); // Four chassis bits on the wire.
 constexpr bool is_aircraft(Chassis c) {
@@ -152,6 +165,8 @@ enum class ShotKind {
     smoke,
     pilotEmp,
     sticky,
+    jammer,
+    interceptor,
     count
 };
 enum class WeaponId : std::uint8_t {
@@ -212,6 +227,9 @@ enum class WeaponId : std::uint8_t {
     f303b,
     sticky,
     magnum,
+    flak,
+    hydra,
+    skyfall,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -731,6 +749,7 @@ struct Projectile {
     std::optional<FieldEffect> pendingField{};
     int droneTeam{-1};
     Vec3 stickyOffset{}; // Relative to the generation-checked target on the host.
+    int interceptorSlot{};
 };
 // One kill event, independent of the retired actor. All views replay its
 // animation from the same age, chassis and seed.
@@ -747,10 +766,16 @@ struct TitanDeath {
 };
 // Cosmetic tags never determine damage, flight or hit confirmation.
 enum class Trail { standard, pilot, vector, orion, sledge, longbow, charged, beam, targeting };
-enum class Contact { standard, debris, sparks, fracture, spall, shieldBreak, empPulse };
+enum class Contact {
+    standard, debris, sparks, fracture, spall, shieldBreak, empPulse, jamWave, jamHit, flakBurst
+};
 struct Burst {
     static constexpr int impactTicks = 22, breakTicks = 36;
     static constexpr int lifetime(Contact type) {
+        if (type == Contact::jamWave)
+            return ViperKit::waveTicks;
+        if (type == Contact::jamHit)
+            return 12;
         return type == Contact::shieldBreak ? breakTicks : impactTicks;
     }
     Vec3 position;
@@ -758,6 +783,7 @@ struct Burst {
     float radius;
     int life, duration;
     Contact contact{};
+    float scale = 1.F; // Local scenery can enlarge the standard explosion independently of weapons.
 };
 struct Tracer {
     static constexpr int beamTicks = 8;
@@ -1044,6 +1070,7 @@ class Game {
     friend void check_fissure();
     friend void capture_fissure(birch::Renderer &, const std::filesystem::path &);
     friend void capture_olympus(birch::Renderer &, const std::filesystem::path &);
+    friend void capture_assault(birch::Renderer &, const std::filesystem::path &);
     friend void check_heavenfall();
     friend void capture_heavenfall(birch::Renderer &, const std::filesystem::path &);
     friend void check_uplink();
@@ -1058,6 +1085,7 @@ class Game {
     friend void capture_map_backdrops(birch::Renderer &, const std::filesystem::path &);
     friend void capture_lighting(birch::Renderer &, const std::filesystem::path &);
     friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
+    friend void capture_viper(birch::Renderer &, const std::filesystem::path &);
     DominationMatch match_;
     Hero rangeHero_{};
     std::array<PilotAbility, DominationMatch::seats + 1> abilities_{};
@@ -1134,6 +1162,9 @@ class Game {
     void assault_spawn(int id,Chassis type);
     void assault_devices();
     void assault_battery();
+    void damage_tanks(birch::EntityHandle direct, float damage, Vec3 point, float radius = 0,
+                      float radial = 0);
+    void resolve_tanks();
     Input assault_bot(int id);
     bool assault_hit(birch::EntityHandle id,float damage);
 
@@ -1160,6 +1191,13 @@ class Game {
     void shield_lance(const Weapon &weapon);
     void emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle direct);
     void launch_salvo();
+    bool launch_hydra();
+    void launch_skyfall();
+    void advance_interceptor(Projectile &drone);
+    template <class Visit> void air_contacts(const Player &p, Visit visit, bool guided = true) const;
+    void jam_airspace();
+    bool air_burst(Vec3 point, const Weapon &weapon, birch::EntityHandle direct);
+    void viper_aim(Input &in, const Player &p) const;
     void critical_input(SquadMember &slot);
     void tick_abilities(Player &p);
     int fieldReservations_{};
@@ -1179,6 +1217,12 @@ class Game {
     };
     std::array<AirPresence, DominationMatch::seats + Drone::combatCount> airPresence_{};
     void count_air();
+    int air_objective(const Drone &d) const;
+    Vec3 air_center(int index) const;
+    Vec3 fighter_center(const Drone &d) const;
+    Vec3 air_patrol_point(Vec3 goal) const;
+    void assign_flights();
+    std::array<Vec3, DominationMatch::flagCount> patrolCenters_{};
     void steer_fighter(Drone &d);
     void steer_harpoon(Drone &d);
     void retire_drone(Drone &d);
@@ -1211,6 +1255,7 @@ class Game {
     bool transport_route(Transport &t);
     void step_transports();
     void hit_transport(Transport &t, float amount, bool emp = false);
+    void damage_transport(Transport &t, float amount, int actor);
     std::vector<Drone> drones_;
     // Host-only. A flock shares one target life and one firing cadence,
     // independent of how many scouts survive or return on a carrier.
@@ -1223,6 +1268,9 @@ class Game {
     std::array<LocustHunt, Drone::swarms> hunts_{};
     void update_locusts();
     AirRelay relay_{};
+    Drone::Roster drone_roster() const {
+        return assault_ ? Drone::assault : team_match() ? Drone::standard : Drone::neutral;
+    }
     void populate_drones();
     void update_drones();
     void damage(Drone &d, float amount);
@@ -1280,7 +1328,8 @@ class Game {
     void repair_player(float amount);
     void splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct = {},
                 unsigned region = 0, Vec3 incoming = {});
-    void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard);
+    void burst(Vec3 point, Color color, float radius, Contact contact = Contact::standard,
+               float scale = 1.F);
     void reload();
     bool ride_lift();
     void sync_olympus_hoists(bool rising);
@@ -1297,7 +1346,7 @@ class Game {
     [[nodiscard]] birch::PointHit trace(Vec3 from, Vec3 to, bool targetPlayer = false,
                                         float radius = 0.F, birch::EntityHandle shooter = {},
                                         std::span<const birch::EntityHandle> pierced = {},
-                                        float infantryPadding = 0.F) const;
+                                        float infantryPadding = 0.F, float airFuse = 0.F) const;
     void award(int points, AwardSource source);
     float hit_player(SquadMember &slot, float amount, ShotKind kind, bool direct = true,
                      unsigned region = 0, Vec3 incoming = {}, WeaponId weapon = WeaponId::none);

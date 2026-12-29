@@ -17,7 +17,8 @@ void check_drones(Game &host) {
         host.update_drones();
         for (const auto &d : air)
             check(birch::finite(d.position) && d.position.y <= d.ceiling() &&
-                      length(d.velocity) <= (d.hornet() ? 14.01F : d.harpoon() ? 36.01F : 10.01F) &&
+                      length(d.velocity) <=
+                          (d.hornet() ? 16.F : d.harpoon() ? air_rules::harpoonDive : 10.F) + .01F &&
                       d.health <= d.max_health() && (d.health > 0) == host.entities_.alive(d.id),
                   "drone speed, ceiling, health or registry lifetime");
     };
@@ -51,7 +52,7 @@ void check_drones(Game &host) {
     check(std::ranges::any_of(host.projectiles_,
                               [&](const auto &shot) { return shot.source == scout.id; }),
           "Hornet ignored Dart at fighter ceiling");
-    check(std::abs(length(scout.steering) - 14.F) < .01F &&
+    check(std::abs(length(scout.steering) - 16.F) < .01F &&
               length(scout.steering) < frame(Chassis::aircraft).speed,
           "Hornet pursuit should fall behind a cruising Dart");
     member.deployment = static_cast<int>(Chassis::goliath);
@@ -177,8 +178,19 @@ void check_drones(Game &host) {
     host.steer_harpoon(harpoon);
     check(!harpoon.diving, "neutral Harpoon attacked parked Titan");
     p.parked = false;
+    place(harpoon, p.feet + Vec3{0, 230, 0});
+    host.steer_harpoon(harpoon);
+    check(!harpoon.diving, "Harpoon acquired beyond its search radius");
+    place(harpoon, p.feet + Vec3{0, 215, 0});
     host.steer_harpoon(harpoon);
     check(harpoon.diving && harpoon.diveTarget == member.entity, "neutral Harpoon missed walker");
+    host.tick_ += air_rules::harpoonWarning - 1;
+    host.steer_harpoon(harpoon);
+    check(length(harpoon.steering) > 10.F && harpoon.steering.y == 0.F,
+          "Harpoon stopped moving or descended during warning");
+    ++host.tick_;
+    host.steer_harpoon(harpoon);
+    check(harpoon.steering.y < -54.F, "Harpoon did not commit after the warning");
     const auto oldLife = harpoon.id;
     const auto hp = p.armor;
     host.exchange(member);
@@ -191,6 +203,30 @@ void check_drones(Game &host) {
     check(harpoon.id != oldLife && harpoon.health == harpoon.max_health() &&
               !harpoon.diving && !harpoon.diveTarget.generation && harpoon.attackTicks,
           "respawned Harpoon carried an old attack into the new life");
+
+    // Keep a scout near the outer scan limit on the open north-south road.
+    // Holding it there also tests that the pulse survives the entire trip.
+    member.deployment = static_cast<int>(Chassis::pilot);
+    host.add_member(1);
+    // Earlier hits deliberately scattered this flock and started its cooldown.
+    host.hunts_ = {};
+    locust.scatterTicks = 0;
+    for (auto &d : air)
+        if (d.locust() && d.health > 0 && d.slot != locust.slot)
+            place(d, {-500, 32, -500});
+    place(locust, p.feet + Vec3{0, 40, 50});
+    host.tick_ += 6 - host.tick_ % 6;
+    const auto health = p.armor;
+    for (int i = 0; i <= 60; ++i) {
+        host.update_locusts();
+        ++host.tick_;
+    }
+    check(p.markedTicks && host.projectiles_.size() == 1 &&
+              host.projectiles_.front().source == locust.id,
+          "Locust failed to engage near 65 m");
+    for (int i = 0; i < 60 && !host.projectiles_.empty(); ++i)
+        host.update_projectiles();
+    check(p.armor < health, "Locust pulse expired before reaching a distant target");
     host.remove_member(1);
     host.entities_.drainFacts(host.facts_);
 }

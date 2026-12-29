@@ -27,47 +27,33 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   birch_target_options(birch_cavern_campaign_client)
 endif()
 
-if(WIN32 OR BIRCH_DEDICATED_SERVER)
-  # Go ships one service and is optional for Windows source builds.
-  find_program(BIRCH_GO_EXECUTABLE go HINTS "C:/Program Files/Go/bin")
-  if(BIRCH_DEDICATED_SERVER AND NOT BIRCH_GO_EXECUTABLE)
-    message(FATAL_ERROR "The dedicated server requires Go 1.24 or later")
+if((WIN32 OR BIRCH_DEDICATED_SERVER) AND BIRCH_GO_EXECUTABLE)
+  set(account_exe "${CMAKE_CURRENT_BINARY_DIR}")
+  if(CMAKE_CONFIGURATION_TYPES)
+    string(APPEND account_exe "/$<CONFIG>")
   endif()
-  if(BIRCH_GO_EXECUTABLE)
-    set(account_dir "${CMAKE_CURRENT_SOURCE_DIR}/services/dcaccounts")
-    set(account_exe "${CMAKE_CURRENT_BINARY_DIR}")
-    if(CMAKE_CONFIGURATION_TYPES)
-      string(APPEND account_exe "/$<CONFIG>")
-    endif()
-    string(APPEND account_exe "/dangerous_cavern_accounts${CMAKE_EXECUTABLE_SUFFIX}")
-    file(GLOB account_sources CONFIGURE_DEPENDS "${account_dir}/*.go")
-    # Both helpers import the internal service packages. Avoid globbing vendor
-    # into the Cavern build, which doesn't use the Bit Titans SQLite driver.
-    file(GLOB_RECURSE account_internal CONFIGURE_DEPENDS "${account_dir}/internal/*.go")
-    list(APPEND account_sources ${account_internal})
-    list(FILTER account_sources EXCLUDE REGEX "_test[.]go$")
-    add_custom_command(OUTPUT "${account_exe}"
-      COMMAND ${CMAKE_COMMAND} -E env "CGO_ENABLED=0" "GOWORK=off" "GOPROXY=off" "GOTOOLCHAIN=local"
-        "GOCACHE=${CMAKE_CURRENT_BINARY_DIR}/../go-cache"
-        "${BIRCH_GO_EXECUTABLE}" build -trimpath -buildvcs=false
-        "-ldflags=-X main.gameVersion=${BIRCH_CAVERN_VERSION}" -o "${account_exe}" .
-      WORKING_DIRECTORY "${account_dir}"
-      DEPENDS ${account_sources} "${account_dir}/go.mod" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
-      COMMENT "Building Dangerous Cavern's session account service" VERBATIM)
-    if(BIRCH_DEDICATED_SERVER)
-      # Single-config Ninja puts the executable in the build root. Use a
-      # different phony name so it cannot collide with the file output.
-      add_custom_target(birch_dedicated_accounts DEPENDS "${account_exe}")
-      set(account_component DangerousCavernHost)
-      add_dependencies(dangerous_cavern_host birch_dedicated_accounts)
-    else()
-      add_custom_target(dangerous_cavern_accounts DEPENDS "${account_exe}")
-      set(account_component DangerousCavern)
-    endif()
-    install(PROGRAMS "${account_exe}" DESTINATION . COMPONENT ${account_component} EXCLUDE_FROM_ALL)
-    install(FILES "${account_dir}/GO-LICENSE.txt" DESTINATION third_party/go
-      COMPONENT ${account_component} EXCLUDE_FROM_ALL)
+  string(APPEND account_exe "/dangerous_cavern_accounts${CMAKE_EXECUTABLE_SUFFIX}")
+  add_custom_command(OUTPUT "${account_exe}"
+    COMMAND ${CMAKE_COMMAND} -E env "CGO_ENABLED=0" "GOWORK=off" "GOPROXY=off" "GOTOOLCHAIN=local"
+      "GOCACHE=${CMAKE_CURRENT_BINARY_DIR}/../go-cache"
+      "${BIRCH_GO_EXECUTABLE}" build -trimpath -buildvcs=false
+      "-ldflags=-X main.gameVersion=${BIRCH_CAVERN_VERSION}" -o "${account_exe}" .
+    WORKING_DIRECTORY "${account_dir}"
+    DEPENDS ${account_sources} "${account_dir}/go.mod" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
+    COMMENT "Building Dangerous Cavern's session account service" VERBATIM)
+  if(BIRCH_DEDICATED_SERVER)
+    # Single-config Ninja puts the executable in the build root. Use a
+    # different phony name so it cannot collide with the file output.
+    add_custom_target(birch_dedicated_accounts DEPENDS "${account_exe}")
+    set(account_component DangerousCavernHost)
+    add_dependencies(dangerous_cavern_host birch_dedicated_accounts)
+  else()
+    add_custom_target(dangerous_cavern_accounts DEPENDS "${account_exe}")
+    set(account_component DangerousCavern)
   endif()
+  install(PROGRAMS "${account_exe}" DESTINATION . COMPONENT ${account_component} EXCLUDE_FROM_ALL)
+  install(FILES "${account_dir}/GO-LICENSE.txt" DESTINATION third_party/go
+    COMPONENT ${account_component} EXCLUDE_FROM_ALL)
 endif()
 
 function(birch_cavern_packs)

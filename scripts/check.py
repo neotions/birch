@@ -10,7 +10,9 @@ import platform
 import subprocess
 import sys
 
-from devtools import ROOT, PRESETS, tool, run, default_preset, configuration, executable, build_manifest
+from devtools import (ROOT, PRESETS, SCOPES, build_commands, configuration,
+                      default_preset, run, tool, verify_selection)
+
 FORMAT_VERSION = "20.1.8"
 
 
@@ -40,11 +42,13 @@ def format_sources(fix: bool) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scope", choices=SCOPES, default="engine",
+                        help="Build and test this desktop component only (default: engine)")
     parser.add_argument("--preset", choices=PRESETS, default=default_preset())
     parser.add_argument("--format-only", action="store_true", help="Only check C/C++ formatting and Python syntax")
     parser.add_argument("--fix-format", action="store_true", help="Rewrite owned C/C++ source formatting before checking")
-    parser.add_argument("--skip-format", action="store_true", help="Explicitly omit the C/C++ formatting gate")
-    parser.add_argument("--gpu", action="store_true", help="Run GPU regression and three camera captures (Linux offscreen; Windows/macOS need a display)")
+    parser.add_argument("--skip-format", action="store_true", help="Compatibility option. Formatting is already separate from scoped checks.")
+    parser.add_argument("--gpu", action="store_true", help="Include the selected component’s graphics tests")
     parser.add_argument("--software", action="store_true", help="Use the rootless Lavapipe driver for --gpu")
     args = parser.parse_args()
     if args.skip_format and (args.format_only or args.fix_format):
@@ -55,35 +59,26 @@ def main() -> int:
         parser.error("--format-only cannot be combined with --gpu")
     if args.software and platform.system() != "Linux":
         parser.error("--software is Linux-only")
-    for path in sorted([*(ROOT / "scripts").glob("*.py"), *(ROOT / "tests").glob("*.py")]):
-        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    run([sys.executable, str(ROOT / "tests/tooling_tests.py")])
-    if not args.skip_format:
+    if args.gpu and args.scope == "bt" and platform.system() != "Windows":
+        parser.error("BT graphics tests require Windows")
+    if args.format_only or args.fix_format:
+        for path in sorted([*(ROOT / "scripts").glob("*.py"), *(ROOT / "tests").glob("*.py")]):
+            ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         format_sources(args.fix_format)
     if args.format_only:
         print("PASS: formatting and Python syntax")
         return 0
+
+    # One canonical tree per preset. Always reset scope and graphics so a prior
+    # package, GPU run or BUILD_TESTING=OFF cannot silently change this check.
     cmake, ctest = tool("cmake"), tool("ctest")
-    run([cmake, "--preset", args.preset])
-    run([cmake, "--build", "--preset", args.preset])
-    build = ROOT / "build" / args.preset
-    config = configuration(args.preset)
-    run([ctest, "--test-dir", str(build), "-C", config, "--output-on-failure", "--no-tests=error"])
-    if args.gpu:
-        artifacts = ROOT / "artifacts"
-        artifacts.mkdir(exist_ok=True)
-        metadata = build_manifest(build, config)
-        render_tests = metadata.get("renderTests")
-        if not render_tests or not Path(render_tests).is_file():
-            raise RuntimeError("GPU regression binary missing; configure with BUILD_TESTING=ON")
-        run([render_tests, str(ROOT / "engine/shaders"), str(artifacts / "renderer") ], software=args.software, offscreen=platform.system() == "Linux")
-        for camera in (1, 2, 3):
-            run([
-                str(executable(build, config)), "--game", str(ROOT / "games/fabric"),
-                "--smoke", "--frames", "3", "--camera", str(camera),
-                "--capture", str(artifacts / f"smoke-camera-{camera}.bmp"),
-            ], software=args.software, offscreen=platform.system() == "Linux")
-    print("PASS: requested gates (GPU smoke does not certify movement feel or course completion)")
+    for command in build_commands(cmake, args.preset, args.scope, testing=True, gpu=args.gpu):
+        run(command)
+    verify_selection(args.preset, args.scope, testing=True, gpu=args.gpu)
+    run([ctest, "--test-dir", str(ROOT / "build" / args.preset),
+         "-C", configuration(args.preset), "--output-on-failure", "--no-tests=error"],
+        software=args.software, offscreen=args.gpu and platform.system() == "Linux")
+    print(f"PASS: {args.scope} ({args.preset}, GPU checks {'on' if args.gpu else 'off'})")
     return 0
 
 

@@ -1,5 +1,7 @@
 # Birch: project summary and direction
 
+> See [build scopes](BUILD_SCOPES.md) before choosing an executable or running checks. Bit Titans and Dangerous Cavern are independent active games. The demo worlds, Fabric and older prototypes below are historical examples. Legacy checks require an explicit request.
+
 **Birch is an engine for building living voxel worlds.** The goal is to make
 worlds people want to explore, while making it possible for a game developer to
 add a working item, animal, objective or vehicle without changing the engine.

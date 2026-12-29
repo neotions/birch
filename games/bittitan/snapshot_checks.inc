@@ -431,4 +431,24 @@ void BasinHost::check_snapshot(Arena &arena) {
         v.player().ion.vortexDamage != 480.F || v.player().coreTicks != IonKit::coreDuration ||
         v.deaths().front().chassis != Chassis::ion)
         throw std::runtime_error("Ion 4-bit chassis or energy kit failed to round-trip");
+
+    auto &viper = g.squad_.at(1);
+    viper.player = Player{};
+    viper.player.chassis = Chassis::viper;
+    viper.player.armor = frame(Chassis::viper).armor;
+    viper.player.shields.charge = frame(Chassis::viper).shield;
+    viper.player.ammo = frame(Chassis::viper).magazine;
+    g.projectiles_.clear();
+    g.bursts_.clear();
+    g.exchange(viper);
+    g.launch_skyfall();
+    g.fire(3);
+    g.exchange(viper);
+    client.apply(host.snapshot(owner));
+    const auto pulse = std::ranges::find(v.bursts(), Contact::jamWave, &Burst::contact);
+    if (v.player().coreTicks != ViperKit::swarmTicks ||
+        std::ranges::count(v.projectiles(), ShotKind::interceptor, &Projectile::effect) != ViperKit::swarmSize ||
+        pulse == v.bursts().end() || pulse->radius != ViperKit::jammer ||
+        pulse->life != ViperKit::waveTicks)
+        throw std::runtime_error("Viper swarm or jammer did not reach its owner");
 }

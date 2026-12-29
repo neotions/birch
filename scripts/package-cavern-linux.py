@@ -55,6 +55,9 @@ def main():
         parser.error("Package the dedicated server on Linux x86-64.")
     root = pathlib.Path(__file__).resolve().parents[1]
     build = args.build.resolve()
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+    if not {"BIRCH_SCOPE:STRING=dc", "BIRCH_SCOPE:STRING=active"}.intersection(cache):
+        raise RuntimeError("Configure the dedicated build with -DBIRCH_SCOPE=dc before packaging.")
     release_root = args.out.resolve()
     release_root.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="cavern-install-") as temp:

@@ -1,6 +1,6 @@
 #include "birch/path.hpp"
 #include "birch/save_slot.hpp"
-#include "../games/dangerous_cavern/character_save.hpp"
+#include "save_slot_fixture.hpp"
 
 #include <gtest/gtest.h>
 #include <sqlite3.h>
@@ -11,22 +11,6 @@
 
 namespace {
 using namespace birch;
-
-class SaveSlotTest : public testing::Test {
-  protected:
-    void SetUp() override {
-        const auto ticks = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-        base = std::filesystem::temp_directory_path() / ("birch-save-tests-" + std::to_string(ticks));
-        ASSERT_TRUE(std::filesystem::create_directory(base));
-    }
-    void TearDown() override {
-        if (!base.empty()) {
-            std::error_code ec;
-            std::filesystem::remove_all(base, ec);
-        }
-    }
-    std::filesystem::path base;
-};
 
 TEST_F(SaveSlotTest, MissingReadDoesNotCreateAFileAndPayloadSurvivesReopening) {
     const auto path = base / "profile" / "character.sqlite3";
@@ -70,32 +54,11 @@ TEST_F(SaveSlotTest, FailedDatabaseWriteRetainsThePreviousRecord) {
     EXPECT_EQ(SaveSlot{path}.read(1).snapshot, before.snapshot);
 }
 
-TEST_F(SaveSlotTest, CorruptFileAndInvalidCharacterPayloadAreNotOverwritten) {
+TEST_F(SaveSlotTest, CorruptFileIsNotOverwritten) {
     const auto badFile = base / "broken.sqlite3";
     { std::ofstream raw{badFile}; raw << "non-database bytes\n"; }
     const SaveSlot broken{badFile};
     ASSERT_EQ(broken.read(1).status, SaveSlotStatus::corrupt);
     EXPECT_EQ(broken.replace(broken.read(1), {1, "15"}), SaveSlotStatus::corrupt);
-    const auto validFile = base / "invalid_character.sqlite3";
-    const SaveSlot slot{validFile};
-    ASSERT_EQ(slot.replace(slot.read(1), {1, "nan"}), SaveSlotStatus::ok);
-    dangerous_cavern::CharacterSave invalid{validFile};
-    EXPECT_EQ(invalid.status(), SaveSlotStatus::corrupt);
-    EXPECT_EQ(invalid.save(83.F), SaveSlotStatus::corrupt);
-    EXPECT_EQ(slot.read(1).snapshot, (SaveSnapshot{1, "nan"}));
-}
-
-TEST_F(SaveSlotTest, NewAndReopenedCharacterProvideTheCorrectAttributeRange) {
-    const auto path = base / "character.sqlite3";
-    {
-        dangerous_cavern::CharacterSave fresh{path};
-        EXPECT_EQ(fresh.status(), SaveSlotStatus::missing);
-        EXPECT_EQ(fresh.experience().initial, 0.F);
-        ASSERT_EQ(fresh.save(83.125F), SaveSlotStatus::ok);
-    }
-    dangerous_cavern::CharacterSave reopened{path};
-    EXPECT_EQ(reopened.status(), SaveSlotStatus::ok);
-    EXPECT_EQ(reopened.experience().initial, 83.125F);
-    EXPECT_EQ(reopened.save(-10.F), SaveSlotStatus::corrupt);
 }
 } // namespace

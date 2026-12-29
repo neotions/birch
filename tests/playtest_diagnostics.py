@@ -13,9 +13,10 @@ def run(exe, root, *args):
 
 
 with tempfile.TemporaryDirectory() as root:
-    fixture, game, demo = sys.argv[1:]
+    fixture, *apps = sys.argv[1:]
+    assert apps and len(apps) % 2 == 0
     directory = Path(root) / "Birch" / "Diagnostics"
-    for exe, product in [(game, "dangerous-cavern"), (demo, "birch")]:
+    for product, exe in zip(apps[::2], apps[1::2]):
         pending = directory / product / "pending.txt"
         assert run(exe, root, "--version").returncode == 0 and not pending.exists()
         assert run(exe, root, "--unknown-private-argument").returncode == 1
@@ -32,4 +33,3 @@ with tempfile.TemporaryDirectory() as root:
     assert "exception=e0110022\n" in text and "focus=station\n" in text
     assert run(fixture, root, "normal").returncode == 0
     assert pending.read_text() == text
-

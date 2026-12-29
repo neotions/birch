@@ -46,7 +46,8 @@ constexpr std::array<Color, deploymentCount> paint{{{.24F, .32F, .32F, 1},
                                                     iron,
                                                     {.33F, .27F, .43F, 1},
                                                     {.51F, .18F, .115F, 1},
-                                                    {.56F, .60F, .64F, 1}}};
+                                                    {.56F, .60F, .64F, 1},
+                                                    {.12F, .31F, .28F, 1}}};
 constexpr std::array<Color, deploymentCount> signal{{{.44F, .96F, .86F, 1},
                                                      {1.F, .74F, .37F, 1},
                                                      {.99F, .58F, .46F, 1},
@@ -55,9 +56,10 @@ constexpr std::array<Color, deploymentCount> signal{{{.44F, .96F, .86F, 1},
                                                      {1, .71F, .29F, 1},
                                                      {.76F, .55F, 1, 1},
                                                      {1.F, .68F, .14F, 1},
-                                                     {.20F, .68F, 1.F, 1}}};
+                                                     {.20F, .68F, 1.F, 1},
+                                                     {.76F, 1.F, .24F, 1}}};
 constexpr std::array<std::string_view, deploymentCount> weight{
-    "Light", "Medium", "Heavy", "Flight", "Infantry", "Flight", "Light", "Heavy", "Medium"};
+    "Light", "Medium", "Heavy", "Flight", "Infantry", "Flight", "Light", "Heavy", "Medium", "Medium"};
 
 std::size_t index(Chassis c) {
     return static_cast<std::size_t>(c);
@@ -162,6 +164,41 @@ void vector_body(DrawList &d, float recoil, float pitch, bool twin, bool leftBar
         brick(d, {x, 2.24F, -.71F + kick}, {.24F, .21F, 1.53F}, iron);
         brick(d, {x, 2.39F, -.65F + kick}, {.15F, .07F, .93F}, bone);
         pitch_parts(d, i, {x, 2.24F, 0}, pitch);
+    }
+}
+void viper_body(DrawList &d, float recoil, float pitch, bool left, bool scanning, int tick) {
+    const auto hull = paint[index(Chassis::viper)], lime = signal[index(Chassis::viper)];
+    brick(d, {0, 1.74F, 0}, {1.22F, .40F, .96F}, iron);
+    brick(d, {0, 2.2F, .07F}, {1.25F, .84F, 1.13F}, hull);
+    strut(d, {0, 2.19F, -.62F}, {0, 2.74F, -.32F}, .84F, .51F, steel);
+    brick(d, {0, 2.39F, -.86F}, {.73F, .11F, .08F}, rubber);
+    brick(d, {0, 2.39F, -.91F}, {.62F, .054F, .03F}, lime, true);
+    // A rotating slotted array sits clear of the elevated gun cradles.
+    brick(d, {0, 3.30F, .14F}, {.22F, .32F, .24F}, iron);
+    const auto radar = d.vertices.size();
+    brick(d, {}, {1.40F, .30F, .14F}, steel);
+    for (int i = -4; i <= 4; ++i)
+        brick(d, {.13F * i, 0, -.081F}, {.085F, .24F, .04F}, scanning ? lime : iron);
+    transform(d, radar, {0, 3.48F, .14F}, scanning ? .08F * tick : .23F, {1, 1, 1});
+    for (float s : {-1.F, 1.F}) {
+        const float x = s * .94F;
+        brick(d, {s * .72F, 2.29F, .04F}, {.53F, .51F, .57F}, iron);
+        brick(d, {s * .94F, 2.68F, .47F}, {.42F, .64F, .56F}, steel);
+        brick(d, {s * 1.14F, 3.04F, .25F}, {.72F, .69F, .92F}, hull);
+        brick(d, {s * 1.14F, 3.04F, -.22F}, {.62F, .59F, .07F}, iron);
+        for (float a : {-.13F, .13F})
+            for (float b : {-.13F, .13F}) {
+                brick(d, {s * 1.14F + a, 3.04F + b, -.27F}, {.21F, .21F, .055F}, rubber);
+                brick(d, {s * 1.14F + a, 3.04F + b, -.302F}, {.10F, .10F, .044F}, bone);
+            }
+        const auto start = d.vertices.size();
+        const float kick = left == (s > 0) ? recoil : 0.F;
+        brick(d, {x, 2.24F, -.37F}, {.41F, .43F, .98F}, hull);
+        brick(d, {x, 2.24F, -.77F}, {.43F, .45F, .09F}, lime);
+        brick(d, {x, 2.24F, -1.28F + kick}, {.19F, .19F, 1.13F}, steel);
+        for (float z : {-.95F, -1.11F, -1.27F, -1.74F})
+            brick(d, {x, 2.24F, z + kick}, {.27F, .26F, .11F}, iron);
+        pitch_parts(d, start, {x, 2.24F, 0}, pitch);
     }
 }
 void orion_body(DrawList &d, float recoil, float pitch) {
@@ -310,7 +347,9 @@ void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, 
     const float scale = frame(c).height / 3.33F;
     const float lean = pose.lean * std::max(0.F, std::cos(turretYaw));
     pitch -= lean;
-    if (c == Chassis::ares)
+    if (c == Chassis::viper)
+        viper_body(d, recoil, pitch, leftBarrel, pilot && pilot->scanTicks, tick);
+    else if (c == Chassis::ares)
         ares_body(d, pitch, pilot, tick);
     else if (c == Chassis::ion)
         ion_body(d, recoil, pitch, pilot, tick);
@@ -339,7 +378,7 @@ void mech(DrawList &d, Chassis c, Vec3 feet, float yaw, const WalkerPose &pose, 
         strut(d, elbow, fist, .37F, .35F, steel);
         brick(d, fist, {.49F, .48F, .54F}, paint[index(c)]);
         brick(d, fist - Vec3{0, 0, .25F}, {.45F, .32F, .10F}, iron);
-    } else if (c != Chassis::heavy && (c != Chassis::light || defender)) {
+    } else if (c != Chassis::heavy && c != Chassis::viper && (c != Chassis::light || defender)) {
         const float armX = c == Chassis::light ? .72F : .95F, lag = pose.shift / scale;
         const Vec3 shoulder{armX, 2.42F, .01F}, elbow{armX + .17F, 1.98F, .16F + lag * 1.9F},
             hand{armX + .09F, 1.68F, -.19F + lag * 2.5F};
@@ -782,6 +821,30 @@ void grenade_model(DrawList &d, Vec3 center, int ordnance, bool lit) {
 
 void projectile(DrawList &d, DrawList &alpha, const birch::CameraView &camera,
                 const Projectile &shot) {
+    if (shot.effect == ShotKind::interceptor) {
+        const Vec3 at = shot.position;
+        const Vec3 forward = normalized(shot.velocity);
+        const auto wing = normalized(cross(forward, std::abs(forward.y) < .98F
+                                                       ? Vec3{0, 1, 0} : Vec3{0, 0, 1}));
+        const auto up = cross(wing, forward);
+        const auto hull = paint[index(Chassis::viper)];
+        const auto aft = at - forward * .72F;
+        strut(d, aft, at + forward * .84F, .53F, .34F, hull);
+        strut(d, at + forward * .58F, at + forward * 1.04F, .24F, .21F, iron);
+        strut(d, at + forward * .31F + up * .19F, at + up * .19F, .32F, .08F, shot.color, true);
+        for (float s : {-1.F, 1.F}) {
+            const auto tip = aft + wing * (s * 1.25F);
+            strut(d, at + forward * .38F, tip, .42F, .14F, steel);
+            strut(d, tip, tip + forward * .64F + up * .28F, .16F, .12F, hull);
+            strut(d, tip, tip + forward * .25F, .18F, .14F, shot.color, true);
+            const auto port = aft + wing * (s * .46F);
+            strut(d, port, port + forward * .92F, .27F, .24F, iron);
+            strut(d, port, port - forward * .44F, .12F, .12F, paper, true);
+            strut(alpha, port, port - forward * 2.2F, .09F, .08F, {.29F, 1.F, .6F, .54F}, true);
+        }
+        shot_glow(d, alpha, camera, aft, shot.color, .35F, .007F);
+        return;
+    }
     if (shot.effect == ShotKind::sticky) {
         const int period = shot.life > 60 ? 24 : shot.life > 24 ? 12 : 6;
         const bool lit = shot.life % period < period / 2;
@@ -1061,6 +1124,7 @@ void world_barrel(DrawList &scene, DrawList &alpha, const birch::CameraView &cam
                            : chassis == Chassis::ares  ? Vec3{1.06F, 2.2F, 2.62F}
                            : chassis == Chassis::ion   ? Vec3{.96F, 2.26F, 1.92F}
                            : chassis == Chassis::lynx  ? Vec3{.82F, 2.84F, 3.F}
+                           : chassis == Chassis::viper ? Vec3{vectorX < 0 ? -.94F : .94F, 2.24F, 1.85F}
                            : chassis == Chassis::light ? Vec3{vectorX, 2.24F, 1.475F}
                                                        : Vec3{.91F, 2.15F, 1.475F};
         port = feet +
@@ -1094,10 +1158,13 @@ WalkerKick walker_kick(const Player &p) {
     const bool lynx = p.chassis == Chassis::lynx;
     const bool heavy = p.chassis == Chassis::heavy;
     const bool light = p.chassis == Chassis::light;
+    const bool flak = p.chassis == Chassis::viper;
     const float stroke = titanRecoilScale * (p.chassis == Chassis::ares ? .034F
+                                             : flak ? .54F
                                              : p.chassis == Chassis::ion ? .16F
                                              : lynx ? .49F : heavy ? .37F : light ? .12F : .23F);
-    const float duration = lynx ? 19.F : heavy ? 13.F : light ? 5.F : p.chassis == Chassis::ion ? 7.F : 8.F;
+    const float duration = flak ? 6.F : lynx ? 19.F : heavy ? 13.F : light ? 5.F :
+                           p.chassis == Chassis::ion ? 7.F : 8.F;
     const float t = static_cast<float>(age) / duration;
     if (t >= 1.F)
         return {};
@@ -1225,7 +1292,7 @@ void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) 
                                           {.13F, .64F, .75F}}};
     const float remaining = static_cast<float>(burst.life) / static_cast<float>(burst.duration);
     const float t = 1.F - remaining;
-    const float spread = std::min(9.7F, std::max(.28F, burst.radius * .72F));
+    const float spread = std::clamp(burst.radius * .72F, .28F, 9.7F * burst.scale);
     if (burst.radius >= 12) {
         // Throw a single broken pressure ring out along the street, with
         // darker fragments lagging behind the initial flash.
@@ -1236,10 +1303,10 @@ void eruption(DrawList &d, DrawList &translucent, Vec3 eye, const Burst &burst) 
             const Vec3 tangent{-radial.z, 0, radial.x};
             const auto edge = burst.position + radial * radius + Vec3{0, .38F, 0};
             const auto span = tangent * (radius * (.065F + .011F * (i % 4)));
-            strut(translucent, edge - span, edge + span, .36F, .26F,
+            strut(translucent, edge - span, edge + span, .36F * burst.scale, .26F * burst.scale,
                   {1.F, .84F, .57F, .78F * remaining * remaining}, true);
             if (i % 2 == 0) {
-                const float size = (.4F + 3.8F * t) * (1.F + .11F * (i % 5));
+                const float size = (.4F + 3.8F * t) * (1.F + .11F * (i % 5)) * burst.scale;
                 const auto dust = burst.position + radial * (radius * .72F) +
                                   Vec3{0, size * (.5F + .25F * (i % 3)), 0};
                 brick(translucent, dust, {size, size, size},
@@ -1526,7 +1593,7 @@ void illumination(birch::CameraView &camera, const Game &game) {
         const float remaining = static_cast<float>(b.life) / static_cast<float>(b.duration);
         const float decay = b.contact == Contact::standard ? std::pow(remaining, 1.8F)
                                                            : std::max(0.F, 4.F * remaining - 3.F);
-        const float rad = std::clamp(3.F + b.radius * 1.8F, 4.F, 16.F);
+        const float rad = std::clamp(3.F + b.radius * 1.8F, 4.F, 16.F * b.scale);
         const auto toEye = camera.eye - b.position;
         const float strength = decay * rad * rad / (25.F + birch::lengthSquared(toEye));
         const auto c = blend(b.color, {1.F, .85F, .58F, 1}, .28F);
@@ -2980,7 +3047,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     } else {
         const bool rail = chassis == Chassis::lynx;
         const bool heavy = chassis == Chassis::heavy;
-        const bool light = chassis == Chassis::light;
+        const bool light = chassis == Chassis::light || chassis == Chassis::viper;
         const float breadth = heavy ? .49F : light ? .30F : .38F;
         const Color body = blend(iron, paint[index(chassis)], .74F);
         const Color accent = blend(shell, paper, stroke.flash * .6F);
@@ -3015,6 +3082,12 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
         }
         const auto carriage = model.vertices.size();
         switch (chassis) {
+        case Chassis::viper:
+            part(.58F, -.41F, 2.27F, {.17F, .17F, 1.18F}, steel, .023F);
+            for (float z : {1.94F, 2.08F, 2.22F, 2.69F, 2.80F})
+                part(.58F, -.41F, z, {.24F, .24F, .07F}, iron, .026F);
+            part(.58F, -.41F, 2.59F, {.21F, .21F, .06F}, accent);
+            break;
         case Chassis::ares:
             for (int i = 0; i < 6; ++i) {
                 const float angle = rotor_angle(&p, game.tick()) + i * 1.047198F;
@@ -3083,6 +3156,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             break;
         }
         const float tip = chassis == Chassis::ares ? 2.88F :
+                          chassis == Chassis::viper ? 2.86F :
                           chassis == Chassis::ion  ? 2.88F :
                           rail ? 4.04F : heavy ? 2.64F : chassis == Chassis::light ? 2.68F : 2.5F;
         const float y = rail ? -.39F : heavy ? -.36F : chassis == Chassis::light ? -.34F : -.41F;
@@ -3233,7 +3307,8 @@ void selection(DrawList &d, float w, float h, const Game &game, const Prompts &k
     const auto &p = game.player();
     const bool roam = game.mission().roam();
     const bool groundOnly = game.team_match() ? game.match().ground_only() : game.mission().olympus();
-    const int count = keys.calling ? (groundOnly ? 6 : 8) : deploymentCount;
+    const int count = keys.calling ? (groundOnly ? TitanClass::walkers : int(TitanClass::vehicles.size()))
+                                   : deploymentCount;
     const float x = 27.F, y = (h - 290.F) * .5F;
     const float card = (w - 2 * x - (count - 1) * 8.F) / count;
     d.rect(0, 0, w, h, {.035F, .05F, .057F, .78F});
@@ -4846,9 +4921,14 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         const bool friendly = game.team_match() && c.mule.team == DominationMatch::team(p.actor);
         draw_convoy(scene, translucent, c, earth ? ConvoyFaction::eef : ConvoyFaction::mra, friendly);
     }
-    for(const auto &t:game.transports())
-        draw_transport(scene,translucent,t,game.tick(),t.team==DominationMatch::team(p.actor));
     ReconOverlay scan{ui, camera, p, float(width), float(height)};
+    for (const auto &t : game.transports()) {
+        const auto first = scene.vertices.size();
+        const bool friendly = t.team == DominationMatch::team(p.actor);
+        draw_transport(scene, translucent, t, game.tick(), friendly);
+        if (!friendly && t.active() && p.chassis == Chassis::viper)
+            scan.reveal(scene, first, t.position, Chassis::pilot, nullptr, 0, 0, false, 0, true);
+    }
     const auto firstHot = scene.vertices.size();
     for (const auto &drone : game.drones()) {
         const auto range2 = lengthSquared(drone.position - camera.eye);
@@ -4856,7 +4936,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             const auto first = scene.vertices.size();
             drone_model(scene, drone, game.tick(), range2);
             if (!drone.friendly(p.actor))
-                scan.reveal(scene, first, drone.position, Chassis::pilot);
+                scan.reveal(scene, first, drone.position, Chassis::pilot, nullptr, 0, 0, false, 0, true);
         }
     }
     if (game.firing_range())
@@ -4906,7 +4986,8 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             flying_aircraft(scene, translucent, other, camera, game.tick());
         else
             mech(scene, other.chassis, other.feet, other.hullYaw, other.gait,
-                 other.chassis == Chassis::light && other.muzzleFlash ? .12F * titanRecoilScale
+                 other.chassis == Chassis::viper && other.muzzleFlash ? .54F * titanRecoilScale
+                 : other.chassis == Chassis::light && other.muzzleFlash ? .12F * titanRecoilScale
                                                                       : 0.F,
                  other.pitch, 0, game.firing_range() || (game.team_match() && hostile),
                  other.yaw - other.hullYaw, 0, other.leftBarrel, false, &other, game.tick());
@@ -5173,7 +5254,11 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             collapse(scene, translucent, game.mission(), d);
     }
     for (const auto &b : game.bursts()) {
-        if (b.contact == Contact::empPulse)
+        if (b.contact == Contact::jamWave || b.contact == Contact::jamHit)
+            jamming::pulse(translucent, b, camera);
+        else if (b.contact == Contact::flakBurst)
+            flak_burst(scene, translucent, camera.eye, b);
+        else if (b.contact == Contact::empPulse)
             emp_wave(translucent, b.position, b.radius, b.duration - b.life, b.duration, true);
         else
             eruption(scene, translucent, camera.eye, b);

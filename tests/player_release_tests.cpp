@@ -8,8 +8,6 @@
 #include "../app/world_hud.hpp"
 #include "../app/world_map.hpp"
 #include "../games/birch_demo/demo_world_play.hpp"
-#include "../games/dangerous_cavern/class_equipment_input.hpp"
-#include "../games/dangerous_cavern/controls.hpp"
 #include "birch/loot_panel.hpp"
 #include "birch/script.hpp"
 #include "birch/world_gameplay_rules.hpp"
@@ -185,106 +183,6 @@ TEST(ReleasePreferences, RoundTripsAcceptedPreferencesWithoutSavingOverrides) {
     EXPECT_FALSE(reset.current.settings.enhancedLighting);
     EXPECT_EQ(reset.current.settings.contactLevel, 2U);
     EXPECT_EQ(reset.current.settings.renderDistance, WorldSettings{}.renderDistance);
-}
-
-TEST(ReleasePreferences, CavernControlsSaveRebindingAndCancelConflicts) {
-    DisposableDatabase database{test_file("cavern-keys")};
-    {
-        PreferencesStore app(database.path);
-        const auto before = app.current;
-        dangerous_cavern::Controls controls(app.current.keyBindings);
-        controls.open_menu();
-        const auto press = [&](SDL_Scancode code, bool gamepad = false) {
-            SDL_Event event{};
-            event.type = SDL_EVENT_KEY_DOWN;
-            event.key.scancode = code;
-            controls.menu(event, app.current.keyBindings, {800,600}, {}, gamepad);
-        };
-        for (int i = 0; i < 8; ++i)
-            press(SDL_SCANCODE_DOWN);
-        press(SDL_SCANCODE_RETURN);
-        press(SDL_SCANCODE_W); // In use by Forward.
-        EXPECT_EQ(controls.key(SDL_SCANCODE_F), SDL_SCANCODE_F);
-        press(SDL_SCANCODE_ESCAPE);
-        EXPECT_TRUE(controls.menu_open());
-        EXPECT_TRUE(app.current.keyBindings.empty());
-
-        press(SDL_SCANCODE_RETURN, true);
-        press(SDL_SCANCODE_3); // The hotbar stays on the number keys.
-        press(SDL_SCANCODE_Y); // The Skills bag still needs Accept.
-        EXPECT_TRUE(app.current.keyBindings.empty());
-        press(SDL_SCANCODE_U);
-        EXPECT_EQ(controls.key(SDL_SCANCODE_F), SDL_SCANCODE_U);
-        EXPECT_EQ(controls.translate(SDL_SCANCODE_F), SDL_SCANCODE_UNKNOWN);
-        EXPECT_EQ(controls.translate(SDL_SCANCODE_U), SDL_SCANCODE_F);
-        EXPECT_EQ(gamepad_key(SDL_GAMEPAD_BUTTON_WEST, false), SDL_SCANCODE_F);
-        app.persist_changes(before);
-        ASSERT_TRUE(app.error().empty()) << app.error();
-    }
-    {
-        PreferencesStore app(database.path);
-        const auto before = app.current;
-        dangerous_cavern::Controls controls(app.current.keyBindings);
-        ASSERT_EQ(controls.key(SDL_SCANCODE_F), SDL_SCANCODE_U);
-        controls.open_menu();
-        SDL_Event event{};
-        event.type = SDL_EVENT_KEY_DOWN;
-        event.key.scancode = SDL_SCANCODE_DELETE;
-        controls.menu(event, app.current.keyBindings, {800,600}, {}, false);
-        EXPECT_EQ(controls.translate(SDL_SCANCODE_F), SDL_SCANCODE_F);
-        app.persist_changes(before);
-    }
-    PreferencesStore reset(database.path);
-    EXPECT_TRUE(reset.current.keyBindings.empty());
-}
-
-TEST(ReleasePreferences, CavernEquipmentKeepsLegacyBindingsAndCastsOnMatchingRelease) {
-    std::string bindings;
-    for (const auto key : {SDL_SCANCODE_E, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D,
-                           SDL_SCANCODE_SPACE, SDL_SCANCODE_C, SDL_SCANCODE_LSHIFT,
-                           SDL_SCANCODE_LCTRL, SDL_SCANCODE_F, SDL_SCANCODE_R,
-                           SDL_SCANCODE_B, SDL_SCANCODE_M, SDL_SCANCODE_J})
-        bindings += std::to_string(static_cast<int>(key)) + ",";
-    dangerous_cavern::Controls controls(bindings);
-    EXPECT_EQ(controls.key(SDL_SCANCODE_W), SDL_SCANCODE_E);
-    EXPECT_EQ(controls.key(SDL_SCANCODE_E), SDL_SCANCODE_U);
-    EXPECT_EQ(controls.translate(SDL_SCANCODE_U), SDL_SCANCODE_E);
-    EXPECT_EQ(controls.translate(SDL_SCANCODE_E), SDL_SCANCODE_W);
-
-    dangerous_cavern::ClassEquipmentInput input;
-    unsigned committed{};
-    const auto cast = [&] { ++committed; };
-    SDL_Event key{};
-    key.type = SDL_EVENT_KEY_DOWN;
-    key.key.scancode = controls.translate(SDL_SCANCODE_U);
-    EXPECT_TRUE(input.event(key, false, cast));
-    EXPECT_FALSE(input.aiming());
-    EXPECT_TRUE(input.event(key, true, cast));
-    EXPECT_TRUE(input.aiming());
-    key.key.repeat = true;
-    EXPECT_TRUE(input.event(key, true, cast));
-    EXPECT_EQ(committed, 0U);
-    SDL_Event pad{};
-    pad.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
-    pad.gbutton.button = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
-    EXPECT_TRUE(input.event(pad, true, cast));
-    EXPECT_EQ(committed, 0U);
-    key.type = SDL_EVENT_KEY_UP;
-    EXPECT_TRUE(input.event(key, true, cast));
-    EXPECT_EQ(committed, 1U);
-    EXPECT_FALSE(input.aiming());
-
-    pad.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-    EXPECT_TRUE(input.event(pad, true, cast));
-    EXPECT_TRUE(input.aiming());
-    SDL_Event cancel{};
-    cancel.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-    cancel.button.button = SDL_BUTTON_RIGHT;
-    EXPECT_TRUE(input.event(cancel, true, cast));
-    EXPECT_FALSE(input.aiming());
-    pad.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
-    EXPECT_TRUE(input.event(pad, true, cast));
-    EXPECT_EQ(committed, 1U);
 }
 
 TEST(ReleasePreferences, IgnoresInvalidLookRatesWithoutDiscardingOtherSettings) {

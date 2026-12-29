@@ -8,7 +8,9 @@
 #include "../app/world_settings.hpp"
 #include "../app/world_ui.hpp"
 #include "../games/birch_demo/demo_world_play.hpp"
+#ifdef BIRCH_CAVERN_RENDER
 #include "../games/dangerous_cavern/dungeon_items.hpp"
+#endif
 #include "birch/distant_terrain.hpp"
 #include "birch/path.hpp"
 #include "birch/render.hpp"
@@ -1485,6 +1487,7 @@ void voxel_texture_contract(const std::filesystem::path &shaders, const std::fil
     require(maxDelta <= 25, "dirt specks stay close to the material color");
     std::cout << "PASS: voxel PNG detail and pixel-exact fallback, " << changed << " pixels changed by more than 3 levels; max delta " << maxDelta << "\n";
 }
+#ifdef BIRCH_CAVERN_RENDER
 // Keep the in-game perspective and hand pose. Only translate and uniformly scale
 // the projected models so joints can be reviewed side by side at useful sizes.
 void held_item_contract(const std::filesystem::path &shaders, const std::filesystem::path &output,
@@ -1619,6 +1622,8 @@ void held_item_contract(const std::filesystem::path &shaders, const std::filesys
         renderer.capture(output/("slash-"+std::to_string(tick/2)+".bmp"));
     }
 }
+
+#endif
 
 void spotlight_contract(const std::filesystem::path &shaders, const std::filesystem::path &output) {
     require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE),
@@ -1770,7 +1775,7 @@ void spotlight_contract(const std::filesystem::path &shaders, const std::filesys
     equipped.inHand = equipped.owned = true;
     equipped.silhouette = HeldSilhouette::longbow;
     const auto resting = renderWeapon(equipped,"longbow.bmp");
-    constexpr auto longDraw = dangerous_cavern::dungeonWeaponVariants[2].bowDrawTicks;
+    constexpr unsigned longDraw = 72; // Exercise an extended draw independently of item balance.
     equipped.cast = HeldItemClock::Cast{longDraw,longDraw};
     const auto drawn = renderWeapon(equipped,"longbow-drawn.bmp");
     require(resting > bowRest.vertices.size() && drawn > resting && drawn > bowDrawn.vertices.size(),
@@ -1845,8 +1850,12 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (itemsOnly) {
+#ifdef BIRCH_CAVERN_RENDER
             held_item_contract(shaders, output, true);
             return 0;
+#else
+            throw std::runtime_error("Use the dc or active scope for --held-items");
+#endif
         }
         if (vistaOnly) {
             require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,"offscreen",SDL_HINT_OVERRIDE),
@@ -1861,7 +1870,6 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (lightingOnly) {
-            held_item_contract(shaders, output);
             spotlight_contract(shaders, output);
             std::cout << "PASS: spotlight orientation, cone boundary and off-state restoration\n";
             return 0;
@@ -1907,7 +1915,6 @@ int main(int argc, char **argv) {
         }
         Renderer atmosphereRenderer("Birch weather regression", shaders, 768, 480, true);
         atmosphere_contract(atmosphereRenderer, output);
-        vista_deck_contract(atmosphereRenderer, output);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "FAIL: renderer " << error.what() << '\n';

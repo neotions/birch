@@ -11,6 +11,7 @@ void sweep_run(birch::Renderer &renderer, Arena &arena, const std::filesystem::p
 void upload_arena(birch::Renderer &renderer, const Arena &arena,
                   const std::function<void(size_t)> &progress = {});
 void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &out);
+void capture_viper(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_city(birch::Renderer &renderer, const std::filesystem::path &out);
 void profile_map(birch::Renderer &renderer, std::string_view name);

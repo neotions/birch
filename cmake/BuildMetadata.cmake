@@ -14,7 +14,7 @@ endforeach()
 # This marker only exists in the development output. No symlink privilege is
 # needed on Windows, and editing YAML/Lua immediately affects the next reload.
 # Never install it: installed/relocated packages must use their own assets.
-file(GENERATE OUTPUT "$<TARGET_FILE_DIR:fabric>/birch-development-root.txt"
+file(GENERATE OUTPUT "${_birch_runtime_dir}/birch-development-root.txt"
   CONTENT "${CMAKE_SOURCE_DIR}\n")
 
 function(_birch_json_string output value)
@@ -42,8 +42,11 @@ macro(_birch_manifest_field key value)
   string(JSON _birch_manifest SET "${_birch_manifest}" "${key}" "${_json}")
 endmacro()
 _birch_manifest_field(configuration "$<CONFIG>")
-_birch_manifest_field(executable "$<TARGET_FILE:fabric>")
-_birch_manifest_field(worldExecutable "$<TARGET_FILE:world_playtest>")
+_birch_manifest_field(scope "${BIRCH_SCOPE}")
+if(TARGET fabric)
+  _birch_manifest_field(executable "$<TARGET_FILE:fabric>")
+  _birch_manifest_field(worldExecutable "$<TARGET_FILE:world_playtest>")
+endif()
 _birch_manifest_field(renderTests "${_birch_render_tests}")
 _birch_manifest_field(sourceDir "${CMAKE_SOURCE_DIR}")
 _birch_manifest_field(binaryDir "${CMAKE_BINARY_DIR}")

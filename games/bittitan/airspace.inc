@@ -248,7 +248,7 @@ void Game::update_locks(const Input &input) {
     auto &p = player_;
     const bool dart = p.chassis == Chassis::aircraft;
     const bool sparrow = p.chassis == Chassis::pilot && p.selected == 6;
-    const bool eligible = dart || p.chassis == Chassis::lynx || sparrow;
+    const bool eligible = dart || p.chassis == Chassis::lynx || p.chassis == Chassis::viper || sparrow;
     const auto clear = [&] {
         p.lockTicks = p.lockGrace = 0;
         p.lockTarget = {};
@@ -265,6 +265,8 @@ void Game::update_locks(const Input &input) {
     Vec3 point{};
     float best = .978F;
     const auto consider = [&](birch::EntityHandle id, Vec3 pos, float maxRange) {
+        if (p.chassis == Chassis::viper)
+            maxRange = ViperKit::range;
         // Hold the current selection through crossings. No silent transfer
         // of progress to an adjacent actor, or to a recycled entity ID.
         if (p.lockTarget.generation && p.lockTarget != id)

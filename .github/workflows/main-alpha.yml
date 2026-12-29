@@ -1,18 +1,18 @@
-name: Birch builds and alpha releases
+name: Legacy Birch Demo and Fabric packages
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the legacy alpha prerelease from main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # Cancel obsolete PR checks, never supersede a different main push.
-  group: birch-build-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: legacy-${{ github.sha }}
 
 jobs:
   build:
@@ -70,7 +70,7 @@ jobs:
   publish:
     name: Publish paired alpha prerelease
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'neotions/birch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

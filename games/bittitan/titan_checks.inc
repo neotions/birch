@@ -543,6 +543,8 @@ void check_titan_kits() {
             "Lynx unlocked missile, scan or cloak");
     fire(120, 2, 400);
     require(!p.cloakTicks, "Longbow did not break cloak");
+    durability(Chassis::viper, 2000, 1000);
+    fire(60, 10, 40);
     durability(Chassis::aircraft, 1500, 1000);
     p.flight.grounded = false;
     tick({.ability = {false, true, true}, .core = true, .flare = true});
@@ -688,6 +690,7 @@ void check_titan_kits() {
     checkKick(Chassis::lynx, .0186F);
     checkKick(Chassis::ares, .00072F);
     checkKick(Chassis::ion, .006F);
+    checkKick(Chassis::viper, .0081F);
     checkKick(Chassis::aircraft, .003F);
     checkKick(Chassis::goliath, .0006F);
     checkKick(Chassis::goliath, .0057F, 1);

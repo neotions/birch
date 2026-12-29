@@ -168,7 +168,7 @@ void check_heavenfall() {
         const float x = sign * (id > 12 ? 111.F : landingZ > 74 ? 98.F : 75.F);
         g.spawn_actor(id, Chassis::pilot, {x, orbital::ground(x, landingZ) + .12F, landingZ});
         slot.player.pitch = -.32F;
-        slot.deployment = int(TitanClass::vehicles[((id - 1) / 2) % 6]);
+        slot.deployment = int(TitanClass::vehicles[((id - 1) / 2) % TitanClass::walkers]);
         g.step_control(id);
         if (!seat.drop)
             std::cerr << "Rejected drop for " << id << " at " << slot.player.feet.x << ","

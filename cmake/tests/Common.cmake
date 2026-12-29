@@ -1,0 +1,13 @@
+# Small contracts shared by both games. Register once in the combined scope.
+add_executable(physics_tests tests/physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE birch_physics birch_content)
+add_test(NAME physics COMMAND physics_tests)
+set_tests_properties(physics PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+add_executable(net_package_b_tests tests/net_package_b_tests.cpp tests/net_groups_tests.cpp)
+target_link_libraries(net_package_b_tests PRIVATE birch_net GTest::gtest_main)
+birch_target_options(net_package_b_tests)
+add_test(NAME net_package_b COMMAND net_package_b_tests)
+add_executable(identity_discord_tests tests/identity_discord_tests.cpp)
+target_link_libraries(identity_discord_tests PRIVATE birch_identity GTest::gtest_main)
+birch_target_options(identity_discord_tests)
+add_test(NAME identity_discord COMMAND identity_discord_tests)

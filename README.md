@@ -1,12 +1,26 @@
 # Birch
 
+## Build and test one component
+
+After [setup](docs/DEVELOPMENT.md), run the command for the component you changed.
+
+| Component | Windows check |
+| --- | --- |
+| [Bit Titans](games/bittitan/README.md) | `py -3 scripts/check.py --scope bt` |
+| [Dangerous Cavern](games/dangerous_cavern/README.md) | `py -3 scripts/check.py --scope dc` |
+| Shared engine | `py -3 scripts/check.py` |
+
+See [build scopes and executable inventory](docs/BUILD_SCOPES.md) for build-only commands, GPU checks, Fabric compatibility and optional suites.
+
+> **Deprecated demos** — Fabric, the Birch Demo worlds below, Exclusive Casino, JohnMon, Kilnfall and Babylon are historical examples. Skip them during routine game and engine work. The old Demo and Fabric package remains available through the legacy workflow.
+
 **Birch is a native C++20 engine for living voxel worlds.** Watch a loon dive beneath a pond, take a prop plane over a mountain ridge, or move a block and see collision change with it. Those are all things you can try in Birch Demo, and they exercise the same engine.
 
 ![A prop plane banking over a forested valley in Mountain Vista](docs/images/mountain-vista-flight.png)
 
 *Mountain Vista, captured in the native demo.*
 
-## Play the demo
+## Play the deprecated Birch Demo
 
 **Have a Windows ZIP?** Extract the whole folder and open `world_playtest.exe`. Keep the assets and world packs beside it. You need 64-bit Windows and a Vulkan-capable graphics driver, but you don't need Python, Visual Studio, or the source tree.
 
@@ -48,10 +62,10 @@ Start with [Windows setup](docs/DEVELOPMENT.md#windows-1011-x64). The preset req
 
 | Build and run | CMake targets |
 | --- | --- |
-| [Birch Demo and Mini](docs/DEVELOPMENT.md#birch-world-and-mini) | `world_playtest` and `birch_world_packs` |
+| [Birch Demo and Mini (deprecated)](docs/DEVELOPMENT.md#birch-world-and-mini) | `world_playtest` and `birch_world_packs` |
 | [Bit Titans](docs/DEVELOPMENT.md#bit-titans) | `bittitan` (request explicitly) |
 | [Dangerous Cavern](docs/DEVELOPMENT.md#dangerous-cavern) | `dangerous_cavern` |
-| [Fabric](docs/DEVELOPMENT.md#fabric) | `fabric` |
+| [Fabric (deprecated)](docs/DEVELOPMENT.md#fabric) | `fabric` |
 
 [Development and tests](docs/DEVELOPMENT.md#3-shared-checks-and-direct-cmake) · [Packaging](docs/PACKAGING.md) · [Platform verification](docs/CROSS_PLATFORM.md)
 

@@ -102,6 +102,7 @@ $work = "$PWD/artifacts/dc-$version-$(Get-Date -Format yyyyMMdd-HHmmss)"
 New-Item -ItemType Directory -Path $work | Out-Null
 
 & $butler status neotions/dangerous-cavern --show-all-files
+& $cmake --preset windows-release -DBIRCH_SCOPE=dc
 & $cmake --build $build --config Release --target dangerous_cavern dangerous_cavern_host dangerous_cavern_tests cavern_campaign_network_tests --parallel 6 -- /nr:false
 if ($LASTEXITCODE) { throw 'Release build failed' }
 foreach ($name in 'dangerous_cavern_tests','cavern_campaign_network_tests') {

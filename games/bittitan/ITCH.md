@@ -51,7 +51,7 @@ The player-facing copy ends above the gallery order. Check that the matching acc
 ## Publish the Windows client
 
 The [main workflow](../../.github/workflows/bittitan-main.yml) builds and tests
-both platforms. Each successful push publishes an image by commit and a
+both platforms on BT and shared changes. A DC-only commit has no BT candidate and cannot be promoted. Each successful qualifying push publishes an image by commit and a
 `bit-titans-main-<full-commit>` prerelease containing the Windows ZIP, SHA-256
 checksum and attested build record. These downloads use the public multiplayer
 settings. Temporary Actions artifacts expire after seven days. Promotion uses

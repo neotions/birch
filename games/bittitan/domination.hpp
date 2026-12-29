@@ -69,9 +69,8 @@ using Loadout = PilotClass;
 
 struct TitanClass {
     Chassis chassis;
-    static constexpr std::array vehicles{Chassis::light,    Chassis::lynx,   Chassis::medium,
-                                         Chassis::ion,      Chassis::heavy,  Chassis::ares,
-                                         Chassis::aircraft, Chassis::goliath};
+    static constexpr auto vehicles = std::span{deploymentOrder}.first<deploymentCount - 1>();
+    static constexpr int walkers = int(std::ranges::find_if(vehicles, is_aircraft) - vehicles.begin());
     constexpr bool valid() const {
         return std::ranges::find(vehicles, chassis) != vehicles.end();
     }
@@ -81,7 +80,7 @@ struct TitanClass {
     // Preserve the existing bot rotation. The shared Goliath is reserved for players.
     static constexpr std::array botChoices{Chassis::medium, Chassis::light,    Chassis::heavy,
                                            Chassis::lynx,   Chassis::aircraft, Chassis::ares,
-                                           Chassis::ion};
+                                           Chassis::ion, Chassis::viper};
 };
 struct DominationMatch {
     static constexpr int seats = 32, parkedLast = 2 * seats;

@@ -77,7 +77,8 @@ bool MatchState::inside(Vec3 p, int floor) const {
 }
 // Values are fifths of a pilot. Secured zones stay locked, including each
 // landing. Pay the stage bonus once when both have been secured.
-int MatchState::advance(const std::array<int, 6> &weight, bool present) {
+int MatchState::advance(const std::array<int, 6> &weight, bool present,
+                        std::array<int, 2> airLead) {
     if (time > 0)
         --time;
     if (stage == 6 && targets.front().hp <= 0)
@@ -89,7 +90,9 @@ int MatchState::advance(const std::array<int, 6> &weight, bool present) {
                 continue;
             // Thirty seconds of uncontested control by five pilots.
             // Additional bodies always contribute, including every grunt.
-            const float strength = weight[i] * (weight[i] < 0 ? .55F : 1.F);
+            const bool supported = airLead[i - stage] == (weight[i] < 0 ? 1 : 0);
+            const float strength = weight[i] * (weight[i] < 0 ? .55F : 1.F) *
+                                   (supported ? 1.15F : 1.F);
             v = std::clamp(v + strength / (paired() ? 32400.F : 45000.F), 0.F, 1.F);
             if (paired()) {
                 auto &owned = i == 2 ? lower : upper;
@@ -124,6 +127,12 @@ void Game::assault_spawn(int id, Chassis type) {
     auto &a = *assault_;
     int team = Match::team(id), floor = a.pad(team, id);
     auto base = a.base(floor, team);
+    // The first wave climbs from the drop zone. Reinforcements enter through
+    // the two gullies, falling back to the pad if the exit is under fire.
+    if (!team && floor == 0 && !a.line && tick_ > 0) {
+        base = id % 4 == 1 ? Vec3{-44, 0, -1118} : Vec3{42, 0, -1106};
+        base.y = assault::surface(base.x, base.z);
+    }
     if (Match::grunt(id) && floor == 0 && !a.line && !tick_) {
         // Fireteams leave from distinct assembly areas either side of the
         // volcanic rim. Keep the team pads clear for the first pilot wave.
@@ -196,13 +205,24 @@ void Game::assault_spawn(int id, Chassis type) {
 void Game::start_assault() {
     using enum assault::Part;
     using Kind = assault::Kind;
+    using Deployment = assault::Deployment;
     assault_ = std::make_unique<assault::MatchState>();
     auto &a = *assault_;
     static_assert(Match::lastActor < 185);
     match_ = {};
     passengers_ = {};
+    airPresence_ = {};
+    transports_ = {};
     match_.map = Match::Map::olympus;
     match_.local = 1;
+    for (const auto &site : arena_->crossing_tanks()) {
+        // Inset the physical hull slightly so the weapon proxy wins the terrain cast.
+        constexpr Vec3 hull{4.1F, 6.5F, 4.1F};
+        const auto center = raised(site.pos, -.5F);
+        a.tanks.push_back({site, entities_.spawn({site.pos}),
+                           std::make_unique<birch::SolidBox>(
+                               arena_->physics(), birch::Aabb{center - hull, center + hull})});
+    }
     match_.stage = Match::Stage::live;
     for (int i = 0; i <= 6; i++) {
         auto goal = assault::center(i);
@@ -224,10 +244,16 @@ void Game::start_assault() {
                 arena_->physics(), birch::Aabb{from - size * .5F, from + size * .5F});
         a.devices.push_back(std::move(d));
     };
-    auto target = [&](Kind kind, int team, int stage, Vec3 p, Vec3 half, float health) {
-        a.targets.push_back({kind, team, stage, p, half, p, p, health, entities_.spawn({p})});
+    auto target = [&](Kind kind, int team, int stage, Vec3 p, Vec3 half, float health,
+                      Deployment deployment = Deployment::fixed) {
+        a.targets.push_back(
+            {kind, team, stage, p, half, p, p, health, entities_.spawn({p}), deployment});
     };
     target(Kind::core, 1, 6, assault::center(6), {8, 4, 4}, 6000);
+    const auto gunship = [&](int stage, Vec3 station, Deployment deployment) {
+        target(Kind::gunship, 0, stage, station, Vec3{15, 7, 10} * assault::gunshipScale, 6100,
+               deployment);
+    };
     device(lift, {112, 939.5F, 240}, {112, 1099.5F, 240}, {32, 1, 30});
     for (auto &f : assault::features()) {
         auto p = f.center();
@@ -258,9 +284,16 @@ void Game::start_assault() {
             target(Kind::turret, 1, f.floor < 0 ? 4 : f.floor, p, {2.4F, 2.3F, 2.4F},
                    f.floor == 2 ? 850.F : 460.F);
         } else if (f.kind == "gunship") {
-            target(Kind::gunship, 0, 2, {p.x, 996, p.z}, {11, 4, 7}, 6100);
+            gunship(2, {p.x, 996, p.z - 54}, Deployment::freight);
         }
     }
+    // Cover the climb from Earth's side of the rim. Keep the freight ship's
+    // health and firing phase independent of what happens here.
+    gunship(0, a.goal(0) + Vec3{0, 112, -72}, Deployment::windScoop);
+    // Flank the yokes, leaving the centre aisle open for a direct core shot.
+    for (float side : {-1.F, 1.F})
+        target(Kind::turret, 1, 6, assault::center(6) + Vec3{side * 16, -1.7F, -6},
+               {2.4F, 2.3F, 2.4F}, 360, Deployment::lastStand);
     populate_drones();
     static_assert(assault::MatchState::pilots <= Match::seats);
     replace_seat(1, "Pilot", assaultKit_);
@@ -626,6 +659,8 @@ Input Game::assault_bot(int id) {
     if (a.forward()) {
         const int wave = (age / 900) % 12;
         int post = infantry ? (soldier / 5 + wave) % 12 : (unit + age / 690) % 12;
+        if (!enemy && floor == 0 && !infantry && unit < 2)
+            post = unit;
         if (!infantry && post < (enemy ? 4 : 7))
             post %= 3;
         if (a.progress[floor] > .25F && post >= 9)
@@ -869,7 +904,7 @@ Input Game::assault_bot(int id) {
             target = coreTarget;
         } else if (!target || (id % 7 == 0 && !underFire && best > 24.F)) {
             for (auto &t : a.targets)
-                if (t.hp > 0 && t.stage == a.stage && t.team != int(enemy) &&
+                if (t.hp > 0 && t.stage == a.stage && a.deployed(t) && t.team != int(enemy) &&
                     t.kind != assault::Kind::core && length(t.pos - eye) < 110 &&
                     !arena_->physics().raycast(eye, t.pos - eye)) {
                     b.aim = t.pos;
@@ -1030,7 +1065,9 @@ Input Game::assault_bot(int id) {
     if (!infantry) {
         const auto target = b.firing && b.target > 0 ? squad_.find(b.target) : squad_.end();
         const auto *contact = target == squad_.end() ? nullptr : &target->second.player;
-        if (!pilot)
+        if (p.chassis == Chassis::viper)
+            viper_aim(in, p);
+        else if (!pilot)
             bot_kit(*this, in, p, contact, !onCar && gap < 6, underFire);
         else if (!in.interact && !match_.roster[id].drop)
             bot_hero(in, p, contact, underFire);
@@ -1040,7 +1077,7 @@ Input Game::assault_bot(int id) {
 bool Game::assault_hit(birch::EntityHandle id, float damage) {
     for (auto &t : assault_->targets)
         if (t.entity == id) {
-            if (t.team == Match::team(player_.actor) || t.hp <= 0 ||
+            if (t.team == Match::team(player_.actor) || t.hp <= 0 || !assault_->deployed(t) ||
                 (t.kind == assault::Kind::core && assault_->stage != 6))
                 return true;
             player_.hits.confirm(tick_, HitKind::titan, std::min(t.hp, damage));
@@ -1053,6 +1090,70 @@ bool Game::assault_hit(birch::EntityHandle id, float damage) {
         }
     return false;
 }
+void Game::damage_tanks(birch::EntityHandle direct, float damage, Vec3 point, float radius,
+                        float radial) {
+    for (auto &tank : assault_->tanks) {
+        if (tank.hp <= 0)
+            continue;
+        float amount = damage;
+        if (direct != tank.entity) {
+            if (radius <= 0)
+                continue;
+            const auto p = tank.site.pos;
+            const auto nearest = Vec3{std::clamp(point.x, p.x - tank.half.x, p.x + tank.half.x),
+                                      std::clamp(point.y, p.y - tank.half.y, p.y + tank.half.y),
+                                      std::clamp(point.z, p.z - tank.half.z, p.z + tank.half.z)};
+            const float distance = length(nearest - point);
+            if (distance >= radius ||
+                (distance > .01F && (arena_->physics().raycast(point, nearest - point) ||
+                                     blocked_by_barrier(point, nearest, pilot_))))
+                continue;
+            amount = radial * (1.F - distance / radius);
+        }
+        if (amount <= 0)
+            continue;
+        if (pilot_.generation) {
+            player_.hits.confirm(tick_, HitKind::titan, std::min(tank.hp, amount));
+            sounds_.hit = true;
+        }
+        tank.hp = std::max(0.F, tank.hp - amount);
+    }
+}
+
+// Resolve after all borrowed shooter slots have been restored. This is a neutral
+// pressure wave, never a weapon splash, so it cannot damage any other vessel.
+void Game::resolve_tanks() {
+    for (auto &tank : assault_->tanks) {
+        if (tank.hp > 0 || !tank.solid)
+            continue;
+        tank.solid.reset();
+        const auto origin = tank.site.pos;
+        const auto pressure = [&](Vec3 p) {
+            const float scale = std::max(0.F, 1.F - length(p - origin) / tank.blastRadius);
+            return tank.blastDamage * scale * scale;
+        };
+        for (auto &[id, member] : squad_) {
+            const auto &p = member.player;
+            const auto at = raised(p.feet, frame(p.chassis).height * .5F);
+            const float amount = pressure(at);
+            if (amount > 0 && p.armor > 0)
+                hurt_member(member, tank.entity, amount, 0, origin - at);
+        }
+        for (auto &d : drones_)
+            if (d.health > 0)
+                drone_hit(d, pressure(d.position), tank.entity, 0);
+        for (auto &t : transports_)
+            if (t.active())
+                damage_transport(t, pressure(t.position), 0);
+        for (auto &e : effects_)
+            if (e.kind == FieldKind::mine && e.durability > 0 && pressure(e.point) > 0)
+                damage_mine(e.entity, pressure(e.point));
+        entities_.destroy(tank.entity);
+        burst(origin, ember, tank.blastRadius, Contact::standard, 7.F);
+        sounds_.blast = true;
+    }
+}
+
 void Game::assault_battery() {
     auto &a = *assault_;
     using enum assault::Kind;
@@ -1062,11 +1163,15 @@ void Game::assault_battery() {
         index++;
         if (t.kind == core || t.hp <= 0)
             continue;
-        if (t.stage != a.stage || (a.stage == 2 && !a.battery()))
+        if (t.stage != a.stage || !a.deployed(t) || (a.stage == 2 && !a.battery()))
             continue;
-        if (t.kind == gunship)
-            t.pos = t.home + Vec3{61 * std::sin(tick_ * .004F), 10 * std::sin(tick_ * .01F),
-                                  16 * std::cos(tick_ * .004F)};
+        if (t.deployment == assault::Deployment::lastStand && tick_ - a.stageStart < 3 * 60)
+            continue;
+        if (t.kind == gunship) {
+            t.pos = t.home + Vec3{18 * std::sin(tick_ * .003F), 2 * std::sin(tick_ * .019F),
+                                  4 * std::cos(tick_ * .006F)};
+            entities_.setPosition(t.entity, t.pos);
+        }
         int rate = t.kind == gunship ? 11 : 40;
         if ((tick_ + index * 13) % rate)
             continue;
@@ -1076,22 +1181,43 @@ void Game::assault_battery() {
                 if (r.stage == 2 && r.team != t.team && r.hp > 0 &&
                     (!rival || length(r.pos - t.pos) < length(rival->pos - t.pos)))
                     rival = &r;
+        const bool siege = t.kind == gunship && t.volleys >= 2 &&
+                           tick_ - t.lastCannon >= assault::cannonReload;
         if (rival) {
             t.aim = rival->pos;
-            rival->hp -= t.kind == gunship ? 39.F : 13.F;
+            rival->hp -= siege ? 240.F : t.kind == gunship ? 39.F : 13.F;
             if (rival->hp <= 0) {
                 burst(rival->pos, ember, 13);
                 sounds_.blast = true;
             }
         } else {
             SquadMember *victim = nullptr;
-            float best = t.kind == gunship ? 170.F : 100.F;
+            const float range = t.kind == gunship ? 170.F : 100.F;
+            float best = range;
+            int bestPriority = -1;
             for (auto &[id, s] : squad_) {
                 if (Match::team(int(id)) == t.team || s.player.armor <= 0 || s.player.shieldTicks)
                     continue;
                 auto q = raised(s.player.feet, 1.2F);
+                if (t.kind == gunship && q.z < t.pos.z + t.half.z)
+                    continue;
+                // Support the contested ground without firing into reinforcement areas.
+                int priority = 0;
+                if (t.deployment == assault::Deployment::windScoop) {
+                    if (Match::parked(int(id)) || s.player.dome || s.player.critical ||
+                        lengthSquared(horizontal(q - a.goal(0))) > 55.F * 55.F)
+                        continue;
+                    // Clear the point before screening its approaches. A single
+                    // walker outside the ring must not absorb the whole escort.
+                    priority = (a.inside(s.player.feet, 0) ? 2 : 0) +
+                               (s.player.chassis == Chassis::pilot ? 1 : 0);
+                }
+                if (t.deployment == assault::Deployment::lastStand && !a.inside(s.player.feet, 6))
+                    continue;
                 float dist = length(q - t.pos);
-                if (dist > best || arena_->physics().raycast(t.pos, q - t.pos))
+                if (dist > range || priority < bestPriority ||
+                    (priority == bestPriority && dist > best) ||
+                    arena_->physics().raycast(t.pos, q - t.pos))
                     continue;
                 bool hidden = false;
                 for (auto &d : a.devices)
@@ -1107,13 +1233,51 @@ void Game::assault_battery() {
                 t.aim = q;
                 victim = &s;
                 best = dist;
+                bestPriority = priority;
             }
             if (!victim)
                 continue;
-            hurt_member(*victim, t.entity, 24.F, 0, t.pos - t.aim);
+            hurt_member(*victim, t.entity, siege ? 240.F : 24.F, 0, t.pos - t.aim);
+            if (siege) {
+                // The primary hit was resolved above. Terrain shields nearby
+                // enemies from the blast, and the escort never harms allies.
+                for (auto &[id, other] : squad_) {
+                    const auto &p = other.player;
+                    if (&other == victim || Match::team(int(id)) == t.team || p.armor <= 0 ||
+                        p.shieldTicks || p.dome || p.critical)
+                        continue;
+                    const auto delta = raised(p.feet, 1.2F) - t.aim;
+                    const float distance = length(delta);
+                    if (distance >= assault::cannonRadius ||
+                        (distance > .01F && arena_->physics().raycast(t.aim, delta)))
+                        continue;
+                    hurt_member(other, t.entity, 160.F * (1.F - distance / assault::cannonRadius),
+                                0, -delta);
+                }
+            }
         }
-        a.shots.push_back({t.pos, t.aim, tick_, t.team});
-        burst(t.aim, ember, 1.6F);
+        if (t.kind == gunship) {
+            ++t.volleys;
+            t.lastVolley = tick_;
+            const auto muzzle = t.muzzle(t.volleys % 2 ? -1.F : 1.F);
+            a.shots.push_back({muzzle, t.aim, tick_, t.team});
+            if (siege) {
+                t.lastCannon = tick_;
+                a.shots.push_back({t.cannon(), t.aim, tick_, t.team, true});
+                for (float side : {-1.F, 1.F})
+                    burst(t.aim + Vec3{side * 5.F, 4, 0}, ember, 11.F);
+                burst(raised(t.aim, 11.F), gold, 14.F);
+                burst(t.aim, ember, 38.F);
+            } else if (t.volleys % 5 == 1) {
+                burst(raised(t.aim, 6.F), gold, 11.F);
+                burst(t.aim, ember, assault::gunshipBlastRadius);
+            } else {
+                burst(t.aim, ember, 7.F);
+            }
+        } else {
+            a.shots.push_back({t.pos, t.aim, tick_, t.team});
+            burst(t.aim, ember, 1.6F);
+        }
     }
 }
 
@@ -1186,10 +1350,11 @@ void Game::step_assault(const Input &input, int deployment) {
         }
         exchange(s);
     }
-    count_air();
     update_drones();
     step_match_combat();
+    resolve_tanks();
     assault_battery();
+    count_air();
     std::array<int, 6> weight{};
     std::array<int, Match::seats + 1> occupied{};
     bool present = false;
@@ -1221,7 +1386,7 @@ void Game::step_assault(const Input &input, int deployment) {
     auto before = a.stage;
     const int oldLine = a.line;
     const auto previous = a.progress;
-    int result = a.advance(weight, present);
+    int result = a.advance(weight, present, {match_.flags[0].airLead, match_.flags[1].airLead});
     const bool changed = before != a.stage || oldLine != a.line;
     for (int id = 1; id <= Match::seats; id += 2) {
         const int zone = occupied[id] - 1;
@@ -1231,7 +1396,12 @@ void Game::step_assault(const Input &input, int deployment) {
     if (changed) {
         sounds_.advance = true;
         a.deploy(tick_);
+        airPresence_ = {};
+        match_.flags = {};
+        assign_flights();
     }
+    if (!result)
+        step_transports();
     kills_ = match_.roster[1].kills;
     local.player.points = match_.roster[1].points;
     local.player.awards = match_.roster[1].awards;
@@ -1268,9 +1438,81 @@ void check_assault(bool fullRound) {
                 strikes += d.harpoon();
                 scouts += d.locust();
             }
-        require(pilots == 6 && grunts == 30 && fighters == 24 && strikes == 2 && scouts == 6,
+        require(pilots == 6 && grunts == 30 && fighters == 12 && strikes == 1 && scouts == 3,
                 "Assault team composition");
     }
+    using Deployment = assault::Deployment;
+    const auto ship = [&](Deployment deployment) -> const assault::Target & {
+        for (const auto &t : a.targets)
+            if (t.kind == assault::Kind::gunship && t.deployment == deployment)
+                return t;
+        throw std::runtime_error("Missing Assault gunship");
+    };
+    const auto &escort = ship(Deployment::windScoop);
+    const auto &freight = ship(Deployment::freight);
+    const auto hittable = [&](const assault::Target &t) {
+        return g.trace(t.pos - Vec3{0, 0, t.half.z + 6}, t.pos).entity == t.entity;
+    };
+    require(hittable(escort) && !hittable(freight), "Opening escort only");
+    auto &defender = g.squad_.at(2).player;
+    defender.feet = a.goal(0);
+    defender.shieldTicks = 0;
+    const float before = defender.armor + defender.shields.charge;
+    for (g.tick_ = 1; g.tick_ <= 11; ++g.tick_)
+        g.assault_battery();
+    require(defender.armor + defender.shields.charge < before && a.progress[0] == 0,
+            "Opening escort fires on defenders without capturing");
+    const auto checkVolley = [&](const assault::Target &ship, int number) {
+        const float side = number % 2 ? -1.F : 1.F;
+        require(ship.volleys == number && !a.shots.empty() &&
+                    length(a.shots.back().from - ship.muzzle(side)) < .25F &&
+                    a.shots.back().to.z > a.shots.back().from.z,
+                "Forward fire from alternating Gatling muzzles");
+    };
+    checkVolley(escort, 1);
+    require(!g.bursts_.empty() && g.bursts_.back().radius == assault::gunshipBlastRadius,
+            "Heavy gunship impact");
+    for (; g.tick_ <= 22; ++g.tick_)
+        g.assault_battery();
+    checkVolley(escort, 2);
+    auto &nearby = g.squad_.at(4).player;
+    auto &friendly = g.squad_.at(3).player;
+    nearby.feet = friendly.feet = defender.feet + Vec3{0, 0, 3};
+    nearby.shieldTicks = friendly.shieldTicks = 0;
+    const auto nearbyHp = nearby.armor + nearby.shields.charge;
+    const auto friendlyHp = friendly.armor + friendly.shields.charge;
+    for (; g.tick_ <= 33; ++g.tick_)
+        g.assault_battery();
+    require(escort.volleys == 3 && !a.shots.empty() && a.shots.back().cannon &&
+                escort.breech().y < escort.pos.y - escort.half.y &&
+                length(a.shots.back().from - escort.cannon()) < .25F &&
+                nearby.armor + nearby.shields.charge < nearbyHp &&
+                friendly.armor + friendly.shields.charge == friendlyHp,
+            "Centre cannon splash must spare Earth");
+    a.progress[0] = .99999F;
+    require(!a.advance({1}, true) && a.line == 1 && !hittable(escort) && !hittable(freight),
+            "Escort leaves at Wind Scoop capture");
+    a.stage = 2;
+    a.line = 0;
+    require(!hittable(freight), "No early freight escort");
+    ++a.line;
+    require(!hittable(escort) && hittable(freight) && freight.hp == 6100,
+            "Independent freight gunship");
+    for (int n = 0; n < 22 && !freight.volleys; ++n) {
+        ++g.tick_;
+        g.assault_battery();
+    }
+    checkVolley(freight, 1);
+    for (int n = 0; n < 24 && freight.volleys < 3; ++n) {
+        ++g.tick_;
+        g.assault_battery();
+    }
+    require(freight.volleys == 3 && freight.lastCannon == g.tick_ && a.shots.back().cannon,
+            "Freight cannon attack");
+    g.tick_ = 0;
+    a.stage = a.line = 0;
+    a.time = a.startTicks;
+    a.shots.clear();
     // Exercise a complete sequence, including partial holds and elapsed time,
     // through the same clock and capture code used in combat.
     assault::MatchState trial;
@@ -1385,6 +1627,9 @@ void check_assault(bool fullRound) {
     a.progress[3] = .99999F;
     require(!a.advance({0, 0, 1, 1}, true) && a.stage == 4 && a.time == a.bonusTicks,
             "Dual capture bonus");
+    for (const auto &t : a.targets)
+        if (t.deployment == Deployment::lastStand)
+            require(!hittable(t), "Last stand is hidden before demolition");
     a.stage = 6;
     a.line = 0;
     a.deploy(g.tick_);
@@ -1401,6 +1646,24 @@ void check_assault(bool fullRound) {
     shooter.player.feet = shooter.motor->position();
     shooter.player.yaw = 3.14159F;
     shooter.player.pitch = .1F;
+    shooter.player.shieldTicks = 0;
+    const auto armour = shooter.player.armor + shooter.player.shields.charge;
+    for (; g.tick_ < a.stageStart + 180; ++g.tick_)
+        g.assault_battery();
+    require(shooter.player.armor + shooter.player.shields.charge == armour, "Core gun warmup");
+    for (; g.tick_ < a.stageStart + 220; ++g.tick_)
+        g.assault_battery();
+    require(shooter.player.armor + shooter.player.shields.charge < armour, "Core guns cover hall");
+    int guns = 0;
+    for (const auto &t : a.targets)
+        if (t.deployment == Deployment::lastStand) {
+            require(t.team == 1 && hittable(t) && length(t.pos - t.aim) > 1 &&
+                        g.assault_hit(t.entity, t.hp) && !hittable(t),
+                    "Destroy active Mars gun");
+            ++guns;
+        }
+    require(guns == 2 && core.hp == 6000, "Independent last stand guns");
+    std::cout << "Checked Wind Scoop escort, freight handoff and core guns" << std::endl;
     for (int i = 0; i < 20; i++)
         g.step({.fire = true});
     std::cout << "Pilot fire core HP " << core.hp << std::endl;
@@ -1451,9 +1714,77 @@ void check_assault(bool fullRound) {
     require(switched && shooter.player.armor < health, "Pilots must threaten an exposed Titan");
     a.targets.front().hp = 0;
     require(a.advance({}, true) == 1, "Destroyed core");
+    {
+        require(a.tanks.size() == 4, "Pipe Crossing vessel count");
+        auto &tank = a.tanks[0];
+        auto &neighbor = a.tanks[1];
+        const auto origin = tank.site.pos;
+        const auto from = origin + Vec3{0, 0, -10};
+        const auto hit = g.trace(from, origin);
+        require(hit.entity == tank.entity && map.physics().raycast(from, origin - from),
+                "Pipe Crossing shell must intercept fire and movement");
+        g.damage_tanks(neighbor.entity, neighbor.health - 1, neighbor.site.pos);
+        Tracer shot(from, hit.point, gold, 0);
+        shot.previous = hit.point;
+        shot.payload = {"Rifle", ShotKind::ray, gold, 1, 40, 0};
+        g.impact(shot, hit);
+        g.resolve_tanks();
+        require(tank.hp == tank.health - 40 && tank.solid,
+                "Pipe Crossing nonlethal hit");
+        auto place = [&](int id, Vec3 at) -> Player & {
+            g.assault_spawn(id, Chassis::pilot);
+            auto &p = g.squad_.at(id).player;
+            p.shieldTicks = 0;
+            p.feet = at;
+            return p;
+        };
+        auto &earth = place(1, from);
+        auto &mars = place(2, a.tanks[1].site.pos + Vec3{10, 0, 0});
+        auto &far = place(3, origin + Vec3{tank.blastRadius + 1, 0, 0});
+        auto &edge = place(4, origin + Vec3{tank.blastRadius - 5, 0, 0});
+        const float full = far.armor;
+        g.assault_spawn(5, Chassis::light);
+        auto &walker = g.squad_.at(5).player;
+        walker.shieldTicks = 0;
+        walker.feet = origin + Vec3{0, -8, 30};
+        auto flyer = std::ranges::find_if(g.drones_, [](const Drone &d) { return d.health > 0; });
+        require(flyer != g.drones_.end(), "Live Assault aircraft");
+        flyer->position = raised(origin, 25);
+        auto &carrier = g.transports_[1];
+        carrier.phase = Transport::inbound;
+        carrier.position = raised(origin, 40);
+        carrier.shield = 100;
+        carrier.hull = 3000;
+        g.exchange(g.squad_.at(1));
+        g.splash(hit.point, pilotGrenade, tank.entity);
+        g.exchange(g.squad_.at(1));
+        g.resolve_tanks();
+        require(!tank.hp && !tank.solid && !g.trace(from, origin).entity &&
+                    !map.physics().raycast(from, origin - from),
+                "Destroyed vessel still blocks shots or movement");
+        require(!earth.armor && !mars.armor && far.armor == full && edge.armor < full &&
+                    edge.armor > 0 && neighbor.hp == 1 && neighbor.solid,
+                "Pipe Crossing blast must reach both teams, fall off and never chain");
+        require(walker.lastStand && !flyer->health && !carrier.shield && carrier.hull < 2000,
+                "Tank blast must damage Titans, drones and transports");
+        const auto &blast = g.bursts_.back();
+        require(blast.contact == Contact::standard && blast.position == origin &&
+                    blast.radius == tank.blastRadius && blast.scale > 1,
+                "Tank must use the standard explosion at large scale");
+        const auto remaining = edge.armor;
+        g.resolve_tanks();
+        require(edge.armor == remaining, "Repeated tank damage");
+        g.splash(neighbor.site.pos + Vec3{6, 0, 0}, pilotGrenade);
+        g.resolve_tanks();
+        require(!neighbor.solid && a.tanks[2].hp == tank.health,
+                "Independent second vessel and grenade splash");
+    }
     g.tick_ = 0;
     g.assault_.reset();
     g.restart(Chassis::pilot);
+    for (const auto &tank : g.assault_->tanks)
+        require(tank.solid && tank.hp == tank.health, "Tank restart");
+    std::cout << "PASS Pipe Crossing tank hits, pressure, no chaining and reset" << std::endl;
     if (!fullRound) {
         for (float h : heights)
             require(h > 1099, "Service lift travel");
@@ -1481,7 +1812,7 @@ void check_assault(bool fullRound) {
         require(seat.rejected && seat.can_call() && !seat.drop, "Drop in the freight shaft");
         place(1, {112, 1120.12F, 327});
         require(g.strike_site(112, 327).has_value(), "Core targeting above 1100 m");
-        for (int n = 0; n < 6; ++n)
+        for (int n = 0; n < TitanClass::walkers; ++n)
             require(g.drop_site(TitanClass::vehicles[n], pilot.player).has_value(),
                     "Ground Titan cannot target bridge approach");
         const auto original = pilot.entity;
@@ -1528,7 +1859,7 @@ void check_assault(bool fullRound) {
                     pilot.player.armor > 0 && pilot.player.chassis == Chassis::pilot &&
                     seat.owns() && !seat.can_call() && g.squad_.at(parked).player.parked,
                 "Respawn lost parked walker ownership");
-        std::cout << "PASS Assault Titan meter, covered site, six walkers, pilot and bot drops, "
+        std::cout << "PASS Assault Titan meter, covered site, all walkers, pilot and bot drops, "
                      "dome, boarding, parking, Last Stand, ejection and respawn" << std::endl;
         std::cout << "PASS Assault spawn, road, lift, overtime, capture lock and core" << std::endl;
         return;
@@ -1590,7 +1921,7 @@ void check_assault(bool fullRound) {
                 g.assault_spawn(int(id), s.player.chassis);
             continue;
         }
-        if (round.stage != previous || i % 900 == 0) {
+        if (i == lastAdvance || i % 900 == 0) {
             previous = round.stage;
             int earth = 0, mars = 0;
             auto p = g.player_.feet;
@@ -1608,7 +1939,11 @@ void check_assault(bool fullRound) {
                           << q.pitch << " ammo " << q.ammo << " ray " << hit.point.x << ","
                           << hit.point.y << "," << hit.point.z << std::endl;
             }
-            std::cout << i / 60 << "s stage " << round.stage << " present " << earth << "/" << mars
+            for (const auto &t : round.targets)
+                if (t.kind == assault::Kind::gunship && round.deployed(t))
+                    std::cout << "Gunship HP " << t.hp << " volleys " << t.volleys << '\n';
+            std::cout << i / 60 << "s stage " << round.stage << " line " << round.line
+                      << " present " << earth << "/" << mars
                       << " lift " << round.lower << round.upper << " gate " << round.open
                       << " progress " << round.progress[std::min(5, round.stage)] << " pilot "
                       << p.x << "," << p.y << "," << p.z << " core " << round.targets.front().hp

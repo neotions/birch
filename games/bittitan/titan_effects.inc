@@ -175,8 +175,11 @@ struct ReconOverlay {
 
     void reveal(const DrawList &model, size_t first, Vec3 at, Chassis c,
                 const birch::FlightState *flight = nullptr, float height = 0, float radius = 0,
-                bool echo = false, float yaw = 0) {
-        if (!remaining || (!echo && (!scanner.scanTicks || lengthSquared(scanner.feet - at) > 250.F * 250.F)))
+                bool echo = false, float yaw = 0, bool airborne = false) {
+        const bool radar = scanner.chassis == Chassis::viper;
+        const float range = radar ? ViperKit::radar : 250.F;
+        if (!remaining || (!echo && (!scanner.scanTicks || lengthSquared(scanner.feet - at) > range * range ||
+                                     (radar && !airborne && (!flight || flight->grounded)))))
             return;
         const auto axes = camera.axes();
         const float focal = .5F * h / std::tan(camera.fov_deg * .00872664626F);
@@ -405,6 +408,144 @@ void submunitions(const Game &game, DrawList &alpha, const FieldEffect &field, i
     }
 }
 } // namespace fields
+
+// One repeating Life board for jammer pulses and the small afterimages at
+// disrupted aircraft. Snapshots can enter at any age without replaying ticks.
+namespace jamming {
+constexpr int side = 32, interval = 4;
+using Board = std::array<std::array<bool, side>, side>;
+const auto &patterns() {
+    static const auto frames = [] {
+        std::array<Board, ViperKit::waveTicks / interval + 2> result{};
+        // Scatter gliders and R-pentominoes across the torus.
+        for (int y = 0; y < side; y += 8)
+            for (int x = 0; x < side; x += 8) {
+                auto &seed = result.front();
+                const int i = x + (y / 8 + x / 4) % 4;
+                const int j = y + (x / 8 + y / 4) % 5;
+                seed[j][i + 1] = seed[j + 2][i + 1] = true;
+                if ((x + y) % 16 == 0) {
+                    seed[j + 1][i + 2] = true;
+                    seed[j + 2][i] = seed[j + 2][i + 2] = true;
+                } else {
+                    seed[j][i + 2] = seed[j + 1][i] = seed[j + 1][i + 1] = true;
+                }
+                // Let some of the gliders collide with a neighboring blinker.
+                if ((x / 8 + y / 4) % 3)
+                    seed[y + 5][x + 5] = seed[y + 5][x + 6] = seed[y + 5][x + 7] = true;
+            }
+        for (size_t n = 1; n < result.size(); ++n) {
+            const auto &previous = result[n - 1];
+            for (int y = 0; y < side; ++y)
+                for (int x = 0; x < side; ++x) {
+                    int neighbors = 0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            if (dx || dy)
+                                neighbors += previous[(y + dy + side) % side][(x + dx + side) % side];
+                    result[n][y][x] = neighbors == 3 || (neighbors == 2 && previous[y][x]);
+                }
+        }
+        return result;
+    }();
+    return frames;
+}
+
+void pulse(DrawList &alpha, const Burst &b, const birch::CameraView &camera) {
+    const int age = b.duration - b.life;
+    const float t = float(age + 1) / b.duration;
+    const bool echo = b.contact == Contact::jamHit;
+    const float radius = echo ? b.radius * (1.F + t) : 3.F + (b.radius - 3.F) * t * (.22F + .78F * t);
+    const Vec3 center = b.position + Vec3{0, echo ? 0.F : 2.8F, 0};
+    if (length(center - camera.eye) > camera.far_distance + radius)
+        return;
+    const int generation = age / interval;
+    const float phase = float(age % interval) / interval;
+    const auto &board = patterns()[generation], &next = patterns()[generation + 1];
+    const auto cell = [&](int x, int y, Vec3 at, Vec3 right, Vec3 up, float fade) {
+        const bool live = board[y % side][x % side], future = next[y % side][x % side];
+        if (!live && !future)
+            return;
+        const float gain = fade * (live == future ? 1.F : live ? 1.F - phase : phase);
+        if (gain < .015F)
+            return;
+        const Color color = live && !future ? Color{.43F, .08F, .91F, gain * .63F}
+                            : !live ? Color{.92F, .57F, 1.F, gain}
+                                    : Color{.68F, .16F, 1.F, gain * .87F};
+        const auto vertex = [&](Vec3 v) { return DrawVertex{v, kEmissiveWorldNormal, color}; };
+        const auto a = vertex(at - right - up), c = vertex(at + right + up);
+        const auto p = vertex(at + right - up), q = vertex(at - right + up);
+        alpha.vertices.insert(alpha.vertices.end(), {a, p, q, q, p, c});
+    };
+    if (echo) {
+        const auto forward = normalized(camera.target - camera.eye);
+        const auto right = normalized(cross(forward, Vec3{0, 1, 0}));
+        const auto up = cross(right, forward);
+        const float step = radius * .32F;
+        for (int y = 0; y < 7; ++y)
+            for (int x = 0; x < 7; ++x)
+                cell(x + 8, y, center + (right * (x - 3.F) + up * (y - 3.F)) * step,
+                     right * (.44F * step), up * (.44F * step), 1.F - t);
+        return;
+    }
+    // Sweep up the sky as the front travels out. The tiles occupy a narrow
+    // band of latitude so a target is only briefly behind the interference.
+    constexpr int columns = 6 * side;
+    constexpr float step = 2.F * std::numbers::pi_v<float> / columns;
+    const float half = radius * step * .44F;
+    const auto view = normalized(camera.target - camera.eye);
+    for (int y = 0; y < 52; ++y) {
+        const float latitude = (y - 9) * step;
+        const float band = 1.F - std::abs(latitude - (1.89F * t - .23F)) / .37F;
+        if (band <= 0)
+            continue;
+        const float fade = std::min(1.F, band * 1.8F) * std::min(1.F, (1.F - t) * 5);
+        const float rise = std::sin(latitude), span = std::cos(latitude);
+        for (int x = 0; x < columns; ++x) {
+            if (!board[y % side][x % side] && !next[y % side][x % side])
+                continue;
+            const float a = step * x;
+            const Vec3 radial{std::sin(a), 0, std::cos(a)};
+            const auto at = center + (radial * span + Vec3{0, rise, 0}) * radius;
+            if (dot(at - camera.eye, view) < -half)
+                continue;
+            cell(x, y, at, Vec3{radial.z, 0, -radial.x} * (half * span),
+                 (Vec3{0, span, 0} - radial * rise) * half, fade);
+        }
+    }
+}
+} // namespace jamming
+
+// The flash collapses before the next round. Slower smoke fragments mark
+// where the fuse tripped, leaving the center clear to track the airframe.
+void flak_burst(DrawList &scene, DrawList &alpha, Vec3 eye, const Burst &b) {
+    const float t = float(b.duration - b.life + 1) / b.duration;
+    const float flash = std::max(0.F, 1.F - 4.F * t);
+    if (flash > 0)
+        birch::draw_world_glow(scene, alpha, b.position, {1.F, .55F, .12F, 1.F}, eye,
+                               {flash * 1.2F, b.radius * 1.7F, 2.5F}, flash);
+    const float spin = b.position.x * .51F + b.position.z * .32F;
+    const float travel = 1.F - (1.F - t) * (1.F - t) * (1.F - t);
+    for (int i = 0; i < 16; ++i) {
+        const float azimuth = spin + i * 2.4F;
+        const float height = (i - 7.5F) / 8.F;
+        const float span = std::sqrt(1.F - height * height);
+        const Vec3 dir{span * std::cos(azimuth), height, span * std::sin(azimuth)};
+        const auto path = dir * (b.radius * (1.1F + .18F * (i % 5)));
+        if (t < .46F) {
+            const float heat = 1.F - t / .46F;
+            const auto tip = b.position + path * travel;
+            strut(alpha, tip - path * std::min(travel, .34F * heat), tip, .22F, .22F,
+                  {1.F, .38F + .51F * heat, .13F, std::sqrt(heat)}, true);
+        }
+        if (i % 2 == 0) {
+            const auto at = b.position + path * (.4F * travel) + Vec3{0, 1.5F * t, 0};
+            const float size = (.42F + t) * (1.F + .24F * (i % 3));
+            brick(alpha, at, {size, size * .81F, size},
+                  {.14F + flash * .86F, .12F + flash * .45F, .13F, .69F * (1.F - t)});
+        }
+    }
+}
 
 void emp_wave(DrawList &alpha, Vec3 at, float range, int age, int duration, bool voxel = false) {
     using namespace fields;

@@ -1436,7 +1436,7 @@ bool run_game_checks() {
                 range.camera().axes().forward.z < 0 && range.player().aimKick == 0,
             "range pitch preview or sniper kick crossed vertical");
     range.deploy(Chassis::pilot);
-    // Verify all 6 Titan types + 6x20m Pilot/Grunt targets exist and stay stationary & non-firing.
+    // Verify all chassis and the 20 m infantry targets stay stationary and non-firing.
     std::array<bool, deploymentCount> seenChassis{};
     int gruntTargets = 0, pilotTargets = 0;
     std::map<std::uint64_t, Vec3> initialPositions;
@@ -1470,7 +1470,7 @@ bool run_game_checks() {
     // Deploy into every Titan chassis in Firing Range and confirm it works.
     for (auto chassis :
          {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx, Chassis::ares,
-          Chassis::ion, Chassis::aircraft, Chassis::goliath, Chassis::pilot}) {
+          Chassis::ion, Chassis::viper, Chassis::aircraft, Chassis::goliath, Chassis::pilot}) {
         range.deploy(chassis);
         range.step({});
         require(range.player().chassis == chassis && range.player().armor > 0.F,

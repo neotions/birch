@@ -1,5 +1,7 @@
 # JohnMon 0.1 — The Playable Beginning
 
+> **Deprecated prototype.** These instructions are historical. The root desktop build does not register JohnMon. See [build scopes](../../docs/BUILD_SCOPES.md).
+
 A standalone Windows x64 Birch demo. Start in Sunpetal Town, choose a partner and catch your first wild JohnMon on Meadow Path. This is the opening adventure, not all of Eldoria.
 
 ## Build and play

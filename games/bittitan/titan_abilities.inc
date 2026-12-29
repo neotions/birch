@@ -161,6 +161,11 @@ void Game::core_input(const Input &in) {
         p.cloakTicks = 0;
     } else if (in.core) {
         switch (p.chassis) {
+        case Chassis::viper:
+            if (p.jamUntil > tick_ || p.coreTicks)
+                return;
+            launch_skyfall();
+            break;
         case Chassis::ares:
             p.coreTicks = AresKit::coreDuration;
             p.reloadTicks = 0;
@@ -383,6 +388,8 @@ void Game::shield_lance(const Weapon &weapon) {
     tracers_.push_back(beam);
     if (!hit.entity)
         return;
+    if (assault_)
+        damage_tanks(*hit.entity, weapon.damage, hit.point);
     for (auto &[actor, slot] : squad_)
         if (slot.entity == *hit.entity) {
             const auto lost =
@@ -557,6 +564,8 @@ void Game::fire_laser_core() {
             break;
         if (applyDamage) {
             if (hit.entity) {
+                if (assault_)
+                    damage_tanks(*hit.entity, weapon.damage, hit.point);
                 for (auto &[actor, slot] : squad_)
                     if (slot.entity == *hit.entity) {
                         hit_player(slot, weapon.damage, laserCore, true,

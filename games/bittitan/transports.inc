@@ -1,6 +1,55 @@
+namespace {
+constexpr float carrierTravel = 18.F, carrierRadius = 16.F, emergencyDescent = 6.F;
+
+// Olympus's reinforcement pads move with the front and can sit inside the mountain.
+// Choose the current pad at dispatch. An inbound carrier finishes its original sortie.
+bool assault_carrier_route(const Arena &arena, const assault::MatchState &front, Transport &t) {
+    const auto &world = arena.physics();
+    const auto pad = front.base(std::min(front.stage, 5), t.team); // Core uses the final pads.
+    const float direction = t.team ? -1.F : 1.F;
+    const Vec3 travel{direction * carrierTravel, 0, 0};
+    for (int i = 0; i < 48; ++i) {
+        const float angle = i * 2.399963F, r = 12.F + i * .68F;
+        auto at = pad + Vec3{r * std::cos(angle), 85.F, r * std::sin(angle)};
+        if (!arena.inside(at, 24.F) || !arena.inside(at + travel, 24.F))
+            continue;
+
+        // A wider vertical sweep covers both the descent and the climb from the
+        // far end of the unloading run, even if an EMP drops the ship six metres.
+        constexpr float clearance = carrierRadius + carrierTravel * .5F;
+        auto low = raised(at + travel * .5F, -emergencyDescent);
+        const Vec3 sky{low.x, air_rules::assaultCeiling, low.z};
+        if (const auto hit = world.sweep_sphere(sky, low, clearance)) {
+            low.y = std::lerp(sky.y, low.y, hit->fraction) + 1.F;
+            at.y = low.y + emergencyDescent;
+        }
+        if (!front.clear_drop(raised(low, -clearance), clearance))
+            continue;
+
+        // Enter from outside even the 510 m wide upper station. The return
+        // crosses the same ridges, starting beyond the inbound turn.
+        constexpr float approachLength = 512.F;
+        for (float y = at.y + 45.F; y <= air_rules::assaultCeiling; y += 60.F) {
+            const Vec3 entry{at.x - direction * approachLength, y, at.z};
+            const Vec3 end{at.x + travel.x, y, at.z};
+            constexpr float halfSink = emergencyDescent * .5F;
+            if (world.sweep_sphere(raised(entry, -halfSink), raised(end, -halfSink),
+                                   carrierRadius + halfSink))
+                continue;
+            t.hover = at;
+            t.entry = entry;
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 // Host flight paths use a high horizontal leg and a swept vertical corridor.
 // Both legs reserve clearance for the full engine-out descent.
 bool Game::transport_route(Transport &t) {
+    if (assault_)
+        return t.carrier && assault_carrier_route(*arena_, *assault_, t);
     const auto &world = arena_->physics();
     const float sign = t.team ? 1.F : -1.F;
     const auto base = home_pad(Match::parkedLast + 1 + t.team);
@@ -42,23 +91,25 @@ bool Game::transport_route(Transport &t) {
                         at.y = std::max(at.y, h->position.y + 42);
                 }
             }
-            const float radius = t.carrier ? 16.F : 11.F;
+            const float radius = t.carrier ? carrierRadius : 11.F;
             Vec3 high{at.x,
                       std::max(at.y, arena_->fissure() ? 315.F : 245.F) + (t.carrier ? 45.F : 0.F),
                       at.z};
-            if (world.sweep_sphere(high, raised(at, -6), radius))
+            if (world.sweep_sphere(high, raised(at, -emergencyDescent), radius))
                 continue;
             const float limit = arena_->fissure()    ? fissure::flightHalfX
                                 : arena_->eden()     ? eden::flightLimit
                                 : arena_->downtown() ? Arena::downtownExtent
                                                      : Arena::extent;
             auto entry = Vec3{sign * (limit + radius), high.y, at.z};
-            if (world.sweep_sphere(raised(entry, -6), raised(high, -6), radius))
+            if (world.sweep_sphere(raised(entry, -emergencyDescent),
+                                   raised(high, -emergencyDescent), radius))
                 continue;
             if (t.carrier) {
-                const Vec3 end = at + Vec3{-sign * 18, 0, 0};
-                if (world.sweep_sphere(raised(at, -6), raised(end, -6), radius) ||
-                    world.sweep_sphere(raised(end, -6), Vec3{end.x, high.y, end.z}, radius))
+                const Vec3 end = at + Vec3{-sign * carrierTravel, 0, 0};
+                const auto low = raised(end, -emergencyDescent);
+                if (world.sweep_sphere(raised(at, -emergencyDescent), low, radius) ||
+                    world.sweep_sphere(low, Vec3{end.x, high.y, end.z}, radius))
                     continue;
             }
             t.hover = at;
@@ -89,15 +140,21 @@ void Game::hit_transport(Transport &t, float amount, bool emp) {
         t.stall = 300;
         amount = t.shield;
     }
+    damage_transport(t, amount, actor);
+}
+
+void Game::damage_transport(Transport &t, float amount, int actor) {
     if (amount <= 0)
         return;
     const float absorbed = std::min(t.shield, amount);
     t.shield -= absorbed;
     const float applied = std::min(t.hull, amount - absorbed);
     t.hull -= applied;
-    player_.hits.confirm(tick_, applied > 0 ? HitKind::titan : HitKind::shield, applied + absorbed);
-    sounds_.hit = true;
-    const int killer = Match::grunt(actor) ? 0 : Match::owner(actor);
+    if (actor) {
+        player_.hits.confirm(tick_, applied > 0 ? HitKind::titan : HitKind::shield, applied + absorbed);
+        sounds_.hit = true;
+    }
+    const int killer = !actor || Match::grunt(actor) ? 0 : Match::owner(actor);
     if (killer)
         t.damage[killer] += applied + absorbed;
     if (t.hull > 0)
@@ -113,7 +170,8 @@ void Game::hit_transport(Transport &t, float amount, bool emp) {
     for (int i = 0; i < 2; ++i)
         if (auto &r = t.riders[i]; r.actor)
             r.fall = r.height - t.feet[i].y;
-    transport_rewards(t, actor, killer);
+    if (actor)
+        transport_rewards(t, actor, killer);
 }
 
 void Game::transport_rewards(const Transport &t, int actor, int killer) {
@@ -137,6 +195,9 @@ void Game::step_transports() {
         auto &t = transports_[index];
         t.team = index / 2;
         t.carrier = index % 2 != 0;
+        // Assault infantry respawn at their own pads and use a smaller roster.
+        if (assault_ && !t.carrier)
+            continue;
         const int capacity = t.carrier ? 8 : 10;
         std::array<int, Match::lastActor + 1> pending{};
         int n = 0;
@@ -209,7 +270,7 @@ void Game::step_transports() {
             --t.stall;
             if (t.next > t.age)
                 --t.next;
-            float descent = std::min(.02F, 6.F - t.sink);
+            float descent = std::min(.02F, emergencyDescent - t.sink);
             t.position.y -= descent;
             t.sink += descent;
             entities_.setPosition(t.id, t.position);
@@ -234,7 +295,7 @@ void Game::step_transports() {
         t.position = {std::lerp(t.entry.x, t.hover.x, x * (2 - x)),
                       std::lerp(t.entry.y, t.hover.y, y * y * (3 - 2 * y)) - t.sink, t.hover.z};
         if (t.carrier && t.phase == Transport::unloading) {
-            t.position.x += t.direction() * 18.F * float(t.age) / (36 * t.count);
+            t.position.x += t.direction() * carrierTravel * float(t.age) / (36 * t.count);
         }
         entities_.setPosition(t.id, t.position);
         t.doors = std::clamp(t.phase == Transport::inbound     ? t.age - 1155
@@ -257,7 +318,8 @@ void Game::step_transports() {
             const auto home = d.home;
             d.home = t.position + Vec3{0, 0, side * 7.F};
             spawn_drone(d, entities_);
-            d.home = home;
+            if (!assault_)
+                d.home = home;
             d.velocity = d.steering = {t.direction() * 9.F, 0, side * 22.F};
             t.next = t.age + 36;
         } else {

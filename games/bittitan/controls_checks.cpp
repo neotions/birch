@@ -463,7 +463,7 @@ void ControlReplay::check_start_menu() {
         const auto poll = [&] { events(local, *battle, sound, renderer, prefs); };
         tap(SDL_SCANCODE_T);
         poll();
-        expect(local.menu.page == Screen::titan && local.menu.cancelTitan == 6 &&
+        expect(local.menu.page == Screen::titan && local.menu.cancelTitan == TitanClass::walkers &&
                    !local.menu.titanPoints && !local.pending.callDrop,
                "Assault T must open the earned ground Titan picker");
         tap(SDL_SCANCODE_2);
@@ -518,7 +518,7 @@ void ControlReplay::check_start_menu() {
             continue;
         cards.open(Screen::titan);
         cards.preview = -1;
-        const auto pixel = center(i, 8);
+        const auto pixel = center(i, int(TitanClass::vehicles.size()));
         SDL_Event e{};
         e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         e.button.button = SDL_BUTTON_LEFT;

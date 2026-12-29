@@ -1,5 +1,7 @@
 # Exclusive Casino
 
+> **Deprecated demo.** Windows opt-in only. See [build scopes](../../docs/BUILD_SCOPES.md).
+
 Welcome to floor 88. Membership is exclusive to anyone with a pulse.
 
 This standalone Windows demo uses Birch's native renderer, character motor, collision
@@ -11,7 +13,7 @@ and rewards are fictional. Each launch starts a new night with 200 chips.
 From the repository root after [Birch setup](../../docs/DEVELOPMENT.md), run
 
 ```powershell
-py -3 scripts/native_env.py -- cmake --preset windows-release
+py -3 scripts/native_env.py -- cmake --preset windows-release -DBIRCH_SCOPE=legacy
 py -3 scripts/native_env.py -- cmake --build --preset windows-release --target exclusive_casino
 & '.\build\windows-release\Release\Exclusive Casino.exe'
 ```
@@ -94,8 +96,7 @@ no terrain streaming or changes to Dangerous Cavern.
 ## Checks
 
 ```powershell
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target exclusive_casino_tests
-py -3 scripts/native_env.py -- ctest --preset windows-release -R exclusive_casino_rules
+py -3 scripts/check.py --scope legacy
 & '.\build\windows-release\Release\Exclusive Casino.exe' --capture artifacts/casino
 & '.\build\windows-release\Release\Exclusive Casino.exe' --playtest artifacts/casino-window
 ```

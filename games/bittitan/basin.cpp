@@ -518,9 +518,10 @@ struct Reader {
                 p.coreTicks <= (p.chassis == Chassis::light  ? 900
                                 : p.chassis == Chassis::ares ? AresKit::coreDuration
                                 : p.chassis == Chassis::ion  ? IonKit::coreTotal
+                                : p.chassis == Chassis::viper ? ViperKit::swarmTicks
                                                              : 0) &&
                 p.empSlow <= 180 && p.dashBoostTicks <= (p.chassis == Chassis::light ? 600 : 0) &&
-                p.scanTicks <= (p.chassis == Chassis::lynx ? 480 : 0) &&
+                p.scanTicks <= (p.chassis == Chassis::lynx || p.chassis == Chassis::viper ? 480 : 0) &&
                 p.salvoTicks <= (p.chassis == Chassis::medium ? 31 : 0) && p.flareLock <= 60 &&
                 (!p.orionKills || p.escalated) && (!p.escalated || p.chassis == Chassis::medium) &&
                 (!p.targeting ||
@@ -1380,7 +1381,11 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         own.scalar(t->span);
     }
     auto bursts =
-        nearest(game_.bursts_, p, [](const Burst &b) { return b.position; }, limits.bursts);
+        nearest(game_.bursts_, p, [](const Burst &b) { return b.position; }, limits.bursts,
+                [&](const Burst &b) {
+                    return b.contact == Contact::jamWave &&
+                           lengthSquared(b.position - p.feet) < ViperKit::jammer * ViperKit::jammer;
+                });
     own.word(static_cast<unsigned>(bursts.size()));
     for (auto *b : bursts) {
         own.vec(b->position);
@@ -1643,6 +1648,14 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     }
     view.defenders_ = std::move(units);
     view.relay_.remaining = pub.word(AirRelay::cycle);
+    struct PreviousFlight {
+        birch::EntityHandle id;
+        Vec3 velocity;
+        float bank;
+    };
+    std::array<PreviousFlight, Drone::capacity> previousFlights{};
+    for (const auto &d : view.drones_)
+        previousFlights[d.slot] = {d.id, d.velocity, d.bank};
     view.drones_.clear();
     std::bitset<Drone::capacity> seen;
     const auto maxDrones = view.domination() ? Drone::downtownCount : Drone::capacity;
@@ -1661,7 +1674,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
             read_match_drone(in, d);
         else {
             const auto code = in.byte(255);
-            d.assign(code & 127, false);
+            d.assign(code & 127, Drone::neutral);
             d.diving = (code & 128) != 0;
             d.id = {in.word(), in.word()};
             d.position = in.compact();
@@ -1672,6 +1685,11 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         Reader::require(d.slot < maxDrones && !seen.test(d.slot));
         seen.set(d.slot);
         Reader::require(d.id.generation && d.health > 0.F && d.health <= d.max_health());
+        const auto &old = previousFlights[d.slot];
+        if (old.id == d.id) {
+            d.bank = old.bank;
+            d.update_bank(old.velocity, view.tick_ - previousTick);
+        }
         view.drones_.push_back(d);
     }
     view.transports_ = {};
@@ -1925,9 +1943,10 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     view.bursts_.clear();
     for (auto count = own.word(limits.bursts); count; --count) {
         unsigned tag{};
-        Burst b{own.vec(), own.color(&tag), own.scalar(200), 0, 0};
-        Reader::require(tag <= static_cast<unsigned>(Contact::empPulse));
+        Burst b{own.vec(), own.color(&tag), 0, 0, 0};
+        Reader::require(tag <= static_cast<unsigned>(Contact::flakBurst));
         b.contact = static_cast<Contact>(tag);
+        b.radius = own.scalar(b.contact == Contact::jamWave ? ViperKit::jammer : 200.F);
         b.duration = Burst::lifetime(b.contact);
         b.life = static_cast<int>(own.word(b.duration));
         view.bursts_.push_back(b);

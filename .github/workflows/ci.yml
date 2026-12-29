@@ -2,7 +2,56 @@ name: Native checks
 
 on:
   push:
+    paths: &inputs
+      - 'engine/**'
+      - 'app/**'
+      - '!app/main.cpp'
+      - '!app/world_main.cpp'
+      - 'games/shared/**'
+      # Shared world host and fixtures consume parts of this directory.
+      - 'games/birch_demo/**'
+      - '!games/birch_demo/pack_main.cpp'
+      - '!games/birch_demo/*walkthrough*'
+      - '!games/birch_demo/*.md'
+      - 'third_party/**'
+      - 'examples/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/*.cmake'
+      - '!cmake/NativeCampaign.cmake'
+      - '!cmake/WorldWeb.cmake'
+      - 'cmake/tests/Engine.cmake'
+      - 'cmake/tests/FixtureRegressions.cmake'
+      - 'cmake/tests/Common.cmake'
+      - 'cmake/tests/Render.cmake'
+      - 'scripts/*.py'
+      - '!scripts/package.py'
+      - '!scripts/run.py'
+      - '!scripts/*bittitan*'
+      - '!scripts/*cavern*'
+      - 'tests/**'
+      - '!tests/bittitan*'
+      - '!tests/cavern_*'
+      - '!tests/dangerous_cavern*'
+      - '!tests/brook_column_census.cpp'
+      - '!tests/mountain_vista*'
+      - '!tests/gullrock*'
+      - '!tests/crossroads*'
+      - '!tests/laboratory_*'
+      - '!tests/terrain_lab*'
+      - '!tests/lab_objective*'
+      - '!tests/rainwatch*'
+      - '!tests/wind_tests.cpp'
+      - '!tests/dangerous_realm*'
+      - '!tests/hazardous_realm*'
+      - '!tests/berry_objective*'
+      - '!tests/course_tests.cpp'
+      - '!tests/cli_tests.py'
+      - '!tests/playtest_diagnostics*'
+      - '.github/workflows/ci.yml'
+      - 'build-windows.bat'
   pull_request:
+    paths: *inputs
   workflow_dispatch:
 
 permissions:
@@ -49,7 +98,7 @@ jobs:
         run: |
           python scripts/native_env.py -- cmake --version
           python scripts/native_env.py -- ctest --version
-      - name: Format, tooling regressions, native build and CPU tests
+      - name: Build and test the shared engine
         run: python scripts/check.py --preset ${{ matrix.preset }}
       - name: Compile Metal shader if the runner has Apple's offline compiler
         if: runner.os == 'macOS'
@@ -60,13 +109,6 @@ jobs:
           else
             echo '::warning::Apple offline Metal compiler is unavailable. Native GPU/shader execution still needs a Metal-capable test machine.'
           fi
-      - name: Package and verify extracted launcher from unrelated directory
-        if: matrix.preset != 'windows-debug'
-        run: python scripts/package.py --preset ${{ matrix.preset }} --skip-build
-      # Hosted Windows/macOS CPU checks do not certify a physical GPU/display.
-      # Run python scripts/check.py --gpu on native graphics-capable hosts.
-      # No publication, upload-artifact, release or deployment is configured.
-
   linux:
     name: Linux / GCC 13 / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
@@ -100,8 +142,14 @@ jobs:
             libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
       - name: Bootstrap pinned sources and local tools
         run: python scripts/bootstrap.py
-      - name: Format, configure, build and test
-        run: python scripts/check.py --preset "${{ matrix.preset }}"
+      - name: Build and test the engine, including Mesa graphics on Release
+        run: |
+          if [[ "${{ matrix.preset }}" == release ]]; then
+            export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+            python scripts/check.py --preset release --gpu
+          else
+            python scripts/check.py --preset sanitize
+          fi
       - name: Validate shipped SPIR-V
         if: matrix.preset == 'release'
         run: |
@@ -109,12 +157,7 @@ jobs:
                         graphics.vert graphics.frag graphics_depth.frag graphics_filter_depth.frag; do
             spirv-val "engine/shaders/$shader.spv"
           done
-      - name: GPU regression and three views on Mesa's software driver
+
+      - name: Check shared formatting and Python syntax once
         if: matrix.preset == 'release'
-        run: |
-          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
-          test -n "$VK_DRIVER_FILES"
-          python scripts/check.py --gpu
-      - name: Verify extracted local package
-        if: matrix.preset == 'release'
-        run: python scripts/package.py --skip-build
+        run: python scripts/check.py --format-only

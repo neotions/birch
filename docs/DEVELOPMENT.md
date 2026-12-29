@@ -35,21 +35,23 @@ so you can skip the Vulkan SDK. No WSL, Bash or symlink privileges are needed.
 
 ### Choose a game
 
+See [build scopes](BUILD_SCOPES.md) for the executable inventory. Fabric and the
+Birch Demo worlds are deprecated and available by explicit request.
+
 Jump to [Bit Titans](#bit-titans), [Dangerous Cavern](#dangerous-cavern),
 [Fabric](#fabric) or [Birch Demo and Mini](#birch-world-and-mini).
 After edits, close the game and repeat its build and launch commands from the
 repository root. Keep Windows Release builds in `build/windows-release/Release/`.
 
-The optional `build-windows.bat` builds only the Demo and Fabric executables
-with tests disabled. It skips the Demo world packs and both standalone games.
+For a build with bootstrap, use `build-windows.bat bt` or `build-windows.bat dc`.
+With no argument it builds engine libraries. Use `legacy` for the old demos.
 
 #### Bit Titans
 
-After [Windows setup](#windows-1011-x64), request `bittitan` explicitly.
-The default build skips this game.
+After [Windows setup](#windows-1011-x64), select the `bt` scope.
 
 ```powershell
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target bittitan
+py -3 scripts/build.py --scope bt
 .\build\windows-release\Release\bittitan.exe
 ```
 
@@ -59,7 +61,7 @@ Go is optional for local play. If CMake finds Go, it also builds the account
 helper, which requires Go 1.24 or newer. See [Bit Titans checks](../games/bittitan/README.md#local-build-and-checks).
 For the server on Ubuntu, see [Linux Bit Titans host](#linux-bit-titans-host).
 
-Every push to `main` builds a [Bit Titans candidate](../.github/workflows/bittitan-main.yml).
+A push to `main` that changes BT or shared inputs builds a [Bit Titans candidate](../.github/workflows/bittitan-main.yml).
 Run `python tests/bittitan_release_tests.py` with Python 3.11+ for offline
 publication checks. The tests substitute GitHub, Docker and Butler and make no
 uploads. See [promotion and recovery](../games/bittitan/ITCH.md#publish-the-windows-client)
@@ -68,7 +70,7 @@ before advancing the release branch. Publishing does not update K3s.
 #### Dangerous Cavern
 
 ```powershell
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target dangerous_cavern
+py -3 scripts/build.py --scope dc
 .\build\windows-release\Release\dangerous_cavern.exe
 ```
 
@@ -78,7 +80,7 @@ See [Cavern build and account service details](../games/dangerous_cavern/README.
 #### Fabric
 
 ```powershell
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target fabric
+py -3 scripts/build.py --scope legacy
 py -3 scripts/run.py
 ```
 
@@ -89,7 +91,7 @@ See [editing Fabric](#4-edit-and-run-the-fabric-demo) for YAML and Lua changes.
 After [Windows setup](#windows-1011-x64), build Birch Demo and its world packs.
 
 ```powershell
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --target world_playtest
+py -3 scripts/build.py --scope legacy
 py -3 scripts/native_env.py -- cmake --build --preset windows-release --target birch_world_packs
 py -3 scripts/run.py --world
 ```
@@ -120,7 +122,7 @@ The panel shows requested values and the previous frame's active values.
 Unavailable effects show N/A. Memory counts optional textures only. FPS and
 F6 CPU phases cannot measure GPU execution time.
 
-### Working on Birch Demo
+### Working on Birch Demo (legacy only)
 
 See [Architecture](ARCHITECTURE.md) before adding a system.
 
@@ -307,7 +309,7 @@ For current development use the [Windows setup](#windows-1011-x64) above.
 
 ```powershell
 $python = py -3 -c "import sys; print(sys.executable)"
-py -3 scripts/native_env.py -- cmake --preset release -B build/windows-world-release `
+py -3 scripts/native_env.py -- cmake --preset release -DBIRCH_SCOPE=legacy -B build/windows-world-release `
   -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ `
   -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres -DCMAKE_EXE_LINKER_FLAGS=-static "-DPython3_EXECUTABLE=$python"
 py -3 scripts/native_env.py -- cmake --build build/windows-world-release --parallel 4
@@ -352,7 +354,7 @@ Vulkan SDK is required. Use the same commands with `python3`:
 
 ```sh
 python3 scripts/bootstrap.py
-python3 scripts/check.py
+python3 scripts/check.py --scope legacy  # only for the legacy package below
 python3 scripts/run.py --world
 python3 scripts/package.py
 ```
@@ -387,7 +389,7 @@ Dangerous Cavern world packs. From the checkout root run
 
 ```sh
 cmake -S . -B build/linux-dedicated -G Ninja \
-  -DBIRCH_DEDICATED_SERVER=ON -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+  -DBIRCH_DEDICATED_SERVER=ON -DBIRCH_SCOPE=bt -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/linux-dedicated --parallel 4 --target bittitan_host
 ```
 
@@ -410,10 +412,10 @@ Use Ubuntu 24.04 x86-64 with GCC 13, Ninja, CMake 3.25 or newer and Go 1.24 or n
 
 ```sh
 cmake -S . -B build/linux-dedicated -G Ninja \
-  -DBIRCH_DEDICATED_SERVER=ON -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+  -DBIRCH_DEDICATED_SERVER=ON -DBIRCH_SCOPE=dc -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
   -DBIRCH_CAVERN_APPROVED_PACKS=/path/to/approved/windows/world-packs
 cmake --build build/linux-dedicated --parallel 4 --target \
-  dangerous_cavern_host net_package_b_tests cavern_campaign_network_tests
+  dangerous_cavern_host net_package_b_tests net_lobby_tests birch_lobby_example cavern_campaign_network_tests
 ctest --test-dir build/linux-dedicated --output-on-failure
 python3 scripts/package-cavern-linux.py --build build/linux-dedicated \
   --approved-packs /path/to/approved/windows/world-packs --out artifacts/cavern-linux
@@ -442,21 +444,19 @@ unlisted architectures have no pinned tool bootstrap in this slice.
 
 ## 3. Shared checks and direct CMake
 
-Use `scripts/check.py` for shared checks. It checks Python syntax, tooling unit
-regressions and pinned C/C++ formatting, then configures/builds the selected preset
-and runs CTest with the matching Release/Debug configuration. Failure propagates.
-
-On Windows, run the following separately as needed after [setup](#windows-1011-x64).
-The shared checks build the default targets. Build [Bit Titans](#bit-titans) explicitly
-for its client checks.
+Select the [scope](BUILD_SCOPES.md) you changed. Each call configures the same
+preset, builds its selected targets and runs its registered tests. Run commands
+one at a time. After setup, choose the relevant command.
 
 ```powershell
-py -3 scripts/check.py                    # Build default targets and run checks
-py -3 scripts/run.py -- --validate --json # Validate Fabric after building it
-py -3 scripts/package.py                  # Package the Demo and Fabric locally
+py -3 scripts/check.py --scope bt
+py -3 scripts/check.py --scope dc
+py -3 scripts/check.py                    # Shared engine
+py -3 scripts/check.py --scope legacy     # Course compatibility
+py -3 scripts/check.py --format-only      # Shared C/C++ formatting and Python syntax
 ```
 
-For Debug checks use `py -3 scripts/check.py --preset windows-debug`, then
+For Fabric Debug checks use `py -3 scripts/check.py --scope legacy --preset windows-debug`, then
 `py -3 scripts/run.py --preset windows-debug` for Fabric. The launcher reads
 the executable path from the CMake-generated manifest.
 
@@ -467,14 +467,14 @@ python3 scripts/check.py --format-only
 python3 scripts/check.py --fix-format --format-only
 python3 scripts/check.py --preset debug             # macOS/Linux
 python3 scripts/check.py --preset sanitize          # macOS/Linux GCC/Clang
-python3 scripts/check.py --skip-format              # explicitly incomplete gate
+python3 scripts/check.py --scope active  # explicit cross-product run
 ```
 
 For direct CMake without changing PATH, use the Python environment runner:
 
 ```sh
 python3 scripts/native_env.py -- cmake --preset release
-python3 scripts/native_env.py -- cmake --build --preset release
+python3 scripts/native_env.py -- cmake --build --preset release --target birch_checks
 python3 scripts/native_env.py -- ctest --preset release
 ```
 
@@ -500,6 +500,7 @@ reconfiguration; moving a packaged runtime does not.
 ## 4. Edit and run the Fabric demo
 
 ```sh
+python3 scripts/build.py --scope legacy
 python3 scripts/run.py -- --game games/fabric --validate --json
 python3 scripts/run.py -- --game games/fabric
 ```
@@ -515,8 +516,8 @@ rebuild is needed for supported content/rule edits.
 
 ## 5. Shader and GPU checks
 
-`check.py --gpu` runs pixel-level renderer regression and captures all three
-camera views. Linux uses SDL's offscreen driver; Windows/macOS use the native
+`check.py --gpu` runs pixel-level engine renderer regression.
+`check.py --scope legacy --gpu` captures all three course camera views. Linux uses SDL's offscreen driver; Windows/macOS use the native
 display, which must be available. `--software` is Linux-only and requires the
 optional Debian QA prefix. CPU/headless success does not certify GPU execution.
 

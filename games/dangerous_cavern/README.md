@@ -305,13 +305,17 @@ These are habitat cues, not a reproduction of a real place.
 
 ## Local Windows build
 
+After setup, run `py -3 scripts/build.py --scope dc` for the game alone, or
+`py -3 scripts/check.py --scope dc` for the game and its checks. Add `--gpu`
+for rendering checks. See [build scopes](../../docs/BUILD_SCOPES.md).
+
 Follow [Windows setup](../../docs/DEVELOPMENT.md#windows-1011-x64), then
 [build and launch Dangerous Cavern](../../docs/DEVELOPMENT.md#dangerous-cavern).
 
 Open `build/windows-release/Release/dangerous_cavern.exe`. The build bakes the game
 packs into the same Release directory's `world-packs` and builds
 `dangerous_cavern_host.exe` alongside the game on Windows. The CMake install component
-`DangerousCavern` copies the game, host and their required assets. When CMake finds
+`DangerousCavern` copies the client and its assets. The separate `DangerousCavernHost` component installs the Windows host. When CMake finds
 Go 1.24 or newer, it also builds and installs `dangerous_cavern_accounts.exe`
 from [services/dcaccounts](../../services/dcaccounts) using the standard library.
 Reconfigure after installing Go. The itch packaging script requires this helper.

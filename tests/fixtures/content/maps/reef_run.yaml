@@ -1,0 +1,25 @@
+# Minimal flat collision surface with two checkpoints and pickups.
+schema_version: 1
+spawn: [0.5, 1.0, 1.5]
+spawn_yaw_rad: 0.0
+kill_y: -6.0
+materials:
+  - {id: 1, name: lagoon, color: [0.035, 0.47, 0.61]}
+  - {id: 2, name: reef_turquoise, color: [0.08, 0.78, 0.76]}
+  - {id: 3, name: golden_sand, color: [1.0, 0.76, 0.31]}
+  - {id: 4, name: warm_coral, color: [1.0, 0.34, 0.40]}
+  - {id: 5, name: navy_rock, color: [0.07, 0.16, 0.27]}
+  - {id: 6, name: seafoam, color: [0.59, 0.95, 0.84]}
+  - {id: 7, name: deep_foliage, color: [0.04, 0.31, 0.34]}
+  - {id: 8, name: cream_shell, color: [1.0, 0.92, 0.72]}
+terrain:
+  - {min: [-28, -9, -14], max: [28, -9, 92], material: 1}
+  - {min: [-1, 0, 0], max: [2, 0, 8], material: 2}
+checkpoints:
+  - {id: first, position: [0.5, 1.0, 3.5], radius: 1.0}
+  - {id: last, position: [0.5, 1.0, 7.5], radius: 1.0}
+pickup_prefabs:
+  - {id: reef_pearl, shape: sphere, radius: 0.30, color: [1.0, 0.92, 0.50], score: 1}
+pickups:
+  - {id: one, prefab: reef_pearl, position: [0.5, 1.8, 2.5]}
+  - {id: two, prefab: reef_pearl, position: [0.5, 1.8, 6.5]}

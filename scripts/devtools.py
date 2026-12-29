@@ -107,7 +107,7 @@ def executable(build: Path, config: str, *, world: bool = False) -> Path:
     manifest = build_manifest(build, config)
     key = "worldExecutable" if world else "executable"
     if key not in manifest:
-        raise RuntimeError("World build metadata missing. Reconfigure/build the selected preset first.")
+        raise RuntimeError("World build metadata missing. Run scripts/build.py --scope legacy first.")
     binary = Path(manifest[key])
     if not binary.is_file():
         raise RuntimeError(f"Binary missing: {binary}. Build the selected configuration first.")
@@ -122,3 +122,27 @@ def cache_values(build: Path) -> dict[str, str]:
         key, value = line.split("=", 1)
         result[key.split(":", 1)[0]] = value
     return result
+
+
+SCOPES = ("engine", "bt", "dc", "active", "legacy")
+
+
+def build_commands(cmake: str, preset: str, scope: str, *, testing: bool,
+                   gpu: bool = False) -> tuple[list[str], list[str]]:
+    """Always reset sticky CMake options when reusing a preset directory."""
+    configure = [cmake, "--preset", preset, f"-DBIRCH_SCOPE={scope}",
+                 f"-DBUILD_TESTING={'ON' if testing else 'OFF'}",
+                 f"-DBIRCH_GPU_TESTS={'ON' if gpu else 'OFF'}", "-DBIRCH_DEDICATED_SERVER=OFF"]
+    # Multiple Visual Studio projects can race while regenerating the same tree.
+    jobs = ["--parallel", "1"] if preset.startswith("windows-") else []
+    target = "birch_checks" if testing else "birch_build"
+    return configure, [cmake, "--build", "--preset", preset, *jobs, "--target", target]
+
+
+def verify_selection(preset: str, scope: str, *, testing: bool, gpu: bool = False) -> None:
+    """Stop before CTest if a concurrent configure switched the preset."""
+    cache = cache_values(ROOT / "build" / preset)
+    expected = {"BIRCH_SCOPE": scope, "BUILD_TESTING": "ON" if testing else "OFF",
+                "BIRCH_GPU_TESTS": "ON" if gpu else "OFF"}
+    if any(cache.get(key) != value for key, value in expected.items()):
+        raise RuntimeError(f"{preset} selection changed during the build. Run one scope at a time.")

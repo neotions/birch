@@ -18,6 +18,8 @@ offscreen performance and interactive results distinct. See the
 
 ## Automated gates
 
+Select a [build scope](BUILD_SCOPES.md) first. For Bit Titans use `py -3 scripts/check.py --scope bt` on Windows. The commands below exercise the shared engine. The inventory spans several scopes.
+
 ```sh
 python3 scripts/check.py
 python3 scripts/check.py --preset sanitize
@@ -55,6 +57,8 @@ third-party code has been instrumented. See the preset details in DEVELOPMENT.md
 
 ## CLI contract
 
+The commands below belong to the deprecated Fabric demo. Build it with `python3 scripts/build.py --scope legacy` first.
+
 ```sh
 build/release/fabric --help
 build/release/fabric --version
@@ -80,8 +84,8 @@ a script for movement or a performance benchmark.
 
 ## GPU smoke and visual review
 
-`check.py --gpu` runs pixel-based renderer regression and captures all three
-camera modes. It uses SDL offscreen Vulkan on Linux and native display/GPU on
+`check.py --gpu` runs pixel-based engine renderer regression. Use
+`check.py --scope legacy --gpu` for all three course camera modes. GPU testing uses SDL offscreen Vulkan on Linux and native display/GPU on
 Windows (Vulkan) or macOS (Metal), with real command submission/readback. On the optional Debian QA prefix, `--software` explicitly chooses Mesa
 Lavapipe. That proves the software Vulkan path, not a physical GPU's performance.
 

@@ -18,7 +18,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from devtools import (ROOT, PRESETS, build_manifest, cache_values, configuration,
+from devtools import (ROOT, PRESETS, build_manifest, build_commands, cache_values, configuration,
                       default_preset, executable, native_environment, platform_key,
                       run, tool)
 
@@ -211,13 +211,15 @@ def main() -> int:
         raise RuntimeError("Cannot read Birch version")
     cmake, ctest = tool("cmake"), tool("ctest")
     if not args.skip_build:
-        run([cmake, "--preset", args.preset])
-        run([cmake, "--build", "--preset", args.preset])
+        for command in build_commands(cmake, args.preset, "legacy", testing=True):
+            run(command)
+    cache = cache_values(build)
+    if cache.get("BIRCH_SCOPE") != "legacy" or cache.get("BUILD_TESTING") != "ON":
+        raise RuntimeError("Demo packaging needs a tested legacy tree. Rerun without --skip-build.")
     executable(build, "Release")
     build_info = build_manifest(build, "Release")
     if build_info["platform"] != system:
         raise RuntimeError("Packaging performs native run checks; use the target OS, not a cross-compiled binary")
-    cache = cache_values(build)
     if (not cache.get("CMAKE_CONFIGURATION_TYPES") and cache.get("CMAKE_BUILD_TYPE") != "Release") or cache.get("BIRCH_SANITIZE") == "ON":
         raise RuntimeError("Distribution requires a non-sanitized Release configuration")
     target = platform_key(system, build_info["processor"])

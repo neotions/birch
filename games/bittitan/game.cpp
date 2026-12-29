@@ -47,7 +47,7 @@ constexpr std::array<WalkerDrive, 3> drives{{
 constexpr WalkerDrive walker_drive(Chassis c) {
     if (c == Chassis::ares)
         return {.16F, 5.9F, 11};
-    if (c == Chassis::ion)
+    if (c == Chassis::ion || c == Chassis::viper)
         return {.14F, 6.5F, 9};
     return c == Chassis::lynx ? WalkerDrive{.14F, 6.8F, 8} : drives.at(static_cast<size_t>(c));
 }
@@ -233,6 +233,21 @@ constexpr std::array<Frame, deploymentCount> frames{{
        {"Vortex Shield", vortex, {.18F, .78F, 1.F, 1.F}, 15, 0, 0, WeaponId::vortexShield}}},
      1000,
      "Laser Core"},
+    {"Viper",
+     3000,
+     6.9F,
+     1.65F,
+     7.55F,
+     1.36F,
+     48,
+     96,
+     2,
+     {{{"Twin Flak", ray, gold, 6, 40, 8, WeaponId::flak},
+       {"Hydra", seeker, ember, 240, 220, 6, WeaponId::hydra},
+       {"Air Search Radar", scan, ice, 1080, 0, ViperKit::radar},
+       {"Jammer", jammer, violet, 900, 0, ViperKit::jammer}}},
+     1000,
+     "Skyfall Core"},
 }};
 // A grunt spends one three-round magazine per burst. The reload runs from
 // the last round to the next permitted burst start, all on the 60 Hz clock.
@@ -359,6 +374,9 @@ std::string_view weapon_name(WeaponId id) {
         "F-303B",
         stickyGrenade.name,
         "M6 Magnum",
+        "Twin Flak",
+        "Hydra",
+        "Skyfall",
     };
     const auto index = static_cast<size_t>(id);
     return index < names.size() ? names[index] : std::string_view{};
@@ -996,7 +1014,7 @@ Vec3 Game::muzzle() const {
     const float lateral =
         casemate ? spec.height * .5F / 3.33F
                  : spec.radius *
-                       (player_.chassis == Chassis::light && player_.leftBarrel ? -.92F : .92F);
+                       (player_.leftBarrel ? -.92F : .92F);
     const float barrel = casemate ? spec.height * 1.5F / 3.33F : 1.68F;
     const Vec3 desired =
         pivot + right * lateral +
@@ -1007,7 +1025,16 @@ Vec3 Game::muzzle() const {
 birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
                             birch::EntityHandle shooter,
                             std::span<const birch::EntityHandle> pierced,
-                            float infantryPadding) const {
+                            float infantryPadding, float airFuse) const {
+    // Only hostile airborne hulls can trigger the proximity fuse. Keep terrain
+    // and ground hit boxes at their physical sizes.
+    int shooterActor = player_.actor;
+    if (airFuse > 0 && basin())
+        for (const auto &[id, member] : squad_)
+            if (member.entity == shooter) {
+                shooterActor = member.player.actor;
+                break;
+            }
     const Vec3 travel = to - from;
     const auto solid = radius > 0.F ? arena_->physics().sweep_sphere(from, to, radius)
                                     : arena_->physics().raycast(from, travel);
@@ -1074,7 +1101,10 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
         std::array<birch::HitBox, 4> parts;
         size_t size = 0;
         const auto part = [&](unsigned zone, Vec3 center, Vec3 half) {
-            half += Vec3{radius, radius, radius};
+            const bool friendly = shooterActor && p.actor &&
+                                  DominationMatch::team(shooterActor) == DominationMatch::team(p.actor);
+            const float pad = radius + (p.flight.grounded || friendly ? 0.F : airFuse);
+            half += Vec3{pad, pad, pad};
             parts.at(size++) = {id, zone, {center - half, center + half}};
         };
         const auto cab = weak_point(p.chassis, spec.radius, height);
@@ -1103,8 +1133,16 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
             vehicle(slot.entity, slot.player, slot.motor ? slot.motor->height() : spec.height);
         }
     }
-    if(assault_) for(const auto& t:assault_->targets)
-        if(t.hp>0 && (t.kind != assault::Kind::gunship || assault_->battery())) boxes.at(count++)={t.entity,0,{t.pos-t.half,t.pos+t.half}};
+    if (assault_) {
+        for (const auto &t : assault_->targets)
+            if (t.hp > 0 && assault_->deployed(t))
+                boxes.at(count++) = {t.entity, 0, {t.pos - t.half, t.pos + t.half}};
+        for (const auto &tank : assault_->tanks)
+            if (tank.hp > 0) {
+                const auto half = tank.half + Vec3{radius, radius, radius};
+                boxes.at(count++) = {tank.entity, 0, {tank.site.pos - half, tank.site.pos + half}};
+            }
+    }
     if (targetPlayer && !basin()) {
         vehicle(pilot_, player_, body_height());
     }
@@ -1121,7 +1159,8 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
             std::array<birch::HitBox, 5> parts;
             size_t size = 0;
             const auto part = [&](Vec3 center, Vec3 half) {
-                half += Vec3{radius, radius, radius};
+                const float pad = radius + (t.team == DominationMatch::team(shooterActor) ? 0.F : airFuse);
+                half += Vec3{pad, pad, pad};
                 parts.at(size++) = {t.id, hullRegion, {center - half, center + half}};
             };
             if (t.carrier) {
@@ -1155,7 +1194,7 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
             if (d.id == shooter || d.health <= 0 ||
                 lengthSquared(d.position - from) > range * range)
                 continue;
-            const float r = d.radius();
+            const float r = d.radius() + (d.friendly(shooterActor) ? 0.F : airFuse);
             boxes.at(count++) = {d.id, 0, body(raised(d.position, -r), r, r * 2.F, radius)};
         }
         for (const Defender &unit : defenders_) {
@@ -1510,11 +1549,16 @@ void Game::repair_player(float amount) {
     }
 }
 
-void Game::burst(Vec3 point, Color color, float radius, Contact contact) {
-    const int duration = Burst::lifetime(contact);
-    if (bursts_.size() >= 32)
-        bursts_.erase(bursts_.begin());
-    bursts_.push_back({point, color, radius, duration, duration, contact});
+void Game::burst(Vec3 point, Color color, float radius, Contact contact, float scale) {
+    const int duration = int(Burst::lifetime(contact) * std::sqrt(scale));
+    if (bursts_.size() >= 32) {
+        // Preserve major explosions and jammer activation through a volley of hit sparks.
+        const auto replace = std::ranges::find_if(bursts_, [](const Burst &b) {
+            return b.contact != Contact::jamWave && b.scale <= 1.F;
+        });
+        bursts_.erase(replace == bursts_.end() ? bursts_.begin() : replace);
+    }
+    bursts_.push_back({point, color, radius, duration, duration, contact, scale});
 }
 
 void Game::strike_plate(size_t i) {
@@ -1596,6 +1640,10 @@ static float blast_damage(const Weapon &weapon) {
 }
 void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, unsigned region,
                   Vec3 incoming) {
+    if (weapon.id == WeaponId::hydra) {
+        air_burst(point, weapon, direct);
+        return;
+    }
     if (assault_ && direct.generation && assault_hit(direct, weapon.damage)) return;
     if (damage_mine(direct, weapon.damage))
         return;
@@ -1606,6 +1654,8 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
     const bool fragBlast = weapon.kind == frag || weapon.kind == sticky;
     const bool damagesTitans = !fragBlast && can_damage_titan(player_.chassis, weapon.kind);
     const float radial = blast_damage(weapon);
+    if (assault_)
+        damage_tanks(direct, titan_direct(weapon), point, weapon.radius, radial);
     const auto splashDamage = [&](float distance) {
         const float falloff = fragBlast ? 1.F : .45F;
         return radial * (1.F - falloff * distance / weapon.radius);
@@ -1758,6 +1808,7 @@ bool Game::smoke_obscures(Vec3 eye, Vec3 delta) const {
 
 #include "air_npcs.inc"
 #include "airspace.inc"
+#include "viper.inc"
 #include "titan_abilities.inc"
 #include "titan_fields.inc"
 
@@ -1814,8 +1865,15 @@ void Game::fire(unsigned slot) {
         weapon.cooldownTicks = pilotGun->cooldown_after(player_.ammo - 1);
     if (weapon.id == WeaponId::minigun && !player_.minigun_ready())
         return;
-    if (player_.jamUntil > tick_ && (weapon.kind == scan || weapon.kind == cloak))
+    if (player_.jamUntil > tick_ && (weapon.kind == scan || weapon.kind == cloak || weapon.kind == jammer))
         return;
+    if (weapon.id == WeaponId::hydra) {
+        if (launch_hydra()) {
+            player_.cooldown[slot] = weapon.cooldownTicks;
+            sounds_.ability = true;
+        }
+        return;
+    }
     if (weapon.name.empty() || (weapon.kind == seeker && player_.lockTicks < Player::lockTime))
         return;
     if (weapon.kind == laser) {
@@ -1857,6 +1915,9 @@ void Game::fire(unsigned slot) {
     if (slot) {
         sounds_.ability = true;
         switch (weapon.kind) {
+        case jammer:
+            jam_airspace();
+            return;
         case shieldOvercharge:
             player_.ares.overshield = AresKit::capacity;
             player_.ares.overTicks = AresKit::overDuration;
@@ -1894,7 +1955,7 @@ void Game::fire(unsigned slot) {
         }
     }
     player_.cloakTicks = 0;
-    if (player_.chassis == Chassis::light && !slot) {
+    if ((player_.chassis == Chassis::light || player_.chassis == Chassis::viper) && !slot) {
         player_.leftBarrel = !player_.leftBarrel;
         player_.cooldown[0] = player_.primary_cycle();
     }
@@ -1949,6 +2010,7 @@ void Game::fire(unsigned slot) {
     const bool dart = open_airspace() && player_.chassis == Chassis::aircraft;
     const bool onFoot = player_.chassis == Chassis::pilot;
     const float range = pilotScatter                      ? buckshotRange
+                        : weapon.id == WeaponId::flak     ? ViperKit::range
                         : weapon.kind == scatter          ? vectorRange
                         : weapon.kind == seeker && onFoot ? 720.F
                         : weapon.kind == rocket || weapon.kind == cluster || weapon.kind == seeker
@@ -2069,6 +2131,11 @@ void Game::fire(unsigned slot) {
             else {
                 // Keep speed, drag and the swept interval independent of the visible wake.
                 switch (player_.chassis) {
+                case Chassis::viper:
+                    round.trail = Trail::orion;
+                    round.span = 20.F;
+                    round.width = .16F;
+                    break;
                 case Chassis::ares:
                     round.trail = Trail::vector;
                     round.span = 4.4F;
@@ -2110,6 +2177,10 @@ void Game::fire(unsigned slot) {
                                                        : .000012F;
         if (weapon.kind == longbow)
             round.speed = 55.F;
+        if (weapon.id == WeaponId::flak) {
+            round.speed = ViperKit::flakSpeed;
+            round.drag = round.drop = 0.F;
+        }
         if (weapon.id == WeaponId::dmr || weapon.id == WeaponId::f303b) {
             round.speed = 72.F;
             round.drag = round.drop = 0.F;
@@ -2135,7 +2206,8 @@ void Game::advance_rounds() {
         }
         // Give buckshot a little more room on infantry without enlarging cover or vehicles.
         const float infantryPadding = round.payload.id == WeaponId::model2097 ? .06F : 0.F;
-        auto contact = trace(round.previous, end, false, 0, round.source, {}, infantryPadding);
+        const float fuse = round.payload.id == WeaponId::flak ? round.payload.radius : 0.F;
+        auto contact = trace(round.previous, end, false, 0, round.source, {}, infantryPadding, fuse);
         const auto point = contact.status == birch::HitStatus::clear ? end : contact.point;
         Vec3 caughtAt{};
         if (intercept_vortex(round.previous, point, round.source, round.payload.damage,
@@ -2175,6 +2247,8 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
         return;
     }
     const auto &weapon = round.payload;
+    if (weapon.id == WeaponId::flak && hit.entity && air_burst(hit.point, weapon, *hit.entity))
+        return;
     if (assault_ && hit.entity && assault_hit(*hit.entity, weapon.damage)) return;
     if (hit.entity && damage_mine(*hit.entity, weapon.damage))
         return;
@@ -2233,6 +2307,9 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
         dealt = pilot_weapon_damage(weapon.id, weapon.damage, distance);
     if (dealt <= 0.F)
         return;
+    if (assault_)
+        damage_tanks(*hit.entity, weapon.id == WeaponId::chargeRifle ? titan_direct(weapon) : dealt,
+                     hit.point);
     if (hit_convoy(*hit.entity, weapon.id == WeaponId::chargeRifle ? titan_direct(weapon) : dealt,
                    weapon.id, hit.region == cockpitRegion && player_.chassis == Chassis::pilot &&
                                   weapon.id != WeaponId::chargeRifle))
@@ -2634,6 +2711,10 @@ void Game::update_projectiles() {
         }
     constexpr float flareRadius = 12.F;
     for (Projectile &p : projectiles_) {
+        if (p.effect == interceptor) {
+            advance_interceptor(p);
+            continue;
+        }
         if (p.effect == frag || p.effect == sticky || p.effect == smoke || p.effect == pilotEmp) {
             advance_grenade(p);
             continue;
@@ -2667,7 +2748,9 @@ void Game::update_projectiles() {
         const Vec3 end = p.position + p.velocity * stepSeconds;
         const bool hostile =
             p.kind == ProjectileKind::pulse || p.kind == ProjectileKind::hostileShell;
-        const auto hit = trace(p.position, end, hostile && p.droneTeam < 0, p.size * .5F, p.source);
+        const bool aa = p.weapon == WeaponId::hydra;
+        const auto hit = trace(p.position, end, hostile && p.droneTeam < 0, p.size * .5F, p.source,
+                               {}, 0.F, aa && p.target.generation ? 2.F : 0.F);
         const Vec3 sweepEnd = hit.status == birch::HitStatus::clear ? end : hit.point;
         if (hit.region == fieldContact) {
             burst(hit.point, ice, 1.3F);
@@ -2693,6 +2776,8 @@ void Game::update_projectiles() {
         }
         const Vec3 point = hit.point - normalized(p.velocity) * .025F;
         if (hostile) {
+            if (assault_ && hit.entity)
+                damage_tanks(*hit.entity, p.damage, point);
             if (p.droneTeam >= 0 && hit.entity) {
                 for (auto &d : drones_)
                     if (d.id == *hit.entity && d.team != p.droneTeam)
@@ -2742,6 +2827,9 @@ void Game::update_projectiles() {
                     field.start = tick_;
                     field.entity = entities_.spawn({point});
                     effects_.push_back(std::move(field));
+                    if (assault_)
+                        damage_tanks(hit.entity.value_or(birch::EntityHandle{}), p.damage, point,
+                                     p.radius, p.damage);
                     apply_field(effects_.back(), point, p.radius, p.damage, p.weapon);
                     burst(point, ember, p.radius * .55F);
                     sounds_.blast = true;
@@ -4167,7 +4255,7 @@ void Game::perform_attacks(const Input &input) {
     if (kicked) {
         const auto *gun = onFoot ? &player_.infantry_gun() : nullptr;
         constexpr std::array<float, deploymentCount> titanImpulse{.016F, .027F, .038F,  .010F, 0.F,
-                                                                  0.F,   .062F, .0024F, .020F};
+                                                                  0.F,   .062F, .0024F, .020F, .027F};
         // A magnified view turns a small angular kick into a large screen jump.
         // Keep a firm shoulder impulse while bracing the sight as it seats.
         const float baseImpulse =
@@ -4473,13 +4561,14 @@ void Game::populate_range() {
         Vec3 feet;
         float yaw;
     };
-    const std::array<TitanSpot, 8> titans{{
+    const std::array<TitanSpot, deploymentCount - 1> titans{{
         {Chassis::light, {4.F, .12F, -45.F}, facingLine},
         {Chassis::medium, {14.F, .12F, -45.F}, facingLine},
         {Chassis::heavy, {25.F, .12F, -45.F}, facingLine},
         {Chassis::lynx, {35.F, .12F, -45.F}, facingLine},
         {Chassis::ares, {46.F, .12F, -45.F}, facingLine},
         {Chassis::ion, {57.F, .12F, -45.F}, facingLine},
+        {Chassis::viper, {68.F, .12F, -45.F}, facingLine},
         {Chassis::aircraft, {16.F, 18.F, -80.F}, flight::halfPi},
         {Chassis::goliath, {16.F, 45.F, -120.F}, flight::halfPi},
     }};

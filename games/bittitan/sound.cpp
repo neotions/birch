@@ -183,6 +183,8 @@ constexpr WalkerSound walker_sound(Chassis chassis) {
         return {{{longbowShot, longbow2, longbow3}, 1.04F}, cabHeavy, .29F};
     case Chassis::ion:
         return {{{ionShot, ionShot2, ionShot3}, .88F}, cab, .25F};
+    case Chassis::viper:
+        return {{{orion, orion2, orion3}, .84F}, cabHeavy, .24F};
     default:
         throw std::logic_error("Expected a walker");
     }
@@ -425,7 +427,7 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
         for (const auto &target : front->targets) {
             if (target.hp <= 0)
                 continue;
-            if (target.kind == assault::Kind::gunship && front->battery())
+            if (target.kind == assault::Kind::gunship && front->deployed(target))
                 carrier.consider(target.pos - p.feet);
         }
     }
@@ -641,7 +643,9 @@ void Sound::step(const Game &game, bool paused) {
         const auto bit = std::uint64_t{1} << drone.slot;
         dives |= bit;
         const auto offset = drone.position - p.feet;
-        if (!(air_.dives & bit) && lengthSquared(offset) < 185.F * 185.F)
+        // Harpoons acquire the walker's center. Allow for ear height and snapshot delay.
+        const float range = drone.harpoon() ? air_rules::harpoonRange + 12.F : 185.F;
+        if (!(air_.dives & bit) && lengthSquared(offset) < range * range)
             emit(dive, .86F, p.feet + offset * .19F);
     }
     air_.dives = dives;
@@ -740,6 +744,8 @@ void Sound::step(const Game &game, bool paused) {
         emit(pulse, .71F);
     if ((p.coreTicks && !titan_.overdrive) || (p.escalated && !titan_.escalation))
         emit(spinUp, .75F);
+    if (p.chassis == Chassis::viper && p.coreTicks && !titan_.overdrive)
+        emit(sparrow, .85F);
     titan_.cloak = p.cloakTicks > 0;
     titan_.scan = p.scanTicks > 0;
     titan_.shield = shielding;
@@ -903,11 +909,11 @@ void Sound::step(const Game &game, bool paused) {
             const auto gun = walker_sound(p.chassis);
             const auto &takes = gun.report.variants;
             const Cue report = takes[shotIndex_++ % takes.size()];
-            if (p.chassis == Chassis::light) {
+            if (p.chassis == Chassis::light || p.chassis == Chassis::viper) {
                 const Vec3 side{snapshot.forward.z, 0, -snapshot.forward.x};
                 const auto port = p.feet + snapshot.forward * .72F +
                                   side * (p.leftBarrel ? -.23F : .23F);
-                emit(report, p.coreTicks ? .50F : gun.report.gain, port);
+                emit(report, p.chassis == Chassis::light && p.coreTicks ? .50F : gun.report.gain, port);
             } else {
                 emit(report, rapid && !minigun ? .71F : gun.report.gain);
                 if (minigun)
@@ -941,10 +947,11 @@ void Sound::step(const Game &game, bool paused) {
     const Burst *contact = nullptr;
     float best = 0;
     for (const auto &b : game.bursts()) {
-        if (b.contact == Contact::standard || static_cast<unsigned>(b.duration - b.life) >= elapsed)
+        if (b.contact == Contact::standard || b.contact == Contact::jamHit ||
+            static_cast<unsigned>(b.duration - b.life) >= elapsed)
             continue;
         const float distance = length(b.position - p.feet);
-        if (b.contact == Contact::empPulse) {
+        if (b.contact == Contact::empPulse || b.contact == Contact::jamWave) {
             if (distance < 140.F)
                 emit(emp, .88F, b.position);
             continue;
@@ -956,7 +963,8 @@ void Sound::step(const Game &game, bool paused) {
     }
     if (contact && detail) {
         const bool metal =
-            contact->contact == Contact::sparks || contact->contact == Contact::spall;
+            contact->contact == Contact::sparks || contact->contact == Contact::spall ||
+            contact->contact == Contact::flakBurst;
         emit(metal ? strike : chip,
              std::min(primary ? overlapContact : .46F, .13F + .11F * contact->radius),
              contact->position);
@@ -965,7 +973,9 @@ void Sound::step(const Game &game, bool paused) {
     // carry a low-frequency report farther than the normal local blast.
     bool heavyImpact = false;
     for (const auto &b : game.bursts()) {
-        if (b.radius == 14.F && static_cast<unsigned>(b.duration - b.life) < elapsed &&
+        if ((b.radius == 14.F || b.radius == assault::gunshipBlastRadius ||
+             b.radius == assault::Tank::blastRadius) &&
+            static_cast<unsigned>(b.duration - b.life) < elapsed &&
             lengthSquared(b.position - p.feet) < 500.F * 500.F) {
             emit(thunder, 1.F, p.feet + (b.position - p.feet) * .10F);
             heavyImpact = true;
@@ -1074,7 +1084,7 @@ bool Sound::check() {
         return false;
     std::cout << "PASS full-volume pilot magazines with hit confirmations, peak " << peak << "\n";
     for (Chassis chassis :
-         {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx, Chassis::ion}) {
+         {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx, Chassis::ion, Chassis::viper}) {
         const auto gun = walker_sound(chassis);
         const auto &spec = frame(chassis);
         mixer_.publish({.session = ++session_}, {.master = 1, .effects = 1});
@@ -1101,7 +1111,8 @@ bool Sound::check() {
         }
         const auto result = mixer_.diagnostics();
         if (result.clipping || result.voiceDrops || result.queueDrops || maximum < .5F) {
-            std::cerr << spec.name << " peak " << maximum << " clips " << result.clipping << "\n";
+            std::cerr << spec.name << " peak " << maximum << " clips " << result.clipping
+                      << " voice drops " << result.voiceDrops << " queue drops " << result.queueDrops << "\n";
             return false;
         }
         std::cout << "PASS " << spec.name << " cockpit magazine with simultaneous contacts, peak "

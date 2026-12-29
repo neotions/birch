@@ -7,6 +7,10 @@ $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $build=Join-Path $root 'build/windows-release'
 $release=Join-Path $build 'Release'
+$manifest = Get-Content -LiteralPath (Join-Path $build 'birch-build-Release.json') -Raw | ConvertFrom-Json
+if ($manifest.scope -notin @('bt', 'active')) {
+    throw 'Wrong build scope. Run scripts/build.py --scope bt before packaging.'
+}
 $cmake=Join-Path $root '.tools/python/cmake/data/bin/cmake.exe'
 if (!(Test-Path -LiteralPath $cmake)) { $cmake=(Get-Command cmake).Source }
 $name="BitTitan-$Version-windows-x64"

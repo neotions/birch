@@ -89,17 +89,18 @@ int main(int argc, char **argv) {
     try {
 #ifdef BIRCH_SOURCE_DIR
         const fs::path source =
-            argc > 1 ? fs::path(argv[1]) : birch::path_from_utf8(BIRCH_SOURCE_DIR) / "games/fabric";
+            argc > 1 ? fs::path(argv[1])
+                     : birch::path_from_utf8(BIRCH_SOURCE_DIR) / "tests/fixtures/content";
 #else
-        const fs::path source = argc > 1 ? fs::path(argv[1]) : fs::path("games/fabric");
+        const fs::path source = argc > 1 ? fs::path(argv[1]) : fs::path("tests/fixtures/content");
 #endif
         const auto game = birch::load_game(source);
-        require(game.id == "birch:fabric", "package identity");
+        require(game.id == (argc > 1 ? "birch:fabric" : "birch:fixture"), "package identity");
         require(game.fixed_hz == 120, "120 Hz fixed simulation");
         require(game.voxel_size == 1, "meter scale");
-        require(game.checkpoints.size() == 6, "six ordered checkpoints");
+        require(game.checkpoints.size() == (argc > 1 ? 6U : 2U), "ordered checkpoints");
         require(game.materials.size() == 8, "eight authored materials");
-        require(game.pickups.size() == 7, "prefab instances");
+        require(game.pickups.size() == (argc > 1 ? 7U : 2U), "prefab instances");
         require(game.motor.standing_height > 2 * game.motor.radius, "capsule relationship");
         require(game.spawn.y > game.kill_y, "spawn above death plane");
         require(game.entry_script.is_absolute(), "script resolves canonically");
@@ -332,7 +333,7 @@ int main(int argc, char **argv) {
                     rules.snapshot().checkpoint == 0,
                 "restart resets rules");
         require(!rules.snapshot().collected[0], "restart restores pickups");
-        require(rules.respawn() == game.spawn, "fresh run respawns at initial beach");
+        require(rules.respawn() == game.spawn, "fresh run respawns at initial spawn");
         try {
             rules.tick(std::numeric_limits<double>::quiet_NaN(), true);
             throw std::runtime_error("accepted NaN dt");

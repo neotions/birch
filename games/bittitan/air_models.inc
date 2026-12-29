@@ -213,10 +213,10 @@ void drone_model(DrawList &d, const Drone &u, int tick, float distanceSquared) {
     birch::FlightState f{};
     f.position = u.position;
     f.heading = std::atan2(u.velocity.x, -u.velocity.z);
-    f.pitch = u.harpoon() && u.diving
+    f.pitch = u.hornet() || (u.harpoon() && u.diving)
                   ? std::atan2(u.velocity.y, std::hypot(u.velocity.x, u.velocity.z))
                   : std::clamp(u.velocity.y * .028F, -.63F, .63F);
-    f.bank = .18F * std::sin(phase * .26F);
+    f.bank = u.bank;
     orient_airframe(d, first, f);
 }
 

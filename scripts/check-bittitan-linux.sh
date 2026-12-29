@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 build="$PWD/build/linux-dedicated"
+grep -Eq '^BIRCH_SCOPE:STRING=(bt|active)$' "$build/CMakeCache.txt" || {
+  echo "Configure the dedicated build with -DBIRCH_SCOPE=bt" >&2
+  exit 1
+}
 cmake --build "$build" --parallel 4 --target bittitan_host
 export BITTITAN_TEST_NATIVE_HOST="$build/bittitan_host"
 version=$("$BITTITAN_TEST_NATIVE_HOST" --version)

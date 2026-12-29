@@ -399,7 +399,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
                     continue;
                 const int flag = count % 2 ? 2 : 0;
                 d.position = g.match_.flag_pos(flag) + Vec3{float(count * 4), 90, 0};
-                g.airPresence_[Match::seats + d.slot] = {flag, 60, d.id};
+                g.airPresence_[Match::seats + d.slot] = {flag, air_rules::qualifyTicks, d.id};
                 if (++count == 8)
                     break;
             }

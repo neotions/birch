@@ -53,11 +53,19 @@ Choose **Solo → Roam** to start on an empty level field. Run, slide and jump a
 
 ## Olympus Assault
 
-Choose **Play → Olympus Assault** to join Earth with your selected pilot class. Each side also fields 30 grunts, 24 Hornets, 2 Harpoons and 6 Locusts. Use 1–3 for the weapons in that kit, L for loadouts and Tab for the scoreboard. A loadout change outside the equip window takes effect on respawn.
+Choose **Play → Olympus Assault** to join Earth with your selected pilot class. Each side also fields 30 grunts, 12 Hornets, 1 Harpoon and 3 Locusts. Use 1–3 for the weapons in that kit, L for loadouts and Tab for the scoreboard. A loadout change outside the equip window takes effect on respawn.
 
-Kills and captures fill the Titan meter. At 20 points, press **T** to select one of the six ground Titans. Aim at open ground and press **Fire** to confirm or **Aim** to cancel. Covered sites and moving platforms are blocked. A rejected drop keeps your points. The walker lands after 2.5 seconds under a protective dome. Hold **F** nearby to board, hold it again to park, or press **X** during Last Stand to eject. A parked walker stays yours across pilot respawns. Bot pilots earn, drop and board their own Titans.
+Kills and captures fill the Titan meter. At 20 points, press **T** to select one of the seven ground Titans. Aim at open ground and press **Fire** to confirm or **Aim** to cancel. Covered sites and moving platforms are blocked. A rejected drop keeps your points. The walker lands after 2.5 seconds under a protective dome. Hold **F** nearby to board, hold it again to park, or press **X** during Last Stand to eject. A parked walker stays yours across pilot respawns. Bot pilots earn, drop and board their own Titans.
 
 Earth takes 15 consecutive positions. Only the current position can be captured. The segmented strip shows each secured position and the radar tracks the current fight. Flank ahead at any time. Both teams move their reinforcement areas up the mountain as each position falls.
+
+At **Wind Scoop**, Earth lands at the drop zone. Reinforcements spawn at the two gully exits until the point falls, using the original pad if the exits are unsafe. A gunship hovers above the approach. Its twin forward Gatlings target Mars troops within 55 m, prioritizing defenders on the point. After two volleys the belly cannon joins in. It takes three seconds to reload and its blast reaches exposed enemies within 16 m of a ground target. Earth troops are safe. The ship leaves when Earth captures Wind Scoop. The same gunship design attacks the cliff batteries at the freight door with a fresh hull, even if Mars shot down the first ship.
+
+At **Pipe Crossing**, the two tanks under each gallery roof have 480 health apiece. Destroy one to unleash a fireball that hits both teams, including the shooter, across a 90 m radius. Damage falls off with distance and reaches into the trench. The blast cannot damage other tanks. Destroyed tanks stay down until the next match.
+
+At **Flight Dispatch**, two Mars guns deploy beside the exposed core. They take three seconds to arm and only fire inside the command hall. Destroy them individually or shoot straight down the middle at the core.
+
+Hornets patrol the approaches, flanks and active front. Carriers fly replacement drones to each team's reinforcement area. Holding the air above an objective speeds Earth's capture or Mars's rollback by **15%** when that team also leads on the ground. A ground tie still stalls. The two lift landings qualify separately. Air control resets when the front moves and cannot damage the core.
 
 | Sector | Ordered positions | Routes |
 | --- | --- | --- |
@@ -67,7 +75,7 @@ Earth takes 15 consecutive positions. Only the current position can be captured.
 | Loading Station | Canyon Span → Receiving Apron → Loading Station | The two lower bridge walks provide recovery routes. The loading shed, inspection trench and crane walk approach the berth from different heights. |
 | Cold Plant | Tank Farm → Command Bridge → Command Center | Follow a compressor flank or push through the front. Destroy the exposed core beside Flight Dispatch to win. |
 
-The local roster has one Earth player, 23 bot pilots and 60 additional grunts on each side. Grunts deploy in fireteams of five. One grunt contributes a fifth of a pilot’s capture strength, a Titan twice as much. All contributions count. Five uncontested pilots take a standard position in about 30 seconds. Defenders remove partial progress at 55% of the attack rate. Secured ground stays locked.
+Grunts deploy in fireteams of five. One grunt contributes a fifth of a pilot’s capture strength, a Titan twice as much. All contributions count. Five uncontested pilots take a standard position in about 30 seconds. Defenders remove partial progress at 55% of the attack rate. Secured ground stays locked.
 
 Earth starts with seven minutes. Each advance earns another 2 minutes 30 seconds. Taking Command Center grants three minutes instead, bringing the total available regulation time to 45 minutes. At zero, any attacker on an unsecured position keeps play going, including a lone grunt. During demolition the whole command hall counts.
 
@@ -95,7 +103,7 @@ the missed rescue, and movement after landing.
 
 ## Olympus
 
-Fight for A at the Tank Farm, B at the Launch Cradle, C at the Railhead, D at the Cold Plant and E at the Brake House. Only pilots on the capture floor count. Both teams start on all five levels. Owned flags allow respawns without air superiority. Olympus has pilots and six ground Titans. Aircraft, ambient infantry and drones are absent.
+Fight for A at the Tank Farm, B at the Launch Cradle, C at the Railhead, D at the Cold Plant and E at the Brake House. Only pilots on the capture floor count. Both teams start on all five levels. Owned flags allow respawns without air superiority. Olympus has pilots and seven ground Titans. Aircraft, ambient infantry and drones are absent.
 
 For a solo walk through the [depot](../../docs/research/bittitan/OLYMPUS.md), launch with `--olympus-demo`. You start at the rim of a volcanic gorge. Turn left to see *Second Shift* suspended above the freight incline. Back up about 15 m from spawn to reach the lit service road. Follow it toward the ship. The inland stairs lead to the Tank Farm and Cold Plant. Drop from the end of the short lookout onto the launch deck or use the switchback stairs. The storm repeats every 126 seconds.
 
@@ -159,7 +167,7 @@ The 8v8 station remains available in development checks. It is outside the publi
 
 Use the two wide cross streets to switch lanes in a Titan. On foot, look for the illuminated stripes. Wall-run the aqueduct beside the orchard, the blue service plates beneath the train, or the lintels above the freight doors. A higher run crosses the station on the outside of the glass bridge. Jump again to kick clear before the tracks rise. A pilot kill earns 5 points and a Titan kill earns 10, plus 5 if the pilot dies with it. The first side to 400 points wins, or the side ahead after 12 minutes. A tie continues until one side leads. Respawns take five seconds.
 
-All sixteen pilots can field a walker at once. There are six ground chassis, with no aircraft, grunts or drones. Kills charge the deployment meter. While you have no Titan it also gains one point every six seconds. At 20, press **T**, select a chassis, aim at clear ground and press **Fire**. Leave overhead clearance for the drop. Hold **F** beside the walker to board.
+All sixteen pilots can field a walker at once. There are seven ground chassis, with no aircraft, grunts or drones. Kills charge the deployment meter. While you have no Titan it also gains one point every six seconds. At 20, press **T**, select a chassis, aim at clear ground and press **Fire**. Leave overhead clearance for the drop. Hold **F** beside the walker to board.
 
 ## New Eden
 
@@ -258,11 +266,11 @@ Run `bittitan_host.exe --transport-check` to verify the flight cycle, damage, re
 
 Each team starts with 24 Hornets, six Locusts and two Harpoons. Destroy a Hornet or Harpoon for two personal points or a Locust for one. All three fill your deployment meter while you have no vehicle.
 
-- **Hornets** fly in groups of three. Four flights patrol B, C, D and home. Two higher flights circle the flanks in the opposite direction. Every four seconds, two reserve flights pick separate objectives to reinforce. Hornets intercept enemy Hornets, Harpoons and Darts.
-- **Locusts** hunt in packs. Each flock marks one exposed ground enemy within 42 m and circles for up to three seconds. After a one-second warning, the scouts take turns firing a total of four pulses, 0.3 seconds apart. Each deals 8 base damage. Hit any scout to scatter its flock. Cloaking or breaking line of sight with every scout also stops further shots. The flock waits five seconds before hunting again.
-- **Harpoons** make one-way dives at occupied enemy Titans. Watch for the flashing amber nose and listen for a two-second warning. Shoot down the drone (90 HP), take cover, cloak or eject to break the attack. Only one Harpoon can dive on a Titan at a time. A hit deals 450 base damage to that walker alone.
+- **Hornets** fly in loose groups of three at staggered heights. Four flights patrol B, C, D and home. Two higher flights cover the flanks, with one assigned to escort an active carrier. Every four seconds, two reserves pick separate objectives to reinforce. In Team Deathmatch, patrols shift toward groups of ground units. Fighters can spot Hornets, Harpoons and Darts within 350 m and fire within 250 m when the intercept is in reach. They approach from the side, spread their attacks across enemy drones and break off long chases to regroup.
+- **Locusts** hunt in packs. Each flock marks one exposed ground enemy within 65 m and circles for up to three seconds. After a one-second warning, the scouts take turns firing a total of four pulses, 0.3 seconds apart. Each deals 8 base damage. Hit any scout to scatter its flock. Cloaking or breaking line of sight with every scout also stops further shots. The flock waits five seconds before hunting again.
+- **Harpoons** can spot occupied enemy Titans within 220 m. They keep moving during a two-second warning, then dive at up to 55 m/s. Watch for the flashing amber nose. Shoot down the drone (90 HP), take cover, cloak or eject to break the attack. Only one Harpoon can dive on a Titan at a time. A hit deals 450 base damage to that walker alone.
 
-- Circle within 35 m of a flag and 15–200 m above its floor for one second. The bonus drops beyond 45 m or when you leave the altitude band, land, cloak or die. Over Downtown D, fly at 199–350 m.
+- Stay within 120 m horizontally and 20–300 m above a flag's floor for two seconds. In overlapping zones, only the closest airspace center counts, measured in three dimensions from 160 m above each flag. Switching zones restarts qualification. Once qualified, you can fly out to 145 m. Leaving the altitude band, landing, cloaking or dying ends your influence. Over Downtown D, fly at 204–350 m.
 - A Dart counts as three Hornets. Locusts, Harpoons and Goliath have no capture weight. The team with the air advantage neutralizes and captures 33% faster when already pushing the flag on the ground. Tied ground forces still stall. A bright line above the progress bar shows an active bonus.
 - Listen for a two-second turbine whine when a Hornet dives. Get behind cover, destroy it or deal 52.5 damage during the run to drive it off. Each flag allows one pass every 20 seconds, including aborted runs.
 
@@ -283,8 +291,11 @@ Click a card to choose a chassis. Light, Medium, Heavy and Flight appear from le
 | 7 | LB | Lynx · sniper | 1,500 | 1,000 | Longbow · Skybreaker · Recon Scan · Cloak · Mortar Barrage |
 | 8 | Y | Ares · heavy | 2,500 | 1,500 | Minigun · EMP Impact Grenade · Lockdown · Shield Overcharge · Barrage Core |
 | 9 | Left stick click | Quasar · medium | 2,000 | 1,000 | Splitter Rifle · Laser Shot · Tripwire · Vortex Shield · Laser Core |
+| 0 | X | Viper · medium | 2,000 | 1,000 | Twin Flak · Hydra · Air Search Radar · Jammer · Skyfall Core |
 
 ### Titan abilities
+
+Run `bittitan.exe --viper-views DIRECTORY` to capture six seconds of Viper's jammer, crossing flak pass, Skyfall launch and interception on the Cinder Basin runway. Play from `viper-1000.bmp` at 30 fps. The 50 frames starting at `pulse-1000.bmp` show the same opening pass from outside the cockpit. The matching cockpit mix is in `audio.f32` as 48 kHz stereo float PCM.
 
 Inside a Titan, **1** activates Ordinance, **2** Tactical, **3** Defensive and **4** Core. Dash and flares have their own controls. Domination bots use the same kits.
 
@@ -297,7 +308,7 @@ Press **B** near a target to attack. A pilot alternates kicks and gun-butt strik
 | Class | Chassis | Punch | Knockback | Last Stand |
 | --- | --- | --- | --- | --- |
 | Light | Vector, Lynx | 250 | 5 m | 400 HP |
-| Medium | Orion, Quasar | 350 | 10 m | 500 HP |
+| Medium | Orion, Quasar, Viper | 350 | 10 m | 500 HP |
 | Heavy | Sledge, Ares | 450 | 15 m | 600 HP |
 | Flight | Dart, Goliath | None | None | Three-second ejection window |
 
@@ -313,6 +324,7 @@ The dome blocks attacks across its surface from either direction. Enemy infantry
 
 ### Chassis abilities
 
+- **Viper** alternates flak cannons out to 450 m. An 8 m proximity fuse detonates on hostile air contacts for 80 damage. Fragments deal 40 damage to other exposed enemy air targets within 17 m of the burst. Ground targets require a direct hit for 40 damage. **Hydra** fires one 220-damage missile per visible air target ahead, up to four, and recharges in four seconds. With no targets it stays ready. Focus to prioritize a lock. **Air Search Radar** highlights air contacts within 600 m for eight seconds and widens the Hydra cone. **Jammer** interrupts dives and disrupts targeting within 320 m for four seconds. A purple wave of cells follows Conway’s Game of Life as it expands from the radar. **Skyfall Core** launches eight interceptors for 15 seconds. You can launch before a raid. They patrol above Viper and hunt aircraft, transports and drones within 450 m of the Titan. They retire with their owner and do not count toward air superiority.
 - **Vector** alternates between two guns, firing 20 rounds per second from one 48-round magazine. Each round deals 15 damage. Shotgun Blast fires twelve pellets for up to 600 damage at close range. Extended Dash doubles dash distance for ten seconds. Conversion absorbs incoming attacks from all directions for four seconds, refilling up to 500 shield and discarding excess. Overdrive triples fire rate for fifteen seconds. A full magazine lasts 0.8 seconds in Overdrive and takes 1.27 seconds to reload.
 - **Orion** fires ten 30-damage rounds per second with a 30-round magazine. Missile Salvo launches six rockets. Instant Reload refreshes Missile Salvo and Shield Lance only. The blue lance returns up to 400 shield based on actual damage to another Titan. Escalation adds 15% fire rate and magazine capacity for this life, then another five percentage points for each subsequent Titan kill, with no gameplay cap. The extra rounds become available on reload.
 - **Sledge** hits for 240 damage every 0.6 seconds. Slag rounds deal up to 155 splash damage within 4.25 m. Cluster Missile triggers six secondary explosions after impact. Titan Mines drops two mines that only enemy Titans can trigger, each dealing 500 damage. Shoot a mine for 100 damage to destroy it. Weapon Shield blocks attacks crossing the barrier in front of the gun for seven seconds. Allies can shelter behind it.
@@ -338,6 +350,7 @@ These figures assume body hits during continuous fire and exclude reloads, splas
 | Lynx | 400 | 1 | 400 | 5 |
 | Ares | 8⅓ | 60 | 500 | 400 |
 | Quasar (hip-fire Splitter Rifle) | 22 | 60/7 (~8.6) | 189 | 40 |
+| Viper (Twin Flak, air / ground) | 80 / 40 | 10 | 800 / 400 | 48 |
 | Dart | 60 | 5 | 300 | 32 |
 
 ### Overhead strikes
@@ -441,7 +454,7 @@ After a crash or fatal hit, the camera shows the explosion for 1.5 seconds. You 
 
 **Bullet travel and tracers.** Ballistic rounds and visible tracers continue through playable sight lines (640 m for standard pilot, walker and Dart guns; 700 m for Rattler; 800 m for Sniper and Longbow) with drop, bounded lifetime and solid cover collision while keeping the 60 m same-tick close-range sweep. Multiplayer prioritizes relevant travelling tracer segments within the 32-tracer snapshot cap.
 
-**Ground counters.** All four walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker are the main walker counters to Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct rocket hit. Vector can punish Goliath below 90 m. In the air, watch for player-controlled Darts and other Goliaths.
+**Ground counters.** All seven walkers can contest Dart. At 90 m and above, Lynx's Longbow and Skybreaker and Viper's flak and missiles can reach Goliath. Sledge needs a direct Slag cannon hit for half damage. Orion needs a direct rocket hit. Vector can punish Goliath below 90 m. In the air, watch for player-controlled Darts and other Goliaths.
 
 **Street relay.** Walk onto the ready pad near X −142, Z 0 to start an eight-second protected crossing. Ground players within its 24 m radius and below its 11 m height are safe from aircraft damage and Locust marking. Ground combat continues inside. The pad takes 30 seconds to recover after the field closes.
 
@@ -460,9 +473,14 @@ Enemy player kills start a death camera (up to 1.5 seconds in Domination, 3.5 se
 
 ## Local build and checks
 
+After setup, run `py -3 scripts/check.py --scope bt` for the Windows game,
+host and headless checks. Add `--gpu` for client, small-menu and controls checks.
+Use the [engine scope](../../docs/BUILD_SCOPES.md) as well for shared physics or
+engine changes. The commands below are individual drills for specific changes.
+
 For a first build, follow [Windows setup](../../docs/DEVELOPMENT.md#windows-1011-x64)
 and [build and launch Bit Titans](../../docs/DEVELOPMENT.md#bit-titans).
-The default build skips `bittitan`. The checks below are optional for local play.
+Build without testing with `py -3 scripts/build.py --scope bt`. The checks below are optional for local play.
 
 ### Pilot hero checks
 
@@ -545,6 +563,7 @@ With dependencies installed and testing enabled, run from the checkout root. Thi
 On Windows, use the configured Release tree.
 
 ```powershell
+py -3 scripts/native_env.py -- cmake --preset windows-release -DBIRCH_SCOPE=bt
 py -3 scripts/native_env.py -- cmake --build --preset windows-release --target bittitan_airspace_tests
 & build/windows-release/Release/bittitan_airspace_tests.exe
 ```
@@ -552,6 +571,7 @@ py -3 scripts/native_env.py -- cmake --build --preset windows-release --target b
 On Linux, use the configured Ninja tree.
 
 ```sh
+cmake --preset release -DBIRCH_SCOPE=bt
 cmake --build --preset release --target bittitan_airspace_tests
 ctest --test-dir build/release -R '^bittitan_airspace$' --output-on-failure
 ```
@@ -561,9 +581,9 @@ ctest --test-dir build/release -R '^bittitan_airspace$' --output-on-failure
 Run these PowerShell commands from the checkout root. The co-op test uses local loopback networking and does not require a public account.
 
 ```powershell
-py -3 scripts/native_env.py -- cmake --build --preset windows-release --parallel 1 --target bittitan bittitan_coop_acceptance_tests bittitan_motion_tests physics_tests -- /nodeReuse:false
+py -3 scripts/native_env.py -- cmake --preset windows-release -DBIRCH_SCOPE=bt
+py -3 scripts/native_env.py -- cmake --build --preset windows-release --parallel 1 --target bittitan bittitan_coop_acceptance_tests bittitan_motion_tests -- /nodeReuse:false
 & build/windows-release/Release/bittitan_motion_tests.exe
-& build/windows-release/Release/physics_tests.exe
 & build/windows-release/Release/bittitan.exe --engine-version
 & build/windows-release/Release/bittitan.exe --check
 & build/windows-release/Release/bittitan.exe --playtest artifacts/bittitan-pilot
@@ -720,7 +740,7 @@ Six original opaque tiles use Birch's mipmapped voxel array for concrete, painte
 Build the opt-in target from the checkout root. Keep the adjacent `bittitan-foundry-assets` directory with the executable.
 
 ```powershell
-cmake --build --preset windows-release --target bittitan --parallel 1 -- /nodeReuse:false
+py -3 scripts/build.py --scope bt
 & build/windows-release/Release/bittitan.exe --version
 & build/windows-release/Release/bittitan.exe --engine-version
 & build/windows-release/Release/bittitan.exe --check

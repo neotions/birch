@@ -791,7 +791,7 @@ class PauseMenu {
                 k = SDL_SCANCODE_UP;
             if (k == SDL_SCANCODE_RIGHT)
                 k = SDL_SCANCODE_DOWN;
-            if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_9) {
+            if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_0) {
                 auto selected = Chassis(k - SDL_SCANCODE_1);
                 if (selected == Chassis::pilot || (match.ground_only() && is_aircraft(selected)))
                     return;

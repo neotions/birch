@@ -20,6 +20,7 @@ counts and rejects clipping, drops or stale events. The script loudness-matches
 each set of four WAVs using FFmpeg's EBU R128 meter, with headroom for peaks.
 
 ```powershell
+& .tools/python/cmake/data/bin/cmake.exe --preset windows-release -DBIRCH_SCOPE=bt
 & .tools/python/cmake/data/bin/cmake.exe --build --preset windows-release --parallel 1 `
     --target bittitan_audio_study -- /nodeReuse:false
 python -B docs/research/bittitan/audition.py

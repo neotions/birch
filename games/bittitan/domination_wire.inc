@@ -67,7 +67,7 @@ void read_match_drone(Reader &r, Drone &d) {
     const auto bits = read_crowd(r);
     d.position = crowd_point(bits);
     d.health = float((bits >> 44) & 511) * .5F;
-    d.assign(int((bits >> 53) & 63), true);
+    d.assign(int((bits >> 53) & 63), Drone::standard);
     d.diving = (bits >> 59) & 1;
     d.id = {unsigned(bits >> 60) | r.byte() << 4, r.word()};
     auto speed = [&] { return float(int(r.byte()) - 128) * .5F; };

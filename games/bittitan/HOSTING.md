@@ -89,7 +89,7 @@ Neither [Windows promotion](ITCH.md#publish-the-windows-client) nor a registry
 push deploys to K3s. The current deployment uses local images with
 `imagePullPolicy: Never`. Check server compatibility separately before promotion.
 
-Build the `bittitan_host` target with `BIRCH_DEDICATED_SERVER=ON`. Keep
+Build the `bittitan_host` target with `BIRCH_DEDICATED_SERVER=ON` and `BIRCH_SCOPE=bt`. Keep
 `bittitan_accounts` and `bittitan_host` in the same directory. Run commands
 from that directory as the account that owns the server data.
 

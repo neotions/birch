@@ -3,8 +3,49 @@ name: Bit Titans main builds
 on:
   push:
     branches: [main]
+    paths: &inputs
+      - 'games/bittitan/**'
+      - 'tests/bittitan*'
+      - 'scripts/*bittitan*'
+      - 'replicas/bit-titan/**'
+      - 'cmake/tests/BitTitan.cmake'
+      - '.github/workflows/bittitan-*.yml'
+      - 'scripts/generate_ui_icons.py'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/*.cmake'
+      - 'cmake/tests/Common.cmake'
+      - 'engine/**'
+      - 'games/shared/identity/**'
+      - 'third_party/**'
+      - 'scripts/bootstrap.py'
+      - 'scripts/build.py'
+      - 'scripts/check.py'
+      - 'scripts/devtools.py'
+      - 'scripts/native_env.py'
+      - 'tests/physics_tests.cpp'
+      - 'tests/net_package_b_tests.cpp'
+      - 'tests/net_groups_tests.cpp'
+      - 'tests/identity_discord_tests.cpp'
+      - '!cmake/NativeCampaign.cmake'
+      - '!cmake/WorldWeb.cmake'
+      - 'app/preferences*'
+      - 'app/world_menu.hpp'
+      - 'app/graphics_lab.hpp'
+      - 'app/menu_layout.hpp'
+      - 'app/pause_pages.hpp'
+      - 'app/performance_hud.hpp'
+      - 'app/stream_settings.hpp'
+      - 'app/world_gamepad.hpp'
+      - 'app/world_settings.hpp'
+      - 'app/world_ui.hpp'
+      - 'games/birch_demo/demo_worlds.hpp'
+      - 'services/dcaccounts/**'
+      - '!services/dcaccounts/game_cavern.go'
+      - '!services/dcaccounts/campaign_test.go'
+      - '!services/dcaccounts/wand_test.go'
   pull_request:
-    branches: [main]
+    paths: *inputs
 
 permissions:
   contents: read
@@ -44,8 +85,9 @@ jobs:
           echo "settings=$settings" >> "$GITHUB_OUTPUT"
 
   windows:
-    name: Build and package Windows x64
+    name: Check Windows x64 and package main
     needs: settings
+    if: "!cancelled() && (github.event_name == 'pull_request' || needs.settings.result == 'success')"
     runs-on: windows-2022
     timeout-minutes: 45
     outputs:
@@ -63,12 +105,11 @@ jobs:
           cache: false
       - name: Bootstrap pinned dependencies
         run: python scripts/bootstrap.py
-      - name: Configure Visual Studio 2022
-        run: python scripts/native_env.py -- cmake --preset windows-release -DBUILD_TESTING=OFF
-      - name: Build client, host and account helper
-        run: python scripts/native_env.py -- cmake --build --preset windows-release --target bittitan
+      - name: Build Bit Titans and run its native and executable tests
+        run: python scripts/check.py --scope bt
 
       - name: Package and verify client and server separately
+        if: github.event_name == 'push'
         id: package
         shell: pwsh
         env:
@@ -79,10 +120,6 @@ jobs:
           $version = & "$release/bittitan_host.exe" --version
           if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') {
             throw 'Unexpected Bit Titans host version'
-          }
-          foreach ($check in '--pilot-check', '--capacity-check') {
-            & "$release/bittitan_host.exe" $check
-            if ($LASTEXITCODE) { throw "Host failed $check" }
           }
           Set-Content -LiteralPath "$release/bittitan-multiplayer.json" -Value $env:SETTINGS -Encoding utf8NoBOM
           ./scripts/package-bittitan-itch.ps1 -Version $version
@@ -96,6 +133,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Pass only the public client to the publishing job
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bittitan-client
@@ -108,7 +146,7 @@ jobs:
           overwrite: true
 
   linux:
-    if: github.event_name == 'push' && github.event.deleted == false && github.repository == 'neotions/birch'
+    if: github.event_name == 'pull_request' || (github.event.deleted == false && github.repository == 'neotions/birch')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -126,10 +164,13 @@ jobs:
           cache: false
       - name: Test host, gateway and isolated container
         run: |
-          cmake -S . -B build/linux-dedicated -G Ninja -DBIRCH_DEDICATED_SERVER=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build/linux-dedicated -G Ninja -DBIRCH_DEDICATED_SERVER=ON -DBIRCH_SCOPE=bt -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
           bash scripts/check-bittitan-linux.sh
-          docker save bittitan:tested -o server.tar
+      - name: Export the tested image for publication
+        if: github.event_name == 'push'
+        run: docker save bittitan:tested -o server.tar
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push'
         with:
           name: bittitan-image
           path: server.tar

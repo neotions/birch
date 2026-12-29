@@ -7,7 +7,7 @@
       "displayName": "Release (Ninja, native compiler)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/release",
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "BUILD_TESTING": "ON", "BIRCH_SANITIZE": "OFF"}
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "BIRCH_SCOPE": "engine", "BIRCH_GPU_TESTS": "OFF", "BUILD_TESTING": "ON", "BIRCH_SANITIZE": "OFF"}
     },
     {
       "name": "debug",
@@ -31,7 +31,7 @@
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/windows-release",
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
-      "cacheVariables": {"BUILD_TESTING": "ON", "BIRCH_SANITIZE": "OFF", "CMAKE_CONFIGURATION_TYPES": "Debug;Release"}
+      "cacheVariables": {"BIRCH_SCOPE": "engine", "BIRCH_GPU_TESTS": "OFF", "BUILD_TESTING": "ON", "BIRCH_SANITIZE": "OFF", "CMAKE_CONFIGURATION_TYPES": "Debug;Release"}
     },
     {
       "name": "windows-debug",

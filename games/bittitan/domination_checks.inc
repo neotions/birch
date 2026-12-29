@@ -1504,7 +1504,8 @@ void check_domination(bool capacityOnly) {
         const auto hp = target.armor;
         sim.tick_ += 119;
         sim.steer_harpoon(strike);
-        check(lengthSquared(strike.steering) == 0 && target.armor == hp, "early Harpoon dive");
+        check(strike.steering.y == 0 && length(strike.steering) > 10.F && target.armor == hp,
+              "early Harpoon dive");
         const auto life = strike.id;
         for (int i = 0; i < 180 && strike.health > 0; ++i) {
             ++sim.tick_;
@@ -1570,6 +1571,8 @@ void check_domination(bool capacityOnly) {
         }
         const auto flag = Match::flag(3);
         auto &front = sim.match_.flags[3];
+        for (auto &d : sim.drones_)
+            d.position = {0, 0, 0};
         sim.spawn_actor(1, Chassis::aircraft, {});
         auto &jet = sim.squad_.at(1).player;
         jet.flight.position = flag + Vec3{0, 50, 0};
@@ -1577,7 +1580,7 @@ void check_domination(bool capacityOnly) {
         blue.position = flag + Vec3{10, 50, 0};
         for (int j = Drone::hornets; j < Drone::hornets + 3; ++j)
             sim.drones_[j].position = flag + Vec3{-float(j), 50, 0};
-        for (int n = 0; n < 59; ++n)
+        for (int n = 0; n < air_rules::qualifyTicks - 1; ++n)
             sim.count_air();
         check(front.airLead == -1, "early air influence");
         sim.count_air();
@@ -1587,10 +1590,10 @@ void check_domination(bool capacityOnly) {
         for (int n = 0; n < 100; ++n)
             front.step(1, 0);
         check(front.progress == 133 && front.boost == 0, "fractional capture bonus");
-        jet.flight.position.x += 44;
+        jet.flight.position.x += air_rules::exit - 1.F;
         sim.count_air();
         check(front.airLead == 0, "lost exit buffer");
-        jet.flight.position.y = flag.y + 14;
+        jet.flight.position.y = flag.y + air_rules::low - 1.F;
         sim.count_air();
         check(front.airLead == 1, "low Dart influenced garden");
         auto &shooter = sim.squad_.at(2);

@@ -9,7 +9,7 @@ A seat owns its score, meter, current Pilot kit and next Pilot kit. The Pilot an
 | Pilot | Primary from AR, SMG, Sniper, LMG, Rail DMR, Heavy AR, Light AR, XM64 Compact, Model 2097 or F-303B | The primary is in slot 1, the sidearm in slot 2 and the anti-Titan weapon in slot 3. |
 | Pilot | Pistol or M6 Magnum | Older classes keep the Pistol until you change the sidearm. |
 | Pilot | Anti-Titan weapon from Rocket Launcher, Charge Rifle, Sparrow or Side Winder | The grapple, jump kit and impact grenade are standard equipment. |
-| Titan | Vector, Lynx, Orion, Quasar, Sledge or Ares | The chassis supplies its weapon, abilities, Core and defensive rules as one kit. |
+| Titan | Vector, Lynx, Orion, Quasar, Viper, Sledge or Ares | The chassis supplies its weapon, abilities, Core and defensive rules as one kit. |
 | Aircraft | Dart or Goliath through the deployment menu | Flight controls and countermeasures stay specific to the aircraft. Bots cannot claim the shared Goliath. |
 
 The host validates all three weapon slots. A Pilot on foot may change weapons immediately within five metres of spawn before firing or throwing a grenade and before 900 playable ticks have elapsed. Editing never renews that window. The next spawn uses the last confirmed kit. A Titan deployment in Domination costs 20 meter points. A rejected deployment keeps those points.

@@ -1,8 +1,154 @@
+// The assault craft holds station facing uphill (+Z). Four lift fans leave
+// the entire chin clear for the two independently traversing rotary guns.
+void assault_gunship(DrawList &scene, DrawList &alpha, const assault::Target &ship, int tick) {
+    constexpr Color navy{.09F, .15F, .21F}, plate{.41F, .51F, .56F}, edge{.71F, .79F, .78F},
+        yellow{1.F, .53F, .07F}, blue{.11F, .84F, 1.F}, black{.035F, .05F, .07F};
+    const auto opaqueStart = scene.vertices.size(), alphaStart = alpha.vertices.size();
+    constexpr float scale = assault::gunshipScale;
+    const int age = tick - ship.lastVolley;
+    const auto hull = blend(navy, plate, std::clamp(ship.hp / 6100.F, 0.F, 1.F));
+    const auto box = [&](Vec3 at, Vec3 dimensions, Color tint, bool lit = false) {
+        brick(scene, at, dimensions, tint, lit);
+    };
+    box({0, 0, -1}, {12, 10, 16}, navy);
+    box({0, 1, -1}, {17, 6.6F, 12}, hull);
+    box({0, 4.8F, -2}, {10, 2.5F, 12}, navy);
+    box({0, 6, -2}, {8, 1, 10}, hull);
+    box({0, -4.4F, -1}, {8.8F, 4.4F, 13}, black);
+    box({0, -6.4F, -2}, {6.8F, 1.5F, 10}, hull);
+    box({0, .6F, 6}, {7, 4, 4}, hull);
+    box({0, 1.3F, 8}, {6.7F, 1.45F, .38F}, black);
+    box({0, 2.28F, 7}, {7.6F, .55F, 3.5F}, edge);
+    box({0, -2.3F, 5.3F}, {4.3F, 2.5F, 4}, black);
+    box({0, -2.1F, 7.4F}, {1.7F, .65F, .4F}, blue, true);
+    for (float side : {-1.F, 1.F}) {
+        box({side * 7.25F, -.8F, -1}, {3.2F, 7.6F, 14}, navy);
+        box({side * 7.25F, -4.5F, -2}, {3.4F, .6F, 11}, hull);
+        box({side * 5, -4.5F, -3}, {2.7F, 2.5F, 9}, plate);
+        box({side * 5, -5.8F, -3}, {1.6F, .24F, 6.6F}, yellow);
+        for (int i = -2; i <= 2; ++i) {
+            box({side * 8.9F, 0, i * 2.5F - 1}, {.52F, 5.8F, 1.8F}, hull);
+            box({side * 9.2F, -1, i * 2.5F - 1}, {.14F, .38F, 1.3F}, blue, true);
+        }
+        box({side * 1.72F, 1.4F, 8.22F}, {2.85F, .69F, .13F}, blue, true);
+        box({side * 5.6F, .1F, 3}, {4.6F, 3.7F, 7}, navy);
+        box({side * 5.6F, .5F, 6.6F}, {4.2F, 2.5F, .55F}, hull);
+        box({side * 5.6F, .25F, 6.91F}, {3.2F, .46F, .14F}, yellow);
+        box({side * 6, 4.5F, -.4F}, {3, 2.4F, 10}, hull);
+        for (int i = 0; i < 5; ++i)
+            box({side * 6, 5.75F, i * 1.25F - 4}, {2.5F, .25F, .69F}, black);
+        strut(scene, {side * 5, 2, -4}, {side * 7, 5, -9}, 1, 3, navy);
+        box({side * 7, 5, -9}, {1.1F, .48F, 3}, yellow);
+        box({side * 2.35F, 0, -8.5F}, {3.6F, 3.4F, 1}, black);
+        for (int i = -1; i <= 1; ++i)
+            box({side * 2.35F, i * .77F, -9.05F}, {2.8F, .36F, .21F}, blue, true);
+        for (float z : {-5.F, 4.F}) {
+            box({side * 9, .9F, z}, {7, 2.3F, 3.3F}, navy);
+            const Vec3 hub{side * 12.3F, .8F, z};
+            const auto rim = [&](float a) {
+                return hub + Vec3{3.5F * std::cos(a), 0, 3.5F * std::sin(a)};
+            };
+            for (int i = 0; i < 12; ++i) {
+                const auto a = rim(i * .523599F), b = rim((i + 1) * .523599F);
+                strut(scene, a, b, .96F, 6.4F, i % 4 == 0 ? yellow : hull);
+                strut(scene, a - Vec3{0, 3.2F, 0}, b - Vec3{0, 3.2F, 0}, .82F, .25F, blue, true);
+            }
+            for (int i = 0; i < 4; ++i) {
+                const auto blade = (rim(tick * side * .29F + i * .785398F) - hub) * .88F;
+                strut(scene, hub - blade, hub + blade, .52F, .28F, black);
+            }
+            brick(scene, hub, {1.7F, 3.3F, 1.7F}, navy);
+            const float plume = 5.8F + .74F * std::sin(.29F * tick + z);
+            for (int j = 0; j < 3; ++j) {
+                const float width = 4.7F - j * 1.2F;
+                strut(alpha, hub - Vec3{0, 3.1F, 0}, hub - Vec3{0, plume + j * 1.8F, 0},
+                      width, width, {.14F, .72F, 1.F, .17F - .04F * j}, true);
+            }
+        }
+        const auto joint = (ship.pivot(side) - ship.pos) / scale;
+        const auto end = (ship.muzzle(side) - ship.pos) / scale;
+        const auto axis = (end - joint) * .1F;
+        const auto right = birch::normalized(cross(Vec3{0, 1, 0}, axis));
+        const auto up = cross(axis, right);
+        const bool firing = (ship.volleys % 2 ? -1.F : 1.F) == side && age < 6;
+        brick(scene, joint, {4.9F, 4.8F, 4.9F}, navy);
+        strut(scene, joint, joint + axis * 3.8F, 4.2F, 4.2F, hull);
+        strut(scene, joint + axis * 3.1F, joint + axis * 3.55F, 4.35F, 4.35F, yellow);
+        strut(scene, joint, end - axis, .86F, .86F, black);
+        for (int i = 0; i < 6; ++i) {
+            const float angle = i * 1.047198F + side * tick * .18F;
+            const auto offset = (right * std::cos(angle) + up * std::sin(angle)) * 1.26F;
+            const auto tip = end + offset;
+            strut(scene, joint + offset, tip, .61F, .61F, black);
+            strut(scene, tip - axis * 4.9F, tip - axis * 2.4F, .66F, .66F, plate);
+            strut(scene, tip - axis * .85F, tip, .82F, .82F, edge);
+            strut(scene, tip, tip + axis * .08F, .52F, .52F, black);
+            if (firing && i == age)
+                strut(scene, tip, tip + axis * 3.7F, .89F, .89F, {1, .91F, .48F}, true);
+            const auto next = (right * std::cos(angle + 1.047198F) +
+                               up * std::sin(angle + 1.047198F)) * 1.26F;
+            for (float at : {5.F, 8.55F})
+                strut(scene, joint + axis * at + offset, joint + axis * at + next, .86F, .86F, navy);
+        }
+        if (firing)
+            strut(alpha, end, end + axis * 5, 3.8F, 3.8F, {1, .46F, .06F, .43F}, true);
+    }
+    // A fixed armoured cradle takes the recoil. The stepped barrel slides
+    // inside it, returning to battery over half a second.
+    const int cannonAge = tick - ship.lastCannon;
+    const auto mount = (ship.breech() - ship.pos) / scale;
+    const auto bore = birch::normalized(ship.cannon() - ship.breech());
+    const float recoil = cannonAge < 30 ? 1.5F * (1.F - cannonAge / 30.F) : 0.F;
+    const auto muzzle = mount + bore * (assault::cannonLength - recoil);
+    const auto lateral = birch::normalized(cross(Vec3{0, 1, 0}, bore));
+    const auto vertical = cross(bore, lateral);
+    brick(scene, mount + Vec3{0, 2.8F, 0}, {5, .8F, 4.8F}, navy);
+    brick(scene, mount + Vec3{0, 2.25F, 0}, {3.7F, .48F, 3.6F}, plate);
+    brick(scene, mount, {4.1F, 4.3F, 4.2F}, navy);
+    strut(scene, mount, mount + bore * 3.9F, 3.8F, 3.6F, hull);
+    strut(scene, mount + bore * 3.2F, mount + bore * 3.6F, 4.F, 3.9F, yellow);
+    strut(scene, mount + bore * 3.8F, muzzle - bore, 2.2F, 2.2F, black);
+    for (float side : {-1.F, 1.F}) {
+        const auto trunnion = mount + Vec3{side * 2.2F, 0, 0};
+        brick(scene, trunnion + Vec3{0, 1.1F, 0}, {.76F, 3.8F, 2.6F}, hull);
+        brick(scene, trunnion + Vec3{side * .45F, 0, 0}, {.31F, 1.2F, 1.2F}, yellow);
+        const auto rail = lateral * (side * 1.23F);
+        strut(scene, mount + bore * 3.7F + rail, muzzle - bore * 1.4F + rail, .46F, 1.7F, plate);
+        strut(scene, mount + bore * 4 + rail * 1.2F, muzzle - bore * 1.4F + rail * 1.2F,
+              .12F, .3F, blue, true);
+    }
+    for (int j = 0; j < 12; ++j) {
+        const float a = j * .523599F;
+        const auto radial = lateral * std::cos(a) + vertical * std::sin(a);
+        const auto lip = muzzle + radial * 1.47F;
+        strut(scene, lip - bore * 2, lip, .86F, .86F, j % 3 ? navy : plate);
+        strut(scene, lip - bore * .76F, lip - bore * .48F, .93F, .93F, yellow);
+        strut(scene, lip - radial * .39F - bore * 1.2F, lip - radial * .39F - bore * .25F,
+              .62F, .62F, cannonAge < 32 ? yellow : blue, true);
+    }
+    if (cannonAge < 8) {
+        const auto blast = muzzle + bore * (8.F - cannonAge);
+        strut(scene, muzzle - bore, blast, 1.9F, 1.9F, {1, .95F, .72F}, true);
+        strut(alpha, muzzle, blast, 4.F, 4.F, {1, .45F, .08F, .56F}, true);
+    }
+    transform(scene, opaqueStart, ship.pos, 0, {scale, scale, scale});
+    transform(alpha, alphaStart, ship.pos, 0, {scale, scale, scale});
+}
+
 void draw_assault(DrawList &scene, DrawList &alpha, const Game &game) {
     const auto &a = *game.assault_state();
     const int tick = game.tick();
     constexpr Color amber{1, .45F, .06F}, cyan{.09F, .86F, 1}, dark{.09F, .14F, .18F},
         shell{.52F, .59F, .57F};
+    for (const auto &tank : a.tanks) {
+        if (!tank.solid)
+            continue;
+        const auto &shellMesh = tank.site.shell.vertices;
+        scene.vertices.insert(scene.vertices.end(), shellMesh.begin(), shellMesh.end());
+        if (tank.hp < tank.health * .5F)
+            smoke_column(alpha, tank.site.pos + Vec3{0, 5, 0}, {3, 14, 0}, tick, 12, 1.8F,
+                         {.18F, .15F, .13F, .76F}, true);
+    }
     using enum assault::Part;
     for (const auto &d : a.devices) {
         auto p = d.pos;
@@ -89,7 +235,7 @@ void draw_assault(DrawList &scene, DrawList &alpha, const Game &game) {
     for (auto &t : a.targets) {
         auto p = t.pos;
         auto color = t.team ? amber : cyan;
-        if (t.kind == Kind::gunship && !a.battery())
+        if (!a.deployed(t))
             continue;
         if (t.hp <= 0) {
             if (t.kind != Kind::turret && t.kind != Kind::core)
@@ -99,10 +245,7 @@ void draw_assault(DrawList &scene, DrawList &alpha, const Game &game) {
             continue;
         }
         if (t.kind == Kind::gunship) {
-            birch::FlightState f{};
-            f.position = p;
-            f.heading = 3.14F + .43F * std::cos(tick * .004F);
-            gunship(scene, f, tick, t.hp / 6100);
+            assault_gunship(scene, alpha, t, tick);
             if (t.hp < 3000)
                 smoke_column(alpha, p, {6, 8, -7}, tick, 16, 1.9F, {.15F, .13F, .115F, .8F}, true);
         } else if (t.kind == Kind::core) {
@@ -132,6 +275,23 @@ void draw_assault(DrawList &scene, DrawList &alpha, const Game &game) {
     }
     for (auto &s : a.shots) {
         auto c = s.team ? amber : cyan;
+        if (s.cannon) {
+            const float fade = 1.F - (tick - s.tick) / 11.F;
+            strut(scene, s.from, s.to, 1.6F * fade, 1.6F * fade, {1, .96F, .77F}, true);
+            strut(alpha, s.from, s.to, 4.F * fade, 4.F * fade, {1, .44F, .07F, .61F * fade}, true);
+            continue;
+        }
+        if (!s.team) {
+            const auto ray = s.to - s.from;
+            for (int i = 0; i < 3; ++i) {
+                const float u = (tick - s.tick - 2 * i) / 6.F;
+                if (u < 0 || u > 1)
+                    continue;
+                strut(scene, s.from + ray * u, s.from + ray * std::min(1.F, u + .24F),
+                      .52F, .52F, {1, .82F, .36F}, true);
+            }
+            continue;
+        }
         Vec3 q = (s.to - s.from) / 11;
         strut(scene, s.from + q * float(tick - s.tick), s.from + q * float(tick - s.tick + 1), .19F,
               .19F, c, true);

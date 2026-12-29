@@ -1,5 +1,7 @@
 # Local packages and compatibility
 
+> `scripts/package.py` packages the legacy Birch Demo and Fabric pair. It selects the `legacy` scope. With `--skip-build` it requires a tested build configured with `BIRCH_SCOPE=legacy` and `BUILD_TESTING=ON`. For game-specific packages see [build scopes](BUILD_SCOPES.md).
+
 Run `py -3 scripts/package.py` on Windows or `python3 scripts/package.py` on
 macOS/Linux. Windows defaults to the Visual Studio x64 Release preset; other hosts
 default to native Ninja Release. Packaging is native: the script refuses a build
@@ -30,7 +32,7 @@ clean-machine or native-GPU compatibility. Windows also boots the packed weather
 worlds from a temporary directory and captures Rainwatch Bend at 120 seconds
 and Gullrock Light at 60 seconds.
 
-BitTitan has its own Windows component. Build `bittitan`, then run
+Bit Titans has its own Windows component. Run `py -3 scripts/build.py --scope bt`, then run
 `cmake --install build/windows-release --config Release --component BitTitan --prefix artifacts/BitTitan`.
 The component enumerates the six tiles, eight SPIR-V files and 21 sound clips.
 From a different working directory run the staged executable with `--check`,

@@ -39,6 +39,7 @@ static void multiplayer(Arena &arena) {
         expect(clients[i]->view.player().chassis == static_cast<Chassis>(i), "legacy deployment");
     clients[0]->send({}, 5);
     clients[1]->send({}, 6);
+    clients[2]->send({}, int(Chassis::viper));
     run(15);
     const auto &ship = clients[0]->view.player();
     const auto &lynx = clients[1]->view.player();
@@ -46,6 +47,7 @@ static void multiplayer(Arena &arena) {
     clients[0]->send({.weapon = 2, .ability = {false, true, true}, .nightVision = true,
                       .flare = true, .orbit = true});
     clients[1]->send({.weapon = 1, .ability = {false, true, true}});
+    clients[2]->send({.ability = {false, true, false}});
     clients[4]->send({.weapon = 6});
     run(15);
     expect(ship.orbit && ship.thermalTicks && ship.nightVision && ship.flare_charges() == 1 &&
@@ -54,6 +56,8 @@ static void multiplayer(Arena &arena) {
     expect(lynx.cloakTicks && lynx.scanTicks && lynx.selected == 1 &&
                clients[4]->view.player().selected == 6,
            "scope, cloak and Sparrow selection");
+    expect(clients[2]->view.player().chassis == Chassis::viper &&
+               clients[2]->view.player().scanTicks, "Viper deployment and radar replication");
     for (auto &client : clients)
         expect(client->view.drones().size() == Drone::capacity && client->publicBytes <= 4096 &&
                    client->privateBytes <= 4096,
@@ -90,7 +94,7 @@ static void multiplayer(Arena &arena) {
     expect(std::abs(predicted - jet.pitch) < .0001F && std::abs(jet.pitch - 1.03F) < .0001F,
            "Dart pitch limit differs between client and host");
     std::cout << "PASS mouse preview, batched flight input, acknowledgement and pitch limit\n";
-    std::cout << "PASS five guests, seven deployments and full named snapshots\n";
+    std::cout << "PASS five guests, eight deployments and full named snapshots\n";
 
     // Hold one airborne client's polls for a third of a second of game time.
     // TCP can deliver more than a receive buffer of valid snapshots at once.
@@ -117,6 +121,35 @@ static void multiplayer(Arena &arena) {
     delayedPoll(*clients[0]);
     std::cout << "PASS delayed Dart and Goliath caught up and deployed without reconnecting\n";
 }
+
+// Measure both dogfight crowding and the footprint seen from the ground.
+// Count either team, since opposing flights can collapse onto the same target.
+struct FighterSpacing {
+    int samples{}, neighbors{}, overhead{}, crowded{};
+    void sample(const Game &game) {
+        for (const auto &d : game.drones()) {
+            if (!d.hornet() || d.health <= 0)
+                continue;
+            ++samples;
+            int nearCount = 0;
+            for (const auto &other : game.drones()) {
+                if (!other.hornet() || other.health <= 0 || d.slot == other.slot)
+                    continue;
+                const auto delta = d.position - other.position;
+                nearCount += lengthSquared(delta) < 50.F * 50.F;
+                overhead += delta.x * delta.x + delta.z * delta.z < 50.F * 50.F;
+            }
+            neighbors += nearCount;
+            crowded += nearCount >= 4;
+        }
+    }
+    void report(const char *label) const {
+        expect(samples > 0, "no live fighter samples");
+        std::cout << label << " fighters within 50 m: mean " << float(neighbors) / samples
+                  << ", horizontal " << float(overhead) / samples << ", four or more "
+                  << crowded << '/' << samples << '\n';
+    }
+};
 
 bool airspace_checks() {
     Arena arena(Arena::Layout::basinHost);
@@ -214,7 +247,7 @@ bool airspace_checks() {
     game.restart(Chassis::medium);
     const auto shooter = deploy(2, Chassis::pilot).entity;
     for (const auto chassis : {Chassis::light, Chassis::medium, Chassis::heavy, Chassis::lynx,
-                               Chassis::ares, Chassis::ion, Chassis::aircraft, Chassis::goliath}) {
+                               Chassis::ares, Chassis::ion, Chassis::viper, Chassis::aircraft, Chassis::goliath}) {
         auto &unit = deploy(1, chassis);
         auto &p = unit.player;
         const auto &spec = frame(chassis);
@@ -631,6 +664,306 @@ bool airspace_checks() {
     {
         Arena domArena(Arena::Layout::downtownHost);
         Game dom(domArena, Chassis::pilot);
+
+        {
+            dom.start_match();
+            dom.spawn_actor(1, Chassis::viper, {0, 310, 0});
+            auto &seat = dom.squad_.at(1);
+            seat.player.feet = {0, 310, 0};
+            for (auto &d : dom.drones_)
+                d.position = {800, 310, 0};
+            auto &wingman = dom.drones_.front();
+            wingman.position = {0, 380, -70};
+            dom.exchange(seat);
+            dom.player_.coreCharge = Player::coreCapacity;
+            dom.core_input({.core = true});
+            expect(!dom.player_.coreCharge && dom.player_.coreTicks == 900 &&
+                       dom.projectiles_.size() == ViperKit::swarmSize, "Skyfall empty-sky launch");
+            dom.exchange(seat);
+            const auto firstId = dom.projectiles_.front().id;
+            auto &intruder = dom.drones_[Drone::hornets];
+            const auto advance = [&](int frames) {
+                while (frames--) {
+                    ++dom.tick_;
+                    dom.age_effects();
+                    dom.tick_abilities(seat.player);
+                    dom.update_projectiles();
+                }
+            };
+            advance(120);
+            expect(dom.projectiles_.size() == ViperKit::swarmSize && dom.tracers_.empty() &&
+                       length(dom.projectiles_[0].position - dom.projectiles_[1].position) > 20,
+                   "Skyfall did not spread out and patrol");
+            intruder.position = {38, 395, -110};
+            advance(120);
+            expect(intruder.health == 0 && wingman.health == wingman.max_health(),
+                   "Skyfall failed to hunt an arriving hostile selectively");
+            advance(659);
+            expect(dom.entities_.get(firstId) && seat.player.coreTicks == 1, "early swarm expiry");
+            advance(1);
+            expect(dom.projectiles_.empty() && !seat.player.coreTicks && !dom.entities_.get(firstId),
+                   "Skyfall leaked after 15 seconds");
+            dom.exchange(seat);
+            dom.player_.coreCharge = Player::coreCapacity;
+            dom.core_input({.core = true});
+            dom.exchange(seat);
+            dom.spawn_actor(1, Chassis::viper, {0, 310, 0});
+            advance(1);
+            expect(dom.projectiles_.empty(), "Skyfall transferred to a new life");
+            std::cout << "PASS Skyfall launch, patrol, late interception, lifetime and retirement\n";
+        }
+
+        {
+            dom.start_match();
+            dom.spawn_actor(1, Chassis::viper, {0, 310, 0});
+            dom.spawn_actor(2, Chassis::medium, {0, 310, -30});
+            auto &slot = dom.squad_.at(1);
+            auto &ground = dom.squad_.at(2);
+            ground.player.shieldTicks = 0;
+            for (auto &d : dom.drones_)
+                d.position = {800, 300, 0};
+            dom.exchange(slot);
+            auto &p = dom.player_;
+            p.feet = {0, 310, 0};
+            p.yaw = p.pitch = 0;
+            p.coreCharge = Player::coreCapacity;
+            dom.fire(1);
+            expect(p.core_ready() && !p.cooldown[1] && dom.projectiles_.empty(),
+                   "empty sky spent ordnance");
+            auto &ally = dom.drones_.front();
+            auto &enemy = dom.drones_[Drone::hornets];
+            ally.position = {4, 315, -20};
+            enemy.position = {4, 315, -45};
+            const Vec3 start{0, 315, 0}, end{0, 315, -60};
+            const auto fuse = frame(p.chassis).weapons[0].radius;
+            const auto near = dom.trace(start, end, false, 0, dom.pilot_, {}, 0, fuse);
+            expect(near.entity == ground.entity,
+                   "flak fused on an ally or passed through a walker");
+            const auto offset = Vec3{4, 0, 0};
+            ground.player.feet += offset;
+            const auto contact = dom.trace(start, end, false, 0, dom.pilot_, {}, 0, fuse);
+            expect(contact.entity == enemy.id &&
+                       !dom.trace(start, end, false, 0, dom.pilot_).entity,
+                   "air fuse expanded ground hit box or missed a passing drone");
+            dom.fire(0);
+            expect(p.leftBarrel && p.ammo == 47, "port flak cannon");
+            const auto flak = dom.tracers_.back();
+            auto &wing = dom.drones_[Drone::hornets + 1];
+            wing.position = contact.point + Vec3{12, 0, 0};
+            auto &distant = dom.drones_[Drone::hornets + 2];
+            distant.position = contact.point + Vec3{ViperKit::fragmentRange + .5F, 0, 0};
+            ally.position = contact.point + Vec3{-10, 0, 0};
+            const auto initialArmor = ground.player.armor;
+            dom.impact(flak, near);
+            expect(ground.player.armor < initialArmor && wing.health == wing.max_health() &&
+                       enemy.health == enemy.max_health(), "ground impact armed air fragments");
+            const auto afterDirect = ground.player.armor;
+            dom.splash(ground.player.feet, frame(p.chassis).weapons[1], ground.entity);
+            expect(ground.player.armor == afterDirect, "Hydra damaged a ground target");
+            dom.impact(flak, contact);
+            expect(enemy.health == enemy.max_health() - 80 && wing.health == wing.max_health() - 40 &&
+                       ally.health == ally.max_health() && distant.health == distant.max_health() &&
+                       ground.player.armor == afterDirect &&
+                       dom.bursts_.back().contact == Contact::flakBurst,
+                   "flak direct, fragment and friendly damage");
+            expect(2 * ViperKit::flakDamage < enemy.max_health() &&
+                       3 * ViperKit::flakDamage >= enemy.max_health(), "three-round Hornet kill");
+            p.cooldown[0] = 0;
+            dom.fire(0);
+            expect(!p.leftBarrel && p.ammo == 46, "starboard flak cannon");
+            ground.player.feet = {0, 310, -100};
+            for (int i = 1; i < 6; ++i)
+                dom.drones_[Drone::hornets + i].position = {float(i * 12), 315, -125};
+            enemy.diving = ally.diving = true;
+            auto &edge = dom.drones_[Drone::hornets + 6];
+            auto &outside = dom.drones_[Drone::hornets + 7];
+            edge.position = {319, 315, 0};
+            outside.position = {321, 315, 0};
+            edge.diving = outside.diving = true;
+            dom.fire(3);
+            const auto flashed = [&](const Drone &drone) {
+                return std::ranges::any_of(dom.bursts_, [&](const Burst &b) {
+                    return b.contact == Contact::jamHit && b.position == drone.position;
+                });
+            };
+            expect(!enemy.diving && ally.diving && !edge.diving && outside.diving &&
+                       flashed(enemy) && flashed(edge) && !flashed(ally) && !flashed(outside) &&
+                       enemy.attackTicks >= ViperKit::jamTicks &&
+                       dom.bursts_.back().contact == Contact::jamWave,
+                   "jammer failed to interrupt hostile dive selectively");
+            dom.fire(2);
+            dom.fire(1);
+            expect(p.scanTicks && p.cooldown[1] == 240 && dom.projectiles_.size() == 4, "Hydra limit");
+            for (const auto &shot : dom.projectiles_)
+                expect(shot.target != ally.id && std::ranges::count(dom.projectiles_, shot.target,
+                                                                    &Projectile::target) == 1,
+                       "Hydra duplicate or friendly lock");
+            const float groundArmor = ground.player.armor;
+            dom.exchange(slot);
+            for (int i = 0; i < 60; ++i)
+                dom.update_projectiles();
+            expect(enemy.health == 0 && ground.player.armor == groundArmor,
+                   "missile air-only damage");
+            dom.spawn_actor(4, Chassis::aircraft, {});
+            dom.spawn_actor(3, Chassis::aircraft, {});
+            auto &hostile = dom.squad_.at(4);
+            auto &friendly = dom.squad_.at(3);
+            for (auto &d : dom.drones_)
+                d.position = {800, 300, 0};
+            for (auto *jet : {&hostile, &friendly}) {
+                jet->player.flight.grounded = false;
+                jet->player.flight.position = {0, 315, -110};
+                jet->player.lockTicks = Player::lockTime;
+                jet->player.lockTarget = slot.entity;
+            }
+            Input bot{};
+            dom.viper_aim(bot, slot.player);
+            expect(bot.fire && !bot.sprint, "Viper bot ignored visible aircraft");
+            dom.exchange(slot);
+            p.cooldown = {};
+            p.scanTicks = 0;
+            p.equipTicks = p.reloadTicks = 0;
+            for (int tick = 0; tick < Player::lockTime; ++tick)
+                dom.update_locks({.focus = true});
+            expect(p.lockTarget == hostile.entity && p.lockTicks == Player::lockTime,
+                   "Viper failed to prioritize a hostile aircraft");
+            dom.fire(3);
+            expect(!hostile.player.lockTarget.generation && !hostile.player.lockTicks &&
+                       hostile.player.jamUntil == dom.tick_ + ViperKit::jamTicks &&
+                       friendly.player.lockTicks == Player::lockTime && !friendly.player.jamUntil,
+                   "Viper disrupted friendly locks or retained a hostile lock");
+            hostile.player.flight.position = {120, 315, -110};
+            dom.fire(1);
+            expect(!p.cooldown[1], "unscanned Hydra acquired outside its cone");
+            dom.fire(2);
+            dom.fire(1);
+            expect(p.cooldown[1] && dom.projectiles_.back().target == hostile.entity,
+                   "radar did not widen the Hydra cone");
+            hostile.player.flareTicks = 1;
+            dom.guide(dom.projectiles_.back());
+            expect(!dom.projectiles_.back().target.generation, "Hydra ignored flares");
+            dom.exchange(slot);
+            std::cout
+                << "PASS Viper proximity flak, team filtering, Hydra, jammer, radar and Skyfall\n";
+        }
+
+        {
+            dom.start_match();
+            for (auto &d : dom.drones_)
+                d.position = {};
+            auto &wing = dom.drones_.front();
+            auto &flags = dom.match_.flags;
+            const auto qualify = [&] {
+                for (int i = 0; i < air_rules::qualifyTicks; ++i)
+                    dom.count_air();
+            };
+            // Inside A and C, but C is nearer. Crossing the bisector must
+            // not carry qualification over to A or contribute to both.
+            wing.position = {-40, 160, 0};
+            qualify();
+            expect(flags[0].airLead == -1 && flags[2].airLead == 0, "overlapping air zones");
+            wing.position.x = -85;
+            dom.count_air();
+            expect(flags[0].airLead == -1 && flags[2].airLead == -1, "borrowed qualification");
+            qualify();
+            expect(flags[0].airLead == 0 && flags[2].airLead == -1, "air zone reassignment");
+            wing.position = dom.match_.flag_pos(0) + Vec3{-144, 300, 0};
+            dom.count_air();
+            expect(flags[0].airLead == 0, "air exit margin");
+            wing.position.x -= 2;
+            dom.count_air();
+            expect(flags[0].airLead == -1, "air beyond exit margin");
+            wing.position = dom.match_.flag_pos(0) + Vec3{-121, 160, 0};
+            qualify();
+            expect(flags[0].airLead == -1, "new entry through exit margin");
+            dom.match_.map = DominationMatch::Map::fissure;
+            wing.position = {0, 278, -50};
+            qualify();
+            expect(flags[2].airLead == 0 && flags[1].airLead == -1, "vertical air centroid");
+            std::cout << "PASS airspace overlap, qualification, exit and stacked elevations\n";
+        }
+
+        {
+            dom.start_match();
+            for (auto &d : dom.drones_)
+                if (d.team)
+                    d.position = {300, 15, 300};
+            auto &wing = dom.drones_.front();
+            auto &target = dom.drones_[Drone::hornets];
+            wing.position = {-130, 248, -202};
+            wing.velocity = {35, 0, 0};
+            wing.attackTicks = 0;
+            target.position = {145, 248, -202};
+            dom.steer_fighter(wing);
+            expect(wing.interceptTarget == target.id && dom.projectiles_.empty(),
+                   "fighter failed to intercept beyond firing range");
+            target.position.x = -25;
+            dom.steer_fighter(wing);
+            expect(dom.projectiles_.size() == 1 && dom.projectiles_.back().source == wing.id,
+                   "fighter failed to fire at an exposed target");
+            dom.tick_ += 600;
+            dom.steer_fighter(wing);
+            expect(!wing.interceptTarget.generation && wing.regroupUntil > dom.tick_ &&
+                       length(wing.steering) > 34.F,
+                   "pursuit did not break off at speed");
+            // Put the aircraft on a reciprocal course between steering updates.
+            // It must continue forward while banking, including at the ceiling.
+            wing.steering = {-35, 0, 0};
+            dom.tick_ += 1 - dom.tick_ % 6;
+            dom.update_drones();
+            expect(wing.velocity.x > 34.F && std::abs(wing.bank) > .01F,
+                   "braking instead of banking on a reversal");
+            wing.position.y = wing.ceiling();
+            wing.velocity = wing.steering = {0, 35, 0};
+            const auto before = wing.position;
+            ++dom.tick_;
+            dom.update_drones();
+            expect(wing.position.y <= wing.ceiling() &&
+                       length(wing.position - before) > .5F && std::abs(wing.velocity.y) < .1F,
+                   "climb stalled against the ceiling");
+            std::cout << "PASS pursuit, firing range, regroup, banked reversal and ceiling recovery\n";
+        }
+
+        {
+            dom.start_match();
+            int samples = 0, slow = 0, banked = 0, engaged = 0;
+            FighterSpacing downtown;
+            float distance = 0;
+            for (int tick = 1; tick <= 1200; ++tick) {
+                dom.match_.elapsed = ++dom.tick_;
+                std::array<Vec3, Drone::combatCount> before{};
+                for (const auto &d : dom.drones_)
+                    if (d.hornet())
+                        before[d.slot] = d.position;
+                dom.update_drones();
+                dom.count_air();
+                dom.update_projectiles();
+                dom.entities_.drainFacts(dom.facts_);
+                if (tick % 30 == 0)
+                    downtown.sample(dom);
+                for (const auto &d : dom.drones_) {
+                    if (!d.hornet() || !d.health || tick <= 120)
+                        continue;
+                    const float step = length(d.position - before[d.slot]);
+                    expect(std::isfinite(step) && step <= 1.06F && domArena.inside(d.position, 4),
+                           "fighter left bounds or exceeded velocity budget");
+                    ++samples;
+                    distance += step;
+                    slow += step < 10.F / 60;
+                    banked += std::abs(d.bank) > .25F;
+                    engaged += d.interceptTarget.generation != 0;
+                }
+            }
+            downtown.report("Downtown");
+            expect(downtown.crowded * 10 < downtown.samples && downtown.neighbors < 2 * downtown.samples,
+                   "Downtown flights collapsed into one dogfight");
+            std::cout << "Downtown live fighter samples " << samples << ", mean speed "
+                      << distance * 60 / std::max(1, samples) << " m/s, below 10 m/s " << slow
+                      << ", banked " << banked << ", intercepting " << engaged << '\n';
+            expect(samples > 10000 && slow * 20 < samples && distance * 60 > 25 * samples &&
+                       banked > samples / 10 && engaged > 0,
+                   "fighter momentum, banking or interception");
+        }
 
         // Isolate a blue flock over an open street, with a closer ally and
         // one exposed opponent. Run the normal mark, release and hit paths.
@@ -1279,6 +1612,108 @@ bool airspace_checks() {
                      "MP)\n";
     }
 
+    {
+        Arena olympus(Arena::Layout::assault);
+        auto session = std::make_unique<Game>(olympus, Chassis::pilot);
+        auto &sim = *session;
+        auto &front = *sim.assault_;
+        // Check both teams' full flight corridors at every reinforcement line.
+        for (int stage : {0, 1, 2, 4, 5, 6}) {
+            front.stage = stage;
+            for (front.line = 0; front.line <= front.approaches[stage]; ++front.line)
+                for (int team : {0, 1}) {
+                    Transport t{};
+                    t.team = team;
+                    t.carrier = true;
+                    expect(sim.transport_route(t) && t.entry.y > t.hover.y &&
+                               olympus.inside(t.hover, 24.F) &&
+                               olympus.inside(t.hover + Vec3{t.direction() * 18.F, 0, 0}, 24.F),
+                           "missing Assault carrier route");
+                }
+        }
+        front.stage = front.line = 0;
+        const auto checkRoster = [&] {
+            expect(sim.drones_.size() == 32, "Assault drone count");
+            for (int team : {0, 1}) {
+                int fighters = 0, strikes = 0, scouts = 0;
+                for (const auto &d : sim.drones_) {
+                    expect(&d == &sim.drones_.at(d.slot), "Assault carrier slot mismatch");
+                    if (d.team != team)
+                        continue;
+                    fighters += d.hornet();
+                    strikes += d.harpoon();
+                    scouts += d.locust();
+                }
+                expect(fighters == 12 && strikes == 1 && scouts == 3, "Assault drone mix");
+            }
+        };
+        checkRoster();
+        auto &scout = sim.drones_.back();
+        sim.drone_hit(scout, 1.F, sim.squad_.at(1).entity, 1);
+        for (const auto &d : sim.drones_)
+            expect(bool(d.scatterTicks) == (d.locust() && d.team == 1),
+                   "Assault scatter crossed flock boundary");
+        std::array<birch::EntityHandle, 8> lost{};
+        for (int i = 0; i < 8; ++i) {
+            auto &d = sim.drones_[i % 4 + (i / 4) * Drone::assault.fighters];
+            lost[i] = d.id;
+            sim.retire_drone(d);
+        }
+        sim.step({});
+        expect(sim.transports_[1].active() && sim.transports_[3].active() &&
+                   !sim.transports_[0].active() && !sim.transports_[2].active(),
+               "Assault did not dispatch both drone carriers");
+        for (int i = 0; i < 1400; ++i) {
+            ++sim.tick_;
+            sim.step_transports();
+        }
+        for (int i = 0; i < 8; ++i) {
+            const auto &d = sim.drones_[i % 4 + (i / 4) * Drone::assault.fighters];
+            expect(d.health == d.max_health() && d.id != lost[i] && sim.entities_.alive(d.id) &&
+                       !d.interceptTarget.generation && !d.diving && olympus.inside(d.position, 4.F),
+                   "carrier failed to return a new drone life");
+        }
+        checkRoster();
+        sim.restart(Chassis::pilot);
+        checkRoster();
+        expect(!sim.transports_[1].active() && !sim.transports_[3].active(),
+               "carrier survived match restart");
+        std::cout << "PASS Assault air resupply, routes, fresh lives and restart\n";
+        FighterSpacing launch, combat;
+        launch.sample(sim);
+        launch.report("Assault launch");
+        expect(launch.samples == 24 && !launch.crowded &&
+                   launch.overhead <= 2 * launch.samples,
+               "Assault launch flights overlap");
+        for (int i = 1; i <= 1800; ++i) {
+            sim.match_.elapsed = ++sim.tick_;
+            sim.update_drones();
+            sim.count_air();
+            sim.update_projectiles();
+            sim.entities_.drainFacts(sim.facts_);
+            if (i % 30 == 0)
+                combat.sample(sim);
+        }
+        combat.report("Assault combat");
+        // Keep the same minimum live fraction across 60 samples at half strength.
+        expect(combat.samples > 1000 && combat.crowded * 8 < combat.samples &&
+                   combat.overhead < 6 * combat.samples,
+               "Assault patrols crowded the same air column");
+    }
+    {
+        assault::MatchState front;
+        front.stage = 2;
+        front.line = front.approaches[2];
+        front.progress[2] = front.progress[3] = .5F;
+        for (int i = 0; i < 100; ++i)
+            front.advance({0, 0, 25, -25}, true, {0, 1});
+        expect(std::abs(front.progress[2] - (.5F + 1.15F * 2500 / 32400)) < .00001F &&
+                   std::abs(front.progress[3] - (.5F - .55F * 1.15F * 2500 / 32400)) < .00001F,
+               "Assault capture and rollback must receive 15 percent support independently");
+        const auto saved = front.progress;
+        front.advance({}, true, {0, 1});
+        expect(saved == front.progress, "air alone changed Assault capture");
+    }
     multiplayer(roam);
     return true;
 }

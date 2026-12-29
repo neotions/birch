@@ -1,5 +1,7 @@
 # Fabric: The Tideline
 
+> **Deprecated demo.** Select [legacy](../../docs/BUILD_SCOPES.md) explicitly for the original course and its CLI tests.
+
 An original, finite movement course for Birch 0.0.1. Turquoise reefs, warm coral,
 golden paths, seafoam crowns and deep navy rock are authored directly in YAML.
 There are six ordered gates and seven collectible pearls. The main route is

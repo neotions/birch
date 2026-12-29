@@ -389,6 +389,112 @@ void capture_basin(birch::Renderer &renderer, const std::filesystem::path &out) 
               << " triangles" << std::endl;
 }
 #if defined(_WIN32) || defined(__linux__)
+// Render the actual flight and effects at 30 fps. Hold the runway and hostile
+// entry fixed so a change in bot navigation cannot mask a launch regression.
+void capture_viper(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Sound sound(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
+    std::ofstream audio(out / "audio.f32", std::ios::binary);
+    Arena arena(Arena::Layout::mountain);
+    upload_arena(renderer, arena);
+    Game game(arena);
+    game.start_match();
+    game.harborTime = HarborTime::day;
+    const auto pad = game.match_.flag_pos(2) + Vec3{0, .12F, 0};
+    game.match_.stage = DominationMatch::Stage::live;
+    game.match_.local = 1;
+    game.match_.roster[1].ready = true;
+    game.match_.roster[1].vehicle = Chassis::viper;
+    game.match_.roster[1].name = "Viper";
+    game.spawn_actor(1, Chassis::viper, pad);
+    auto &owner = game.squad_.at(1);
+    owner.player.coreCharge = Player::coreCapacity;
+    owner.player.yaw = owner.player.hullYaw = 0;
+    owner.player.pitch = .43F;
+    for (auto &drone : game.drones_)
+        drone.position = pad + Vec3{900, 200, 0};
+    Captures views{renderer, out};
+    for (int t = 0; t < 360; ++t) {
+        ++game.tick_;
+        game.age_effects();
+        // Fly a formation through the sight before the Core launch. The
+        // cannons, shot travel, recoil and damage use the live combat stages.
+        if (t < 100) {
+            for (int i = 0; i < 3; ++i) {
+                auto &contact = game.drones_[Drone::hornets + 6 + i];
+                contact.velocity = {35, 0, 0};
+                contact.position = pad + Vec3{(i - 1) * 13.F, 42.F + (i - 1) * 3, -80.F} +
+                                   contact.velocity * ((t - 65) / 60.F);
+            }
+        }
+        Input controls{};
+        controls.fire = t >= 36 && t < 95;
+        controls.ability[2] = t == 20;
+        controls.core = t == 132;
+        game.exchange(owner);
+        game.sounds_ = {};
+        game.advance_player(controls);
+        game.perform_attacks(controls);
+        game.exchange(owner);
+        game.advance_rounds();
+        if (t == 100) {
+            int down = 0;
+            for (int i = 0; i < 3; ++i) {
+                auto &contact = game.drones_[Drone::hornets + 6 + i];
+                down += contact.health <= 0;
+                contact.position = pad + Vec3{900, 200, 0};
+            }
+            std::cout << "Viper crossing pass: " << down << "/3 Hornets down with "
+                      << frame(Chassis::viper).magazine - owner.player.ammo << " rounds\n";
+        }
+        if (t >= 208)
+            for (int i = 0; i < 6; ++i) {
+                auto &drone = game.drones_[Drone::hornets + i];
+                drone.velocity = {24, 0, 34};
+                drone.position = pad + Vec3{(i - 3) * 23.F, 54.F + i * 7, -156.F} +
+                                 drone.velocity * ((t - 208) / 60.F);
+            }
+        game.update_projectiles();
+        if (t == 140)
+            require(game.projectiles_.size() == ViperKit::swarmSize, "missing launch pack");
+        game.exchange(owner);
+        sound.step(game);
+        std::array<float, 1600> pcm{};
+        sound.render(pcm);
+        audio.write(reinterpret_cast<const char *>(pcm.data()), sizeof(pcm));
+        if (t % 2) {
+            game.exchange(owner);
+            continue;
+        }
+        const auto name = "viper-" + std::to_string(1000 + t / 2);
+        if (t < 100) {
+            game.allies_[1] = game.player_;
+            const auto offset = Vec3{-14.F + .10F * t, 10.F + .06F * t, 14.F};
+            views.render(game, "pulse-" + std::to_string(1000 + t / 2), false,
+                         birch::CameraView{pad + offset, pad + Vec3{0, 7.F, -4.F}, 66, 900});
+            game.allies_.erase(1);
+        }
+        if (t >= 232) {
+            const float u = float(t - 232) / 128.F;
+            views.render(game, name, false,
+                         birch::CameraView{pad + Vec3{-44.F + u * 58.F, 79.F, -50.F},
+                                           pad + Vec3{u * 37.F, 73.F, -143.F + u * 64.F}, 58, 900});
+        } else if (t < 100 || t >= 200) {
+            views.render(game, name);
+        } else {
+            game.allies_[1] = game.player_;
+            const float u = std::max(0.F, (t - 132) / 68.F);
+            views.render(
+                game, name, false,
+                birch::CameraView{pad + Vec3{-12.F - u * 31.F, 6.F + u * 19.F, 14.F + u * 24.F},
+                                  pad + Vec3{0, 5.F + 22.F * u, -3.F - 20.F * u}, 66, 900});
+            game.allies_.erase(1);
+        }
+        game.exchange(owner);
+    }
+    require(bool(audio), "Viper recording audio failed");
+}
+
 void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
     Arena arena(Arena::Layout::downtown);
@@ -635,13 +741,19 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
     views.render(game, "flags-garden");
     for (const auto &[type, name] :
          {std::pair{Chassis::medium, "flags-titan"}, std::pair{Chassis::aircraft, "flags-dart"},
-          std::pair{Chassis::goliath, "flags-goliath"}}) {
+          std::pair{Chassis::viper, "viper-cockpit"}, std::pair{Chassis::goliath, "flags-goliath"}}) {
         game.spawn_actor(seat, type, game.match_.flag_pos(0) + Vec3{0, .12F, 0});
         game.exchange(game.squad_.at(seat));
         game.match_.roster[seat].vehicle = type;
         if (type == Chassis::aircraft)
             pilot.pitch = -.60F;
         require(pilot.firstPerson == !is_aircraft(type), "Domination deployment view");
+        if (type == Chassis::viper) {
+            pilot.pitch = .48F;
+            game.fire(2);
+            game.fire(0);
+            views.render(game, "viper-picker", true);
+        }
         views.render(game, name);
         game.exchange(game.squad_.at(seat));
     }
@@ -675,6 +787,10 @@ void capture_downtown(birch::Renderer &renderer, const std::filesystem::path &ou
         game.spawn_actor(seat, Chassis::pilot, {-170, streetY, 0});
         game.exchange(game.squad_.at(seat));
         m.roster[seat].vehicle = Chassis::pilot;
+        auto &viper = actor(3, Chassis::viper, -147, -1, -1.15F);
+        viper.pitch = .26F;
+        viper.scanTicks = 180;
+        shot("viper", {-161, streetY + 5.F, 2.6F}, {-147, streetY + 4.25F, -1}, 43);
         actor(2, Chassis::heavy, -147, -1, -1.32F);
         actor(3, Chassis::pilot, -157, -3, 1.76F);
         shot("gallery-01", {-162, streetY + 1.18F, -1.55F}, {-148, streetY + 3.7F, -1.65F}, 53);
@@ -1185,6 +1301,9 @@ void capture_assault(birch::Renderer &renderer, const std::filesystem::path &out
         views.render(*match,name,false,camera);
     };
     survey("ridge",{-30,814,-1065},{15,812,-981});
+    for (const auto &target : match->assault_state()->targets)
+        if (target.deployment == assault::Deployment::windScoop)
+            survey("wind-scoop-escort", target.pos + Vec3{36, -39, 55}, target.pos + Vec3{0, -9, 7});
     survey("cut",{109,839,-663},{102,851,-570});
     survey("interchange",{19,878,-700},{105,845,-601});
     survey("rail",{91,875,-464},{90,865,-385});
@@ -1196,6 +1315,55 @@ void capture_assault(birch::Renderer &renderer, const std::filesystem::path &out
     survey("canyon",{103,1131,322},{116,1142,502});
     survey("loading",{342,1200,552},{211,1155,659});
     survey("summit",{112,1185,841},{114,1179,921});
+    // Follow a live Hornet through a turn with the camera on a fixed bearing.
+    const auto &wing = match->drones().at(1);
+    for (int frame = 0; frame < 3 && wing.health > 0; ++frame) {
+        survey("air-pass-" + std::to_string(frame), wing.position + Vec3{8, 4, 9}, wing.position);
+        for (int i = 0; i < 15; ++i)
+            match->step({});
+    }
+    auto &front = *match->assault_;
+    front.stage = 2;
+    front.line = 1;
+    front.deploy(match->tick());
+    for (const auto &ship : front.targets) {
+        if (ship.deployment != assault::Deployment::freight)
+            continue;
+        for (int i = 0; i < 30 && !ship.volleys; ++i)
+            match->step({});
+        require(ship.volleys > 0, "Freight gunship failed to fire");
+        match->step({});
+        survey("freight-gatlings", ship.pos + Vec3{-25, -32, 58}, ship.pos + Vec3{0, -7, 8});
+        survey("freight-hover", {95, 941.7F, 96}, ship.pos);
+        // A scheduled pass can be empty if the infantry have not reached the door.
+        for (int i = 0; i < 60 && ship.lastCannon < 0; ++i)
+            match->step({});
+        require(ship.lastCannon == match->tick(), "Freight siege cannon failed to fire");
+        survey("freight-cannon", ship.pos + Vec3{50, -32, 34}, ship.pos + Vec3{0, -10, 12});
+        for (int i = 0; i < 5; ++i)
+            match->step({});
+        survey("freight-impact", ship.aim + Vec3{30, 14, -36}, ship.aim);
+        for (int i = 0; i < 5; ++i)
+            match->step({});
+        survey("freight-bow", ship.pos + Vec3{12, -24, 65}, ship.pos + Vec3{0, -8, 8});
+    }
+    front.stage = 6;
+    front.line = 0;
+    front.deploy(match->tick());
+    survey("core-last-stand", {114, 1179, 892}, assault::center(6));
+    const auto &tank = front.tanks.at(0);
+    const auto origin = tank.site.pos;
+    const auto eye = origin + Vec3{78, 24, -86};
+    const auto focus = origin + Vec3{0, 21, 0};
+    survey("pipe-tanks", eye, focus);
+    match->damage_tanks(tank.entity, tank.health, origin);
+    match->resolve_tanks();
+    for (int i = 1; i <= 70; ++i) {
+        match->step({});
+        if (i == 13)
+            survey("pipe-fireball", eye, focus);
+    }
+    survey("pipe-aftermath", eye, focus);
 }
 
 void capture_uplink(birch::Renderer &renderer, const std::filesystem::path &out) {
