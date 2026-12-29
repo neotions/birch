@@ -2,11 +2,13 @@
 #include "eden.hpp"
 #include "fissure.hpp"
 #include "heavenfall.hpp"
+#include "uplink.hpp"
 
 #include "birch/physics.hpp"
 #include "birch/render.hpp"
 #include "downtown.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -38,8 +40,11 @@ class Arena {
         heavenfallHost,
         range,
         olympus,
+        assault,
         olympusMatch,
         olympusHost,
+        uplink,
+        uplinkHost,
         superflat
     };
     explicit Arena(Layout layout = Layout::fixture);
@@ -101,7 +106,10 @@ class Arena {
     }
     bool domination() const {
         return layout_ == Layout::olympusMatch || layout_ == Layout::olympusHost || heavenfall() ||
-               fissure() || ((downtown_ || eden()) && !roam()) || mountain_;
+               uplink() || fissure() || ((downtown_ || eden()) && !roam()) || mountain_;
+    }
+    bool uplink() const noexcept {
+        return layout_ == Layout::uplink || layout_ == Layout::uplinkHost;
     }
     bool fissure() const {
         return layout_ == Layout::fissure || layout_ == Layout::fissureHost;
@@ -124,6 +132,7 @@ class Arena {
     bool superflat() const noexcept {
         return layout_ == Layout::superflat;
     }
+    bool assault() const { return layout_ == Layout::assault; }
     bool olympus() const noexcept {
         return layout_ == Layout::olympus || layout_ == Layout::olympusMatch ||
                layout_ == Layout::olympusHost;
@@ -134,10 +143,16 @@ class Arena {
         return {0, 1110.12F, 0};
     }
     bool inside(birch::Vec3 p, float margin) const {
+        if (assault())
+            return p.z > -1255 + margin && p.z < 1005 - margin && p.x > -85 + margin &&
+                   p.x < 305 + 120 * std::clamp((p.z-551)/64,0.F,1.F) - margin;
         if (olympus())
             return std::max(std::abs(p.x), std::abs(p.z)) < olympusExtent - margin;
         if (fissure())
             return fissure::in_bounds(p, margin, true);
+        if (uplink())
+            return std::abs(p.x) < uplink::halfLength - margin &&
+                   std::abs(p.z) < uplink::halfWidth - margin;
         if (heavenfall())
             return std::abs(p.x) < orbital::halfLength - margin &&
                    std::abs(p.z) < orbital::halfWidth - margin;
@@ -178,9 +193,11 @@ class Arena {
     void build_city(bool render);
     void build_mountain(bool render);
     void build_heavenfall(bool render);
+    void build_uplink(bool render);
     void build_fissure(bool render);
     void build_eden(bool render);
     void build_range();
+    void build_assault();
     void build_olympus();
     float olympus_height(float x, float z) const;
     float mountain_height(float x, float z) const;

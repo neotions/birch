@@ -15,244 +15,7 @@ const tools = {
   comment: ["C","M3 4H21V17H10L4 21V17H3ZM8 9H16M8 12H13","Click the map to pin a note, or click an object to attach it."]
 };
 const colors = ["#205f8c","#167462","#874eae","#bd5426","#a97f18","#37454e"];
-const uid = () => crypto.randomUUID();
 const olympus = {src:"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(olympusSVG), x:-400,y:-400,w:700,h:1000};
-const fresh = () => ({version:1,title:"Untitled",background:"none",image:null,objects:[],comments:[]});
-const currentOlympus=()=>({...fresh(),title:"Olympus",background:"station",objects:station.drawing()});
-function rock(name,p){
-  return {id:uid(),kind:"rock",type:"polygon",name,p,color:"#bd5426",size:10};
-}
-function railYard(){
-  // Follow the hillside across the push. Local u is along the rails, v uphill.
-  const x=93.5,z=5;
-  const point=(u,v)=>[x+.92*u-.39*v,z+.39*u+.92*v].map(n=>Math.round(n*100)/100);
-  const parts=[];
-  function add(kind,name,type,p,color="#37454e"){
-    parts.push({id:uid(),site:"02",kind,name,type,p,color,size:10});
-  }
-  function block(kind,name,u,v,w,h,color){
-    add(kind,name,"polygon",[[0,0],[w,0],[w,h],[0,h]].map(([a,b])=>point(u+a,v+b)),color);
-  }
-  block("deck","Freight trestle",-72,-20,144,40);
-  block("deck","Maintenance walk",-65,-27,100,7,"#167462");
-  for(const [v,name] of [[-13,"Arrival track"],[12,"Tank siding"]]){
-    add("rail",name,"line",[point(-74,v),point(78,v)]);
-  }
-  for(const u of [-59,-43,-20,15,31,51]){
-    block("wagon","Open freight wagon",u,-16,14,6);
-  }
-  for(const u of [-45,-29,22,38]){
-    block("wagon","Insulated tank car",u,9,14,6,"#205f8c");
-  }
-  block("plant","Switch house",-68,-6,15,12,"#205f8c");
-  block("plant","Incline loading shed",3,17,17,10,"#205f8c");
-  block("supply","Pallets",-37,-5,8,4,"#167462");
-  block("supply","Pallets",29,1,9,4,"#167462");
-  add("zone","Rail Yard","ellipse",[[x-12,z-12],[x+12,z+12]],"#874eae");
-  return parts;
-}
-function accessClimb(){
-  // Proposed stair elevations, distinct from the ungraded mountain surface.
-  const turns=[[85,23,719],[24,22,750],[180,72,830],[32,94,900],[112,91+station.portalShift,940]];
-  const parts=[];
-  for(let i=1;i<turns.length;i++){
-    const [x,z,y]=turns[i-1],[a,b,h]=turns[i];
-    parts.push({id:uid(),site:"02/03",type:"line",kind:"steps",size:10,color:"#37454e",
-      name:"Access stairs · "+y+"–"+h+" m",p:[[x,z],[a,b]]});
-  }
-  for(const [x,z,y] of turns.slice(1,-1)){
-    parts.push({id:uid(),site:"02/03",type:"rectangle",kind:"landing",size:10,color:"#167462",
-      name:"Landing · "+y+" m",floor:y,p:[[x-9,z-7],[x+9,z+7]]});
-  }
-  return parts;
-}
-function freightElevator(){
-  const parts=[];
-  function part(kind,name,p,color="#37454e",type="rectangle"){
-    const o={id:uid(),site:"03",kind,name,type,p,color,size:10};
-    parts.push(o);return o;
-  }
-  const box=(kind,name,x,z,w,d,color)=>part(kind,name,[[x,z],[x+w,z+d]],color);
-  // A horizontal adit beneath the summit. Only the portal opens to daylight.
-  part("mass","Mountain cutaway",[[22,114],[44,99],[74,105],[92,100],[132,100],[159,93],[182,104],[201,100],[207,172],[192,231],[130,240],[48,232],[27,185]],"#bd5426","polygon");
-  part("floor","Excavated freight hall",[[96,100],[96,125],[66,125],[66,178],[85,178],[85,212],[139,212],[139,183],[158,183],[158,129],[128,129],[128,100]],"#37454e","polygon");
-  box("deck","Breach apron",91,76,42,24);
-  box("deck","Earth staging spur",119,59,20,17);
-  part("floor","Resistance ready room",[[139,204],[145,204],[145,199],[165,199],[165,217],[145,217],[145,212],[139,212]],"#37454e","polygon");
-  for(const x of [78,137]){
-    box("plant","Blast baffle",x,81,9,10);
-    box("supply","Door override",x<100?89:130,94,5,5,"#167462");
-  }
-  box("gate","West leaf",96,100,16,5,"#bd5426").side=-1;
-  box("gate","East leaf",112,100,16,5,"#bd5426").side=1;
-  box("plant","West pump bank",80,134,12,24,"#205f8c");
-  box("plant","East pump bank",131,143,12,18,"#205f8c");
-  box("supply","Transfer crates",119,134,6,7,"#167462");
-  box("supply","Transfer crates",98,151,7,6,"#167462");
-  for(const x of [99,118])box("plant","Portal pier",x,119,7,6);
-  part("rail","Tank shuttle track",[[70,169],[153,169]],"#37454e","line");
-  box("shuttle","Tank shuttle",100,164,24,10,"#a97f18");
-  box("plant","Lift drive",86,184,8,21,"#205f8c");
-  box("plant","Lift drive",130,184,8,17,"#205f8c");
-  box("deck","Elevator platform",96,180,32,30);
-  part("zone","Lower lift",[[100,183],[124,207]],"#874eae","ellipse").floor=940;
-  // Coordinates before the portal offset. Both decks share the same shaft.
-  function upper(kind,name,p,color="#37454e",type="rectangle"){
-    const o=part(kind,name,p,color,type);
-    o.site="03B";return o;
-  }
-  upper("floor","Headworks",[[52,137],[97,137],[97,155],[132,155],[132,141],[169,141],[169,218],[143,218],[143,238],[75,238],[75,213],[52,213]],"#37454e","polygon");
-  upper("deck","Upper landing",[[96,180],[128,210]]);
-  upper("plant","Winch room",[[65,156],[86,176]],"#205f8c");
-  upper("plant","Heat exchangers",[[141,157],[157,184]],"#205f8c");
-  upper("plant","Brake motor",[[89,193],[95,207]],"#205f8c");
-  upper("plant","Brake motor",[[129,185],[135,201]],"#205f8c");
-  upper("deck","Rear staging bay",[[75,238],[102,256]]);
-  upper("supply","Transfer pallets",[[114,165],[127,172]],"#167462");
-  upper("supply","Empty racks",[[82,219],[95,228]],"#167462");
-  upper("supply","Empty racks",[[129,209],[139,218]],"#167462");
-  upper("zone","Upper lift",[[100,183],[124,207]],"#874eae","ellipse").floor=1100;
-  for(const [key,name,color,lower,top] of liftRoutes){
-    for(const [site,path] of [["03",lower],["03B",top]]){
-      const o=part("passage",name,path,color,"passage");
-      o.site=site;o.route=key;
-    }
-  }
-  for(const o of parts)o.p=o.p.map(([x,z])=>[x,z+station.portalShift]);
-  return parts;
-}
-// Last vertex is the vertical link on both plans. The first is the walk-in opening.
-const liftRoutes=[
-  ["A","Counterweight cage","#205f8c",[[89,176],[77,186],[64,186],[64,201]],[[81,189],[71,189],[71,201],[64,201]]],
-  ["B","Pipe chase","#167462",[[73,144],[58,144],[58,133],[44,133],[44,155]],[[70,148],[60,148],[60,155],[44,155]]],
-  ["C","Empty tank return","#bd5426",[[153,169],[174,169],[174,189],[160,189]],[[148,207],[148,195],[160,195],[160,189]]],
-  ["D","Fan shaft","#874eae",[[122,114],[143,114],[143,124],[165,124]],[[151,148],[151,134],[165,134],[165,124]]],
-  ["E","Cable crawl","#a97f18",[[122,209],[122,220],[106,220],[106,230]],[[128,228],[128,234],[106,234],[106,230]]]
-];
-function canyonBridge(){
-  const parts=[];
-  function add(kind,name,p,color="#37454e",type="polygon"){
-    parts.push({id:uid(),site:"sky",kind,name,p,type,color,size:10});
-  }
-  function rect(kind,name,x,z,w,d,color){
-    add(kind,name,[[x,z],[x+w,z+d]],color,"rectangle");
-  }
-  // Continue straight through the uphill wall on the shaft centreline.
-  const x=112,z=238+station.portalShift;
-  rect("plant","Enclosed transfer gallery",x-10,z,20,30,"#205f8c");
-  add("deck","Open apron · 1120 m",[[x-10,z+30],[x+10,z+30],[x+25,z+40],[x+25,z+58],[x-25,z+58],[x-25,z+40]]);
-  const start=z+58;
-  rect("span","Canyon bridge · 1120–1150 m",x-20,start,40,210);
-  rect("deck","Upper terrace · 1150 m",x-34,start+210,68,32);
-  // Maintenance walks rejoin the deck at different points.
-  for(const [sign,from,to,name] of [[-1,16,118,"Pipe walk"],[1,89,194,"Service walk"]]){
-    const edge=x+20*sign,outer=x+36*sign,inner=x+29*sign;
-    add("span",name,[[edge,start+from],[outer,start+from+14],[outer,start+to-14],[edge,start+to],
-      [edge,start+to-10],[inner,start+to-18],[inner,start+from+18],[edge,start+from+10]],"#167462");
-  }
-  for(const offset of [33,78,155,198]){
-    for(const side of [-20,15])rect("plant","Truss footing",x+side,start+offset,5,8);
-  }
-  for(const [dx,d] of [[-12,18],[3,57],[-10,106],[4,144],[-11,177]]){
-    rect("plant","Stopped tank hauler",x+dx,start+d,7,16,"#205f8c");
-  }
-  rect("supply","Coupling shelter",x-19,start+66,8,7,"#167462");
-  rect("supply","Coupling shelter",x+11,start+123,8,7,"#167462");
-  rect("plant","Upper windbreak",x+17,start+218,12,5,"#205f8c");
-  return parts;
-}
-function summit(){
-  const parts=[];
-  let site="04";
-  function area(name,x,z,w,d,kind="plant",type="rectangle"){
-    const color={span:"#37454e",deck:"#37454e",plant:"#205f8c",supply:"#167462",lift:"#bd5426",zone:"#874eae"}[kind];
-    const o={id:uid(),site,name,type,kind,color,size:10,p:[[x-w/2,z-d/2],[x+w/2,z+d/2]]};
-    parts.push(o);return o;
-  }
-  // The bridge lands on an open apron. Keep the middle clear for walkers.
-  area("Receiving apron",133,640,118,114,"deck");
-  area("Loading bay",234,644,120,96,"span");
-  area("Freight berth",323,644,86,86,"deck","ellipse").caption=true;
-  area("Docking collar",323,644,36,36,"lift","ellipse");
-  area("Transfer arm",289,644,32,8,"lift");
-  area("Loading shed",160,618,48,24).caption=true;
-  area("Service lane",228,586,104,8,"span");
-  for(const x of [180,276])area("Service stairs",x,593,8,8,"span");
-  area("Inspection pit",181,649,8,28,"supply").kind="pit";
-  area("Cargo tug",224,613,12,22);
-  area("Collar racks",206,674,25,10,"supply");
-  for(const x of [211,259])for(const z of [630,661])area("Gantry leg",x,z,7,8);
-  area("Loading Station",235,644,34,34,"zone","ellipse").floor=1155;
-  site="04/05";
-  area("Transfer ramp",196,695,22,10,"span");
-  area("Tank farm",114,741,186,88,"deck");
-  for(const x of [54,174]){
-    for(const z of [722,763])area(x===54?"Oxygen":"Methane",x,z,34,34,"supply","ellipse").caption=true;
-    area("Feed line",x,823,5,86,"lift");
-  }
-  area("Valve house",103,742,30,18).caption=true;
-  area("Hauler",140,767,10,27);
-  area("Pipe rack",85,777,20,8,"supply");
-  area("Command bridge",114,811,24,52,"span").caption=true;
-  area("Pipe access",77,811,7,52,"span");
-  area("Bridge baffle",106,799,8,5);
-  area("Bridge baffle",122,825,8,5);
-  site="05";
-  area("Cold Plant",114,868,202,134,"deck");
-  for(const x of [54,174]){
-    area("Compressors",x,845,46,28).caption=true;
-    area("Condenser",x,903,36,43,"supply").caption=true;
-  }
-  // Twin side entries plus a 32 m front opening into the command hall.
-  area("Command hall",114,875,72,92,"deck");
-  for(const x of [88,140]){
-    area("Blast wall",x,835,20,12);
-    area("Operations bay",x,891,14,18);
-  }
-  area("Flight Dispatch",114,910,64,20).caption=true;
-  area("Control core",114,891,16,8,"lift").caption=true;
-  area("Command Center",114,865,36,36,"zone","ellipse").floor=1175;
-  area("Crew access",114,951,72,32,"deck");
-  area("Backup power",90,951,18,20,"supply");
-  for(const o of parts)if(o.site==="05")o.p=o.p.map(([x,z])=>[x,z+36]);
-  return parts;
-}
-function spawnCode({site,team}){
-  const number={"01":1,"02":2,"03":3,"03B":4,"04":5,"05":6}[site];
-  return (team==="Earth"?"E":"M")+(number??"");
-}
-function spawnAreas(){
-  // Coordinates are centres. Spawn pads are editable, 16 x 10 metres.
-  const pads=[
-    ["01","Earth",-52,-145,"West shoulder"],
-    ["01","Resistance",30,-92,"Rear ridge"],
-    ["02","Earth",84,-58,"Lower approach"],
-    ["02","Resistance",92,60,"Switchback shelf"],
-    ["03","Earth",129,66+station.portalShift,"Breach staging"],
-    ["03","Resistance",155,208+station.portalShift,"Ready room"],
-    ["03B","Earth",87,146+station.portalShift,"Winch bay"],
-    ["03B","Resistance",87,247+station.portalShift,"Rear staging bay"],
-    ["04","Earth",127,330,"Bridge apron"],
-    ["04","Resistance",142,715,"Methane approach"],
-    ["05","Earth",85,712,"Oxygen approach"],
-    ["05","Resistance",132,987,"Crew access"]
-  ];
-  return pads.map(([site,team,x,z,name])=>({
-    id:uid(),site,team,kind:"spawn",type:"rectangle",size:10,
-    name:spawnCode({site,team})+" · "+team+" spawn · "+name,p:[[x-8,z-5],[x+8,z+5]],color:team==="Earth"?"#205f8c":"#bd5426"
-  }));
-}
-const assaultOlympus=()=>({...fresh(),southUp:true,expanded:"summit",title:"Olympus Assault",background:"station",objects:[
-  rock("West shoulder",[[-29,-161],[-25,-166],[-21,-160],[-22,-151],[-26,-144],[-29,-146]]),
-  rock("Approach ridge",[[0,-171],[8,-169],[16,-164],[15,-159],[7,-158],[-3,-161],[-6,-166]]),
-  rock("Split spur",[[14,-148],[18,-154],[24,-151],[28,-142],[24,-134],[18,-136]]),
-  rock("Upper shelf",[[-26,-118],[-19,-125],[-12,-123],[-7,-117],[5,-113],[3,-107],[-12,-108],[-24,-112]]),
-  rock("Saddle",[[35,-120],[32,-129],[39,-135],[45,-132],[51,-120],[49,-111],[43,-113]]),
-  rock("East outcrop",[[53,-155],[65,-163],[74,-161],[71,-155],[60,-149],[52,-150]]),
-  rock("Highland rim",[[92,-140],[96,-152],[104,-154],[110,-145],[102,-130],[101,-121],[95,-124]]),
-  {id:uid(),site:"01",kind:"zone",name:"Foothills",type:"ellipse",p:[[-12,-152],[12,-128]],color:"#874eae",size:10},
-  ...railYard(),...accessClimb(),...freightElevator(),...canyonBridge(),...summit(),...spawnAreas(),...environment.olympus()
-]});
 let doc=assaultOlympus(),level="";
 let tool="select", color=colors[0], selected=null, drag=null, poly=[], hover=null, space=false;
 let view={x:0,y:0,k:1}, dirty=false;
@@ -446,7 +209,8 @@ function draw(o,preview=false){
   if(o.site){
     style["stroke-width"]=selected===o.id?2.5:1.15;
     style["fill-opacity"]=o.kind==="zone"?.09:o.kind==="deck"?.14:.35;
-    if(o.kind==="zone")style["stroke-dasharray"]="4 3";
+    if(o.kind==="zone"||o.kind==="front")style["stroke-dasharray"]="4 3";
+    if(o.kind==="front")style["fill-opacity"]=.12;
   }
   if(preview)style["stroke-dasharray"]="5 4";
   if(o.kind==="mass")Object.assign(style,{fill:"#dcc7b6","fill-opacity":.92,stroke:"#926b50"});
@@ -454,6 +218,13 @@ function draw(o,preview=false){
   if(o.kind==="vista")Object.assign(style,{"stroke-dasharray":"5 5","fill-opacity":.06});
   if(o.kind==="floor")Object.assign(style,{fill:"#f7f9fa","fill-opacity":1,"stroke-width":3});
   if(["gate","shuttle"].includes(o.kind))style["fill-opacity"]=.78;
+  if(o.kind==="front" && $("names").checked && (view.k>.7||level)){
+    const title=o.site+o.step+"   "+o.name;
+    const size=title.length*6.1+18;
+    const line=svg($("labels"),"g",{transform:"translate("+(x+width/2)+" "+(y+height/2)+")","pointer-events":"none"});
+    svg(line,"rect",{x:-size/2,y:-10,width:size,height:20,rx:2,stroke:o.color,fill:"#fff","fill-opacity":.94});
+    svg(line,"text",{x:0,y:1,"text-anchor":"middle","dominant-baseline":"central",fill:"#392c4e","font-weight":600,"font-size":11},title);
+  }
   if(o.kind==="spawn"){
     const locked=o.site==="03B"&&o.team==="Earth"&&!$("topHeld").checked;
     style["fill-opacity"]=locked?.22:.92;
@@ -565,8 +336,13 @@ function isolate(id,x,z){
   choose("select");
   for(const btn of $("levels").children)btn.classList.toggle("active",btn.dataset.level===id);
   const first=id==="01";
-  view.k=Math.max(.2,Math.min((canvas.clientWidth-150)/(first?195:255),(canvas.clientHeight-80)/(first?132:185)));
-  if(id==="03"&&doc.objects.some(o=>o.encounter==="breach")){
+  view.k=Math.max(.2,Math.min((canvas.clientWidth-150)/(first?360:392),(canvas.clientHeight-80)/(first?390:335)));
+  const group=doc.objects.filter(o=>o.site===id&&["zone","front","spawn"].includes(o.kind));
+  if(group.some(o=>o.kind==="front")){
+    const [a,b,w,h]=bounds(group.flatMap(o=>o.p));
+    view.k=Math.min((canvas.clientWidth-140)/Math.max(340,w+150),(canvas.clientHeight-80)/(h+50));
+    focusOn([a+w/2,b+h/2]);
+  }else if(id==="03"&&doc.objects.some(o=>o.encounter==="breach")){
     view.k=Math.min((canvas.clientWidth-120)/260,(canvas.clientHeight-80)/240);
     focusOn([112,157]);
   }else if(id==="04"||id==="05"){
@@ -575,7 +351,7 @@ function isolate(id,x,z){
   }else if(id==="sky"){
     view.k=Math.min((canvas.clientWidth-100)/300,(canvas.clientHeight-90)/(hasBridge()?390:320));
     focusOn([112,hasBridge()?410:274+station.portalShift]);
-  }else focusOn(first?[x+38,z]:id==="02"?[x+10,z]:id==="03"?[x,z-40]:id==="03B"?[x,z-7]:[x-17,z]);
+  }else focusOn(first?[x+42,z-55]:id==="02"?[x+10,z]:id==="03"?[x,z-40]:id==="03B"?[x,z-7]:[x-17,z]);
   paint();
 }
 function paint(){

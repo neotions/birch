@@ -21,6 +21,10 @@ int main(int argc, char **argv) {
     std::filesystem::path database;
     try {
         const std::string_view option = argc > 1 ? argv[1] : "";
+        if (argc == 2 && (option == "--assault-check" || option == "--assault-rules")) {
+            check_assault(option == "--assault-check");
+            return 0;
+        }
         const bool olympusDemo = argc == 2 && option == "--olympus-demo";
         const bool courseCheck = argc == 3 && option == "--gauntlet-check";
         const bool courseFilm = argc == 3 && option == "--record-gauntlet";
@@ -56,6 +60,10 @@ int main(int argc, char **argv) {
             check_heavenfall();
             return 0;
         }
+        if (argc == 2 && option == "--uplink-check") {
+            check_uplink();
+            return 0;
+        }
         if (argc == 2 && option == "--fissure-check") {
             check_fissure();
             return 0;
@@ -74,8 +82,8 @@ int main(int argc, char **argv) {
             argc == 3 && (option == "--city-views" || option == "--lighting-views" ||
                           option == "--lighting-diag" || domViews || bakeMaps ||
                           option == "--street-views" || option == "--heavenfall-views" ||
-                          option == "--fissure-views" || option == "--eden-views" ||
-                          option == "--map-profile" || option == "--olympus-views");
+                          option == "--uplink-views" || option == "--fissure-views" || option == "--eden-views" ||
+                          option == "--map-profile" || option == "--olympus-views" || option == "--assault-views");
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
@@ -86,13 +94,13 @@ int main(int argc, char **argv) {
                    "--menu-check DIR | --menu-check-small DIR | --capture "
                    "DIR | --sweep DIR | "
                    "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
-                   "| --fissure-check | --fissure-views DIR | --heavenfall-check | "
+                   "| --uplink-check | --uplink-views DIR | --fissure-check | --fissure-views DIR | --heavenfall-check | "
                    "--heavenfall-views DIR | --map-backdrops DIR | "
-                   "--map-profile eden|downtown|range|olympus | --lighting-views DIR | "
+                   "--map-profile eden|downtown|range|olympus|uplink | --lighting-views DIR | "
                    "--eden-views DIR | --city-views "
                    "DIR | --basin-check "
                    "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
-                   "--olympus-demo | --olympus-views DIR | --audio-check | --engine-version]\n";
+                   "--assault-check | --assault-rules | --assault-views DIR | --olympus-demo | --olympus-views DIR | --audio-check | --engine-version]\n";
             return 2;
         }
         if ((capture || check) &&
@@ -131,6 +139,10 @@ int main(int argc, char **argv) {
                                                                        : size.height,
                                  true, prefs.current.settings.antialiasing);
         load_materials(renderer, assets);
+        if(cityViews && option=="--assault-views"){
+            capture_assault(renderer,birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if (cityViews && option == "--olympus-views") {
             capture_olympus(renderer, birch::path_from_utf8(argv[2]));
             return 0;
@@ -148,16 +160,21 @@ int main(int argc, char **argv) {
             capture_map_backdrops(renderer, birch::path_from_utf8(argv[2]));
             return 0;
         }
-        if (!capture || domViews || option == "--heavenfall-views" || option == "--fissure-views") {
+        if (!capture || domViews || option == "--heavenfall-views" || option == "--uplink-views" ||
+            option == "--fissure-views") {
             unsigned slot = 0;
             for (const auto &view : mapViews) {
                 if (renderer.set_backdrop(++slot, assets / view.image))
                     continue;
                 if (domViews || controlsCheck || menus || option == "--heavenfall-views" ||
-                    option == "--fissure-views")
+                    option == "--uplink-views" || option == "--fissure-views")
                     throw std::runtime_error("Missing map view: " + std::string(view.image));
                 std::cerr << "Could not load " << view.image << '\n';
             }
+        }
+        if (cityViews && option == "--uplink-views") {
+            capture_uplink(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
         }
         if (cityViews && option == "--map-profile") {
             profile_map(renderer, argv[2]);

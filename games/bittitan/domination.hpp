@@ -18,18 +18,24 @@ struct PilotClass {
     static constexpr std::array primarySlots{0, 1, 2, 3, 4, heavyARSlot, lightARSlot, xm64Slot,
                                              model2097Slot, f303bSlot};
     static constexpr std::array antiSlots{5, chargeRifleSlot, 6, sideWinderSlot};
-    static constexpr int sidearm = pistolSlot;
+    static constexpr std::array sidearmSlots{pistolSlot, magnumSlot};
     static constexpr int fragSlot = 0, smokeSlot = 1, empSlot = 2, stickySlot = 3;
     static constexpr std::array ordnanceSlots{fragSlot, smokeSlot, empSlot, stickySlot};
     static constexpr int ordnanceStride = 160;
     // Append sticky classes after the existing six heroes' saved codes.
     static constexpr int heroStride = 3 * ordnanceStride;
     static constexpr int stickyBase = heroStride * int(Hero::count);
-    static constexpr int limit = stickyBase + ordnanceStride * int(Hero::count);
+    // Keep every existing Pistol preset at its original code.
+    static constexpr int sidearmStride = stickyBase + ordnanceStride * int(Hero::count);
+    static constexpr int limit = sidearmStride * int(sidearmSlots.size());
     int primary{}, anti{5}, ordnance{fragSlot};
     Hero hero{Hero::doc};
+    int sidearm{pistolSlot};
     constexpr std::array<int, 3> weapons() const {
         return {primary, sidearm, anti};
+    }
+    constexpr bool contains(int weapon) const {
+        return weapon == primary || weapon == sidearm || weapon == anti;
     }
     constexpr int slot_for(int weapon) const {
         return weapon == primary ? 0 : weapon == sidearm ? 1 : 2;
@@ -38,17 +44,23 @@ struct PilotClass {
     constexpr int packed() const {
         const int base = ordnance == stickySlot ? stickyBase + int(hero) * ordnanceStride
                                                 : int(hero) * heroStride + ordnance * ordnanceStride;
-        return base + primary * 10 + (anti == sideWinderSlot ? 9 : anti);
+        return (sidearm == magnumSlot ? sidearmStride : 0) + base + primary * 10 +
+               (anti == sideWinderSlot ? 9 : anti);
     }
     static constexpr PilotClass unpack(int n) {
+        if (n < 0 || n >= limit)
+            return {.primary = -1};
+        const int sidearm = sidearmSlots[n / sidearmStride];
+        n %= sidearmStride;
         const bool sticky = n >= stickyBase;
         return {(n % ordnanceStride) / 10, n % 10 == 9 ? sideWinderSlot : n % 10,
                 sticky ? stickySlot : (n % heroStride) / ordnanceStride,
-                Hero(sticky ? (n - stickyBase) / ordnanceStride : n / heroStride)};
+                Hero(sticky ? (n - stickyBase) / ordnanceStride : n / heroStride), sidearm};
     }
     constexpr bool valid() const {
         return hero >= Hero::doc && hero < Hero::count &&
                std::ranges::find(primarySlots, primary) != primarySlots.end() &&
+               std::ranges::find(sidearmSlots, sidearm) != sidearmSlots.end() &&
                std::ranges::find(antiSlots, anti) != antiSlots.end() &&
                std::ranges::find(ordnanceSlots, ordnance) != ordnanceSlots.end();
     }
@@ -87,19 +99,34 @@ struct DominationMatch {
         eden = 2,
         heavenfall = 3,
         fissure = 4,
-        olympus = 5
+        olympus = 5,
+        uplink = 6
     };
-    static constexpr unsigned mapCount = 6;
+    static constexpr unsigned mapCount = 7;
     static constexpr std::array rotation{Map::downtown, Map::eden};
     static constexpr int capacity(Map map) {
-        return map == Map::heavenfall ? orbital::pilots : seats;
+        return map == Map::uplink       ? uplink::pilots
+               : map == Map::heavenfall ? orbital::pilots
+                                        : seats;
     }
     static constexpr int stationDuration = 12 * 60 * 60;
     bool station() const {
         return map == Map::heavenfall;
     }
+    bool mini_deathmatch() const {
+        return map == Map::uplink;
+    }
+    bool pilot_only() const {
+        return mini_deathmatch();
+    }
+    bool timed_match() const {
+        return station() || mini_deathmatch();
+    }
+    int match_duration() const {
+        return mini_deathmatch() ? uplink::matchDuration : stationDuration;
+    }
     bool ground_only() const {
-        return station() || map == Map::olympus;
+        return station() || map == Map::olympus || pilot_only();
     }
     int active_seats() const {
         return capacity(map);
@@ -108,10 +135,10 @@ struct DominationMatch {
         return ground_only() ? 0 : gruntCount;
     }
     int score_limit() const {
-        return station() ? 400 : target;
+        return mini_deathmatch() ? uplink::scoreLimit : station() ? 400 : target;
     }
     static constexpr Map next_map(Map current) {
-        if (current == Map::heavenfall)
+        if (current == Map::heavenfall || current == Map::uplink)
             return current;
         for (size_t i = 0; i < rotation.size(); ++i)
             if (rotation[i] == current)
@@ -120,7 +147,8 @@ struct DominationMatch {
         return Map::eden;
     }
     static constexpr std::string_view map_name(Map current) {
-        return current == Map::olympus      ? "Olympus"
+        return current == Map::uplink       ? "Uplink"
+               : current == Map::olympus    ? "Olympus"
                : current == Map::heavenfall ? "Heavenfall"
                : current == Map::fissure    ? "Fissure"
                : current == Map::eden       ? "New Eden"
@@ -128,6 +156,8 @@ struct DominationMatch {
                                             : "Downtown";
     }
     static constexpr Vec3 flag(int index, Map map = Map::downtown) {
+        if (map == Map::uplink)
+            return uplink::objectives[index];
         if (map == Map::olympus)
             return olympus::objectives[index];
         if (map == Map::heavenfall)
@@ -234,7 +264,7 @@ struct DominationMatch {
         Loadout current{}, next{};
         int meter{}, kills{}, captures{}, deaths{}, respawn{}, drop{}, board{}, rejected{};
         int points{};
-        std::array<Award, 3> awards{};
+        AwardHistory awards{};
         KillChain chain{};
         Chassis vehicle{Chassis::pilot};
         Vec3 landing{};
@@ -292,6 +322,8 @@ struct DominationMatch {
         return featured ? map : next_map(map);
     }
     std::string_view mode_name(bool next = false) const {
+        if (mini_deathmatch())
+            return "Death Match Mini";
         return (deathmatch != (next && featured)) ? "Team Deathmatch" : "Domination";
     }
     constexpr Vec3 flag_pos(int index) const {
@@ -322,7 +354,7 @@ struct DominationMatch {
             for (auto &f : flags)
                 if (f.owner >= 0)
                     ++score[f.owner];
-        const bool timeout = station() && elapsed >= stationDuration;
+        const bool timeout = timed_match() && elapsed >= match_duration();
         if ((timeout || std::max(score[0], score[1]) >= score_limit()) && score[0] != score[1]) {
             winner = score[0] > score[1] ? 0 : 1;
             stage = Stage::results;

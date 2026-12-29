@@ -146,7 +146,7 @@ void ControlReplay::check_profile() {
 #else
     respond(state("Nova", 3));
 #endif
-    expect(menu.weaponXP.front() == 100 && menu.weaponXP.back() == 114 &&
+    expect(menu.weaponXP.front() == 100 && menu.weaponXP.back() == 100 + magnumSlot &&
                menu.careerXP == 6750 && menu.presets.slots.back().name == "Class 5",
            "weapon XP or class fields shifted after AI removal");
     int legal{};
@@ -160,21 +160,21 @@ void ControlReplay::check_profile() {
         respond(state("Nova", 3 + legal, code));
         expect(menu.presets.slots[4].kit.packed() == code, "profile kit round trip");
     }
-    expect(legal == 960, "unexpected number of valid hero codes");
+    expect(legal == 1920, "unexpected number of valid hero codes");
     profile.refresh();
     sent("GET");
-    respond(state("Nova", 1000) + " AVATAR " + std::string(3457, '0'));
-    expect(!menu.accountAvatar && menu.presets.slots[0].revision == 1000,
+    respond(state("Nova", 2000) + " AVATAR " + std::string(3457, '0'));
+    expect(!menu.accountAvatar && menu.presets.slots[0].revision == 2000,
            "oversized thumbnail prevented profile refresh");
     profile.refresh();
     sent("GET");
-    respond(state("Invalid", 1001, Loadout::limit));
-    expect(menu.accountName == "Nova" && menu.presets.slots[0].revision == 1000,
+    respond(state("Invalid", 2001, Loadout::limit));
+    expect(menu.accountName == "Nova" && menu.presets.slots[0].revision == 2000,
            "invalid loadout mutated the profile");
     profile.expire(menu);
     expect(menu.presets.select_owner(old) && menu.presets.slots[3].name == "Previous" &&
                menu.presets.slots[3].dirty, "fresh server erased previous classes");
     menu.presets = {};
     menu.open_start();
-    std::cout << "PASS native profile isolation, XP, five classes and 960 loadouts\n";
+    std::cout << "PASS native profile isolation, XP, five classes and 1920 loadouts\n";
 }

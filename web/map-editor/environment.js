@@ -14,13 +14,13 @@ const environment=(()=>{
   });
   function olympus(){
     // Fixed ground sectors leave Earth staging clear. Air fire tracks the ship.
-    const battery=[[25,140,19],[43,128,19],[59,141,19],[72,121,19],
-      [153,123,0],[168,137,-19],[183,127,-19],[198,141,-19]];
+    const battery=[[25,95,19],[42,82,19],[65,101,19],[78,110,19],
+      [146,110,0],[165,98,-19],[184,85,-19],[201,101,-19]];
     return [
-      create("turret","Central turret","01",[14,-115],[13,-155]),
-      create("turret","East turret","01",[65,-110],[80,-150]),
-      create("turret","Siding turret","02",[139,24],[96,6],30),
-      create("shutter","Rail shutter","02",[115,9],[111,18]),
+      create("turret","Central turret","01",[52,-943],[13,-1022]),
+      create("turret","East turret","01",[118,-976],[80,-1034]),
+      create("turret","Siding turret","02",[168,-354],[98,-383],30),
+      create("shutter","Rail shutter","02",[128,-379],[122,-364]),
       ...battery.map(([x,z,dx],i)=>({
         ...create("turret","Cliff battery "+(i+1),"03",[x,z],[x+dx,z-24],32),
         encounter:"breach",team:"Resistance"

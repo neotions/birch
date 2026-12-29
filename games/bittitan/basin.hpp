@@ -15,6 +15,7 @@ void check_eden();
 void check_transports();
 void check_fissure();
 void check_heavenfall();
+void check_uplink();
 void check_grunt_lift(Arena &arena);
 void check_pilot_timing(Arena &arena);
 void check_basin(birch::Renderer &renderer, const std::filesystem::path &out);
@@ -72,6 +73,7 @@ class BasinHost {
     friend void check_transports();
     friend void check_fissure();
     friend void check_heavenfall();
+    friend void check_uplink();
     friend struct DominationControlsCheck;
     birch::net::LobbySnapshot lobby_{};
     std::uint64_t seat_for(std::uint64_t actor) const;
@@ -120,6 +122,7 @@ class BasinClient {
     friend void check_transports();
     friend void check_fissure();
     friend void check_heavenfall();
+    friend void check_uplink();
     friend void BasinHost::check_snapshot(Arena &arena);
     friend void BasinHost::check_turns();
     explicit BasinClient(Arena &arena) : view(arena) {}

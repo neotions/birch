@@ -1068,20 +1068,30 @@ void capture_lighting(birch::Renderer &renderer, const std::filesystem::path &ou
 // Compare both districts along the same orbit. Timings include submission and
 // any renderer waits, excluding map construction, upload, file I/O and warmup.
 void profile_map(birch::Renderer &renderer, std::string_view name) {
-    require(name == "eden" || name == "downtown" || name == "range" || name == "olympus",
-            "Choose eden, downtown, range or olympus");
-    Arena arena(name == "olympus" ? Arena::Layout::olympus
-                : name == "range"  ? Arena::Layout::range
-                : name == "eden" ? Arena::Layout::edenRoam
-                                 : Arena::Layout::roam);
+    require(name == "eden" || name == "downtown" || name == "range" || name == "olympus" ||
+                name == "uplink",
+            "Choose eden, downtown, range, olympus or uplink");
+    Arena arena(name == "uplink"    ? Arena::Layout::uplink
+                : name == "olympus" ? Arena::Layout::olympus
+                : name == "range"   ? Arena::Layout::range
+                : name == "eden"    ? Arena::Layout::edenRoam
+                                    : Arena::Layout::roam);
     upload_arena(renderer, arena);
     Game game(arena);
     birch::DrawList scene, translucent, ui, foreground;
+    if (arena.uplink()) {
+        game.start_match();
+        game.harborTime = HarborTime::day;
+    }
     std::array<double, 240> ms{};
     for (int i = -30; i < int(ms.size()); ++i) {
         const float a = i * 6.2831853F / float(ms.size());
         birch::CameraView camera{{220 * std::sin(a), 148, 220 * std::cos(a)}, {0, 20, 0}, 68, 1350};
-        if (arena.olympus()) {
+        if (arena.uplink()) {
+            // Hold storm phase and route constant between builds, including the second strike.
+            game.match_.elapsed = 56 * 60 - uplink::openingWeatherTicks + i;
+            camera = {{26.F * std::sin(a), 7.F, 29.F * std::cos(a)}, {0, 4, 0}, 68, 1650};
+        } else if (arena.olympus()) {
             game.step({});
             camera = game.camera();
         } else if (arena.range()) {
@@ -1126,6 +1136,8 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
         if (arena.domination())
             game.start_match();
         const birch::CameraView view{eye, target, fov, 1600.F};
+        if (layout == Layout::uplink)
+            game.harborTime = HarborTime::day;
         if (layout == Layout::downtown) {
             views.render(game, "map-downtown-day", false, view);
             game.harborTime = HarborTime::night;
@@ -1133,6 +1145,7 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
         views.render(game, name, false, view);
     };
     shot(Layout::superflat, "map-roam", {-16, 7, 12}, {38, 1, -29}, 67);
+    shot(Layout::uplink, "map-uplink", {-26.F, 16.7F, 49.F}, {3.F, 6.35F, 21.F}, 65.F);
     shot(Layout::heavenfall, "map-heavenfall", {-18, 14, -14}, {-5, 12, 10}, 75);
     shot(Layout::olympus, "map-olympus", {172, 1097, -138}, {92, 1075, -44}, 68);
     shot(Layout::fissure, "map-fissure", {42, 110, 296}, {0, 105, -35}, 59);
@@ -1155,6 +1168,94 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
     }
     shot(Layout::training, "map-gauntlet", course::point(-42, 41, -240), course::point(4, 6, -350),
          63);
+}
+
+void capture_assault(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::assault);
+    upload_arena(renderer,arena);
+    Captures views{renderer,out};
+    auto match=std::make_unique<Game>(arena,Chassis::pilot);
+    for(int i=0;i<190;i++) match->step({});
+    views.render(*match,"foothills");
+    auto survey=[&](std::string_view name,Vec3 from,Vec3 to){
+        auto camera=match->camera();
+        camera.eye=from;
+        camera.target=to;
+        views.render(*match,name,false,camera);
+    };
+    survey("ridge",{-30,814,-1065},{15,812,-981});
+    survey("cut",{109,839,-663},{102,851,-570});
+    survey("interchange",{19,878,-700},{105,845,-601});
+    survey("rail",{91,875,-464},{90,865,-385});
+    survey("climb",{125,888,-179},{111,930,103});
+    survey("breach",{113,958,90},{112,950,145});
+    survey("freight",{112,941.6F,162},{112,945,241});
+    survey("upper",{95,1101.6F,215},{118,1105,264});
+    survey("dock",{127,1156.6F,634},{264,1164,649});
+    survey("canyon",{103,1131,322},{116,1142,502});
+    survey("loading",{342,1200,552},{211,1155,659});
+    survey("summit",{112,1185,841},{114,1179,921});
+}
+
+void capture_uplink(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::uplink);
+    upload_arena(renderer, arena);
+    Game game(arena);
+    game.start_match();
+    Captures views{renderer, out};
+    const auto shot = [&](const char *name, Vec3 eye, Vec3 target, float fov = 68.F) {
+        views.render(game, name, false, birch::CameraView{eye, target, fov, 1650.F});
+    };
+    // All menu and gameplay captures use the same in-match weather clock.
+    game.harborTime = HarborTime::day;
+    game.match_.elapsed = 0;
+    shot("map-uplink", {-26.F, 16.7F, 49.F}, {3.F, 6.35F, 21.F}, 65.F);
+    shot("uplink-ridge", {-26.6F, 12.55F, -49.4F}, {-7.F, 13.2F, -49.3F}, 77.F);
+    shot("uplink-climb", {-28.57F, 4.32F, -27.89F}, {-28.F, 11.86F, -46.F}, 71.F);
+    shot("uplink-crest", {-.5F, 12.53F, -45.9F}, {0.F, 9.36F, -2.F}, 74.F);
+    shot("uplink-roof", {-.37F, 10.11F, -11.85F}, {.7F, 10.82F, -42.F}, 75.F);
+    shot("uplink-stair", {19.74F, 5.5F, .34F}, {19.35F, 8.66F, -11.8F}, 76.F);
+    shot("uplink-exchange", {7.85F, -4.84F, 47.24F}, {-3.6F, -4.6F, 46.1F}, 73.F);
+    shot("uplink-bridge", {-8.7F, 16.7F, -30.5F}, {1.F, 8.6F, -14.2F}, 76.F);
+    shot("uplink-fan", {-4.1F, -2.79F, 40.4F}, {0.F, -4.11F, 48.5F}, 72.F);
+    shot("uplink-gantry", {-8.21F, 13.87F, -23.F}, {2.24F, 11.1F, -34.F}, 69.F);
+    shot("uplink-cliff", {-20.23F, 3.1F, 52.F}, {2.7F, 1.32F, 30.F}, 75.F);
+    shot("uplink-spawn", {-46.F, 2.86F, -16.F}, {-26.F, 2.86F, -6.34F}, 75.F);
+    shot("uplink-approach", {-32.2F, 3.69F, -6.F}, {-13.F, 4.4F, -2.5F}, 73.F);
+    shot("uplink-intake", {-5.55F, 3.86F, -25.65F}, {-12.1F, 5.9F, -32.7F}, 70.F);
+    shot("uplink-day-storm", {-28.F, 12.5F, 25.F}, {1.F, 4.8F, 2.F}, 68.F);
+    shot("uplink-indoor-core", {-10.F, 1.75F, -5.6F}, {0.F, 3.35F, -3.F}, 74.F);
+    shot("uplink-mezzanine", {-2.F, 5.5F, 9.55F}, {1.5F, 5.F, -7.F}, 74.F);
+    shot("uplink-indoor-shelter", {0.F, 1.7F, -5.5F}, {-18.F, 2.2F, -6.5F}, 72.F);
+    shot("uplink-walk", {-.35F, 5.55F, 23.F}, {.2F, 5.9F, -5.F}, 69.F);
+    shot("uplink-trench", {-16.F, 1.75F, -15.2F}, {3.F, 2.3F, -15.F}, 70.F);
+    game.match_.stage = DominationMatch::Stage::opening;
+    for (int t : {0, 60, 119}) {
+        game.match_.remaining = DominationMatch::openingTicks - t;
+        birch::CameraView camera{};
+        require(opening_camera(game.match(), camera), "Uplink opening flyover");
+        views.render(game, "uplink-flight-" + std::to_string(t), false, camera);
+    }
+    game.match_.stage = DominationMatch::Stage::live;
+    game.match_.remaining = 0;
+    shot("uplink-service", {33.F, 3.36F, 0.F}, {0.F, 5.12F, 0.F}, 68.F);
+    game.match_.elapsed = 3 * 60 + 9;
+    shot("uplink-cliff-dish", {-22.F, 2.8F, 21.F}, {4.F, 7.5F, 33.F}, 70.F);
+    shot("uplink-fork", {7.F, 9.4F, 11.F}, {-18.F, 16.F, 53.F}, 73.F);
+    game.match_.elapsed = 71 * 60;
+    shot("uplink-day-clear", {-28.F, 12.5F, 25.F}, {1.F, 4.8F, 2.F}, 68.F);
+    shot("uplink-rainforest-pools", {5.36F, 5.06F, -27.53F}, {12.F, 6.67F, -34.F}, 71.F);
+    game.harborTime = HarborTime::night;
+    shot("uplink-night-clear", {-28.F, 12.5F, 25.F}, {1.F, 4.8F, 2.F}, 68.F);
+    game.match_.elapsed = 10 * 60;
+    shot("uplink-night-storm", {-28.F, 12.5F, 25.F}, {1.F, 4.8F, 2.F}, 68.F);
+    shot("uplink-night-ridge", {-1.1F, 12.4F, -42.F}, {2.F, 9.55F, -6.F}, 69.F);
+    shot("uplink-night-low", {21.F, -4.88F, 40.92F}, {3.F, -2.3F, 43.F}, 72.F);
+    shot("uplink-night-core", {-10.F, 5.45F, 0.F}, {0.F, 4.75F, -3.F}, 72.F);
+    game.match_.elapsed = 13 * 60 + 9;
+    shot("uplink-lightning", {-21.F, 13.1F, 30.F}, {1.F, 21.F, 13.F}, 64.F);
 }
 
 void capture_olympus(birch::Renderer &renderer, const std::filesystem::path &out) {

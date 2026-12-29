@@ -379,7 +379,7 @@ func main() {
 		fmt.Println(gameExecutable + "_accounts server [--headless | --headed] [--log] [--trace] [--profile-dir DIR] [--config FILE]")
 		if !persistentCharacters {
 			fmt.Println("bittitan_accounts gateway-status | domination-status | featured-status [VERSION] [--local] [--config FILE]")
-			fmt.Println("Use server --featured olympus|eden|downtown|basin|fissure for 24/7. Defaults to Olympus.")
+			fmt.Println("Use server --featured olympus|eden|downtown|basin|fissure for 24/7. Disabled by default.")
 		}
 		fmt.Println(gameExecutable + "_accounts monitor [--profile-dir DIR | --follow FILE] [--once] [--plain]")
 		fmt.Println("Headless by default. --log records changes. --trace writes one sample per second to runtime/trace.jsonl.")

@@ -95,7 +95,8 @@ Each binary must report `bittitan` and `0.22.0`. The image build checks
 both again. Use the authorized image builder on the target architecture.
 
 ```bash
-sudo docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -f replicas/bit-titan/Dockerfile -t bittitan:0.22.0 build/linux-dedicated
+cmake --install build/linux-dedicated --component BitTitanHost --prefix "$PWD/build/linux-dedicated/image"
+sudo docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -f replicas/bit-titan/Dockerfile -t bittitan:0.22.0 build/linux-dedicated/image
 sudo docker save bittitan:0.22.0 -o "$HOME/bittitan-0.22.0.tar"
 sudo k3s ctr images import "$HOME/bittitan-0.22.0.tar"
 sudo k3s ctr images list | grep bittitan

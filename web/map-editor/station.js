@@ -86,7 +86,52 @@ const station = (() => {
   });
   // Widen the left edge only above the bridge. Clip both the raster and
   // the pointer's height lookup to the same sloping boundary.
-  const summitArea={...canyonArea,w:510};
+  const summitArea={...canyonArea,y:-1255,h:2260,w:510};
+  // A covered drop basin, broken red highlands, a flat freight shelf and a
+  // final cut through rock. The native builder samples this same profile.
+  const apronZ=[...Array.from({length:281},(_,i)=>-1255+i*5),...plantZ.filter(v=>v>145)];
+  function approachHeight(a,b){
+    const clamp=t=>Math.min(1,Math.max(0,t));
+    const hill=(x,z,w,d)=>Math.exp(-(((x-a)/w)**2+((z-b)/d)**2));
+    const bank=clamp((Math.abs(a-96)-112)/72);
+    const edge=bank*bank*(44+17*Math.sin(b/31)+9*Math.cos(a/12+b/17));
+    if(b>=-305){
+      const t=clamp((b+305)/410);
+      const centre=100+12*t+25*Math.sin(t*6.28);
+      const cut=clamp((Math.abs(a-centre)-16)/40);
+      const rib=7+13*Math.sin(t*10.5+a/25)**2+3*Math.cos(a/10+b/7);
+      return 860+80*t+(Math.sin(Math.PI*t)**1.5)*(2.4*Math.sin(b/14)+cut*rib)+edge;
+    }
+    if(b>=-455)return 860+edge;
+    // The basin floor rises gently under the pipe rack. Cross ridges split
+    // the fire lanes before the line bends back toward the rail cuts.
+    if(b>-800){
+      const t=(b+800)/345;
+      const spine=clamp((Math.abs(a-118)-75)/67);
+      const lo=approachHeight(a,-800);
+      const apron=clamp(Math.abs(b+610)/85);
+      const cut=clamp(Math.abs(a-112)/57);
+      const wild=lo+(860+edge-lo)*t+Math.sin(t*Math.PI)*(
+        21*spine+apron*(5*Math.sin(b/22+a/26)+7*Math.cos(a/21-b/37))+
+        14*hill(42,-729,42,21)+16*hill(201,-574,39,46)+10*cut*hill(77,-516,69,24)
+      );
+      // Cut a haul trench between the pump galleries. The flat benches
+      // and the channel are physically separate routes under the pipe rack.
+      const shelf=clamp((104-Math.abs(b+610))/42)*clamp((127-Math.abs(a-110))/32);
+      const wash=clamp((34-Math.abs(a-110))/20);
+      return wild+(850-13*wash-wild)*shelf;
+    }
+    // Preserve the original formation and the drop-zone rim.
+    b+=500;
+    const f=clamp((-275-b)/63);
+    const rolls=3.5*Math.sin(a/23+b/26)+2.1*Math.cos(a/14-b/19)+1.2*Math.cos(a/6+b/17);
+    const ridges=15*hill(-2,-624,54,28)+10*hill(86,-570,27,38)+
+      12*hill(-49,-532,35,27)+10*hill(80,-450,32,22)+
+      14*hill(5,-365,34,29)+9*hill(155,-353,46,32);
+    const cut=clamp(Math.hypot(a-15,b+490)/45);
+    return 860+Math.max(-460,b+275)*.226+f*((rolls+ridges)*cut+
+      21*hill(183,-493,39,135)+13*hill(-60,-423,19,125))+edge;
+  }
   const leftEdge=b=>305+120*Math.min(1,Math.max(0,(b-551)/64));
   const plantX=flankX.filter(v=>v<305).concat(Array.from({length:31},(_,i)=>305+4*i));
   function plantHeight(i,j){
@@ -96,7 +141,14 @@ const station = (() => {
     const b=plantZ[j],t=(a-305)/120;
     return base-t*(85+18*Math.sin(b/21)+10*Math.cos((a+b)/13));
   }
+  function apronHeight(i,j){
+    const b=(apronZ[j]+apronZ[j+1])/2;
+    if(b<145)return approachHeight((plantX[i]+plantX[i+1])/2,b);
+    return plantHeight(i,locate(plantZ,b));
+  }
   function ground([a,b],wide=false){
+    if(wide==="summit"&&b<=145)
+      return a< -85||a>305||b< -1255?null:approachHeight(a,b);
     if(wide==="canyon"||wide==="summit"){
       if(a<canyonArea.x||a>(wide==="summit"?leftEdge(b):305)||b<canyonArea.y||b>newEnd)return null;
       if(wide==="summit")return plantHeight(locate(plantX,a),locate(plantZ,b));
@@ -113,7 +165,8 @@ const station = (() => {
     return render(southUp,wide?expanded:area,wide?wideX:x,wide?longZ:z);
   }
   function render(southUp,area,x,z,height=h){
-    const bitmap=document.createElement("canvas"),k=5;
+    if(typeof document==="undefined")return null;
+    const bitmap=document.createElement("canvas"),k=area===summitArea?3:5;
     bitmap.width=area.w*k;bitmap.height=area.h*k;
     const ctx=bitmap.getContext("2d");
     ctx.scale(k,k);ctx.translate(-area.x,-area.y);
@@ -233,5 +286,5 @@ const station = (() => {
     get assault(){return previous??={...expanded,src:terrain(true,true)}},
     get extended(){return uncut??={...extended,src:render(true,extended,flankX,summitZ)}},
     get canyon(){return bridge??={...canyonArea,src:render(true,canyonArea,flankX,canyonZ,gorgeHeight)}},
-    summit:{...summitArea,src:render(true,summitArea,plantX,plantZ,plantHeight)}};
+    summit:{...summitArea,src:render(true,summitArea,plantX,apronZ,apronHeight)}};
 })();

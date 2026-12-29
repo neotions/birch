@@ -111,7 +111,10 @@ enum Cue : GameSoundId {
     model2097Third,
     f303b,
     f303bSecond,
-    f303bThird
+    f303bThird,
+    magnum,
+    magnumSecond,
+    magnumThird
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -126,8 +129,8 @@ constexpr std::array names{
     "capacitor3", "pistol", "pistol2", "pistol3", "geiger", "siren", "emp", "mortar", "napalm",
     "light-ar", "light-ar2", "light-ar3", "ion", "ion2", "ion3", "laser-core", "dive",
     "xm64", "xm64-2", "xm64-3", "model2097", "model2097-2", "model2097-3",
-    "f303b", "f303b-2", "f303b-3"};
-static_assert(names.size() == f303bThird && names.size() <= birch::kMaxGameSoundCues);
+    "f303b", "f303b-2", "f303b-3", "magnum", "magnum-2", "magnum-3"};
+static_assert(names.size() == magnumThird && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -158,7 +161,8 @@ constexpr std::array<ShotSound, pilotSlots> pilotShots{{
     {{rocket, rocket, rocket}, .42F},
     {{xm64, xm64Second, xm64Third}, .98F},
     {{model2097, model2097Second, model2097Third}, 1.03F},
-    {{f303b, f303bSecond, f303bThird}, .96F},
+    {{f303b, f303bSecond, f303bThird}, .86F},
+    {{magnum, magnumSecond, magnumThird}, 1.03F},
 }};
 struct WalkerSound {
     ShotSound report;
@@ -187,6 +191,7 @@ constexpr WalkerSound walker_sound(Chassis chassis) {
 constexpr float overlapBlast = .27F, overlapContact = .235F;
 constexpr float hitGain = .53F, rotaryGain = .72F, warningGain = .68F;
 constexpr SoundCue pilotHit = SoundCue::gameAction1, pilotKill = SoundCue::gameAction2;
+constexpr SoundCue headshot = SoundCue::gameAction3;
 constexpr float pilotHitGain = .54F;
 constexpr int urgentInterval = 18;
 constexpr birch::SoundLoopId turbine = 4, skid = 5, heavyEngines = 6, hornet = 7, swarm = 8;
@@ -310,21 +315,26 @@ std::vector<birch::AudioLoopAsset> ambience() {
 // The client receives the local pilot separately from all other actors.
 // Pair ground combatants at the same objective, including its approaches.
 float objective_pressure(const DominationMatch &match, const Player &local,
-                         const std::map<std::uint64_t, Player> &others) {
+                         const std::map<std::uint64_t, Player> &others,
+                         const assault::MatchState *front = nullptr) {
     if (match.deathmatch)
         return 0;
     constexpr float approach = 36.F, audible = 110.F;
     float strongest = 0;
-    for (int k = 0; k < DominationMatch::flagCount; ++k) {
-        const auto flag = match.flag_pos(k);
-        const float distance = length(local.feet - flag);
+    const int first = front ? front->stage : 0;
+    const int goalCount = front ? (front->paired() ? 2 : 1) : DominationMatch::flagCount;
+    for (int k = first; k < first + goalCount; ++k) {
+        if (front && !front->active(k))
+            continue;
+        const auto goal = front ? front->goal(k) : match.flag_pos(k);
+        const float distance = length(local.feet - goal);
         if (distance >= audible)
             continue;
         int sides[2]{};
         const auto count = [&](int id, const Player &p) {
             if (id > 0 && !DominationMatch::parked(id) && p.armor > 0 && !p.critical &&
                 !p.cloakTicks && !is_aircraft(p.chassis) &&
-                lengthSquared(p.feet - flag) <= approach * approach)
+                lengthSquared(p.feet - goal) <= approach * approach)
                 ++sides[DominationMatch::team(id)];
         };
         count(match.local, local);
@@ -339,12 +349,12 @@ float objective_pressure(const DominationMatch &match, const Player &local,
 
 void mix_battlefield(const DominationMatch &match, const Player &local,
                      const std::map<std::uint64_t, Player> &others, birch::SoundSnapshot &snapshot,
-                     float &level, float ticks) {
+                     float &level, float ticks, const assault::MatchState *front = nullptr) {
     if (!match.live()) {
         level = 0;
         return;
     }
-    const float target = objective_pressure(match, local, others);
+    const float target = objective_pressure(match, local, others, front);
     // A quick rise and a longer release hide brief crossings of the approach radius.
     level = std::lerp(level, target, 1.F - std::exp(-ticks / (target > level ? 36.F : 120.F)));
     for (const auto id : {distantGuns, distantShells}) {
@@ -411,6 +421,14 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
     for (const auto &drone : game.drones())
         if (drone.health > 0)
             (drone.locust() ? flock : interceptor).consider(drone.position - p.feet);
+    if (const auto *front = game.assault_state()) {
+        for (const auto &target : front->targets) {
+            if (target.hp <= 0)
+                continue;
+            if (target.kind == assault::Kind::gunship && front->battery())
+                carrier.consider(target.pos - p.feet);
+        }
+    }
     // The stock attenuation is tuned for nearby sources. Compress distance
     // along the same bearing for larger and louder craft.
     auto spatial = [&](const AirEmitter &source, birch::SoundLoopId id, float metres, float gain) {
@@ -429,7 +447,8 @@ void mix_air(const Game &game, birch::SoundSnapshot &snapshot) {
 Sound::Sound(const std::filesystem::path &assets, bool playback)
     : playback_(playback), mixer_(assets, ambience(), assets / "confirm.wav",
              std::array{birch::AudioActionAsset{pilotHit, assets / "pilot-hit.wav"},
-                        birch::AudioActionAsset{pilotKill, assets / "pilot-kill.wav"}},
+                        birch::AudioActionAsset{pilotKill, assets / "pilot-kill.wav"},
+                        birch::AudioActionAsset{headshot, assets / "pilot-headshot.wav"}},
              {}, clips(assets)) {
     ensure_output();
 }
@@ -505,12 +524,42 @@ void Sound::step(const Game &game, bool paused) {
         const auto storm = olympus::weather(game.tick(), p.feet);
         loop(1, .31F + .56F * storm.gale);
         loop(2, .08F + .9F * storm.gale);
+    } else if (game.assault_state()) {
+        // Quiet wind outside. No rainfall or storm bed in the station.
+        const bool indoors = (p.feet.z > 145 && p.feet.z < 310) || p.feet.z > 865;
+        loop(1, indoors ? .05F : .22F);
+        if (game.phase() == Phase::active) {
+            mix_air(game, snapshot);
+            mix_drops(game.match(), snapshot);
+        }
     } else if (game.basin()) {
-        const auto wet = Arena::wetness(p.feet.x, p.feet.z);
         mix_air(game, snapshot);
-        loop(1, .43F + .34F * wet);
-        loop(3, .28F + .32F * wet);
-        if (game.mission().fissure()) {
+        // Uplink supplies its own wind and equipment levels. Publishing the
+        // generic basin loops too would double those sources in the same tick.
+        if (!game.mission().uplink()) {
+            const auto wet = Arena::wetness(p.feet.x, p.feet.z);
+            loop(1, .43F + .34F * wet);
+            loop(3, .28F + .32F * wet);
+        }
+        if (game.mission().uplink()) {
+            const int simTick =
+                game.match().opening() ? -game.match().remaining : game.match().elapsed;
+            const auto weather = uplink::sample_storm(simTick);
+            const float muffle = uplink::sheltered(p.feet) ? .34F : 1.F;
+            const float rain = weather.rain_at(p.feet);
+            const float wind = std::clamp(length(weather.wind_at(p.feet)) / 19.F, 0.F, 1.F);
+            const float exposed = std::clamp((p.feet.y - uplink::bridgeY) / 7.F, 0.F, 1.F);
+            const auto nearby = [&](Vec3 point, float radius) {
+                return std::clamp(1.F - length(p.feet - point) / radius, 0.F, 1.F);
+            };
+            const float water = nearby({std::copysign(12.F, p.feet.x), 6.8F, -35.F}, 18.F);
+            const float relay = nearby({0.F, uplink::exchangeY, 47.F}, 16.F);
+            const float core = nearby({}, 24.F);
+            loop(1, (.22F + .55F * rain + .17F * exposed * wind) * muffle);
+            loop(3, .14F + .44F * core + .26F * relay);
+            if (rain > .04F || wind > .12F || water > .01F)
+                loop(2, std::min(1.F, (.12F + .7F * rain + .34F * wind + .36F * water) * muffle));
+        } else if (game.mission().fissure()) {
             const float storm = fissure::storm_intensity(game.match().elapsed);
             const float elev = std::clamp((p.feet.y - 10.F) / 210.F, .35F, 1.F);
             const float shelter = fissure::sheltered(p.feet) ? .30F : 1.F;
@@ -534,11 +583,12 @@ void Sound::step(const Game &game, bool paused) {
         const float speed = std::hypot(p.velocity.x, p.velocity.z);
         loop(skid, std::clamp(speed / 19.F, .35F, 1.F));
     }
-    if (game.domination()) {
+    if (game.domination() || (game.assault_state() && game.phase() == Phase::active)) {
         if (tick < previousTick_)
             combatLevel_ = 0;
         const float ticks = tick > previousTick_ ? float(tick - previousTick_) : 0.F;
-        mix_battlefield(game.match(), p, game.allies(), snapshot, combatLevel_, ticks);
+        mix_battlefield(game.match(), p, game.allies(), snapshot, combatLevel_, ticks,
+                        game.assault_state());
     } else
         combatLevel_ = 0;
     auto mix = levels;
@@ -601,6 +651,20 @@ void Sound::step(const Game &game, bool paused) {
         tick > previousTick_ ? std::min<std::uint64_t>(tick - previousTick_, 8) : 1;
     if (tick < previousTick_)
         titan_ = {};
+    if (game.mission().uplink()) {
+        // Spatialized rolling thunder 0.85 s after each forked lightning strike across the gorge.
+        const int cycleTicks = int(uplink::weatherProfile.periodSeconds) * 60;
+        const int matchClock = game.match().elapsed;
+        const int inCycle = uplink::storm_tick(matchClock) % cycleTicks;
+        for (std::size_t i = 0; i < uplink::lightningSeconds.size(); ++i) {
+            const int pealTick = int(std::lround((uplink::lightningSeconds[i] + .85F) * 60.F));
+            const int since = (inCycle - pealTick + cycleTicks) % cycleTicks;
+            if (since >= 0 && static_cast<unsigned>(since) < elapsed) {
+                const float gain = uplink::sheltered(p.feet) ? .68F : .96F;
+                emit(thunder, gain, p.feet + (uplink::lightningSites[i] - p.feet) * .12F);
+            }
+        }
+    }
     // Listen to the nearest event of each class. Several simultaneous strikes
     // cannot consume the entire one-shot pool or drown out the closest warning.
     AirEmitter alarm{{}, 190.F * 190.F}, blast{{}, 1300.F * 1300.F}, pulseWave{{}, 500.F * 500.F};
@@ -683,7 +747,7 @@ void Sound::step(const Game &game, bool paused) {
     titan_.escalation = p.escalated;
     if (p.critical && tick / 24 != previousTick_ / 24)
         emit(urgent, warningGain);
-    if (game.domination()) {
+    if (game.team_match()) {
         const auto &seat = game.match().roster[game.match().local];
         if (seat.board && unsigned(seat.board - 1) < elapsed)
             emit(winch, .8F);
@@ -860,9 +924,13 @@ void Sound::step(const Game &game, bool paused) {
         if (p.chassis == Chassis::ion && p.cooldown[1] &&
             p.cooldown[1] == weapons[1].cooldownTicks)
             emit(discharge, .92F);
-        else if (p.cooldown[1] && p.cooldown[1] == weapons[1].cooldownTicks && !heavy)
-            emit(p.chassis == Chassis::light ? hammerShot
-                 : p.chassis == Chassis::lynx ? sparrow : rocket, .81F);
+        else if (p.cooldown[1] && p.cooldown[1] == weapons[1].cooldownTicks && !heavy) {
+            if (weapons[1].id == WeaponId::shotgun) {
+                emit(hammerShot, .95F);
+                emit(thunder, .68F);
+            } else
+                emit(p.chassis == Chassis::lynx ? sparrow : rocket, .81F);
+        }
         else if (p.chassis == Chassis::medium && p.cooldown[3] == weapons[3].cooldownTicks)
             emit(discharge, .82F);
         else if (!shielding && !p.cloakTicks && !p.scanTicks && !p.coreTicks)
@@ -916,7 +984,9 @@ void Sound::step(const Game &game, bool paused) {
     // history. Queue in contact order and retain each authoritative tick.
     for (unsigned hit = events.hit; hit > 0; --hit) {
         const auto at = p.hits.ticks[hit - 1];
-        const auto cue = !pilot ? SoundCue::hitConfirm : p.scored_hit(at) ? pilotKill : pilotHit;
+        const auto cue = p.hits.kinds[hit - 1] == HitKind::headshot ? headshot
+                         : !pilot ? SoundCue::hitConfirm
+                         : p.scored_hit(at) ? pilotKill : pilotHit;
         mixer_.enqueue({.session = session_, .tick = static_cast<std::uint64_t>(at),
                         .cue = cue, .strength = pilot ? pilotHitGain : hitGain});
     }
@@ -929,7 +999,7 @@ void Sound::step(const Game &game, bool paused) {
 bool Sound::check() {
     mixer_.publish({.session = session_}, {});
     std::array<float, 2048> pcm{};
-    constexpr std::array confirmations{pilotKill, pilotHit, SoundCue::hitConfirm};
+    constexpr std::array confirmations{pilotKill, pilotHit, headshot, SoundCue::hitConfirm};
     for (size_t i = 0; i < confirmations.size() + names.size(); ++i) {
         const auto before = mixer_.diagnostics().mixedEvents;
         const auto cue = i < confirmations.size() ? confirmations[i] : SoundCue::none;
@@ -981,7 +1051,7 @@ bool Sound::check() {
             mixer_.enqueue({.session = session_,
                             .strength = shot.gain,
                             .gameCue = shot.variants[i % shot.variants.size()]});
-            mixer_.enqueue({.session = session_, .cue = i % 2 ? pilotHit : pilotKill,
+            mixer_.enqueue({.session = session_, .cue = confirmations[i % 3],
                             .strength = pilotHitGain});
             const int cadence = std::max(gun.cooldown_after(gun.magazine - i - 1),
                                          gun.semiAuto && gun.burst == 1 ? 5 : 1);
@@ -1087,6 +1157,22 @@ bool Sound::check() {
             return false;
         others[2] = local;
         const float duel = pressure();
+        // The two lift landings are 160 m apart vertically. Securing one
+        // must silence its fighting layer without silencing the other.
+        assault::MatchState front{};
+        front.stage = 2;
+        front.line = front.approaches[front.stage];
+        const auto liftPressure = [&] { return objective_pressure(match, local, others, &front); };
+        others[2].feet = local.feet = front.goal(2);
+        if (liftPressure() != duel)
+            return false;
+        front.progress[2] = 1.F;
+        if (liftPressure() != 0)
+            return false;
+        others[2].feet = local.feet = front.goal(3);
+        if (liftPressure() != duel)
+            return false;
+        others[2].feet = local.feet = match.flag_pos(2);
         others[3] = others[5] = others[7] = local;
         others[4] = others[6] = others[8] = others[34] = local;
         others[4].armor = 0;

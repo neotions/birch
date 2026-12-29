@@ -174,17 +174,23 @@ void ControlReplay::check_start_menu() {
     scroll(-1, true);
     expect(menu.card_focus() == Card::gauntlet && menu.at_start(), "reverse wheel wrap");
     scroll(-1);
-    const auto hover = layout.box(Card::featuredRoom);
+    const auto hover = layout.box(Card::assault);
     point(layout.x + (hover.left + 50) * layout.s, layout.y + (hover.top + 30) * layout.s, false);
-    expect(menu.card_focus() == Card::featuredRoom &&
+    expect(menu.card_focus() == Card::assault &&
                menu.start_wheel().artwork("Olympus") == map_image("Olympus") &&
                menu.start_wheel().center == 0 && layout.box(Card::domination).top == hover.top,
            "horizontal multiplayer preview");
     menu.update(renderer, prefs.current.settings, game, .16);
-    snap("start-featured");
+    snap("start-assault");
     scroll(-1);
-    expect(menu.card_focus() == Card::roam && menu.at_start(),
-           "wheel clamps to the single Roam card");
+    expect(menu.card_focus() == Card::miniDeathmatch && menu.at_start(),
+           "wheel preserves second column into Death Match Mini");
+    menu.update(renderer, prefs.current.settings, game, .16);
+    expect(startPreview().backdrop == map_image("Uplink"), "Death Match Mini Uplink backdrop");
+    pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    tick();
+    menu.update(renderer, prefs.current.settings, game, .16);
+    expect(menu.card_focus() == Card::roam && menu.at_start(), "horizontal solo selection to Roam");
     snap("start-roam");
     const auto preview = startPreview();
     expect(preview.backdrop && preview.backdrop == map_image("Roam"), "Roam backdrop");
@@ -273,6 +279,11 @@ void ControlReplay::check_start_menu() {
             clickClass(364, 510);
             expect(menu.loadout.distance == 30, "editor sidearm graph range");
             snap("edit-class-sidearm");
+            clickClass(631, 160);
+            expect(menu.loadout.dropdown == 0, "editor sidearm choices");
+            clickClass(477, 201);
+            expect(menu.loadout.draft.sidearm == magnumSlot, "editor Magnum choice");
+            snap("edit-class-magnum");
         } else if (item == 1)
             snap("edit-class-anti");
         else
@@ -366,6 +377,7 @@ void ControlReplay::check_start_menu() {
     menu.presets = {};
     expect(Card::navigate(Card::range, SDL_SCANCODE_RIGHT, false) == Card::campaign,
            "campaign navigation");
+    std::cout << "PASS career and class navigation" << std::endl;
     click(Card::campaign);
     expect(menu.startCampaign && menu.startOlympus && menu.page == Screen::play,
            "Second Shift campaign launch");
@@ -388,6 +400,7 @@ void ControlReplay::check_start_menu() {
     tick();
     expect(menu.at_start() && keys.running, "confirmed campaign exit did not return to title");
     menu.inStandalone = false;
+    std::cout << "PASS Second Shift launch and exit" << std::endl;
     click(Card::roam);
     expect(menu.startRoam && menu.page == Screen::play && !menu.online &&
                menu.request == PauseMenu::Request::none && menu.profileRequest.empty(),
@@ -430,29 +443,59 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     expect(menu.at_start(), "Escape launched a hidden mission");
-#ifdef _WIN32
-    click(Card::featuredRoom);
-    expect(menu.profileRequest == "LOGIN" && menu.joinAfterLogin == true,
-           "remember featured destination");
-    menu.resume_join();
-    expect(menu.profile_busy() && menu.request == PauseMenu::Request::none,
-           "featured join started before sign-in");
-    menu.finish_profile(nullptr, true);
-    menu.accountName = "Scout";
-    menu.resume_join();
-#else
-    menu.accountName = "Scout";
-    click(Card::featuredRoom);
-#endif
-    expect(menu.at_start() && menu.request == PauseMenu::Request::discord && menu.featured &&
-               menu.featured_name() == "Olympus 24/7" && !menu.startOlympus,
-           "title featured server");
-    menu.request = {};
-    menu.accountName.clear();
-    menu.featured = false;
-    menu.featuredServer.map = "Fissure";
-    expect(menu.featured_name() == "Fissure 24/7", "curated server map");
-    menu.featuredServer.map.clear();
+    std::cout << "PASS solo and training navigation" << std::endl;
+    click(Card::miniDeathmatch);
+    expect(menu.startMini && !menu.online && menu.request == PauseMenu::Request::none,
+           "Uplink should launch locally without a public join request");
+    menu.startMini = false;
+    menu.open_start();
+    click(Card::assault);
+    expect(menu.startAssault && !menu.online && menu.request == PauseMenu::Request::none,
+           "local Assault launch");
+    std::cout << "PASS local Olympus Assault launch" << std::endl;
+    menu.startAssault = false;
+    {
+        Arena mountain(Arena::Layout::assault);
+        auto battle = std::make_unique<Game>(mountain, Chassis::pilot);
+        Controls local;
+        local.menu.inStandalone = true;
+        local.menu.open(Screen::play);
+        const auto poll = [&] { events(local, *battle, sound, renderer, prefs); };
+        tap(SDL_SCANCODE_T);
+        poll();
+        expect(local.menu.page == Screen::titan && local.menu.cancelTitan == 6 &&
+                   !local.menu.titanPoints && !local.pending.callDrop,
+               "Assault T must open the earned ground Titan picker");
+        tap(SDL_SCANCODE_2);
+        poll();
+        expect(local.paused() && local.menu.preview < 0, "Unearned Titan selected");
+        // Simulate a ready card. The simulation still owns the actual balance.
+        local.menu.titanPoints = DominationMatch::cost;
+        tap(SDL_SCANCODE_2);
+        poll();
+        expect(!local.paused() && local.menu.preview == int(Chassis::medium),
+               "Assault selected the wrong Titan");
+        sendButton(SDL_BUTTON_RIGHT, true);
+        poll();
+        expect(!local.match_input(*battle).callDrop && local.menu.preview < 0 &&
+                   local.deployment < 0, "Aim must cancel Assault drop");
+        sendButton(SDL_BUTTON_RIGHT, false);
+        tap(SDL_SCANCODE_T);
+        poll();
+        local.menu.titanPoints = DominationMatch::cost;
+        tap(SDL_SCANCODE_2);
+        sendButton(SDL_BUTTON_LEFT, true);
+        poll();
+        const auto order = local.match_input(*battle);
+        expect(order.callDrop && !order.fire && local.deployment == int(Chassis::medium) &&
+                   local.menu.preview < 0, "Fire must confirm Assault drop without shooting");
+        battle->step(order, std::exchange(local.deployment, -1));
+        expect(!battle->match().roster[1].owns(), "Stale picker bypassed the meter");
+        sendButton(SDL_BUTTON_LEFT, false);
+        poll();
+        std::cout << "PASS Assault picker, meter, aim cancel and fire confirmation" << std::endl;
+    }
+    menu.open_start();
     tap(SDL_SCANCODE_ESCAPE);
     tick();
     menu.open(Screen::play);
@@ -755,6 +798,8 @@ void ControlReplay::check_weapons_and_flight() {
             snap("model2097-irons");
         if (i == f303bSlot)
             snap("f303b-reflex");
+        if (i == magnumSlot)
+            snap("magnum-irons");
         sendButton(SDL_BUTTON_LEFT, true);
         if (i == chargeRifleSlot)
             for (int t = 0; t < chargeTicks; ++t)
@@ -890,6 +935,8 @@ void ControlReplay::check_weapon_feedback() {
         mouse(0, .26F);
         for (int j = 0; j < 40; ++j)
             tick();
+        if (slot == magnumSlot)
+            snap("magnum-idle");
         const auto before = game.camera();
         Sound mix(birch::path_from_utf8(SDL_GetBasePath()) / "bittitan-foundry-assets", false);
         std::vector<float> pcm;
@@ -941,6 +988,8 @@ void ControlReplay::check_weapon_feedback() {
             collect();
             if (slot == railDmrSlot && (j == 7 || j == 18))
                 snap(j == 7 ? "dmr-recharging" : "dmr-ready");
+            if (slot == magnumSlot && j == 7)
+                snap("magnum-index");
             if (slot == model2097Slot && j == 21)
                 snap(name + "-pump");
             if (slot == f303bSlot && (j == 4 || j == 12))
@@ -972,6 +1021,8 @@ void ControlReplay::check_weapon_feedback() {
     feedback(1, "smg", 9);
     feedback(3, "lmg", 6);
     auto sniper = feedback(2, "sniper"), dmr = feedback(4, "dmr");
+    const float magnum = feedback(magnumSlot, "magnum");
+    expect(magnum > dmr && magnum < dmr * 1.2F, "Magnum kick relative to Rail DMR");
     expect(sniper > dmr * 1.35F && dmr > .055F && sniper < .13F, "sniper/DMR feedback order");
     // Initial and burst frames on both levels, with the projectiles in camera view.
     for (bool training : {true, false}) {
@@ -1071,6 +1122,11 @@ void ControlReplay::check_pause_and_settings() {
     snap("loadout-anti");
     pointer(52, 213, true);
     snap("loadout-pistol");
+    pointer(595, 82, true);
+    pointer(477, 201, true);
+    expect(menu.loadout.draft.sidearm == magnumSlot && menu.loadout.draft.anti == sideWinderSlot,
+           "sidearm dropdown changed anti-Titan slot");
+    snap("loadout-magnum");
     pointer(46, 273, true);
     snap("loadout-grenade");
     pointer(595, 82, true);
@@ -1195,8 +1251,8 @@ void ControlReplay::check_pause_and_settings() {
     tap(SDL_SCANCODE_RETURN);
     tap(SDL_SCANCODE_J);
     tick();
-    expect(menu.bindings.translate(SDL_SCANCODE_J) == SDL_SCANCODE_BACKSLASH,
-           "last binding page did not edit slot 15");
+    expect(menu.bindings.translate(SDL_SCANCODE_J) == SDL_SCANCODE_SEMICOLON,
+           "last binding page did not edit slot 16");
     snap("bindings-slots");
     const MenuSheet bindingSheet(renderer, 8);
     const auto railX = bindingSheet.body.x - 90 * bindingSheet.s;
@@ -1221,7 +1277,7 @@ void ControlReplay::check_pause_and_settings() {
                keys.menu.bindings.prompts.reload == "W",
            "remap, conflict swap and persistence");
     // Old layouts may already use a newly added weapon's default key.
-    for (int count : {19, 25, 27, 28, 31, 32, 33, 34}) {
+    for (int count : {19, 25, 27, 28, 31, 32, 33, 34, 35}) {
         auto oldMap = prefs.current.keyBindings;
         size_t end = 0;
         for (int i = 0; i < count; ++i)
@@ -1233,6 +1289,7 @@ void ControlReplay::check_pause_and_settings() {
                          : count == 31 ? SDL_SCANCODE_LEFTBRACKET
                          : count == 32 ? SDL_SCANCODE_RIGHTBRACKET
                          : count == 33 ? SDL_SCANCODE_H
+                         : count == 35 ? SDL_SCANCODE_SEMICOLON
                          : count == 34 ? SDL_SCANCODE_BACKSLASH
                                        : SDL_SCANCODE_MINUS;
         oldMap.replace(0, oldMap.find(','), std::to_string(used));
@@ -1246,6 +1303,7 @@ void ControlReplay::check_pause_and_settings() {
                     : count == 31 ? restored.prompts.slots[xm64Slot] != "["
                     : count == 32 ? restored.prompts.slots[model2097Slot] != "]"
                     : count == 33 ? restored.prompts.smoke != "H"
+                    : count == 35 ? restored.prompts.slots[magnumSlot] != ";"
                     : count == 34 ? restored.prompts.slots[f303bSlot] != "\\"
                                   : restored.prompts.slots[lightARSlot] != "-"),
                "legacy bindings migrated without duplicate shortcuts");

@@ -9,8 +9,8 @@ FieldEffect Game::field_source(FieldKind kind, Vec3 point) const {
     e.actor = player_.actor;
     e.owner = player_.harborOwner;
     e.callsign = player_.callsign;
-    if (domination())
-        e.generation = seatGeneration_[e.actor];
+    if (team_match() && !DominationMatch::grunt(e.actor))
+        e.generation = seatGeneration_[DominationMatch::owner(e.actor)];
     e.seed = unsigned(tick_) * 2246822519U ^ pilot_.index * 2654435761U ^ pilot_.generation;
     return e;
 }
@@ -33,7 +33,7 @@ Vec3 field_impact(const FieldEffect &e, int index) {
 std::optional<Vec3> Game::field_site(const FieldEffect &e, int index) const {
     const bool small = e.kind == FieldKind::cluster;
     const auto target = field_impact(e, index);
-    const float high = small ? e.point.y + 5.F : 550.F;
+    const float high = small ? e.point.y + 5.F : arena_->olympus() || assault_ ? 1350.F : 550.F;
     const auto hit = arena_->physics().raycast({target.x, high, target.z}, {0, -high - 50.F, 0});
     if (!hit)
         return {};
@@ -61,7 +61,8 @@ bool Game::drop_mines() {
     }
     const auto own = [&](const FieldEffect &e) {
         return e.kind == FieldKind::mine &&
-               (domination() ? e.actor == player_.actor && e.generation == seatGeneration_[e.actor]
+               (team_match() ? e.actor == player_.actor &&
+                                   e.generation == seatGeneration_[DominationMatch::owner(e.actor)]
                              : e.owner == player_.harborOwner);
     };
     const auto count = std::ranges::count_if(effects_, own);
@@ -109,7 +110,8 @@ bool Game::drop_tripwire() {
     const Vec3 center = raised(hit->position, .12F);
     const auto own = [&](const FieldEffect &e) {
         return e.kind == FieldKind::tripwire &&
-               (domination() ? e.actor == player_.actor && e.generation == seatGeneration_[e.actor]
+               (team_match() ? e.actor == player_.actor &&
+                                   e.generation == seatGeneration_[DominationMatch::owner(e.actor)]
                              : e.owner == player_.harborOwner);
     };
     const bool hasOld = std::ranges::any_of(effects_, own);
@@ -153,7 +155,8 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     const bool fire = e.kind == FieldKind::napalm && tick_ != e.start;
     const bool mines = e.kind == FieldKind::mine;
     const bool wire = e.kind == FieldKind::tripwire;
-    const bool sameSeat = domination() && e.generation == seatGeneration_[e.actor];
+    const bool sameSeat = team_match() && !DominationMatch::grunt(e.actor) &&
+                          e.generation == seatGeneration_[DominationMatch::owner(e.actor)];
     const auto eligible = [&](Vec3 feet, float width, float height) -> float {
         if (fallout) {
             if (arena_->eden() && eden::garden(point) != eden::garden(feet))
@@ -196,7 +199,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     // Apply to one victim at a time without depending on a live shooter.
     auto victim = [&](SquadMember *source = nullptr) {
         auto &p = player_;
-        if (p.armor <= 0 || !field_enemy(e, p, domination(), fallout) ||
+        if (p.armor <= 0 || !field_enemy(e, p, team_match(), fallout) ||
             (mines && p.chassis == Chassis::pilot))
             return false;
         const auto &spec = frame(p.chassis);
@@ -251,7 +254,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     for (auto &[id, slot] : squad_) {
         if (slot.player.armor <= 0)
             continue;
-        if (domination() && !sameSeat &&
+        if (team_match() && !sameSeat &&
             DominationMatch::team(slot.player.actor) == DominationMatch::team(e.actor))
             continue;
         exchange(slot);
@@ -261,7 +264,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
         if (!killed || slot.entity == e.source)
             continue;
         const auto &target = slot.player;
-        if (domination()) {
+        if (team_match()) {
             if (!sameSeat || DominationMatch::team(target.actor) == DominationMatch::team(e.actor))
                 continue;
             grant_points(e.actor, target.actor,
@@ -275,9 +278,9 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
             continue;
         if (target.chassis != Chassis::pilot) {
             ++vehicleKills;
-            if (domination() ? target.actor <= DominationMatch::seats : !target.parked) {
+            if (team_match() ? target.actor <= DominationMatch::seats : !target.parked) {
                 infantryCharge += Player::pilotCharge;
-                if (domination())
+                if (team_match())
                     grant_points(e.actor, target.actor, 5, weapon);
             }
         } else
@@ -301,7 +304,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
     }
     if (!mines)
         for (auto &d : drones_) {
-            if (d.health <= 0 || d.friendly(e.actor) || (domination() && !sameSeat))
+            if (d.health <= 0 || d.friendly(e.actor) || (team_match() && !sameSeat))
                 continue;
             const float scale = eligible(d.position, d.radius(), d.radius());
             if (scale > 0 && exposed(d))
@@ -351,7 +354,7 @@ void Game::update_fields() {
                 const auto &p = item.second.player;
                 const auto &spec = frame(p.chassis);
                 return p.armor > 0 && !is_aircraft(p.chassis) &&
-                       field_enemy(e, p, domination(), false) &&
+                       field_enemy(e, p, team_match(), false) &&
                        near_wire(p.feet, spec.radius, spec.height);
             };
             if (age >= 30 && (std::ranges::any_of(squad_, trigger) ||
@@ -379,7 +382,7 @@ void Game::update_fields() {
                 const auto &p = item.second.player;
                 const auto &spec = frame(p.chassis);
                 return p.armor > 0 && p.chassis != Chassis::pilot &&
-                       field_enemy(e, p, domination(), false) &&
+                       field_enemy(e, p, team_match(), false) &&
                        close(p.feet, spec.radius, spec.height);
             };
             if (age >= 60 && (std::ranges::any_of(squad_, trigger) ||

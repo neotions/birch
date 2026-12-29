@@ -1,3 +1,4 @@
+#include "assault.hpp"
 #include "arena.hpp"
 #include "surface_mesh.hpp"
 #include "eden.hpp"
@@ -1874,8 +1875,12 @@ float Arena::downtown_ground(float x, float z) noexcept {
 #include "eden_city.inc"
 #include "heavenfall.inc"
 #include "fissure.inc"
+#include "uplink.inc"
 
 float Arena::ground(float x, float z) const {
+    if (assault()) return bittitan::assault::surface(x,z);
+    if (uplink())
+        return uplink::ground(x, z);
     if (olympus())
         return olympus_height(x, z);
     if (fissure())

@@ -22,11 +22,13 @@ type Class struct {
 	Kit, Revision int
 }
 
+const WeaponCount = 16
+
 type Career struct {
 	XP, Ranked, Used int64
 	Day              int64
-	Guns             [15]int64
-	Counts           [15]int
+	Guns             [WeaponCount]int64
+	Counts           [WeaponCount]int
 	Slots            [5]Class
 }
 

@@ -2,6 +2,19 @@
 // Pilots carry grapple data, aircraft carry three extra flight angles.
 namespace {
 using Match = DominationMatch;
+// Reuse previously invalid anti-Titan values 1..4 for Magnum kits. Both
+// current and queued kits still fit in their four-bit equipment fields.
+constexpr int secondary_code(const Loadout &kit) {
+    if (kit.sidearm == pistolSlot)
+        return kit.anti;
+    const auto &slots = Loadout::antiSlots;
+    return 1 + int(std::ranges::find(slots, kit.anti) - slots.begin());
+}
+constexpr Loadout roster_kit(int primary, int code, int ordnance) {
+    if (code >= 1 && code <= int(Loadout::antiSlots.size()))
+        return {primary, Loadout::antiSlots[code - 1], ordnance, Hero::doc, magnumSlot};
+    return {primary, code, ordnance};
+}
 constexpr unsigned domRosterMaxBytes = (1 + maxName) + 4 + 4 + 4 + 1;
 constexpr unsigned domPoseMaxBytes = 1 + 6 + 6 + 6 + 2 + 4 + 8 + 3 + 7;
 constexpr unsigned doublesBytes = 4 + Match::seats * 12;
@@ -224,8 +237,8 @@ void write_match(Writer &w, Writer &own, const Match &m, int local,
         const auto &p = actors.at(id).player;
         w.short_name(s.name);
         w.word(s.meter | int(s.vehicle) << 5 | s.human << 9 | s.ready << 10 |
-               s.current.primary << 11 | s.current.anti << 15 | s.next.primary << 19 |
-               s.next.anti << 23 | s.disconnected << 27 | s.participated << 28 |
+               s.current.primary << 11 | secondary_code(s.current) << 15 | s.next.primary << 19 |
+               secondary_code(s.next) << 23 | s.disconnected << 27 | s.participated << 28 |
                s.current.ordnance << 29 | (unsigned(s.current.hero) & 1u) << 31);
         w.word(unsigned(std::clamp(s.kills, 0, 1023)) |
                unsigned(std::clamp(s.deaths, 0, 1023)) << 10 |
@@ -308,11 +321,13 @@ int read_match(Reader &r, Reader &own, Match &m, std::map<std::uint64_t, Player>
     const unsigned mapIndex = ((matchState >> 2) & 3u) | ((matchState >> 4) & 4u);
     m.featured = (matchState & 16) != 0;
     m.deathmatch = (matchState & 32) != 0;
-    Reader::require((!m.featured || mapIndex != unsigned(Match::Map::heavenfall)) &&
-                    (mapIndex == unsigned(Match::Map::heavenfall) ? m.deathmatch
-                                                                  : !m.deathmatch || m.featured));
+    const bool dedicatedTdm =
+        mapIndex == unsigned(Match::Map::heavenfall) || mapIndex == unsigned(Match::Map::uplink);
+    Reader::require((!m.featured || !dedicatedTdm) &&
+                    (dedicatedTdm ? m.deathmatch : !m.deathmatch || m.featured));
     Reader::require(mapIndex < Match::mapCount);
     m.map = static_cast<Match::Map>(mapIndex);
+    Reader::require(!m.mini_deathmatch() || !m.online);
     if (m.map == Match::Map::olympus)
         r.datum = olympus::wireDatum;
     Reader::require(m.local <= m.active_seats());
@@ -350,8 +365,8 @@ int read_match(Reader &r, Reader &own, Match &m, std::map<std::uint64_t, Player>
         s.vehicle = Chassis((a >> 5) & 15);
         s.human = a & 512;
         s.ready = a & 1024;
-        s.current = {(a >> 11) & 15, (a >> 15) & 15, (a >> 29) & 3};
-        s.next = {(a >> 19) & 15, (a >> 23) & 15, Loadout::fragSlot};
+        s.current = roster_kit((a >> 11) & 15, (a >> 15) & 15, (a >> 29) & 3);
+        s.next = roster_kit((a >> 19) & 15, (a >> 23) & 15, Loadout::fragSlot);
         Reader::require(s.current.valid() && s.next.valid() && s.meter <= Match::cost &&
                         int(s.vehicle) < deploymentCount &&
                         (!m.ground_only() || !is_aircraft(s.vehicle)));

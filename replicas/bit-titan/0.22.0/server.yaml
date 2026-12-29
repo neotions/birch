@@ -56,7 +56,7 @@ spec:
         - name: accounts
           image: bittitan:0.22.0
           imagePullPolicy: Never
-          args: [server, --headless, --featured, olympus, --profile-dir, /data/private, --config, /data/bittitan-multiplayer.json]
+          args: [server, --headless, --profile-dir, /data/private, --config, /data/bittitan-multiplayer.json]
           # A restarting room must not take sign-in or the other room offline.
           readinessProbe:
             exec:

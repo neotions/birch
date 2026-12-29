@@ -240,6 +240,11 @@ func TestRoomSupervisorIsolation(t *testing.T) {
 // verified identities are fixtures. Restart keeps the same installation and
 // key. The separate fresh-install test covers a new fingerprint.
 func TestGatewayRestartRetainsCareerReleasesNames(t *testing.T) {
+	t.Run("default", func(t *testing.T) { verifyGatewayRestart(t, "") })
+	t.Run("optional", func(t *testing.T) { verifyGatewayRestart(t, "eden") })
+}
+
+func verifyGatewayRestart(t *testing.T, featured string) {
 	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")
 	if exe == "" {
 		t.Skip("Set BITTITAN_TEST_NATIVE_HOST to the Release host")
@@ -271,7 +276,7 @@ func TestGatewayRestartRetainsCareerReleasesNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := hostConfig{profileDir: dir, serverKey: key, discordOnly: true}
+	cfg := hostConfig{profileDir: dir, serverKey: key, discordOnly: true, featuredMap: featured}
 	start := func() (party, func()) {
 		listener, err := tls.Listen("tcp4", loopback+":0", tlsCfg)
 		if err != nil {
@@ -294,7 +299,11 @@ func TestGatewayRestartRetainsCareerReleasesNames(t *testing.T) {
 		}
 		settings := serverConfig{Address: p.address.String(), ClientID: defaultDiscordID, Fingerprint: rawURL.EncodeToString(pin[:])}
 		timeout := time.Now().Add(15 * time.Second)
-		for _, which := range []string{"domination-status", "featured-status"} {
+		statuses := []string{"domination-status"}
+		if featured != "" {
+			statuses = append(statuses, "featured-status")
+		}
+		for _, which := range statuses {
 			for !strings.HasPrefix(queryStatusFor(ctx, settings, dir, gameVersion, which), "ONLINE ") {
 				if time.Now().After(timeout) {
 					stop()
@@ -302,6 +311,10 @@ func TestGatewayRestartRetainsCareerReleasesNames(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
+		}
+		if featured == "" && strings.HasPrefix(queryStatusFor(ctx, settings, dir, gameVersion, "featured-status"), "ONLINE ") {
+			stop()
+			t.Fatal("featured room started by default")
 		}
 		return p, stop
 	}
@@ -338,7 +351,9 @@ func TestGatewayRestartRetainsCareerReleasesNames(t *testing.T) {
 		t.Fatal("initial class not saved")
 	}
 	grant := ticket("DOM")
-	ticket("EDEN")
+	if featured != "" {
+		ticket("EDEN")
+	}
 	if !strings.Contains(profile(pilot, token, "RENAME Nova"), " Nova ") {
 		t.Fatal("rename failed")
 	}
@@ -366,5 +381,7 @@ func TestGatewayRestartRetainsCareerReleasesNames(t *testing.T) {
 		t.Fatal("old tunnel survived gateway restart", err)
 	}
 	ticket("DOM")
-	ticket("EDEN")
+	if featured != "" {
+		ticket("EDEN")
+	}
 }

@@ -97,7 +97,7 @@ void Game::use_hero(const Input &in) {
                     lengthSquared(enemy.feet - p.feet) > 35 * 35)
                     return;
                 scans_[viewer].push_back({id, enemy.actor, state.activeUntil, life});
-                if (!viewer)
+                if (!viewer || (assault_ && viewer == match_.local))
                     revealedUntil_.at(enemy.actor) = state.activeUntil;
             };
             for (const auto &[key, slot] : squad_)
@@ -129,7 +129,7 @@ void Game::use_hero(const Input &in) {
     }
     case Hero::pyro:
         p.beamCharge = p.burstRemaining = 0;
-        p.queuedRailTick = -1;
+        p.queuedShotTick = -1;
         break;
     case Hero::dexter:
         for (auto &[key, slot] : squad_) {

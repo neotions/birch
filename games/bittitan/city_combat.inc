@@ -273,7 +273,7 @@ void Game::update_domes() {
                 else if (auto delta = horizontal(d.feet - center); lengthSquared(delta) > .001F)
                     d.feet = p.feet + normalized(delta) * (radius + d.radius);
             }
-        if (!domination() && squad_.contains(p.harborOwner)) {
+        if (!team_match() && squad_.contains(p.harborOwner)) {
             auto &owner = squad_.at(p.harborOwner).player;
             owner.points += std::exchange(p.points, 0);
         }

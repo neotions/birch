@@ -50,16 +50,56 @@ The player-facing copy ends above the gallery order. Check that the matching acc
 
 ## Publish the Windows client
 
-Push the release commit to `Release/Bit-Titans/Windows`. The [release workflow](../../.github/workflows/bittitan-windows.yml)
-builds `bittitan` on Windows x64 and runs the [packager](../../scripts/package-bittitan-itch.ps1).
-It extracts the verified ZIP and pushes the client folder to `neotions/bit-titans:windows`.
-It then publishes the original ZIP and its SHA-256 checksum as the latest [GitHub Release](https://github.com/neotions/birch/releases).
-The tag includes the game version and the first 12 characters of the commit SHA.
+The [main workflow](../../.github/workflows/bittitan-main.yml) builds and tests
+both platforms. Each successful push publishes an image by commit and a
+`bit-titans-main-<full-commit>` prerelease containing the Windows ZIP, SHA-256
+checksum and attested build record. These downloads use the public multiplayer
+settings. Temporary Actions artifacts expire after seven days. Promotion uses
+the prerelease, registry and successful workflow run, so retain all three.
+
+### Repository setup
 
 - Set the Actions repository secret `ITCH_API_KEY` to a Butler key with access to the project.
 - Set the Actions variable `BITTITAN_MULTIPLAYER_JSON` from the new production
   `bittitan-multiplayer.json`. Set `BITTITAN_022_PRODUCTION_FINGERPRINT` to the
-  independently verified production fingerprint. The workflow no longer
-  reuses an earlier download. Keep private server files on the host.
-- Coordinate the matching [server update](HOSTING.md) separately. Both public
-  downloads contain only the client package.
+  independently verified production fingerprint. Keep private files on the host.
+- Allow the repository workflow to write the GHCR package and Releases and
+  issue artifact attestations. Check package visibility and grant operators
+  pull access. Restrict pushes to both branches to trusted maintainers. The
+  release branch runs the workflow from its pushed commit.
+
+### Promote a tested commit
+
+1. Choose a successful Bit Titans main run. Test its extracted ZIP on Windows
+   and verify compatibility with the [live server](HOSTING.md). Neither
+   workflow deploys the server. Use only commits containing the new promotion
+   workflow. Older commits can run the previous release procedure.
+2. Fetch the branches and confirm the release branch can fast-forward.
+   Replace `FULL_SHA` below with the tested 40-character commit ID. Stop if
+   the ancestry check fails. Do not merge, squash or force-push.
+
+```sh
+git fetch origin
+git merge-base --is-ancestor origin/Release/Bit-Titans/Windows FULL_SHA
+```
+
+3. When ready to publish to players, run
+   `git push origin FULL_SHA:refs/heads/Release/Bit-Titans/Windows`.
+   The [promotion workflow](../../.github/workflows/bittitan-windows.yml)
+   verifies the exact main run, attestation, image digest, ZIP and current
+   public settings. Butler uploads the extracted files to
+   `neotions/bit-titans:windows`. The original ZIP and checksum become the
+   latest [GitHub Release](https://github.com/neotions/birch/releases) under
+   `bit-titans-v<version>-windows-<first-12-sha>`.
+
+### Recovery
+
+- If main is still building, wait for success and rerun the failed promotion
+  while the release branch still points to that commit. A new merge SHA,
+  changed settings or missing provenance requires a matching tested build.
+- For a failed main upload, rerun failed jobs to reuse the original tested
+  artifacts. Investigate conflicting files or image IDs before proceeding.
+  If those artifacts expired and a fresh build differs, use a new commit.
+- If Butler succeeded but GitHub failed, itch.io may already be live. Check
+  both channels and rerun the same promotion. Butler uses `--if-changed`.
+  Matching drafts can resume. A matching published release skips both writes.

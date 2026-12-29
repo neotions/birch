@@ -59,6 +59,12 @@ Go is optional for local play. If CMake finds Go, it also builds the account
 helper, which requires Go 1.24 or newer. See [Bit Titans checks](../games/bittitan/README.md#local-build-and-checks).
 For the server on Ubuntu, see [Linux Bit Titans host](#linux-bit-titans-host).
 
+Every push to `main` builds a [Bit Titans candidate](../.github/workflows/bittitan-main.yml).
+Run `python tests/bittitan_release_tests.py` with Python 3.11+ for offline
+publication checks. The tests substitute GitHub, Docker and Butler and make no
+uploads. See [promotion and recovery](../games/bittitan/ITCH.md#publish-the-windows-client)
+before advancing the release branch. Publishing does not update K3s.
+
 #### Dangerous Cavern
 
 ```powershell
@@ -391,6 +397,12 @@ the native hosts. GCC reports conversion warnings in the shared map and
 simulation sources. The dedicated build treats those as warnings in four Bit
 Titans source files while retaining the engine and host entry point's usual
 warnings-as-errors policy.
+
+For the container check, configure as above on Linux with Docker available.
+Run `GITHUB_SHA=$(git rev-parse HEAD) GITHUB_REPOSITORY=neotions/birch CGO_ENABLED=0 bash scripts/check-bittitan-linux.sh`
+from the checkout root. This builds the local `bittitan:tested` image from the
+installed host component, runs the tagged gateway tests and probes a disposable
+loopback server. The script does not push an image.
 
 ### Linux dedicated campaign
 

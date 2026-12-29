@@ -14,7 +14,10 @@ bool Game::launch_convoy(int team) {
     const float side = team ? 1.F : -1.F;
     Vec3 axis{-side, 0, 0};
     Vec3 stop{side * 89, 0, 0};
-    if (gauntlet_)
+    if (assault_) {
+        stop = assault_->base(assault_->pad(team, 1), team);
+        axis = {0, 0, -side};
+    } else if (gauntlet_)
         stop = course::point(13, 13.75F, -70);
     else if (firing_range()) {
         stop = {9, 0, -32};
@@ -60,7 +63,7 @@ bool Game::launch_convoy(int team) {
     for (float shift : {0.F, -8.F, 8.F, -16.F, 16.F, 32.F, -32.F}) {
         for (float offset : {0.F, 4.F, -4.F, 8.F, -8.F, 12.F, -12.F, 16.F, -16.F, 20.F, -20.F}) {
             auto at = stop + lateral * offset + axis * shift;
-            if (basin() && !arena_->olympus())
+            if (basin() && !arena_->olympus() && !assault_)
                 at.y = arena_->ground(at.x, at.z);
             if (!clear(at))
                 continue;
@@ -108,9 +111,9 @@ bool Game::hit_convoy(birch::EntityHandle id, float damage, WeaponId weapon, boo
     const int actor = player_.actor;
     for (auto &c : convoys_) {
         auto &m = c.mule;
-        if (domination() && (!actor || Match::team(actor) == m.team))
+        if (team_match() && (!actor || Match::team(actor) == m.team))
             continue;
-        const int owner = domination() && !Match::grunt(actor) ? Match::owner(actor) : 0;
+        const int owner = team_match() && !Match::grunt(actor) ? Match::owner(actor) : 0;
         if (m.active() && id == m.id) {
             const float applied = std::min(m.hull, damage);
             m.hull -= applied;
@@ -125,7 +128,7 @@ bool Game::hit_convoy(birch::EntityHandle id, float damage, WeaponId weapon, boo
                 m.phase = Transport::idle;
                 m.count = m.released = 0;
                 c.nextLaunch = std::max(c.nextLaunch, match_.elapsed + 30 * 60);
-                if (domination())
+                if (team_match())
                     transport_rewards(m, actor, owner);
                 else
                     award(10, AwardSource::transport);
@@ -145,7 +148,7 @@ bool Game::hit_convoy(birch::EntityHandle id, float damage, WeaponId weapon, boo
                 entities_.destroy(p.id);
                 if (owner)
                     grant_points(actor, Match::pistonKill, 4, weapon);
-                else if (!domination())
+                else if (!team_match())
                     award(4, AwardSource::piston);
             }
             return true;
@@ -160,6 +163,7 @@ void Game::step_piston(Convoy &c, Piston &p) {
         if (q.armor <= 0 || q.critical || q.shieldTicks || q.dome || q.cloakTicks ||
             is_aircraft(q.chassis))
             return false;
+        if (assault_ && Match::team(q.actor) == c.mule.team) return false;
         if (domination() && (Match::team(q.actor) == c.mule.team ||
             (q.actor <= Match::seats && equip_window_ticks(q.actor))))
             return false;
@@ -250,7 +254,7 @@ void Game::step_convoys() {
             if (p.hull > 0)
                 step_piston(c, p);
         if (!m.active()) {
-            if (domination() && match_.live() && match_.elapsed >= c.nextLaunch &&
+            if ((domination() || assault_) && match_.live() && match_.elapsed >= c.nextLaunch &&
                 !launch_convoy(team))
                 c.nextLaunch = match_.elapsed + 60;
             continue;

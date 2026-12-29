@@ -215,7 +215,13 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 		flags.StringVar(&address, "address", "", "host:port")
 	} else {
 		if !persistentCharacters {
-			flags.StringVar(&featuredMap, "featured", "olympus", "24/7 map: olympus, downtown, eden, basin or fissure")
+			flags.Func("featured", "opt-in 24/7 map", func(name string) error {
+				if !validFeaturedMap(name) {
+					return errors.New("unknown featured map")
+				}
+				featuredMap = name
+				return nil
+			})
 		}
 		flags.BoolVar(&headless, "headless", false, "run without a dashboard (default)")
 		flags.BoolVar(&options.headed, "headed", false, "show the live server monitor")
@@ -225,9 +231,7 @@ func multiplayerCommand(ctx context.Context, args []string) error {
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || dir == "" || path == "" {
 		return errors.New("Check the server options in HOSTING.md.")
 	}
-	if !persistentCharacters && args[0] == "server" && !validFeaturedMap(featuredMap) {
-		return errors.New("Choose olympus, downtown, eden, basin or fissure for --featured.")
-	}
+
 	if headless && options.headed {
 		return errors.New("Choose either --headed or --headless.")
 	}

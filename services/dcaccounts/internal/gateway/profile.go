@@ -78,7 +78,7 @@ func Profile(ctx context.Context, s *accounts.Service, token, request string) st
 		return "ERROR"
 	}
 	var out strings.Builder
-	// Keep legacy used XP in place so the 15 weapon values and 5 classes
+	// Keep legacy used XP in place so the weapon values and 5 classes
 	// continue to align with the existing native decoder.
 	fmt.Fprint(&out, "STATE ", id, " ", name, " ", c.XP/4, " ", c.Used/4)
 	for _, xp := range c.Guns {

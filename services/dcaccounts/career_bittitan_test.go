@@ -123,7 +123,7 @@ func TestCareerMilestones(t *testing.T) {
 	if c.Counts[5] != 2 || c.Guns[5] != 700*4 || c.XP != (3400+700+2400)*4 {
 		t.Fatal(c)
 	}
-	if c.Award(15, 1, true) == nil || c.Award(0, -1, true) == nil {
+	if c.Award(15, 1, true) != nil || c.Award(16, 1, true) == nil || c.Award(0, -1, true) == nil {
 		t.Fatal("invalid reward")
 	}
 }
@@ -232,7 +232,10 @@ func TestHeroKits(t *testing.T) {
 			}
 		}
 	}
-	for kit := -1; kit <= 3840; kit++ {
+	for kit := 0; kit < 3840; kit++ {
+		valid[kit+3840] = valid[kit]
+	}
+	for kit := -1; kit <= 7680; kit++ {
 		if accounts.ValidKit(kit) != valid[kit] {
 			t.Fatalf("kit %d accepted=%v", kit, accounts.ValidKit(kit))
 		}

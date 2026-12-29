@@ -129,16 +129,17 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     birch::identity::AccountProcess<BasinAccounts> profileProcess;
     ProfileClient profile(profileProcess);
     birch::identity::AccountJoin<FeaturedAccounts> featuredAccount;
-    std::optional<birch::identity::ServerStatusProbe<FeaturedAccounts>> featuredProbe;
     std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> downtownProbe;
 #endif
     bool signingIn{};
+    std::unique_ptr<BasinHost> localHost;
     std::unique_ptr<BasinClient> client;
     std::future<std::unique_ptr<Arena>> upcoming;
     unsigned preparedRound{};
     DominationMatch::Map preparedMap{};
     const auto layout_for = [](DominationMatch::Map map) {
-        return map == DominationMatch::Map::olympus      ? Arena::Layout::olympusMatch
+        return map == DominationMatch::Map::uplink       ? Arena::Layout::uplink
+               : map == DominationMatch::Map::olympus    ? Arena::Layout::olympusMatch
                : map == DominationMatch::Map::heavenfall ? Arena::Layout::heavenfall
                : map == DominationMatch::Map::fissure    ? Arena::Layout::fissure
                : map == DominationMatch::Map::eden       ? Arena::Layout::eden
@@ -146,22 +147,23 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                                                          : Arena::Layout::downtown;
     };
     auto leave = [&](std::string message) {
+        const bool wasSession = menu.online || localHost;
         client.reset();
+        localHost.reset();
         upcoming = {};
         controls.showRoster = controls.replay = false;
         controls.roundFocus = 0;
-        const bool wasOnline = menu.online;
 #ifdef _WIN32
         account.stop();
         featuredAccount.stop();
         profile.refresh();
 #endif
         signingIn = false;
-        menu.online = menu.featured = menu.downtown = false;
+        menu.online = menu.soloMatch = menu.featured = menu.downtown = false;
         menu.preview = menu.submit = -1;
         controls.clear();
         controls.deployment = -1;
-        if (wasOnline)
+        if (wasSession)
             menu.open_start();
         menu.feedback(std::move(message));
         SDL_SetWindowRelativeMouseMode(window, false);
@@ -197,13 +199,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         } else {
             downtownProbe.reset();
         }
-        if (menu.at_start() && !signingIn && !client) {
-            if (!featuredProbe)
-                featuredProbe.emplace();
-            menu.featuredServer = featuredProbe->poll(DominationMatch::seats, true, true);
-        } else {
-            featuredProbe.reset();
-        }
+
 #endif
         menu.publicBytes = client ? client->publicBytes : 0;
         menu.privateBytes = client ? client->privateBytes : 0;
@@ -255,6 +251,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         if ((inRange || menu.inStandalone) && menu.at_start()) {
             inRange = false;
             menu.inStandalone = false;
+            menu.submit = -1;
             standaloneGame.reset();
             standaloneArena.reset();
             sound.new_run();
@@ -262,10 +259,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             accumulated = 0;
             continue;
         }
-        if (menu.startTraining || menu.startRange || menu.startOlympus || menu.startRoam) {
+        if (menu.startTraining || menu.startRange || menu.startAssault || menu.startOlympus || menu.startRoam ||
+            menu.startMini) {
             const auto back = [&](std::string message) {
-                menu.startTraining = menu.startRange = menu.startOlympus = false;
-                menu.startRoam = menu.startCampaign = false;
+                menu.startTraining = menu.startRange = menu.startAssault = menu.startOlympus = false;
+                menu.startRoam = menu.startMini = menu.startCampaign = false;
                 if (!inRange && !solo.gauntlet())
                     menu.open_start();
                 else
@@ -275,11 +273,37 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 accumulated = 0;
             };
             try {
-                if (menu.startOlympus || menu.startRoam) {
-                    const auto layout = menu.startRoam ? Arena::Layout::superflat
+#if defined(_WIN32) || defined(__linux__)
+                if (menu.startMini) {
+                    inRange = false;
+                    menu.inStandalone = false;
+                    standaloneGame.reset();
+                    standaloneArena.reset();
+                    basin = loading.finish(loading.prepare_map(Arena::Layout::uplink), "Uplink");
+                    auto hostTask = loading.prepare([] {
+                        return std::make_unique<BasinHost>(
+                            "127.0.0.1", 0, HarborTime::cycle, true, DominationMatch::Map::uplink);
+                    });
+                    auto host = loading.await(std::move(hostTask), "Uplink", "Starting local match");
+                    auto player = std::make_unique<BasinClient>(*basin, host->invite());
+                    apply_view_settings(player->view, sound, prefs.current);
+                    destination = "Uplink";
+                    localHost = std::move(host);
+                    client = std::move(player);
+                    menu.startMini = false;
+                    previous = Clock::now();
+                    accumulated = 0;
+                    continue;
+                }
+#else
+                if (menu.startMini)
+                    throw std::runtime_error("Uplink requires Windows or Linux.");
+#endif
+                if (menu.startAssault || menu.startOlympus || menu.startRoam) {
+                    const auto layout = menu.startAssault ? Arena::Layout::assault : menu.startRoam ? Arena::Layout::superflat
                                                        : Arena::Layout::olympus;
                     standaloneArena = loading.finish(loading.prepare_map(layout),
-                                                     menu.startRoam ? "Roam" : "Olympus");
+                                                     menu.startAssault ? "Olympus Assault" : menu.startRoam ? "Roam" : "Olympus");
                 }
                 if (menu.startRange && !rangeArena)
                     rangeArena =
@@ -298,9 +322,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             }
             previous = Clock::now();
         }
-        if (menu.startOlympus || menu.startRoam) {
-            menu.startOlympus = menu.startRoam = false;
-            standaloneGame = std::make_unique<Game>(*standaloneArena, Chassis::pilot);
+        if (menu.startAssault || menu.startOlympus || menu.startRoam) {
+            menu.startAssault = menu.startOlympus = menu.startRoam = false;
+            controls.deployment = menu.preview = menu.submit = -1;
+            standaloneGame = std::make_unique<Game>(*standaloneArena, Chassis::pilot,
+                                                     menu.presets.slots[menu.presets.selected].kit);
             if (std::exchange(menu.startCampaign, false))
                 standaloneGame->start_second_shift();
             apply_view_settings(*standaloneGame, sound, prefs.current);
@@ -337,7 +363,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             continue;
         }
         menu.update(renderer, prefs.current.settings, game, elapsed);
-        if (game.domination()) {
+        if (game.team_match()) {
             menu.locked = !game.match().goliath_available();
             const auto &seat = game.match().roster[game.match().local];
             menu.titanPoints = seat.meter;
@@ -412,10 +438,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 throw std::runtime_error("Discord play requires the Windows build.");
 #endif
             if (client) {
+                if (localHost && !client->ready())
+                    for (int n = 0; n < 4; ++n)
+                        localHost->pump();
                 const bool initial = !client->ready();
                 const auto prior = client->view.match().stage;
                 const int priorSeat = client->view.match().local;
-                const bool updated = client->poll();
+                bool updated = client->poll();
                 if (updated)
                     lastSnapshot = now;
                 // An admission can straddle rotation. Discard the staged map and
@@ -450,20 +479,41 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                         SDL_Delay(5);
                         continue;
                     }
-                    menu.online = true;
+                    menu.online = !localHost;
+                    menu.soloMatch = bool(localHost);
                     controls.clear();
-                    if (menu.downtown && !in_round_panel(client->view) &&
+                    if ((menu.downtown || menu.soloMatch) && !in_round_panel(client->view) &&
                         !client->view.match().roster[client->view.match().local].ready)
                         menu.edit_loadout(client->view.match());
                     else
                         menu.open(Screen::play);
-                    SDL_SetWindowRelativeMouseMode(window, !menu.downtown);
+                    SDL_SetWindowRelativeMouseMode(window, !(menu.downtown || menu.soloMatch));
                     sound.new_run();
                     continue;
                 }
-                if (updated && menu.downtown) {
+                const bool matchSession = menu.downtown || menu.soloMatch;
+                if (localHost) {
+                    const bool frozen = controls.paused() && game.match().live();
+                    if (frozen || wasSelecting)
+                        accumulated = 0;
+                    else
+                        accumulated += std::min(.15, elapsed);
+                    while (accumulated >= stepSeconds) {
+                        auto intent = controls.match_input(game);
+                        client->send(intent, std::exchange(controls.deployment, -1));
+                        localHost->pump();
+                        localHost->pump();
+                        if (client->poll()) {
+                            updated = true;
+                            lastSnapshot = now;
+                        }
+                        accumulated -= stepSeconds;
+                    }
+                }
+                if (updated && matchSession) {
                     const auto &m = game.match();
-                    if (m.results() && !m.featured && !m.station() && !upcoming.valid()) {
+                    if (m.results() && !m.featured && !m.station() && !m.mini_deathmatch() &&
+                        !upcoming.valid()) {
                         preparedMap = m.upcoming_map();
                         preparedRound = m.round + 1;
                         upcoming = loading.prepare_map(layout_for(preparedMap));
@@ -479,7 +529,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                             menu.edit_loadout(m);
                     }
                 }
-                if (menu.downtown) {
+                if (matchSession) {
                     controls.sync_spawn(game, priorSeat);
                     SDL_SetWindowRelativeMouseMode(window,
                                                    game.match().live() && !controls.paused());
@@ -494,11 +544,13 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 }
                 if (updated)
                     sound.step(game, controls.paused());
-                accumulated += std::min(.15, elapsed);
-                while (accumulated >= stepSeconds) {
-                    auto intent = controls.network_input(game);
-                    client->send(intent, std::exchange(controls.deployment, -1));
-                    accumulated -= stepSeconds;
+                if (!localHost) {
+                    accumulated += std::min(.15, elapsed);
+                    while (accumulated >= stepSeconds) {
+                        auto intent = controls.match_input(game);
+                        client->send(intent, std::exchange(controls.deployment, -1));
+                        accumulated -= stepSeconds;
+                    }
                 }
             }
         } catch (const Loading::Cancelled &) {
@@ -512,7 +564,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         if (request != Request::none)
             menu.feedback("Multiplayer requires Windows or Linux.");
 #endif
-        if (!menu.online) {
+        if (!menu.online && !menu.soloMatch) {
             if (controls.paused() || wasSelecting)
                 accumulated = 0;
             else
@@ -520,7 +572,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             while (accumulated >= stepSeconds) {
                 const bool active = game.phase() == Phase::active;
                 const bool shot = game.campaign_shot();
-                game.step(controls.combat_input(game));
+                const auto intent = game.team_match() ? controls.match_input(game)
+                                                      : controls.combat_input(game);
+                game.step(intent, std::exchange(controls.deployment, -1));
+                if (game.assault_state() && (!game.player().armor || game.phase() != Phase::active))
+                    menu.preview = -1;
                 if (shot != game.campaign_shot())
                     controls.clear();
                 if (active && game.gauntlet() && game.phase() == Phase::victory) {

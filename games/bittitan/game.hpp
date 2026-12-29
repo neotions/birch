@@ -8,9 +8,11 @@ inline constexpr float fighterCeiling = 350.F;
 #include "birch/recharge.hpp"
 #include "birch/render.hpp"
 #include "downtown.hpp"
+#include "assault.hpp"
 #include "eden.hpp"
 #include "fissure.hpp"
 #include "heavenfall.hpp"
+#include "uplink.hpp"
 #include "gauntlet.hpp"
 #include "locomotion.hpp"
 #include "olympus_depot.hpp"
@@ -209,6 +211,7 @@ enum class WeaponId : std::uint8_t {
     model2097,
     f303b,
     sticky,
+    magnum,
     count
 };
 inline constexpr unsigned weaponCount = static_cast<unsigned>(WeaponId::count);
@@ -237,6 +240,7 @@ struct PilotGun {
     bool semiAuto{};
     int fireRatePercent{100};
     int burst{1}, burstCooldown{};
+    int triggerBufferTicks{};
 
     // Round each shot's time from the start of the magazine to avoid accumulating
     // timing error when the interval is a fractional number of simulation ticks.
@@ -275,9 +279,10 @@ struct DamageBand {
 std::span<const DamageBand> pilot_damage_bands(WeaponId id) noexcept;
 [[nodiscard]] float pilot_weapon_damage(WeaponId id, float baseDamage, float distanceMeters) noexcept;
 inline constexpr int railDmrSlot = 4, heavyARSlot = 7, chargeRifleSlot = 8, pistolSlot = 9, lightARSlot = 10,
-                     sideWinderSlot = 11, xm64Slot = 12, model2097Slot = 13, f303bSlot = 14;
-inline constexpr int pilotSlots = f303bSlot + 1;
-inline constexpr int scatterPellets = 12;
+                     sideWinderSlot = 11, xm64Slot = 12, model2097Slot = 13, f303bSlot = 14,
+                     magnumSlot = 15;
+inline constexpr int pilotSlots = magnumSlot + 1;
+inline constexpr int scatterPellets = 18, vectorPellets = 12;
 static_assert(pilotSlots <= 16); // Domination packs each loadout slot into four bits.
 inline constexpr int chargeTicks = 60;
 struct Frame {
@@ -307,9 +312,9 @@ struct Award {
     static constexpr int lifetime = windowTicks + 1; // Include the last eligible tick.
 };
 
-// Keep the latest three events for the breakdown. The header also includes
-// contributions that have already scrolled out of the snapshot.
-inline void record_award(std::array<Award, 3> &recent, Award next) {
+// Keep two columns of three payouts. The header includes older contributions.
+using AwardHistory = std::array<Award, 6>;
+inline void record_award(AwardHistory &recent, Award next) {
     const auto &last = recent.front();
     next.total = next.points;
     next.totalXP = next.baseXP;
@@ -430,7 +435,7 @@ struct DamageBearing {
         return tick > 0 && now >= tick && now - tick < lifetime;
     }
 };
-enum class HitKind : unsigned { normal, shield, titan, titanCritical };
+enum class HitKind : unsigned { normal, shield, titan, titanCritical, headshot };
 struct HitPulses {
     static constexpr int lifetime = 9; // 150 ms at the game clock's 60 Hz.
     static constexpr int damageLifetime = 36; // 600 ms readability window in Firing Range.
@@ -607,7 +612,7 @@ struct Player {
         return Flares::available(flareDebt);
     }
     int points{};
-    std::array<Award, 3> awards{};
+    AwardHistory awards{};
     KillChain chain{};
     Chassis chassis{};
     Vec3 feet{}, velocity{};
@@ -629,7 +634,7 @@ struct Player {
     int defeatTicks{}; // Solo freezes the mission clock while the last damage arcs fade.
     void record_damage(Vec3 toward, int tick);
     bool firstPerson{true}, airborne{}, triggerHeld{};
-    int queuedRailTick{-1}, burstRemaining{};
+    int queuedShotTick{-1}, burstRemaining{};
     int selected{}, previousWeapon{}, equipTicks{};
     std::array<int, pilotSlots> clips{};
     int beamCharge{};
@@ -875,19 +880,21 @@ struct HeroScan {
     int source{}, target{}, until{};
     birch::EntityHandle subject{};
 };
+void check_assault(bool fullRound);
 class Game {
   public:
     static constexpr int doubleBase = DominationMatch::lastActor;
     static constexpr int lastDouble = doubleBase + DominationMatch::seats;
     const auto &doubles() const { return doubles_; }
-    int local_pilot() const { return domination() ? match_.local : 0; }
+    bool team_match() const { return domination() || assault_; }
+    int local_pilot() const { return team_match() ? match_.local : 0; }
     Hero hero(int id) const { return id ? match_.roster.at(id).current.hero : rangeHero_; }
     const PilotAbility &ability(int id) const { return abilities_.at(id); }
     bool revealed(int actor) const {
         return actor > 0 && actor < int(revealedUntil_.size()) && revealedUntil_[actor] > tick_;
     }
     void practice_hero(Hero choice);
-    bool hero_mode() const { return domination() || firing_range(); }
+    bool hero_mode() const { return team_match() || firing_range(); }
     bool superflat() const;
     const DominationMatch &match() const {
         return match_;
@@ -897,11 +904,14 @@ class Game {
         pilotAdvice_ = advice;
     }
     bool domination() const;
+    const assault::MatchState* assault_state() const { return assault_.get(); }
+    friend void check_assault(bool fullRound);
+
     bool in_capture_ring(const Player &p, int k) const;
     Vec3 home_pad(int id) const;
     float pilot_heading(int id, Vec3 feet) const;
     std::optional<Vec3> drop_site(Chassis type, const Player &pilot) const;
-    explicit Game(Arena &arena, Chassis chassis = Chassis::medium);
+    explicit Game(Arena &arena, Chassis chassis = Chassis::medium, Loadout assaultKit = {});
     struct RangeTarget {
         std::uint64_t actor{};
         Chassis chassis{Chassis::pilot};
@@ -967,7 +977,7 @@ class Game {
     }
     void populate_basin();
 
-    void step(const Input &input);
+    void step(const Input &input, int deployment = -1);
     float viewFov{73.F}, drawDistance{520.F}, haze{.70F};
     bool cycleDay{};
     HarborTime harborTime{HarborTime::day};
@@ -1036,6 +1046,9 @@ class Game {
     friend void capture_olympus(birch::Renderer &, const std::filesystem::path &);
     friend void check_heavenfall();
     friend void capture_heavenfall(birch::Renderer &, const std::filesystem::path &);
+    friend void check_uplink();
+    friend void profile_map(birch::Renderer &, std::string_view);
+    friend void capture_uplink(birch::Renderer &, const std::filesystem::path &);
     friend void check_pilot_timing(Arena &arena);
     friend void check_pilot_pads(Game &game);
     friend void check_spawn_selection(Game &game);
@@ -1112,6 +1125,18 @@ class Game {
     std::vector<FieldEffect> effects_;
     std::array<int, DominationMatch::seats + 1> seatGeneration_{};
     void step_domination();
+    void step_match_combat();
+    void queue_loadout(int id, Loadout kit);
+    Loadout assaultKit_{};
+    std::unique_ptr<assault::MatchState> assault_;
+    void start_assault();
+    void step_assault(const Input &input, int deployment);
+    void assault_spawn(int id,Chassis type);
+    void assault_devices();
+    void assault_battery();
+    Input assault_bot(int id);
+    bool assault_hit(birch::EntityHandle id,float damage);
+
     void core_input(const Input &input);
     void update_kit(const Input &input);
     void update_fields();
@@ -1140,6 +1165,8 @@ class Game {
     int fieldReservations_{};
     friend void check_titan_kits();
     void step_control(int id);
+    std::optional<Vec3> bot_deployment(int id, Input &in, bool canOrder);
+    bool bot_target_core(const Player &p, Vec3 eye, Input &in) const;
     void board(int id);
     bool dismount(int id, bool eject);
     void grant_points(int id, int victim, int value, WeaponId weapon = WeaponId::none);

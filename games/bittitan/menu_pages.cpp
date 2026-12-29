@@ -24,6 +24,7 @@ std::string server_status(const Status &server) {
 std::string_view current_location(const Game &game) {
     if (game.superflat())
         return "Roam";
+    if (game.assault_state()) return "Olympus Assault";
     if (game.mission().olympus())
         return "Olympus";
     if (game.mission().roam())
@@ -340,40 +341,47 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     }
 
     const auto &match = game.match();
-    const auto name = online ? match.mode_name() : "Paused"sv;
+    const bool inMatch = match_menu();
+    const auto name = (online || soloMatch) ? match.mode_name() : "Paused"sv;
     const auto action = [&](int i) {
         if (practice_row(i))
             return "Change hero"sv;
         if (grenade_row(i)) {
+            if (game.assault_state())
+                return "Edit loadout"sv;
             constexpr std::array labels{"Grenade   /   Frag"sv, "Grenade   /   Smoke"sv,
                                         "Grenade   /   EMP"sv, "Grenade   /   Sticky"sv};
             return labels[grenadeSlot];
         }
         if (grenade_row(i - 1))
             --i;
-        if (!online)
+        if (!online && !soloMatch)
             return solo_rows()[i].label;
-        if (i == 2 && downtown)
+        if (i == 2 && inMatch)
             return "Edit loadout"sv;
-        if (downtown && i == 3)
+        if (inMatch && i == 3)
             return match.opposite_seat(match.local) ? "Switch team"sv : "Switch team (full)"sv;
-        if (downtown && i > 3)
+        if (inMatch && i > 3)
             --i;
+        if (soloMatch && i == 3)
+            return "Return to title"sv;
         return onlineLabels[i];
     };
-    const auto location = online && downtown ? Match::map_name(match.map) : current_location(game);
-    const auto context = !online           ? "Solo"sv
+    const auto location = inMatch ? Match::map_name(match.map) : current_location(game);
+    const auto context = soloMatch         ? "Solo   /   4 vs 4"sv
+                         : !online         ? "Solo"sv
                          : !downtown       ? "Multiplayer"sv
                          : match.station() ? "Multiplayer   /   8 vs 8"sv
                                            : "Multiplayer   /   16 vs 16"sv;
     sheet.begin(ui, name, location.empty() ? "Current run"sv : location, context);
     for (int i = 0; i < count; ++i)
         row(i, action(i), i == 0 ? cancel : i == 1 && !keys.pad ? "K"sv : ""sv);
-    if (online && downtown) {
+    if (inMatch) {
         for (int side = 0; side < 2; ++side) {
-            const auto faction = (match.station() || match.map == Match::Map::olympus)
-                                     ? (side ? "Mars" : "Earth")
-                                     : (side ? "Red team" : "Blue team");
+            const auto faction =
+                (match.station() || match.map == Match::Map::olympus || match.mini_deathmatch())
+                    ? (side ? "Mars" : "Earth")
+                    : (side ? "Red team" : "Blue team");
             const bool ours = match.local > 0 && Match::team(match.local) == side;
             field(side, std::string(faction) + (ours ? " (you)" : ""),
                   std::to_string(match.score[side]) + "   /   " +
@@ -398,15 +406,18 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
         feedback();
     else if (focus == count - 1)
         note(354, "Quit Bit Titans and return to the desktop.");
-    else if (online && downtown && focus == 3) {
-        const auto destination = (match.station() || match.map == Match::Map::olympus)
-                                     ? (Match::team(match.local) ? "Earth" : "Mars")
-                                     : (Match::team(match.local) ? "Blue" : "Red");
+    else if (inMatch && focus == 3) {
+        const auto destination =
+            (match.station() || match.map == Match::Map::olympus || match.mini_deathmatch())
+                ? (Match::team(match.local) ? "Earth" : "Mars")
+                : (Match::team(match.local) ? "Blue" : "Red");
         note(354, match.opposite_seat(match.local)
                       ? std::string("Redeploy on the ") + destination + " team."
                       : std::string(destination) + " team is full.");
-    } else if (online && focus == 3 + int(downtown))
+    } else if (online && focus == 3 + int(inMatch))
         note(354, "Disconnect from this session.");
+    else if (soloMatch && focus == 3 + int(inMatch))
+        note(354, "End this match and return to the title screen.");
     else if (!online)
         note(354, BIRCH_HUD_VERSION);
     bottom(action(focus));
@@ -416,7 +427,7 @@ namespace {
 // These indices refer to the persisted action order in KeyBindings. Grouping
 // actions for display must never change an existing player's saved bindings.
 constexpr std::array keyOrder{0,  1,  2,  3,  4,  5,  6,  7,  9,  10, 33, 11, 12, 30, 8,  20, 21, 22,
-                              23, 24, 13, 14, 15, 16, 17, 18, 19, 25, 26, 27, 28, 29, 31, 32, 34};
+                              23, 24, 13, 14, 15, 16, 17, 18, 19, 25, 26, 27, 28, 29, 31, 32, 34, 35};
 struct BindingPage {
     std::string_view name;
     int first;
@@ -424,7 +435,7 @@ struct BindingPage {
 constexpr std::array bindingPages{
     BindingPage{"Movement", 0},      BindingPage{"Combat", 7},
     BindingPage{"View and targeting", 14}, BindingPage{"Slots 1 to 5", 20},
-    BindingPage{"Slots 6 to 10", 25}, BindingPage{"Slots 11 to 15", 30}};
+    BindingPage{"Slots 6 to 10", 25}, BindingPage{"Slots 11 to 16", 30}};
 constexpr int groups = int(bindingPages.size());
 constexpr int group_rows(int group) {
     return (group + 1 < groups ? bindingPages[group + 1].first : int(keyOrder.size())) -

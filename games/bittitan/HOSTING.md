@@ -1,11 +1,12 @@
-# Bit Titans 0.22.0 · Domination and 24/7
+# Bit Titans 0.22.0 · Domination hosting
 
 Use the matching 0.22.0 client, native host and account helper. Match protocol
-`0x425473` carries the expanded 120-grunt roster and both ground convoys alongside heroes,
-public decoys, viewer-specific reveals, grenades and multikills. Older match builds are incompatible.
-Co-op uses `0x42546d` and named squads
-use `0x42546e`. The updated helper accepts sticky grenades in saved classes
-and preserves earlier class codes. Run `bittitan_host.exe --pilot-check`
+`0x425478` carries six individual rewards in the owner's snapshot alongside the
+120-grunt roster, both ground convoys, heroes, public decoys, viewer-specific reveals,
+grenades, selectable sidearms, headshot confirmations and multikills. Older match builds are incompatible.
+Co-op uses `0x425479` and named squads
+use `0x42547a`. The updated helper tracks 16 weapons and accepts both sidearms in saved classes.
+Earlier class codes keep the Pistol. Run `bittitan_host.exe --pilot-check`
 for hero and grenade behavior, `--turn-check` for throw replication and
 `--capacity-check` for the full snapshot.
 
@@ -14,25 +15,25 @@ server fingerprint and pilot ID. After a server identity change, sign in
 again. Do not copy numeric account rows into the new profile. Guest classes
 retain their separate local owner.
 
-Use client and server builds from the same revision. One account service starts two 32-seat hosts. The rooms have separate admission tickets, occupancy and simulation state. The first loadout starts a 15-second lobby followed by a five-second opening. Bots fill open seats.
+Use client and server builds from the same revision. The account service starts one 32-seat Domination host by default. Operators can enable a second featured room explicitly. The rooms have separate admission tickets, occupancy and simulation state. The first loadout starts a 15-second lobby followed by a five-second opening. Bots fill open seats.
 
-Domination starts on either Downtown or New Eden and alternates between them. The featured room defaults to Olympus and alternates Domination and Team Deathmatch on its selected map.
+Domination starts on either Downtown or New Eden and alternates between them. An optional featured room alternates Domination and Team Deathmatch on its selected map.
 
-Open **Start-BitTitan.cmd** on the Windows account used for setup. The launcher defaults to Olympus. Set `BITTITAN_FEATURED` before starting it to select another map. The live monitor follows the Domination host.
+Open **Start-BitTitan.cmd** on the Windows account used for setup. Leave `BITTITAN_FEATURED` unset for normal play. Set it to a map name only to run the optional featured server for development. The live monitor follows the Domination host.
 
-For unattended launch, run `.\bittitan_accounts.exe server --featured olympus`. Valid selections are `olympus`, `eden`, `downtown`, `basin` and `fissure`. Add `--headed --log --trace` for launcher diagnostics. Stop with Ctrl+C and restart to change the featured map.
+For unattended launch, run `.\bittitan_accounts.exe server`. Optional `--featured` selections are `olympus`, `eden`, `downtown`, `basin` and `fissure`. Add `--headed --log --trace` for launcher diagnostics. Stop with Ctrl+C and restart to change the featured map.
 
 The public endpoint is **bit-titans.squadserver.net:38121**. Forward **TCP 38121** to this PC and allow incoming connections to the extracted **bittitan_accounts.exe** on that port. Restrict incoming addresses to your players where practical. DC keeps TCP 38120. The native bittitan_host.exe listens only on loopback and starts automatically. Leave the Discord browser callback on local port 51234. Bit Titans uses its own public Discord app (`1583534967881736416`) with redirect `http://127.0.0.1:51234/callback`. Both games share local callback port 51234, so finish one sign-in before starting another on the same PC.
 
-Run `.\bittitan_accounts.exe domination-status 0.22.0` and `.\bittitan_accounts.exe featured-status 0.22.0` from the client directory to check the version, connection and occupancy. The featured response also includes the selected map. Choose **Multiplayer → Domination** or **Olympus 24/7** in the game. Roam is offline. Play vs AI and LAN are unavailable in 0.22.0.
+Run `.\bittitan_accounts.exe domination-status 0.22.0` from the client directory. Use `featured-status` only for an explicitly enabled second room. The Play menu offers Domination online and Olympus Assault locally.
 
 ## Competitive accounts
 
 One Go process runs the account service, matchmaking and gateway. The account
-service owns a private SQLite database shared by the two rooms. A pilot can
+service owns a private SQLite database shared by enabled rooms. A pilot can
 sign in, view a profile and edit classes even when neither room is accepting
 players. A failed room restarts independently and loses its tickets, live
-matches and resume grants. Restarting the gateway stops both rooms.
+matches and resume grants. Restarting the gateway stops all enabled rooms.
 
 Online play requires Discord. A returning player recovers their pilot.
 New players confirm a pilot name after verification. Names use 3–16 ASCII
@@ -76,6 +77,18 @@ pipes with simulated Discord responses.
 
 ## Linux dedicated build
 
+Each successful [main build](../../.github/workflows/bittitan-main.yml) pairs a
+Windows ZIP with `ghcr.io/neotions/bittitan:sha-<full-commit>`. The image
+contains both the gateway and native host. Use the digest from the verified
+`bittitan-build.json` for an exact pull, for example
+`docker pull ghcr.io/neotions/bittitan@sha256:<digest>`. Provide writable
+storage at `/data` for UID 10001. Keep the private identity and existing saves
+on that volume. The image contains no production identity.
+
+Neither [Windows promotion](ITCH.md#publish-the-windows-client) nor a registry
+push deploys to K3s. The current deployment uses local images with
+`imagePullPolicy: Never`. Check server compatibility separately before promotion.
+
 Build the `bittitan_host` target with `BIRCH_DEDICATED_SERVER=ON`. Keep
 `bittitan_accounts` and `bittitan_host` in the same directory. Run commands
 from that directory as the account that owns the server data.
@@ -86,14 +99,12 @@ For an existing server, restore its matching settings and private data before
 starting it. The default private directory is `~/.config/Birch/BitTitan/Server`
 or `$XDG_CONFIG_HOME/Birch/BitTitan/Server` when set.
 
-Start with `./bittitan_accounts server --featured olympus`. The account
+Start with `./bittitan_accounts server`. The account
 service launches the native hosts over private pipes. Clients need the matching
 version and public JSON. Keep the private directory out of client bundles.
 
 For production see the [0.22.0 operator walkthrough](../../replicas/bit-titan/RELEASE_0_22.md).
-Use `gateway-status --local` for gateway readiness. Check each room
-separately with `domination-status 0.22.0 --local` and
-`featured-status 0.22.0 --local`. Append `--config PATH` to each command
+Use `gateway-status --local` for gateway readiness. Check `domination-status 0.22.0 --local`. Only check `featured-status 0.22.0 --local` when configured. Append `--config PATH` to each command
 if the public configuration is outside the executable directory.
 
 ## Airspace checks

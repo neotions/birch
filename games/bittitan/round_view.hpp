@@ -18,7 +18,8 @@ inline constexpr std::array mapViews{
     // The queue uses a day view for Downtown. Loading and results
     // keep the original artwork via the first matching name.
     MapView{"Downtown", "Downtown", "map-downtown-day.png"},
-    MapView{"Roam", "Roam", "map-roam.png"}};
+    MapView{"Roam", "Roam", "map-roam.png"},
+    MapView{"Uplink", "Uplink - Cordillera Azul - Peru", "map-uplink.png"}};
 static_assert(mapViews.size() <= birch::Renderer::backdropSlots);
 
 inline unsigned map_image(std::string_view name, std::optional<HarborTime> time = {}) {

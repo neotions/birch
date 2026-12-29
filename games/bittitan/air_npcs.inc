@@ -142,28 +142,37 @@ void spawn_drone(Drone &d, birch::EntityRegistry &entities) {
 
 #include "domination_air.inc"
 
+static Vec3 assault_patrol(const assault::MatchState &front, const Drone &d, int tick) {
+    const float angle = tick * .006F + d.slot * 2.4F;
+    const float radius = d.locust() ? 21.F : d.harpoon() ? 36.F : 54.F;
+    const float height = d.locust() ? 16.F : d.harpoon() ? 54.F : 100.F + d.flight() * 6.F;
+    return front.goal(front.stage) +
+           Vec3{radius * std::cos(angle), height, radius * std::sin(angle)};
+}
+
 void Game::populate_drones() {
     hunts_ = {};
-    const bool dom = domination();
+    const bool dom = domination() || assault_;
     const int count = dom ? Drone::downtownCount : Drone::capacity;
     drones_.resize(count);
     for (int slot = 0; slot < count; ++slot) {
         auto &d = drones_[slot];
         d.assign(slot, dom);
-        d.home = d.locust()    ? locust_route(slot, 0, false, *arena_)
+        d.home = assault_      ? assault_patrol(*assault_, d, 0)
+                 : d.locust()    ? locust_route(slot, 0, false, *arena_)
                  : d.harpoon() ? harpoon_route(d, 0, match_)
                  : dom         ? launch_pad(d, 0)
                                : hornet_route(slot, 0, arena_->roam());
         // Check from open sky so a new city building cannot enclose a spawn.
         const auto clear = [&](Vec3 home) {
-            const Vec3 sky{home.x, arena_->fissure() ? 440.F : flight::gunshipEntry, home.z};
+            const Vec3 sky{home.x, assault_ ? 1600.F : arena_->fissure() ? 440.F : flight::gunshipEntry, home.z};
             if (const auto hit = arena_->physics().sweep_sphere(sky, home, d.radius()))
                 home.y = std::lerp(sky.y, home.y, hit->fraction) + .25F;
             return home;
         };
         d.home = clear(d.home);
         const float baseCap =
-            arena_->fissure() ? (d.locust() ? 160.F : fissure::fighterCeiling) : d.ceiling();
+            assault_ ? 1600.F : arena_->fissure() ? (d.locust() ? 160.F : fissure::fighterCeiling) : d.ceiling();
         const float maxHeight =
             d.locust() && arena_->mountain()
                 ? std::max(baseCap, arena_->ground(d.home.x, d.home.z) + 45.F)
@@ -198,7 +207,7 @@ void Game::drone_hit(Drone &d, float amount, birch::EntityHandle source, int act
         !entities_.applyHit(source, d.id, birch::Attribute::health, -amount))
         return;
     d.health = *entities_.attribute(d.id, birch::Attribute::health);
-    if (!domination() || (actor && actor == player_.actor)) {
+    if (d.team < 0 || (actor && actor == player_.actor)) {
         player_.hits.confirm(tick_, HitKind::normal, amount);
         sounds_.hit = true;
     }
@@ -214,7 +223,7 @@ void Game::drone_hit(Drone &d, float amount, birch::EntityHandle source, int act
     }
     if (d.health > 0)
         return;
-    if (!domination()) {
+    if (d.team < 0) {
         award(d.locust() ? 1 : 5, AwardSource::drone);
         ++kills_;
     } else if (actor > 0 && actor <= DominationMatch::parkedLast) {
@@ -252,7 +261,7 @@ void Game::steer_harpoon(Drone &d) {
         float best = 150.F * 150.F;
         for (const auto &[id, member] : squad_) {
             if (id >= parkedBase ||
-                (domination() && (id > DominationMatch::seats || d.friendly(int(id)))))
+                (d.team >= 0 && (id > DominationMatch::seats || d.friendly(int(id)))))
                 continue;
             const auto delta = center(member.player) - d.position;
             const float distance = lengthSquared(delta);
@@ -291,7 +300,8 @@ void Game::steer_harpoon(Drone &d) {
             return;
         }
     }
-    const auto goal = harpoon_route(d, (domination() ? match_.elapsed : tick_) + 30, match_);
+    const auto goal = assault_ ? assault_patrol(*assault_, d, tick_ + 30)
+                               : harpoon_route(d, (domination() ? match_.elapsed : tick_) + 30, match_);
     const auto travel = goal - d.position;
     d.steering = normalized(travel) * std::min(14.F, length(travel) * 3.F);
 }
@@ -299,8 +309,8 @@ void Game::steer_harpoon(Drone &d) {
 void Game::update_locusts() {
     constexpr int duration = 3 * 60, warning = 60, interval = 18, shots = 4;
     constexpr float range = 42.F, pulseSpeed = 80.F;
-    const int first = domination() ? Drone::matchScouts : Drone::neutralScouts;
-    const int size = domination() ? Drone::scoutsPerSide : Drone::swarmSize;
+    const int first = (domination() || assault_) ? Drone::matchScouts : Drone::neutralScouts;
+    const int size = (domination() || assault_) ? Drone::scoutsPerSide : Drone::swarmSize;
     for (auto &[id, member] : squad_)
         member.player.markedTicks = 0;
 
@@ -389,7 +399,7 @@ void Game::update_locusts() {
 
 void Game::update_drones() {
     const auto &physics = arena_->physics();
-    const bool dom = domination();
+    const bool dom = domination() || assault_;
     const int patrolTick = dom ? match_.elapsed : tick_;
     // A single pressure plate can be claimed by any living ground player.
     // Resolve before scanning, so slot order cannot affect who gets covered.
@@ -503,7 +513,8 @@ void Game::update_drones() {
                     goal = hunt.center + Vec3{9.F * std::cos(angle), d.slot % 2 ? 12.F : 9.F,
                                               9.F * std::sin(angle)};
                 } else
-                    goal = locust_route(d.slot, patrolTick + 14, d.scatterTicks > 0, *arena_);
+                    goal = assault_ ? assault_patrol(*assault_, d, tick_ + 14)
+                                    : locust_route(d.slot, patrolTick + 14, d.scatterTicks > 0, *arena_);
                 // Match nearby flockmates. On a hit, split away from the
                 // impact, then fade the turn out and rejoin the moving flock.
                 Vec3 center{}, flow{}, separation{};
@@ -549,7 +560,7 @@ void Game::update_drones() {
         d.velocity = lerp(d.velocity, d.steering, d.hornet() ? .077F : .17F);
         auto next = d.position + d.velocity * stepSeconds;
         const float baseCap =
-            arena_->fissure() ? (d.locust() ? 160.F : fissure::fighterCeiling) : d.ceiling();
+            assault_ ? 1600.F : arena_->fissure() ? (d.locust() ? 160.F : fissure::fighterCeiling) : d.ceiling();
         const float maxHeight = d.locust() && arena_->mountain()
                                     ? std::max(baseCap, arena_->ground(next.x, next.z) + 45.F)
                                     : baseCap;

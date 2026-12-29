@@ -435,9 +435,10 @@ fingerprint. Keep the private key on the server.
 **Finish the Bit Titans packages after setup.** Export the fresh public
 settings while general access is closed. Compare the values in both the
 client and dedicated server archives with the production export and record
-their SHA-256 checksums. The [Windows workflow](../.github/workflows/bittitan-windows.yml)
-can reuse an earlier client's settings. Supply the new production settings
-explicitly and reject the previous or test fingerprint. Validate from an
+their SHA-256 checksums. The [main workflow](../.github/workflows/bittitan-main.yml)
+requires the production export and independently verified fingerprint.
+[Windows promotion](../games/bittitan/ITCH.md#publish-the-windows-client)
+rejects a tested package if those settings have since changed. Validate from an
 outside network under controlled access before general availability.
 
 | Walkthrough step | Evidence to show |

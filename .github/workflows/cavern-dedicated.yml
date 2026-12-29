@@ -52,12 +52,7 @@ jobs:
             cavern_campaign_network_tests
       - name: Verify the matching Bit Titans Linux host and gateway
         if: matrix.kind == 'release'
-        run: |
-          cmake --build build/linux-dedicated --parallel 4 --target bittitan_host
-          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -f replicas/bit-titan/Dockerfile -t bittitan:0.22.0 build/linux-dedicated
-          export BITTITAN_TEST_NATIVE_HOST="$PWD/build/linux-dedicated/bittitan_host"
-          (cd services/dcaccounts && go test -mod=vendor -tags bittitan -count=1 '-ldflags=-X main.gameVersion=0.22.0' ./...)
+        run: bash scripts/check-bittitan-linux.sh
       - name: Run TCP transport and campaign tests
         run: ctest --test-dir build/linux-dedicated --output-on-failure
       - name: Stage and smoke-test the extracted Linux bundle

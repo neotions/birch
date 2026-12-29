@@ -18,12 +18,12 @@ namespace bittitan {
 using namespace birch::net;
 namespace {
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x425473;
+constexpr unsigned partySize = 5, dominationProtocol = 0x425478;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned simulationDivisor = 2;
 constexpr unsigned maxUnits = 38, maxShots = 32, maxTracers = 32, maxBursts = 24;
-constexpr unsigned protocol = 0x42546d;
-constexpr unsigned namedSquadProtocol = 0x42546e;
+constexpr unsigned protocol = 0x425479;
+constexpr unsigned namedSquadProtocol = 0x42547a;
 
 // Fill the public block with whole drone records, then continue in the owner
 // block. Both arrive in the same snapshot. Never drop a drone or truncate its ID.
@@ -47,6 +47,10 @@ static_assert(96 + (partySize * 2 - 1) * (4 + maxPoseBytes + 4 + maxName) + 32 *
 // needs its age, kind, seed and 1/32 m point, independent of the original actor.
 constexpr unsigned bearingBytes = 16 * std::tuple_size_v<decltype(Player::incoming)>;
 constexpr unsigned fieldBytes = 14;
+constexpr unsigned squadAwards = 3;
+// Two totals, one absolute tick, then tick deltas, chain counters and packed payouts.
+constexpr unsigned matchAwardBytes =
+    8 + 4 + (std::tuple_size_v<AwardHistory> - 1) + 6 * std::tuple_size_v<AwardHistory>;
 constexpr unsigned ownerWords = 91 + 2 + 8 + 1 + 3; // Includes the private spawn and compact pad.
 constexpr unsigned privateBudget = ownerWords * 4 + maxPoseBytes + maxName + bearingBytes +
                                    24 * maxShots + 36 * maxTracers + 24 * maxBursts +
@@ -58,8 +62,9 @@ struct SnapshotLimits {
 };
 constexpr SnapshotLimits snapshot_limits(unsigned fields, unsigned overflow = 0, bool match = false) {
     constexpr unsigned fixed = privateBudget - 24 * maxShots - 36 * maxTracers - 24 * maxBursts;
-    // The match reward history uses 32 bytes, versus 24 in legacy co-op.
-    const unsigned reserved = fixed + (match ? 8 + 13 * fields : fieldBytes * fields) + overflow;
+    const unsigned extra = matchAwardBytes - 8 * squadAwards;
+    const unsigned reserved =
+        fixed + (match ? extra + 13 * fields : fieldBytes * fields) + overflow;
     const unsigned room = reserved < payloadLimit ? payloadLimit - reserved : 0;
     const auto shots = std::min(maxShots, room / 24);
     const auto fx = room - shots * 24;
@@ -96,7 +101,7 @@ struct Writer {
         byte(n);
         byte(n >> 8);
     }
-    void awards(const std::array<Award, 3> &recent, bool career) {
+    void awards(const AwardHistory &recent, bool career) {
         // Transmit the totals once. Consecutive payouts on this card are at
         // most one window apart, leaving room for a full counter on every row.
         static_assert(Award::windowTicks <= 255);
@@ -665,6 +670,8 @@ namespace {
 Arena::Layout host_layout(Match::Map map) {
     using Layout = Arena::Layout;
     switch (map) {
+    case Match::Map::uplink:
+        return Layout::uplinkHost;
     case Match::Map::olympus:
         return Layout::olympusHost;
     case Match::Map::heavenfall:
@@ -712,6 +719,8 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
               observe(event, it == game_.squad_.end() ? nullptr : &it->second,
                       user == sessions_.end() ? 0 : user->second.receivedSequence);
           }) {
+    if (arena_.uplink() && (dedicated || featured || address != "127.0.0.1"))
+        throw std::invalid_argument("Uplink is a solo match");
     if (!server_.listen(port, address))
         throw std::runtime_error("Cannot bind host. Check local IPv4 and port.");
     if (!dedicated) {
@@ -723,7 +732,7 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
     if (domination) {
         game_.match_.featured = featured;
         game_.domArenas_[size_t(startMap)] = &arena_;
-        if (!featured && !arena_.heavenfall()) {
+        if (!featured && !arena_.heavenfall() && !arena_.uplink()) {
             for (auto map : Match::rotation) {
                 if (map == startMap)
                     continue;
@@ -734,10 +743,12 @@ BasinHost::BasinHost(std::string_view address, std::uint16_t port, bool dedicate
         }
         lobby_.room = downtownVisit;
         lobby_.minPlayers = 1;
-        lobby_.capacity = Match::capacity(startMap);
+        lobby_.capacity = arena_.uplink() ? 1 : Match::capacity(startMap);
         lobby_.joinInProgress = true;
         game_.match_.online = dedicated;
         game_.start_match();
+        if (arena_.uplink() && time != HarborTime::cycle)
+            game_.harborTime = time;
     } else
         game_.populate_basin();
 }
@@ -1071,7 +1082,8 @@ void BasinHost::pump() {
                 }
                 if (sessions_.empty() && lobby_.start) {
                     lobby_.start.reset();
-                    if (game_.match_.online && !game_.match_.featured && !game_.match_.station())
+                    if (game_.match_.online && !game_.match_.featured && !game_.match_.station() &&
+                        !game_.match_.mini_deathmatch())
                         game_.set_arena(*game_.domArenas_[size_t(opening_map(true, {}))]);
                     game_.start_match();
                 }
@@ -1305,7 +1317,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
     if (score)
         own.awards(score->awards, session.pilot.account != 0);
     else
-        for (const auto &a : p.awards) {
+        for (const auto &a : std::span(p.awards).first<squadAwards>()) {
             own.word(a.points);
             own.word(a.tick);
         }
@@ -1462,7 +1474,9 @@ bool BasinClient::poll() {
             throw std::runtime_error("Connection to the match closed.");
         throw std::runtime_error("Connection lost. Check the host and invite.");
     }
-    if (std::chrono::steady_clock::now() - last_ > std::chrono::seconds(6))
+    // Pausing Uplink also stops its in-process host. Keep the initial join deadline.
+    if ((!received_ || !view.mission().uplink()) &&
+        std::chrono::steady_clock::now() - last_ > std::chrono::seconds(6))
         throw std::runtime_error("Connection timed out. No host updates for 6 seconds.");
     // The final owner history carries the current deployment and its unexpired
     // confirmations. Intermediate snapshots may describe an older deployment.
@@ -1820,7 +1834,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
     Reader::require(std::ranges::is_sorted(p.incoming, std::greater<>{}, &DamageBearing::tick));
     for (size_t i = 0; i < p.hits.ticks.size(); ++i) {
         p.hits.ticks[i] = static_cast<int>(own.word(view.tick_));
-        p.hits.kinds[i] = static_cast<HitKind>(own.word(static_cast<unsigned>(HitKind::titanCritical)));
+        p.hits.kinds[i] = static_cast<HitKind>(own.word(static_cast<unsigned>(HitKind::headshot)));
     }
     Reader::require(std::ranges::is_sorted(p.hits.ticks, std::greater<>{}));
     p.hook.cooldown = own.word(Hook::capacity);
@@ -1833,7 +1847,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         own.awards(p, view.tick_);
     } else {
         // Legacy co-op only carries the three individual point values and ticks.
-        std::array<Award, 3> events{};
+        std::array<Award, squadAwards> events{};
         for (auto &a : events) {
             a.points = own.word(5 * (partySize - 1));
             a.tick = own.word(view.tick_);
@@ -1939,6 +1953,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
 #include "transport_checks.inc"
 #include "fissure_checks.inc"
 #include "heavenfall_checks.inc"
+#include "uplink_checks.inc"
 #include "snapshot_checks.inc"
 } // namespace bittitan
 #endif

@@ -30,7 +30,7 @@ class Controls {
     void key(Key code, bool down, Game &game, Sound &sound);
     void trigger(bool down);
     Input pending_input() const;
-    Input network_input(const Game &game);
+    Input match_input(const Game &game);
     Input combat_input(const Game &game);
     Input consume(bool gunship = false);
 

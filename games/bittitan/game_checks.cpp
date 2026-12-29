@@ -1403,14 +1403,14 @@ bool run_game_checks() {
         require(approx(pilot_weapon_damage(compact.id, compact.damage, meters), damage),
                 "XM64 Compact damage bands");
     const auto &buckshot = pilot_gun(model2097Slot).shot;
-    for (const auto [meters, damage] : {std::pair{8.F, 108.F},
-                                        {8.01F, 84.F},
-                                        {15.F, 84.F},
-                                        {15.01F, 60.F},
-                                        {22.F, 60.F},
-                                        {22.01F, 36.F},
-                                        {35.F, 36.F},
-                                        {35.01F, 0.F}})
+    for (const auto [meters, damage] : {std::pair{15.F, 180.F},
+                                        {15.01F, 135.F},
+                                        {25.F, 135.F},
+                                        {25.01F, 90.F},
+                                        {35.F, 90.F},
+                                        {35.01F, 45.F},
+                                        {50.F, 45.F},
+                                        {50.01F, 0.F}})
         require(approx(pilot_weapon_damage(buckshot.id, buckshot.damage, meters), damage),
                 "Model 2097 damage bands");
     const auto &burstRail = pilot_gun(f303bSlot).shot;
@@ -1576,12 +1576,14 @@ bool run_game_checks() {
         if (!kit.valid())
             continue;
         ++validKits;
-        const bool sticky = code >= 2880;
-        require(kit.packed() == code && int(kit.hero) == (sticky ? (code - 2880) / 160 : code / 480) &&
+        const int legacy = code % 3840;
+        const bool sticky = legacy >= 2880;
+        require(kit.packed() == code && kit.sidearm == (code >= 3840 ? magnumSlot : pistolSlot) &&
+                    int(kit.hero) == (sticky ? (legacy - 2880) / 160 : legacy / 480) &&
                     kit.ordnance == (sticky ? Loadout::stickySlot : code % 480 / 160),
                 "pilot loadout encoding");
     }
-    require(validKits == 960, "hero loadout count");
+    require(validKits == 1920, "hero loadout count");
     std::cout << "PASS 30 Side Winder rockets at 6 per second and all pilot loadouts\n";
     range.deploy(Chassis::pilot);
     range.step({.weapon = heavyARSlot});
@@ -1628,7 +1630,7 @@ bool run_game_checks() {
         range.step({.fire = t % 2 == 0});
         require(range.sounds().primary == (t % 48 == 0), "Model 2097 pump lockout");
         if (range.sounds().primary)
-            require(range.tracers().size() == scatterPellets && range.player().ammo == 5 - t / 48,
+            require(range.tracers().size() == 18 && range.player().ammo == 5 - t / 48,
                     "Model 2097 pellet count or shell consumption");
     }
     require(!range.player().ammo && range.player().reloadTicks == 144, "Model 2097 empty reload");
@@ -1669,10 +1671,10 @@ bool run_game_checks() {
     require(totalRailShots == 30 && !range.player().ammo && range.player().reloadTicks == 84,
             "F-303B 30-round magazine or auto-reload");
     std::cout << "PASS F-303B 3-round burst railgun (900 RPM burst, 30 rounds, 84-tick reload)\n";
-    std::cout << "PASS Model 2097 48-tick pump, 6 shells and 12 pellets per shot\n";
+    std::cout << "PASS Model 2097 48-tick pump, 6 shells and 18 pellets per shot\n";
 
     // Semi-auto trigger checks: Pistol (no trigger-finger limit), Rail DMR (buffered), Sniper.
-    for (int slot : {pistolSlot, 4, 2, model2097Slot}) {
+    for (int slot : {pistolSlot, magnumSlot, 4, 2, model2097Slot}) {
         range.deploy(Chassis::pilot);
         range.step({.weapon = slot});
         for (int t = 0; t < pilot_gun(slot).equip + 2; ++t)
@@ -1682,6 +1684,32 @@ bool run_game_checks() {
             range.step({.fire = true});
         require(range.player().ammo == mag - 1, "semi-auto holds fire to one shot per pull");
     }
+    const auto &magnum = pilot_gun(magnumSlot);
+    require(magnum.shot.id == WeaponId::magnum && weapon_name(magnum.shot.id) == magnum.shot.name &&
+                !PilotClass{magnumSlot, 5}.valid() && !PilotClass{0, magnumSlot}.valid(),
+            "M6 is a sidearm only");
+    for (auto [distance, damage] :
+         {std::pair{24.F, 55.F}, {24.1F, 38.F}, {60.F, 38.F}, {60.1F, 25.F}})
+        require(approx(pilot_weapon_damage(magnum.shot.id, magnum.shot.damage, distance), damage),
+                "M6 damage bands");
+    range.deploy(Chassis::pilot);
+    range.step({.weapon = magnumSlot});
+    while (range.player().equipTicks)
+        range.step({});
+    for (int t = 0; t <= 110; ++t) {
+        range.step({.fire = t == 0 || t % 22 == 16 || t % 22 == 18});
+        require(range.sounds().primary == (t % 22 == 0), "M6 trigger buffer or cycle timing");
+        if (t == 0)
+            require(!range.player().aimDrift && range.player().aimKick > .075F &&
+                        range.tracers().front().drop > 0 && !range.tracers().front().long_trail(),
+                    "M6 vertical kick and ballistic tracer");
+        if (t == 21)
+            require(range.player().aimKick < .001F, "M6 recovery before next round");
+    }
+    require(!range.player().ammo && range.player().reloadTicks == 102, "empty M6 cylinder");
+    for (int t = 0; t < 102; ++t)
+        range.step({});
+    require(range.player().ammo == 6, "M6 reload");
     // Pistol trigger-finger: rapid click/release fires every pull with no artificial cap.
     range.deploy(Chassis::pilot);
     range.step({.weapon = pistolSlot});

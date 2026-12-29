@@ -1,5 +1,6 @@
 #include "arena.hpp"
 #include "game.hpp"
+#include "assault.hpp"
 #include "gauntlet.hpp"
 #include "olympus_materials.hpp"
 #include "olympus_depot.hpp"
@@ -791,12 +792,16 @@ void Arena::build_mountain(bool render) {
     push_mountain_section(yard.mesh, sections_, start);
 }
 
+namespace { void tank_section(Yard& y,Vec3 p,float b,float t,float h,Color c){course(y,p,b,t,h,c);} }
+#include "assault_map.inc"
+
 Arena::Arena(Layout layout)
     : layout_(layout), range_(layout == Layout::range),
       basin_(layout != Layout::title && layout != Layout::fixture && layout != Layout::training &&
              layout != Layout::range && layout != Layout::olympus && layout != Layout::superflat),
       navigation_(std::make_unique<Navigation>()) {
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
+    if (assault()) { build_assault(); return; }
     if (superflat()) {
         // One continuous collider avoids seams. Subtle tile variation gives
         // the pilot a sense of speed without adding obstacles to the plane.
@@ -841,6 +846,10 @@ Arena::Arena(Layout layout)
         return;
     }
     if (basin_) {
+        if (uplink()) {
+            build_uplink(layout == Layout::uplink);
+            return;
+        }
         if (heavenfall()) {
             build_heavenfall(layout == Layout::heavenfall);
             return;

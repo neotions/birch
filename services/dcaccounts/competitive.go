@@ -38,14 +38,14 @@ func runCompetitive(parent context.Context, listener net.Listener, path string, 
 	users := accounts.New(store, rooms.NameInUse)
 	h := accountHost{config: cfg, party: p, users: users, rooms: rooms}
 	cfg.awards = users
-	if cfg.featuredMap == "" {
-		cfg.featuredMap = "olympus"
+	modes := []string{"--domination"}
+	if cfg.featuredMap != "" {
+		modes = append(modes, "--featured")
 	}
-
-	fmt.Fprintf(output, "%s gateway ready on TCP %d. Discord required. Starting Domination and %s.\n", gameTitle, p.address.Port(), cfg.featuredMap)
+	fmt.Fprintf(output, "%s gateway ready on TCP %d. Discord required. Starting %v.\n", gameTitle, p.address.Port(), modes)
 	var workers sync.WaitGroup
 	failed := make(chan error, 2)
-	for which, mode := range []string{"--domination", "--featured"} {
+	for which, mode := range modes {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()

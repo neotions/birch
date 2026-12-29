@@ -29,13 +29,13 @@ void Game::settle_disable(const Player &victim, bool occupied) {
         return;
     for (auto &[id, slot] : squad_)
         if (slot.entity == victim.disabledBy) {
-            if (domination()) {
+            if (team_match()) {
                 grant_points(int(id), victim.actor, 10, victim.disablingWeapon);
                 if (occupied)
                     grant_points(int(id), victim.actor, 5, victim.disablingWeapon);
             }
             exchange(slot);
-            if (!domination())
+            if (!team_match())
                 award(occupied ? 15 : 10, AwardSource::titan);
             credit_titan(Player::killCharge + (occupied ? Player::pilotCharge : 0));
             exchange(slot);
@@ -46,7 +46,7 @@ void Game::settle_disable(const Player &victim, bool occupied) {
 void Game::credit_titan(int charge) {
     auto &p = player_;
     if (firing_range() || p.critical || p.armor <= 0 || frame(p.chassis).coreName.empty() ||
-        (domination() && p.actor > DominationMatch::seats && !p.dome))
+        (team_match() && p.actor > DominationMatch::seats && !p.dome))
         return;
     if (p.escalated) {
         if (charge >= Player::killCharge && p.orionKills < INT_MAX)
@@ -107,6 +107,8 @@ void Game::tick_abilities(Player &p) {
 std::array<float, 4> Game::strike_bounds() const {
     if (!open_airspace())
         return {-22.9F, 22.9F, -30.5F, 27.9F};
+    if (assault_)
+        return {-85.F, 425.F, -1255.F, 1005.F};
     if (arena_->olympus())
         return {-30.F, 240.F, -212.F, 440.F};
     if (arena_->fissure())
@@ -128,7 +130,9 @@ std::optional<Vec3> Game::strike_site(float x,float z,const Player* caller) cons
     if (arena_->eden() && source.chassis == Chassis::heavy && eden::garden(source.feet) &&
         eden::radial({x, 0, z}) < 1.F)
         return Vec3{x, .08F, z};
-    const float sky = arena_->olympus() ? 1350.F : 550.F;
+    if (assault_ && !arena_->inside({x, 0, z}, 0))
+        return {};
+    const float sky = arena_->olympus() || assault_ ? 1350.F : 550.F;
     const auto hit = arena_->physics().raycast({x, sky, z}, {0, -sky - 50.F, 0});
     if (!hit || hit->normal.y < .5F || (arena_->fissure() && hit->position.y < 2.5F))
         return {};
@@ -193,7 +197,7 @@ void Game::core_input(const Input &in) {
                 return;
             add_field(FieldKind::emp, p.flight.position);
             for (auto &c : convoys_)
-                if (c.mule.active() && (!domination() || DominationMatch::team(p.actor) != c.mule.team) &&
+                if (c.mule.active() && (!team_match() || DominationMatch::team(p.actor) != c.mule.team) &&
                     lengthSquared(c.mule.position - p.flight.position) <= 200.F * 200.F)
                     c.mule.stall = 300;
             for (auto &t : transports_)
@@ -356,7 +360,7 @@ void Game::emp_impact(Vec3 point, const Weapon &weapon, birch::EntityHandle dire
         if (drone.health > 0 && inside(drone.id, drone.position, 0.F))
             damage(drone, drone.health);
     for (auto &c : convoys_)
-        if (c.mule.active() && (!domination() || DominationMatch::team(player_.actor) != c.mule.team) &&
+        if (c.mule.active() && (!team_match() || DominationMatch::team(player_.actor) != c.mule.team) &&
             inside(c.mule.id, c.mule.position, 0.F))
             c.mule.stall = 300;
     for (auto &ship : transports_)
@@ -415,7 +419,7 @@ bool Game::intercept_vortex(Vec3 from, Vec3 to, birch::EntityHandle shooter, flo
     float bestFraction = 2.F;
     Vec3 bestPoint{};
     const Player *shooterPlayer = nullptr;
-    if (domination() && shooter.generation) {
+    if (team_match() && shooter.generation) {
         for (const auto &[actor, slot] : squad_)
             if (slot.entity == shooter) {
                 shooterPlayer = &slot.player;

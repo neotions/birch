@@ -173,6 +173,23 @@ def rail_dmr(directory):
 
 def pilot_shots(directory):
     rail_dmr(directory)
+    # M6: a short pressure crack over a low thump, followed by the two
+    # contacts of the cylinder turning and locking at tick 13 of 22.
+    for suffix, pitch in (("", 69.), ("-2", 73.), ("-3", 66.)):
+        c = Clip("magnum" + suffix, .46)
+        c.layer(0, .010, 3.4, noise=.89, attack=.00015)
+        c.layer(.002, .013, 1.2, 410, 2200, attack=.0003)
+        c.layer(.003, .060, 1.8, pitch, 184, attack=.0005)
+        c.layer(.005, .042, 1.06, pitch * 2.1, 340)
+        c.layer(.006, .039, 4.2, noise=.15)
+        c.layer(.013, .038, .37, pitch * 5.6, 490)
+        c.layer(.029, .083, 2.4, noise=.064, attack=.008)
+        c.layer(.067, .045, 1.18, noise=.21, attack=.004)
+        mechanism(c, .145, .36)
+        mechanism(c, 13 / 60, .64)
+        c.layer(.219, .021, .19, pitch * 16, 120)
+        c.save(directory)
+
     # Short, bright attacks survive the mixer's ~3 ms voice fade-in. Keep the
     # low punch separate from the much longer, scattered outdoor reflections.
     for name, hz, body, air, edge, return_at in [
@@ -364,6 +381,42 @@ def pilot_shots(directory):
             c.layer(.040, .022, .45, 880, 430)
             c.layer(.061, .029, .32, 659, 44)
         c.save(directory)
+
+    headshot(directory)
+
+
+def headshot(directory):
+    c = Clip("pilot-headshot", .165)
+
+    # A single pressure front and its recoil, with no sustained oscillator.
+    def impact(at, width, strength):
+        center = round(at * RATE)
+        radius = math.ceil(4 * width * RATE)
+        for i in range(max(0, center - radius), min(len(c.frames), center + radius)):
+            x = (i - center) / (width * RATE)
+            c.frames[i] += strength * (1 - x * x) * math.exp(-.5 * x * x)
+
+    impact(.0006, .00014, 1.7)
+    impact(.003, .00061, -1.18)
+    impact(.009, .00225, 1.65)
+    impact(.032, .0029, -1.32)
+    impact(.048, .0018, .94)
+    c.layer(0, .0042, 2.25, noise=.88, attack=.00008)
+    c.layer(.001, .016, 2.6, noise=.19, attack=.0004)
+    c.layer(.007, .031, 3.4, noise=.046, attack=.001)
+    c.layer(.029, .018, 2.35, noise=.31, attack=.00018)
+    c.layer(.042, .027, 2.15, noise=.09, attack=.002)
+
+    # Uneven fractures arrive in two clusters. The last fragments lose their edge.
+    for onset, spread, count, gain in ((.002, .011, 14, 1.), (.028, .052, 26, 1.24)):
+        for _ in range(count):
+            t = c.rng.random() ** 2
+            at = onset + t * spread
+            weight = gain * (1 - .78 * t) * c.rng.uniform(.36, 1.)
+            impact(at, c.rng.uniform(.00006, .00042), c.rng.choice((-1, 1)) * weight)
+            c.layer(at, c.rng.uniform(.0006, .0038), weight * 1.6,
+                    noise=c.rng.uniform(.32, .92), attack=.00006)
+    c.save(directory)
 
 
 def airspace(directory):

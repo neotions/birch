@@ -426,8 +426,11 @@ class PauseMenu {
         return rangePractice && !online && page == Screen::pause && !at_start() &&
                index == row_count() - 3;
     }
+    bool match_menu() const {
+        return (online && downtown) || soloMatch;
+    }
     bool grenade_row(int index) const {
-        return page == Screen::pause && !at_start() && !(online && downtown) &&
+        return page == Screen::pause && !at_start() && !match_menu() &&
                index == row_count() - 2;
     }
     LoadoutMenu loadout;
@@ -435,7 +438,7 @@ class PauseMenu {
     static constexpr auto vehicles = TitanClass::vehicles;
     int cancelTitan = int(vehicles.size());
     bool quit{}, startTraining{}, startRange{}, online{};
-    bool startOlympus{}, startRoam{}, inStandalone{}, startCampaign{};
+    bool startAssault{}, startOlympus{}, startRoam{}, startMini{}, soloMatch{}, inStandalone{}, startCampaign{};
     DominationMatch::Map featured_map() const {
         for (auto map : startingMaps)
             if (DominationMatch::map_name(map) == featuredServer.map)
@@ -473,8 +476,8 @@ class PauseMenu {
             return cancelTitan + 1;
         if (at_start())
             return static_cast<int>(StartMenu::rows.size());
-        return online ? static_cast<int>(onlineLabels.size()) + 1
-                      : static_cast<int>(solo_rows().size()) + 1;
+        return (online || soloMatch) ? static_cast<int>(onlineLabels.size()) + 1
+                                     : static_cast<int>(solo_rows().size()) + 1;
     }
     void open(Screen screen) {
         pendingExit.reset();
@@ -737,8 +740,9 @@ class PauseMenu {
             }
             if (k == SDL_SCANCODE_ESCAPE || ((click || enter) && focus == count - 1)) {
                 resolveBeforeClasses = false;
-                open(online ? Screen::loadout : Screen::pause);
-                classSlot = online ? draftSlot : presets.selected;
+                const bool inMatch = online || soloMatch || inStandalone;
+                open(inMatch ? Screen::loadout : Screen::pause);
+                classSlot = inMatch ? draftSlot : presets.selected;
                 return;
             }
             if (!(enter || click))
@@ -764,7 +768,7 @@ class PauseMenu {
                 return;
             }
             loadout = {};
-            loadout.titleEdit = !online;
+            loadout.titleEdit = !online && !soloMatch && !inStandalone;
             loadout.tab = loadout.focus = std::max(0, classItem);
             loadout.className = presets.slots[classSlot].name;
             loadout.draft = presets.slots[classSlot].kit;
@@ -852,24 +856,31 @@ class PauseMenu {
         if (practice_row(focus)) {
             cyclePractice = true;
         } else if (grenade_row(focus)) {
-            grenadeSlot = (grenadeSlot + 1) % int(Loadout::ordnanceSlots.size());
-        } else if (online) {
+            if (inStandalone && match.live())
+                edit_loadout(match);
+            else
+                grenadeSlot = (grenadeSlot + 1) % int(Loadout::ordnanceSlots.size());
+        } else if (online || soloMatch) {
+            const bool inMatch = match_menu();
             if (focus == 0)
                 open(Screen::play);
             else if (focus == 1)
                 settings(r);
-            else if (focus == 2 && downtown)
+            else if (focus == 2 && inMatch)
                 edit_loadout(match);
             else if (focus == 2)
                 open(Screen::deploy);
-            else if (downtown && focus == 3) {
+            else if (inMatch && focus == 3) {
                 if (!match.live() || !match.roster[match.local].ready)
                     feedback("Choose a loadout before switching teams.");
                 else if (!match.opposite_seat(match.local))
                     feedback("The other team is full.");
-                else
+                else {
                     switchTeam = true;
-            } else if (focus == 3 + int(downtown))
+                    if (soloMatch)
+                        open(Screen::play);
+                }
+            } else if (focus == 3 + int(inMatch))
                 ask_leave();
             else
                 ask_exit(Exit::quit);
@@ -918,11 +929,16 @@ class PauseMenu {
                 open(Screen::queue);
                 focus = MapQueue::play;
                 break;
-            case SoloAction::featured:
-                join_public(true);
+            case SoloAction::assault:
+                startAssault = true;
+                open(Screen::play);
                 break;
             case SoloAction::roam:
                 startRoam = true;
+                open(Screen::play);
+                break;
+            case SoloAction::miniDeathmatch:
+                startMini = true;
                 open(Screen::play);
                 break;
             case SoloAction::range:

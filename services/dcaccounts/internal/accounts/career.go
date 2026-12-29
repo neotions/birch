@@ -51,8 +51,8 @@ func (c *Career) Award(gun, kind int, ai bool) error {
 }
 
 func ValidKit(kit int) bool {
-	// Each hero has three original 160-code blocks and one appended sticky block.
-	if kit < 0 || kit >= 6*4*160 {
+	// For each sidearm, each hero has three original 160-code blocks and one appended sticky block.
+	if kit < 0 || kit >= 2*6*4*160 {
 		return false
 	}
 	p, a := (kit%160)/10, kit%10
@@ -80,7 +80,7 @@ func (s *Service) Official(instance, event string) error {
 		}
 		values[i] = n
 	}
-	if values[0] <= 0 || values[1] < 0 || values[2] <= 0 || values[3] < -1 || values[3] >= 15 || values[4] < 0 || values[4] >= len(actionXP) {
+	if values[0] <= 0 || values[1] < 0 || values[2] <= 0 || values[3] < -1 || values[3] >= WeaponCount || values[4] < 0 || values[4] >= len(actionXP) {
 		return errors.New("invalid reward bounds")
 	}
 	return s.store.Record(Reward{

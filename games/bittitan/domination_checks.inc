@@ -368,6 +368,8 @@ void check_pilot_timing(Arena &arena) {
             roundHit.payload = pilot_gun(0).shot;
             roundHit.previous = hit.point;
             sim.impact(roundHit, hit);
+            check(sim.player().hits.kinds.front() == (hit.region ? HitKind::headshot : HitKind::normal),
+                  "infantry hit feedback region");
             check(startHealth - target.player.armor == (hit.region ? 56.25F : 25.F),
                   "AR body or 1.25x headshot damage");
         }
@@ -376,6 +378,26 @@ void check_pilot_timing(Arena &arena) {
     std::cout << "PASS pilot and grunt headshots, body damage and helmet width\n";
 
     // Shoot the same standing pilot from the flat boulevard, with no intervening tick.
+    {
+        sim.restart(Chassis::light);
+        sim.match_ = {};
+        sim.spawn_actor(1, Chassis::light, {-35, .12F, laneZ});
+        sim.spawn_actor(2, Chassis::medium, {-25, .12F, laneZ});
+        auto &vector = sim.squad_.at(1);
+        const auto &target = sim.squad_.at(2).player;
+        const float before = target.armor;
+        sim.exchange(vector);
+        const auto aim = target.feet + Vec3{0, frame(target.chassis).height * .5F, 0} - sim.camera().eye;
+        sim.player_.yaw = std::atan2(aim.x, -aim.z);
+        sim.player_.pitch = std::atan2(aim.y, std::hypot(aim.x, aim.z));
+        Input blast;
+        blast.ability[0] = true;
+        sim.perform_attacks(blast);
+        sim.exchange(vector);
+        sim.advance_rounds();
+        check(sim.tracers_.size() == 12 && before - target.armor == 600.F,
+              "Vector Shotgun Blast at 10 m");
+    }
     const auto buckshot = [&](float meters, float aimHeight, float offset = 0.F) {
         sim.restart(Chassis::pilot);
         sim.match_ = {};
@@ -393,31 +415,32 @@ void check_pilot_timing(Arena &arena) {
         sim.exchange(shooter);
         sim.advance_rounds();
         check(shooter.player.ammo == 5 && sim.tracers_.size() == scatterPellets &&
-                  shooter.player.hits.damages.front() == 100.F - target.armor,
+                  std::abs(shooter.player.hits.damages.front() - (100.F - target.armor)) < .001F,
               "Model 2097 shell or hit aggregation");
         return target.armor;
     };
-    // Center the whole pellet pattern between the legs and the helmet at 8 m.
+    // Center the whole pellet pattern between the legs and the helmet at 10 m.
     constexpr float chest = 1.08F;
-    for (float meters : {1.F, 3.F, 5.F, 7.F, 8.F}) {
+    for (float meters : {1.F, 3.F, 5.F, 7.F, 8.F, 10.F}) {
         check(buckshot(meters, chest) == 0 && sim.match_.roster[1].kills == 1 &&
                   sim.match_.roster[1].points == 5 &&
                   sim.squad_.at(2).player.killWeapon == WeaponId::model2097,
-              "Model 2097 chest kill or attribution through 8 m");
+              "Model 2097 chest kill or attribution through 10 m");
     }
-    check(buckshot(8.01F, chest) == 16.F && sim.match_.roster[1].kills == 0,
-          "Model 2097 damage just beyond 8 m");
+    check(buckshot(10.01F, chest) == 0 && sim.match_.roster[1].kills == 1,
+          "Model 2097 damage just beyond 10 m");
     check(buckshot(3.F, .35F) > 0, "Model 2097 leg hit was lethal");
     for (float side : {-1.F, 1.F}) {
-        check(buckshot(8.F, chest, side * .14F) == 0, "Model 2097 off-center chest hit");
-        check(buckshot(8.01F, chest, side * .14F) == 16.F, "Model 2097 off-center falloff");
-        const float graze = buckshot(8.F, chest, side * .43F);
+        check(buckshot(10.F, chest, side * .14F) == 0, "Model 2097 off-center chest hit");
+        check(buckshot(10.01F, chest, side * .14F) == 0, "Model 2097 off-center hit beyond 10 m");
+        const float graze = buckshot(10.F, chest, side * .43F);
         check(graze > 0 && graze < 100, "Model 2097 edge of pattern");
-        check(buckshot(8.F, chest, side * .67F) == 91.F, "Model 2097 outer pellet");
-        check(buckshot(8.F, chest, side * .8F) == 100, "Model 2097 miss");
+        const float edge = buckshot(10.F, chest, side * .67F);
+        check(edge > graze && edge < 100.F, "Model 2097 outer pellet");
+        check(buckshot(10.F, chest, side * .8F) == 100, "Model 2097 miss");
     }
     std::cout
-        << "PASS Model 2097 centered and offset chest kills through 8 m, 84 damage at 8.01 m, "
+        << "PASS Model 2097 centered and offset chest kills through 10.01 m, "
            "legs, grazes and misses\n";
 
     sim.restart(Chassis::pilot);

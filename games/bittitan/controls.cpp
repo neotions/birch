@@ -91,9 +91,11 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
         code = SDL_SCANCODE_ESCAPE;
         break;
     case SDL_GAMEPAD_BUTTON_BACK:
-        if (game.domination()) {
+        if (game.team_match()) {
             const auto &seat = game.match().roster[game.match().local];
-            code = seat.can_call() && game.player().armor > 0 ? SDL_SCANCODE_T : SDL_SCANCODE_L;
+            code = !game.match().pilot_only() && seat.can_call() && game.player().armor > 0
+                       ? SDL_SCANCODE_T
+                       : SDL_SCANCODE_L;
         } else
             code = SDL_SCANCODE_TAB;
         break;
@@ -143,13 +145,13 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
         if (!selecting && chassis == Chassis::aircraft)
             return;
-        code = !selecting && chassis == Chassis::pilot && game.domination() ? SDL_SCANCODE_H
+        code = !selecting && chassis == Chassis::pilot && game.team_match() ? SDL_SCANCODE_H
                : gunship ? SDL_SCANCODE_N
                : !selecting && chassis == Chassis::lynx ? SDL_SCANCODE_X
                                                         : SDL_SCANCODE_5;
         break;
     case SDL_GAMEPAD_BUTTON_RIGHT_STICK: {
-        if (game.domination() && !is_aircraft(chassis))
+        if (game.team_match() && !is_aircraft(chassis))
             return;
         const int selected = pending.weapon < 0 ? game.player().selected : pending.weapon;
         code = gunship ? SDL_SCANCODE_Q
@@ -251,7 +253,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         pending.eject = true;
         return;
     }
-    if (game.basin() && !game.domination() && code == SDL_SCANCODE_T && !paused() &&
+    if (game.basin() && !game.team_match() && code == SDL_SCANCODE_T && !paused() &&
         game.player().chassis == Chassis::pilot && game.player().armor > 0) {
         menu.titanPoints = DominationMatch::cost;
         menu.locked = false;
@@ -261,7 +263,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         clear();
         return;
     }
-    if (game.domination() && !paused()) {
+    if (game.team_match() && !paused() && game.phase() == Phase::active) {
         const auto &state = game.match().roster[game.match().local];
         if (code == SDL_SCANCODE_TAB) {
             held_[SDL_SCANCODE_TAB] = true;
@@ -269,7 +271,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         }
         if (code == SDL_SCANCODE_L || code == SDL_SCANCODE_T) {
             if (code == SDL_SCANCODE_T &&
-                (!state.ready || state.owns() || game.player().armor <= 0))
+                (game.match().pilot_only() || !state.ready || state.owns() ||
+                 game.player().armor <= 0))
                 return;
             menu.titanPoints = state.meter;
             menu.cancelTitan = game.match().ground_only() ? 6 : int(TitanClass::vehicles.size());
@@ -299,7 +302,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.skipCam = true;
         return;
     } else if (code == SDL_SCANCODE_TAB) {
-        if (game.gauntlet() || game.mission().olympus() || game.superflat())
+        if (game.assault_state() || game.gauntlet() || game.mission().olympus() || game.superflat())
             return;
         menu.preview = -1;
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
@@ -362,7 +365,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.melee = true;
             break;
         case SDL_SCANCODE_F:
-            pending.interact = game.campaign_shot();
+            pending.interact = game.campaign_shot() || game.assault_state();
             pending.track = game.player().chassis == Chassis::goliath;
             break;
         case SDL_SCANCODE_Q:
@@ -421,12 +424,10 @@ Input Controls::pending_input() const {
     return input;
 }
 
-Input Controls::network_input(const Game &game) {
+Input Controls::match_input(const Game &game) {
     auto intent = combat_input(game);
-    if (!game.domination()) {
-        if (menu.preview < 0)
-            return intent;
-    }
+    if (!game.team_match() && menu.preview < 0)
+        return intent;
     const auto &seat = game.match().roster[game.match().local];
     if (std::exchange(menu.switchTeam, false) && game.domination() && game.match().live())
         return {.switchTeam = true};
@@ -474,7 +475,7 @@ Input Controls::combat_input(const Game &game) {
     if (rangeDown_ && SDL_GetTicks() - *rangeDown_ >= 300)
         range_down(false, SDL_GetTicks(), game);
     auto input = consume(p.chassis == Chassis::goliath);
-    if (!game.domination() && input.grenade)
+    if (!game.team_match() && input.grenade)
         input.grenadeSlot = menu.grenadeSlot;
     // Entering the overhead view with a held trigger must not call a strike.
     // The confirming trigger must also come up before it can fire the primary.

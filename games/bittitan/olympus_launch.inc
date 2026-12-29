@@ -7,9 +7,9 @@ constexpr Color porcelain{.96F, .95F, .86F}, frost{.72F, .81F, .80F}, soot{.07F,
 
 // The four flat faces have space for inspection panels. Shorter courses at
 // the nose and nozzles taper in discrete steps like the cliff behind them.
-void tanker(Port &p) {
+void tanker(Port &p, Vec3 origin = {87, 1019, -65}) {
     auto &y = p.y;
-    constexpr float x = 87, z = -65;
+    const float x = origin.x, hullBase = origin.y, z = origin.z;
     const auto hull = [&](float base, float height, float width, Color c) {
         y.solid(x, base, z, width, height, width * .60F, c);
         y.solid(x, base, z, width * .60F, height, width, c);
@@ -17,37 +17,37 @@ void tanker(Port &p) {
     };
     for (float dx : {-4.F, 4.F})
         for (float dz : {-4.F, 4.F}) {
-            y.solid(x + dx, 1019, z + dz, 6, 1.5F, 6, slate);
-            y.solid(x + dx, 1020.5F, z + dz, 5, 3, 5, ink);
-            y.solid(x + dx, 1023.5F, z + dz, 4, 3, 4, copper);
-            y.art(x + dx, 1018.94F, z + dz, 5, .1F, 5, soot);
+            y.solid(x + dx, hullBase, z + dz, 6, 1.5F, 6, slate);
+            y.solid(x + dx, hullBase + 1.5F, z + dz, 5, 3, 5, ink);
+            y.solid(x + dx, hullBase + 4.5F, z + dz, 4, 3, 4, copper);
+            y.art(x + dx, hullBase - .06F, z + dz, 5, .1F, 5, soot);
         }
-    hull(1026, 4, 16, soot);
-    hull(1030, 4, 18, petrol);
-    hull(1034, 1, 20, orange);
-    hull(1035, 17, 21, ivory);
-    hull(1052, 3, 21.4F, petrol);
-    hull(1055, 1, 20, glass);
-    hull(1056, 29, 21, porcelain);
-    hull(1085, 1, 21.3F, cobalt);
-    hull(1086, 7, 21, orange);
-    hull(1093, 8, 21, ivory);
-    hull(1101, 1, 21, petrol);
-    hull(1102, 4, 20, glass);
-    hull(1106, 3, 20.5F, porcelain);
+    hull(hullBase + 7, 4, 16, soot);
+    hull(hullBase + 11, 4, 18, petrol);
+    hull(hullBase + 15, 1, 20, orange);
+    hull(hullBase + 16, 17, 21, ivory);
+    hull(hullBase + 33, 3, 21.4F, petrol);
+    hull(hullBase + 36, 1, 20, glass);
+    hull(hullBase + 37, 29, 21, porcelain);
+    hull(hullBase + 66, 1, 21.3F, cobalt);
+    hull(hullBase + 67, 7, 21, orange);
+    hull(hullBase + 74, 8, 21, ivory);
+    hull(hullBase + 82, 1, 21, petrol);
+    hull(hullBase + 83, 4, 20, glass);
+    hull(hullBase + 87, 3, 20.5F, porcelain);
     for (int j = 0; j < 7; ++j)
-        hull(1109.F + 3.F * j, 3, 19.F - 2.F * j, j == 3 ? frost : ivory);
-    hull(1130, 1, 6, petrol);
-    hull(1131, 2, 4, orange);
-    y.solid(x, 1133, z, 1.4F, 3, 1.4F, cream);
-    p.lamp(x, 1136.4F, z, orange, .75F, true);
+        hull(hullBase + 90.F + 3.F * j, 3, 19.F - 2.F * j, j == 3 ? frost : ivory);
+    hull(hullBase + 111, 1, 6, petrol);
+    hull(hullBase + 112, 2, 4, orange);
+    y.solid(x, hullBase + 114, z, 1.4F, 3, 1.4F, cream);
+    p.lamp(x, hullBase + 117.4F, z, orange, .75F, true);
 
     for (float s : {-1.F, 1.F}) {
         for (float t : {-1.F, 1.F}) {
             // Two heat-shield fins on the transfer end, split around the bells.
-            y.solid(x + s * 9, 1028, z + t * 6, 5, 16, 4, petrol);
-            y.solid(x + s * 11, 1030, z + t * 6, 3, 6, 4.6F, orange);
-            y.solid(x + s * 9.5F, 1044, z + t * 6, 3, 5, 3, slate);
+            y.solid(x + s * 9, hullBase + 9, z + t * 6, 5, 16, 4, petrol);
+            y.solid(x + s * 11, hullBase + 11, z + t * 6, 3, 6, 4.6F, orange);
+            y.solid(x + s * 9.5F, hullBase + 25, z + t * 6, 3, 5, 3, slate);
         }
     }
     p.finish();
@@ -62,33 +62,35 @@ void tanker(Port &p) {
             else
                 y.art(x + u, h, z + side * r, w, height, d, c);
         };
-        for (float h : {1041.F, 1047.F, 1061.F, 1068.F, 1075.F, 1082.F, 1097.F}) {
+        for (float h : {hullBase + 22.F, hullBase + 28.F, hullBase + 42.F, hullBase + 49.F,
+                        hullBase + 56.F, hullBase + 63.F, hullBase + 78.F}) {
             plate(0, h, 10.55F, 12.6F, .17F, .13F, slate);
             plate(0, h + .17F, 10.57F, 7.2F, .13F, .17F, frost);
         }
         for (float s : {-1.F, 1.F}) {
-            plate(s * 5.4F, 1056, 10.64F, .64F, 29, .4F, cobalt);
-            plate(s * 5.4F, 1057, 10.9F, .22F, 25, .2F, orange);
-            for (float h : {1062.F, 1070.F, 1078.F})
+            plate(s * 5.4F, hullBase + 37, 10.64F, .64F, 29, .4F, cobalt);
+            plate(s * 5.4F, hullBase + 38, 10.9F, .22F, 25, .2F, orange);
+            for (float h : {hullBase + 43.F, hullBase + 51.F, hullBase + 59.F})
                 plate(s * 5.4F, h, 10.94F, .94F, .55F, .35F, slate);
             for (int j = 0; j < 4; ++j)
-                plate(s * (.62F + j * 1.24F), 1090.F - float(j), 10.54F, 1.25F, 2, .15F, porcelain);
+                plate(s * (.62F + j * 1.24F), hullBase + 71.F - float(j), 10.54F, 1.25F, 2, .15F,
+                      porcelain);
         }
         for (int j = -2; j <= 2; ++j) {
-            plate(j * 2.3F, 1102.75F, 10.05F, 1.95F, 2.35F, .16F, petrol);
-            plate(j * 2.3F, 1103.2F, 10.15F, 1.83F, 1.18F, .1F, j == 0 ? frost : cyan);
+            plate(j * 2.3F, hullBase + 83.75F, 10.05F, 1.95F, 2.35F, .16F, petrol);
+            plate(j * 2.3F, hullBase + 84.2F, 10.15F, 1.83F, 1.18F, .1F, j == 0 ? frost : cyan);
         }
-        plate(0, 1095, 10.56F, 6, 2.5F, .2F, cobalt);
+        plate(0, hullBase + 76, 10.56F, 6, 2.5F, .2F, cobalt);
         for (int j = -3; j <= 3; ++j)
-            plate(j * .78F, 1095.28F, 10.69F, .44F, 1.9F, .12F, slate);
+            plate(j * .78F, hullBase + 76.28F, 10.69F, .44F, 1.9F, .12F, slate);
         if (face == 0) {
-            plate(0, 1049, 10.6F, 6.8F, 6.9F, .38F, soot);
-            plate(0, 1050, 10.83F, 5.2F, 5, .14F, orange);
-            plate(0, 1050, 10.94F, 4.3F, 4.56F, .16F, marine);
-            plate(0, 1050, 11.04F, .12F, 4.56F, .06F, ink);
+            plate(0, hullBase + 30, 10.6F, 6.8F, 6.9F, .38F, soot);
+            plate(0, hullBase + 31, 10.83F, 5.2F, 5, .14F, orange);
+            plate(0, hullBase + 31, 10.94F, 4.3F, 4.56F, .16F, marine);
+            plate(0, hullBase + 31, 11.04F, .12F, 4.56F, .06F, ink);
             for (float s : {-1.F, 1.F})
-                plate(1.12F * s, 1051.55F, 11.08F, 1.14F, .72F, .12F, cyan);
-            p.lamp(x, 1055.4F, z + 11.3F, cyan, .64F);
+                plate(1.12F * s, hullBase + 32.55F, 11.08F, 1.14F, .72F, .12F, cyan);
+            p.lamp(x, hullBase + 36.4F, z + 11.3F, cyan, .64F);
         }
     }
     p.finish();

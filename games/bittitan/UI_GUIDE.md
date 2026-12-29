@@ -1,16 +1,22 @@
 # Bit Titans UI guide
 
 One reward card sits to the right of the reticle. New awards within three seconds
-add to the gold point total and replay its bounce. The three latest contributions
-stay in order, with older points grouped under Earlier. Legacy co-op snapshots
-only carry three point values. Eligible official matches show base player XP
-alongside the total. Account milestones settle separately.
+add to the bright yellow point total and replay its bounce. Eligible official
+matches show base player XP in white beside the total. Account milestones
+settle separately. Display the latest six contributions in order, filling three
+rows down the left column before starting the right column. Older awards still
+count toward the totals.
+Legacy co-op snapshots only carry three point values.
 
-Each visible kill keeps its streak marker. DK and TK mark the second and third
-kills, then MK4, MK5 and so on show the running count. Each kill within three
+One yellow line above the breakdown updates from **Double Kill** to **Triple Kill**,
+then **Multi Kill x4**, **Multi Kill x5** and so on. Each kill within three
 seconds of the last continues the streak. Markers add no bonus points. Captures do not extend
 the chain. A Titan and its pilot destroyed together pay both rewards but count
 once toward the streak. Keep the breakdown upright, fixed-width and still.
+
+Confirmed infantry headshots use a short crack and a yellow hitmarker that
+snaps inward. A kill on that tick adds a brief punch to the score bounce and
+flashes any earned XP yellow. The feedback adds no points or XP.
 
 **Use Settings as the default for menus.** Put choices in a left column and
 show the current choice on the right. Use Pilot loadout when the player needs

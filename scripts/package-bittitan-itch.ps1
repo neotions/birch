@@ -52,8 +52,9 @@ $manifest=@('[[actions]]','name = "play"','path = "bittitan.exe"','platform = "w
 $launcher=@(
     '@echo off',
     'setlocal',
-    'if not defined BITTITAN_FEATURED set "BITTITAN_FEATURED=olympus"',
-    '"%~dp0bittitan_accounts.exe" server --headed --log --trace --featured %BITTITAN_FEATURED%',
+    'set "FEATURED_ARGS="',
+    'if defined BITTITAN_FEATURED set "FEATURED_ARGS=--featured %BITTITAN_FEATURED%"',
+    '"%~dp0bittitan_accounts.exe" server --headed --log --trace %FEATURED_ARGS%',
     'if errorlevel 1 pause'
 )
 [IO.File]::WriteAllLines((Join-Path $server 'Start-BitTitan.cmd'),$launcher,$utf8)
@@ -112,14 +113,14 @@ $common=@('bittitan_accounts.exe',$settings,'LICENSE','THIRD_PARTY_NOTICES.md','
 $common+=@('github.com/ncruces/go-sqlite3/LICENSE','github.com/ncruces/julianday/LICENSE','github.com/tetratelabs/wazero/LICENSE','github.com/tetratelabs/wazero/NOTICE','golang.org/x/sys/LICENSE') | ForEach-Object { "third_party/go/$_" }
 $common+=@('AtkinsonHyperlegibleNext','feather','Jolt','Lua','lucide','miniaudio','SDL3','sol2','stb_image','yaml-cpp') | ForEach-Object { "third_party/licenses/$_.txt" }
 $assets=@('concrete','floor','oxide','paint','petrol','steel','regolith','basalt') | ForEach-Object { "bittitan-foundry-assets/$_.png" }
-$assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','olympus','downtown-day','roam') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }
+$assets+=@('eden','downtown','basin','range','gauntlet','heavenfall','fissure','olympus','downtown-day','roam','uplink') | ForEach-Object { "bittitan-foundry-assets/map-$_.png" }
 $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dmr','rocket','vector','orion','sledge','dart','incoming','rupture','armor','stomp','boot','boot2','boot3','tread','tread2','tread3','pulse','reload','confirm','advance','winch','score','lurch','boom',
            'sparrow','rattler','rattler2','rattler3','rundown','hammer','colossus','thunder','longbow','acquire','locked','tracked','urgent','optics','thermal','expire','spinup',
-           'vector2','vector3','orion2','orion3','sledge2','sledge3','longbow2','longbow3','cab','cabHeavy','chip','strike','sniper2','sniper3','shield-break','pilot-hit','pilot-kill',
+           'vector2','vector3','orion2','orion3','sledge2','sledge3','longbow2','longbow3','cab','cabHeavy','chip','strike','sniper2','sniper3','shield-break','pilot-hit','pilot-kill','pilot-headshot',
            'heavy-ar','heavy-ar2','heavy-ar3','discharge','capacitor','capacitor2','capacitor3','pistol','pistol2','pistol3',
            'geiger','siren','emp','mortar','napalm',
            'light-ar','light-ar2','light-ar3','ion','ion2','ion3','laser-core','dive',
-           'xm64','xm64-2','xm64-3','model2097','model2097-2','model2097-3','f303b','f303b-2','f303b-3') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
+           'xm64','xm64-2','xm64-3','model2097','model2097-2','model2097-3','f303b','f303b-2','f303b-3','magnum','magnum-2','magnum-3') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
 $assets+=@('graphics.vert','graphics.frag','graphics_depth.frag','graphics_filter_depth.frag','scene.vert','scene.frag','scene_world_lighting.frag','scene_shadow.frag','scene_mrt.frag','scene_shadow_mrt.frag') | ForEach-Object { "bittitan-foundry-assets/$_.spv" }
 Write-BitTitanArchive $client ($common+$assets+@('bittitan.exe','README.md','.itch.toml'))
 Write-BitTitanArchive $server ($common+@('bittitan_host.exe','HOSTING.md','Start-BitTitan.cmd'))

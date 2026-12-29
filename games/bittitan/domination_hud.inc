@@ -14,7 +14,7 @@ Color team_color(const DominationMatch &m, int team) {
 // Hit tests and ownership stay with the pilot until the host transfers control.
 bool boarding_pose(const Game &g, const Player &pilot, Player &rider,
                    birch::CameraView *camera = nullptr) {
-    if (!g.domination() || pilot.chassis != Chassis::pilot || pilot.armor <= 0 || pilot.actor < 1 ||
+    if (!g.team_match() || pilot.chassis != Chassis::pilot || pilot.armor <= 0 || pilot.actor < 1 ||
         pilot.actor > DominationMatch::seats)
         return false;
     const auto &seat = g.match().roster[pilot.actor];
@@ -124,7 +124,7 @@ void olympus_pennant(DrawList &scene, Vec3 at, const DominationMatch &m, int k, 
         last = next;
     }
 }
-void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
+void match_world(DrawList &scene, const Game &g, const Prompts &keys) {
     const auto &m = g.match();
     const auto &arena = g.mission();
     if (arena.downtown()) {
@@ -181,8 +181,8 @@ void domination_world(DrawList &scene, const Game &g, const Prompts &keys) {
         if (!s.drop)
             continue;
         const float t = float(s.drop) / 150.F;
-        const float height =
-            (m.ground_only() ? orbital::dropHeight : 240.F) * t * (1.28F - .28F * t);
+        const bool gantry = m.ground_only() && !g.assault_state();
+        const float height = (gantry ? orbital::dropHeight : 240.F) * t * (1.28F - .28F * t);
         const auto tint = team_color(m, DominationMatch::team(id));
         objective_ring(scene, arena, s.landing, 4, tint);
         const auto at = s.landing + Vec3{0, height, 0};
@@ -397,11 +397,17 @@ void pilot_status(DrawList &d, float left, float right, float rowTop, const Game
     const float pilotX = right - d.text_width(name, 1.5F);
     const float end = pilotX - 14.F, y = rowTop - 26.F;
     card_caption(d, pilotX, y + 1, name, 1.5F);
+    const auto info = "L   Loadout      " + std::to_string(p.points) + " pts";
+    constexpr float textSize = 1.32F;
+    if (m.pilot_only()) {
+        const float chipW = d.text_width(info, textSize) + 18.F;
+        birch::ui::hud_rounded_fill(d, end - chipW, y, chipW, 18, 4, {.025F, .045F, .06F, .61F});
+        card_caption(d, end - chipW + 9.F, y + 3, info, textSize);
+        return;
+    }
     const auto label = seat.owns()       ? "Titan deployed"
                        : seat.can_call() ? "T   Titan ready   20 / 20"
                                          : "T   Titan   " + std::to_string(seat.meter) + " / 20";
-    const auto info = "L   Loadout      " + std::to_string(p.points) + " pts";
-    constexpr float textSize = 1.32F;
     const float infoX = end - 9 - d.text_width(info, textSize);
     const float track = left + 20 + d.text_width(label, textSize);
     const float width = infoX - 12 - track;
@@ -412,17 +418,11 @@ void pilot_status(DrawList &d, float left, float right, float rowTop, const Game
     d.rect(track, y + 7, width * seat.meter / DominationMatch::cost, 4, tint);
 }
 
-void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
+void domination_strip(DrawList &d, float w, const Game &g) {
     const auto &m = g.match();
     const auto &p = g.player();
-    const auto &s = m.roster[m.local];
     const int team = DominationMatch::team(m.local);
     const float cx = w * .5F;
-    const auto banner = [&](float y, std::string text, Color ink) {
-        const float size = d.text_width(text, 1.8F) + 28;
-        birch::ui::hud_card(d, cx - size * .5F, y - 6, size, 28);
-        centered(d, cx, y, text, 1.8F, ink);
-    };
     birch::ui::hud_card(d, cx - 234, 12, 468, 59);
     for (int j = 0; j < 2; ++j) {
         const float side = j == team ? -1.F : 1.F;
@@ -456,12 +456,24 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         if (flag.contested)
             centered(d, x - (air ? 7.F : 0.F), 55, "CONTEST", .95F, neutral);
     }
-    if (m.station()) {
+    if (m.timed_match()) {
         const float timeLeft =
-            std::max(0.F, 1.F - float(m.elapsed) / DominationMatch::stationDuration);
+            std::max(0.F, 1.F - float(m.elapsed) / float(m.match_duration()));
         d.rect(cx - 102, 39, 204, 5, rubber);
         d.rect(cx - 102, 39, 204 * timeLeft, 5, timeLeft > .1F ? paper : teamRed);
     }
+}
+
+void team_feedback(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
+    const auto &m = g.match();
+    const auto &p = g.player();
+    const auto &s = m.roster[m.local];
+    const float cx = w * .5F;
+    const auto banner = [&](float y, std::string text, Color ink) {
+        const float size = d.text_width(text, 1.8F) + 28;
+        birch::ui::hud_card(d, cx - size * .5F, y - 6, size, 28);
+        centered(d, cx, y, text, 1.8F, ink);
+    };
     const auto who = [&](int id) {
         if (id == DominationMatch::pistonKill)
             return std::string("Piston");
@@ -487,12 +499,19 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         }
     if (!s.ready)
         banner(h * .5F, "L    Choose your loadout to enter", paper);
-    else if (p.armor <= 0)
-        banner(h * .5F,
-               "Pilot lost     /     Respawn in " + decimal_tenth(s.respawn) +
-                   "     /     L   Loadout",
-               teamRed);
-    else if (p.critical) {
+    else if (p.armor <= 0) {
+        if (const auto *a = g.assault_state()) {
+            const int death = a->brains[m.local].death;
+            const float delay = float(a->respawn_delay(DominationMatch::team(m.local)));
+            const float respawn = death ? std::clamp((g.tick() - death) / delay, 0.F, 1.F) : 0.F;
+            d.rect(cx - 100, h * .68F, 200, 5, rubber);
+            d.rect(cx - 100, h * .68F, 200 * respawn, 5, teamBlue);
+        } else
+            banner(h * .5F,
+                   "Pilot lost     /     Respawn in " + decimal_tenth(s.respawn) +
+                       "     /     L   Loadout",
+                   teamRed);
+    } else if (p.critical) {
         banner(h * .5F - 68, "X     EJECT     /     " + decimal_tenth(p.critical), teamRed);
         const auto &spec = frame(p.chassis);
         const float hp = p.armor / ((spec.armor - spec.shield) * .2F);
@@ -516,16 +535,25 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
         if (parked != g.allies().end() && lengthSquared(parked->second.feet - p.feet) < 36)
             banner(h * .5F + 68, "Hold F    Board Titan", teamBlue);
     }
-    if (!keys.scoreboard)
-        return;
+}
+
+void team_scoreboard(DrawList &d, float w, float h, const Game &g) {
+    const auto &m = g.match();
+    const int team = DominationMatch::team(m.local);
+    const float cx = w * .5F;
     birch::ui::hud_card(d, cx - 392, h * .5F - 202, 784, 404);
-    centered(d, cx, h * .5F - 184, m.deathmatch ? "TEAM DEATHMATCH" : "DOMINATION", 2.55F, paper);
+    centered(d, cx, h * .5F - 184,
+             g.assault_state()     ? "OLYMPUS ASSAULT"
+             : m.mini_deathmatch() ? "DEATH MATCH MINI"
+             : m.deathmatch        ? "TEAM DEATHMATCH"
+                                   : "DOMINATION",
+             2.55F, paper);
     for (int t = 0; t < 2; ++t) {
         const float x = cx - 365 + (t == team ? 0 : 380);
         caption(d, x, h * .5F - 148, t == team ? "ALLIES" : "ENEMIES", 1.75F, team_color(m, t));
         caption(d, x + 195, h * .5F - 148,
                 m.deathmatch ? "K          D" : "K          D          CAP", 1.45F, muted);
-        const int rows = m.active_seats() / 2;
+        const int rows = g.assault_state() ? 12 : m.active_seats() / 2;
         const float rowHeight = std::min(24.F, 288.F / rows);
         for (int row = 0; row < rows; ++row) {
             const int id = row * 2 + t + 1;
@@ -540,8 +568,9 @@ void domination_hud(DrawList &d, float w, float h, const Game &g, const Prompts 
                 centered(d, x + 308, line, std::to_string(a.captures), 1.55F, paper);
         }
     }
-    centered(d, cx, h * .5F + 170,
-             std::string(DominationMatch::map_name(m.map)) + "    /    First to " +
-                 std::to_string(m.score_limit()),
-             1.6F, muted);
+    if (!g.assault_state())
+        centered(d, cx, h * .5F + 170,
+                 std::string(DominationMatch::map_name(m.map)) + "    /    First to " +
+                     std::to_string(m.score_limit()),
+                 1.6F, muted);
 }

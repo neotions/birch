@@ -132,11 +132,12 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
     stripes(d, left, top + 3 * scale, .82F * scale, sand);
     label(32, 0,
           std::string(mode) + "    /    " +
-              (result        ? std::string(location)
-               : m.results() ? "Next round"
-               : m.station() ? "400 points in 12 minutes"
-               : m.online    ? "Online"
-                             : "Private match"),
+              (result               ? std::string(location)
+               : m.results()        ? "Next round"
+               : m.mini_deathmatch() ? "150 points in 10 minutes"
+               : m.station()        ? "400 points in 12 minutes"
+               : m.online           ? "Online"
+                                    : "Solo match"),
           1.65F, slateText, 405);
     const std::string_view heading = result ? (win ? "Victory" : "Defeat") : location;
     label(0, 27, heading, 2.45F, frost, 420);
@@ -168,9 +169,10 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
         box(x, 85, 377, 344, {.029F, .042F, .062F, .92F}, 8);
         box(x + 6, 91, 365, 36, {team.r, team.g, team.b, .12F}, 4);
         box(x + 6, 97, 3, 24, team);
-        const auto faction = (m.station() || m.map == DominationMatch::Map::olympus)
-                                 ? (t ? "Mars" : "Earth")
-                                 : (t ? "Red team" : "Blue team");
+        const auto faction =
+            (m.station() || m.map == DominationMatch::Map::olympus || m.mini_deathmatch())
+                ? (t ? "Mars" : "Earth")
+                : (t ? "Red team" : "Blue team");
         label(x + 18, 99, faction, 2.22F, team);
         if (result) {
             label(x + 139, 96, std::to_string(m.score[t]), 2.72F, frost, 60);
@@ -256,7 +258,12 @@ bool opening_camera(const DominationMatch &m, birch::CameraView &camera) {
         return false;
     const float t =
         float(DominationMatch::openingTicks - m.remaining) / DominationMatch::flyoverTicks;
-    if (m.station()) {
+    if (m.mini_deathmatch()) {
+        // Pass inside the southern treeline. Start on the receiver and finish
+        // looking across the service walk toward the two levels of the hall.
+        camera.eye = {-22.F + 3.F * t, 16.F - 7.F * t, 44.F - 17.F * t};
+        camera.target = {4.F - 5.F * t, 7.F - 1.6F * t, 19.F - 14.F * t};
+    } else if (m.station()) {
         camera.eye = {-32.F + 18 * t, 14.F - 12 * t, -15.F + 3 * t};
         camera.target = {7, 8, 2};
     } else if (m.map == DominationMatch::Map::olympus) {

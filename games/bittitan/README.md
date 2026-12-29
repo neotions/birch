@@ -1,8 +1,18 @@
 # Bit Titans 0.22.0 on Birch 0.8.0
 
-Launch `bittitan.exe` to open **Play**. Choose **Domination** or the featured **24/7** room for multiplayer. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and **Second Shift** work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
+Launch `bittitan.exe` to open **Play**. Choose **Domination** for multiplayer or **Olympus Assault** for a local 6v6 bot match. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and **Second Shift** work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
 In a lobby, during the opening countdown or on the results screen, **Esc** or **B** asks before leaving. **Stay** is selected first. Press Esc or B again to cancel, or choose the second option and confirm with Enter, A or a click. During play, Esc still opens pause. Leaving, returning to the title and quitting from a session all ask first.
+
+Choose **Solo → Death Match Mini** to play **Uplink**. You and three bots face four bots in a pilot-only team deathmatch. The first team to 150 points wins. After ten minutes the leading team wins, with play continuing if tied. Uplink stays out of public rotation. Run `bittitan.exe --uplink-check` to verify the solo roster, routes, weather and bot round.
+
+The compute hall in Peru’s Cordillera Azul links two loading yards, the pipe trench and the gondola station. Take either gallery stair to reach the condenser roof. From there a suspension bridge crosses between the waterfalls to the pressure house on the ridge. Both yards also have a direct climb from the intake approach.
+
+For a low flank, follow the outer ramps past the gondola and under the dish. Cut through the sheltered relay room and take either inside ramp back to the hoist, or cross the switching deck and climb out on the far side. The ridge sits 17.3 m above this deck.
+
+Each round opens as a storm crosses the ridge. Rain, wind, lightning and the sheltered sound mix follow the match clock. The storm clears and returns on a 110-second cycle. The round keeps its day or night setting.
+
+Run `bittitan.exe --uplink-views DIRECTORY` for the opening flyover, pilot views, clear weather and storms. To refresh just this map’s menu image, convert `map-uplink.bmp` to `games/bittitan/materials/map-uplink.png` at the captured resolution and rebuild. Run `bittitan.exe --map-profile uplink` to sample 240 frames on a fixed daytime orbit during the storm. The times include CPU rendering work and waits. They exclude map creation, uploads and the first 30 frames of warmup.
 
 ## Pilot heroes
 
@@ -25,7 +35,7 @@ The **Firing Range** starts with your selected class. From pause, use **Change h
 
 ## Play and your pilot
 
-Select **Domination** to preview Downtown and New Eden. Your filters last for this session. Select both maps to join the rotation. The **24/7** shortcut takes you to the featured room. A full room or a version mismatch leaves you in the menu.
+Select **Domination** to preview Downtown and New Eden. Your filters last for this session. Select both maps to join the rotation. A full room or a version mismatch leaves you in the menu.
 
 On Windows, Play checks for a saved session in the background. You can start a local mode or edit classes as a guest. When you choose a public room, sign in through Discord in your browser if prompted. Cancel to return to your selection. You can also select **Sign in with Discord** on Play to open your profile without choosing a room.
 
@@ -40,6 +50,30 @@ Official rooms award player and weapon XP. Weapon levels stop at 30. Leaving ear
 ## Roam
 
 Choose **Solo → Roam** to start on an empty level field. Run, slide and jump at your own pace. Press **F9** to send a hostile Mule toward you. Press it again to clear the encounter. Press **Esc** or the controller menu button to pause. Choose **Return to title** and confirm to leave.
+
+## Olympus Assault
+
+Choose **Play → Olympus Assault** to join Earth with your selected pilot class. Each side also fields 30 grunts, 24 Hornets, 2 Harpoons and 6 Locusts. Use 1–3 for the weapons in that kit, L for loadouts and Tab for the scoreboard. A loadout change outside the equip window takes effect on respawn.
+
+Kills and captures fill the Titan meter. At 20 points, press **T** to select one of the six ground Titans. Aim at open ground and press **Fire** to confirm or **Aim** to cancel. Covered sites and moving platforms are blocked. A rejected drop keeps your points. The walker lands after 2.5 seconds under a protective dome. Hold **F** nearby to board, hold it again to park, or press **X** during Last Stand to eject. A parked walker stays yours across pilot respawns. Bot pilots earn, drop and board their own Titans.
+
+Earth takes 15 consecutive positions. Only the current position can be captured. The segmented strip shows each secured position and the radar tracks the current fight. Flank ahead at any time. Both teams move their reinforcement areas up the mountain as each position falls.
+
+| Sector | Ordered positions | Routes |
+| --- | --- | --- |
+| Foothills | Wind Scoop → Foothills beacon | Take either gully out of the drop zone. The western rock shelves overlook the wash. |
+| Rail Yard | Red Saddle → Pipe Crossing → Rail Yard | Cross under the pipe rack in the haul cut, fight through the galleries or climb above the trench. |
+| Freight lift | Haul Cutting → Battery Overlook → Transfer Gallery → both lift landings | Hold F at either amber console to open the door. Use the main car or a service shaft. |
+| Loading Station | Canyon Span → Receiving Apron → Loading Station | The two lower bridge walks provide recovery routes. The loading shed, inspection trench and crane walk approach the berth from different heights. |
+| Cold Plant | Tank Farm → Command Bridge → Command Center | Follow a compressor flank or push through the front. Destroy the exposed core beside Flight Dispatch to win. |
+
+The local roster has one Earth player, 23 bot pilots and 60 additional grunts on each side. Grunts deploy in fireteams of five. One grunt contributes a fifth of a pilot’s capture strength, a Titan twice as much. All contributions count. Five uncontested pilots take a standard position in about 30 seconds. Defenders remove partial progress at 55% of the attack rate. Secured ground stays locked.
+
+Earth starts with seven minutes. Each advance earns another 2 minutes 30 seconds. Taking Command Center grants three minutes instead, bringing the total available regulation time to 45 minutes. At zero, any attacker on an unsecured position keeps play going, including a lone grunt. During demolition the whole command hall counts.
+
+Earth can secure the two lift landings in either order. Each landing awards credit once. The sector grants time when both are secure. The surrounding landings always count and the elevator deck counts while docked. Five alternate routes use a counterweight, grapple ledges, a return car, a fan shaft and a cable. Hold F near shutters, purge valves or the moving cable. The storm is off. R restarts a finished round.
+
+The editor source is [web/map-editor](../../web/map-editor/index.html). Save a station drawing and run `node web/map-editor/export.mjs "path/to/drawing.birch.json"` from the checkout root. Omit the path for the built-in layout. Rebuild the Windows release target `bittitan`. The exporter writes [assault_layout.inc](assault_layout.inc). The 2,260 m layout includes a 5 m elevation grid for the lower mountain. The native builder uses the exported terrain and features to construct the playable route. Station-specific construction such as the shaft openings, bridge approaches and machinery still has native dimensions.
 
 ## Second Shift
 
@@ -135,7 +169,7 @@ New Eden is a 960 m district in the Domination rotation. Cross the curved viaduc
 
 The Garden has two walk-through blue gates. Pilots and Titans can fight inside. Fire and splash damage cannot cross the gates. A Sledge strike on C lands on the dome if confirmed outside or on the Garden floor if confirmed inside. The dome separates the blast and radiation on either side.
 
-The featured **24/7** room alternates 16v16 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet or Harpoon 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
+The optional server-only **24/7** room alternates 16v16 Domination and Team Deathmatch. Domination keeps its flag scoring. In Team Deathmatch the first team to reach 600 kill points wins. A grunt or Locust earns 1, a Hornet or Harpoon 2, a pilot 5 and a vehicle 10. Add 5 when the pilot dies with the vehicle. A tie at the end of a simulation step continues until one team leads.
 
 ## Pilot’s Gauntlet · Kilnworks
 
@@ -157,11 +191,11 @@ During live rounds, the ambience control also adjusts distant gunfire and muffle
 
 The lobby shows both teams. Select **Choose loadout** or press **L**. Open the weapon list with a click or **Enter**, or cycle weapons with **Left** and **Right**. **Esc** closes the list or discards unconfirmed edits. Choose **Confirm and ready** or press **Space** with the list closed. The first confirmation starts a 15-second online lobby. Private play goes straight to the opening. A two-second flyover leads into three beats at your spawn. Movement, shooting, capture and scoring unlock together. Late arrivals join the current phase.
 
-- Choose a primary and an anti-Titan weapon. The amber graph shows pilot body damage per shot out to 120 m. Move the pointer across it to read the damage at a distance. A dashed line compares a new primary with your equipped weapon. Anti-Titan weapons show direct hits against both pilots and Titans.
+- Choose a primary, a sidearm and an anti-Titan weapon. The amber graph shows pilot body damage per shot out to 120 m. Move the pointer across it to read the damage at a distance. A dashed line compares a new primary or sidearm with your equipped weapon. Anti-Titan weapons show direct hits against both pilots and Titans.
 - From the default AR, press **Left** once for the **F-303B** three-round burst railgun. One burst at 900 RPM drops a full-health Pilot through 45 m if all three rounds land, with straight railgun launch and a 1.35× reflex sight.
-- Press **Left** twice from the AR for the **Model 2097** pump-action shotgun. A centered chest shot drops a full-health Pilot through 8 m. Release the trigger and let the pump return before firing again. The graph shows the maximum damage if all 12 pellets land.
+- Press **Left** twice from the AR for the **Model 2097** pump-action shotgun. A centered chest shot drops a full-health Pilot through 10 m. Release the trigger and let the pump return before firing again. The graph shows the maximum damage if all 18 pellets land.
 - Press **Left** three times from the AR for the **XM64 Compact**, a steady automatic with a 1.15× red dot. It takes four body hits to drop a full-health pilot through 18 m, five through 45 m and seven beyond.
-- Press **1** for your primary, **2** for your pistol or **3** for your anti-Titan weapon. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
+- Press **1** for your primary, **2** for your sidearm or **3** for your anti-Titan weapon. Open **Edit loadout** from the pause menu or press **L**, including while respawning. **Equip now** is available on foot within 5 m of spawn for the first 15 seconds, until you shoot or throw a grenade. Otherwise use **Save for next spawn**.
 - In **Edit loadout**, open **Ordnance** (shortcut **4**) and choose **Frag**, **Smoke**, **EMP** or **Sticky**. Equip at spawn or save for the next spawn. Press **G** or controller **Y** to throw. All four share a 12-second recharge and launch at 64 m/s from a standstill.
 - **Frag** bounces. Tap to throw or hold to cook the four-second fuse and release to throw. Each segment under the reticle represents one second. Aim higher for distance or bank a throw off a wall.
 - **Sticky** sticks to the first surface or unit it hits. Its two-second fuse starts on release. The red light flashes faster as detonation approaches. Frag and Sticky both deal up to 440 damage, falling to zero at 20 m. Cover blocks the blast. Both can kill the thrower.
@@ -279,7 +313,7 @@ The dome blocks attacks across its surface from either direction. Enemy infantry
 
 ### Chassis abilities
 
-- **Vector** alternates between two guns, firing 20 rounds per second from one 48-round magazine. Each round deals 15 damage. Shotgun Blast fires twelve pellets at close range. Extended Dash doubles dash distance for ten seconds. Conversion absorbs incoming attacks from all directions for four seconds, refilling up to 500 shield and discarding excess. Overdrive triples fire rate for fifteen seconds. A full magazine lasts 0.8 seconds in Overdrive and takes 1.27 seconds to reload.
+- **Vector** alternates between two guns, firing 20 rounds per second from one 48-round magazine. Each round deals 15 damage. Shotgun Blast fires twelve pellets for up to 600 damage at close range. Extended Dash doubles dash distance for ten seconds. Conversion absorbs incoming attacks from all directions for four seconds, refilling up to 500 shield and discarding excess. Overdrive triples fire rate for fifteen seconds. A full magazine lasts 0.8 seconds in Overdrive and takes 1.27 seconds to reload.
 - **Orion** fires ten 30-damage rounds per second with a 30-round magazine. Missile Salvo launches six rockets. Instant Reload refreshes Missile Salvo and Shield Lance only. The blue lance returns up to 400 shield based on actual damage to another Titan. Escalation adds 15% fire rate and magazine capacity for this life, then another five percentage points for each subsequent Titan kill, with no gameplay cap. The extra rounds become available on reload.
 - **Sledge** hits for 240 damage every 0.6 seconds. Slag rounds deal up to 155 splash damage within 4.25 m. Cluster Missile triggers six secondary explosions after impact. Titan Mines drops two mines that only enemy Titans can trigger, each dealing 500 damage. Shoot a mine for 100 damage to destroy it. Weapon Shield blocks attacks crossing the barrier in front of the gun for seven seconds. Allies can shelter behind it.
 - **Ares** takes 0.75 seconds to spin up. Hold **right click** to aim and spin without firing, or hold **left click** to spin up and fire automatically. At full spin, movement speed drops by 35%. The minigun fires 60 rounds per second from a 400-round belt and deals 500 damage per second if every round hits. At 50 m, the spread radius is 2.25 m while mobile and 1.8 m in Lockdown. Reloading takes three seconds.
@@ -348,8 +382,9 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 | Goliath night vision · thermal override | N · 2 | D-pad left · D-pad up |
 | Pause · deployment | Esc · Tab | Start · Back |
 
-**Full Pilot rack** · Keys **1–9**, **0**, **-**, **=**, **[**, **]** and **\\** select AR, SMG, Sniper, LMG, Rail DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR, Side Winder, XM64 Compact, Model 2097 and F-303B. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
+**Full Pilot rack** · Keys **1–9**, **0**, **-**, **=**, **[**, **]**, **\\** and **Semicolon** select AR, SMG, Sniper, LMG, Rail DMR, Rocket Launcher, Sparrow, Heavy AR, Charge Rifle, Pistol, Light AR, Side Winder, XM64 Compact, Model 2097, F-303B and M6 Magnum. On a controller use RB and the D-pad for the first five and click the right stick to cycle through the rest.
 
+- **Semicolon · M6 Magnum** carries six rounds and reloads in 1.7 seconds. Each trigger pull kicks straight up. A body hit deals 55 damage through 24 m, 38 through 60 m and 25 beyond. Choose **Classes → Edit class → Sidearm** to take it into a match. Existing classes keep the Pistol.
 - **1 · AR** fires 600 rounds per minute.
 - **= · Side Winder** fires six mini-rockets per second from a 30-round magazine. Each hit deals 50 damage to Titans or 33.4 to pilots. Its rockets are one third the size of a Rocket Launcher round and travel at two thirds the speed.
 
@@ -357,7 +392,7 @@ Open **Esc → Settings → Controls → Key bindings** or press **K** while pau
 - **9 · Charge Rifle** carries four shots and uses the Rail DMR’s 1.8× sight with a red dot. Hold fire for one second. A red targeting line gives opponents a warning as the meter fills and the whine rises. Release early to cancel without using ammunition. The red beam punches through up to four targets and stops at solid cover. It deals 390 base damage out to 420 m, or 400 against each Titan it hits.
 - **- · Light AR** is a low-recoil energy carbine with a 33-round power cell and a 1.20× cyan reflex sight. It fires 12 rounds per second, dealing 20 damage through 35 m and 16.7 beyond.
 - **[ · XM64 Compact** fires 750 rounds per minute from a 30-round magazine and reloads in 1.2 seconds. Each round deals 25 damage through 18 m, 20 through 45 m and 14.3 beyond. It kicks less than the SMG but fires more slowly.
-- **] · Model 2097** carries six shells, cycles the pump in 0.8 seconds and reloads in 2.4 seconds. The dashed circle shows the spread of the 12 pellets when firing from the hip. Raise the iron sights for a clear view. Each pellet deals 9 damage through 8 m, 7 through 15 m, 5 through 22 m and 3 through 35 m. Hits below the waist deal half damage. Titan armor stops the pellets.
+- **] · Model 2097** carries six shells, cycles the pump in 0.8 seconds and reloads in 2.4 seconds. The dashed circle shows the spread of the 18 pellets when firing from the hip. Raise the iron sights for a clear view. Each pellet deals 10 damage through 15 m, 7.5 through 25 m, 5 through 35 m and 2.5 through 50 m. Beyond 50 m it deals no damage. Hits below the waist deal half damage. Titan armor stops the pellets.
 - **\\ · F-303B** is a bullpup three-round burst railgun with a 30-round magazine (10 bursts), a 1.35× reflex sight and a 1.4-second reload. Each pull fires three straight-launch rail rounds at 900 RPM with a 0.27-second pause between bursts (450 RPM sustained). Each round deals 34 damage through 45 m (102 per full burst) and 25 beyond. Titan armor stops Pilot rail rounds.
 
 **Anti-Titan damage** applies to direct hits. Charge Rifle deals 400, Rocket Launcher 600 and Sparrow 500. The normal 1.5× weak-point bonus applies only to damage reaching the hull. Rocket Launcher and Sparrow keep their usual splash, based on 108 and 155 damage respectively. A direct hit never adds splash to the same target.

@@ -10,7 +10,7 @@ void Game::count_air() {
         if (!weight)
             return;
         for (int k = 0; k < Rules::flagCount; ++k) {
-            const Vec3 delta = pos - match_.flag_pos(k);
+            const Vec3 delta = pos - (assault_ ? assault_->goal(assault_->stage) : match_.flag_pos(k));
             const float radius = a.flag == k && a.ticks == 60 ? 45.F : 35.F;
             if (delta.y < 15.F || delta.y > 200.F ||
                 lengthSquared(horizontal(delta)) > radius * radius)
@@ -76,8 +76,8 @@ void Game::steer_fighter(Drone &d) {
     const float side = d.team ? 1.F : -1.F;
     if (d.objective < 0)
         d.objective = patrol_flag(d);
-    const auto center = match_.flag_pos(d.objective);
-    auto &flag = match_.flags[d.objective];
+    const auto center = assault_ ? assault_->goal(assault_->stage) : match_.flag_pos(d.objective);
+    auto &flag = match_.flags[assault_ ? 0 : d.objective];
     const bool high = flightId >= 4;
     const float angle = float(match_.elapsed % 840) * (high ? -.0074799825F : .0074799825F) +
                         wing * .63F + float(flightId) * .9F + (d.team ? 3.14159F : 0.F);

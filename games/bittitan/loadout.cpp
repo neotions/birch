@@ -86,6 +86,8 @@ std::span<const int> choices(int tab) {
         return PilotClass::primarySlots;
     if (tab == 1)
         return PilotClass::antiSlots;
+    if (tab == 2)
+        return PilotClass::sidearmSlots;
     if (tab == 3)
         return PilotClass::ordnanceSlots;
     return {};
@@ -193,9 +195,9 @@ void draw_options(const Canvas &c, int tab, int selected, int highlight) {
         c.text(396, 118, "Grenade", 1.48F, muted);
         c.text(708, 118, "Fuse", 1.48F, muted, 1);
     } else {
-        c.text(396, 118, tab ? "Direct damage" : "Pilot damage", 1.48F, muted);
-        c.text(639, 118, tab ? "Pilot" : "10 m", 1.48F, muted, 1);
-        c.text(708, 118, tab ? "Titan" : "60 m", 1.48F, muted, 1);
+        c.text(396, 118, tab == 1 ? "Direct damage" : "Pilot damage", 1.48F, muted);
+        c.text(639, 118, tab == 1 ? "Pilot" : "10 m", 1.48F, muted, 1);
+        c.text(708, 118, tab == 1 ? "Titan" : "60 m", 1.48F, muted, 1);
     }
     for (int i = 0; i < int(list.size()); ++i) {
         const auto r = option(i);
@@ -220,8 +222,8 @@ void draw_options(const Canvas &c, int tab, int selected, int highlight) {
         }
         const auto &w = pilot_gun(list[i]).shot;
         c.text(396, r.y + 12, w.name, 1.68F);
-        c.text(639, r.y + 12, number(tab ? w.damage : damage(w, 10)), 1.65F, paper, 1);
-        c.text(708, r.y + 12, number(tab ? titan_direct(w) : damage(w, 60)), 1.65F, paper, 1);
+        c.text(639, r.y + 12, number(tab == 1 ? w.damage : damage(w, 10)), 1.65F, paper, 1);
+        c.text(708, r.y + 12, number(tab == 1 ? titan_direct(w) : damage(w, 60)), 1.65F, paper, 1);
     }
 }
 } // namespace
@@ -240,12 +242,12 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
     const bool move = up || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB;
     const auto list = choices(tab);
     const int slot = tab == heroTab ? int(draft.hero) : tab == 3 ? draft.ordnance
-                                                    : tab == 0 ? draft.primary : draft.anti;
+                                                    : tab == 0 ? draft.primary : tab == 1 ? draft.anti : draft.sidearm;
     const auto choose = [&](int value) {
         if (tab == heroTab)
             draft.hero = Hero(value);
         else
-            (tab == 3 ? draft.ordnance : tab == 0 ? draft.primary : draft.anti) = value;
+            (tab == 3 ? draft.ordnance : tab == 0 ? draft.primary : tab == 1 ? draft.anti : draft.sidearm) = value;
     };
     const int count = int(list.size());
     const int index = int(std::ranges::find(list, slot) - list.begin());
@@ -313,7 +315,8 @@ LoadoutMenu::Action LoadoutMenu::event(const SDL_Event &event, const birch::Rend
                     return Action::none;
                 focus = tab = i;
                 const auto options = choices(i);
-                const int current = i == 0 ? draft.primary : i == 1 ? draft.anti : draft.ordnance;
+                const int current = i == 0 ? draft.primary : i == 1 ? draft.anti
+                                  : i == 2 ? draft.sidearm : draft.ordnance;
                 if (!options.empty())
                     dropdown = int(std::ranges::find(options, current) - options.begin());
                 break;
@@ -402,7 +405,7 @@ void PauseMenu::draw_classes(birch::DrawList &ui, const birch::Renderer &r, cons
     c.text(classButton.x + classButton.w / 2, classButton.y + 13,
            renameClass ? "Save name" : "Edit class", 1.68F, ui_neutral(.07F, 1), .5F, 140);
     constexpr std::array labels{"Primary", "Anti-Titan", "Sidearm", "Ordnance"};
-    const std::array weapons{kit.primary, kit.anti, pistolSlot};
+    const std::array weapons{kit.primary, kit.anti, kit.sidearm};
     for (int i = 0; i < 4; ++i) {
         const auto tile = equipment[i];
         c.panel(tile);
@@ -442,7 +445,7 @@ void draw_editor(const Canvas &c, const Game &game, const LoadoutMenu &menu) {
     c.text(17, 364, std::to_string(hero.duration / 60) + " s active", 1.52F, muted);
     c.text(17, 384, std::to_string(hero.cooldown / 60) + " s cooldown", 1.52F, muted);
     constexpr std::array labels{"Primary", "Anti-Titan", "Sidearm", "Ordnance"};
-    const std::array weapons{kit.primary, kit.anti, pistolSlot};
+    const std::array weapons{kit.primary, kit.anti, kit.sidearm};
     for (int i = 0; i < 4; ++i) {
         const auto tile = editorTiles[i];
         c.panel(tile);
@@ -453,10 +456,8 @@ void draw_editor(const Canvas &c, const Game &game, const LoadoutMenu &menu) {
         c.text(tile.x + 16, tile.y + 36,
                gun ? pilot_gun(*gun).shot.name : grenade_name(kit.ordnance),
                2.05F, paper, 0, tile.w - 48);
-        if (i != 2) {
-            for (int j = 0; j < 5; ++j)
-                c.box({tile.x + tile.w - 28 + j, tile.y + 42 + j, 10.F - j * 2, 1}, muted);
-        }
+        for (int j = 0; j < 5; ++j)
+            c.box({tile.x + tile.w - 28 + j, tile.y + 42 + j, 10.F - j * 2, 1}, muted);
         draw_loadout_item(c.ui, game, gun, c.x + (tile.x + tile.w / 2) * c.s,
                           c.y + (tile.y + tile.h / 2 + (gun ? 7 : 23)) * c.s,
                           tile.w * .64F * c.s, tile.h * .37F * c.s, kit.ordnance);
@@ -485,17 +486,16 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
     const auto &baseKit = saved ? *saved : lobby ? seat.next : seat.current;
     const auto &spec = heroes[int(draft.hero)];
     const std::array names{pilot_gun(draft.primary).shot.name, pilot_gun(draft.anti).shot.name,
-                           pilot_gun(pistolSlot).shot.name, grenade_name(draft.ordnance), spec.name};
+                           pilot_gun(draft.sidearm).shot.name, grenade_name(draft.ordnance), spec.name};
     constexpr std::array tabs{"Primary", "Anti-Titan", "Sidearm", "Ordnance", "Hero"};
     constexpr std::array titles{"Primary weapon", "Anti-Titan weapon", "Sidearm", "Ordnance", "Pilot hero"};
-    const std::array railWeapons{draft.primary, draft.anti, pistolSlot};
-    const bool fixed = tab == 2;
+    const std::array railWeapons{draft.primary, draft.anti, draft.sidearm};
     const bool empRound = tab == 3 && draft.ordnance == Loadout::empSlot;
     const bool smokeRound = tab == 3 && draft.ordnance == Loadout::smokeSlot;
     const bool stickyRound = tab == 3 && draft.ordnance == Loadout::stickySlot;
-    const int slot = tab == 0 ? draft.primary : tab == 1 ? draft.anti : pistolSlot;
-    const int original = tab == 0 ? baseKit.primary : tab == 1 ? baseKit.anti : pistolSlot;
-    const bool compare = tab != heroTab && slot != original;
+    const int slot = tab == 0 ? draft.primary : tab == 1 ? draft.anti : draft.sidearm;
+    const int original = tab == 0 ? baseKit.primary : tab == 1 ? baseKit.anti : baseKit.sidearm;
+    const bool compare = tab <= 2 && slot != original;
     const auto &gun = pilot_gun(slot), &base = pilot_gun(original);
     const auto id = gun.shot.id;
     const std::string_view type = tab == heroTab ? spec.description : empRound ? "Disrupts machines through cover. Destroys drones."
@@ -509,7 +509,8 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                       : id == WeaponId::dmr        ? "Semi-auto railgun    /    200 RPM"
                       : id == WeaponId::f303b      ? "3-round burst railgun    /    900 RPM burst"
                       : id == WeaponId::sniper     ? "Bolt action"
-                      : id == WeaponId::model2097  ? "Pump-action shotgun    /    12 pellets per shell"
+                      : id == WeaponId::model2097  ? "Pump-action shotgun    /    18 pellets per shell"
+                      : id == WeaponId::magnum     ? "Six-shot revolver    /    Semi-auto"
                       : gun.semiAuto               ? "Semi-auto"
                                                    : "Automatic";
     const bool ranged = tab == 0 || tab == 2;
@@ -553,17 +554,12 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
                                           : "In combat",
                1.49F, muted, 1);
         c.rule(55);
-        if (fixed) {
-            c.text(235, 76, names[tab], 1.77F);
-            c.text(722, 77, "Standard issue", 1.55F, muted, 1);
-        } else {
-            c.text(235, 76, tab == heroTab ? "Pilot" : tab == 3 ? "Grenade" : "Weapon", 1.72F);
-            c.box(selectBox, ui_neutral(1, .3F), 4);
-            c.box({506, 66, 220, 35}, ui_neutral(.06F, 1), 3);
-            c.text(517, 76, names[tab], 1.68F);
-            for (int i = 0; i < 5; ++i)
-                c.box({704.F + i, 81.F + i, 10.F - 2 * i, 1}, muted);
-        }
+        c.text(235, 76, tab == heroTab ? "Pilot" : tab == 3 ? "Grenade" : "Weapon", 1.72F);
+        c.box(selectBox, ui_neutral(1, .3F), 4);
+        c.box({506, 66, 220, 35}, ui_neutral(.06F, 1), 3);
+        c.text(517, 76, names[tab], 1.68F);
+        for (int i = 0; i < 5; ++i)
+            c.box({704.F + i, 81.F + i, 10.F - 2 * i, 1}, muted);
         if (tab == heroTab)
             c.text(478, 144, spec.ability, 2.68F, amber, .5F);
         else
@@ -660,7 +656,7 @@ void LoadoutMenu::draw(birch::DrawList &ui, const birch::Renderer &renderer, con
     if (compare) {
         const auto label = "Compared with " + std::string(base.shot.name);
         c.text(722, 501, label, 1.37F, muted, 1);
-        if (tab == 0)
+        if (ranged)
             for (int i = 0; i < 3; ++i)
                 c.box({692.F + i * 8 - ui.text_width(label, 1.37F), 506, 5, 1.5F}, muted);
     }

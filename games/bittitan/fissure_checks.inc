@@ -298,7 +298,7 @@ void check_fissure() {
     }
 
     // 1. Rotation, snowstorm weather envelope, shelter volumes & playlist contracts.
-    check(Match::rotation.size() == 2 && Match::mapCount == 6, "rotation counts");
+    check(Match::rotation.size() == 2 && Match::mapCount == 7, "rotation counts");
     check(
         fissure::storm_intensity(0) == 0.F && fissure::storm_intensity(30 * 60) == 0.F &&
             fissure::storm_intensity(46 * 60) > .3F && fissure::storm_intensity(46 * 60) < .7F &&

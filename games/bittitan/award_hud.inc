@@ -200,9 +200,6 @@ void draw_awards(DrawList &d, float cx, float cy, float hudScale, const Game &g)
     const float row = std::round(1.85F * cell);
     const float base = .75F * hudScale;
     const float line = middle + std::round(3.F * cell);
-    int prior = last.total;
-    for (const auto &a : recent)
-        prior -= a.points;
     const auto style = d.text_style;
     d.text_style = DrawList::TextStyle::sharpMono;
     const auto start = d.vertices.size();
@@ -215,41 +212,48 @@ void draw_awards(DrawList &d, float cx, float cy, float hudScale, const Game &g)
         d.text(x + 1, y - 4.5F * size + 1, text, size, {.012F, .01F, .008F, alpha});
         d.text(x, y - 4.5F * size, text, size, ink);
     };
-    const float size = base * award_bounce(age);
+    float punch = 0.F;
+    if (last.chain && age < HitPulses::lifetime) {
+        const auto &hits = g.player().hits;
+        for (size_t i = 0; i < hits.ticks.size(); ++i)
+            if (hits.ticks[i] == last.tick && hits.kinds[i] == HitKind::headshot)
+                punch = std::min(1.F, (HitPulses::lifetime - age) / 6.F);
+    }
+    const float size = base * (award_bounce(age) + .18F * punch);
     const float x = left + (base - size) * units * .5F;
     const float top = middle - 16.F * size;
     const float drop = std::max(1.F, std::round(1.6F * hudScale));
+    const Color yellow{1.F, .86F, 0.F, alpha};
     score_digits(d, number, x + drop * .5F, top + drop, size, {.035F, .022F, .01F, .88F * alpha});
-    score_digits(d, number, x, top, size, {1.F, .875F, .46F, alpha});
+    score_digits(d, number, x, top, size, yellow);
     if (last.totalXP) {
         const auto xp = "+" + std::to_string(last.totalXP) + " XP";
-        draw(xp, left + units * base * 1.22F + cell, middle, small, {.91F, .94F, .99F, alpha});
+        draw(xp, left + units * base * (1.22F + .09F * punch) + cell, middle,
+             small * (1.F + .24F * punch), blend({.91F, .94F, .99F, alpha}, yellow, punch));
     }
 
-    float y = line;
-    const auto detail = [&](int points, std::string_view name, int chainCount) {
-        const auto amount = "+" + std::to_string(points);
-        draw(amount, left + 5.F * cell - d.text_width(amount, small), y, small,
-             {.98F, .98F, .98F, alpha});
-        draw(std::string(name), left + 6.F * cell, y, small, {.84F, .88F, .93F, alpha});
-        if (chainCount >= 2) {
-            const auto tag = chainCount == 2   ? "DK"
-                             : chainCount == 3 ? "TK"
-                                               : "MK" + std::to_string(chainCount);
-            draw(tag, left + (7.F + float(name.size())) * cell, y, small, {1.F, .87F, .48F, alpha});
-        }
-        y += row;
-    };
-    if (prior > 0)
-        detail(prior, "Earlier", 0);
-    // The pilot and the occupied Titan can share a kill. Mark only its last payout.
+    // The newest kill owns the streak line, even if a capture followed it.
+    const auto kill = std::ranges::find_if(recent, [](const Award &a) { return a.chain > 0; });
+    const bool streak = kill != recent.end() && kill->chain >= 2;
+    if (streak) {
+        const auto tag = kill->chain == 2   ? "Double Kill"
+                         : kill->chain == 3 ? "Triple Kill"
+                                            : "Multi Kill x" + std::to_string(kill->chain);
+        draw(tag, left + 2.F * cell, line, small, yellow);
+    }
+
+    int slot = 0;
     for (auto it = recent.rbegin(); it != recent.rend(); ++it) {
         if (!it->points)
             continue;
-        const auto next = it + 1;
-        const bool paired =
-            next != recent.rend() && next->chain == it->chain && next->tick == it->tick;
-        detail(it->points, award_name(it->source), paired ? 0 : it->chain);
+        const float column = left + (slot / 3) * 17.F * cell;
+        const float y = line + (slot % 3 + int(streak)) * row;
+        ++slot;
+        const auto amount = "+" + std::to_string(it->points);
+        const auto name = std::string(award_name(it->source));
+        draw(amount, column + 5.F * cell - d.text_width(amount, small), y, small,
+             {.98F, .98F, .98F, alpha});
+        draw(name, column + 6.F * cell, y, small, {.84F, .88F, .93F, alpha});
     }
 
     // The enclosing HUD applies its scale once after layout. Snap every glyph

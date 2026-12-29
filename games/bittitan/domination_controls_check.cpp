@@ -348,14 +348,18 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         advance(85);
         check(!echo.revealed(2) && !pilots[2]->view.revealed(4) &&
                   echo.doubles().contains(Game::doubleBase + 4), "remote scan or Split lifetime");
-        // More events than the owner snapshot can list. The expired 11 must
-        // not roll forward, and the two oldest rewards still count.
+        // All five arrive in one snapshot, including the two in the second column.
+        // The expired 11 must not roll forward.
         for (int target : {2, 4, 6, 8, 10})
             world.grant_points(1, target, 10);
-        advance(12);
-        check(card.front().total == 50 && card.front().totalXP == 1250 &&
-                  card[0].chain == 5 && card[1].chain == 4 && card[2].chain == 3,
-              "reward overflow or expired contribution in owner snapshot");
+        advance(2);
+        captureRewards("reward-bounce.bmp");
+        advance(10);
+        check(card.front().total == 50 && card.front().totalXP == 1250 && card[0].chain == 5 &&
+                  card[1].chain == 4 && card[2].chain == 3 && card[3].chain == 2 &&
+                  card[4].chain == 1 && card[4].points == 10 &&
+                  card[4].source == AwardSource::titan && !card[5].points,
+              "missing second column or expired contribution in owner snapshot");
         captureRewards("reward-total.bmp");
         for (int i = 0; i < 24; ++i) {
             advance(1);
@@ -364,7 +368,8 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         advance(12);
         check(card[0].chain == 29 && card[1].chain == 28 && card[2].chain == 27 &&
                   card[0].total == 290 && card[0].totalXP == 7250 &&
-                  card[0].tick - card[2].tick == 2,
+                  card[0].tick - card[2].tick == 2 && card[5].chain == 24 &&
+                  card[0].tick - card[5].tick == 5,
               "long multikill truncated the counter, score, XP or hit times");
         captureRewards("reward-long-chain.bmp");
         std::cout << "PASS stacked multikills through 29, 290 points and 7250 XP over loopback\n";
@@ -401,7 +406,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
             check(count >= 2, "fixture needs a living friendly patrol over each flag");
         }
         if (client.ready()) {
-            auto input = keys.network_input(view);
+            auto input = keys.match_input(view);
             client.send(input, std::exchange(keys.deployment, -1));
         }
         host.pump();
@@ -730,6 +735,15 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         step();
     check(view.player().selected == pistolSlot && g.squad_.at(1).player.selected == pistolSlot,
           "slot 2 did not equip the pistol");
+    press(SDL_SCANCODE_L);
+    press(SDL_SCANCODE_3);
+    press(SDL_SCANCODE_RIGHT);
+    press(SDL_SCANCODE_SPACE);
+    for (int k = 0; k < 20; ++k)
+        step();
+    check(seat.current.sidearm == magnumSlot && view.match().roster[1].next.sidearm == magnumSlot &&
+              view.player().selected == magnumSlot && view.player().ammo == 6,
+          "switching drawn sidearm at spawn did not replicate");
     press(SDL_SCANCODE_3);
     for (int k = 0; k < 12; ++k)
         step();

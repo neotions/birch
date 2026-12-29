@@ -93,8 +93,9 @@ void draw_purges(DrawList &alpha, Vec3 eye, Vec3 forward, Vec3 right, Vec3 up, f
 
 // A repeating field in world space keeps individual grains moving past a
 // stationary pilot. Fade each face before wrapping, even when looking up.
-void draw_olympus(birch::CameraView &camera, DrawList &alpha, int tick) {
-    const auto storm = olympus::weather(tick, camera.eye);
+void draw_olympus(birch::CameraView &camera, DrawList &alpha, int tick, bool clear = false) {
+    const auto storm = clear ? olympus::Storm{tick / 60.F, 395.F, .02F, 0, 0}
+                             : olympus::weather(tick, camera.eye);
     const float t = storm.seconds, veil = storm.immersion;
     camera.far_distance = 14000.F;
     camera.haze_scale = .026F;
@@ -119,6 +120,8 @@ void draw_olympus(birch::CameraView &camera, DrawList &alpha, int tick) {
                           veil,
                           {.28F, .094F, .112F},
                           {1.F, .64F, .35F}};
+    if (clear)
+        return;
     const auto [forward, right, up] = camera.axes();
     draw_purges(alpha, camera.eye, forward, right, up, t, storm.gale);
     unsigned seed = 83732;

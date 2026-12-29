@@ -1,3 +1,10 @@
 **
 !bittitan_accounts
 !bittitan_host
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!third_party/
+!third_party/**/LICENSE
+!third_party/**/NOTICE
+!third_party/go/GO-LICENSE.txt
+!third_party/licenses/*.txt
