@@ -583,6 +583,20 @@ struct Reader {
         p.colossusCooldown = word(timerLimit);
     }
 };
+// The burst field has no scale. Keep its value in the range accepted by older
+// clients and reconstruct the longer tank animation from the known radius.
+constexpr int effect_ticks(int left, int from, int to) {
+    // Only a fresh effect maps to the first frame, which also triggers its sound.
+    if (left == 0 || left == from)
+        return left == 0 ? 0 : to;
+    return std::clamp((left * to + from / 2) / from, 1, to - 1);
+}
+static_assert(effect_ticks(53, 53, Burst::impactTicks) == 22);
+static_assert(effect_ticks(52, 53, Burst::impactTicks) < 22);
+static_assert(effect_ticks(1, 53, Burst::impactTicks) == 1);
+constexpr bool tank_blast(const Burst &b) {
+    return b.contact == Contact::standard && b.radius == assault::Tank::blastRadius;
+}
 template <class Range, class Position, class Pinned = std::nullptr_t>
 auto nearest(const Range &items, const Player &viewer, Position position, unsigned limit,
              Pinned pinned = nullptr) {
@@ -1459,7 +1473,10 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
         own.vec(b->position);
         own.color(b->color, static_cast<unsigned>(b->contact));
         own.scalar(b->radius);
-        own.word(b->life);
+        const auto life = game_.assault_ && tank_blast(*b)
+                              ? effect_ticks(b->life, b->duration, Burst::impactTicks)
+                              : b->life;
+        own.word(life);
     }
     auto deaths =
         nearest(game_.deaths_, p, [](const TitanDeath &d) { return d.feet; }, TitanDeath::capacity);
@@ -2025,8 +2042,16 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
         Reader::require(tag <= static_cast<unsigned>(Contact::flakBurst));
         b.contact = static_cast<Contact>(tag);
         b.radius = own.scalar(b.contact == Contact::jamWave ? ViperKit::jammer : 200.F);
-        b.duration = Burst::lifetime(b.contact);
-        b.life = static_cast<int>(own.word(b.duration));
+        int wireDuration = Burst::lifetime(b.contact);
+        if (view.assault_state() && tank_blast(b)) {
+            b.scale = assault::Tank::blastScale;
+        } else if (view.assault_state() && b.contact == Contact::standard && b.radius == 90.F) {
+            // Earlier Olympus hosts sent the original 90 m tank's full 58 ticks.
+            b.scale = 7.F;
+            wireDuration = Burst::scaled_lifetime(b.contact, b.scale);
+        }
+        b.duration = Burst::scaled_lifetime(b.contact, b.scale);
+        b.life = effect_ticks(int(own.word(wireDuration)), wireDuration, b.duration);
         view.bursts_.push_back(b);
     }
     view.deaths_.clear();

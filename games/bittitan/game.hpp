@@ -771,6 +771,9 @@ enum class Contact {
 };
 struct Burst {
     static constexpr int impactTicks = 22, breakTicks = 36;
+    static int scaled_lifetime(Contact type, float scale) {
+        return int(lifetime(type) * std::sqrt(scale));
+    }
     static constexpr int lifetime(Contact type) {
         if (type == Contact::jamWave)
             return ViperKit::waveTicks;

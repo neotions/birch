@@ -1550,7 +1550,7 @@ void Game::repair_player(float amount) {
 }
 
 void Game::burst(Vec3 point, Color color, float radius, Contact contact, float scale) {
-    const int duration = int(Burst::lifetime(contact) * std::sqrt(scale));
+    const int duration = Burst::scaled_lifetime(contact, scale);
     if (bursts_.size() >= 32) {
         // Preserve major explosions and jammer activation through a volley of hit sparks.
         const auto replace = std::ranges::find_if(bursts_, [](const Burst &b) {

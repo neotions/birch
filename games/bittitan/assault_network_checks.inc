@@ -38,9 +38,32 @@ void check_assault_network() {
             (view.local_pilot() == 2 && view.allies().at(1).feet.z >= -1024.F))
             throw std::runtime_error("Assault shared objective, loadouts or spawn range");
     }
-    // Complete the final objective on the host, then verify both perspectives and
-    // the next round without reconnecting either socket.
+    // Put both clients within interest range and destroy a real gallery vessel.
     auto &world = host->game_;
+    world.assault_->stage = 1;
+    world.assault_->line = 1;
+    for (const auto *client : {a.get(), b.get()})
+        world.assault_spawn(client->view.local_pilot(), Chassis::pilot);
+    const auto &tank = world.assault_->tanks.front();
+    world.damage_tanks(tank.entity, tank.health, tank.site.pos);
+    world.resolve_tanks();
+    // Also replay the previous host's unscaled wire value alongside this effect.
+    world.burst(tank.site.pos, {1.F, .4F, .1F, 1.F}, 90.F, Contact::standard, 7.F);
+    for (int i = 0; i < 12; ++i)
+        pump();
+    for (const auto *client : {a.get(), b.get()}) {
+        const auto &view = client->view;
+        const auto arrived = [&](float radius, float scale) {
+            return std::ranges::any_of(view.bursts(), [&](const Burst &burst) {
+                return burst.radius == radius && burst.scale == scale &&
+                       burst.life > Burst::impactTicks && burst.life <= burst.duration;
+            });
+        };
+        if (view.assault_state()->tanks.front().solid ||
+            !arrived(tank.blastRadius, tank.blastScale) || !arrived(90.F, 7.F))
+            throw std::runtime_error("Assault tank destruction or burst snapshot");
+    }
+    // Finish the round on the same sockets after receiving both blast formats.
     world.assault_->stage = 6;
     world.assault_->line = 0;
     world.assault_->targets.front().hp = 0;

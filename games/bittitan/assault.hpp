@@ -71,7 +71,8 @@ struct TankSite {
     birch::DrawList shell;
 };
 struct Tank {
-    static constexpr float health = 480.F, blastRadius = 90.F, blastDamage = 5200.F;
+    static constexpr float health = 480.F, blastRadius = 75.F, blastDamage = 5200.F;
+    static constexpr float blastScale = 6.F;
     static constexpr Vec3 half{5, 7, 5};
     const TankSite &site;
     birch::EntityHandle entity;

@@ -1162,7 +1162,7 @@ void Game::resolve_tanks() {
             if (e.kind == FieldKind::mine && e.durability > 0 && pressure(e.point) > 0)
                 damage_mine(e.entity, pressure(e.point));
         entities_.destroy(tank.entity);
-        burst(origin, ember, tank.blastRadius, Contact::standard, 7.F);
+        burst(origin, ember, tank.blastRadius, Contact::standard, tank.blastScale);
         sounds_.blast = true;
     }
 }
@@ -1779,11 +1779,12 @@ void check_assault(bool fullRound) {
         require(!earth.armor && !mars.armor && far.armor == full && edge.armor < full &&
                     edge.armor > 0 && neighbor.hp == 1 && neighbor.solid,
                 "Pipe Crossing blast must reach both teams, fall off and never chain");
-        require(walker.lastStand && !flyer->health && !carrier.shield && carrier.hull < 2000,
-                "Tank blast must damage Titans, drones and transports");
+        require(!walker.lastStand && walker.armor > 0 && walker.armor < 300 &&
+                    !flyer->health && !carrier.shield && carrier.hull < 2000,
+                "At 30 m Vector should survive the tank blast with low armor");
         const auto &blast = g.bursts_.back();
         require(blast.contact == Contact::standard && blast.position == origin &&
-                    blast.radius == tank.blastRadius && blast.scale > 1,
+                    blast.radius == tank.blastRadius && blast.scale == tank.blastScale,
                 "Tank must use the standard explosion at large scale");
         const auto remaining = edge.armor;
         g.resolve_tanks();
