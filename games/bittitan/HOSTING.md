@@ -163,12 +163,14 @@ app.kubernetes.io/version: "0.23.0"
 birch.engine/version: "0.8.1"
 ```
 
-Rehearse in `bittitan-022-rehearsal` first. The namespace name is historical.
+Use `bittitan-rehearsal` first, then `bittitan-production`. Keep the namespace
+and the `bittitan-state` claim across upgrades. Record versions in labels
+and select the build by image digest.
 Check the image, both binaries, gateway and a real client join before
 scheduling the production restart. The Recreate strategy interrupts sessions.
 
 ```bash
-ns=bittitan-022-rehearsal
+ns=bittitan-rehearsal
 sudo k3s kubectl -n "$ns" rollout status deployment/bittitan --timeout=120s
 sudo k3s kubectl -n "$ns" get pods -L app.kubernetes.io/version,birch.engine/version
 for exe in bittitan_accounts bittitan_host; do

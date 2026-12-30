@@ -217,14 +217,8 @@ void Game::start_assault() {
     transports_ = {};
     match_.map = Match::Map::olympus;
     match_.local = 1;
-    for (const auto &site : arena_->crossing_tanks()) {
-        // Inset the physical hull slightly so the weapon proxy wins the terrain cast.
-        constexpr Vec3 hull{4.1F, 6.5F, 4.1F};
-        const auto center = raised(site.pos, -.5F);
-        a.tanks.push_back({site, entities_.spawn({site.pos}),
-                           std::make_unique<birch::SolidBox>(
-                               arena_->physics(), birch::Aabb{center - hull, center + hull})});
-    }
+    for (const auto &site : arena_->crossing_tanks())
+        a.tanks.push_back(spawn_tank(site));
     match_.stage = Match::Stage::live;
     if (previous && !remote) {
         a.paths = std::move(previous->paths);
@@ -1103,9 +1097,18 @@ bool Game::assault_hit(birch::EntityHandle id, float damage) {
         }
     return false;
 }
+assault::Tank Game::spawn_tank(const assault::TankSite &site) {
+    // Inset the physical hull slightly so the weapon proxy wins the terrain cast.
+    constexpr Vec3 hull{4.1F, 6.5F, 4.1F};
+    const auto center = raised(site.pos, -.5F);
+    return {site, entities_.spawn({site.pos}),
+            std::make_unique<birch::SolidBox>(arena_->physics(),
+                                              birch::Aabb{center - hull, center + hull})};
+}
+
 void Game::damage_tanks(birch::EntityHandle direct, float damage, Vec3 point, float radius,
                         float radial) {
-    for (auto &tank : assault_->tanks) {
+    for (auto &tank : assault_ ? assault_->tanks : rangeTanks_) {
         if (tank.hp <= 0)
             continue;
         float amount = damage;
@@ -1133,34 +1136,44 @@ void Game::damage_tanks(birch::EntityHandle direct, float damage, Vec3 point, fl
     }
 }
 
+void Game::pressure_wave(birch::EntityHandle source, Vec3 origin, float radius, float damage) {
+    const auto pressure = [&](Vec3 p) {
+        const float scale = std::max(0.F, 1.F - length(p - origin) / radius);
+        return damage * scale * scale;
+    };
+    // The solo pilot is separate from the range dummies in squad_.
+    if (firing_range()) {
+        const auto at = raised(player_.feet, body_height() * .5F);
+        if (const float amount = pressure(at); amount > 0)
+            hurt(source, amount, 0, origin - at);
+    }
+    for (auto &[id, member] : squad_) {
+        const auto &p = member.player;
+        const auto at = raised(p.feet, frame(p.chassis).height * .5F);
+        const float amount = pressure(at);
+        if (amount > 0 && p.armor > 0)
+            hurt_member(member, source, amount, 0, origin - at);
+    }
+    for (auto &d : drones_)
+        if (d.health > 0)
+            drone_hit(d, pressure(d.position), source, 0);
+    for (auto &t : transports_)
+        if (t.active())
+            damage_transport(t, pressure(t.position), 0);
+    for (auto &e : effects_)
+        if (e.kind == FieldKind::mine && e.durability > 0 && pressure(e.point) > 0)
+            damage_mine(e.entity, pressure(e.point));
+}
+
 // Resolve after all borrowed shooter slots have been restored. This is a neutral
 // pressure wave, never a weapon splash, so it cannot damage any other vessel.
 void Game::resolve_tanks() {
-    for (auto &tank : assault_->tanks) {
+    for (auto &tank : assault_ ? assault_->tanks : rangeTanks_) {
         if (tank.hp > 0 || !tank.solid)
             continue;
         tank.solid.reset();
         const auto origin = tank.site.pos;
-        const auto pressure = [&](Vec3 p) {
-            const float scale = std::max(0.F, 1.F - length(p - origin) / tank.blastRadius);
-            return tank.blastDamage * scale * scale;
-        };
-        for (auto &[id, member] : squad_) {
-            const auto &p = member.player;
-            const auto at = raised(p.feet, frame(p.chassis).height * .5F);
-            const float amount = pressure(at);
-            if (amount > 0 && p.armor > 0)
-                hurt_member(member, tank.entity, amount, 0, origin - at);
-        }
-        for (auto &d : drones_)
-            if (d.health > 0)
-                drone_hit(d, pressure(d.position), tank.entity, 0);
-        for (auto &t : transports_)
-            if (t.active())
-                damage_transport(t, pressure(t.position), 0);
-        for (auto &e : effects_)
-            if (e.kind == FieldKind::mine && e.durability > 0 && pressure(e.point) > 0)
-                damage_mine(e.entity, pressure(e.point));
+        pressure_wave(tank.entity, origin, tank.blastRadius, tank.blastDamage);
         entities_.destroy(tank.entity);
         burst(origin, ember, tank.blastRadius, Contact::standard, tank.blastScale);
         sounds_.blast = true;

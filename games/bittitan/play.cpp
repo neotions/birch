@@ -62,7 +62,7 @@ struct AssaultAccounts : BasinAccounts {
 } // namespace
 
 void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &assets,
-          stock::PreferencesStore &prefs, CourseRecord &record, bool olympusDemo) {
+          stock::PreferencesStore &prefs, CourseRecord &record, bool olympusDemo, bool firstLight) {
     std::unique_ptr<Arena> courseArena;
     Game solo(arena);
     solo.load_best(record.best());
@@ -101,7 +101,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     // The helper checks its saved credential and fingerprint before offline restore.
     if (!menu.presets.select_owner("guest"))
         menu.feedback("Class storage unavailable");
-    menu.startOlympus = olympusDemo;
+    menu.startOlympus = olympusDemo || firstLight;
+    menu.startCampaign = firstLight;
+    double sealedSeconds = 0;
     std::unique_ptr<Arena> rangeArena;
     std::unique_ptr<Game> rangeGame;
     bool inRange{};
@@ -242,6 +244,18 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         if (!signingIn && !client && menu.request == Request::none)
             profile.poll(menu, window);
 #endif
+        if (wasSelecting && !controls.paused() && game.in_first_light())
+            game.resume_report();
+        if (game.in_first_light() && game.phase() == Phase::victory) {
+            if (!controls.paused())
+                sealedSeconds += elapsed;
+            if (sealedSeconds >= 1.5) {
+                menu.open_start();
+                SDL_SetWindowRelativeMouseMode(window, false);
+            }
+        } else {
+            sealedSeconds = 0;
+        }
         if ((inRange || menu.inStandalone) && menu.at_start()) {
             inRange = false;
             menu.inStandalone = false;
@@ -294,9 +308,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     throw std::runtime_error("Uplink requires Windows or Linux.");
 #endif
                 if (menu.startAssault || menu.startOlympus || menu.startRoam) {
-                    const auto layout = menu.startAssault ? Arena::Layout::assault : menu.startRoam ? Arena::Layout::superflat
+                    const auto layout = menu.startCampaign ? Arena::Layout::firstLight
+                                                       : menu.startAssault ? Arena::Layout::assault : menu.startRoam ? Arena::Layout::superflat
                                                        : Arena::Layout::olympus;
                     standaloneArena = loading.finish(loading.prepare_map(layout),
+                                                     menu.startCampaign ? "Heavenfall" :
                                                      menu.startAssault ? "Olympus Assault" : menu.startRoam ? "Roam" : "Olympus");
                 }
                 if (menu.startRange && !rangeArena)
@@ -321,8 +337,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             controls.deployment = menu.preview = menu.submit = -1;
             standaloneGame = std::make_unique<Game>(*standaloneArena, Chassis::pilot,
                                                      menu.presets.slots[menu.presets.selected].kit);
-            if (std::exchange(menu.startCampaign, false))
-                standaloneGame->start_second_shift();
+            menu.startCampaign = false;
             apply_view_settings(*standaloneGame, sound, prefs.current);
             menu.inStandalone = true;
             menu.open(Screen::play);

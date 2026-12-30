@@ -35,6 +35,8 @@ template <class Make> void place(Block &b, Vec3 pivot, float yaw, float roll, Ma
         }
 }
 
+enum class Condition { intact, breached };
+
 #include "heavenfall_detail.inc"
 
 void cargo(Block &b, float x, float y, float z, Color paint, float w = 9, float h = 4,
@@ -114,7 +116,7 @@ void district(Block &b) {
             for (int i = 0; i < 8; ++i)
                 b.box(side * 136, i * 3.F - 8, s * 34.5F, 17.3F, .24F, 11.25F, porcelain);
         }
-        axial_docks(b, side);
+        axial_docks(b, side, Condition::breached);
         // A torn skin and exposed ribs at the axial ends.
         for (int i = 0; i < 9; ++i) {
             const float z = i * 23.F - 92;
@@ -156,6 +158,6 @@ void Arena::build_heavenfall(bool render) {
     footprints_.push_back({0, 0, 57, 12, Landmark::rail});
     footprints_.push_back({0, 68, 32, 25, Landmark::pier});
     for (int i = 4; i <= 24; ++i)
-        section([&](Block &b) { haven::skyline(b, i); });
+        section([&](Block &b) { haven::skyline(b, i, haven::Condition::breached); });
     section(haven::orbit);
 }

@@ -17,6 +17,7 @@ inline constexpr float fighterCeiling = 350.F;
 #include "locomotion.hpp"
 #include "olympus_depot.hpp"
 #include "second_shift.hpp"
+#include "first_light.hpp"
 
 #include <algorithm>
 #include <array>
@@ -47,6 +48,25 @@ static_assert(deploymentOrder.back() == Chassis::pilot && deploymentCount == int
 namespace campus {
 inline constexpr Vec3 arrival{0, .12F, 46}, pad{29, .12F, 6}, exhibit{10, .65F, 33};
 enum class Lane { none, fixed, traverse, heavy };
+struct BombDrill {
+    static constexpr Vec3 site{-5.5F, 0, 13.F};
+    static constexpr int plantTicks = 120, defuseTicks = 180, fuseTicks = 720, resetTicks = 240;
+    static constexpr float radius = 14.F;
+    static constexpr int raiseTicks = 16;
+    int hold{}, fuse{}, cooldown{}, lift{}, displayTicks{};
+    bool releaseRequired{}, defused{}, disarming{};
+    bool available() const { return !releaseRequired && !cooldown; }
+    int action_ticks() const { return disarming ? defuseTicks : plantTicks; }
+    float strokes(int ticks) const {
+        const float duration = float(action_ticks() - raiseTicks);
+        return std::clamp(float(ticks - raiseTicks) / duration, 0.F, 1.F) * 6.F;
+    }
+    birch::EntityHandle charge{};
+    bool near_site(Vec3 feet) const {
+        return lengthSquared(feet - site) <= 2.5F * 2.5F;
+    }
+    int interval() const { return fuse > 300 ? 60 : fuse > 120 ? 30 : 12; }
+};
 struct Station {
     Lane lane;
     float x;
@@ -118,7 +138,12 @@ inline float harbor_hour(HarborTime mode, int tick) {
     return std::fmod(15.35F + float(tick % (24 * hourTicks)) / hourTicks, 24.F);
 }
 enum class Phase { active, victory, defeat };
-enum class Unit { rifleman, lancer, bulwark };
+enum class Unit { rifleman, lancer, bulwark, vector, sledge };
+constexpr Chassis unit_chassis(Unit unit) {
+    if (unit == Unit::rifleman)
+        return Chassis::pilot;
+    return unit == Unit::vector || unit == Unit::lancer ? Chassis::light : Chassis::heavy;
+}
 enum class Tactic { maneuver, windup, volley, recover };
 enum class ShotKind {
     ray,
@@ -936,6 +961,10 @@ class Game {
         pilotAdvice_ = advice;
     }
     bool domination() const;
+    const campus::BombDrill &bomb_drill() const { return bombDrill_; }
+    std::span<const assault::Tank> tanks() const {
+        return assault_ ? assault_->tanks : rangeTanks_;
+    }
     const assault::MatchState* assault_state() const { return assault_.get(); }
     friend void check_assault(bool fullRound);
     friend void check_assault_network();
@@ -963,6 +992,12 @@ class Game {
         return activeLane_;
     }
     bool rail_running() const { return railRunning_; }
+    bool in_first_light() const { return firstLight_ != nullptr; }
+    const FirstLight &first_light() const { return *firstLight_; }
+    void resume_report() {
+        if (firstLight_)
+            firstLight_->report.resume();
+    }
     void start_second_shift();
     bool campaign_shot() const { return shift_.active(); }
     const SecondShift &second_shift() const { return shift_; }
@@ -1089,6 +1124,7 @@ class Game {
     friend void check_grunt_lift(Arena &arena);
     friend struct DominationControlsCheck;
     friend void capture_eden(birch::Renderer &, const std::filesystem::path &);
+    friend void capture_range(birch::Renderer &, const std::filesystem::path &);
     friend void capture_map_backdrops(birch::Renderer &, const std::filesystem::path &);
     friend void capture_lighting(birch::Renderer &, const std::filesystem::path &);
     friend void capture_downtown(birch::Renderer &, const std::filesystem::path &);
@@ -1172,6 +1208,8 @@ class Game {
     void damage_tanks(birch::EntityHandle direct, float damage, Vec3 point, float radius = 0,
                       float radial = 0);
     void resolve_tanks();
+    assault::Tank spawn_tank(const assault::TankSite &site);
+    void pressure_wave(birch::EntityHandle source, Vec3 origin, float radius, float damage);
     Input assault_bot(int id);
     bool assault_hit(birch::EntityHandle id,float damage);
 
@@ -1370,6 +1408,13 @@ class Game {
     void grapple(const Input &in, Vec3 steering);
     void strike_plate(size_t index);
     void time_course(Vec3 previous);
+    std::unique_ptr<FirstLight> firstLight_;
+    void step_first_light(const Input &input);
+    void step_extraction(const Input &input);
+    void eject_orion();
+    void board_orion();
+    void begin_freight();
+    void start_withdrawal();
     SecondShift shift_;
     bool gauntlet_{};
     course::Score score_;
@@ -1394,6 +1439,10 @@ class Game {
     int railTick_{};
     void reset_lane(campus::Lane lane);
     void range_interact();
+    void step_demolition(bool interact);
+    campus::BombDrill bombDrill_;
+    std::vector<assault::Tank> rangeTanks_;
+    int tankReset_{};
     std::vector<RangeTarget> rangeTargets_;
     std::vector<Reinforcement> reinforcements_;
     std::vector<Defender> defenders_;

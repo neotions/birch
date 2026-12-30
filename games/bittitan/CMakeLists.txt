@@ -98,6 +98,13 @@ endforeach()
 add_custom_command(OUTPUT ${bittitan_audio}
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/audio.py" "${bittitan_assets}"
   DEPENDS audio.py VERBATIM)
+foreach(line recall bridge freight hold retreat eject grapple news1 news2 news3 launch debris)
+  set(copy "${bittitan_assets}/hf-${line}.wav")
+  set(source "${CMAKE_CURRENT_SOURCE_DIR}/radio/${line}.wav")
+  add_custom_command(OUTPUT "${copy}" COMMAND ${CMAKE_COMMAND} -E make_directory "${bittitan_assets}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source}" "${copy}" DEPENDS "${source}" VERBATIM)
+  list(APPEND bittitan_audio "${copy}")
+endforeach()
 set(bittitan_shaders)
 foreach(shader IN LISTS BIRCH_SHADERS)
   get_filename_component(name "${shader}" NAME)

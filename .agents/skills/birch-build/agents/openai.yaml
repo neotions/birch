@@ -1,0 +1,4 @@
+interface:
+  display_name: "Birch Build"
+  short_description: "Build the selected Birch game or engine"
+  default_prompt: "Use $birch-build to build the affected Birch targets in the canonical Windows checkout."

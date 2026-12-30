@@ -388,7 +388,7 @@ void Game::shield_lance(const Weapon &weapon) {
     tracers_.push_back(beam);
     if (!hit.entity)
         return;
-    if (assault_)
+    if (!tanks().empty())
         damage_tanks(*hit.entity, weapon.damage, hit.point);
     for (auto &[actor, slot] : squad_)
         if (slot.entity == *hit.entity) {
@@ -564,7 +564,7 @@ void Game::fire_laser_core() {
             break;
         if (applyDamage) {
             if (hit.entity) {
-                if (assault_)
+                if (!tanks().empty())
                     damage_tanks(*hit.entity, weapon.damage, hit.point);
                 for (auto &[actor, slot] : squad_)
                     if (slot.entity == *hit.entity) {

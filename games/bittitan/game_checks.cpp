@@ -1547,6 +1547,66 @@ bool run_game_checks() {
     require(visitor.active_lane() == campus::Lane::none && visitor.rail_running() &&
                 visitor.allies().at(movingId).armor == 100.F,
             "a new range visit restores all lanes");
+    // Run both sides of the demolition drill via the normal movement and hold inputs.
+    walk(0, 15);
+    walk(-5.5F, 15);
+    const auto &bomb = visitor.bomb_drill();
+    const auto hold = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i)
+            visitor.step({.interact = true});
+    };
+    const auto magazineBeforePlant = visitor.player().ammo;
+    for (int i = 0; i < bomb.plantTicks - 1; ++i)
+        visitor.step({.fire = true, .interact = true});
+    require(bomb.lift == bomb.raiseTicks && !bomb.disarming &&
+                visitor.player().ammo == magazineBeforePlant, "plant controller occupies both hands");
+    visitor.step({});
+    require(!bomb.hold && !bomb.fuse, "release cancels an incomplete plant");
+    hold(bomb.plantTicks);
+    require(bomb.fuse == bomb.fuseTicks, "completed plant starts a full fuse");
+    hold(bomb.defuseTicks);
+    require(!bomb.hold && bomb.fuse > 0, "plant cannot automatically defuse itself");
+    visitor.step({});
+    hold(60);
+    require(bomb.disarming && bomb.displayTicks == 60, "defuse controller tracks hold");
+    visitor.step({});
+    require(!bomb.hold && bomb.fuse > 0, "aborted defuse leaves the fuse running");
+    hold(bomb.defuseTicks);
+    require(bomb.defused && !bomb.fuse && bomb.cooldown && !visitor.sounds().blast,
+            "solo defuse prevents the blast");
+    for (int i = 0; i < bomb.resetTicks; ++i)
+        visitor.step({});
+    hold(bomb.plantTicks);
+    walk(0, 15);
+    walk(0, 33);
+    require(bomb.fuse > 1 && !bomb.lift, "leaving stows the controller but keeps the charge armed");
+    for (int i = 0; i < bomb.fuseTicks && bomb.fuse > 1; ++i)
+        visitor.step({});
+    require(bomb.fuse == 1 && !visitor.sounds().blast, "demolition charge blew early or stalled");
+    visitor.step({});
+    require(bomb.cooldown && !bomb.defused && visitor.sounds().blast &&
+                visitor.player().armor == 100.F && !visitor.bursts().empty() &&
+                visitor.bursts().back().radius == bomb.radius, "bomb detonates at zero with safe escape");
+    visitor.restart(Chassis::pilot);
+    walk(0, 15);
+    walk(-5.5F, 15);
+    hold(bomb.plantTicks);
+    for (int i = 0; i < bomb.fuseTicks - bomb.defuseTicks; ++i)
+        visitor.step({});
+    hold(bomb.defuseTicks);
+    require(!bomb.defused && visitor.player().armor <= 0 && visitor.sounds().blast,
+            "defuse at zero is too late to survive the blast");
+    visitor.restart(Chassis::pilot);
+    require(!bomb.fuse && !bomb.cooldown && visitor.tanks().size() == 1, "range drill restart");
+    walk(0, 9);
+    walk(-67, 9);
+    const auto aimTank = visitor.tanks().front().site.pos - visitor.camera().eye;
+    visitor.step({.yawDelta = visitor.player().yaw - std::atan2(aimTank.x, -aimTank.z),
+                  .pitchDelta = std::atan2(aimTank.y, std::hypot(aimTank.x, aimTank.z)) -
+                                visitor.player().pitch});
+    for (int i = 0; i < 60 && visitor.tanks().front().hp == assault::Tank::health; ++i)
+        visitor.step({.fire = true});
+    require(visitor.tanks().front().hp < assault::Tank::health, "pilot rounds hit the range vessel");
     // Shoot the 20m Pilot target with Pistol (beyond 10m -> 25 damage) and verify hit damage pulse.
     range.deploy(Chassis::pilot);
     range.step({.weapon = pistolSlot});

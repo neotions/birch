@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bit Titans Weapons"
+  short_description: "Add or tune Pilot and Titan weapons"
+  default_prompt: "Use $bt-weapon to trace a weapon change from loadout selection through confirmed hits."

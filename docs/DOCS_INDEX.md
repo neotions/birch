@@ -13,6 +13,8 @@
 | How a draw reaches the GPU, terrain uploads, shaders and frame captures | [Native renderer](renderer.md) |
 | Graphics audit, lighting budgets, advisor and measurement limits | [Birch 0.8.1 graphics](GRAPHICS_0_8_1.md) |
 | Bit Titans menus, focus, controls and map previews | [Bit Titans UI guide](../games/bittitan/UI_GUIDE.md) |
+| Bit Titans Assault team sizes, objectives and environmental balance | [Assault design guide](../games/bittitan/ASSAULT.md) |
+| Bit Titans multiplayer capacity and room routing | [Dedicated matchmaking service and deployment plan](research/bittitan/MULTIPLAYER_SCALING.md) |
 | Bit Titans aiming, recoil, shot timing and range drills | [FPS Bible](FPS_BIBLE.md) |
 | Bit Titans heavy reinforcements | [Piston and Mule design proposal](research/bittitan/PISTON_AND_MULE.md) |
 | How to build, run, or package | [Development](DEVELOPMENT.md), [native playtest](NATIVE_WORLD_PLAYTEST.md), [packaging](PACKAGING.md) |

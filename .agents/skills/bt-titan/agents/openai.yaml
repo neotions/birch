@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bit Titans Chassis"
+  short_description: "Create or tune a Titan chassis and its kit"
+  default_prompt: "Use $bt-titan to plan a new Titan and trace its deployment, abilities, and tests."

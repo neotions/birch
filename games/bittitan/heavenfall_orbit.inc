@@ -82,26 +82,96 @@ Color surface_light(float u, float v, float radius) {
     return mix(lit, mix(Color{.12F, .35F, .72F}, Color{.73F, .91F, 1}, day),
                ease(.925F, 1.F, radius));
 }
-void globe(Block &b) {
+// Sunlight rakes across the western escarpment. Keep the canyon and crater
+// relief in the same projection as the settlements so a moving camera sees
+// the same features from the train and from the departing pod.
+float mars_sun(float u, float v) {
+    return -.74F * u + .48F * v + .17F;
+}
+
+Color mars_light(float u, float v, float radius) {
+    const float warp = layers(7 * u + 19, 8 * v - 31) - .5F;
+    const float rocky = layers(28 * u + 8 * warp, 34 * v);
+    const float sand = layers(5 * u + 2 * warp, 7 * v - 1.4F * u);
+    const float plateau = ease(.27F, .68F, sand + .22F * warp + .25F * (rocky - .5F));
+    auto regolith = mix(Color{.33F, .178F, .135F}, Color{.95F, .505F, .257F}, plateau);
+    regolith = tint(regolith, .78F + .39F * rocky + .14F * noise(u * 93, v * 96));
+
+    // Overlapping troughs split into a fan at the eastern end. A narrow
+    // bright wall and a broad shadow remain visible at the orbital scale.
+    const float reach = ease(-.68F, -.37F, u) * ease(.36F, -.025F, u);
+    const float trough = v - .079F + .155F * u + .11F * warp + .023F * (rocky - .5F);
+    const float fork = .11F * ease(-.4F, .09F, u);
+    for (int branch : {-1, 0, 1}) {
+        const float d = trough + branch * (.033F + fork);
+        const float w = (branch ? .014F : .033F) * reach;
+        const float slope = ease(w + .013F, w, std::abs(d + .012F)) * reach;
+        regolith = mix(regolith, Color{1, .68F, .38F}, .73F * slope);
+        const float trench = ease(w + .006F, .24F * w, std::abs(d)) * reach;
+        regolith = mix(regolith, Color{.23F, .095F, .066F}, .91F * trench);
+    }
+
+    // Crater rims catch the light on the far wall. The bowls blend into
+    // the surrounding regolith instead of reading as circles drawn on top.
+    struct Basin {
+        float x, y, size;
+    };
+    constexpr Basin basins[]{{-.48F, .54F, .123F}, {-.235F, .36F, .068F}, {-.17F, .392F, .031F},
+                             {-.61F, -.19F, .15F}, {.046F, -.17F, .108F}, {.184F, -.07F, .042F},
+                             {.34F, .58F, .088F},  {-.37F, -.28F, .047F}, {-.07F, .757F, .051F}};
+    for (auto basin : basins) {
+        const float dx = (u - basin.x) / basin.size;
+        const float dy = (v - basin.y) / basin.size;
+        const float r2 = dx * dx + dy * dy;
+        if (r2 > 2.25F)
+            continue;
+        const float r = std::sqrt(r2) + .22F * (rocky - .5F);
+        const float slope =
+            ease(.27F, .02F, std::abs(r - .81F)) - .62F * ease(.31F, .02F, std::abs(r - 1.14F));
+        regolith = tint(regolith, 1.F - .18F * ease(1.F, .4F, r) + slope * (.46F * dx - .31F * dy));
+    }
+    const float polarCap = ease(.874F, .926F, v - .115F * u + .13F * warp + .065F * (rocky - .5F));
+    regolith = mix(regolith, Color{.99F, .935F, .85F}, .92F * polarCap);
+    const float dust = layers(8 * u, 47 * v + 10 * warp - 5 * u);
+    const float plume = ease(.42F, .77F, dust) * ease(.32F, .68F, sand);
+    regolith = mix(regolith, Color{1, .79F, .535F}, .49F * plume);
+    const float sun = mars_sun(u, v);
+    const float day = ease(-.13F, .28F, sun);
+    const auto night = mix(Color{.033F, .027F, .041F}, Color{.14F, .066F, .053F}, sand);
+    const auto surfaceColor = mix(night, regolith, day);
+    const auto haze = mix(Color{.153F, .064F, .046F}, Color{1, .69F, .416F}, day);
+    return mix(surfaceColor, haze,
+               .27F * ease(.58F, .96F, radius) + .54F * ease(.97F, 1.F, radius));
+}
+
+enum class Planet { earth, mars };
+template <Planet body> void globe(Block &b) {
     // Cache adjacent rings. Spend most samples above the local horizon.
-    constexpr int steps = 136, slices = 368;
+    constexpr bool martian = body == Planet::mars;
+    constexpr int steps = martian ? 204 : 136, slices = martian ? 560 : 368;
+    constexpr int upper = martian ? 440 : 312;
     constexpr std::array edge{1.003F, 1.007F, 1.015F, 1.031F, 1.05F};
     constexpr std::array rim{Color{.96F, 1, 1}, Color{.46F, .85F, 1}, Color{.14F, .43F, .92F},
                              Color{.055F, .154F, .38F}, Color{.021F, .035F, .075F}};
+    constexpr std::array marsRim{Color{1, .897F, .731F}, Color{1, .625F, .326F},
+                                 Color{.646F, .225F, .108F}, Color{.18F, .063F, .045F},
+                                 Color{.022F, .023F, .042F}};
     std::array<birch::DrawVertex, slices> ring{};
     for (int i = 0; i <= steps + int(edge.size()); ++i) {
         auto prev = ring;
-        const float r = i <= steps ? float(i) / steps : edge[i - steps - 1];
+        const float r = i <= steps ? float(i) / steps
+                                   : std::lerp(1.F, edge[i - steps - 1], martian ? .53F : 1.F);
         for (int j = 0; j < slices; ++j) {
-            const float a = j < 312 ? -2.58F + j * (4.23F / 312)
-                                    : 1.65F + (j - 312) * ((2 * pi - 4.23F) / (slices - 312));
+            const float a = j < upper ? -2.58F + j * (4.23F / upper)
+                                      : 1.65F + (j - upper) * ((2 * pi - 4.23F) / (slices - upper));
             const float u = r * std::sin(a), v = r * std::cos(a);
             Color c;
             if (i <= steps)
-                c = surface_light(u, v, r);
+                c = martian ? mars_light(u, v, r) : surface_light(u, v, r);
             else {
-                const auto hue = rim[i - steps - 1];
-                c = tint(hue, .42F + .58F * ease(-.65F, .25F, incidence(u, v)));
+                const auto hue = (martian ? marsRim : rim)[i - steps - 1];
+                const float sunlight = martian ? mars_sun(u, v) : incidence(u, v);
+                c = tint(hue, .42F + .58F * ease(-.65F, .25F, sunlight));
             }
             ring[j] = {surface(u, v), up, c};
         }
@@ -137,6 +207,27 @@ void cities(Block &b) {
             fleck(b, surface(x, y) - axis * .7F, horizontal * scale, vertical * (.79F * scale),
                   tint(j % 3 ? honey : foam, glow * (j < 3 ? 1.F : .8F)));
         }
+    }
+}
+
+void settlements(Block &b) {
+    // Distant street grids follow the night side of the terminator.
+    for (unsigned i = 1; i <= 23; ++i) {
+        const float u = .12F + .67F * unit(710 + i);
+        const float v = 1.21F * unit(801 + i) - .69F;
+        const float light = ease(.08F, -.19F, mars_sun(u, v));
+        if (u * u + v * v > .77F || light < .15F)
+            continue;
+        for (int j = -6; j <= 6; ++j)
+            for (int k = -2; k <= 2; ++k) {
+                if (unit(i * 103 + j * 5 + k) > .78F - .076F * std::abs(j))
+                    continue;
+                const float x = u + .0042F * j - .0017F * k;
+                const float y = v + .0017F * j + .0042F * k;
+                const auto p = surface(x, y) - axis * .74F;
+                const float size = j == 0 ? 1.33F : .76F;
+                fleck(b, p, horizontal * size, vertical * size, tint(k == 0 ? foam : honey, light));
+            }
     }
 }
 
@@ -245,16 +336,26 @@ void tower(Block &b, float x, float height, unsigned seed) {
         }
     }
 }
-void terrace(Block &b, int row, int j) {
+void terrace(Block &b, int row, int j, Condition condition) {
     const unsigned seed = hash(unsigned(row * 43 + j));
     const float x = j * 32.F;
     const float curve = std::abs(float(row - 14));
     const bool exterior = std::abs(j) >= 6;
-    const bool lip = row >= 18 && !exterior;
+    const bool lip = condition == Condition::breached && row >= 18 && !exterior;
     const float span = 2 * radius * std::tan(.5F * sector);
     // Stagger the torn edge to break the regular spacing of the ring sections.
-    if (!exterior && row >= 18 + int(hash(j + 41) % 4))
+    if (lip && row >= 18 + int(hash(j + 41) % 4))
         return;
+    // The only moving panel in the occupied cylinder is the escape lock.
+    // All other bays, including the inverted neighbourhood, have a deck.
+    if (condition == Condition::intact && row == 22 && j == -4) {
+        for (float s : sides) {
+            b.box(x + s * 14, -8, 0, 4, 9, span + .4F, iron);
+            b.box(x + s * 12, .91F, 0, .85F, .37F, span, lightGold);
+            b.box(x, -8, s * (span * .5F - 1), 25, 9, 2.2F, slateBlue);
+        }
+        return;
+    }
     b.box(x, -8, 0, 32, 8, span + .22F, basalt);
     b.box(x, 0, 0, 32, .42F, span, stone);
     if (lip) {
@@ -281,7 +382,7 @@ void terrace(Block &b, int row, int j) {
         h = std::min(h, 15.F);
     if (row >= 22 && !exterior)
         h = std::min(h, 9.F);
-    if (row == 14 && (j == 8 || j == -8))
+    if (condition == Condition::breached && row == 14 && (j == 8 || j == -8))
         h = 125;
     tower(b, x + shift, h, seed);
     if (seed % 3 == 0) {
@@ -291,19 +392,19 @@ void terrace(Block &b, int row, int j) {
     }
 }
 
-// A separated section of the other rim hangs in the line of sight to Earth.
-// Each cut exposes pipe bundles, paired rails, and black floors between cabins.
-void torn_arc(Block &b) {
-    constexpr Vec3 hub{-309, 248, 245};
-    constexpr float radiusArc = 276.F;
-    auto point = [&](float index, float h, float z) {
-        const float a = index * .079F;
-        return hub + Vec3{std::sin(a) * (radiusArc - h), -std::cos(a) * (radiusArc - h), z};
-    };
-    for (int i = -3; i < 12; ++i) {
+constexpr float rimPitch = 2 * limb::pi / outer_ring::count;
+Vec3 rim_point(float index, float h, float z, float pitch) {
+    const float a = index * pitch;
+    const float r = outer_ring::radius - h;
+    return outer_ring::hub + Vec3{std::sin(a) * r, -std::cos(a) * r, z};
+}
+
+void rim_modules(Block &b, int begin, int end, Condition condition) {
+    const float pitch = condition == Condition::intact ? rimPitch : .079F;
+    for (int i = begin; i < end; ++i) {
         const float k = float(i);
-        const float a = (k + .5F) * .079F;
-        const auto at = point(k + .5F, 0, 0);
+        const float a = (k + .5F) * pitch;
+        const auto at = rim_point(k + .5F, 0, 0, pitch);
         place(b, at, 0, a, [&] {
             b.box(0, 0, 0, 22, 16, 31, slateBlue);
             b.box(0, 1, 0, 22, 2, 32, porcelain);
@@ -317,13 +418,31 @@ void torn_arc(Block &b) {
             b.box(-9, 0, 0, 2.4F, 17, 33, porcelain);
             b.box(-9, 1, -16.6F, 1.84F, 11, .52F, brass);
             b.box(0, 16, 0, 17, 3, 22, iron);
+            // A service spine runs across the outer face, interrupted only
+            // where a module separates. The panel roots bolt to both spars.
+            if (condition == Condition::intact) {
+                for (float s : sides) {
+                    b.box(0, -1.75F, 12.7F * s, 22.5F, 1.8F, 2.9F, iron);
+                    b.box(0, -.77F, 14.31F * s, 22.5F, .51F, .44F, brass);
+                    b.box(0, 10.7F, 15.82F * s, 21.95F, .6F, .7F, ice);
+                }
+                b.box(0, 18.75F, 0, 15, 2.7F, 5.26F, slateBlue);
+                b.box(0, 21.4F, 0, 14, .46F, 5.5F, porcelain);
+            }
             if (i % 3 == 0) {
                 b.box(0, -8, 0, 13, 8, 23, basalt);
                 b.box(0, -8, 0, 12, 1, 24, amber);
             }
-            if (i == 8 || i == 4) {
+            if (i == 8 || i == 4 || (i >= 16 && i % 8 == 0)) {
                 // Folded solar wings catching the last sunlight over the dock.
                 b.box(0, -43, 0, 2.4F, 43, 2.4F, stone);
+                if (condition == Condition::intact) {
+                    for (float y : {-40.F, -11.F}) {
+                        b.box(0, y, 0, 46, 1.17F, 1.4F, porcelain);
+                        b.box(0, y - .64F, 0, 4.1F, 2.5F, 3.7F, iron);
+                    }
+                    b.box(0, -3, 0, 5, 3.2F, 6, bronze);
+                }
                 for (float s : sides) {
                     b.box(13 * s, -43, 0, 20, 36, .84F, brass);
                     for (int j = 0; j < 6; ++j)
@@ -335,6 +454,12 @@ void torn_arc(Block &b) {
             }
         });
     }
+}
+
+// The multiplayer battle starts after the break, with a static debris field.
+void torn_arc(Block &b) {
+    rim_modules(b, -3, 12, Condition::breached);
+    const auto point = [](float index, float h, float z) { return rim_point(index, h, z, .079F); };
     const auto end = point(12, 5, 0);
     for (int j = -6; j <= 6; ++j) {
         const auto n = hash(j + 39);
@@ -356,12 +481,12 @@ void torn_arc(Block &b) {
 }
 } // namespace ring_city
 
-void skyline(Block &b, int row) {
+void skyline(Block &b, int row, Condition condition) {
     using namespace ring_city;
     const float a = angle(row), c = std::cos(a), s = std::sin(a);
     const auto first = b.draw->vertices.size();
     for (int j = -10; j <= 10; ++j)
-        terrace(b, row, j);
+        terrace(b, row, j, condition);
     // Draw the straight architecture in each chord's local gravity frame.
     const Vec3 origin = deck(a, 0, 0);
     auto rotateLocal = [&](Vec3 p) { return Vec3{p.x, p.y * c - p.z * s, p.z * c + p.y * s}; };
@@ -376,9 +501,19 @@ void skyline(Block &b, int row) {
     railway(b, row, 224);
 }
 
-void orbit(Block &b) {
-    limb::globe(b);
+void orbital_sky(Block &b) {
+    limb::globe<limb::Planet::earth>(b);
     limb::cities(b);
     limb::stars(b);
+}
+
+void martian_sky(Block &b) {
+    limb::globe<limb::Planet::mars>(b);
+    limb::settlements(b);
+    limb::stars(b);
+}
+
+void orbit(Block &b) {
+    orbital_sky(b);
     ring_city::torn_arc(b);
 }

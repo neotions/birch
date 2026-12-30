@@ -1,6 +1,6 @@
 # Bit Titans 0.23.0 on Birch 0.8.1
 
-Launch `bittitan.exe` to open **Play**. The development build adds **Olympus Assault** alongside **Domination** in Multiplayer. Choose **Olympus Assault** in Solo to play against bots offline. The published 0.23.0 client only offers local Assault. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and **Second Shift** work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
+Launch `bittitan.exe` to open **Play**. In the development build, Multiplayer opens on **Olympus Assault** (6v6). Move right for **Domination** (16v16). Choose **Olympus Assault** in Solo to play against bots offline. The published 0.23.0 client only offers local Assault. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and the **Heavenfall** campaign work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
 In a lobby, during the opening countdown or on the results screen, **Esc** or **B** asks before leaving. **Stay** is selected first. Press Esc or B again to cancel, or choose the second option and confirm with Enter, A or a click. During play, Esc still opens pause. Leaving, returning to the title and quitting from a session all ask first.
 
@@ -53,15 +53,19 @@ Choose **Solo → Roam** to start on an empty level field. Run, slide and jump a
 
 ## Olympus Assault
 
+See the [Assault design guide](ASSAULT.md) for team sizes, objective structure and the rule for balancing environmental advantages across a map.
+
+**Olympus Assault is a 6v6 attack-and-defend mode.** Earth fights uphill through 15 objectives to expose the core at Flight Dispatch. Destroying the core wins the match for Earth. Mars wins if the clock hits zero with the core intact and no attackers on the active objective. Each advance locks in the ground Earth has taken, adds time and moves both teams' reinforcements uphill.
+
 The online room balances arriving pilots across Earth and Mars. Bots cover open seats. In Solo you join Earth with your selected pilot class. Each side also fields 30 grunts, 12 Hornets, 1 Harpoon and 3 Locusts. Use 1–3 for the weapons in that kit, L for loadouts and Tab for the scoreboard. A loadout change outside the equip window takes effect on respawn.
 
 Kills and captures fill the Titan meter. At 20 points, press **T** to select one of the seven ground Titans. Aim at open ground and press **Fire** to confirm or **Aim** to cancel. Covered sites and moving platforms are blocked. A rejected drop keeps your points. The walker lands after 2.5 seconds under a protective dome. Hold **F** nearby to board, hold it again to park, or press **X** during Last Stand to eject. A parked walker stays yours across pilot respawns. Bot pilots earn, drop and board their own Titans.
 
-Earth takes 15 consecutive positions. Only the current position can be captured. The segmented strip shows each secured position and the radar tracks the current fight. Flank ahead at any time. Both teams move their reinforcement areas up the mountain as each position falls.
+You can flank ahead at any time, but only the current objective counts. At the freight lift, Earth must take both landings in either order to advance. The segmented strip shows each secured objective and the radar tracks the current fight.
 
 At **Wind Scoop**, Earth lands at the drop zone. Reinforcements spawn at the two gully exits until the point falls, using the original pad if the exits are unsafe. A gunship hovers above the approach. Its twin forward Gatlings target Mars troops within 55 m, prioritizing defenders on the point. After two volleys the belly cannon joins in. It takes three seconds to reload and its blast reaches exposed enemies within 16 m of a ground target. Earth troops are safe. The ship leaves when Earth captures Wind Scoop. The same gunship design attacks the cliff batteries at the freight door with a fresh hull, even if Mars shot down the first ship.
 
-At **Pipe Crossing**, the two tanks under each gallery roof have 480 health apiece. Destroy one to unleash a fireball that hits both teams, including the shooter, across a 90 m radius. Damage falls off with distance and reaches into the trench. The blast cannot damage other tanks. Destroyed tanks stay down until the next match.
+At **Pipe Crossing**, the two tanks under each gallery roof have 480 health apiece. Destroy one to unleash a fireball that hits both teams, including the shooter, across a 75 m radius. Damage falls off with distance and reaches into the trench. The blast cannot damage other tanks. Destroyed tanks stay down until the next match.
 
 At **Flight Dispatch**, two Mars guns deploy beside the exposed core. They take three seconds to arm and only fire inside the command hall. Destroy them individually or shoot straight down the middle at the core.
 
@@ -79,27 +83,36 @@ Grunts deploy in fireteams of five. One grunt contributes a fifth of a pilot’s
 
 Earth starts with seven minutes. Each advance earns another 2 minutes 30 seconds. Taking Command Center grants three minutes instead, bringing the total available regulation time to 45 minutes. At zero, any attacker on an unsecured position keeps play going, including a lone grunt. During demolition the whole command hall counts.
 
-Earth can secure the two lift landings in either order. Each landing awards credit once. The sector grants time when both are secure. The surrounding landings always count and the elevator deck counts while docked. Five alternate routes use a counterweight, grapple ledges, a return car, a fan shaft and a cable. Hold F near shutters, purge valves or the moving cable. The storm is off. R restarts a finished round.
+Each lift landing awards credit once. The sector grants time when both are secure. The surrounding landings always count and the elevator deck counts while docked. Five alternate routes use a counterweight, grapple ledges, a return car, a fan shaft and a cable. Hold F near shutters, purge valves or the moving cable. The storm is off. R restarts a finished round.
 
 The editor source is [web/map-editor](../../web/map-editor/index.html). Save a station drawing and run `node web/map-editor/export.mjs "path/to/drawing.birch.json"` from the checkout root. Omit the path for the built-in layout. Rebuild the Windows release target `bittitan`. The exporter writes [assault_layout.inc](assault_layout.inc). The 2,260 m layout includes a 5 m elevation grid for the lower mountain. The native builder uses the exported terrain and features to construct the playable route. Station-specific construction such as the shaft openings, bridge approaches and machinery still has native dimensions.
 
-## Second Shift
+## Heavenfall campaign
 
-Choose **Second Shift** on the Play menu for the solo Olympus opening.
-Watch the depot recede through the transport's rear ramp. An Earth frigate
-warps in over the sun and fires. Space skips ahead to the missile strike.
+Select **Play → Training & Campaign → Heavenfall** or launch `bittitan.exe --heavenfall`.
+Ride the commuter train into Central Station above Mars. Look through the window
+opposite the platform to see the second ring. Walk out when the doors open and
+take the glass bridge. The first volley hits as you cross. Commuters choose their
+own exits and are outside weapon targeting and damage.
 
-When the view turns to Orion, press **F** or click the right stick to board.
-Once the canopy closes, press **Space** or controller **A** to jump clear.
-You have eight seconds from the cargo bay reveal to complete both actions.
-Staying aboard restarts the emergency at the strike. Escape in time and
-you take control of Orion at the Railhead after the transport crashes.
-This first mission segment ends in free play. Esc lets you return to title.
+At the sorting floor, take the ramps down with the crowd or follow the elevated
+gallery to the left. Both routes lead through Freight toward the hangar.
+Approach Orion and hold **F** or click and hold the right stick to board.
+Take the raised firing platform or pass the hoist at ground level. Turn left
+onto the avenue. Clear the crossing, follow the column west and cover the
+last Titan entering its berth. After ejection, aim at the illuminated grab bar and
+press **E** or **LB**. The one-second aiming window slows the scene while you
+retain full look speed. A miss retries the ejection.
 
-The flight, escape trajectory and crash are scripted. The playable Titan uses normal movement
-and collision. The transport does not leave a persistent wreck.
-`--olympus-views DIRECTORY` also captures the opening and exercises boarding,
-the missed rescue, and movement after landing.
+The launch cradle releases once the hatch seals. After the flight toward Mars,
+a Martian news bulletin shows the station attack and reports the outbreak of
+war. Press **Space** or **A** to skip the broadcast once the anchor starts.
+
+`--heavenfall-check` exercises both the separate multiplayer map and the campaign
+route. `--first-light-views DIRECTORY` drives that solo route with game inputs
+and saves first-person and overview shots using the Enthusiast preset. Captures
+leave the player's settings unchanged. The old Olympus flight remains
+a development fixture under `--olympus-views DIRECTORY`.
 
 ## Olympus
 
@@ -116,6 +129,10 @@ Use the normal pilot weapons, movement, grapple and jump kit. **G** throws a gre
 On Windows Vulkan, `bittitan.exe --olympus-views DIRECTORY` captures the rim, depot and storm, walks back and fires the pilot's rifle, then checks three pilot landings, a two-leg freight ascent, walking onto a car, riding down to the middle exit and walking against a closed gate. It also checks all five flag floors and joins a local match to verify bot arrivals. The curved horizon and storm layer use the Vulkan high-altitude sky effect.
 
 **Training → Firing Range** opens the solo alpine campus. Walk straight through the atrium to practice. Press **F** or click the right stick at a hangar pedestal to deploy the machine behind it. **Tab** keeps quick deployment available anywhere. Ground Titans start on the apron and aircraft start in flight.
+
+**Bomb drill.** As a pilot, walk through the atrium and turn right to the marked pedestal. Hold **F** or the right stick for two seconds to plant. The pilot raises a handheld controller and taps the keypad as its progress display fills. The 12-second countdown continues when you leave. Get at least 14 m away to watch the explosion, or release and hold the same control for three seconds to practice defusing. Finish before zero. Leaving the pedestal or releasing the control cancels a partial hold. The station resets after four seconds.
+
+**Olympus tank.** Shoot the banded pressure vessel on the far right beyond the moving targets. It has 480 health and a 75 m blast radius. After eight seconds it returns once you clear the base. Run `bittitan.exe --range-views DIRECTORY` for captures of both drills.
 
 A hit or station interaction selects a lane. Use the square button to restore that lane’s targets. The paired bars beside the moving lane pause or resume travel. Deploying refreshes only the last lane you used. Walking past a station and missing a shot leave that selection alone.
 
@@ -240,7 +257,7 @@ On all six battle maps, each team sends an eight-wheel **Mule** after one minute
 
 Watch the camera above the turret. The Piston tracks you inside 45 m and commits to its aim half a second before firing. Its single shell deals 75 damage to infantry or 350 to a Titan. Use the three-second reload to flank it. The ribbed radiator takes double small-arms damage. A Piston has 600 hull and awards **4 points**. A Mule has 3,500 hull and uses the transport rewards. Neither unit captures flags. In Team Deathmatch a Piston adds 4 team points and a Mule adds 10.
 
-In **Second Shift**, look for the truck after landing at the Railhead. Press **F9** in the **Firing Range** or before starting the **Pilot’s Gauntlet** clock to try a delivery. Press **F9** again to clear the drill. The freight bridge drill leaves course records alone.
+Press **F9** in the **Firing Range** or before starting the **Pilot’s Gauntlet** clock to try a delivery. Press **F9** again to clear the drill. The freight bridge drill leaves course records alone.
 
 Ground bots see 55° to either side of their aim. After you break sight, a pilot on foot can watch your last visible position for up to three seconds. If you hit a pilot from out of sight, the hit gives them a direction. They need to see you again and react before returning fire.
 

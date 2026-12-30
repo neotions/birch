@@ -52,7 +52,105 @@ void fitted(DrawList &draw, float x, float y, float width, std::string_view valu
         draw.text(x, y, std::string(value), std::min(scale, width / draw.text_width(value, 1.F)), color);
 }
 
+// Prefer a word boundary, but allow a single long token to span lines.
+std::string message_line(const DrawList &draw, std::string_view &rest, float font, float width) {
+    float used = 0.F;
+    std::size_t end = 0;
+    while (end < rest.size() && rest[end] != '\n') {
+        used += draw.text_width(rest.substr(end, 1), font);
+        if (used > width) {
+            const auto space = rest.rfind(' ', end);
+            if (space != std::string_view::npos)
+                end = space;
+            break;
+        }
+        ++end;
+    }
+    std::string line(rest.substr(0, end));
+    rest.remove_prefix(end);
+    rest.remove_prefix(std::min(rest.size(), rest.find_first_not_of(" \n")));
+    return line;
+}
+
 } // namespace
+
+void Message::show(std::string_view content, std::optional<double> durationSeconds) {
+    const auto first = content.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos ||
+        (durationSeconds && (!std::isfinite(*durationSeconds) || *durationSeconds <= 0.0))) {
+        clear();
+        return;
+    }
+    content_ = content.substr(first, content.find_last_not_of(" \t\r\n") - first + 1);
+    for (auto &ch : content_)
+        if (ch == '\t' || ch == '\r')
+            ch = ' ';
+    duration_ = durationSeconds;
+    elapsed_ = 0.0;
+}
+
+void Message::clear() noexcept {
+    content_.clear();
+}
+
+void Message::advance(double seconds) noexcept {
+    if (content_.empty() || !std::isfinite(seconds) || seconds <= 0.0)
+        return;
+    elapsed_ += seconds;
+    if (duration_ && elapsed_ >= *duration_)
+        clear();
+}
+
+void Message::draw(DrawList &draw, Viewport viewport) const {
+    if (content_.empty() || !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
+        viewport.width < 160.F || viewport.height < 120.F)
+        return;
+
+    const auto previous = draw.text_style;
+    draw.text_style = face;
+    const float scale =
+        std::clamp(std::min(viewport.height / 800.F, viewport.width / 320.F), .8F, 1.65F);
+    const float font = 2.5F * scale;
+    const float limit = std::min(520.F * scale, viewport.width - 56.F * scale);
+    std::array<std::string, 3> lines;
+    std::string_view rest = content_;
+    float widest = 0.F;
+    std::size_t count = 0;
+    while (!rest.empty() && count < lines.size()) {
+        auto &line = lines[count++];
+        const auto start = rest;
+        line = message_line(draw, rest, font, limit);
+        if (count == lines.size() && !rest.empty()) {
+            rest = start;
+            line = message_line(draw, rest, font, limit - draw.text_width("...", font)) + "...";
+        }
+        widest = std::max(widest, draw.text_width(line, font));
+    }
+
+    constexpr AnimationTrack<float> entry{-6.F, 0.F, AnimationCurve::smooth};
+    constexpr AnimationTrack<float> fade{0.F, 1.F, AnimationCurve::smooth};
+    float opacity = 1.F;
+    if (duration_) {
+        const double fadeSeconds = std::min(.3, *duration_ * .25);
+        const double left = *duration_ - elapsed_;
+        if (left < fadeSeconds)
+            opacity = fade.sample(float(left / fadeSeconds));
+    }
+    auto background = surface, foreground = text;
+    background.a *= opacity;
+    foreground.a *= opacity;
+    const float pitch = 26.F * scale;
+    const float w = widest + 36.F * scale, h = 16.F * scale + pitch * float(count);
+    const float x = (viewport.width - w) * .5F;
+    const float y = viewport.height * .18F + scale * entry.sample(float(elapsed_ / .16));
+    const float radius = 9.F * scale;
+    soft_panel(draw, x, y, w, h, radius, radius, background, background, .45F);
+    for (std::size_t i = 0; i < count; ++i) {
+        const float left = (viewport.width - draw.text_width(lines[i], font)) * .5F;
+        draw.text(left, y + 9.F * scale + pitch * float(i), lines[i], font, foreground);
+    }
+    draw.text_style = previous;
+}
 
 void ActionPrompt::draw(DrawList &draw, Viewport viewport, std::string_view target,
                         std::string_view verb, std::string_view key, std::string_view disabled) const {

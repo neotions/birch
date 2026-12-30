@@ -135,12 +135,9 @@ void assault_gunship(DrawList &scene, DrawList &alpha, const assault::Target &sh
     transform(alpha, alphaStart, ship.pos, 0, {scale, scale, scale});
 }
 
-void draw_assault(DrawList &scene, DrawList &alpha, const Game &game) {
-    const auto &a = *game.assault_state();
+void draw_tanks(DrawList &scene, DrawList &alpha, const Game &game) {
     const int tick = game.tick();
-    constexpr Color amber{1, .45F, .06F}, cyan{.09F, .86F, 1}, dark{.09F, .14F, .18F},
-        shell{.52F, .59F, .57F};
-    for (const auto &tank : a.tanks) {
+    for (const auto &tank : game.tanks()) {
         if (!tank.solid)
             continue;
         const auto &shellMesh = tank.site.shell.vertices;
@@ -149,6 +146,14 @@ void draw_assault(DrawList &scene, DrawList &alpha, const Game &game) {
             smoke_column(alpha, tank.site.pos + Vec3{0, 5, 0}, {3, 14, 0}, tick, 12, 1.8F,
                          {.18F, .15F, .13F, .76F}, true);
     }
+}
+
+void draw_assault(DrawList &scene, DrawList &alpha, const Game &game) {
+    const auto &a = *game.assault_state();
+    const int tick = game.tick();
+    constexpr Color amber{1, .45F, .06F}, cyan{.09F, .86F, 1}, dark{.09F, .14F, .18F},
+        shell{.52F, .59F, .57F};
+    draw_tanks(scene, alpha, game);
     using enum assault::Part;
     for (const auto &d : a.devices) {
         auto p = d.pos;

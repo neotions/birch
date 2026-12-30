@@ -900,6 +900,82 @@ TEST(PlayerUiRelease, HitMarkerHoldsFadesAndStopsDrawing) {
     }));
 }
 
+TEST(PlayerUiRelease, MessageReplacesOwnedTextAndFadesOnlyWhenAdvanced) {
+    ui::Message message;
+    DrawList draw;
+    const auto render = [&] {
+        draw.clear_geometry();
+        message.draw(draw, {1280.F, 800.F});
+        EXPECT_EQ(draw.text_style, DrawList::TextStyle::legacy);
+    };
+    render();
+    EXPECT_TRUE(draw.vertices.empty());
+    std::string source = "Go";
+    message.show(source, std::nullopt);
+    source.clear();
+    message.advance(60.);
+    render();
+    ASSERT_FALSE(draw.vertices.empty());
+    EXPECT_EQ(draw.vertices.back().color, message.text);
+    const auto shortSize = draw.vertices.size();
+
+    message.show("Checkpoint saved");
+    message.advance(-1.);
+    message.advance(std::numeric_limits<double>::infinity());
+    message.advance(2.875);
+    render();
+    ASSERT_GT(draw.vertices.size(), shortSize);
+    const auto faded = draw.vertices.back().color.a;
+    EXPECT_GT(faded, 0.F);
+    EXPECT_LT(faded, message.text.a);
+    render();
+    EXPECT_EQ(draw.vertices.back().color.a, faded);
+    message.show("Go", 1.);
+    render();
+    ASSERT_EQ(draw.vertices.size(), shortSize);
+    EXPECT_EQ(draw.vertices.back().color, message.text);
+    message.advance(1.);
+    render();
+    EXPECT_TRUE(draw.vertices.empty());
+    message.show("New");
+    message.clear();
+    render();
+    EXPECT_TRUE(draw.vertices.empty());
+}
+
+TEST(PlayerUiRelease, MessageWrapsWithinTheViewportAndSkipsInvalidInput) {
+    ui::Message message;
+    DrawList draw;
+    constexpr ui::Viewport view{240.F, 160.F};
+    message.show(" \t\r\n ");
+    message.draw(draw, view);
+    message.show("Expired", 0.);
+    message.draw(draw, view);
+    message.show("Expired", std::numeric_limits<double>::quiet_NaN());
+    message.draw(draw, view);
+    message.show("Follow the path to the next checkpoint");
+    message.draw(draw, {120.F, 80.F});
+    message.draw(draw, {view.width, std::numeric_limits<float>::infinity()});
+    EXPECT_TRUE(draw.vertices.empty());
+
+    message.draw(draw, view);
+    ASSERT_FALSE(draw.vertices.empty());
+    const auto first = draw.vertices.front().position.y;
+    message.show("Go");
+    draw.clear_geometry();
+    message.draw(draw, view);
+    ASSERT_FALSE(draw.vertices.empty());
+    EXPECT_LT(draw.vertices.front().position.y, first);
+    message.show(std::string(4096, 'W'));
+    draw.clear_geometry();
+    message.draw(draw, view);
+    ASSERT_FALSE(draw.vertices.empty());
+    EXPECT_TRUE(std::ranges::all_of(draw.vertices, [view](const DrawVertex &v) {
+        return v.position.x >= 0.F && v.position.x <= view.width && v.position.y >= 0.F &&
+               v.position.y <= view.height;
+    }));
+}
+
 TEST(PlayerUiRelease, ActionPromptFitsAndKeepsCallerFont) {
     DrawList draw;
     draw.text_style = DrawList::TextStyle::legacy;

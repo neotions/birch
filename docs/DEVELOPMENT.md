@@ -276,6 +276,24 @@ if (auto request = bar.activate(slots, mappedSlot, {hasFocus, repeatedKey}))
 
 Use `BagView` for an item and optional meter, and `MapView` for game-sampled tiles, a player heading, and markers. The host maps keys and pointer events to components. Selection and scrolling have no gameplay effect by themselves. Commands identify an offered action. The game checks current ownership and emits `ItemUsed` once after a successful use.
 
+Keep a `birch::ui::Message` on the HUD for a short instruction or notification. Call `show` once when the game confirms the event. Each call copies the text, replaces the previous message and restarts the timer. The default is three seconds including the fade. Pass a positive duration in seconds or `std::nullopt` to keep the message visible until replaced or cleared.
+
+```cpp
+birch::ui::Message message; // Keep across frames.
+
+// When the objective starts
+message.show("Return to the checkpoint", std::nullopt);
+
+// When the save succeeds
+message.show("Checkpoint saved");
+
+// Each HUD frame
+message.advance(deltaSeconds);
+message.draw(draw, {width, height});
+```
+
+Use `message.clear()` to dismiss it immediately. Blank text and invalid durations also clear it. Drawing leaves input and timing alone, so the host can pause the timer by skipping `advance`. The panel sits near the top center, wraps up to three lines and marks overflow with an ellipsis. Viewports smaller than 160 × 120 pixels hide it. Customize `face`, `text` and `surface` on the component.
+
 Use [`birch::ui::LootPanel`](../engine/include/birch/loot_panel.hpp) to let a player inspect a container before taking anything. Keep one panel per open container. Pass a `LootView` with up to eight borrowed `LootRow` entries, each with a unique, stable ID, label, quantity and enabled flag. Keep the rows and their strings alive for each call. The optional icon callback draws the game's art. Use `move` for selection and `click` or `activate` for an action. A `LootResult` requests one row, all eligible rows or close. Only the game can change the inventory.
 
 Dangerous Cavern's [loot window](../games/dangerous_cavern/loot_window.hpp) sends the requested row with the offer serial and waits for the next authoritative view. [The game rules](../games/dangerous_cavern/trail_rewards.hpp) check the actor, container, reach, line of sight and capacity again before transferring loot. Keep the remaining rows on the host so closing the window or reconnecting cannot reroll rewards.

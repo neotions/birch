@@ -1,0 +1,4 @@
+interface:
+  display_name: "Birch Tests"
+  short_description: "Run scoped Birch checks and report coverage"
+  default_prompt: "Use $birch-test to check the current changes with the relevant Birch scope and report gaps."

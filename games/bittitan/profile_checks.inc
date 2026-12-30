@@ -74,7 +74,8 @@ void ControlReplay::check_profile() {
         tick();
     };
     pipe.reply = state("Late");
-    menu.join_public(true);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
     sent("LOGIN");
     expect(!pipe.reply && menu.accountName.empty() && menu.joinAfterLogin == true,
            "late restore committed a stale join");

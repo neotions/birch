@@ -151,6 +151,10 @@ void Controls::controller(SDL_GamepadButton button, Game &game, Sound &sound) {
                                                         : SDL_SCANCODE_5;
         break;
     case SDL_GAMEPAD_BUTTON_RIGHT_STICK: {
+        // The held stick is sampled in consume(). Keep the weapon selected at the charge.
+        if (!selecting && game.firing_range() && chassis == Chassis::pilot &&
+            game.bomb_drill().near_site(game.player().feet))
+            return;
         if (game.team_match() && !is_aircraft(chassis))
             return;
         const int selected = pending.weapon < 0 ? game.player().selected : pending.weapon;
@@ -305,7 +309,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.skipCam = true;
         return;
     } else if (code == SDL_SCANCODE_TAB) {
-        if (game.assault_state() || game.gauntlet() || game.mission().olympus() || game.superflat())
+        if (game.in_first_light() || game.assault_state() || game.gauntlet() || game.mission().olympus() || game.superflat())
             return;
         menu.preview = -1;
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
@@ -368,7 +372,7 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.melee = true;
             break;
         case SDL_SCANCODE_F:
-            pending.interact = game.campaign_shot() || game.assault_state();
+            pending.interact = game.in_first_light() || game.campaign_shot() || game.assault_state();
             pending.track = game.player().chassis == Chassis::goliath;
             break;
         case SDL_SCANCODE_Q:

@@ -82,17 +82,7 @@
             float u = x + sign * 5, v = z + off * d * .26F;
             // Pressure vessels with stepped shoulders and an insulated line
             // leading to the pipe bridge. Keep the flanks open for traversing.
-            y.collide({{u - 4.1F, bank - 1, v - 4.1F}, {u + 4.1F, bank + 1.8F, v + 4.1F}});
-            tank_section(y, {u, bank - 1, v}, 5.3F, 5.3F, 2.8F, petrol);
-            auto &siteTank = crossingTanks_.emplace_back();
-            siteTank.pos = {u, bank + 8.8F, v};
-            Yard vessel{siteTank.shell, physics_, solids_, ignored, {}};
-            tank_section(vessel, {u, bank + 1.8F, v}, 5, 5, 10.2F, off < 0 ? enamel : cream);
-            for (int i = 0; i < 4; i++)
-                tank_section(vessel, {u, bank + 2.45F + i * 2.59F, v}, 5.08F, 5.08F, .29F,
-                             i == 3 ? signalOrange : carbon);
-            tank_section(vessel, {u, bank + 12, v}, 5, 2.12F, 1.57F, slate);
-            tank_section(vessel, {u, bank + 13.57F, v}, 2.12F, 2.12F, 1.45F, signalOrange);
+            pressure_vessel(y, crossingTanks_.emplace_back(), u, bank, v, off < 0 ? enamel : cream);
             pipe({u, bank + 14.8F, v}, {u, bank + 16.6F, v}, 1.14F, alloy);
             pipe({u, bank + 16.6F, v}, {inner, bank + 16.6F, v}, 1.14F, alloy);
             // The finned backup compressor breaks the sightline at ankle

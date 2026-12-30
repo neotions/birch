@@ -1,13 +1,17 @@
 #include "assault.hpp"
 #include "arena.hpp"
 #include "surface_mesh.hpp"
+#include "first_light_orbit.hpp"
+#include "first_light_delivery.hpp"
 #include "eden.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <span>
 #include <stdexcept>
+#include <utility>
 
 namespace bittitan {
 namespace {
@@ -1874,10 +1878,13 @@ float Arena::downtown_ground(float x, float z) noexcept {
 
 #include "eden_city.inc"
 #include "heavenfall.inc"
+#include "first_light_map.inc"
 #include "fissure.inc"
 #include "uplink.inc"
 
 float Arena::ground(float x, float z) const {
+    if (first_light())
+        return 0.F; // The road continues beneath the bridge. Raised decks have their own collision.
     if (assault()) return bittitan::assault::surface(x,z);
     if (uplink())
         return uplink::ground(x, z);

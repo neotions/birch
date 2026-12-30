@@ -14,6 +14,7 @@
 #include "birch/distant_terrain.hpp"
 #include "birch/path.hpp"
 #include "birch/render.hpp"
+#include "birch/ui_components.hpp"
 #include "birch/world_glow.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -751,6 +752,28 @@ void status_hud_contract(Renderer &renderer, const std::filesystem::path &output
     require(bright_pixels(10, static_cast<int>(left)) > 20 &&
                 bright_pixels(static_cast<int>(nextCard->position.x), renderer.width() - 9) > 20,
             "both corners draw readable HUD glyphs");
+}
+
+void message_contract(Renderer &renderer, const std::filesystem::path &output) {
+    const int w = renderer.width(), h = renderer.height();
+    DrawList hud;
+    ui::Message message;
+    message.show("Checkpoint saved");
+    message.advance(.5);
+    message.draw(hud, {float(w), float(h)});
+    const Vec3 eye{0, 12, 0};
+    const CameraView camera{eye, eye + Vec3{-1, .1F, 0},      56.F, 450.F,
+                            1.F, sample_atmosphere(18.F, 1.F)};
+    renderer.draw(camera, {}, hud);
+    const auto image = capture(renderer, output / "renderer-message.bmp");
+    int bright = 0, dark = 0;
+    for (int y = h / 5; y < h / 4; ++y)
+        for (int x = w / 2 - 50; x < w / 2 + 50; ++x) {
+            const auto red = pixel(image.get(), x, y)[0];
+            bright += red > 180;
+            dark += red < 80;
+        }
+    require(bright > 40 && dark > 500, "message text contrasts with its translucent panel");
 }
 
 void cat_eye_contract(Renderer &renderer, const std::filesystem::path &output) {
@@ -2027,6 +2050,7 @@ int main(int argc, char **argv) {
                          "HUD, alpha blending, terrain replacement and distant patch seams\n";
         }
         Renderer atmosphereRenderer("Birch weather regression", shaders, 768, 480, true);
+        message_contract(atmosphereRenderer, output);
         atmosphere_contract(atmosphereRenderer, output);
         return 0;
     } catch (const std::exception &error) {

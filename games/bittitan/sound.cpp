@@ -114,7 +114,9 @@ enum Cue : GameSoundId {
     f303bThird,
     magnum,
     magnumSecond,
-    magnumThird
+    magnumThird,
+    crewRecall, crewBridge, crewFreight, crewHold, crewRetreat, crewEject, crewGrapple,
+    bulletinOne, bulletinTwo, bulletinThree, podRelease, podDebris
 };
 constexpr std::array names{
     "ar",       "smg",      "sniper",   "lmg",      "dmr",      "rocket",  "vector",  "orion",
@@ -129,8 +131,10 @@ constexpr std::array names{
     "capacitor3", "pistol", "pistol2", "pistol3", "geiger", "siren", "emp", "mortar", "napalm",
     "light-ar", "light-ar2", "light-ar3", "ion", "ion2", "ion3", "laser-core", "dive",
     "xm64", "xm64-2", "xm64-3", "model2097", "model2097-2", "model2097-3",
-    "f303b", "f303b-2", "f303b-3", "magnum", "magnum-2", "magnum-3"};
-static_assert(names.size() == magnumThird && names.size() <= birch::kMaxGameSoundCues);
+    "f303b", "f303b-2", "f303b-3", "magnum", "magnum-2", "magnum-3",
+    "hf-recall", "hf-bridge", "hf-freight", "hf-hold", "hf-retreat", "hf-eject", "hf-grapple",
+    "hf-news1", "hf-news2", "hf-news3", "hf-launch", "hf-debris"};
+static_assert(names.size() == podDebris && names.size() <= birch::kMaxGameSoundCues);
 struct Footsteps {
     std::array<Cue, 3> variants;
     float gain;
@@ -510,6 +514,28 @@ void Sound::step(const Game &game, bool paused) {
     const auto tick = static_cast<std::uint64_t>(
         game.campaign_shot() ? game.second_shift().ticks : game.tick());
     const auto &p = game.player();
+    if (game.in_first_light() && game.first_light().report.on_air()) {
+        const auto &report = game.first_light().report;
+        // Cut the pod engine or any interrupted line at the programme boundary.
+        if (paused || ((report.tick == 0 || report.finished()) && tick != previousTick_))
+            ++session_;
+        mixer_.publish({.session = session_, .tick = tick, .paused = paused}, levels);
+        if (paused || tick == previousTick_)
+            return;
+        previousTick_ = tick;
+        const auto broadcastCue = [&](GameSoundId id, float strength) {
+            mixer_.enqueue({.session = session_, .tick = tick, .strength = strength, .gameCue = id});
+        };
+        if (report.tick == StationReport::opening)
+            broadcastCue(bulletinOne, 1.F);
+        if (report.tick == StationReport::second)
+            broadcastCue(bulletinTwo, 1.F);
+        if (report.tick == StationReport::confirmation)
+            broadcastCue(bulletinThree, 1.F);
+        if (report.tick == StationReport::replay + 31)
+            broadcastCue(thunder, .22F);
+        return;
+    }
     birch::SoundSnapshot snapshot{.session = session_,
                                   .tick = tick,
                                   .listener = p.feet,
@@ -518,7 +544,23 @@ void Sound::step(const Game &game, bool paused) {
     auto loop = [&](birch::SoundLoopId id, float strength) {
         snapshot.sources[snapshot.count++] = {id, p.feet, SoundCue::none, strength, id};
     };
-    if (game.mission().olympus()) {
+    if (game.in_first_light()) {
+        const auto &m = game.first_light();
+        const float open = std::clamp((94 - m.reel) / 21.F, 0.F, 1.F);
+        if (m.arrival < 480)
+            loop(heavyEngines, .44F * (1.F - m.arrival / 480.F));
+        if (m.strike < 30)
+            loop(3, .31F);
+        else if (m.strike > 53 && open > 0) {
+            const float battle = m.aiming() ? .16F : .53F;
+            loop(distantShells, open * battle);
+            loop(distantGuns, open * battle * .68F);
+            const float leak = std::max(0.F, 1.F - length(p.feet - Vec3{50, 5, -65}) / 33.F);
+            loop(1, open * (.08F + .84F * leak));
+            if (m.eject >= 0)
+                loop(heavyEngines, open * .51F);
+        }
+    } else if (game.mission().olympus()) {
         if (game.campaign_shot() && tick < SecondShift::impact)
             loop(heavyEngines, tick < SecondShift::hit ? .7F : .28F);
         if (game.campaign_shot() && game.second_shift().jumped >= 0)
@@ -608,6 +650,47 @@ void Sound::step(const Game &game, bool paused) {
                         .strength = strength,
                         .gameCue = cue});
     };
+    if (game.in_first_light()) {
+        const auto &m = game.first_light();
+        if (tick == 80)
+            emit(crewRecall, .94F);
+        if (m.strike == 69)
+            emit(crewBridge, .98F);
+        if (m.strike >= 332 && m.freight >= 0 && (m.strike == 332 || m.freight == 1) && m.sortie < 0)
+            emit(crewFreight, .94F);
+        if (m.sortie == 24)
+            emit(crewHold, .94F);
+        if (m.retreat == 1)
+            emit(crewRetreat, .97F);
+        if (m.impact == 1)
+            emit(crewEject, 1.F);
+        if (m.eject >= 0 && m.airTicks == 1) {
+            emit(crewGrapple, 1.F);
+            emit(podDebris, .48F);
+        }
+        if (m.reel == DropPod::unlock)
+            emit(podRelease, 1.F);
+        if (tick < 454 && tick % 33 == 0)
+            emit(cabHeavy, .17F);
+        if (tick == 120 || tick == 456 || m.reel == 77)
+            emit(acquire, .53F);
+        if (tick == 482 || m.reel == 83)
+            emit(advance, .44F);
+        if (m.strike == 6)
+            emit(incoming, .76F);
+        if (m.strike == 30 || m.strike == 119 || m.airTicks == 1)
+            emit(thunder, 1.F);
+        if (m.strike == 43 || m.strike == 89 || m.strike == 132)
+            emit(rupture, .81F);
+        if (m.strike == 38 || m.strike == 60)
+            emit(strike, .92F, StationLife::car(m.train_x(), m.strike).origin);
+        if (m.strike >= 57 && m.strike < 1280 && m.strike % 246 == 57)
+            emit(siren, .42F);
+        if (m.sortie == 0 || m.reel == 94)
+            emit(armor, .9F);
+        if (m.reel == 0)
+            emit(winch, .92F);
+    }
     if (game.campaign_shot()) {
         if (tick == SecondShift::warp)
             emit(thunder, .81F);
@@ -877,6 +960,17 @@ void Sound::step(const Game &game, bool paused) {
             for (auto at : {18U, 31U, 42U, 48U})
                 if (death.age >= at && death.age - at < elapsed)
                     emit(at == 31 ? stomp : armor, gain * (at == 31 ? .8F : .43F));
+    }
+    if (game.firing_range()) {
+        const auto &b = game.bomb_drill();
+        // Cross each beat once even when a render frame spans several fixed ticks.
+        if (b.hold && int(b.strokes(b.hold) + .36F) >
+                          int(b.strokes(b.hold - int(elapsed)) + .36F))
+            emit(optics, .28F);
+        if (b.fuse && static_cast<unsigned>((b.fuseTicks - b.fuse) % b.interval()) < elapsed)
+            emit(acquire, b.fuse <= 120 ? .74F : .51F, b.site + Vec3{0, 1, 0});
+        if (b.defused && static_cast<unsigned>(b.resetTicks - b.cooldown) < elapsed)
+            emit(scoreChime, .65F);
     }
     const auto &events = game.sounds();
     const bool pilot = p.chassis == Chassis::pilot;

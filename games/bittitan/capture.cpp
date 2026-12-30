@@ -7,6 +7,7 @@
 #include "birch/ui_components.hpp"
 #include "controls.hpp"
 #include "flag_navigation.hpp"
+#include "first_light_orbit.hpp"
 #include "lighting.hpp"
 #include "../../app/graphics_runtime.hpp"
 #include "loadout.hpp"
@@ -97,11 +98,11 @@ void load_materials(birch::Renderer &renderer, const std::filesystem::path &asse
 }
 void upload_arena(birch::Renderer &renderer, const Arena &arena,
                   const std::function<void(size_t)> &progress) {
-    if (arena.basin() || arena.olympus() || arena.superflat()) {
+    if (arena.first_light() || arena.basin() || arena.olympus() || arena.superflat()) {
         // Harbor and Downtown alternate in the single city column. Stage the
         // whole replacement before releasing the previously published mesh.
         const auto previousLayer = renderer.terrain_layer();
-        renderer.set_terrain_layer(arena.olympus() || arena.superflat() ? 8 : 5);
+        renderer.set_terrain_layer(arena.first_light() || arena.olympus() || arena.superflat() ? 8 : 5);
         const auto vertices = std::span(arena.geometry().vertices);
         const bool replace = renderer.triangles() != 0;
         bool staged = false;
@@ -1329,6 +1330,81 @@ void profile_map(birch::Renderer &renderer, std::string_view name) {
 
 // Bake HUD-free views from the playable layouts. The loading path must never
 // construct the destination arena just to show its picture.
+void capture_range(birch::Renderer &renderer, const std::filesystem::path &out) {
+    std::filesystem::create_directories(out);
+    Captures views{renderer, out};
+    Arena arena(Arena::Layout::range);
+    upload_arena(renderer, arena);
+    Game game(arena, Chassis::pilot);
+    views.render(game, "arrival");
+    const auto &bomb = game.bomb_drill();
+    auto place = [&](Vec3 pos, float pitch) {
+        game.entities_.destroy(game.pilot_);
+        game.reset_player(Chassis::pilot, pos);
+        game.player_.pitch = pitch;
+    };
+    place(bomb.site + Vec3{0, .12F, 2}, -.32F);
+    for (int i = 0; i < bomb.plantTicks; ++i) {
+        game.step({.interact = true});
+        if (i == 12)
+            views.render(game, "raise");
+        if (i == 75)
+            views.render(game, "plant");
+    }
+    game.step({});
+    require(bomb.fuse > 0, "range plant");
+    views.render(game, "confirm");
+    for (int i = 0; i < bomb.raiseTicks; ++i)
+        game.step({});
+    views.render(game, "armed");
+    for (int i = 0; i < bomb.defuseTicks / 2; ++i)
+        game.step({.interact = true});
+    views.render(game, "defuse");
+    for (int i = 0; i < bomb.raiseTicks; ++i)
+        game.step({});
+    require(!bomb.hold && !bomb.lift && bomb.fuse, "interrupted defuse did not stow controller");
+    views.render(game, "release");
+    place({0, .12F, 31}, -.03F);
+    game.player_.yaw = -.30F;
+    for (int i = 0; i < bomb.fuseTicks && bomb.fuse; ++i) {
+        game.step({});
+        if (bomb.fuse == 72)
+            views.render(game, "countdown");
+    }
+    require(game.sounds().blast, "range detonation");
+    for (int i = 0; i < 7; ++i)
+        game.step({});
+    views.render(game, "blast");
+    for (int i = 0; i < bomb.resetTicks; ++i)
+        game.step({});
+    const auto &tank = game.tanks().front();
+    const auto origin = tank.site.pos;
+    const birch::CameraView view{origin + Vec3{13, 1, 34}, origin, 60, 500};
+    views.render(game, "tank", false, view);
+    place({origin.x, .12F, 0}, .1F);
+    game.damage_tanks(tank.entity, tank.health, origin);
+    game.step({});
+    require(!tank.solid && game.sounds().blast, "range vessel did not explode");
+    require(game.player().armor > 0 && game.player().armor < 100,
+            "a full-health pilot at the firing line should survive the tank blast");
+    for (int i = 0; i < 10; ++i)
+        game.step({});
+    views.render(game, "tank-line");
+    views.render(game, "tank-blast", false,
+                 birch::CameraView{origin + Vec3{46, 38, 115}, origin, 66, 500});
+    for (int i = 0; i < 480; ++i)
+        game.step({});
+    require(game.tanks().front().solid && game.tanks().front().hp == assault::Tank::health,
+            "range vessel did not reset");
+}
+
+// The campaign card and the loading screen share this view. Show Central
+// before the attack, even when the multiplayer fixture already has a breach.
+static void station_artwork(birch::Renderer &renderer, const Game &game, const std::filesystem::path &out) {
+    Captures{renderer, out}.render(game, "map-heavenfall", false,
+        birch::CameraView{{0, 11.75F, 48.7F}, {0, 13.8F, 28}, 76, 1500});
+}
+
 void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
     Captures views{renderer, out};
@@ -1350,7 +1426,14 @@ void capture_map_backdrops(birch::Renderer &renderer, const std::filesystem::pat
     };
     shot(Layout::superflat, "map-roam", {-16, 7, 12}, {38, 1, -29}, 67);
     shot(Layout::uplink, "map-uplink", {-26.F, 16.7F, 49.F}, {3.F, 6.35F, 21.F}, 65.F);
-    shot(Layout::heavenfall, "map-heavenfall", {-18, 14, -14}, {-5, 12, 10}, 75);
+    {
+        Arena arena(Layout::firstLight);
+        upload_arena(renderer, arena);
+        Game game(arena, Chassis::pilot);
+        for (int i = 0; i < 570; ++i)
+            game.step({});
+        station_artwork(renderer, game, out);
+    }
     shot(Layout::olympus, "map-olympus", {172, 1097, -138}, {92, 1075, -44}, 68);
     shot(Layout::fissure, "map-fissure", {42, 110, 296}, {0, 105, -35}, 59);
     shot(Layout::eden, "map-eden", {-237, 63, 59}, {0, 12, -3}, 54);
@@ -1862,6 +1945,8 @@ void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out
     renderer.capture(out / "match-pause.bmp");
 #endif
 }
+
+#include "first_light_checks.inc"
 
 void capture_heavenfall(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);

@@ -47,7 +47,8 @@ class Arena {
         olympusHost,
         uplink,
         uplinkHost,
-        superflat
+        superflat,
+        firstLight
     };
     explicit Arena(Layout layout = Layout::fixture);
     Layout layout() const noexcept {
@@ -119,6 +120,9 @@ class Arena {
     bool heavenfall() const {
         return layout_ == Layout::heavenfall || layout_ == Layout::heavenfallHost;
     }
+    bool first_light() const noexcept {
+        return layout_ == Layout::firstLight;
+    }
     bool eden() const {
         return layout_ == Layout::eden || layout_ == Layout::edenHost ||
                layout_ == Layout::edenRoam || layout_ == Layout::edenRoamHost;
@@ -160,7 +164,7 @@ class Arena {
         if (uplink())
             return std::abs(p.x) < uplink::halfLength - margin &&
                    std::abs(p.z) < uplink::halfWidth - margin;
-        if (heavenfall())
+        if (heavenfall() || first_light())
             return std::abs(p.x) < orbital::halfLength - margin &&
                    std::abs(p.z) < orbital::halfWidth - margin;
         return std::max(std::abs(p.x), std::abs(p.z)) < (eden()      ? eden::flightLimit
@@ -204,6 +208,7 @@ class Arena {
     void build_city(bool render);
     void build_mountain(bool render);
     void build_heavenfall(bool render);
+    void build_first_light();
     void build_uplink(bool render);
     void build_fissure(bool render);
     void build_eden(bool render);

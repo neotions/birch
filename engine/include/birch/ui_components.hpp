@@ -36,6 +36,24 @@ struct ActionPromptStyle {
 
 struct Viewport { float width, height; };
 
+// One non-modal screen message per HUD. show copies the text and replaces any
+// previous message. Pass std::nullopt to keep an instruction up until clear().
+class Message {
+  public:
+    DrawList::TextStyle face = DrawList::TextStyle::modern;
+    Color surface{.045F, .045F, .045F, .88F}, text{.98F, .98F, .98F, 1.F};
+
+    void show(std::string_view content, std::optional<double> durationSeconds = 3.0);
+    void clear() noexcept;
+    void advance(double seconds) noexcept;
+    void draw(DrawList &draw, Viewport viewport) const;
+
+  private:
+    std::string content_;
+    std::optional<double> duration_;
+    double elapsed_{};
+};
+
 // Presentation only. The caller supplies an already-resolved input glyph,
 // target, verb, or a disabled reason. The prompt never dispatches an action.
 struct ActionPrompt {

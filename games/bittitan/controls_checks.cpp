@@ -15,8 +15,12 @@ void ControlReplay::check_start_menu() {
     using Card = StartMenu;
     const Status ready{Status::State::online, "127.0.0.1:38121", 2, DominationMatch::seats};
     menu.downtownServer = menu.assaultServer = ready;
+    expect(menu.card_focus() == Card::assault && menu.start_wheel().preview == Card::assault &&
+               menu.start_wheel().artwork("Olympus") == map_image("Olympus"),
+           "Play should open on Olympus Assault");
     check_profile();
     snap("start");
+    tap(SDL_SCANCODE_RIGHT);
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(menu.page == Screen::queue && menu.queue.all() &&
@@ -106,6 +110,9 @@ void ControlReplay::check_start_menu() {
                menu.request == PauseMenu::Request::none,
            "cancelled queue changed title focus or launched a room");
     std::array<bool, Card::itemCount> visited{};
+    expect(Card::navigate(Card::signIn, SDL_SCANCODE_TAB, false) == Card::assault &&
+               Card::navigate(Card::assault, SDL_SCANCODE_TAB, false) == Card::domination,
+           "multiplayer tab order");
     int tabFocus = Card::home;
     for (int n = 0; n < Card::itemCount; ++n) {
         expect(!visited[tabFocus], "repeated item in title tab order");
@@ -116,10 +123,11 @@ void ControlReplay::check_start_menu() {
     }
     expect(tabFocus == Card::home, "title tab order did not wrap");
     std::cout << "PASS queue preview, gaps, double click, status, selection and cancel\n";
+    pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
     pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     tick();
     menu.update(renderer, prefs.current.settings, game, 1);
-    expect(layout.box(Card::domination).left == 0 && layout.box(Card::roam).left == 0 &&
+    expect(layout.box(Card::assault).left == 0 && layout.box(Card::roam).left == 0 &&
                layout.box(Card::gauntlet).left == 0, "title categories share the left margin");
     const auto sendScroll = [&](float amount, bool flipped = false, float horizontal = 0.F) {
         SDL_Event event{};
@@ -159,7 +167,7 @@ void ControlReplay::check_start_menu() {
     snap("start-scroll");
     sendScroll(-1);
     const auto interrupted = startPreview();
-    expect(interrupted.backdrop == map_image("Downtown") &&
+    expect(interrupted.backdrop == map_image("Olympus") &&
                interrupted.backdropLayers.size() == 2 &&
                interrupted.backdropLayers[0].opacity == 1.F &&
                std::abs(interrupted.backdropLayers[1].opacity - .5F) < .01F,
@@ -170,18 +178,19 @@ void ControlReplay::check_start_menu() {
            "reverse scroll settles on training");
     snap("start-training");
     scroll(-1);
-    expect(menu.card_focus() == 0, "wheel wrap");
+    expect(menu.card_focus() == Card::assault, "wheel wrap");
     scroll(-1, true);
     expect(menu.card_focus() == Card::gauntlet && menu.at_start(), "reverse wheel wrap");
     scroll(-1);
-    const auto hover = layout.box(Card::assault);
+    snap("start-assault");
+    const auto hover = layout.box(Card::domination);
     point(layout.x + (hover.left + 50) * layout.s, layout.y + (hover.top + 30) * layout.s, false);
-    expect(menu.card_focus() == Card::assault &&
-               menu.start_wheel().artwork("Olympus") == map_image("Olympus") &&
-               menu.start_wheel().center == 0 && layout.box(Card::domination).top == hover.top,
+    expect(menu.card_focus() == Card::domination &&
+               menu.start_wheel().artwork("Olympus") == map_image("Downtown") &&
+               menu.start_wheel().center == 0 && layout.box(Card::assault).top == hover.top,
            "horizontal multiplayer preview");
     menu.update(renderer, prefs.current.settings, game, .16);
-    snap("start-assault");
+    snap("start-domination");
     scroll(-1);
     expect(menu.card_focus() == Card::miniDeathmatch && menu.at_start(),
            "wheel preserves second column into Death Match Mini");
@@ -380,7 +389,7 @@ void ControlReplay::check_start_menu() {
     std::cout << "PASS career and class navigation" << std::endl;
     click(Card::campaign);
     expect(menu.startCampaign && menu.startOlympus && menu.page == Screen::play,
-           "Second Shift campaign launch");
+           "Heavenfall campaign launch");
     menu.startCampaign = menu.startOlympus = false;
     menu.inStandalone = true;
     tap(SDL_SCANCODE_ESCAPE);
@@ -400,7 +409,7 @@ void ControlReplay::check_start_menu() {
     tick();
     expect(menu.at_start() && keys.running, "confirmed campaign exit did not return to title");
     menu.inStandalone = false;
-    std::cout << "PASS Second Shift launch and exit" << std::endl;
+    std::cout << "PASS Heavenfall launch and exit" << std::endl;
     click(Card::roam);
     expect(menu.startRoam && menu.page == Screen::play && !menu.online &&
                menu.request == PauseMenu::Request::none && menu.profileRequest.empty(),
@@ -696,6 +705,26 @@ void ControlReplay::check_bindings() {
         pad.clear();
         pad.range_down(false, 3070, ship);
         expect(!pad.consume().ability[0], "cancelled range press");
+        for (const auto goal : {Vec3{0, 0, 15}, Vec3{-5.5F, 0, 15}}) {
+            for (int i = 0; i < 600; ++i) {
+                const auto delta = goal - ship.player().feet;
+                const float distance = std::hypot(delta.x, delta.z);
+                if (distance < .22F)
+                    break;
+                ship.step({.forward = -delta.z / distance, .right = -delta.x / distance});
+            }
+            for (int i = 0; i < 15; ++i)
+                ship.step({});
+        }
+        expect(ship.bomb_drill().near_site(ship.player().feet), "walk to range bomb");
+        pad.controller(SDL_GAMEPAD_BUTTON_RIGHT_STICK, ship, sound);
+        expect(pad.combat_input(ship).weapon == -1, "bomb interaction must preserve weapon");
+        pad.physical(SDL_SCANCODE_F, true, ship, sound);
+        for (int i = 0; i < campus::BombDrill::plantTicks; ++i)
+            ship.step(pad.combat_input(ship));
+        pad.physical(SDL_SCANCODE_F, false, ship, sound);
+        expect(ship.bomb_drill().fuse && !pad.combat_input(ship).interact,
+               "held F plants the range charge and release ends interaction");
     }
     for (int i = 0; i < pilotSlots; ++i) {
         keys.key(pilotSlotKeys[i], true, game, sound);
@@ -1070,6 +1099,24 @@ void ControlReplay::check_pause_and_settings() {
     // Exercise the pause entry and the same scaled hit targets at both replay sizes.
     auto &menu = keys.menu;
     menu.online = menu.downtown = true;
+    menu.onlineAssault = true;
+    menu.open(Screen::play);
+    tap(SDL_SCANCODE_ESCAPE);
+    tick();
+    expect(menu.page == Screen::pause && menu.row_count() == 5 && !menu.team_switch_row(),
+           "online Assault pause must have five actions without team switching");
+    birch::DrawList assaultPause;
+    menu.draw(assaultPause, renderer, prefs.current, game, menu.bindings.prompts);
+    tap(SDL_SCANCODE_UP);
+    tick();
+    expect(menu.card_focus() == 4, "Assault pause did not wrap to Quit");
+    assaultPause.clear_geometry();
+    menu.draw(assaultPause, renderer, prefs.current, game, menu.bindings.prompts);
+    tap(SDL_SCANCODE_ESCAPE);
+    events(keys, game, sound, renderer, prefs);
+    expect(menu.page == Screen::play && keys.running, "Escape failed to resume online Assault");
+    menu.onlineAssault = false;
+    menu.open(Screen::pause);
     tap(SDL_SCANCODE_UP);
     tick();
     snap("online-pause");

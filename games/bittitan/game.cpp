@@ -31,7 +31,8 @@ constexpr unsigned fieldContact = 0xEDE;
 float gravity_scale(const Arena &arena, Vec3 feet) {
     if (arena.olympus())
         return .8F;
-    if (arena.heavenfall() && feet.z > 47.F)
+    if ((arena.heavenfall() && feet.z > 47.F) ||
+        (arena.first_light() && feet.z < -44.F && feet.x > 18 && feet.x < 73))
         return .65F;
     return arena.eden() ? eden::gravity(feet) : 1.F;
 }
@@ -266,10 +267,13 @@ struct UnitSpec {
     float health, radius, height, speed, range;
     int charge, recovery, rounds;
 };
-constexpr std::array<UnitSpec, 3> units{
+constexpr std::array<UnitSpec, 5> units{
     {{80, .40F, 1.79F, 4.7F, 29, 27, 50, gruntRounds},
      {128 * titanHealthScale, 1.48F, 6.85F, 3.35F, 36, 54, 109, 3},
-     {192 * titanHealthScale, 1.85F, 8.12F, 2.7F, 40, 72, 128, 1}}};
+     {192 * titanHealthScale, 1.85F, 8.12F, 2.7F, 40, 72, 128, 1},
+     // Heavenfall uses roster dimensions with the solo encounter's durability and pacing.
+     {128 * titanHealthScale, frames[0].radius, frames[0].height, 3.35F, 36, 54, 109, 3},
+     {192 * titanHealthScale, frames[2].radius, frames[2].height, 2.7F, 40, 72, 128, 1}}};
 
 // Resolve against the shot that left the muzzle, even if the pilot has
 // changed slots while the round was travelling.
@@ -655,6 +659,7 @@ void Game::set_arena(Arena &next) {
     passengers_ = {};
     coopPilots_.clear();
     shift_ = {};
+    firstLight_.reset();
     arena_ = &next;
 }
 
@@ -684,9 +689,14 @@ void Game::restart(Chassis chassis) {
                 (*hoists_)[i].sync(arena_->physics(), olympus::Car(0, i));
         }
     }
-    if (gauntlet_ || arena_->olympus() || superflat())
+    if (arena_->first_light()) {
+        firstLight_.reset();
+        firstLight_ = std::make_unique<FirstLight>(arena_->physics());
+    }
+    if (gauntlet_ || arena_->olympus() || superflat() || firstLight_)
         chassis = Chassis::pilot;
-    const Vec3 spawn = shift_.ticks >= 0 ? SecondShift::landing
+    const Vec3 spawn = firstLight_ ? Vec3{firstLight_->train_x(), 10.08F, 53.F}
+                       : shift_.ticks >= 0 ? SecondShift::landing
                        : arena_->olympus() ? Arena::olympus_spawn()
                        : gauntlet_ ? course::spawn
                        : firing_range()
@@ -875,10 +885,12 @@ void Game::spawn_unit(Unit unit, Vec3 position, int delay) {
     d.destination = d.feet;
     d.stateTicks = delay;
     d.yaw = 3.14F;
-    d.gait.advance(d.feet, d.yaw, d.height, {}, d.unit == Unit::bulwark);
+    d.gait.advance(d.feet, d.yaw, d.height, {}, unit_chassis(d.unit) == Chassis::heavy);
     defenders_.push_back(d);
 }
 birch::CameraView Game::camera(const Input &pending) const {
+    if (firstLight_ && firstLight_->reel >= 0)
+        return firstLight_->boarding_view(viewFov);
     if (campaign_shot())
         return shift_.camera(viewFov);
     const auto &spec = frame(player_.chassis);
@@ -963,6 +975,8 @@ birch::CameraView Game::camera(const Input &pending) const {
             std::clamp(std::lerp(viewFov + rush, aimed, player_.pilot_ads()), 16.F, 105.F);
         birch::CameraView view{eye, eye + forward, zoom, drawDistance};
         view.roll = player_.traversal.lean;
+        if (firstLight_)
+            firstLight_->shake(view);
         return view;
     }
     if (player_.chassis == Chassis::lynx) {
@@ -1137,12 +1151,12 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
         for (const auto &t : assault_->targets)
             if (t.hp > 0 && assault_->deployed(t))
                 boxes.at(count++) = {t.entity, 0, {t.pos - t.half, t.pos + t.half}};
-        for (const auto &tank : assault_->tanks)
-            if (tank.hp > 0) {
-                const auto half = tank.half + Vec3{radius, radius, radius};
-                boxes.at(count++) = {tank.entity, 0, {tank.site.pos - half, tank.site.pos + half}};
-            }
     }
+    for (const auto &tank : tanks())
+        if (tank.hp > 0) {
+            const auto half = tank.half + Vec3{radius, radius, radius};
+            boxes.at(count++) = {tank.entity, 0, {tank.site.pos - half, tank.site.pos + half}};
+        }
     if (targetPlayer && !basin()) {
         vehicle(pilot_, player_, body_height());
     }
@@ -1204,7 +1218,7 @@ birch::PointHit Game::trace(Vec3 from, Vec3 to, bool targetPlayer, float radius,
                 infantry(unit.id, unit.feet, unit.radius, unit.height);
             else
                 walker(unit.id, unit.feet,
-                       unit.unit == Unit::lancer ? Chassis::light : Chassis::heavy, unit.yaw,
+                       unit_chassis(unit.unit), unit.yaw,
                        unit.radius, unit.height);
         }
     }
@@ -1654,7 +1668,7 @@ void Game::splash(Vec3 point, const Weapon &weapon, birch::EntityHandle direct, 
     const bool fragBlast = weapon.kind == frag || weapon.kind == sticky;
     const bool damagesTitans = !fragBlast && can_damage_titan(player_.chassis, weapon.kind);
     const float radial = blast_damage(weapon);
-    if (assault_)
+    if (!tanks().empty())
         damage_tanks(direct, titan_direct(weapon), point, weapon.radius, radial);
     const auto splashDamage = [&](float distance) {
         const float falloff = fragBlast ? 1.F : .45F;
@@ -2307,7 +2321,7 @@ void Game::impact(const Tracer &round, const birch::PointHit &hit) {
         dealt = pilot_weapon_damage(weapon.id, weapon.damage, distance);
     if (dealt <= 0.F)
         return;
-    if (assault_)
+    if (!tanks().empty())
         damage_tanks(*hit.entity, weapon.id == WeaponId::chargeRifle ? titan_direct(weapon) : dealt,
                      hit.point);
     if (hit_convoy(*hit.entity, weapon.id == WeaponId::chargeRifle ? titan_direct(weapon) : dealt,
@@ -2402,6 +2416,13 @@ Vec3 Game::choose_position(const Defender &d, bool hide, Vec3 target) const {
             best = pos;
         }
     };
+    if (firstLight_) {
+        const float lane = d.home.z < -30 ? -54.F : 6.F;
+        for (float side : {-3.F, 0.F, 3.F})
+            for (float advance : {-9.F, 0.F, 9.F})
+                consider({d.home.x + advance, .1F, lane + side});
+        return best;
+    }
     if (basin()) {
         const auto forward = normalized(horizontal(target - d.home));
         const Vec3 lateral{forward.z, 0, -forward.x};
@@ -2431,14 +2452,14 @@ void Game::enemy_shot(Defender &d) {
         arena_->physics().raycast(port, d.lockedAim - port))
         return;
     const auto id = entities_.spawn({port});
-    const bool shell = d.unit == Unit::bulwark;
-    const float speed = shell ? 36.F : (d.unit == Unit::lancer ? 50.F : 84.F);
+    const bool shell = unit_chassis(d.unit) == Chassis::heavy;
+    const float speed = shell ? 36.F : (unit_chassis(d.unit) == Chassis::light ? 50.F : 84.F);
     projectiles_.push_back({id, shell ? ProjectileKind::hostileShell : ProjectileKind::pulse, port,
-                            axis * speed, shell ? ember : (d.unit == Unit::lancer ? violet : gold),
+                            axis * speed, shell ? ember : (unit_chassis(d.unit) == Chassis::light ? violet : gold),
                             d.unit == Unit::rifleman ? gruntServiceRifle.shot.damage
                                                      : (shell ? 24.F : 6.F) * titanDamageScale,
                             shell ? 4.7F : 0.F,
-                            shell ? .58F : (d.unit == Unit::lancer ? .28F : .14F),
+                            shell ? .58F : (unit_chassis(d.unit) == Chassis::light ? .28F : .14F),
                             static_cast<int>((spec.range + 23.F) / speed * 60.F)});
     projectiles_.back().source = d.id;
     if (d.unit == Unit::rifleman)
@@ -2538,10 +2559,10 @@ void Game::update_defenders() {
             if (--d.salvo == 0 || !visible) {
                 d.tactic = Tactic::recover;
                 d.stateTicks = spec.recovery;
-                d.shield = d.unit == Unit::bulwark;
+                d.shield = unit_chassis(d.unit) == Chassis::heavy;
                 begin_move(true);
             } else
-                d.stateTicks = d.unit == Unit::lancer ? 12 : gruntRoundSpacing;
+                d.stateTicks = unit_chassis(d.unit) == Chassis::light ? 12 : gruntRoundSpacing;
         } else if (d.tactic == Tactic::recover && d.stateTicks <= 0) {
             d.shield = false;
             d.tactic = Tactic::maneuver;
@@ -2553,14 +2574,14 @@ void Game::update_defenders() {
         d.knockback *= .9F;
         if (d.tactic == Tactic::maneuver || d.tactic == Tactic::recover) {
             if (--d.nextPath <= 0 || lengthSquared(horizontal(d.feet - d.waypoint)) < .16F) {
-                d.waypoint = arena_->next_waypoint(d.feet, d.destination);
+                d.waypoint = firstLight_ ? d.destination : arena_->next_waypoint(d.feet, d.destination);
                 d.nextPath = 24;
             }
             const auto leg = horizontal(d.waypoint - d.feet);
             float pace = spec.speed * empSpeed;
             // The Lancer spends the first beat of recovery on a short powered
             // sidestep to its chosen firing or cover position.
-            if (d.unit == Unit::lancer && d.tactic == Tactic::recover &&
+            if (unit_chassis(d.unit) == Chassis::light && d.tactic == Tactic::recover &&
                 d.stateTicks > spec.recovery - 24)
                 pace *= 1.8F;
             travel += normalized(leg) * std::min(length(leg), pace * stepSeconds);
@@ -2583,7 +2604,7 @@ void Game::update_defenders() {
         d.yaw += std::clamp(std::remainder(std::atan2(facing.x, -facing.z) - d.yaw, 6.2831853F),
                             -.052F, .052F);
         if (d.unit != Unit::rifleman)
-            d.gait.advance(d.feet, d.yaw, d.height, d.velocity, d.unit == Unit::bulwark);
+            d.gait.advance(d.feet, d.yaw, d.height, d.velocity, unit_chassis(d.unit) == Chassis::heavy);
     }
 }
 void Game::throw_grenade(int slot, bool drop) {
@@ -2776,7 +2797,7 @@ void Game::update_projectiles() {
         }
         const Vec3 point = hit.point - normalized(p.velocity) * .025F;
         if (hostile) {
-            if (assault_ && hit.entity)
+            if (!tanks().empty() && hit.entity)
                 damage_tanks(*hit.entity, p.damage, point);
             if (p.droneTeam >= 0 && hit.entity) {
                 for (auto &d : drones_)
@@ -2827,7 +2848,7 @@ void Game::update_projectiles() {
                     field.start = tick_;
                     field.entity = entities_.spawn({point});
                     effects_.push_back(std::move(field));
-                    if (assault_)
+                    if (!tanks().empty())
                         damage_tanks(hit.entity.value_or(birch::EntityHandle{}), p.damage, point,
                                      p.radius, p.damage);
                     apply_field(effects_.back(), point, p.radius, p.damage, p.weapon);
@@ -3840,6 +3861,8 @@ void Game::move_player(const Input &input) {
                                           city_layout::Lift::in_shaft(to.x, to.z, radius)) ||
                                          city_layout::hq::in_shaft(to.x, to.y, to.z, radius)))
                 return false;
+            if (g.firstLight_)
+                return g.arena_->inside(to, radius) && g.firstLight_->allows(to, radius);
             if (g.arena_->olympus() || g.superflat())
                 return g.arena_->inside(to, radius);
             if (g.basin())
@@ -3944,7 +3967,11 @@ void Game::move_player(const Input &input) {
     if (touchdown)
         crush(true);
 }
+#include "first_light.inc"
+
 void Game::step(const Input &input, int deployment) {
+    if (firstLight_)
+        return step_first_light(input);
     if (assault_) {
         if (phase_ != Phase::active && input.restart) {
             assault_.reset();
@@ -4014,10 +4041,25 @@ void Game::step(const Input &input, int deployment) {
     }
     if (arena_->olympus())
         sync_olympus_hoists(false);
-    advance_player(input);
+    if (firing_range() && player_.chassis == Chassis::pilot && !player_.throwTicks &&
+        (bombDrill_.lift || (input.interact && bombDrill_.available() &&
+                            bombDrill_.near_site(player_.feet)))) {
+        // Leave locomotion and look live. The pilot needs both hands on the controller.
+        Input work = input;
+        work.fire = work.focus = work.melee = work.grenade = work.smoke = work.grapple = false;
+        work.reload = false;
+        work.weapon = -1;
+        work.ability = {};
+        player_.queuedShotTick = -1;
+        player_.burstRemaining = player_.beamCharge = 0;
+        advance_player(work);
+    } else
+        advance_player(input);
     if (arena_->olympus())
         sync_olympus_hoists(true);
     finish_combat();
+    if (firing_range())
+        step_demolition(input.interact);
     if (arena_->olympus()) {
         for (int k = 0; k < DominationMatch::flagCount; ++k)
             match_.flags[k].step(in_capture_ring(player_, k) ? 5 : 0, 0);
@@ -4061,7 +4103,7 @@ void Game::advance_player(const Input &input) {
     if (player_.chassis != Chassis::pilot)
         recharge(pilot_, player_.shields, player_.armor, maximum, is_aircraft(player_.chassis),
                  frame(player_.chassis).shield);
-    else if ((basin() || arena_->olympus()) && !DominationMatch::grunt(player_.actor)) {
+    else if ((basin() || arena_->olympus() || firstLight_) && !DominationMatch::grunt(player_.actor)) {
         if (player_.shields.delay)
             --player_.shields.delay;
         else if (player_.armor < maximum &&
@@ -4333,7 +4375,7 @@ void Game::finish_combat() {
             burst(center(m), ember, .55F);
             sounds_.blast = true;
         } else
-            titan_death(m.feet, m.yaw, m.unit == Unit::lancer ? Chassis::light : Chassis::heavy,
+            titan_death(m.feet, m.yaw, unit_chassis(m.unit),
                         true, m.id);
         ++kills_;
         return true;
@@ -4477,6 +4519,7 @@ void Game::deploy(Chassis chassis) {
     projectiles_.clear();
     if (entities_.alive(pilot_))
         entities_.destroy(pilot_);
+    bombDrill_.lift = bombDrill_.hold = 0;
     reset_player(chassis, chassis == Chassis::pilot ? campus::arrival : campus::pad);
     phase_ = Phase::active;
     reset_lane(activeLane_);
@@ -4543,6 +4586,11 @@ void Game::spawn_range_target(size_t index) {
 }
 
 void Game::populate_range() {
+    bombDrill_ = {};
+    tankReset_ = 0;
+    rangeTanks_.clear();
+    for (const auto &site : arena_->crossing_tanks())
+        rangeTanks_.push_back(spawn_tank(site));
     squad_.clear();
     allies_.clear();
     rangeTargets_.clear();
@@ -4601,6 +4649,65 @@ void Game::populate_range() {
                              100.F, "Practice", 0, campus::Lane::fixed});
     for (size_t i = 0; i < rangeTargets_.size(); ++i)
         spawn_range_target(i);
+}
+
+void Game::step_demolition(bool interact) {
+    resolve_tanks();
+    // Never rebuild the hull around a pilot standing on the plinth.
+    if (!rangeTanks_.empty() && !rangeTanks_.front().solid) {
+        if (!tankReset_)
+            tankReset_ = tick_ + 8 * 60;
+        const auto &site = rangeTanks_.front().site;
+        if (tick_ >= tankReset_ && lengthSquared(horizontal(player_.feet - site.pos)) > 12.F * 12.F) {
+            rangeTanks_.clear();
+            rangeTanks_.push_back(spawn_tank(site));
+            tankReset_ = 0;
+        }
+    }
+
+    auto &b = bombDrill_;
+    if (!interact)
+        b.releaseRequired = false;
+    const bool working = interact && b.available() && player_.armor > 0 && !player_.throwTicks &&
+                         !player_.meleePose && player_.chassis == Chassis::pilot &&
+                         b.near_site(player_.feet);
+    b.lift = std::clamp(b.lift + (working ? 1 : -1), 0, b.raiseTicks);
+    if (b.cooldown) {
+        --b.cooldown;
+        b.releaseRequired = interact;
+        return;
+    }
+    // A continuous plant press must never start a solo practice defuse.
+    b.hold = working ? b.hold + 1 : 0;
+    if (working) {
+        b.displayTicks = b.hold;
+        b.disarming = b.fuse > 0;
+    }
+    const auto origin = b.site + Vec3{0, 1.1F, 0};
+    if (!b.fuse) {
+        if (b.hold == b.plantTicks) {
+            b.charge = entities_.spawn({origin});
+            b.fuse = b.fuseTicks;
+            b.hold = 0;
+            b.releaseRequired = true;
+            b.defused = false;
+        }
+        return;
+    }
+    // The last tick belongs to the fuse. A defuse must finish before zero.
+    if (--b.fuse && b.hold < b.defuseTicks)
+        return;
+    b.defused = b.fuse > 0;
+    if (!b.defused) {
+        pressure_wave(b.charge, origin, b.radius, 360.F);
+        burst(origin, ember, b.radius, Contact::standard, 3.F);
+        sounds_.blast = true;
+    }
+    entities_.destroy(b.charge);
+    b.charge = {};
+    b.fuse = b.hold = 0;
+    b.cooldown = b.resetTicks;
+    b.releaseRequired = true;
 }
 
 void Game::step_firing_range() {

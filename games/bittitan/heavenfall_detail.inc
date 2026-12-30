@@ -46,7 +46,7 @@ void texture_structure(birch::DrawList &mesh) {
 
 // The tracks continue through the pressure collars into the neighbouring
 // habitat segments. The links on the ruptured side have sheared off.
-void axial_docks(Block &b, float side) {
+void axial_docks(Block &b, float side, Condition condition) {
     if (!b.draw)
         return;
     const auto paint = side < 0 ? azure : plum;
@@ -63,7 +63,7 @@ void axial_docks(Block &b, float side) {
             return at(depth, y + radius * std::sin(angle), z + radius * std::cos(angle));
         };
         for (int i = 0; i < 20; ++i) {
-            if (j == 1 && i < (side < 0 ? 8 : 5))
+            if (condition == Condition::breached && j == 1 && i < (side < 0 ? 8 : 5))
                 continue;
             for (float depth : {169.F, 185.F}) {
                 b.bar(node(i, size, depth), node(i + 1, size, depth), 3.8F, iron);
@@ -75,7 +75,7 @@ void axial_docks(Block &b, float side) {
             if (!(i % 3))
                 b.bar(node(i, size - 3, 165), node(i, size + 3, 165), 2.6F, paint);
         }
-        if (j > 0)
+        if (condition == Condition::breached && j > 0)
             continue;
         // The glazed evacuation corridor and its shuttered tram doors.
         b.box(side * 193, y, z, 10, size - 4, size * 1.4F, basalt);

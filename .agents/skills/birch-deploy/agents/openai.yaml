@@ -1,0 +1,4 @@
+interface:
+  display_name: "Birch Deployment"
+  short_description: "Plan or perform an authorized client or host rollout"
+  default_prompt: "Use $birch-deploy to prepare a deployment plan and stop before publishing or changing a host."

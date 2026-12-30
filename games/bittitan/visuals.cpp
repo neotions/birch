@@ -9,6 +9,7 @@
 #include "birch/vision.hpp"
 #include "birch/world_glow.hpp"
 #include "flag_navigation.hpp"
+#include "first_light_orbit.hpp"
 #include "game.hpp"
 #include "harbor_flight.hpp"
 #include "olympus_weather.hpp"
@@ -1369,7 +1370,7 @@ void collapse(DrawList &scene, DrawList &alpha, const Arena &arena, const TitanD
             airframe(scene, flight);
     } else {
         mech(scene, death.chassis, death.feet, death.yaw, {}, 0, 0, 0, death.hostile, 0, 0, false,
-             death.hostile);
+             death.hostile && !arena.first_light());
         if (!death.hostile) {
             Player p;
             p.feet = death.feet;
@@ -2299,6 +2300,8 @@ void barrel_flare(DrawList &layer, Vec3 port, const Player &p, float height) {
 
 #include "hero_visuals.inc"
 
+#include "range_controller.inc"
+
 void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, float bobScale,
              float width, float height, float fov, Vec3 &socket, Vec3 &pilotTip,
              const Player *display = nullptr, const birch::CameraAxes *axes = nullptr) {
@@ -2364,7 +2367,12 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     const float slide = ease(p.traversal.slidePose) * freeHand;
     const float motion = std::clamp(bobScale, 0.F, 1.F);
     const float roll = tilt * .64F + slide * (.10F + .16F * motion);
-    if (chassis == Chassis::pilot) {
+    const int controllerLift = !display && game.firing_range() && chassis == Chassis::pilot
+                                   ? game.bomb_drill().lift : 0;
+    if (controllerLift > 5) {
+        focal = height * .68F;
+        demolition_controller(model, game.bomb_drill(), bob);
+    } else if (chassis == Chassis::pilot) {
         // Sample only the draw half of the existing equip animation. No slot or ammo changes.
         const float equipPhase =
             !display && game.domination() && game.match().opening()
@@ -3190,6 +3198,12 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             }
         }
     }
+    if (controllerLift && controllerLift <= 5) {
+        lensRadius = 0;
+        sight = PilotSight::none;
+        for (auto &v : model.vertices)
+            v.position.y -= .18F * controllerLift * v.position.z;
+    }
     const auto surface = [&](Vec3 v) {
         auto screen = project(v);
         screen.z = 1.F - .05F / v.z;
@@ -3197,7 +3211,7 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     };
     auto flat = flatten(model, [](Vec3 p, Vec3 n) { return std::pair{-dot(n, p), p.z}; }, surface,
                         axes);
-    if (p.cloakTicks)
+    if (p.cloakTicks && !controllerLift)
         for (auto &v : flat.vertices)
             v.color = {.54F, .88F, 1, .055F};
     // Keep the pilot's flash behind the receiver and the glass in front.
@@ -3665,6 +3679,50 @@ float shotgun_reticle(DrawList &d, Vec3 center, float fov, float hudScale) {
 #include "domination_hud.inc"
 #include "strike_view.inc"
 #include "titan_effects.inc"
+void demolition_hud(DrawList &d, float w, float h, const Game &g, const Prompts &keys,
+                    const birch::CameraView &view) {
+    const auto &b = g.bomb_drill();
+    const auto &p = g.player();
+    const bool pilot = p.chassis == Chassis::pilot;
+    const bool close = pilot && b.near_site(p.feet);
+    const float distance = length(p.feet - b.site);
+    constexpr Color mint{.24F, 1.F, .83F}, amber{1.F, .72F, .19F}, danger{1.F, .31F, .15F};
+    constexpr Color backing{.025F, .055F, .073F, .92F};
+    const auto ink = b.cooldown ? (b.defused ? mint : amber) : b.fuse ? danger : mint;
+    if (!close && !b.cooldown && ((pilot && distance < 38) || b.fuse)) {
+        const auto at = birch::ui::project_world_anchor(view, {w, h}, b.site + Vec3{0, 1.7F, 0});
+        if (at && at->x > 55 && at->x < w - 55 && at->y > 68 && at->y < h - 24) {
+            const auto label = "BOMB  " + std::to_string(int(std::ceil(distance))) + " m";
+            const float width = d.text_width(label, 1.35F) + 18.F;
+            birch::ui::hud_rounded_fill(d, at->x - width / 2, at->y - 34, width, 20, 3, backing);
+            centered(d, at->x, at->y - 31, label, 1.35F, ink);
+            d.rect(at->x - 1, at->y - 14, 2, 10, ink);
+        }
+    }
+    if (!close && !b.fuse && !b.cooldown)
+        return;
+    const std::string key = keys.pad ? "RS" : keys.track;
+    const std::string action = b.cooldown ? (b.defused ? "BOMB DEFUSED" : "BOMB DETONATED")
+        : b.hold ? (b.fuse ? "DEFUSING" : "PLANTING")
+        : !b.fuse ? "HOLD " + key + " TO PLANT"
+        : close && !b.releaseRequired ? "HOLD " + key + " TO DEFUSE"
+        : distance < b.radius ? "CLEAR THE BLAST" : "BOMB ARMED";
+    const auto ticks = b.cooldown ? b.cooldown : b.fuse ? b.fuse : b.plantTicks - b.hold;
+    const auto time = decimal_tenth(ticks);
+    const float width = std::max(236.F, d.text_width(action, 1.6F) + 90.F);
+    const float x = (w - width) / 2, y = h * (b.lift ? .17F : .67F);
+    birch::ui::hud_rounded_fill(d, x, y, width, 42, 5, backing);
+    caption(d, x + 12, y + 7, action, 1.6F, paper);
+    caption(d, x + width - 12 - d.text_width(time, 1.6F), y + 7, time, 1.6F, ink);
+    const float progress = b.cooldown ? 1.F - float(b.cooldown) / b.resetTicks
+                            : b.fuse ? float(b.fuse) / b.fuseTicks : float(b.hold) / b.plantTicks;
+    d.rect(x + 12, y + 29, width - 24, 4, iron);
+    if (progress > 0)
+        d.rect(x + 12, y + 29, (width - 24) * progress, 4, ink);
+    if (b.fuse && b.hold)
+        d.rect(x + 12, y + 36, (width - 24) * b.hold / b.defuseTicks, 3, mint);
+}
+
 void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Prompts &keys,
          const birch::CameraView &view) {
     const auto &p = g.player();
@@ -3910,7 +3968,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         if (u.unit != Unit::rifleman)
             combat_bars(u.feet, u.height, u.health, u.maxHealth, u.shields.charge,
                         TitanShield::capacity(u.maxHealth),
-                        u.unit == Unit::lancer ? "Lancer" : "Bulwark");
+                        g.in_first_light() ? frame(unit_chassis(u.unit)).name
+                                           : (u.unit == Unit::lancer ? "Lancer" : "Bulwark"));
     const bool gunshipView = p.chassis == Chassis::goliath;
     const std::string status =
         g.gauntlet() ? keys.retry + "   Retry     Esc   Menu"
@@ -3924,7 +3983,7 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                                                keys.rise + "/" + keys.dive + "   Altitude"
         : p.chassis == Chassis::pilot ? keys.aim + "   Aim"
                                       : keys.run + "   Run    " + keys.aim + "   Zoom";
-    if (!paired) {
+    if (!paired && !g.in_first_light()) {
         const float sw = d.text_width(status, 1.52F) + 20.F;
         birch::ui::glass_card(d, w - margin - sw, 44, sw, 25);
         card_caption(d, w - margin - sw + 10, 50, status, 1.52F);
@@ -3943,7 +4002,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     const float ammoWidth = paired ? sideWidth : 214.F;
     const CardGroup leftCards{d};
     const bool aboveBar =
-        !paired && bar.side_clearance({w, h}) < margin + ammoWidth * cardScale + 10.F;
+        !paired && !(g.in_first_light() && pilot) &&
+        bar.side_clearance({w, h}) < margin + ammoWidth * cardScale + 10.F;
     const float sideInset = aboveBar ? h - margin - gearTop + 10.F : 0.F;
     const float foot = h - margin - 30 - sideInset;
     if (!paired) {
@@ -4083,7 +4143,7 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         if (paired)
             pilot_weapons(d, (w - sideWidth) * .5F, rowTop, sideWidth, {slots.data(), count},
                           bar.selected_slot());
-        else
+        else if (!g.in_first_light() || !pilot)
             bar.draw(d, {w, h}, {slots.data(), count}, margin, true);
     }
     if (!pilot && p.chassis != Chassis::aircraft)
@@ -4096,7 +4156,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         card_meter(d, rowLeft + pilotPadding, meterTop, sideWidth - 2 * pilotPadding, "Health",
                    hp, p.armor, spec.armor, healthInk, 0, 9.F);
     } else {
-        const auto bottom = sight == PilotSight::scope ? h - margin : gearTop;
+        const auto bottom = sight == PilotSight::scope || (g.in_first_light() && pilot)
+                                ? h - margin : gearTop;
         const CardGroup centerCards{d};
         vitals(d, p, w * .5F, bottom - 50.F);
         centerCards.scale_from(w * .5F, bottom - 6.F, cardScale);
@@ -4158,6 +4219,10 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         d.rect(x, y, width, height, paper);
     };
     float reticleRadius = 0.F;
+    if (pilot && g.firing_range() && g.bomb_drill().lift) {
+        demolition_hud(d, w, h, g, keys, view);
+        return;
+    }
     if (pilot && p.selected == model2097Slot && sight == PilotSight::none) {
         reticleRadius = shotgun_reticle(d, {cx, cy, 0}, view.fov_deg, hudScale);
     } else if ((sight == PilotSight::none || sight == PilotSight::launcher) &&
@@ -4203,7 +4268,7 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                 stroke(-2.5F, y, 7.5F + pad, 2 + pad, color);
         }
     }
-    if (!g.gauntlet()) {
+    if (!g.gauntlet() && !g.in_first_light()) {
         if (!g.team_match()) {
             const auto score = "Score   " + std::to_string(p.points);
             const float scoreW = d.text_width(score, 1.75F) + 20;
@@ -4239,6 +4304,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         for (auto n = start; n < d.vertices.size(); ++n)
             d.vertices[n].position = center + (d.vertices[n].position - center) * expansion;
     }
+    if (g.firing_range())
+        demolition_hud(d, w, h, g, keys, view);
     if (g.firing_range() && p.hits.ticks[0] > 0 && p.hits.damages[0] > 0.F) {
         const int age = g.tick() - p.hits.ticks[0];
         if (age >= 0 && age < HitPulses::damageLifetime) {
@@ -4438,7 +4505,7 @@ void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode)
 
 void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alpha, float storm) {
     const float dusk = arena.uplink()       ? storm
-                       : arena.heavenfall() ? .79F
+                       : (arena.heavenfall() || arena.first_light()) ? .79F
                        : (arena.olympus() || arena.assault()) ? .86F
                        : arena.fissure()
                            ? std::lerp(.62F, .98F, storm)
@@ -4544,7 +4611,60 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
     }
 }
 
+void demolition_station(DrawList &scene, DrawList &glass, const Game &game) {
+    const auto &b = game.bomb_drill();
+    const auto base = b.site + Vec3{0, .92F, 0};
+    constexpr Color yellow{1.F, .62F, .05F}, alert{1.F, .09F, .025F}, ready{.1F, .95F, .81F};
+    const bool flash = b.fuse && b.fuse % b.interval() < b.interval() / 2;
+    const auto light = b.fuse ? (flash ? alert : yellow) : ready;
+    for (float side : {-1.F, 1.F}) {
+        brick(scene, base + Vec3{side * .73F, .07F, 0}, {.13F, .14F, 1.08F}, rubber);
+        brick(scene, base + Vec3{side * .73F, .15F, 0}, {.07F, .025F, .91F}, light, true);
+        brick(scene, base + Vec3{0, -.28F, side * .512F}, {.92F, .045F, .031F}, light, true);
+    }
+    brick(scene, base, {1.25F, .04F, .83F}, rubber);
+    if (b.cooldown && !b.defused) {
+        smoke_column(glass, base, {1, 5, 0}, b.resetTicks - b.cooldown, 10, .85F,
+                     {.16F, .15F, .14F, .6F * b.cooldown / b.resetTicks}, true);
+        return;
+    }
+    if (!b.fuse && !b.hold) {
+        for (int i = -2; i <= 2; ++i)
+            brick(scene, base + Vec3{i * .2F, .023F, 0}, {.1F, .012F, .37F}, yellow);
+        return;
+    }
+    // The pilot seats the cassette in the cradle as the plant completes.
+    const auto p = base + Vec3{0, .19F + (b.fuse ? 0.F : .24F * (1.F - float(b.hold) / b.plantTicks)), 0};
+    brick(scene, p, {1.12F, .32F, .66F}, iron);
+    for (float s : {-1.F, 1.F}) {
+        brick(scene, p + Vec3{s * .46F, 0, 0}, {.13F, .37F, .7F}, rubber);
+        brick(scene, p + Vec3{s * .34F, 0, 0}, {.085F, .35F, .68F}, yellow);
+        brick(scene, p + Vec3{0, 0, s * .34F}, {.56F, .25F, .03F}, rubber);
+        for (float latch : {-1.F, 1.F}) {
+            brick(scene, p + Vec3{latch * .46F, 0, s * .357F}, {.09F, .12F, .018F}, steel);
+            brick(scene, p + Vec3{latch * .46F, .015F, s * .37F}, {.05F, .04F, .012F}, iron);
+        }
+        // Backlit seven-segment display on both sides of the planted case.
+        const int seconds = (b.fuse + 59) / 60;
+        for (int i = 0; i < 2; ++i) {
+            const auto center = p + Vec3{s * (i ? -.077F : .077F), .004F, s * .36F};
+            seven_segments(scene, center, b.fuse ? (i ? seconds % 10 : seconds / 10) : -1,
+                           .043F, s, light, iron);
+        }
+        for (float side : {-1.F, 1.F})
+            brick(scene, p + Vec3{side * .208F, 0, s * .36F}, {.023F, .157F, .01F}, light, true);
+    }
+    brick(scene, p + Vec3{0, .176F, 0}, {.56F, .05F, .49F}, rubber);
+    for (int i = 0; i < 12; ++i) {
+        const bool on = b.fuse ? i * 60 < b.fuse : i * b.plantTicks < 12 * b.hold;
+        brick(scene, p + Vec3{-.22F + .04F * i, .207F, 0}, {.026F, .017F, .25F},
+              on ? light : iron, on);
+    }
+}
+
 void draw_campus(DrawList &scene, DrawList &glass, const Game &game) {
+    draw_tanks(scene, glass, game);
+    demolition_station(scene, glass, game);
     constexpr Color teal{.08F, .93F, .89F}, amber{1, .42F, .08F}, carriage{.17F, .24F, .28F};
     for (float side : {-1.F, 1.F}) {
         brick(glass, {side * 12.75F, 5.35F, 20}, {10.5F, 10.7F, .045F}, {.39F, .81F, .92F, .095F});
@@ -4674,12 +4794,62 @@ birch::ShadowCasterRange draw_start_scene(const Game &game, birch::CameraView &c
 }
 
 #include "second_shift_view.inc"
+#include "first_light_life.inc"
+#include "first_light_shell.inc"
+#include "first_light_effects.inc"
+#include "first_light_studio.inc"
+#include "first_light_broadcast.inc"
+
+static void withdrawal(const Game &game, DrawList &scene, DrawList &alpha) {
+    const auto &m = game.first_light();
+    if (m.sortie < 0) {
+        mech(scene, Chassis::medium, FirstLight::hangar, -1.5707963F, m.parked, 0);
+        deck_contact(alpha, game.mission(), FirstLight::hangar, 1.65F);
+    }
+    for (size_t i = 0; i < m.column.size(); ++i) {
+        const auto &unit = m.column[i];
+        if (unit.departed || m.hold <= int(i) * 119)
+            continue;
+        const auto chassis = FirstLight::Escort::chassis(i);
+        mech(scene, chassis, unit.feet, unit.heading, unit.gait, 0);
+        deck_contact(alpha, game.mission(), unit.feet, frame(chassis).radius);
+        const float visibility = std::clamp((unit.feet.x + 101.F) / 5.F, 0.F, 1.F);
+        if (visibility == 0)
+            continue;
+        auto &infantry = visibility < 1 ? alpha : scene;
+        const auto beginEscort = infantry.vertices.size();
+        for (int s : {-1, 1}) {
+            Defender escort;
+            escort.feet = unit.feet + Vec3{3.9F, 0, s * 2.3F};
+            escort.yaw = -1.5707963F;
+            escort.stride = -unit.feet.x;
+            escort.height = 1.79F;
+            soldier(infantry, escort, InfantryRole::grunt, true);
+        }
+        if (visibility < 1)
+            for (auto &vertex : std::span{infantry.vertices}.subspan(beginEscort))
+                vertex.color.a *= visibility;
+    }
+}
 
 birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, DrawList &scene,
                                    DrawList &translucent, DrawList &ui, DrawList &foreground,
                                    int width, int height, bool selecting, const Prompts &keys,
                                    CombatLighting *lighting) {
     const auto &p = game.player();
+    const auto *report = game.in_first_light() && game.first_light().report.on_air()
+                             ? &game.first_light().report : nullptr;
+    if (report) {
+        broadcast::graphics(ui, *report, width, height);
+        if (!report->field()) {
+            const bool closing = report->tick >= StationReport::confirmation;
+            draw_news_studio(scene, translucent, camera,
+                             report->tick - (closing ? StationReport::confirmation : StationReport::opening),
+                             closing ? 3 : 1);
+            return {};
+        }
+        camera = broadcast::field_camera(*report);
+    }
     // Only the lens transition is local. The confirmed site and warning times
     // always come from simulation, including after a network correction.
     static thread_local int lastNormalTick = -18;
@@ -4703,7 +4873,27 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     const auto vision = thermal                     ? birch::VisionMode::thermal
                         : liveView && p.nightVision ? birch::VisionMode::night
                                                     : birch::VisionMode::optical;
-    if (game.assault_state()) {
+    if (game.in_first_light()) {
+        auto &sky = camera.atmosphere;
+        // Morning light rakes across the copper structure. Cool reflected fill
+        // keeps the shadow side readable when the station loses power.
+        sky = birch::sample_atmosphere(7.76F, 1.F, {.48F, 3.08F, 1.F});
+        sky.ambient[0] *= .72F;
+        sky.ambient[1] *= .91F;
+        sky.ambient[2] *= 1.13F;
+        camera.graphics.darkWarmth = -.23F;
+        camera.graphics.lightWarmth = .07F;
+        camera.graphics.saturation = 1.06F;
+        sky.horizon = {.016F, .031F, .065F, 0};
+        sky.zenith = {.003F, .007F, .016F, 0};
+        camera.far_distance = 1500.F;
+        camera.graphics.shadows = 1.F;
+        camera.graphics.bloom = .30F;
+        camera.haze_scale = .006F;
+        camera.waterMotion = false;
+        camera.surfaceSeconds = game.tick() / 60.F;
+        harbor_lights(camera, game.mission(), translucent, 0.F);
+    } else if (game.assault_state()) {
         draw_olympus(camera, translucent, game.tick(), true);
         camera.surfaceSeconds = game.tick() / 60.F;
         if (!thermal)
@@ -4825,9 +5015,21 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         camera.haze_scale = game.haze;
     }
     CombatLighting singleFrame;
-    illumination(camera, game, lighting ? *lighting : singleFrame);
+    if (!report)
+        illumination(camera, game, lighting ? *lighting : singleFrame);
+    if (game.in_first_light())
+        fall_effects(game, camera, scene, translucent);
     birch::apply_vision(camera, vision);
     const auto firstCaster = scene.vertices.size();
+    if (game.in_first_light()) {
+        fall_life(game, scene, translucent, camera.eye);
+        if (report) {
+            if (!report->recording())
+                broadcast::occupation(scene, *report);
+            return {firstCaster, scene.vertices.size() - firstCaster};
+        }
+        withdrawal(game, scene, translucent);
+    }
     const auto &spec = frame(p.chassis);
     const float gait = p.chassis == Chassis::pilot || is_aircraft(p.chassis)
                            ? std::sin(p.stride * 1.74F) *
@@ -4864,7 +5066,9 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             flying_aircraft(scene, translucent, p, camera, game.tick());
     }
     Vec3 socket{-.33F, -.24F, .43F}, pilotTip{};
-    if (!boarding && p.armor > 0 && !p.orbit && p.firstPerson && !selecting) {
+    const bool unarmed = game.in_first_light() &&
+        (game.first_light().strike < 30 || game.first_light().eject >= 0);
+    if (!unarmed && !boarding && p.armor > 0 && !p.orbit && p.firstPerson && !selecting) {
         const bool running = !p.traversal.sliding && !p.airborne;
         const float walk = p.chassis == Chassis::pilot && !running ? 0.F : gait;
         const auto camAxes = camera.axes();
@@ -4975,9 +5179,9 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         if (u.unit == Unit::rifleman)
             soldier(scene, u, InfantryRole::grunt, false);
         else
-            mech(scene, u.unit == Unit::lancer ? Chassis::light : Chassis::heavy, u.feet, u.yaw,
+            mech(scene, unit_chassis(u.unit), u.feet, u.yaw,
                  u.gait, u.recoil.phase() * .41F, 0, u.brace.phase(), true, 0, u.guard.phase(),
-                 false, true);
+                 false, !game.in_first_light());
         scan.reveal(scene, first, u.feet,
                     u.unit == Unit::rifleman ? Chassis::pilot : Chassis::heavy, nullptr, u.height,
                     u.radius, false, u.yaw);
@@ -5034,7 +5238,9 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
             brick(scene, end - axis * .14F, {.18F, .18F, .18F}, yellow, true);
         }
     };
-    tether(p, p.firstPerson);
+    // The escape uses a wrist-mounted cable and a moving pod grab bar.
+    if (!unarmed)
+        tether(p, p.firstPerson);
     for (const auto &[id, other] : game.allies())
         tether(other, false);
     const auto firstEffect = scene.vertices.size();
@@ -5053,9 +5259,7 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     for (const auto &u : game.defenders())
         if (u.muzzleFlash)
             world_barrel(scene, translucent, camera,
-                         u.unit == Unit::rifleman ? Chassis::pilot
-                         : u.unit == Unit::lancer ? Chassis::light
-                                                  : Chassis::heavy,
+                         unit_chassis(u.unit),
                          u.muzzleFlash, u.feet, u.yaw, 0, u.recoil.phase() * .41F);
     if (liveView && p.colossusCooldown > Player::colossusCycle - 4) {
         const float fade = 1.F - (Player::colossusCycle - p.colossusCooldown) * .25F;
@@ -5241,7 +5445,15 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
     const float scale =
         std::min(static_cast<float>(width) / 1080.F, static_cast<float>(height) / 640.F);
     const float w = static_cast<float>(width) / scale, h = static_cast<float>(height) / scale;
-    if (selecting)
+    if (unarmed) {
+        const auto &m = game.first_light();
+        if (m.aiming()) {
+            ui.rect(w*.5F-3, h*.5F-3, 6, 6, {.08F,.12F,.14F,1});
+            ui.rect(w*.5F-2, h*.5F-2, 4, 4, {1,1,1,1});
+        }
+        if (m.reel > DropPod::cut - 26)
+            ui.rect(0, 0, w, h, {0,0,0, (m.reel - DropPod::cut + 26) / 26.F});
+    } else if (selecting)
         selection(ui, w, h, game, keys);
     else if (game.domination() || (game.assault_state() && game.phase() == Phase::active)) {
         // Warnings and the reticle stay above the pins without reflowing them.
@@ -5301,7 +5513,7 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
              birch::ShadowCasterRange actorCasters) {
     // Camera roll keeps the city in its culled static layer during wall runs.
     renderer.set_terrain_layer(game.mission().layout() == Arena::Layout::title ? 7
-                               : game.mission().olympus() || game.superflat()   ? 8
+                               : game.mission().olympus() || game.superflat() || game.in_first_light() ? 8
                                : game.basin()                                  ? 5
                                : game.firing_range()                           ? 6
                                : game.gauntlet() ? (reverseTerrain ? 4 : 3)
@@ -5312,7 +5524,7 @@ void present(birch::Renderer &renderer, const Game &game, birch::CameraView came
     const std::vector<DrawVertex> noClouds;
     const auto &clouds = game.mission().uplink() ? gUplinkCloudVertices : noClouds;
     renderer.draw(camera, scene, ui, alpha.vertices, clouds, foreground.vertices);
-    if (game.basin() || game.mission().olympus() || game.superflat() || game.firing_range() ||
+    if (game.in_first_light() || game.basin() || game.mission().olympus() || game.superflat() || game.firing_range() ||
         game.gauntlet() || reverseTerrain)
         renderer.set_terrain_layer(0);
 }

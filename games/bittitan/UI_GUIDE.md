@@ -45,10 +45,12 @@ sign-in the same button shows the symbol, a circular Discord picture and
 the pilot name. The pilot's initial fills in while the picture loads or if
 it's unavailable. Select the button to open Level and see the full name and XP.
 
-Domination opens the queue with one toggle per map in the public rotation.
+Multiplayer opens with **Olympus Assault** selected on the left and the Olympus
+backdrop visible. Confirm to join its dedicated room. Move right to **Domination**
+to open the queue with one toggle per map in the public rotation.
 Keep at least one map selected.
 Until the service can honor a subset, require an explicit return to all
-maps before joining. The featured tile joins its fixed room directly.
+maps before joining.
 Check availability and capacity before sending a guest to Discord. Remember
 the selected room while signing in. Restore returning pilots directly.
 Only a new pilot needs a name after Discord verification. Keep a rejected

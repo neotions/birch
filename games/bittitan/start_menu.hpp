@@ -81,12 +81,12 @@ struct StartMenu {
          {SoloAction::level, "Level", {}, {}, {}, 337, 102},
          {SoloAction::classes, "Classes", {}, {}, {}, 443, 142},
          {SoloAction::signIn, "Sign in with Discord", {}, {}, {}, 733, 259},
-         {SoloAction::campaign, "Second Shift", "CAMPAIGN", "Olympus  /  F board  /  Space jump",
-          "Olympus"},
+         {SoloAction::campaign, "Heavenfall", "CAMPAIGN", "Central Station  /  Martian Defense",
+          "Heavenfall"},
          {SoloAction::miniDeathmatch, "Death Match Mini", "SOLO", "Uplink  /  4 vs 4 bots",
           "Uplink"},
          {SoloAction::assault, "Olympus Assault", "SOLO", "6 vs 6  /  Bots", "Olympus"}}};
-    static constexpr int groups[][3] = {{domination, assault, -1},
+    static constexpr int groups[][3] = {{assault, domination, -1},
                                         {roam, miniDeathmatch, localAssault},
                                         {gauntlet, range, campaign}};
     static constexpr int count = int(std::size(groups));
@@ -109,7 +109,7 @@ struct StartMenu {
         return 0;
     }
     struct Wheel {
-        int center{}, preview{};
+        int center{}, preview = groups[0][0];
         float offset{}, fraction{}, horizontal{};
         static constexpr float fadeSeconds = .15F;
         float fade = 1;
@@ -217,7 +217,7 @@ struct StartMenu {
     }
     static int navigate(int current, SDL_Scancode key, bool shift) {
         constexpr std::array<int, itemCount> order{
-            home, level,          classes,      settings, signIn, domination, assault,
+            home, level,          classes,      settings, signIn, assault,    domination,
             roam, miniDeathmatch, localAssault, gauntlet, range,  campaign,   quit};
         const int n = int(order.size());
         const int pos = int(std::ranges::find(order, current) - order.begin());

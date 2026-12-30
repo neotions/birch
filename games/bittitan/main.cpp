@@ -25,6 +25,7 @@ int main(int argc, char **argv) {
             check_assault(option == "--assault-check");
             return 0;
         }
+        const bool firstLight = argc == 2 && option == "--heavenfall";
         const bool olympusDemo = argc == 2 && option == "--olympus-demo";
         const bool courseCheck = argc == 3 && option == "--gauntlet-check";
         const bool courseFilm = argc == 3 && option == "--record-gauntlet";
@@ -58,6 +59,7 @@ int main(int argc, char **argv) {
 #if defined(_WIN32) || defined(__linux__)
         if (argc == 2 && option == "--heavenfall-check") {
             check_heavenfall();
+            check_first_light();
             return 0;
         }
         if (argc == 2 && option == "--uplink-check") {
@@ -82,22 +84,22 @@ int main(int argc, char **argv) {
         const bool cityViews =
             argc == 3 && (option == "--city-views" || option == "--lighting-views" ||
                           option == "--lighting-diag" || domViews || bakeMaps || viperViews ||
-                          option == "--street-views" || option == "--heavenfall-views" ||
+                          option == "--street-views" || option == "--first-light-views" || option == "--heavenfall-views" ||
                           option == "--uplink-views" || option == "--fissure-views" || option == "--eden-views" ||
-                          option == "--map-profile" || option == "--olympus-views" || option == "--assault-views");
+                          option == "--range-views" || option == "--map-profile" || option == "--olympus-views" || option == "--assault-views");
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
                                            basinCheck || basinFilm || cityViews);
-        if (argc != 1 && !capture && !check && !olympusDemo) {
+        if (argc != 1 && !capture && !check && !olympusDemo && !firstLight) {
             std::cerr
-                << "bittitan [--check | --gauntlet-check DIR | --playtest DIR | "
+                << "bittitan [--heavenfall | --check | --gauntlet-check DIR | --playtest DIR | "
                    "--playtest-small DIR | --domination-controls-check [DIR] | "
                    "--menu-check DIR | --menu-check-small DIR | --capture "
                    "DIR | --sweep DIR | "
                    "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
                    "| --uplink-check | --uplink-views DIR | --fissure-check | --fissure-views DIR | --heavenfall-check | "
-                   "--heavenfall-views DIR | --map-backdrops DIR | "
-                   "--map-profile eden|downtown|range|olympus|uplink | --lighting-views DIR | "
+                   "--heavenfall-views DIR | --first-light-views DIR | --map-backdrops DIR | "
+                   "--range-views DIR | --map-profile eden|downtown|range|olympus|uplink | --lighting-views DIR | "
                    "--eden-views DIR | --city-views "
                    "DIR | --basin-check "
                    "DIR | --record-basin DIR | --record-gauntlet DIR | --version | "
@@ -144,6 +146,10 @@ int main(int argc, char **argv) {
             capture_viper(renderer, birch::path_from_utf8(argv[2]));
             return 0;
         }
+        if (cityViews && option == "--range-views") {
+            capture_range(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
+        }
         if(cityViews && option=="--assault-views"){
             capture_assault(renderer,birch::path_from_utf8(argv[2]));
             return 0;
@@ -183,6 +189,10 @@ int main(int argc, char **argv) {
         }
         if (cityViews && option == "--map-profile") {
             profile_map(renderer, argv[2]);
+            return 0;
+        }
+        if (cityViews && option == "--first-light-views") {
+            capture_first_light(renderer, birch::path_from_utf8(argv[2]));
             return 0;
         }
         if (cityViews && option == "--heavenfall-views") {
@@ -250,7 +260,7 @@ int main(int argc, char **argv) {
             CourseRecord highScore(database.empty()
                                        ? database
                                        : database.parent_path() / "course-kilnworks-01.sqlite");
-            play(renderer, arena, assets, prefs, highScore, olympusDemo);
+            play(renderer, arena, assets, prefs, highScore, olympusDemo, firstLight);
         }
         return 0;
     } catch (const std::exception &error) {

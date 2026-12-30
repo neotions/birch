@@ -66,6 +66,8 @@ class PauseMenu {
     StartMenu::Wheel wheel;
     static constexpr std::array<std::string_view, 5> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Quit Bit Titans"};
+    static constexpr std::array<std::string_view, 5> assaultLabels{
+        "Resume", "Settings", "Edit loadout", "Leave world", "Quit Bit Titans"};
     bool actionFocus{};
     void draw_pages(birch::DrawList &ui, const birch::Renderer &r, const Game &game,
                     const Prompts &keys) const;
@@ -425,7 +427,7 @@ class PauseMenu {
                index == row_count() - 3;
     }
     bool match_menu() const {
-        return (online && downtown) || soloMatch;
+        return (online && (downtown || onlineAssault)) || soloMatch;
     }
     bool team_switch_row() const {
         return match_menu() && !onlineAssault;
@@ -451,8 +453,8 @@ class PauseMenu {
     }
     void open_start() {
         starting = true;
-        startFocus = 0;
         wheel = {};
+        startFocus = wheel.preview;
         open(Screen::pause);
     }
     bool at_start() const {
@@ -469,7 +471,9 @@ class PauseMenu {
             return cancelTitan + 1;
         if (at_start())
             return static_cast<int>(StartMenu::rows.size());
-        return (online || soloMatch) ? static_cast<int>(onlineLabels.size()) + int(!onlineAssault)
+        if (online && onlineAssault)
+            return static_cast<int>(assaultLabels.size());
+        return (online || soloMatch) ? static_cast<int>(onlineLabels.size()) + 1
                                      : static_cast<int>(solo_rows().size()) + 1;
     }
     void open(Screen screen) {

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bit Titans Equipment"
+  short_description: "Work on ordnance, Pilot gear, and Titan defenses"
+  default_prompt: "Use $bt-equipment to trace an equipment change through use, cooldown, and replication."

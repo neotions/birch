@@ -124,7 +124,9 @@ $assets+=@('ar','ar2','ar3','smg','smg2','smg3','sniper','lmg','lmg2','lmg3','dm
            'heavy-ar','heavy-ar2','heavy-ar3','discharge','capacitor','capacitor2','capacitor3','pistol','pistol2','pistol3',
            'geiger','siren','emp','mortar','napalm',
            'light-ar','light-ar2','light-ar3','ion','ion2','ion3','laser-core','dive',
-           'xm64','xm64-2','xm64-3','model2097','model2097-2','model2097-3','f303b','f303b-2','f303b-3','magnum','magnum-2','magnum-3') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
+           'xm64','xm64-2','xm64-3','model2097','model2097-2','model2097-3','f303b','f303b-2','f303b-3','magnum','magnum-2','magnum-3',
+           'hf-recall','hf-bridge','hf-freight','hf-hold','hf-retreat','hf-eject','hf-grapple',
+           'hf-news1','hf-news2','hf-news3','hf-launch','hf-debris') | ForEach-Object { "bittitan-foundry-assets/$_.wav" }
 $assets+=@('scattering.frag','scattering_resolve.frag','water_depth.frag','graphics.vert','graphics.frag','graphics_depth.frag','graphics_filter_depth.frag','scene.vert','scene.frag','scene_world_lighting.frag','scene_shadow.frag','scene_mrt.frag','scene_shadow_mrt.frag') | ForEach-Object { "bittitan-foundry-assets/$_.spv" }
 Write-BitTitanArchive $client ($common+$assets+@('bittitan.exe','README.md','.itch.toml'))
 Write-BitTitanArchive $server ($common+@('bittitan_host.exe','HOSTING.md','Start-BitTitan.cmd'))

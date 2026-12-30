@@ -88,6 +88,39 @@ It is not the reason to hard-code one world's rules into the engine.
    local agent state, or unlicensed assets in a commit or an archive. A push
    to main can publish; audit the change and artifacts before doing it.
 
+### GCC numeric conversions
+
+Linux builds use [`-Wconversion -Werror`](../cmake/Platform.cmake). Before
+pushing, review changed arithmetic in headers and source files for integer
+ticks, counts and indices mixed with floating-point values. Check the range
+and precision first. Convert the operand where the calculation changes units
+or precision. A cast on the result leaves implicit conversions inside it.
+
+For example, `Burst::lifetime(type)` returns an integer tick count. With a
+`float` scale, `int(lifetime(type) * std::sqrt(scale))` failed the Linux
+build. Use `int(float(lifetime(type)) * std::sqrt(scale))` for these small
+bounded values. The outer conversion intentionally truncates fractional ticks.
+
+Run `py -3 scripts/check_bt_host.py` to check local edits. Before pushing,
+run `py -3 scripts/check_bt_host.py HEAD` or replace `HEAD` with the exact
+outgoing commit to exclude unrelated edits. This uses GCC on PATH or
+`.tools/w64devkit/bin/g++.exe` to check `host_main.cpp` and its included
+headers with `-fsyntax-only -Werror=conversion`. The dedicated build relaxes
+conversion errors for four shared sources. The same code in a header can
+still fail the host build.
+
+For a full Linux compile, use the same dedicated target as
+[CI](../.github/workflows/bittitan-main.yml).
+
+```bash
+CC=gcc-13 CXX=g++-13 cmake -S . -B build/linux-dedicated -G Ninja \
+  -DBIRCH_DEDICATED_SERVER=ON -DBIRCH_SCOPE=bt -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux-dedicated --target bittitan_host --parallel 4
+```
+
+If Linux is unavailable locally, check the pull request's Linux job before
+merging. A passing Windows build alone leaves this check open.
+
 ## 4. Evidence required to call it done
 
 - **Behavior:** Show the acceptance case and a negative or unchanged case.

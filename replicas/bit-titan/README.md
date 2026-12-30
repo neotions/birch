@@ -1,12 +1,11 @@
 # Bit Titans on a single K3s node
 
-Use the [0.22.0 operator walkthrough](RELEASE_0_22.md) for the new
-`bit-titans` account, private rehearsal, fresh production state and public
-gateway. Apply only the named resources for the chosen environment.
+Use [DEPLOY.md](DEPLOY.md) to upgrade rehearsal and production on patelserver.
+The [0.22.0 installation](RELEASE_0_22.md) is historical.
 
 ## Historical 0.21.0 lab
 
-**[Deploy from an SSH session on patelserver](DEPLOY.md)** covers the existing City Roam host, the 0.21.0 baseline and the later 0.21.1 update test.
+**[Historical lab deployment](LAB_0_21.md)** covers the existing City Roam host, the 0.21.0 baseline and the later 0.21.1 update test.
 
 **[Start K3s and play from Windows](PLAY_K3S.md)** covers setup, resuming a host, the SSH tunnel, client settings, and troubleshooting.
 

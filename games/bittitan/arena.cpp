@@ -793,13 +793,35 @@ void Arena::build_mountain(bool render) {
 }
 
 namespace { void tank_section(Yard& y,Vec3 p,float b,float t,float h,Color c){course(y,p,b,t,h,c);} }
+namespace {
+// The plinth stays in the map after the removable pressure vessel bursts.
+void pressure_vessel(Yard &y, assault::TankSite &siteTank, float u, float bank, float v, Color finish) {
+    constexpr Color petrol{.064F, .135F, .165F}, signalOrange{.9F, .30F, .037F},
+        carbon{.095F, .135F, .155F};
+    y.collide({{u - 4.1F, bank - 1, v - 4.1F}, {u + 4.1F, bank + 1.8F, v + 4.1F}});
+    tank_section(y, {u, bank - 1, v}, 5.3F, 5.3F, 2.8F, petrol);
+    siteTank.pos = {u, bank + 8.8F, v};
+    Yard vessel{siteTank.shell, y.physics, y.solids, y.navigationBlocks, {}};
+    tank_section(vessel, {u, bank + 1.8F, v}, 5, 5, 10.2F, finish);
+    for (int i = 0; i < 4; i++)
+        tank_section(vessel, {u, bank + 2.45F + i * 2.59F, v}, 5.08F, 5.08F, .29F,
+                     i == 3 ? signalOrange : carbon);
+    tank_section(vessel, {u, bank + 12, v}, 5, 2.12F, 1.57F, slate);
+    tank_section(vessel, {u, bank + 13.57F, v}, 2.12F, 2.12F, 1.45F, signalOrange);
+}
+} // namespace
 #include "assault_map.inc"
 
 Arena::Arena(Layout layout)
     : layout_(layout), range_(layout == Layout::range),
       basin_(layout != Layout::title && layout != Layout::fixture && layout != Layout::training &&
-             layout != Layout::range && layout != Layout::olympus && layout != Layout::superflat),
+             layout != Layout::range && layout != Layout::olympus && layout != Layout::superflat &&
+             layout != Layout::firstLight),
       navigation_(std::make_unique<Navigation>()) {
+    if (first_light()) {
+        build_first_light();
+        return;
+    }
     Yard yard{geometry_, physics_, solids_, navigation_->blocks, {}};
     if (assault()) { build_assault(); return; }
     if (superflat()) {
@@ -1140,6 +1162,17 @@ void Arena::build_range() {
     yard.solid(107, -6, 34, 266, 6, 8, concrete);
     campus_atrium(yard);
     campus_labs(yard);
+    pressure_vessel(yard, crossingTanks_.emplace_back(), -68, 0, -65, cream);
+    const auto pad = campus::BombDrill::site;
+    yard.solid(pad.x, 0, pad.z, 1.55F, .83F, 1.F, marine);
+    yard.art(pad.x, .83F, pad.z, 1.67F, .09F, 1.12F, slate);
+    for (float side : {-1.F, 1.F}) {
+        yard.art(pad.x + side * .65F, .08F, pad.z, .12F, .75F, 1.03F, saffron);
+        for (int j = -2; j <= 2; ++j) {
+            yard.art(pad.x + side * 2.4F, .01F, pad.z + j, .12F, .02F, .7F, saffron);
+            yard.art(pad.x + j, .01F, pad.z + side * 2.4F, .7F, .02F, .12F, saffron);
+        }
+    }
     campus_bays(yard);
     // Distant cliff faces need no floor seams or form-tie geometry.
     Yard valley{geometry_, physics_, solids_, navigation_->blocks, {}};

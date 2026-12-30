@@ -345,6 +345,8 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     const auto name = onlineAssault ? "Olympus Assault"sv
                       : (online || soloMatch) ? match.mode_name() : "Paused"sv;
     const auto action = [&](int i) {
+        if (online && onlineAssault)
+            return assaultLabels[i];
         if (practice_row(i))
             return "Change hero"sv;
         if (grenade_row(i)) {
@@ -368,7 +370,9 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
             return "Return to title"sv;
         return onlineLabels[i];
     };
-    const auto location = inMatch ? Match::map_name(match.map) : current_location(game);
+    const auto location = onlineAssault ? "Olympus"sv
+                          : inMatch     ? Match::map_name(match.map)
+                                        : current_location(game);
     const auto context = soloMatch         ? "Solo   /   4 vs 4"sv
                          : !online         ? "Solo"sv
                          : onlineAssault   ? "Multiplayer   /   6 vs 6"sv
